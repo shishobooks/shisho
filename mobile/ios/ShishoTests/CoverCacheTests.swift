@@ -25,6 +25,23 @@ final class CoverCacheTests: XCTestCase {
         XCTAssertNil(replaced)
     }
 
+    /// Downloading every cover skips one already on the device without
+    /// reading it, since a sync runs it every couple of minutes while a
+    /// book is open (#997). Only the exact size and version counts.
+    func testKnowsACoverIsKeptWithoutReadingIt() throws {
+        let account = UUID().uuidString
+        let cache = CoverCache(client: APIClient(baseURL: URL(string: "http://127.0.0.1:9")!, credential: nil), accountID: account, renderKey: "1")
+        let folder = CoverCache.folder(accountID: account).appendingPathComponent("7", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { AccountData(accountID: account).removeFolders() }
+        try Data("not a picture".utf8).write(to: folder.appendingPathComponent("7-v1-512-r1.jpg"))
+
+        XCTAssertTrue(cache.isKept(.book(7), version: "v1", size: 512))
+        XCTAssertFalse(cache.isKept(.book(7), version: "v1", size: 1024))
+        XCTAssertFalse(cache.isKept(.book(7), version: "v2", size: 512))
+        XCTAssertFalse(cache.isKept(.book(8), version: "v1", size: 512))
+    }
+
     /// Covers downloaded before a flight stay: iOS clears Caches when
     /// storage runs low, so they're kept with the account's data, out of
     /// iCloud backup since they can all be downloaded again.

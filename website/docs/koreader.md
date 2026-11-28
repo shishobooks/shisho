@@ -105,7 +105,7 @@ Reading time needs KOReader's statistics, which are on by default: **Enabled** u
 
 ### The E-Reader's Clock
 
-Shisho dates your reading sessions and status changes by the e-reader's clock, corrected when it syncs: if the clock is more than five minutes off, Shisho shifts everything in that sync by the difference. Times before the Device was added to Shisho, or before 2000, as after a clock resets when the battery runs flat, are ignored and logged. [History you send](#send-your-existing-reading-history) is the exception: it predates the Device, so only times before 2000 are ignored in it, and it isn't shifted, since how far off the clock is now says nothing about how it was when you read. A time later than when the sync arrived is taken as the time it arrived. Days follow [your time zone](./reading-tracking.md#your-time-zone) in Shisho, not the e-reader's.
+Shisho dates your reading sessions and status changes by the e-reader's clock, corrected when it syncs: if the clock is more than 30 seconds off, Shisho shifts everything in that sync by the difference. Times before the Device was added to Shisho, or before 2000, as after a clock resets when the battery runs flat, are ignored and logged. [History you send](#send-your-existing-reading-history) is the exception: it predates the Device, so only times before 2000 are ignored in it, and it isn't shifted, since how far off the clock is now says nothing about how it was when you read. A time later than when the sync arrived is taken as the time it arrived. Days follow [your time zone](./reading-tracking.md#your-time-zone) in Shisho, not the e-reader's.
 
 ### Your Place
 

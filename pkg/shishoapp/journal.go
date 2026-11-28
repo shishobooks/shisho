@@ -24,9 +24,10 @@ import (
 
 const (
 	// clockTolerance is how far off a device's clock can be before its times
-	// are corrected, as for the KOReader plugin (ADR 0016): less is ordinary
-	// drift, and correcting it would only add the network's delay.
-	clockTolerance = 5 * time.Minute
+	// are corrected, as for the KOReader plugin (ADR 0016): less is about the
+	// network's delay, which correcting would only add. It's kept short
+	// because places from two devices minutes apart must order correctly.
+	clockTolerance = 30 * time.Second
 	// maxSessionLength bounds a Reading Session, as for the web reader: one
 	// ends after a few idle minutes, so one longer than a day is wrong.
 	maxSessionLength = 24 * time.Hour

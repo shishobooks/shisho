@@ -285,12 +285,66 @@ func TestUpload_ShiftsABatchFromAClockThatIsOff(t *testing.T) {
 	require.Len(t, sessions, 1)
 	assert.WithinDuration(t, f.day1.Add(time.Hour), sessions[0].StartedAt, 5*time.Second)
 
-	// A few minutes off is left alone.
+	// A few seconds off is left alone.
 	other := f.addFile(models.FileTypeEPUB, "b2c8fb3ab2c17a8bc3e90312f91c0824")
-	f.upload(UploadPayload{Clock: time.Now().Add(-2 * time.Minute).Unix(), Pages: pages("b2c8fb3ab2c17a8bc3e90312f91c0824", 2, 3, f.day1)})
+	f.upload(UploadPayload{Clock: time.Now().Add(-10 * time.Second).Unix(), Pages: pages("b2c8fb3ab2c17a8bc3e90312f91c0824", 2, 3, f.day1)})
 	var unshifted models.ReadingSession
 	require.NoError(t, f.db.NewSelect().Model(&unshifted).Where("rs.file_id = ?", other.ID).Scan(f.ctx))
 	assert.True(t, unshifted.StartedAt.Equal(f.day1))
+}
+
+func TestUpload_ShiftsABatchFromAClockMinutesOff(t *testing.T) {
+	t.Parallel()
+	f := newSyncFixture(t)
+	// Two minutes slow is enough to order places from two devices wrongly.
+	resp := f.upload(UploadPayload{Clock: time.Now().Add(-2 * time.Minute).Unix(), Pages: pages(syncHash, 2, 3, f.day1)})
+	assert.InDelta(t, 120, resp.ClockOffset, 5)
+
+	sessions := f.sessions(f.user)
+	require.Len(t, sessions, 1)
+	assert.WithinDuration(t, f.day1.Add(2*time.Minute), sessions[0].StartedAt, 5*time.Second)
+}
+
+// A Kobo two minutes fast saves a place, and the Shisho app saves a later
+// one a minute after it: the app's is the latest, and the Kobo is offered it.
+// The app's clock is taken as right; its own correction is tested with the
+// journal.
+func TestPull_OffersAShishoAppPlaceAMinuteAfterAFastKOReaderOne(t *testing.T) {
+	t.Parallel()
+	f := newSyncFixture(t)
+	cbz := f.addFile(models.FileTypeCBZ, pageHash)
+	app := f.addDevice(f.user, devices.DeviceTypeShishoApp)
+	now := time.Now()
+	fast := 2 * time.Minute
+	koboAt := now.Add(-90 * time.Second)
+	kobo := EventPayload{ID: "p", Type: PluginEventPosition, Document: pageHash, At: koboAt.Add(fast).Unix(), Progress: "3", Percentage: ptr(0.2)}
+	f.upload(UploadPayload{Clock: now.Add(fast).Unix(), Events: []EventPayload{kobo}})
+	stored, err := f.reading.RetrievePosition(f.ctx, f.user.ID, cbz.ID)
+	require.NoError(t, err)
+	require.NotNil(t, stored)
+	assert.WithinDuration(t, koboAt, stored.OccurredAt, 5*time.Second, "the Kobo's place, corrected")
+
+	appAt := koboAt.Add(time.Minute)
+	appID := app.ID
+	_, err = f.reading.UpdatePosition(f.ctx, reading.PositionUpdate{
+		UserID: f.user.ID, FileID: cbz.ID, Source: models.ReadingSourceShishoApp, DeviceID: &appID,
+		Locator: models.ReadingLocator{Page: ptr(4)}, Percentage: 0.25, OccurredAt: &appAt,
+	})
+	require.NoError(t, err)
+
+	stored, err = f.reading.RetrievePosition(f.ctx, f.user.ID, cbz.ID)
+	require.NoError(t, err)
+	require.NotNil(t, stored)
+	require.NotNil(t, stored.SourceDeviceID)
+	assert.Equal(t, app.ID, *stored.SourceDeviceID, "the app's place is the latest")
+
+	pulled := f.pullAs(f.device, now.Add(fast).Unix(), pageHash)
+	require.Len(t, pulled.Positions, 1)
+	p := pulled.Positions[0]
+	assert.False(t, p.Own)
+	assert.Equal(t, "5", p.Progress, "KOReader's 1-based page")
+	assert.Equal(t, app.Name, p.Source)
+	assert.InDelta(t, appAt.Add(fast).Unix(), p.Timestamp, 5, "on the Kobo's clock")
 }
 
 func TestUpload_RefusesImpossibleTimesAndClampsFutureOnes(t *testing.T) {
