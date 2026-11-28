@@ -1,6 +1,6 @@
 import * as SliderPrimitive from "@radix-ui/react-slider";
 import { Star } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { cn } from "@/libraries/utils";
 import { formatCount, formatRating } from "@/utils/format";
@@ -25,8 +25,11 @@ const starsAt = (fraction: number, value: number | null): number | null => {
 interface StarRatingProps {
   /** Stars from 0.25 to 5 in quarter steps, or null when unrated. */
   value: number | null;
-  /** Called once the user settles on a value, not on every drag step. */
-  onChange: (stars: number) => void;
+  /**
+   * Called once the user settles on a value, not on every drag step.
+   * Resolves to whether it saved; on false the stars go back to `value`.
+   */
+  onChange: (stars: number) => Promise<boolean>;
   disabled?: boolean;
 }
 
@@ -39,6 +42,26 @@ const StarRating = ({ value, onChange, disabled }: StarRatingProps) => {
   useEffect(() => setPreview(value), [value]);
   // The value under the pointer, before any click.
   const [hover, setHover] = useState<number | null>(null);
+
+  // A failed save leaves `value` as it was, so the effect above never fires
+  // and the stars would keep showing the rating that didn't save. A failure
+  // resets them only while they still show the rating that failed, so it
+  // can't undo a newer change still saving or a drag under way. Both are read
+  // through refs, as they are when the failure comes back: another save may
+  // have changed `value` meanwhile.
+  const valueRef = useRef(value);
+  const previewRef = useRef(preview);
+  useEffect(() => {
+    valueRef.current = value;
+    previewRef.current = preview;
+  }, [value, preview]);
+  const commit = async (stars: number) => {
+    if ((await onChange(stars)) || previewRef.current !== stars) return;
+    setPreview(valueRef.current);
+    // The pointer may still rest where it clicked; the next move previews
+    // again.
+    setHover(null);
+  };
 
   const shown = hover ?? preview;
   const fill = shown ?? 0;
@@ -65,7 +88,7 @@ const StarRating = ({ value, onChange, disabled }: StarRatingProps) => {
           setHover(starsAt((e.clientX - rect.left) / rect.width, value));
         }}
         onValueChange={([stars]) => setPreview(Math.max(MIN_RATING, stars))}
-        onValueCommit={([stars]) => onChange(Math.max(MIN_RATING, stars))}
+        onValueCommit={([stars]) => void commit(Math.max(MIN_RATING, stars))}
         step={0.25}
         value={[preview ?? 0]}
       >

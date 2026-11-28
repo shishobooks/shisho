@@ -20,8 +20,10 @@ const ReadingFinishedToastBody = ({
   const handleRating = async (stars: number) => {
     try {
       await setRating.mutateAsync({ bookId, payload: { rating: stars } });
+      return true;
     } catch (error) {
       toastRequestError(error, "Failed to save rating");
+      return false;
     }
   };
   return (
