@@ -79,8 +79,16 @@ jobs:
     name: Upload to TestFlight
     needs: changes
     if: needs.changes.outputs.changed == 'true'
-    runs-on: macos-26
+    # From April 2027 App Store Connect only accepts uploads built with the
+    # iOS 27 SDK or later, and macos-26 has only Xcode 26. The iOS checks
+    # (ios.yml) still run on macos-26: moving them changes their simulators
+    # and caches, which is a change of its own.
+    runs-on: xcode-27
     timeout-minutes: 45
+    # The Xcode the maintainer's Mac builds with, rather than the image's
+    # default, so TestFlight ships what was checked locally.
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
       # Rerunning only this job skips the check above.
       - name: Refuse a rerun
