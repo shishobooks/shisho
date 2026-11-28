@@ -11,7 +11,6 @@ import {
   useUserSettings,
 } from "@/hooks/queries/settings";
 import { auth, setAuth } from "@/testing/auth";
-import { rejectingMutate, REJECTION_MESSAGE } from "@/testing/mutations";
 
 import Preferences from "./Preferences";
 
@@ -84,7 +83,7 @@ describe("Preferences – gallery size section", () => {
       isLoading: false,
     } as never);
     vi.mocked(useUpdateUserSettings).mockReturnValue({
-      mutate: vi.fn(),
+      mutateAsync: vi.fn().mockResolvedValue({}),
     } as never);
 
     renderPage();
@@ -101,7 +100,7 @@ describe("Preferences – gallery size section", () => {
       isLoading: false,
     } as never);
     vi.mocked(useUpdateUserSettings).mockReturnValue({
-      mutate: vi.fn(),
+      mutateAsync: vi.fn().mockResolvedValue({}),
     } as never);
 
     renderPage();
@@ -118,22 +117,19 @@ describe("Preferences – gallery size section", () => {
 
   it("clicking a different size calls the update mutation with the right payload", async () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-    const mutate = vi.fn();
+    const mutateAsync = vi.fn().mockResolvedValue({});
 
     vi.mocked(useUserSettings).mockReturnValue({
       data: { gallery_size: "m" },
       isLoading: false,
     } as never);
-    vi.mocked(useUpdateUserSettings).mockReturnValue({ mutate } as never);
+    vi.mocked(useUpdateUserSettings).mockReturnValue({ mutateAsync } as never);
 
     renderPage();
 
     await user.click(screen.getByRole("button", { name: "XL" }));
 
-    expect(mutate).toHaveBeenCalledWith(
-      { gallery_size: "xl" },
-      expect.objectContaining({ onError: expect.any(Function) }),
-    );
+    expect(mutateAsync).toHaveBeenCalledWith({ gallery_size: "xl" });
   });
 });
 
@@ -144,7 +140,7 @@ describe("Preferences – gallery size name", () => {
       isLoading: false,
     } as never);
     vi.mocked(useUpdateUserSettings).mockReturnValue({
-      mutate: vi.fn(),
+      mutateAsync: vi.fn().mockResolvedValue({}),
     } as never);
 
     renderPage();
@@ -162,7 +158,7 @@ describe("Preferences – theme section", () => {
       isLoading: false,
     } as never);
     vi.mocked(useUpdateUserSettings).mockReturnValue({
-      mutate: vi.fn(),
+      mutateAsync: vi.fn().mockResolvedValue({}),
     } as never);
 
     renderPage();
@@ -182,26 +178,6 @@ describe("Preferences – theme section", () => {
   });
 });
 
-describe("Preferences – reader settings", () => {
-  it("toasts when saving the auto-hide setting fails", async () => {
-    const error = vi.spyOn(toast, "error");
-    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-    vi.mocked(useUserSettings).mockReturnValue({
-      data: { gallery_size: "m", viewer_hide_chrome: false },
-      isLoading: false,
-    } as never);
-    vi.mocked(useUpdateUserSettings).mockReturnValue({
-      mutate: rejectingMutate(),
-    } as never);
-
-    renderPage();
-
-    await user.click(screen.getByRole("switch", { name: /auto-hide/i }));
-
-    expect(error).toHaveBeenCalledWith(REJECTION_MESSAGE, undefined);
-  });
-});
-
 describe("Preferences – default library", () => {
   const twoLibraries = [
     { id: 4, name: "Fiction" },
@@ -217,7 +193,7 @@ describe("Preferences – default library", () => {
       isLoading: false,
     } as never);
     vi.mocked(useUpdateUserSettings).mockReturnValue({
-      mutate: vi.fn(),
+      mutateAsync: vi.fn().mockResolvedValue({}),
     } as never);
 
     renderPage();
@@ -234,7 +210,7 @@ describe("Preferences – default library", () => {
       isLoading: false,
     } as never);
     vi.mocked(useUpdateUserSettings).mockReturnValue({
-      mutate: vi.fn(),
+      mutateAsync: vi.fn().mockResolvedValue({}),
     } as never);
 
     renderPage();
@@ -251,7 +227,7 @@ describe("Preferences – default library", () => {
       isLoading: false,
     } as never);
     vi.mocked(useUpdateUserSettings).mockReturnValue({
-      mutate: vi.fn(),
+      mutateAsync: vi.fn().mockResolvedValue({}),
     } as never);
 
     renderPage();
@@ -273,7 +249,7 @@ describe("Preferences – default library", () => {
       isLoading: false,
     } as never);
     vi.mocked(useUpdateUserSettings).mockReturnValue({
-      mutate: vi.fn(),
+      mutateAsync: vi.fn().mockResolvedValue({}),
     } as never);
 
     renderPage();
@@ -283,13 +259,13 @@ describe("Preferences – default library", () => {
 
   it("saves the chosen library", async () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-    const mutate = vi.fn();
+    const mutateAsync = vi.fn().mockResolvedValue({});
     vi.mocked(useNavLibraries).mockReturnValue({ data: twoLibraries } as never);
     vi.mocked(useUserSettings).mockReturnValue({
       data: { gallery_size: "m", default_library_id: null },
       isLoading: false,
     } as never);
-    vi.mocked(useUpdateUserSettings).mockReturnValue({ mutate } as never);
+    vi.mocked(useUpdateUserSettings).mockReturnValue({ mutateAsync } as never);
 
     renderPage();
 
@@ -298,21 +274,18 @@ describe("Preferences – default library", () => {
 
     await user.click(picker);
     await user.click(await screen.findByRole("option", { name: "Comics" }));
-    expect(mutate).toHaveBeenLastCalledWith(
-      { default_library_id: 7 },
-      expect.objectContaining({ onError: expect.any(Function) }),
-    );
+    expect(mutateAsync).toHaveBeenLastCalledWith({ default_library_id: 7 });
   });
 
   it("clears the default when First library is chosen", async () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-    const mutate = vi.fn();
+    const mutateAsync = vi.fn().mockResolvedValue({});
     vi.mocked(useNavLibraries).mockReturnValue({ data: twoLibraries } as never);
     vi.mocked(useUserSettings).mockReturnValue({
       data: { gallery_size: "m", default_library_id: 7 },
       isLoading: false,
     } as never);
-    vi.mocked(useUpdateUserSettings).mockReturnValue({ mutate } as never);
+    vi.mocked(useUpdateUserSettings).mockReturnValue({ mutateAsync } as never);
 
     renderPage();
 
@@ -322,10 +295,7 @@ describe("Preferences – default library", () => {
     await user.click(
       await screen.findByRole("option", { name: "First library" }),
     );
-    expect(mutate).toHaveBeenLastCalledWith(
-      { default_library_id: null },
-      expect.objectContaining({ onError: expect.any(Function) }),
-    );
+    expect(mutateAsync).toHaveBeenLastCalledWith({ default_library_id: null });
   });
 });
 
@@ -333,7 +303,7 @@ describe("Preferences Delivery Rules", () => {
   beforeEach(() => {
     vi.mocked(useUserSettings).mockReturnValue({ data: undefined } as never);
     vi.mocked(useUpdateUserSettings).mockReturnValue({
-      mutate: vi.fn(),
+      mutateAsync: vi.fn().mockResolvedValue({}),
     } as never);
   });
 
@@ -367,7 +337,7 @@ describe("Preferences – Delivery Rules link target", () => {
     const settings = { data: undefined as unknown, isLoading: true };
     vi.mocked(useUserSettings).mockImplementation(() => settings as never);
     vi.mocked(useUpdateUserSettings).mockReturnValue({
-      mutate: vi.fn(),
+      mutateAsync: vi.fn().mockResolvedValue({}),
     } as never);
 
     const client = new QueryClient();
@@ -400,7 +370,7 @@ describe("Preferences – Password", () => {
   beforeEach(() => {
     vi.mocked(useUserSettings).mockReturnValue({ data: undefined } as never);
     vi.mocked(useUpdateUserSettings).mockReturnValue({
-      mutate: vi.fn(),
+      mutateAsync: vi.fn().mockResolvedValue({}),
     } as never);
     resetPassword.mockReset();
     resetPassword.mockResolvedValue(undefined);
@@ -544,7 +514,7 @@ describe("Preferences – Password link target", () => {
       isLoading: false,
     } as never);
     vi.mocked(useUpdateUserSettings).mockReturnValue({
-      mutate: vi.fn(),
+      mutateAsync: vi.fn().mockResolvedValue({}),
     } as never);
 
     const client = new QueryClient();
@@ -572,7 +542,7 @@ describe("Preferences – time zone", () => {
       isLoading: false,
     } as never);
     vi.mocked(useUpdateUserSettings).mockReturnValue({
-      mutate: vi.fn(),
+      mutateAsync: vi.fn().mockResolvedValue({}),
     } as never);
 
     renderPage();
@@ -584,20 +554,176 @@ describe("Preferences – time zone", () => {
 
   it("saves the chosen time zone", async () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-    const mutate = vi.fn();
+    const mutateAsync = vi.fn().mockResolvedValue({});
     vi.mocked(useUserSettings).mockReturnValue({
       data: { gallery_size: "m", time_zone: "America/Chicago" },
       isLoading: false,
     } as never);
-    vi.mocked(useUpdateUserSettings).mockReturnValue({ mutate } as never);
+    vi.mocked(useUpdateUserSettings).mockReturnValue({ mutateAsync } as never);
 
     renderPage();
 
     await user.click(screen.getByRole("combobox", { name: /time zone/i }));
     await user.click(await screen.findByRole("option", { name: "UTC" }));
-    expect(mutate).toHaveBeenLastCalledWith(
-      { time_zone: "UTC" },
-      expect.objectContaining({ onError: expect.any(Function) }),
+    expect(mutateAsync).toHaveBeenLastCalledWith({ time_zone: "UTC" });
+  });
+});
+
+// Each of these settings saves as it changes, with no Save button, so the
+// page confirms every save and reports every failure.
+describe("Preferences – save feedback", () => {
+  const twoLibraries = [
+    { id: 4, name: "Fiction" },
+    { id: 7, name: "Comics" },
+  ];
+
+  const changes: {
+    name: string;
+    success: string;
+    failure: string;
+    change: (user: ReturnType<typeof userEvent.setup>) => Promise<void>;
+  }[] = [
+    {
+      name: "default library",
+      success: "Default library set to Comics",
+      failure: "Failed to update default library",
+      change: async (user) => {
+        await user.click(
+          screen.getByRole("combobox", { name: /default library/i }),
+        );
+        await user.click(await screen.findByRole("option", { name: "Comics" }));
+      },
+    },
+    {
+      name: "time zone",
+      success: "Time zone set to UTC",
+      failure: "Failed to update time zone",
+      change: async (user) => {
+        await user.click(screen.getByRole("combobox", { name: /time zone/i }));
+        await user.click(await screen.findByRole("option", { name: "UTC" }));
+      },
+    },
+    {
+      name: "gallery cover size",
+      success: "Gallery cover size set to XL",
+      failure: "Failed to update gallery size",
+      change: async (user) => {
+        await user.click(screen.getByRole("button", { name: "XL" }));
+      },
+    },
+    {
+      name: "auto-hide controls",
+      success: "Auto-hide controls turned on",
+      failure: "Failed to save reader settings",
+      change: async (user) => {
+        await user.click(screen.getByRole("switch", { name: /auto-hide/i }));
+      },
+    },
+  ];
+
+  const renderWithSettings = (mutateAsync: ReturnType<typeof vi.fn>) => {
+    vi.mocked(useNavLibraries).mockReturnValue({ data: twoLibraries } as never);
+    vi.mocked(useUserSettings).mockReturnValue({
+      data: {
+        gallery_size: "m",
+        default_library_id: null,
+        time_zone: "America/Chicago",
+        viewer_hide_chrome: false,
+      },
+      isLoading: false,
+    } as never);
+    vi.mocked(useUpdateUserSettings).mockReturnValue({ mutateAsync } as never);
+    renderPage();
+  };
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it.each(changes)(
+    "confirms the $name once it saves",
+    async ({ success, change }) => {
+      const toastSuccess = vi.spyOn(toast, "success");
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      renderWithSettings(vi.fn().mockResolvedValue({}));
+
+      await change(user);
+
+      // One id for every setting, so quick changes show one toast.
+      await waitFor(() =>
+        expect(toastSuccess).toHaveBeenCalledWith(success, {
+          id: "preference-saved",
+        }),
+      );
+    },
+  );
+
+  it.each(changes)(
+    "reports a failed save of the $name",
+    async ({ failure, change }) => {
+      const toastSuccess = vi.spyOn(toast, "success");
+      const toastError = vi.spyOn(toast, "error");
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      // A failure the server didn't explain reads as the fallback.
+      renderWithSettings(vi.fn().mockRejectedValue(new Error("boom")));
+
+      await change(user);
+
+      await waitFor(() =>
+        expect(toastError).toHaveBeenCalledWith(failure, undefined),
+      );
+      expect(toastSuccess).not.toHaveBeenCalled();
+    },
+  );
+
+  it("keeps the newest confirmation when an older save finishes last", async () => {
+    const toastSuccess = vi.spyOn(toast, "success");
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const saves: (() => void)[] = [];
+    const mutateAsync = vi.fn(
+      () => new Promise<void>((resolve) => saves.push(resolve)),
     );
+    renderWithSettings(mutateAsync);
+
+    await user.click(screen.getByRole("button", { name: "XL" }));
+    await user.click(screen.getByRole("button", { name: "L" }));
+    await act(async () => saves[1]());
+    await act(async () => saves[0]());
+
+    expect(toastSuccess).toHaveBeenCalledTimes(1);
+    expect(toastSuccess).toHaveBeenCalledWith("Gallery cover size set to L", {
+      id: "preference-saved",
+    });
+  });
+
+  it("reports a failed save even when another setting saves while it's pending", async () => {
+    const toastSuccess = vi.spyOn(toast, "success");
+    const toastError = vi.spyOn(toast, "error");
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    let failSize: (error: unknown) => void = () => {};
+    const mutateAsync = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise((_resolve, reject) => {
+            failSize = reject;
+          }),
+      )
+      .mockResolvedValueOnce({});
+    renderWithSettings(mutateAsync);
+
+    await user.click(screen.getByRole("button", { name: "XL" }));
+    await user.click(screen.getByRole("switch", { name: /auto-hide/i }));
+    await act(async () => failSize(new Error("boom")));
+
+    await waitFor(() =>
+      expect(toastError).toHaveBeenCalledWith(
+        "Failed to update gallery size",
+        undefined,
+      ),
+    );
+    expect(toastSuccess).toHaveBeenCalledWith("Auto-hide controls turned on", {
+      id: "preference-saved",
+    });
   });
 });

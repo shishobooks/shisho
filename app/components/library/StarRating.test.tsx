@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import StarRating from "./StarRating";
@@ -72,6 +72,58 @@ describe("StarRating", () => {
       key: "ArrowRight",
     });
     expect(screen.getByText("3.25")).toBeInTheDocument();
+  });
+
+  it("keeps a saved change on screen", async () => {
+    render(<StarRating onChange={vi.fn().mockResolvedValue(true)} value={3} />);
+    fireEvent.keyDown(screen.getByRole("slider", { name: "Rating" }), {
+      key: "ArrowRight",
+    });
+    await act(async () => {});
+    expect(screen.getByText("3.25")).toBeInTheDocument();
+  });
+
+  it("goes back to the saved rating when a change fails to save", async () => {
+    render(
+      <StarRating onChange={vi.fn().mockResolvedValue(false)} value={3} />,
+    );
+    const slider = screen.getByRole("slider", { name: "Rating" });
+    fireEvent.keyDown(slider, { key: "ArrowRight" });
+    await act(async () => {});
+    expect(screen.getByText("3")).toBeInTheDocument();
+    expect(slider).toHaveAttribute("aria-valuetext", "3 stars");
+  });
+
+  it("keeps a newer change when an older one fails to save", async () => {
+    const saves: ((saved: boolean) => void)[] = [];
+    const onChange = vi.fn(
+      () => new Promise<boolean>((resolve) => saves.push(resolve)),
+    );
+    render(<StarRating onChange={onChange} value={3} />);
+    const slider = screen.getByRole("slider", { name: "Rating" });
+    fireEvent.keyDown(slider, { key: "ArrowRight" });
+    fireEvent.keyDown(slider, { key: "ArrowRight" });
+
+    await act(async () => saves[0](false));
+    expect(slider).toHaveAttribute("aria-valuetext", "3.5 stars");
+
+    await act(async () => saves[1](false));
+    expect(slider).toHaveAttribute("aria-valuetext", "3 stars");
+  });
+
+  it("goes back to the rating saved while a failed change was pending", async () => {
+    let save: (saved: boolean) => void = () => {};
+    const onChange = vi.fn(
+      () => new Promise<boolean>((resolve) => (save = resolve)),
+    );
+    const { rerender } = render(<StarRating onChange={onChange} value={3} />);
+    const slider = screen.getByRole("slider", { name: "Rating" });
+    fireEvent.keyDown(slider, { key: "ArrowRight" });
+
+    // Another tab, say, saved 4 in the meantime.
+    rerender(<StarRating onChange={onChange} value={4} />);
+    await act(async () => save(false));
+    expect(slider).toHaveAttribute("aria-valuetext", "4 stars");
   });
 
   it("doesn't preview when disabled", () => {

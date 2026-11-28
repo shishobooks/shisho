@@ -23,7 +23,10 @@ import {
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { UnsavedChangesDialog } from "@/components/ui/unsaved-changes-dialog";
-import { DEFAULT_GALLERY_SIZE } from "@/constants/gallerySize";
+import {
+  DEFAULT_GALLERY_SIZE,
+  GALLERY_SIZE_LABELS,
+} from "@/constants/gallerySize";
 import { useDeliveryRules } from "@/hooks/queries/delivery";
 import { useNavLibraries } from "@/hooks/queries/libraries";
 import {
@@ -35,8 +38,9 @@ import { usePageTitle } from "@/hooks/usePageTitle";
 import { useUnsavedChanges } from "@/hooks/useUnsavedChanges";
 import { toastRequestError } from "@/libraries/api";
 import { cn } from "@/libraries/utils";
-import type { GallerySize } from "@/types";
+import type { GallerySize, UserSettingsPayload } from "@/types";
 import { DELIVERY_RULES_SECTION_ID } from "@/utils/delivery";
+import { startSaveConfirmation } from "@/utils/saveToast";
 import { timeZoneOptions } from "@/utils/timeZone";
 
 interface ThemeOptionProps {
@@ -74,6 +78,7 @@ const ThemeOption = ({
 // The Select value standing for "no default library", since Radix Select
 // reserves the empty string.
 const FIRST_LIBRARY = "first";
+const SETTING_SAVED_TOAST_ID = "preference-saved";
 
 const Preferences = () => {
   const { demoMode, user } = useAuth();
@@ -104,15 +109,32 @@ const PreferencesPage = () => {
     ? String(defaultLibraryId)
     : FIRST_LIBRARY;
 
+  // These settings save as they change, with no Save button, so each save
+  // confirms itself. The toasts share an id so a run of quick changes shows
+  // one toast for the latest save instead of a stack.
+  // Each save awaits its own result: `mutate`'s per-call callbacks only fire
+  // for the latest call, so a save that fails while another is pending would
+  // go unreported.
+  const saveSetting = async (
+    payload: UserSettingsPayload,
+    success: string,
+    failure: string,
+  ) => {
+    const confirm = startSaveConfirmation(SETTING_SAVED_TOAST_ID);
+    try {
+      await updateUserSettings.mutateAsync(payload);
+      confirm(success);
+    } catch (error) {
+      toastRequestError(error, failure);
+    }
+  };
+
   const handleDefaultLibraryChange = (value: string) => {
-    updateUserSettings.mutate(
-      {
-        default_library_id: value === FIRST_LIBRARY ? null : Number(value),
-      },
-      {
-        onError: (error) =>
-          toastRequestError(error, "Failed to update default library"),
-      },
+    const library = libraries.find((l) => String(l.id) === value);
+    saveSetting(
+      { default_library_id: library ? library.id : null },
+      `Default library set to ${library ? library.name : "First library"}`,
+      "Failed to update default library",
     );
   };
 
@@ -146,22 +168,18 @@ const PreferencesPage = () => {
   const timeZone = userSettingsQuery.data?.time_zone ?? undefined;
   const timeZones = useMemo(() => timeZoneOptions(timeZone), [timeZone]);
   const handleTimeZoneChange = (zone: string) => {
-    updateUserSettings.mutate(
+    saveSetting(
       { time_zone: zone },
-      {
-        onError: (error) =>
-          toastRequestError(error, "Failed to update time zone"),
-      },
+      `Time zone set to ${zone}`,
+      "Failed to update time zone",
     );
   };
 
   const handleGallerySizeChange = (next: GallerySize) => {
-    updateUserSettings.mutate(
+    saveSetting(
       { gallery_size: next },
-      {
-        onError: (error) =>
-          toastRequestError(error, "Failed to update gallery size"),
-      },
+      `Gallery cover size set to ${GALLERY_SIZE_LABELS[next]}`,
+      "Failed to update gallery size",
     );
   };
 
@@ -283,15 +301,10 @@ const PreferencesPage = () => {
                 disabled={!userSettingsQuery.data}
                 id="hide-chrome-setting"
                 onCheckedChange={(checked) =>
-                  updateUserSettings.mutate(
+                  saveSetting(
                     { viewer_hide_chrome: checked },
-                    {
-                      onError: (error) =>
-                        toastRequestError(
-                          error,
-                          "Failed to save reader settings",
-                        ),
-                    },
+                    `Auto-hide controls turned ${checked ? "on" : "off"}`,
+                    "Failed to save reader settings",
                   )
                 }
               />

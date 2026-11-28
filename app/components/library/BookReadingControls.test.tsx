@@ -1,7 +1,15 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
+import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { API } from "@/libraries/api";
@@ -537,6 +545,110 @@ describe("BookReadingControls", () => {
       { rating: 3.75 },
       null,
     );
+  });
+
+  it("confirms a saved rating", async () => {
+    const success = vi.spyOn(toast, "success");
+    const request = renderControls(reading({ rating: 3.5 }));
+    const slider = await screen.findByRole("slider", { name: "Rating" });
+    request.mockResolvedValue(reading({ rating: 3.75 }));
+    slider.focus();
+    await user().keyboard("{ArrowRight}");
+    await waitFor(() =>
+      expect(success).toHaveBeenCalledWith(
+        "Rated 3.75 stars",
+        expect.anything(),
+      ),
+    );
+  });
+
+  it("confirms a cleared rating", async () => {
+    const success = vi.spyOn(toast, "success");
+    const request = renderControls(reading({ rating: 3.75 }));
+    await screen.findByRole("slider", { name: "Rating" });
+    request.mockResolvedValue(reading());
+    await user().click(screen.getByRole("button", { name: "Clear rating" }));
+    await waitFor(() =>
+      expect(success).toHaveBeenCalledWith("Rating cleared", expect.anything()),
+    );
+  });
+
+  it("confirms only the latest of two quick ratings", async () => {
+    const success = vi.spyOn(toast, "success");
+    const request = renderControls(reading({ rating: 3.5 }));
+    const slider = await screen.findByRole("slider", { name: "Rating" });
+    const saves: ((record: BookReadingResponse) => void)[] = [];
+    request.mockImplementation(
+      () => new Promise((resolve) => saves.push(resolve as never)),
+    );
+    slider.focus();
+    await user().keyboard("{ArrowRight}{ArrowRight}");
+    expect(saves).toHaveLength(2);
+
+    // The newer save answers first; the older one's answer is stale.
+    saves[1](reading({ rating: 4 }));
+    await waitFor(() =>
+      expect(success).toHaveBeenCalledWith("Rated 4 stars", expect.anything()),
+    );
+    saves[0](reading({ rating: 3.75 }));
+    await act(async () => {});
+    expect(success).not.toHaveBeenCalledWith(
+      "Rated 3.75 stars",
+      expect.anything(),
+    );
+  });
+
+  it("doesn't let a book left behind replace the next book's confirmation", async () => {
+    const success = vi.spyOn(toast, "success");
+    const request = renderControls(reading({ rating: 3 }));
+    const first = await screen.findByRole("slider", { name: "Rating" });
+    let finishFirst: (record: BookReadingResponse) => void = () => {};
+    request.mockImplementationOnce(
+      () => new Promise((resolve) => (finishFirst = resolve as never)),
+    );
+    first.focus();
+    await user().keyboard("{ArrowRight}");
+
+    // Leave for another book and rate it while the first save is pending.
+    cleanup();
+    request.mockResolvedValue(reading({ book_id: 7, rating: 4 }));
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter>
+          <BookReadingControls bookId={7} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    const second = await screen.findByRole("slider", { name: "Rating" });
+    request.mockResolvedValue(reading({ rating: 4.25 }));
+    second.focus();
+    await user().keyboard("{ArrowRight}");
+    await waitFor(() =>
+      expect(success).toHaveBeenCalledWith(
+        "Rated 4.25 stars",
+        expect.anything(),
+      ),
+    );
+
+    await act(async () => finishFirst(reading({ rating: 3.25 })));
+    expect(success).not.toHaveBeenCalledWith(
+      "Rated 3.25 stars",
+      expect.anything(),
+    );
+  });
+
+  it("reports a failed rating save without confirming it", async () => {
+    const success = vi.spyOn(toast, "success");
+    const error = vi.spyOn(toast, "error");
+    const request = renderControls(reading({ rating: 3.5 }));
+    const slider = await screen.findByRole("slider", { name: "Rating" });
+    request.mockRejectedValue(new Error("boom"));
+    slider.focus();
+    await user().keyboard("{ArrowRight}");
+    await waitFor(() => expect(error).toHaveBeenCalled());
+    expect(success).not.toHaveBeenCalled();
+    // The stars show what's saved, not the rating that failed.
+    expect(slider).toHaveAttribute("aria-valuetext", "3.5 stars");
   });
 
   it("renders disabled in Demo Mode, with the demo's explanation", async () => {

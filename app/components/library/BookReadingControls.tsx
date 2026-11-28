@@ -26,12 +26,16 @@ import {
 import { useAuth } from "@/hooks/useAuth";
 import { DEMO_MODE_MESSAGE, toastRequestError } from "@/libraries/api";
 import type { ReadingStatus } from "@/types";
+import { formatCount } from "@/utils/format";
 import {
   canQueueToRead,
   readingStatusLabel,
   readingTransitions,
   type ReadingTransition,
 } from "@/utils/readingStatus";
+import { startSaveConfirmation } from "@/utils/saveToast";
+
+const RATING_SAVED_TOAST_ID = "book-rating-saved";
 
 const transitionLabel = (
   transition: ReadingTransition,
@@ -168,10 +172,20 @@ const BookReadingControls = ({ bookId }: BookReadingControlsProps) => {
   );
 
   const handleRating = async (stars: number | null) => {
+    // A rating saves as it's set, so it confirms itself. One toast, so a run
+    // of arrow-key steps shows only the latest.
+    const confirm = startSaveConfirmation(RATING_SAVED_TOAST_ID);
     try {
       await ratingMutation.mutateAsync({ bookId, payload: { rating: stars } });
+      confirm(
+        stars === null
+          ? "Rating cleared"
+          : `Rated ${formatCount(stars, "star")}`,
+      );
+      return true;
     } catch (error) {
       toastRequestError(error, "Failed to save rating");
+      return false;
     }
   };
 
