@@ -22,7 +22,7 @@ struct CurrentlyReadingView: View {
             .miniPlayerClearance()
         }
         .background(Theme.background)
-        .refreshable { await model.syncNow() }
+        .refreshable { await model.refresh() }
         .navigationTitle("Currently Reading")
         .navigationBarTitleDisplayMode(.inline)
         .observing(model.session?.store, id: model.session?.account.id ?? "", into: $items) { db in
@@ -97,7 +97,7 @@ struct ToReadView: View {
             }
         }
         .background(Theme.background)
-        .refreshable { await model.syncNow() }
+        .refreshable { await model.refresh() }
         .navigationTitle("To Read")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -204,7 +204,7 @@ struct ReadingHistoryView: View {
             }
         }
         .background(Theme.background)
-        .refreshable { await model.syncNow() }
+        .refreshable { await model.refresh() }
         .navigationTitle("Reading History")
         .navigationBarTitleDisplayMode(.inline)
         .alert(String(localized: "Delete this Read-through?"), isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),

@@ -13,4 +13,4 @@ This image pipeline is one of two page sources for the app's single native pager
 
 - **PDF text selection and search aren't part of the pager.** If they are wanted later, they come from the PDF's own text layer drawn over the page image, not from switching viewers.
 - **A PDF's outline is the table of contents**, through Shisho's chapters for the File (ADR 0022).
-- **Page order comes from the server.** A CBZ's page numbers are positions in the order Shisho chooses: which entries count as pages, sorted naturally. The server sends that list with the File, so the apps never sort pages themselves, and a page number means the same page to the web reader, both apps, chapters, and covers.
+- **Page order comes from the server.** A CBZ's page numbers are positions in the order Shisho chooses: which entries count as pages, sorted naturally. The server sends that list for each CBZ an app downloads, so the apps never sort pages themselves, and a page number means the same page to the web reader, both apps, chapters, and covers.

@@ -130,19 +130,29 @@ final class APIClient: Sendable {
     /// The changes after cursor. expiredThrough is the last page's, so the
     /// server can tell a cursor that missed expired deletions from one that
     /// was downloading from the start when they expired.
-    func changes(cursor: Int, expiredThrough: Int, limit: Int = 500) async throws -> FeedPage {
-        let body = try await data("mobile/changes", query: [
+    /// withoutPages leaves CBZs' pages out, for a server listing
+    /// `page_lists`, where PageLists fetches them for the Files downloaded.
+    func changes(cursor: Int, expiredThrough: Int, limit: Int = 500, withoutPages: Bool = false) async throws -> FeedPage {
+        var query = [
             URLQueryItem(name: "cursor", value: String(cursor)),
             URLQueryItem(name: "expired_through", value: String(expiredThrough)),
             URLQueryItem(name: "limit", value: String(limit)),
-        ])
+        ]
+        if withoutPages {
+            query.append(URLQueryItem(name: "without_pages", value: "true"))
+        }
+        let body = try await data("mobile/changes", query: query)
         return FeedPage(response: try APIClient.feedPage(body), access: APIClient.feedAccess(body))
     }
 
     /// One page of a Library's or List's whole fetch, for one the user just
-    /// gained access to.
-    func scopedChanges(libraryID: Int? = nil, listID: Int? = nil, cursor: Int, limit: Int = 500) async throws -> FeedPage {
+    /// gained access to. withoutPages is as for `changes`.
+    func scopedChanges(libraryID: Int? = nil, listID: Int? = nil, cursor: Int, limit: Int = 500,
+                       withoutPages: Bool = false) async throws -> FeedPage {
         var query = [URLQueryItem(name: "cursor", value: String(cursor)), URLQueryItem(name: "limit", value: String(limit))]
+        if withoutPages {
+            query.append(URLQueryItem(name: "without_pages", value: "true"))
+        }
         if let libraryID {
             query.append(URLQueryItem(name: "library_id", value: String(libraryID)))
         }
@@ -246,6 +256,20 @@ final class APIClient: Sendable {
               let response = try? makeShishoDecoder().decode(Shishoapp.JournalResponse.self, from: data)
         else { throw APIError.serverPredatesApp }
         return response
+    }
+
+    /// A CBZ's pages, the names of its archive entries in the server's
+    /// order (ADR 0025), from a server listing `page_lists`. An answer
+    /// without them, from something other than Shisho, is an error. It
+    /// waits less than other requests, as opening a downloaded CBZ waits on
+    /// it.
+    func pageList(fileID: Int) async throws -> [String] {
+        let body = try await data("mobile/files/\(fileID)/pages", timeout: 10)
+        struct Shape: Decodable { let pages: [String] }
+        guard (try? JSONDecoder().decode(Shape.self, from: body)) != nil,
+              let response = try? makeShishoDecoder().decode(Shishoapp.PageList.self, from: body)
+        else { throw APIError.serverPredatesApp }
+        return response.pages
     }
 
     /// The user's Reading Stats for year, or all time. A response without

@@ -110,6 +110,32 @@ struct Touched {
 extension CatalogStore {
     // MARK: - Schema
 
+    /// What the sync keeps since the first release: the Library the user
+    /// opens on, as each feed page says, which a new account opens on too
+    /// and whose saved sort All Libraries takes; whether the download from
+    /// the start under way is the account's first copy, and whether one
+    /// finished that the Library tab hasn't opened for yet
+    /// (`takeFirstCopyFinished`); and whether the feed was asked to leave
+    /// CBZs' pages out (`feedPagesLeftOut`).
+    static func extendSyncState(_ db: Database) throws {
+        try db.alter(table: "sync_state") { t in
+            t.add(column: "default_library_id", .integer)
+            t.add(column: "first_copy", .boolean).notNull().defaults(to: false)
+            t.add(column: "first_copy_finished", .boolean).notNull().defaults(to: false)
+            t.add(column: "pages_left_out", .boolean).notNull().defaults(to: false)
+        }
+        // A first copy still downloading from before, the account's first
+        // generation, goes on as one.
+        try db.execute(sql: "UPDATE sync_state SET first_copy = 1 WHERE starting_over = 1 AND generation <= 1")
+    }
+
+    /// The user's default Library, when the copy has it.
+    static func defaultLibrary(_ db: Database) throws -> Int? {
+        try Int.fetchOne(db, sql: """
+            SELECT l.id FROM sync_state s JOIN libraries l ON l.id = s.default_library_id WHERE s.id = 1
+            """)
+    }
+
     /// The catalog as the feed sends it: where the sync is, Libraries,
     /// Books and their Files, chapters, and people, Series, Persons, Genres,
     /// Tags, and Publishers, the server's place in each File, what the user

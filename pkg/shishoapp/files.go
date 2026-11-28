@@ -2,6 +2,7 @@ package shishoapp
 
 import (
 	"database/sql"
+	"net/http"
 	"strconv"
 
 	"github.com/labstack/echo/v4"
@@ -136,6 +137,22 @@ func (h *handler) page(c echo.Context) error {
 		return errcodes.ValidationError(covers.InvalidThumbnailSizeMessage)
 	}
 	return h.opts.Pages.Serve(c, file, page)
+}
+
+// pageList answers a CBZ's pages, read from its archive with no database
+// connection held, since that can take a while on a slow disk.
+func (h *handler) pageList(c echo.Context) error {
+	file, err := h.requireFile(c, false)
+	if err != nil {
+		return err
+	}
+	pages := []string{}
+	if file.FileType == models.FileTypeCBZ {
+		if pages, err = readCBZPages(h.cbzOpener(), file.Filepath); err != nil {
+			return errors.WithStack(err)
+		}
+	}
+	return errors.WithStack(c.JSON(http.StatusOK, PageList{Pages: pages}))
 }
 
 // download serves an Original File as it sits in the library (ADR 0022),

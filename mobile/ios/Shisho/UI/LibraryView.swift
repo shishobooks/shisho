@@ -18,6 +18,11 @@ struct LibraryView: View {
     @State private var savedSort: String?
     @State private var showingFilters = false
     @State private var showingSort = false
+    /// The account's first copy of the library is still downloading.
+    @State private var firstCopy: Bool?
+
+    /// The grid waits for the first copy while its download runs.
+    private var holding: Bool { FirstDownloadHold.holds(firstCopy: firstCopy, syncing: model.isSyncing) }
 
     private var libraryID: Int? {
         model.libraryID == 0 ? nil : model.libraryID
@@ -56,7 +61,10 @@ struct LibraryView: View {
                         AppNotices()
                             .padding(.horizontal, GridLayout.margin)
                             .padding(.top, 4)
-                        if let books {
+                        if holding {
+                            FirstDownloadNotice()
+                                .accessibilityIdentifier("library.firstDownload")
+                        } else if let books {
                             sectionHeader(count: books.count)
                                 .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("libraryContent")).minY } action: {
                                     headingTop = $0
@@ -93,7 +101,7 @@ struct LibraryView: View {
                 }
             }
             .background(Theme.background)
-            .refreshable { await model.syncNow() }
+            .refreshable { await model.refresh() }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 // Once the Library's heading, under its picker and browse
@@ -106,9 +114,14 @@ struct LibraryView: View {
         .tint(Theme.primary)
         .gallerySheets(showingFilters: $showingFilters, showingSort: $showingSort, sort: sort)
         .observing(model.session?.store, id: BooksQuery(account: model.session?.account.id ?? "", libraryID: model.libraryID,
-                                                         filter: model.filter, sort: model.sortSpec),
-                   into: $books) { [libraryID, filter = model.filter, sort = model.sortSpec] db in
-            try CatalogStore.books(db, libraryID: libraryID, filter: filter, sort: sort)
+                                                         filter: model.filter, sort: model.sortSpec, holding: holding),
+                   into: $books) { [libraryID, filter = model.filter, sort = model.sortSpec, holding] db in
+            // Holding reads nothing, so pages landing don't sort the whole
+            // library again each time.
+            holding ? [] : try CatalogStore.books(db, libraryID: libraryID, filter: filter, sort: sort)
+        }
+        .observing(model.session?.store, id: model.session?.account.id ?? "", into: $firstCopy) { db in
+            try CatalogStore.downloadingFirstCopy(db)
         }
         .observing(model.session?.store, id: "\(model.session?.account.id ?? "")-\(model.libraryID)", into: $savedSort) {
             [libraryID] db in
@@ -156,15 +169,15 @@ struct LibraryView: View {
         .padding(.bottom, 14)
     }
 
-    private var emptyState: some View {
-        VStack(spacing: 10) {
-            if model.isSyncing {
-                ProgressView()
-                    .controlSize(.large)
-                Text("Downloading your library…")
-                    .font(.geist(.subheadline))
-                    .foregroundStyle(Theme.mutedForeground)
-            } else {
+    @ViewBuilder private var emptyState: some View {
+        if model.downloadProgress != nil {
+            // The banner above says how far the download has got.
+            EmptyView()
+        } else if model.isSyncing {
+            SyncingNotice()
+                .accessibilityIdentifier("library.empty")
+        } else {
+            VStack(spacing: 10) {
                 Icon(.library, size: 44, relativeTo: nil)
                     .foregroundStyle(Theme.primary)
                     .padding(.bottom, 4)
@@ -175,12 +188,12 @@ struct LibraryView: View {
                     .foregroundStyle(Theme.mutedForeground)
                     .multilineTextAlignment(.center)
             }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 56)
+            .padding(.horizontal, 32)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("library.empty")
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 56)
-        .padding(.horizontal, 32)
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("library.empty")
     }
 }
 
@@ -481,4 +494,5 @@ private struct BooksQuery: Equatable {
     let libraryID: Int
     let filter: LibraryFilter
     let sort: String?
+    let holding: Bool
 }

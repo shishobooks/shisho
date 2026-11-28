@@ -1,15 +1,12 @@
 package shishoapp
 
 import (
-	"archive/zip"
 	"context"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/pkg/errors"
-	"github.com/robinjoseph08/golib/logger"
-	"github.com/shishobooks/shisho/pkg/cbz"
 	"github.com/shishobooks/shisho/pkg/changefeed"
 	"github.com/shishobooks/shisho/pkg/covers"
 	"github.com/shishobooks/shisho/pkg/models"
@@ -21,7 +18,7 @@ import (
 // reading each record as it is now in tx, the snapshot the entries came
 // from. A record the entry doesn't mark deleted always exists in that
 // snapshot, since its delete would have moved its entry.
-func buildEntries(ctx context.Context, tx bun.IDB, user *models.User, entries []*changefeed.Entry) ([]FeedEntry, error) {
+func buildEntries(ctx context.Context, tx bun.IDB, user *models.User, entries []*changefeed.Entry, pages *pageLists) ([]FeedEntry, error) {
 	userID := user.ID
 	ids := map[string][]int{}
 	for _, entry := range entries {
@@ -31,7 +28,7 @@ func buildEntries(ctx context.Context, tx bun.IDB, user *models.User, entries []
 	}
 	bookIDs, libraryIDs := ids[changefeed.KindBook], ids[changefeed.KindLibrary]
 	positionFileIDs, readThroughIDs := ids[changefeed.KindReadingPosition], ids[changefeed.KindReadThrough]
-	books, err := loadBooks(ctx, tx, bookIDs)
+	books, err := loadBooks(ctx, tx, bookIDs, pages)
 	if err != nil {
 		return nil, err
 	}
@@ -82,7 +79,7 @@ func buildEntries(ctx context.Context, tx bun.IDB, user *models.User, entries []
 
 	out := make([]FeedEntry, 0, len(entries))
 	for _, entry := range entries {
-		item := FeedEntry{Kind: entry.Kind, ID: entry.RecordID, Deleted: entry.Deleted}
+		item := FeedEntry{Kind: entry.Kind, ID: entry.RecordID, Deleted: entry.Deleted, seq: entry.Seq}
 		if entry.LibraryID != nil {
 			item.LibraryID = *entry.LibraryID
 		}
@@ -170,7 +167,7 @@ func tagNamespaces(library *models.Library) []string {
 	return []string(library.TagNamespaces)
 }
 
-func loadBooks(ctx context.Context, tx bun.IDB, ids []int) (map[int]*FeedBook, error) {
+func loadBooks(ctx context.Context, tx bun.IDB, ids []int, pages *pageLists) (map[int]*FeedBook, error) {
 	out := map[int]*FeedBook{}
 	if len(ids) == 0 {
 		return out, nil
@@ -208,19 +205,18 @@ func loadBooks(ctx context.Context, tx bun.IDB, ids []int) (map[int]*FeedBook, e
 		return nil, errors.WithStack(err)
 	}
 	for _, book := range books {
-		// Reading a CBZ's pages opens its archive, so a sync the app gave
-		// up on stops here.
+		// A sync the app gave up on stops here.
 		if err := ctx.Err(); err != nil {
 			return nil, errors.WithStack(err)
 		}
-		out[book.ID] = bookDocument(ctx, book)
+		out[book.ID] = bookDocument(book, pages)
 	}
 	return out, nil
 }
 
 // bookDocument is book as the app keeps it. The triggers move a Book's
 // entry when anything read here changes.
-func bookDocument(ctx context.Context, book *models.Book) *FeedBook {
+func bookDocument(book *models.Book, pages *pageLists) *FeedBook {
 	doc := &FeedBook{
 		ID:          book.ID,
 		LibraryID:   book.LibraryID,
@@ -302,7 +298,7 @@ func bookDocument(ctx context.Context, book *models.Book) *FeedBook {
 			Filepath:                 file.Filepath,
 			FileModifiedAt:           utcPointer(file.FileModifiedAt),
 			CreatedAt:                file.CreatedAt.UTC(),
-			Pages:                    filePages(ctx, file),
+			Pages:                    pages.later(file),
 			CoverVersion:             fileCoverVersion(file),
 			Narrators:                narrators,
 			Chapters:                 chapterDocuments(file.Chapters),
@@ -517,27 +513,6 @@ func compareNames(a, b string) int {
 		return c
 	}
 	return strings.Compare(a, b)
-}
-
-// filePages is a CBZ's pages in the server's order (ADR 0025), or none for
-// any other File Type or a CBZ that can't be read.
-func filePages(ctx context.Context, file *models.File) []string {
-	pages := []string{}
-	if file.FileType != models.FileTypeCBZ {
-		return pages
-	}
-	archive, err := zip.OpenReader(file.Filepath)
-	if err != nil {
-		// The Book goes out without them; the app reads pages from the file
-		// it downloads, and gets them when the File next changes.
-		logger.FromContext(ctx).Warn("CBZ pages not read for the Shisho app", logger.Data{"file_id": file.ID, "error": err.Error()})
-		return pages
-	}
-	defer archive.Close()
-	for _, page := range cbz.PageImages(&archive.Reader) {
-		pages = append(pages, page.Name)
-	}
-	return pages
 }
 
 // aliasNames reads the aliases of the ids in table, keyed by parent id, in

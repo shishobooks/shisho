@@ -475,6 +475,9 @@
     "Books added to this List appear here." : {
 
     },
+    "Books appear here once the download finishes." : {
+
+    },
     "Books finished" : {
 
     },
@@ -788,6 +791,9 @@
 
     },
     "Downloading the book" : {
+
+    },
+    "Downloading your library" : {
 
     },
     "Downloading your library…" : {
@@ -2332,6 +2338,9 @@
 
     },
     "Your current Read-through of this book is deleted from your reading history, and this can't be undone. The reading time recorded during it still counts toward your Reading Stats, and every file keeps its place. While the book is Reference, opening it never starts or finishes a Read-through." : {
+
+    },
+    "Your library is on its way" : {
 
     },
     "Your library, in your pocket." : {

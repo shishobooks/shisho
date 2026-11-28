@@ -20,12 +20,21 @@ final class SyncEngine: Sendable {
     /// Years of Reading Stats a screen asked for that have no copy yet,
     /// fetched with the next sync's.
     private let wantedYears = OSAllocatedUnfairLock<Set<Int>>(initialState: [])
+    /// Told how far a pull longer than a page has got after each page, and
+    /// nil when it ends. Awaited, so what it's told arrives in order.
+    private let onProgress: @MainActor @Sendable (FeedProgress?) -> Void
+    /// Fetches the pages of downloaded CBZs, which the feed leaves out for
+    /// a server that lists them apart.
+    private let pageLists: PageLists?
 
-    init(client: APIClient, store: CatalogStore, deviceID: String = "", capabilities: @escaping @Sendable () -> [String] = { [] }) {
+    init(client: APIClient, store: CatalogStore, deviceID: String = "", capabilities: @escaping @Sendable () -> [String] = { [] },
+         pageLists: PageLists? = nil, onProgress: @escaping @MainActor @Sendable (FeedProgress?) -> Void = { _ in }) {
         self.client = client
         self.store = store
         self.deviceID = deviceID
         self.capabilities = capabilities
+        self.pageLists = pageLists
+        self.onProgress = onProgress
     }
 
     /// Syncs until the feed has nothing more, sends the journal, then syncs
@@ -54,6 +63,9 @@ final class SyncEngine: Sendable {
         if pending > 0 {
             try await pullFeedAndConfirm()
         }
+        // Downloaded CBZs the feed left the pages out of, or whose File was
+        // replaced. One that fails is tried again next sync.
+        await pageLists?.fetchMissing()
         // Stats that fail to come keep the copy, which still counts this
         // device's reading on top; the rest of the sync stands.
         do {
@@ -181,11 +193,15 @@ final class SyncEngine: Sendable {
     /// the copy on first and this one stopped.
     @discardableResult
     private func pullFeed() async throws -> Bool {
+        let withoutPages = pageLists?.offered == true
+        try store.feedPagesLeftOut(withoutPages)
         try store.startOverIfNeeded()
         var restarts = 0
+        var progress = FeedProgressCounter()
         while true {
             let state = try store.syncState()
-            let fetched = try await client.changes(cursor: state.cursor, expiredThrough: state.expiredThrough)
+            let fetched = try await client.changes(cursor: state.cursor, expiredThrough: state.expiredThrough,
+                                                   withoutPages: withoutPages)
             let page = fetched.response
             if page.startOver {
                 restarts += 1
@@ -195,14 +211,17 @@ final class SyncEngine: Sendable {
                     throw APIError.server(status: 0, message: String(localized: "The server kept asking to download the library again. Try syncing later."))
                 }
                 try store.startOverIfNeeded(serverSaidSo: true, at: state.cursor)
+                progress.startOver()
                 continue
             }
             // Another sync moved the copy on while this one waited, so this
             // one's answer is stale.
             try Task.checkCancellation()
             guard try store.apply(page, after: state.cursor, ownDeviceID: deviceID, access: fetched.access) else {
+                await onProgress(nil)
                 return false
             }
+            await onProgress(progress.page(entries: page.entries.count, remaining: page.remaining, hasMore: page.hasMore))
             // Every page's access counts: a Library lost and gained again
             // between two pages had its records skipped meanwhile.
             if let access = fetched.access {
@@ -210,7 +229,7 @@ final class SyncEngine: Sendable {
             }
             if !page.hasMore {
                 if fetched.access != nil {
-                    try await fetchGained()
+                    try await fetchGained(withoutPages: withoutPages)
                 }
                 return true
             }
@@ -224,7 +243,9 @@ final class SyncEngine: Sendable {
     /// Each answer says what the user can access too, so a change seen
     /// meanwhile, such as a Library lost and gained again while a List was
     /// fetched, queues what it affects for another round.
-    private func fetchGained() async throws {
+    /// withoutPages is what the pull recorded asking the feed
+    /// (`feedPagesLeftOut`), so a rollback finds every page left out.
+    private func fetchGained(withoutPages: Bool) async throws {
         for _ in 0..<3 {
             let pending = try store.pendingAccess()
             guard !pending.libraries.isEmpty || !pending.lists.isEmpty else { return }
@@ -233,7 +254,8 @@ final class SyncEngine: Sendable {
                 while true {
                     let fetched: APIClient.FeedPage
                     do {
-                        fetched = try await client.scopedChanges(libraryID: library.id, cursor: cursor)
+                        fetched = try await client.scopedChanges(libraryID: library.id, cursor: cursor,
+                                                                 withoutPages: withoutPages)
                     } catch APIError.server(let status, _) where status == 404 {
                         // Lost again since; the next page's access drops it.
                         break

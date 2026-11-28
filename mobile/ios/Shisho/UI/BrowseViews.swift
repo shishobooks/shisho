@@ -147,7 +147,7 @@ struct ResourceListView: View {
         .searchable(text: $filter, isPresented: model.searchActive(on: tab), prompt: searchPrompt)
         .navigationTitle(kind.title)
         .navigationBarTitleDisplayMode(.inline)
-        .refreshable { await model.syncNow() }
+        .refreshable { await model.refresh() }
         .observing(model.session?.store, id: "\(model.session?.account.id ?? "")-\(kind)-\(model.libraryID)", into: $items) { [kind, libraryID = model.libraryID == 0 ? nil : model.libraryID] db in
             try CatalogStore.resources(db, kind: kind, libraryID: libraryID)
         }
@@ -224,7 +224,7 @@ struct ResourceView: View {
             .miniPlayerClearance()
         }
         .background(Theme.background)
-        .refreshable { await model.syncNow() }
+        .refreshable { await model.refresh() }
         .navigationTitle(name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

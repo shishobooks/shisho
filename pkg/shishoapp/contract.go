@@ -74,8 +74,13 @@ const (
 // type in types.go. A journal event type added later is a capability (ADR
 // 0024).
 var capabilities = map[int][]string{
-	1: {},
+	1: {CapabilityPageLists},
 }
+
+// CapabilityPageLists offers each CBZ's pages on their own (PageList), and a
+// feed that leaves them out (FeedQuery.WithoutPages), so a library of
+// comics syncs without the server opening every archive in it.
+const CapabilityPageLists = "page_lists"
 
 // Contract is the range of app protocols this server accepts and what it
 // offers each. Development servers can narrow the range to try the

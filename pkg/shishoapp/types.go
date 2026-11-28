@@ -70,6 +70,10 @@ type AppUser struct {
 // applied, or 0 for everything.
 type FeedQuery struct {
 	Cursor int64 `query:"cursor" json:"cursor" validate:"min=0"`
+	// WithoutPages leaves each CBZ's pages out of its File, so the feed
+	// opens no archives, for an app that asks for them with PageList when
+	// it downloads the File. Sent only to a server listing CapabilityPageLists.
+	WithoutPages bool `query:"without_pages" json:"without_pages,omitempty"`
 	// Limit is the most entries one page holds.
 	Limit int `query:"limit" json:"limit,omitempty" validate:"omitempty,min=1,max=1000"`
 	// ExpiredThrough is the last page's ExpiredThrough, or 0 from the start.
@@ -117,6 +121,14 @@ type FeedResponse struct {
 	Cursor int64 `json:"cursor"`
 	// HasMore says to ask again straight away.
 	HasMore bool `json:"has_more"`
+	// Remaining is how many entries the user can see after Cursor, so the
+	// app can show how far a long download has got. Null for a Library's
+	// or List's whole fetch, and from a server before it was sent.
+	Remaining *int `json:"remaining"`
+	// DefaultLibraryID is the Library the user opens on, as the web does,
+	// answered outside the cursor. Null when they have none they can
+	// access, and from a server before it was sent.
+	DefaultLibraryID *int `json:"default_library_id"`
 	// StartOver says the cursor is too old: deletions since it have
 	// expired, so the app syncs again from 0 and drops what that doesn't
 	// send.
@@ -168,6 +180,17 @@ type FeedEntry struct {
 	UserBook        *FeedUserBook        `json:"user_book,omitempty"`
 	List            *FeedList            `json:"list,omitempty"`
 	Bookmark        *FeedBookmark        `json:"bookmark,omitempty"`
+
+	// seq is the entry's place in the change log, where a page that ends
+	// early after it puts its cursor.
+	seq int64
+}
+
+// PageList is a CBZ's pages, the names of its archive entries in the
+// server's order (ADR 0025), for the app to read the copy it downloads.
+// Another File Type has none.
+type PageList struct {
+	Pages []string `json:"pages"`
 }
 
 // FeedLibrary is a Library the user can access.
@@ -306,7 +329,8 @@ type FeedFile struct {
 	// Pages is a CBZ's pages, as the names of its archive entries in the
 	// order the server counts and sorts them (ADR 0025), so a page number
 	// means the same page everywhere. It's empty for every other File
-	// Type, and for a CBZ the server couldn't read.
+	// Type, for a CBZ the server couldn't read, and in a feed asked for
+	// WithoutPages.
 	Pages []string `json:"pages"`
 }
 

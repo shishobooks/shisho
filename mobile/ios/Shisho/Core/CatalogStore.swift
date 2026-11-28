@@ -156,6 +156,10 @@ final class CatalogStore: Sendable {
             try CatalogStore.createReadingRecord(db)
             try CatalogStore.createReadingCalendar(db)
         }
+        migrator.registerMigration("v2") { db in
+            try CatalogStore.extendSyncState(db)
+            try CatalogStore.createPageLists(db)
+        }
         return migrator
     }
 
@@ -176,6 +180,56 @@ final class CatalogStore: Sendable {
         )
     }
 
+    /// The account's first copy of the library is still downloading: a
+    /// download from the start that began with no Books on the device. Until
+    /// it ends, a screen has only part of the library, which shifts with
+    /// each page, while a download started over shows the copy before it.
+    static func downloadingFirstCopy(_ db: Database) throws -> Bool {
+        try Bool.fetchOne(db, sql: "SELECT starting_over AND first_copy FROM sync_state WHERE id = 1") ?? false
+    }
+
+    /// Whether the account's first copy finished since this was last asked,
+    /// which a sync interrupted after the feed's last page keeps for the
+    /// next. Asking clears it.
+    func takeFirstCopyFinished() throws -> Bool {
+        try pool.write { db in
+            let finished = try Bool.fetchOne(db, sql: "SELECT first_copy_finished FROM sync_state WHERE id = 1") ?? false
+            if finished {
+                try db.execute(sql: "UPDATE sync_state SET first_copy_finished = 0 WHERE id = 1")
+            }
+            return finished
+        }
+    }
+
+    /// Records whether the feed is asked to leave CBZs' pages out. Once it
+    /// was, a server that stops offering that, as one rolled back to an
+    /// older release, would never send the pages of the Books it already
+    /// sent, so the copy downloads again from the start with them.
+    func feedPagesLeftOut(_ leftOut: Bool) throws {
+        try pool.write { db in
+            let was = try Bool.fetchOne(db, sql: "SELECT pages_left_out FROM sync_state WHERE id = 1") ?? false
+            guard was != leftOut else { return }
+            let state = try CatalogStore.syncState(db)
+            if was, !(state.startingOver && state.cursor == 0) {
+                try CatalogStore.startOver(db)
+            }
+            try db.execute(sql: "UPDATE sync_state SET pages_left_out = ? WHERE id = 1", arguments: [leftOut])
+        }
+    }
+
+    /// Begins downloading the catalog from the start, noting whether it's
+    /// the first copy: one that begins with no Books on the device, or a
+    /// first copy started again partway.
+    private static func startOver(_ db: Database) throws {
+        try db.execute(
+            sql: """
+                UPDATE sync_state SET cursor = 0, generation = generation + 1, starting_over = 1, access_known = 0, feed_version = ?,
+                    first_copy = (starting_over AND first_copy) OR NOT EXISTS (SELECT 1 FROM books) WHERE id = 1
+                """,
+            arguments: [CatalogStore.feedVersion]
+        )
+    }
+
     /// Starts downloading the catalog again from the start when the server
     /// says the cursor is too old, or this version understands more of the
     /// feed than the copy was made with. The current copy stays on screen
@@ -192,10 +246,7 @@ final class CatalogStore: Sendable {
             // A copy made from the start that never got its first page is
             // still the one being made.
             if state.startingOver && state.cursor == 0 { return }
-            try db.execute(
-                sql: "UPDATE sync_state SET cursor = 0, generation = generation + 1, starting_over = 1, access_known = 0, feed_version = ? WHERE id = 1",
-                arguments: [CatalogStore.feedVersion]
-            )
+            try CatalogStore.startOver(db)
         }
     }
 
@@ -237,8 +288,8 @@ final class CatalogStore: Sendable {
             if touched.reading {
                 try CatalogStore.rebuildLayer(db)
             }
-            try db.execute(sql: "UPDATE sync_state SET cursor = ?, expired_through = ?, last_synced_at = ? WHERE id = 1",
-                           arguments: [page.cursor, page.expiredThrough, Date()])
+            try db.execute(sql: "UPDATE sync_state SET cursor = ?, expired_through = ?, last_synced_at = ?, default_library_id = ? WHERE id = 1",
+                           arguments: [page.cursor, page.expiredThrough, Date(), page.defaultLibraryId])
             if !page.hasMore {
                 try CatalogStore.dropBookmarksTheServerDeleted(in: db)
             }
@@ -271,7 +322,7 @@ final class CatalogStore: Sendable {
                     WHERE file_id NOT IN (SELECT file_id FROM reading_positions)
                         AND file_id NOT IN (SELECT file_id FROM journal WHERE type = 'reading_position' AND held_for IS NULL AND file_id IS NOT NULL)
                     """)
-                try db.execute(sql: "UPDATE sync_state SET starting_over = 0 WHERE id = 1")
+                try db.execute(sql: "UPDATE sync_state SET starting_over = 0, first_copy_finished = first_copy WHERE id = 1")
                 try CatalogStore.pruneSearch(in: db)
                 try CatalogStore.reindex(dropped, in: db)
                 try CatalogStore.rebuildLayer(db)

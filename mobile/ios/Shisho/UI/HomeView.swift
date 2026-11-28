@@ -14,6 +14,14 @@ struct HomeView: View {
     @State private var toRead: [BookSummary]?
     @State private var downloads: [Int: BookDownloads]?
     @State private var scrolledBy: CGFloat = 0
+    /// The account's first copy of the library is still downloading.
+    @State private var firstCopy: Bool?
+
+    /// The shelves wait for the first copy while its download runs, as the
+    /// Library's grid does.
+    private var holding: Bool { FirstDownloadHold.holds(firstCopy: firstCopy, syncing: model.isSyncing) }
+
+    private var observed: String { "\(model.session?.account.id ?? "")-\(holding)" }
 
     var body: some View {
         @Bindable var model = model
@@ -25,7 +33,17 @@ struct HomeView: View {
                             .id(ScrollTop.anchor)
                         AppNotices()
                             .padding(.horizontal, GridLayout.margin)
-                        if let current, let toRead, let reference, current.isEmpty, toRead.isEmpty, reference.isEmpty {
+                        switch HomeEmptyState(shelfCounts: [current?.count, reference?.count, toRead?.count], syncing: model.isSyncing,
+                                              holding: holding, progressShown: model.downloadProgress != nil) {
+                        case .shelves, .downloading:
+                            EmptyView()
+                        case .firstDownload:
+                            FirstDownloadNotice()
+                                .accessibilityIdentifier("home.firstDownload")
+                        case .syncing:
+                            SyncingNotice()
+                                .accessibilityIdentifier("home.syncing")
+                        case .nothingToPickUp:
                             EmptyNotice(title: String(localized: "Nothing to pick up yet"),
                                         message: String(localized: "Books you're reading and Books on To Read appear here."),
                                         icon: .bookOpen)
@@ -86,7 +104,7 @@ struct HomeView: View {
                 }
             }
             .background(Theme.background)
-            .refreshable { await model.syncNow() }
+            .refreshable { await model.refresh() }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 LogoToolbarItem(scrolledBy: scrolledBy)
@@ -94,18 +112,62 @@ struct HomeView: View {
             }
             .routeDestinations()
         }
-        .observing(model.session?.store, id: model.session?.account.id ?? "", into: $current) { db in
-            try CatalogStore.continueItems(db)
+        // Holding reads nothing, so pages landing don't run these again.
+        .observing(model.session?.store, id: observed, into: $current) { [holding] db in
+            holding ? [] : try CatalogStore.continueItems(db)
         }
-        .observing(model.session?.store, id: model.session?.account.id ?? "", into: $reference) { db in
-            try CatalogStore.recentReferenceItems(db)
+        .observing(model.session?.store, id: observed, into: $reference) { [holding] db in
+            holding ? [] : try CatalogStore.recentReferenceItems(db)
         }
-        .observing(model.session?.store, id: model.session?.account.id ?? "", into: $toRead) { db in
-            try CatalogStore.toReadBooks(db)
+        .observing(model.session?.store, id: observed, into: $toRead) { [holding] db in
+            holding ? [] : try CatalogStore.toReadBooks(db)
         }
-        .observing(model.session?.store, id: model.session?.account.id ?? "", into: $downloads) { db in
-            try CatalogStore.booksDownloads(db)
+        .observing(model.session?.store, id: observed, into: $downloads) { [holding] db in
+            holding ? [:] : try CatalogStore.booksDownloads(db)
         }
+        .observing(model.session?.store, id: model.session?.account.id ?? "", into: $firstCopy) { db in
+            try CatalogStore.downloadingFirstCopy(db)
+        }
+    }
+}
+
+/// What Home shows in place of its shelves when it has none.
+enum HomeEmptyState: Equatable {
+    /// A shelf to show, or the device's copy not read yet, so it can't
+    /// tell it's empty: nothing in their place.
+    case shelves
+    /// The shelves wait for the first copy (`FirstDownloadHold`).
+    case firstDownload
+    /// Empty while a sync runs, with no banner to say how far it has got.
+    case syncing
+    /// Empty while a long download runs, which the banner above shows.
+    case downloading
+    case nothingToPickUp
+
+    /// shelfCounts has each shelf's count, nil until it's been read.
+    /// progressShown says the download banner is up.
+    init(shelfCounts: [Int?], syncing: Bool, holding: Bool, progressShown: Bool) {
+        if holding {
+            self = .firstDownload
+        } else if shelfCounts.contains(where: { $0 != 0 }) {
+            self = .shelves
+        } else if syncing {
+            self = progressShown ? .downloading : .syncing
+        } else {
+            self = .nothingToPickUp
+        }
+    }
+}
+
+/// Whether Home and the Library wait for the account's first copy rather
+/// than show part of it: only while it downloads, as just after signing in.
+/// A part that shifts with every page, fetching covers for Books gone from
+/// the screen moments later, is worse than waiting. Offline, or once a sync
+/// fails, they show what has arrived.
+enum FirstDownloadHold {
+    /// firstCopy is `CatalogStore.downloadingFirstCopy`, nil until read.
+    static func holds(firstCopy: Bool?, syncing: Bool) -> Bool {
+        firstCopy == true && syncing
     }
 }
 

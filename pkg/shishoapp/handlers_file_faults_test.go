@@ -60,7 +60,7 @@ func TestFiles_FaultsAreServerErrors(t *testing.T) {
 	f.exec(`INSERT INTO files (id, library_id, book_id, filepath, file_type, filesize_bytes, page_count) VALUES (2, 1, 1, ?, 'cbz', 1, 2)`, comic)
 	f.addUser()
 	credential := f.signIn()
-	paths := []string{"/mobile/files/1/download", "/mobile/files/1/stream", "/mobile/files/1/share", "/mobile/files/2/pages/0?size=256"}
+	paths := []string{"/mobile/files/1/download", "/mobile/files/1/stream", "/mobile/files/1/share", "/mobile/files/2/pages/0?size=256", "/mobile/files/2/pages"}
 
 	if os.Geteuid() != 0 {
 		for _, file := range []string{audio, comic} {

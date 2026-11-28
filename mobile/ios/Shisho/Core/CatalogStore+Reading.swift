@@ -120,7 +120,7 @@ extension CatalogStore {
 
     static func readingFile(_ db: Database, fileID: Int) throws -> ReadingFile? {
         guard let row = try Row.fetchOne(db, sql: """
-                SELECT book_id, file_type, display_name, size_bytes, language, pages, reading_direction
+                SELECT book_id, file_type, display_name, size_bytes, language, \(pagesColumn) AS pages, reading_direction
                 FROM book_files WHERE id = ? AND file_type IN (\(readableList))
                 """, arguments: [fileID]),
               let book = try CatalogStore.book(db, id: row["book_id"])
@@ -177,7 +177,7 @@ extension CatalogStore {
         let ebooks = try Int.fetchOne(db, sql: """
             SELECT COUNT(*) FROM book_files WHERE book_id = ? AND file_type IN (\(readableList)) AND file_role != 'supplement'
             """, arguments: [bookID]) ?? 1
-        let file = try Row.fetchOne(db, sql: "SELECT display_name, word_count, size_bytes, file_type, page_count, pages FROM book_files WHERE id = ?",
+        let file = try Row.fetchOne(db, sql: "SELECT display_name, word_count, size_bytes, file_type, page_count, \(pagesColumn) AS pages FROM book_files WHERE id = ?",
                                     arguments: [fileID])
         var progress = ReadProgress(fileID: fileID, percentage: min(1, max(0, percentage)), underway: underway,
                                     fileName: file?["display_name"] ?? "", ebookCount: ebooks,

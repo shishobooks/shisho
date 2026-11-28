@@ -13,6 +13,7 @@ final class AccountSession {
     let client: APIClient
     let store: CatalogStore
     let sync: SyncEngine
+    let pageLists: PageLists
     let covers: CoverCache
     let downloads: DownloadManager
 
@@ -21,7 +22,8 @@ final class AccountSession {
     let capabilities: OSAllocatedUnfairLock<[String]>
 
     @MainActor
-    init(account: Account, credential: String, onCapabilities: @escaping @Sendable ([String]) -> Void) throws {
+    init(account: Account, credential: String, onCapabilities: @escaping @Sendable ([String]) -> Void,
+         onFeedProgress: @escaping @MainActor @Sendable (FeedProgress?) -> Void = { _ in }) throws {
         self.account = account
         let capabilities = OSAllocatedUnfairLock(initialState: account.capabilities)
         self.capabilities = capabilities
@@ -34,9 +36,16 @@ final class AccountSession {
         )
         try FileManager.default.createDirectory(at: account.folder, withIntermediateDirectories: true)
         store = try CatalogStore(path: AccountData(accountID: account.id).catalogPath)
-        sync = SyncEngine(client: client, store: store, deviceID: account.deviceID) { capabilities.withLock { $0 } }
+        let pageLists = PageLists(client: client, store: store) { capabilities.withLock { $0 } }
+        self.pageLists = pageLists
+        sync = SyncEngine(client: client, store: store, deviceID: account.deviceID, capabilities: { capabilities.withLock { $0 } },
+                          pageLists: pageLists, onProgress: onFeedProgress)
         covers = CoverCache(client: client, accountID: account.id, renderKey: account.thumbnailRenderKey)
         downloads = DownloadManager(account: account, client: client, store: store)
+        // A CBZ queued gets its pages while the connection that queued it is
+        // likely still there, and again once it arrives if that failed, so
+        // it opens offline.
+        downloads.onQueuedOrArrived = { Task { await pageLists.fetchMissing() } }
     }
 }
 
@@ -115,11 +124,15 @@ final class AppModel {
     /// The sign-in sheet for adding another account is open.
     var addingAccount = false
     /// The Library picked in the Library, kept for each account, or 0 for
-    /// every Library.
+    /// every Library. An account with none picked on this device opens on
+    /// the user's default Library once its first copy arrives
+    /// (`LibraryChoice`).
     var libraryID = 0 {
         didSet {
             guard let session, libraryID != oldValue else { return }
-            UserDefaults.standard.set(libraryID, forKey: AccountData(accountID: session.account.id).libraryIDKey)
+            if !restoringLibrary {
+                UserDefaults.standard.set(libraryID, forKey: AccountData(accountID: session.account.id).libraryIDKey)
+            }
             loadSort()
             // Filters belong to the Library they were picked in, as the web
             // drops them with the Library's address: another Library's
@@ -127,6 +140,8 @@ final class AppModel {
             filter = LibraryFilter()
         }
     }
+    /// Set while an account's kept Library is put back, which isn't a pick.
+    @ObservationIgnored private var restoringLibrary = false
     /// What the Library grid is narrowed to, for the account showing.
     var filter = LibraryFilter()
     /// The order picked on this device for the Library showing, in the sort
@@ -155,6 +170,12 @@ final class AppModel {
     }
     private let syncs = SyncRunner()
     var isSyncing: Bool { syncs.isRunning || isSigningOut }
+    /// How far the sync running has got through a download longer than a
+    /// page of the feed, as the first one after signing in is.
+    private var feedProgress: FeedProgress?
+    /// The download's progress while its sync runs; a sync stopped, as by
+    /// the network going, shows none.
+    var downloadProgress: FeedProgress? { syncs.isRunning ? feedProgress : nil }
     /// The account showing is being signed out, sending its unsent changes.
     var isSigningOut: Bool { session.map { signingOut.contains($0.account.id) } == true }
     /// False while the device has no network at all, as in airplane mode
@@ -221,7 +242,10 @@ final class AppModel {
         showingAccount = false
         stopPrefetching()
         stopChecking()
+        feedProgress = nil
+        restoringLibrary = true
         libraryID = session.map { UserDefaults.standard.integer(forKey: AccountData(accountID: $0.account.id).libraryIDKey) } ?? 0
+        restoringLibrary = false
         capabilities = Set(session?.capabilities.withLock { $0 } ?? [])
         filter = LibraryFilter()
         loadSort()
@@ -963,6 +987,19 @@ final class AppModel {
         endBackgroundSync(key, stopping: false)
     }
 
+    /// A pull to refresh. It doesn't wait out a long download already
+    /// running, whose banner says how far it has got: the spinner would turn
+    /// for minutes, and the sync queued after it would find nothing new.
+    func refresh() async {
+        guard downloadProgress == nil else { return }
+        // Nor the first copy's, before its first page says how far it has
+        // got, or from a server that doesn't count.
+        if syncs.isRunning, let session, (try? await session.store.pool.read(CatalogStore.downloadingFirstCopy)) == true {
+            return
+        }
+        await syncNow()
+    }
+
     @ObservationIgnored private var backgroundSyncs: [UUID: UIBackgroundTaskIdentifier] = [:]
 
     private func endBackgroundSync(_ key: UUID, stopping: Bool) {
@@ -1009,6 +1046,7 @@ final class AppModel {
     /// One sync of session's catalog. A result the runner has since
     /// dropped, after a sign-out or the network going, changes nothing.
     private func sync(_ session: AccountSession, isCurrent: @MainActor () -> Bool) async {
+        feedProgress = nil
         guard networkAvailable else {
             syncStatus = .offline
             return
@@ -1019,10 +1057,13 @@ final class AppModel {
         if !session.client.reachability.allowsRequests {
             _ = await session.client.checkServer()
         }
+        // A pull that failed partway leaves no progress showing.
+        defer { if isCurrent() { feedProgress = nil } }
         do {
             try await session.sync.run()
             guard isCurrent() else { return }
             syncStatus = .idle
+            pickLibraryIfUnpicked(session)
             // Caught up, so a File missing from the copy has left the library,
             // and one with a new size was replaced.
             session.downloads.dropOrphans()
@@ -1033,6 +1074,19 @@ final class AppModel {
             guard isCurrent() else { return }
             record(error, for: session)
         }
+    }
+
+    /// Settles the Library an account with none picked on this device opens
+    /// on (`LibraryChoice`), and keeps it as the device's pick.
+    private func pickLibraryIfUnpicked(_ session: AccountSession) {
+        let firstCopy = (try? session.store.takeFirstCopyFinished()) ?? false
+        let key = AccountData(accountID: session.account.id).libraryIDKey
+        let picked = UserDefaults.standard.object(forKey: key) == nil ? nil : libraryID
+        let defaultLibrary = try? session.store.pool.read(CatalogStore.defaultLibrary)
+        guard let id = LibraryChoice.afterSync(picked: picked, showing: libraryID, firstCopy: firstCopy,
+                                               defaultLibrary: defaultLibrary) else { return }
+        libraryID = id
+        UserDefaults.standard.set(id, forKey: key)
     }
 
     /// What a failed sync tells the user. Only the server's own refusal of
@@ -1072,6 +1126,9 @@ final class AppModel {
         let accountID = account.id
         return try AccountSession(account: account, credential: credential, onCapabilities: { [weak self] listed in
             Task { @MainActor in self?.recordCapabilities(listed, accountID: accountID) }
+        }, onFeedProgress: { [weak self] progress in
+            guard let self, session?.account.id == accountID, feedProgress != progress else { return }
+            feedProgress = progress
         })
     }
 
