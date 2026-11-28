@@ -6,9 +6,9 @@ To choose which library opens from the home page, open the user menu, select **P
 
 ## Search
 
-The global search field in the header is scoped to the current library. It searches **Books**, **Series**, and **People**, then groups matching results by resource type. Search requires Books Read. Series results appear only for roles with Series Read, and People results only for roles with People Read. Switch libraries before searching if the item belongs elsewhere.
+The global search field in the header is scoped to the current library. It searches **Books**, **Series**, **People**, **Genres**, **Tags**, and **Publishers**, then groups matching results by resource type. A publisher's file count includes its sub-publishers' files. Search requires Books Read, which also covers genres, tags, and publishers. Series results appear only for roles with Series Read, and People results only for roles with People Read. Switch libraries before searching if the item belongs elsewhere.
 
-The search field in the library gallery searches books only. Use it with **Filter** to narrow the gallery without searching series or people.
+The search field in the library gallery searches books only. Use it with **Filter** to narrow the gallery without searching other resources.
 
 ## Filters
 

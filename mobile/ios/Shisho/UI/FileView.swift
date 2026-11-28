@@ -322,7 +322,11 @@ struct FileView: View {
     /// identifiers, and its URL.
     private func editionRows(_ file: BookDetail.File) -> [LabelRows.Row] {
         var rows: [LabelRows.Row] = []
-        if let publisher = file.publisher { rows.append(.init(String(localized: "Publisher"), publisher)) }
+        if let publisher = file.publisher {
+            // To the Publisher's page, as the web links it.
+            rows.append(.init(String(localized: "Publisher"), publisher,
+                              route: file.publisherID.map { .resource(.publisher, id: $0, name: publisher) }, identifier: "file.publisher"))
+        }
         if let released = file.releaseDate {
             // A release date is a day, read in UTC as the web reads it.
             var style = Date.FormatStyle(date: .abbreviated, time: .omitted)
@@ -420,16 +424,22 @@ struct LabelRows: View {
         let label: String
         let value: String
         var url: URL?
+        /// A page in the app the value opens.
+        var route: Route?
         var monospaced = false
         var muted = false
+        var identifier: String?
         var id: String { label + value }
 
-        init(_ label: String, _ value: String, url: URL? = nil, monospaced: Bool = false, muted: Bool = false) {
+        init(_ label: String, _ value: String, url: URL? = nil, route: Route? = nil, monospaced: Bool = false, muted: Bool = false,
+             identifier: String? = nil) {
             self.label = label
             self.value = value
             self.url = url
+            self.route = route
             self.monospaced = monospaced
             self.muted = muted
+            self.identifier = identifier
         }
     }
 
@@ -451,8 +461,21 @@ struct LabelRows: View {
                         .tracking(0.8)
                         .foregroundStyle(Theme.mutedForeground)
                         .frame(width: stacked ? nil : 104, alignment: .leading)
+                        // A link's own label names it.
+                        .accessibilityHidden(row.route != nil)
                     Group {
-                        if let url = row.url {
+                        if let route = row.route {
+                            NavigationLink(value: route) {
+                                Text(row.value)
+                                    .underline()
+                                    .foregroundStyle(Theme.foreground)
+                                    .multilineTextAlignment(.leading)
+                                    .hitArea(height: 20)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(Text(verbatim: "\(row.label), \(row.value)"))
+                            .accessibilityIdentifier(row.identifier ?? "file.link")
+                        } else if let url = row.url {
                             Link(row.value, destination: url)
                                 .underline()
                                 .foregroundStyle(Theme.foreground)
@@ -466,7 +489,9 @@ struct LabelRows: View {
                     .font(row.monospaced ? .geistMono(.subheadline) : .geist(.subheadline))
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .accessibilityElement(children: .combine)
+                // A link stays its own element: combined, it would be a
+                // button inside a button.
+                .accessibilityElement(children: row.route == nil ? .combine : .contain)
             }
         }
     }

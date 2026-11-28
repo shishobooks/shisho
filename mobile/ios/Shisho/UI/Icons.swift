@@ -76,6 +76,7 @@ enum Lucide: String, CaseIterable {
     case rotateCcw = "rotate-ccw"
     case rotateCw = "rotate-cw"
     case search
+    case searchX = "search-x"
     case server
     case settings
     case share

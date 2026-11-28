@@ -39,14 +39,7 @@ type ListPublishersOptions struct {
 var publisherSortFields = sortspec.ResourceFields{
 	sortspec.FieldName: "pub.name",
 	// Matches GetFileCount: the publisher's own files plus its descendants'.
-	sortspec.FieldFileCount: `(SELECT COUNT(*) FROM files f WHERE f.publisher_id IN (
-		WITH RECURSIVE publisher_tree(id) AS (
-			SELECT pub.id
-			UNION
-			SELECT child.id FROM publishers child JOIN publisher_tree pt ON child.parent_id = pt.id
-		)
-		SELECT id FROM publisher_tree
-	))`,
+	sortspec.FieldFileCount: search.PublisherFileCountExpr("pub.id"),
 	sortspec.FieldDateAdded: "pub.created_at",
 }
 

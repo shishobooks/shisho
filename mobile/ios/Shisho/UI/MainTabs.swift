@@ -340,7 +340,7 @@ extension View {
     }
 
     /// The pages any tab can push: a Book, a browsing list, a Series,
-    /// Person, Genre, or Tag, a List, and search. Each, and the tab's first
+    /// Person, Genre, Tag, or Publisher, a List, and search. Each, and the tab's first
     /// screen this is on, hides the system tab bar, since the prototype's
     /// takes its place (MainTabs).
     func routeDestinations() -> some View {
@@ -564,19 +564,37 @@ struct PreviewStack: View {
     }
 }
 
-/// A Person, Genre, or Tag in a list, as the web app's resource lists show
-/// one: its covers, its name over its sort name and other names, and its
-/// counts.
+/// A Person, Genre, Tag, or Publisher in a list, as the web app's resource
+/// lists show one: its covers, its name over its sort name or parent and
+/// other names, and its counts.
 struct ResourceRow: View {
     let item: ResourceSummary
     let kind: ResourceKind
     /// A namespaced Tag says its namespace over its name, except where a
     /// list already shows only that namespace's.
     var showsNamespace = true
+    /// A Publisher's line names its parent first, except on the parent's
+    /// own page.
+    var showsParent = true
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private var namespace: String? { showsNamespace ? item.namespace : nil }
 
+    private var parent: String? { showsParent ? item.parentName : nil }
+
+    private var detail: String {
+        ([parent, item.detail].compactMap { $0 }.filter { !$0.isEmpty }).joined(separator: ", ")
+    }
+
     private var badges: [String] {
+        // Files, as the web counts a publisher, since it belongs to a File.
+        // As the web's: its files, those of them its sub-publishers', and
+        // its sub-publishers.
+        if kind == .publisher {
+            return [Counts.files(item.fileCount)]
+                + (item.subPublisherFileCount > 0 ? [Counts.subFiles(item.subPublisherFileCount)] : [])
+                + (item.subPublisherCount > 0 ? [Counts.subPublishers(item.subPublisherCount)] : [])
+        }
         guard kind == .person else { return [Counts.books(item.bookCount)] }
         var out: [String] = []
         if item.authoredCount > 0 {
@@ -589,7 +607,11 @@ struct ResourceRow: View {
     }
 
     var body: some View {
-        HStack(spacing: 12) {
+        // At accessibility text sizes the counts go under the name, which
+        // keeps the row's width: beside it, they'd squeeze the name and
+        // themselves into a word or two a line.
+        let stacked = dynamicTypeSize.isAccessibilitySize
+        HStack(alignment: stacked ? .top : .center, spacing: 12) {
             PreviewStack(books: item.previews)
             VStack(alignment: .leading, spacing: 2) {
                 if let namespace {
@@ -601,24 +623,33 @@ struct ResourceRow: View {
                 Text(item.shownName)
                     .font(.geist(.headline, weight: .semibold))
                     .foregroundStyle(Theme.foreground)
-                    .lineLimit(2)
-                if !item.detail.isEmpty {
-                    Text(item.detail)
+                    .lineLimit(stacked ? 4 : 2)
+                if !detail.isEmpty {
+                    Text(detail)
                         .font(.geist(.footnote))
                         .foregroundStyle(Theme.mutedForeground)
-                        .lineLimit(1)
+                        .lineLimit(stacked ? 3 : 1)
+                }
+                if stacked {
+                    FlowLayout(spacing: 6) {
+                        ForEach(badges, id: \.self) { CountBadge(text: $0) }
+                    }
+                    .padding(.top, 6)
                 }
             }
-            Spacer(minLength: 8)
-            VStack(alignment: .trailing, spacing: 4) {
-                ForEach(badges, id: \.self) { CountBadge(text: $0) }
+            Spacer(minLength: stacked ? 0 : 8)
+            if !stacked {
+                VStack(alignment: .trailing, spacing: 4) {
+                    ForEach(badges, id: \.self) { CountBadge(text: $0) }
+                }
             }
         }
         .padding(12)
         .cardStyle(radius: Theme.radius + 2)
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(([namespace, item.shownName].compactMap { $0 } + badges).joined(separator: ", "))
+        .accessibilityLabel(([namespace, item.shownName, parent.map { String(localized: "Part of \($0)") }].compactMap { $0 } + badges)
+            .joined(separator: ", "))
         .accessibilityAddTraits(.isButton)
     }
 }

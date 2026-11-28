@@ -61,6 +61,7 @@ struct BookDetail: Hashable, Sendable {
         var narrators: [String] = []
         var durationSeconds: Double?
         var narratorIDs: [Int] = []
+        var publisherID: Int?
         var publisher: String?
         var identifiers: [Identifier] = []
         var pageCount: Int?
@@ -159,6 +160,10 @@ final class CatalogStore: Sendable {
         migrator.registerMigration("v2") { db in
             try CatalogStore.extendSyncState(db)
             try CatalogStore.createPageLists(db)
+        }
+        // Its own migration, since TestFlight builds already ran "v2".
+        migrator.registerMigration("v3") { db in
+            try CatalogStore.createPublisherSearch(db)
         }
         return migrator
     }
@@ -593,7 +598,7 @@ final class CatalogStore: Sendable {
         }
         let files = try Row.fetchAll(db, sql: """
             SELECT id, file_type, file_role, size_bytes, display_name, cover_version, narrators, duration_seconds,
-                publisher, identifiers, page_count, word_count, release_date, codec, bitrate, language, abridged, url,
+                publisher_id, publisher, identifiers, page_count, word_count, release_date, codec, bitrate, language, abridged, url,
                 reading_direction, filepath, file_modified_at, created_at,
                 COALESCE((SELECT percentage FROM local_positions WHERE file_id = book_files.id),
                     (SELECT percentage FROM reading_positions WHERE file_id = book_files.id)) AS progress,
@@ -607,7 +612,7 @@ final class CatalogStore: Sendable {
             return BookDetail.File(id: $0["id"], fileType: $0["file_type"], fileRole: $0["file_role"], sizeBytes: $0["size_bytes"],
                                    displayName: $0["display_name"], coverVersion: $0["cover_version"],
                                    narrators: CatalogStore.names($0["narrators"]), durationSeconds: $0["duration_seconds"],
-                                   narratorIDs: narratorIDs, publisher: $0["publisher"],
+                                   narratorIDs: narratorIDs, publisherID: $0["publisher_id"], publisher: $0["publisher"],
                                    identifiers: identifiers, pageCount: $0["page_count"], wordCount: $0["word_count"],
                                    releaseDate: ($0["release_date"] as Double?).map(Date.init(timeIntervalSince1970:)),
                                    codec: $0["codec"], bitrate: $0["bitrate"], language: $0["language"], abridged: $0["abridged"],

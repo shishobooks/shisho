@@ -29,15 +29,12 @@ func (h *handler) globalSearch(c echo.Context) error {
 
 	// Check library access
 	if !user.HasLibraryAccess(params.LibraryID) {
-		return c.JSON(http.StatusOK, &GlobalSearchResponse{
-			Books:  []BookSearchResult{},
-			Series: []SeriesSearchResult{},
-			People: []PersonSearchResult{},
-		})
+		return errors.WithStack(c.JSON(http.StatusOK, emptyGlobalSearchResponse()))
 	}
 
-	// The route requires books:read. Series and people come back only to
-	// roles that can read them.
+	// The route requires books:read, which is also all that genres, tags,
+	// and publishers need. Series and people come back only to roles that
+	// can read them.
 	sections := GlobalSearchSections{
 		Series: user.HasPermission(models.ResourceSeries, models.OperationRead),
 		People: user.HasPermission(models.ResourcePeople, models.OperationRead),

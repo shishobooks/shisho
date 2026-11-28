@@ -912,3 +912,76 @@ func TestSearch_FindsABookByItsIdentifier(t *testing.T) {
 		require.Len(t, books, 1, query)
 	}
 }
+
+// The header's search finds genres, tags, and publishers too, as the Shisho
+// app's Search does, each with the count its list shows: a publisher's files
+// include its sub-publishers'.
+func TestGlobalSearch_FindsGenresTagsAndPublishers(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	ctx := context.Background()
+	svc := NewService(db)
+
+	library := &models.Library{Name: "Fiction", CoverAspectRatio: "book"}
+	_, err := db.NewInsert().Model(library).Exec(ctx)
+	require.NoError(t, err)
+	book := &models.Book{
+		LibraryID: library.ID, Filepath: "/dune", Title: "Dune", TitleSource: "file",
+		SortTitle: "Dune", SortTitleSource: "file", AuthorSource: "file",
+	}
+	_, err = db.NewInsert().Model(book).Exec(ctx)
+	require.NoError(t, err)
+
+	genre := &models.Genre{LibraryID: library.ID, Name: "Science Fiction"}
+	_, err = db.NewInsert().Model(genre).Exec(ctx)
+	require.NoError(t, err)
+	_, err = db.NewInsert().Model(&models.BookGenre{BookID: book.ID, GenreID: genre.ID}).Exec(ctx)
+	require.NoError(t, err)
+	tag := &models.Tag{LibraryID: library.ID, Name: "Desert"}
+	_, err = db.NewInsert().Model(tag).Exec(ctx)
+	require.NoError(t, err)
+	_, err = db.NewInsert().Model(&models.BookTag{BookID: book.ID, TagID: tag.ID}).Exec(ctx)
+	require.NoError(t, err)
+
+	ace := &models.Publisher{LibraryID: library.ID, Name: "Ace"}
+	_, err = db.NewInsert().Model(ace).Exec(ctx)
+	require.NoError(t, err)
+	specials := &models.Publisher{LibraryID: library.ID, Name: "Ace Specials", ParentID: &ace.ID}
+	_, err = db.NewInsert().Model(specials).Exec(ctx)
+	require.NoError(t, err)
+	file := &models.File{
+		LibraryID: library.ID, BookID: book.ID, Filepath: "/dune/dune.epub", FileType: models.FileTypeEPUB,
+		FileRole: models.FileRoleMain, FilesizeBytes: 10, PublisherID: &specials.ID,
+	}
+	_, err = db.NewInsert().Model(file).Exec(ctx)
+	require.NoError(t, err)
+
+	require.NoError(t, svc.IndexGenre(ctx, genre))
+	require.NoError(t, svc.IndexTag(ctx, tag))
+	require.NoError(t, svc.IndexPublisher(ctx, ace))
+	require.NoError(t, svc.IndexPublisher(ctx, specials))
+
+	results, err := svc.GlobalSearch(ctx, library.ID, "sci", allSections)
+	require.NoError(t, err)
+	assert.Equal(t, []GenreSearchResult{{ID: genre.ID, Name: "Science Fiction", BookCount: 1, LibraryID: library.ID}}, results.Genres)
+
+	results, err = svc.GlobalSearch(ctx, library.ID, "des", allSections)
+	require.NoError(t, err)
+	assert.Equal(t, []TagSearchResult{{ID: tag.ID, Name: "Desert", BookCount: 1, LibraryID: library.ID}}, results.Tags)
+
+	results, err = svc.GlobalSearch(ctx, library.ID, "ace", allSections)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []PublisherSearchResult{
+		{ID: ace.ID, Name: "Ace", FileCount: 1, LibraryID: library.ID},
+		{ID: specials.ID, Name: "Ace Specials", FileCount: 1, LibraryID: library.ID},
+	}, results.Publishers)
+
+	// Another library's search finds none of them, and every section is an
+	// array, never null.
+	results, err = svc.GlobalSearch(ctx, library.ID+1, "ace", allSections)
+	require.NoError(t, err)
+	assert.NotNil(t, results.Genres)
+	assert.NotNil(t, results.Tags)
+	assert.Empty(t, results.Publishers)
+	assert.NotNil(t, results.Publishers)
+}

@@ -15,7 +15,7 @@ The sign-in page pre-fills both fields; select **Sign in**. The demo runs on a s
 
 ## What Works
 
-- Browse the library by series, author, genre, tag, and publisher, and search books, series, and people from the header.
+- Browse the library by series, author, genre, tag, and publisher, and search books, series, people, genres, tags, and publishers from the header.
 - Read EPUB, KePub, MOBI, AZW3, CBZ, and PDF files in the in-app readers and listen to M4B audiobooks with the player. See [Reading and Playback](./reading-and-playback.md).
 - See [Reading Stats](./reading-stats.md) and [Reading History](./reading-tracking.md#reading-history-page) for the `demo` account's sample reading, including a few books still underway. Its dates move forward every day, so the history always runs up to the last day or two.
 - Change the gallery size, default sort, and reader preferences. The demo keeps them in your browser, so they do not affect other visitors.

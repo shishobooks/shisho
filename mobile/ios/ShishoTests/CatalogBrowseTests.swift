@@ -144,6 +144,116 @@ final class CatalogBrowseTests: XCTestCase {
         XCTAssertEqual(try store.pool.read { try CatalogStore.resource($0, kind: .series, id: 1) }?.name, "Dune")
     }
 
+    /// Publishers as the web's list and page show them: each counts its
+    /// sub-publishers' Files too, names its parent, lists its children, and
+    /// lists its Files, since a publisher belongs to a File.
+    func testBrowsesPublishersWithTheirSubPublishers() throws {
+        let chilton = #""publisher":{"publisher_id":1,"name":"Chilton"}"#
+        let books = [
+            book(1, "Dune"),
+            book(2, "Dune Messiah").replacingOccurrences(of: chilton, with: #""publisher":{"publisher_id":2,"name":"Ace"}"#),
+            book(3, "Children of Dune").replacingOccurrences(of: chilton, with: #""publisher":{"publisher_id":3,"name":"Ace Specials"}"#),
+            book(4, "Unpublished").replacingOccurrences(of: chilton, with: #""publisher":null"#),
+        ]
+        let publishers = """
+            {"kind":"publisher","id":1,"library_id":1,"publisher":{"id":1,"library_id":1,"name":"Chilton","parent_id":null,"aliases":["Chilton Books"]}},
+            {"kind":"publisher","id":2,"library_id":1,"publisher":{"id":2,"library_id":1,"name":"Ace","parent_id":1,"aliases":[]}},
+            {"kind":"publisher","id":3,"library_id":1,"publisher":{"id":3,"library_id":1,"name":"Ace Specials","parent_id":2,"aliases":[]}},
+            {"kind":"publisher","id":4,"library_id":1,"publisher":{"id":4,"library_id":1,"name":"Unused","parent_id":null,"aliases":[]}},
+            {"kind":"publisher","id":5,"library_id":1,"publisher":{"id":5,"library_id":1,"name":"Ace Empty","parent_id":2,"aliases":[]}}
+            """
+        try store.apply(page(#"{"entries":[\#(library(1, "Fiction")),\#(books.joined(separator: ",")),\#(resources),\#(publishers)],"cursor":9}"#))
+
+        let listed = try store.pool.read { try CatalogStore.resources($0, kind: .publisher, libraryID: 1) }
+        XCTAssertEqual(listed.map(\.name), ["Ace", "Ace Specials", "Chilton"], "by name, without one no Book names")
+        XCTAssertEqual(listed.map(\.fileCount), [2, 1, 3], "with their sub-publishers' Files")
+        XCTAssertEqual(listed.map(\.subPublisherCount), [2, 0, 3], "every one under it, as the web counts them")
+        XCTAssertEqual(listed.map(\.subPublisherFileCount), [1, 0, 2], "the Files that are its sub-publishers'")
+        XCTAssertEqual(listed.map(\.parentName), ["Chilton", "Ace", nil])
+        XCTAssertEqual(listed.map(\.detail), ["", "", "Chilton Books"], "other names")
+        XCTAssertEqual(listed.last?.previews.count, 3)
+
+        XCTAssertEqual(try store.pool.read { try CatalogStore.publisherFiles($0, id: 1) }.map(\.id), [10, 20, 30])
+        let ace = try store.pool.read { try CatalogStore.publisherFiles($0, id: 2) }
+        XCTAssertEqual(ace.map(\.id), [20, 30], "its own and its sub-publishers'")
+        XCTAssertEqual(ace.map(\.book.title), ["Dune Messiah", "Children of Dune"])
+
+        let specials = try XCTUnwrap(store.pool.read { try CatalogStore.resource($0, kind: .publisher, id: 3) })
+        XCTAssertEqual(specials.ancestors.map(\.name), ["Chilton", "Ace"], "from the top")
+        let top = try XCTUnwrap(store.pool.read { try CatalogStore.resource($0, kind: .publisher, id: 1) })
+        XCTAssertEqual(top.ancestors, [])
+        XCTAssertEqual(top.children.map(\.name), ["Ace"], "its own children only")
+        let acePage = try XCTUnwrap(store.pool.read { try CatalogStore.resource($0, kind: .publisher, id: 2) })
+        XCTAssertEqual(acePage.children.map(\.name), ["Ace Empty", "Ace Specials"], "one no File names too, which it counts")
+        XCTAssertEqual(acePage.fileCount, 2)
+        XCTAssertEqual(acePage.subPublisherFileCount, 1)
+        XCTAssertEqual(top.aliases, ["Chilton Books"])
+        XCTAssertEqual(top.fileCount, 3)
+        XCTAssertEqual(top.subPublisherFileCount, 2, "as the web badges Files in sub-publishers")
+
+        XCTAssertEqual(try store.pool.read { try CatalogStore.book($0, id: 2) }?.files.first?.publisherID, 2)
+        XCTAssertNil(try store.pool.read { try CatalogStore.book($0, id: 4) }?.files.first?.publisherID)
+
+        // Search finds them as the server's publishers_fts does: by name
+        // and other names, matching the start of a word.
+        let search = { (text: String) in try self.store.pool.read { try CatalogStore.search($0, text: text, libraryID: nil) }.publishers }
+        XCTAssertEqual(try search("Chil").map(\.name), ["Chilton"])
+        XCTAssertEqual(try search("Chilton Books").map(\.name), ["Chilton"], "another name")
+        XCTAssertEqual(Set(try search("ace").map(\.name)), ["Ace", "Ace Specials"])
+        XCTAssertEqual(try search("pecials").map(\.name), [], "the start of a word, not its middle")
+        XCTAssertEqual(try search("Unused").map(\.name), [], "one no Book names")
+
+        // A renamed Publisher is found by its new name, and a deleted one
+        // isn't found at all.
+        try store.apply(page(#"""
+            {"entries":[{"kind":"publisher","id":3,"library_id":1,"publisher":{"id":3,"library_id":1,"name":"Ace Classics","parent_id":2,"aliases":[]}},
+            {"kind":"publisher","id":2,"library_id":1,"deleted":true}],"cursor":10}
+            """#))
+        XCTAssertEqual(try search("Classics").map(\.name), ["Ace Classics"])
+        XCTAssertEqual(try search("Specials").map(\.name), [])
+        XCTAssertEqual(try search("ace").map(\.name), ["Ace Classics"])
+    }
+
+    /// A device that synced its catalog before Search knew Publishers, on
+    /// 0.10.0 or a TestFlight build that ran "v2", gets them in its index
+    /// when it updates, without downloading again.
+    func testAnUpdateIndexesThePublishersAlreadyOnTheDevice() throws {
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".sqlite").path
+        let queue = try DatabaseQueue(path: path)
+        try CatalogStore.migrator.migrate(queue, upTo: "v2")
+        try queue.write { db in
+            try db.execute(sql: """
+                INSERT INTO publishers (id, library_id, name, sort_name, aliases, generation)
+                VALUES (1, 1, 'Chilton', 'Chilton', '["Chilton Books"]', 0)
+                """)
+        }
+        try queue.close()
+
+        let updated = try CatalogStore(path: path)
+        let found = try updated.pool.read { try Int.fetchAll($0, sql: "SELECT publisher_id FROM publishers_fts WHERE publishers_fts MATCH ?",
+                                                             arguments: ["\"Books\"*"]) }
+        XCTAssertEqual(found, [1])
+    }
+
+    /// A list's search box matches as the web's lists do, through each
+    /// kind's index: a Series by its Books' titles and authors too, and only
+    /// from the start of a word.
+    func testListsSearchTheirIndexAsTheWebsDo() throws {
+        try catalog()
+        let matches = { (kind: ResourceKind, text: String, library: Int?) in
+            try self.store.pool.read { try CatalogStore.resourceMatches($0, kind: kind, text: text, libraryID: library) }
+        }
+        XCTAssertEqual(try matches(.series, "Messiah", nil), [1], "a Book's title")
+        XCTAssertEqual(try matches(.series, "Herbert", nil), [1], "a Book's author")
+        XCTAssertEqual(try matches(.series, "Saga", 1), [1], "another name")
+        XCTAssertEqual(try matches(.series, "Saga", 2), [], "in another Library")
+        XCTAssertEqual(try matches(.person, "herb", nil), [1])
+        XCTAssertEqual(try matches(.genre, "SF", nil), [1])
+        XCTAssertEqual(try matches(.genre, "ience", nil), [], "the start of a word, not its middle")
+        XCTAssertEqual(try matches(.tag, "Des", nil), [1])
+        XCTAssertEqual(try matches(.tag, " ", nil), [], "nothing to search for")
+    }
+
     /// Search reads the device's own index, built as the server builds its
     /// own, so it finds Books by title, author, alias, narrator, and Series.
     func testSearchesOffline() throws {

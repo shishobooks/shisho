@@ -15,6 +15,7 @@ import { invalidateReadingRecords } from "@/hooks/queries/reading";
 import { applyScanProgress, markScanEnded } from "@/hooks/queries/scanProgress";
 import { useAuth } from "@/hooks/useAuth";
 import { checkServerBuild } from "@/libraries/build";
+import { invalidateStaleAfterAnyEdit } from "@/libraries/query-client";
 import type { DeviceConnected, JobScanProgress, ListBooksQuery } from "@/types";
 
 // The least time between two gallery refetches for a library while a scan
@@ -106,6 +107,8 @@ export function useSSE() {
           queryClient.invalidateQueries({
             queryKey: [LibrariesQueryKey.LibraryLanguages],
           });
+          // And the header's search, whose results a scan can add or change.
+          void invalidateStaleAfterAnyEdit(queryClient);
         }
 
         // When a recompute_review job completes, refresh book lists and
