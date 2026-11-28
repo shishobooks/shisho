@@ -162,25 +162,7 @@ func (s *Service) Page(ctx context.Context, tx bun.IDB, user *models.User, curso
 	}
 
 	entries := []*Entry{}
-	ids := user.GetAccessibleLibraryIDs()
-	q := tx.NewSelect().Model(&entries).
-		Where("cle.seq > ?", cursor).
-		WhereGroup(" AND ", func(q *bun.SelectQuery) *bun.SelectQuery {
-			q = q.WhereGroup(" OR ", func(q *bun.SelectQuery) *bun.SelectQuery {
-				q = q.Where("cle.user_id IS NULL")
-				if ids == nil {
-					return q
-				}
-				return q.WhereGroup(" AND ", func(q *bun.SelectQuery) *bun.SelectQuery {
-					if len(ids) > 0 {
-						q = q.Where("cle.library_id IN (?)", bun.List(ids))
-					}
-					return q.WhereOr("cle.deleted AND cle.library_id NOT IN (SELECT id FROM libraries)")
-				})
-			})
-			q = q.WhereOr("cle.user_id = ?", user.ID)
-			return q.WhereOr("cle.kind = ? AND cle.record_id IN (SELECT list_id FROM list_shares WHERE user_id = ?)", KindList, user.ID)
-		}).
+	q := visibleTo(tx.NewSelect().Model(&entries).Where("cle.seq > ?", cursor), user).
 		OrderExpr("cle.seq ASC").
 		Limit(int64(limit) + 1)
 	if err := q.Scan(ctx); err != nil {
@@ -204,6 +186,35 @@ func (s *Service) Page(ctx context.Context, tx bun.IDB, user *models.User, curso
 		page.Cursor = last.Int64
 	}
 	return page, nil
+}
+
+// Remaining counts the entries after cursor that user may see, which a
+// page after it would send, so the app can show how far a long download has
+// got. Call it inside Read.
+func (s *Service) Remaining(ctx context.Context, tx bun.IDB, user *models.User, cursor int64) (int, error) {
+	count, err := visibleTo(tx.NewSelect().Model((*Entry)(nil)).Where("cle.seq > ?", cursor), user).Count(ctx)
+	return int(count), errors.WithStack(err)
+}
+
+// visibleTo narrows q to the entries user may see, as Page describes.
+func visibleTo(q *bun.SelectQuery, user *models.User) *bun.SelectQuery {
+	ids := user.GetAccessibleLibraryIDs()
+	return q.WhereGroup(" AND ", func(q *bun.SelectQuery) *bun.SelectQuery {
+		q = q.WhereGroup(" OR ", func(q *bun.SelectQuery) *bun.SelectQuery {
+			q = q.Where("cle.user_id IS NULL")
+			if ids == nil {
+				return q
+			}
+			return q.WhereGroup(" AND ", func(q *bun.SelectQuery) *bun.SelectQuery {
+				if len(ids) > 0 {
+					q = q.Where("cle.library_id IN (?)", bun.List(ids))
+				}
+				return q.WhereOr("cle.deleted AND cle.library_id NOT IN (SELECT id FROM libraries)")
+			})
+		})
+		q = q.WhereOr("cle.user_id = ?", user.ID)
+		return q.WhereOr("cle.kind = ? AND cle.record_id IN (SELECT list_id FROM list_shares WHERE user_id = ?)", KindList, user.ID)
+	})
 }
 
 // Scope narrows a page to one Library or one List the user just gained,

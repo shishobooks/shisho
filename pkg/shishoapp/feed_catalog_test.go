@@ -2,6 +2,7 @@ package shishoapp
 
 import (
 	"archive/zip"
+	"context"
 	"fmt"
 	"net/http"
 	"os"
@@ -132,6 +133,178 @@ func TestFeed_CBZCarriesItsPages(t *testing.T) {
 	require.Len(t, book.Book.Files, 2)
 	assert.Equal(t, []string{"page1.jpg", "page2.jpg", "page10.jpg"}, book.Book.Files[0].Pages)
 	assert.Equal(t, []string{}, book.Book.Files[1].Pages, "a CBZ the server can't read has none")
+}
+
+// Every feed page says which Library the user opens on, as the web does, so
+// a new account starts there; none when it's unset or not theirs to see.
+func TestFeed_PageSaysTheDefaultLibrary(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.addLibrary(1, "Fiction")
+	f.addLibrary(2, "Comics")
+	f.addLibrary(3, "Theirs")
+	userID := f.addUser(1, 2)
+	credential := f.signIn()
+
+	assert.Nil(t, f.changes(credential, 0, 0).DefaultLibraryID, "none set")
+
+	f.exec(`INSERT INTO user_settings (user_id, default_library_id) VALUES (?, 2)`, userID)
+	first := f.changes(credential, 0, 0)
+	require.NotNil(t, first.DefaultLibraryID)
+	assert.Equal(t, 2, *first.DefaultLibraryID)
+	assert.Equal(t, 2, *f.changes(credential, first.Cursor, 0).DefaultLibraryID, "answered outside the cursor")
+
+	f.exec(`UPDATE user_settings SET default_library_id = 3 WHERE user_id = ?`, userID)
+	assert.Nil(t, f.changes(credential, first.Cursor, 0).DefaultLibraryID, "a Library the user can't access")
+}
+
+// writeCBZ writes a CBZ at path holding names, each one byte.
+func writeCBZ(t *testing.T, path string, names ...string) {
+	t.Helper()
+	out, err := os.Create(path)
+	require.NoError(t, err)
+	w := zip.NewWriter(out)
+	for _, name := range names {
+		entry, err := w.Create(name)
+		require.NoError(t, err)
+		_, err = entry.Write([]byte("x"))
+		require.NoError(t, err)
+	}
+	require.NoError(t, w.Close())
+	require.NoError(t, out.Close())
+}
+
+// An app that asks for each CBZ's pages when it downloads the File asks
+// the feed to leave them out, and the feed opens no archives for it.
+func TestFeed_LeavesPagesOutWhenAsked(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.addLibrary(1, "Comics")
+	f.addBook(1, 1, "Saga")
+	path := filepath.Join(t.TempDir(), "saga.cbz")
+	writeCBZ(t, path, "page1.jpg")
+	f.exec(`INSERT INTO files (id, library_id, book_id, filepath, file_type, filesize_bytes, page_count) VALUES (1, 1, 1, ?, 'cbz', 1, 1)`, path)
+	f.addUser()
+	credential := f.signIn()
+	opened := 0
+	f.h.openCBZ = func(path string) (*zip.ReadCloser, error) {
+		opened++
+		return zip.OpenReader(path)
+	}
+
+	book := entryOf(f.changesIn(credential, "cursor=0&without_pages=true", 0), FeedKindBook, 1)
+	require.NotNil(t, book)
+	assert.Equal(t, []string{}, book.Book.Files[0].Pages)
+	assert.Equal(t, 1, *book.Book.Files[0].PageCount, "the count still comes")
+	assert.Zero(t, opened)
+}
+
+// A CBZ's pages, for the app to read the copy it downloads, in the server's
+// order (ADR 0025). Another File Type has none, and a File outside the
+// user's Libraries is a 404.
+func TestPageList(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.addLibrary(1, "Comics")
+	f.addLibrary(2, "Theirs")
+	f.addBook(1, 1, "Saga")
+	f.addBook(2, 2, "Hidden")
+	path := filepath.Join(t.TempDir(), "saga.cbz")
+	writeCBZ(t, path, "ComicInfo.xml", "page10.jpg", "page2.jpg", "page1.jpg")
+	f.exec(`INSERT INTO files (id, library_id, book_id, filepath, file_type, filesize_bytes) VALUES (1, 1, 1, ?, 'cbz', 1)`, path)
+	pdf := filepath.Join(t.TempDir(), "saga.pdf")
+	require.NoError(t, os.WriteFile(pdf, []byte("%PDF-1.4"), 0o600))
+	f.exec(`INSERT INTO files (id, library_id, book_id, filepath, file_type, filesize_bytes) VALUES (2, 1, 1, ?, 'pdf', 1)`, pdf)
+	f.exec(`INSERT INTO files (id, library_id, book_id, filepath, file_type, filesize_bytes) VALUES (3, 2, 2, ?, 'cbz', 1)`, path)
+	f.addUser(1)
+	credential := f.signIn()
+
+	list := func(fileID int) (int, PageList) {
+		rec := f.do(call{path: fmt.Sprintf("/mobile/files/%d/pages", fileID), credential: credential})
+		var body PageList
+		if rec.Code == http.StatusOK {
+			require.NoError(t, decodeJSON(rec, &body))
+		}
+		return rec.Code, body
+	}
+	code, body := list(1)
+	require.Equal(t, http.StatusOK, code)
+	assert.Equal(t, []string{"page1.jpg", "page2.jpg", "page10.jpg"}, body.Pages)
+	code, body = list(2)
+	require.Equal(t, http.StatusOK, code)
+	assert.Equal(t, []string{}, body.Pages)
+	code, _ = list(3)
+	assert.Equal(t, http.StatusNotFound, code)
+}
+
+// A CBZ's archive is opened with the feed's read done. Opening one can take
+// a while on a slow disk, and the server has one database connection, so
+// every other request would wait on it meanwhile.
+func TestFeed_CBZsAreReadWithTheDatabaseFree(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.addLibrary(1, "Comics")
+	f.addBook(1, 1, "Saga")
+	path := filepath.Join(t.TempDir(), "saga.cbz")
+	writeCBZ(t, path, "page1.jpg")
+	f.exec(`INSERT INTO files (id, library_id, book_id, filepath, file_type, filesize_bytes) VALUES (1, 1, 1, ?, 'cbz', 1)`, path)
+	f.addUser()
+	credential := f.signIn()
+
+	var queryErr error
+	f.h.openCBZ = func(path string) (*zip.ReadCloser, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		var n int
+		queryErr = f.db.NewSelect().Table("books").ColumnExpr("COUNT(*)").Scan(ctx, &n)
+		return zip.OpenReader(path)
+	}
+	book := entryOf(f.changes(credential, 0, 0), FeedKindBook, 1)
+	require.NotNil(t, book)
+	assert.Equal(t, []string{"page1.jpg"}, book.Book.Files[0].Pages)
+	assert.NoError(t, queryErr, "another request could use the database while the archive was read")
+}
+
+// Reading archives that outlasts the page's budget ends the page at the
+// last Book it finished, so every Book sent has its pages, and the next page
+// goes on from there.
+func TestFeed_SlowCBZReadsEndThePageEarly(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.h.feedBudget = -1
+	f.addLibrary(1, "Comics")
+	dir := t.TempDir()
+	for id := 1; id <= 3; id++ {
+		f.addBook(id, 1, fmt.Sprintf("Comic %d", id))
+		path := filepath.Join(dir, fmt.Sprintf("%d.cbz", id))
+		writeCBZ(t, path, "page1.jpg")
+		f.exec(`INSERT INTO files (id, library_id, book_id, filepath, file_type, filesize_bytes) VALUES (?, 1, ?, ?, 'cbz', 1)`, id, id, path)
+	}
+	f.addUser()
+	credential := f.signIn()
+
+	// The first page reads only its first Book's archive, and what it
+	// dropped is counted as remaining.
+	first := f.changes(credential, 0, 0)
+	assert.Equal(t, []string{"library:1"}, summary(first))
+	require.NotNil(t, first.Remaining)
+	assert.Equal(t, 3, *first.Remaining)
+
+	cursor, sent := int64(0), []string{}
+	for range 5 {
+		resp := f.changes(credential, cursor, 0)
+		for _, entry := range resp.Entries {
+			if entry.Book != nil {
+				assert.Equal(t, []string{"page1.jpg"}, entry.Book.Files[0].Pages, "book %d", entry.ID)
+			}
+		}
+		sent = append(sent, summary(resp)...)
+		cursor = resp.Cursor
+		if !resp.HasMore {
+			break
+		}
+	}
+	assert.Equal(t, []string{"library:1", "book:1", "book:2", "book:3"}, sent)
 }
 
 // A change to a resource moves its own entry, and to a join table or a name
@@ -459,9 +632,45 @@ func TestFeed_SlowPageEndsEarly(t *testing.T) {
 	assert.True(t, first.HasMore)
 	second := f.changes(credential, first.Cursor, 0)
 	assert.Equal(t, []string{"book:2", "book:3"}, summary(second))
+	require.NotNil(t, first.Remaining)
+	assert.Equal(t, 3, *first.Remaining, "what remains is counted from where the page ended")
 	third := f.changes(credential, second.Cursor, 0)
 	assert.Equal(t, []string{"book:4"}, summary(third))
 	assert.False(t, third.HasMore)
+}
+
+// Each page says how many entries the user can still see after it, so the
+// app can show how far a long download has got. Entries of a Library the
+// user can't access aren't counted, and a Library's whole fetch says
+// nothing.
+func TestFeed_PageSaysHowManyEntriesRemain(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.addLibrary(1, "Mine")
+	f.addLibrary(2, "Theirs")
+	for id := 1; id <= 4; id++ {
+		f.addBook(id, 1, fmt.Sprintf("Book %d", id))
+	}
+	f.addBook(5, 2, "Hidden")
+	userID := f.addUser(1)
+	f.exec(`INSERT INTO user_books (user_id, book_id, rating) VALUES (?, 4, 5)`, userID)
+	credential := f.signIn()
+
+	first := f.changes(credential, 0, 2)
+	assert.Equal(t, []string{"library:1", "book:1"}, summary(first))
+	require.NotNil(t, first.Remaining)
+	assert.Equal(t, 4, *first.Remaining, "three Books and the user's own record")
+
+	second := f.changes(credential, first.Cursor, 2)
+	require.NotNil(t, second.Remaining)
+	assert.Equal(t, 2, *second.Remaining)
+
+	last := f.changes(credential, second.Cursor, 2)
+	assert.False(t, last.HasMore)
+	require.NotNil(t, last.Remaining)
+	assert.Equal(t, 0, *last.Remaining)
+
+	assert.Nil(t, f.changesIn(credential, "library_id=1", 2).Remaining)
 }
 
 // A page says which Libraries the user can see have records at or before

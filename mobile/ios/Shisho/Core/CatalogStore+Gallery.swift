@@ -208,10 +208,11 @@ extension CatalogStore {
             """).map { FilterOption(name: $0["name"], count: $0["count"]) }
     }
 
-    /// The sort the user saved on the web for libraryID, or that every
-    /// Library shares, in the sort parameter form; empty is newest first.
+    /// The sort the user saved on the web for libraryID, in the sort
+    /// parameter form; empty is newest first. All Libraries, a nil
+    /// libraryID, has the default Library's, or one every Library shares.
     static func savedSort(_ db: Database, libraryID: Int?) throws -> String {
-        if let libraryID {
+        if let libraryID = try libraryID ?? defaultLibrary(db) {
             return try String.fetchOne(db, sql: "SELECT sort_spec FROM libraries WHERE id = ?", arguments: [libraryID]) ?? ""
         }
         let specs = try String.fetchAll(db, sql: "SELECT DISTINCT sort_spec FROM libraries")

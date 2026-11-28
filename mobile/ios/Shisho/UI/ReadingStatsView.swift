@@ -61,7 +61,7 @@ struct ReadingStatsView: View {
         }
         .miniPlayerClearance()
         .background(Theme.background)
-        .refreshable { await model.syncNow() }
+        .refreshable { await model.refresh() }
         .navigationTitle("Reading Stats")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

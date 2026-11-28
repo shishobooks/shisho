@@ -274,6 +274,9 @@ final class DownloadManager {
     /// Called when a File's Download arrives or goes, so the player can
     /// switch to it or back to streaming.
     @ObservationIgnored var onChange: ((Int) -> Void)?
+    /// Told when Files are newly queued or a Download arrives, so the CBZs
+    /// among them get their page lists.
+    @ObservationIgnored var onQueuedOrArrived: (() -> Void)?
 
     /// The background session identifiers of an account: for any network,
     /// and kept off cellular.
@@ -362,7 +365,10 @@ final class DownloadManager {
         do {
             let queued = try store.queueDownloads(fileIDs)
             for fileID in queued { failures[fileID] = nil }
-            if !queued.isEmpty { log("queued \(queued.map { "file \($0)" }.joined(separator: ", "))") }
+            if !queued.isEmpty {
+                log("queued \(queued.map { "file \($0)" }.joined(separator: ", "))")
+                onQueuedOrArrived?()
+            }
             return true
         } catch {
             log("couldn't queue \(fileIDs): \(Diagnostics.describe(error))")
@@ -815,6 +821,7 @@ final class DownloadManager {
                 }
                 DownloadResume.drop(fileID: fileID, in: folder)
                 onChange?(fileID)
+                onQueuedOrArrived?()
             }
             pump()
         case .refused(let fileID, let id, let error):

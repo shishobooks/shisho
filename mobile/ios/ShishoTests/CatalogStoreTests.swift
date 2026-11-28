@@ -107,6 +107,130 @@ final class CatalogStoreTests: XCTestCase {
         XCTAssertFalse(try store.syncState().startingOver)
     }
 
+    private func comic(size: Int, pages: [String]) -> String {
+        let names = pages.map { "\"\($0)\"" }.joined(separator: ",")
+        return """
+        {"kind":"book","id":1,"library_id":1,"book":{"id":1,"library_id":1,"title":"Saga","sort_title":"Saga",
+         "files":[{"id":10,"file_type":"cbz","file_role":"main","size_bytes":\(size),"page_count":2,"pages":[\(names)]}],"cover_version":"1-1"}}
+        """
+    }
+
+    /// From a server that lists its CBZs' pages apart from the feed, a CBZ
+    /// queued to download needs its list fetched, which the reader then
+    /// opens it with, until the File is replaced with a copy of another
+    /// size. From a server that sends them in the feed, those are used.
+    func testAFetchedPageListIsWhatTheReaderOpens() throws {
+        let needing = { try self.store.pool.read(CatalogStore.filesNeedingPageLists).map(\.fileID) }
+        let opened = { try self.store.pool.read { try CatalogStore.readingFile($0, fileID: 10)?.pages } }
+        try store.startOverIfNeeded()
+        try store.apply(page(#"{"entries":[\#(library),\#(comic(size: 10, pages: []))],"cursor":2}"#))
+        XCTAssertEqual(try needing(), [], "nothing to fetch until it's downloaded")
+        _ = try store.queueDownloads([10])
+        XCTAssertEqual(try needing(), [10])
+
+        try store.savePageList(fileID: 10, sizeBytes: 10, pages: ["1.jpg", "2.jpg"])
+        XCTAssertEqual(try needing(), [])
+        XCTAssertEqual(try opened(), ["1.jpg", "2.jpg"])
+
+        try store.apply(page(#"{"entries":[\#(comic(size: 20, pages: []))],"cursor":3}"#))
+        XCTAssertEqual(try needing(), [10], "replaced with another copy")
+        XCTAssertEqual(try opened(), [])
+
+        try store.apply(page(#"{"entries":[\#(comic(size: 20, pages: ["a.jpg"]))],"cursor":4}"#))
+        XCTAssertEqual(try opened(), ["a.jpg"], "a server that sends them in the feed")
+    }
+
+    /// All Libraries sorts by the default Library's saved sort, the one the
+    /// user opens on, and only by a sort every Library shares without one.
+    /// A default the copy doesn't have, as a Library lost, counts as none.
+    func testAllLibrariesSortsByTheDefaultLibrarysSavedSort() throws {
+        let fiction = #"{"kind":"library","id":1,"library_id":1,"library":{"id":1,"name":"Fiction","cover_aspect_ratio":"book","sort_spec":"title:asc"}}"#
+        let comics = #"{"kind":"library","id":2,"library_id":2,"library":{"id":2,"name":"Comics","cover_aspect_ratio":"book"}}"#
+        let savedSort = { try self.store.pool.read { try CatalogStore.savedSort($0, libraryID: nil) } }
+        let defaultLibrary = { try self.store.pool.read(CatalogStore.defaultLibrary) }
+        try store.startOverIfNeeded()
+        try store.apply(page(#"{"entries":[\#(fiction),\#(comics)],"cursor":2}"#))
+        XCTAssertEqual(try savedSort(), "", "the Libraries' sorts differ")
+        XCTAssertNil(try defaultLibrary())
+
+        try store.apply(page(#"{"entries":[],"cursor":3,"default_library_id":1}"#))
+        XCTAssertEqual(try defaultLibrary(), 1)
+        XCTAssertEqual(try savedSort(), "title:asc")
+
+        try store.apply(page(#"{"entries":[],"cursor":4,"default_library_id":9}"#))
+        XCTAssertNil(try defaultLibrary())
+        XCTAssertEqual(try savedSort(), "")
+    }
+
+    /// The first copy of a library is still downloading until its last page,
+    /// with nothing from before it to show meanwhile. A download started
+    /// over keeps the copy before it on screen, so it isn't the first.
+    func testTheFirstCopyIsDownloadingUntilItsLastPage() throws {
+        let downloading = { try self.store.pool.read(CatalogStore.downloadingFirstCopy) }
+        try store.startOverIfNeeded()
+        XCTAssertTrue(try downloading(), "nothing has arrived yet")
+        try store.apply(page(#"{"entries":[\#(library),\#(book(1, "Dune"))],"cursor":2,"has_more":true}"#))
+        XCTAssertTrue(try downloading())
+        try store.apply(page(#"{"entries":[\#(book(2, "Emma"))],"cursor":3}"#))
+        XCTAssertFalse(try downloading())
+
+        // A download started over keeps the copy before it on screen, even
+        // once its first page has sent every Book that copy had again.
+        try store.startOverIfNeeded(serverSaidSo: true)
+        XCTAssertFalse(try downloading(), "the copy before it is still on screen")
+        try store.apply(page(#"{"entries":[\#(library),\#(book(1, "Dune")),\#(book(2, "Emma"))],"cursor":8,"has_more":true}"#))
+        XCTAssertFalse(try downloading())
+    }
+
+    /// The first copy finishing is kept until asked, so a sync interrupted
+    /// after the feed's last page still opens the account on its default
+    /// Library next time. A download started over isn't a first copy.
+    func testTheFirstCopyFinishingIsKeptUntilAsked() throws {
+        try store.startOverIfNeeded()
+        try store.apply(page(#"{"entries":[\#(library)],"cursor":1,"has_more":true}"#))
+        XCTAssertFalse(try store.takeFirstCopyFinished(), "not yet")
+        try store.apply(page(#"{"entries":[\#(book(1, "Dune"))],"cursor":2}"#))
+        XCTAssertTrue(try store.takeFirstCopyFinished())
+        XCTAssertFalse(try store.takeFirstCopyFinished(), "asking clears it")
+
+        try store.startOverIfNeeded(serverSaidSo: true)
+        try store.apply(page(#"{"entries":[\#(library),\#(book(1, "Dune"))],"cursor":4}"#))
+        XCTAssertFalse(try store.takeFirstCopyFinished())
+    }
+
+    /// A first copy started again partway, as when the server says its
+    /// cursor is too old, is still the first copy.
+    func testAFirstCopyStartedAgainIsStillTheFirst() throws {
+        try store.startOverIfNeeded()
+        try store.apply(page(#"{"entries":[\#(library),\#(book(1, "Dune"))],"cursor":2,"has_more":true}"#))
+        try store.startOverIfNeeded(serverSaidSo: true)
+        XCTAssertTrue(try store.pool.read(CatalogStore.downloadingFirstCopy))
+    }
+
+    /// A feed that left CBZs' pages out, from a server that then stops
+    /// offering that, as one rolled back, downloads again from the start so
+    /// the Books already sent come again with their pages. The copy stays
+    /// on screen meanwhile.
+    func testLosingPageListsDownloadsAgainWithPages() throws {
+        try store.startOverIfNeeded()
+        try store.feedPagesLeftOut(true)
+        try store.apply(page(#"{"entries":[\#(library),\#(comic(size: 10, pages: []))],"cursor":2}"#))
+        XCTAssertFalse(try store.syncState().startingOver)
+
+        try store.feedPagesLeftOut(true)
+        XCTAssertEqual(try store.syncState().cursor, 2, "still left out: nothing to do")
+
+        try store.feedPagesLeftOut(false)
+        let state = try store.syncState()
+        XCTAssertEqual(state.cursor, 0)
+        XCTAssertTrue(state.startingOver)
+        XCTAssertFalse(try store.pool.read(CatalogStore.downloadingFirstCopy), "the copy before it stays on screen")
+        XCTAssertEqual(try store.books(libraryID: nil).map(\.id), [1])
+
+        try store.feedPagesLeftOut(false)
+        XCTAssertTrue(try store.syncState().startingOver, "asked once")
+    }
+
     /// Newest first, as the web app's Library sorts by default, with ties
     /// in id order. Go writes fractional seconds only when there are any.
     func testBooksAreNewestFirst() throws {

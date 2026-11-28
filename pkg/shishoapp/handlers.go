@@ -1,9 +1,11 @@
 package shishoapp
 
 import (
+	"archive/zip"
 	"context"
 	"database/sql"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -27,14 +29,13 @@ import (
 const (
 	// defaultFeedLimit is the page size when the app names none.
 	defaultFeedLimit = 500
-	// feedBudget is how long a page's documents may take to build before
-	// the page ends early, well inside the app's 30-second request timeout.
-	// Opening every CBZ of a large comics Library on a slow disk can take
-	// longer, and a page that always timed out would never move the sync on.
+	// feedBudget is how long a page may take, building its documents and
+	// then reading its CBZs' archives for their pages, before it ends
+	// early, well inside the app's 30-second request timeout. Opening every
+	// CBZ of a large comics Library on a slow disk can take longer, and a
+	// page that always timed out would never move the sync on.
 	feedBudget = 10 * time.Second
-	// feedChunk is how many entries are built between checks of the budget,
-	// small enough that a first chunk of CBZs read from a slow disk still
-	// ends well inside the app's timeout.
+	// feedChunk is how many entries are built between checks of the budget.
 	feedChunk = 25
 )
 
@@ -73,6 +74,9 @@ type handler struct {
 	// negative budget ends every page after its first chunk.
 	feedBudget time.Duration
 	feedChunk  int
+	// openCBZ opens a CBZ's archive; tests replace it to watch what
+	// happens while one is read.
+	openCBZ func(path string) (*zip.ReadCloser, error)
 }
 
 func (h *handler) info(c echo.Context) ServerInfo {
@@ -207,6 +211,7 @@ func (h *handler) changes(c echo.Context) error {
 	}
 
 	var resp FeedResponse
+	pages := newPageLists(h.cbzOpener(), query.WithoutPages)
 	err = h.feed.Read(ctx, func(ctx context.Context, tx bun.Tx) error {
 		access, err := h.feed.Access(ctx, tx, user)
 		if err != nil {
@@ -232,7 +237,7 @@ func (h *handler) changes(c echo.Context) error {
 		if err != nil {
 			return err
 		}
-		entries, built, err := h.buildWithin(ctx, tx, user, page.Entries)
+		entries, built, err := h.buildWithin(ctx, tx, user, page.Entries, pages)
 		if err != nil {
 			return err
 		}
@@ -245,10 +250,43 @@ func (h *handler) changes(c echo.Context) error {
 			StartOver: page.StartOver, ExpiredThrough: page.ExpiredThrough,
 			Access: FeedAccess{LibraryIDs: access.LibraryIDs, ListIDs: access.ListIDs, BehindLibraryIDs: behind},
 		}
+		if resp.DefaultLibraryID, err = defaultLibrary(ctx, tx, user.ID, access.LibraryIDs); err != nil {
+			return err
+		}
+		if query.LibraryID == 0 && query.ListID == 0 {
+			// Counted from where the page ended, which a slow page moves
+			// back. The last page has nothing after it to count.
+			remaining := 0
+			if page.HasMore {
+				if remaining, err = h.feed.Remaining(ctx, tx, user, page.Cursor); err != nil {
+					return err
+				}
+			}
+			resp.Remaining = &remaining
+		}
 		return nil
 	})
 	if err != nil {
 		return err
+	}
+	// The CBZs' archives are read now the database is free for other
+	// requests. Reading that outlasts the page's budget ends the page at
+	// the last Book it finished.
+	// The budget starts now, so time spent waiting for the connection
+	// doesn't shrink the page.
+	budget, _ := h.pageBudget()
+	whole, err := pages.fill(ctx, resp.Entries, time.Now().Add(budget))
+	if err != nil {
+		return err
+	}
+	if dropped := len(resp.Entries) - whole; dropped > 0 {
+		resp.Cursor = resp.Entries[whole-1].seq
+		resp.Entries = resp.Entries[:whole]
+		resp.HasMore = true
+		if resp.Remaining != nil {
+			remaining := *resp.Remaining + dropped
+			resp.Remaining = &remaining
+		}
 	}
 	return errors.WithStack(c.JSON(http.StatusOK, resp))
 }
@@ -289,10 +327,33 @@ func (h *handler) cover(c echo.Context) error {
 	return covers.ServeBookCover(c, book.Files, aspect, cacheControl, "Cover", h.opts.Thumbnails)
 }
 
-// buildWithin builds the documents of entries a chunk at a time, stopping
-// after the chunk that runs past the budget. It returns how many entries it
-// built, always at least the first chunk, so every page moves the cursor.
-func (h *handler) buildWithin(ctx context.Context, tx bun.IDB, user *models.User, entries []*changefeed.Entry) ([]FeedEntry, int, error) {
+// defaultLibrary is the Library the user opens on, when it's one of
+// libraries, the ones they can access.
+func defaultLibrary(ctx context.Context, tx bun.IDB, userID int, libraries []int) (*int, error) {
+	var id sql.NullInt64
+	err := tx.NewSelect().Table("user_settings").Column("default_library_id").Where("user_id = ?", userID).Scan(ctx, &id)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, errors.WithStack(err)
+	}
+	if !id.Valid || !slices.Contains(libraries, int(id.Int64)) {
+		return nil, nil
+	}
+	libraryID := int(id.Int64)
+	return &libraryID, nil
+}
+
+// cbzOpener opens CBZ archives: zip.OpenReader, or what a test replaced it
+// with.
+func (h *handler) cbzOpener() func(path string) (*zip.ReadCloser, error) {
+	if h.openCBZ != nil {
+		return h.openCBZ
+	}
+	return zip.OpenReader
+}
+
+// pageBudget is how long a feed page may take to build, and how many
+// entries are built between checks of it.
+func (h *handler) pageBudget() (time.Duration, int) {
 	budget, chunk := feedBudget, feedChunk
 	if h.feedBudget != 0 {
 		budget = h.feedBudget
@@ -300,13 +361,21 @@ func (h *handler) buildWithin(ctx context.Context, tx bun.IDB, user *models.User
 	if h.feedChunk > 0 {
 		chunk = h.feedChunk
 	}
+	return budget, chunk
+}
+
+// buildWithin builds the documents of entries a chunk at a time, stopping
+// after the chunk that runs past the budget. It returns how many entries it
+// built, always at least the first chunk, so every page moves the cursor.
+func (h *handler) buildWithin(ctx context.Context, tx bun.IDB, user *models.User, entries []*changefeed.Entry, pages *pageLists) ([]FeedEntry, int, error) {
+	budget, chunk := h.pageBudget()
 	start := time.Now()
 	out := make([]FeedEntry, 0, len(entries))
 	for i := 0; i < len(entries); i += chunk {
 		if i > 0 && time.Since(start) > budget {
 			return out, i, nil
 		}
-		part, err := buildEntries(ctx, tx, user, entries[i:min(i+chunk, len(entries))])
+		part, err := buildEntries(ctx, tx, user, entries[i:min(i+chunk, len(entries))], pages)
 		if err != nil {
 			return nil, 0, err
 		}

@@ -187,6 +187,16 @@ final class PageReaderModel: ImageSourceDelegate, Identifiable {
             }
             return
         }
+        // A CBZ downloaded from a server that lists its pages apart from the
+        // feed opens with the list fetched for it, fetched now when it has
+        // none, as just after opening downloaded it.
+        if file.fileType == "cbz", session.client.reachability.allowsRequests {
+            await session.pageLists.ensure(fileID: file.fileID)
+            guard !closed else { return }
+            if let current = try? await session.store.pool.read({ try CatalogStore.readingFile($0, fileID: opening) }) {
+                file = current
+            }
+        }
         let opened: (pages: PageImageSource, sizes: [CGSize])
         do {
             opened = try await Self.open(url: url, file: file)

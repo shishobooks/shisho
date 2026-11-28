@@ -62,7 +62,7 @@ struct ListsView: View {
             }
             }
             .background(Theme.background)
-            .refreshable { await model.syncNow() }
+            .refreshable { await model.refresh() }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 LogoToolbarItem(scrolledBy: scrolledBy, title: String(localized: "Lists"))
@@ -206,7 +206,7 @@ struct ListDetailView: View {
             .miniPlayerClearance()
         }
         .background(Theme.background)
-        .refreshable { await model.syncNow() }
+        .refreshable { await model.refresh() }
         .navigationTitle((list ?? nil)?.name ?? initialName)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

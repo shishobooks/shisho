@@ -45,7 +45,7 @@ struct StatsFinishedView: View {
             }
         }
         .background(Theme.background)
-        .refreshable { await model.syncNow() }
+        .refreshable { await model.refresh() }
         .navigationTitle(StatsFinishedText.title(filter))
         .navigationBarTitleDisplayMode(.inline)
         .observing(model.session?.store, id: "\(filter)-\(year ?? 0)", into: $entries) { [filter, year] db in

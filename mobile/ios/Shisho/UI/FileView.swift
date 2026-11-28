@@ -53,7 +53,7 @@ struct FileView: View {
             model.push(route)
             return .handled
         })
-        .refreshable { await model.syncNow() }
+        .refreshable { await model.refresh() }
         .miniPlayerClearance()
         .onScrolledDistanceChange(space: "file") { distance in
             let collapsed = distance > 200

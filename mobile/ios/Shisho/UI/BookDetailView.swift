@@ -61,7 +61,7 @@ struct BookDetailView: View {
             .frame(maxWidth: 680)
             .frame(maxWidth: .infinity)
         }
-        .refreshable { await model.syncNow() }
+        .refreshable { await model.refresh() }
         .opensRouteLinks(model)
         .miniPlayerClearance()
         .onScrolledDistanceChange(space: "book") { distance in

@@ -69,4 +69,7 @@ func registerRoutes(e *echo.Echo, h *handler, mw *devices.Middleware) {
 	// that isn't downloaded. The reader draws its pages from the downloaded
 	// File (ADR 0025).
 	g.GET("/files/:id/pages/:page", h.page, signedIn, h.requireProtocol)
+	// A CBZ's pages by name, which the app asks for when it downloads the
+	// File, to read its copy in the server's order (ADR 0025).
+	g.GET("/files/:id/pages", h.pageList, signedIn, h.requireProtocol)
 }
