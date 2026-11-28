@@ -1,4 +1,12 @@
-import { Search, User, X } from "lucide-react";
+import {
+  Bookmark,
+  Building2,
+  Search,
+  Tags,
+  User,
+  X,
+  type LucideIcon,
+} from "lucide-react";
 import {
   useCallback,
   useEffect,
@@ -20,6 +28,7 @@ import { useDebounce } from "@/hooks/useDebounce";
 import { cn } from "@/libraries/utils";
 import type {
   BookSearchResult,
+  GlobalSearchResponse,
   PersonSearchResult,
   SeriesSearchResult,
 } from "@/types";
@@ -27,6 +36,7 @@ import { isCoverLoaded, markCoverLoaded } from "@/utils/coverCache";
 import { bookCoverUrl, seriesCoverUrl } from "@/utils/coverUrl";
 import { isEbookFileType } from "@/utils/fileTypes";
 import { formatCount } from "@/utils/format";
+import { splitTagNamespace } from "@/utils/tagNamespaces";
 
 const getSearchThumbnailClasses = (variant: "book" | "audiobook"): string => {
   // For search thumbnails, we use a fixed width and vary the aspect ratio
@@ -134,7 +144,11 @@ interface ResultGroupProps {
 // the accessibility tree, since it names the group rather than being an
 // option itself.
 const ResultGroup = ({ id, label, className, children }: ResultGroupProps) => (
-  <div aria-labelledby={id} className={cn("mb-2", className)} role="group">
+  <div
+    aria-labelledby={id}
+    className={cn("mb-2 last:mb-0", className)}
+    role="group"
+  >
     <div
       aria-hidden="true"
       className="px-3 py-1 text-xs font-semibold text-muted-foreground uppercase"
@@ -155,10 +169,71 @@ interface GlobalSearchProps {
 const resultOptionId = (listboxId: string, index: number) =>
   `${listboxId}-option-${index}`;
 
+// A genre, tag, or publisher as the list shows it: its name and the count
+// its own list shows.
+interface NamedRow {
+  id: number;
+  name: string;
+  count: string;
+}
+
+// The resources after People that show only an icon, a name, and a count.
+interface NamedSection {
+  key: "genres" | "tags" | "publishers";
+  label: string;
+  /** Its list's path in the library, which its pages are under. */
+  path: string;
+  /** The navigation's icon for it. */
+  Icon: LucideIcon;
+  rows: (data: GlobalSearchResponse) => NamedRow[];
+}
+
+const NAMED_SECTIONS: NamedSection[] = [
+  {
+    key: "genres",
+    label: "Genres",
+    path: "genres",
+    Icon: Bookmark,
+    rows: (data) =>
+      (data.genres ?? []).map((genre) => ({
+        id: genre.id,
+        name: genre.name,
+        count: formatCount(genre.book_count, "book"),
+      })),
+  },
+  {
+    key: "tags",
+    label: "Tags",
+    path: "tags",
+    Icon: Tags,
+    rows: (data) =>
+      (data.tags ?? []).map((tag) => ({
+        id: tag.id,
+        name: tag.name,
+        count: formatCount(tag.book_count, "book"),
+      })),
+  },
+  {
+    key: "publishers",
+    label: "Publishers",
+    path: "publishers",
+    Icon: Building2,
+    // Files, as the publishers list counts them: a publisher belongs to a
+    // file.
+    rows: (data) =>
+      (data.publishers ?? []).map((publisher) => ({
+        id: publisher.id,
+        name: publisher.name,
+        count: formatCount(publisher.file_count, "file"),
+      })),
+  },
+];
+
 type ResultItem =
   | { type: "book"; data: BookSearchResult }
   | { type: "series"; data: SeriesSearchResult }
-  | { type: "person"; data: PersonSearchResult };
+  | { type: "person"; data: PersonSearchResult }
+  | { type: "named"; section: NamedSection; data: NamedRow };
 
 const GlobalSearch = ({ fullWidth = false, onClose }: GlobalSearchProps) => {
   const { libraryId } = useParams();
@@ -178,6 +253,7 @@ const GlobalSearch = ({ fullWidth = false, onClose }: GlobalSearchProps) => {
   const canReadBooks = useCan("books:read");
   const libraryQuery = useUserLibrary(libraryId);
   const coverAspectRatio = libraryQuery.data?.cover_aspect_ratio ?? "book";
+  const tagNamespaces = libraryQuery.data?.tag_namespaces;
   // Library-level variant used for series (which don't have file types)
   const libraryVariant: "book" | "audiobook" = coverAspectRatio.startsWith(
     "audiobook",
@@ -196,11 +272,22 @@ const GlobalSearch = ({ fullWidth = false, onClose }: GlobalSearchProps) => {
     },
   );
 
-  const hasResults =
-    searchQuery.data &&
-    ((searchQuery.data.books?.length ?? 0) > 0 ||
-      (searchQuery.data.series?.length ?? 0) > 0 ||
-      (searchQuery.data.people?.length ?? 0) > 0);
+  // The genre, tag, and publisher groups, each with where its results start
+  // in the flat list the arrow keys move through.
+  const namedGroups = useMemo(() => {
+    const data = searchQuery.data;
+    if (!data) return [];
+    let start =
+      (data.books?.length ?? 0) +
+      (data.series?.length ?? 0) +
+      (data.people?.length ?? 0);
+    return NAMED_SECTIONS.map((section) => {
+      const rows = section.rows(data);
+      const group = { section, rows, start };
+      start += rows.length;
+      return group;
+    });
+  }, [searchQuery.data]);
 
   // Build a flat list of all results for keyboard navigation
   const allResults = useMemo(() => {
@@ -220,8 +307,15 @@ const GlobalSearch = ({ fullWidth = false, onClose }: GlobalSearchProps) => {
         results.push({ type: "person", data: person });
       }
     }
+    for (const { section, rows } of namedGroups) {
+      for (const row of rows) {
+        results.push({ type: "named", section, data: row });
+      }
+    }
     return results;
-  }, [searchQuery.data]);
+  }, [searchQuery.data, namedGroups]);
+
+  const hasResults = searchQuery.data && allResults.length > 0;
 
   // Reset selected index when results change
   useEffect(() => {
@@ -246,6 +340,8 @@ const GlobalSearch = ({ fullWidth = false, onClose }: GlobalSearchProps) => {
           return `/libraries/${libraryId}/series/${result.data.id}`;
         case "person":
           return `/libraries/${libraryId}/people/${result.data.id}`;
+        case "named":
+          return `/libraries/${libraryId}/${result.section.path}/${result.data.id}`;
       }
     },
     [libraryId],
@@ -319,8 +415,31 @@ const GlobalSearch = ({ fullWidth = false, onClose }: GlobalSearchProps) => {
       return `/libraries/${libraryId}/people${searchParam}`;
     }
 
+    // Then genres, tags, and publishers
+    for (const { section, rows } of namedGroups) {
+      if (rows.length === 1) {
+        return `/libraries/${libraryId}/${section.path}/${rows[0].id}`;
+      }
+      if (rows.length > 1) {
+        // The tags list opens on the plain tags, which leave out every
+        // namespaced one, so it opens on the first match's namespace, once
+        // the library's namespaces are known.
+        if (section.key === "tags" && tagNamespaces === undefined) {
+          return null;
+        }
+        const namespace =
+          section.key === "tags"
+            ? splitTagNamespace(rows[0].name, tagNamespaces ?? []).namespace
+            : null;
+        const namespaceParam = namespace
+          ? `&namespace=${encodeURIComponent(namespace)}`
+          : "";
+        return `/libraries/${libraryId}/${section.path}${searchParam}${namespaceParam}`;
+      }
+    }
+
     return null;
-  }, [searchQuery.data, libraryId, debouncedQuery]);
+  }, [searchQuery.data, libraryId, debouncedQuery, namedGroups, tagNamespaces]);
 
   // Handle keyboard navigation
   const handleKeyDown = useCallback(
@@ -495,6 +614,35 @@ const GlobalSearch = ({ fullWidth = false, onClose }: GlobalSearchProps) => {
     [handleResultClick, libraryId, listboxId, selectedIndex],
   );
 
+  const renderNamedResult = useCallback(
+    (section: NamedSection, item: NamedRow, index: number) => (
+      <Link
+        aria-selected={selectedIndex === index}
+        className={cn(
+          "flex items-center gap-3 px-3 py-2 rounded-md",
+          selectedIndex === index ? "bg-muted" : "hover:bg-muted",
+        )}
+        id={resultOptionId(listboxId, index)}
+        key={`${section.key}-${item.id}`}
+        onClick={handleResultClick}
+        ref={(el) => {
+          resultRefs.current[index] = el;
+        }}
+        role="option"
+        tabIndex={-1}
+        title={`${item.name}\n${item.count}`}
+        to={`/libraries/${libraryId}/${section.path}/${item.id}`}
+      >
+        <section.Icon className="h-4 w-4 text-muted-foreground flex-shrink-0" />
+        <div className="flex-1 min-w-0">
+          <div className="font-medium truncate">{item.name}</div>
+          <div className="text-sm text-muted-foreground">{item.count}</div>
+        </div>
+      </Link>
+    ),
+    [handleResultClick, libraryId, listboxId, selectedIndex],
+  );
+
   // Search reads Books Read routes, so a role without it gets no search box.
   if (!libraryId || !canReadBooks) {
     return null;
@@ -511,6 +659,7 @@ const GlobalSearch = ({ fullWidth = false, onClose }: GlobalSearchProps) => {
         : null;
   const booksCount = searchQuery.data?.books?.length ?? 0;
   const seriesCount = searchQuery.data?.series?.length ?? 0;
+  const peopleCount = searchQuery.data?.people?.length ?? 0;
 
   return (
     <div className="relative">
@@ -619,16 +768,26 @@ const GlobalSearch = ({ fullWidth = false, onClose }: GlobalSearchProps) => {
                 </ResultGroup>
               )}
 
-              {(searchQuery.data.people?.length ?? 0) > 0 && (
-                <ResultGroup
-                  className="mb-0"
-                  id={`${listboxId}-people`}
-                  label="People"
-                >
+              {peopleCount > 0 && (
+                <ResultGroup id={`${listboxId}-people`} label="People">
                   {searchQuery.data.people?.map((person, i) =>
                     renderPersonResult(person, booksCount + seriesCount + i),
                   )}
                 </ResultGroup>
+              )}
+
+              {namedGroups.map(({ section, rows, start }) =>
+                rows.length === 0 ? null : (
+                  <ResultGroup
+                    id={`${listboxId}-${section.key}`}
+                    key={section.key}
+                    label={section.label}
+                  >
+                    {rows.map((row, i) =>
+                      renderNamedResult(section, row, start + i),
+                    )}
+                  </ResultGroup>
+                ),
               )}
             </div>
           )}

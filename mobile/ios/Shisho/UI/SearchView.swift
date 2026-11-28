@@ -5,7 +5,7 @@ import SwiftUI
 /// server's own way of matching and ranking (`CatalogStore.search`). It
 /// opens from a tab's toolbar, as the prototype's search button does, with
 /// its field ready to type in, and lists what it finds as the web app's
-/// search does: Books, then Series, People, Genres, and Tags.
+/// search does: Books, then Series, People, Genres, Tags, and Publishers.
 struct SearchView: View {
     @Environment(AppModel.self) private var model
     @State private var text = ""
@@ -34,6 +34,7 @@ struct SearchView: View {
                 section(String(localized: "People"), .person, results.persons)
                 section(String(localized: "Genres"), .genre, results.genres)
                 section(String(localized: "Tags"), .tag, results.tags)
+                section(String(localized: "Publishers"), .publisher, results.publishers)
             }
             .padding(.bottom, 32)
             .frame(maxWidth: 680)
@@ -43,7 +44,7 @@ struct SearchView: View {
         .overlay {
             if text.trimmingCharacters(in: .whitespaces).isEmpty {
                 EmptyNotice(title: String(localized: "Search your Libraries"),
-                            message: String(localized: "Find Books by title, author, narrator, series, or ISBN, and find series, people, genres, and tags. It works offline."),
+                            message: String(localized: "Find Books by title, author, narrator, series, or ISBN, and find series, people, genres, tags, and publishers. It works offline."),
                             icon: .search)
             } else if results.isEmpty {
                 EmptyNotice(title: String(localized: "No Results for “\(text)”"),

@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { API } from "@/libraries/api";
@@ -20,10 +20,24 @@ const renderSearch = () => {
       <MemoryRouter initialEntries={["/libraries/1"]}>
         <Routes>
           <Route element={<GlobalSearch />} path="/libraries/:libraryId" />
+          <Route
+            element={<p>Publisher page</p>}
+            path="/libraries/:libraryId/publishers/:id"
+          />
+          <Route
+            element={<LocationProbe />}
+            path="/libraries/:libraryId/tags"
+          />
         </Routes>
       </MemoryRouter>
     </QueryClientProvider>,
   );
+};
+
+// Shows where a navigation landed, query included.
+const LocationProbe = () => {
+  const location = useLocation();
+  return <p>{`At ${location.pathname}${location.search}`}</p>;
 };
 
 const searchRequests = (request: ReturnType<typeof vi.spyOn>) =>
@@ -156,6 +170,96 @@ describe("GlobalSearch", () => {
     expect(input).not.toHaveFocus();
     expect(input).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByRole("listbox")).toBeNull();
+  });
+
+  it("finds genres, tags, and publishers, after people", async () => {
+    setAuth({ permissions: ["books:read"] });
+    vi.spyOn(API, "request").mockImplementation(async (_method, path) =>
+      path === "/search"
+        ? {
+            books: [],
+            series: [],
+            people: [],
+            genres: [
+              { id: 4, name: "Science Fiction", book_count: 1, library_id: 1 },
+            ],
+            tags: [{ id: 5, name: "Desert", book_count: 2, library_id: 1 }],
+            publishers: [{ id: 6, name: "Ace", file_count: 3, library_id: 1 }],
+          }
+        : [],
+    );
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+
+    renderSearch();
+    const input = screen.getByRole("combobox", { name: "Search library" });
+    await user.type(input, "sci");
+    await flush();
+
+    const listbox = await screen.findByRole("listbox", {
+      name: "Search results",
+    });
+    const group = (name: string) =>
+      within(listbox).getByRole("group", { name });
+    expect(within(group("Genres")).getByRole("option")).toHaveAttribute(
+      "href",
+      "/libraries/1/genres/4",
+    );
+    expect(within(group("Genres")).getByText("1 book")).toBeVisible();
+    expect(within(group("Tags")).getByRole("option")).toHaveAttribute(
+      "href",
+      "/libraries/1/tags/5",
+    );
+    expect(within(group("Tags")).getByText("2 books")).toBeVisible();
+    expect(within(group("Publishers")).getByRole("option")).toHaveAttribute(
+      "href",
+      "/libraries/1/publishers/6",
+    );
+    expect(within(group("Publishers")).getByText("3 files")).toBeVisible();
+
+    // The arrow keys reach them in order, and Enter opens the one picked.
+    await user.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}{Enter}");
+    expect(await screen.findByText("Publisher page")).toBeVisible();
+  });
+
+  it("opens the tags list on the first match's namespace, which the plain tags leave out", async () => {
+    setAuth({ permissions: ["books:read"] });
+    vi.spyOn(API, "request").mockImplementation(async (_method, path) => {
+      if (path === "/user/libraries") {
+        return [{ id: 1, name: "Fiction", tag_namespaces: ["Mood"] }];
+      }
+      return path === "/search"
+        ? {
+            books: [],
+            series: [],
+            people: [],
+            genres: [],
+            tags: [
+              { id: 5, name: "Mood: Cozy", book_count: 2, library_id: 1 },
+              {
+                id: 6,
+                name: "Mood: Cozy Mystery",
+                book_count: 1,
+                library_id: 1,
+              },
+            ],
+            publishers: [],
+          }
+        : [];
+    });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+
+    renderSearch();
+    const input = screen.getByRole("combobox", { name: "Search library" });
+    await user.type(input, "cozy");
+    await flush();
+    await screen.findByRole("listbox", { name: "Search results" });
+
+    await user.keyboard("{Enter}");
+    expect(
+      await screen.findByText(
+        "At /libraries/1/tags?search=cozy&namespace=Mood",
+      ),
+    ).toBeVisible();
   });
 
   it("announces that it is searching and when nothing matched", async () => {

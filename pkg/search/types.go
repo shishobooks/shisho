@@ -9,9 +9,24 @@ type GlobalSearchQuery struct {
 // GlobalSearchResponse represents the response from global search.
 // Returns up to 5 results per resource type for popover display.
 type GlobalSearchResponse struct {
-	Books  []BookSearchResult   `json:"books"`
-	Series []SeriesSearchResult `json:"series"`
-	People []PersonSearchResult `json:"people"`
+	Books      []BookSearchResult      `json:"books"`
+	Series     []SeriesSearchResult    `json:"series"`
+	People     []PersonSearchResult    `json:"people"`
+	Genres     []GenreSearchResult     `json:"genres"`
+	Tags       []TagSearchResult       `json:"tags"`
+	Publishers []PublisherSearchResult `json:"publishers"`
+}
+
+// emptyGlobalSearchResponse has every section as an empty array, never null.
+func emptyGlobalSearchResponse() *GlobalSearchResponse {
+	return &GlobalSearchResponse{
+		Books:      []BookSearchResult{},
+		Series:     []SeriesSearchResult{},
+		People:     []PersonSearchResult{},
+		Genres:     []GenreSearchResult{},
+		Tags:       []TagSearchResult{},
+		Publishers: []PublisherSearchResult{},
+	}
 }
 
 // BookSearchResult represents a book in search results.
@@ -29,6 +44,32 @@ type SeriesSearchResult struct {
 	ID        int    `json:"id"`
 	Name      string `json:"name"`
 	BookCount int    `json:"book_count"`
+	LibraryID int    `json:"library_id"`
+}
+
+// GenreSearchResult is a genre in search results, with how many books
+// have it.
+type GenreSearchResult struct {
+	ID        int    `json:"id"`
+	Name      string `json:"name"`
+	BookCount int    `json:"book_count"`
+	LibraryID int    `json:"library_id"`
+}
+
+// TagSearchResult is a tag in search results, with how many books have it.
+type TagSearchResult struct {
+	ID        int    `json:"id"`
+	Name      string `json:"name"`
+	BookCount int    `json:"book_count"`
+	LibraryID int    `json:"library_id"`
+}
+
+// PublisherSearchResult is a publisher in search results. FileCount
+// includes its sub-publishers' files, as the publishers list counts them.
+type PublisherSearchResult struct {
+	ID        int    `json:"id"`
+	Name      string `json:"name"`
+	FileCount int    `json:"file_count"`
 	LibraryID int    `json:"library_id"`
 }
 

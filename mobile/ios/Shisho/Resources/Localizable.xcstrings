@@ -532,6 +532,9 @@
     "Browse genres in your library" : {
 
     },
+    "Browse publishers in your library" : {
+
+    },
     "Browse tags in your library" : {
 
     },
@@ -575,6 +578,9 @@
 
     },
     "Check the spelling or try a new search." : {
+
+    },
+    "Child Publishers" : {
 
     },
     "Choose a TTF, OTF, or WOFF2 font file." : {
@@ -862,6 +868,9 @@
     "File type" : {
 
     },
+    "Files" : {
+
+    },
     "Filter" : {
 
     },
@@ -874,7 +883,7 @@
     "Filters are on" : {
 
     },
-    "Find Books by title, author, narrator, series, or ISBN, and find series, people, genres, and tags. It works offline." : {
+    "Find Books by title, author, narrator, series, or ISBN, and find series, people, genres, tags, and publishers. It works offline." : {
 
     },
     "Finished" : {
@@ -1283,6 +1292,21 @@
     "No genres found." : {
 
     },
+    "No matching genres" : {
+
+    },
+    "No matching people" : {
+
+    },
+    "No matching publishers" : {
+
+    },
+    "No matching series" : {
+
+    },
+    "No matching tags" : {
+
+    },
     "No reading" : {
 
     },
@@ -1488,6 +1512,12 @@
     "Palette" : {
 
     },
+    "Part of " : {
+
+    },
+    "Part of %@" : {
+
+    },
     "Password" : {
 
     },
@@ -1564,6 +1594,9 @@
 
     },
     "Publisher" : {
+
+    },
+    "Publishers" : {
 
     },
     "Pull for next chapter" : {
@@ -2209,6 +2242,9 @@
     "Try Again" : {
 
     },
+    "Try a different search." : {
+
+    },
     "Try again." : {
 
     },
@@ -2385,6 +2421,9 @@
     "^[%lld file](inflect: true)" : {
 
     },
+    "^[%lld file](inflect: true) in sub-publishers" : {
+
+    },
     "^[%lld file](inflect: true) narrated" : {
 
     },
@@ -2401,6 +2440,12 @@
 
     },
     "^[%lld result](inflect: true)" : {
+
+    },
+    "^[%lld sub-file](inflect: true)" : {
+
+    },
+    "^[%lld sub-publisher](inflect: true)" : {
 
     },
     "^[%lld tag](inflect: true)" : {

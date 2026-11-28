@@ -2,7 +2,7 @@ import Foundation
 import GRDB
 import ShishoAPI
 
-/// A Series, Person, Genre, or Tag as a browsing list shows it.
+/// A Series, Person, Genre, Tag, or Publisher as a browsing list shows it.
 struct ResourceSummary: Identifiable, Hashable, Sendable {
     let id: Int
     let name: String
@@ -16,16 +16,26 @@ struct ResourceSummary: Identifiable, Hashable, Sendable {
     /// The line under the name, as the web app's lists show it: a Person's
     /// sort name, and other names it's found by.
     var detail = ""
+    /// A Publisher's parent, which its line names first where the screen
+    /// isn't the parent's own page.
+    var parentName: String?
     /// A Person's Books they wrote, and Files they narrated.
     var authoredCount = 0
     var narratedCount = 0
+    /// Every Publisher under a Publisher, at any depth.
+    var subPublisherCount = 0
+    /// A Publisher's Files and its sub-publishers', which the web counts
+    /// rather than Books, since a publisher belongs to a File, and how many
+    /// of those are its sub-publishers'.
+    var fileCount = 0
+    var subPublisherFileCount = 0
     /// Its first Books, for the covers its row shows.
     var previews: [BookSummary] = []
 }
 
 /// Which kind of resource a browsing screen lists.
 enum ResourceKind: String, CaseIterable, Hashable, Sendable {
-    case series, person, genre, tag
+    case series, person, genre, tag, publisher
 
     /// The device's table of this kind, and its join to Books.
     fileprivate var table: String {
@@ -34,11 +44,29 @@ enum ResourceKind: String, CaseIterable, Hashable, Sendable {
         case .person: "persons"
         case .genre: "genres"
         case .tag: "tags"
+        case .publisher: "publishers"
+        }
+    }
+
+    /// The kind's search index, made as the server's, and its id column.
+    fileprivate var searchIndex: (table: String, id: String) {
+        switch self {
+        case .series: ("series_fts", "series_id")
+        case .person: ("persons_fts", "person_id")
+        case .genre: ("genres_fts", "genre_id")
+        case .tag: ("tags_fts", "tag_id")
+        case .publisher: ("publishers_fts", "publisher_id")
         }
     }
 }
 
-/// A Series, Person, Genre, or Tag's own page.
+/// A resource another one's page links to by name.
+struct ResourceLink: Hashable, Sendable {
+    let id: Int
+    let name: String
+}
+
+/// A Series, Person, Genre, Tag, or Publisher's own page.
 struct ResourceDetail: Hashable, Sendable {
     let kind: ResourceKind
     let id: Int
@@ -52,6 +80,30 @@ struct ResourceDetail: Hashable, Sendable {
     /// The name to show: a namespaced Tag's without its prefix.
     var shownName: String { shownNameOverride ?? name }
     var shownNameOverride: String?
+    /// A Publisher's parents, from the top of its tree down to its own.
+    var ancestors: [ResourceLink] = []
+    /// A Publisher's own children, by name, as the web's page lists them:
+    /// each one, even one no File names, so every sub-publisher it counts
+    /// can be reached.
+    var children: [ResourceSummary] = []
+    /// A Publisher's Files with its sub-publishers', and how many of those
+    /// are its sub-publishers', as the web's page badges them.
+    var fileCount = 0
+    var subPublisherFileCount = 0
+}
+
+/// A File in a resource's list of Files, as the web's lists them: a
+/// Publisher's page lists its Files rather than Books.
+struct ResourceFile: Identifiable, Hashable, Sendable {
+    let id: Int
+    /// The Book it's in, for its cover and the line under its name.
+    let book: BookSummary
+    let fileType: String
+    let displayName: String
+    let coverVersion: String
+    var durationSeconds: Double?
+    var pageCount: Int?
+    var wordCount: Int?
 }
 
 /// A List as the Lists tab shows it.
@@ -89,9 +141,10 @@ struct SearchResults: Hashable, Sendable {
     var persons: [ResourceSummary] = []
     var genres: [ResourceSummary] = []
     var tags: [ResourceSummary] = []
+    var publishers: [ResourceSummary] = []
 
     var isEmpty: Bool {
-        books.isEmpty && series.isEmpty && persons.isEmpty && genres.isEmpty && tags.isEmpty
+        books.isEmpty && series.isEmpty && persons.isEmpty && genres.isEmpty && tags.isEmpty && publishers.isEmpty
     }
 }
 
@@ -102,6 +155,7 @@ struct Touched {
     var persons = Set<Int>()
     var genres = Set<Int>()
     var tags = Set<Int>()
+    var publishers = Set<Int>()
     /// The user's reading record changed, so what screens read of it is
     /// rebuilt.
     var reading = false
@@ -312,8 +366,26 @@ extension CatalogStore {
             ("tags_fts", "tag_id UNINDEXED, library_id UNINDEXED, name"),
         ]
         for (table, columns) in fts {
-            try db.execute(sql: "CREATE VIRTUAL TABLE \(table) USING fts5(\(columns), tokenize='unicode61', prefix='2,3')")
+            try createSearchIndex(table, columns: columns, in: db)
         }
+    }
+
+    /// One search index, made as the server makes its own.
+    private static func createSearchIndex(_ table: String, columns: String, in db: Database) throws {
+        try db.execute(sql: "CREATE VIRTUAL TABLE \(table) USING fts5(\(columns), tokenize='unicode61', prefix='2,3')")
+    }
+
+    /// The Publishers' search index, as the server's publishers_fts, which
+    /// the first release left out: made, and filled from the Publishers the
+    /// device already has, so Search finds them without a download from the
+    /// start.
+    static func createPublisherSearch(_ db: Database) throws {
+        // The Publishers list counts each one's Files and walks its tree, so
+        // without these a large library's list takes seconds.
+        try db.create(index: "book_files_by_publisher", on: "book_files", columns: ["publisher_id"])
+        try db.create(index: "publishers_by_parent", on: "publishers", columns: ["parent_id"])
+        try createSearchIndex("publishers_fts", columns: "publisher_id UNINDEXED, library_id UNINDEXED, name", in: db)
+        try reindex(Touched(publishers: Set(Int.fetchAll(db, sql: "SELECT id FROM publishers"))), in: db)
     }
 
     // MARK: - Applying
@@ -345,6 +417,7 @@ extension CatalogStore {
         case .publisher:
             try applyResource("publishers", entry: entry, generation: generation, in: db,
                               values: entry.publisher.map { [$0.id, $0.libraryId, $0.name, $0.name, nil, $0.parentId, namesJSON($0.aliases)] })
+            touched.publishers.insert(entry.id)
         case .bookLeft:
             // The Book moved out of this Library; one that has since arrived
             // in another Library stays.
@@ -505,7 +578,8 @@ extension CatalogStore {
                 p.name || COALESCE(' ' || (SELECT GROUP_CONCAT(j.value, ' ') FROM json_each(p.aliases) j), ''), p.sort_name
             FROM persons p WHERE p.id IN
             """)
-        for (table, idColumn, ids) in [("genres", "genre_id", touched.genres), ("tags", "tag_id", touched.tags)] {
+        for (table, idColumn, ids) in [("genres", "genre_id", touched.genres), ("tags", "tag_id", touched.tags),
+                                       ("publishers", "publisher_id", touched.publishers)] {
             try rewrite("\(table)_fts", "rowid, \(idColumn), library_id, name", ids: ids, in: db, select: """
                 SELECT r.id, r.id, r.library_id,
                     r.name || COALESCE(' ' || (SELECT GROUP_CONCAT(j.value, ' ') FROM json_each(r.aliases) j), '')
@@ -518,7 +592,7 @@ extension CatalogStore {
     /// Each page indexed what it brought, so nothing else needs writing.
     static func pruneSearch(in db: Database) throws {
         for (index, table) in [("books_fts", "books"), ("series_fts", "series"), ("persons_fts", "persons"),
-                               ("genres_fts", "genres"), ("tags_fts", "tags")] {
+                               ("genres_fts", "genres"), ("tags_fts", "tags"), ("publishers_fts", "publishers")] {
             try db.execute(sql: "DELETE FROM \(index) WHERE rowid NOT IN (SELECT id FROM \(table))")
         }
     }
@@ -661,7 +735,7 @@ extension CatalogStore {
         for table in ["series", "persons", "genres", "tags", "publishers"] {
             try db.execute(sql: "DELETE FROM \(table) WHERE library_id = ?", arguments: [id])
         }
-        for index in ["series_fts", "persons_fts", "genres_fts", "tags_fts"] {
+        for index in ["series_fts", "persons_fts", "genres_fts", "tags_fts", "publishers_fts"] {
             try db.execute(sql: "DELETE FROM \(index) WHERE library_id = ?", arguments: [id])
         }
         if !books.isEmpty {
@@ -675,7 +749,8 @@ extension CatalogStore {
     /// places, for when the user can't read Books at all.
     static func dropCatalog(in db: Database) throws {
         for table in ["books", "libraries", "series", "persons", "genres", "tags", "publishers", "synced_lists", "synced_user_books",
-                      "library_access", "list_access", "books_fts", "series_fts", "persons_fts", "genres_fts", "tags_fts"] {
+                      "library_access", "list_access", "books_fts", "series_fts", "persons_fts", "genres_fts", "tags_fts",
+                      "publishers_fts"] {
             try db.execute(sql: "DELETE FROM \(table)")
         }
         try rebuildLayer(db)
@@ -718,11 +793,40 @@ extension CatalogStore {
         return BookStanding(status: row?["status"], rating: row?["rating"])
     }
 
-    /// The Series, Persons, Genres, or Tags of libraryID, or of every
-    /// Library, by sort name, each with how many Books name it.
-    static func resources(_ db: Database, kind: ResourceKind, libraryID: Int?, ids: [Int]? = nil) throws -> [ResourceSummary] {
+    /// Each Publisher roots matches as rid, with itself and every Publisher
+    /// under it as id, and each of their Books as publisher_books, for a
+    /// statement to begin with. A Publisher names the Books it or its
+    /// sub-publishers published a File of, as the web counts it. Only the
+    /// trees asked for are built, since Search asks for a few. UNION stops
+    /// at a Publisher already seen, so a loop in the tree can't run forever.
+    private static func publisherTrees(roots: String) -> String {
+        """
+        WITH RECURSIVE publisher_tree(rid, id) AS (
+            SELECT id, id FROM publishers WHERE \(roots)
+            UNION SELECT t.rid, p.id FROM publishers p JOIN publisher_tree t ON p.parent_id = t.id
+        ),
+        publisher_books(rid, book_id, ord) AS (
+            SELECT DISTINCT t.rid, f.book_id, 0 FROM publisher_tree t JOIN book_files f ON f.publisher_id = t.id
+        )
+
+        """
+    }
+
+    /// The Series, Persons, Genres, Tags, or Publishers of libraryID, or of
+    /// every Library, by sort name, each with how many Books name it. Those
+    /// no Book names are left out unless keepEmpty, as a Publisher's page
+    /// lists every child.
+    static func resources(_ db: Database, kind: ResourceKind, libraryID: Int?, ids: [Int]? = nil,
+                          keepEmpty: Bool = false) throws -> [ResourceSummary] {
+        let idList = ids.map { $0.isEmpty ? "NULL" : $0.map(String.init).joined(separator: ",") }
         // Each kind's Books, in the order its covers show, as rid, book_id.
         let books: String
+        // What the statements reading books begin with: the trees of the
+        // Publishers this lists.
+        let with = kind == .publisher
+            ? publisherTrees(roots: ([libraryID.map { "library_id = \($0)" }, idList.map { "id IN (\($0))" }].compactMap { $0 } + ["1"])
+                .joined(separator: " AND "))
+            : ""
         switch kind {
         case .series:
             books = "SELECT series_id AS rid, book_id, COALESCE(number, 1e9) AS ord FROM book_series"
@@ -732,12 +836,19 @@ extension CatalogStore {
             books = "SELECT genre_id AS rid, book_id, 0 AS ord FROM book_genres"
         case .tag:
             books = "SELECT tag_id AS rid, book_id, 0 AS ord FROM book_tags"
+        case .publisher:
+            books = "SELECT rid, book_id, ord FROM publisher_books"
         }
-        var sql = """
+        let publisher = kind == .publisher
+        var sql = with + """
             SELECT r.id, r.library_id, r.name, r.sort_name, r.aliases,
                 (SELECT COUNT(DISTINCT j.book_id) FROM (\(books)) j WHERE j.rid = r.id) AS book_count,
                 \(kind == .person ? "(SELECT COUNT(DISTINCT book_id) FROM book_authors WHERE person_id = r.id)" : "0") AS authored,
-                \(kind == .person ? "(SELECT COUNT(DISTINCT file_id) FROM book_narrators WHERE person_id = r.id)" : "0") AS narrated
+                \(kind == .person ? "(SELECT COUNT(DISTINCT file_id) FROM book_narrators WHERE person_id = r.id)" : "0") AS narrated,
+                \(publisher ? "(SELECT COUNT(*) FROM publisher_tree t WHERE t.rid = r.id AND t.id != r.id)" : "0") AS sub_publishers,
+                \(publisher ? "(SELECT COUNT(*) FROM publisher_tree t JOIN book_files f ON f.publisher_id = t.id WHERE t.rid = r.id)" : "0") AS file_count,
+                \(publisher ? "(SELECT COUNT(*) FROM book_files WHERE publisher_id = r.id)" : "0") AS own_files,
+                \(publisher ? "(SELECT name FROM publishers WHERE id = r.parent_id)" : "NULL") AS parent_name
             FROM \(kind.table) r
             """
         var arguments: StatementArguments = []
@@ -746,8 +857,8 @@ extension CatalogStore {
             conditions.append("r.library_id = ?")
             arguments = [libraryID]
         }
-        if let ids {
-            conditions.append("r.id IN (\(ids.isEmpty ? "NULL" : ids.map(String.init).joined(separator: ",")))")
+        if let idList {
+            conditions.append("r.id IN (\(idList))")
         }
         if !conditions.isEmpty {
             sql += " WHERE " + conditions.joined(separator: " AND ")
@@ -760,7 +871,9 @@ extension CatalogStore {
             var parts = kind == .person && sortName != name ? [sortName] : []
             parts += names(row["aliases"])
             var item = ResourceSummary(id: row["id"], name: name, bookCount: row["book_count"], detail: parts.joined(separator: ", "),
-                                       authoredCount: row["authored"], narratedCount: row["narrated"])
+                                       parentName: row["parent_name"], authoredCount: row["authored"], narratedCount: row["narrated"],
+                                       subPublisherCount: row["sub_publishers"], fileCount: row["file_count"],
+                                       subPublisherFileCount: (row["file_count"] as Int) - (row["own_files"] as Int))
             if kind == .tag {
                 let split = TagNamespaces.split(name, namespaces[row["library_id"]] ?? [])
                 item.namespace = split.namespace
@@ -770,12 +883,12 @@ extension CatalogStore {
         }
         // A resource no Book names yet, before its Books arrive, isn't
         // worth a row.
-        .filter { $0.bookCount > 0 }
+        .filter { keepEmpty || $0.bookCount > 0 }
 
         // Up to three covers each, in one query.
         guard !items.isEmpty else { return items }
         let listed = items.map { String($0.id) }.joined(separator: ",")
-        let previewRows = try Row.fetchAll(db, sql: """
+        let previewRows = try Row.fetchAll(db, sql: with + """
             SELECT rid, book_id FROM (
                 SELECT j.rid, j.book_id, ROW_NUMBER() OVER (PARTITION BY j.rid ORDER BY MIN(j.ord), j.book_id) AS n
                 FROM (\(books)) j JOIN books b ON b.id = j.book_id
@@ -813,6 +926,23 @@ extension CatalogStore {
             detail.namespace = split.namespace
             detail.shownNameOverride = split.namespace == nil ? nil : split.name
         }
+        if kind == .publisher {
+            // The server keeps the tree free of loops; the depth bound keeps
+            // one sent anyway from running forever.
+            detail.ancestors = try Row.fetchAll(db, sql: """
+                WITH RECURSIVE up(id, depth) AS (
+                    SELECT parent_id, 1 FROM publishers WHERE id = ? AND parent_id IS NOT NULL
+                    UNION SELECT p.parent_id, u.depth + 1 FROM publishers p JOIN up u ON p.id = u.id
+                    WHERE p.parent_id IS NOT NULL AND u.depth < 64
+                )
+                SELECT p.id, p.name FROM up u JOIN publishers p ON p.id = u.id WHERE p.id != ? GROUP BY p.id ORDER BY MAX(u.depth) DESC
+                """, arguments: [id, id]).map { ResourceLink(id: $0["id"], name: $0["name"]) }
+            let children = try Int.fetchAll(db, sql: "SELECT id FROM publishers WHERE parent_id = ? AND id != ?", arguments: [id, id])
+            detail.children = children.isEmpty ? [] : try resources(db, kind: .publisher, libraryID: nil, ids: children, keepEmpty: true)
+            let own = try resources(db, kind: .publisher, libraryID: nil, ids: [id], keepEmpty: true).first
+            detail.fileCount = own?.fileCount ?? 0
+            detail.subPublisherFileCount = own?.subPublisherFileCount ?? 0
+        }
         return detail
     }
 
@@ -837,10 +967,36 @@ extension CatalogStore {
             filter = "b.id IN (SELECT book_id FROM book_genres WHERE genre_id = ?)"
         case .tag:
             filter = "b.id IN (SELECT book_id FROM book_tags WHERE tag_id = ?)"
+        case .publisher:
+            // A Publisher's page lists its Files (publisherFiles), since a
+            // publisher belongs to a File.
+            return []
         }
         let rows = try Row.fetchAll(db, sql: summarySQL + " WHERE \(filter) ORDER BY \(order)" + (limit.map { " LIMIT \($0)" } ?? ""),
                                     arguments: [id])
         return try summaries(db, rows: rows)
+    }
+
+    /// The Files of a Publisher and its sub-publishers, by where they sit on
+    /// disk, as the web's Publisher page lists them.
+    static func publisherFiles(_ db: Database, id: Int) throws -> [ResourceFile] {
+        let rows = try Row.fetchAll(db, sql: """
+            \(publisherTrees(roots: "id = \(id)"))
+            SELECT f.id, f.book_id, f.file_type, f.display_name, f.cover_version, f.duration_seconds, f.page_count, f.word_count
+            FROM book_files f WHERE f.publisher_id IN (SELECT id FROM publisher_tree)
+            ORDER BY f.filepath, f.id
+            """)
+        guard !rows.isEmpty else { return [] }
+        let bookIDs = Set(rows.map { $0["book_id"] as Int })
+        let books = Dictionary(uniqueKeysWithValues: try summaries(db, rows: Row.fetchAll(db, sql: summarySQL + " WHERE b.id IN (\(bookIDs.map(String.init).joined(separator: ",")))"))
+            .map { ($0.id, $0) })
+        return rows.compactMap { row in
+            books[row["book_id"]].map {
+                ResourceFile(id: row["id"], book: $0, fileType: row["file_type"], displayName: row["display_name"],
+                             coverVersion: row["cover_version"], durationSeconds: row["duration_seconds"],
+                             pageCount: row["page_count"], wordCount: row["word_count"])
+            }
+        }
     }
 
     /// The Series Number each Book has in seriesID, for the Series page's
@@ -903,6 +1059,17 @@ extension CatalogStore {
 
     // MARK: - Search
 
+    /// The ids of kind in libraryID, or every Library, whose search index
+    /// matches text, as the web's lists search: none when there's nothing to
+    /// search for.
+    static func resourceMatches(_ db: Database, kind: ResourceKind, text: String, libraryID: Int?) throws -> Set<Int> {
+        guard let query = searchQuery(text) else { return [] }
+        let index = kind.searchIndex
+        let library = libraryID.map { " AND library_id = \($0)" } ?? ""
+        return Set(try Int.fetchAll(db, sql: "SELECT \(index.id) FROM \(index.table) WHERE \(index.table) MATCH ?\(library)",
+                                    arguments: [query]))
+    }
+
     /// The FTS5 query for what the user typed, made as the server makes it
     /// (`search.BuildPrefixQuery`): the whole input as one phrase, so
     /// operators are literal, matching words that start with its last word.
@@ -917,7 +1084,8 @@ extension CatalogStore {
 
     /// Searches the device's copy as the web's global search does: Books
     /// whose identifier is exactly what was typed first, then the index in
-    /// the server's ranking, and Series, Persons, Genres, and Tags.
+    /// the server's ranking, and Series, Persons, Genres, Tags, and
+    /// Publishers.
     static func search(_ db: Database, text: String, libraryID: Int?, limit: Int = 50) throws -> SearchResults {
         guard let query = searchQuery(text) else { return SearchResults() }
         var results = SearchResults()
@@ -951,17 +1119,19 @@ extension CatalogStore {
             results.books = bookIDs.compactMap { byID[$0] }
         }
 
-        let resource = { (kind: ResourceKind, fts: String, idColumn: String) throws -> [ResourceSummary] in
+        let resource = { (kind: ResourceKind) throws -> [ResourceSummary] in
+            let (fts, idColumn) = kind.searchIndex
             let ids = try Int.fetchAll(db, sql: "SELECT f.\(idColumn) FROM \(fts) f WHERE \(fts) MATCH ?\(library) ORDER BY f.rank LIMIT 20",
                                        arguments: [query])
             guard !ids.isEmpty else { return [] }
             let all = Dictionary(uniqueKeysWithValues: try resources(db, kind: kind, libraryID: libraryID, ids: ids).map { ($0.id, $0) })
             return ids.compactMap { all[$0] }
         }
-        results.series = try resource(.series, "series_fts", "series_id")
-        results.persons = try resource(.person, "persons_fts", "person_id")
-        results.genres = try resource(.genre, "genres_fts", "genre_id")
-        results.tags = try resource(.tag, "tags_fts", "tag_id")
+        results.series = try resource(.series)
+        results.persons = try resource(.person)
+        results.genres = try resource(.genre)
+        results.tags = try resource(.tag)
+        results.publishers = try resource(.publisher)
         return results
     }
 

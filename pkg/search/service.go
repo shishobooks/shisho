@@ -21,25 +21,22 @@ func NewService(db *bun.DB) *Service {
 	return &Service{db}
 }
 
-// GlobalSearchSections picks the optional sections GlobalSearch fills. Books
-// are always searched because the search route requires books:read; a
-// section left out comes back as an empty array, not a missing key.
+// GlobalSearchSections picks the optional sections GlobalSearch fills. Books,
+// genres, tags, and publishers are always searched because the search route
+// requires books:read, which their own routes need; a section left out comes
+// back as an empty array, not a missing key.
 type GlobalSearchSections struct {
 	Series bool
 	People bool
 }
 
-// GlobalSearch searches a library's books, plus the series and people
-// that sections asks for. Returns up to 5 results per resource type for
-// popover display.
+// GlobalSearch searches a library's books, genres, tags, and publishers,
+// plus the series and people that sections asks for. Returns up to 5 results
+// per resource type for popover display.
 func (svc *Service) GlobalSearch(ctx context.Context, libraryID int, query string, sections GlobalSearchSections) (*GlobalSearchResponse, error) {
 	ftsQuery := BuildPrefixQuery(query)
 	if ftsQuery == "" {
-		return &GlobalSearchResponse{
-			Books:  []BookSearchResult{},
-			Series: []SeriesSearchResult{},
-			People: []PersonSearchResult{},
-		}, nil
+		return emptyGlobalSearchResponse(), nil
 	}
 
 	// Search books
@@ -64,11 +61,82 @@ func (svc *Service) GlobalSearch(ctx context.Context, libraryID int, query strin
 		}
 	}
 
+	genres, err := searchNamed[GenreSearchResult](ctx, svc.db, genresSearch, ftsQuery, libraryID)
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+	tags, err := searchNamed[TagSearchResult](ctx, svc.db, tagsSearch, ftsQuery, libraryID)
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+	publishers, err := searchNamed[PublisherSearchResult](ctx, svc.db, publishersSearch, ftsQuery, libraryID)
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+
 	return &GlobalSearchResponse{
-		Books:  books,
-		Series: series,
-		People: people,
+		Books:      books,
+		Series:     series,
+		People:     people,
+		Genres:     genres,
+		Tags:       tags,
+		Publishers: publishers,
 	}, nil
+}
+
+// PublisherFileCountExpr is the SQL count of the files of the publisher
+// whose id is idExpr and of every publisher under it, as the publishers list
+// counts and sorts them. Its UNION stops at a publisher already seen, so a
+// loop in the tree can't run forever.
+func PublisherFileCountExpr(idExpr string) string {
+	return `(SELECT COUNT(*) FROM files f WHERE f.publisher_id IN (
+		WITH RECURSIVE publisher_tree(id) AS (
+			SELECT ` + idExpr + `
+			UNION
+			SELECT child.id FROM publishers child JOIN publisher_tree pt ON child.parent_id = pt.id
+		)
+		SELECT id FROM publisher_tree
+	))`
+}
+
+// namedSearch is a resource whose index has only a name column: its index,
+// the index's id column, its table, and the count its results carry,
+// computed from its row, aliased r.
+type namedSearch struct {
+	index    string
+	idColumn string
+	table    string
+	count    string
+}
+
+var (
+	genresSearch = namedSearch{"genres_fts", "genre_id", "genres",
+		"(SELECT COUNT(*) FROM book_genres WHERE genre_id = r.id) AS book_count"}
+	tagsSearch = namedSearch{"tags_fts", "tag_id", "tags",
+		"(SELECT COUNT(*) FROM book_tags WHERE tag_id = r.id) AS book_count"}
+	publishersSearch = namedSearch{"publishers_fts", "publisher_id", "publishers",
+		PublisherFileCountExpr("r.id") + " AS file_count"}
+)
+
+// searchNamed returns the first globalSearchLimit rows of s in the library
+// that match ftsQuery, in the index's ranking: each one's id, name, library,
+// and count.
+func searchNamed[T any](ctx context.Context, db bun.IDB, s namedSearch, ftsQuery string, libraryID int) ([]T, error) {
+	results := []T{}
+	err := db.NewSelect().
+		TableExpr(s.index+" fts").
+		Join("JOIN "+s.table+" r ON r.id = fts."+s.idColumn).
+		ColumnExpr("r.id, r.name, r.library_id").
+		ColumnExpr(s.count).
+		Where(s.index+" MATCH ?", ftsQuery).
+		Where("fts.library_id = ?", libraryID).
+		Order("fts.rank").
+		Limit(globalSearchLimit).
+		Scan(ctx, &results)
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+	return results, nil
 }
 
 // SearchBooks searches books with optional file type filter.

@@ -1387,9 +1387,9 @@ enum Route: Hashable {
     }
 
     case book(BookSummary)
-    /// Every Series, Person, Genre, or Tag of the Library picked.
+    /// Every Series, Person, Genre, Tag, or Publisher of the Library picked.
     case browse(ResourceKind)
-    /// One Series, Person, Genre, or Tag, and its Books.
+    /// One Series, Person, Genre, Tag, or Publisher, and its Books.
     case resource(ResourceKind, id: Int, name: String)
     case list(id: Int, name: String)
     /// One of a Book's Files, on its own page.

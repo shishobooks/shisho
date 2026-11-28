@@ -14,6 +14,27 @@ enum Counts {
         String(AttributedString(localized: "^[\(count) book](inflect: true)").characters)
     }
 
+    /// "1 file", "3 files".
+    static func files(_ count: Int) -> String {
+        String(AttributedString(localized: "^[\(count) file](inflect: true)").characters)
+    }
+
+    /// "1 sub-file", "3 sub-files": a Publisher's Files that are its
+    /// sub-publishers', as the web's publishers list badges them.
+    static func subFiles(_ count: Int) -> String {
+        String(AttributedString(localized: "^[\(count) sub-file](inflect: true)").characters)
+    }
+
+    /// "1 file in sub-publishers", as the web's Publisher page badges them.
+    static func filesInSubPublishers(_ count: Int) -> String {
+        String(AttributedString(localized: "^[\(count) file](inflect: true) in sub-publishers").characters)
+    }
+
+    /// "1 sub-publisher", "3 sub-publishers".
+    static func subPublishers(_ count: Int) -> String {
+        String(AttributedString(localized: "^[\(count) sub-publisher](inflect: true)").characters)
+    }
+
     /// "3 tags".
     static func tags(_ count: Int) -> String {
         String(AttributedString(localized: "^[\(count) tag](inflect: true)").characters)

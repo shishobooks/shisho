@@ -1,8 +1,36 @@
-import { keepPreviousData, QueryClient } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  MutationCache,
+  QueryClient,
+  type Query,
+} from "@tanstack/react-query";
 
 import { ShishoAPIError } from "./api";
 
+/**
+ * The `meta` of a query that gathers many kinds of records, such as the
+ * header's search: any edit, or a finished scan, marks it stale, rather than
+ * every mutation that could change one of those records naming it.
+ */
+export const STALE_AFTER_ANY_EDIT = { staleAfterAnyEdit: true } as const;
+
+export const invalidateStaleAfterAnyEdit = async (client: QueryClient) => {
+  const filters = {
+    predicate: (query: Query) => query.meta?.staleAfterAnyEdit === true,
+  };
+  // A request already under way may have read the records before the edit,
+  // and its answer would mark the query fresh, so it's dropped first.
+  await client.cancelQueries(filters);
+  await client.invalidateQueries(filters);
+};
+
 export const queryClient = new QueryClient({
+  // Not awaited, so a mutation never waits on these refetches.
+  mutationCache: new MutationCache({
+    onSuccess: () => {
+      void invalidateStaleAfterAnyEdit(queryClient);
+    },
+  }),
   defaultOptions: {
     queries: {
       placeholderData: keepPreviousData,
