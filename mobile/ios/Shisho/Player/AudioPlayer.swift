@@ -36,6 +36,10 @@ final class AudioPlayer {
     private(set) var error: String?
     /// Another device's place, offered without jumping (#912).
     private(set) var offer: ServerPlace?
+    /// Now Playing is showing, so another device's place is offered even
+    /// with the File paused and not played lately, never moved to under
+    /// the user (#997).
+    @ObservationIgnored var onScreen = false
     /// The cover, for the lock screen and the tint.
     private(set) var artwork: UIImage?
     /// How far the skip buttons go, back and forward, in the app, on the
@@ -941,9 +945,10 @@ final class AudioPlayer {
                 return
             }
         }
-        // Loaded but not being listened to, the File is as good as unopened,
-        // including when the server's place was reset.
-        guard sitting != nil || isPlaying else {
+        // Loaded but not being listened to, or looked at in Now Playing, the
+        // File is as good as unopened, including when the server's place was
+        // reset.
+        guard sitting != nil || isPlaying || onScreen else {
             applyNewestPlace()
             return
         }

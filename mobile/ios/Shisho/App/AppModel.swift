@@ -88,7 +88,10 @@ final class AppModel {
     private(set) var player: AudioPlayer?
     /// Now Playing is open.
     var showingPlayer = false {
-        didSet { bookOpenChanged(wasOpen: reader != nil || oldValue) }
+        didSet {
+            player?.onScreen = showingPlayer
+            bookOpenChanged(wasOpen: reader != nil || oldValue)
+        }
     }
     /// A keyboard is up, whatever its height, with or without the bar of
     /// next, previous, and Done above it: the mini player sits on it rather

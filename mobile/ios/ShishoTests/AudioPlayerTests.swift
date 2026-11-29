@@ -60,6 +60,36 @@ final class AudioPlayerTests: XCTestCase {
         try await wait("the player to close") { player.file == nil }
     }
 
+    /// Another device's later place, as a sync brings it.
+    private func placeFromTheWeb(seconds: Double) throws {
+        let at = ISO8601DateFormatter().string(from: Date())
+        try session.store.apply(page("""
+        {"entries":[{"kind":"reading_position","id":5,"reading_position":{"file_id":5,"seconds":\(seconds),"percentage":\(seconds / 600),"occurred_at":"\(at)","source":"web_reader"}}],"cursor":3}
+        """))
+    }
+
+    /// With Now Playing on screen, a paused File is offered another device's
+    /// place rather than moved under the user, even with nothing played
+    /// lately (#997): the app checks for places every couple of minutes
+    /// while it's open.
+    func testAPlaceArrivingWhileNowPlayingShowsIsOffered() async throws {
+        player.open(fileID: 5, autoplay: false)
+        player.onScreen = true
+        try placeFromTheWeb(seconds: 240)
+        try await wait("the offer") { player.offer != nil }
+        XCTAssertEqual(player.offer?.seconds, 240)
+        XCTAssertEqual(player.position, 0, "stays where it was")
+    }
+
+    /// Out of sight, a paused File that hasn't been played lately is as good
+    /// as unopened, so it moves to the newest place.
+    func testAPlaceArrivingOutOfSightMovesAPausedFile() async throws {
+        player.open(fileID: 5, autoplay: false)
+        try placeFromTheWeb(seconds: 240)
+        try await wait("the move") { player.position == 240 }
+        XCTAssertNil(player.offer)
+    }
+
     /// Swiping the paused mini player away closes the File, and the next
     /// launch doesn't open it again; a playing one stays.
     func testDismissClosesAPausedFileForGood() throws {
