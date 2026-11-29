@@ -17,8 +17,10 @@ import (
 // against a server built from the newest Shisho release instead of the
 // checkout's: an App Store copy of the app meets servers their owners
 // haven't upgraded, so anything it needs from a newer server is behind a
-// capability, and hidden where one isn't listed (ADR 0020). The signoff
-// runs the flows both ways, and so does CI's run after a merge.
+// capability, and hidden where one isn't listed (ADR 0020). It takes the
+// release check, a few flows (capabilities.go), unless told to take every
+// flow; the signoff runs it after every flow against the checkout's
+// server.
 
 // firstAppRelease is the first release with the app's Device surface: no
 // older server can sign the app in.

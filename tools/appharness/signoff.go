@@ -33,13 +33,14 @@ const signoffPassesKept = 30 * 24 * time.Hour
 
 // signoffDescription is the signoff status's text, which GitHub caps at
 // 140 characters.
-const signoffDescription = "iOS unit tests and flows passed on a maintainer's Mac, the flows against this commit's server and the newest release's (mise ios:signoff)"
+const signoffDescription = "iOS unit tests and flows passed on a maintainer's Mac, with the release check against the newest release (mise ios:signoff)"
 
 // runSignoff runs the unit tests and every flow on HEAD, which must have
 // nothing uncommitted, records the pass, and posts the signoff once the
-// commit is on GitHub. The flows run twice: against the commit's own
-// server, and against the newest release's (release.go), which is the
-// check that the app still works with a server its owner hasn't upgraded.
+// commit is on GitHub. Every flow runs against the commit's own server, and
+// then the release check against the newest release's (release.go), which
+// is the check that the app still works with a server its owner hasn't
+// upgraded.
 // A commit that already passed here only posts. Posting also reruns a
 // `CI OK` that failed only for want of the signoff.
 func runSignoff(ctx context.Context, args []string) error {
@@ -94,7 +95,7 @@ func runSignoff(ctx context.Context, args []string) error {
 			if err := runIOSWith(ctx, iosOptions{
 				app: defaultAppPath, flows: defaultFlowsDir, keep: *keep, parallel: *parallel, server: target, release: rel,
 			}); err != nil {
-				return errors.Wrapf(err, "the flows against the %s server", target)
+				return errors.Wrapf(err, "the flows against the server built from the %s", target)
 			}
 		}
 		// The run tested the checkout, so it only vouches for the commit if

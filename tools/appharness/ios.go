@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	stderrors "errors"
@@ -27,7 +28,7 @@ const defaultFlowsDir = "mobile/harness/flows"
 // iosOptions are `ios`'s flags.
 type iosOptions struct {
 	app, flows, out, shard, server string
-	keep                           bool
+	keep, everyFlow                bool
 	parallel                       int
 	// release is the release a `-server release` run takes, when the caller
 	// found it already, as the signoff does.
@@ -49,7 +50,8 @@ func runIOS(ctx context.Context, args []string) error {
 	flags.BoolVar(&o.keep, "keep", false, "keep the run's folder (server log, database, Maestro output) for debugging")
 	flags.StringVar(&o.out, "out", "", "make the run's folder here, and keep it")
 	flags.StringVar(&o.shard, "shard", "", "run only this shard of the flows, as i/n (CI's parallel jobs)")
-	flags.StringVar(&o.server, "server", checkoutTarget, "the server the flows run against: checkout, built from this checkout, or release, built from the newest release with the app's Device surface")
+	flags.StringVar(&o.server, "server", checkoutTarget, "the server the flows run against: checkout, built from this checkout, or release, built from the newest release with the app's Device surface, which runs the flows tagged release-check")
+	flags.BoolVar(&o.everyFlow, "every-flow", false, "with -server release, run every flow, not only those tagged release-check")
 	flags.IntVar(&o.parallel, "parallel", 1, fmt.Sprintf("split the flows into this many shards run at once, each with its own simulator and server (at most %d)", maxParallelShards))
 	if err := flags.Parse(args); err != nil {
 		return err
@@ -99,7 +101,7 @@ func runIOSWith(ctx context.Context, o iosOptions) error {
 		if run.serverBinary, err = releaseServer(ctx, root, rel); err != nil {
 			return err
 		}
-		run.serverName, run.releaseTag = rel.String(), rel.Tag
+		run.serverName, run.releaseTag, run.everyFlow = rel.String(), rel.Tag, o.everyFlow
 		fmt.Fprintf(os.Stderr, "appharness: running the flows against the server built from %s\n", rel)
 	default:
 		return errors.Errorf("-server %q: want %s or %s", o.server, checkoutTarget, releaseTarget)
@@ -120,8 +122,10 @@ type flowRun struct {
 	shard, purpose              string
 	// serverBinary is the server the flows run against, or "" for one built
 	// from root; serverName names what it was built from, in what the run
-	// prints. releaseTag is the release's tag, for a server built from one.
+	// prints. releaseTag is the release's tag, for a server built from one,
+	// and everyFlow runs every flow against it, not only the release check.
 	serverBinary, serverName, releaseTag string
+	everyFlow                            bool
 	// out, when set, is the run's folder, kept; keep keeps a temporary one.
 	out            string
 	keep           bool
@@ -133,29 +137,19 @@ type flowRun struct {
 
 func runFlows(ctx context.Context, r flowRun) error {
 	ctx = withLog(ctx, r.stderr)
-	flowArgs := []string{r.flows}
-	flowPaths, err := topLevelFlowPaths(r.flows)
+	flowPaths, held, err := selectFlows(r.flows, flowSelection{shard: r.shard, releaseTag: r.releaseTag, everyFlow: r.everyFlow})
 	if err != nil {
 		return err
 	}
-	if r.shard != "" {
-		if flowArgs, err = shardFlowPaths(r.flows, r.shard); err != nil {
-			return err
-		}
-		flowPaths = flowArgs
-		fmt.Fprintf(r.stderr, "appharness: shard %s runs %d flows\n", r.shard, len(flowArgs))
+	for _, path := range held {
+		fmt.Fprintf(r.stderr, "appharness: %s checks a server change from a later release than %s, so it doesn't run against it\n", filepath.Base(path), r.releaseTag)
 	}
-	if r.releaseTag != "" {
-		run, held, err := flowsForRelease(flowPaths, r.releaseTag)
-		if err != nil {
-			return err
-		}
-		for _, path := range held {
-			fmt.Fprintf(r.stderr, "appharness: %s checks a server change from a later release than %s, so it doesn't run against it\n", filepath.Base(path), r.releaseTag)
-		}
-		if len(held) > 0 {
-			flowArgs, flowPaths = run, run
-		}
+	// Maestro takes the whole folder when the run does, and the flows one by
+	// one otherwise.
+	flowArgs := []string{r.flows}
+	if r.shard != "" || r.releaseTag != "" {
+		flowArgs = flowPaths
+		fmt.Fprintf(r.stderr, "appharness: %s runs %d flows\n", cmp.Or(r.shard, "this run"), len(flowPaths))
 	}
 	if len(flowPaths) == 0 {
 		return nil

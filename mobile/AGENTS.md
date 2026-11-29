@@ -49,8 +49,8 @@ The mise tasks are the way in: `mise tasks | grep -E '^(ios|android|mobile)'` li
 
 - Generated types → `mise lint:apptypes`, then `mise ios:test` (decode tests on the host, app tests on a simulator) and `mise android:test`.
 - App code → `mise ios:test`, which builds the app first.
-- Anything a flow covers → `mise ios:harness`, which needs ffmpeg to make its fixtures when they aren't cached. `-- -keep` keeps the server log and Maestro's screenshots. `-- -parallel 2` splits the flows across simulators run at once, each with its own server, for running them all. A flow that changes the world around the app, such as taking the server offline, calls the harness's control endpoint (`tools/appharness/ios.go`). The flows run against the newest release's server too (below), so:
-  - a flow for a feature behind a capability also checks that the app hides the feature from a server that doesn't list it, and one that checks a server change no release has yet, such as a fix, waits for the release that will have it (both declared in its header; `tools/appharness/capabilities.go` says how);
+- Anything a flow covers → `mise ios:harness`, which needs ffmpeg to make its fixtures when they aren't cached. `-- -keep` keeps the server log and Maestro's screenshots. `-- -parallel 2` splits the flows across simulators run at once, each with its own server, for running them all. A flow that changes the world around the app, such as taking the server offline, calls the harness's control endpoint (`tools/appharness/ios.go`). The release check runs flows against the newest release's server too (below), so:
+  - a flow for a feature behind a capability also checks that the app hides the feature from a server that doesn't list it, and joins the release check; one that checks a server change no release has yet, such as a fix, waits for the release that will have it (both declared in its header; `tools/appharness/capabilities.go` says how);
   - the harness's seeding, control endpoints, and database reads use only routes and columns that release has.
 - The too-old paths → start the server with `SHISHO_DEV_APP_PROTOCOLS` set to the range it should accept: a range above the app's protocol makes the app too old, and one below it makes the server too old for it.
 
@@ -58,7 +58,7 @@ The mise tasks are the way in: `mise tasks | grep -E '^(ios|android|mobile)'` li
 
 Pull requests from this repository's own branches, other than Dependabot's, don't run the iOS unit tests or flows on GitHub's macOS runners, which take several times longer. `CI OK` waits instead for a commit status that `mise ios:signoff` posts from a Mac once every unit test and flow passes on the commit; `scripts/app-changes.sh` decides which pull requests need it: any that change something other than the web app, docs, and the few other paths it rules out.
 
-The signoff runs the flows twice: against a server built from the commit, and against one built from the newest release with the app's Device surface (`-server release`, `tools/appharness/release.go`), which is how the app stays working with a server its owner hasn't upgraded. GitHub's runners run both after every merge to master. Either run also fails when the app sends something its server doesn't know, even with every flow passing, since the app shrugs those off quietly. This makes a signoff take about twice as long as the flows alone. To run only the second, `mise ios:harness -- -server release`.
+After every flow passes against a server built from the commit, the signoff runs the release check: a few flows, tagged `release-check`, against a server built from the newest release with the app's Device surface (`-server release`, `tools/appharness/release.go`), which is how the app stays working with a server its owner hasn't upgraded. GitHub's runners don't run it. Either run also fails when the app sends something its server doesn't know, even with every flow passing, since the app shrugs those off quietly. The release check's flows between them sign in, sync, download, stream, and send the journal, where such requests mostly show; keep it to a few, since it adds its time to every signoff. To run every flow against the release, `mise ios:harness -- -server release -every-flow`.
 
 - **Run it on the pull request's final commit, pushed, with nothing uncommitted.** A new commit, a merge from master included, needs its own.
 - **Only `mise ios:signoff`, or the workflow the `ios-on-github` label runs, posts that status.** Never post it with `gh api` or touch the passes the signoff records: it tells the maintainer every unit test and flow passed on that commit.
@@ -77,7 +77,7 @@ Agents run these checks many times a ticket, so a few seconds in every flow add 
 
 ## What earns a flow
 
-Every flow runs twice in every signoff and in master's run on GitHub's runners, once against each server, so each one adds twice its time to every app pull request, and the suite only grows. Write a Maestro flow only for what needs the whole system at once:
+Every flow runs in every signoff and in master's run on GitHub's runners, so each one adds its time to every app pull request, and the suite only grows. Write a Maestro flow only for what needs the whole system at once:
 
 - **The app and the server together**: what the app sends reaching the server (the journal's changes, Reading Sessions, places), what the server changes reaching the app (an access change, a server set up again), and signing in.
 - **What survives the app's own lifecycle**: a kill and relaunch, going offline and back, signing out with changes not yet sent.

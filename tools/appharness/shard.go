@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -116,26 +115,4 @@ func shardFlows(flows []string, index, total int, seconds map[string]float64) ([
 		mine[i], mine[j] = mine[j], mine[i]
 	}
 	return mine, nil
-}
-
-// shardFlowPaths returns the paths of the flows in dir that shard ("i/n")
-// runs.
-func shardFlowPaths(dir, shard string) ([]string, error) {
-	var index, total int
-	if n, err := fmt.Sscanf(shard, "%d/%d", &index, &total); err != nil || n != 2 {
-		return nil, errors.Errorf("-shard %q: want i/n, such as 1/3", shard)
-	}
-	flows, err := topLevelFlows(dir)
-	if err != nil {
-		return nil, err
-	}
-	mine, err := shardFlows(flows, index, total, flowSeconds)
-	if err != nil {
-		return nil, err
-	}
-	paths := make([]string, len(mine))
-	for i, flow := range mine {
-		paths[i] = filepath.Join(dir, flow)
-	}
-	return paths, nil
 }

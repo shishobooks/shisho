@@ -1,10 +1,7 @@
 name: iOS
 
 # The iOS unit tests and Maestro flows on GitHub's macOS runners, what
-# `mise ios:signoff` runs on a Mac: the flows against a server built from
-# the commit, and against one built from the newest release with the app's
-# Device surface, so the app keeps working with a server its owner hasn't
-# upgraded (ADR 0020). ci.yml calls this for the pull requests
+# `mise ios:signoff` runs on a Mac. ci.yml calls this for the pull requests
 # that don't pass them by signoff, for pushes to master and for releases;
 # ios-on-github.yml calls it for a pull request labelled to run them here
 # instead.
@@ -40,13 +37,11 @@ jobs:
           hit: ${{ steps.setup.outputs.simulator-hit }}
           name: ${{ steps.setup.outputs.simulator-name }}
 
-  # Two jobs per server, split by each flow's time (`ios -shard`,
-  # `flowSeconds` in tools/appharness/shard.go): the whole suite no longer
-  # fits one job's deadline on GitHub's runners. Each extra macOS job is
-  # another that can wait for a runner, and the Free plan runs five at once
-  # across every pull request; most pull requests run these by signoff
-  # instead, so this is mostly master's. GitHub adds the server and shard to
-  # the job's name.
+  # Two jobs, split by each flow's time (`ios -shard`, `flowSeconds` in
+  # tools/appharness/shard.go): the whole suite no longer fits one job's
+  # deadline on GitHub's runners. Each extra macOS job is another that can
+  # wait for a runner, and the Free plan runs five at once across every pull
+  # request. GitHub adds the shard to the job's name.
   flows:
     name: iOS flows
     runs-on: macos-26
@@ -54,7 +49,6 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        server: [checkout, release]
         shard: [1, 2]
     steps:
       - uses: actions/checkout@v7
@@ -87,13 +81,9 @@ jobs:
         run: brew install ffmpeg
       # Well inside the job's limit, so a hang still leaves time to upload
       # the harness output below.
-      # The token lets the harness ask GitHub for the latest published
-      # release, which `-server release` runs against.
       - name: Run the Maestro flows
         timeout-minutes: 50
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: mise ios:harness -- -out "$RUNNER_TEMP/harness" -server ${{ matrix.server }} -shard ${{ matrix.shard }}/2
+        run: mise ios:harness -- -out "$RUNNER_TEMP/harness" -shard ${{ matrix.shard }}/2
       - uses: ./.github/actions/save-ios-simulator
         with:
           key: ${{ steps.setup.outputs.simulator-key }}
@@ -106,7 +96,7 @@ jobs:
         if: failure() || cancelled()
         uses: actions/upload-artifact@v7
         with:
-          name: harness-output-${{ matrix.server }}-${{ matrix.shard }}
+          name: harness-output-${{ matrix.shard }}
           path: ${{ runner.temp }}/harness
           if-no-files-found: ignore
           retention-days: 7

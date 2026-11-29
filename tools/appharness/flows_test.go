@@ -184,10 +184,10 @@ func TestReadFlowHeader_ReadsItsCapabilitiesAndRelease(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "flow.yaml")
-	require.NoError(t, os.WriteFile(path, []byte("appId: x\ntags:\n  - offline\n  - capability:page_lists\n  - since:v0.10.1\n---\n- launchApp\n"), 0o600))
+	require.NoError(t, os.WriteFile(path, []byte("appId: x\ntags:\n  - offline\n  - capability:page_lists\n  - since:v0.10.1\n  - release-check\n---\n- launchApp\n"), 0o600))
 	header, err := readFlowHeader(path)
 	require.NoError(t, err)
-	assert.Equal(t, flowHeader{Capabilities: []string{"page_lists"}, Since: "v0.10.1"}, header)
+	assert.Equal(t, flowHeader{Capabilities: []string{"page_lists"}, Since: "v0.10.1", ReleaseCheck: true}, header)
 
 	bare := filepath.Join(dir, "subflow.yaml")
 	require.NoError(t, os.WriteFile(bare, []byte("- launchApp\n"), 0o600))
@@ -201,10 +201,11 @@ func TestReadFlowHeader_ReadsItsCapabilitiesAndRelease(t *testing.T) {
 	require.Error(t, err)
 }
 
-// A flow that checks a server change, such as a fix, that no release has
-// yet says which release first has it, and runs against the release only
-// from then on.
-func TestFlowsForRelease_HoldsBackFlowsForALaterRelease(t *testing.T) {
+// Against the release, a run takes the flows in the release check, and
+// any flow that branches on a capability, so its check that the app hides
+// the feature runs; a flow for a server change from a later release waits
+// for it, even when every flow runs.
+func TestSelectFlows_TakesTheReleaseCheckAgainstTheRelease(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	write := func(name, header string) string {
@@ -212,14 +213,58 @@ func TestFlowsForRelease_HoldsBackFlowsForALaterRelease(t *testing.T) {
 		require.NoError(t, os.WriteFile(path, []byte("appId: x\n"+header+"---\n- launchApp\n"), 0o600))
 		return path
 	}
-	always := write("always.yaml", "")
-	now := write("now.yaml", "tags:\n  - since:v0.10.0\n")
-	later := write("later.yaml", "tags:\n  - since:v0.11.0\n")
+	plain := write("a_plain.yaml", "")
+	checked := write("b_checked.yaml", "tags:\n  - release-check\n")
+	gated := write("c_gated.yaml", "tags:\n  - capability:page_lists\n")
+	later := write("d_later.yaml", "tags:\n  - release-check\n  - since:v0.11.0\n")
+	now := write("e_now.yaml", "tags:\n  - release-check\n  - since:v0.10.0\n")
 
-	run, held, err := flowsForRelease([]string{always, now, later}, "v0.10.2")
+	paths, held, err := selectFlows(dir, flowSelection{})
 	require.NoError(t, err)
-	assert.Equal(t, []string{always, now}, run)
+	assert.Equal(t, []string{plain, checked, gated, later, now}, paths, "this checkout's server runs every flow")
+	assert.Empty(t, held)
+
+	paths, held, err = selectFlows(dir, flowSelection{releaseTag: "v0.10.2"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{checked, gated, now}, paths)
 	assert.Equal(t, []string{later}, held)
+
+	paths, held, err = selectFlows(dir, flowSelection{releaseTag: "v0.10.2", everyFlow: true})
+	require.NoError(t, err)
+	assert.Equal(t, []string{plain, checked, gated, now}, paths)
+	assert.Equal(t, []string{later}, held)
+}
+
+// Shards split the flows the run takes, so the release check's few flows
+// spread across them rather than following the whole suite's split.
+func TestSelectFlows_ShardsTheFlowsTheRunTakes(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	for _, name := range []string{"a.yaml", "b.yaml", "c.yaml", "d.yaml"} {
+		header := ""
+		if name == "a.yaml" || name == "b.yaml" {
+			header = "tags:\n  - release-check\n"
+		}
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte("appId: x\n"+header+"---\n- launchApp\n"), 0o600))
+	}
+	var all []string
+	for _, shard := range []string{"1/2", "2/2"} {
+		paths, _, err := selectFlows(dir, flowSelection{releaseTag: "v0.10.0", shard: shard})
+		require.NoError(t, err)
+		assert.Len(t, paths, 1, shard)
+		all = append(all, paths...)
+	}
+	assert.ElementsMatch(t, []string{filepath.Join(dir, "a.yaml"), filepath.Join(dir, "b.yaml")}, all)
+}
+
+// The release check covers what a feature most often sends a server
+// without checking its capability: signing in, the feed, a download, a
+// stream, and the journal.
+func TestTheReleaseCheckHasFlows(t *testing.T) {
+	t.Parallel()
+	paths, _, err := selectFlows(flowsDir, flowSelection{releaseTag: firstAppRelease})
+	require.NoError(t, err)
+	assert.NotEmpty(t, paths, "tag the flows the release check runs with release-check")
 }
 
 // A since: tag names a release, after the first with the app, on a flow

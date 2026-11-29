@@ -3,6 +3,8 @@
 # app, and giving it back brings them back.
 appId: ${APP_ID}
 name: A Book removed by an access change disappears
+tags:
+  - release-check
 ---
 - runScript:
     file: scripts/go_online.js

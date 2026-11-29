@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -101,7 +103,17 @@ func serverCapabilities(ctx context.Context, url string) ([]string, error) {
 type flowHeader struct {
 	Capabilities []string
 	Since        string
+	// ReleaseCheck puts the flow in the few that run against the release
+	// (release-check).
+	ReleaseCheck bool
 }
+
+// releaseCheckTag marks the flows a run against the release takes, unless
+// it takes every flow: a few that between them sign in, sync the feed,
+// download, stream, and send the journal, which is where a request the
+// release doesn't know mostly shows. A flow that branches on a capability
+// is in them without the tag.
+const releaseCheckTag = "release-check"
 
 // sinceTag is the prefix of the tag naming the first release a flow runs
 // against, for a flow that checks a server change, such as a fix, that the
@@ -135,24 +147,67 @@ func readFlowHeader(path string) (flowHeader, error) {
 			header.Capabilities = append(header.Capabilities, capability)
 		} else if since, ok := strings.CutPrefix(tag, sinceTag); ok {
 			header.Since = since
+		} else if tag == releaseCheckTag {
+			header.ReleaseCheck = true
 		}
 	}
 	return header, nil
 }
 
-// flowsForRelease splits the flows at paths into those to run against the
-// release tagged tag and those held back for a later release.
-func flowsForRelease(paths []string, tag string) (run, held []string, err error) {
-	for _, path := range paths {
+// flowSelection is which of the flows a run takes.
+type flowSelection struct {
+	// shard is "i/n", or "" for every flow selected.
+	shard string
+	// releaseTag is the release's tag, for a run against a server built from
+	// one; everyFlow then takes every flow, not only the release check.
+	releaseTag string
+	everyFlow  bool
+}
+
+// selectFlows returns the paths of the flows in dir that a run takes, and
+// those held back for a release later than the run's. A shard splits the
+// flows selected, not the whole suite.
+func selectFlows(dir string, sel flowSelection) (paths, held []string, err error) {
+	all, err := topLevelFlowPaths(dir)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, path := range all {
+		if sel.releaseTag == "" {
+			paths = append(paths, path)
+			continue
+		}
 		header, err := readFlowHeader(path)
 		if err != nil {
 			return nil, nil, err
 		}
-		if header.Since != "" && versionLess(strings.TrimPrefix(tag, "v"), strings.TrimPrefix(header.Since, "v")) {
+		switch {
+		case header.Since != "" && versionLess(strings.TrimPrefix(sel.releaseTag, "v"), strings.TrimPrefix(header.Since, "v")):
 			held = append(held, path)
-		} else {
-			run = append(run, path)
+		case sel.everyFlow || header.ReleaseCheck || len(header.Capabilities) > 0:
+			paths = append(paths, path)
 		}
 	}
-	return run, held, nil
+	if sel.shard == "" {
+		return paths, held, nil
+	}
+	var index, total int
+	if n, err := fmt.Sscanf(sel.shard, "%d/%d", &index, &total); err != nil || n != 2 {
+		return nil, nil, errors.Errorf("-shard %q: want i/n, such as 1/3", sel.shard)
+	}
+	byName := map[string]string{}
+	names := make([]string, len(paths))
+	for i, path := range paths {
+		names[i] = filepath.Base(path)
+		byName[names[i]] = path
+	}
+	mine, err := shardFlows(names, index, total, flowSeconds)
+	if err != nil {
+		return nil, nil, err
+	}
+	paths = make([]string, len(mine))
+	for i, name := range mine {
+		paths[i] = byName[name]
+	}
+	return paths, held, nil
 }
