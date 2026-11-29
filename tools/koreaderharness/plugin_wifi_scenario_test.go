@@ -312,11 +312,13 @@ func TestPluginLeavesWifiThatWasOnButUnconnectedAlone(t *testing.T) {
 	assert.Equal(t, 0, tapped.Plugin.TurnOffs, "shown: %v", tapped.Shown)
 	assert.Contains(t, tapped.Shown, "Synced with Shisho.")
 
+	// A sync while away gives up there rather than try KOReader's turn-on,
+	// which turns Wi-Fi off when it fails.
 	s, stats = sleepScenario(t)
 	slept := s.run(Args{Command: "plugin-sleep", Awake: true, RadioOn: true, ReconnectFails: true, Stats: stats})
 	assert.Equal(t, 0, slept.Plugin.TurnOffs, "shown: %v", slept.Shown)
 	assert.True(t, slept.Plugin.WifiLeftOn)
-	assert.Len(t, s.pluginSessions(), 1)
+	assert.NotContains(t, slept.Shown, koreaderConnecting)
 }
 
 // A second tap while Wi-Fi comes up joins the first, rather than connecting
@@ -325,6 +327,7 @@ func TestPluginTappingTwiceConnectsOnce(t *testing.T) {
 	s, stats := sleepScenario(t)
 	tapped := s.run(Args{Command: "plugin-tap", Tap: "Sync now", Twice: true, Stats: stats})
 	assert.Equal(t, 1, tapped.Plugin.Reconnects)
+	assert.Equal(t, 1, tapped.Plugin.Syncs, "a second Sync now waiting runs once")
 	assert.Empty(t, tapped.Plugin.Prompted)
 	assert.Contains(t, tapped.Shown, "Synced with Shisho.")
 	assert.Len(t, s.pluginSessions(), 1)

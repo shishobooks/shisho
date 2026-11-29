@@ -715,7 +715,7 @@ function Shisho:syncNow()
         return
     end
     if self:noneEnabled() then return end
-    self:goOnline("tapped", function() self:syncAll(true) end)
+    self:goOnline("tapped", function() self:syncAll(true) end, "sync_now")
 end
 
 -- Getting online ---------------------------------------------------------------
@@ -803,16 +803,21 @@ callback has run or connecting failed, and "tapped" for something the person
 tapped.
 
 A request while the plugin is already getting online joins that attempt,
-so two taps don't connect twice or ask twice. Wi-Fi a sync while away turned
+so two taps don't connect twice or ask twice, and one with the key of a
+request already waiting, such as a second Sync now, runs once. Wi-Fi a sync
+while away turned
 on goes off again once everything waiting has run (Wifi.turnsOffAfter).
 KOReader's note of whether Wi-Fi was on is put back as it was after every
 connection the plugin made, including one that failed, so Restore Wi-Fi
 connection on resume keeps doing what it did.
 ]]
-function Shisho:goOnline(context, callback)
+function Shisho:goOnline(context, callback, key)
     local current = self.attempt
     if current and not current.settled then
-        table.insert(current.callbacks, callback)
+        if not (key and current.keys[key]) then
+            table.insert(current.callbacks, callback)
+            if key then current.keys[key] = true end
+        end
         if context == "tapped" then
             current.tapped = true
             self:showConnecting(current)
@@ -833,12 +838,15 @@ function Shisho:goOnline(context, callback)
         context = context,
         facts = facts,
         callbacks = { callback },
+        keys = key and { [key] = true } or {},
         tapped = context == "tapped",
         was_on = self:wifiWasOn(),
         radio_was_on = NetworkMgr:isWifiOn(),
         timers = {},
     }
     if context ~= "tapped" then self:markBackground() end
+    self.attempts = self.attempts or {}
+    self.attempts[attempt] = true
     -- A thrown error from KOReader's network manager, as one that changed
     -- under the plugin might throw, gives up rather than breaking the sync.
     local ok, err = pcall(self.startAttempt, self, attempt, action, assume_turn_on)
@@ -884,6 +892,7 @@ function Shisho:settleAttempt(attempt, connected, owned)
     if attempt.settled then return end
     attempt.settled = true
     if self.attempt == attempt then self.attempt = nil end
+    if self.attempts then self.attempts[attempt] = nil end
     for __, task in ipairs(attempt.timers) do UIManager:unschedule(task) end
     self:closeConnecting(attempt)
     if not connected then
@@ -911,14 +920,21 @@ function Shisho:settleAttempt(attempt, connected, owned)
     if away then self:markBackground() end
 end
 
--- cancelAttempt drops the attempt under way, as the device goes to sleep,
--- when KOReader turns Wi-Fi off and cancels its connectivity check itself,
--- or as this plugin's file browser or reader closes. Its timers would
--- otherwise run later, as after the device wakes, under a reconnect that
--- isn't the plugin's.
+-- cancelAttempt drops every attempt under way, including one handed to
+-- KOReader, as the device goes to sleep, when KOReader turns Wi-Fi off and
+-- cancels its connectivity check itself, or as this plugin's file browser or
+-- reader closes, whose state the next one's replaces. Their timers and
+-- callbacks would otherwise run later, as after the device wakes, under a
+-- reconnect that isn't the plugin's.
 function Shisho:cancelAttempt()
-    local attempt = self.attempt
-    if attempt then self:settleAttempt(attempt, false) end
+    for attempt in pairs(self.attempts or {}) do self:settleAttempt(attempt, false) end
+end
+
+-- contextOf is the context attempt now has: something tapped joined to a
+-- sync while away makes it tapped, unless the sleep screen came up since.
+local function contextOf(attempt)
+    if attempt.tapped and not Device.screen_saver_mode then return "tapped" end
+    return attempt.context
 end
 
 function Shisho:startAttempt(attempt, action, assume_turn_on)
@@ -934,7 +950,7 @@ function Shisho:startAttempt(attempt, action, assume_turn_on)
     if action == "wait" then
         -- KOReader's own reconnect makes its own connection, which stays on.
         self:waitForConnection(attempt, false, function()
-            if Wifi.afterWaitFailed(attempt.context) == "usual" then
+            if Wifi.afterWaitFailed(contextOf(attempt)) == "usual" then
                 self:goOnlineUsually(attempt)
             else
                 self:settleAttempt(attempt, false)
@@ -958,8 +974,11 @@ else is turning on.
 ]]
 function Shisho:reconnect(attempt)
     self:schedule(attempt, Wifi.RECONNECT_TIMEOUT, function()
+        -- Wi-Fi the plugin's reconnect brought up would have settled
+        -- attempt by now, so this connection is someone else's, as from
+        -- KOReader's Wi-Fi menu, which replaced the plugin's check.
         if NetworkMgr:isConnected() and NetworkMgr:isOnline() then
-            return self:settleAttempt(attempt, true, true)
+            return self:settleAttempt(attempt, true, false)
         end
         if NetworkMgr.pending_connection then
             -- Someone is turning Wi-Fi on another way, as in KOReader's Wi-Fi
@@ -981,16 +1000,21 @@ end
 function Shisho:fallBack(attempt)
     self:closeConnecting(attempt)
     self:restoreWifiWasOn(attempt.was_on)
-    local next_action = Wifi.fallback(attempt.facts)
+    local context = contextOf(attempt)
+    local facts = {}
+    for k, v in pairs(attempt.facts) do facts[k] = v end
+    facts.context = context
+    local next_action = Wifi.fallback(facts)
     -- A sync while away doesn't turn Wi-Fi on behind a sleep screen that
-    -- came up meanwhile.
-    if attempt.context ~= "tapped" and Device.screen_saver_mode then next_action = nil end
+    -- came up meanwhile, nor where Wi-Fi was on but connected to nothing:
+    -- KOReader turns Wi-Fi off when its own attempt fails.
+    if context ~= "tapped" and (Device.screen_saver_mode or attempt.radio_was_on) then next_action = nil end
     if next_action == "usual" then
         self:goOnlineUsually(attempt)
     elseif next_action == "turn_on" then
         -- Called directly, so Turn on isn't consulted. It shows KOReader's
         -- Connecting message.
-        self:watchForFailure(attempt)
+        self:watchForFailure(attempt, true)
         local turned_on = NetworkMgr:turnOnWifiAndWaitForConnection(function()
             self:settleAttempt(attempt, true, true)
         end)
@@ -1006,31 +1030,35 @@ end
 function Shisho:goOnlineUsually(attempt)
     if self.attempt == attempt then self.attempt = nil end
     self:closeConnecting(attempt)
-    self:watchForFailure(attempt)
+    local tapped = contextOf(attempt) == "tapped"
+    -- A question may be waiting on the person, who may answer it late.
+    self:watchForFailure(attempt, not tapped)
     local function connected() self:settleAttempt(attempt, true, true) end
-    if attempt.context == "tapped" then
+    if tapped then
         NetworkMgr:runWhenOnline(connected)
     else
         NetworkMgr:willRerunWhenOnline(connected)
     end
 end
 
--- watchForFailure puts KOReader's note of whether Wi-Fi was on back as
--- attempt found it, whenever a connection KOReader is making the usual way
--- has failed, which KOReader reports to no one and marks by clearing the
--- note. It looks until attempt settles, for a while, since KOReader may ask
--- first and the person may take a while to answer.
-function Shisho:watchForFailure(attempt)
+-- watchForFailure looks for a connection KOReader is making the usual way
+-- having failed, which KOReader reports to no one and marks by clearing its
+-- note of whether Wi-Fi was on. It puts the note back as attempt found it,
+-- and with settle, gives attempt up then, so what joined it doesn't wait for
+-- ever. It looks until attempt settles, for a while, since KOReader may ask
+-- first and the person may take a while to answer, and gives up after.
+function Shisho:watchForFailure(attempt, settle)
     local polls = 0
     local function look()
-        if attempt.settled then return end
         polls = polls + 1
         if not (NetworkMgr.pending_connection or NetworkMgr.pending_connectivity_check or NetworkMgr:isConnected()) then
             self:restoreWifiWasOn(attempt.was_on)
+            if settle then return self:settleAttempt(attempt, false) end
         end
-        if polls < Wifi.WATCH_POLLS then UIManager:scheduleIn(Wifi.WATCH_EVERY, look) end
+        if polls >= Wifi.WATCH_POLLS then return self:settleAttempt(attempt, false) end
+        self:schedule(attempt, Wifi.WATCH_EVERY, look)
     end
-    UIManager:scheduleIn(Wifi.WATCH_EVERY, look)
+    self:schedule(attempt, Wifi.WATCH_EVERY, look)
 end
 
 -- waitForConnection waits for a connection something else is making, such
