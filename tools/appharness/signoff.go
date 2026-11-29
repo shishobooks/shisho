@@ -33,7 +33,7 @@ const signoffPassesKept = 30 * 24 * time.Hour
 
 // signoffDescription is the signoff status's text, which GitHub caps at
 // 140 characters.
-const signoffDescription = "iOS unit tests and flows passed on a maintainer's Mac, with the release check against the newest release (mise ios:signoff)"
+const signoffDescription = "iOS unit tests and flows passed on a maintainer's Mac, and the release check unless the server is the newest release's (mise ios:signoff)"
 
 // runSignoff runs the unit tests and every flow on HEAD, which must have
 // nothing uncommitted, records the pass, and posts the signoff once the
@@ -82,9 +82,11 @@ func runSignoff(ctx context.Context, args []string) error {
 		// the first run of the flows had, whose run already fails on
 		// anything the server doesn't know.
 		targets := []string{checkoutTarget}
-		if same, err := sameServerAsRelease(ctx, root, rel); err != nil {
-			return err
-		} else if same {
+		same, err := sameServerAsRelease(ctx, root, rel)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "appharness: couldn't compare the server with the release's, so running the release check:", err)
+		}
+		if same {
 			fmt.Fprintf(os.Stderr, "appharness: nothing the server is built from changed since %s, so the release check would repeat the flows against the same server; skipping it\n", rel)
 		} else {
 			targets = append(targets, releaseTarget)

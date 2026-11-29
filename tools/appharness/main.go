@@ -16,8 +16,9 @@
 // files afterwards; `-parallel` splits the flows into shards run at once,
 // each with its own simulator and server (parallel.go), and `-server
 // release` runs the release check against a server built from the newest
-// release instead of this checkout (release.go). `serve` runs the same seeded server until
-// interrupted, for QA without touching real data (`mise start:qa`).
+// release instead of this checkout (release.go). `serve` runs the same
+// seeded server until interrupted, for QA without touching real data
+// (`mise start:qa`).
 // `simulator` runs a command against the worktree's simulator for tests,
 // its UDID in SIMULATOR_UDID. Each worktree's simulators are its own,
 // cloned from a base once and kept booted between runs (worktreesim.go),

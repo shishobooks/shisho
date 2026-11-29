@@ -249,11 +249,14 @@ func serverSources(ctx context.Context, root string) ([]string, error) {
 	return sources, nil
 }
 
-// changedSince reports whether any of sources differs between commit and
-// HEAD.
+// notBuiltIn are files in the server's folders that aren't built into it.
+var notBuiltIn = []string{":(exclude,glob)**/*_test.go", ":(exclude,glob)**/testdata/**", ":(exclude,glob)**/*.md"}
+
+// changedSince reports whether any of sources, other than tests and notes,
+// differs between commit and HEAD.
 func changedSince(ctx context.Context, root, commit string, sources []string) (bool, error) {
-	//nolint:gosec // A release's commit and the server's own folders.
-	cmd := exec.CommandContext(ctx, "git", append([]string{"diff", "--quiet", commit, "HEAD", "--"}, sources...)...)
+	args := append(append([]string{"diff", "--quiet", commit, "HEAD", "--"}, sources...), notBuiltIn...)
+	cmd := exec.CommandContext(ctx, "git", args...) //nolint:gosec // A release's commit and the server's own folders.
 	cmd.Dir = root
 	err := cmd.Run()
 	var exit *exec.ExitError
@@ -266,6 +269,11 @@ func changedSince(ctx context.Context, root, commit string, sources []string) (b
 // sameServerAsRelease reports whether HEAD's server is built from the same
 // code as rel's.
 func sameServerAsRelease(ctx context.Context, root string, rel release) (bool, error) {
+	// A Go workspace can build this checkout's server from code outside it,
+	// which the comparison can't see, so it never counts as the same.
+	if work, err := goEnv(ctx, root, "GOWORK"); err != nil || (work != "" && work != "off") {
+		return false, err
+	}
 	if err := fetchCommit(ctx, root, rel); err != nil {
 		return false, err
 	}
@@ -275,4 +283,12 @@ func sameServerAsRelease(ctx context.Context, root string, rel release) (bool, e
 	}
 	changed, err := changedSince(ctx, root, rel.SHA, sources)
 	return !changed, err
+}
+
+// goEnv returns a Go environment setting as root's builds see it.
+func goEnv(ctx context.Context, root, name string) (string, error) {
+	cmd := exec.CommandContext(ctx, "go", "env", name)
+	cmd.Dir = root
+	out, err := cmd.Output()
+	return strings.TrimSpace(string(out)), errors.Wrapf(err, "go env %s", name)
 }

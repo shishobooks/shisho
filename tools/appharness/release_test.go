@@ -172,6 +172,14 @@ func TestChangedSince_LooksOnlyAtTheGivenSources(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, changed)
 
+	// Tests and notes beside the server's code aren't built into it.
+	write("pkg/server/server_test.go", "a test")
+	write("pkg/server/testdata/fixture.json", "{}")
+	write("pkg/server/AGENTS.md", "notes")
+	changed, err = changedSince(t.Context(), repo, released, sources)
+	require.NoError(t, err)
+	assert.False(t, changed)
+
 	write("pkg/server/server.go", "v2")
 	changed, err = changedSince(t.Context(), repo, released, sources)
 	require.NoError(t, err)

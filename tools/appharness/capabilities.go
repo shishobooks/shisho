@@ -35,10 +35,11 @@ import (
 //	      true: ${OFFERS_PAGE_LISTS == 'true'}
 //	    file: subflows/...
 //
-// A flow that checks a server change no release has yet, such as a fix,
-// names the release that will first have it (the next one), so runs
-// against an older release leave it out, and it joins them once that
-// release ships:
+// A flow in the release check (or run with -every-flow) that checks a
+// server change no release has yet, such as a fix, names the release that
+// will first have it (the next one), so runs against an older release
+// leave it out until that release ships. On a flow outside the release
+// check it changes nothing:
 //
 //	tags:
 //	  - since:v0.11.0
@@ -210,4 +211,19 @@ func selectFlows(dir string, sel flowSelection) (paths, held []string, err error
 		paths[i] = byName[name]
 	}
 	return paths, held, nil
+}
+
+// releaseCheckHasFlows fails when sel takes none of the flows in dir, as a
+// release check with none of its flows would pass having checked nothing.
+// A shard can still come up empty.
+func releaseCheckHasFlows(dir string, sel flowSelection) error {
+	sel.shard = ""
+	paths, held, err := selectFlows(dir, sel)
+	if err != nil {
+		return err
+	}
+	if len(paths) == 0 {
+		return errors.Errorf("no flows in %s to run against %s: tag the release check's with %s (%d wait for a later release)", dir, sel.releaseTag, releaseCheckTag, len(held))
+	}
+	return nil
 }

@@ -169,6 +169,16 @@ func TestCapabilityFlowsDeclareWhatTheyBranchOn(t *testing.T) {
 				assert.True(t, offered[capability], "%s declares capability:%s, which pkg/shishoapp/contract.go doesn't list", path, capability)
 				assert.Contains(t, string(data), offersVariable(capability), "%s declares capability:%s, so it checks the feature works when %s is true and is hidden when it isn't", path, capability, offersVariable(capability))
 			}
+			if filepath.Base(dir) == "subflows" {
+				// The release check picks flows by their own headers, so a
+				// subflow's check could leave it unnoticed.
+				assert.Empty(t, declared, "%s: capability: goes on the flows that run this subflow, and they branch on it", path)
+				assert.Empty(t, offersVariableRE.FindAllString(string(data), -1), "%s: a subflow doesn't read OFFERS_ variables; the flow that runs it branches on them", path)
+				continue
+			}
+			// Held back, the flow's check that the app hides the feature
+			// would never run against the release.
+			assert.False(t, len(declared) > 0 && header.Since != "", "%s: a flow with capability: can't wait for a release with since:; put the server change's check in a flow of its own", path)
 			for _, variable := range offersVariableRE.FindAllString(string(data), -1) {
 				found := false
 				for _, capability := range declared {
@@ -242,7 +252,8 @@ func TestSelectFlows_ShardsTheFlowsTheRunTakes(t *testing.T) {
 	dir := t.TempDir()
 	for _, name := range []string{"a.yaml", "b.yaml", "c.yaml", "d.yaml"} {
 		header := ""
-		if name == "a.yaml" || name == "b.yaml" {
+		// Split with the whole suite, a and c would share a shard.
+		if name == "a.yaml" || name == "c.yaml" {
 			header = "tags:\n  - release-check\n"
 		}
 		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte("appId: x\n"+header+"---\n- launchApp\n"), 0o600))
@@ -254,17 +265,24 @@ func TestSelectFlows_ShardsTheFlowsTheRunTakes(t *testing.T) {
 		assert.Len(t, paths, 1, shard)
 		all = append(all, paths...)
 	}
-	assert.ElementsMatch(t, []string{filepath.Join(dir, "a.yaml"), filepath.Join(dir, "b.yaml")}, all)
+	assert.ElementsMatch(t, []string{filepath.Join(dir, "a.yaml"), filepath.Join(dir, "c.yaml")}, all)
 }
 
-// The release check covers what a feature most often sends a server
-// without checking its capability: signing in, the feed, a download, a
-// stream, and the journal.
+// The release check has flows of its own, not only ones that branch on a
+// capability (releaseCheckTag says which to pick).
 func TestTheReleaseCheckHasFlows(t *testing.T) {
 	t.Parallel()
-	paths, _, err := selectFlows(flowsDir, flowSelection{releaseTag: firstAppRelease})
+	paths, err := topLevelFlowPaths(flowsDir)
 	require.NoError(t, err)
-	assert.NotEmpty(t, paths, "tag the flows the release check runs with release-check")
+	tagged := 0
+	for _, path := range paths {
+		header, err := readFlowHeader(path)
+		require.NoError(t, err)
+		if header.ReleaseCheck {
+			tagged++
+		}
+	}
+	assert.Positive(t, tagged, "tag the flows the release check runs with release-check")
 }
 
 // A since: tag names a release, after the first with the app, on a flow
@@ -287,4 +305,14 @@ func TestFlowsNameARealReleaseInSince(t *testing.T) {
 			assert.True(t, versionLess(firstAppRelease[1:], header.Since[1:]), "%s: since:%s is no later than %s, the first release with the app, so it holds nothing back; remove it", path, header.Since, firstAppRelease)
 		}
 	}
+}
+
+// A release check with no flows would pass having checked nothing.
+func TestReleaseCheckFlows_RefusesAnEmptyCheck(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "plain.yaml"), []byte("appId: x\n---\n- launchApp\n"), 0o600))
+	err := releaseCheckHasFlows(dir, flowSelection{releaseTag: "v0.10.0"})
+	require.Error(t, err)
+	require.NoError(t, releaseCheckHasFlows(dir, flowSelection{releaseTag: "v0.10.0", everyFlow: true}))
 }

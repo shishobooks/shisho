@@ -98,6 +98,9 @@ func runIOSWith(ctx context.Context, o iosOptions) error {
 				return err
 			}
 		}
+		if err := releaseCheckHasFlows(flows, flowSelection{releaseTag: rel.Tag, everyFlow: o.everyFlow}); err != nil {
+			return err
+		}
 		if run.serverBinary, err = releaseServer(ctx, root, rel); err != nil {
 			return err
 		}
@@ -105,6 +108,9 @@ func runIOSWith(ctx context.Context, o iosOptions) error {
 		fmt.Fprintf(os.Stderr, "appharness: running the flows against the server built from %s\n", rel)
 	default:
 		return errors.Errorf("-server %q: want %s or %s", o.server, checkoutTarget, releaseTarget)
+	}
+	if o.everyFlow && o.server != releaseTarget {
+		return errors.New("-every-flow is for -server release; against this checkout's server every flow runs anyway")
 	}
 	sweepLeftoverRunDirs()
 	if len(shards) == 1 {
@@ -149,7 +155,7 @@ func runFlows(ctx context.Context, r flowRun) error {
 	flowArgs := []string{r.flows}
 	if r.shard != "" || r.releaseTag != "" {
 		flowArgs = flowPaths
-		fmt.Fprintf(r.stderr, "appharness: %s runs %d flows\n", cmp.Or(r.shard, "this run"), len(flowPaths))
+		fmt.Fprintf(r.stderr, "appharness: %s runs %d flows\n", cmp.Or(r.shard, "the release check"), len(flowPaths))
 	}
 	if len(flowPaths) == 0 {
 		return nil
