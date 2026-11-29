@@ -104,7 +104,7 @@ func TestParseTOCPages_CBZPageWithLines(t *testing.T) {
 		`]}]}`)
 
 	resp := decodeTOCPages(t, rec)
-	assert.Equal(t, []TOCPageResult{{Page: 2, Source: TOCPageSourceClient}}, resp.Pages)
+	assert.Equal(t, []TOCPageResult{{Page: 2, Source: TOCPageSourceClient, Unclear: true}}, resp.Pages, "a page number goes backward")
 	assert.Equal(t, 0, resp.PageOffset, "Printed page 3 lands on the page after the table of contents page")
 	assert.Equal(t, TOCPageOffsetSourceAfterTOCPages, resp.PageOffsetSource)
 	assert.Equal(t, []TOCPageRow{
@@ -114,6 +114,53 @@ func TestParseTOCPages_CBZPageWithLines(t *testing.T) {
 		{Title: "Smoke", PrintedPage: strPtr("12"), PrintedPageNumber: intPtr(12), StartPage: intPtr(12), Checked: true, Flags: []TOCPageRowFlag{TOCPageRowFlagGoesBackward}},
 		{Title: "Afterword", PrintedPage: strPtr("xi"), Flags: []TOCPageRowFlag{TOCPageRowFlagRomanNumeral}},
 	}, resp.Rows)
+}
+
+// boxed is a request line with its own box.
+func boxed(text string, left, top, right float64) string {
+	return fmt.Sprintf(`{"text":%q,"box":{"left":%v,"top":%v,"right":%v,"bottom":%v}}`, text, left, top, right, top+0.03)
+}
+
+func TestParseTOCPages_UnclearPageTakesItsAlternateLines(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	file := seedPagedFile(t, db, models.FileTypeCBZ, 40)
+	e := tocPagesServer(t, db, models.RoleAdmin)
+
+	// The first reading missed the page numbers; the second has them.
+	unclear := `[` + line("The Storm", 0.2) + "," + line("Ashes", 0.3) + `]`
+	clearLines := `[` + line("The Storm 3", 0.2) + "," + line("Ashes 9", 0.3) + "," + line("Smoke 15", 0.4) + `]`
+
+	resp := decodeTOCPages(t, postTOCPages(t, e, file, `{"pages":[{"page":2,"lines":`+unclear+`}]}`))
+	assert.Equal(t, []TOCPageResult{{Page: 2, Source: TOCPageSourceClient, Unclear: true}}, resp.Pages)
+
+	resp = decodeTOCPages(t, postTOCPages(t, e, file, `{"pages":[{"page":2,"lines":`+unclear+`,"alternate_lines":`+clearLines+`}]}`))
+	assert.Equal(t, []TOCPageResult{{Page: 2, Source: TOCPageSourceClient}}, resp.Pages, "a page read twice isn't asked for again")
+	require.Len(t, resp.Rows, 3)
+	assert.Equal(t, "Smoke", resp.Rows[2].Title)
+
+	resp = decodeTOCPages(t, postTOCPages(t, e, file, `{"pages":[{"page":2,"lines":`+clearLines+`,"alternate_lines":`+unclear+`}]}`))
+	require.Len(t, resp.Rows, 3, "the better reading wins whichever way round")
+}
+
+func TestParseTOCPages_UnreadablePage(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	file := seedPagedFile(t, db, models.FileTypeCBZ, 40)
+	e := tocPagesServer(t, db, models.RoleAdmin)
+
+	resp := decodeTOCPages(t, postTOCPages(t, e, file, `{"pages":[{"page":2,"lines":[`+
+		boxed("Chapter 35 Whiteout", 0.26, 0.60, 0.49)+","+boxed("7", 0.72, 0.60, 0.73)+","+
+		boxed("Chapter 36 Father and Son", 0.26, 0.64, 0.56)+","+boxed("fF", 0.71, 0.64, 0.73)+","+
+		boxed("Chapter 37 The Eight", 0.26, 0.68, 0.49)+","+boxed("47", 0.71, 0.68, 0.73)+`]}]}`))
+
+	require.Len(t, resp.Rows, 3)
+	assert.Equal(t, TOCPageRow{
+		Title:       "Chapter 36 Father and Son",
+		PrintedPage: strPtr("fF"),
+		Checked:     true,
+		Flags:       []TOCPageRowFlag{TOCPageRowFlagUnreadablePage},
+	}, resp.Rows[1])
 }
 
 func TestParseTOCPages_CBZPageWithoutLinesNeedsRecognition(t *testing.T) {
@@ -134,7 +181,7 @@ func TestParseTOCPages_NothingRecognized(t *testing.T) {
 	e := tocPagesServer(t, db, models.RoleAdmin)
 
 	resp := decodeTOCPages(t, postTOCPages(t, e, file, `{"pages":[{"page":4,"lines":[]}]}`))
-	assert.Equal(t, []TOCPageResult{{Page: 4, Source: TOCPageSourceClient}}, resp.Pages)
+	assert.Equal(t, []TOCPageResult{{Page: 4, Source: TOCPageSourceClient, Unclear: true}}, resp.Pages, "a page with no rows is worth reading another way")
 	assert.Equal(t, []TOCPageRow{}, resp.Rows)
 	assert.Equal(t, 4, resp.PageOffset, "a row typed as Printed page 1 lands after the table of contents page")
 }
@@ -150,8 +197,8 @@ func TestParseTOCPages_SeveralPages(t *testing.T) {
 		`{"page":4,"lines":[`+line("Onto the Next One 20", 0.1)+`]}]}`))
 
 	assert.Equal(t, []TOCPageResult{
-		{Page: 3, Source: TOCPageSourceClient},
-		{Page: 4, Source: TOCPageSourceClient},
+		{Page: 3, Source: TOCPageSourceClient, Unclear: true},
+		{Page: 4, Source: TOCPageSourceClient, Unclear: true},
 	}, resp.Pages)
 	assert.Equal(t, 4, resp.PageOffset, "Printed page 1 lands on the page after the last table of contents page")
 	require.Len(t, resp.Rows, 2)

@@ -64,17 +64,17 @@ func buildTOCPagesResponse(pages []TOCPageInput) ParseTOCPagesResponse {
 			results = append(results, TOCPageResult{Page: *page.Page, Source: TOCPageSourceNeedsRecognition})
 			continue
 		}
-		results = append(results, TOCPageResult{Page: *page.Page, Source: TOCPageSourceClient})
-		lines := make([]tocpage.Line, 0, len(page.Lines))
-		for _, l := range page.Lines {
-			lines = append(lines, tocpage.Line{Text: l.Text, Box: tocpage.Box{
-				Left:   math.Min(l.Box.Left, l.Box.Right),
-				Top:    math.Min(l.Box.Top, l.Box.Bottom),
-				Right:  math.Max(l.Box.Left, l.Box.Right),
-				Bottom: math.Max(l.Box.Top, l.Box.Bottom),
-			}})
+		readings := [][]string{tocpage.Order(toLines(page.Lines))}
+		if page.AlternateLines != nil {
+			readings = append(readings, tocpage.Order(toLines(page.AlternateLines)))
 		}
-		ordered = append(ordered, tocpage.Order(lines))
+		best, isClear := tocpage.Pick(readings)
+		results = append(results, TOCPageResult{
+			Page:    *page.Page,
+			Source:  TOCPageSourceClient,
+			Unclear: !isClear && page.AlternateLines == nil,
+		})
+		ordered = append(ordered, readings[best])
 	}
 
 	parsed := tocpage.Parse(ordered)
@@ -92,11 +92,24 @@ func buildTOCPagesResponse(pages []TOCPageInput) ParseTOCPagesResponse {
 	}
 }
 
+func toLines(in []TOCPageLine) []tocpage.Line {
+	lines := make([]tocpage.Line, 0, len(in))
+	for _, l := range in {
+		lines = append(lines, tocpage.Line{Text: l.Text, Box: tocpage.Box{
+			Left:   math.Min(l.Box.Left, l.Box.Right),
+			Top:    math.Min(l.Box.Top, l.Box.Bottom),
+			Right:  math.Max(l.Box.Left, l.Box.Right),
+			Bottom: math.Max(l.Box.Top, l.Box.Bottom),
+		}})
+	}
+	return lines
+}
+
 func buildTOCPageRow(p tocpage.Row, offset int) TOCPageRow {
 	row := TOCPageRow{
 		Title:             p.Title,
 		PrintedPageNumber: p.Number,
-		Checked:           p.Number != nil,
+		Checked:           p.Number != nil || p.Unreadable,
 		Flags:             []TOCPageRowFlag{},
 	}
 	if p.TitleCase != "" {
@@ -121,6 +134,9 @@ func buildTOCPageRow(p tocpage.Row, offset int) TOCPageRow {
 	}
 	if p.Corrected {
 		row.Flags = append(row.Flags, TOCPageRowFlagCorrectedDigits)
+	}
+	if p.Unreadable {
+		row.Flags = append(row.Flags, TOCPageRowFlagUnreadablePage)
 	}
 	return row
 }

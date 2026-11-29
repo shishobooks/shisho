@@ -7,8 +7,14 @@ import FileChaptersEditor, {
 } from "@/components/files/FileChaptersEditor";
 import TOCPageDialog from "@/components/files/TOCPageDialog";
 import { Button } from "@/components/ui/button";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { useFileChapters } from "@/hooks/queries/chapters";
 import { SCROLL_CLEAR_OF_NAV } from "@/hooks/useSectionPaging";
+import { canRecognizeText, readsLanguage } from "@/libraries/textRecognition";
 import { isPageBasedFileType } from "@/libraries/utils";
 import { FileRoleSupplement, FileTypeM4B, type File } from "@/types";
 import { canAddChapters } from "@/utils/fileTypes";
@@ -51,6 +57,18 @@ const FileChaptersSection = ({
   const windowRef = useRef<HTMLDivElement>(null);
   const [editing, setEditing] = useState(false);
   const [tocPageOpen, setTOCPageOpen] = useState(false);
+  // Whether this browser runs text recognition; null until it's known.
+  const [recognizes, setRecognizes] = useState<boolean | null>(null);
+  useEffect(() => {
+    let current = true;
+    canRecognizeText().then(
+      (supported) => current && setRecognizes(supported),
+      () => current && setRecognizes(false),
+    );
+    return () => {
+      current = false;
+    };
+  }, []);
   const [state, setState] = useState<ChaptersActionState>({
     isSaving: false,
     canSave: false,
@@ -166,17 +184,38 @@ const FileChaptersSection = ({
                 Add chapter
               </Button>
             )}
-            {tocPage && (
-              <Button
-                disabled={state.isSaving}
-                onClick={() => setTOCPageOpen(true)}
-                size="sm"
-                variant="outline"
-              >
-                <ScanText aria-hidden="true" className="h-3.5 w-3.5" />
-                Use table of contents page
-              </Button>
-            )}
+            {tocPage &&
+              (recognizes === false && readsLanguage(file.language) ? (
+                // The disabled button can't take focus, so its wrapper does,
+                // letting the keyboard open the tooltip that says why.
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <span
+                      className="inline-flex rounded-md focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                      tabIndex={0}
+                    >
+                      <Button disabled size="sm" variant="outline">
+                        <ScanText aria-hidden="true" className="h-3.5 w-3.5" />
+                        Use table of contents page
+                      </Button>
+                    </span>
+                  </TooltipTrigger>
+                  <TooltipContent side="bottom">
+                    Reading a table of contents page needs a newer browser, such
+                    as Safari 16.4, Chrome 91, or Firefox 89 or later.
+                  </TooltipContent>
+                </Tooltip>
+              ) : (
+                <Button
+                  disabled={state.isSaving}
+                  onClick={() => setTOCPageOpen(true)}
+                  size="sm"
+                  variant="outline"
+                >
+                  <ScanText aria-hidden="true" className="h-3.5 w-3.5" />
+                  Use table of contents page
+                </Button>
+              ))}
             {audio && (
               <Button onClick={fetchFromAudible} size="sm" variant="outline">
                 <Download aria-hidden="true" className="h-3.5 w-3.5" />

@@ -30,7 +30,14 @@ type Row struct {
 	// GoesBackward is set when the Printed page is lower than the one
 	// before it, which is usually a misread.
 	GoesBackward bool
+	// Unreadable is set when the Printed page is something text recognition
+	// couldn't read as a number, kept as read in PrintedPage.
+	Unreadable bool
 }
+
+// unreadable marks, in an ordered line, a scrap that stood where a page
+// number should be. It can't appear in text read from a page.
+const unreadable = "\x01"
 
 var (
 	// Leader characters between a title and its page. Dots count only in
@@ -58,10 +65,11 @@ var numberingWords = map[string]bool{
 
 // printedPage is a Printed page read from the end of a line.
 type printedPage struct {
-	text      string
-	number    *int
-	roman     bool
-	corrected bool
+	text       string
+	number     *int
+	roman      bool
+	corrected  bool
+	unreadable bool
 }
 
 type parsedLine struct {
@@ -70,6 +78,10 @@ type parsedLine struct {
 	// whole is the line as a title, for when its last token turns out not
 	// to be its page.
 	whole string
+	// leading and rest are the page a line with no page at its end starts
+	// with, and the title after it.
+	leading *printedPage
+	rest    string
 	// explicit is set when leader dots or a page prefix mark the page.
 	explicit bool
 }
@@ -78,15 +90,128 @@ type parsedLine struct {
 // The pages are parsed as one run, so a title wrapping from one page onto
 // the next is one row.
 func Parse(pages [][]string) []Row {
+	var texts []string
 	var lines []parsedLine
 	for _, page := range pages {
 		for _, text := range page {
 			if line, ok := splitLine(text); ok {
+				texts = append(texts, text)
 				lines = append(lines, line)
 			}
 		}
 	}
 
+	rows := parseTrailing(lines)
+	if pagesLead(texts, lines) {
+		rows = parseLeading(texts)
+	}
+
+	var previous *int
+	for i := range rows {
+		if rows[i].Number == nil {
+			continue
+		}
+		if previous != nil && *rows[i].Number < *previous {
+			rows[i].GoesBackward = true
+		}
+		previous = rows[i].Number
+	}
+	return rows
+}
+
+// pagesLead reports whether the pages print each page number before its
+// title, as "2 Rippling Waves": more lines start with a page than end with
+// one.
+func pagesLead(texts []string, lines []parsedLine) bool {
+	leading, trailing := 0, 0
+	for i, line := range lines {
+		switch {
+		case line.page != nil && line.title != "":
+			trailing++
+		case hasLeadingPage(texts[i]):
+			leading++
+		}
+	}
+	return leading > trailing
+}
+
+// parseLeading parses lines that print the page before the title. A line
+// starting with a page starts a row, and the lines after it, up to the next
+// one, continue its title. Lines before the first row, such as the book's
+// title, are left out, except a part heading.
+func parseLeading(texts []string) []Row {
+	rows := []Row{}
+	var page *printedPage
+	var title []string
+	started := false
+	flush := func() {
+		if started {
+			rows = append(rows, newRow(strings.Join(title, " "), page))
+		}
+	}
+	for _, text := range texts {
+		if rest, p, ok := leadingPage(text); ok {
+			flush()
+			page, title, started = p, nil, true
+			if rest != "" {
+				title = append(title, rest)
+			}
+			continue
+		}
+		line, _ := splitLine(text)
+		switch {
+		case line.page != nil && line.title != "":
+			// A row printed the other way round stands on its own.
+			flush()
+			started = false
+			rows = append(rows, newRow(line.title, line.page))
+		case started:
+			title = append(title, line.title)
+		case partHeadingRE.MatchString(line.title):
+			rows = append(rows, newRow(line.title, nil))
+		}
+	}
+	flush()
+	return rows
+}
+
+// hasLeadingPage reports whether a line starts with a page and goes on to a
+// title.
+func hasLeadingPage(text string) bool {
+	rest, _, ok := leadingPage(text)
+	return ok && rest != ""
+}
+
+// leadingPage reads the page at the start of a line and returns the rest as
+// the title. Only digits, look-alike digits, lowercase Roman numerals, and a
+// mark of an unreadable page count, with an optional page prefix, since a
+// title can start with a word like "I".
+func leadingPage(text string) (string, *printedPage, bool) {
+	text = leaderChars.ReplaceAllString(text, " ")
+	text = leaderDots.ReplaceAllString(text, " ")
+	tokens := strings.Fields(text)
+	if len(tokens) > 1 && prefixRE.MatchString(tokens[0]) {
+		tokens = tokens[1:]
+	}
+	if len(tokens) == 0 {
+		return "", nil, false
+	}
+	first := strings.TrimRight(tokens[0], ".,;:")
+	var page *printedPage
+	switch {
+	case strings.HasPrefix(first, unreadable):
+		page = &printedPage{text: strings.TrimPrefix(first, unreadable), unreadable: true}
+	case first == strings.ToLower(first) || strings.ContainsAny(first, "0123456789"):
+		page = pageToken(first, "")
+	}
+	if page == nil {
+		return "", nil, false
+	}
+	return trimTitle(strings.Join(tokens[1:], " ")), page, true
+}
+
+// parseTrailing parses lines that print the page after the title.
+func parseTrailing(lines []parsedLine) []Row {
 	rows := []Row{}
 	var pending []string
 	title := func(last string) string {
@@ -111,23 +236,19 @@ func Parse(pages [][]string) []Row {
 		case partHeadingRE.MatchString(line.title) && !nextIsPageOnly(lines, i):
 			rows = append(rows, newRow(title(line.title), nil))
 			pending = nil
+		case line.leading != nil && !nextIsPageOnly(lines, i) && !nextHasPage(lines, i):
+			// A page printed before its title, as on the right of two
+			// columns whose numbers run down the middle. Before a line that
+			// ends with its page, it's a chapter number starting a title
+			// that wraps onto that line.
+			rows = append(rows, newRow(title(line.rest), line.leading))
+			pending = nil
 		default:
 			pending = append(pending, line.title)
 		}
 	}
 	if len(pending) > 0 {
 		rows = append(rows, newRow(strings.Join(pending, " "), nil))
-	}
-
-	var previous *int
-	for i := range rows {
-		if rows[i].Number == nil {
-			continue
-		}
-		if previous != nil && *rows[i].Number < *previous {
-			rows[i].GoesBackward = true
-		}
-		previous = rows[i].Number
 	}
 	return rows
 }
@@ -146,6 +267,10 @@ func StartingOffset(rows []Row, lastTOCPage int) int {
 	return lastTOCPage + 1 - first
 }
 
+func nextHasPage(lines []parsedLine, i int) bool {
+	return i+1 < len(lines) && lines[i+1].page != nil && lines[i+1].title != ""
+}
+
 func nextIsPageOnly(lines []parsedLine, i int) bool {
 	return i+1 < len(lines) && lines[i+1].page != nil && lines[i+1].title == ""
 }
@@ -160,6 +285,7 @@ func newRow(title string, page *printedPage) Row {
 	row.Number = page.number
 	row.Roman = page.roman
 	row.Corrected = page.corrected
+	row.Unreadable = page.unreadable
 	return row
 }
 
@@ -180,6 +306,7 @@ func isPageOnly(text string) bool {
 // token, with leader dots and a page prefix removed. ok is false for a line
 // with nothing to parse, such as the table of contents page's heading.
 func splitLine(text string) (parsedLine, bool) {
+	original := text
 	// Leaders become a token of their own for now: one before the last
 	// token says the last token is the page, whatever the title ends with.
 	text = leaderChars.ReplaceAllString(text, " "+leader+" ")
@@ -190,6 +317,9 @@ func splitLine(text string) (parsedLine, bool) {
 		return parsedLine{}, false
 	}
 	whole := parsedLine{title: trimTitle(strings.Join(words, " "))}
+	if rest, page, ok := leadingPage(original); ok && rest != "" {
+		whole.leading, whole.rest = page, rest
+	}
 	if tokens[len(tokens)-1] == leader {
 		return whole, true
 	}
@@ -202,7 +332,7 @@ func splitLine(text string) (parsedLine, bool) {
 	} else if n := len(rest); n > 0 && prefixRE.MatchString(rest[n-1]) {
 		rest, prefixed = rest[:n-1], true
 	}
-	led := len(rest) > 0 && rest[len(rest)-1] == leader
+	led := (len(rest) > 0 && rest[len(rest)-1] == leader) || strings.HasPrefix(last, unreadable)
 	rest = withoutLeaders(rest)
 
 	title := trimTitle(strings.Join(rest, " "))
@@ -298,6 +428,8 @@ func pageToken(token, title string) *printedPage {
 	switch {
 	case token == "":
 		return nil
+	case strings.HasPrefix(token, unreadable):
+		return &printedPage{text: strings.TrimPrefix(token, unreadable), unreadable: true}
 	case digitsRE.MatchString(token):
 		n, err := strconv.Atoi(token)
 		if err != nil {

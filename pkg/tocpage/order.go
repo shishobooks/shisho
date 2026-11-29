@@ -74,7 +74,7 @@ func Order(lines []Line) []string {
 		}
 		spanning = append(spanning, l)
 	}
-	columns = layout.join(columns)
+	columns = mergeLabelColumns(layout.join(columns))
 
 	sort.SliceStable(spanning, func(i, j int) bool { return spanning[i].Box.centerY() < spanning[j].Box.centerY() })
 	type bandedRow struct {
@@ -285,13 +285,7 @@ func newNumberLayout(columns [][]Line) numberLayout {
 	n := len(columns)
 	layout := numberLayout{isNumbers: make([]bool, n), preferred: make([]int, n), other: make([]int, n)}
 	for i, column := range columns {
-		layout.isNumbers[i] = len(column) > 0
-		for _, l := range column {
-			if !isPageOnly(l.Text) {
-				layout.isNumbers[i] = false
-				break
-			}
-		}
+		layout.isNumbers[i] = isNumberColumn(column)
 		layout.hasTitles = layout.hasTitles || (!layout.isNumbers[i] && len(column) > 0)
 	}
 	isTitles := func(i int) bool { return i >= 0 && i < n && !layout.isNumbers[i] && len(columns[i]) > 0 }
@@ -320,6 +314,29 @@ func newNumberLayout(columns [][]Line) numberLayout {
 		}
 	}
 	return layout
+}
+
+// isNumberColumn reports whether a column holds page numbers: all of them,
+// or at least two thirds with the rest short scraps, as text recognition
+// makes of a number it can't read ("fF" for 27).
+func isNumberColumn(column []Line) bool {
+	pages, scraps := 0, 0
+	for _, l := range column {
+		switch {
+		case isPageOnly(l.Text):
+			pages++
+		case isScrap(l.Text):
+			scraps++
+		default:
+			return false
+		}
+	}
+	return pages > 0 && (scraps == 0 || (pages >= 2 && pages*3 >= len(column)*2))
+}
+
+// isScrap reports whether text is too short to be a title: one short token.
+func isScrap(text string) bool {
+	return !strings.Contains(text, " ") && len([]rune(text)) <= 5
 }
 
 // ownColumn returns the column of titles a line belongs to when the only
@@ -353,21 +370,16 @@ func (layout numberLayout) ownColumn(l Line, gutters []gutter) (int, bool) {
 
 // join joins each number column to its titles and drops it. Each number
 // joins the line at its height that has no number yet, in the column it
-// prefers or else the other. A number that matches no line stays as a line
-// of its own, and a page with no column of titles keeps its numbers where
-// they are.
+// prefers or else the other: after a title on its left, before a title on
+// its right. A scrap that should have been a number is marked unreadable. A
+// number that matches no line stays as a line of its own, and a page with
+// no column of titles keeps its numbers where they are.
 func (layout numberLayout) join(columns [][]Line) [][]Line {
 	if !layout.hasTitles {
 		return columns
 	}
-	numberedRight := map[int]bool{}
-	for i := range columns {
-		if layout.isNumbers[i] && layout.preferred[i] >= 0 && layout.preferred[i] < i {
-			numberedRight[layout.preferred[i]] = true
-		}
-	}
-	// A title takes one page number after it and one chapter number before
-	// it. One read with its page already has the page.
+	// A title takes one number after it and one before it. One read with its
+	// page already has the one after it.
 	paged := make([]map[int]bool, len(columns))
 	chaptered := make([]map[int]bool, len(columns))
 	for i, column := range columns {
@@ -382,13 +394,16 @@ func (layout numberLayout) join(columns [][]Line) [][]Line {
 			continue
 		}
 		for _, number := range column {
+			if !isPageOnly(number.Text) {
+				number.Text = unreadable + number.Text
+			}
 			target, row := -1, -1
 			for _, side := range []int{layout.preferred[i], layout.other[i]} {
 				if side < 0 {
 					continue
 				}
 				taken := paged[side]
-				if side > i && numberedRight[side] {
+				if side > i {
 					taken = chaptered[side]
 				}
 				if r := lineAtHeight(columns[side], number, taken); r >= 0 {
@@ -404,7 +419,7 @@ func (layout numberLayout) join(columns [][]Line) [][]Line {
 				columns[target] = append(columns[target], number)
 				continue
 			}
-			if target > i && numberedRight[target] {
+			if target > i {
 				columns[target][row].Text = number.Text + " " + columns[target][row].Text
 				chaptered[target][row] = true
 			} else {
@@ -421,6 +436,66 @@ func (layout numberLayout) join(columns [][]Line) [][]Line {
 		}
 	}
 	return kept
+}
+
+// mergeLabelColumns joins a column of labels to the column of titles beside
+// it, line by line, as "NUMBER 37" printed apart from "A TOTAL MISMATCH!!! 7".
+// Two neighboring columns are one column of rows when their lines sit at the
+// same heights and only one of them has page numbers: at least half its
+// lines, against at most a fifth of the other's. Two columns of rows side by
+// side each have their own, give or take a number recognition missed.
+func mergeLabelColumns(columns [][]Line) [][]Line {
+	for i := 0; i+1 < len(columns); i++ {
+		left, right := columns[i], columns[i+1]
+		l, r := numberedShare(left), numberedShare(right)
+		labels := (l >= 0.5 && r <= 0.2) || (r >= 0.5 && l <= 0.2)
+		if len(left) == 0 || len(right) == 0 || !labels || !aligned(left, right) {
+			continue
+		}
+		merged := append([]Line(nil), left...)
+		joined := map[int]bool{}
+		for _, l := range right {
+			if r := lineAtHeight(merged, l, joined); r >= 0 {
+				merged[r].Text += " " + l.Text
+				merged[r].Box.Right = math.Max(merged[r].Box.Right, l.Box.Right)
+				joined[r] = true
+				continue
+			}
+			merged = append(merged, l)
+		}
+		columns = append(append(columns[:i:i], merged), columns[i+2:]...)
+		i--
+	}
+	return columns
+}
+
+// numberedShare is the share of a column's lines that carry a page.
+func numberedShare(column []Line) float64 {
+	if len(column) == 0 {
+		return 0
+	}
+	numbered := 0
+	for _, l := range column {
+		if hasPage(l.Text) || hasLeadingPage(l.Text) {
+			numbered++
+		}
+	}
+	return float64(numbered) / float64(len(column))
+}
+
+// aligned reports whether most lines of the shorter column sit at the height
+// of a line in the other.
+func aligned(a, b []Line) bool {
+	if len(a) > len(b) {
+		a, b = b, a
+	}
+	matched := 0
+	for _, l := range a {
+		if lineAtHeight(b, l, nil) >= 0 {
+			matched++
+		}
+	}
+	return matched*5 >= len(a)*3
 }
 
 // lineAtHeight returns the index of the line in column nearest the height

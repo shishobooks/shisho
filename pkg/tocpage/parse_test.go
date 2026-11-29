@@ -61,6 +61,53 @@ func TestParse(t *testing.T) {
 			},
 		},
 		{
+			name:  "pages printed before their titles",
+			pages: [][]string{{"BIG BOOK of Crochet", "Contents", "2 Rippling Waves", "4 Rippling Tones of Autumn", "10 Almost Preppy Plaid", "vii Preface"}},
+			want: []Row{
+				{Title: "Rippling Waves", PrintedPage: "2", Number: number(2)},
+				{Title: "Rippling Tones of Autumn", PrintedPage: "4", Number: number(4)},
+				{Title: "Almost Preppy Plaid", PrintedPage: "10", Number: number(10)},
+				{Title: "Preface", PrintedPage: "vii", Roman: true},
+			},
+		},
+		{
+			name:  "pages printed before titles that run over several lines",
+			pages: [][]string{{"2 Introduction", "4 PART ONE", "The Basics", "of Couture Sewing", "6 CHAPTER 1", "Inside the World", "of Haute Couture"}},
+			want: []Row{
+				{Title: "Introduction", PrintedPage: "2", Number: number(2)},
+				{Title: "PART ONE The Basics of Couture Sewing", TitleCase: "", PrintedPage: "4", Number: number(4)},
+				{Title: "CHAPTER 1 Inside the World of Haute Couture", PrintedPage: "6", Number: number(6)},
+			},
+		},
+		{
+			name:  "a page number recognition couldn't read",
+			pages: [][]string{{"Chapter 35 Whiteout 7", "Chapter 36 Father and Son " + unreadable + "fF", "Chapter 37 The Eight 47"}},
+			want: []Row{
+				{Title: "Chapter 35 Whiteout", PrintedPage: "7", Number: number(7)},
+				{Title: "Chapter 36 Father and Son", PrintedPage: "fF", Unreadable: true},
+				{Title: "Chapter 37 The Eight", PrintedPage: "47", Number: number(47)},
+			},
+		},
+		{
+			name:  "pages on either side of the titles",
+			pages: [][]string{{"The Storm 4", "Ashes 12", "20 The Rescue", "31 Fire"}},
+			want: []Row{
+				{Title: "The Storm", PrintedPage: "4", Number: number(4)},
+				{Title: "Ashes", PrintedPage: "12", Number: number(12)},
+				{Title: "The Rescue", PrintedPage: "20", Number: number(20)},
+				{Title: "Fire", PrintedPage: "31", Number: number(31)},
+			},
+		},
+		{
+			name:  "a chapter number before a title that wraps onto the line with its page",
+			pages: [][]string{{"4 Dart Manipulation 68", "5 Designing with Darts (Tuck-Darts, Pleats, Flares,", "and Gathers) 98", "6 Stylelines 121"}},
+			want: []Row{
+				{Title: "4 Dart Manipulation", PrintedPage: "68", Number: number(68)},
+				{Title: "5 Designing with Darts (Tuck-Darts, Pleats, Flares and Gathers)", PrintedPage: "98", Number: number(98)},
+				{Title: "6 Stylelines", PrintedPage: "121", Number: number(121)},
+			},
+		},
+		{
 			name:  "page prefixes",
 			pages: [][]string{{"The Storm p. 4", "Ashes pg 12", "Smoke page 20", "Fire p.31", "Embers Pg. 42"}},
 			want: []Row{

@@ -31,7 +31,7 @@ const row = (
 });
 
 const response = (rows: TOCPageRow[], offset = 2): ParseTOCPagesResponse => ({
-  pages: [{ page: 1, source: "client" }],
+  pages: [{ page: 1, source: "client", unclear: false }],
   rows,
   page_offset: offset,
   page_offset_source: "after_toc_pages",

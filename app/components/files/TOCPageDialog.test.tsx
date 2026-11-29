@@ -26,7 +26,10 @@ setAuth({ permissions: ALL_PERMISSIONS });
 // Recognition is mocked at its boundary: the tests hold each stage open to
 // see what the dialog says, then hand back lines.
 const recognition = vi.hoisted(() => ({ recognizePage: vi.fn() }));
-vi.mock("@/libraries/textRecognition", () => recognition);
+vi.mock("@/libraries/textRecognition", async (importActual) => ({
+  ...(await importActual<typeof import("@/libraries/textRecognition")>()),
+  recognizePage: recognition.recognizePage,
+}));
 
 const deferred = () => {
   let resolve: () => void = () => {};
@@ -74,6 +77,8 @@ const FIRST_PAGE_ROWS = [
 ];
 
 const requests: ParseTOCPagesPayload[] = [];
+// When set, the route calls a page read only once unclear.
+let firstReadUnclear = false;
 
 const mockRoute = () =>
   vi
@@ -87,6 +92,7 @@ const mockRoute = () =>
             pages: payload.pages.map((p) => ({
               page: p.page,
               source: "client",
+              unclear: firstReadUnclear && !p.alternate_lines,
             })),
             // Each table of contents page added moves the offset on by a page.
             rows:
@@ -185,6 +191,7 @@ beforeEach(() => {
   vi.restoreAllMocks();
   recognition.recognizePage.mockReset();
   requests.length = 0;
+  firstReadUnclear = false;
   mockRoute();
 });
 
@@ -515,5 +522,46 @@ describe("TOCPageDialog", () => {
       screen.getByRole("button", { name: "Read this page" }),
     ).toBeInTheDocument();
     vi.unstubAllGlobals();
+  });
+
+  it("reads an unclear page a second way and sends both readings", async () => {
+    const user = createUser();
+    const SPARSE: TOCPageLine[] = [
+      {
+        text: "Ashes 10",
+        box: { left: 0.1, top: 0.2, right: 0.9, bottom: 0.23 },
+      },
+    ];
+    recognition.recognizePage.mockImplementation(
+      async (
+        _url: string,
+        onStatus: (s: RecognitionStatus) => void,
+        layout?: string,
+      ) => {
+        onStatus("reading");
+        return layout === "sparse" ? SPARSE : LINES;
+      },
+    );
+    firstReadUnclear = true;
+    renderDialog();
+    await readPageThree(user);
+
+    expect(recognition.recognizePage.mock.calls.map((c) => c[2])).toEqual([
+      "column",
+      "sparse",
+    ]);
+    expect(requests).toEqual([
+      { pages: [{ page: 2, lines: LINES }] },
+      { pages: [{ page: 2, lines: LINES, alternate_lines: SPARSE }] },
+    ]);
+
+    // Add next page keeps sending both readings of the first page.
+    await user.click(screen.getByRole("button", { name: "Add next page" }));
+    await waitFor(() => expect(requests).toHaveLength(4));
+    expect(requests[3].pages[0]).toEqual({
+      page: 2,
+      lines: LINES,
+      alternate_lines: SPARSE,
+    });
   });
 });

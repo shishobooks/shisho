@@ -49,15 +49,12 @@ const tesseractRoot = path.dirname(
 // CDN, so a server with no internet access can read pages (ADR 0030). They
 // sit under assets/, which the Go server caches as immutable, in a folder
 // named for a hash of their contents, so updating any of the three packages
-// changes the URL. Only the LSTM cores are kept, since the model is LSTM
-// only; app/libraries/textRecognition.ts picks the SIMD one when the browser
-// has SIMD.
+// changes the URL. Only the SIMD LSTM core is kept: the model is LSTM only,
+// and every browser since 2023 has WebAssembly SIMD.
+// app/libraries/textRecognition.ts tells an older browser apart, and the
+// chapter editor offers nothing it can't run.
 const tesseractFiles: Record<string, string> = {
   "worker.min.js": path.join(tesseractRoot, "dist/worker.min.js"),
-  "tesseract-core-lstm.wasm.js": require.resolve(
-    "tesseract.js-core/tesseract-core-lstm.wasm.js",
-    { paths: [tesseractRoot] },
-  ),
   "tesseract-core-simd-lstm.wasm.js": require.resolve(
     "tesseract.js-core/tesseract-core-simd-lstm.wasm.js",
     { paths: [tesseractRoot] },

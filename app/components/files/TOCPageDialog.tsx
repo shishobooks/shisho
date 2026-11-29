@@ -22,6 +22,7 @@ import { useParseTOCPages } from "@/hooks/queries/chapters";
 import { useFilePageUrl } from "@/hooks/useFilePageUrl";
 import { isDemoModeError, requestErrorMessage } from "@/libraries/api";
 import {
+  readsLanguage,
   recognizePage,
   type RecognitionStatus,
 } from "@/libraries/textRecognition";
@@ -32,6 +33,7 @@ import {
   TOCPageRowFlagGoesBackward,
   TOCPageRowFlagNoPage,
   TOCPageRowFlagRomanNumeral,
+  TOCPageRowFlagUnreadablePage,
   type ChapterInput,
   type File,
   type TOCPageInput,
@@ -72,6 +74,7 @@ const FLAG_LABELS: Record<TOCPageRowFlag, string> = {
   [TOCPageRowFlagRomanNumeral]: "Roman numeral",
   [TOCPageRowFlagGoesBackward]: "Goes backward",
   [TOCPageRowFlagCorrectedDigits]: "Corrected digits",
+  [TOCPageRowFlagUnreadablePage]: "Page unreadable",
 };
 
 const PROBLEM_LABELS: Record<RowProblem, string> = {
@@ -79,13 +82,6 @@ const PROBLEM_LABELS: Record<RowProblem, string> = {
   before_start: "Before the first page",
   no_start_page: "Needs a start page",
 };
-
-/**
- * Whether the browser's text recognition reads the File's language. Only
- * English is loaded, and a File with no language is tried in English.
- */
-const readsLanguage = (language: string | undefined) =>
-  !language || language.toLowerCase().split("-")[0] === "en";
 
 const statusText = (status: RecognitionStatus | null, page: number) =>
   status === "loading"
@@ -177,14 +173,24 @@ const TOCPageDialog = ({
       setError(null);
       if (before.length === 0) setStage("reading");
       try {
+        const onStatus = (next: RecognitionStatus) => {
+          if (run.current === id) setStatus(next);
+        };
+        const url = filePageUrl(file, page);
         const lines = english
-          ? await recognizePage(filePageUrl(file, page), (next) => {
-              if (run.current === id) setStatus(next);
-            })
+          ? await recognizePage(url, onStatus, "column")
           : [];
-        const read = [...before, { page, lines }];
-        const response = await parse.mutateAsync({ pages: read });
+        let read: TOCPageInput[] = [...before, { page, lines }];
+        let response = await parse.mutateAsync({ pages: read });
         if (run.current !== id) return;
+        // A page the server finds unclear gets read a second way, and the
+        // server keeps whichever reading parses better.
+        if (english && response.pages.find((p) => p.page === page)?.unclear) {
+          const alternate = await recognizePage(url, onStatus, "sparse");
+          read = [...before, { page, lines, alternate_lines: alternate }];
+          response = await parse.mutateAsync({ pages: read });
+          if (run.current !== id) return;
+        }
         setPages(read);
         if (before.length === 0) {
           const state = fromResponse(response);

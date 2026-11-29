@@ -112,7 +112,7 @@ func TestOrder(t *testing.T) {
 				at("31", 0.58, 0.25, 0.61),
 				at("Fire", 0.70, 0.25, 0.80),
 			},
-			want: []string{"The Storm 4", "Ashes 12", "The Rescue 20", "Fire 31"},
+			want: []string{"The Storm 4", "Ashes 12", "20 The Rescue", "31 Fire"},
 		},
 		{
 			name: "only page numbers in columns, between titles that cross them",
@@ -246,6 +246,46 @@ func TestOrder(t *testing.T) {
 			want: []string{"One 4", "Two 12", "Three 24"},
 		},
 		{
+			name: "a misread number in a column of page numbers",
+			lines: []Line{
+				at("Chapter 35 Whiteout", 0.26, 0.60, 0.49),
+				at("7", 0.72, 0.60, 0.73),
+				at("Chapter 36 Father and Son", 0.26, 0.64, 0.56),
+				at("fF", 0.71, 0.64, 0.73),
+				at("Chapter 37 The Eight", 0.26, 0.68, 0.49),
+				at("47", 0.71, 0.68, 0.73),
+			},
+			want: []string{"Chapter 35 Whiteout 7", "Chapter 36 Father and Son " + unreadable + "fF", "Chapter 37 The Eight 47"},
+		},
+		{
+			name: "a column of labels beside the titles",
+			lines: []Line{
+				at("NUMBER 37", 0.22, 0.49, 0.35),
+				at("A TOTAL MISMATCH!!!", 0.38, 0.49, 0.63),
+				at("7", 0.74, 0.49, 0.75),
+				at("NUMBER 38", 0.22, 0.52, 0.35),
+				at("ON YOUR MARK", 0.38, 0.52, 0.58),
+				at("27", 0.74, 0.52, 0.76),
+				at("PREVIEWS", 0.22, 0.55, 0.32),
+				at("182", 0.74, 0.55, 0.77),
+			},
+			want: []string{"NUMBER 37 A TOTAL MISMATCH!!! 7", "NUMBER 38 ON YOUR MARK 27", "PREVIEWS 182"},
+		},
+		{
+			name: "page numbers, then labels, then titles",
+			lines: []Line{
+				at("003", 0.37, 0.10, 0.40),
+				at("episode.26", 0.45, 0.10, 0.56),
+				at("Fish Story", 0.64, 0.10, 0.74),
+				at("023", 0.37, 0.15, 0.40),
+				at("episode.27", 0.45, 0.15, 0.56),
+				at("After-School Boys", 0.64, 0.15, 0.82),
+				at("151", 0.37, 0.20, 0.40),
+				at("I'm Stuck On Soga!", 0.64, 0.20, 0.83),
+			},
+			want: []string{"003 episode.26 Fish Story", "023 episode.27 After-School Boys", "151 I'm Stuck On Soga!"},
+		},
+		{
 			name: "left-aligned page numbers far from their titles",
 			lines: []Line{
 				at("4", 0.05, 0.20, 0.07),
@@ -253,7 +293,7 @@ func TestOrder(t *testing.T) {
 				at("p. 18", 0.05, 0.25, 0.10),
 				at("A Long Way From Home", 0.40, 0.25, 0.80),
 			},
-			want: []string{"The Storm 4", "A Long Way From Home p. 18"},
+			want: []string{"4 The Storm", "p. 18 A Long Way From Home"},
 		},
 		{
 			name: "a single column with a wide gap between title and number",

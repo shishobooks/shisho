@@ -33,9 +33,12 @@ type TOCPageLine struct {
 // TOCPageInput is one table of contents page: its 0-indexed page in the File
 // and, when the client has read it, its lines. Lines left out means the
 // page hasn't been read; an empty list means recognition found nothing.
+// AlternateLines are the lines of a second reading, made another way after
+// the first came back unclear; the server keeps whichever parses better.
 type TOCPageInput struct {
-	Page  *int          `json:"page" validate:"required,min=0" tstype:"number,required"`
-	Lines []TOCPageLine `json:"lines,omitempty" validate:"omitempty,max=1000,dive"`
+	Page           *int          `json:"page" validate:"required,min=0" tstype:"number,required"`
+	Lines          []TOCPageLine `json:"lines,omitempty" validate:"omitempty,max=1000,dive"`
+	AlternateLines []TOCPageLine `json:"alternate_lines,omitempty" validate:"omitempty,max=1000,dive"`
 }
 
 // ParseTOCPagesPayload is the request body for turning a File's
@@ -73,6 +76,9 @@ const (
 	// TOCPageRowFlagCorrectedDigits is a row whose Printed page had
 	// look-alike characters read as digits.
 	TOCPageRowFlagCorrectedDigits TOCPageRowFlag = "corrected_digits"
+	// TOCPageRowFlagUnreadablePage is a row whose Printed page text
+	// recognition couldn't read as a number. It's kept as read.
+	TOCPageRowFlagUnreadablePage TOCPageRowFlag = "unreadable_page"
 )
 
 // TOCPageOffsetSource is where the starting Page offset came from.
@@ -85,9 +91,13 @@ const (
 )
 
 // TOCPageResult says where one table of contents page's lines came from.
+// Unclear is set when a page read once parses into too few rows, rows out
+// of order, or a page that couldn't be read, so a client that can read it
+// another way should send that reading as its alternate lines.
 type TOCPageResult struct {
-	Page   int           `json:"page"`
-	Source TOCPageSource `json:"source"`
+	Page    int           `json:"page"`
+	Source  TOCPageSource `json:"source"`
+	Unclear bool          `json:"unclear"`
 }
 
 // TOCPageRow is one chapter row parsed from the table of contents pages.

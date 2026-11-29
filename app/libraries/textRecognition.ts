@@ -1,4 +1,4 @@
-import type { Worker } from "tesseract.js";
+import type { PSM, Worker } from "tesseract.js";
 
 import type { TOCPageLine } from "@/types";
 
@@ -12,21 +12,45 @@ import type { TOCPageLine } from "@/types";
 
 export type RecognitionStatus = "loading" | "reading";
 
-let worker: Promise<Worker> | null = null;
+/**
+ * How tesseract finds the lines on a page. A column reads most table of
+ * contents pages well; sparse text finds numbers and titles scattered
+ * across a page that a column misses, so the dialog reads a page that way
+ * when the server says the first reading is unclear.
+ */
+export type RecognitionLayout = "column" | "sparse";
 
-const loadWorker = (): Promise<Worker> => {
+/**
+ * Whether recognition reads the File's language. Only English is loaded,
+ * and a File with no language is tried in English.
+ */
+export const readsLanguage = (language: string | undefined) =>
+  !language || language.toLowerCase().split("-")[0] === "en";
+
+/**
+ * Whether this browser can run text recognition. Shisho ships only the
+ * WebAssembly SIMD build, which every browser since 2023 runs.
+ */
+export const canRecognizeText = async (): Promise<boolean> => {
+  const { simd } = await import("wasm-feature-detect");
+  return simd();
+};
+
+interface Recognition {
+  worker: Worker;
+  // tesseract's page segmentation mode for each layout.
+  segmentation: Record<RecognitionLayout, PSM>;
+}
+
+let worker: Promise<Recognition> | null = null;
+
+const loadWorker = (): Promise<Recognition> => {
   if (!worker) {
     worker = (async () => {
-      const [{ createWorker, OEM }, { simd }] = await Promise.all([
-        import("tesseract.js"),
-        import("wasm-feature-detect"),
-      ]);
+      const { createWorker, OEM, PSM } = await import("tesseract.js");
       // The worker starts from a blob: URL, so every path is absolute.
       const base = new URL(`${__TESSERACT_ASSETS__}/`, window.location.origin)
         .href;
-      const core = (await simd())
-        ? "tesseract-core-simd-lstm.wasm.js"
-        : "tesseract-core-lstm.wasm.js";
       // When the model fails to load, tesseract.js reports it to the error
       // handler and leaves createWorker waiting forever, with its worker
       // still running. Checking the model first keeps a missing one from
@@ -42,10 +66,10 @@ const loadWorker = (): Promise<Worker> => {
       }
       let failed: (reason: Error) => void = () => {};
       const failure = new Promise<never>((_, reject) => (failed = reject));
-      return Promise.race([
+      const ready = await Promise.race([
         createWorker("eng", OEM.LSTM_ONLY, {
           workerPath: `${base}worker.min.js`,
-          corePath: `${base}${core}`,
+          corePath: `${base}tesseract-core-simd-lstm.wasm.js`,
           langPath: base,
           // The browser's HTTP cache keeps the model; IndexedDB would keep a
           // second copy that outlives an upgrade.
@@ -55,6 +79,10 @@ const loadWorker = (): Promise<Worker> => {
         }),
         failure,
       ]);
+      return {
+        worker: ready,
+        segmentation: { column: PSM.SINGLE_COLUMN, sparse: PSM.SPARSE_TEXT },
+      };
     })();
     // A failed load is tried again next time instead of failing forever.
     worker.catch(() => {
@@ -75,6 +103,7 @@ let loaded = false;
 export const recognizePage = async (
   url: string,
   onStatus: (status: RecognitionStatus) => void,
+  layout: RecognitionLayout = "column",
 ): Promise<TOCPageLine[]> => {
   if (!loaded) onStatus("loading");
   const [ready, image] = await Promise.all([loadWorker(), fetchImage(url)]);
@@ -85,7 +114,10 @@ export const recognizePage = async (
   const { width, height } = bitmap;
   bitmap.close();
 
-  const { data } = await ready.recognize(image, {}, { blocks: true });
+  await ready.worker.setParameters({
+    tessedit_pageseg_mode: ready.segmentation[layout],
+  });
+  const { data } = await ready.worker.recognize(image, {}, { blocks: true });
   const lines: TOCPageLine[] = [];
   for (const block of data.blocks ?? []) {
     for (const paragraph of block.paragraphs) {

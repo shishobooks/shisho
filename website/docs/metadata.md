@@ -191,7 +191,7 @@ Audnexus can be unavailable, rate-limited, or time out. After correcting the ASI
 For a CBZ or PDF file, a user whose role has Books Write can choose **Use table of contents page** above the file's chapters to build the chapter list from the book's own table of contents page, the printed page that lists its chapters and the pages they start on.
 
 1. Pick the table of contents page from the file's pages, check it in the larger view, and choose **Read this page**.
-2. Text recognition reads the page in your browser. The first time, the dialog says it's loading text recognition, which comes from your Shisho server, so it works without internet access. Recognition reads English only: for a file whose language is set to another language, the dialog skips it and opens an empty list beside the page to type the rows into. A file with no language set is read as English. A page recognition finds no text on also opens the empty list.
+2. Text recognition reads the page in your browser. The first time, the dialog says it's loading text recognition, which comes from your Shisho server, so it works without internet access. It needs a browser from 2023 or later, such as Safari 16.4, Chrome 91, or Firefox 89; in an older one, **Use table of contents page** is disabled. Recognition reads English only: for a file whose language is set to another language, the dialog skips it and opens an empty list beside the page to type the rows into. A file with no language set is read as English. A page recognition finds no text on also opens the empty list.
 3. Review the rows. Each has a checkbox, the title, the printed page number, and a thumbnail of the page that chapter would start on.
 
 When the table of contents page runs over several pages, choose **Add next page** to read the following page, or, for a file in another language, to show it beside the rows. Its rows follow the first page's, and a title that wraps from one page onto the next becomes one row. A table of contents page laid out in columns is read one column at a time, left to right.
@@ -210,6 +210,7 @@ Rows that need a look are flagged rather than left out:
 - **Roman numeral**: front matter numbered in Roman numerals, such as a preface. It starts unchecked with no start page; pick one to keep it.
 - **Goes backward**: a page number lower than the row before it, which is usually a misread.
 - **Corrected digits**: a page number read with look-alike letters, such as `2l` read as 21.
+- **Page unreadable**: a page number text recognition couldn't read as a number. The row keeps what it read; type the page number in before applying.
 - **Past the last page** and **Before the first page**: a row that would start outside the file. **Apply** stays disabled until you fix or uncheck it. A checked row with no start page also keeps **Apply** disabled.
 
 Titles keep their numbering as printed. A title printed entirely in capitals is shown in title case; check **Keep original capitalization** to keep the capitals. Fix a misread title or page number in its row, uncheck a stray row, and use **Add row** for a chapter recognition missed.
