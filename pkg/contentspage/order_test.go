@@ -203,6 +203,49 @@ func TestOrder(t *testing.T) {
 			want: []string{"The Storm", "4", "Epilogue", "200"},
 		},
 		{
+			name: "chapter numbers on the left and page numbers a little above their titles",
+			lines: []Line{
+				at("1", 0.05, 0.20, 0.07),
+				at("The Storm", 0.20, 0.20, 0.40),
+				at("4", 0.88, 0.19, 0.90),
+				at("2", 0.05, 0.30, 0.07),
+				at("Ashes", 0.20, 0.30, 0.30),
+				at("12", 0.88, 0.29, 0.91),
+			},
+			want: []string{"1 The Storm 4", "2 Ashes 12"},
+		},
+		{
+			name: "a page number already on a title keeps the next number off it",
+			lines: []Line{
+				at("One 4", 0.05, 0.20, 0.30),
+				at("Two", 0.05, 0.25, 0.20),
+				at("12", 0.40, 0.25, 0.42),
+				at("Three", 0.55, 0.20, 0.70),
+				at("20", 0.88, 0.20, 0.91),
+				at("Four", 0.55, 0.25, 0.70),
+				at("31", 0.88, 0.25, 0.91),
+			},
+			want: []string{"One 4", "Two 12", "Three 20", "Four 31"},
+		},
+		{
+			name: "a page number on its own line partway down the page is kept",
+			lines: []Line{
+				at("The Storm 4", 0.10, 0.20, 0.85),
+				at("Afterword", 0.10, 0.25, 0.40),
+				at("200", 0.10, 0.45, 0.15),
+			},
+			want: []string{"The Storm 4", "Afterword", "200"},
+		},
+		{
+			name: "a column with one numbered entry stays a column",
+			lines: []Line{
+				at("One 4", 0.05, 0.20, 0.40),
+				at("Two 12", 0.05, 0.25, 0.40),
+				at("Three 24", 0.55, 0.15, 0.90),
+			},
+			want: []string{"One 4", "Two 12", "Three 24"},
+		},
+		{
 			name: "left-aligned page numbers far from their titles",
 			lines: []Line{
 				at("4", 0.05, 0.20, 0.07),

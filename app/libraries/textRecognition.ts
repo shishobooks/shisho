@@ -28,8 +28,18 @@ const loadWorker = (): Promise<Worker> => {
         ? "tesseract-core-simd-lstm.wasm.js"
         : "tesseract-core-lstm.wasm.js";
       // When the model fails to load, tesseract.js reports it to the error
-      // handler and leaves createWorker waiting forever, so the failure
-      // settles the load instead.
+      // handler and leaves createWorker waiting forever, with its worker
+      // still running. Checking the model first keeps a missing one from
+      // starting a worker at all, and the error handler settles the load
+      // for any other failure.
+      const model = await fetch(`${base}eng.traineddata.gz`, {
+        method: "HEAD",
+      });
+      if (!model.ok) {
+        throw new Error(
+          `Text recognition failed to load its model (${model.status})`,
+        );
+      }
       let failed: (reason: Error) => void = () => {};
       const failure = new Promise<never>((_, reject) => (failed = reject));
       return Promise.race([

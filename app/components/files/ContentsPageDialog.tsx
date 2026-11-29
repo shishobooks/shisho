@@ -124,7 +124,9 @@ const ContentsPageDialog = ({
 
   const [stage, setStage] = useState<Stage>("pick");
   const [shownPages, setShownPages] = useState(PICK_PAGES);
-  const [loadedTiles, setLoadedTiles] = useState(0);
+  const [loadedTiles, setLoadedTiles] = useState<ReadonlySet<number>>(
+    () => new Set(),
+  );
   const [candidate, setCandidate] = useState(0);
   const [status, setStatus] = useState<RecognitionStatus | null>(null);
   const [readingPage, setReadingPage] = useState<number | null>(null);
@@ -147,7 +149,7 @@ const ContentsPageDialog = ({
     run.current++;
     setStage("pick");
     setShownPages(PICK_PAGES);
-    setLoadedTiles(0);
+    setLoadedTiles(new Set());
     setCandidate(0);
     setStatus(null);
     setReadingPage(null);
@@ -252,6 +254,16 @@ const ContentsPageDialog = ({
     onOpenChange(false);
   };
 
+  // A tile loads once loaded or among the first pages still waiting.
+  const tileLoaded = (page: number) =>
+    setLoadedTiles((prev) => (prev.has(page) ? prev : new Set(prev).add(page)));
+  const loadsTile = (page: number) => {
+    if (loadedTiles.has(page)) return true;
+    let waiting = 0;
+    for (let p = 0; p < page; p++) if (!loadedTiles.has(p)) waiting++;
+    return waiting < pickLoadsAtOnce(file);
+  };
+
   const pickerOpen = pickerRow !== null;
   const pickerStart = pickerRow !== null ? rows[pickerRow]?.startPage : null;
 
@@ -291,13 +303,13 @@ const ContentsPageDialog = ({
                         }}
                         variant="unstyled"
                       >
-                        {page < loadedTiles + pickLoadsAtOnce(file) ? (
+                        {loadsTile(page) ? (
                           <img
                             alt=""
                             className="aspect-[3/4] w-full rounded-sm bg-muted object-contain"
                             loading="lazy"
-                            onError={() => setLoadedTiles((n) => n + 1)}
-                            onLoad={() => setLoadedTiles((n) => n + 1)}
+                            onError={() => tileLoaded(page)}
+                            onLoad={() => tileLoaded(page)}
                             src={filePageUrl(
                               file,
                               page,
@@ -417,7 +429,8 @@ const ContentsPageDialog = ({
                           const next = Number(e.target.value);
                           if (
                             e.target.value.trim() !== "" &&
-                            Number.isInteger(next)
+                            Number.isSafeInteger(next) &&
+                            Math.abs(next) <= pageCount
                           ) {
                             change((s) => moveAll(s, next - s.offset));
                           }
@@ -649,7 +662,9 @@ const ContentsPageDialog = ({
             )}
             {stage === "review" && (
               <Button
-                disabled={blocked > 0 || checkedCount === 0}
+                disabled={
+                  blocked > 0 || checkedCount === 0 || readingPage !== null
+                }
                 onClick={handleApply}
               >
                 {confirmingFlags ? "Apply anyway" : "Apply"}

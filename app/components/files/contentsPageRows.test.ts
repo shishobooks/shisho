@@ -11,6 +11,7 @@ import {
   pickStartPage,
   rowProblem,
   toChapters,
+  updateRow,
 } from "./contentsPageRows";
 
 const row = (
@@ -163,5 +164,38 @@ describe("contentsPageRows", () => {
     // Rows the user placed stay put, and the new page's rows continue from
     // the row before them.
     expect(starts(merged)).toEqual([null, 4, 15, 25, 35]);
+  });
+
+  it("treats a move of no pages as no move", () => {
+    const state = fromResponse(base);
+    expect(moveAll(state, 0)).toBe(state);
+    expect(pickStartPage(state, 1, 3)).toBe(state);
+  });
+
+  it("keeps edits to a title that wraps onto the next page", () => {
+    const first = response([
+      row("The Storm", 1, 3),
+      row("A Very Long Title That", null, null, { flags: ["no_page"] }),
+    ]);
+    let state = fromResponse(first);
+    state = updateRow(state, 1, { title: "A Very Long Title", checked: true });
+    state = pickStartPage(state, 1, 22);
+
+    const merged = mergeResponse(
+      state,
+      response(
+        [row("The Storm", 1, 4), row("A Very Long Title That Wraps", 20, 23)],
+        3,
+      ),
+    );
+    expect(merged.rows[1].title).toBe("A Very Long Title");
+    expect(merged.rows[1].startPage).toBe(22);
+    expect(merged.rows[1].printedPage).toBe("20");
+  });
+
+  it("names a start page that isn't a whole page as missing", () => {
+    expect(rowProblem({ checked: true, startPage: Number.NaN }, 40)).toBe(
+      "no_start_page",
+    );
   });
 });

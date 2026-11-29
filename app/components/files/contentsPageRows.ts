@@ -28,6 +28,8 @@ export interface ReviewRow {
   /** The 0-indexed start page in the File, or null when it has none. */
   startPage: number | null;
   flags: ContentsPageRowFlag[];
+  /** Whether the user picked this row's start page. */
+  placed?: boolean;
   /** The server row it came from, so Add next page keeps the user's edits. */
   source?: { index: number; title: string; printedPage?: string };
 }
@@ -89,12 +91,15 @@ const shift = (row: ReviewRow, by: number): ReviewRow => ({
 });
 
 /** Moves every row by `by` pages, as the offset control does. */
-export const moveAll = (state: ReviewState, by: number): ReviewState => ({
-  ...state,
-  moved: true,
-  offset: state.offset + by,
-  rows: state.rows.map((row) => shift(row, by)),
-});
+export const moveAll = (state: ReviewState, by: number): ReviewState =>
+  by === 0
+    ? state
+    : {
+        ...state,
+        moved: true,
+        offset: state.offset + by,
+        rows: state.rows.map((row) => shift(row, by)),
+      };
 
 /**
  * Starts row `index` on `page`. On the first checked row every row moves by
@@ -112,19 +117,24 @@ export const pickStartPage = (
     const rows = [...state.rows];
     rows[index] = {
       ...row,
+      placed: true,
       startPage: page,
       offset: number === null ? row.offset : page - number,
     };
     return { ...state, moved: true, rows };
   }
   const by = page - row.startPage;
+  if (by === 0) return state;
+  const placed = (rows: ReviewRow[]) =>
+    rows.map((r, i) => (i === index ? { ...r, placed: true } : r));
   if (index === state.rows.findIndex((r) => r.checked)) {
-    return moveAll(state, by);
+    const moved = moveAll(state, by);
+    return { ...moved, rows: placed(moved.rows) };
   }
   return {
     ...state,
     moved: true,
-    rows: state.rows.map((r, i) => (i >= index ? shift(r, by) : r)),
+    rows: placed(state.rows.map((r, i) => (i >= index ? shift(r, by) : r))),
   };
 };
 
@@ -180,9 +190,11 @@ export const addRow = (state: ReviewState): ReviewState => ({
 /**
  * Takes the rows of a response that read one more Contents page. Rows the
  * server returns unchanged keep what the user did to them, and rows added
- * by hand stay at the end. The server's offset grows with each page, and
- * the rows follow it until the user moves them; after that the start pages
- * are the user's, and each new row takes the offset of the row before it.
+ * by hand stay at the end. A title that wraps onto the new page comes back
+ * longer, and keeps the title and start page the user gave it. The
+ * server's offset grows with each page, and the rows follow it until the
+ * user moves them; after that the start pages are the user's, and each new
+ * row takes the offset of the row before it.
  */
 export const mergeResponse = (
   state: ReviewState,
@@ -197,12 +209,38 @@ export const mergeResponse = (
         r.source.title === row.title &&
         r.source.printedPage === row.printed_page,
     );
-    const next = kept
+    const wrapped = kept
+      ? undefined
+      : state.rows.find(
+          (r) =>
+            r.source?.index === i &&
+            r.source.printedPage === undefined &&
+            row.title.startsWith(r.source.title),
+        );
+    let next = kept
       ? shift(kept, grown)
       : shift(
           fromServerRow(row, i, response.page_offset),
           offset - response.page_offset,
         );
+    if (wrapped) {
+      const number = printedNumber(next.printedPage);
+      next = {
+        ...next,
+        checked: wrapped.checked || next.checked,
+        ...(wrapped.source && wrapped.title !== wrapped.source.title
+          ? { title: wrapped.title, titleCase: undefined }
+          : {}),
+        ...(wrapped.placed && wrapped.startPage !== null
+          ? {
+              placed: true,
+              startPage: wrapped.startPage,
+              offset:
+                number === null ? next.offset : wrapped.startPage - number,
+            }
+          : {}),
+      };
+    }
     offset = next.offset;
     return next;
   });
@@ -229,7 +267,9 @@ export const rowProblem = (
   pageCount: number,
 ): RowProblem | null => {
   if (!row.checked) return null;
-  if (row.startPage === null) return "no_start_page";
+  if (row.startPage === null || !Number.isSafeInteger(row.startPage)) {
+    return "no_start_page";
+  }
   if (row.startPage < 0) return "before_start";
   if (row.startPage >= pageCount) return "past_end";
   return null;
@@ -244,7 +284,12 @@ export const toChapters = (
   keepCapitalization: boolean,
 ): ChapterInput[] =>
   state.rows
-    .filter((row) => row.checked && row.startPage !== null)
+    .filter(
+      (row) =>
+        row.checked &&
+        row.startPage !== null &&
+        Number.isSafeInteger(row.startPage),
+    )
     .map((row) => ({
       title: displayTitle(row, keepCapitalization).trim(),
       start_page: row.startPage as number,

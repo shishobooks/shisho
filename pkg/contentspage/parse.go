@@ -70,6 +70,8 @@ type parsedLine struct {
 	// whole is the line as a title, for when its last token turns out not
 	// to be its page.
 	whole string
+	// explicit is set when leader dots or a page prefix mark the page.
+	explicit bool
 }
 
 // Parse turns the ordered lines of consecutive Contents pages into rows.
@@ -92,7 +94,7 @@ func Parse(pages [][]string) []Row {
 	}
 	for i, line := range lines {
 		switch {
-		case line.page != nil && line.page.roman && line.title != "" && nextIsPageOnly(lines, i):
+		case line.page != nil && line.page.roman && !line.explicit && line.title != "" && nextIsPageOnly(lines, i):
 			// A number on the next line is the page, so a Roman numeral
 			// ending this one is part of the title, as in "WHO AM I".
 			pending = append(pending, line.whole)
@@ -161,6 +163,12 @@ func newRow(title string, page *printedPage) Row {
 	return row
 }
 
+// hasPage reports whether a line is a title with its Printed page.
+func hasPage(text string) bool {
+	line, ok := splitLine(text)
+	return ok && line.page != nil && line.title != ""
+}
+
 // isPageOnly reports whether a line is nothing but a Printed page, as each
 // line of a column of page numbers is.
 func isPageOnly(text string) bool {
@@ -205,14 +213,14 @@ func splitLine(text string) (parsedLine, bool) {
 		}
 	}
 	titleBefore := title
-	if led {
+	if led || prefixed {
 		titleBefore = ""
 	}
 	page := pageToken(last, titleBefore)
 	if page == nil {
 		return whole, true
 	}
-	return parsedLine{title: title, page: page, whole: whole.title}, true
+	return parsedLine{title: title, page: page, whole: whole.title, explicit: led || prefixed}, true
 }
 
 // leader stands in for leader dots while a line is split into tokens. It

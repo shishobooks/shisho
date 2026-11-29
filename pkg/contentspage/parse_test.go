@@ -106,6 +106,15 @@ func TestParse(t *testing.T) {
 			},
 		},
 		{
+			name:  "leader dots or a prefix before a Roman numeral mark it as the page",
+			pages: [][]string{{"Preface .... IV", "5", "Foreword p. IX", "The Storm 1"}},
+			want: []Row{
+				{Title: "Preface", PrintedPage: "IV", Roman: true},
+				{Title: "Foreword", PrintedPage: "IX", Roman: true},
+				{Title: "The Storm", PrintedPage: "1", Number: number(1)},
+			},
+		},
+		{
 			name:  "look-alike digits",
 			pages: [][]string{{"The Storm 4", "Ashes 2l", "Smoke 3O", "Fire 4S", "Embers I02"}},
 			want: []Row{

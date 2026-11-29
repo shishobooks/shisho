@@ -32,6 +32,10 @@ type Line struct {
 // spaces between words.
 const minGutterWidth = 0.015
 
+// folioMargin is how close to the top or bottom of the page, as a fraction
+// of its height, the Contents page's own page number sits.
+const folioMargin = 0.15
+
 // Order returns a page's lines as text in reading order. It splits the page
 // into columns at its gutters and reads them left to right, each top to
 // bottom, with a line that crosses a gutter between columns of titles (a
@@ -101,8 +105,8 @@ func Order(lines []Line) []string {
 }
 
 // withoutFolios leaves out the Contents page's own page number: a page
-// number alone at the very top or bottom of the page, far from the lines
-// next to it. Read as a row's page, it would end a title that wraps onto the
+// number alone at the very top or bottom of the page, near its edge and far
+// from the lines next to it. Read as a row's page, it would end a title that wraps onto the
 // next Contents page.
 func withoutFolios(lines []Line) []Line {
 	if len(lines) < 2 {
@@ -119,7 +123,11 @@ func withoutFolios(lines []Line) []Line {
 	}
 	isFolio := func(i int, below bool) bool {
 		folio := lines[i]
-		if !isPageOnly(folio.Text) {
+		nearEdge := folio.Box.Top >= 1-folioMargin
+		if !below {
+			nearEdge = folio.Box.Bottom <= folioMargin
+		}
+		if !nearEdge || !isPageOnly(folio.Text) {
 			return false
 		}
 		gap := math.Inf(1)
@@ -231,11 +239,12 @@ func columnAt(x float64, gutters []gutter) int {
 
 // liftHeadings takes a heading or footer out of the columns: the only line
 // of its column, above or below every line of the other columns, as a
-// heading centered over one column is. It returns the lines it took.
+// heading centered over one column is. A line with its own page is an entry,
+// not a heading, so it stays. It returns the lines it took.
 func liftHeadings(columns [][]Line) []Line {
 	var lifted []Line
 	for i, column := range columns {
-		if len(column) != 1 || isPageOnly(column[0].Text) {
+		if len(column) != 1 || isPageOnly(column[0].Text) || hasPage(column[0].Text) {
 			continue
 		}
 		l := column[0]
@@ -357,9 +366,15 @@ func (layout numberLayout) join(columns [][]Line) [][]Line {
 			numberedRight[layout.preferred[i]] = true
 		}
 	}
-	numbered := make([]map[int]bool, len(columns))
-	for i := range numbered {
-		numbered[i] = map[int]bool{}
+	// A title takes one page number after it and one chapter number before
+	// it. One read with its page already has the page.
+	paged := make([]map[int]bool, len(columns))
+	chaptered := make([]map[int]bool, len(columns))
+	for i, column := range columns {
+		paged[i], chaptered[i] = map[int]bool{}, map[int]bool{}
+		for r, l := range column {
+			paged[i][r] = hasPage(l.Text)
+		}
 	}
 
 	for i, column := range columns {
@@ -372,7 +387,11 @@ func (layout numberLayout) join(columns [][]Line) [][]Line {
 				if side < 0 {
 					continue
 				}
-				if r := lineAtHeight(columns[side], number, numbered[side]); r >= 0 {
+				taken := paged[side]
+				if side > i && numberedRight[side] {
+					taken = chaptered[side]
+				}
+				if r := lineAtHeight(columns[side], number, taken); r >= 0 {
 					target, row = side, r
 					break
 				}
@@ -387,10 +406,11 @@ func (layout numberLayout) join(columns [][]Line) [][]Line {
 			}
 			if target > i && numberedRight[target] {
 				columns[target][row].Text = number.Text + " " + columns[target][row].Text
+				chaptered[target][row] = true
 			} else {
 				columns[target][row].Text += " " + number.Text
+				paged[target][row] = true
 			}
-			numbered[target][row] = true
 		}
 	}
 
