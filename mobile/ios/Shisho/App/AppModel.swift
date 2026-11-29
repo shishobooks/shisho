@@ -89,7 +89,7 @@ final class AppModel {
     /// Now Playing is open.
     var showingPlayer = false {
         didSet {
-            player?.onScreen = showingPlayer
+            nowPlayingOnScreen(phoneInFront)
             bookOpenChanged(wasOpen: reader != nil || oldValue)
         }
     }
@@ -359,6 +359,7 @@ final class AppModel {
         reader?.background()
         active = false
         stopOpenBookSyncs()
+        nowPlayingOnScreen(false)
         if !carPlayShowing { stopChecking() }
     }
 
@@ -415,6 +416,7 @@ final class AppModel {
             showingPlayer = true
         }
         playingInBackground = false
+        nowPlayingOnScreen(true)
     }
 
     /// Closes Now Playing onto book's page in the tab showing, pushing it
@@ -1075,6 +1077,14 @@ final class AppModel {
     /// scene event and with the app launched in the background.
     private var phoneInFront: Bool {
         UIApplication.shared.connectedScenes.contains { $0.session.role == .windowApplication && $0.activationState != .background }
+    }
+
+    /// Tells the player whether Now Playing is on the phone's screen, where
+    /// its offers show. Locked, or behind CarPlay, a paused File not played
+    /// lately moves to another device's newer place instead, so play from
+    /// the lock screen or the car starts there.
+    private func nowPlayingOnScreen(_ inFront: Bool) {
+        player?.onScreen = showingPlayer && inFront
     }
 
     private func stopOpenBookSyncs() {

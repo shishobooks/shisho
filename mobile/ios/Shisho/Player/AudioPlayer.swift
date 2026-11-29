@@ -36,9 +36,9 @@ final class AudioPlayer {
     private(set) var error: String?
     /// Another device's place, offered without jumping (#912).
     private(set) var offer: ServerPlace?
-    /// Now Playing is showing, so another device's place is offered even
-    /// with the File paused and not played lately, never moved to under
-    /// the user (#997).
+    /// Now Playing is on the phone's screen, so another device's place is
+    /// offered even with the File paused and not played lately, never moved
+    /// to under the user (#997). Set by `AppModel`.
     @ObservationIgnored var onScreen = false
     /// The cover, for the lock screen and the tint.
     private(set) var artwork: UIImage?
@@ -945,14 +945,19 @@ final class AudioPlayer {
                 return
             }
         }
-        // Loaded but not being listened to, or looked at in Now Playing, the
-        // File is as good as unopened, including when the server's place was
-        // reset.
-        guard sitting != nil || isPlaying || onScreen else {
+        // Loaded but neither being listened to nor showing in Now Playing,
+        // the File is as good as unopened. So it is when the server's place
+        // was reset, as by starting over on the web, unless it's playing.
+        let listening = sitting != nil || isPlaying
+        guard listening || (onScreen && place != nil) else {
             applyNewestPlace()
             return
         }
-        guard let place else { return }
+        guard let place else {
+            // The place offered is gone.
+            offer = nil
+            return
+        }
         if let offered = PlaceRules.offerDuringListening(server: place, at: currentPosition(), known: knownServerAt,
                                                          ownDeviceID: session.account.deviceID) {
             offer = offered
@@ -973,7 +978,11 @@ final class AudioPlayer {
         knownServerAt = places.server?.occurredAt
         if let other = choice.offer, !other.isSameMove(as: dismissedOffer) {
             offer = other
-        } else if abs(choice.start - currentPosition()) > 1 {
+            return
+        }
+        // An offer still showing is older than where the File goes now.
+        offer = nil
+        if abs(choice.start - currentPosition()) > 1 {
             move(to: choice.start)
             retargetSleep()
         }
