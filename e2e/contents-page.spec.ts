@@ -72,6 +72,7 @@ test.describe("Chapters from a Contents page", () => {
     const apiContext = await request.newContext({
       baseURL: getApiBaseURL(browser.browserType().name()),
     });
+    await apiContext.delete("/api/test/ereader");
     await apiContext.delete("/api/test/users");
     await apiContext.post("/api/test/users", {
       data: { username: USERNAME, password: PASSWORD },
@@ -100,6 +101,15 @@ test.describe("Chapters from a Contents page", () => {
       id: number;
       fileId: number;
     });
+    await apiContext.dispose();
+  });
+
+  test.afterAll(async ({ browser }) => {
+    const apiContext = await request.newContext({
+      baseURL: getApiBaseURL(browser.browserType().name()),
+    });
+    await apiContext.delete("/api/test/ereader");
+    await apiContext.delete("/api/test/users");
     await apiContext.dispose();
   });
 
