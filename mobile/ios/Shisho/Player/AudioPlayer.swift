@@ -947,15 +947,19 @@ final class AudioPlayer {
         }
         // Loaded but neither being listened to nor showing in Now Playing,
         // the File is as good as unopened. So it is when the server's place
-        // was reset, as by starting over on the web, unless it's playing.
-        let listening = sitting != nil || isPlaying
-        guard listening || (onScreen && place != nil) else {
-            applyNewestPlace()
+        // was reset, as by starting over on the web, unless it's playing:
+        // it goes to the start, or to this device's moves still to send.
+        guard let place else {
+            if isPlaying {
+                // The place offered is gone.
+                offer = nil
+            } else {
+                applyNewestPlace()
+            }
             return
         }
-        guard let place else {
-            // The place offered is gone.
-            offer = nil
+        guard sitting != nil || isPlaying || onScreen else {
+            applyNewestPlace()
             return
         }
         if let offered = PlaceRules.offerDuringListening(server: place, at: currentPosition(), known: knownServerAt,

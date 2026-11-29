@@ -155,6 +155,25 @@ final class JournalStoreTests: XCTestCase {
         XCTAssertNil(try store.pool.read { try CatalogStore.localPlace($0, fileID: 5) }?.offer)
     }
 
+    /// A place cleared on the server, as by starting over on the web, isn't
+    /// offered again from the copy kept while this device had moves to send.
+    /// Those moves stay this device's place.
+    func testAResetDropsAnOfferKeptFromTheServersPlace() throws {
+        try store.recordPosition(fileID: 5, seconds: 30, percentage: 0.05, at: now, atEnd: false, sitting: nil)
+        try store.apply(page("""
+        {"entries":[{"kind":"reading_position","id":5,"reading_position":{"file_id":5,"seconds":400,"percentage":0.6,
+          "occurred_at":"2026-05-02T10:00:00Z","source":"web_reader"}}],"cursor":4}
+        """), ownDeviceID: "me")
+        XCTAssertNotNil(try store.pool.read { try CatalogStore.localPlace($0, fileID: 5) }?.offer)
+
+        try store.apply(page(#"{"entries":[{"kind":"reading_position","id":5,"deleted":true}],"cursor":6}"#), ownDeviceID: "me")
+
+        let local = try XCTUnwrap(store.pool.read { try CatalogStore.localPlace($0, fileID: 5) })
+        XCTAssertNil(local.offer)
+        XCTAssertEqual(local.seconds, 30)
+        XCTAssertTrue(local.pending)
+    }
+
     /// A place from a Device names it, and an offer kept from it keeps the
     /// name, so the banner can say where the place came from.
     func testAnotherDevicesPlaceKeepsItsName() throws {

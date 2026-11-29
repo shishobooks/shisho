@@ -378,6 +378,8 @@ final class CatalogStore: Sendable {
                     DELETE FROM local_positions WHERE file_id = ? AND NOT EXISTS (
                         SELECT 1 FROM journal WHERE type = 'reading_position' AND file_id = ? AND held_for IS NULL)
                     """, arguments: [entry.id, entry.id])
+                // An offer kept from the server's place is gone with it.
+                try CatalogStore.resolveOffer(db, fileID: entry.id)
             } else if let position = entry.readingPosition {
                 try CatalogStore.upsert(position, generation: generation, in: db)
                 try CatalogStore.keepOffer(position, ownDeviceID: ownDeviceID, in: db)
