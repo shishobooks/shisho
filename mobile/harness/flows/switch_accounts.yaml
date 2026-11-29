@@ -4,6 +4,8 @@
 # so its library is empty.
 appId: ${APP_ID}
 name: Switch between accounts
+tags:
+  - release-check
 ---
 - runScript:
     file: scripts/go_online.js

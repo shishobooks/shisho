@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -54,6 +53,19 @@ func topLevelFlows(dir string) ([]string, error) {
 	return flows, nil
 }
 
+// topLevelFlowPaths is topLevelFlows, as paths.
+func topLevelFlowPaths(dir string) ([]string, error) {
+	flows, err := topLevelFlows(dir)
+	if err != nil {
+		return nil, err
+	}
+	paths := make([]string, len(flows))
+	for i, flow := range flows {
+		paths[i] = filepath.Join(dir, flow)
+	}
+	return paths, nil
+}
+
 // shardFlows returns the flows shard index of total runs (1-based), packing
 // the longest first onto the shard with the least time so far, so the
 // shards finish at about the same time, and orders them shortest first.
@@ -103,26 +115,4 @@ func shardFlows(flows []string, index, total int, seconds map[string]float64) ([
 		mine[i], mine[j] = mine[j], mine[i]
 	}
 	return mine, nil
-}
-
-// shardFlowPaths returns the paths of the flows in dir that shard ("i/n")
-// runs.
-func shardFlowPaths(dir, shard string) ([]string, error) {
-	var index, total int
-	if n, err := fmt.Sscanf(shard, "%d/%d", &index, &total); err != nil || n != 2 {
-		return nil, errors.Errorf("-shard %q: want i/n, such as 1/3", shard)
-	}
-	flows, err := topLevelFlows(dir)
-	if err != nil {
-		return nil, err
-	}
-	mine, err := shardFlows(flows, index, total, flowSeconds)
-	if err != nil {
-		return nil, err
-	}
-	paths := make([]string, len(mine))
-	for i, flow := range mine {
-		paths[i] = filepath.Join(dir, flow)
-	}
-	return paths, nil
 }

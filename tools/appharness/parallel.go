@@ -82,8 +82,9 @@ func runParallel(ctx context.Context, r flowRun, shards []string) error {
 			failed = append(failed, fmt.Sprintf("shard %s: %v", shards[i], err))
 		}
 	}
+	// A line each, since a shard's error can run to several lines.
 	if len(failed) > 0 {
-		return errors.New(strings.Join(failed, "; "))
+		return errors.New(strings.Join(failed, "\n"))
 	}
 	return nil
 }

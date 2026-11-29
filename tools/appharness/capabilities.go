@@ -1,0 +1,229 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/pkg/errors"
+	"github.com/shishobooks/shisho/pkg/shishoapp"
+	"gopkg.in/yaml.v3"
+)
+
+// A flow for a feature behind a capability (ADR 0020) declares it in its
+// header, as a Maestro tag:
+//
+//	tags:
+//	  - capability:page_lists
+//
+// and branches on its OFFERS_ variable, which the harness sets to "true"
+// when the run's server lists the capability and "false" when it doesn't:
+// the flow checks the feature works, or, against a release from before it,
+// that the app hides it.
+//
+//	- runFlow:
+//	    when:
+//	      true: ${OFFERS_PAGE_LISTS == 'true'}
+//	    file: subflows/...
+//
+// A flow in the release check (or run with -every-flow) that checks a
+// server change no release has yet, such as a fix, names the release that
+// will first have it (the next one), so runs against an older release
+// leave it out until that release ships. On a flow outside the release
+// check it changes nothing:
+//
+//	tags:
+//	  - since:v0.11.0
+
+// capabilityTag is the prefix of the tag a flow declares a capability with.
+const capabilityTag = "capability:"
+
+var offersVariableRE = regexp.MustCompile(`\bOFFERS_[A-Z0-9_]+\b`)
+
+// appCapabilities is everything this checkout's server lists to the app's
+// protocol, which the app may turn features on for.
+func appCapabilities() []string {
+	contract, _ := shishoapp.NewContract("") // Only a range given can be wrong.
+	return contract.Capabilities(shishoapp.Protocol)
+}
+
+// offersVariable is the Maestro variable saying whether the server lists
+// capability, such as OFFERS_PAGE_LISTS for page_lists.
+func offersVariable(capability string) string {
+	return "OFFERS_" + strings.ToUpper(capability)
+}
+
+// offersEnv is the OFFERS_ variable of each of the app's capabilities,
+// "NAME=true" for those the server lists and "NAME=false" for the rest.
+func offersEnv(app, listed []string) []string {
+	env := make([]string, len(app))
+	for i, capability := range app {
+		env[i] = offersVariable(capability) + "=" + strconv.FormatBool(slices.Contains(listed, capability))
+	}
+	return env
+}
+
+// serverCapabilities asks the server what it lists to the app's protocol.
+func serverCapabilities(ctx context.Context, url string) ([]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, url+"/mobile/server", nil)
+	req.Header.Set(shishoapp.HeaderAppProtocol, strconv.Itoa(shishoapp.Protocol))
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, errors.Errorf("GET /mobile/server: %s", resp.Status)
+	}
+	var info shishoapp.ServerInfo
+	if err := json.NewDecoder(resp.Body).Decode(&info); err != nil {
+		return nil, errors.Wrap(err, "read the server info")
+	}
+	// The server info answers any protocol, with the range the server takes.
+	if shishoapp.Protocol < info.ProtocolMin || shishoapp.Protocol > info.ProtocolMax {
+		return nil, errors.Errorf("the server accepts app protocols %d to %d, not this app's %d (ADR 0020)", info.ProtocolMin, info.ProtocolMax, shishoapp.Protocol)
+	}
+	return info.Capabilities, nil
+}
+
+// flowHeader is what a flow declares in its header's tags: the
+// capabilities it branches on, and the release that first has the server
+// change it checks (since:vX.Y.Z), when no release had it when it was
+// written.
+type flowHeader struct {
+	Capabilities []string
+	Since        string
+	// ReleaseCheck puts the flow in the few that run against the release
+	// (release-check).
+	ReleaseCheck bool
+}
+
+// releaseCheckTag marks the flows a run against the release takes, unless
+// it takes every flow: a few that between them sign in, sync the feed,
+// download, stream, and send the journal, which is where a request the
+// release doesn't know mostly shows. A flow that branches on a capability
+// is in them without the tag.
+const releaseCheckTag = "release-check"
+
+// sinceTag is the prefix of the tag naming the first release a flow runs
+// against, for a flow that checks a server change, such as a fix, that the
+// release doesn't have: a capability is for a feature the app hides, not a
+// fix.
+const sinceTag = "since:"
+
+// readFlowHeader reads the header of the flow at path. A subflow without
+// one, only commands, declares nothing.
+func readFlowHeader(path string) (flowHeader, error) {
+	data, err := os.ReadFile(path) //nolint:gosec // The repository's own flows.
+	if err != nil {
+		return flowHeader{}, errors.WithStack(err)
+	}
+	var doc yaml.Node
+	if err := yaml.NewDecoder(bytes.NewReader(data)).Decode(&doc); err != nil {
+		return flowHeader{}, errors.Wrapf(err, "read %s's header", path)
+	}
+	if len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
+		return flowHeader{}, nil
+	}
+	var raw struct {
+		Tags []string `yaml:"tags"`
+	}
+	if err := doc.Content[0].Decode(&raw); err != nil {
+		return flowHeader{}, errors.Wrapf(err, "read %s's tags", path)
+	}
+	var header flowHeader
+	for _, tag := range raw.Tags {
+		if capability, ok := strings.CutPrefix(tag, capabilityTag); ok {
+			header.Capabilities = append(header.Capabilities, capability)
+		} else if since, ok := strings.CutPrefix(tag, sinceTag); ok {
+			header.Since = since
+		} else if tag == releaseCheckTag {
+			header.ReleaseCheck = true
+		}
+	}
+	return header, nil
+}
+
+// flowSelection is which of the flows a run takes.
+type flowSelection struct {
+	// shard is "i/n", or "" for every flow selected.
+	shard string
+	// releaseTag is the release's tag, for a run against a server built from
+	// one; everyFlow then takes every flow, not only the release check.
+	releaseTag string
+	everyFlow  bool
+}
+
+// selectFlows returns the paths of the flows in dir that a run takes, and
+// those held back for a release later than the run's. A shard splits the
+// flows selected, not the whole suite.
+func selectFlows(dir string, sel flowSelection) (paths, held []string, err error) {
+	all, err := topLevelFlowPaths(dir)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, path := range all {
+		if sel.releaseTag == "" {
+			paths = append(paths, path)
+			continue
+		}
+		header, err := readFlowHeader(path)
+		if err != nil {
+			return nil, nil, err
+		}
+		switch {
+		case header.Since != "" && versionLess(strings.TrimPrefix(sel.releaseTag, "v"), strings.TrimPrefix(header.Since, "v")):
+			held = append(held, path)
+		case sel.everyFlow || header.ReleaseCheck || len(header.Capabilities) > 0:
+			paths = append(paths, path)
+		}
+	}
+	if sel.shard == "" {
+		return paths, held, nil
+	}
+	var index, total int
+	if n, err := fmt.Sscanf(sel.shard, "%d/%d", &index, &total); err != nil || n != 2 {
+		return nil, nil, errors.Errorf("-shard %q: want i/n, such as 1/3", sel.shard)
+	}
+	byName := map[string]string{}
+	names := make([]string, len(paths))
+	for i, path := range paths {
+		names[i] = filepath.Base(path)
+		byName[names[i]] = path
+	}
+	mine, err := shardFlows(names, index, total, flowSeconds)
+	if err != nil {
+		return nil, nil, err
+	}
+	paths = make([]string, len(mine))
+	for i, name := range mine {
+		paths[i] = byName[name]
+	}
+	return paths, held, nil
+}
+
+// releaseCheckHasFlows fails when sel takes none of the flows in dir, as a
+// release check with none of its flows would pass having checked nothing.
+// A shard can still come up empty.
+func releaseCheckHasFlows(dir string, sel flowSelection) error {
+	sel.shard = ""
+	paths, held, err := selectFlows(dir, sel)
+	if err != nil {
+		return err
+	}
+	if len(paths) == 0 {
+		return errors.Errorf("no flows in %s to run against %s: tag the release check's with %s (%d wait for a later release)", dir, sel.releaseTag, releaseCheckTag, len(held))
+	}
+	return nil
+}

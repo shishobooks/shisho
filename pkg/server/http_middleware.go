@@ -13,7 +13,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
 	"github.com/labstack/echo/v4/middleware"
+	"github.com/pkg/errors"
 	"github.com/robinjoseph08/golib/logger"
+	"github.com/shishobooks/shisho/pkg/errcodes"
 	"github.com/shishobooks/shisho/pkg/httputil"
 	"github.com/shishobooks/shisho/pkg/shishoapp"
 )
@@ -57,7 +59,15 @@ func requestLoggerMiddleware(next echo.HandlerFunc) echo.HandlerFunc {
 			"route": c.Path(), "client_version": version,
 		})
 		c.SetRequest(c.Request().WithContext(log.WithContext(c.Request().Context())))
+		// The error's code goes in the access log, so a field the server
+		// doesn't take and a value it refuses, both 422, can be told apart
+		// (the Shisho app's harness, tools/appharness/requests.go).
+		var errorCode string
 		if err := next(c); err != nil {
+			var coded *errcodes.Error
+			if errors.As(err, &coded) {
+				errorCode = coded.Code
+			}
 			c.Error(err)
 		}
 		// "/*" is the frontend fallback pattern server.New registers. The log
@@ -69,11 +79,15 @@ func requestLoggerMiddleware(next echo.HandlerFunc) echo.HandlerFunc {
 				return nil
 			}
 		}
-		logger.FromContext(c.Request().Context()).Root(logger.Data{
+		data := logger.Data{
 			"status_code": c.Response().Status,
 			"duration":    fmt.Sprintf("%.5f", time.Since(started).Seconds()*1000),
 			"referer":     loggedReferer(c.Request().Referer()), "user_agent": c.Request().UserAgent(),
-		}).Info("request handled")
+		}
+		if errorCode != "" {
+			data["error_code"] = errorCode
+		}
+		logger.FromContext(c.Request().Context()).Root(data).Info("request handled")
 		return nil
 	}
 }

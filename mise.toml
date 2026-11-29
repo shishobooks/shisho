@@ -444,7 +444,7 @@ depends = ["ios:test:api", "ios:build", "ios:simulator"]
 run = "go run ./tools/appharness simulator -- sh -c 'cd mobile/ios && xcodebuild -project Shisho.xcodeproj -scheme Shisho -destination \"id=$SIMULATOR_UDID\" -derivedDataPath build/DerivedData CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- -quiet test-without-building'"
 
 [tasks."ios:harness"]
-description = "Run the Maestro flows against the iOS app on this worktree's simulator and a seeded server (needs ffmpeg until its fixtures are cached)"
+description = "Run the Maestro flows against the iOS app on this worktree's simulator and a seeded server, built from this checkout, or from the newest release for the release check with `-- -server release` (needs ffmpeg until its fixtures are cached)"
 depends = ["ios:build", "ios:simulator"]
 tools = { maestro = "cli-2.12.1", java = "temurin-21.0.13+9.0.LTS" }
 run = "go run ./tools/appharness ios"
@@ -452,7 +452,7 @@ run = "go run ./tools/appharness ios"
 # No depends: the signoff checks the commit before building it, and a
 # commit that already passed here posts without building.
 [tasks."ios:signoff"]
-description = "Run the iOS unit tests and every Maestro flow on this commit, then post the iOS signoff that CI OK waits for on this repo's pull requests (a commit that already passed here only posts)"
+description = "Run the iOS unit tests and every Maestro flow on this commit, then the release check against the newest release, then post the iOS signoff that CI OK waits for on this repo's pull requests (a commit that already passed here only posts)"
 tools = { maestro = "cli-2.12.1", java = "temurin-21.0.13+9.0.LTS" }
 run = "go run ./tools/appharness signoff"
 

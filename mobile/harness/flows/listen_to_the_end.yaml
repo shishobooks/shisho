@@ -3,6 +3,8 @@
 # (#912).
 appId: ${APP_ID}
 name: Listen to the end and check the server
+tags:
+  - release-check
 ---
 - runScript:
     file: scripts/go_online.js

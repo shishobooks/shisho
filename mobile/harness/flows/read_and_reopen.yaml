@@ -10,6 +10,8 @@
 # for it is saved on the server for the Book (#921).
 appId: ${APP_ID}
 name: Read an EPUB and a comic, kill, reopen at the same places, and send a Reading Session
+tags:
+  - release-check
 ---
 - runScript:
     file: scripts/go_online.js

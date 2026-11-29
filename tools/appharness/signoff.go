@@ -31,10 +31,18 @@ const (
 // be posted after the commit is pushed without running the checks again.
 const signoffPassesKept = 30 * 24 * time.Hour
 
+// signoffDescription is the signoff status's text, which GitHub caps at
+// 140 characters.
+const signoffDescription = "iOS unit tests and flows passed on a maintainer's Mac, and the release check unless the server is the newest release's (mise ios:signoff)"
+
 // runSignoff runs the unit tests and every flow on HEAD, which must have
 // nothing uncommitted, records the pass, and posts the signoff once the
-// commit is on GitHub. A commit that already passed here only posts.
-// Posting also reruns a `CI OK` that failed only for want of the signoff.
+// commit is on GitHub. Every flow runs against the commit's own server, and
+// then the release check against the newest release's (release.go), which
+// is the check that the app still works with a server its owner hasn't
+// upgraded.
+// A commit that already passed here only posts. Posting also reruns a
+// `CI OK` that failed only for want of the signoff.
 func runSignoff(ctx context.Context, args []string) error {
 	flags := flag.NewFlagSet("signoff", flag.ExitOnError)
 	keep := flags.Bool("keep", false, "keep each shard's folder (server log, database, Maestro output) for debugging")
@@ -55,13 +63,39 @@ func runSignoff(ctx context.Context, args []string) error {
 	if behind, err := behindBase(ctx, root, "origin/master"); err == nil && behind {
 		fmt.Fprintln(os.Stderr, "appharness: origin/master has commits this branch doesn't, and the signoff tests this commit, not its merge with them; merge master first if they touch the app")
 	}
+	// Found once, and before the pass is looked up: a pass vouches for the
+	// release it ran against, so one from before a newer release shipped
+	// doesn't count.
+	rel, err := findAppRelease(ctx, root)
+	if err != nil {
+		return err
+	}
 	passes, err := signoffPassDir()
 	if err != nil {
 		return err
 	}
-	if hasSignoffPass(passes, sha) {
-		fmt.Fprintf(os.Stderr, "appharness: the checks already passed on %s here\n", short(sha))
+	if hasSignoffPass(passes, sha, rel.SHA) {
+		fmt.Fprintf(os.Stderr, "appharness: the checks already passed on %s here, against %s\n", short(sha), rel)
 	} else {
+		// A commit whose server is built from the same code as the
+		// release's would run the release check against the same server
+		// the first run of the flows had, whose run already fails on
+		// anything the server doesn't know.
+		targets := []string{checkoutTarget}
+		same, err := sameServerAsRelease(ctx, root, rel)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "appharness: couldn't compare the server with the release's, so running the release check:", err)
+		}
+		if same {
+			fmt.Fprintf(os.Stderr, "appharness: nothing the server is built from changed since %s, so the release check would repeat the flows against the same server; skipping it\n", rel)
+		} else {
+			targets = append(targets, releaseTarget)
+			// Built before the checks, so a release that can't be built
+			// fails now rather than after the first run of the flows.
+			if _, err := releaseServer(ctx, root, rel); err != nil {
+				return err
+			}
+		}
 		// Built only now that the commit is known to be clean, so the app
 		// the checks test is the commit's. ios:test builds it (the flows use
 		// the same build) and runs the unit tests first, as they fail fastest.
@@ -71,10 +105,12 @@ func runSignoff(ctx context.Context, args []string) error {
 		// Its simulator stays booted for later runs, but the flows boot two
 		// more, and three at once is the memory pressure that brings stalls.
 		shutdownWorktreeSimulator(ctx, root, "tests")
-		if err := runIOSWith(ctx, iosOptions{
-			app: defaultAppPath, flows: defaultFlowsDir, keep: *keep, parallel: *parallel,
-		}); err != nil {
-			return err
+		for _, target := range targets {
+			if err := runIOSWith(ctx, iosOptions{
+				app: defaultAppPath, flows: defaultFlowsDir, keep: *keep, parallel: *parallel, server: target, release: rel,
+			}); err != nil {
+				return errors.Wrapf(err, "the flows against the server built from the %s", target)
+			}
 		}
 		// The run tested the checkout, so it only vouches for the commit if
 		// nothing changed while it built and ran.
@@ -85,7 +121,7 @@ func runSignoff(ctx context.Context, args []string) error {
 		if after != sha {
 			return errors.Errorf("HEAD moved from %s to %s during the run", short(sha), short(after))
 		}
-		if err := recordSignoffPass(passes, sha, time.Now()); err != nil {
+		if err := recordSignoffPass(passes, sha, rel.SHA, time.Now()); err != nil {
 			return err
 		}
 	}
@@ -101,7 +137,7 @@ func runSignoff(ctx context.Context, args []string) error {
 	if _, err := gh(ctx, "api", "--method", "POST", "repos/{owner}/{repo}/statuses/"+sha,
 		"-f", "state=success",
 		"-f", "context="+signoffContext,
-		"-f", "description=Every iOS unit test and Maestro flow passed on a maintainer's Mac (mise ios:signoff)",
+		"-f", "description="+signoffDescription,
 	); err != nil {
 		return errors.Wrap(err, "post the signoff")
 	}
@@ -305,8 +341,8 @@ func rerunCIOK(ctx context.Context, sha string) error {
 	return nil
 }
 
-// signoffPassDir is the folder of recorded passes, one empty file per
-// commit.
+// signoffPassDir is the folder of recorded passes, one file per commit,
+// holding the commit of the release the flows ran against.
 func signoffPassDir() (string, error) {
 	cache, err := os.UserCacheDir()
 	if err != nil {
@@ -315,14 +351,15 @@ func signoffPassDir() (string, error) {
 	return filepath.Join(cache, "shisho-appharness", "signoffs"), nil
 }
 
-func hasSignoffPass(dir, sha string) bool {
-	_, err := os.Stat(filepath.Join(dir, sha))
-	return err == nil
+func hasSignoffPass(dir, sha, releaseSHA string) bool {
+	against, err := os.ReadFile(filepath.Join(dir, sha)) //nolint:gosec // The harness's own cache.
+	return err == nil && string(against) == releaseSHA
 }
 
-// recordSignoffPass records that the checks passed on sha, and forgets
-// passes older than signoffPassesKept.
-func recordSignoffPass(dir, sha string, now time.Time) error {
+// recordSignoffPass records that the checks passed on sha, with the flows
+// against the release at releaseSHA, and forgets passes older than
+// signoffPassesKept.
+func recordSignoffPass(dir, sha, releaseSHA string, now time.Time) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return errors.WithStack(err)
 	}
@@ -334,7 +371,7 @@ func recordSignoffPass(dir, sha string, now time.Time) error {
 			}
 		}
 	}
-	return errors.WithStack(os.WriteFile(filepath.Join(dir, sha), nil, 0o600))
+	return errors.WithStack(os.WriteFile(filepath.Join(dir, sha), []byte(releaseSHA), 0o600))
 }
 
 func short(sha string) string {

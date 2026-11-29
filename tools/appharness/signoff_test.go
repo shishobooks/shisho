@@ -15,23 +15,32 @@ import (
 func TestSignoffPassesAreKeptPerCommit(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	assert.False(t, hasSignoffPass(dir, "aaa"))
+	assert.False(t, hasSignoffPass(dir, "aaa", "rel1"))
 
-	require.NoError(t, recordSignoffPass(dir, "aaa", time.Now()))
-	assert.True(t, hasSignoffPass(dir, "aaa"))
-	assert.False(t, hasSignoffPass(dir, "bbb"))
+	require.NoError(t, recordSignoffPass(dir, "aaa", "rel1", time.Now()))
+	assert.True(t, hasSignoffPass(dir, "aaa", "rel1"))
+	assert.False(t, hasSignoffPass(dir, "bbb", "rel1"))
+}
+
+// A pass vouches for the flows against the release they ran against, so
+// one from before a newer release shipped doesn't count.
+func TestSignoffPassesAreKeptPerRelease(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	require.NoError(t, recordSignoffPass(dir, "aaa", "rel1", time.Now()))
+	assert.False(t, hasSignoffPass(dir, "aaa", "rel2"))
 }
 
 func TestRecordingASignoffPassPrunesOldOnes(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	require.NoError(t, recordSignoffPass(dir, "old", time.Now()))
+	require.NoError(t, recordSignoffPass(dir, "old", "rel", time.Now()))
 	old := time.Now().Add(-signoffPassesKept - time.Hour)
 	require.NoError(t, os.Chtimes(filepath.Join(dir, "old"), old, old))
 
-	require.NoError(t, recordSignoffPass(dir, "new", time.Now()))
-	assert.False(t, hasSignoffPass(dir, "old"))
-	assert.True(t, hasSignoffPass(dir, "new"))
+	require.NoError(t, recordSignoffPass(dir, "new", "rel", time.Now()))
+	assert.False(t, hasSignoffPass(dir, "old", "rel"))
+	assert.True(t, hasSignoffPass(dir, "new", "rel"))
 }
 
 func TestASignoffSaysWhenMasterHasMovedOn(t *testing.T) {
@@ -208,4 +217,9 @@ func TestCIChecksTheStatusTheSignoffPosts(t *testing.T) {
 	label, err := os.ReadFile("../../.github/workflows/ios-on-github.yml")
 	require.NoError(t, err)
 	assert.Contains(t, string(label), `context="`+signoffContext+`"`)
+}
+
+func TestSignoffDescriptionFitsGitHubsLimit(t *testing.T) {
+	t.Parallel()
+	assert.LessOrEqual(t, len(signoffDescription), 140, "GitHub refuses a commit status whose description is longer")
 }

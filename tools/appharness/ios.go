@@ -1,8 +1,10 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	stderrors "errors"
 	"flag"
 	"fmt"
 	"io"
@@ -11,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -24,10 +27,20 @@ const defaultFlowsDir = "mobile/harness/flows"
 
 // iosOptions are `ios`'s flags.
 type iosOptions struct {
-	app, flows, out, shard string
-	keep                   bool
-	parallel               int
+	app, flows, out, shard, server string
+	keep, everyFlow                bool
+	parallel                       int
+	// release is the release a `-server release` run takes, when the caller
+	// found it already, as the signoff does.
+	release release
 }
+
+// The servers a run can take the flows against: one built from this
+// checkout, or one built from the newest release (release.go).
+const (
+	checkoutTarget = "checkout"
+	releaseTarget  = "release"
+)
 
 func runIOS(ctx context.Context, args []string) error {
 	flags := flag.NewFlagSet("ios", flag.ExitOnError)
@@ -37,6 +50,8 @@ func runIOS(ctx context.Context, args []string) error {
 	flags.BoolVar(&o.keep, "keep", false, "keep the run's folder (server log, database, Maestro output) for debugging")
 	flags.StringVar(&o.out, "out", "", "make the run's folder here, and keep it")
 	flags.StringVar(&o.shard, "shard", "", "run only this shard of the flows, as i/n (CI's parallel jobs)")
+	flags.StringVar(&o.server, "server", checkoutTarget, "the server the flows run against: checkout, built from this checkout, or release, built from the newest release with the app's Device surface, which runs the flows tagged release-check")
+	flags.BoolVar(&o.everyFlow, "every-flow", false, "with -server release, run every flow, not only those tagged release-check")
 	flags.IntVar(&o.parallel, "parallel", 1, fmt.Sprintf("split the flows into this many shards run at once, each with its own simulator and server (at most %d)", maxParallelShards))
 	if err := flags.Parse(args); err != nil {
 		return err
@@ -72,8 +87,32 @@ func runIOSWith(ctx context.Context, o iosOptions) error {
 	if err != nil {
 		return err
 	}
+	run := flowRun{root: root, appPath: appPath, appID: appID, flows: flows, out: o.out, keep: o.keep, serverName: "this checkout"}
+	switch o.server {
+	case checkoutTarget, "":
+	case releaseTarget:
+		// Built once, before the shards, which all start it.
+		rel := o.release
+		if rel.SHA == "" {
+			if rel, err = findAppRelease(ctx, root); err != nil {
+				return err
+			}
+		}
+		if err := releaseCheckHasFlows(flows, flowSelection{releaseTag: rel.Tag, everyFlow: o.everyFlow}); err != nil {
+			return err
+		}
+		if run.serverBinary, err = releaseServer(ctx, root, rel); err != nil {
+			return err
+		}
+		run.serverName, run.releaseTag, run.everyFlow = rel.String(), rel.Tag, o.everyFlow
+		fmt.Fprintf(os.Stderr, "appharness: running the flows against the server built from %s\n", rel)
+	default:
+		return errors.Errorf("-server %q: want %s or %s", o.server, checkoutTarget, releaseTarget)
+	}
+	if o.everyFlow && o.server != releaseTarget {
+		return errors.New("-every-flow is for -server release; against this checkout's server every flow runs anyway")
+	}
 	sweepLeftoverRunDirs()
-	run := flowRun{root: root, appPath: appPath, appID: appID, flows: flows, out: o.out, keep: o.keep}
 	if len(shards) == 1 {
 		run.shard, run.purpose, run.stdout, run.stderr = shards[0], flowsPurpose(1), os.Stdout, os.Stderr
 		return runFlows(ctx, run)
@@ -87,6 +126,12 @@ func runIOSWith(ctx context.Context, o iosOptions) error {
 type flowRun struct {
 	root, appPath, appID, flows string
 	shard, purpose              string
+	// serverBinary is the server the flows run against, or "" for one built
+	// from root; serverName names what it was built from, in what the run
+	// prints. releaseTag is the release's tag, for a server built from one,
+	// and everyFlow runs every flow against it, not only the release check.
+	serverBinary, serverName, releaseTag string
+	everyFlow                            bool
 	// out, when set, is the run's folder, kept; keep keeps a temporary one.
 	out            string
 	keep           bool
@@ -98,16 +143,22 @@ type flowRun struct {
 
 func runFlows(ctx context.Context, r flowRun) error {
 	ctx = withLog(ctx, r.stderr)
+	flowPaths, held, err := selectFlows(r.flows, flowSelection{shard: r.shard, releaseTag: r.releaseTag, everyFlow: r.everyFlow})
+	if err != nil {
+		return err
+	}
+	for _, path := range held {
+		fmt.Fprintf(r.stderr, "appharness: %s checks a server change from a later release than %s, so it doesn't run against it\n", filepath.Base(path), r.releaseTag)
+	}
+	// Maestro takes the whole folder when the run does, and the flows one by
+	// one otherwise.
 	flowArgs := []string{r.flows}
-	if r.shard != "" {
-		var err error
-		if flowArgs, err = shardFlowPaths(r.flows, r.shard); err != nil {
-			return err
-		}
-		fmt.Fprintf(r.stderr, "appharness: shard %s runs %d flows\n", r.shard, len(flowArgs))
-		if len(flowArgs) == 0 {
-			return nil
-		}
+	if r.shard != "" || r.releaseTag != "" {
+		flowArgs = flowPaths
+		fmt.Fprintf(r.stderr, "appharness: %s runs %d flows\n", cmp.Or(r.shard, "the release check"), len(flowPaths))
+	}
+	if len(flowPaths) == 0 {
+		return nil
 	}
 
 	var dir string
@@ -138,7 +189,7 @@ func runFlows(ctx context.Context, r flowRun) error {
 	if err := writeFixtures(ctx, root, library); err != nil {
 		return errors.Wrap(err, "make fixtures")
 	}
-	srv, err := startServer(ctx, root, dir, "127.0.0.1", 0)
+	srv, err := startServer(ctx, root, dir, r.serverBinary, "127.0.0.1", 0)
 	if err != nil {
 		return err
 	}
@@ -149,6 +200,11 @@ func runFlows(ctx context.Context, r flowRun) error {
 	if err := cheapenPasswords(ctx, filepath.Join(dir, "data.sqlite"), map[string]string{
 		harnessUsername: harnessPassword, readerUsername: readerPassword,
 	}); err != nil {
+		return err
+	}
+
+	offers, err := flowOffers(ctx, r, srv, flowPaths)
+	if err != nil {
 		return err
 	}
 
@@ -186,8 +242,9 @@ func runFlows(ctx context.Context, r flowRun) error {
 		"-e", "READER_USERNAME=" + readerUsername,
 		"-e", "READER_PASSWORD=" + readerPassword,
 		"-e", "CONTROL=" + control.URL,
-	}, flowArgs...)...)
-	maestro.Stdout, maestro.Stderr = r.stdout, r.stderr
+	}, append(offers, flowArgs...)...)...)
+	clock := newFlowClock(r.stdout)
+	maestro.Stdout, maestro.Stderr = clock, r.stderr
 	stopWithProcessGroup(maestro)
 	maestro.Env = append(os.Environ(), "MAESTRO_CLI_NO_ANALYTICS=1")
 	// Maestro installs and starts its driver on the simulator first, which
@@ -201,9 +258,52 @@ func runFlows(ctx context.Context, r flowRun) error {
 		if !keep {
 			fmt.Fprintln(r.stderr, "appharness: a flow failed; run with -keep to keep the server log and Maestro's screenshots")
 		}
-		return errors.Wrap(err, "maestro")
+		err = errors.Wrap(err, "maestro")
 	}
-	return nil
+	// Even with every flow passing: the app is lenient with a server that
+	// turns it away, so a flow can pass while a feature quietly fails.
+	unknown, logErr := unknownRequests(filepath.Join(dir, "server.log"))
+	if logErr != nil {
+		return stderrors.Join(err, errors.Wrap(logErr, "read the server log"))
+	}
+	if len(unknown) > 0 {
+		err = stderrors.Join(err, errors.Errorf(
+			"the app sent what the server built from %s doesn't know, so what sends it needs a capability the app checks for first (ADR 0020, mobile/AGENTS.md):\n  %s",
+			r.serverName, describeUnknown(unknown, clock)))
+	}
+	return err
+}
+
+// flowOffers returns the Maestro arguments setting each OFFERS_ variable
+// from what srv lists (capabilities.go), and prints which of the flows at
+// paths check that a feature is hidden, so a run against an older server
+// says which way it judged them.
+func flowOffers(ctx context.Context, r flowRun, srv *server, paths []string) ([]string, error) {
+	listed, err := serverCapabilities(ctx, srv.URL)
+	if err != nil {
+		return nil, errors.Wrap(err, "ask the server what it lists")
+	}
+	for _, path := range paths {
+		header, err := readFlowHeader(path)
+		if err != nil {
+			return nil, err
+		}
+		var missing []string
+		for _, capability := range header.Capabilities {
+			if !slices.Contains(listed, capability) {
+				missing = append(missing, capability)
+			}
+		}
+		if len(missing) > 0 {
+			fmt.Fprintf(r.stderr, "appharness: %s checks the app hides what needs %s, which the server built from %s doesn't list\n",
+				filepath.Base(path), strings.Join(missing, ", "), r.serverName)
+		}
+	}
+	var args []string
+	for _, env := range offersEnv(appCapabilities(), listed) {
+		args = append(args, "-e", env)
+	}
+	return args, nil
 }
 
 // control is an HTTP endpoint the flows call to change the world around the

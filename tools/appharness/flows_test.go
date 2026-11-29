@@ -143,3 +143,180 @@ func TestTopLevelFlowsFindsBothExtensions(t *testing.T) {
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []string{"a.yaml", "b.yml"}, flows)
 }
+
+// A flow for a feature behind a capability declares it and branches on its
+// OFFERS_ variable, which the harness sets from what the run's server
+// lists: against a release from before the feature, the flow checks the
+// feature is hidden. A declared capability the server doesn't know would
+// send every run down the hidden branch, so each is one this server lists.
+func TestCapabilityFlowsDeclareWhatTheyBranchOn(t *testing.T) {
+	t.Parallel()
+	offered := map[string]bool{}
+	for _, capability := range appCapabilities() {
+		offered[capability] = true
+	}
+	// Every flow file, subflows at any depth included.
+	var paths []string
+	require.NoError(t, filepath.WalkDir(flowsDir, func(path string, entry os.DirEntry, err error) error {
+		if err == nil && !entry.IsDir() && (filepath.Ext(path) == ".yaml" || filepath.Ext(path) == ".yml") && entry.Name() != "config.yaml" {
+			paths = append(paths, path)
+		}
+		return err
+	}))
+	for _, path := range paths {
+		dir := filepath.Dir(path)
+		header, err := readFlowHeader(path)
+		require.NoError(t, err)
+		declared := header.Capabilities
+		data, err := os.ReadFile(path) //nolint:gosec // The repository's own flows.
+		require.NoError(t, err)
+		for _, capability := range declared {
+			assert.True(t, offered[capability], "%s declares capability:%s, which pkg/shishoapp/contract.go doesn't list", path, capability)
+			assert.Contains(t, string(data), offersVariable(capability), "%s declares capability:%s, so it checks the feature works when %s is true and is hidden when it isn't", path, capability, offersVariable(capability))
+		}
+		if filepath.Clean(dir) != filepath.Clean(flowsDir) {
+			// The release check picks flows by their own headers, so a
+			// subflow's check could leave it unnoticed.
+			assert.Empty(t, declared, "%s: capability: goes on the flows that run this subflow, and they branch on it", path)
+			assert.Empty(t, offersVariableRE.FindAllString(string(data), -1), "%s: a subflow doesn't read OFFERS_ variables; the flow that runs it branches on them", path)
+			continue
+		}
+		// Held back, the flow's check that the app hides the feature
+		// would never run against the release.
+		assert.False(t, len(declared) > 0 && header.Since != "", "%s: a flow with capability: can't wait for a release with since:; put the server change's check in a flow of its own", path)
+		for _, variable := range offersVariableRE.FindAllString(string(data), -1) {
+			found := false
+			for _, capability := range declared {
+				found = found || offersVariable(capability) == variable
+			}
+			assert.True(t, found, "%s reads %s, so it declares the capability in its header's tags (capability:name)", path, variable)
+		}
+	}
+}
+
+func TestReadFlowHeader_ReadsItsCapabilitiesAndRelease(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "flow.yaml")
+	require.NoError(t, os.WriteFile(path, []byte("appId: x\ntags:\n  - offline\n  - capability:page_lists\n  - since:v0.10.1\n  - release-check\n---\n- launchApp\n"), 0o600))
+	header, err := readFlowHeader(path)
+	require.NoError(t, err)
+	assert.Equal(t, flowHeader{Capabilities: []string{"page_lists"}, Since: "v0.10.1", ReleaseCheck: true}, header)
+
+	bare := filepath.Join(dir, "subflow.yaml")
+	require.NoError(t, os.WriteFile(bare, []byte("- launchApp\n"), 0o600))
+	header, err = readFlowHeader(bare)
+	require.NoError(t, err, "a subflow without a header declares nothing")
+	assert.Equal(t, flowHeader{}, header)
+
+	broken := filepath.Join(dir, "broken.yaml")
+	require.NoError(t, os.WriteFile(broken, []byte("appId: [x\n"), 0o600))
+	_, err = readFlowHeader(broken)
+	require.Error(t, err)
+}
+
+// Against the release, a run takes the flows in the release check, and
+// any flow that branches on a capability, so its check that the app hides
+// the feature runs; a flow for a server change from a later release waits
+// for it, even when every flow runs.
+func TestSelectFlows_TakesTheReleaseCheckAgainstTheRelease(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	write := func(name, header string) string {
+		path := filepath.Join(dir, name)
+		require.NoError(t, os.WriteFile(path, []byte("appId: x\n"+header+"---\n- launchApp\n"), 0o600))
+		return path
+	}
+	plain := write("a_plain.yaml", "")
+	checked := write("b_checked.yaml", "tags:\n  - release-check\n")
+	gated := write("c_gated.yaml", "tags:\n  - capability:page_lists\n")
+	later := write("d_later.yaml", "tags:\n  - release-check\n  - since:v0.11.0\n")
+	now := write("e_now.yaml", "tags:\n  - release-check\n  - since:v0.10.0\n")
+
+	paths, held, err := selectFlows(dir, flowSelection{})
+	require.NoError(t, err)
+	assert.Equal(t, []string{plain, checked, gated, later, now}, paths, "this checkout's server runs every flow")
+	assert.Empty(t, held)
+
+	paths, held, err = selectFlows(dir, flowSelection{releaseTag: "v0.10.2"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{checked, gated, now}, paths)
+	assert.Equal(t, []string{later}, held)
+
+	paths, held, err = selectFlows(dir, flowSelection{releaseTag: "v0.10.2", everyFlow: true})
+	require.NoError(t, err)
+	assert.Equal(t, []string{plain, checked, gated, now}, paths)
+	assert.Equal(t, []string{later}, held)
+}
+
+// Shards split the flows the run takes, so the release check's few flows
+// spread across them rather than following the whole suite's split.
+func TestSelectFlows_ShardsTheFlowsTheRunTakes(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	for _, name := range []string{"a.yaml", "b.yaml", "c.yaml", "d.yaml"} {
+		header := ""
+		// Split with the whole suite, a and c would share a shard.
+		if name == "a.yaml" || name == "c.yaml" {
+			header = "tags:\n  - release-check\n"
+		}
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte("appId: x\n"+header+"---\n- launchApp\n"), 0o600))
+	}
+	var all []string
+	for _, shard := range []string{"1/2", "2/2"} {
+		paths, _, err := selectFlows(dir, flowSelection{releaseTag: "v0.10.0", shard: shard})
+		require.NoError(t, err)
+		assert.Len(t, paths, 1, shard)
+		all = append(all, paths...)
+	}
+	assert.ElementsMatch(t, []string{filepath.Join(dir, "a.yaml"), filepath.Join(dir, "c.yaml")}, all)
+}
+
+// The release check has flows of its own, not only ones that branch on a
+// capability (releaseCheckTag says which to pick).
+func TestTheReleaseCheckHasFlows(t *testing.T) {
+	t.Parallel()
+	paths, err := topLevelFlowPaths(flowsDir)
+	require.NoError(t, err)
+	tagged := 0
+	for _, path := range paths {
+		header, err := readFlowHeader(path)
+		require.NoError(t, err)
+		if header.ReleaseCheck {
+			tagged++
+		}
+	}
+	assert.Positive(t, tagged, "tag the flows the release check runs with release-check")
+}
+
+// A since: tag names a release, after the first with the app, on a flow
+// the harness runs.
+func TestFlowsNameARealReleaseInSince(t *testing.T) {
+	t.Parallel()
+	for _, dir := range []string{flowsDir, filepath.Join(flowsDir, "subflows")} {
+		paths, err := topLevelFlowPaths(dir)
+		require.NoError(t, err)
+		for _, path := range paths {
+			header, err := readFlowHeader(path)
+			require.NoError(t, err, path)
+			if header.Since == "" {
+				continue
+			}
+			// The harness holds back only the flows it runs, so on a subflow
+			// the tag would hold nothing back.
+			assert.NotEqual(t, "subflows", filepath.Base(dir), "%s: since: goes on the flows that run this subflow, not on the subflow", path)
+			assert.Regexp(t, releaseTagRE, header.Since, "%s: since: takes a release's tag, such as v0.11.0", path)
+			assert.True(t, versionLess(firstAppRelease[1:], header.Since[1:]), "%s: since:%s is no later than %s, the first release with the app, so it holds nothing back; remove it", path, header.Since, firstAppRelease)
+		}
+	}
+}
+
+// A release check with no flows would pass having checked nothing.
+func TestReleaseCheckFlows_RefusesAnEmptyCheck(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "plain.yaml"), []byte("appId: x\n---\n- launchApp\n"), 0o600))
+	err := releaseCheckHasFlows(dir, flowSelection{releaseTag: "v0.10.0"})
+	require.Error(t, err)
+	require.NoError(t, releaseCheckHasFlows(dir, flowSelection{releaseTag: "v0.10.0", everyFlow: true}))
+}

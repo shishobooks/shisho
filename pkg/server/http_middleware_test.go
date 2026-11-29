@@ -10,6 +10,7 @@ import (
 
 	"github.com/labstack/echo/v4"
 	"github.com/robinjoseph08/golib/logger"
+	"github.com/shishobooks/shisho/pkg/errcodes"
 	"github.com/shishobooks/shisho/pkg/shishoapp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -255,5 +256,30 @@ func TestRequestLoggingRedactsLinkTokens(t *testing.T) {
 		e.ServeHTTP(httptest.NewRecorder(), req)
 		assert.Contains(t, output.String(), "request handled", request.path)
 		assert.NotContains(t, output.String(), secret, "%s %s", request.path, request.referer)
+	}
+}
+
+// The access log names the error code a request failed with, so the app's
+// harness can tell a field the server doesn't take from a value it refuses,
+// which share a status.
+func TestRequestLoggingNamesTheErrorCode(t *testing.T) {
+	// This test changes the process-wide logger output.
+	var output bytes.Buffer
+	previous := logger.Output()
+	logger.SetOutput(&output)
+	t.Cleanup(func() { logger.SetOutput(previous) })
+	e := echo.New()
+	e.HTTPErrorHandler = errcodes.NewHandler().Handle
+	e.Use(requestLoggerMiddleware)
+	e.GET("/unknown", func(echo.Context) error { return errcodes.UnknownParameter("nope") })
+	e.GET("/invalid", func(echo.Context) error { return errcodes.ValidationError("bad") })
+	e.GET("/fine", func(c echo.Context) error { return c.NoContent(http.StatusOK) })
+
+	for path, want := range map[string]any{"/unknown": "unknown_parameter", "/invalid": "validation_error", "/fine": nil} {
+		output.Reset()
+		e.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, path, nil))
+		var line map[string]any
+		require.NoError(t, json.Unmarshal(output.Bytes(), &line), output.String())
+		assert.Equal(t, want, line["error_code"], path)
 	}
 }
