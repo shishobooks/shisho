@@ -9,6 +9,7 @@ import {
   mergeResponse,
   moveAll,
   pickStartPage,
+  rowFlags,
   rowProblem,
   toChapters,
   updateRow,
@@ -194,5 +195,18 @@ describe("tocPageRows", () => {
     expect(rowProblem({ checked: true, startPage: Number.NaN }, 40)).toBe(
       "no_start_page",
     );
+  });
+
+  it("flags a row that goes backward as printed pages are edited", () => {
+    let state = fromResponse(base);
+    expect(rowFlags(state.rows)[3]).toEqual([]);
+
+    state = editPrintedPage(state, 3, "5");
+    expect(rowFlags(state.rows)[3]).toEqual(["goes_backward"]);
+
+    state = editPrintedPage(state, 3, "25");
+    expect(rowFlags(state.rows)[3]).toEqual([]);
+    // Flags that describe the page as read stay with their rows.
+    expect(rowFlags(state.rows)[0]).toEqual(["no_page"]);
   });
 });

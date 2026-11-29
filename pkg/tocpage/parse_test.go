@@ -38,6 +38,29 @@ func TestParse(t *testing.T) {
 			},
 		},
 		{
+			name: "leader dots recognition read as letters",
+			pages: [][]string{{
+				"THE LONG ROAD --veveeeverresssmsesssssessssessens 4",
+				"THE FIRST DAY ccocveiiviiiiiiiceeeene 12",
+				"THAT WRAPS ACROSS PAGES -.- eveevee 25",
+				"The Quiet Season ~~ 31",
+			}},
+			want: []Row{
+				{Title: "THE LONG ROAD", TitleCase: "The Long Road", PrintedPage: "4", Number: number(4)},
+				{Title: "THE FIRST DAY", TitleCase: "The First Day", PrintedPage: "12", Number: number(12)},
+				{Title: "THAT WRAPS ACROSS PAGES", TitleCase: "That Wraps Across Pages", PrintedPage: "25", Number: number(25)},
+				{Title: "The Quiet Season", PrintedPage: "31", Number: number(31)},
+			},
+		},
+		{
+			name:  "ordinary lowercase words before the page are kept",
+			pages: [][]string{{"A Story that never ends 4", "Where the river runs 12"}},
+			want: []Row{
+				{Title: "A Story that never ends", PrintedPage: "4", Number: number(4)},
+				{Title: "Where the river runs", PrintedPage: "12", Number: number(12)},
+			},
+		},
+		{
 			name:  "page prefixes",
 			pages: [][]string{{"The Storm p. 4", "Ashes pg 12", "Smoke page 20", "Fire p.31", "Embers Pg. 42"}},
 			want: []Row{

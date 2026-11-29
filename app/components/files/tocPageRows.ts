@@ -1,13 +1,14 @@
-import type {
-  ChapterInput,
-  ParseTOCPagesResponse,
-  TOCPageRow,
-  TOCPageRowFlag,
+import {
+  TOCPageRowFlagGoesBackward,
+  type ChapterInput,
+  type ParseTOCPagesResponse,
+  type TOCPageRow,
+  type TOCPageRowFlag,
 } from "@/types";
 
 /**
- * The rows of the Use table of contents page review grid, and the moves the user
- * makes on them. The server parses the rows and suggests where each starts;
+ * The rows of the Use table of contents page review grid, and the moves
+ * the user makes on them. The server parses the rows and suggests where each starts;
  * every move after that happens here.
  *
  * A row with a Printed page starts on its Printed page plus its own Page
@@ -251,6 +252,22 @@ export const mergeResponse = (
     serverOffset: response.page_offset,
     moved: state.moved,
   };
+};
+
+/**
+ * Each row's flags. Goes backward follows the printed pages as they are
+ * now, edits included; the other flags describe the page as read.
+ */
+export const rowFlags = (rows: ReviewRow[]): TOCPageRowFlag[][] => {
+  let previous: number | null = null;
+  return rows.map((row) => {
+    const flags = row.flags.filter((f) => f !== TOCPageRowFlagGoesBackward);
+    const number = printedNumber(row.printedPage);
+    if (number === null) return flags;
+    const backward = previous !== null && number < previous;
+    previous = number;
+    return backward ? [...flags, TOCPageRowFlagGoesBackward] : flags;
+  });
 };
 
 /** Whether a row's start page is a page of the File. */

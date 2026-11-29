@@ -602,6 +602,7 @@ const ChapterRow = (props: ChapterRowProps) => {
         {file != null && (
           <PagePicker
             currentPage={currentPage}
+            description="Browse pages and pick the one this chapter starts on."
             file={file}
             key={file.id}
             onOpenChange={setPagePickerOpen}

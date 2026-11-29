@@ -184,7 +184,7 @@ func splitLine(text string) (parsedLine, bool) {
 	// token says the last token is the page, whatever the title ends with.
 	text = leaderChars.ReplaceAllString(text, " "+leader+" ")
 	text = leaderDots.ReplaceAllString(text, " "+leader+" ")
-	tokens := strings.Fields(text)
+	tokens := markLeaderNoise(strings.Fields(text))
 	words := withoutLeaders(tokens)
 	if len(words) == 0 || contentsRE.MatchString(strings.Join(words, " ")) {
 		return parsedLine{}, false
@@ -226,6 +226,60 @@ func splitLine(text string) (parsedLine, bool) {
 // leader stands in for leader dots while a line is split into tokens. It
 // can't appear in text read from a page.
 const leader = "\x00"
+
+var (
+	leaderPunctuation = regexp.MustCompile(`^[.\-_~·•…,:;'"\x60|*=]{2,}$`)
+	notLetters        = regexp.MustCompile(`[^\pL]+`)
+)
+
+// markLeaderNoise turns what text recognition makes of leader dots into
+// leaders: runs of punctuation, and lowercase "words" such as
+// "ccocveiiviiiiiiiceeeene", which repeat a letter three times, or which
+// sit in a line otherwise printed in capitals. The first token is always a
+// word.
+func markLeaderNoise(tokens []string) []string {
+	marked := append([]string(nil), tokens...)
+	isNoise := func(token string, capitals bool) bool {
+		if leaderPunctuation.MatchString(token) {
+			return true
+		}
+		letters := notLetters.ReplaceAllString(token, "")
+		if len([]rune(letters)) < 4 || strings.ToLower(letters) != letters {
+			return false
+		}
+		return capitals || hasTripledLetter(letters)
+	}
+	for i := 1; i < len(marked); i++ {
+		if isNoise(marked[i], false) {
+			marked[i] = leader
+		}
+	}
+	// Whether the rest of the line, its last token aside, is in capitals.
+	capitals := true
+	for i := 0; i < len(marked)-1; i++ {
+		if marked[i] != leader && hasLower(marked[i]) {
+			capitals = capitals && isNoise(marked[i], true) && i > 0
+		}
+	}
+	if capitals {
+		for i := 1; i < len(marked); i++ {
+			if isNoise(marked[i], true) {
+				marked[i] = leader
+			}
+		}
+	}
+	return marked
+}
+
+func hasTripledLetter(letters string) bool {
+	runes := []rune(letters)
+	for i := 2; i < len(runes); i++ {
+		if runes[i-2] == runes[i-1] && runes[i-1] == runes[i] {
+			return true
+		}
+	}
+	return false
+}
 
 func withoutLeaders(tokens []string) []string {
 	kept := make([]string, 0, len(tokens))

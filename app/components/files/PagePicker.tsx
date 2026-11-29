@@ -28,6 +28,8 @@ export interface PagePickerProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   title?: string;
+  /** What picking a page is for, for screen readers. */
+  description?: string;
   /**
    * The control that opened the picker, focused again on close. Radix returns
    * focus only to a DialogTrigger, so a picker opened any other way needs it.
@@ -47,6 +49,7 @@ const PagePicker = ({
   open,
   onOpenChange,
   title = "Select Page",
+  description = "Browse pages and select one to use as the cover image.",
   returnFocusRef,
 }: PagePickerProps) => {
   const filePageUrl = useFilePageUrl();
@@ -205,7 +208,7 @@ const PagePicker = ({
             </span>
           </DialogTitle>
           <DialogDescription className="sr-only">
-            Browse pages and select one to use as the cover image.
+            {description}
           </DialogDescription>
         </DialogHeader>
 

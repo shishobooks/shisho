@@ -48,6 +48,7 @@ import {
   mergeResponse,
   moveAll,
   pickStartPage,
+  rowFlags,
   rowProblem,
   startsInFile,
   toChapters,
@@ -228,8 +229,9 @@ const TOCPageDialog = ({
   const problems = rows.map((row) => rowProblem(row, pageCount));
   const blocked = problems.filter((p) => p !== null).length;
   const checkedCount = rows.filter((row) => row.checked).length;
+  const flags = rowFlags(rows);
   const flaggedCount = rows.filter(
-    (row) => row.checked && row.flags.length > 0,
+    (row, i) => row.checked && flags[i].length > 0,
   ).length;
   const lastPage = pages[pages.length - 1]?.page;
   const canAddPage = lastPage !== undefined && lastPage + 1 < pageCount;
@@ -389,7 +391,7 @@ const TOCPageDialog = ({
                   {pages.map(({ page }) => (
                     <img
                       alt={`Table of contents page ${(page + 1).toLocaleString()}`}
-                      className="w-full rounded border border-border bg-muted object-contain"
+                      className="max-h-64 w-full rounded border border-border bg-muted object-contain md:max-h-none"
                       key={page}
                       src={filePageUrl(file, page, pageThumbnailSize(480))}
                     />
@@ -553,14 +555,14 @@ const TOCPageDialog = ({
                                 value={row.printedPage}
                               />
                             </div>
-                            {(row.flags.length > 0 || problem) && (
+                            {(flags[index].length > 0 || problem) && (
                               <div className="flex flex-wrap gap-1">
                                 {problem && (
                                   <Badge variant="destructive">
                                     {PROBLEM_LABELS[problem]}
                                   </Badge>
                                 )}
-                                {row.flags.map((flag) => (
+                                {flags[index].map((flag) => (
                                   <Badge key={flag} variant="outline">
                                     {FLAG_LABELS[flag] ?? flag}
                                   </Badge>
@@ -676,6 +678,7 @@ const TOCPageDialog = ({
 
       <PagePicker
         currentPage={pickerStart ?? null}
+        description="Browse pages and pick the one this chapter starts on."
         file={file}
         onOpenChange={(next) => !next && setPickerRow(null)}
         onSelect={(page) => {
