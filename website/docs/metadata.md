@@ -185,3 +185,35 @@ Choose one of these staged changes:
 Fetched chapters remain staged until you click **Save** in the chapter editor. Spot-check playback before saving, or cancel to discard the staged changes.
 
 Audnexus can be unavailable, rate-limited, or time out. After correcting the ASIN or waiting for the service, use **Retry**. Fetching sends the ASIN outside your Shisho server.
+
+## Chapters from a Contents Page
+
+For a CBZ or PDF file, a user whose role has Books Write can choose **From contents page** above the file's chapters to build the chapter list from the book's own Contents page, the printed page that lists its chapters and the pages they start on.
+
+1. Pick the Contents page from the file's pages, check it in the larger view, and choose **Read this page**.
+2. Text recognition reads the page in your browser. The first time, the dialog says it's loading text recognition, which comes from your Shisho server, so it works without internet access. Recognition reads English only: for a file whose language is set to another language, the dialog skips it and opens an empty list beside the page to type the rows into. A file with no language set is read as English. A page recognition finds no text on also opens the empty list.
+3. Review the rows. Each has a checkbox, the title, the printed page number, and a thumbnail of the page that chapter would start on.
+
+When the Contents page runs over several pages, choose **Add next page** to read the following page, or, for a file in another language, to show it beside the rows. Its rows follow the first page's, and a title that wraps from one page onto the next becomes one row. A Contents page laid out in columns is read one column at a time, left to right.
+
+### Where Rows Start
+
+The page numbers a Contents page prints rarely match the file's pages, because covers and front matter take up pages too. Each row starts on its printed page plus a **Page offset**, first set to the smallest offset that puts the first chapter after the last Contents page. Check the thumbnails. When they don't show the chapters' title pages, type a new **Page offset** or use the buttons beside it, which move every row. **Add next page** moves the rows to suit the extra Contents page until you move them yourself; after that, they stay where you put them.
+
+You can also select a row's thumbnail and pick its real start page. On the first checked row, every row moves by the same amount. On a later row, that row and every row after it move, which fixes the drift an unnumbered insert causes partway through a book. Changing a row's printed page moves its start page with it.
+
+### Flagged Rows
+
+Rows that need a look are flagged rather than left out:
+
+- **No page**: a line with no page number, such as a part heading. It starts unchecked.
+- **Roman numeral**: front matter numbered in Roman numerals, such as a preface. It starts unchecked with no start page; pick one to keep it.
+- **Goes backward**: a page number lower than the row before it, which is usually a misread.
+- **Corrected digits**: a page number read with look-alike letters, such as `2l` read as 21.
+- **Past the last page** and **Before the first page**: a row that would start outside the file. **Apply** stays disabled until you fix or uncheck it. A checked row with no start page also keeps **Apply** disabled.
+
+Titles keep their numbering as printed. A title printed entirely in capitals is shown in title case; check **Keep original capitalization** to keep the capitals. Fix a misread title or page number in its row, uncheck a stray row, and use **Add row** for a chapter recognition missed.
+
+### Applying the Rows
+
+**Apply** replaces the chapter editor's list with the checked rows. When some of them are flagged, the dialog asks you to look them over first, and **Apply anyway** applies them. Nothing is saved until you click **Save** in the chapter editor, and cancelling, or closing the dialog, leaves the chapters as they were. Saved chapters count as edited by hand, so a later scan keeps them. The Contents page itself isn't stored, and the pages before the first chapter stay outside any chapter until you add one for them.

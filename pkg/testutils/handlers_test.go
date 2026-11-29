@@ -2,10 +2,12 @@ package testutils
 
 import (
 	"archive/zip"
+	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"image"
-	_ "image/png"
+	"image/png"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -201,6 +203,54 @@ func TestCreateBookWithFileOnDiskWritesACBZ(t *testing.T) {
 		assert.Equal(t, 200, cfg.Width, page.Name)
 		assert.Equal(t, 1000, cfg.Height, page.Name)
 	}
+}
+
+// The From contents page e2e test needs a CBZ whose Contents page is a real
+// image of printed text, which it renders in the browser.
+func TestCreateBookWithFileOnDiskUsesGivenCBZPages(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+
+	e := echo.New()
+	RegisterRoutes(e.Group("/api"), db, nil, nil, t.TempDir())
+
+	var given bytes.Buffer
+	require.NoError(t, png.Encode(&given, image.NewGray(image.Rect(0, 0, 30, 40))))
+
+	do := func(method, path, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		return rec
+	}
+	rec := do(http.MethodPost, "/api/test/libraries", `{"name":"Lib"}`)
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+	var lib createLibraryResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &lib))
+
+	rec = do(http.MethodPost, "/api/test/books", `{"libraryId":`+strconv.Itoa(lib.ID)+`,"title":"Contents","fileType":"cbz","withFileOnDisk":true,"pageCount":3,"pageWidth":200,"pageHeight":1000,"cbzPageImages":{"1":"`+base64.StdEncoding.EncodeToString(given.Bytes())+`"}}`)
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+	var book createBookResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &book))
+
+	file := &models.File{}
+	require.NoError(t, db.NewSelect().Model(file).Where("id = ?", book.FileID).Scan(context.Background()))
+	archive, err := zip.OpenReader(file.Filepath)
+	require.NoError(t, err)
+	defer archive.Close()
+	pages := cbz.PageImages(&archive.Reader)
+	require.Len(t, pages, 3)
+	widths := make([]int, len(pages))
+	for i, page := range pages {
+		r, err := page.Open()
+		require.NoError(t, err)
+		cfg, _, err := image.DecodeConfig(r)
+		r.Close()
+		require.NoError(t, err)
+		widths[i] = cfg.Width
+	}
+	assert.Equal(t, []int{200, 30, 200}, widths)
 }
 
 // The first-run e2e journey points Setup at a folder of real books, which

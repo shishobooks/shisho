@@ -49,6 +49,11 @@ export interface FileChaptersEditorHandle {
   fetchFromAudible: () => void;
   /** Adds a chapter at the end, in edit mode (page-based files and M4B). */
   addChapter: () => void;
+  /**
+   * Replaces the edited list with `chapters` as an unsaved change, entering
+   * edit mode if needed, as From contents page does.
+   */
+  applyChapters: (chapters: ChapterInput[]) => void;
 }
 
 export interface ChaptersActionState {
@@ -383,11 +388,12 @@ const FileChaptersEditor = forwardRef<
   };
 
   /**
-   * Applies chapters from the Fetch from Audible dialog.
-   * Replaces editedChapters with the incoming chapters, and enters edit mode
-   * if not already editing. Sets initialChapters so Cancel reverts correctly.
+   * Applies chapters from the Fetch from Audible or From contents page
+   * dialog. Replaces editedChapters with the incoming chapters, and enters
+   * edit mode if not already editing. Sets initialChapters so Cancel
+   * reverts correctly.
    */
-  const handleApplyAudnexus = useCallback(
+  const handleApplyChapters = useCallback(
     (chapters: ChapterInput[]) => {
       const newEdited = toEditedChapters(chapters);
       setEditedChapters(newEdited);
@@ -470,9 +476,10 @@ const FileChaptersEditor = forwardRef<
         if (file.file_type === FileTypeM4B) handleAddChapterM4B();
         else handleAddChapter();
       },
+      applyChapters: handleApplyChapters,
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [editedChapters, canSave],
+    [editedChapters, canSave, handleApplyChapters],
   );
 
   // Compute whether chapters have been modified
@@ -770,7 +777,7 @@ const FileChaptersEditor = forwardRef<
             fileDurationMs={(file.audiobook_duration_seconds ?? 0) * 1000}
             hasChanges={hasChanges}
             initialAsin={audibleAsin}
-            onApply={handleApplyAudnexus}
+            onApply={handleApplyChapters}
             onOpenChange={setIsFetchDialogOpen}
             open={isFetchDialogOpen}
           />
@@ -817,7 +824,7 @@ const FileChaptersEditor = forwardRef<
             fileDurationMs={(file.audiobook_duration_seconds ?? 0) * 1000}
             hasChanges={hasChanges}
             initialAsin={audibleAsin}
-            onApply={handleApplyAudnexus}
+            onApply={handleApplyChapters}
             onOpenChange={setIsFetchDialogOpen}
             open={isFetchDialogOpen}
           />

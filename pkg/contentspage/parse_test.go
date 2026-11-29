@@ -1,0 +1,225 @@
+package contentspage
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+)
+
+func number(n int) *int { return &n }
+
+func TestParse(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		pages [][]string
+		want  []Row
+	}{
+		{
+			name:  "leader dots, spaced dots, middle dots, and underscores",
+			pages: [][]string{{"The Storm ........ 4", "Ashes . . . . . 12", "Smoke · · · 20", "Fire ____ 31", "Embers…………42"}},
+			want: []Row{
+				{Title: "The Storm", PrintedPage: "4", Number: number(4)},
+				{Title: "Ashes", PrintedPage: "12", Number: number(12)},
+				{Title: "Smoke", PrintedPage: "20", Number: number(20)},
+				{Title: "Fire", PrintedPage: "31", Number: number(31)},
+				{Title: "Embers", PrintedPage: "42", Number: number(42)},
+			},
+		},
+		{
+			name:  "leader dots before a page mark it as the page",
+			pages: [][]string{{"A New Day .... 4", "Preface .... IV", "Chapter .... 12", "A New Day 20"}},
+			want: []Row{
+				{Title: "A New Day", PrintedPage: "4", Number: number(4)},
+				{Title: "Preface", PrintedPage: "IV", Roman: true},
+				{Title: "Chapter", PrintedPage: "12", Number: number(12)},
+				{Title: "A New Day", PrintedPage: "20", Number: number(20)},
+			},
+		},
+		{
+			name:  "page prefixes",
+			pages: [][]string{{"The Storm p. 4", "Ashes pg 12", "Smoke page 20", "Fire p.31", "Embers Pg. 42"}},
+			want: []Row{
+				{Title: "The Storm", PrintedPage: "4", Number: number(4)},
+				{Title: "Ashes", PrintedPage: "12", Number: number(12)},
+				{Title: "Smoke", PrintedPage: "20", Number: number(20)},
+				{Title: "Fire", PrintedPage: "31", Number: number(31)},
+				{Title: "Embers", PrintedPage: "42", Number: number(42)},
+			},
+		},
+		{
+			name:  "a page on the next line",
+			pages: [][]string{{"The Storm", "4", "Ashes", "12"}},
+			want: []Row{
+				{Title: "The Storm", PrintedPage: "4", Number: number(4)},
+				{Title: "Ashes", PrintedPage: "12", Number: number(12)},
+			},
+		},
+		{
+			name:  "Chapter 1 above its title",
+			pages: [][]string{{"Chapter 1", "The Storm 4", "Chapter 2", "Ashes 12"}},
+			want: []Row{
+				{Title: "Chapter 1 The Storm", PrintedPage: "4", Number: number(4)},
+				{Title: "Chapter 2 Ashes", PrintedPage: "12", Number: number(12)},
+			},
+		},
+		{
+			name:  "numbering in titles is kept",
+			pages: [][]string{{"1. The Storm 4", "#2 Ashes 12", "Chapter 3: Smoke 20"}},
+			want: []Row{
+				{Title: "1. The Storm", PrintedPage: "4", Number: number(4)},
+				{Title: "#2 Ashes", PrintedPage: "12", Number: number(12)},
+				{Title: "Chapter 3: Smoke", PrintedPage: "20", Number: number(20)},
+			},
+		},
+		{
+			name:  "part headings",
+			pages: [][]string{{"Part One", "The Storm 4", "Part 2: After", "Ashes 12", "Book III", "Smoke 20", "Part Four 30", "Fire 31"}},
+			want: []Row{
+				{Title: "Part One", NoPage: true},
+				{Title: "The Storm", PrintedPage: "4", Number: number(4)},
+				{Title: "Part 2: After", NoPage: true},
+				{Title: "Ashes", PrintedPage: "12", Number: number(12)},
+				{Title: "Book III", NoPage: true},
+				{Title: "Smoke", PrintedPage: "20", Number: number(20)},
+				{Title: "Part Four", PrintedPage: "30", Number: number(30)},
+				{Title: "Fire", PrintedPage: "31", Number: number(31)},
+			},
+		},
+		{
+			name:  "Roman numerals",
+			pages: [][]string{{"Foreword vii", "Preface", "xii", "The Storm 1", "Malcolm X", "Ashes 12"}},
+			want: []Row{
+				{Title: "Foreword", PrintedPage: "vii", Roman: true},
+				{Title: "Preface", PrintedPage: "xii", Roman: true},
+				{Title: "The Storm", PrintedPage: "1", Number: number(1)},
+				{Title: "Malcolm X Ashes", PrintedPage: "12", Number: number(12)},
+			},
+		},
+		{
+			name:  "a title ending in a Roman numeral with its page on the next line",
+			pages: [][]string{{"WHO AM I", "45", "Preface iv"}},
+			want: []Row{
+				{Title: "WHO AM I", TitleCase: "Who Am I", PrintedPage: "45", Number: number(45)},
+				{Title: "Preface", PrintedPage: "iv", Roman: true},
+			},
+		},
+		{
+			name:  "look-alike digits",
+			pages: [][]string{{"The Storm 4", "Ashes 2l", "Smoke 3O", "Fire 4S", "Embers I02"}},
+			want: []Row{
+				{Title: "The Storm", PrintedPage: "4", Number: number(4)},
+				{Title: "Ashes", PrintedPage: "2l", Number: number(21), Corrected: true},
+				{Title: "Smoke", PrintedPage: "3O", Number: number(30), Corrected: true},
+				{Title: "Fire", PrintedPage: "4S", Number: number(45), Corrected: true},
+				{Title: "Embers", PrintedPage: "I02", Number: number(102), Corrected: true},
+			},
+		},
+		{
+			name:  "look-alikes only in the page token",
+			pages: [][]string{{"SOS 4", "Lost 12"}},
+			want: []Row{
+				{Title: "SOS", PrintedPage: "4", Number: number(4), TitleCase: "Sos"},
+				{Title: "Lost", PrintedPage: "12", Number: number(12)},
+			},
+		},
+		{
+			name:  "going backward",
+			pages: [][]string{{"The Storm 4", "Ashes 21", "Smoke 12", "Fire 31"}},
+			want: []Row{
+				{Title: "The Storm", PrintedPage: "4", Number: number(4)},
+				{Title: "Ashes", PrintedPage: "21", Number: number(21)},
+				{Title: "Smoke", PrintedPage: "12", Number: number(12), GoesBackward: true},
+				{Title: "Fire", PrintedPage: "31", Number: number(31)},
+			},
+		},
+		{
+			name:  "title case",
+			pages: [][]string{{"THE STORM OF THE CENTURY 4", "CHAPTER IV: A TALE OF TWO CITIES 12", "DON'T LOOK BACK 20", "SELF-MADE MAN 31", "The Storm in a TEACUP 42", "1984 50", "第一章 60"}},
+			want: []Row{
+				{Title: "THE STORM OF THE CENTURY", TitleCase: "The Storm of the Century", PrintedPage: "4", Number: number(4)},
+				{Title: "CHAPTER IV: A TALE OF TWO CITIES", TitleCase: "Chapter IV: A Tale of Two Cities", PrintedPage: "12", Number: number(12)},
+				{Title: "DON'T LOOK BACK", TitleCase: "Don't Look Back", PrintedPage: "20", Number: number(20)},
+				{Title: "SELF-MADE MAN", TitleCase: "Self-Made Man", PrintedPage: "31", Number: number(31)},
+				{Title: "The Storm in a TEACUP", PrintedPage: "42", Number: number(42)},
+				{Title: "1984", PrintedPage: "50", Number: number(50)},
+				{Title: "第一章", PrintedPage: "60", Number: number(60)},
+			},
+		},
+		{
+			name:  "a title wrapping across two pages",
+			pages: [][]string{{"The Storm 4", "A Very Long Title That"}, {"Wraps Onto the Next One 12", "Ashes 20"}},
+			want: []Row{
+				{Title: "The Storm", PrintedPage: "4", Number: number(4)},
+				{Title: "A Very Long Title That Wraps Onto the Next One", PrintedPage: "12", Number: number(12)},
+				{Title: "Ashes", PrintedPage: "20", Number: number(20)},
+			},
+		},
+		{
+			name:  "the contents heading and a stray page number are left out",
+			pages: [][]string{{"CONTENTS", "The Storm 4", "Ashes 12", "v"}},
+			want: []Row{
+				{Title: "The Storm", PrintedPage: "4", Number: number(4)},
+				{Title: "Ashes", PrintedPage: "12", Number: number(12)},
+			},
+		},
+		{
+			name:  "lines with no page at the end",
+			pages: [][]string{{"The Storm 4", "Afterword"}},
+			want: []Row{
+				{Title: "The Storm", PrintedPage: "4", Number: number(4)},
+				{Title: "Afterword", NoPage: true},
+			},
+		},
+		{
+			name:  "nothing read",
+			pages: [][]string{{}},
+			want:  []Row{},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tt.want, Parse(tt.pages))
+		})
+	}
+}
+
+func TestStartingOffset(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name             string
+		rows             []Row
+		lastContentsPage int
+		want             int
+	}{
+		{
+			name:             "the first numbered row lands right after the Contents page",
+			rows:             []Row{{Title: "Part One", NoPage: true}, {Title: "Foreword", Roman: true}, {Title: "The Storm", Number: number(1)}, {Title: "Ashes", Number: number(12)}},
+			lastContentsPage: 4,
+			want:             4,
+		},
+		{
+			name:             "front matter counted in the printed pages",
+			rows:             []Row{{Title: "The Storm", Number: number(9)}},
+			lastContentsPage: 2,
+			want:             -6,
+		},
+		{
+			name:             "no numbered rows",
+			rows:             []Row{},
+			lastContentsPage: 2,
+			want:             2,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tt.want, StartingOffset(tt.rows, tt.lastContentsPage))
+		})
+	}
+}

@@ -16,8 +16,12 @@ const editor = vi.hoisted(() => ({
   save: vi.fn(),
 }));
 
+// The From contents page dialog builds page URLs, which read the auth state.
+vi.mock("@/hooks/useAuth", () => import("@/testing/auth"));
+
 vi.mock("@/hooks/queries/chapters", () => ({
   useFileChapters: () => ({ data: editor.chapters }),
+  useParseContentsPages: () => ({ mutateAsync: vi.fn() }),
 }));
 
 // The real editor is covered by FileChaptersEditor.test.tsx; this stand-in
@@ -138,9 +142,49 @@ describe("FileChaptersSection", () => {
     expect(container).toBeEmptyDOMElement();
   });
 
+  it("offers From contents page for CBZ and PDF Files only", () => {
+    const { unmount } = renderSection({
+      file: file({ file_type: "cbz", page_count: 10 }),
+    });
+    expect(
+      screen.getByRole("button", { name: "From contents page" }),
+    ).toBeInTheDocument();
+    unmount();
+
+    renderSection({ file: file({ file_type: "pdf", page_count: 10 }) });
+    expect(
+      screen.getByRole("button", { name: "From contents page" }),
+    ).toBeInTheDocument();
+  });
+
+  it("leaves From contents page out for a CBZ whose pages aren't counted", () => {
+    renderSection({ file: file({ file_type: "cbz" }) });
+    expect(
+      screen.queryByRole("button", { name: "From contents page" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("leaves From contents page out for an M4B or EPUB", () => {
+    const { unmount } = renderSection();
+    expect(
+      screen.queryByRole("button", { name: "From contents page" }),
+    ).not.toBeInTheDocument();
+    unmount();
+
+    renderSection({ file: file({ file_type: "epub" }) });
+    expect(
+      screen.queryByRole("button", { name: "From contents page" }),
+    ).not.toBeInTheDocument();
+  });
+
   it("shows no actions to a role that cannot edit", () => {
     renderSection({ canEdit: false });
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
 
+    renderSection({
+      canEdit: false,
+      file: file({ file_type: "cbz", page_count: 10 }),
+    });
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
   });
 });

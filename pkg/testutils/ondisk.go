@@ -20,6 +20,8 @@ import (
 // pageSpec is the pages a CBZ written for withFileOnDisk has.
 type pageSpec struct {
 	count, width, height int
+	// images replace solid pages, by 0-indexed page.
+	images map[int][]byte
 }
 
 // epubSpec is the kind of EPUB written for withFileOnDisk.
@@ -82,7 +84,7 @@ func writeMinimalMOBI(path, title string) error {
 var pageShades = []uint8{80, 120, 160, 200}
 
 // writeMinimalCBZ writes a CBZ of solid PNG pages, each a different shade so
-// a screenshot shows where one page ends.
+// a screenshot shows where one page ends, except the pages given as images.
 func writeMinimalCBZ(path string, pages pageSpec) (err error) {
 	out, err := os.Create(path) //nolint:gosec // test-mode fixture, read by the server
 	if err != nil {
@@ -98,6 +100,12 @@ func writeMinimalCBZ(path string, pages pageSpec) (err error) {
 		w, err := archive.Create(fmt.Sprintf("page%03d.png", i+1))
 		if err != nil {
 			return errors.WithStack(err)
+		}
+		if given, ok := pages.images[i]; ok {
+			if _, err := w.Write(given); err != nil {
+				return errors.WithStack(err)
+			}
+			continue
 		}
 		img := image.NewGray(image.Rect(0, 0, pages.width, pages.height))
 		shade := pageShades[i%len(pageShades)]

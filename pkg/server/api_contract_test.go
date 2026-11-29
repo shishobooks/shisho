@@ -117,6 +117,10 @@ func TestAPIContract_StatusCodes(t *testing.T) {
 	cbzPath := testgen.GenerateCBZ(t, fileBook.Filepath, "comic.cbz", testgen.CBZOptions{Title: "Comic"})
 	cbzFile := &models.File{LibraryID: f.lib.ID, BookID: fileBook.ID, FileType: models.FileTypeCBZ, FileRole: models.FileRoleMain, Filepath: cbzPath, FilesizeBytes: 1}
 	f.insert(cbzFile)
+	countedPages := 5
+	countedCBZPath := testgen.GenerateCBZ(t, fileBook.Filepath, "counted.cbz", testgen.CBZOptions{Title: "Counted"})
+	countedCBZFile := &models.File{LibraryID: f.lib.ID, BookID: fileBook.ID, FileType: models.FileTypeCBZ, FileRole: models.FileRoleMain, Filepath: countedCBZPath, FilesizeBytes: 1, PageCount: &countedPages}
+	f.insert(countedCBZFile)
 	var kindle struct {
 		ID string `json:"id"`
 	}
@@ -198,6 +202,30 @@ func TestAPIContract_StatusCodes(t *testing.T) {
 			method: http.MethodPost, path: fmt.Sprintf("/api/reading/files/%d/bookmarks", emptyEPUBFile.ID),
 			body:   `{"seconds":83}`,
 			status: http.StatusUnprocessableEntity, code: "invalid_state", message: "Only audiobooks have bookmarks.",
+		},
+		{
+			name:   "reading the Contents page of an ebook",
+			method: http.MethodPost, path: fmt.Sprintf("/api/books/files/%d/chapters/from-contents-pages", emptyEPUBFile.ID),
+			body:   `{"pages":[{"page":0,"lines":[]}]}`,
+			status: http.StatusUnprocessableEntity, code: "invalid_state", message: "Only CBZ and PDF files have Contents pages.",
+		},
+		{
+			name:   "reading the Contents page of a CBZ whose pages aren't counted",
+			method: http.MethodPost, path: fmt.Sprintf("/api/books/files/%d/chapters/from-contents-pages", cbzFile.ID),
+			body:   `{"pages":[{"page":0,"lines":[]}]}`,
+			status: http.StatusUnprocessableEntity, code: "invalid_state", message: "This file's pages haven't been counted.",
+		},
+		{
+			name:   "reading a Contents page past a CBZ's last page",
+			method: http.MethodPost, path: fmt.Sprintf("/api/books/files/%d/chapters/from-contents-pages", countedCBZFile.ID),
+			body:   `{"pages":[{"page":5,"lines":[]}]}`,
+			status: http.StatusUnprocessableEntity, code: "validation_error", message: "A Contents page is past the file's last page.",
+		},
+		{
+			name:   "reading Contents pages that aren't consecutive",
+			method: http.MethodPost, path: fmt.Sprintf("/api/books/files/%d/chapters/from-contents-pages", countedCBZFile.ID),
+			body:   `{"pages":[{"page":1,"lines":[]},{"page":3,"lines":[]}]}`,
+			status: http.StatusUnprocessableEntity, code: "validation_error", message: "Contents pages must be consecutive and in the file's order.",
 		},
 		{
 			name:   "editing a bookmark that doesn't exist",

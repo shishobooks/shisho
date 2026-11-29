@@ -19,4 +19,6 @@ func RegisterRoutes(g *echo.Group, db *bun.DB, authMiddleware *auth.Middleware, 
 
 	g.GET("/files/:id/chapters", h.list)
 	g.PUT("/files/:id/chapters", h.replace, authMiddleware.RequirePermission(models.ResourceBooks, models.OperationWrite))
+	// Read-only, but it needs the permission saving the rows it returns does.
+	g.POST("/files/:id/chapters/from-contents-pages", h.parseContentsPages, authMiddleware.RequirePermission(models.ResourceBooks, models.OperationWrite))
 }

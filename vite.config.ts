@@ -1,5 +1,6 @@
 import { createHash } from "crypto";
 import fs from "fs";
+import { createRequire } from "module";
 import path from "path";
 
 import tailwindcss from "@tailwindcss/vite";
@@ -35,6 +36,73 @@ const buildId = (): Plugin => ({
         },
       ];
     },
+  },
+});
+
+const require = createRequire(import.meta.url);
+const tesseractRoot = path.dirname(
+  require.resolve("tesseract.js/package.json"),
+);
+
+// Text recognition for chapters from a Contents page loads tesseract.js's
+// worker, a WASM core, and the English model from Shisho itself, never a
+// CDN, so a server with no internet access can read pages (ADR 0030). They
+// sit under assets/, which the Go server caches as immutable, in a folder
+// named for a hash of their contents, so updating any of the three packages
+// changes the URL. Only the LSTM cores are kept, since the model is LSTM
+// only; app/libraries/textRecognition.ts picks the SIMD one when the browser
+// has SIMD.
+const tesseractFiles: Record<string, string> = {
+  "worker.min.js": path.join(tesseractRoot, "dist/worker.min.js"),
+  "tesseract-core-lstm.wasm.js": require.resolve(
+    "tesseract.js-core/tesseract-core-lstm.wasm.js",
+    { paths: [tesseractRoot] },
+  ),
+  "tesseract-core-simd-lstm.wasm.js": require.resolve(
+    "tesseract.js-core/tesseract-core-simd-lstm.wasm.js",
+    { paths: [tesseractRoot] },
+  ),
+  "eng.traineddata.gz": path.join(
+    path.dirname(require.resolve("@tesseract.js-data/eng/package.json")),
+    "4.0.0_best_int/eng.traineddata.gz",
+  ),
+};
+const tesseractHash = createHash("sha256");
+for (const [name, file] of Object.entries(tesseractFiles)) {
+  tesseractHash.update(name).update(fs.readFileSync(file));
+}
+const TESSERACT_ASSETS = `assets/tesseract-${tesseractHash.digest("hex").slice(0, 12)}`;
+
+/**
+ * Serves the text recognition files at TESSERACT_ASSETS in development and
+ * writes them there in a build. The model goes out as plain bytes, never
+ * with a gzip Content-Encoding: tesseract.js unzips it itself.
+ */
+const tesseractAssets = (): Plugin => ({
+  name: "shisho-tesseract-assets",
+  configureServer(server) {
+    server.middlewares.use((req, res, next) => {
+      const prefix = `/${TESSERACT_ASSETS}/`;
+      const url = req.url?.split("?")[0] ?? "";
+      const file = url.startsWith(prefix)
+        ? tesseractFiles[url.slice(prefix.length)]
+        : undefined;
+      if (!file) return next();
+      res.setHeader(
+        "Content-Type",
+        file.endsWith(".js") ? "text/javascript" : "application/octet-stream",
+      );
+      fs.createReadStream(file).pipe(res);
+    });
+  },
+  generateBundle() {
+    for (const [name, file] of Object.entries(tesseractFiles)) {
+      this.emitFile({
+        type: "asset",
+        fileName: `${TESSERACT_ASSETS}/${name}`,
+        source: fs.readFileSync(file),
+      });
+    }
   },
 });
 
@@ -156,8 +224,9 @@ export default defineConfig({
     assetsInlineLimit: (file) => (file.endsWith(".woff2") ? false : undefined),
   },
   clearScreen: false,
-  plugins: [react(), tailwindcss(), buildId()],
+  plugins: [react(), tailwindcss(), buildId(), tesseractAssets()],
   define: {
     __APP_VERSION__: JSON.stringify(appVersion),
+    __TESSERACT_ASSETS__: JSON.stringify(`/${TESSERACT_ASSETS}`),
   },
 });

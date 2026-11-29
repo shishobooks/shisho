@@ -1,0 +1,167 @@
+import { describe, expect, it } from "vitest";
+
+import type { ContentsPageRow, ParseContentsPagesResponse } from "@/types";
+
+import {
+  addRow,
+  editPrintedPage,
+  fromResponse,
+  mergeResponse,
+  moveAll,
+  pickStartPage,
+  rowProblem,
+  toChapters,
+} from "./contentsPageRows";
+
+const row = (
+  title: string,
+  printed: number | null,
+  start: number | null,
+  extra: Partial<ContentsPageRow> = {},
+): ContentsPageRow => ({
+  title,
+  printed_page: printed === null ? undefined : String(printed),
+  printed_page_number: printed ?? undefined,
+  start_page: start ?? undefined,
+  checked: printed !== null,
+  flags: [],
+  ...extra,
+});
+
+const response = (
+  rows: ContentsPageRow[],
+  offset = 2,
+): ParseContentsPagesResponse => ({
+  pages: [{ page: 1, source: "client" }],
+  rows,
+  page_offset: offset,
+  page_offset_source: "after_contents_pages",
+});
+
+const starts = (state: ReturnType<typeof fromResponse>) =>
+  state.rows.map((r) => r.startPage);
+
+describe("contentsPageRows", () => {
+  const base = response([
+    row("Part One", null, null, { flags: ["no_page"] }),
+    row("The Storm", 1, 3),
+    row("Ashes", 10, 12),
+    row("Smoke", 20, 22),
+  ]);
+
+  it("moves every row with the offset control", () => {
+    const state = moveAll(fromResponse(base), 3);
+    expect(state.offset).toBe(5);
+    expect(starts(state)).toEqual([null, 6, 15, 25]);
+  });
+
+  it("moves every row by the same amount from the first checked row", () => {
+    const state = pickStartPage(fromResponse(base), 1, 5);
+    expect(state.offset).toBe(4);
+    expect(starts(state)).toEqual([null, 5, 14, 24]);
+  });
+
+  it("moves a later row and every row after it", () => {
+    const state = pickStartPage(fromResponse(base), 2, 16);
+    expect(state.offset).toBe(2);
+    expect(starts(state)).toEqual([null, 3, 16, 26]);
+    // A Printed page edited after the move keeps that row's own offset.
+    expect(editPrintedPage(state, 3, "21").rows[3].startPage).toBe(27);
+  });
+
+  it("sets the start page of a row with no Printed page alone", () => {
+    const state = pickStartPage(fromResponse(base), 0, 2);
+    expect(starts(state)).toEqual([2, 3, 12, 22]);
+  });
+
+  it("recomputes the start page from an edited Printed page", () => {
+    const state = editPrintedPage(fromResponse(base), 2, "11");
+    expect(state.rows[2].startPage).toBe(13);
+    expect(state.rows[2].printedPage).toBe("11");
+    expect(editPrintedPage(state, 2, "x").rows[2].startPage).toBeNull();
+  });
+
+  it("adds a checked row at the end", () => {
+    const state = addRow(fromResponse(base));
+    expect(state.rows).toHaveLength(5);
+    expect(state.rows[4]).toMatchObject({
+      checked: true,
+      title: "",
+      printedPage: "",
+      startPage: null,
+    });
+  });
+
+  it("names what keeps a checked row from applying", () => {
+    expect(rowProblem({ checked: true, startPage: 40 }, 40)).toBe("past_end");
+    expect(rowProblem({ checked: true, startPage: -1 }, 40)).toBe(
+      "before_start",
+    );
+    expect(rowProblem({ checked: true, startPage: null }, 40)).toBe(
+      "no_start_page",
+    );
+    expect(rowProblem({ checked: false, startPage: 40 }, 40)).toBeNull();
+    expect(rowProblem({ checked: true, startPage: 39 }, 40)).toBeNull();
+  });
+
+  it("applies the checked rows, title-cased unless kept as printed", () => {
+    const state = fromResponse(
+      response([
+        row("THE STORM", 1, 3, { title_case: "The Storm" }),
+        row("Ashes", 10, 12, { checked: false }),
+      ]),
+    );
+    expect(toChapters(state, false)).toEqual([
+      { title: "The Storm", start_page: 3, children: [] },
+    ]);
+    expect(toChapters(state, true)).toEqual([
+      { title: "THE STORM", start_page: 3, children: [] },
+    ]);
+  });
+
+  // A second Contents page moves the server's offset on by a page.
+  const twoPages = response(
+    [
+      row("Part One", null, null, { flags: ["no_page"] }),
+      row("The Storm", 1, 4),
+      row("Ashes", 10, 13),
+      row("Smoke and Fire", 20, 23),
+      row("Embers", 30, 33),
+    ],
+    3,
+  );
+
+  it("follows the server's offset on the next page until rows are moved", () => {
+    let state = fromResponse(base);
+    state = {
+      ...state,
+      rows: state.rows.map((r, i) => (i === 1 ? { ...r, title: "Storm" } : r)),
+    };
+    state = addRow(state);
+
+    const merged = mergeResponse(state, twoPages);
+    expect(merged.rows.map((r) => r.title)).toEqual([
+      "Part One",
+      "Storm",
+      "Ashes",
+      "Smoke and Fire",
+      "Embers",
+      "",
+    ]);
+    expect(merged.offset).toBe(3);
+    expect(starts(merged)).toEqual([null, 4, 13, 23, 33, null]);
+  });
+
+  it("keeps rows where the user moved them when the next page is added", () => {
+    // The user moves every row on a page, then corrects the drift after
+    // Ashes by two more.
+    let state = moveAll(fromResponse(base), 1);
+    state = pickStartPage(state, 2, 15);
+
+    const merged = mergeResponse(state, twoPages);
+    expect(merged.offset).toBe(3);
+    // Rows the user placed stay put, and the new page's rows continue from
+    // the row before them.
+    expect(starts(merged)).toEqual([null, 4, 15, 25, 35]);
+  });
+});

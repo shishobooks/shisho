@@ -1,6 +1,7 @@
 package testutils
 
 import (
+	"encoding/base64"
 	"net/http"
 	"os"
 	"time"
@@ -203,6 +204,9 @@ type createBookRequest struct {
 	// Its page count is pageCount, 3 by default.
 	PageWidth  int `json:"pageWidth"`
 	PageHeight int `json:"pageHeight"`
+	// Base64 PNGs that replace pages of a CBZ written to disk, by 0-indexed
+	// page, such as a Contents page the test rendered as printed text.
+	CBZPageImages map[int]string `json:"cbzPageImages"`
 	// Filler paragraphs in an EPUB written to disk, for tests that turn pages.
 	EPUBParagraphs int `json:"epubParagraphs"`
 	// Gives an EPUB written to disk a table of contents with one entry per
@@ -262,6 +266,16 @@ func (h *handler) createBook(c echo.Context) error {
 		}
 		if req.PageHeight > 0 {
 			pages.height = req.PageHeight
+		}
+		if len(req.CBZPageImages) > 0 {
+			pages.images = make(map[int][]byte, len(req.CBZPageImages))
+			for page, encoded := range req.CBZPageImages {
+				data, err := base64.StdEncoding.DecodeString(encoded)
+				if err != nil {
+					return errcodes.ValidationError("cbzPageImages must be base64.")
+				}
+				pages.images[page] = data
+			}
 		}
 		base, err := writeFileOnDisk(h.fileRoot, fileType, req.Title, pages, epubSpec{
 			paragraphs:  req.EPUBParagraphs,

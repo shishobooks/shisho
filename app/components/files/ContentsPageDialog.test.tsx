@@ -1,0 +1,519 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router-dom";
+import { Toaster } from "sonner";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import FileChaptersSection from "@/components/files/FileChaptersSection";
+import { API } from "@/libraries/api";
+import type { RecognitionStatus } from "@/libraries/textRecognition";
+import { ALL_PERMISSIONS, setAuth } from "@/testing/auth";
+import type {
+  ChapterInput,
+  ContentsPageLine,
+  ContentsPageRow,
+  File,
+  ParseContentsPagesPayload,
+  ParseContentsPagesResponse,
+} from "@/types";
+
+import ContentsPageDialog from "./ContentsPageDialog";
+
+vi.mock("@/hooks/useAuth", () => import("@/testing/auth"));
+setAuth({ permissions: ALL_PERMISSIONS });
+
+// Recognition is mocked at its boundary: the tests hold each stage open to
+// see what the dialog says, then hand back lines.
+const recognition = vi.hoisted(() => ({ recognizePage: vi.fn() }));
+vi.mock("@/libraries/textRecognition", () => recognition);
+
+const deferred = () => {
+  let resolve: () => void = () => {};
+  const promise = new Promise<void>((r) => (resolve = r));
+  return { promise, resolve };
+};
+
+const LINES: ContentsPageLine[] = [
+  {
+    text: "THE STORM 1",
+    box: { left: 0.1, top: 0.1, right: 0.9, bottom: 0.13 },
+  },
+];
+
+/** Recognition that loads and reads at once. */
+const recognizeAtOnce = () =>
+  recognition.recognizePage.mockImplementation(
+    async (_url: string, onStatus: (s: RecognitionStatus) => void) => {
+      onStatus("reading");
+      return LINES;
+    },
+  );
+
+const row = (
+  title: string,
+  printed: number | null,
+  start: number | null,
+  extra: Partial<ContentsPageRow> = {},
+): ContentsPageRow => ({
+  title,
+  printed_page: printed === null ? undefined : String(printed),
+  printed_page_number: printed ?? undefined,
+  start_page: start ?? undefined,
+  checked: printed !== null,
+  flags: [],
+  ...extra,
+});
+
+// The Contents page is page 3 (index 2), so Printed page 1 starts on page 4.
+const FIRST_PAGE_ROWS = [
+  row("Part One", null, null, { flags: ["no_page"] }),
+  row("THE STORM", 1, 3, { title_case: "The Storm" }),
+  row("Ashes", 10, 12),
+  row("Smoke", 20, 22),
+];
+
+const requests: ParseContentsPagesPayload[] = [];
+
+const mockRoute = () =>
+  vi
+    .spyOn(API, "request")
+    .mockImplementation(
+      async (method: string, path: string, body?: unknown) => {
+        if (method === "POST" && path.endsWith("/from-contents-pages")) {
+          const payload = body as ParseContentsPagesPayload;
+          requests.push(payload);
+          const response: ParseContentsPagesResponse = {
+            pages: payload.pages.map((p) => ({
+              page: p.page,
+              source: "client",
+            })),
+            // Each Contents page added moves the offset on by a page.
+            rows:
+              payload.pages.length > 1
+                ? [
+                    ...FIRST_PAGE_ROWS.map((r) => ({
+                      ...r,
+                      start_page:
+                        r.start_page === undefined
+                          ? undefined
+                          : r.start_page + 1,
+                    })),
+                    row("Embers", 30, 33),
+                  ]
+                : payload.pages[0].lines?.length
+                  ? FIRST_PAGE_ROWS
+                  : [],
+            page_offset: 1 + payload.pages.length,
+            page_offset_source: "after_contents_pages",
+          };
+          return response;
+        }
+        if (method === "GET" && path.endsWith("/chapters")) {
+          return [
+            { id: 1, file_id: 42, title: "Old", start_page: 0, children: [] },
+          ];
+        }
+        throw new Error(`unexpected ${method} ${path}`);
+      },
+    );
+
+const cbz = (overrides: Partial<File> = {}) =>
+  ({
+    id: 42,
+    book_id: 7,
+    library_id: 1,
+    file_type: "cbz",
+    file_role: "main",
+    page_count: 40,
+    updated_at: "2026-01-01T00:00:00Z",
+    ...overrides,
+  }) as File;
+
+const createUser = () =>
+  userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+
+const renderWithClient = (ui: React.ReactElement) =>
+  render(
+    <QueryClientProvider
+      client={
+        new QueryClient({
+          defaultOptions: {
+            queries: { retry: false },
+            mutations: { retry: false },
+          },
+        })
+      }
+    >
+      {ui}
+    </QueryClientProvider>,
+  );
+
+const renderDialog = (props: { file?: File } = {}) => {
+  const onApply = vi.fn<(chapters: ChapterInput[]) => void>();
+  const onOpenChange = vi.fn();
+  renderWithClient(
+    <ContentsPageDialog
+      file={props.file ?? cbz()}
+      hasChanges={false}
+      onApply={onApply}
+      onOpenChange={onOpenChange}
+      open
+    />,
+  );
+  return { onApply, onOpenChange };
+};
+
+const readPageThree = async (user: ReturnType<typeof createUser>) => {
+  await user.click(screen.getByRole("button", { name: "Page 3" }));
+  await user.click(screen.getByRole("button", { name: "Read this page" }));
+  await screen.findByRole("list", { name: "Chapter rows" });
+};
+
+const offset = () =>
+  (screen.getByLabelText("Page offset in pages") as HTMLInputElement).value;
+
+const startLabel = (n: number) =>
+  screen
+    .getByRole("button", { name: new RegExp(`^Row ${n} starts on page`) })
+    .getAttribute("aria-label");
+
+const titleOf = (n: number) =>
+  (screen.getByLabelText(`Title of row ${n}`) as HTMLInputElement).value;
+
+beforeEach(() => {
+  vi.restoreAllMocks();
+  recognition.recognizePage.mockReset();
+  requests.length = 0;
+  mockRoute();
+});
+
+describe("ContentsPageDialog", () => {
+  it("picks a page, confirms it larger, then says it's loading and reading", async () => {
+    const user = createUser();
+    const loaded = deferred();
+    const read = deferred();
+    recognition.recognizePage.mockImplementation(
+      async (_url: string, onStatus: (s: RecognitionStatus) => void) => {
+        onStatus("loading");
+        await loaded.promise;
+        onStatus("reading");
+        await read.promise;
+        return LINES;
+      },
+    );
+    renderDialog();
+
+    await user.click(screen.getByRole("button", { name: "Page 3" }));
+    expect(screen.getByRole("img", { name: "Page 3" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Read this page" }));
+
+    expect(
+      await screen.findByText("Loading text recognition..."),
+    ).toBeInTheDocument();
+    loaded.resolve();
+    expect(await screen.findByText("Reading page 3...")).toBeInTheDocument();
+    read.resolve();
+
+    await screen.findByRole("list", { name: "Chapter rows" });
+    expect(recognition.recognizePage.mock.calls[0][0]).toContain(
+      "/books/files/42/page/2",
+    );
+    expect(requests[0]).toEqual({ pages: [{ page: 2, lines: LINES }] });
+    expect(startLabel(2)).toBe("Row 2 starts on page 4. Pick another");
+    expect(screen.getByText("No page")).toBeInTheDocument();
+    // Each row shows a thumbnail of the page it starts on.
+    const thumbnail = screen
+      .getByRole("button", { name: /^Row 3 starts on page 13/ })
+      .querySelector("img");
+    expect(thumbnail?.getAttribute("src")).toContain("/books/files/42/page/12");
+  });
+
+  it("moves every row with the offset control", async () => {
+    const user = createUser();
+    recognizeAtOnce();
+    renderDialog();
+    await readPageThree(user);
+
+    expect(offset()).toBe("2");
+    await user.click(
+      screen.getByRole("button", { name: "Move every row forward a page" }),
+    );
+
+    expect(offset()).toBe("3");
+    expect(startLabel(2)).toBe("Row 2 starts on page 5. Pick another");
+    expect(startLabel(4)).toBe("Row 4 starts on page 24. Pick another");
+
+    const input = screen.getByLabelText("Page offset in pages");
+    await user.clear(input);
+    await user.type(input, "6");
+    expect(startLabel(2)).toBe("Row 2 starts on page 8. Pick another");
+  });
+
+  it("moves every row from the first checked row, and the rest from a later one", async () => {
+    const user = createUser();
+    recognizeAtOnce();
+    renderDialog();
+    await readPageThree(user);
+
+    await user.click(screen.getByRole("button", { name: /^Row 2 starts on/ }));
+    await user.click(screen.getByRole("button", { name: "Next page" }));
+    await user.click(screen.getByRole("button", { name: "Select Page 5" }));
+
+    expect(offset()).toBe("3");
+    expect(startLabel(2)).toBe("Row 2 starts on page 5. Pick another");
+    expect(startLabel(3)).toBe("Row 3 starts on page 14. Pick another");
+    expect(startLabel(4)).toBe("Row 4 starts on page 24. Pick another");
+
+    await user.click(screen.getByRole("button", { name: /^Row 3 starts on/ }));
+    await user.click(screen.getByRole("button", { name: "Next page" }));
+    await user.click(screen.getByRole("button", { name: "Select Page 15" }));
+
+    expect(offset()).toBe("3");
+    expect(startLabel(2)).toBe("Row 2 starts on page 5. Pick another");
+    expect(startLabel(3)).toBe("Row 3 starts on page 15. Pick another");
+    expect(startLabel(4)).toBe("Row 4 starts on page 25. Pick another");
+  });
+
+  it("recomputes the start page from an edited Printed page", async () => {
+    const user = createUser();
+    recognizeAtOnce();
+    renderDialog();
+    await readPageThree(user);
+
+    const printed = screen.getByLabelText("Printed page of row 3");
+    await user.clear(printed);
+    await user.type(printed, "11");
+
+    expect(startLabel(3)).toBe("Row 3 starts on page 14. Pick another");
+  });
+
+  it("unchecks rows, adds one, and applies the checked rows", async () => {
+    const user = createUser();
+    recognizeAtOnce();
+    const { onApply, onOpenChange } = renderDialog();
+    await readPageThree(user);
+
+    await user.click(screen.getByRole("checkbox", { name: "Include row 4" }));
+    await user.click(screen.getByRole("button", { name: "Add row" }));
+    await user.type(screen.getByLabelText("Title of row 5"), "Embers");
+    await user.type(screen.getByLabelText("Printed page of row 5"), "30");
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+
+    expect(onApply).toHaveBeenCalledWith([
+      { title: "The Storm", start_page: 3, children: [] },
+      { title: "Ashes", start_page: 12, children: [] },
+      { title: "Embers", start_page: 32, children: [] },
+    ]);
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("keeps the original capitalization when asked", async () => {
+    const user = createUser();
+    recognizeAtOnce();
+    const { onApply } = renderDialog();
+    await readPageThree(user);
+
+    expect(titleOf(2)).toBe("The Storm");
+    await user.click(
+      screen.getByRole("checkbox", { name: "Keep original capitalization" }),
+    );
+    expect(titleOf(2)).toBe("THE STORM");
+
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+    expect(onApply.mock.calls[0][0][0].title).toBe("THE STORM");
+  });
+
+  it("reads the next page and adds its rows after the first page's", async () => {
+    const user = createUser();
+    recognizeAtOnce();
+    renderDialog();
+    await readPageThree(user);
+    await user.clear(screen.getByLabelText("Title of row 3"));
+    await user.type(screen.getByLabelText("Title of row 3"), "Ash");
+
+    await user.click(screen.getByRole("button", { name: "Add next page" }));
+
+    await waitFor(() =>
+      expect(screen.getByLabelText("Title of row 5")).toBeInTheDocument(),
+    );
+    expect(recognition.recognizePage.mock.calls[1][0]).toContain(
+      "/books/files/42/page/3",
+    );
+    expect(requests[1]).toEqual({
+      pages: [
+        { page: 2, lines: LINES },
+        { page: 3, lines: LINES },
+      ],
+    });
+    expect(titleOf(3)).toBe("Ash");
+    expect(titleOf(5)).toBe("Embers");
+    // The second Contents page moves every row on a page, kept rows too.
+    expect(offset()).toBe("3");
+    expect(startLabel(2)).toBe("Row 2 starts on page 5. Pick another");
+    expect(startLabel(5)).toBe("Row 5 starts on page 34. Pick another");
+    expect(
+      screen.getByRole("img", { name: "Contents page 4" }),
+    ).toBeInTheDocument();
+  });
+
+  it("opens the empty grid for a File in a language recognition doesn't read", async () => {
+    const user = createUser();
+    const { onApply } = renderDialog({ file: cbz({ language: "ja" }) });
+
+    await user.click(screen.getByRole("button", { name: "Page 3" }));
+    await user.click(screen.getByRole("button", { name: "Use this page" }));
+    await screen.findByRole("list", { name: "Chapter rows" });
+
+    expect(recognition.recognizePage).not.toHaveBeenCalled();
+    expect(requests[0]).toEqual({ pages: [{ page: 2, lines: [] }] });
+    expect(
+      screen.getByText(/Text recognition only reads English/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("img", { name: "Contents page 3" }),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Add row" }));
+    await user.type(screen.getByLabelText("Title of row 1"), "第一章");
+    await user.type(screen.getByLabelText("Printed page of row 1"), "1");
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+    expect(onApply).toHaveBeenCalledWith([
+      { title: "第一章", start_page: 3, children: [] },
+    ]);
+  });
+
+  it("opens the empty grid when recognition finds nothing", async () => {
+    const user = createUser();
+    recognition.recognizePage.mockResolvedValue([]);
+    renderDialog();
+    await readPageThree(user);
+
+    expect(
+      screen.getByText(/No text was found on this page/),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Apply" })).toBeDisabled();
+  });
+
+  it("blocks Apply on a row past the File's last page until it's unchecked", async () => {
+    const user = createUser();
+    recognizeAtOnce();
+    renderDialog();
+    await readPageThree(user);
+
+    const printed = screen.getByLabelText("Printed page of row 4");
+    await user.clear(printed);
+    await user.type(printed, "40");
+
+    expect(screen.getByText("Past the last page")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Apply" })).toBeDisabled();
+
+    await user.click(screen.getByRole("checkbox", { name: "Include row 4" }));
+    expect(screen.getByRole("button", { name: "Apply" })).toBeEnabled();
+  });
+
+  it("warns before applying flagged rows", async () => {
+    const user = createUser();
+    recognizeAtOnce();
+    const { onApply } = renderDialog();
+    await readPageThree(user);
+    await user.click(screen.getByRole("checkbox", { name: "Include row 1" }));
+    await user.click(
+      screen.getByRole("button", { name: /^Pick the start page of row 1/ }),
+    );
+    await user.click(screen.getByRole("button", { name: "Select Page 1" }));
+
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+    expect(onApply).not.toHaveBeenCalled();
+    expect(
+      screen.getByText(/Some checked rows are flagged/),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Apply anyway" }));
+    expect(onApply.mock.calls[0][0][0]).toEqual({
+      title: "Part One",
+      start_page: 0,
+      children: [],
+    });
+  });
+
+  it("applies into the chapter editor as an unsaved change", async () => {
+    const user = createUser();
+    recognizeAtOnce();
+    const request = vi.mocked(API.request);
+    renderWithClient(
+      <MemoryRouter>
+        <FileChaptersSection
+          canEdit
+          file={cbz()}
+          onActionStateChange={vi.fn()}
+        />
+      </MemoryRouter>,
+    );
+
+    await user.click(
+      await screen.findByRole("button", { name: "From contents page" }),
+    );
+    await readPageThree(user);
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+
+    expect(
+      await screen.findByRole("heading", { name: "Editing chapters" }),
+    ).toBeInTheDocument();
+    expect(screen.getByDisplayValue("The Storm")).toBeInTheDocument();
+    expect(screen.getByDisplayValue("Smoke")).toBeInTheDocument();
+    expect(screen.queryByDisplayValue("Old")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+    expect(request.mock.calls.some(([method]) => method === "PUT")).toBe(false);
+
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(await screen.findByText("Old")).toBeInTheDocument();
+  });
+
+  it("shows Demo Mode's refusal once, as the toast", async () => {
+    const user = createUser();
+    recognizeAtOnce();
+    vi.mocked(API.request).mockRestore();
+    vi.stubGlobal("__APP_VERSION__", "test");
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      Response.json(
+        {
+          error: {
+            code: "demo_mode",
+            message: "This action is unavailable in the demo.",
+          },
+        },
+        { status: 403 },
+      ),
+    );
+    renderWithClient(
+      <>
+        <ContentsPageDialog
+          file={cbz()}
+          hasChanges={false}
+          onApply={vi.fn()}
+          onOpenChange={vi.fn()}
+          open
+        />
+        <Toaster />
+      </>,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Page 3" }));
+    await user.click(screen.getByRole("button", { name: "Read this page" }));
+
+    expect(
+      await screen.findByText("This action is unavailable in the demo."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getAllByText("This action is unavailable in the demo."),
+    ).toHaveLength(1);
+    expect(
+      screen.queryByText("Couldn't read the page"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Read this page" }),
+    ).toBeInTheDocument();
+    vi.unstubAllGlobals();
+  });
+});

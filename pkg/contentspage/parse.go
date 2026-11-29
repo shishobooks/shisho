@@ -1,0 +1,330 @@
+package contentspage
+
+import (
+	"regexp"
+	"strconv"
+	"strings"
+	"unicode"
+)
+
+// Row is one chapter row parsed from Contents pages.
+type Row struct {
+	// Title is the title as read, with leader dots and the page removed.
+	Title string
+	// TitleCase is Title in title case when it was printed in capitals, or
+	// empty.
+	TitleCase string
+	// PrintedPage is the Printed page as read, look-alike characters
+	// included, or empty when the row has none.
+	PrintedPage string
+	// Number is the Printed page's number, or nil when it has none or is a
+	// Roman numeral.
+	Number *int
+	// Roman is set when the Printed page is a Roman numeral.
+	Roman bool
+	// NoPage is set when the row has no Printed page, as a part heading.
+	NoPage bool
+	// Corrected is set when look-alike characters in the Printed page were
+	// read as digits, as "2l" for 21.
+	Corrected bool
+	// GoesBackward is set when the Printed page is lower than the one
+	// before it, which is usually a misread.
+	GoesBackward bool
+}
+
+var (
+	// Leader characters between a title and its page. Dots count only in
+	// runs, spaced or not, so "1. The Storm" and "p. 4" keep theirs.
+	leaderChars = regexp.MustCompile(`[·•…‧∙⋅_]+`)
+	leaderDots  = regexp.MustCompile(`(?:\.\s*){2,}`)
+
+	digitsRE    = regexp.MustCompile(`^[0-9]{1,5}$`)
+	lookAlikeRE = regexp.MustCompile(`^[0-9lIOoS]{1,5}$`)
+	romanRE     = regexp.MustCompile(`^(?i:m{0,4}(?:cm|cd|d?c{0,3})(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3}))$`)
+	prefixRE    = regexp.MustCompile(`^(?i:p|pg|page)\.?$`)
+	attachedRE  = regexp.MustCompile(`^(?i:p|pg|page)\.?(\S+)$`)
+
+	partHeadingRE = regexp.MustCompile(`^(?i:part|book|volume|vol\.?|act|section)\s+(?i:\d+|[ivxlcdm]+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)\b`)
+	contentsRE    = regexp.MustCompile(`^(?i:(?:table\s+of\s+)?contents)$`)
+)
+
+// numberingWords name what a number after them counts, as in "Chapter 1",
+// so that number is part of the title rather than its Printed page.
+var numberingWords = map[string]bool{
+	"chapter": true, "chap": true, "ch": true, "part": true, "pt": true, "book": true,
+	"volume": true, "vol": true, "act": true, "section": true, "sec": true, "episode": true,
+	"ep": true, "issue": true, "no": true, "number": true,
+}
+
+// printedPage is a Printed page read from the end of a line.
+type printedPage struct {
+	text      string
+	number    *int
+	roman     bool
+	corrected bool
+}
+
+type parsedLine struct {
+	title string
+	page  *printedPage
+	// whole is the line as a title, for when its last token turns out not
+	// to be its page.
+	whole string
+}
+
+// Parse turns the ordered lines of consecutive Contents pages into rows.
+// The pages are parsed as one run, so a title wrapping from one page onto
+// the next is one row.
+func Parse(pages [][]string) []Row {
+	var lines []parsedLine
+	for _, page := range pages {
+		for _, text := range page {
+			if line, ok := splitLine(text); ok {
+				lines = append(lines, line)
+			}
+		}
+	}
+
+	rows := []Row{}
+	var pending []string
+	title := func(last string) string {
+		return strings.TrimSpace(strings.Join(append(pending, last), " "))
+	}
+	for i, line := range lines {
+		switch {
+		case line.page != nil && line.page.roman && line.title != "" && nextIsPageOnly(lines, i):
+			// A number on the next line is the page, so a Roman numeral
+			// ending this one is part of the title, as in "WHO AM I".
+			pending = append(pending, line.whole)
+		case line.page != nil && line.title == "":
+			// A number alone is the page of the line above it, and a stray
+			// one, such as the Contents page's own number, is left out.
+			if len(pending) > 0 {
+				rows = append(rows, newRow(strings.Join(pending, " "), line.page))
+				pending = nil
+			}
+		case line.page != nil:
+			rows = append(rows, newRow(title(line.title), line.page))
+			pending = nil
+		case partHeadingRE.MatchString(line.title) && !nextIsPageOnly(lines, i):
+			rows = append(rows, newRow(title(line.title), nil))
+			pending = nil
+		default:
+			pending = append(pending, line.title)
+		}
+	}
+	if len(pending) > 0 {
+		rows = append(rows, newRow(strings.Join(pending, " "), nil))
+	}
+
+	var previous *int
+	for i := range rows {
+		if rows[i].Number == nil {
+			continue
+		}
+		if previous != nil && *rows[i].Number < *previous {
+			rows[i].GoesBackward = true
+		}
+		previous = rows[i].Number
+	}
+	return rows
+}
+
+// StartingOffset is the smallest Page offset that puts the first numbered
+// row after the last Contents page (0-indexed), as if a Contents page with
+// no numbered rows listed a chapter on Printed page 1.
+func StartingOffset(rows []Row, lastContentsPage int) int {
+	first := 1
+	for _, row := range rows {
+		if row.Number != nil {
+			first = *row.Number
+			break
+		}
+	}
+	return lastContentsPage + 1 - first
+}
+
+func nextIsPageOnly(lines []parsedLine, i int) bool {
+	return i+1 < len(lines) && lines[i+1].page != nil && lines[i+1].title == ""
+}
+
+func newRow(title string, page *printedPage) Row {
+	row := Row{Title: title, TitleCase: titleCase(title)}
+	if page == nil {
+		row.NoPage = true
+		return row
+	}
+	row.PrintedPage = page.text
+	row.Number = page.number
+	row.Roman = page.roman
+	row.Corrected = page.corrected
+	return row
+}
+
+// isPageOnly reports whether a line is nothing but a Printed page, as each
+// line of a column of page numbers is.
+func isPageOnly(text string) bool {
+	line, ok := splitLine(text)
+	return ok && line.page != nil && line.title == ""
+}
+
+// splitLine splits a line into its title and its Printed page, the last
+// token, with leader dots and a page prefix removed. ok is false for a line
+// with nothing to parse, such as the Contents page's heading.
+func splitLine(text string) (parsedLine, bool) {
+	// Leaders become a token of their own for now: one before the last
+	// token says the last token is the page, whatever the title ends with.
+	text = leaderChars.ReplaceAllString(text, " "+leader+" ")
+	text = leaderDots.ReplaceAllString(text, " "+leader+" ")
+	tokens := strings.Fields(text)
+	words := withoutLeaders(tokens)
+	if len(words) == 0 || contentsRE.MatchString(strings.Join(words, " ")) {
+		return parsedLine{}, false
+	}
+	whole := parsedLine{title: trimTitle(strings.Join(words, " "))}
+	if tokens[len(tokens)-1] == leader {
+		return whole, true
+	}
+
+	last := strings.TrimRight(tokens[len(tokens)-1], ".,;:")
+	rest := tokens[:len(tokens)-1]
+	prefixed := false
+	if m := attachedRE.FindStringSubmatch(last); m != nil && pageToken(m[1], "") != nil {
+		last, prefixed = m[1], true
+	} else if n := len(rest); n > 0 && prefixRE.MatchString(rest[n-1]) {
+		rest, prefixed = rest[:n-1], true
+	}
+	led := len(rest) > 0 && rest[len(rest)-1] == leader
+	rest = withoutLeaders(rest)
+
+	title := trimTitle(strings.Join(rest, " "))
+	if !prefixed && !led && len(rest) > 0 {
+		word := strings.ToLower(strings.TrimRight(rest[len(rest)-1], ".:"))
+		if numberingWords[word] {
+			return whole, true
+		}
+	}
+	titleBefore := title
+	if led {
+		titleBefore = ""
+	}
+	page := pageToken(last, titleBefore)
+	if page == nil {
+		return whole, true
+	}
+	return parsedLine{title: title, page: page, whole: whole.title}, true
+}
+
+// leader stands in for leader dots while a line is split into tokens. It
+// can't appear in text read from a page.
+const leader = "\x00"
+
+func withoutLeaders(tokens []string) []string {
+	kept := make([]string, 0, len(tokens))
+	for _, t := range tokens {
+		if t != leader {
+			kept = append(kept, t)
+		}
+	}
+	return kept
+}
+
+// pageToken reads token as a Printed page, or returns nil. A Roman numeral
+// in capitals after a title with lowercase letters is part of the title, as
+// in "Malcolm X".
+func pageToken(token, title string) *printedPage {
+	switch {
+	case token == "":
+		return nil
+	case digitsRE.MatchString(token):
+		n, err := strconv.Atoi(token)
+		if err != nil {
+			return nil
+		}
+		return &printedPage{text: token, number: &n}
+	case lookAlikeRE.MatchString(token) && strings.ContainsAny(token, "0123456789"):
+		n, err := strconv.Atoi(strings.NewReplacer("l", "1", "I", "1", "O", "0", "o", "0", "S", "5").Replace(token))
+		if err != nil {
+			return nil
+		}
+		return &printedPage{text: token, number: &n, corrected: true}
+	case romanRE.MatchString(token):
+		if token == strings.ToUpper(token) && hasLower(title) {
+			return nil
+		}
+		return &printedPage{text: token, roman: true}
+	}
+	return nil
+}
+
+func trimTitle(title string) string {
+	return strings.TrimSpace(strings.TrimRight(title, " -\u2013\u2014,:"))
+}
+
+func hasLower(s string) bool {
+	for _, r := range s {
+		if unicode.IsLower(r) {
+			return true
+		}
+	}
+	return false
+}
+
+// smallWords stay lowercase in title case, except as the first word.
+var smallWords = map[string]bool{
+	"a": true, "an": true, "the": true, "and": true, "but": true, "or": true, "nor": true,
+	"for": true, "so": true, "yet": true, "as": true, "at": true, "by": true, "in": true,
+	"of": true, "off": true, "on": true, "per": true, "to": true, "up": true, "via": true, "vs": true,
+}
+
+// titleCase returns title in title case when it has Latin letters and no
+// lowercase ones, or "". Short words after the first stay lowercase, and
+// Roman numerals stay in capitals. A word after a colon or dash starts a
+// subtitle, so it is capitalized like the first.
+func titleCase(title string) string {
+	if hasLower(title) || !hasLatin(title) {
+		return ""
+	}
+	words := strings.Fields(title)
+	first := true
+	for i, word := range words {
+		letters := strings.TrimFunc(word, func(r rune) bool { return !unicode.IsLetter(r) })
+		lower := strings.ToLower(word)
+		switch {
+		case letters != "" && romanRE.MatchString(letters):
+			// Roman numerals keep their capitals.
+		case !first && smallWords[strings.ToLower(letters)]:
+			words[i] = lower
+		default:
+			words[i] = capitalizeParts(lower)
+		}
+		first = (first && letters == "") || strings.HasSuffix(word, ":") || word == "-" || word == "\u2013" || word == "\u2014"
+	}
+	return strings.Join(words, " ")
+}
+
+// capitalizeParts capitalizes the first letter of a word and of each part
+// after a hyphen, as in "Self-Made".
+func capitalizeParts(word string) string {
+	runes := []rune(word)
+	capitalize := true
+	for i, r := range runes {
+		if capitalize && unicode.IsLetter(r) {
+			runes[i] = unicode.ToUpper(r)
+			capitalize = false
+		}
+		if r == '-' {
+			capitalize = true
+		}
+	}
+	return string(runes)
+}
+
+func hasLatin(s string) bool {
+	for _, r := range s {
+		if unicode.Is(unicode.Latin, r) {
+			return true
+		}
+	}
+	return false
+}
