@@ -96,22 +96,40 @@ type PluginReport struct {
 	Installed      bool           `json:"installed"`
 	Restart        bool           `json:"restart"`
 	PromptedUpdate string         `json:"prompted_update"`
+	// Prompted is the question left asking after a command in the file
+	// browser.
+	Prompted string `json:"prompted"`
 	// Asked is the question plugin-signin answered about sending history.
 	Asked string `json:"asked"`
 	// Journal is how many positions wait for a server to acknowledge them,
 	// and Problems what Sync now reported.
 	Journal int `json:"journal"`
-	// WifiTurnedOn and WifiLeftOn say, after plugin-sleep, whether going to
-	// sleep turned Wi-Fi on and whether Wi-Fi was still on afterwards.
+	// WifiTurnedOn and WifiLeftOn say, after a plugin command, whether
+	// anything turned Wi-Fi on and whether Wi-Fi was still on afterwards.
+	// Reconnects is how often KOReader's background reconnect was started,
+	// and WifiWasOn is KOReader's note of whether Wi-Fi was on, which it
+	// uses to turn Wi-Fi back on at wake.
 	WifiTurnedOn bool `json:"wifi_turned_on"`
 	WifiLeftOn   bool `json:"wifi_left_on"`
+	Reconnects   int  `json:"reconnects"`
+	WifiWasOn    bool `json:"wifi_was_on"`
+	// TurnOffs is how often Wi-Fi was turned off, by anything.
+	TurnOffs int `json:"turn_offs"`
+	// CheckedForUpdate says whether the command checked for a plugin update.
+	CheckedForUpdate bool `json:"checked_for_update"`
+	// Syncs is how many syncs ran during the command itself, after any at
+	// launch.
+	Syncs int `json:"syncs"`
+	// GestureTitle is the title KOReader's gesture actions list Shisho's
+	// Sync now under.
+	GestureTitle string `json:"gesture_title"`
 	// AlarmsArmed and AlarmsAfter are the wake-up alarms set, in Unix
 	// seconds, after plugin-daily put the device to sleep, and after the
 	// first went off.
 	AlarmsArmed []int64 `json:"alarms_armed"`
 	AlarmsAfter []int64 `json:"alarms_after"`
-	// LeftOnScreen is the text of a message plugin-daily left on top of the
-	// sleep screen, if any.
+	// LeftOnScreen is the text of a message plugin-sleep or plugin-daily left
+	// on top of the sleep screen, if any.
 	LeftOnScreen string   `json:"left_on_screen"`
 	Problems     []string `json:"problems"`
 	// Redrawn is how often a plugin command told the file browser to redraw,
@@ -246,9 +264,38 @@ type Args struct {
 	// minute. Unset, it's half a day from now, so daily sync's timer never
 	// comes due while a scenario runs, whatever the hour.
 	DailyAt time.Time
-	// WifiFails makes connecting fail, as with a router that's off, for
-	// plugin-daily.
-	WifiFails bool
+	// WifiFails makes connecting fail, as with a router that's off.
+	// ReconnectFails makes only KOReader's background reconnect fail, as on a
+	// Kobo whose only saved network was added in KOReader, which the Kobo's
+	// own reconnect doesn't know.
+	WifiFails      bool
+	ReconnectFails bool
+	// NoWifiRestore makes the device one without KOReader's background
+	// reconnect, which only Kobo, Kindle, and Cervantes have, and NotSeamless
+	// one that can't turn Wi-Fi on without the person, as Android opens its
+	// system settings. Missing removes those functions from KOReader's
+	// network manager, as a future KOReader might.
+	NoWifiRestore bool
+	NotSeamless   bool
+	Missing       []string
+	// KOReaderReconnecting starts KOReader's own reconnect at wake, as its
+	// Restore Wi-Fi connection on resume does, just before plugin-tap taps.
+	KOReaderReconnecting bool
+	// WifiWasOn sets KOReader's note that Wi-Fi was on before the command,
+	// and RadioOn starts with Wi-Fi on but connected to nothing.
+	WifiWasOn bool
+	RadioOn   bool
+	// Awake runs plugin-sleep and plugin-daily with the device still awake,
+	// not behind the sleep screen.
+	Awake bool
+	// Tap is what plugin-tap taps: "Sync now", "Check for plugin update",
+	// "Sign in" (with Code), or "Sign in with password" (with Username and
+	// Password). Gesture runs Sync now as KOReader's gesture action, in
+	// plugin-tap and plugin-open. Twice taps it again at once, before Wi-Fi
+	// is up. Confirm answers a question the tap asks.
+	Tap     string
+	Gesture bool
+	Twice   bool
 	// ToggleEnabled taps Enabled under the first server in plugin-menu.
 	ToggleEnabled bool
 	// SendHistory taps Send reading history under the first server in
@@ -266,10 +313,9 @@ type Args struct {
 	// starts.
 	HomeDir     string
 	DownloadDir string
-	// WifiPrompt leaves KOReader asking before it turns Wi-Fi on, its
-	// default, for plugin-sleep and plugin-daily, which otherwise set it to
-	// turn Wi-Fi on by itself.
-	WifiPrompt bool
+	// TurnOn sets KOReader's Settings > Network > Action when Wi-Fi is off to
+	// Turn on. Unset, KOReader asks, its default.
+	TurnOn bool
 	// History answers plugin-signin's question whether to send reading
 	// history: "send" or "skip". Unanswered, it stays asking.
 	History string
@@ -355,8 +401,41 @@ func (h *Harness) Run(ctx context.Context, a Args) (*Result, error) {
 	if a.StatisticsOff {
 		payload["statistics_off"] = true
 	}
-	if a.WifiPrompt {
-		payload["wifi_prompt"] = true
+	if a.TurnOn {
+		payload["turn_on"] = true
+	}
+	if a.ReconnectFails {
+		payload["reconnect_fails"] = true
+	}
+	if a.NoWifiRestore {
+		payload["no_wifi_restore"] = true
+	}
+	if a.NotSeamless {
+		payload["not_seamless"] = true
+	}
+	if len(a.Missing) > 0 {
+		payload["missing"] = a.Missing
+	}
+	if a.KOReaderReconnecting {
+		payload["koreader_reconnecting"] = true
+	}
+	if a.WifiWasOn {
+		payload["wifi_was_on"] = true
+	}
+	if a.Awake {
+		payload["awake"] = true
+	}
+	if a.Tap != "" {
+		payload["tap"] = a.Tap
+	}
+	if a.Gesture {
+		payload["gesture"] = true
+	}
+	if a.Twice {
+		payload["twice"] = true
+	}
+	if a.RadioOn {
+		payload["radio_on"] = true
 	}
 	if a.Turns > 0 {
 		payload["turns"] = a.Turns

@@ -1,0 +1,122 @@
+--[[--
+How the plugin gets online (ADR 0029), from plain facts about the device and
+KOReader's network manager. No UI: main.lua gathers the facts and carries out
+what this decides, so no sync code calls the network manager itself.
+
+There are three contexts: "away", a sync while the person is away and the
+device awake; "asleep", a sync behind the sleep screen, which must finish
+before the device sleeps; and "tapped", something the person tapped that
+needs the network. The facts are { context, online (connected and reaching
+the internet), restore (the device has KOReader's background reconnect:
+Kobo, Kindle, Cervantes), reconnect (restore, and the network manager has
+every function the reconnect needs), seamless (Wi-Fi turns on without the
+person, unlike Android's system settings), turn_on (KOReader's Action when
+Wi-Fi is off is Turn on), koreader_reconnecting (KOReader's own reconnect at
+wake is under way), can_block (KOReader's blocking wait exists), can_turn_on
+(KOReader's direct turn-on exists) }.
+]]
+local Wifi = {}
+
+-- RECONNECT_TIMEOUT is how many seconds the background reconnect gets before
+-- the plugin falls back. KOReader's own check waits up to 45 seconds and
+-- reports no failure. A Kobo's reconnect waits up to 15 seconds for its
+-- network before asking for an address, so this leaves room for both.
+Wifi.RECONNECT_TIMEOUT = 30
+
+-- WAIT_POLLS is how many times, a second apart, the plugin looks for the
+-- connection KOReader's own reconnect at wake is making, past KOReader's
+-- 45 seconds.
+Wifi.WAIT_POLLS = 60
+
+-- WATCH_EVERY and WATCH_POLLS are how often, and how many times, the plugin
+-- looks whether a connection KOReader is making the usual way failed, which
+-- KOReader reports to no one. That way may first ask, and the person may
+-- take a while to answer.
+Wifi.WATCH_EVERY = 15
+Wifi.WATCH_POLLS = 40
+
+--[[--
+plan is how to get online: "run" on Wi-Fi that's already up; "wait" for
+KOReader's own reconnect at wake; "reconnect" in the background; "block" on
+KOReader's blocking wait, with a second value saying whether Turn on is
+assumed for it; "usual" for KOReader's documented calls, which follow Turn
+on; or nil to stay offline.
+
+Choosing a setting that turns Wi-Fi on, or tapping something that needs the
+network, is the permission to turn it on, but only where KOReader's
+background reconnect lets the plugin do it without getting in the way.
+Elsewhere KOReader's Turn on decides, as it always did, and a sync while away
+never turns Wi-Fi on where that needs the person.
+]]
+function Wifi.plan(facts)
+    if facts.online then return "run" end
+    -- KOReader's own reconnect is left to finish: the blocking wait would
+    -- cancel it and take it over, and another reconnect would collide.
+    if facts.koreader_reconnecting then return "wait" end
+    if facts.context == "asleep" then
+        if not facts.seamless or not facts.can_block then return nil end
+        if facts.restore then return "block", not facts.turn_on end
+        if facts.turn_on then return "block", false end
+        return nil
+    end
+    if facts.context == "tapped" then
+        return facts.reconnect and "reconnect" or "usual"
+    end
+    if not facts.seamless then return nil end
+    if facts.reconnect then return "reconnect" end
+    if facts.turn_on then return "usual" end
+    return nil
+end
+
+--[[--
+fallback is what to do once the background reconnect gave up, as with a
+network saved only in KOReader, which a Kobo's own reconnect doesn't know:
+something tapped goes KOReader's usual way, which may ask; a sync while away
+turns Wi-Fi on directly, with KOReader's Connecting message, or the usual
+way under Turn on when the direct turn-on is missing.
+]]
+function Wifi.fallback(facts)
+    if facts.context == "tapped" then return "usual" end
+    if facts.can_turn_on then return "turn_on" end
+    if facts.turn_on then return "usual" end
+    return nil
+end
+
+-- afterWaitFailed is what to do once KOReader's own reconnect, which the
+-- plugin waited for, gave up: something tapped goes KOReader's usual way,
+-- and a sync while away leaves Wi-Fi to KOReader.
+function Wifi.afterWaitFailed(context)
+    return context == "tapped" and "usual" or nil
+end
+
+-- turnsOffAfter reports whether Wi-Fi goes off once everything waiting on a
+-- connection has run: only Wi-Fi the plugin turned on (owned), that wasn't
+-- already on, for a sync while away. Something tapped, even one that joined
+-- a sync while away, keeps it, as KOReader does.
+function Wifi.turnsOffAfter(opts)
+    return opts.owned and not opts.radio_was_on and not opts.tapped or false
+end
+
+local function offline(facts, overrides)
+    local out = {}
+    for key, value in pairs(facts) do out[key] = value end
+    out.online, out.koreader_reconnecting = false, false
+    for key, value in pairs(overrides or {}) do out[key] = value end
+    return out
+end
+
+-- turnsOnByItself reports whether a sync in facts' context could turn Wi-Fi
+-- on, were it off: whether the plan would.
+function Wifi.turnsOnByItself(facts)
+    return Wifi.plan(offline(facts)) ~= nil
+end
+
+-- note is why a setting that syncs while away can't turn Wi-Fi on, or nil
+-- when it can: "asks" when KOReader's Turn on would let it, "cannot" when
+-- nothing would.
+function Wifi.note(facts)
+    if Wifi.turnsOnByItself(facts) then return nil end
+    return Wifi.plan(offline(facts, { turn_on = true })) and "asks" or "cannot"
+end
+
+return Wifi

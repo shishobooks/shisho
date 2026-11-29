@@ -62,6 +62,8 @@ end
 local UIManager = require("ui/uimanager")
 local shown = {}
 local confirm_box
+-- net is the faked Wi-Fi, once a command fakes it (stubNetwork).
+local net
 local real_show = UIManager.show
 UIManager.show = function(ui, widget, ...)
     if widget and widget.text then
@@ -349,6 +351,17 @@ local function pluginReport(plugin, extra)
     local LuaSettings = require("luasettings")
     local report = extra or {}
     report.redrawn = redrawn
+    if net then
+        report.wifi_turned_on = net.turned_on
+        report.wifi_left_on = net.radio
+        report.turn_offs = net.turn_offs
+        report.reconnects = net.reconnects
+        report.wifi_was_on = G_reader_settings:isTrue("wifi_was_on")
+        report.syncs = net.syncs
+    end
+    local Dispatcher = require("dispatcher")
+    local title = Dispatcher:getNameFromItem("shisho_sync_now")
+    if title ~= "Unknown item" then report.gesture_title = title end
     local state = LuaSettings:open(DataStorage:getSettingsDir() .. "/shisho.lua").data
     report.servers = state.servers or {}
     report.journal = type(state.journal) == "table" and type(state.journal.entries) == "table"
@@ -380,36 +393,115 @@ local function pluginReport(plugin, extra)
     return report, opds.servers or {}
 end
 
+-- stubNetwork fakes a Kobo's Wi-Fi under KOReader's own network manager.
+-- net.radio is whether Wi-Fi is on, and net.online whether it's connected
+-- and reaches the internet, which the caller can change. Only the device's
+-- own parts are faked: KOReader's background reconnect (restoreWifiAsync)
+-- and its direct turn-on (turnOnWifi, which on a Kobo shows "Connected to
+-- network" as it connects) turn Wi-Fi on and connect at once, and
+-- KOReader's connectivity check, beforeWifiAction, goOnlineToRun, and the
+-- rest run as KOReader's code. KOReader's Linux build has no background
+-- reconnect, so the device says it has one, as a Kobo does.
+--
+-- From args: turn_on sets KOReader's Turn on, which otherwise asks, its
+-- default; wifi_fails makes every connection fail, and reconnect_fails only
+-- the background reconnect; no_wifi_restore and not_seamless make the device
+-- one without the background reconnect, or one that needs the person to turn
+-- Wi-Fi on, as Android does; missing removes network manager functions;
+-- wifi_was_on sets KOReader's note that Wi-Fi was on; radio_on starts with
+-- Wi-Fi on but connected to nothing.
+--
+-- Loading NetworkMgr broadcasts NetworkConnected when the machine running
+-- the container is online, so that's dropped until net.listening, and
+-- commands deliver the event themselves until then.
+local function stubNetwork(online)
+    net = {
+        online = online and true or false,
+        radio = (online or args.radio_on) and true or false,
+        turned_on = false, turn_offs = 0, reconnects = 0, syncs = 0, listening = false,
+    }
+    local broadcast = UIManager.broadcastEvent
+    UIManager.broadcastEvent = function(ui, event)
+        if event and event.handler == "onNetworkConnected" and not net.listening then return end
+        if event and event.handler == "onBookMetadataChanged" then redrawn = redrawn + 1 end
+        return broadcast(ui, event)
+    end
+    local Device = require("device")
+    Device.hasWifiToggle = function() return true end
+    Device.hasWifiRestore = function() return not args.no_wifi_restore end
+    Device.hasSeamlessWifiToggle = function() return not args.not_seamless end
+    local NetworkMgr = require("ui/network/manager")
+    local InfoMessage = require("ui/widget/infomessage")
+    NetworkMgr.isOnline = function() return net.online end
+    NetworkMgr.isConnected = function() return net.online end
+    NetworkMgr.isWifiOn = function() return net.radio end
+    NetworkMgr.hasLeaseForCurrentNetwork = function() return true end
+    NetworkMgr.getCurrentNetwork = function() return net.online and { ssid = "Harness" } or nil end
+    NetworkMgr.restoreWifiAsync = function()
+        net.reconnects = net.reconnects + 1
+        if not net.radio then net.turned_on = true end
+        net.radio = true
+        if args.wifi_fails or args.reconnect_fails then return end
+        net.online = true
+    end
+    NetworkMgr.turnOnWifi = function(_, complete_callback)
+        if not net.radio then net.turned_on = true end
+        net.radio = true
+        if args.wifi_fails then
+            UIManager:show(InfoMessage:new{ text = "Connection failed", timeout = 3 })
+            return false
+        end
+        net.online = true
+        if complete_callback then complete_callback() end
+        UIManager:show(InfoMessage:new{ text = "Connected to network Harness", timeout = 3 })
+        return true
+    end
+    NetworkMgr.turnOffWifi = function(_, complete_callback)
+        if net.radio then net.turn_offs = net.turn_offs + 1 end
+        net.radio = false
+        net.online = false
+        if complete_callback then complete_callback() end
+    end
+    NetworkMgr.pending_connection = false
+    NetworkMgr.pending_connectivity_check = false
+    if args.turn_on then
+        G_reader_settings:saveSetting("wifi_enable_action", "turn_on")
+    else
+        G_reader_settings:delSetting("wifi_enable_action")
+    end
+    if args.wifi_was_on then
+        G_reader_settings:makeTrue("wifi_was_on")
+    else
+        G_reader_settings:makeFalse("wifi_was_on")
+    end
+    NetworkMgr.wifi_was_on = args.wifi_was_on and true or false
+    for __, name in ipairs(args.missing or {}) do NetworkMgr[name] = nil end
+    -- startKOReaderReconnect starts KOReader's own reconnect at wake, as
+    -- Restore Wi-Fi connection on resume does, connecting a few seconds on.
+    function net.startKOReaderReconnect()
+        NetworkMgr:scheduleConnectivityCheck()
+        net.radio = true
+        UIManager:scheduleIn(5, function() net.online = true end)
+    end
+    return net
+end
+
+-- settle runs what KOReader has scheduled a few times over, as its event
+-- loop would while a connection comes up and a sync runs after it.
+local function settle()
+    for __ = 1, 5 do stepUI() end
+end
+
 -- withPlugin starts KOReader's file manager with the plugin loaded, online
 -- or not, runs fn, and reports. KOReader's restart is recorded, not done.
 -- Wi-Fi's NetworkConnected reaches the plugin before fn, as at launch, or
 -- with network_after, KOReader starts offline and Wi-Fi comes on just before
 -- fn, which runs before the event arrives, as when a menu item turns Wi-Fi
 -- on and runs its action before KOReader's event loop delivers the event.
--- stubNetwork makes Wi-Fi whatever net.online says, which the caller can
--- change. Loading NetworkMgr broadcasts NetworkConnected when the machine
--- running the container is online, so that's dropped, and commands deliver
--- the event themselves.
-local function stubNetwork(online)
-    local net = { online = online and true or false }
-    local broadcast = UIManager.broadcastEvent
-    UIManager.broadcastEvent = function(ui, event)
-        if event and event.handler == "onNetworkConnected" then return end
-        if event and event.handler == "onBookMetadataChanged" then redrawn = redrawn + 1 end
-        return broadcast(ui, event)
-    end
-    local NetworkMgr = require("ui/network/manager")
-    NetworkMgr.isOnline = function() return net.online end
-    NetworkMgr.isConnected = function() return net.online end
-    NetworkMgr.isWifiOn = function() return net.online end
-    NetworkMgr.runWhenOnline = function(_, callback) if net.online then callback() end end
-    NetworkMgr.runWhenConnected = NetworkMgr.runWhenOnline
-    NetworkMgr.willRerunWhenOnline = function() return not net.online end
-    return net
-end
-
+-- While fn runs, KOReader's own announcements of a connection reach the
+-- plugin, and the report counts the syncs.
 local function withPlugin(fn, network_after)
-    local net = stubNetwork(args.online and not network_after)
+    stubNetwork(args.online and not network_after)
     local online = net.online
     local restart = false
     UIManager.askForRestart = function() restart = true end
@@ -428,9 +520,18 @@ local function withPlugin(fn, network_after)
     if args.online and network_after then
         online = true
         net.online = true
+        net.radio = true
     end
+    local checked_at = plugin.checked_at
+    local syncServers = plugin.syncServers
+    plugin.syncServers = function(...)
+        net.syncs = net.syncs + 1
+        return syncServers(...)
+    end
+    net.listening = not network_after
     local extra = fn and fn(plugin) or {}
     stepUI()
+    extra.checked_for_update = plugin.checked_at ~= checked_at
     if online and network_after then
         plugin:onNetworkConnected()
         stepUI()
@@ -675,34 +776,29 @@ commands["plugin-sync"] = function()
     end, not args.sync_now)
 end
 
--- plugin-sleep seeds statistics with Wi-Fi off, turns on sync on sleep, and
--- puts the device to sleep. Wi-Fi comes on when asked to, as KOReader's
--- "turn on" Wi-Fi action does, and the report says whether it was turned on
--- and whether it was left on.
+-- sleepScreen is the text of the message left on top of the sleep screen, if
+-- any, with the device going to sleep or woken behind it.
+local function sleepScreen()
+    local top = UIManager:getTopmostVisibleWidget()
+    return top and top.text or nil
+end
+
+-- plugin-sleep seeds statistics with Wi-Fi off unless online, turns on sync
+-- on sleep, and puts the device to sleep: behind the sleep screen, as
+-- KOReader shows it before plugins hear the device is going to sleep, or
+-- with awake, without it.
 commands["plugin-sleep"] = function()
     withPlugin(function(plugin)
         seedStatistics()
-        -- KOReader turns Wi-Fi on by itself only when told to; it asks by default.
-        G_reader_settings:saveSetting("wifi_enable_action", args.wifi_prompt and "prompt" or "turn_on")
         plugin:saveSetting("sync_on_sleep", true)
-        local NetworkMgr = require("ui/network/manager")
-        local turned_on = false
-        NetworkMgr.willRerunWhenOnline = function(_, callback)
-            if NetworkMgr:isOnline() then return false end
-            turned_on = true
-            NetworkMgr.isOnline = function() return true end
-            NetworkMgr.isConnected = NetworkMgr.isOnline
-            NetworkMgr.isWifiOn = NetworkMgr.isOnline
-            callback()
-            return true
-        end
-        NetworkMgr.disableWifi = function()
-            NetworkMgr.isOnline = function() return false end
-            NetworkMgr.isConnected = NetworkMgr.isOnline
-            NetworkMgr.isWifiOn = NetworkMgr.isOnline
-        end
+        local Device = require("device")
+        Device.screen_saver_mode = not args.awake
         plugin:onSuspend()
-        return { wifi_turned_on = turned_on, wifi_left_on = NetworkMgr:isWifiOn() }
+        -- KOReader's messages time out in a few seconds, and the device
+        -- sleeps with what's there now.
+        local left = not args.awake and sleepScreen() or nil
+        settle()
+        return { left_on_screen = left }
     end)
 end
 
@@ -710,32 +806,12 @@ end
 -- the device to sleep, and reports the wake-up alarm the plugin set. With
 -- fire, the alarm then goes off as a Kobo's does: the plugin's task runs,
 -- KOReader removes it, and the device stays awake a while before sleeping
--- again. Wi-Fi comes on when asked to.
+-- again. With awake, the device is awake when it goes off, as when the timer
+-- runs daily sync.
 commands["plugin-daily"] = function()
     withPlugin(function(plugin)
         seedStatistics()
-        -- KOReader turns Wi-Fi on by itself only when told to; it asks by default.
-        G_reader_settings:saveSetting("wifi_enable_action", args.wifi_prompt and "prompt" or "turn_on")
         plugin:saveSettings{ daily_sync = true, daily_sync_hour = args.daily_hour, daily_sync_min = args.daily_min }
-        local NetworkMgr = require("ui/network/manager")
-        local turned_on = false
-        local function setOnline(online)
-            NetworkMgr.isOnline = function() return online end
-            NetworkMgr.isConnected = NetworkMgr.isOnline
-            NetworkMgr.isWifiOn = NetworkMgr.isOnline
-        end
-        NetworkMgr.goOnlineToRun = function(_, callback)
-            if args.wifi_fails then
-                -- As KOReader does when it can't connect: a message with no
-                -- timeout, and no callback.
-                UIManager:show(require("ui/widget/infomessage"):new{ text = "Error connecting to the network" })
-                return false
-            end
-            if not NetworkMgr:isOnline() then turned_on = true; setOnline(true) end
-            callback()
-            return true
-        end
-        NetworkMgr.disableWifi = function() setOnline(false) end
         -- The device's wake-up alarms, as KOReader's WakeupMgr keeps them.
         local Device = require("device")
         local tasks = {}
@@ -762,16 +838,85 @@ commands["plugin-daily"] = function()
         Device.screen_saver_mode = true
         plugin:onSuspend()
         local armed = alarms()
+        local left
         if args.fire and tasks[1] then
+            Device.screen_saver_mode = not args.awake
             tasks[1].callback()
             table.remove(tasks, 1)
-            stepUI()
+            -- Before KOReader's messages time out.
+            left = not args.awake and sleepScreen() or nil
+            settle()
         end
-        -- What a woken device would leave on its sleep screen.
-        local top = UIManager:getTopmostVisibleWidget()
-        local left = top and top.text or nil
-        return { alarms_armed = armed, alarms_after = alarms(), wifi_turned_on = turned_on,
-            wifi_left_on = NetworkMgr:isWifiOn(), left_on_screen = left }
+        return { alarms_armed = armed, alarms_after = alarms(), left_on_screen = left }
+    end)
+end
+
+-- menuItem finds the item with text in a menu or its submenus.
+local function menuItem(items, text)
+    for __, item in ipairs(items) do
+        if (item.text_func and item.text_func() or item.text) == text then return item end
+        local found = item.sub_item_table and menuItem(item.sub_item_table, text)
+        if found then return found end
+    end
+end
+
+-- signInDialog fills in the plugin's sign-in dialog and taps Sign in, as a
+-- person would.
+local function signInDialog(dialog, values)
+    for i, value in ipairs(values) do dialog.input_fields[i]:setText(value) end
+    for __, row in ipairs(dialog.buttons) do
+        for __, button in ipairs(row) do
+            if button.text == "Sign in" then return button.callback() end
+        end
+    end
+    error("the sign-in dialog has no Sign in button")
+end
+
+-- plugin-tap taps something that needs the network, with Wi-Fi off unless
+-- online, after seeding statistics: args.tap in the Shisho menu, "Sign in"
+-- with a code or "Sign in with password" in the sign-in dialog, or with
+-- gesture, Sync now as KOReader's gesture action. With confirm, the question
+-- the tap asks is answered yes, and with twice, it's tapped again at once.
+-- With koreader_reconnecting, KOReader's own reconnect at wake is under way
+-- as it's tapped, and with sleep, the device goes to sleep right after. KOReader then runs a while, as it would after the tap.
+commands["plugin-tap"] = function()
+    withPlugin(function(plugin)
+        seedStatistics()
+        if args.koreader_reconnecting then net.startKOReaderReconnect() end
+        confirm_box = nil
+        if args.gesture then
+            require("dispatcher"):execute({ shisho_sync_now = true })
+        elseif args.tap == "Sign in" then
+            plugin:showSignIn(args.server)
+            signInDialog(plugin.sign_in_dialog, { args.server, args.code })
+        elseif args.tap == "Sign in with password" then
+            plugin:showPasswordSignIn(args.server)
+            signInDialog(plugin.sign_in_dialog, { args.server, args.username, args.password })
+        else
+            local entries = {}
+            plugin:addToMainMenu(entries)
+            local item = menuItem(entries.shisho.sub_item_table_func(), args.tap)
+            if not item then error("the Shisho menu has no item named " .. tostring(args.tap)) end
+            item.callback()
+            -- Send reading history asks first.
+            if args.confirm and confirm_box then
+                local box = confirm_box
+                confirm_box = nil
+                UIManager:close(box)
+                box.ok_callback()
+            end
+            -- A second tap, before Wi-Fi is up.
+            if args.twice then item.callback() end
+        end
+        -- The device goes to sleep before Wi-Fi is up, KOReader turning Wi-Fi
+        -- off first.
+        if args.sleep then
+            require("ui/network/manager"):disableWifi()
+            require("device").screen_saver_mode = true
+            plugin:onSuspend()
+        end
+        settle()
+        return { signed_in = #plugin.state:servers() > 0 }
     end)
 end
 
@@ -821,7 +966,7 @@ end
 
 -- plugin-open opens a book in the reader with the plugin loaded, online or
 -- not: opening pulls its position. Then it can go to a place, and tap Sync
--- now.
+-- now, or with gesture, run it as KOReader's gesture action.
 commands["plugin-open"] = function()
     stubNetwork(args.online)
     runWithReader(function(ui)
@@ -840,6 +985,11 @@ commands["plugin-open"] = function()
         if args.sync_now then
             plugin:syncAll(true)
             stepUI()
+        end
+        -- Sync now as KOReader's gesture action, in the reader.
+        if args.gesture then
+            require("dispatcher"):execute({ shisho_sync_now = true })
+            settle()
         end
         out.plugin = pluginReport(plugin)
         return out
