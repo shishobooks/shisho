@@ -99,6 +99,9 @@ func parseLogLine(line string) (logEntry, bool) {
 		for key, value := range values {
 			entry.fields[key] = fmt.Sprint(value)
 		}
+		if data, ok := values["data"].(map[string]any); ok {
+			addLogData(entry.fields, data)
+		}
 		entry.message = entry.fields["message"]
 		entry.at, _ = time.Parse(time.RFC3339, entry.fields["timestamp"])
 		return entry, true
@@ -119,6 +122,15 @@ func parseLogLine(line string) (logEntry, bool) {
 		entry.message = strings.TrimSpace(rest)
 		rest = ""
 	}
+	// A message's own data comes as JSON, which can hold spaces.
+	if i := strings.Index(rest, "data={"); i >= 0 {
+		var data map[string]any
+		decoder := json.NewDecoder(strings.NewReader(rest[i+len("data="):]))
+		if decoder.Decode(&data) == nil {
+			addLogData(entry.fields, data)
+			rest = rest[:i] + rest[i+len("data=")+int(decoder.InputOffset()):]
+		}
+	}
 	for _, m := range logFieldRE.FindAllStringSubmatch(rest, -1) {
 		if _, seen := entry.fields[m[1]]; !seen {
 			entry.fields[m[1]] = m[2]
@@ -127,9 +139,19 @@ func parseLogLine(line string) (logEntry, bool) {
 	return entry, true
 }
 
+// addLogData adds a message's data, which the logger nests under "data", to
+// fields, where it doesn't clash with a field of the line's own.
+func addLogData(fields map[string]string, data map[string]any) {
+	for key, value := range data {
+		if _, taken := fields[key]; !taken {
+			fields[key] = fmt.Sprint(value)
+		}
+	}
+}
+
 // flowResultRE matches the line Maestro prints as each flow ends, such as
-// "[Passed] Browse Books offline (1m 4s)".
-var flowResultRE = regexp.MustCompile(`\[(?:Passed|Failed)\] (.+?) \((?:\d+m )?\d+s\)`)
+// "[Passed] Browse Books offline (1m 4s)", "(1m)", or "(450ms)".
+var flowResultRE = regexp.MustCompile(`\[(?:Passed|Failed)\] (.+?) \([0-9hms ]+\)`)
 
 // flowClock passes Maestro's output on to out, noting when each flow
 // ended, so what the server logged can be put down to the flow running

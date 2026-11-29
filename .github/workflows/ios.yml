@@ -87,8 +87,12 @@ jobs:
         run: brew install ffmpeg
       # Well inside the job's limit, so a hang still leaves time to upload
       # the harness output below.
+      # The token lets the harness ask GitHub for the latest published
+      # release, which `-server release` runs against.
       - name: Run the Maestro flows
         timeout-minutes: 50
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: mise ios:harness -- -out "$RUNNER_TEMP/harness" -server ${{ matrix.server }} -shard ${{ matrix.shard }}/2
       - uses: ./.github/actions/save-ios-simulator
         with:

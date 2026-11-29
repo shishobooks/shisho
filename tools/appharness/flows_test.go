@@ -222,7 +222,8 @@ func TestFlowsForRelease_HoldsBackFlowsForALaterRelease(t *testing.T) {
 	assert.Equal(t, []string{later}, held)
 }
 
-// A since: tag names a release, after the first with the app.
+// A since: tag names a release, after the first with the app, on a flow
+// the harness runs.
 func TestFlowsNameARealReleaseInSince(t *testing.T) {
 	t.Parallel()
 	for _, dir := range []string{flowsDir, filepath.Join(flowsDir, "subflows")} {
@@ -234,6 +235,9 @@ func TestFlowsNameARealReleaseInSince(t *testing.T) {
 			if header.Since == "" {
 				continue
 			}
+			// The harness holds back only the flows it runs, so on a subflow
+			// the tag would hold nothing back.
+			assert.NotEqual(t, "subflows", filepath.Base(dir), "%s: since: goes on the flows that run this subflow, not on the subflow", path)
 			assert.Regexp(t, releaseTagRE, header.Since, "%s: since: takes a release's tag, such as v0.11.0", path)
 			assert.True(t, versionLess(firstAppRelease[1:], header.Since[1:]), "%s: since:%s is no later than %s, the first release with the app, so it holds nothing back; remove it", path, header.Since, firstAppRelease)
 		}

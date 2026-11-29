@@ -48,12 +48,17 @@ func TestUnknownRequests_NamesWhatTheAppSentThatTheServerDidntHave(t *testing.T)
 			"method", "GET", "path", "/mobile/stats/day", "route", "/mobile/stats/day", "status_code", "422") +
 		// A method a route doesn't take.
 		request("2026-11-28T08:00:06-06:00", app, "DELETE", "/mobile/stats", "/mobile/stats", "405") +
-		// A journal event of a type it doesn't know, which it answers 200.
+		// A journal event of a type it doesn't know, which it answers 200,
+		// with the counts in the warning's data, as the server logs them.
 		consoleLine("2026-11-28T08:00:07-06:00", "WRN", "shisho app journal events not taken in", "client_version", app,
-			"device_id", "1", "method", "POST", "not_understood", "2", "path", "/mobile/journal", "refused", "0") +
+			"data", `{"clock_offset_seconds":0,"device_id":1,"not_understood":2,"refused":0}`, "method", "POST",
+			"path", "/mobile/journal") +
+		`{"level":"warn","timestamp":"2026-11-28T08:00:07-06:00","client_version":"app/1.0 (1)","method":"POST","path":"/mobile/journal","data":{"device_id":1,"not_understood":3,"refused":0},"message":"shisho app journal events not taken in"}` + "\n" +
 		// Answers that aren't about what the server knows.
 		consoleLine("2026-11-28T08:00:08-06:00", "WRN", "shisho app journal events not taken in", "client_version", app,
-			"method", "POST", "not_understood", "0", "path", "/mobile/journal", "refused", "1") +
+			"data", `{"device_id":1,"not_understood":0,"refused":1}`, "method", "POST", "path", "/mobile/journal") +
+		// Data with spaces in it, as a path has.
+		consoleLine("2026-11-28T08:00:08-06:00", "WRN", "could not count words", "data", `{"filepath":"/library/Harness Picture Book/book.epub"}`, "type", "scan") +
 		request("2026-11-28T08:00:09-06:00", app, "GET", "/mobile/books/9/cover", "/mobile/books/:id/cover", "404") +
 		request("2026-11-28T08:00:10-06:00", app, "GET", "/mobile/changes", "/mobile/changes", "426") +
 		// Not the app.
@@ -75,6 +80,7 @@ func TestUnknownRequests_NamesWhatTheAppSentThatTheServerDidntHave(t *testing.T)
 		{At: at("5"), What: "POST /mobile/journal (422)"},
 		{At: at("6"), What: "DELETE /mobile/stats (405)"},
 		{At: at("7"), What: "POST /mobile/journal: 2 events of a type the server doesn't know"},
+		{At: at("7"), What: "POST /mobile/journal: 3 events of a type the server doesn't know"},
 	}, unknown)
 }
 
@@ -89,11 +95,14 @@ func TestFlowClock_NamesTheFlowARequestCameDuring(t *testing.T) {
 	_, _ = clock.Write([]byte("\x1b[32m[Passed]\x1b[0m Browse Books offline (1m 4s)\n[Fai"))
 	now = start.Add(30 * time.Second)
 	_, _ = clock.Write([]byte("led] Download, share, then listen (2m 1s) (Assertion is false: \"Downloaded\")\n"))
+	now = start.Add(40 * time.Second)
+	_, _ = clock.Write([]byte("[Passed] A minute exactly (1m)\n[Passed] Quick (450ms)\n"))
 	assert.Contains(t, out.String(), "Browse Books offline", "it passes Maestro's output on")
 
 	assert.Equal(t, "Browse Books offline", clock.flowAt(start.Add(5*time.Second)))
 	assert.Equal(t, "Browse Books offline", clock.flowAt(start.Add(10*time.Second)))
 	assert.Equal(t, "Download, share, then listen", clock.flowAt(start.Add(11*time.Second)))
-	assert.Empty(t, clock.flowAt(start.Add(31*time.Second)), "after the last flow")
+	assert.Equal(t, "A minute exactly", clock.flowAt(start.Add(31*time.Second)), "however Maestro writes the time")
+	assert.Empty(t, clock.flowAt(start.Add(41*time.Second)), "after the last flow")
 	assert.Empty(t, clock.flowAt(time.Time{}), "a line without a time")
 }

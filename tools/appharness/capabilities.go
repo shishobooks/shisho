@@ -80,16 +80,16 @@ func serverCapabilities(ctx context.Context, url string) ([]string, error) {
 		return nil, errors.WithStack(err)
 	}
 	defer resp.Body.Close()
-	switch resp.StatusCode {
-	case http.StatusOK:
-	case http.StatusUpgradeRequired:
-		return nil, errors.Errorf("the server refuses app protocol %d, so it's too old for this app (ADR 0020)", shishoapp.Protocol)
-	default:
+	if resp.StatusCode != http.StatusOK {
 		return nil, errors.Errorf("GET /mobile/server: %s", resp.Status)
 	}
 	var info shishoapp.ServerInfo
 	if err := json.NewDecoder(resp.Body).Decode(&info); err != nil {
 		return nil, errors.Wrap(err, "read the server info")
+	}
+	// The server info answers any protocol, with the range the server takes.
+	if shishoapp.Protocol < info.ProtocolMin || shishoapp.Protocol > info.ProtocolMax {
+		return nil, errors.Errorf("the server accepts app protocols %d to %d, not this app's %d (ADR 0020)", info.ProtocolMin, info.ProtocolMax, shishoapp.Protocol)
 	}
 	return info.Capabilities, nil
 }
