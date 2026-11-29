@@ -51,7 +51,7 @@ export interface FileChaptersEditorHandle {
   addChapter: () => void;
   /**
    * Replaces the edited list with `chapters` as an unsaved change, entering
-   * edit mode if needed, as From contents page does.
+   * edit mode if needed, as Use table of contents page does.
    */
   applyChapters: (chapters: ChapterInput[]) => void;
 }
@@ -388,7 +388,7 @@ const FileChaptersEditor = forwardRef<
   };
 
   /**
-   * Applies chapters from the Fetch from Audible or From contents page
+   * Applies chapters from the Fetch from Audible or Use table of contents page
    * dialog. Replaces editedChapters with the incoming chapters, and enters
    * edit mode if not already editing. Sets initialChapters so Cancel
    * reverts correctly.

@@ -1,4 +1,4 @@
-package contentspage
+package tocpage
 
 import (
 	"testing"
@@ -184,7 +184,7 @@ func TestOrder(t *testing.T) {
 			want: []string{"1 The Storm 4", "2 Ashes 12"},
 		},
 		{
-			name: "the Contents page's own number at its foot is left out",
+			name: "the table of contents page's own number at its foot is left out",
 			lines: []Line{
 				at("The Storm 4", 0.10, 0.20, 0.85),
 				at("A Title That Wraps", 0.10, 0.25, 0.60),

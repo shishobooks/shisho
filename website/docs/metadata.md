@@ -167,7 +167,7 @@ Use the gallery's **Review status** filter to work through the queue. Bulk selec
 
 A file's page lists the chapters a scan found under **Chapters**, and a user whose role has Books Write can choose **Edit chapters** to change them. EPUB, KePub, MOBI, and AZW3 chapters can be renamed and deleted, but not added or reordered. Deleting a chapter also deletes the chapters nested under it. In an EPUB or KePub, a heading is an entry without its own location, such as a part title. If your deletions leave a heading with no chapters under it, **Save** stays disabled until you delete that heading, because downloads would otherwise drop it.
 
-Renamed and deleted EPUB, KePub, MOBI, and AZW3 chapters appear in the web reader's table of contents and in generated downloads of the file, including a KePub made from an EPUB and an EPUB or KePub made from a MOBI or AZW3. One exception: for a `.mobi` that holds only an older Mobipocket book, the web reader builds its table of contents from the book's printed contents page, so it shows the chapters as written; the edits are still in the download's table of contents. Downloads keep the book's original table of contents when every chapter is deleted, or when the chapters no longer match it, for example after a sidecar or plugin replaced them. A table of contents printed as a page inside the book's text is left as written. The file on disk is not changed, so the unmodified file still has the original table of contents.
+Renamed and deleted EPUB, KePub, MOBI, and AZW3 chapters appear in the web reader's table of contents and in generated downloads of the file, including a KePub made from an EPUB and an EPUB or KePub made from a MOBI or AZW3. One exception: for a `.mobi` that holds only an older Mobipocket book, the web reader builds its table of contents from the one printed in the book's text, so it shows the chapters as written; the edits are still in the download's table of contents. Downloads keep the book's original table of contents when every chapter is deleted, or when the chapters no longer match it, for example after a sidecar or plugin replaced them. A table of contents printed as a page inside the book's text is left as written. The file on disk is not changed, so the unmodified file still has the original table of contents.
 
 CBZ chapters are written into generated CBZ downloads as folders of pages; see [CBZ Downloads](./supported-formats.md#cbz-downloads).
 
@@ -186,19 +186,19 @@ Fetched chapters remain staged until you click **Save** in the chapter editor. S
 
 Audnexus can be unavailable, rate-limited, or time out. After correcting the ASIN or waiting for the service, use **Retry**. Fetching sends the ASIN outside your Shisho server.
 
-## Chapters from a Contents Page
+## Chapters from a Table of Contents Page
 
-For a CBZ or PDF file, a user whose role has Books Write can choose **From contents page** above the file's chapters to build the chapter list from the book's own Contents page, the printed page that lists its chapters and the pages they start on.
+For a CBZ or PDF file, a user whose role has Books Write can choose **Use table of contents page** above the file's chapters to build the chapter list from the book's own table of contents page, the printed page that lists its chapters and the pages they start on.
 
-1. Pick the Contents page from the file's pages, check it in the larger view, and choose **Read this page**.
+1. Pick the table of contents page from the file's pages, check it in the larger view, and choose **Read this page**.
 2. Text recognition reads the page in your browser. The first time, the dialog says it's loading text recognition, which comes from your Shisho server, so it works without internet access. Recognition reads English only: for a file whose language is set to another language, the dialog skips it and opens an empty list beside the page to type the rows into. A file with no language set is read as English. A page recognition finds no text on also opens the empty list.
 3. Review the rows. Each has a checkbox, the title, the printed page number, and a thumbnail of the page that chapter would start on.
 
-When the Contents page runs over several pages, choose **Add next page** to read the following page, or, for a file in another language, to show it beside the rows. Its rows follow the first page's, and a title that wraps from one page onto the next becomes one row. A Contents page laid out in columns is read one column at a time, left to right.
+When the table of contents page runs over several pages, choose **Add next page** to read the following page, or, for a file in another language, to show it beside the rows. Its rows follow the first page's, and a title that wraps from one page onto the next becomes one row. A table of contents page laid out in columns is read one column at a time, left to right.
 
 ### Where Rows Start
 
-The page numbers a Contents page prints rarely match the file's pages, because covers and front matter take up pages too. Each row starts on its printed page plus a **Page offset**, first set to the smallest offset that puts the first chapter after the last Contents page. Check the thumbnails. When they don't show the chapters' title pages, type a new **Page offset** or use the buttons beside it, which move every row. **Add next page** moves the rows to suit the extra Contents page until you move them yourself; after that, they stay where you put them.
+The page numbers a table of contents page prints rarely match the file's pages, because covers and front matter take up pages too. Each row starts on its printed page plus a **Page offset**, first set to the smallest offset that puts the first chapter after the last table of contents page. Check the thumbnails. When they don't show the chapters' title pages, type a new **Page offset** or use the buttons beside it, which move every row. **Add next page** moves the rows to suit the extra table of contents page until you move them yourself; after that, they stay where you put them.
 
 You can also select a row's thumbnail and pick its real start page. On the first checked row, every row moves by the same amount. On a later row, that row and every row after it move, which fixes the drift an unnumbered insert causes partway through a book. Changing a row's printed page moves its start page with it.
 
@@ -216,4 +216,4 @@ Titles keep their numbering as printed. A title printed entirely in capitals is 
 
 ### Applying the Rows
 
-**Apply** replaces the chapter editor's list with the checked rows. When some of them are flagged, the dialog asks you to look them over first, and **Apply anyway** applies them. Nothing is saved until you click **Save** in the chapter editor, and cancelling, or closing the dialog, leaves the chapters as they were. Saved chapters count as edited by hand, so a later scan keeps them. The Contents page itself isn't stored, and the pages before the first chapter stay outside any chapter until you add one for them.
+**Apply** replaces the chapter editor's list with the checked rows. When some of them are flagged, the dialog asks you to look them over first, and **Apply anyway** applies them. Nothing is saved until you click **Save** in the chapter editor, and cancelling, or closing the dialog, leaves the chapters as they were. Saved chapters count as edited by hand, so a later scan keeps them. The table of contents page itself isn't stored, and the pages before the first chapter stay outside any chapter until you add one for them.

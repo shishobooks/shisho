@@ -1,9 +1,9 @@
-// Package contentspage turns the lines read from a File's Contents pages
+// Package tocpage turns the lines read from a File's table of contents pages
 // into chapter rows: it puts each page's lines in reading order, parses
 // titles and Printed pages out of them, and works out the starting Page
 // offset. Every client sends the lines its own text recognition read, so
 // the rules live here once (ADR 0030).
-package contentspage
+package tocpage
 
 import (
 	"math"
@@ -33,7 +33,7 @@ type Line struct {
 const minGutterWidth = 0.015
 
 // folioMargin is how close to the top or bottom of the page, as a fraction
-// of its height, the Contents page's own page number sits.
+// of its height, the table of contents page's own page number sits.
 const folioMargin = 0.15
 
 // Order returns a page's lines as text in reading order. It splits the page
@@ -104,10 +104,10 @@ func Order(lines []Line) []string {
 	return ordered
 }
 
-// withoutFolios leaves out the Contents page's own page number: a page
+// withoutFolios leaves out the table of contents page's own page number: a page
 // number alone at the very top or bottom of the page, near its edge and far
 // from the lines next to it. Read as a row's page, it would end a title that wraps onto the
-// next Contents page.
+// next table of contents page.
 func withoutFolios(lines []Line) []Line {
 	if len(lines) < 2 {
 		return lines

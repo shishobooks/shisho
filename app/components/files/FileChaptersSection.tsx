@@ -1,11 +1,11 @@
 import { Download, Loader2, Pencil, Plus, ScanText } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import ContentsPageDialog from "@/components/files/ContentsPageDialog";
 import FileChaptersEditor, {
   type ChaptersActionState,
   type FileChaptersEditorHandle,
 } from "@/components/files/FileChaptersEditor";
+import TOCPageDialog from "@/components/files/TOCPageDialog";
 import { Button } from "@/components/ui/button";
 import { useFileChapters } from "@/hooks/queries/chapters";
 import { SCROLL_CLEAR_OF_NAV } from "@/hooks/useSectionPaging";
@@ -35,7 +35,7 @@ interface FileChaptersSectionProps {
  * bar above the window holds every chapter action: Fetch from Audible and
  * Edit chapters, then while editing Add chapter, Fetch from Audible,
  * Cancel, and Save. Fetch from Audible enters edit mode and starts the
- * Audible lookup in one click. From contents page, for CBZ and PDF Files,
+ * Audible lookup in one click. Use table of contents page, for CBZ and PDF Files,
  * opens its dialog and enters edit mode only once its rows are applied.
  */
 const FileChaptersSection = ({
@@ -50,7 +50,7 @@ const FileChaptersSection = ({
   const sectionRef = useRef<HTMLElement>(null);
   const windowRef = useRef<HTMLDivElement>(null);
   const [editing, setEditing] = useState(false);
-  const [contentsPageOpen, setContentsPageOpen] = useState(false);
+  const [tocPageOpen, setTOCPageOpen] = useState(false);
   const [state, setState] = useState<ChaptersActionState>({
     isSaving: false,
     canSave: false,
@@ -138,7 +138,7 @@ const FileChaptersSection = ({
 
   const audio = file.file_type === FileTypeM4B;
   // The dialog picks among the File's pages, so it needs them counted.
-  const contentsPage = isPageBasedFileType(file.file_type) && !!file.page_count;
+  const tocPage = isPageBasedFileType(file.file_type) && !!file.page_count;
   const canEditChapters = (count ?? 0) > 0 || canAddChapters(file.file_type);
 
   return (
@@ -166,15 +166,15 @@ const FileChaptersSection = ({
                 Add chapter
               </Button>
             )}
-            {contentsPage && (
+            {tocPage && (
               <Button
                 disabled={state.isSaving}
-                onClick={() => setContentsPageOpen(true)}
+                onClick={() => setTOCPageOpen(true)}
                 size="sm"
                 variant="outline"
               >
                 <ScanText aria-hidden="true" className="h-3.5 w-3.5" />
-                From contents page
+                Use table of contents page
               </Button>
             )}
             {audio && (
@@ -235,13 +235,13 @@ const FileChaptersSection = ({
           ref={editorRef}
         />
       </div>
-      {canEdit && contentsPage && (
-        <ContentsPageDialog
+      {canEdit && tocPage && (
+        <TOCPageDialog
           file={file}
           hasChanges={state.hasChanges}
           onApply={(chapters) => editorRef.current?.applyChapters(chapters)}
-          onOpenChange={setContentsPageOpen}
-          open={contentsPageOpen}
+          onOpenChange={setTOCPageOpen}
+          open={tocPageOpen}
         />
       )}
     </section>

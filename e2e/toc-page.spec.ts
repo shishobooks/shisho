@@ -1,20 +1,20 @@
 /**
- * E2E test for chapters from a Contents page. It runs real tesseract.js, so
+ * E2E test for chapters from a table of contents page. It runs real tesseract.js, so
  * it's the one test that sees the worker, the WASM core, and the English
  * model load from Shisho's own assets.
  *
  * Running:
- *   pnpm e2e:chromium e2e/contents-page.spec.ts
+ *   pnpm e2e:chromium e2e/toc-page.spec.ts
  */
 
 import type { Browser, Page } from "@playwright/test";
 
 import { expect, getApiBaseURL, request, test } from "./fixtures";
 
-const USERNAME = "contentspage";
+const USERNAME = "tocpage";
 const PASSWORD = "password123";
 
-// The Contents page lists six chapters in two columns, under a heading
+// The table of contents page lists six chapters in two columns, under a heading
 // across both. Read in column order they are these, on these pages.
 const CHAPTERS = [
   ["The Storm", 1],
@@ -29,8 +29,8 @@ let libraryId: number;
 let bookId: number;
 let fileId: number;
 
-/** Renders the Contents page as printed text and returns it as a PNG. */
-const renderContentsPage = async (browser: Browser): Promise<string> => {
+/** Renders the table of contents page as printed text and returns it as a PNG. */
+const renderTOCPage = async (browser: Browser): Promise<string> => {
   const page = await browser.newPage({
     viewport: { width: 1200, height: 1600 },
   });
@@ -67,7 +67,7 @@ async function login(page: Page) {
   await page.waitForURL(/\/admin\/libraries|\/libraries\//);
 }
 
-test.describe("Chapters from a Contents page", () => {
+test.describe("Chapters from a table of contents page", () => {
   test.beforeAll(async ({ browser }) => {
     const apiContext = await request.newContext({
       baseURL: getApiBaseURL(browser.browserType().name()),
@@ -78,11 +78,11 @@ test.describe("Chapters from a Contents page", () => {
       data: { username: USERNAME, password: PASSWORD },
     });
     const libraryResp = await apiContext.post("/api/test/libraries", {
-      data: { name: "Contents Page Library" },
+      data: { name: "Table of Contents Page Library" },
     });
     libraryId = ((await libraryResp.json()) as { id: number }).id;
 
-    // The Contents page is the second of 50 pages, so with Printed page 1
+    // The table of contents page is the second of 50 pages, so with Printed page 1
     // on the page after it, every chapter starts inside the File.
     const resp = await apiContext.post("/api/test/books", {
       data: {
@@ -93,7 +93,7 @@ test.describe("Chapters from a Contents page", () => {
         pageCount: 50,
         pageWidth: 300,
         pageHeight: 400,
-        cbzPageImages: { 1: await renderContentsPage(browser) },
+        cbzPageImages: { 1: await renderTOCPage(browser) },
       },
     });
     expect(resp.ok()).toBe(true);
@@ -113,7 +113,9 @@ test.describe("Chapters from a Contents page", () => {
     await apiContext.dispose();
   });
 
-  test("reads a two-column Contents page into chapters", async ({ page }) => {
+  test("reads a two-column table of contents page into chapters", async ({
+    page,
+  }) => {
     // The first read loads the core and the model from the dev server.
     test.setTimeout(120_000);
     await login(page);
@@ -121,7 +123,9 @@ test.describe("Chapters from a Contents page", () => {
       waitUntil: "domcontentloaded",
     });
 
-    await page.getByRole("button", { name: "From contents page" }).click();
+    await page
+      .getByRole("button", { name: "Use table of contents page" })
+      .click();
     const dialog = page.getByRole("dialog");
     await dialog.getByRole("button", { name: "Page 2", exact: true }).click();
     await dialog.getByRole("button", { name: "Read this page" }).click();

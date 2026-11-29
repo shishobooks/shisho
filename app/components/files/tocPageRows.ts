@@ -1,12 +1,12 @@
 import type {
   ChapterInput,
-  ContentsPageRow,
-  ContentsPageRowFlag,
-  ParseContentsPagesResponse,
+  ParseTOCPagesResponse,
+  TOCPageRow,
+  TOCPageRowFlag,
 } from "@/types";
 
 /**
- * The rows of the From contents page review grid, and the moves the user
+ * The rows of the Use table of contents page review grid, and the moves the user
  * makes on them. The server parses the rows and suggests where each starts;
  * every move after that happens here.
  *
@@ -27,7 +27,7 @@ export interface ReviewRow {
   offset: number;
   /** The 0-indexed start page in the File, or null when it has none. */
   startPage: number | null;
-  flags: ContentsPageRowFlag[];
+  flags: TOCPageRowFlag[];
   /** Whether the user picked this row's start page. */
   placed?: boolean;
   /** The server row it came from, so Add next page keeps the user's edits. */
@@ -54,7 +54,7 @@ const printedNumber = (printedPage: string): number | null =>
   /^\d+$/.test(printedPage.trim()) ? Number(printedPage.trim()) : null;
 
 const fromServerRow = (
-  row: ContentsPageRow,
+  row: TOCPageRow,
   index: number,
   offset: number,
 ): ReviewRow => {
@@ -73,9 +73,7 @@ const fromServerRow = (
   };
 };
 
-export const fromResponse = (
-  response: ParseContentsPagesResponse,
-): ReviewState => ({
+export const fromResponse = (response: ParseTOCPagesResponse): ReviewState => ({
   rows: response.rows.map((row, i) =>
     fromServerRow(row, i, response.page_offset),
   ),
@@ -188,7 +186,7 @@ export const addRow = (state: ReviewState): ReviewState => ({
 });
 
 /**
- * Takes the rows of a response that read one more Contents page. Rows the
+ * Takes the rows of a response that read one more table of contents page. Rows the
  * server returns unchanged keep what the user did to them, and rows added
  * by hand stay at the end. A title that wraps onto the new page comes back
  * longer, and keeps the title and start page the user gave it. The
@@ -198,7 +196,7 @@ export const addRow = (state: ReviewState): ReviewState => ({
  */
 export const mergeResponse = (
   state: ReviewState,
-  response: ParseContentsPagesResponse,
+  response: ParseTOCPagesResponse,
 ): ReviewState => {
   const grown = state.moved ? 0 : response.page_offset - state.serverOffset;
   let offset = state.offset + grown;

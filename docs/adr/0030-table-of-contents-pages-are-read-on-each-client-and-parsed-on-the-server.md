@@ -1,6 +1,6 @@
-# Contents pages are read on each client and parsed on the server
+# Table of contents pages are read on each client and parsed on the server
 
-Generating a **Page-based** File's chapters from its **Contents page** splits the work in two. The server turns a page's lines into chapter rows for every client: it orders the lines into columns, parses titles and **Printed pages** with a suggested start page for each row, and works out the starting **Page offset**. For a PDF page with a usable text layer, the server pulls the text itself with PDFium, which Shisho already ships. Every other page, meaning every CBZ page and every PDF page without one, is read by OCR on the client, which sends the server the lines it read, each with its bounding box: tesseract.js in the web app, whose WASM and English model are served from Shisho's own assets and load only when the dialog opens; Apple's Vision on iOS; and ML Kit's bundled model on Android.
+Generating a **Page-based** File's chapters from its **Table of contents page** splits the work in two. The server turns a page's lines into chapter rows for every client: it orders the lines into columns, parses titles and **Printed pages** with a suggested start page for each row, and works out the starting **Page offset**. For a PDF page with a usable text layer, the server pulls the text itself with PDFium, which Shisho already ships. Every other page, meaning every CBZ page and every PDF page without one, is read by OCR on the client, which sends the server the lines it read, each with its bounding box: tesseract.js in the web app, whose WASM and English model are served from Shisho's own assets and load only when the dialog opens; Apple's Vision on iOS; and ML Kit's bundled model on Android.
 
 ## Considered options
 
@@ -9,6 +9,6 @@ Generating a **Page-based** File's chapters from its **Contents page** splits th
 
 ## Consequences
 
-- **The same Contents page can give different rows on different clients**, because each reads it with its own OCR. The user reviews every row before anything is saved, so this is accepted.
+- **The same table of contents page can give different rows on different clients**, because each reads it with its own OCR. The user reviews every row before anything is saved, so this is accepted.
 - **The web's OCR assets ship in the embedded frontend**: the tesseract.js worker, its WASM core builds, and the English model. Their size depends on which core builds are kept, and each language added later grows it by its model.
-- **A client sends every page read so far with each request**, so the server keeps no state between pages and a title that wraps from one Contents page onto the next parses as one row.
+- **A client sends every page read so far with each request**, so the server keeps no state between pages and a title that wraps from one table of contents page onto the next parses as one row.

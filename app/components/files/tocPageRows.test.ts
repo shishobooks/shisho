@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { ContentsPageRow, ParseContentsPagesResponse } from "@/types";
+import type { ParseTOCPagesResponse, TOCPageRow } from "@/types";
 
 import {
   addRow,
@@ -12,14 +12,14 @@ import {
   rowProblem,
   toChapters,
   updateRow,
-} from "./contentsPageRows";
+} from "./tocPageRows";
 
 const row = (
   title: string,
   printed: number | null,
   start: number | null,
-  extra: Partial<ContentsPageRow> = {},
-): ContentsPageRow => ({
+  extra: Partial<TOCPageRow> = {},
+): TOCPageRow => ({
   title,
   printed_page: printed === null ? undefined : String(printed),
   printed_page_number: printed ?? undefined,
@@ -29,20 +29,17 @@ const row = (
   ...extra,
 });
 
-const response = (
-  rows: ContentsPageRow[],
-  offset = 2,
-): ParseContentsPagesResponse => ({
+const response = (rows: TOCPageRow[], offset = 2): ParseTOCPagesResponse => ({
   pages: [{ page: 1, source: "client" }],
   rows,
   page_offset: offset,
-  page_offset_source: "after_contents_pages",
+  page_offset_source: "after_toc_pages",
 });
 
 const starts = (state: ReturnType<typeof fromResponse>) =>
   state.rows.map((r) => r.startPage);
 
-describe("contentsPageRows", () => {
+describe("tocPageRows", () => {
   const base = response([
     row("Part One", null, null, { flags: ["no_page"] }),
     row("The Storm", 1, 3),
@@ -120,7 +117,7 @@ describe("contentsPageRows", () => {
     ]);
   });
 
-  // A second Contents page moves the server's offset on by a page.
+  // A second table of contents page moves the server's offset on by a page.
   const twoPages = response(
     [
       row("Part One", null, null, { flags: ["no_page"] }),

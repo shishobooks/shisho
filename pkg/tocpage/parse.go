@@ -1,4 +1,4 @@
-package contentspage
+package tocpage
 
 import (
 	"regexp"
@@ -7,7 +7,7 @@ import (
 	"unicode"
 )
 
-// Row is one chapter row parsed from Contents pages.
+// Row is one chapter row parsed from table of contents pages.
 type Row struct {
 	// Title is the title as read, with leader dots and the page removed.
 	Title string
@@ -74,7 +74,7 @@ type parsedLine struct {
 	explicit bool
 }
 
-// Parse turns the ordered lines of consecutive Contents pages into rows.
+// Parse turns the ordered lines of consecutive table of contents pages into rows.
 // The pages are parsed as one run, so a title wrapping from one page onto
 // the next is one row.
 func Parse(pages [][]string) []Row {
@@ -100,7 +100,7 @@ func Parse(pages [][]string) []Row {
 			pending = append(pending, line.whole)
 		case line.page != nil && line.title == "":
 			// A number alone is the page of the line above it, and a stray
-			// one, such as the Contents page's own number, is left out.
+			// one, such as the table of contents page's own number, is left out.
 			if len(pending) > 0 {
 				rows = append(rows, newRow(strings.Join(pending, " "), line.page))
 				pending = nil
@@ -133,9 +133,9 @@ func Parse(pages [][]string) []Row {
 }
 
 // StartingOffset is the smallest Page offset that puts the first numbered
-// row after the last Contents page (0-indexed), as if a Contents page with
+// row after the last table of contents page (0-indexed), as if a table of contents page with
 // no numbered rows listed a chapter on Printed page 1.
-func StartingOffset(rows []Row, lastContentsPage int) int {
+func StartingOffset(rows []Row, lastTOCPage int) int {
 	first := 1
 	for _, row := range rows {
 		if row.Number != nil {
@@ -143,7 +143,7 @@ func StartingOffset(rows []Row, lastContentsPage int) int {
 			break
 		}
 	}
-	return lastContentsPage + 1 - first
+	return lastTOCPage + 1 - first
 }
 
 func nextIsPageOnly(lines []parsedLine, i int) bool {
@@ -178,7 +178,7 @@ func isPageOnly(text string) bool {
 
 // splitLine splits a line into its title and its Printed page, the last
 // token, with leader dots and a page prefix removed. ok is false for a line
-// with nothing to parse, such as the Contents page's heading.
+// with nothing to parse, such as the table of contents page's heading.
 func splitLine(text string) (parsedLine, bool) {
 	// Leaders become a token of their own for now: one before the last
 	// token says the last token is the page, whatever the title ends with.

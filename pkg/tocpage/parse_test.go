@@ -1,4 +1,4 @@
-package contentspage
+package tocpage
 
 import (
 	"testing"
@@ -200,35 +200,35 @@ func TestStartingOffset(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name             string
-		rows             []Row
-		lastContentsPage int
-		want             int
+		name        string
+		rows        []Row
+		lastTOCPage int
+		want        int
 	}{
 		{
-			name:             "the first numbered row lands right after the Contents page",
-			rows:             []Row{{Title: "Part One", NoPage: true}, {Title: "Foreword", Roman: true}, {Title: "The Storm", Number: number(1)}, {Title: "Ashes", Number: number(12)}},
-			lastContentsPage: 4,
-			want:             4,
+			name:        "the first numbered row lands right after the table of contents page",
+			rows:        []Row{{Title: "Part One", NoPage: true}, {Title: "Foreword", Roman: true}, {Title: "The Storm", Number: number(1)}, {Title: "Ashes", Number: number(12)}},
+			lastTOCPage: 4,
+			want:        4,
 		},
 		{
-			name:             "front matter counted in the printed pages",
-			rows:             []Row{{Title: "The Storm", Number: number(9)}},
-			lastContentsPage: 2,
-			want:             -6,
+			name:        "front matter counted in the printed pages",
+			rows:        []Row{{Title: "The Storm", Number: number(9)}},
+			lastTOCPage: 2,
+			want:        -6,
 		},
 		{
-			name:             "no numbered rows",
-			rows:             []Row{},
-			lastContentsPage: 2,
-			want:             2,
+			name:        "no numbered rows",
+			rows:        []Row{},
+			lastTOCPage: 2,
+			want:        2,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, tt.want, StartingOffset(tt.rows, tt.lastContentsPage))
+			assert.Equal(t, tt.want, StartingOffset(tt.rows, tt.lastTOCPage))
 		})
 	}
 }

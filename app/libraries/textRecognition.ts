@@ -1,9 +1,9 @@
 import type { Worker } from "tesseract.js";
 
-import type { ContentsPageLine } from "@/types";
+import type { TOCPageLine } from "@/types";
 
 /**
- * Text recognition for chapters from a Contents page, with tesseract.js and
+ * Text recognition for chapters from a table of contents page, with tesseract.js and
  * its English model. Nothing loads until the first page is read, and the
  * worker then stays loaded, so the dialog's second opening skips the load.
  * The worker, its WASM core, and the model come from Shisho's own assets
@@ -75,7 +75,7 @@ let loaded = false;
 export const recognizePage = async (
   url: string,
   onStatus: (status: RecognitionStatus) => void,
-): Promise<ContentsPageLine[]> => {
+): Promise<TOCPageLine[]> => {
   if (!loaded) onStatus("loading");
   const [ready, image] = await Promise.all([loadWorker(), fetchImage(url)]);
   loaded = true;
@@ -86,7 +86,7 @@ export const recognizePage = async (
   bitmap.close();
 
   const { data } = await ready.recognize(image, {}, { blocks: true });
-  const lines: ContentsPageLine[] = [];
+  const lines: TOCPageLine[] = [];
   for (const block of data.blocks ?? []) {
     for (const paragraph of block.paragraphs) {
       for (const line of paragraph.lines) {
@@ -105,7 +105,7 @@ interface RecognizedWord {
 /**
  * Splits one of tesseract's lines into the runs of words between its wide
  * gaps, with boxes as fractions of a `width` by `height` page. Tesseract
- * runs a line across a Contents page's columns when their rows line up,
+ * runs a line across a table of contents page's columns when their rows line up,
  * and the server can only find columns between boxes, not inside one. A
  * gap wider than twice the line's height is never a space between words.
  */
@@ -113,7 +113,7 @@ export const splitAtGaps = (
   words: RecognizedWord[],
   width: number,
   height: number,
-): ContentsPageLine[] => {
+): TOCPageLine[] => {
   const kept = words.filter((w) => w.text.trim() !== "");
   const lineHeight = Math.max(0, ...kept.map((w) => w.bbox.y1 - w.bbox.y0));
   const runs: RecognizedWord[][] = [];

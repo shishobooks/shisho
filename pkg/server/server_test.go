@@ -303,7 +303,7 @@ func TestNew_DemoModeRoutes(t *testing.T) {
 			for _, request := range []struct{ method, path string }{
 				{http.MethodPost, "/api/books/42"},
 				{http.MethodPut, "/api/books/files/42/chapters"},
-				{http.MethodPost, "/api/books/files/42/chapters/from-contents-pages"},
+				{http.MethodPost, "/api/books/files/42/chapters/from-toc-pages"},
 				{http.MethodDelete, "/api/books/42"},
 				{http.MethodGet, "/api/books/files/42/download/original"},
 				{http.MethodGet, "/api/books/files/42/download/kepub"},

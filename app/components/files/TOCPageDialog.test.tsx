@@ -11,14 +11,14 @@ import type { RecognitionStatus } from "@/libraries/textRecognition";
 import { ALL_PERMISSIONS, setAuth } from "@/testing/auth";
 import type {
   ChapterInput,
-  ContentsPageLine,
-  ContentsPageRow,
   File,
-  ParseContentsPagesPayload,
-  ParseContentsPagesResponse,
+  ParseTOCPagesPayload,
+  ParseTOCPagesResponse,
+  TOCPageLine,
+  TOCPageRow,
 } from "@/types";
 
-import ContentsPageDialog from "./ContentsPageDialog";
+import TOCPageDialog from "./TOCPageDialog";
 
 vi.mock("@/hooks/useAuth", () => import("@/testing/auth"));
 setAuth({ permissions: ALL_PERMISSIONS });
@@ -34,7 +34,7 @@ const deferred = () => {
   return { promise, resolve };
 };
 
-const LINES: ContentsPageLine[] = [
+const LINES: TOCPageLine[] = [
   {
     text: "THE STORM 1",
     box: { left: 0.1, top: 0.1, right: 0.9, bottom: 0.13 },
@@ -54,8 +54,8 @@ const row = (
   title: string,
   printed: number | null,
   start: number | null,
-  extra: Partial<ContentsPageRow> = {},
-): ContentsPageRow => ({
+  extra: Partial<TOCPageRow> = {},
+): TOCPageRow => ({
   title,
   printed_page: printed === null ? undefined : String(printed),
   printed_page_number: printed ?? undefined,
@@ -65,7 +65,7 @@ const row = (
   ...extra,
 });
 
-// The Contents page is page 3 (index 2), so Printed page 1 starts on page 4.
+// The table of contents page is page 3 (index 2), so Printed page 1 starts on page 4.
 const FIRST_PAGE_ROWS = [
   row("Part One", null, null, { flags: ["no_page"] }),
   row("THE STORM", 1, 3, { title_case: "The Storm" }),
@@ -73,22 +73,22 @@ const FIRST_PAGE_ROWS = [
   row("Smoke", 20, 22),
 ];
 
-const requests: ParseContentsPagesPayload[] = [];
+const requests: ParseTOCPagesPayload[] = [];
 
 const mockRoute = () =>
   vi
     .spyOn(API, "request")
     .mockImplementation(
       async (method: string, path: string, body?: unknown) => {
-        if (method === "POST" && path.endsWith("/from-contents-pages")) {
-          const payload = body as ParseContentsPagesPayload;
+        if (method === "POST" && path.endsWith("/from-toc-pages")) {
+          const payload = body as ParseTOCPagesPayload;
           requests.push(payload);
-          const response: ParseContentsPagesResponse = {
+          const response: ParseTOCPagesResponse = {
             pages: payload.pages.map((p) => ({
               page: p.page,
               source: "client",
             })),
-            // Each Contents page added moves the offset on by a page.
+            // Each table of contents page added moves the offset on by a page.
             rows:
               payload.pages.length > 1
                 ? [
@@ -105,7 +105,7 @@ const mockRoute = () =>
                   ? FIRST_PAGE_ROWS
                   : [],
             page_offset: 1 + payload.pages.length,
-            page_offset_source: "after_contents_pages",
+            page_offset_source: "after_toc_pages",
           };
           return response;
         }
@@ -153,7 +153,7 @@ const renderDialog = (props: { file?: File } = {}) => {
   const onApply = vi.fn<(chapters: ChapterInput[]) => void>();
   const onOpenChange = vi.fn();
   renderWithClient(
-    <ContentsPageDialog
+    <TOCPageDialog
       file={props.file ?? cbz()}
       hasChanges={false}
       onApply={onApply}
@@ -188,7 +188,7 @@ beforeEach(() => {
   mockRoute();
 });
 
-describe("ContentsPageDialog", () => {
+describe("TOCPageDialog", () => {
   it("picks a page, confirms it larger, then says it's loading and reading", async () => {
     const user = createUser();
     const loaded = deferred();
@@ -348,12 +348,12 @@ describe("ContentsPageDialog", () => {
     });
     expect(titleOf(3)).toBe("Ash");
     expect(titleOf(5)).toBe("Embers");
-    // The second Contents page moves every row on a page, kept rows too.
+    // The second table of contents page moves every row on a page, kept rows too.
     expect(offset()).toBe("3");
     expect(startLabel(2)).toBe("Row 2 starts on page 5. Pick another");
     expect(startLabel(5)).toBe("Row 5 starts on page 34. Pick another");
     expect(
-      screen.getByRole("img", { name: "Contents page 4" }),
+      screen.getByRole("img", { name: "Table of contents page 4" }),
     ).toBeInTheDocument();
   });
 
@@ -371,7 +371,7 @@ describe("ContentsPageDialog", () => {
       screen.getByText(/Text recognition only reads English/),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("img", { name: "Contents page 3" }),
+      screen.getByRole("img", { name: "Table of contents page 3" }),
     ).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Add row" }));
@@ -452,7 +452,7 @@ describe("ContentsPageDialog", () => {
     );
 
     await user.click(
-      await screen.findByRole("button", { name: "From contents page" }),
+      await screen.findByRole("button", { name: "Use table of contents page" }),
     );
     await readPageThree(user);
     await user.click(screen.getByRole("button", { name: "Apply" }));
@@ -488,7 +488,7 @@ describe("ContentsPageDialog", () => {
     );
     renderWithClient(
       <>
-        <ContentsPageDialog
+        <TOCPageDialog
           file={cbz()}
           hasChanges={false}
           onApply={vi.fn()}

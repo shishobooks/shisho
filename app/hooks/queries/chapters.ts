@@ -9,8 +9,8 @@ import { API, ShishoAPIError } from "@/libraries/api";
 import type {
   Chapter,
   ChapterInput,
-  ParseContentsPagesPayload,
-  ParseContentsPagesResponse,
+  ParseTOCPagesPayload,
+  ParseTOCPagesResponse,
   ReplaceChaptersPayload,
 } from "@/types";
 
@@ -79,20 +79,16 @@ export const useUpdateFileChapters = (fileId: number) => {
 };
 
 /**
- * Turns a File's Contents pages into chapter rows to review. It saves
+ * Turns a File's table of contents pages into chapter rows to review. It saves
  * nothing, so nothing is invalidated: the rows the user keeps are saved
  * through useUpdateFileChapters.
  */
-export const useParseContentsPages = (fileId: number) =>
-  useMutation<
-    ParseContentsPagesResponse,
-    ShishoAPIError,
-    ParseContentsPagesPayload
-  >({
+export const useParseTOCPages = (fileId: number) =>
+  useMutation<ParseTOCPagesResponse, ShishoAPIError, ParseTOCPagesPayload>({
     mutationFn: (payload) =>
       API.request(
         "POST",
-        `/books/files/${fileId}/chapters/from-contents-pages`,
+        `/books/files/${fileId}/chapters/from-toc-pages`,
         payload,
         null,
       ),

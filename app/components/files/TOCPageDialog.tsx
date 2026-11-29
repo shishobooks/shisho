@@ -18,7 +18,7 @@ import {
 import { FormDialog } from "@/components/ui/form-dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { useParseContentsPages } from "@/hooks/queries/chapters";
+import { useParseTOCPages } from "@/hooks/queries/chapters";
 import { useFilePageUrl } from "@/hooks/useFilePageUrl";
 import { isDemoModeError, requestErrorMessage } from "@/libraries/api";
 import {
@@ -27,15 +27,15 @@ import {
 } from "@/libraries/textRecognition";
 import { cn } from "@/libraries/utils";
 import {
-  ContentsPageRowFlagCorrectedDigits,
-  ContentsPageRowFlagGoesBackward,
-  ContentsPageRowFlagNoPage,
-  ContentsPageRowFlagRomanNumeral,
   FileTypePDF,
+  TOCPageRowFlagCorrectedDigits,
+  TOCPageRowFlagGoesBackward,
+  TOCPageRowFlagNoPage,
+  TOCPageRowFlagRomanNumeral,
   type ChapterInput,
-  type ContentsPageInput,
-  type ContentsPageRowFlag,
   type File,
+  type TOCPageInput,
+  type TOCPageRowFlag,
 } from "@/types";
 import { formatCount } from "@/utils/format";
 import { pageThumbnailSize } from "@/utils/pageUrl";
@@ -54,9 +54,9 @@ import {
   updateRow,
   type ReviewState,
   type RowProblem,
-} from "./contentsPageRows";
+} from "./tocPageRows";
 
-// The pick grid shows this many pages at a time; Contents pages are near
+// The pick grid shows this many pages at a time; table of contents pages are near
 // the front.
 const PICK_PAGES = 24;
 
@@ -66,11 +66,11 @@ const PICK_PAGES = 24;
 const pickLoadsAtOnce = (file: File) =>
   file.file_type === FileTypePDF ? 3 : PICK_PAGES;
 
-const FLAG_LABELS: Record<ContentsPageRowFlag, string> = {
-  [ContentsPageRowFlagNoPage]: "No page",
-  [ContentsPageRowFlagRomanNumeral]: "Roman numeral",
-  [ContentsPageRowFlagGoesBackward]: "Goes backward",
-  [ContentsPageRowFlagCorrectedDigits]: "Corrected digits",
+const FLAG_LABELS: Record<TOCPageRowFlag, string> = {
+  [TOCPageRowFlagNoPage]: "No page",
+  [TOCPageRowFlagRomanNumeral]: "Roman numeral",
+  [TOCPageRowFlagGoesBackward]: "Goes backward",
+  [TOCPageRowFlagCorrectedDigits]: "Corrected digits",
 };
 
 const PROBLEM_LABELS: Record<RowProblem, string> = {
@@ -94,7 +94,7 @@ const statusText = (status: RecognitionStatus | null, page: number) =>
 type Stage = "pick" | "confirm" | "reading" | "review" | "error";
 type Note = "other_language" | "nothing_found";
 
-export interface ContentsPageDialogProps {
+export interface TOCPageDialogProps {
   file: File;
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -105,20 +105,20 @@ export interface ContentsPageDialogProps {
 }
 
 /**
- * Turns a CBZ's or PDF's Contents page into chapter rows: pick the page,
+ * Turns a CBZ's or PDF's table of contents page into chapter rows: pick the page,
  * confirm it, let text recognition read it in the browser, and review the
  * rows the server parsed from it. Applying hands the checked rows to the
  * chapter editor, unsaved.
  */
-const ContentsPageDialog = ({
+const TOCPageDialog = ({
   file,
   open,
   onOpenChange,
   onApply,
   hasChanges,
-}: ContentsPageDialogProps) => {
+}: TOCPageDialogProps) => {
   const filePageUrl = useFilePageUrl();
-  const parse = useParseContentsPages(file.id);
+  const parse = useParseTOCPages(file.id);
   const pageCount = file.page_count ?? 0;
   const english = readsLanguage(file.language);
 
@@ -130,7 +130,7 @@ const ContentsPageDialog = ({
   const [candidate, setCandidate] = useState(0);
   const [status, setStatus] = useState<RecognitionStatus | null>(null);
   const [readingPage, setReadingPage] = useState<number | null>(null);
-  const [pages, setPages] = useState<ContentsPageInput[]>([]);
+  const [pages, setPages] = useState<TOCPageInput[]>([]);
   const [review, setReview] = useState<ReviewState | null>(null);
   const [initialReview, setInitialReview] = useState<ReviewState | null>(null);
   const [note, setNote] = useState<Note | null>(null);
@@ -170,7 +170,7 @@ const ContentsPageDialog = ({
    * empty grid.
    */
   const readPage = useCallback(
-    async (page: number, before: ContentsPageInput[]) => {
+    async (page: number, before: TOCPageInput[]) => {
       const id = ++run.current;
       setReadingPage(page);
       setError(null);
@@ -276,13 +276,13 @@ const ContentsPageDialog = ({
       >
         <DialogContent className="max-w-5xl overflow-x-hidden">
           <DialogHeader>
-            <DialogTitle>Chapters from a Contents page</DialogTitle>
+            <DialogTitle>Chapters from a table of contents page</DialogTitle>
             <DialogDescription>
               {stage === "pick"
                 ? "Pick the page that lists the book's chapters."
                 : stage === "review"
                   ? "Check the rows, then apply them to the chapter list."
-                  : "Read the book's Contents page into chapter rows."}
+                  : "Read the book's table of contents page into chapter rows."}
             </DialogDescription>
           </DialogHeader>
 
@@ -388,7 +388,7 @@ const ContentsPageDialog = ({
                 <div className="space-y-2">
                   {pages.map(({ page }) => (
                     <img
-                      alt={`Contents page ${(page + 1).toLocaleString()}`}
+                      alt={`Table of contents page ${(page + 1).toLocaleString()}`}
                       className="w-full rounded border border-border bg-muted object-contain"
                       key={page}
                       src={filePageUrl(file, page, pageThumbnailSize(480))}
@@ -399,13 +399,13 @@ const ContentsPageDialog = ({
                 <div className="min-w-0 space-y-3">
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
                     <div
-                      aria-labelledby="contents-offset-label"
+                      aria-labelledby="toc-offset-label"
                       className="flex items-center gap-1"
                       role="group"
                     >
                       <span
                         className="mr-1 text-sm text-muted-foreground"
-                        id="contents-offset-label"
+                        id="toc-offset-label"
                       >
                         Page offset
                       </span>
@@ -470,14 +470,14 @@ const ContentsPageDialog = ({
                     <div className="flex items-center gap-2">
                       <Checkbox
                         checked={keepCapitalization}
-                        id="contents-keep-capitalization"
+                        id="toc-keep-capitalization"
                         onCheckedChange={(checked) =>
                           setKeepCapitalization(Boolean(checked))
                         }
                       />
                       <Label
                         className="cursor-pointer"
-                        htmlFor="contents-keep-capitalization"
+                        htmlFor="toc-keep-capitalization"
                       >
                         Keep original capitalization
                       </Label>
@@ -691,4 +691,4 @@ const ContentsPageDialog = ({
   );
 };
 
-export default ContentsPageDialog;
+export default TOCPageDialog;

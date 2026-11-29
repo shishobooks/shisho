@@ -205,7 +205,7 @@ func TestCreateBookWithFileOnDiskWritesACBZ(t *testing.T) {
 	}
 }
 
-// The From contents page e2e test needs a CBZ whose Contents page is a real
+// The Use table of contents page e2e test needs a CBZ whose table of contents page is a real
 // image of printed text, which it renders in the browser.
 func TestCreateBookWithFileOnDiskUsesGivenCBZPages(t *testing.T) {
 	t.Parallel()

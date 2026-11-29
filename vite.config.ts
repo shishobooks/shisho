@@ -44,7 +44,7 @@ const tesseractRoot = path.dirname(
   require.resolve("tesseract.js/package.json"),
 );
 
-// Text recognition for chapters from a Contents page loads tesseract.js's
+// Text recognition for chapters from a table of contents page loads tesseract.js's
 // worker, a WASM core, and the English model from Shisho itself, never a
 // CDN, so a server with no internet access can read pages (ADR 0030). They
 // sit under assets/, which the Go server caches as immutable, in a folder

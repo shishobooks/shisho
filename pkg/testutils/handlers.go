@@ -205,7 +205,7 @@ type createBookRequest struct {
 	PageWidth  int `json:"pageWidth"`
 	PageHeight int `json:"pageHeight"`
 	// Base64 PNGs that replace pages of a CBZ written to disk, by 0-indexed
-	// page, such as a Contents page the test rendered as printed text.
+	// page, such as a table of contents page the test rendered as printed text.
 	CBZPageImages map[int]string `json:"cbzPageImages"`
 	// Filler paragraphs in an EPUB written to disk, for tests that turn pages.
 	EPUBParagraphs int `json:"epubParagraphs"`

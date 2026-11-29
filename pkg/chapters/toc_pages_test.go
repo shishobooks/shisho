@@ -21,10 +21,10 @@ import (
 	"github.com/uptrace/bun"
 )
 
-// contentsPagesServer registers the chapter routes behind the real
+// tocPagesServer registers the chapter routes behind the real
 // permission middleware, signed in as a user of roleName with access to
 // libraryID, or every library when it's nil.
-func contentsPagesServer(t *testing.T, db *bun.DB, roleName string, libraryID ...*int) *echo.Echo {
+func tocPagesServer(t *testing.T, db *bun.DB, roleName string, libraryID ...*int) *echo.Echo {
 	t.Helper()
 	ctx := context.Background()
 
@@ -63,19 +63,19 @@ func seedPagedFile(t *testing.T, db *bun.DB, fileType string, pageCount int) *mo
 	return file
 }
 
-func postContentsPages(t *testing.T, e *echo.Echo, file *models.File, body string) *httptest.ResponseRecorder {
+func postTOCPages(t *testing.T, e *echo.Echo, file *models.File, body string) *httptest.ResponseRecorder {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/books/files/%d/chapters/from-contents-pages", file.ID), strings.NewReader(body))
+	req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/books/files/%d/chapters/from-toc-pages", file.ID), strings.NewReader(body))
 	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, req)
 	return rec
 }
 
-func decodeContentsPages(t *testing.T, rec *httptest.ResponseRecorder) ParseContentsPagesResponse {
+func decodeTOCPages(t *testing.T, rec *httptest.ResponseRecorder) ParseTOCPagesResponse {
 	t.Helper()
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	var resp ParseContentsPagesResponse
+	var resp ParseTOCPagesResponse
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
 	return resp
 }
@@ -88,13 +88,13 @@ func line(text string, top float64) string {
 func strPtr(s string) *string { return &s }
 func intPtr(n int) *int       { return &n }
 
-func TestParseContentsPages_CBZPageWithLines(t *testing.T) {
+func TestParseTOCPages_CBZPageWithLines(t *testing.T) {
 	t.Parallel()
 	db := testdb.New(t)
 	file := seedPagedFile(t, db, models.FileTypeCBZ, 40)
-	e := contentsPagesServer(t, db, models.RoleAdmin)
+	e := tocPagesServer(t, db, models.RoleAdmin)
 
-	rec := postContentsPages(t, e, file, `{"pages":[{"page":2,"lines":[`+
+	rec := postTOCPages(t, e, file, `{"pages":[{"page":2,"lines":[`+
 		line("CONTENTS", 0.05)+","+
 		line("Part One", 0.10)+","+
 		line("THE STORM ........ 3", 0.15)+","+
@@ -103,68 +103,68 @@ func TestParseContentsPages_CBZPageWithLines(t *testing.T) {
 		line("Afterword ........ xi", 0.30)+
 		`]}]}`)
 
-	resp := decodeContentsPages(t, rec)
-	assert.Equal(t, []ContentsPageResult{{Page: 2, Source: ContentsPageSourceClient}}, resp.Pages)
-	assert.Equal(t, 0, resp.PageOffset, "Printed page 3 lands on the page after the Contents page")
-	assert.Equal(t, ContentsPageOffsetSourceAfterContentsPages, resp.PageOffsetSource)
-	assert.Equal(t, []ContentsPageRow{
-		{Title: "Part One", Flags: []ContentsPageRowFlag{ContentsPageRowFlagNoPage}},
-		{Title: "THE STORM", TitleCase: strPtr("The Storm"), PrintedPage: strPtr("3"), PrintedPageNumber: intPtr(3), StartPage: intPtr(3), Checked: true, Flags: []ContentsPageRowFlag{}},
-		{Title: "Ashes", PrintedPage: strPtr("2l"), PrintedPageNumber: intPtr(21), StartPage: intPtr(21), Checked: true, Flags: []ContentsPageRowFlag{ContentsPageRowFlagCorrectedDigits}},
-		{Title: "Smoke", PrintedPage: strPtr("12"), PrintedPageNumber: intPtr(12), StartPage: intPtr(12), Checked: true, Flags: []ContentsPageRowFlag{ContentsPageRowFlagGoesBackward}},
-		{Title: "Afterword", PrintedPage: strPtr("xi"), Flags: []ContentsPageRowFlag{ContentsPageRowFlagRomanNumeral}},
+	resp := decodeTOCPages(t, rec)
+	assert.Equal(t, []TOCPageResult{{Page: 2, Source: TOCPageSourceClient}}, resp.Pages)
+	assert.Equal(t, 0, resp.PageOffset, "Printed page 3 lands on the page after the table of contents page")
+	assert.Equal(t, TOCPageOffsetSourceAfterTOCPages, resp.PageOffsetSource)
+	assert.Equal(t, []TOCPageRow{
+		{Title: "Part One", Flags: []TOCPageRowFlag{TOCPageRowFlagNoPage}},
+		{Title: "THE STORM", TitleCase: strPtr("The Storm"), PrintedPage: strPtr("3"), PrintedPageNumber: intPtr(3), StartPage: intPtr(3), Checked: true, Flags: []TOCPageRowFlag{}},
+		{Title: "Ashes", PrintedPage: strPtr("2l"), PrintedPageNumber: intPtr(21), StartPage: intPtr(21), Checked: true, Flags: []TOCPageRowFlag{TOCPageRowFlagCorrectedDigits}},
+		{Title: "Smoke", PrintedPage: strPtr("12"), PrintedPageNumber: intPtr(12), StartPage: intPtr(12), Checked: true, Flags: []TOCPageRowFlag{TOCPageRowFlagGoesBackward}},
+		{Title: "Afterword", PrintedPage: strPtr("xi"), Flags: []TOCPageRowFlag{TOCPageRowFlagRomanNumeral}},
 	}, resp.Rows)
 }
 
-func TestParseContentsPages_CBZPageWithoutLinesNeedsRecognition(t *testing.T) {
+func TestParseTOCPages_CBZPageWithoutLinesNeedsRecognition(t *testing.T) {
 	t.Parallel()
 	db := testdb.New(t)
 	file := seedPagedFile(t, db, models.FileTypeCBZ, 40)
-	e := contentsPagesServer(t, db, models.RoleAdmin)
+	e := tocPagesServer(t, db, models.RoleAdmin)
 
-	resp := decodeContentsPages(t, postContentsPages(t, e, file, `{"pages":[{"page":2}]}`))
-	assert.Equal(t, []ContentsPageResult{{Page: 2, Source: ContentsPageSourceNeedsRecognition}}, resp.Pages)
-	assert.Equal(t, []ContentsPageRow{}, resp.Rows)
+	resp := decodeTOCPages(t, postTOCPages(t, e, file, `{"pages":[{"page":2}]}`))
+	assert.Equal(t, []TOCPageResult{{Page: 2, Source: TOCPageSourceNeedsRecognition}}, resp.Pages)
+	assert.Equal(t, []TOCPageRow{}, resp.Rows)
 }
 
-func TestParseContentsPages_NothingRecognized(t *testing.T) {
+func TestParseTOCPages_NothingRecognized(t *testing.T) {
 	t.Parallel()
 	db := testdb.New(t)
 	file := seedPagedFile(t, db, models.FileTypePDF, 40)
-	e := contentsPagesServer(t, db, models.RoleAdmin)
+	e := tocPagesServer(t, db, models.RoleAdmin)
 
-	resp := decodeContentsPages(t, postContentsPages(t, e, file, `{"pages":[{"page":4,"lines":[]}]}`))
-	assert.Equal(t, []ContentsPageResult{{Page: 4, Source: ContentsPageSourceClient}}, resp.Pages)
-	assert.Equal(t, []ContentsPageRow{}, resp.Rows)
-	assert.Equal(t, 4, resp.PageOffset, "a row typed as Printed page 1 lands after the Contents page")
+	resp := decodeTOCPages(t, postTOCPages(t, e, file, `{"pages":[{"page":4,"lines":[]}]}`))
+	assert.Equal(t, []TOCPageResult{{Page: 4, Source: TOCPageSourceClient}}, resp.Pages)
+	assert.Equal(t, []TOCPageRow{}, resp.Rows)
+	assert.Equal(t, 4, resp.PageOffset, "a row typed as Printed page 1 lands after the table of contents page")
 }
 
-func TestParseContentsPages_SeveralPages(t *testing.T) {
+func TestParseTOCPages_SeveralPages(t *testing.T) {
 	t.Parallel()
 	db := testdb.New(t)
 	file := seedPagedFile(t, db, models.FileTypeCBZ, 60)
-	e := contentsPagesServer(t, db, models.RoleAdmin)
+	e := tocPagesServer(t, db, models.RoleAdmin)
 
-	resp := decodeContentsPages(t, postContentsPages(t, e, file, `{"pages":[`+
+	resp := decodeTOCPages(t, postTOCPages(t, e, file, `{"pages":[`+
 		`{"page":3,"lines":[`+line("The Storm 1", 0.1)+","+line("A Title That Wraps", 0.9)+`]},`+
 		`{"page":4,"lines":[`+line("Onto the Next One 20", 0.1)+`]}]}`))
 
-	assert.Equal(t, []ContentsPageResult{
-		{Page: 3, Source: ContentsPageSourceClient},
-		{Page: 4, Source: ContentsPageSourceClient},
+	assert.Equal(t, []TOCPageResult{
+		{Page: 3, Source: TOCPageSourceClient},
+		{Page: 4, Source: TOCPageSourceClient},
 	}, resp.Pages)
-	assert.Equal(t, 4, resp.PageOffset, "Printed page 1 lands on the page after the last Contents page")
+	assert.Equal(t, 4, resp.PageOffset, "Printed page 1 lands on the page after the last table of contents page")
 	require.Len(t, resp.Rows, 2)
 	assert.Equal(t, intPtr(5), resp.Rows[0].StartPage)
 	assert.Equal(t, "A Title That Wraps Onto the Next One", resp.Rows[1].Title)
 	assert.Equal(t, intPtr(24), resp.Rows[1].StartPage)
 }
 
-func TestParseContentsPages_RejectsPages(t *testing.T) {
+func TestParseTOCPages_RejectsPages(t *testing.T) {
 	t.Parallel()
 	db := testdb.New(t)
 	file := seedPagedFile(t, db, models.FileTypeCBZ, 10)
-	e := contentsPagesServer(t, db, models.RoleAdmin)
+	e := tocPagesServer(t, db, models.RoleAdmin)
 
 	for name, body := range map[string]string{
 		"past the last page":  `{"pages":[{"page":10,"lines":[]}]}`,
@@ -176,55 +176,55 @@ func TestParseContentsPages_RejectsPages(t *testing.T) {
 		"a box past the page": `{"pages":[{"page":2,"lines":[{"text":"x","box":{"left":0,"top":0,"right":1.5,"bottom":1}}]}]}`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			rec := postContentsPages(t, e, file, body)
+			rec := postTOCPages(t, e, file, body)
 			assert.Equal(t, http.StatusUnprocessableEntity, rec.Code, rec.Body.String())
 			assert.Contains(t, rec.Body.String(), `"code":"validation_error"`)
 		})
 	}
 }
 
-func TestParseContentsPages_RejectsAnEPUB(t *testing.T) {
+func TestParseTOCPages_RejectsAnEPUB(t *testing.T) {
 	t.Parallel()
 	db := testdb.New(t)
 	_, file := seedChapterFile(t, db, models.FileTypeEPUB, nil)
-	e := contentsPagesServer(t, db, models.RoleAdmin)
+	e := tocPagesServer(t, db, models.RoleAdmin)
 
-	rec := postContentsPages(t, e, file, `{"pages":[{"page":0,"lines":[]}]}`)
+	rec := postTOCPages(t, e, file, `{"pages":[{"page":0,"lines":[]}]}`)
 	assert.Equal(t, http.StatusUnprocessableEntity, rec.Code)
 	assert.Contains(t, rec.Body.String(), `"code":"invalid_state"`)
 }
 
-func TestParseContentsPages_RefusesAUserWhoCannotEditChapters(t *testing.T) {
+func TestParseTOCPages_RefusesAUserWhoCannotEditChapters(t *testing.T) {
 	t.Parallel()
 	db := testdb.New(t)
 	file := seedPagedFile(t, db, models.FileTypeCBZ, 10)
-	e := contentsPagesServer(t, db, models.RoleViewer)
+	e := tocPagesServer(t, db, models.RoleViewer)
 
-	rec := postContentsPages(t, e, file, `{"pages":[{"page":2,"lines":[]}]}`)
+	rec := postTOCPages(t, e, file, `{"pages":[{"page":2,"lines":[]}]}`)
 	assert.Equal(t, http.StatusForbidden, rec.Code)
 }
 
-func TestParseContentsPages_RefusesAUserWithoutAccessToTheLibrary(t *testing.T) {
+func TestParseTOCPages_RefusesAUserWithoutAccessToTheLibrary(t *testing.T) {
 	t.Parallel()
 	db := testdb.New(t)
 	file := seedPagedFile(t, db, models.FileTypeCBZ, 10)
 	other := &models.Library{Name: "Other Library", CoverAspectRatio: "book"}
 	_, err := db.NewInsert().Model(other).Exec(context.Background())
 	require.NoError(t, err)
-	e := contentsPagesServer(t, db, models.RoleAdmin, &other.ID)
+	e := tocPagesServer(t, db, models.RoleAdmin, &other.ID)
 
-	rec := postContentsPages(t, e, file, `{"pages":[{"page":2,"lines":[]}]}`)
+	rec := postTOCPages(t, e, file, `{"pages":[{"page":2,"lines":[]}]}`)
 	assert.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
 }
 
-func TestParseContentsPages_LoadFailureIs500(t *testing.T) {
+func TestParseTOCPages_LoadFailureIs500(t *testing.T) {
 	t.Parallel()
 	db := testdb.New(t)
 	file := seedPagedFile(t, db, models.FileTypeCBZ, 10)
-	e := contentsPagesServer(t, db, models.RoleAdmin)
+	e := tocPagesServer(t, db, models.RoleAdmin)
 	_, err := db.ExecContext(context.Background(), "UPDATE files SET created_at = 'not a time' WHERE id = ?", file.ID)
 	require.NoError(t, err)
 
-	rec := postContentsPages(t, e, file, `{"pages":[{"page":2,"lines":[]}]}`)
+	rec := postTOCPages(t, e, file, `{"pages":[{"page":2,"lines":[]}]}`)
 	assert.Equal(t, http.StatusInternalServerError, rec.Code)
 }
