@@ -128,6 +128,14 @@ final class CoverCache: Sendable {
         return await image.byPreparingForDisplay() ?? image
     }
 
+    /// Whether the cover is on the device at this size and version, found
+    /// without reading it, so downloading every cover passes over those
+    /// already here cheaply.
+    func isKept(_ owner: Owner, version: String, size: Int) -> Bool {
+        guard !version.isEmpty else { return false }
+        return FileManager.default.fileExists(atPath: folder(owner).appendingPathComponent(fileName(owner, version: version, size: size)).path)
+    }
+
     private func size(of name: String, after prefix: String) -> Int {
         Int(name.dropFirst(prefix.count).prefix { $0.isNumber }) ?? 0
     }

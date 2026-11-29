@@ -87,14 +87,21 @@ final class AppModel {
     /// The signed-in account's audiobook player.
     private(set) var player: AudioPlayer?
     /// Now Playing is open.
-    var showingPlayer = false
+    var showingPlayer = false {
+        didSet {
+            nowPlayingOnScreen(phoneInFront)
+            bookOpenChanged(wasOpen: reader != nil || oldValue)
+        }
+    }
     /// A keyboard is up, whatever its height, with or without the bar of
     /// next, previous, and Done above it: the mini player sits on it rather
     /// than above the tab bar it covers (MainTabs).
     var keyboardShowing = false
     /// The ebook open in the reader, which records reading whatever the
     /// screen does, as the player records listening.
-    private(set) var reader: OpenReader?
+    private(set) var reader: OpenReader? {
+        didSet { bookOpenChanged(wasOpen: oldValue != nil || showingPlayer) }
+    }
     /// The tab showing, and each tab's navigation: the pages pushed on it.
     var tab: AppTab = .home
     /// The Related tab a Book opened from the Related panel starts on, as
@@ -351,6 +358,8 @@ final class AppModel {
         playingInBackground = player?.isPlaying == true
         reader?.background()
         active = false
+        stopOpenBookSyncs()
+        nowPlayingOnScreen(false)
         if !carPlayShowing { stopChecking() }
     }
 
@@ -397,6 +406,9 @@ final class AppModel {
         reader?.foreground()
         session?.downloads.resume()
         active = true
+        // Counted again from now: a place sent as the app came back may
+        // still be on its way.
+        startOpenBookSyncs()
         // The network may have changed while the app was away.
         checkConnection()
         // Not over the reader, which was open as the audio played on.
@@ -404,6 +416,7 @@ final class AppModel {
             showingPlayer = true
         }
         playingInBackground = false
+        nowPlayingOnScreen(true)
     }
 
     /// Closes Now Playing onto book's page in the tab showing, pushing it
@@ -1010,6 +1023,76 @@ final class AppModel {
         }
     }
 
+    // MARK: - Syncing while a book is open
+
+    /// When a reader or the player opened, or the app came back in front
+    /// with one open: the syncs on `OpenBookSyncRules`' schedule count from
+    /// it. Nil while none is open, or the app is in the background.
+    @ObservationIgnored private var bookOpenedAt: Date?
+    @ObservationIgnored private var openBookSyncs: Task<Void, Never>?
+
+    private var bookOpen: Bool { reader != nil || showingPlayer }
+
+    /// Starts the schedule when a book opens and stops it when none is
+    /// open. Now Playing opened or closed over the reader keeps it as it is.
+    private func bookOpenChanged(wasOpen: Bool) {
+        guard bookOpen != wasOpen else { return }
+        if bookOpen {
+            startOpenBookSyncs()
+        } else {
+            stopOpenBookSyncs()
+        }
+    }
+
+    /// Syncs on `OpenBookSyncRules`' schedule while a reader or the player
+    /// is open with the phone's screen in front, so a place another device
+    /// sends arrives as the reader's or player's offer without leaving the
+    /// app.
+    private func startOpenBookSyncs() {
+        stopOpenBookSyncs()
+        guard bookOpen else { return }
+        bookOpenedAt = Date()
+        openBookSyncs = Task { [weak self] in
+            while let next = self?.nextOpenBookSync() {
+                do {
+                    try await Task.sleep(for: .seconds(max(0, next.timeIntervalSinceNow)))
+                } catch {
+                    return
+                }
+                // Checked again as it wakes: the phone may have gone to the
+                // background before didEnterBackground stopped this.
+                guard self?.nextOpenBookSync() != nil else { return }
+                await self?.syncNow()
+            }
+        }
+    }
+
+    private func nextOpenBookSync() -> Date? {
+        OpenBookSyncRules.nextSync(openedAt: bookOpenedAt, foreground: phoneInFront, after: Date())
+    }
+
+    /// The phone's own screen is in front. Asked of the phone's scenes
+    /// rather than the app, which CarPlay keeps active with the phone
+    /// locked, and rather than `active`, which is true before the first
+    /// scene event and with the app launched in the background.
+    private var phoneInFront: Bool {
+        UIApplication.shared.connectedScenes.contains { $0.session.role == .windowApplication && $0.activationState != .background }
+    }
+
+    /// Tells the player whether Now Playing is on the phone's screen, where
+    /// its offers show. Locked, or behind CarPlay, a paused File not played
+    /// lately moves to another device's newer place instead, so play from
+    /// the lock screen or the car starts there.
+    private func nowPlayingOnScreen(_ inFront: Bool) {
+        player?.onScreen = showingPlayer && inFront
+    }
+
+    private func stopOpenBookSyncs() {
+        openBookSyncs?.cancel()
+        openBookSyncs = nil
+        bookOpenedAt = nil
+    }
+
     // MARK: - Background refresh
 
     /// The background refresh task's identifier, listed in Info.plist.
@@ -1183,10 +1266,19 @@ final class AppModel {
         let run = prefetchRun
         prefetching = Task { [weak self] in
             let versions = (try? session.store.coverVersions()) ?? []
-            for cover in versions {
+            // Every sync runs this, every couple of minutes with a book open,
+            // so covers already here are passed over unread, and looked for
+            // off the main actor, since a library can have thousands.
+            let covers = session.covers
+            let missing = await Task.detached {
+                versions.compactMap { cover -> (owner: CoverCache.Owner, version: String, size: Int)? in
+                    let coverSize = cover.owner.isFile ? AudioPlayer.artworkSize : size
+                    return covers.isKept(cover.owner, version: cover.version, size: coverSize) ? nil : (cover.owner, cover.version, coverSize)
+                }
+            }.value
+            for cover in missing {
                 guard !Task.isCancelled, self?.session === session, self?.onWiFi == true else { break }
-                _ = await session.covers.image(cover.owner, version: cover.version,
-                                               size: cover.owner.isFile ? AudioPlayer.artworkSize : size)
+                _ = await session.covers.image(cover.owner, version: cover.version, size: cover.size)
             }
             guard let self, prefetchRun == run else { return }
             prefetching = nil

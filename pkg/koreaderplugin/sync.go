@@ -17,9 +17,10 @@ import (
 
 const (
 	// clockTolerance is how far off a device's clock can be before the
-	// server corrects the times it sends. Less than this is ordinary drift,
-	// and correcting it would only add the network's delay.
-	clockTolerance = 5 * time.Minute
+	// server corrects the times it sends. Less than this is about the
+	// network's delay, which correcting would only add. It's kept short
+	// because places from two devices minutes apart must order correctly.
+	clockTolerance = 30 * time.Second
 )
 
 // earliestInstant is the floor on any time a device reports: anything

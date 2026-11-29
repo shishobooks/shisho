@@ -197,7 +197,15 @@ func TestJournal_CorrectsTheClock(t *testing.T) {
 	assert.WithinDuration(t, now.Add(-10*time.Minute), ended, 5*time.Second)
 	f.exec(`DELETE FROM reading_sessions`)
 
-	drift := now.Add(-2 * time.Minute)
+	// Two minutes is enough to order places from two devices wrongly.
+	minutes := now.Add(-2 * time.Minute)
+	f.journal(credential, minutes,
+		event("minutes", JournalEventReadingSession, minutes, session(minutes.Add(-20*time.Minute), minutes.Add(-10*time.Minute))))
+	require.NoError(t, f.db.QueryRowContext(f.ctx, `SELECT started_at FROM reading_sessions`).Scan(&started))
+	assert.WithinDuration(t, now.Add(-20*time.Minute), started, 5*time.Second)
+	f.exec(`DELETE FROM reading_sessions`)
+
+	drift := now.Add(-10 * time.Second)
 	f.journal(credential, drift,
 		event("near", JournalEventReadingSession, drift, session(drift.Add(-20*time.Minute), drift.Add(-10*time.Minute))))
 	require.NoError(t, f.db.QueryRowContext(f.ctx, `SELECT started_at FROM reading_sessions`).Scan(&started))
