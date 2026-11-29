@@ -155,37 +155,41 @@ func TestCapabilityFlowsDeclareWhatTheyBranchOn(t *testing.T) {
 	for _, capability := range appCapabilities() {
 		offered[capability] = true
 	}
-	for _, dir := range []string{flowsDir, filepath.Join(flowsDir, "subflows")} {
-		flows, err := topLevelFlows(dir)
+	// Every flow file, subflows at any depth included.
+	var paths []string
+	require.NoError(t, filepath.WalkDir(flowsDir, func(path string, entry os.DirEntry, err error) error {
+		if err == nil && !entry.IsDir() && (filepath.Ext(path) == ".yaml" || filepath.Ext(path) == ".yml") && entry.Name() != "config.yaml" {
+			paths = append(paths, path)
+		}
+		return err
+	}))
+	for _, path := range paths {
+		dir := filepath.Dir(path)
+		header, err := readFlowHeader(path)
 		require.NoError(t, err)
-		for _, flow := range flows {
-			path := filepath.Join(dir, flow)
-			header, err := readFlowHeader(path)
-			require.NoError(t, err)
-			declared := header.Capabilities
-			data, err := os.ReadFile(path) //nolint:gosec // The repository's own flows.
-			require.NoError(t, err)
+		declared := header.Capabilities
+		data, err := os.ReadFile(path) //nolint:gosec // The repository's own flows.
+		require.NoError(t, err)
+		for _, capability := range declared {
+			assert.True(t, offered[capability], "%s declares capability:%s, which pkg/shishoapp/contract.go doesn't list", path, capability)
+			assert.Contains(t, string(data), offersVariable(capability), "%s declares capability:%s, so it checks the feature works when %s is true and is hidden when it isn't", path, capability, offersVariable(capability))
+		}
+		if filepath.Clean(dir) != filepath.Clean(flowsDir) {
+			// The release check picks flows by their own headers, so a
+			// subflow's check could leave it unnoticed.
+			assert.Empty(t, declared, "%s: capability: goes on the flows that run this subflow, and they branch on it", path)
+			assert.Empty(t, offersVariableRE.FindAllString(string(data), -1), "%s: a subflow doesn't read OFFERS_ variables; the flow that runs it branches on them", path)
+			continue
+		}
+		// Held back, the flow's check that the app hides the feature
+		// would never run against the release.
+		assert.False(t, len(declared) > 0 && header.Since != "", "%s: a flow with capability: can't wait for a release with since:; put the server change's check in a flow of its own", path)
+		for _, variable := range offersVariableRE.FindAllString(string(data), -1) {
+			found := false
 			for _, capability := range declared {
-				assert.True(t, offered[capability], "%s declares capability:%s, which pkg/shishoapp/contract.go doesn't list", path, capability)
-				assert.Contains(t, string(data), offersVariable(capability), "%s declares capability:%s, so it checks the feature works when %s is true and is hidden when it isn't", path, capability, offersVariable(capability))
+				found = found || offersVariable(capability) == variable
 			}
-			if filepath.Base(dir) == "subflows" {
-				// The release check picks flows by their own headers, so a
-				// subflow's check could leave it unnoticed.
-				assert.Empty(t, declared, "%s: capability: goes on the flows that run this subflow, and they branch on it", path)
-				assert.Empty(t, offersVariableRE.FindAllString(string(data), -1), "%s: a subflow doesn't read OFFERS_ variables; the flow that runs it branches on them", path)
-				continue
-			}
-			// Held back, the flow's check that the app hides the feature
-			// would never run against the release.
-			assert.False(t, len(declared) > 0 && header.Since != "", "%s: a flow with capability: can't wait for a release with since:; put the server change's check in a flow of its own", path)
-			for _, variable := range offersVariableRE.FindAllString(string(data), -1) {
-				found := false
-				for _, capability := range declared {
-					found = found || offersVariable(capability) == variable
-				}
-				assert.True(t, found, "%s reads %s, so it declares the capability in its header's tags (capability:name)", path, variable)
-			}
+			assert.True(t, found, "%s reads %s, so it declares the capability in its header's tags (capability:name)", path, variable)
 		}
 	}
 }

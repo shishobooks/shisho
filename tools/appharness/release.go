@@ -147,6 +147,8 @@ func releaseServer(ctx context.Context, root string, rel release) (string, error
 	built := filepath.Join(src, "shisho")
 	build := exec.CommandContext(ctx, "go", "build", "-buildvcs=false", "-o", built, "./cmd/api")
 	build.Dir = src
+	// The release builds on its own, outside any workspace this checkout is in.
+	build.Env = append(os.Environ(), "GOWORK=off")
 	build.Stdout, build.Stderr = logOut(ctx), logOut(ctx)
 	if err := build.Run(); err != nil {
 		return "", errors.Wrapf(err, "build the server from %s", rel)
@@ -282,7 +284,10 @@ func sameServerAsRelease(ctx context.Context, root string, rel release) (bool, e
 		return false, err
 	}
 	changed, err := changedSince(ctx, root, rel.SHA, sources)
-	return !changed, err
+	if err != nil {
+		return false, err
+	}
+	return !changed, nil
 }
 
 // goEnv returns a Go environment setting as root's builds see it.
