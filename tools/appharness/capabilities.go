@@ -1,0 +1,158 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"os"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/pkg/errors"
+	"github.com/shishobooks/shisho/pkg/shishoapp"
+	"gopkg.in/yaml.v3"
+)
+
+// A flow for a feature behind a capability (ADR 0020) declares it in its
+// header, as a Maestro tag:
+//
+//	tags:
+//	  - capability:page_lists
+//
+// and branches on its OFFERS_ variable, which the harness sets to "true"
+// when the run's server lists the capability and "false" when it doesn't:
+// the flow checks the feature works, or, against a release from before it,
+// that the app hides it.
+//
+//	- runFlow:
+//	    when:
+//	      true: ${OFFERS_PAGE_LISTS == 'true'}
+//	    file: subflows/...
+//
+// A flow that checks a server change no release has yet, such as a fix,
+// names the release that will first have it (the next one), so runs
+// against an older release leave it out, and it joins them once that
+// release ships:
+//
+//	tags:
+//	  - since:v0.11.0
+
+// capabilityTag is the prefix of the tag a flow declares a capability with.
+const capabilityTag = "capability:"
+
+var offersVariableRE = regexp.MustCompile(`\bOFFERS_[A-Z0-9_]+\b`)
+
+// appCapabilities is everything this checkout's server lists to the app's
+// protocol, which the app may turn features on for.
+func appCapabilities() []string {
+	contract, _ := shishoapp.NewContract("") // Only a range given can be wrong.
+	return contract.Capabilities(shishoapp.Protocol)
+}
+
+// offersVariable is the Maestro variable saying whether the server lists
+// capability, such as OFFERS_PAGE_LISTS for page_lists.
+func offersVariable(capability string) string {
+	return "OFFERS_" + strings.ToUpper(capability)
+}
+
+// offersEnv is the OFFERS_ variable of each of the app's capabilities,
+// "NAME=true" for those the server lists and "NAME=false" for the rest.
+func offersEnv(app, listed []string) []string {
+	env := make([]string, len(app))
+	for i, capability := range app {
+		env[i] = offersVariable(capability) + "=" + strconv.FormatBool(slices.Contains(listed, capability))
+	}
+	return env
+}
+
+// serverCapabilities asks the server what it lists to the app's protocol.
+func serverCapabilities(ctx context.Context, url string) ([]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, url+"/mobile/server", nil)
+	req.Header.Set(shishoapp.HeaderAppProtocol, strconv.Itoa(shishoapp.Protocol))
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+	defer resp.Body.Close()
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusUpgradeRequired:
+		return nil, errors.Errorf("the server refuses app protocol %d, so it's too old for this app (ADR 0020)", shishoapp.Protocol)
+	default:
+		return nil, errors.Errorf("GET /mobile/server: %s", resp.Status)
+	}
+	var info shishoapp.ServerInfo
+	if err := json.NewDecoder(resp.Body).Decode(&info); err != nil {
+		return nil, errors.Wrap(err, "read the server info")
+	}
+	return info.Capabilities, nil
+}
+
+// flowHeader is what a flow declares in its header's tags: the
+// capabilities it branches on, and the release that first has the server
+// change it checks (since:vX.Y.Z), when no release had it when it was
+// written.
+type flowHeader struct {
+	Capabilities []string
+	Since        string
+}
+
+// sinceTag is the prefix of the tag naming the first release a flow runs
+// against, for a flow that checks a server change, such as a fix, that the
+// release doesn't have: a capability is for a feature the app hides, not a
+// fix.
+const sinceTag = "since:"
+
+// readFlowHeader reads the header of the flow at path. A subflow without
+// one, only commands, declares nothing.
+func readFlowHeader(path string) (flowHeader, error) {
+	data, err := os.ReadFile(path) //nolint:gosec // The repository's own flows.
+	if err != nil {
+		return flowHeader{}, errors.WithStack(err)
+	}
+	var doc yaml.Node
+	if err := yaml.NewDecoder(bytes.NewReader(data)).Decode(&doc); err != nil {
+		return flowHeader{}, errors.Wrapf(err, "read %s's header", path)
+	}
+	if len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
+		return flowHeader{}, nil
+	}
+	var raw struct {
+		Tags []string `yaml:"tags"`
+	}
+	if err := doc.Content[0].Decode(&raw); err != nil {
+		return flowHeader{}, errors.Wrapf(err, "read %s's tags", path)
+	}
+	var header flowHeader
+	for _, tag := range raw.Tags {
+		if capability, ok := strings.CutPrefix(tag, capabilityTag); ok {
+			header.Capabilities = append(header.Capabilities, capability)
+		} else if since, ok := strings.CutPrefix(tag, sinceTag); ok {
+			header.Since = since
+		}
+	}
+	return header, nil
+}
+
+// flowsForRelease splits the flows at paths into those to run against the
+// release tagged tag and those held back for a later release.
+func flowsForRelease(paths []string, tag string) (run, held []string, err error) {
+	for _, path := range paths {
+		header, err := readFlowHeader(path)
+		if err != nil {
+			return nil, nil, err
+		}
+		if header.Since != "" && versionLess(strings.TrimPrefix(tag, "v"), strings.TrimPrefix(header.Since, "v")) {
+			held = append(held, path)
+		} else {
+			run = append(run, path)
+		}
+	}
+	return run, held, nil
+}

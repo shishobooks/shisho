@@ -143,3 +143,99 @@ func TestTopLevelFlowsFindsBothExtensions(t *testing.T) {
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []string{"a.yaml", "b.yml"}, flows)
 }
+
+// A flow for a feature behind a capability declares it and branches on its
+// OFFERS_ variable, which the harness sets from what the run's server
+// lists: against a release from before the feature, the flow checks the
+// feature is hidden. A declared capability the server doesn't know would
+// send every run down the hidden branch, so each is one this server lists.
+func TestCapabilityFlowsDeclareWhatTheyBranchOn(t *testing.T) {
+	t.Parallel()
+	offered := map[string]bool{}
+	for _, capability := range appCapabilities() {
+		offered[capability] = true
+	}
+	for _, dir := range []string{flowsDir, filepath.Join(flowsDir, "subflows")} {
+		flows, err := topLevelFlows(dir)
+		require.NoError(t, err)
+		for _, flow := range flows {
+			path := filepath.Join(dir, flow)
+			header, err := readFlowHeader(path)
+			require.NoError(t, err)
+			declared := header.Capabilities
+			data, err := os.ReadFile(path) //nolint:gosec // The repository's own flows.
+			require.NoError(t, err)
+			for _, capability := range declared {
+				assert.True(t, offered[capability], "%s declares capability:%s, which pkg/shishoapp/contract.go doesn't list", path, capability)
+				assert.Contains(t, string(data), offersVariable(capability), "%s declares capability:%s, so it checks the feature works when %s is true and is hidden when it isn't", path, capability, offersVariable(capability))
+			}
+			for _, variable := range offersVariableRE.FindAllString(string(data), -1) {
+				found := false
+				for _, capability := range declared {
+					found = found || offersVariable(capability) == variable
+				}
+				assert.True(t, found, "%s reads %s, so it declares the capability in its header's tags (capability:name)", path, variable)
+			}
+		}
+	}
+}
+
+func TestReadFlowHeader_ReadsItsCapabilitiesAndRelease(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "flow.yaml")
+	require.NoError(t, os.WriteFile(path, []byte("appId: x\ntags:\n  - offline\n  - capability:page_lists\n  - since:v0.10.1\n---\n- launchApp\n"), 0o600))
+	header, err := readFlowHeader(path)
+	require.NoError(t, err)
+	assert.Equal(t, flowHeader{Capabilities: []string{"page_lists"}, Since: "v0.10.1"}, header)
+
+	bare := filepath.Join(dir, "subflow.yaml")
+	require.NoError(t, os.WriteFile(bare, []byte("- launchApp\n"), 0o600))
+	header, err = readFlowHeader(bare)
+	require.NoError(t, err, "a subflow without a header declares nothing")
+	assert.Equal(t, flowHeader{}, header)
+
+	broken := filepath.Join(dir, "broken.yaml")
+	require.NoError(t, os.WriteFile(broken, []byte("appId: [x\n"), 0o600))
+	_, err = readFlowHeader(broken)
+	require.Error(t, err)
+}
+
+// A flow that checks a server change, such as a fix, that no release has
+// yet says which release first has it, and runs against the release only
+// from then on.
+func TestFlowsForRelease_HoldsBackFlowsForALaterRelease(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	write := func(name, header string) string {
+		path := filepath.Join(dir, name)
+		require.NoError(t, os.WriteFile(path, []byte("appId: x\n"+header+"---\n- launchApp\n"), 0o600))
+		return path
+	}
+	always := write("always.yaml", "")
+	now := write("now.yaml", "tags:\n  - since:v0.10.0\n")
+	later := write("later.yaml", "tags:\n  - since:v0.11.0\n")
+
+	run, held, err := flowsForRelease([]string{always, now, later}, "v0.10.2")
+	require.NoError(t, err)
+	assert.Equal(t, []string{always, now}, run)
+	assert.Equal(t, []string{later}, held)
+}
+
+// A since: tag names a release, after the first with the app.
+func TestFlowsNameARealReleaseInSince(t *testing.T) {
+	t.Parallel()
+	for _, dir := range []string{flowsDir, filepath.Join(flowsDir, "subflows")} {
+		paths, err := topLevelFlowPaths(dir)
+		require.NoError(t, err)
+		for _, path := range paths {
+			header, err := readFlowHeader(path)
+			require.NoError(t, err, path)
+			if header.Since == "" {
+				continue
+			}
+			assert.Regexp(t, releaseTagRE, header.Since, "%s: since: takes a release's tag, such as v0.11.0", path)
+			assert.True(t, versionLess(firstAppRelease[1:], header.Since[1:]), "%s: since:%s is no later than %s, the first release with the app, so it holds nothing back; remove it", path, header.Since, firstAppRelease)
+		}
+	}
+}

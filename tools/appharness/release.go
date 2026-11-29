@@ -1,0 +1,214 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/pkg/errors"
+)
+
+// A run with `-server release` runs the checkout's flows, and so its app,
+// against a server built from the newest Shisho release instead of the
+// checkout's: an App Store copy of the app meets servers their owners
+// haven't upgraded, so anything it needs from a newer server is behind a
+// capability, and hidden where one isn't listed (ADR 0020). The signoff
+// runs the flows both ways, and so does CI's run after a merge.
+
+// firstAppRelease is the first release with the app's Device surface: no
+// older server can sign the app in.
+const firstAppRelease = "v0.10.0"
+
+// releaseServersKept is how long a release's server, built once, stays
+// cached once nothing uses it.
+const releaseServersKept = 30 * 24 * time.Hour
+
+// release is a Shisho release: its tag, and the commit it points at.
+type release struct {
+	Tag, SHA string
+}
+
+func (r release) String() string {
+	return fmt.Sprintf("%s (%s)", r.Tag, short(r.SHA))
+}
+
+// releaseTagRE matches a release's tag, never a pre-release's.
+var releaseTagRE = regexp.MustCompile(`^v\d+\.\d+\.\d+$`)
+
+// appRelease returns the release published, or the newest release when
+// published is "", from firstAppRelease on, out of listing, which is `git ls-remote --tags`'s or `git show-ref --tags -d`'s
+// output: "SHA ref" lines, where an annotated tag's "^{}" line names its
+// commit.
+func appRelease(listing, published string) (release, error) {
+	commits := map[string]string{}
+	for line := range strings.Lines(listing) {
+		sha, ref, ok := strings.Cut(strings.TrimSpace(line), "\t")
+		if !ok {
+			sha, ref, ok = strings.Cut(strings.TrimSpace(line), " ")
+		}
+		tag, isTag := strings.CutPrefix(ref, "refs/tags/")
+		if !ok || !isTag {
+			continue
+		}
+		if peeled, ok := strings.CutSuffix(tag, "^{}"); ok {
+			commits[peeled] = sha
+		} else if _, seen := commits[tag]; !seen {
+			commits[tag] = sha
+		}
+	}
+	if published != "" {
+		sha, ok := commits[published]
+		switch {
+		case !ok:
+			return release{}, errors.Errorf("the latest release, %s, has no tag on origin", published)
+		case !releaseTagRE.MatchString(published) || versionLess(published[1:], firstAppRelease[1:]):
+			return release{}, errors.Errorf("the latest release, %s, is from before %s, the first with the app's Device surface", published, firstAppRelease)
+		}
+		return release{Tag: published, SHA: sha}, nil
+	}
+	var newest release
+	for tag, sha := range commits {
+		if !releaseTagRE.MatchString(tag) || versionLess(tag[1:], firstAppRelease[1:]) {
+			continue
+		}
+		if newest.Tag == "" || versionLess(newest.Tag[1:], tag[1:]) {
+			newest = release{Tag: tag, SHA: sha}
+		}
+	}
+	if newest.Tag == "" {
+		return release{}, errors.Errorf("no release tag from %s on, the first with the app's Device surface; fetch the tags (git fetch --tags)", firstAppRelease)
+	}
+	return newest, nil
+}
+
+// findAppRelease returns the release GitHub marks the latest, the newest
+// one published, which a release's own run, still validating its tag, never
+// is. Its commit comes from origin's tags, so a release that just shipped
+// is the target before this checkout fetches its tag. When GitHub can't
+// answer, it takes the newest tag, from origin or else this checkout.
+func findAppRelease(ctx context.Context, root string) (release, error) {
+	// Bounded, so a network that's gone, or a prompt for a key's passphrase,
+	// falls back rather than hanging the run.
+	asking, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	listing, err := git(asking, root, "ls-remote", "--tags", "origin", "refs/tags/v*")
+	if err != nil {
+		fmt.Fprintln(logOut(ctx), "appharness: couldn't list origin's tags, so using this checkout's:", err)
+		if listing, err = git(ctx, root, "show-ref", "--tags", "-d"); err != nil {
+			return release{}, err
+		}
+	}
+	latest, err := gh(asking, "api", "repos/{owner}/{repo}/releases/latest", "--jq", ".tag_name")
+	if err != nil {
+		fmt.Fprintln(logOut(ctx), "appharness: couldn't ask GitHub for the latest release, so taking the newest tag:", err)
+		latest = nil
+	}
+	return appRelease(listing, strings.TrimSpace(string(latest)))
+}
+
+// releaseServer returns the path to the server built from rel, building it
+// the first time: the release's tree, from git, into a cache folder of its
+// own, since nothing in it changes.
+func releaseServer(ctx context.Context, root string, rel release) (string, error) {
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		return "", errors.WithStack(err)
+	}
+	dir := filepath.Join(cache, "shisho-appharness", "servers")
+	binary := filepath.Join(dir, rel.SHA)
+	defer pruneReleaseServers(dir, rel.SHA, time.Now())
+	if _, err := os.Stat(binary); err == nil {
+		now := time.Now()
+		_ = os.Chtimes(binary, now, now)
+		return binary, nil
+	}
+	if err := fetchCommit(ctx, root, rel); err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", errors.WithStack(err)
+	}
+	src, err := os.MkdirTemp(dir, rel.Tag+"-")
+	if err != nil {
+		return "", errors.WithStack(err)
+	}
+	defer os.RemoveAll(src)
+	fmt.Fprintf(logOut(ctx), "appharness: building the server from %s\n", rel)
+	if err := extractTree(ctx, root, rel.SHA, src); err != nil {
+		return "", err
+	}
+	built := filepath.Join(src, "shisho")
+	build := exec.CommandContext(ctx, "go", "build", "-buildvcs=false", "-o", built, "./cmd/api")
+	build.Dir = src
+	build.Stdout, build.Stderr = logOut(ctx), logOut(ctx)
+	if err := build.Run(); err != nil {
+		return "", errors.Wrapf(err, "build the server from %s", rel)
+	}
+	// Renamed into place whole, so a run going at once never starts half a
+	// binary.
+	if err := os.Rename(built, binary); err != nil {
+		return "", errors.WithStack(err)
+	}
+	return binary, nil
+}
+
+// fetchCommit fetches rel's commit when the checkout doesn't have it. A
+// shallow clone, as CI's checkouts are, fetches only that commit.
+func fetchCommit(ctx context.Context, root string, rel release) error {
+	if _, err := git(ctx, root, "cat-file", "-e", rel.SHA+"^{commit}"); err == nil {
+		return nil
+	}
+	args := []string{"fetch", "--quiet", "--no-tags", "origin", "refs/tags/" + rel.Tag}
+	if shallow, err := git(ctx, root, "rev-parse", "--is-shallow-repository"); err == nil && strings.TrimSpace(shallow) == "true" {
+		args = append(args, "--depth=1")
+	}
+	if _, err := git(ctx, root, args...); err != nil {
+		return errors.Wrapf(err, "fetch %s", rel.Tag)
+	}
+	return nil
+}
+
+// extractTree writes the files of commit's tree into dir.
+func extractTree(ctx context.Context, root, commit, dir string) error {
+	archive := exec.CommandContext(ctx, "git", "archive", "--format=tar", commit)
+	archive.Dir = root
+	extract := exec.CommandContext(ctx, "tar", "-xf", "-", "-C", dir)
+	pipe, err := archive.StdoutPipe()
+	if err != nil {
+		return errors.WithStack(err)
+	}
+	extract.Stdin = pipe
+	var archiveErr, extractErr strings.Builder
+	archive.Stderr, extract.Stderr = &archiveErr, &extractErr
+	if err := extract.Start(); err != nil {
+		return errors.WithStack(err)
+	}
+	if err := archive.Run(); err != nil {
+		_ = extract.Wait()
+		return errors.Wrapf(err, "git archive %s: %s", short(commit), strings.TrimSpace(archiveErr.String()))
+	}
+	if err := extract.Wait(); err != nil {
+		return errors.Wrapf(err, "extract %s: %s", short(commit), strings.TrimSpace(extractErr.String()))
+	}
+	return nil
+}
+
+// pruneReleaseServers removes the cached servers other than keep that no
+// run has used for releaseServersKept.
+func pruneReleaseServers(dir, keep string, now time.Time) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		info, err := entry.Info()
+		if err == nil && entry.Name() != keep && now.Sub(info.ModTime()) > releaseServersKept {
+			_ = os.RemoveAll(filepath.Join(dir, entry.Name()))
+		}
+	}
+}

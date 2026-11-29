@@ -54,6 +54,19 @@ func topLevelFlows(dir string) ([]string, error) {
 	return flows, nil
 }
 
+// topLevelFlowPaths is topLevelFlows, as paths.
+func topLevelFlowPaths(dir string) ([]string, error) {
+	flows, err := topLevelFlows(dir)
+	if err != nil {
+		return nil, err
+	}
+	paths := make([]string, len(flows))
+	for i, flow := range flows {
+		paths[i] = filepath.Join(dir, flow)
+	}
+	return paths, nil
+}
+
 // shardFlows returns the flows shard index of total runs (1-based), packing
 // the longest first onto the shard with the least time so far, so the
 // shards finish at about the same time, and orders them shortest first.

@@ -58,7 +58,7 @@ func runServe(ctx context.Context) error {
 	}
 	// Every interface, so a phone on the same network can sign in too. Its
 	// session cookie is apart from `mise start`'s, which shares localhost.
-	srv, err := startServer(ctx, env.CurrentRoot, dir, "0.0.0.0", lease.Port(),
+	srv, err := startServer(ctx, env.CurrentRoot, dir, "", "0.0.0.0", lease.Port(),
 		"SHISHO_COOKIE_NAMESPACE="+qaCookieNamespace(env))
 	if err != nil {
 		return err

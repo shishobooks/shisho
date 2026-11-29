@@ -46,16 +46,19 @@ type server struct {
 	swap sync.Mutex
 }
 
-// startServer builds the server from this checkout and starts it on dir's
-// files, listening on host and port, or a free port when port is 0. env adds
-// to the server's environment. The server's output goes to dir/server.log.
-func startServer(ctx context.Context, root, dir, host string, port int, env ...string) (*server, error) {
-	binary := filepath.Join(dir, "shisho")
-	build := exec.CommandContext(ctx, "go", "build", "-o", binary, "./cmd/api")
-	build.Dir = root
-	build.Stdout, build.Stderr = logOut(ctx), logOut(ctx)
-	if err := build.Run(); err != nil {
-		return nil, errors.Wrap(err, "build the server")
+// startServer starts binary, or a server built from this checkout when
+// binary is "", on dir's files, listening on host and port, or a free port
+// when port is 0. env adds to the server's environment. The server's output
+// goes to dir/server.log.
+func startServer(ctx context.Context, root, dir, binary, host string, port int, env ...string) (*server, error) {
+	if binary == "" {
+		binary = filepath.Join(dir, "shisho")
+		build := exec.CommandContext(ctx, "go", "build", "-o", binary, "./cmd/api")
+		build.Dir = root
+		build.Stdout, build.Stderr = logOut(ctx), logOut(ctx)
+		if err := build.Run(); err != nil {
+			return nil, errors.Wrap(err, "build the server")
+		}
 	}
 	if port == 0 {
 		var err error
@@ -75,6 +78,10 @@ func startServer(ctx context.Context, root, dir, host string, port int, env ...s
 		"LIBRARY_MONITOR_ENABLED=false",
 		"UPDATE_CHECK_ENABLED=false",
 		"SYNC_INTERVAL_MINUTES=0",
+		// Every request in the log, whatever the shell sets: the run reads
+		// them for what the app sent that the server didn't know
+		// (requests.go).
+		"LOG_LEVEL=info",
 	}, env...)
 	if err := s.Start(ctx); err != nil {
 		return nil, err
