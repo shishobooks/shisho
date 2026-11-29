@@ -214,3 +214,65 @@ func pruneReleaseServers(dir, keep string, now time.Time) {
 		}
 	}
 }
+
+// serverSources lists, relative to root, the folders the server is built
+// from (cmd/api and the packages it imports from this module) and go.mod and
+// go.sum, asking Go rather than keeping a list that could miss a new
+// package.
+func serverSources(ctx context.Context, root string) ([]string, error) {
+	cmd := exec.CommandContext(ctx, "go", "list", "-deps", "-f", "{{if not .Standard}}{{.Dir}}{{end}}", "./cmd/api")
+	cmd.Dir = root
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, errors.Wrapf(err, "go list: %s", strings.TrimSpace(stderr.String()))
+	}
+	base, err := filepath.Abs(root)
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+	if resolved, err := filepath.EvalSymlinks(base); err == nil {
+		base = resolved
+	}
+	sources := []string{"go.mod", "go.sum"}
+	for dir := range strings.Lines(string(out)) {
+		dir = strings.TrimSpace(dir)
+		if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+			dir = resolved
+		}
+		// Packages from the module cache are pinned by go.sum.
+		if rel, err := filepath.Rel(base, dir); err == nil && rel != ".." && !strings.HasPrefix(rel, "../") {
+			sources = append(sources, filepath.ToSlash(rel))
+		}
+	}
+	return sources, nil
+}
+
+// changedSince reports whether any of sources differs between commit and
+// HEAD.
+func changedSince(ctx context.Context, root, commit string, sources []string) (bool, error) {
+	//nolint:gosec // A release's commit and the server's own folders.
+	cmd := exec.CommandContext(ctx, "git", append([]string{"diff", "--quiet", commit, "HEAD", "--"}, sources...)...)
+	cmd.Dir = root
+	err := cmd.Run()
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 1 {
+		return true, nil
+	}
+	return false, errors.Wrap(err, "git diff")
+}
+
+// sameServerAsRelease reports whether HEAD's server is built from the same
+// code as rel's.
+func sameServerAsRelease(ctx context.Context, root string, rel release) (bool, error) {
+	if err := fetchCommit(ctx, root, rel); err != nil {
+		return false, err
+	}
+	sources, err := serverSources(ctx, root)
+	if err != nil {
+		return false, err
+	}
+	changed, err := changedSince(ctx, root, rel.SHA, sources)
+	return !changed, err
+}

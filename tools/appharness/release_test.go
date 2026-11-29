@@ -125,3 +125,55 @@ func TestReleaseTree_FetchesTheReleaseIntoAShallowClone(t *testing.T) {
 	assert.Equal(t, "released", string(data))
 	assert.Equal(t, "true", gitIn(clone, "rev-parse", "--is-shallow-repository"), "the clone stays shallow")
 }
+
+// The server is built from cmd/api and what it imports here, and from
+// go.mod and go.sum, and from nothing the app or the docs hold.
+func TestServerSources_AreWhatTheServerIsBuiltFrom(t *testing.T) {
+	t.Parallel()
+	sources, err := serverSources(t.Context(), "../..")
+	require.NoError(t, err)
+	assert.Contains(t, sources, "cmd/api")
+	assert.Contains(t, sources, "pkg/shishoapp")
+	assert.Contains(t, sources, "go.mod")
+	assert.Contains(t, sources, "go.sum")
+	for _, source := range sources {
+		assert.False(t, strings.HasPrefix(source, "mobile") || strings.HasPrefix(source, "tools") || strings.HasPrefix(source, "website"), source)
+	}
+}
+
+// A change to the server since the release makes the release check worth
+// running; one only to the app or the docs leaves the same server.
+func TestChangedSince_LooksOnlyAtTheGivenSources(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	gitIn := func(args ...string) string {
+		t.Helper()
+		out, err := git(t.Context(), repo, args...)
+		require.NoError(t, err)
+		return strings.TrimSpace(out)
+	}
+	write := func(path, text string) {
+		t.Helper()
+		require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(repo, path)), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(repo, path), []byte(text), 0o600))
+		gitIn("add", path)
+		gitIn("commit", "-q", "-m", path)
+	}
+	gitIn("init", "-q", "-b", "master", ".")
+	gitIn("config", "user.email", "test@example.com")
+	gitIn("config", "user.name", "test")
+	gitIn("config", "commit.gpgsign", "false")
+	write("pkg/server/server.go", "v1")
+	released := gitIn("rev-parse", "HEAD")
+	sources := []string{"pkg/server", "go.mod"}
+
+	write("mobile/app.swift", "new screen")
+	changed, err := changedSince(t.Context(), repo, released, sources)
+	require.NoError(t, err)
+	assert.False(t, changed)
+
+	write("pkg/server/server.go", "v2")
+	changed, err = changedSince(t.Context(), repo, released, sources)
+	require.NoError(t, err)
+	assert.True(t, changed)
+}

@@ -77,10 +77,22 @@ func runSignoff(ctx context.Context, args []string) error {
 	if hasSignoffPass(passes, sha, rel.SHA) {
 		fmt.Fprintf(os.Stderr, "appharness: the checks already passed on %s here, against %s\n", short(sha), rel)
 	} else {
-		// Built before the checks, so a release that can't be built fails
-		// now rather than after the first run of the flows.
-		if _, err := releaseServer(ctx, root, rel); err != nil {
+		// A commit whose server is built from the same code as the
+		// release's would run the release check against the same server
+		// the first run of the flows had, whose run already fails on
+		// anything the server doesn't know.
+		targets := []string{checkoutTarget}
+		if same, err := sameServerAsRelease(ctx, root, rel); err != nil {
 			return err
+		} else if same {
+			fmt.Fprintf(os.Stderr, "appharness: nothing the server is built from changed since %s, so the release check would repeat the flows against the same server; skipping it\n", rel)
+		} else {
+			targets = append(targets, releaseTarget)
+			// Built before the checks, so a release that can't be built
+			// fails now rather than after the first run of the flows.
+			if _, err := releaseServer(ctx, root, rel); err != nil {
+				return err
+			}
 		}
 		// Built only now that the commit is known to be clean, so the app
 		// the checks test is the commit's. ios:test builds it (the flows use
@@ -91,7 +103,7 @@ func runSignoff(ctx context.Context, args []string) error {
 		// Its simulator stays booted for later runs, but the flows boot two
 		// more, and three at once is the memory pressure that brings stalls.
 		shutdownWorktreeSimulator(ctx, root, "tests")
-		for _, target := range []string{checkoutTarget, releaseTarget} {
+		for _, target := range targets {
 			if err := runIOSWith(ctx, iosOptions{
 				app: defaultAppPath, flows: defaultFlowsDir, keep: *keep, parallel: *parallel, server: target, release: rel,
 			}); err != nil {
