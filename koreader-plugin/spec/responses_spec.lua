@@ -106,8 +106,9 @@ return {
     ["a check-in answered by something other than the server counts as an error"] = function()
         local server = { needs_login = true }
         assert_eq(Responses.checkIn(server, 200, "<html>Sign in to the Wi-Fi</html>", {}), "error")
+        assert_eq(Responses.checkIn(server, 200, {}, {}), "error", "JSON that isn't the server's answer")
         assert_eq(server.needs_login, true, "what it last knew stays")
-        assert_eq(Responses.checkIn(server, 200, { device_name = "Kobo" }, {}), "ok")
+        assert_eq(Responses.checkIn(server, 200, { device_name = "Kobo", server = { plugin_version = "0.8.0" } }, {}), "ok")
         assert_eq(server.needs_login, nil)
     end,
 

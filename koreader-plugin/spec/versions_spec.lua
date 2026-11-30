@@ -33,6 +33,19 @@ return {
         assert_eq(Versions.compare("0.8.0-rc.1", "0.8.0-dev"), -1)
     end,
 
+    ["a server that didn't answer offers nothing, and hides no other offer"] = function()
+        local servers = { server("http://a", "0.9.0"), server("http://b", "0.8.0") }
+        assert_eq(Versions.offer(installed, servers).server, "http://a")
+        local offer = Versions.offer(installed, servers, { unanswered = { ["http://a"] = true } })
+        assert_eq(offer.server, "http://b", "the reachable server's offer, not none")
+        -- What an unanswered server last accepted still counts.
+        local strict = server("http://a", "0.7.0", 1, "installed", 1, 1)
+        local newer = server("http://b", "0.8.0", 2, nil, 1, 2)
+        local _offer, blocked = Versions.offer(installed, { strict, newer }, { unanswered = { ["http://a"] = true } })
+        assert_eq(_offer, nil)
+        assert_eq(blocked.upgrade, "http://a")
+    end,
+
     ["offers only a strictly newer version"] = function()
         assert_eq(Versions.offer(installed, { server("http://a", "0.7.0", 1, "installed") }), nil, "the same build")
         assert_eq(Versions.offer(installed, { server("http://a", "0.6.0") }), nil, "an older version")

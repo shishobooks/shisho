@@ -95,8 +95,10 @@ said. Returns the outcome.
 function Responses.checkIn(server, code, body, headers)
     local outcome = Responses.classify(code, body)
     -- A 200 that isn't the server's answer, as from a captive portal or a
-    -- proxy, says nothing about the server.
-    if outcome == "ok" and type(body) ~= "table" then outcome = "error" end
+    -- proxy, says nothing about the server. Its answer always describes it.
+    if outcome == "ok" and not (type(body) == "table" and type(body.server) == "table") then
+        outcome = "error"
+    end
     Responses.note(server, code, body, headers)
     if outcome == "ok" then
         server.device_name = type(body) == "table" and body.device_name or server.device_name

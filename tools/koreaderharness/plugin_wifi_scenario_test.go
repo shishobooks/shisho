@@ -366,8 +366,10 @@ func TestPluginSendsHistoryLaterWithoutAskingToTurnWifiOn(t *testing.T) {
 }
 
 // A network the background reconnect joins that never reaches the internet
-// doesn't hold Sync now for ever: it syncs after a while anyway, and says
-// what it couldn't reach.
+// doesn't hold Sync now for ever: it syncs after a while anyway, once. (The
+// harness's clock doesn't move between steps and its server stays
+// reachable, so this shows the wait ends, not how long it takes or the
+// message a real failure shows.)
 func TestPluginSyncNowStopsWaitingForTheInternet(t *testing.T) {
 	s, stats := sleepScenario(t)
 	tapped := s.run(Args{Command: "plugin-tap", Tap: "Sync now", NoInternet: true, Stats: stats})
