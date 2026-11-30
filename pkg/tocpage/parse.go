@@ -95,6 +95,9 @@ type parsedLine struct {
 	refs []LineRef
 	// explicit is set when leader dots or a page prefix mark the page.
 	explicit bool
+	// label is set on a line that only numbers a chapter, as "Chapter 1",
+	// which the title below it leaves out.
+	label bool
 }
 
 // Parse turns the ordered lines of consecutive table of contents pages into rows.
@@ -160,7 +163,7 @@ func numberLabels(lines []parsedLine) {
 			continue
 		}
 		for _, i := range indexes {
-			lines[i].title, lines[i].page = lines[i].whole, nil
+			lines[i].title, lines[i].page, lines[i].label = lines[i].whole, nil, true
 		}
 	}
 }
@@ -268,13 +271,26 @@ func parseTrailing(lines []parsedLine) []Row {
 	rows := []Row{}
 	var pending []string
 	var pendingRefs []LineRef
+	// pendingLabels marks the pending lines that only number a chapter.
+	var pendingLabels []bool
+	// title joins the pending lines and last, leaving out labels unless
+	// there's nothing else.
 	title := func(last string) string {
+		var parts []string
+		for i, p := range pending {
+			if !pendingLabels[i] {
+				parts = append(parts, p)
+			}
+		}
+		if joined := strings.TrimSpace(strings.Join(append(parts, last), " ")); joined != "" {
+			return joined
+		}
 		return strings.TrimSpace(strings.Join(append(pending, last), " "))
 	}
 	// add makes a row of the pending lines and this one.
 	add := func(row Row, line parsedLine) {
 		rows = append(rows, withLines(row, append(pendingRefs, line.refs...)))
-		pending, pendingRefs = nil, nil
+		pending, pendingRefs, pendingLabels = nil, nil, nil
 	}
 	for i, line := range lines {
 		switch {
@@ -283,11 +299,12 @@ func parseTrailing(lines []parsedLine) []Row {
 			// ending this one is part of the title, as in "WHO AM I".
 			pending = append(pending, line.whole)
 			pendingRefs = append(pendingRefs, line.refs...)
+			pendingLabels = append(pendingLabels, false)
 		case line.page != nil && line.title == "":
 			// A number alone is the page of the line above it, and a stray
 			// one, such as the table of contents page's own number, is left out.
 			if len(pending) > 0 {
-				add(newRow(strings.Join(pending, " "), line.page), line)
+				add(newRow(title(""), line.page), line)
 			}
 		case line.page != nil:
 			add(newRow(title(line.title), line.page), line)
@@ -302,10 +319,11 @@ func parseTrailing(lines []parsedLine) []Row {
 		default:
 			pending = append(pending, line.title)
 			pendingRefs = append(pendingRefs, line.refs...)
+			pendingLabels = append(pendingLabels, line.label)
 		}
 	}
 	if len(pending) > 0 {
-		rows = append(rows, withLines(newRow(strings.Join(pending, " "), nil), pendingRefs))
+		rows = append(rows, withLines(newRow(title(""), nil), pendingRefs))
 	}
 	return rows
 }
@@ -399,6 +417,7 @@ func splitLine(text string) (parsedLine, bool) {
 	if !prefixed && !led && len(rest) > 0 {
 		word := strings.ToLower(strings.TrimRight(rest[len(rest)-1], ".:"))
 		if numberingWords[word] {
+			whole.label = len(rest) == 1 && pageToken(last, "") != nil
 			return whole, true
 		}
 	}

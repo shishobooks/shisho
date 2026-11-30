@@ -37,6 +37,19 @@ func TestParseKeepsWhichLinesEachRowCameFrom(t *testing.T) {
 	assert.Equal(t, []LineRef{{Page: 0, Line: 1}, {Page: 1, Line: 0}}, rows[1].Lines)
 }
 
+// A label left out of a title is still one of its row's lines, so the
+// page outlines it with the row.
+func TestParseKeepsALabelsLine(t *testing.T) {
+	t.Parallel()
+	rows := Parse([][]Ordered{{
+		{Text: "Chapter 1", Lines: []int{0}},
+		{Text: "The Storm 4", Lines: []int{1}},
+	}})
+	require.Len(t, rows, 1)
+	assert.Equal(t, "The Storm", rows[0].Title)
+	assert.Equal(t, []LineRef{{Page: 0, Line: 0}, {Page: 0, Line: 1}}, rows[0].Lines)
+}
+
 func TestParse(t *testing.T) {
 	t.Parallel()
 
@@ -156,11 +169,12 @@ func TestParse(t *testing.T) {
 			},
 		},
 		{
+			// A label above its title is left out of it.
 			name:  "Chapter 1 above its title",
 			pages: [][]string{{"Chapter 1", "The Storm 4", "Chapter 2", "Ashes 12"}},
 			want: []Row{
-				{Title: "Chapter 1 The Storm", PrintedPage: "4", Number: number(4)},
-				{Title: "Chapter 2 Ashes", PrintedPage: "12", Number: number(12)},
+				{Title: "The Storm", PrintedPage: "4", Number: number(4)},
+				{Title: "Ashes", PrintedPage: "12", Number: number(12)},
 			},
 		},
 		{
@@ -174,9 +188,18 @@ func TestParse(t *testing.T) {
 				"ADVENTURE 3", "Do You Really Need to Celebrate It?...... 073",
 			}},
 			want: []Row{
-				{Title: "ADVENTURE 1 Are You Really Getting Married?", PrintedPage: "005", Number: number(5)},
-				{Title: "ADVENTURE 2 Do You Really Need to Announce It?", PrintedPage: "045", Number: number(45)},
-				{Title: "ADVENTURE 3 Do You Really Need to Celebrate It?", PrintedPage: "073", Number: number(73)},
+				{Title: "Are You Really Getting Married?", PrintedPage: "005", Number: number(5)},
+				{Title: "Do You Really Need to Announce It?", PrintedPage: "045", Number: number(45)},
+				{Title: "Do You Really Need to Celebrate It?", PrintedPage: "073", Number: number(73)},
+			},
+		},
+		{
+			// A label with no title of its own stays the title.
+			name:  "a label alone",
+			pages: [][]string{{"Chapter 1", "4", "Chapter 2", "12"}},
+			want: []Row{
+				{Title: "Chapter 1", PrintedPage: "4", Number: number(4)},
+				{Title: "Chapter 2", PrintedPage: "12", Number: number(12)},
 			},
 		},
 		{
