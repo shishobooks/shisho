@@ -14,6 +14,9 @@ import (
 // PDFOptions configures the generated PDF file.
 type PDFOptions struct {
 	PageCount int // defaults to 3
+	// WidePages are 0-indexed pages twice as wide as the rest, as a
+	// scanned two-page spread is.
+	WidePages []int
 	// UserPassword, when set, encrypts the PDF with AES-256 so it needs
 	// this password to open.
 	UserPassword string
@@ -30,7 +33,7 @@ func GeneratePDF(t TB, dir, filename string, opts PDFOptions) string {
 	}
 
 	path := filepath.Join(dir, filename)
-	if err := writeMinimalPDF(path, pageCount); err != nil {
+	if err := writeMinimalPDF(path, pageCount, opts.WidePages); err != nil {
 		t.Fatalf("failed to generate pdf %s: %v", path, err)
 	}
 	if opts.UserPassword != "" {
@@ -53,7 +56,11 @@ func GeneratePDF(t TB, dir, filename string, opts PDFOptions) string {
 // writeMinimalPDF constructs a minimal PDF (header, catalog, pages, xref,
 // trailer) with the given number of empty pages. Mirrors the fixture helper
 // used in pkg/pdf tests.
-func writeMinimalPDF(outPath string, pageCount int) error {
+func writeMinimalPDF(outPath string, pageCount int, widePages []int) error {
+	wide := map[int]bool{}
+	for _, p := range widePages {
+		wide[p] = true
+	}
 	var b strings.Builder
 	var offsets []int
 	objNum := 1
@@ -84,8 +91,12 @@ func writeMinimalPDF(outPath string, pageCount int) error {
 	// Page objects
 	for i := 0; i < pageCount; i++ {
 		offsets = append(offsets, b.Len())
-		b.WriteString(fmt.Sprintf("%d 0 obj\n<< /Type /Page /Parent %d 0 R >>\nendobj\n",
-			objNum, pagesObj))
+		mediaBox := ""
+		if wide[i] {
+			mediaBox = " /MediaBox [0 0 1224 792]"
+		}
+		b.WriteString(fmt.Sprintf("%d 0 obj\n<< /Type /Page /Parent %d 0 R%s >>\nendobj\n",
+			objNum, pagesObj, mediaBox))
 		objNum++
 	}
 

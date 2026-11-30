@@ -6,6 +6,7 @@ import (
 
 	"github.com/labstack/echo/v4"
 	"github.com/pkg/errors"
+	"github.com/robinjoseph08/golib/logger"
 	"github.com/shishobooks/shisho/pkg/auth"
 	"github.com/shishobooks/shisho/pkg/books"
 	"github.com/shishobooks/shisho/pkg/errcodes"
@@ -53,10 +54,18 @@ func (h *handler) parseTOCPages(c echo.Context) error {
 		}
 	}
 
-	return errors.WithStack(c.JSON(http.StatusOK, buildTOCPagesResponse(payload.Pages)))
+	// Without its spreads every page counts as one, which only shifts start
+	// pages the user can move.
+	spreadPages, err := h.spreads.Find(ctx, file)
+	if err != nil {
+		logger.FromContext(ctx).Warn("failed to find the file's spreads", logger.Data{"file_id": file.ID, "error": err.Error()})
+		spreadPages = nil
+	}
+
+	return errors.WithStack(c.JSON(http.StatusOK, buildTOCPagesResponse(payload.Pages, *file.PageCount, spreadPages)))
 }
 
-func buildTOCPagesResponse(pages []TOCPageInput) ParseTOCPagesResponse {
+func buildTOCPagesResponse(pages []TOCPageInput, pageCount int, spreadPages []int) ParseTOCPagesResponse {
 	results := make([]TOCPageResult, 0, len(pages))
 	var ordered [][]tocpage.Ordered
 	// The File page of each page in ordered, which skips unread pages.
@@ -82,10 +91,11 @@ func buildTOCPagesResponse(pages []TOCPageInput) ParseTOCPagesResponse {
 	}
 
 	parsed := tocpage.Parse(ordered)
-	offset := tocpage.StartingOffset(parsed, *pages[len(pages)-1].Page)
+	pageMap := tocpage.NewPageMap(pageCount, spreadPages)
+	offset := tocpage.StartingOffset(parsed, *pages[len(pages)-1].Page, pageMap)
 	rows := make([]TOCPageRow, 0, len(parsed))
 	for _, p := range parsed {
-		row := buildTOCPageRow(p, offset)
+		row := buildTOCPageRow(p, offset, pageMap)
 		for _, ref := range p.Lines {
 			row.Lines = append(row.Lines, TOCPageLineRef{Page: orderedPages[ref.Page], Index: ref.Line})
 		}
@@ -97,6 +107,7 @@ func buildTOCPagesResponse(pages []TOCPageInput) ParseTOCPagesResponse {
 		Rows:             rows,
 		PageOffset:       offset,
 		PageOffsetSource: TOCPageOffsetSourceAfterTOCPages,
+		SpreadPages:      append([]int{}, spreadPages...),
 	}
 }
 
@@ -113,7 +124,7 @@ func toLines(in []TOCPageLine) []tocpage.Line {
 	return lines
 }
 
-func buildTOCPageRow(p tocpage.Row, offset int) TOCPageRow {
+func buildTOCPageRow(p tocpage.Row, offset int, pageMap tocpage.PageMap) TOCPageRow {
 	row := TOCPageRow{
 		Title:             p.Title,
 		PrintedPageNumber: p.Number,
@@ -128,8 +139,9 @@ func buildTOCPageRow(p tocpage.Row, offset int) TOCPageRow {
 		row.PrintedPage = &p.PrintedPage
 	}
 	if p.Number != nil {
-		// The offset counts in shown pages, which start at 1.
-		if start := *p.Number + offset - 1; start >= 0 {
+		// A Printed page plus the offset is a position counted from 1, a
+		// spread counting as two.
+		if start := pageMap.Page(*p.Number + offset); start >= 0 {
 			row.StartPage = &start
 		}
 	}

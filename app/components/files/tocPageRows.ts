@@ -13,11 +13,58 @@ import {
  * every move after that happens here.
  *
  * A row with a Printed page starts on its Printed page plus its own Page
- * offset, counted in the page numbers a user sees, which start at 1; start
- * pages here count from 0, so that's one less. Every row's offset starts as the dialog's, and picking a start
- * page for a later row moves that row's offset and the offsets after it,
- * for an unnumbered insert partway through the book.
+ * offset. That sum is a position in the File, counted from 1 as page
+ * numbers are shown, with a spread (two printed pages stored as one) taking
+ * two positions; start pages here count pages from 0. Every row's offset
+ * starts as the dialog's, and picking a start page for a later row moves
+ * that row's offset and the offsets after it, for an unnumbered insert
+ * partway through the book.
  */
+
+/** Converts between a File's 0-indexed pages and printed positions. */
+export interface PageMap {
+  /** The position of a page's first printed page. */
+  position: (page: number) => number;
+  /** The page that holds a position, negative before the first page. */
+  page: (position: number) => number;
+}
+
+/**
+ * The positions of a File's `pageCount` pages, each of `spreads` taking
+ * two. Past either end every position is a page of its own. It matches the
+ * server's tocpage.PageMap.
+ */
+export const pageMap = (pageCount: number, spreads: number[]): PageMap => {
+  const wide = new Set(spreads);
+  // starts[i] is page i's first position; starts[pageCount] is the one
+  // after the last page.
+  const starts = [1];
+  for (let i = 0; i < pageCount; i++) {
+    starts.push(starts[i] + (wide.has(i) ? 2 : 1));
+  }
+  return {
+    position: (page) => {
+      if (page < 0) return starts[0] + page;
+      if (page > pageCount) return starts[pageCount] + page - pageCount;
+      return starts[page];
+    },
+    page: (position) => {
+      if (position < starts[0]) return position - starts[0];
+      if (position >= starts[pageCount]) {
+        return pageCount + position - starts[pageCount];
+      }
+      let low = 0;
+      let high = pageCount - 1;
+      // The last page whose first position is at or before position.
+      while (low < high) {
+        const middle = Math.ceil((low + high) / 2);
+        if (starts[middle] <= position) low = middle;
+        else high = middle - 1;
+      }
+      return low;
+    },
+  };
+};
 
 export interface ReviewRow {
   /** Stable React key, given when the row enters the grid. */
@@ -41,6 +88,8 @@ export interface ReviewRow {
 
 export interface ReviewState {
   rows: ReviewRow[];
+  /** The File's pages, with its spreads. */
+  pages: PageMap;
   /** The Page offset the control shows. */
   offset: number;
   /** The offset the server last suggested. */
@@ -66,6 +115,7 @@ const fromServerRow = (
   row: TOCPageRow,
   index: number,
   offset: number,
+  pages: PageMap,
 ): ReviewRow => {
   const number = row.printed_page_number ?? null;
   return {
@@ -76,31 +126,62 @@ const fromServerRow = (
     printedPage:
       number !== null ? String(number) : (row.printed_page ?? "").trim(),
     offset,
-    startPage: row.start_page ?? (number !== null ? number + offset - 1 : null),
+    startPage:
+      row.start_page ?? (number !== null ? pages.page(number + offset) : null),
     flags: row.flags,
     lines: row.lines ?? [],
     source: { index, title: row.title, printedPage: row.printed_page },
   };
 };
 
-export const fromResponse = (response: ParseTOCPagesResponse): ReviewState => ({
-  rows: response.rows.map((row, i) =>
-    fromServerRow(row, i, response.page_offset),
-  ),
-  offset: response.page_offset,
-  serverOffset: response.page_offset,
-  moved: false,
-  removed: [],
-  removedLines: [],
-});
+/** The review of a File of `pageCount` pages, from the server's response. */
+export const fromResponse = (
+  response: ParseTOCPagesResponse,
+  pageCount: number,
+): ReviewState => {
+  const pages = pageMap(pageCount, response.spread_pages ?? []);
+  return {
+    rows: response.rows.map((row, i) =>
+      fromServerRow(row, i, response.page_offset, pages),
+    ),
+    pages,
+    offset: response.page_offset,
+    serverOffset: response.page_offset,
+    moved: false,
+    removed: [],
+    removedLines: [],
+  };
+};
 
-const shift = (row: ReviewRow, by: number): ReviewRow => ({
-  ...row,
-  offset: row.offset + by,
-  startPage: row.startPage === null ? null : row.startPage + by,
-});
+/**
+ * The position a row starts at: its Printed page plus its offset, or for a
+ * row with no Printed page, its start page's position.
+ */
+const rowPosition = (row: ReviewRow, pages: PageMap): number | null => {
+  const number = printedNumber(row.printedPage);
+  if (number !== null) return number + row.offset;
+  return row.startPage === null ? null : pages.position(row.startPage);
+};
 
-/** Moves every row by `by` pages, as the offset control does. */
+/**
+ * Moves a row by `by` positions. A row with no Printed page has only its
+ * start page, which moves `by` pages, so a spread can't hold it in place.
+ */
+const shift = (row: ReviewRow, by: number, pages: PageMap): ReviewRow => {
+  const number = printedNumber(row.printedPage);
+  return {
+    ...row,
+    offset: row.offset + by,
+    startPage:
+      row.startPage === null
+        ? null
+        : number === null
+          ? row.startPage + by
+          : pages.page(number + row.offset + by),
+  };
+};
+
+/** Moves every row by `by` positions, as the offset control does. */
 export const moveAll = (state: ReviewState, by: number): ReviewState =>
   by === 0
     ? state
@@ -108,7 +189,7 @@ export const moveAll = (state: ReviewState, by: number): ReviewState =>
         ...state,
         moved: true,
         offset: state.offset + by,
-        rows: state.rows.map((row) => shift(row, by)),
+        rows: state.rows.map((row) => shift(row, by, state.pages)),
       };
 
 /**
@@ -129,14 +210,18 @@ export const pickStartPage = (
       ...row,
       placed: true,
       startPage: page,
-      offset: number === null ? row.offset : page - number + 1,
+      offset:
+        number === null ? row.offset : state.pages.position(page) - number,
     };
     return { ...state, moved: true, rows };
   }
-  const by = page - row.startPage;
-  if (by === 0) return state;
+  // A row on the second printed page of a spread is already on the page.
+  if (page === row.startPage) return state;
+  const by = state.pages.position(page) - (rowPosition(row, state.pages) ?? 0);
   const placed = (rows: ReviewRow[]) =>
-    rows.map((r, i) => (i === index ? { ...r, placed: true } : r));
+    rows.map((r, i) =>
+      i === index ? { ...r, placed: true, startPage: page } : r,
+    );
   if (index === state.rows.findIndex((r) => r.checked)) {
     const moved = moveAll(state, by);
     return { ...moved, rows: placed(moved.rows) };
@@ -144,7 +229,9 @@ export const pickStartPage = (
   return {
     ...state,
     moved: true,
-    rows: placed(state.rows.map((r, i) => (i >= index ? shift(r, by) : r))),
+    rows: placed(
+      state.rows.map((r, i) => (i >= index ? shift(r, by, state.pages) : r)),
+    ),
   };
 };
 
@@ -164,7 +251,7 @@ export const editPrintedPage = (
     ...row,
     printedPage,
     flags: [],
-    startPage: number === null ? null : number + row.offset - 1,
+    startPage: number === null ? null : state.pages.page(number + row.offset),
   };
   return { ...state, rows };
 };
@@ -246,10 +333,11 @@ export const mergeResponse = (
             row.title.startsWith(r.source.title),
         );
     let next = kept
-      ? { ...shift(kept, grown), lines: row.lines ?? [] }
+      ? { ...shift(kept, grown, state.pages), lines: row.lines ?? [] }
       : shift(
-          fromServerRow(row, i, response.page_offset),
+          fromServerRow(row, i, response.page_offset, state.pages),
           offset - response.page_offset,
+          state.pages,
         );
     if (wrapped) {
       const number = printedNumber(next.printedPage);
@@ -264,7 +352,9 @@ export const mergeResponse = (
               placed: true,
               startPage: wrapped.startPage,
               offset:
-                number === null ? next.offset : wrapped.startPage - number,
+                number === null
+                  ? next.offset
+                  : state.pages.position(wrapped.startPage) - number,
             }
           : {}),
       };
@@ -275,8 +365,11 @@ export const mergeResponse = (
   return {
     rows: [
       ...rows,
-      ...state.rows.filter((r) => !r.source).map((r) => shift(r, grown)),
+      ...state.rows
+        .filter((r) => !r.source)
+        .map((r) => shift(r, grown, state.pages)),
     ],
+    pages: state.pages,
     offset: state.offset + grown,
     serverOffset: response.page_offset,
     moved: state.moved,

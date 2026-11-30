@@ -5,9 +5,10 @@ import type { ParseTOCPagesResponse, TOCPageRow } from "@/types";
 import {
   addRow,
   editPrintedPage,
-  fromResponse,
+  fromResponse as fromResponseOf,
   mergeResponse,
   moveAll,
+  pageMap,
   pickStartPage,
   removeRow,
   rowFlags,
@@ -32,12 +33,19 @@ const row = (
   ...extra,
 });
 
-const response = (rows: TOCPageRow[], offset = 3): ParseTOCPagesResponse => ({
+const response = (
+  rows: TOCPageRow[],
+  offset = 3,
+  spreads: number[] = [],
+): ParseTOCPagesResponse => ({
   pages: [{ page: 1, source: "client", unclear: false, alternate_used: false }],
   rows,
   page_offset: offset,
   page_offset_source: "after_toc_pages",
+  spread_pages: spreads,
 });
+
+const fromResponse = (r: ParseTOCPagesResponse) => fromResponseOf(r, 40);
 
 const starts = (state: ReturnType<typeof fromResponse>) =>
   state.rows.map((r) => r.startPage);
@@ -243,5 +251,54 @@ describe("tocPageRows", () => {
       "Ashes",
       "Embers",
     ]);
+  });
+
+  it("maps pages to positions, a spread taking two", () => {
+    const pages = pageMap(5, [1, 3]);
+    expect([0, 1, 2, 3, 4, 5].map(pages.position)).toEqual([1, 2, 4, 5, 7, 8]);
+    expect([1, 2, 3, 4, 5, 6, 7, 8].map(pages.page)).toEqual([
+      0, 1, 1, 2, 3, 3, 4, 5,
+    ]);
+    // Past either end, every position is a page.
+    expect(pages.page(0)).toBe(-1);
+    expect(pages.page(-2)).toBe(-3);
+    expect(pages.position(-1)).toBe(0);
+    expect(pages.page(10)).toBe(7);
+    expect(pages.position(7)).toBe(10);
+  });
+
+  // Page 5 holds Printed pages 6 and 7 side by side, so with an offset of
+  // 0 Printed page 8 is page 6.
+  const spread = response(
+    [row("The Storm", 1, 0), row("Ashes", 6, 5), row("Smoke", 10, 8)],
+    0,
+    [5],
+  );
+
+  it("counts a spread as two pages", () => {
+    const state = fromResponseOf(spread, 40);
+    expect(editPrintedPage(state, 1, "7").rows[1].startPage).toBe(5);
+    expect(editPrintedPage(state, 1, "8").rows[1].startPage).toBe(6);
+
+    // Moving every row a page puts Ashes on Printed page 7's half of the
+    // spread, and Smoke a page on.
+    const moved = moveAll(state, 1);
+    expect(starts(moved)).toEqual([1, 5, 9]);
+    expect(starts(moveAll(moved, -1))).toEqual([0, 5, 8]);
+  });
+
+  it("places a picked page across a spread", () => {
+    const state = fromResponseOf(spread, 40);
+    // Picking page 7 for Smoke (Printed page 10) moves it and nothing
+    // before it.
+    const picked = pickStartPage(state, 2, 7);
+    expect(starts(picked)).toEqual([0, 5, 7]);
+    expect(picked.rows[2].offset).toBe(-1);
+    // Picking the page a row already shows, the spread, moves nothing.
+    const onSecondHalf = moveAll(state, 1);
+    expect(pickStartPage(onSecondHalf, 1, 5)).toBe(onSecondHalf);
+    // A row with no Printed page moves a page at a time, past a spread.
+    const untitled = pickStartPage(addRow(state), 3, 4);
+    expect(starts(moveAll(moveAll(untitled, 1), 1))[3]).toBe(6);
   });
 });

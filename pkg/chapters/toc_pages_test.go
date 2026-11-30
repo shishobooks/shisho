@@ -1,11 +1,17 @@
 package chapters
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -15,6 +21,7 @@ import (
 	"github.com/shishobooks/shisho/pkg/config"
 	"github.com/shishobooks/shisho/pkg/errcodes"
 	"github.com/shishobooks/shisho/pkg/models"
+	"github.com/shishobooks/shisho/pkg/spreads"
 	"github.com/shishobooks/shisho/pkg/testutils/testdb"
 	"github.com/shishobooks/shisho/pkg/tocpage"
 	"github.com/stretchr/testify/assert"
@@ -50,7 +57,7 @@ func tocPagesServer(t *testing.T, db *bun.DB, roleName string, libraryID ...*int
 			return next(c)
 		}
 	})
-	RegisterRoutes(g, db, auth.NewMiddleware(auth.NewService(db, cfg.JWTSecret, cfg.SessionDuration())), books.NewService(db, nil))
+	RegisterRoutes(g, db, auth.NewMiddleware(auth.NewService(db, cfg.JWTSecret, cfg.SessionDuration())), books.NewService(db, nil), spreads.NewFinder())
 	return e
 }
 
@@ -169,6 +176,69 @@ func TestParseTOCPages_RowsNameTheirLines(t *testing.T) {
 	require.Len(t, resp.Rows, 2)
 	assert.Equal(t, lineRefs(3, 1), resp.Rows[0].Lines)
 	assert.Equal(t, append(lineRefs(3, 2), lineRefs(4, 0)...), resp.Rows[1].Lines)
+}
+
+// A page holding two printed pages counts as two, so rows after it still
+// land on their pages, and so does the starting offset when one comes
+// before the table of contents page.
+func TestParseTOCPages_CountsSpreads(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	file := seedPagedFile(t, db, models.FileTypeCBZ, 30)
+	file.Filepath = filepath.Join(t.TempDir(), "book.cbz")
+	writeSpreadCBZ(t, file.Filepath, 30, 1, 10)
+	_, err := db.NewUpdate().Model(file).Column("filepath").WherePK().Exec(context.Background())
+	require.NoError(t, err)
+	e := tocPagesServer(t, db, models.RoleAdmin)
+
+	resp := decodeTOCPages(t, postTOCPages(t, e, file, `{"pages":[{"page":3,"lines":[`+
+		line("The Storm 1", 0.1)+","+line("Ashes 9", 0.2)+","+line("Smoke 15", 0.3)+`]}]}`))
+
+	assert.Equal(t, []int{1, 10}, resp.SpreadPages)
+	// Pages 0 to 3 are positions 1 to 5, the spread holding 2 and 3, so
+	// Printed page 1 lands on position 6, page 4.
+	assert.Equal(t, 5, resp.PageOffset)
+	require.Len(t, resp.Rows, 3)
+	assert.Equal(t, intPtr(4), resp.Rows[0].StartPage)
+	// Page 10 is the second spread, positions 12 and 13, so Printed page 9
+	// (position 14) is page 11 and Printed page 15 (position 20) is page 17.
+	assert.Equal(t, intPtr(11), resp.Rows[1].StartPage)
+	assert.Equal(t, intPtr(17), resp.Rows[2].StartPage)
+}
+
+// A File whose pages can't be read for their sizes counts none as spreads.
+func TestParseTOCPages_NoSpreadsWithoutTheFile(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	file := seedPagedFile(t, db, models.FileTypeCBZ, 30)
+	e := tocPagesServer(t, db, models.RoleAdmin)
+
+	resp := decodeTOCPages(t, postTOCPages(t, e, file, `{"pages":[{"page":3,"lines":[`+line("The Storm 1", 0.1)+`]}]}`))
+	assert.Equal(t, []int{}, resp.SpreadPages)
+	assert.Equal(t, 4, resp.PageOffset)
+}
+
+// writeSpreadCBZ writes a CBZ of count pages 30 by 40 pixels, with the given
+// pages twice as wide.
+func writeSpreadCBZ(t *testing.T, path string, count int, wide ...int) {
+	t.Helper()
+	isWide := map[int]bool{}
+	for _, w := range wide {
+		isWide[w] = true
+	}
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for i := 0; i < count; i++ {
+		w, err := zw.Create(fmt.Sprintf("page%02d.png", i))
+		require.NoError(t, err)
+		width := 30
+		if isWide[i] {
+			width = 60
+		}
+		require.NoError(t, png.Encode(w, image.NewGray(image.Rect(0, 0, width, 40))))
+	}
+	require.NoError(t, zw.Close())
+	require.NoError(t, os.WriteFile(path, buf.Bytes(), 0o600))
 }
 
 func TestParseTOCPages_UnreadablePage(t *testing.T) {
@@ -298,7 +368,7 @@ func TestParseTOCPages_RefusesAUserWithoutAccessToTheLibrary(t *testing.T) {
 func TestBuildTOCPageRow_OffsetCountsInShownPages(t *testing.T) {
 	t.Parallel()
 	five := 5
-	row := buildTOCPageRow(tocpage.Row{Title: "Ashes", PrintedPage: "5", Number: &five}, 0)
+	row := buildTOCPageRow(tocpage.Row{Title: "Ashes", PrintedPage: "5", Number: &five}, 0, tocpage.NewPageMap(10, nil))
 	assert.Equal(t, intPtr(4), row.StartPage)
 }
 

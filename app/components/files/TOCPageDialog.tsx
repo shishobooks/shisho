@@ -204,7 +204,7 @@ const TOCPageDialog = ({
           ),
         );
         if (before.length === 0) {
-          const state = fromResponse(response);
+          const state = fromResponse(response, pageCount);
           setReview(state);
           setInitialReview(state);
           setNote(
@@ -239,7 +239,7 @@ const TOCPageDialog = ({
         }
       }
     },
-    [english, file, filePageUrl, parse],
+    [english, file, filePageUrl, pageCount, parse],
   );
 
   const rows = review?.rows ?? [];
@@ -461,7 +461,7 @@ const TOCPageDialog = ({
                           <span
                             aria-hidden="true"
                             className={cn(
-                              "pointer-events-none absolute rounded-sm border",
+                              "pointer-events-none absolute rounded-sm border-2",
                               row === "checked" &&
                                 "border-primary/80 bg-primary/10",
                               row === "unchecked" &&
@@ -473,12 +473,12 @@ const TOCPageDialog = ({
                             data-testid="toc-line-outline"
                             key={index}
                             style={{
-                              // A pixel past the line on every side, so the
-                              // outline doesn't sit on the text.
-                              left: `calc(${line.box.left * 100}% - 1px)`,
-                              top: `calc(${line.box.top * 100}% - 1px)`,
-                              width: `calc(${(line.box.right - line.box.left) * 100}% + 2px)`,
-                              height: `calc(${(line.box.bottom - line.box.top) * 100}% + 2px)`,
+                              // Two pixels past the line on every side, so the
+                              // 2px outline doesn't sit on the text.
+                              left: `calc(${line.box.left * 100}% - 2px)`,
+                              top: `calc(${line.box.top * 100}% - 2px)`,
+                              width: `calc(${(line.box.right - line.box.left) * 100}% + 4px)`,
+                              height: `calc(${(line.box.bottom - line.box.top) * 100}% + 4px)`,
                             }}
                             title={line.text}
                           />

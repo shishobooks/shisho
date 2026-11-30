@@ -327,7 +327,7 @@ func TestStartingOffset(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, tt.want, StartingOffset(tt.rows, tt.lastTOCPage))
+			assert.Equal(t, tt.want, StartingOffset(tt.rows, tt.lastTOCPage, NewPageMap(40, nil)))
 		})
 	}
 }

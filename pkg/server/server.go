@@ -62,6 +62,7 @@ import (
 	"github.com/shishobooks/shisho/pkg/settings"
 	"github.com/shishobooks/shisho/pkg/sharelinks"
 	"github.com/shishobooks/shisho/pkg/shishoapp"
+	"github.com/shishobooks/shisho/pkg/spreads"
 	"github.com/shishobooks/shisho/pkg/tags"
 	"github.com/shishobooks/shisho/pkg/testutils"
 	"github.com/shishobooks/shisho/pkg/updatecheck"
@@ -375,7 +376,7 @@ func registerProtectedRoutes(e *echo.Group, db *bun.DB, cfg *config.Config, auth
 	booksGroup.Use(authMiddleware.Authenticate)
 	booksGroup.Use(authMiddleware.RequirePermission(models.ResourceBooks, models.OperationRead))
 	books.RegisterRoutes(booksGroup, db, cfg, authMiddleware, w, pm, svcs.dlCache, bookService, svcs.cbzCache, svcs.pdfCache, svcs.coverCache)
-	chapters.RegisterRoutes(booksGroup, db, authMiddleware, bookService)
+	chapters.RegisterRoutes(booksGroup, db, authMiddleware, bookService, spreads.NewFinder())
 
 	// Share Link management under /books/:id/share-links. A role may hold
 	// only shares operations, so this group authenticates without Books

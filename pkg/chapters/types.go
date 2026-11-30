@@ -135,4 +135,8 @@ type ParseTOCPagesResponse struct {
 	Rows             []TOCPageRow        `json:"rows"`
 	PageOffset       int                 `json:"page_offset"`
 	PageOffsetSource TOCPageOffsetSource `json:"page_offset_source"`
+	// SpreadPages are the 0-indexed pages that hold two printed pages side
+	// by side. Each counts as two pages when a Printed page plus the Page
+	// offset is placed.
+	SpreadPages []int `json:"spread_pages"`
 }

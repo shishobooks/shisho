@@ -117,6 +117,7 @@ const mockRoute = () =>
                   : [],
             page_offset: 2 + payload.pages.length,
             page_offset_source: "after_toc_pages",
+            spread_pages: [],
           };
           return response;
         }
@@ -600,9 +601,9 @@ describe("TOCPageDialog", () => {
     const outlines = screen.getAllByTestId("toc-line-outline");
     expect(outlines).toHaveLength(2);
     expect(outlines[0]).toHaveAttribute("title", "Ashes 10");
-    // A pixel past the line on every side.
-    expect(outlines[0].style.left).toBe("calc(10% - 1px)");
-    expect(outlines[0].style.width).toBe("calc(50% + 2px)");
+    // Two pixels past the line on every side.
+    expect(outlines[0].style.left).toBe("calc(10% - 2px)");
+    expect(outlines[0].style.width).toBe("calc(50% + 4px)");
   });
 
   it("removes a row", async () => {

@@ -198,7 +198,7 @@ When the table of contents page runs over several pages, choose **Add next page*
 
 ### Where Rows Start
 
-The page numbers a table of contents page prints rarely match the file's pages, because covers and front matter take up pages too. Each row starts on its printed page plus a **Page offset**, first set to the smallest offset that puts the first chapter after the last table of contents page. Check the thumbnails. When they don't show the chapters' title pages, type a new **Page offset** or use the buttons beside it, which move every row. **Add next page** moves the rows to suit the extra table of contents page until you move them yourself; after that, they stay where you put them.
+The page numbers a table of contents page prints rarely match the file's pages, because covers and front matter take up pages too. Each row starts on its printed page plus a **Page offset**, first set to the smallest offset that puts the first chapter after the last table of contents page. A two-page spread stored as one wide page counts as two printed pages, so chapters after it still land on their pages. Check the thumbnails. When they don't show the chapters' title pages, type a new **Page offset** or use the buttons beside it, which move every row. **Add next page** moves the rows to suit the extra table of contents page until you move them yourself; after that, they stay where you put them.
 
 You can also select a row's thumbnail and pick its real start page. On the first checked row, every row moves by the same amount. On a later row, that row and every row after it move, which fixes the drift an unnumbered insert causes partway through a book. Changing a row's printed page moves its start page with it.
 

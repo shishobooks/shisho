@@ -281,10 +281,10 @@ func parseTrailing(lines []parsedLine) []Row {
 
 // StartingOffset is the smallest Page offset that puts the first numbered
 // row after the last table of contents page (0-indexed), as if a page with
-// no numbered rows listed a chapter on Printed page 1. The offset counts in
-// the page numbers a user sees, which start at 1: a row starts on its
-// Printed page plus the offset, which is that less 1 counting from 0.
-func StartingOffset(rows []Row, lastTOCPage int) int {
+// no numbered rows listed a chapter on Printed page 1. A Printed page plus
+// the offset is a position in pages, which start at 1 as page numbers are
+// shown and count a spread as two.
+func StartingOffset(rows []Row, lastTOCPage int, pages PageMap) int {
 	first := 1
 	for _, row := range rows {
 		if row.Number != nil {
@@ -292,7 +292,7 @@ func StartingOffset(rows []Row, lastTOCPage int) int {
 			break
 		}
 	}
-	return lastTOCPage + 2 - first
+	return pages.Position(lastTOCPage+1) - first
 }
 
 func nextHasPage(lines []parsedLine, i int) bool {
