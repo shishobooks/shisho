@@ -392,9 +392,8 @@ export const moveRow = (
  * server's offset grows with each page, and the rows follow it until the
  * user moves them; after that the start pages are the user's, and each new
  * row moves as far from where the server put it as the row before it did.
- * The rows are placed with the
- * spreads the server found this time, which can differ when it couldn't
- * read the File's page sizes before.
+ * The rows are placed with the spreads the server found this time, which
+ * can differ when it couldn't read the File's page sizes before.
  */
 export const mergeResponse = (
   state: ReviewState,
@@ -418,11 +417,22 @@ export const mergeResponse = (
       row.title.startsWith(source.title);
   // A row the user placed, or every row once they've moved them, keeps its
   // start page, even when the spreads changed; the rest follow the server.
-  const carry = (r: ReviewRow): ReviewRow => {
+  // A row with no page number that the server placed, as a Roman numeral
+  // its PDF's page label names, stays on the server's page until the user
+  // moves it, since the offset doesn't place it.
+  const carry = (r: ReviewRow, server?: TOCPageRow): ReviewRow => {
+    const number = printedNumber(r.printedPage);
+    if (
+      !state.moved &&
+      !r.placed &&
+      number === null &&
+      server?.start_page !== undefined
+    ) {
+      return { ...r, offset: r.offset + grown, startPage: server.start_page };
+    }
     if (!(state.moved || r.placed) || r.startPage === null) {
       return shift(r, grown, pages);
     }
-    const number = printedNumber(r.printedPage);
     return number === null
       ? r
       : { ...r, offset: pages.position(r.startPage) - number };
@@ -442,7 +452,7 @@ export const mergeResponse = (
       ? undefined
       : state.rows.find((r) => wrapsInto(row, i)(r.source));
     let next = kept
-      ? { ...carry(kept), lines: row.lines ?? [] }
+      ? { ...carry(kept, row), lines: row.lines ?? [] }
       : shift(
           fromServerRow(row, i, response.page_offset, pages),
           shifted,

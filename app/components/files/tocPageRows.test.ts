@@ -208,6 +208,17 @@ describe("tocPageRows", () => {
     ).toEqual([6, 12, 14]);
   });
 
+  it("keeps a Roman numeral where its label placed it when the next page is added", () => {
+    const preface = row("Preface", null, 4, {
+      printed_page: "iv",
+      checked: false,
+    });
+    const first = response([preface], 3);
+    // The next page's first chapter moves the server's offset on.
+    const next = response([preface, row("The Storm", 1, 8)], 8);
+    expect(starts(mergeResponse(fromResponse(first), next))).toEqual([4, 8]);
+  });
+
   it("treats a move of no pages as no move", () => {
     const state = fromResponse(base);
     expect(moveAll(state, 0)).toBe(state);

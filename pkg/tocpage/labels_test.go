@@ -39,6 +39,12 @@ func TestLabelsPages(t *testing.T) {
 			want:   []int{4, 8},
 		},
 		{
+			name:   "a page number matches a label as printed",
+			labels: []string{"Cover", "001", "002", "003"},
+			rows:   []Row{numbered("003", 3)},
+			want:   []int{3},
+		},
+		{
 			name:   "a page no label names isn't placed",
 			labels: frontMatter,
 			rows:   []Row{numbered("1", 1), numbered("40", 40), {Title: "Part One", NoPage: true}},
@@ -77,4 +83,23 @@ func TestLabelsPages(t *testing.T) {
 			assert.Equal(t, tt.want, NewLabels(tt.labels).Pages(tt.rows))
 		})
 	}
+}
+
+func TestLabelsPlace(t *testing.T) {
+	t.Parallel()
+	labels := NewLabels([]string{"Cover", "i", "ii", "1", "2", "3", "4", "5"})
+	rows := []Row{{PrintedPage: "ii", Roman: true}, numbered("2", 2), numbered("4", 4)}
+
+	placed, offset, ok := labels.Place(rows, 1, NewPageMap(8, nil))
+	assert.True(t, ok)
+	assert.Equal(t, []int{2, 4, 6}, placed)
+	// Printed page 2 is on the fifth page.
+	assert.Equal(t, 3, offset)
+
+	// Labels that put the first chapter on the table of contents page, or
+	// before it, aren't what the book prints.
+	shifted := NewLabels([]string{"Cover", "1", "2", "3", "4", "5", "6", "7"})
+	placed, _, ok = shifted.Place([]Row{numbered("1", 1), numbered("4", 4)}, 2, NewPageMap(8, nil))
+	assert.False(t, ok)
+	assert.Equal(t, []int{-1, -1}, placed)
 }

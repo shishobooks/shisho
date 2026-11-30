@@ -43,7 +43,7 @@ func charBox(t *testing.T, chars []Char, text string) Char {
 	return Char{}
 }
 
-func TestPageText_ReadsCharactersWithBoxesFromTheTopLeft(t *testing.T) {
+func TestReadText_ReadsCharactersWithBoxesFromTheTopLeft(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "book.pdf")
 	pdftest.Write(t, path, pdftest.Doc{Pages: []pdftest.Page{
@@ -55,8 +55,9 @@ func TestPageText_ReadsCharactersWithBoxesFromTheTopLeft(t *testing.T) {
 		{},
 	}})
 
-	pages, err := PageText(path, []int{1, 2}, InteractivePdfiumTimeout)
+	read, err := ReadText(path, []int{1, 2}, InteractivePdfiumTimeout)
 	require.NoError(t, err)
+	pages := read.Pages
 	require.Len(t, pages, 2)
 
 	assert.InDelta(t, pdftest.PageWidth, pages[0].Width, 0.5)
@@ -76,28 +77,30 @@ func TestPageText_ReadsCharactersWithBoxesFromTheTopLeft(t *testing.T) {
 }
 
 // The page's size is its size as rendered, rotation applied.
-func TestPageText_SizeFollowsAQuarterTurn(t *testing.T) {
+func TestReadText_SizeFollowsAQuarterTurn(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "book.pdf")
 	pdftest.Write(t, path, pdftest.Doc{Rotate: 90, Pages: []pdftest.Page{{{Text: "Storm", Left: 0.1, Top: 0.2}}}})
 
-	pages, err := PageText(path, []int{0}, InteractivePdfiumTimeout)
+	read, err := ReadText(path, []int{0}, InteractivePdfiumTimeout)
 	require.NoError(t, err)
+	pages := read.Pages
 	assert.InDelta(t, pdftest.PageHeight, pages[0].Width, 0.5)
 	assert.InDelta(t, pdftest.PageWidth, pages[0].Height, 0.5)
 }
 
 // Boxes are where the text shows once the page's rotation is applied, as
 // a rendered page and a client's text recognition see it.
-func TestPageText_BoxesFollowThePageRotation(t *testing.T) {
+func TestReadText_BoxesFollowThePageRotation(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "book.pdf")
 	pdftest.Write(t, path, pdftest.Doc{Rotate: 180, Pages: []pdftest.Page{
 		{{Text: "The Storm", Left: 0.1, Top: 0.2}},
 	}})
 
-	pages, err := PageText(path, []int{0}, InteractivePdfiumTimeout)
+	read, err := ReadText(path, []int{0}, InteractivePdfiumTimeout)
 	require.NoError(t, err)
+	pages := read.Pages
 	storm := charBox(t, pages[0].Chars, "T")
 	// Turned upside down, the text's first letter sits near the right edge
 	// and the bottom.
@@ -105,16 +108,16 @@ func TestPageText_BoxesFollowThePageRotation(t *testing.T) {
 	assert.Greater(t, storm.Top, 0.7)
 }
 
-func TestPageText_RejectsAPagePastTheEnd(t *testing.T) {
+func TestReadText_RejectsAPagePastTheEnd(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "book.pdf")
 	pdftest.Write(t, path, pdftest.Doc{Pages: []pdftest.Page{{}}})
 
-	_, err := PageText(path, []int{1}, InteractivePdfiumTimeout)
+	_, err := ReadText(path, []int{1}, InteractivePdfiumTimeout)
 	assert.Error(t, err)
 }
 
-func TestPageLabels(t *testing.T) {
+func TestReadText_PageLabels(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "book.pdf")
 	pdftest.Write(t, path, pdftest.Doc{
@@ -122,17 +125,17 @@ func TestPageLabels(t *testing.T) {
 		PageLabels: "<< /Nums [0 << /P (Cover) >> 1 << /S /r >> 3 << /S /D >>] >>",
 	})
 
-	labels, err := PageLabels(path, InteractivePdfiumTimeout)
+	read, err := ReadText(path, nil, InteractivePdfiumTimeout)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"Cover", "i", "ii", "1", "2", "3"}, labels)
+	assert.Equal(t, []string{"Cover", "i", "ii", "1", "2", "3"}, read.Labels)
 }
 
-func TestPageLabels_None(t *testing.T) {
+func TestReadText_NoPageLabels(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "book.pdf")
 	pdftest.Write(t, path, pdftest.Doc{Pages: make([]pdftest.Page, 3)})
 
-	labels, err := PageLabels(path, InteractivePdfiumTimeout)
+	read, err := ReadText(path, nil, InteractivePdfiumTimeout)
 	require.NoError(t, err)
-	assert.Nil(t, labels)
+	assert.Nil(t, read.Labels)
 }

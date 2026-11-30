@@ -31,10 +31,11 @@ func NewLabels(labels []string) Labels {
 }
 
 // Pages returns the 0-indexed page each row's Printed page is labeled on,
-// or -1 when no label names it. Rows are placed in order, each on the
-// first page so labeled at or after the page of the row before it, so a
-// label used again later, as numbering that restarts in each part, goes to
-// the copy that follows.
+// or -1 when no label names it. A Printed page matches a label as printed,
+// as "003", or else as its number, as "21" for one read as "2l". Rows are
+// placed in order, each on the first page so labeled at or after the page
+// of the row before it, so a label used again later, as numbering that
+// restarts in each part, goes to the copy that follows.
 func (l Labels) Pages(rows []Row) []int {
 	pages := make([]int, len(rows))
 	from := 0
@@ -43,17 +44,42 @@ func (l Labels) Pages(rows []Row) []int {
 		if len(l.labels) == 0 || row.Noise || row.PrintedPage == "" {
 			continue
 		}
-		printed := strings.TrimSpace(row.PrintedPage)
-		if row.Number != nil {
-			printed = strconv.Itoa(*row.Number)
+		page := l.find(strings.TrimSpace(row.PrintedPage), from)
+		if page < 0 && row.Number != nil {
+			page = l.find(strconv.Itoa(*row.Number), from)
 		}
-		for page := from; page < len(l.labels); page++ {
-			if strings.EqualFold(strings.TrimSpace(l.labels[page]), printed) {
-				pages[i] = page
-				from = page
-				break
-			}
+		if page >= 0 {
+			pages[i] = page
+			from = page
 		}
 	}
 	return pages
+}
+
+func (l Labels) find(printed string, from int) int {
+	for page := from; page < len(l.labels); page++ {
+		if strings.EqualFold(strings.TrimSpace(l.labels[page]), printed) {
+			return page
+		}
+	}
+	return -1
+}
+
+// Place returns the page each row starts on by its label, or -1, and the
+// Page offset of the first numbered row the labels place, with whether
+// there was one. Labels that would start the first such row on or before
+// the last table of contents page (0-indexed) can't be what the book
+// prints, so they place nothing.
+func (l Labels) Place(rows []Row, lastTOCPage int, pages PageMap) ([]int, int, bool) {
+	placed := l.Pages(rows)
+	for i, row := range rows {
+		if row.Number == nil || placed[i] < 0 {
+			continue
+		}
+		if placed[i] <= lastTOCPage {
+			break
+		}
+		return placed, pages.Position(placed[i]) - *row.Number, true
+	}
+	return Labels{}.Pages(rows), 0, false
 }

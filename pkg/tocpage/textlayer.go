@@ -22,12 +22,12 @@ type TextLayer struct {
 	Chars         []Char
 }
 
-// splitGap is how wide a gap between two characters of a line, in line
-// heights, splits it into two lines. Gaps between words and leader dots are
-// a fraction of a line high; a column gutter, or the space before a page
-// number set far to the right, is wider. Line order joins a title and its
-// page number back together, and keeps columns apart.
-const splitGap = 0.8
+// pieceGap is how wide a gap between two characters of a line, in line
+// heights, ends a piece of it. Gaps between words and leader dots are
+// narrower; a column gutter, even a narrow one, or the space before a page
+// number set far to the right, is wider. Pieces are joined back into lines
+// across every gap but the gutters between columns of titles.
+const pieceGap = 0.5
 
 // spaceGap is how wide a gap, in line heights, reads as a space when the
 // text layer has no space character there.
@@ -39,7 +39,7 @@ const spaceGap = 0.2
 // isn't read as one dot drawn over and over.
 const sameSpot = 0.1
 
-// textRun is a line being built, measured in the page's units.
+// textRun is a piece of a line being built, measured in the page's units.
 type textRun struct {
 	text                     strings.Builder
 	left, top, right, bottom float64
@@ -49,12 +49,24 @@ func (r *textRun) height() float64 { return r.bottom - r.top }
 
 // Lines returns the page's lines, top to bottom and left to right, each
 // with its box as a client's text recognition sends it, ready for Order.
-// Characters on one baseline join into a line until a gap wider than a
-// word's, so characters at the same height in different columns never
-// join. With an area, only the characters inside it are read.
+// Characters on one baseline join into a line, title and page number
+// alike, but never across a gutter between columns of titles, so
+// characters at the same height in different columns stay apart. With an
+// area, only the characters inside it are read; characters outside the
+// page as rendered, as text past its crop box, never are.
 func (t TextLayer) Lines(area *Box) []Line {
 	if t.Width <= 0 || t.Height <= 0 {
 		return []Line{}
+	}
+	return joinColumns(t.pieces(area))
+}
+
+// pieces returns the page's pieces of lines: characters joined across the
+// gaps between words, in reading order.
+func (t TextLayer) pieces(area *Box) []Line {
+	page := Box{Right: 1, Bottom: 1}
+	if area != nil {
+		page = *area
 	}
 	var runs []*textRun
 	var current *textRun
@@ -65,10 +77,7 @@ func (t TextLayer) Lines(area *Box) []Line {
 			space = true
 			continue
 		}
-		if !unicode.IsPrint(c.Rune) || c.Box.Bottom <= c.Box.Top || c.Box.Right < c.Box.Left {
-			continue
-		}
-		if area != nil && !inside(c.Box, *area) {
+		if !unicode.IsPrint(c.Rune) || c.Box.Bottom <= c.Box.Top || c.Box.Right < c.Box.Left || !inside(c.Box, page) {
 			continue
 		}
 		box := Box{Left: c.Box.Left * t.Width, Top: c.Box.Top * t.Height, Right: c.Box.Right * t.Width, Bottom: c.Box.Bottom * t.Height}
@@ -78,7 +87,7 @@ func (t TextLayer) Lines(area *Box) []Line {
 		seen[c.Rune] = append(seen[c.Rune], box)
 
 		if current != nil && continues(current, box) {
-			if space || box.Left-current.right > spaceGap*lineHeight(current, box) {
+			if space || box.Left-current.right > spaceGap*lineHeight(current.box(), box) {
 				current.text.WriteByte(' ')
 			}
 			current.text.WriteRune(c.Rune)
@@ -93,34 +102,112 @@ func (t TextLayer) Lines(area *Box) []Line {
 		space = false
 	}
 
-	lines := make([]Line, 0, len(runs))
-	for _, r := range readingOrder(joinPieces(runs)) {
-		lines = append(lines, Line{Text: r.text.String(), Box: Box{
+	pieces := make([]Line, 0, len(runs))
+	for _, r := range joinPieces(runs) {
+		pieces = append(pieces, Line{Text: r.text.String(), Box: Box{
 			Left:   r.left / t.Width,
 			Top:    r.top / t.Height,
 			Right:  r.right / t.Width,
 			Bottom: r.bottom / t.Height,
 		}})
 	}
+	return pieces
+}
+
+// joinColumns joins the pieces on each line, left to right, except across
+// a gutter between two columns of titles. A column of page numbers belongs
+// with the titles beside it, as line order reads it: those to its left, or
+// to its right when there are none.
+func joinColumns(pieces []Line) []Line {
+	splits := titleGutters(pieces, findGutters(pieces))
+	lines := make([]Line, 0, len(pieces))
+	for _, row := range rowsOf(pieces) {
+		line := row[0]
+		for _, next := range row[1:] {
+			if splitBetween(line, next, splits) {
+				lines = append(lines, line)
+				line = next
+				continue
+			}
+			line.Text += " " + next.Text
+			line.Box.Top = math.Min(line.Box.Top, next.Box.Top)
+			line.Box.Right = math.Max(line.Box.Right, next.Box.Right)
+			line.Box.Bottom = math.Max(line.Box.Bottom, next.Box.Bottom)
+		}
+		lines = append(lines, line)
+	}
 	return lines
 }
 
-// readingOrder sorts runs top to bottom, and runs on one line left to
-// right, so the lines a client outlines are numbered as they read.
-func readingOrder(runs []*textRun) []*textRun {
-	sort.SliceStable(runs, func(i, j int) bool { return runs[i].top+runs[i].bottom < runs[j].top+runs[j].bottom })
-	out := make([]*textRun, 0, len(runs))
-	for start := 0; start < len(runs); {
+// titleGutters returns the gutters between two columns of titles, leaving
+// out each gutter between a column of page numbers and its titles.
+func titleGutters(pieces []Line, gutters []gutter) []gutter {
+	columns := make([][]Line, len(gutters)+1)
+	for _, p := range pieces {
+		if !crossesAny(p, gutters) {
+			c := columnAt(p.Box.centerX(), gutters)
+			columns[c] = append(columns[c], p)
+		}
+	}
+	isNumbers := make([]bool, len(columns))
+	for i, column := range columns {
+		isNumbers[i] = isNumberColumn(column)
+	}
+	// titlesBeside is the nearest column of titles from i, stepping by step,
+	// or -1.
+	titlesBeside := func(i, step int) int {
+		for j := i + step; j >= 0 && j < len(columns); j += step {
+			if len(columns[j]) > 0 && !isNumbers[j] {
+				return j
+			}
+		}
+		return -1
+	}
+	var splits []gutter
+	for k, g := range gutters {
+		left, right := k, k+1
+		numbersOfLeft := isNumbers[right] && titlesBeside(right, -1) == left
+		numbersOfRight := isNumbers[left] && titlesBeside(left, -1) < 0 && titlesBeside(left, 1) == right
+		if !numbersOfLeft && !numbersOfRight {
+			splits = append(splits, g)
+		}
+	}
+	return splits
+}
+
+// splitBetween reports whether a gutter lies between two pieces of a line.
+func splitBetween(a, b Line, gutters []gutter) bool {
+	for _, g := range gutters {
+		if g.left >= a.Box.Right && g.right <= b.Box.Left {
+			return true
+		}
+	}
+	return false
+}
+
+// rowsOf groups pieces into lines, top to bottom, each left to right, so
+// the lines a client outlines are numbered as they read.
+func rowsOf(pieces []Line) [][]Line {
+	sorted := append([]Line(nil), pieces...)
+	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].Box.centerY() < sorted[j].Box.centerY() })
+	var rows [][]Line
+	for start := 0; start < len(sorted); {
 		end := start + 1
-		for end < len(runs) && sameLine(runs[start], runs[end].top, runs[end].bottom) {
+		for end < len(sorted) && onLine(sorted[start].Box, sorted[end].Box) {
 			end++
 		}
-		line := runs[start:end]
-		sort.SliceStable(line, func(i, j int) bool { return line[i].left < line[j].left })
-		out = append(out, line...)
+		row := sorted[start:end]
+		sort.SliceStable(row, func(i, j int) bool { return row[i].Box.Left < row[j].Box.Left })
+		rows = append(rows, row)
 		start = end
 	}
-	return out
+	return rows
+}
+
+// onLine reports whether two boxes sit on one line: their middles within
+// half a line of each other.
+func onLine(a, b Box) bool {
+	return math.Abs(a.centerY()-b.centerY()) <= math.Max(a.height(), b.height())/2
 }
 
 // inside reports whether a character's center lies in area.
@@ -141,31 +228,25 @@ func drawnBefore(boxes []Box, box Box) bool {
 	return false
 }
 
-func lineHeight(r *textRun, box Box) float64 {
-	return math.Max(r.height(), box.height())
+func lineHeight(a, b Box) float64 {
+	return math.Max(a.height(), b.height())
 }
 
-// sameLine reports whether a span from top to bottom sits on r's line: its
-// middle within half a line of r's.
-func sameLine(r *textRun, top, bottom float64) bool {
-	height := math.Max(r.height(), bottom-top)
-	return math.Abs((r.top+r.bottom)/2-(top+bottom)/2) <= height/2
-}
+func (r *textRun) box() Box { return Box{Left: r.left, Top: r.top, Right: r.right, Bottom: r.bottom} }
 
 // continues reports whether a character carries on r: on its line, after
-// its end by less than a column gutter, and not far back over it.
+// its end by less than pieceGap, and not far back over it.
 func continues(r *textRun, box Box) bool {
-	if !sameLine(r, box.Top, box.Bottom) {
+	if !onLine(r.box(), box) {
 		return false
 	}
 	gap := box.Left - r.right
-	height := lineHeight(r, box)
-	return gap <= splitGap*height && gap >= -height
+	height := lineHeight(r.box(), box)
+	return gap <= pieceGap*height && gap >= -height
 }
 
 // joinPieces joins runs that carry on one another but were drawn apart, as
-// a PDF that draws each word, or the page numbers after all the titles, on
-// its own.
+// a PDF that draws each word on its own.
 func joinPieces(runs []*textRun) []*textRun {
 	sort.SliceStable(runs, func(i, j int) bool { return runs[i].left < runs[j].left })
 	var out []*textRun
@@ -173,10 +254,11 @@ func joinPieces(runs []*textRun) []*textRun {
 		joined := false
 		for _, o := range out {
 			gap := r.left - o.right
-			if !sameLine(o, r.top, r.bottom) || gap < 0 || gap > splitGap*math.Max(o.height(), r.height()) {
+			height := lineHeight(o.box(), r.box())
+			if !onLine(o.box(), r.box()) || gap < 0 || gap > pieceGap*height {
 				continue
 			}
-			if gap > spaceGap*math.Max(o.height(), r.height()) {
+			if gap > spaceGap*height {
 				o.text.WriteByte(' ')
 			}
 			o.text.WriteString(r.text.String())

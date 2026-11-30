@@ -2,6 +2,7 @@ package chapters
 
 import (
 	"context"
+	"net/http"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -208,15 +209,68 @@ func TestParseTOCPages_PDFTextLayerInAnArea(t *testing.T) {
 	assert.Equal(t, []string{"The Storm", "Ashes"}, rowTitles(chapterRows(resp)))
 }
 
-// A PDF Shisho can't open for its text needs recognition rather than
-// failing, so the client can still read the page.
-func TestParseTOCPages_UnreadablePDFNeedsRecognition(t *testing.T) {
+// A PDF Shisho can't read the text of fails the request rather than
+// answering that its pages need recognition, which would drop the rows of
+// pages already read from their text when the next page is added.
+func TestParseTOCPages_UnreadablePDFFails(t *testing.T) {
 	t.Parallel()
 	db := testdb.New(t)
 	file := seedPagedFile(t, db, models.FileTypePDF, 10)
 	e := tocPagesServer(t, db, models.RoleAdmin)
 
-	resp := decodeTOCPages(t, postTOCPages(t, e, file, `{"pages":[{"page":1}]}`))
-	assert.Equal(t, []TOCPageResult{{Page: 1, Source: TOCPageSourceNeedsRecognition}}, resp.Pages)
+	rec := postTOCPages(t, e, file, `{"pages":[{"page":1}]}`)
+	assert.Equal(t, http.StatusInternalServerError, rec.Code)
+
+	// With every page's lines sent, it only goes without page labels.
+	resp := decodeTOCPages(t, postTOCPages(t, e, file, `{"pages":[{"page":1,"lines":[`+line("The Storm 1", 0.2)+`]}]}`))
 	assert.Equal(t, TOCPageOffsetSourceAfterTOCPages, resp.PageOffsetSource)
+	assert.Equal(t, []string{"The Storm"}, rowTitles(chapterRows(resp)))
+}
+
+// A title with its page number set far to the right, under a centered
+// heading, stays one row with its own page, however long the title.
+func TestParseTOCPages_PDFRightAlignedNumbers(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	page := pdftest.Page{{Text: "CONTENTS", Left: 0.42, Top: 0.08, Size: 16}}
+	for i, entry := range [][2]string{
+		{"The Storm", "1"},
+		{"Ashes", "9"},
+		{"Smoke and Mirrors in the Long Night", "15"},
+		{"Embers", "22"},
+		{"Epilogue", "120"},
+	} {
+		top := 0.2 + 0.04*float64(i)
+		page = append(page, pdftest.Text{Text: entry[0], Left: 0.12, Top: top}, pdftest.Text{Text: entry[1], Left: 0.85, Top: top})
+	}
+	file := seedPDF(t, db, pdftest.Doc{Pages: pdfPages(140, map[int]pdftest.Page{1: page})})
+	e := tocPagesServer(t, db, models.RoleAdmin)
+
+	resp := decodeTOCPages(t, postTOCPages(t, e, file, `{"pages":[{"page":1}]}`))
+	rows := chapterRows(resp)
+	assert.Equal(t, []string{"The Storm", "Ashes", "Smoke and Mirrors in the Long Night", "Embers", "Epilogue"}, rowTitles(rows))
+	printed := make([]string, len(rows))
+	for i, row := range rows {
+		if row.PrintedPage != nil {
+			printed[i] = *row.PrintedPage
+		}
+	}
+	assert.Equal(t, []string{"1", "9", "15", "22", "120"}, printed)
+}
+
+// Labels that put the first chapter on the table of contents page or before
+// it don't say what the book prints, so the offset places the rows.
+func TestParseTOCPages_IgnoresLabelsBeforeTheTOCPage(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	// The cover renamed, then every page counted from 1.
+	file := seedPDF(t, db, pdftest.Doc{
+		Pages:      pdfPages(30, map[int]pdftest.Page{2: tocText("The Storm ............ 1", "Ashes ............ 9")}),
+		PageLabels: "<< /Nums [0 << /P (Cover) >> 1 << /S /D >>] >>",
+	})
+	e := tocPagesServer(t, db, models.RoleAdmin)
+
+	resp := decodeTOCPages(t, postTOCPages(t, e, file, `{"pages":[{"page":2}]}`))
+	assert.Equal(t, TOCPageOffsetSourceAfterTOCPages, resp.PageOffsetSource)
+	assert.Equal(t, intPtr(3), chapterRows(resp)[0].StartPage)
 }

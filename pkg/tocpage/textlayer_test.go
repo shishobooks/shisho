@@ -89,12 +89,50 @@ func TestTextLayerLines(t *testing.T) {
 			want: []string{"One 4", "Five 40"},
 		},
 		{
-			name: "a page number far to the right is a line of its own, for line order to pair",
+			name: "a page number far to the right stays with its title",
 			layer: layer(
 				typed("The Storm", 0.1, 0.2),
 				typed("4", 0.85, 0.2),
+				typed("Ashes", 0.1, 0.25),
+				typed("12", 0.84, 0.25),
 			),
-			want: []string{"The Storm", "4"},
+			want: []string{"The Storm 4", "Ashes 12"},
+		},
+		{
+			name: "two columns of titles and right-aligned numbers split between the columns",
+			layer: layer(
+				typed("One", 0.10, 0.2), typed("4", 0.40, 0.2),
+				typed("Five", 0.55, 0.2), typed("40", 0.85, 0.2),
+				typed("Two", 0.10, 0.25), typed("12", 0.40, 0.25),
+				typed("Six", 0.55, 0.25), typed("52", 0.85, 0.25),
+			),
+			want: []string{"One 4", "Five 40", "Two 12", "Six 52"},
+		},
+		{
+			name: "chapter numbers set apart on the left stay with their titles",
+			layer: layer(
+				typed("1", 0.10, 0.2), typed("The Storm 4", 0.2, 0.2),
+				typed("2", 0.10, 0.25), typed("Ashes 12", 0.2, 0.25),
+			),
+			want: []string{"1 The Storm 4", "2 Ashes 12"},
+		},
+		{
+			name: "a gutter narrower than a line between two columns still splits them",
+			layer: layer(
+				// About 10 points apart, less than a line of 12 point text.
+				typed("Part A .... 1", 0.10, 0.2), typed("Next A .... 4", 0.10+(13*6+10)/layerWidth, 0.2),
+				typed("Part B .... 2", 0.10, 0.25), typed("Next B .... 5", 0.10+(13*6+10)/layerWidth, 0.25),
+			),
+			want: []string{"Part A .... 1", "Next A .... 4", "Part B .... 2", "Next B .... 5"},
+		},
+		{
+			name: "text outside the page as rendered isn't read",
+			layer: layer(
+				typed("The Storm 4", 0.1, 0.2),
+				typed("Hidden 9", 0.1, 1.05),
+				typed("Off the side 3", -0.4, 0.3),
+			),
+			want: []string{"The Storm 4"},
 		},
 		{
 			name: "a word drawn in pieces joins without a space",

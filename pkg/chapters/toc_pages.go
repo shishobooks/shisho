@@ -67,12 +67,14 @@ func (h *handler) parseTOCPages(c echo.Context) error {
 		spreadPages = nil
 	}
 
-	var pdfText pdfText
+	var text pdfText
 	if file.FileType == models.FileTypePDF {
-		pdfText = readPDFText(ctx, file, payload.Pages)
+		if text, err = readPDFText(ctx, file, payload.Pages); err != nil {
+			return err
+		}
 	}
 
-	return errors.WithStack(c.JSON(http.StatusOK, buildTOCPagesResponse(payload.Pages, *file.PageCount, spreadPages, pdfText)))
+	return errors.WithStack(c.JSON(http.StatusOK, buildTOCPagesResponse(payload.Pages, *file.PageCount, spreadPages, text)))
 }
 
 // pdfText is what a PDF holds besides its pages' images: the text layers of
@@ -83,11 +85,11 @@ type pdfText struct {
 }
 
 // readPDFText reads the text layers of the pages sent without lines, and the
-// PDF's page labels. A PDF that can't be read has neither: its pages then
-// need recognition and its rows are placed by the offset, so the client
-// can still finish.
-func readPDFText(ctx context.Context, file *models.File, pages []TOCPageInput) pdfText {
-	log := logger.FromContext(ctx)
+// PDF's page labels. A PDF that can't be read fails the request when a page
+// needed its text: answering that the page needs recognition would drop the
+// rows of pages already read from their text. With every page's lines sent,
+// it only goes without labels, and its rows are placed by the offset.
+func readPDFText(ctx context.Context, file *models.File, pages []TOCPageInput) (pdfText, error) {
 	text := pdfText{layers: map[int]tocpage.TextLayer{}}
 	var unread []int
 	for _, page := range pages {
@@ -95,25 +97,26 @@ func readPDFText(ctx context.Context, file *models.File, pages []TOCPageInput) p
 			unread = append(unread, *page.Page)
 		}
 	}
-	if len(unread) > 0 {
-		layers, err := pdf.PageText(file.Filepath, unread, pdf.InteractivePdfiumTimeout)
-		if err != nil {
-			log.Warn("failed to read the PDF's text layer", logger.Data{"file_id": file.ID, "error": err.Error()})
-		}
-		for i, layer := range layers {
-			chars := make([]tocpage.Char, len(layer.Chars))
-			for j, c := range layer.Chars {
-				chars[j] = tocpage.Char{Rune: c.Rune, Box: tocpage.Box{Left: c.Left, Top: c.Top, Right: c.Right, Bottom: c.Bottom}}
-			}
-			text.layers[unread[i]] = tocpage.TextLayer{Width: layer.Width, Height: layer.Height, Chars: chars}
-		}
+	if err := ctx.Err(); err != nil {
+		return text, errors.WithStack(err)
 	}
-	labels, err := pdf.PageLabels(file.Filepath, pdf.InteractivePdfiumTimeout)
+	read, err := pdf.ReadText(file.Filepath, unread, pdf.InteractivePdfiumTimeout)
 	if err != nil {
-		log.Warn("failed to read the PDF's page labels", logger.Data{"file_id": file.ID, "error": err.Error()})
+		if len(unread) > 0 {
+			return text, errors.WithStack(err)
+		}
+		logger.FromContext(ctx).Warn("failed to read the PDF's page labels", logger.Data{"file_id": file.ID, "error": err.Error()})
+		return text, nil
 	}
-	text.labels = tocpage.NewLabels(labels)
-	return text
+	for i, layer := range read.Pages {
+		chars := make([]tocpage.Char, len(layer.Chars))
+		for j, c := range layer.Chars {
+			chars[j] = tocpage.Char{Rune: c.Rune, Box: tocpage.Box{Left: c.Left, Top: c.Top, Right: c.Right, Bottom: c.Bottom}}
+		}
+		text.layers[unread[i]] = tocpage.TextLayer{Width: layer.Width, Height: layer.Height, Chars: chars}
+	}
+	text.labels = tocpage.NewLabels(read.Labels)
+	return text, nil
 }
 
 func buildTOCPagesResponse(pages []TOCPageInput, pageCount int, spreadPages []int, text pdfText) ParseTOCPagesResponse {
@@ -157,13 +160,10 @@ func buildTOCPagesResponse(pages []TOCPageInput, pageCount int, spreadPages []in
 	pageMap := tocpage.NewPageMap(pageCount, spreadPages)
 	offset := tocpage.StartingOffset(parsed, *pages[len(pages)-1].Page, pageMap)
 	offsetSource := TOCPageOffsetSourceAfterTOCPages
-	labelPages := text.labels.Pages(parsed)
-	for i, p := range parsed {
-		if p.Number != nil && labelPages[i] >= 0 {
-			offset = pageMap.Position(labelPages[i]) - *p.Number
-			offsetSource = TOCPageOffsetSourcePageLabels
-			break
-		}
+	labelPages, labelOffset, labeled := text.labels.Place(parsed, *pages[len(pages)-1].Page, pageMap)
+	if labeled {
+		offset = labelOffset
+		offsetSource = TOCPageOffsetSourcePageLabels
 	}
 	rows := frontMatterRows(*pages[0].Page)
 	skipped := []TOCPageLineRef{}

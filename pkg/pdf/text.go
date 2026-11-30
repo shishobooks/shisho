@@ -31,19 +31,29 @@ type Text struct {
 	Chars []Char
 }
 
-// PageText returns the text layer of each of the given 0-indexed pages. A
-// page with no text layer, as a scanned page, has no characters.
-// Characters PDFium can't map to Unicode are left out.
-func PageText(path string, pages []int, timeout time.Duration) ([]Text, error) {
+// TextAndLabels is what ReadText reads from a PDF.
+type TextAndLabels struct {
+	// Pages are the text layers of the pages asked for, in that order.
+	Pages []Text
+	// Labels are each page's label, as the PDF's page labels name it, such
+	// as "iv" or "12", or nil when the PDF has none.
+	Labels []string
+}
+
+// ReadText returns the text layer of each of the given 0-indexed pages,
+// and the PDF's page labels, from one hold of the PDFium instance. A page
+// with no text layer, as a scanned page, has no characters. Characters
+// PDFium can't map to Unicode are left out.
+func ReadText(path string, pages []int, timeout time.Duration) (TextAndLabels, error) {
 	instance, err := PdfiumInstance(timeout)
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to get pdfium instance")
+		return TextAndLabels{}, errors.Wrap(err, "failed to get pdfium instance")
 	}
 	defer instance.Close()
 
 	doc, err := instance.OpenDocument(&requests.OpenDocument{FilePath: &path})
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to open PDF")
+		return TextAndLabels{}, errors.Wrap(err, "failed to open PDF")
 	}
 	defer func() {
 		_, _ = instance.FPDF_CloseDocument(&requests.FPDF_CloseDocument{Document: doc.Document})
@@ -51,20 +61,21 @@ func PageText(path string, pages []int, timeout time.Duration) ([]Text, error) {
 
 	count, err := instance.FPDF_GetPageCount(&requests.FPDF_GetPageCount{Document: doc.Document})
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to get page count")
+		return TextAndLabels{}, errors.Wrap(err, "failed to get page count")
 	}
 
-	out := make([]Text, 0, len(pages))
+	out := TextAndLabels{Pages: make([]Text, 0, len(pages))}
 	for _, index := range pages {
 		if index < 0 || index >= count.PageCount {
-			return nil, errors.Errorf("page %d out of range (0-%d)", index, count.PageCount-1)
+			return TextAndLabels{}, errors.Errorf("page %d out of range (0-%d)", index, count.PageCount-1)
 		}
 		text, err := pageText(instance, doc.Document, index)
 		if err != nil {
-			return nil, errors.Wrapf(err, "failed to read the text of page %d", index)
+			return TextAndLabels{}, errors.Wrapf(err, "failed to read the text of page %d", index)
 		}
-		out = append(out, text)
+		out.Pages = append(out.Pages, text)
 	}
+	out.Labels = pageLabels(instance, doc.Document, count.PageCount)
 	return out, nil
 }
 
@@ -179,32 +190,13 @@ func displayTransform(instance pdfium.Pdfium, page references.FPDF_PAGE) (func(x
 
 type pageSize struct{ width, height float64 }
 
-// PageLabels returns each page's label, as the PDF's page labels name it,
-// such as "iv" or "12". A PDF without page labels has none.
-func PageLabels(path string, timeout time.Duration) ([]string, error) {
-	instance, err := PdfiumInstance(timeout)
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to get pdfium instance")
-	}
-	defer instance.Close()
-
-	doc, err := instance.OpenDocument(&requests.OpenDocument{FilePath: &path})
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to open PDF")
-	}
-	defer func() {
-		_, _ = instance.FPDF_CloseDocument(&requests.FPDF_CloseDocument{Document: doc.Document})
-	}()
-
-	count, err := instance.FPDF_GetPageCount(&requests.FPDF_GetPageCount{Document: doc.Document})
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to get page count")
-	}
-	labels := make([]string, count.PageCount)
+// pageLabels returns each page's label, or nil when the PDF has none.
+func pageLabels(instance pdfium.Pdfium, doc references.FPDF_DOCUMENT, count int) []string {
+	labels := make([]string, count)
 	found := false
 	for i := range labels {
 		// PDFium fails the call for a page with no label.
-		resp, err := instance.FPDF_GetPageLabel(&requests.FPDF_GetPageLabel{Document: doc.Document, Page: i})
+		resp, err := instance.FPDF_GetPageLabel(&requests.FPDF_GetPageLabel{Document: doc, Page: i})
 		if err != nil {
 			continue
 		}
@@ -212,7 +204,7 @@ func PageLabels(path string, timeout time.Duration) ([]string, error) {
 		found = found || resp.Label != ""
 	}
 	if !found {
-		return nil, nil
+		return nil
 	}
-	return labels, nil
+	return labels
 }
