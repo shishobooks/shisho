@@ -73,7 +73,6 @@ import {
   startsInFile,
   toChapters,
   updateRow,
-  withFrontMatter,
   type ReviewRow,
   type ReviewState,
   type RowProblem,
@@ -285,16 +284,13 @@ const TOCPageDialog = ({
           ),
         );
         if (before.length === 0) {
-          const state = withFrontMatter(
-            fromResponse(response, pageCount),
-            page,
-          );
+          const state = fromResponse(response, pageCount);
           setReview(state);
           setInitialReview(state);
           setNote(
             !english
               ? "other_language"
-              : response.rows.length === 0
+              : response.rows.every((row) => row.front_matter)
                 ? "nothing_found"
                 : null,
           );

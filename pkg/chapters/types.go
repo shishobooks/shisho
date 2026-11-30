@@ -126,6 +126,10 @@ type TOCPageRow struct {
 	// Checked is whether the row starts checked for applying.
 	Checked bool             `json:"checked"`
 	Flags   []TOCPageRowFlag `json:"flags"`
+	// FrontMatter marks the Cover and the Table of Contents, which the table
+	// of contents doesn't list. They're placed by StartPage, not by a
+	// Printed page, so they don't move with the Page offset.
+	FrontMatter bool `json:"front_matter"`
 	// Lines are the lines the row was read from.
 	Lines []TOCPageLineRef `json:"lines"`
 }

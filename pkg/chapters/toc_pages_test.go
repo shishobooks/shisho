@@ -93,6 +93,39 @@ func line(text string, top float64) string {
 	return fmt.Sprintf(`{"text":%q,"box":{"left":0.1,"top":%v,"right":0.9,"bottom":%v}}`, text, top, top+0.03)
 }
 
+// chapterRows returns the rows read from the page, leaving out the Cover
+// and the Table of Contents.
+func chapterRows(resp ParseTOCPagesResponse) []TOCPageRow {
+	rows := []TOCPageRow{}
+	for _, row := range resp.Rows {
+		if !row.FrontMatter {
+			rows = append(rows, row)
+		}
+	}
+	return rows
+}
+
+// The rows start with the Table of Contents on the first table of contents
+// page and, unless that's the File's first page, the Cover before it, so
+// every page is in a chapter. Every client gets them from here.
+func TestParseTOCPages_FrontMatterRows(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	file := seedPagedFile(t, db, models.FileTypeCBZ, 40)
+	e := tocPagesServer(t, db, models.RoleAdmin)
+
+	resp := decodeTOCPages(t, postTOCPages(t, e, file, `{"pages":[{"page":3,"lines":[`+line("The Storm 1", 0.1)+`]}]}`))
+	require.Len(t, resp.Rows, 3)
+	assert.Equal(t, TOCPageRow{Title: "Cover", StartPage: intPtr(0), Checked: true, FrontMatter: true, Flags: []TOCPageRowFlag{}, Lines: []TOCPageLineRef{}}, resp.Rows[0])
+	assert.Equal(t, TOCPageRow{Title: "Table of Contents", StartPage: intPtr(3), Checked: true, FrontMatter: true, Flags: []TOCPageRowFlag{}, Lines: []TOCPageLineRef{}}, resp.Rows[1])
+	assert.Equal(t, "The Storm", resp.Rows[2].Title)
+
+	resp = decodeTOCPages(t, postTOCPages(t, e, file, `{"pages":[{"page":0,"lines":[`+line("The Storm 1", 0.1)+`]}]}`))
+	require.Len(t, resp.Rows, 2)
+	assert.Equal(t, "Table of Contents", resp.Rows[0].Title)
+	assert.Equal(t, intPtr(0), resp.Rows[0].StartPage)
+}
+
 func strPtr(s string) *string { return &s }
 func intPtr(n int) *int       { return &n }
 
@@ -121,7 +154,7 @@ func TestParseTOCPages_CBZPageWithLines(t *testing.T) {
 		{Title: "Ashes", PrintedPage: strPtr("2l"), PrintedPageNumber: intPtr(21), StartPage: intPtr(21), Checked: true, Flags: []TOCPageRowFlag{TOCPageRowFlagCorrectedDigits}, Lines: lineRefs(2, 3)},
 		{Title: "Smoke", PrintedPage: strPtr("12"), PrintedPageNumber: intPtr(12), StartPage: intPtr(12), Checked: true, Flags: []TOCPageRowFlag{TOCPageRowFlagGoesBackward}, Lines: lineRefs(2, 4)},
 		{Title: "Afterword", PrintedPage: strPtr("xi"), Flags: []TOCPageRowFlag{TOCPageRowFlagRomanNumeral}, Lines: lineRefs(2, 5)},
-	}, resp.Rows)
+	}, chapterRows(resp))
 }
 
 // lineRefs refers to lines of one File page.
@@ -153,11 +186,11 @@ func TestParseTOCPages_UnclearPageTakesItsAlternateLines(t *testing.T) {
 
 	resp = decodeTOCPages(t, postTOCPages(t, e, file, `{"pages":[{"page":2,"lines":`+unclear+`,"alternate_lines":`+clearLines+`}]}`))
 	assert.Equal(t, []TOCPageResult{{Page: 2, Source: TOCPageSourceClient, AlternateUsed: true}}, resp.Pages, "a page read twice isn't asked for again")
-	require.Len(t, resp.Rows, 3)
-	assert.Equal(t, "Smoke", resp.Rows[2].Title)
+	require.Len(t, chapterRows(resp), 3)
+	assert.Equal(t, "Smoke", chapterRows(resp)[2].Title)
 
 	resp = decodeTOCPages(t, postTOCPages(t, e, file, `{"pages":[{"page":2,"lines":`+clearLines+`,"alternate_lines":`+unclear+`}]}`))
-	require.Len(t, resp.Rows, 3, "the better reading wins whichever way round")
+	require.Len(t, chapterRows(resp), 3, "the better reading wins whichever way round")
 	assert.False(t, resp.Pages[0].AlternateUsed)
 }
 
@@ -173,9 +206,9 @@ func TestParseTOCPages_RowsNameTheirLines(t *testing.T) {
 		`{"page":3,"lines":[`+line("CONTENTS", 0.05)+","+line("The Storm 1", 0.1)+","+line("A Title That", 0.9)+`]},`+
 		`{"page":4,"lines":[`+line("Wraps 20", 0.1)+`]}]}`))
 
-	require.Len(t, resp.Rows, 2)
-	assert.Equal(t, lineRefs(3, 1), resp.Rows[0].Lines)
-	assert.Equal(t, append(lineRefs(3, 2), lineRefs(4, 0)...), resp.Rows[1].Lines)
+	require.Len(t, chapterRows(resp), 2)
+	assert.Equal(t, lineRefs(3, 1), chapterRows(resp)[0].Lines)
+	assert.Equal(t, append(lineRefs(3, 2), lineRefs(4, 0)...), chapterRows(resp)[1].Lines)
 }
 
 // Lines the server leaves out of every row on purpose, a chapter's label
@@ -190,9 +223,9 @@ func TestParseTOCPages_SkipsLabelsAndNoise(t *testing.T) {
 	resp := decodeTOCPages(t, postTOCPages(t, e, file, `{"pages":[{"page":3,"lines":[`+
 		line("Chapter 1", 0.1)+","+line("The Storm 4", 0.15)+","+line("pr n \\\\ Ly 444", 0.2)+`]}]}`))
 
-	require.Len(t, resp.Rows, 1)
-	assert.Equal(t, "The Storm", resp.Rows[0].Title)
-	assert.Equal(t, lineRefs(3, 1), resp.Rows[0].Lines)
+	require.Len(t, chapterRows(resp), 1)
+	assert.Equal(t, "The Storm", chapterRows(resp)[0].Title)
+	assert.Equal(t, lineRefs(3, 1), chapterRows(resp)[0].Lines)
 	assert.ElementsMatch(t, lineRefs(3, 0, 2), resp.SkippedLines)
 }
 
@@ -216,12 +249,12 @@ func TestParseTOCPages_CountsSpreads(t *testing.T) {
 	// Pages 0 to 3 are positions 1 to 5, the spread holding 2 and 3, so
 	// Printed page 1 lands on position 6, page 4.
 	assert.Equal(t, 5, resp.PageOffset)
-	require.Len(t, resp.Rows, 3)
-	assert.Equal(t, intPtr(4), resp.Rows[0].StartPage)
+	require.Len(t, chapterRows(resp), 3)
+	assert.Equal(t, intPtr(4), chapterRows(resp)[0].StartPage)
 	// Page 10 is the second spread, positions 12 and 13, so Printed page 9
 	// (position 14) is page 11 and Printed page 15 (position 20) is page 17.
-	assert.Equal(t, intPtr(11), resp.Rows[1].StartPage)
-	assert.Equal(t, intPtr(17), resp.Rows[2].StartPage)
+	assert.Equal(t, intPtr(11), chapterRows(resp)[1].StartPage)
+	assert.Equal(t, intPtr(17), chapterRows(resp)[2].StartPage)
 }
 
 // A File whose pages can't be read for their sizes counts none as spreads.
@@ -270,14 +303,14 @@ func TestParseTOCPages_UnreadablePage(t *testing.T) {
 		boxed("Chapter 36 Father and Son", 0.26, 0.64, 0.56)+","+boxed("fF", 0.71, 0.64, 0.73)+","+
 		boxed("Chapter 37 The Eight", 0.26, 0.68, 0.49)+","+boxed("47", 0.71, 0.68, 0.73)+`]}]}`))
 
-	require.Len(t, resp.Rows, 3)
+	require.Len(t, chapterRows(resp), 3)
 	assert.Equal(t, TOCPageRow{
 		Title:       "Chapter 36 Father and Son",
 		PrintedPage: strPtr("fF"),
 		Checked:     true,
 		Flags:       []TOCPageRowFlag{TOCPageRowFlagUnreadablePage},
 		Lines:       lineRefs(2, 2, 3),
-	}, resp.Rows[1])
+	}, chapterRows(resp)[1])
 }
 
 func TestParseTOCPages_CBZPageWithoutLinesNeedsRecognition(t *testing.T) {
@@ -288,7 +321,7 @@ func TestParseTOCPages_CBZPageWithoutLinesNeedsRecognition(t *testing.T) {
 
 	resp := decodeTOCPages(t, postTOCPages(t, e, file, `{"pages":[{"page":2}]}`))
 	assert.Equal(t, []TOCPageResult{{Page: 2, Source: TOCPageSourceNeedsRecognition}}, resp.Pages)
-	assert.Equal(t, []TOCPageRow{}, resp.Rows)
+	assert.Equal(t, []TOCPageRow{}, chapterRows(resp))
 }
 
 func TestParseTOCPages_NothingRecognized(t *testing.T) {
@@ -299,7 +332,7 @@ func TestParseTOCPages_NothingRecognized(t *testing.T) {
 
 	resp := decodeTOCPages(t, postTOCPages(t, e, file, `{"pages":[{"page":4,"lines":[]}]}`))
 	assert.Equal(t, []TOCPageResult{{Page: 4, Source: TOCPageSourceClient, Unclear: true}}, resp.Pages, "a page with no rows is worth reading another way")
-	assert.Equal(t, []TOCPageRow{}, resp.Rows)
+	assert.Equal(t, []TOCPageRow{}, chapterRows(resp))
 	assert.Equal(t, 5, resp.PageOffset, "a row typed as Printed page 1 lands after the table of contents page")
 }
 
@@ -318,10 +351,10 @@ func TestParseTOCPages_SeveralPages(t *testing.T) {
 		{Page: 4, Source: TOCPageSourceClient, Unclear: true},
 	}, resp.Pages)
 	assert.Equal(t, 5, resp.PageOffset, "Printed page 1 lands on the page after the last table of contents page")
-	require.Len(t, resp.Rows, 2)
-	assert.Equal(t, intPtr(5), resp.Rows[0].StartPage)
-	assert.Equal(t, "A Title That Wraps Onto the Next One", resp.Rows[1].Title)
-	assert.Equal(t, intPtr(24), resp.Rows[1].StartPage)
+	require.Len(t, chapterRows(resp), 2)
+	assert.Equal(t, intPtr(5), chapterRows(resp)[0].StartPage)
+	assert.Equal(t, "A Title That Wraps Onto the Next One", chapterRows(resp)[1].Title)
+	assert.Equal(t, intPtr(24), chapterRows(resp)[1].StartPage)
 }
 
 func TestParseTOCPages_RejectsPages(t *testing.T) {

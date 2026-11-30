@@ -16,7 +16,6 @@ import {
   rowProblem,
   toChapters,
   updateRow,
-  withFrontMatter,
 } from "./tocPageRows";
 
 const row = (
@@ -32,6 +31,7 @@ const row = (
   checked: printed !== null,
   flags: [],
   lines: [],
+  front_matter: false,
   ...extra,
 });
 
@@ -321,7 +321,23 @@ describe("tocPageRows", () => {
 
   describe("front matter", () => {
     // The table of contents is on page 2 (index 1), after the cover.
-    const front = () => withFrontMatter(fromResponse(base), 1);
+    const frontRow = (title: string, startPage: number): TOCPageRow => ({
+      title,
+      start_page: startPage,
+      checked: true,
+      flags: [],
+      lines: [],
+      front_matter: true,
+    });
+    const withFront = (r: ParseTOCPagesResponse, tocPage = 1) => ({
+      ...r,
+      rows: [
+        ...(tocPage > 0 ? [frontRow("Cover", 0)] : []),
+        frontRow("Table of Contents", tocPage),
+        ...r.rows,
+      ],
+    });
+    const front = () => fromResponse(withFront(base));
 
     it("starts a Cover on the first page and a Table of Contents on its page", () => {
       const state = front();
@@ -332,9 +348,9 @@ describe("tocPageRows", () => {
       expect(starts(state)).toEqual([0, 1, null, 3, 12, 22]);
       expect(state.rows.slice(0, 2).every((r) => r.checked)).toBe(true);
       // A table of contents on the first page has no cover before it.
-      expect(
-        withFrontMatter(fromResponse(base), 0).rows.map((r) => r.title)[0],
-      ).toBe("Table of Contents");
+      expect(fromResponse(withFront(base, 0)).rows.map((r) => r.title)[0]).toBe(
+        "Table of Contents",
+      );
     });
 
     it("stays put as the chapters move", () => {
@@ -360,7 +376,7 @@ describe("tocPageRows", () => {
     });
 
     it("stays at the top when the next page is added", () => {
-      const merged = mergeResponse(front(), twoPages);
+      const merged = mergeResponse(front(), withFront(twoPages));
       expect(merged.rows.map((r) => r.title).slice(0, 3)).toEqual([
         "Cover",
         "Table of Contents",

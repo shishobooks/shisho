@@ -144,6 +144,7 @@ const fromServerRow = (
       row.start_page ?? (number !== null ? pages.page(number + offset) : null),
     flags: row.flags,
     lines: row.lines ?? [],
+    fixed: row.front_matter || undefined,
     // The server sends null for a row with no Printed page.
     source: {
       index,
@@ -182,36 +183,6 @@ const rowPosition = (row: ReviewRow, pages: PageMap): number | null => {
   const number = printedNumber(row.printedPage);
   if (number !== null) return number + row.offset;
   return row.startPage === null ? null : pages.position(row.startPage);
-};
-
-/**
- * Adds front matter rows before the chapters, so every page is in a
- * chapter: a Table of Contents starting on `tocPage`, and a Cover on the
- * first page when the table of contents isn't on it.
- */
-export const withFrontMatter = (
-  state: ReviewState,
-  tocPage: number,
-): ReviewState => {
-  const frontRow = (title: string, startPage: number): ReviewRow => ({
-    key: nextKey(),
-    checked: true,
-    title,
-    printedPage: "",
-    offset: state.offset,
-    startPage,
-    flags: [],
-    lines: [],
-    fixed: true,
-  });
-  return {
-    ...state,
-    rows: [
-      ...(tocPage > 0 ? [frontRow("Cover", 0)] : []),
-      frontRow("Table of Contents", tocPage),
-      ...state.rows,
-    ],
-  };
 };
 
 /**
@@ -493,7 +464,8 @@ export const mergeResponse = (
       draggedRows.set(next.key, next);
       return [];
     }
-    offset = next.offset;
+    // The Cover and the Table of Contents don't follow the offset.
+    if (!next.fixed) offset = next.offset;
     return [next];
   });
   // Each row added by hand or dragged follows the nearest row above it that
@@ -511,10 +483,7 @@ export const mergeResponse = (
   }
   const merged: ReviewRow[] = [...(added.get(null) ?? [])];
   added.delete(null);
-  for (const r of [
-    ...state.rows.filter((r) => r.fixed && !r.dragged),
-    ...rows,
-  ]) {
+  for (const r of rows) {
     merged.push(r, ...(added.get(r.key) ?? []));
     added.delete(r.key);
   }

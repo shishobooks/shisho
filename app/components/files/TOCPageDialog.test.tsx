@@ -109,6 +109,7 @@ const row = (
   checked: printed !== null,
   flags: [],
   lines: [],
+  front_matter: false,
   ...extra,
 });
 
@@ -123,6 +124,16 @@ const FIRST_PAGE_ROWS = [
   row("Ashes", 10, 12),
   row("Smoke", 20, 22),
 ];
+
+/** A Cover or Table of Contents row, as the server sends it first. */
+const front = (title: string, startPage: number): TOCPageRow => ({
+  title,
+  start_page: startPage,
+  checked: true,
+  flags: [],
+  lines: [],
+  front_matter: true,
+});
 
 const requests: ParseTOCPagesPayload[] = [];
 // When set, the route calls a page read only once unclear.
@@ -143,9 +154,12 @@ const mockRoute = () =>
               unclear: firstReadUnclear && !p.alternate_lines,
               alternate_used: !!p.alternate_lines,
             })),
-            // Each table of contents page added moves the offset on by a page.
-            rows:
-              payload.pages.length > 1
+            // The table of contents page is page 3, after the cover. Each
+            // table of contents page added moves the offset on by a page.
+            rows: [
+              front("Cover", 0),
+              front("Table of Contents", payload.pages[0].page),
+              ...(payload.pages.length > 1
                 ? [
                     ...FIRST_PAGE_ROWS.map((r) => ({
                       ...r,
@@ -158,7 +172,8 @@ const mockRoute = () =>
                   ]
                 : payload.pages[0].lines?.length
                   ? FIRST_PAGE_ROWS
-                  : [],
+                  : []),
+            ],
             page_offset: 2 + payload.pages.length,
             page_offset_source: "after_toc_pages",
             spread_pages: [],

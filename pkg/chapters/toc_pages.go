@@ -96,7 +96,7 @@ func buildTOCPagesResponse(pages []TOCPageInput, pageCount int, spreadPages []in
 	parsed := tocpage.Parse(ordered)
 	pageMap := tocpage.NewPageMap(pageCount, spreadPages)
 	offset := tocpage.StartingOffset(parsed, *pages[len(pages)-1].Page, pageMap)
-	rows := make([]TOCPageRow, 0, len(parsed))
+	rows := frontMatterRows(*pages[0].Page)
 	skipped := []TOCPageLineRef{}
 	refs := func(lines []tocpage.LineRef) []TOCPageLineRef {
 		out := make([]TOCPageLineRef, 0, len(lines))
@@ -124,6 +124,19 @@ func buildTOCPagesResponse(pages []TOCPageInput, pageCount int, spreadPages []in
 		SpreadPages:      append([]int{}, spreadPages...),
 		SkippedLines:     skipped,
 	}
+}
+
+// frontMatterRows are the rows before the chapters, so every page is in a
+// chapter: the Table of Contents on the first table of contents page and,
+// unless that's the File's first page, the Cover before it.
+func frontMatterRows(firstTOCPage int) []TOCPageRow {
+	row := func(title string, start int) TOCPageRow {
+		return TOCPageRow{Title: title, StartPage: &start, Checked: true, FrontMatter: true, Flags: []TOCPageRowFlag{}, Lines: []TOCPageLineRef{}}
+	}
+	if firstTOCPage == 0 {
+		return []TOCPageRow{row("Table of Contents", 0)}
+	}
+	return []TOCPageRow{row("Cover", 0), row("Table of Contents", firstTOCPage)}
 }
 
 func toLines(in []TOCPageLine) []tocpage.Line {
