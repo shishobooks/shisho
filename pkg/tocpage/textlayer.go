@@ -45,8 +45,6 @@ type textRun struct {
 	left, top, right, bottom float64
 }
 
-func (r *textRun) height() float64 { return r.bottom - r.top }
-
 // Lines returns the page's lines, top to bottom and left to right, each
 // with its box as a client's text recognition sends it, ready for Order.
 // Characters on one baseline join into a line, title and page number
@@ -140,7 +138,10 @@ func joinColumns(pieces []Line) []Line {
 }
 
 // titleGutters returns the gutters between two columns of titles, leaving
-// out each gutter between a column of page numbers and its titles.
+// out each gutter between a column of numbers and its titles. Numbers go
+// with the titles to their left, as page numbers, unless those titles have
+// their own pages and there are titles to their right: then they're the
+// right column's chapter numbers.
 func titleGutters(pieces []Line, gutters []gutter) []gutter {
 	columns := make([][]Line, len(gutters)+1)
 	for _, p := range pieces {
@@ -163,11 +164,17 @@ func titleGutters(pieces []Line, gutters []gutter) []gutter {
 		}
 		return -1
 	}
+	// joinsLeft says whether number column i goes with the titles to its
+	// left.
+	joinsLeft := func(i int) bool {
+		left, right := titlesBeside(i, -1), titlesBeside(i, 1)
+		return left >= 0 && (right < 0 || numberedShare(columns[left]) < 0.5)
+	}
 	var splits []gutter
 	for k, g := range gutters {
 		left, right := k, k+1
-		numbersOfLeft := isNumbers[right] && titlesBeside(right, -1) == left
-		numbersOfRight := isNumbers[left] && titlesBeside(left, -1) < 0 && titlesBeside(left, 1) == right
+		numbersOfLeft := isNumbers[right] && titlesBeside(right, -1) == left && joinsLeft(right)
+		numbersOfRight := isNumbers[left] && titlesBeside(left, 1) == right && !joinsLeft(left)
 		if !numbersOfLeft && !numbersOfRight {
 			splits = append(splits, g)
 		}

@@ -219,6 +219,16 @@ describe("tocPageRows", () => {
     expect(starts(mergeResponse(fromResponse(first), next))).toEqual([4, 8]);
   });
 
+  it("keeps a row's start page cleared with its Printed page when the next page is added", () => {
+    const first = response([row("The Storm", 1, 4), row("Ashes", 10, 13)], 3);
+    const next = response(
+      [row("The Storm", 1, 5), row("Ashes", 10, 14), row("Embers", 30, 34)],
+      4,
+    );
+    const cleared = editPrintedPage(fromResponse(first), 1, "");
+    expect(starts(mergeResponse(cleared, next))).toEqual([5, null, 34]);
+  });
+
   it("treats a move of no pages as no move", () => {
     const state = fromResponse(base);
     expect(moveAll(state, 0)).toBe(state);

@@ -117,6 +117,16 @@ func TestTextLayerLines(t *testing.T) {
 			want: []string{"1 The Storm 4", "2 Ashes 12"},
 		},
 		{
+			name: "two columns with chapter numbers set apart before titles that have their pages",
+			layer: layer(
+				typed("1", 0.08, 0.2), typed("The Storm .... 3", 0.14, 0.2),
+				typed("4", 0.55, 0.2), typed("Somewhere Else .... 21", 0.61, 0.2),
+				typed("2", 0.08, 0.25), typed("Ashes .... 9", 0.14, 0.25),
+				typed("5", 0.55, 0.25), typed("Embers .... 30", 0.61, 0.25),
+			),
+			want: []string{"1 The Storm .... 3", "4 Somewhere Else .... 21", "2 Ashes .... 9", "5 Embers .... 30"},
+		},
+		{
 			name: "a gutter narrower than a line between two columns still splits them",
 			layer: layer(
 				// About 10 points apart, less than a line of 12 point text.

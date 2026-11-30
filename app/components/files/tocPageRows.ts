@@ -419,14 +419,15 @@ export const mergeResponse = (
   // start page, even when the spreads changed; the rest follow the server.
   // A row with no page number that the server placed, as a Roman numeral
   // its PDF's page label names, stays on the server's page until the user
-  // moves it, since the offset doesn't place it.
+  // moves it or edits its Printed page, since the offset doesn't place it.
   const carry = (r: ReviewRow, server?: TOCPageRow): ReviewRow => {
     const number = printedNumber(r.printedPage);
     if (
       !state.moved &&
       !r.placed &&
       number === null &&
-      server?.start_page !== undefined
+      server?.start_page !== undefined &&
+      r.printedPage === (server.printed_page ?? "").trim()
     ) {
       return { ...r, offset: r.offset + grown, startPage: server.start_page };
     }

@@ -67,9 +67,9 @@ func (l Labels) find(printed string, from int) int {
 
 // Place returns the page each row starts on by its label, or -1, and the
 // Page offset of the first numbered row the labels place, with whether
-// there was one. Labels that would start the first such row on or before
-// the last table of contents page (0-indexed) can't be what the book
-// prints, so they place nothing.
+// there was one. Labels that would start the first numbered row on or
+// before the last table of contents page (0-indexed) can't be what the
+// book prints, so they place nothing.
 func (l Labels) Place(rows []Row, lastTOCPage int, pages PageMap) ([]int, int, bool) {
 	placed := l.Pages(rows)
 	for i, row := range rows {
@@ -77,9 +77,9 @@ func (l Labels) Place(rows []Row, lastTOCPage int, pages PageMap) ([]int, int, b
 			continue
 		}
 		if placed[i] <= lastTOCPage {
-			break
+			return Labels{}.Pages(rows), 0, false
 		}
 		return placed, pages.Position(placed[i]) - *row.Number, true
 	}
-	return Labels{}.Pages(rows), 0, false
+	return placed, 0, false
 }

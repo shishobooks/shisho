@@ -103,3 +103,13 @@ func TestLabelsPlace(t *testing.T) {
 	assert.False(t, ok)
 	assert.Equal(t, []int{-1, -1}, placed)
 }
+
+// A table of contents of only Roman numerals still lands on its labels, with
+// no offset from them.
+func TestLabelsPlaceRomanOnly(t *testing.T) {
+	t.Parallel()
+	labels := NewLabels([]string{"Cover", "i", "ii", "iii", "iv", "v", "vi", "1"})
+	placed, _, ok := labels.Place([]Row{{PrintedPage: "iv", Roman: true}, {PrintedPage: "vi", Roman: true}}, 2, NewPageMap(8, nil))
+	assert.False(t, ok, "no page number to take an offset from")
+	assert.Equal(t, []int{4, 6}, placed)
+}
