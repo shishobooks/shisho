@@ -164,6 +164,42 @@ func TestParse(t *testing.T) {
 			},
 		},
 		{
+			// A word the page repeats with numbers that count up by one,
+			// as "ADVENTURE 1", "ADVENTURE 2", numbers the chapters, so
+			// its numbers aren't pages.
+			name: "a numbering word the page repeats",
+			pages: [][]string{{
+				"*", "ADVENTURE 1", "Are You Really Getting Married?........ 005",
+				"ADVENTURE 2", "Do You Really Need to Announce It?...... 045",
+				"ADVENTURE 3", "Do You Really Need to Celebrate It?...... 073",
+			}},
+			want: []Row{
+				{Title: "ADVENTURE 1 Are You Really Getting Married?", PrintedPage: "005", Number: number(5)},
+				{Title: "ADVENTURE 2 Do You Really Need to Announce It?", PrintedPage: "045", Number: number(45)},
+				{Title: "ADVENTURE 3 Do You Really Need to Celebrate It?", PrintedPage: "073", Number: number(73)},
+			},
+		},
+		{
+			// Words whose numbers don't count up by one are titles with
+			// their pages.
+			name:  "a repeated word with page numbers",
+			pages: [][]string{{"Spring 3", "Spring 40"}},
+			want: []Row{
+				{Title: "Spring", PrintedPage: "3", Number: number(3)},
+				{Title: "Spring", PrintedPage: "40", Number: number(40)},
+			},
+		},
+		{
+			// After leader dots, a misread number is an unreadable page,
+			// not the start of the next title.
+			name:  "a misread page after leader dots",
+			pages: [][]string{{"Backstory...... 09%", "Propose....... 115"}},
+			want: []Row{
+				{Title: "Backstory", PrintedPage: "09%", Unreadable: true},
+				{Title: "Propose", PrintedPage: "115", Number: number(115)},
+			},
+		},
+		{
 			name:  "numbering in titles is kept",
 			pages: [][]string{{"1. The Storm 4", "#2 Ashes 12", "Chapter 3: Smoke 20"}},
 			want: []Row{

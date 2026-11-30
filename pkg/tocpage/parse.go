@@ -116,6 +116,7 @@ func Parse(pages [][]Ordered) []Row {
 		}
 	}
 
+	numberLabels(lines)
 	rows := parseTrailing(lines)
 	if pagesLead(lines) {
 		rows = parseLeading(lines)
@@ -132,6 +133,36 @@ func Parse(pages [][]Ordered) []Row {
 		previous = rows[i].Number
 	}
 	return rows
+}
+
+// numberLabels finds the words a page numbers its chapters with, beyond
+// numberingWords: a word alone with a number, on lines whose numbers count
+// up by one, as "ADVENTURE 1", "ADVENTURE 2". Page numbers never do, so
+// those numbers are part of the titles, and the lines lose their pages.
+func numberLabels(lines []parsedLine) {
+	byWord := map[string][]int{}
+	for i, line := range lines {
+		if line.page == nil || line.page.number == nil || line.explicit || strings.Contains(line.title, " ") {
+			continue
+		}
+		word := strings.ToLower(line.title)
+		byWord[word] = append(byWord[word], i)
+	}
+	for _, indexes := range byWord {
+		if len(indexes) < 2 {
+			continue
+		}
+		counts := true
+		for j := 1; j < len(indexes); j++ {
+			counts = counts && *lines[indexes[j]].page.number == *lines[indexes[j-1]].page.number+1
+		}
+		if !counts {
+			continue
+		}
+		for _, i := range indexes {
+			lines[i].title, lines[i].page = lines[i].whole, nil
+		}
+	}
 }
 
 // pagesLead reports whether the pages print each page number before its
@@ -341,7 +372,8 @@ func splitLine(text string) (parsedLine, bool) {
 	text = leaderDots.ReplaceAllString(text, " "+leader+" ")
 	tokens := markLeaderNoise(strings.Fields(text))
 	words := withoutLeaders(tokens)
-	if len(words) == 0 || contentsRE.MatchString(strings.Join(words, " ")) {
+	if len(words) == 0 || contentsRE.MatchString(strings.Join(words, " ")) || !hasLetterOrDigit(original) && !strings.Contains(original, unreadable) {
+		// An ornament, such as a star above the first row, isn't a title.
 		return parsedLine{}, false
 	}
 	whole := parsedLine{title: trimTitle(strings.Join(words, " "))}
@@ -375,6 +407,10 @@ func splitLine(text string) (parsedLine, bool) {
 		titleBefore = ""
 	}
 	page := pageToken(last, titleBefore)
+	if page == nil && led && strings.ContainsAny(last, "0123456789") {
+		// Leader dots point at a page text recognition misread, as "09%".
+		page = &printedPage{text: last, unreadable: true}
+	}
 	if page == nil {
 		return whole, true
 	}
@@ -481,6 +517,10 @@ func pageToken(token, title string) *printedPage {
 
 func trimTitle(title string) string {
 	return strings.TrimSpace(strings.TrimRight(title, " -\u2013\u2014,:"))
+}
+
+func hasLetterOrDigit(s string) bool {
+	return strings.IndexFunc(s, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }) >= 0
 }
 
 func hasLower(s string) bool {
