@@ -118,8 +118,10 @@ type PluginReport struct {
 	// CheckedForUpdate says whether the command checked for a plugin update.
 	CheckedForUpdate bool `json:"checked_for_update"`
 	// Syncs is how many syncs ran during the command itself, after any at
-	// launch.
-	Syncs int `json:"syncs"`
+	// launch, and SyncedOffline whether one started before Wi-Fi reached the
+	// internet.
+	Syncs         int  `json:"syncs"`
+	SyncedOffline bool `json:"synced_offline"`
 	// GestureTitle is the title KOReader's gesture actions list Shisho's
 	// Sync now under.
 	GestureTitle string `json:"gesture_title"`

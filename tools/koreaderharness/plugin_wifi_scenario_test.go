@@ -75,6 +75,7 @@ func TestPluginSyncsOnSleepWhileAwakeInTheBackground(t *testing.T) {
 	assert.True(t, slept.Plugin.WifiTurnedOn)
 	assert.False(t, slept.Plugin.WifiLeftOn)
 	assertNothingAboutWifi(t, slept)
+	assert.False(t, slept.Plugin.SyncedOffline, "the sync waits until Wi-Fi reaches the internet")
 	assert.Equal(t, 1, slept.Plugin.Syncs, "KOReader's announcement of the connection doesn't sync again")
 	assert.False(t, slept.Plugin.CheckedForUpdate, "nor check for an update no one is there to answer")
 	assert.Len(t, s.pluginSessions(), 1)
@@ -189,6 +190,7 @@ func TestPluginSyncNowConnectsWithoutAsking(t *testing.T) {
 		assert.NotContains(t, tapped.Shown, koreaderConnecting)
 		assert.Contains(t, tapped.Shown, "Turning Wi-Fi on…")
 		assert.Contains(t, tapped.Shown, "Synced with Shisho.", "shown: %v", tapped.Shown)
+		assert.False(t, tapped.Plugin.SyncedOffline, "the sync waits until Wi-Fi reaches the internet")
 		assert.True(t, tapped.Plugin.WifiLeftOn)
 		assert.Len(t, s.pluginSessions(), 1)
 	}

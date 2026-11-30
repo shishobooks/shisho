@@ -974,9 +974,12 @@ else is turning on.
 ]]
 function Shisho:reconnect(attempt)
     self:schedule(attempt, Wifi.RECONNECT_TIMEOUT, function()
-        -- Wi-Fi the plugin's reconnect brought up would have settled
-        -- attempt by now, so this connection is someone else's, as from
-        -- KOReader's Wi-Fi menu, which replaced the plugin's check.
+        -- The plugin's reconnect got an address, and attempt waits for it
+        -- to reach the internet (settleOnceOnline).
+        if attempt.connected then return end
+        -- Wi-Fi the plugin's reconnect brought up would have been seen by
+        -- now, so this connection is someone else's, as from KOReader's
+        -- Wi-Fi menu, which replaced the plugin's check.
         if NetworkMgr:isConnected() and NetworkMgr:isOnline() then
             return self:settleAttempt(attempt, true, false)
         end
@@ -991,9 +994,29 @@ function Shisho:reconnect(attempt)
         self:fallBack(attempt)
     end)
     NetworkMgr:restoreWifiAsync()
-    NetworkMgr:scheduleConnectivityCheck(function()
-        self:settleAttempt(attempt, true, true)
-    end)
+    NetworkMgr:scheduleConnectivityCheck(function() self:settleOnceOnline(attempt) end)
+end
+
+--[[--
+settleOnceOnline settles attempt, a connection the plugin made, once Wi-Fi
+reaches the internet. KOReader runs its callbacks once Wi-Fi has an address
+on the network, and a Kobo's background reconnect has one a moment before it
+can reach anything, so a sync started then couldn't reach the server. After
+a while it settles anyway, and what's waiting reports what it couldn't
+reach.
+]]
+function Shisho:settleOnceOnline(attempt)
+    if attempt.settled or attempt.connected then return end
+    attempt.connected = true
+    local polls = 0
+    local function look()
+        polls = polls + 1
+        if NetworkMgr:isOnline() or polls >= Wifi.ONLINE_POLLS then
+            return self:settleAttempt(attempt, true, true)
+        end
+        self:schedule(attempt, Wifi.ONLINE_EVERY, look)
+    end
+    look()
 end
 
 -- fallBack follows a background reconnect that gave up (Wifi.fallback).
@@ -1016,7 +1039,7 @@ function Shisho:fallBack(attempt)
         -- Connecting message.
         self:watchForFailure(attempt, true)
         local turned_on = NetworkMgr:turnOnWifiAndWaitForConnection(function()
-            self:settleAttempt(attempt, true, true)
+            self:settleOnceOnline(attempt)
         end)
         if turned_on == false then self:settleAttempt(attempt, false) end
     else
@@ -1033,7 +1056,7 @@ function Shisho:goOnlineUsually(attempt)
     local tapped = contextOf(attempt) == "tapped"
     -- A question may be waiting on the person, who may answer it late.
     self:watchForFailure(attempt, not tapped)
-    local function connected() self:settleAttempt(attempt, true, true) end
+    local function connected() self:settleOnceOnline(attempt) end
     if tapped then
         NetworkMgr:runWhenOnline(connected)
     else

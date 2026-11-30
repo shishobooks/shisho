@@ -358,6 +358,7 @@ local function pluginReport(plugin, extra)
         report.reconnects = net.reconnects
         report.wifi_was_on = G_reader_settings:isTrue("wifi_was_on")
         report.syncs = net.syncs
+        report.synced_offline = net.synced_offline or false
     end
     local Dispatcher = require("dispatcher")
     local title = Dispatcher:getNameFromItem("shisho_sync_now")
@@ -394,8 +395,9 @@ local function pluginReport(plugin, extra)
 end
 
 -- stubNetwork fakes a Kobo's Wi-Fi under KOReader's own network manager.
--- net.radio is whether Wi-Fi is on, and net.online whether it's connected
--- and reaches the internet, which the caller can change. Only the device's
+-- net.radio is whether Wi-Fi is on, net.connected whether it has an address
+-- on a network, and net.online whether it reaches the internet, which the
+-- caller can change. Only the device's
 -- own parts are faked: KOReader's background reconnect (restoreWifiAsync)
 -- and its direct turn-on (turnOnWifi, which on a Kobo shows "Connected to
 -- network" as it connects) turn Wi-Fi on and connect at once, and
@@ -433,16 +435,24 @@ local function stubNetwork(online)
     local NetworkMgr = require("ui/network/manager")
     local InfoMessage = require("ui/widget/infomessage")
     NetworkMgr.isOnline = function() return net.online end
-    NetworkMgr.isConnected = function() return net.online end
+    NetworkMgr.isConnected = function() return net.connected or net.online end
     NetworkMgr.isWifiOn = function() return net.radio end
     NetworkMgr.hasLeaseForCurrentNetwork = function() return true end
-    NetworkMgr.getCurrentNetwork = function() return net.online and { ssid = "Harness" } or nil end
+    NetworkMgr.getCurrentNetwork = function()
+        return (net.connected or net.online) and { ssid = "Harness" } or nil
+    end
     NetworkMgr.restoreWifiAsync = function()
         net.reconnects = net.reconnects + 1
         if not net.radio then net.turned_on = true end
         net.radio = true
         if args.wifi_fails or args.reconnect_fails then return end
-        net.online = true
+        -- A Kobo's background reconnect gets an address a moment before
+        -- Wi-Fi reaches the internet, which KOReader's connectivity check
+        -- doesn't wait for.
+        net.connected = true
+        UIManager:scheduleIn(2, function()
+            if net.connected then net.online = true end
+        end)
     end
     NetworkMgr.turnOnWifi = function(_, complete_callback)
         if not net.radio then net.turned_on = true end
@@ -459,6 +469,7 @@ local function stubNetwork(online)
     NetworkMgr.turnOffWifi = function(_, complete_callback)
         if net.radio then net.turn_offs = net.turn_offs + 1 end
         net.radio = false
+        net.connected = false
         net.online = false
         if complete_callback then complete_callback() end
     end
@@ -526,6 +537,9 @@ local function withPlugin(fn, network_after)
     local syncServers = plugin.syncServers
     plugin.syncServers = function(...)
         net.syncs = net.syncs + 1
+        -- A sync that starts before Wi-Fi reaches the internet fails to
+        -- reach the server.
+        if not net.online then net.synced_offline = true end
         return syncServers(...)
     end
     net.listening = not network_after

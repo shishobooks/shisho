@@ -23,6 +23,14 @@ local Wifi = {}
 -- network before asking for an address, so this leaves room for both.
 Wifi.RECONNECT_TIMEOUT = 30
 
+-- ONLINE_EVERY and ONLINE_POLLS are how often, and how many times, the
+-- plugin looks whether Wi-Fi reaches the internet once KOReader says it's
+-- connected. KOReader's check only waits for an address on the network, and
+-- a Kobo's background reconnect has one a moment before it can reach
+-- anything.
+Wifi.ONLINE_EVERY = 0.5
+Wifi.ONLINE_POLLS = 30
+
 -- WAIT_POLLS is how many times, a second apart, the plugin looks for the
 -- connection KOReader's own reconnect at wake is making, past KOReader's
 -- 45 seconds.
