@@ -18,8 +18,8 @@ const spreadRatio = 1.5
 // half again as wide for their height as the book's typical page, the
 // narrowest quarter of its pages, so a book with as many spreads as single
 // pages still has them. A book of landscape pages has no spreads, since
-// every page is typical. It needs at least three pages of known size to
-// tell.
+// every page is typical, and a spread is wider than tall, since it holds
+// two portrait pages. It needs at least three pages of known size to tell.
 func Spreads(sizes []Size) []int {
 	var ratios []float64
 	for _, s := range sizes {
@@ -35,7 +35,7 @@ func Spreads(sizes []Size) []int {
 
 	var spreads []int
 	for i, s := range sizes {
-		if s.Width > 0 && s.Height > 0 && s.Width/s.Height >= typical*spreadRatio {
+		if s.Width > 0 && s.Height > 0 && s.Width >= s.Height && s.Width/s.Height >= typical*spreadRatio {
 			spreads = append(spreads, i)
 		}
 	}

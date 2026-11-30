@@ -98,3 +98,18 @@ func TestFinder_KeepsRecentlyUsedFiles(t *testing.T) {
 	assert.Contains(t, finder.entries, files[0].ID, "a file in use is kept")
 	assert.NotContains(t, finder.entries, files[1].ID, "the least recently used file is let go")
 }
+
+func TestFinder_StopsWhenCanceled(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "book.cbz")
+	writeCBZ(t, path, 4, 2)
+	file := &models.File{ID: 1, FileType: models.FileTypeCBZ, Filepath: path}
+	finder := NewFinder()
+	_, err := finder.Find(context.Background(), file)
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err = finder.Find(ctx, file)
+	require.ErrorIs(t, err, context.Canceled)
+}

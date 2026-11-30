@@ -92,6 +92,17 @@ interface Recognition {
 
 let worker: Promise<Recognition> | null = null;
 
+// Fails the page being read, when the worker fails while reading it.
+let failReading: ((reason: Error) => void) | null = null;
+
+/** Lets a failed worker go, so the next page loads a new one. */
+const dropWorker = () => {
+  const old = worker;
+  worker = null;
+  loaded = false;
+  void old?.then((r) => r.worker.terminate()).catch(() => {});
+};
+
 const loadWorker = (): Promise<Recognition> => {
   if (!worker) {
     worker = (async () => {
@@ -122,8 +133,14 @@ const loadWorker = (): Promise<Recognition> => {
           // The browser's HTTP cache keeps the model; IndexedDB would keep a
           // second copy that outlives an upgrade.
           cacheMethod: "none",
-          errorHandler: (error: unknown) =>
-            failed(new Error(`Text recognition failed to load: ${error}`)),
+          // Once loaded, a worker that fails fails the page it's reading,
+          // or the read would wait forever.
+          errorHandler: (error: unknown) => {
+            const reason = new Error(`Text recognition failed: ${error}`);
+            failed(reason);
+            failReading?.(reason);
+            dropWorker();
+          },
         }),
         failure,
       ]);
@@ -153,6 +170,44 @@ const inTurn = <T>(job: () => Promise<T>): Promise<T> => {
   return run;
 };
 
+// How long one page may take before the worker counts as stuck. A page
+// takes a few seconds.
+const READ_TIMEOUT_MS = 120_000;
+
+type Reading = Awaited<ReturnType<Worker["recognize"]>>;
+
+/**
+ * Reads `source` on `ready` with `layout`. A worker that fails or stops
+ * answering fails the read and is let go, so the pages after it still run.
+ */
+const readOn = (
+  ready: Recognition,
+  layout: RecognitionLayout,
+  source: Blob,
+): Promise<Reading> =>
+  new Promise<Reading>((resolve, reject) => {
+    const fail = (reason: Error) => {
+      reject(reason);
+      dropWorker();
+    };
+    failReading = fail;
+    const timer = setTimeout(
+      () => fail(new Error("Text recognition stopped answering")),
+      READ_TIMEOUT_MS,
+    );
+    (async () => {
+      await ready.worker.setParameters({
+        tessedit_pageseg_mode: ready.segmentation[layout],
+      });
+      return ready.worker.recognize(source, {}, { blocks: true });
+    })()
+      .then(resolve, reject)
+      .finally(() => {
+        clearTimeout(timer);
+        failReading = null;
+      });
+  });
+
 /**
  * Reads the page image at `url`, or only `area` of it, and returns its
  * lines, each with its box as fractions of the whole page from its top left
@@ -166,17 +221,16 @@ export const recognizePage = async (
   area: RecognitionArea | null = null,
 ): Promise<TOCPageLine[]> => {
   if (!loaded) onStatus("loading");
-  const [ready, image] = await Promise.all([loadWorker(), fetchImage(url)]);
+  const [, image] = await Promise.all([loadWorker(), fetchImage(url)]);
   loaded = true;
   onStatus("reading");
 
   const { source, width, height } = await imageToRead(image, area);
-  const { data } = await inTurn(async () => {
-    await ready.worker.setParameters({
-      tessedit_pageseg_mode: ready.segmentation[layout],
-    });
-    return ready.worker.recognize(source, {}, { blocks: true });
-  });
+  // The worker is fetched in turn, so one let go after an earlier page
+  // failed is replaced.
+  const { data } = await inTurn(async () =>
+    readOn(await loadWorker(), layout, source),
+  );
   const lines: TOCPageLine[] = [];
   for (const block of data.blocks ?? []) {
     for (const paragraph of block.paragraphs) {

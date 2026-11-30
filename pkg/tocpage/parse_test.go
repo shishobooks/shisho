@@ -289,6 +289,38 @@ func TestParse(t *testing.T) {
 			},
 		},
 		{
+			// Punctuation read with a number is artwork, not a chapter.
+			name:  "punctuation with numbers",
+			pages: [][]string{{"The Storm 4", "* 1", "+ 2", "Ashes 12"}},
+			want: []Row{
+				{Title: "The Storm", PrintedPage: "4", Number: number(4)},
+				{Title: "*", PrintedPage: "1", Number: number(1), Noise: true},
+				{Title: "+", PrintedPage: "2", Number: number(2), Noise: true},
+				{Title: "Ashes", PrintedPage: "12", Number: number(12)},
+			},
+		},
+		{
+			// Pages printed before titles, some on a line of their own
+			// above the title they lead.
+			name:  "pages leading titles, some on their own line",
+			pages: [][]string{{"4 The Storm", "8", "Ashes", "15 Smoke", "19", "Embers"}},
+			want: []Row{
+				{Title: "The Storm", PrintedPage: "4", Number: number(4)},
+				{Title: "Ashes", PrintedPage: "8", Number: number(8)},
+				{Title: "Smoke", PrintedPage: "15", Number: number(15)},
+				{Title: "Embers", PrintedPage: "19", Number: number(19)},
+			},
+		},
+		{
+			// The last label on a page numbers a title on the next page.
+			name:  "a label at the end of the page",
+			pages: [][]string{{"ADVENTURE 1", "The Storm .... 4", "ADVENTURE 2"}},
+			want: []Row{
+				{Title: "The Storm", PrintedPage: "4", Number: number(4)},
+				{Title: "ADVENTURE 2", TitleCase: "Adventure 2", NoPage: true},
+			},
+		},
+		{
 			// A page number column's scrap that reads as digits once
 			// letters are read as their look-alikes is that page.
 			name:  "a scrap in a column of page numbers",

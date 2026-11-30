@@ -417,21 +417,39 @@ export const mergeResponse = (
       source?.index === i &&
       source.title === row.title &&
       source.printedPage === (row.printed_page ?? undefined);
+  // A row with no page whose title the new page finished.
+  const wrapsInto =
+    (row: TOCPageRow, i: number) => (source?: ReviewRow["source"]) =>
+      source?.index === i &&
+      source.printedPage === undefined &&
+      row.title.startsWith(source.title);
+  // A row the user placed, or every row once they've moved them, keeps its
+  // start page, even when the spreads changed; the rest follow the server.
+  const carry = (r: ReviewRow): ReviewRow => {
+    if (!(state.moved || r.placed) || r.startPage === null) {
+      return shift(r, grown, pages);
+    }
+    const number = printedNumber(r.printedPage);
+    return number === null
+      ? r
+      : { ...r, offset: pages.position(r.startPage) - number };
+  };
   // A dragged row's new version, placed after the row it followed.
   const draggedRows = new Map<string, ReviewRow>();
+  // The lines of rows the user removed that came back finished.
+  const removedLines: TOCPageLineRef[] = [];
   const rows = response.rows.flatMap((row, i) => {
     if (state.removed.some(sameSource(row, i))) return [];
+    if (state.removed.some(wrapsInto(row, i))) {
+      removedLines.push(...(row.lines ?? []));
+      return [];
+    }
     const kept = state.rows.find((r) => sameSource(row, i)(r.source));
     const wrapped = kept
       ? undefined
-      : state.rows.find(
-          (r) =>
-            r.source?.index === i &&
-            r.source.printedPage === undefined &&
-            row.title.startsWith(r.source.title),
-        );
+      : state.rows.find((r) => wrapsInto(row, i)(r.source));
     let next = kept
-      ? { ...shift(kept, grown, pages), lines: row.lines ?? [] }
+      ? { ...carry(kept), lines: row.lines ?? [] }
       : shift(
           fromServerRow(row, i, response.page_offset, pages),
           offset - response.page_offset,
@@ -439,6 +457,9 @@ export const mergeResponse = (
         );
     if (wrapped) {
       const number = printedNumber(next.printedPage);
+      // A Printed page the user typed into the unfinished row stays.
+      const typed =
+        wrapped.printedPage.trim() !== "" ? carry(wrapped) : undefined;
       next = {
         ...next,
         // The same row, so rows anchored after it stay there.
@@ -456,6 +477,14 @@ export const mergeResponse = (
                 number === null
                   ? next.offset
                   : pages.position(wrapped.startPage) - number,
+            }
+          : {}),
+        ...(typed
+          ? {
+              printedPage: typed.printedPage,
+              offset: typed.offset,
+              startPage: typed.startPage,
+              flags: typed.flags,
             }
           : {}),
       };
@@ -477,7 +506,7 @@ export const mergeResponse = (
       anchor = r.key;
       continue;
     }
-    const next = r.source ? draggedRows.get(r.key) : shift(r, grown, pages);
+    const next = r.source ? draggedRows.get(r.key) : carry(r);
     if (next) added.set(anchor, [...(added.get(anchor) ?? []), next]);
   }
   const merged: ReviewRow[] = [...(added.get(null) ?? [])];
@@ -497,7 +526,7 @@ export const mergeResponse = (
     serverOffset: response.page_offset,
     moved: state.moved,
     removed: state.removed,
-    removedLines: state.removedLines,
+    removedLines: [...state.removedLines, ...removedLines],
     skippedLines: response.skipped_lines ?? [],
   };
 };

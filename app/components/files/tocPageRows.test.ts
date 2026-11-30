@@ -426,17 +426,10 @@ describe("tocPageRows", () => {
     });
   });
 
-  describe("the next page, as the server sends it", () => {
-    // The server sends null, not nothing, for a row with no Printed page.
-    const unfinished = (title: string) =>
-      row(title, null, null, {
-        printed_page: null as unknown as undefined,
-        printed_page_number: null as unknown as undefined,
-      });
-
+  describe("the next page", () => {
     it("keeps edits to a title that wraps, and rows added after it", () => {
       let state = fromResponse(
-        response([row("The Storm", 1, 3), unfinished("Across the")]),
+        response([row("The Storm", 1, 3), row("Across the", null, null)]),
       );
       state = updateRow(state, 1, { title: "Across", checked: true });
       state = pickStartPage(state, 1, 20);
@@ -454,6 +447,33 @@ describe("tocPageRows", () => {
       expect(merged.rows[1].startPage).toBe(20);
     });
 
+    it("keeps a Printed page typed into a title that wraps", () => {
+      let state = fromResponse(
+        response([row("The Storm", 1, 3), row("Across the", null, null)]),
+      );
+      state = editPrintedPage(state, 1, "25");
+      const merged = mergeResponse(
+        state,
+        response([row("The Storm", 1, 4), row("Across the Sea", 18, 21)], 4),
+      );
+      expect(merged.rows[1]).toMatchObject({
+        title: "Across the Sea",
+        printedPage: "25",
+      });
+    });
+
+    it("keeps a removed title that wraps removed", () => {
+      let state = fromResponse(
+        response([row("The Storm", 1, 3), row("Across the", null, null)]),
+      );
+      state = removeRow(state, 1);
+      const merged = mergeResponse(
+        state,
+        response([row("The Storm", 1, 4), row("Across the Sea", 18, 21)], 4),
+      );
+      expect(merged.rows.map((r) => r.title)).toEqual(["The Storm"]);
+    });
+
     it("places rows with the spreads the server found this time", () => {
       // The first request couldn't read the page sizes; the second found a
       // spread at page 4, so Printed page 10 is a page earlier.
@@ -463,6 +483,19 @@ describe("tocPageRows", () => {
         spread_pages: [4],
       });
       expect(starts(merged)).toEqual([11, 21]);
+    });
+
+    it("keeps a start page the user picked when the spreads change", () => {
+      const state = pickStartPage(
+        fromResponse(response([row("The Storm", 1, 3), row("Ashes", 10, 12)])),
+        1,
+        20,
+      );
+      const merged = mergeResponse(state, {
+        ...response([row("The Storm", 1, 3), row("Ashes", 10, 11)]),
+        spread_pages: [4],
+      });
+      expect(starts(merged)).toEqual([3, 20]);
     });
   });
 });

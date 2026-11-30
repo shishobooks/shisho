@@ -110,18 +110,19 @@ type TOCPageLineRef struct {
 	Index int `json:"index"`
 }
 
-// TOCPageRow is one chapter row parsed from the table of contents pages.
+// TOCPageRow is one chapter row parsed from the table of contents pages. A
+// field it has no value for is left out, as its generated type says.
 type TOCPageRow struct {
 	// Title is the title as read.
 	Title string `json:"title"`
 	// TitleCase is the title in title case when it was printed in capitals.
-	TitleCase *string `json:"title_case"`
+	TitleCase *string `json:"title_case,omitempty"`
 	// PrintedPage is the Printed page as read.
-	PrintedPage *string `json:"printed_page"`
+	PrintedPage *string `json:"printed_page,omitempty"`
 	// PrintedPageNumber is the Printed page's number, when it is one.
-	PrintedPageNumber *int `json:"printed_page_number"`
+	PrintedPageNumber *int `json:"printed_page_number,omitempty"`
 	// StartPage is the suggested 0-indexed start page in the File.
-	StartPage *int `json:"start_page"`
+	StartPage *int `json:"start_page,omitempty"`
 	// Checked is whether the row starts checked for applying.
 	Checked bool             `json:"checked"`
 	Flags   []TOCPageRowFlag `json:"flags"`

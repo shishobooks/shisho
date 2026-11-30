@@ -173,10 +173,11 @@ func numberLabels(lines []parsedLine) {
 		}
 		// Each label numbers the title on the line below it, so one-word
 		// chapters on consecutive pages ("Interlude 9", "Interlude 10")
-		// aren't labels.
+		// aren't labels. The last line read can be a label whose title is
+		// on the next page.
 		for _, i := range indexes {
-			counts = counts && i+1 < len(lines) && lines[i+1].title != "" &&
-				!strings.EqualFold(lines[i+1].title, lines[i].title)
+			counts = counts && (i+1 == len(lines) || (lines[i+1].title != "" &&
+				!strings.EqualFold(lines[i+1].title, lines[i].title)))
 		}
 		if !counts {
 			continue
@@ -193,12 +194,15 @@ var (
 )
 
 // isNoise reports whether a row is artwork read as text: a title with no
-// word of three letters that has symbols no title uses, is empty, or is a
-// scrap of a letter or two with no page. Short titles with pages, as a
+// letter or digit, or with no word of three letters that has symbols no
+// title uses or is a scrap of a letter or two with no page. Short titles with pages, as a
 // novel's Roman numerals or "It", and a chapter's number such as "#2", are
 // chapters.
 func isNoise(row Row) bool {
 	title := strings.TrimSpace(row.Title)
+	if !hasLetterOrDigit(title) {
+		return true
+	}
 	if threeLetters.MatchString(title) || romanRE.MatchString(title) {
 		return false
 	}
@@ -226,7 +230,7 @@ func pagesLead(lines []parsedLine) bool {
 		switch {
 		case line.page != nil && line.title != "":
 			trailing++
-		case line.page != nil && i > 0 && lines[i-1].page == nil:
+		case line.page != nil && i > 0 && lines[i-1].page == nil && !leadsNext(lines, i):
 			// A page alone below a title is that title's, even when the
 			// title starts with a number, as "1. The Storm".
 			trailing++
@@ -235,6 +239,16 @@ func pagesLead(lines []parsedLine) bool {
 		}
 	}
 	return leading > trailing
+}
+
+// leadsNext reports whether the page alone on line i leads the title on the
+// next line, which has no page of its own, as "8" above "Ashes".
+func leadsNext(lines []parsedLine, i int) bool {
+	if i+1 >= len(lines) {
+		return false
+	}
+	next := lines[i+1]
+	return next.page == nil && next.leading == nil && next.title != ""
 }
 
 // parseLeading parses lines that print the page before the title. A line

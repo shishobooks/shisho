@@ -8,7 +8,6 @@ package spreads
 import (
 	"container/list"
 	"context"
-	"fmt"
 	"os"
 	"sync"
 
@@ -34,10 +33,15 @@ type Finder struct {
 
 type entry struct {
 	fileID int
-	// version is the file on disk the answer was read from; a file that
-	// changed since is read again.
-	version string
+	// info is the file on disk the answer was read from; a file that
+	// changed or was replaced since is read again.
+	info    os.FileInfo
 	spreads []int
+}
+
+// sameFile reports whether a and b are the same file, unchanged.
+func sameFile(a, b os.FileInfo) bool {
+	return os.SameFile(a, b) && a.Size() == b.Size() && a.ModTime().Equal(b.ModTime())
 }
 
 // NewFinder returns a Finder with nothing kept.
@@ -50,15 +54,17 @@ func (f *Finder) Find(ctx context.Context, file *models.File) ([]int, error) {
 	if file.FileType != models.FileTypeCBZ {
 		return nil, nil
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, errors.WithStack(err)
+	}
+	// The file on disk, not the File's row: saving chapters touches the row.
 	info, err := os.Stat(file.Filepath)
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}
-	// The file on disk, not the File's row: saving chapters touches the row.
-	version := fmt.Sprintf("%s|%d|%d", file.Filepath, info.Size(), info.ModTime().UnixNano())
 
 	f.mu.Lock()
-	if el, ok := f.entries[file.ID]; ok && el.Value.(*entry).version == version {
+	if el, ok := f.entries[file.ID]; ok && sameFile(el.Value.(*entry).info, info) {
 		f.recent.MoveToFront(el)
 		spreads := el.Value.(*entry).spreads
 		f.mu.Unlock()
@@ -81,7 +87,7 @@ func (f *Finder) Find(ctx context.Context, file *models.File) ([]int, error) {
 	if el, ok := f.entries[file.ID]; ok {
 		f.recent.Remove(el)
 	}
-	f.entries[file.ID] = f.recent.PushFront(&entry{fileID: file.ID, version: version, spreads: spreads})
+	f.entries[file.ID] = f.recent.PushFront(&entry{fileID: file.ID, info: info, spreads: spreads})
 	for f.recent.Len() > capacity {
 		oldest := f.recent.Back()
 		f.recent.Remove(oldest)
