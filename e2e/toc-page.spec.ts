@@ -132,15 +132,20 @@ test.describe("Chapters from a table of contents page", () => {
 
     const rows = dialog.getByRole("list", { name: "Chapter rows" });
     await expect(rows).toBeVisible({ timeout: 90_000 });
+    // The Cover and the Table of Contents come before the chapters read.
+    await expect(dialog.getByLabel("Title of row 1")).toHaveValue("Cover");
+    await expect(dialog.getByLabel("Title of row 2")).toHaveValue(
+      "Table of Contents",
+    );
     for (const [i, [title, printed]] of CHAPTERS.entries()) {
-      await expect(dialog.getByLabel(`Title of row ${i + 1}`)).toHaveValue(
+      await expect(dialog.getByLabel(`Title of row ${i + 3}`)).toHaveValue(
         title,
       );
       await expect(
-        dialog.getByLabel(`Printed page of row ${i + 1}`),
+        dialog.getByLabel(`Printed page of row ${i + 3}`),
       ).toHaveValue(String(printed));
     }
-    await expect(dialog.getByLabel("Title of row 7")).toHaveCount(0);
+    await expect(dialog.getByLabel("Title of row 9")).toHaveCount(0);
 
     await dialog.getByRole("button", { name: "Apply", exact: true }).click();
     await expect(
@@ -148,7 +153,7 @@ test.describe("Chapters from a table of contents page", () => {
     ).toBeVisible();
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(
-      page.getByRole("heading", { name: "6 chapters" }),
+      page.getByRole("heading", { name: "8 chapters" }),
     ).toBeVisible();
 
     await page.goto(
@@ -156,8 +161,60 @@ test.describe("Chapters from a table of contents page", () => {
       { waitUntil: "domcontentloaded" },
     );
     await page.getByRole("combobox", { name: "Jump to chapter" }).click();
-    await expect(page.getByRole("option")).toHaveText(
-      CHAPTERS.map(([title]) => title),
-    );
+    await expect(page.getByRole("option")).toHaveText([
+      "Cover",
+      "Table of Contents",
+      ...CHAPTERS.map(([title]) => title),
+    ]);
+  });
+
+  test("reads only the part of the page dragged over", async ({ page }) => {
+    test.setTimeout(120_000);
+    await login(page);
+    await page.goto(`/libraries/${libraryId}/books/${bookId}/files/${fileId}`, {
+      waitUntil: "domcontentloaded",
+    });
+
+    await page
+      .getByRole("button", { name: "Use table of contents page" })
+      .click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("button", { name: "Page 2", exact: true }).click();
+
+    // Drag a box around the right column.
+    const image = dialog.getByRole("img", { name: "Page 2" });
+    await expect
+      .poll(() =>
+        image.evaluate((img) => (img as HTMLImageElement).naturalWidth),
+      )
+      .toBeGreaterThan(0);
+    const box = (await image.boundingBox())!;
+    await page.mouse.move(box.x + box.width * 0.52, box.y + box.height * 0.15);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * 0.97, box.y + box.height * 0.6, {
+      steps: 5,
+    });
+    await page.mouse.up();
+    await dialog.getByRole("button", { name: "Read this area" }).click();
+
+    const rows = dialog.getByRole("list", { name: "Chapter rows" });
+    await expect(rows).toBeVisible({ timeout: 90_000 });
+    for (const [i, [title, printed]] of CHAPTERS.slice(3).entries()) {
+      await expect(dialog.getByLabel(`Title of row ${i + 3}`)).toHaveValue(
+        title,
+      );
+      await expect(
+        dialog.getByLabel(`Printed page of row ${i + 3}`),
+      ).toHaveValue(String(printed));
+    }
+    await expect(dialog.getByLabel("Title of row 6")).toHaveCount(0);
+
+    // The lines read in the box are outlined where they are on the page.
+    const outline = dialog
+      .getByTestId("toc-line-outline")
+      .and(page.locator('[data-row="checked"]'))
+      .first();
+    const left = await outline.evaluate((el) => (el as HTMLElement).style.left);
+    expect(Number(/calc\(([\d.]+)%/.exec(left)?.[1])).toBeGreaterThan(50);
   });
 });

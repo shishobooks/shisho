@@ -190,9 +190,11 @@ Audnexus can be unavailable, rate-limited, or time out. After correcting the ASI
 
 For a CBZ or PDF file, a user whose role has Books Write can choose **Use table of contents page** above the file's chapters to build the chapter list from the book's own table of contents page, the printed page that lists its chapters and the pages they start on.
 
-1. Pick the table of contents page from the file's pages, check it in the larger view, and choose **Read this page**.
+1. Pick the table of contents page from the file's pages and check it in the larger view. To read only the chapter list, drag a box around it, which helps when art surrounds the list, then choose **Read this area**; otherwise choose **Read this page**.
 2. Text recognition reads the page in your browser. The first time, the dialog says it's loading text recognition, which comes from your Shisho server, so it works without internet access. It needs a browser from 2023 or later, such as Safari 16.4, Chrome 91, or Firefox 89; in an older one, **Use table of contents page** is disabled. Recognition reads English only: for a file whose language is set to another language, the dialog skips it and opens an empty list beside the page to type the rows into. A file with no language set is read as English. A page recognition finds no text on also opens the empty list.
-3. Review the rows. Each has a checkbox, the title, the printed page number, and a thumbnail of the page that chapter would start on.
+3. Review the rows. Each has a checkbox, the title, the printed page number, and a thumbnail of the page that chapter would start on. Select the page beside the rows to see it larger. **Read again** goes back to the page to draw a box or read the whole page, and starts the rows over.
+
+The rows start with a **Table of Contents** row on the table of contents page and, unless that's the file's first page, a **Cover** row on the first page, so every page is in a chapter. They stay put when the other rows move. Uncheck or remove them to leave them out.
 
 When the table of contents page runs over several pages, choose **Add next page** to read the following page, or, for a file in another language, to show it beside the rows. Its rows follow the first page's, and a title that wraps from one page onto the next becomes one row. A table of contents page laid out in columns is read one column at a time, left to right.
 
@@ -204,17 +206,17 @@ You can also select a row's thumbnail and pick its real start page. On the first
 
 ### Flagged Rows
 
-Rows that need a look are flagged rather than left out:
+Rows that need a look are flagged rather than left out. Hover over or focus a flag to see what it means.
 
 - **No page**: a line with no page number, such as a part heading. It starts unchecked.
 - **Roman numeral**: front matter numbered in Roman numerals, such as a preface. It starts unchecked with no start page; pick one to keep it.
 - **Goes backward**: a page number lower than the row before it, which is usually a misread.
-- **Corrected digits**: a page number read with look-alike letters, such as `2l` read as 21.
+- **Corrected digits**: a page number read with look-alike letters, such as `2l` read as 21 or `oos` as 005.
 - **Page unreadable**: a page number text recognition couldn't read as a number. The row keeps what it read; type the page number in before applying.
 - **Past the last page** and **Before the first page**: a row that would start outside the file. **Apply** stays disabled until you fix or uncheck it. A checked row with no start page also keeps **Apply** disabled.
 
-Titles keep their numbering as printed. A title printed entirely in capitals is shown in title case; check **Keep original capitalization** to keep the capitals. Fix a misread title or page number in its row, uncheck a row you might want back, remove one you don't, and use **Add row** for a chapter recognition missed. The page beside the rows outlines each line text recognition read, so a line on the page with no outline is one it missed. Lines in a checked row have a solid outline, lines in an unchecked row a dashed one, and lines read but left out of every row, such as the page's heading, a dotted one. Removing a row removes its outline.
+Titles keep numbering printed in them, such as "Chapter 3: Smoke", but a label on a line of its own above a title, such as "Chapter 1" or "ADVENTURE 1", is left out of the title. A title printed entirely in capitals is shown in title case; check **Keep original capitalization** to keep the capitals. Fix a misread title or page number in its row, uncheck a row you might want back, remove one you don't, and use **Add row** for a chapter recognition missed. The page beside the rows outlines each line text recognition read, so a line on the page with no outline is one it missed. Lines in a checked row have a solid outline, lines in an unchecked row a dashed one, and lines read but left out of every row, such as the page's heading, a dotted one. A chapter's label left out of its title, and artwork read as text, aren't outlined. Removing a row removes its outline.
 
 ### Applying the Rows
 
-**Apply** replaces the chapter editor's list with the checked rows. When some of them are flagged, the dialog asks you to look them over first, and **Apply anyway** applies them. Nothing is saved until you click **Save** in the chapter editor, and cancelling, or closing the dialog, leaves the chapters as they were. Saved chapters count as edited by hand, so a later scan keeps them. The table of contents page itself isn't stored, and the pages before the first chapter stay outside any chapter until you add one for them.
+**Apply** replaces the chapter editor's list with the checked rows. When some of them are flagged, the dialog asks you to look them over first, and **Apply anyway** applies them. Nothing is saved until you click **Save** in the chapter editor, and cancelling, or closing the dialog, leaves the chapters as they were. Saved chapters count as edited by hand, so a later scan keeps them. The table of contents page itself isn't stored.

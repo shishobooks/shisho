@@ -21,6 +21,44 @@ export type RecognitionStatus = "loading" | "reading";
 export type RecognitionLayout = "column" | "sparse";
 
 /**
+ * Part of a page to read, as fractions of its width and height from its
+ * top left corner. Reading only the chapter list keeps artwork around it
+ * from being read as text.
+ */
+export interface RecognitionArea {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+/**
+ * How much an area of `width` by `height` pixels is enlarged before it's
+ * read: small text reads better larger, up to twice its size, until the
+ * longer side is about 2400 pixels. Past that, tesseract reads worse.
+ */
+export const cropScale = (width: number, height: number) =>
+  Math.min(2, Math.max(1, 2400 / Math.max(width, height)));
+
+/** Places a line read in `area` on the whole page. */
+export const inArea = (
+  line: TOCPageLine,
+  area: RecognitionArea,
+): TOCPageLine => {
+  const width = area.right - area.left;
+  const height = area.bottom - area.top;
+  return {
+    ...line,
+    box: {
+      left: area.left + line.box.left * width,
+      top: area.top + line.box.top * height,
+      right: area.left + line.box.right * width,
+      bottom: area.top + line.box.bottom * height,
+    },
+  };
+};
+
+/**
  * Whether recognition reads the File's language. Only English is loaded,
  * and a File with no language is tried in English.
  */
@@ -96,28 +134,27 @@ const loadWorker = (): Promise<Recognition> => {
 let loaded = false;
 
 /**
- * Reads the page image at `url` and returns its lines, each with its box as
- * fractions of the page from its top left corner. `onStatus` hears
- * "loading" while recognition loads the first time, then "reading".
+ * Reads the page image at `url`, or only `area` of it, and returns its
+ * lines, each with its box as fractions of the whole page from its top left
+ * corner. `onStatus` hears "loading" while recognition loads the first
+ * time, then "reading".
  */
 export const recognizePage = async (
   url: string,
   onStatus: (status: RecognitionStatus) => void,
   layout: RecognitionLayout = "column",
+  area: RecognitionArea | null = null,
 ): Promise<TOCPageLine[]> => {
   if (!loaded) onStatus("loading");
   const [ready, image] = await Promise.all([loadWorker(), fetchImage(url)]);
   loaded = true;
   onStatus("reading");
 
-  const bitmap = await createImageBitmap(image);
-  const { width, height } = bitmap;
-  bitmap.close();
-
+  const { source, width, height } = await imageToRead(image, area);
   await ready.worker.setParameters({
     tessedit_pageseg_mode: ready.segmentation[layout],
   });
-  const { data } = await ready.worker.recognize(image, {}, { blocks: true });
+  const { data } = await ready.worker.recognize(source, {}, { blocks: true });
   const lines: TOCPageLine[] = [];
   for (const block of data.blocks ?? []) {
     for (const paragraph of block.paragraphs) {
@@ -126,7 +163,53 @@ export const recognizePage = async (
       }
     }
   }
-  return lines;
+  return area ? lines.map((line) => inArea(line, area)) : lines;
+};
+
+/** The image to read, cropped to `area` and enlarged, and its size. */
+const imageToRead = async (
+  image: Blob,
+  area: RecognitionArea | null,
+): Promise<{ source: Blob; width: number; height: number }> => {
+  const bitmap = await createImageBitmap(image);
+  try {
+    if (!area)
+      return { source: image, width: bitmap.width, height: bitmap.height };
+    const sx = area.left * bitmap.width;
+    const sy = area.top * bitmap.height;
+    const sw = (area.right - area.left) * bitmap.width;
+    const sh = (area.bottom - area.top) * bitmap.height;
+    const scale = cropScale(sw, sh);
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(sw * scale));
+    canvas.height = Math.max(1, Math.round(sh * scale));
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("Couldn't crop the page to read it");
+    context.imageSmoothingQuality = "high";
+    context.drawImage(
+      bitmap,
+      sx,
+      sy,
+      sw,
+      sh,
+      0,
+      0,
+      canvas.width,
+      canvas.height,
+    );
+    const source = await new Promise<Blob>((resolve, reject) =>
+      canvas.toBlob(
+        (blob) =>
+          blob
+            ? resolve(blob)
+            : reject(new Error("Couldn't crop the page to read it")),
+        "image/png",
+      ),
+    );
+    return { source, width: canvas.width, height: canvas.height };
+  } finally {
+    bitmap.close();
+  }
 };
 
 interface RecognizedWord {

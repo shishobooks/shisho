@@ -82,6 +82,11 @@ export interface ReviewRow {
   lines: TOCPageLineRef[];
   /** Whether the user picked this row's start page. */
   placed?: boolean;
+  /**
+   * A front matter row, the Cover or the Table of Contents, which starts
+   * on its own page and doesn't move with the chapters.
+   */
+  fixed?: boolean;
   /** The server row it came from, so Add next page keeps the user's edits. */
   source?: { index: number; title: string; printedPage?: string };
 }
@@ -170,10 +175,41 @@ const rowPosition = (row: ReviewRow, pages: PageMap): number | null => {
 };
 
 /**
- * Moves a row by `by` positions. A row with no Printed page has only its
+ * Adds front matter rows before the chapters, so every page is in a
+ * chapter: a Table of Contents starting on `tocPage`, and a Cover on the
+ * first page when the table of contents isn't on it.
+ */
+export const withFrontMatter = (
+  state: ReviewState,
+  tocPage: number,
+): ReviewState => {
+  const frontRow = (title: string, startPage: number): ReviewRow => ({
+    key: nextKey(),
+    checked: true,
+    title,
+    printedPage: "",
+    offset: state.offset,
+    startPage,
+    flags: [],
+    lines: [],
+    fixed: true,
+  });
+  return {
+    ...state,
+    rows: [
+      ...(tocPage > 0 ? [frontRow("Cover", 0)] : []),
+      frontRow("Table of Contents", tocPage),
+      ...state.rows,
+    ],
+  };
+};
+
+/**
+ * Moves a row by `by` positions. A front matter row stays put. A row with no Printed page has only its
  * start page, which moves `by` pages, so a spread can't hold it in place.
  */
 const shift = (row: ReviewRow, by: number, pages: PageMap): ReviewRow => {
+  if (row.fixed) return row;
   const number = printedNumber(row.printedPage);
   return {
     ...row,
@@ -209,6 +245,11 @@ export const pickStartPage = (
   page: number,
 ): ReviewState => {
   const row = state.rows[index];
+  if (row.fixed) {
+    const rows = [...state.rows];
+    rows[index] = { ...row, placed: true, startPage: page };
+    return { ...state, rows };
+  }
   if (row.startPage === null) {
     const number = printedNumber(row.printedPage);
     const rows = [...state.rows];
@@ -228,7 +269,7 @@ export const pickStartPage = (
     rows.map((r, i) =>
       i === index ? { ...r, placed: true, startPage: page } : r,
     );
-  if (index === state.rows.findIndex((r) => r.checked)) {
+  if (index === state.rows.findIndex((r) => r.checked && !r.fixed)) {
     const moved = moveAll(state, by);
     return { ...moved, rows: placed(moved.rows) };
   }
@@ -257,7 +298,14 @@ export const editPrintedPage = (
     ...row,
     printedPage,
     flags: [],
-    startPage: number === null ? null : state.pages.page(number + row.offset),
+    // A front matter row given a Printed page is placed by it from now on.
+    ...(row.fixed && number === null
+      ? {}
+      : {
+          fixed: false,
+          startPage:
+            number === null ? null : state.pages.page(number + row.offset),
+        }),
   };
   return { ...state, rows };
 };
@@ -370,9 +418,10 @@ export const mergeResponse = (
   });
   return {
     rows: [
+      ...state.rows.filter((r) => r.fixed),
       ...rows,
       ...state.rows
-        .filter((r) => !r.source)
+        .filter((r) => !r.source && !r.fixed)
         .map((r) => shift(r, grown, state.pages)),
     ],
     pages: state.pages,

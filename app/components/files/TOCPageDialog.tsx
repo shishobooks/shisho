@@ -2,12 +2,18 @@ import equal from "fast-deep-equal";
 import { Loader2, Minus, Plus, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import PageAreaSelect from "@/components/files/PageAreaSelect";
 import PagePicker from "@/components/files/PagePicker";
+import TOCPageImage, {
+  type LineRow,
+  type OutlinedLine,
+} from "@/components/files/TOCPageImage";
 import LoadingSpinner from "@/components/library/LoadingSpinner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
+  Dialog,
   DialogBody,
   DialogContent,
   DialogDescription,
@@ -18,12 +24,18 @@ import {
 import { FormDialog } from "@/components/ui/form-dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { useParseTOCPages } from "@/hooks/queries/chapters";
 import { useFilePageUrl } from "@/hooks/useFilePageUrl";
 import { isDemoModeError, requestErrorMessage } from "@/libraries/api";
 import {
   readsLanguage,
   recognizePage,
+  type RecognitionArea,
   type RecognitionStatus,
 } from "@/libraries/textRecognition";
 import { cn } from "@/libraries/utils";
@@ -56,6 +68,7 @@ import {
   startsInFile,
   toChapters,
   updateRow,
+  withFrontMatter,
   type ReviewState,
   type RowProblem,
 } from "./tocPageRows";
@@ -78,11 +91,54 @@ const FLAG_LABELS: Record<TOCPageRowFlag, string> = {
   [TOCPageRowFlagUnreadablePage]: "Page unreadable",
 };
 
+// What each flag means, in its tooltip.
+const FLAG_HELP: Record<TOCPageRowFlag, string> = {
+  [TOCPageRowFlagNoPage]:
+    "No page number was read for this row, as for a part heading. It's left unchecked; check it and pick its start page to keep it.",
+  [TOCPageRowFlagRomanNumeral]:
+    "The page number is a Roman numeral, as front matter uses, so the offset can't place it. Pick its start page.",
+  [TOCPageRowFlagGoesBackward]:
+    "This page number is lower than the one above it, which usually means one of them was misread.",
+  [TOCPageRowFlagCorrectedDigits]:
+    "Letters that look like digits were read as digits, as l for 1, O for 0, or s for 5. Check the page number against the page.",
+  [TOCPageRowFlagUnreadablePage]:
+    "Text recognition couldn't read this page number. Type it in, or pick the start page.",
+};
+
 const PROBLEM_LABELS: Record<RowProblem, string> = {
   past_end: "Past the last page",
   before_start: "Before the first page",
   no_start_page: "Needs a start page",
 };
+
+const PROBLEM_HELP: Record<RowProblem, string> = {
+  past_end:
+    "The page number plus the offset lands past the file's last page. Check the page number, or uncheck the row.",
+  before_start:
+    "The page number plus the offset lands before the file's first page. Check the page number and the offset.",
+  no_start_page:
+    "This row has no page number to place it by. Type one in, or pick the page it starts on.",
+};
+
+/** A flag or problem badge whose tooltip says what it means. */
+const NoteBadge = ({
+  label,
+  help,
+  variant,
+}: {
+  label: string;
+  help: string;
+  variant: "outline" | "destructive";
+}) => (
+  <Tooltip>
+    <TooltipTrigger asChild>
+      <Badge className="cursor-help" tabIndex={0} variant={variant}>
+        {label}
+      </Badge>
+    </TooltipTrigger>
+    <TooltipContent className="max-w-xs">{help}</TooltipContent>
+  </Tooltip>
+);
 
 const statusText = (status: RecognitionStatus | null, page: number) =>
   status === "loading"
@@ -141,6 +197,9 @@ const TOCPageDialog = ({
   const [offsetDraft, setOffsetDraft] = useState<string | null>(null);
   const [pickerRow, setPickerRow] = useState<number | null>(null);
   const [confirmingFlags, setConfirmingFlags] = useState(false);
+  // The part of the page to read, or null for all of it.
+  const [area, setArea] = useState<RecognitionArea | null>(null);
+  const [zoomPage, setZoomPage] = useState<number | null>(null);
   const pickerReturnRef = useRef<HTMLButtonElement | null>(null);
 
   // A read still running when the dialog closes or starts over is ignored.
@@ -165,15 +224,21 @@ const TOCPageDialog = ({
     setOffsetDraft(null);
     setPickerRow(null);
     setConfirmingFlags(false);
+    setArea(null);
+    setZoomPage(null);
   }, [open]);
 
   /**
-   * Reads `page` and parses it after the pages already read. A File in a
-   * language recognition doesn't read sends no lines, which opens the
-   * empty grid.
+   * Reads `page`, or only `within` it, and parses it after the pages
+   * already read. A File in a language recognition doesn't read sends no
+   * lines, which opens the empty grid.
    */
   const readPage = useCallback(
-    async (page: number, before: TOCPageInput[]) => {
+    async (
+      page: number,
+      before: TOCPageInput[],
+      within: RecognitionArea | null = null,
+    ) => {
       const id = ++run.current;
       setReadingPage(page);
       setError(null);
@@ -184,7 +249,7 @@ const TOCPageDialog = ({
         };
         const url = filePageUrl(file, page);
         const lines = english
-          ? await recognizePage(url, onStatus, "column")
+          ? await recognizePage(url, onStatus, "column", within)
           : [];
         let read: TOCPageInput[] = [...before, { page, lines }];
         let response = await parse.mutateAsync({ pages: read });
@@ -192,7 +257,12 @@ const TOCPageDialog = ({
         // A page the server finds unclear gets read a second way, and the
         // server keeps whichever reading parses better.
         if (english && response.pages.find((p) => p.page === page)?.unclear) {
-          const alternate = await recognizePage(url, onStatus, "sparse");
+          const alternate = await recognizePage(
+            url,
+            onStatus,
+            "sparse",
+            within,
+          );
           read = [...before, { page, lines, alternate_lines: alternate }];
           response = await parse.mutateAsync({ pages: read });
           if (run.current !== id) return;
@@ -204,7 +274,10 @@ const TOCPageDialog = ({
           ),
         );
         if (before.length === 0) {
-          const state = fromResponse(response, pageCount);
+          const state = withFrontMatter(
+            fromResponse(response, pageCount),
+            page,
+          );
           setReview(state);
           setInitialReview(state);
           setNote(
@@ -286,7 +359,7 @@ const TOCPageDialog = ({
   // How each recognized line shows on the page: in a checked row, in an
   // unchecked one, or in none; a removed row's lines and the lines the server
   // skipped aren't shown.
-  const lineRows = new Map<string, "checked" | "unchecked">();
+  const lineRows = new Map<string, LineRow>();
   for (const row of rows) {
     for (const ref of row.lines) {
       const key = `${ref.page}:${ref.index}`;
@@ -300,6 +373,16 @@ const TOCPageDialog = ({
       (ref) => `${ref.page}:${ref.index}`,
     ),
   );
+
+  const outlinedLines = (p: TOCPageInput): OutlinedLine[] =>
+    ((alternateUsed.has(p.page) ? p.alternate_lines : p.lines) ?? []).flatMap(
+      (line, index) => {
+        const key = `${p.page}:${index}`;
+        if (removedLines.has(key)) return [];
+        return [{ line, index, row: lineRows.get(key) ?? "none" }];
+      },
+    );
+  const zoomed = pages.find((p) => p.page === zoomPage);
 
   const pickerOpen = pickerRow !== null;
   const pickerStart = pickerRow !== null ? rows[pickerRow]?.startPage : null;
@@ -342,6 +425,7 @@ const TOCPageDialog = ({
                         key={page}
                         onClick={() => {
                           setCandidate(page);
+                          setArea(null);
                           setStage("confirm");
                         }}
                         variant="unstyled"
@@ -383,11 +467,40 @@ const TOCPageDialog = ({
 
             {stage === "confirm" && (
               <div className="flex flex-col items-center gap-3">
-                <img
-                  alt={`Page ${(candidate + 1).toLocaleString()}`}
-                  className="max-h-[60vh] w-auto rounded border border-border bg-muted object-contain"
-                  src={filePageUrl(file, candidate, pageThumbnailSize(720))}
-                />
+                {english ? (
+                  <>
+                    <p className="text-sm text-muted-foreground">
+                      Optional: drag a box around the chapter list to read only
+                      that part. It helps when art surrounds the list.
+                    </p>
+                    <PageAreaSelect
+                      alt={`Page ${(candidate + 1).toLocaleString()}`}
+                      area={area}
+                      imageClassName="max-h-[60vh] w-auto max-w-full rounded border border-border bg-muted"
+                      onAreaChange={setArea}
+                      src={filePageUrl(
+                        file,
+                        candidate,
+                        pageThumbnailSize(1200),
+                      )}
+                    />
+                    {area && (
+                      <Button
+                        onClick={() => setArea(null)}
+                        size="sm"
+                        variant="outline"
+                      >
+                        Read the whole page
+                      </Button>
+                    )}
+                  </>
+                ) : (
+                  <img
+                    alt={`Page ${(candidate + 1).toLocaleString()}`}
+                    className="max-h-[60vh] w-auto rounded border border-border bg-muted object-contain"
+                    src={filePageUrl(file, candidate, pageThumbnailSize(720))}
+                  />
+                )}
                 {!english && (
                   <p className="text-sm text-muted-foreground">
                     Text recognition only reads English, so you'll type the rows
@@ -431,64 +544,40 @@ const TOCPageDialog = ({
                 <div className="space-y-2 md:overflow-y-auto md:pr-1">
                   {pages.some((p) => (p.lines ?? []).length > 0) && (
                     <p className="text-xs text-muted-foreground">
-                      Outlines show the lines text recognition read.
+                      Outlines show the lines text recognition read. Select a
+                      page to zoom in.
                     </p>
                   )}
-                  {pages.map((p) => {
-                    const lines =
-                      (alternateUsed.has(p.page)
-                        ? p.alternate_lines
-                        : p.lines) ?? [];
-                    const shown = lines.flatMap((line, index) => {
-                      const key = `${p.page}:${index}`;
-                      if (removedLines.has(key)) return [];
-                      return [
-                        { line, index, row: lineRows.get(key) ?? "none" },
-                      ];
-                    });
-                    return (
-                      <div
-                        className="relative mx-auto w-fit md:w-full"
-                        key={p.page}
-                      >
-                        <img
-                          alt={`Table of contents page ${(p.page + 1).toLocaleString()}`}
-                          className="block h-auto max-h-64 w-auto rounded bg-muted ring-1 ring-border md:max-h-none md:w-full"
-                          src={filePageUrl(
-                            file,
-                            p.page,
-                            pageThumbnailSize(480),
-                          )}
-                        />
-                        {shown.map(({ line, index, row }) => (
-                          <span
-                            aria-hidden="true"
-                            className={cn(
-                              "pointer-events-none absolute rounded-sm border-2",
-                              row === "checked" &&
-                                "border-primary/80 bg-primary/10",
-                              row === "unchecked" &&
-                                "border-dashed border-muted-foreground/70",
-                              row === "none" &&
-                                "border-dotted border-muted-foreground/50",
-                            )}
-                            data-row={row}
-                            data-testid="toc-line-outline"
-                            key={index}
-                            style={{
-                              // Two pixels past the line on every side, so the
-                              // 2px outline doesn't sit on the text.
-                              left: `calc(${line.box.left * 100}% - 2px)`,
-                              top: `calc(${line.box.top * 100}% - 2px)`,
-                              width: `calc(${(line.box.right - line.box.left) * 100}% + 4px)`,
-                              height: `calc(${(line.box.bottom - line.box.top) * 100}% + 4px)`,
-                            }}
-                            title={line.text}
-                          />
-                        ))}
-                      </div>
-                    );
-                  })}
+                  {pages.map((p) => (
+                    <Button
+                      aria-label={`Zoom in on page ${(p.page + 1).toLocaleString()}`}
+                      className="mx-auto block w-fit cursor-zoom-in md:w-full"
+                      key={p.page}
+                      onClick={() => setZoomPage(p.page)}
+                      variant="unstyled"
+                    >
+                      <TOCPageImage
+                        alt={`Table of contents page ${(p.page + 1).toLocaleString()}`}
+                        imageClassName="h-auto max-h-64 w-auto rounded bg-muted ring-1 ring-border md:max-h-none md:w-full"
+                        lines={outlinedLines(p)}
+                        src={filePageUrl(file, p.page, pageThumbnailSize(480))}
+                      />
+                    </Button>
+                  ))}
+                  {english && pages.length > 0 && (
+                    <Button
+                      className="w-full"
+                      disabled={readingPage !== null}
+                      onClick={() => {
+                        setCandidate(pages[0].page);
+                        setStage("confirm");
+                      }}
+                      size="sm"
+                      variant="outline"
+                    >
+                      Read again
+                    </Button>
+                  )}
                 </div>
 
                 <div className="min-w-0 space-y-3 md:overflow-y-auto md:pr-1">
@@ -651,14 +740,19 @@ const TOCPageDialog = ({
                             {(flags[index].length > 0 || problem) && (
                               <div className="flex flex-wrap gap-1">
                                 {problem && (
-                                  <Badge variant="destructive">
-                                    {PROBLEM_LABELS[problem]}
-                                  </Badge>
+                                  <NoteBadge
+                                    help={PROBLEM_HELP[problem]}
+                                    label={PROBLEM_LABELS[problem]}
+                                    variant="destructive"
+                                  />
                                 )}
                                 {flags[index].map((flag) => (
-                                  <Badge key={flag} variant="outline">
-                                    {FLAG_LABELS[flag] ?? flag}
-                                  </Badge>
+                                  <NoteBadge
+                                    help={FLAG_HELP[flag] ?? ""}
+                                    key={flag}
+                                    label={FLAG_LABELS[flag] ?? flag}
+                                    variant="outline"
+                                  />
                                 ))}
                               </div>
                             )}
@@ -752,8 +846,12 @@ const TOCPageDialog = ({
                 <Button onClick={() => setStage("pick")} variant="outline">
                   Choose another page
                 </Button>
-                <Button onClick={() => void readPage(candidate, [])}>
-                  {english ? "Read this page" : "Use this page"}
+                <Button onClick={() => void readPage(candidate, [], area)}>
+                  {!english
+                    ? "Use this page"
+                    : area
+                      ? "Read this area"
+                      : "Read this page"}
                 </Button>
               </>
             )}
@@ -762,7 +860,7 @@ const TOCPageDialog = ({
                 <Button onClick={() => setStage("pick")} variant="outline">
                   Choose another page
                 </Button>
-                <Button onClick={() => void readPage(candidate, [])}>
+                <Button onClick={() => void readPage(candidate, [], area)}>
                   Try again
                 </Button>
               </>
@@ -780,6 +878,34 @@ const TOCPageDialog = ({
           </DialogFooter>
         </DialogContent>
       </FormDialog>
+
+      <Dialog
+        onOpenChange={(next) => !next && setZoomPage(null)}
+        open={zoomed !== undefined}
+      >
+        <DialogContent className="max-w-[95vw]">
+          <DialogHeader>
+            <DialogTitle>
+              Table of contents page{" "}
+              {((zoomed?.page ?? 0) + 1).toLocaleString()}
+            </DialogTitle>
+            <DialogDescription className="sr-only">
+              The page at full size, with the lines text recognition read
+              outlined.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogBody>
+            {zoomed && (
+              <TOCPageImage
+                alt={`Table of contents page ${(zoomed.page + 1).toLocaleString()}`}
+                imageClassName="h-auto w-full"
+                lines={outlinedLines(zoomed)}
+                src={filePageUrl(file, zoomed.page)}
+              />
+            )}
+          </DialogBody>
+        </DialogContent>
+      </Dialog>
 
       <PagePicker
         currentPage={pickerStart ?? null}

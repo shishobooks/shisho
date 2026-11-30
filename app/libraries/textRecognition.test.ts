@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { splitAtGaps } from "./textRecognition";
+import { cropScale, inArea, splitAtGaps } from "./textRecognition";
 
 const word = (
   text: string,
@@ -81,5 +81,33 @@ describe("splitAtGaps", () => {
       1600,
     );
     expect(lines.map((l) => l.text)).toEqual(["The Storm", "061"]);
+  });
+});
+
+describe("reading an area of the page", () => {
+  // Small text reads better enlarged, up to twice its size, until the
+  // area's longer side is about 2400 pixels.
+  it("enlarges a small area up to twice its size", () => {
+    expect(cropScale(300, 600)).toBe(2);
+    expect(cropScale(1200, 1600)).toBe(1.5);
+    expect(cropScale(3000, 2000)).toBe(1);
+  });
+
+  it("places a line read in an area on the whole page", () => {
+    const line = {
+      text: "Ashes 12",
+      box: { left: 0.5, top: 0, right: 1, bottom: 0.5 },
+    };
+    const placed = inArea(line, {
+      left: 0.2,
+      top: 0.4,
+      right: 0.6,
+      bottom: 0.8,
+    });
+    expect(placed.text).toBe("Ashes 12");
+    expect(placed.box.left).toBeCloseTo(0.4);
+    expect(placed.box.top).toBeCloseTo(0.4);
+    expect(placed.box.right).toBeCloseTo(0.6);
+    expect(placed.box.bottom).toBeCloseTo(0.6);
   });
 });

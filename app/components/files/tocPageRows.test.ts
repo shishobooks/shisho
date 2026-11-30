@@ -15,6 +15,7 @@ import {
   rowProblem,
   toChapters,
   updateRow,
+  withFrontMatter,
 } from "./tocPageRows";
 
 const row = (
@@ -315,5 +316,64 @@ describe("tocPageRows", () => {
       ],
     });
     expect(merged.skippedLines).toHaveLength(2);
+  });
+
+  describe("front matter", () => {
+    // The table of contents is on page 2 (index 1), after the cover.
+    const front = () => withFrontMatter(fromResponse(base), 1);
+
+    it("starts a Cover on the first page and a Table of Contents on its page", () => {
+      const state = front();
+      expect(state.rows.map((r) => r.title).slice(0, 2)).toEqual([
+        "Cover",
+        "Table of Contents",
+      ]);
+      expect(starts(state)).toEqual([0, 1, null, 3, 12, 22]);
+      expect(state.rows.slice(0, 2).every((r) => r.checked)).toBe(true);
+      // A table of contents on the first page has no cover before it.
+      expect(
+        withFrontMatter(fromResponse(base), 0).rows.map((r) => r.title)[0],
+      ).toBe("Table of Contents");
+    });
+
+    it("stays put as the chapters move", () => {
+      expect(starts(moveAll(front(), 2))).toEqual([0, 1, null, 5, 14, 24]);
+      // Picking the first chapter's page still moves every chapter.
+      expect(starts(pickStartPage(front(), 3, 5))).toEqual([
+        0,
+        1,
+        null,
+        5,
+        14,
+        24,
+      ]);
+      // Picking a front matter row's page moves only that row.
+      expect(starts(pickStartPage(front(), 0, 2))).toEqual([
+        2,
+        1,
+        null,
+        3,
+        12,
+        22,
+      ]);
+    });
+
+    it("stays at the top when the next page is added", () => {
+      const merged = mergeResponse(front(), twoPages);
+      expect(merged.rows.map((r) => r.title).slice(0, 3)).toEqual([
+        "Cover",
+        "Table of Contents",
+        "Part One",
+      ]);
+      expect(starts(merged).slice(0, 2)).toEqual([0, 1]);
+    });
+
+    it("applies with the chapters", () => {
+      expect(
+        toChapters(front(), false)
+          .map((c) => c.title)
+          .slice(0, 3),
+      ).toEqual(["Cover", "Table of Contents", "The Storm"]);
+    });
   });
 });
