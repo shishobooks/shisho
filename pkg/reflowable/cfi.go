@@ -33,7 +33,9 @@ func elementStep(n *node) string {
 	return step
 }
 
-// CFI is the CFI foliate writes for p, collapsed to a point.
+// CFI is the CFI foliate writes for p, collapsed to a point, except that a
+// place in text the browser draws nothing for moves to text it draws, so
+// foliate has a page to turn to.
 func (b *Book) CFI(p Place) string {
 	it, offset := b.resolve(p)
 	if it == nil {
@@ -44,19 +46,40 @@ func (b *Book) CFI(p Place) string {
 		return "epubcfi(" + spine + ")"
 	}
 
-	// The text node holding offset, or at the end, the last one.
-	var target, last *node
+	// The text node holding offset. Whitespace between or at the edge of
+	// blocks has no box in the browser, so foliate can't turn to it and stays
+	// where it was. A place in it, or on an element with no text of its own,
+	// as KOReader names the start of a chapter that opens with an empty div,
+	// moves on to the first character drawn after it, and a place after the
+	// last drawn text goes to that text's end. With no drawn text at all,
+	// it's the last text node.
+	var target, lastDrawn *node
 	it.body.walk(func(n *node) {
-		if !n.isText() {
+		if !n.isText() || target != nil {
 			return
 		}
-		last = n
-		if target == nil && n.start <= offset && offset < n.end {
+		first := drawnFrom(n)
+		if first == len(n.text) {
+			return
+		}
+		lastDrawn = n
+		if offset < n.end {
 			target = n
+			offset = max(offset, n.start+first)
 		}
 	})
+	if target == nil && lastDrawn != nil {
+		target, offset = lastDrawn, lastDrawn.end
+	}
 	if target == nil {
-		target = last
+		it.body.walk(func(n *node) {
+			if n.isText() {
+				target = n
+			}
+		})
+		if target != nil {
+			offset = max(target.start, min(offset, target.end))
+		}
 	}
 	var steps []string
 	if target == nil {
@@ -329,4 +352,19 @@ func (b *Book) spineIndex(steps []cfiStep) int {
 		}
 	}
 	return -1
+}
+
+// drawnFrom is the index of the first character of t the browser draws:
+// past leading whitespace, or len(t.text) for text that is all whitespace,
+// except in a pre, where every character is drawn.
+func drawnFrom(t *node) int {
+	if preformatted(t) {
+		return 0
+	}
+	for i, r := range t.text {
+		if !isXMLSpace(r) {
+			return i
+		}
+	}
+	return len(t.text)
 }
