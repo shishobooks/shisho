@@ -6,7 +6,13 @@ import {
 } from "@tanstack/react-query";
 
 import { API, ShishoAPIError } from "@/libraries/api";
-import type { Chapter, ChapterInput, ReplaceChaptersPayload } from "@/types";
+import type {
+  Chapter,
+  ChapterInput,
+  ParseTOCPagesPayload,
+  ParseTOCPagesResponse,
+  ReplaceChaptersPayload,
+} from "@/types";
 
 import { useRequires } from "./permissions";
 import { QueryKey as ReflowableQueryKey } from "./reflowable";
@@ -71,3 +77,19 @@ export const useUpdateFileChapters = (fileId: number) => {
     },
   });
 };
+
+/**
+ * Turns a File's table of contents pages into chapter rows to review. It saves
+ * nothing, so nothing is invalidated: the rows the user keeps are saved
+ * through useUpdateFileChapters.
+ */
+export const useParseTOCPages = (fileId: number) =>
+  useMutation<ParseTOCPagesResponse, ShishoAPIError, ParseTOCPagesPayload>({
+    mutationFn: (payload) =>
+      API.request(
+        "POST",
+        `/books/files/${fileId}/chapters/from-toc-pages`,
+        payload,
+        null,
+      ),
+  });

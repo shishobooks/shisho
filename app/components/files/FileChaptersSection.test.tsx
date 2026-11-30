@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { forwardRef, useImperativeHandle } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -16,8 +16,20 @@ const editor = vi.hoisted(() => ({
   save: vi.fn(),
 }));
 
+// Whether the browser can run text recognition, set per test.
+const recognition = vi.hoisted(() => ({ supported: true }));
+vi.mock("@/libraries/textRecognition", async (importActual) => ({
+  ...(await importActual<typeof import("@/libraries/textRecognition")>()),
+  canRecognizeText: () => Promise.resolve(recognition.supported),
+}));
+
+// The table of contents page dialog builds page URLs, which read the auth
+// state.
+vi.mock("@/hooks/useAuth", () => import("@/testing/auth"));
+
 vi.mock("@/hooks/queries/chapters", () => ({
   useFileChapters: () => ({ data: editor.chapters }),
+  useParseTOCPages: () => ({ mutateAsync: vi.fn() }),
 }));
 
 // The real editor is covered by FileChaptersEditor.test.tsx; this stand-in
@@ -60,6 +72,7 @@ const renderSection = (props: { file?: File; canEdit?: boolean } = {}) =>
 const user = () => userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
 
 beforeEach(() => {
+  recognition.supported = true;
   editor.chapters = [{ id: 1 }, { id: 2 }];
   vi.clearAllMocks();
 });
@@ -138,9 +151,75 @@ describe("FileChaptersSection", () => {
     expect(container).toBeEmptyDOMElement();
   });
 
+  it("offers Use table of contents page for CBZ and PDF Files only", () => {
+    const { unmount } = renderSection({
+      file: file({ file_type: "cbz", page_count: 10 }),
+    });
+    expect(
+      screen.getByRole("button", { name: "Use table of contents page" }),
+    ).toBeInTheDocument();
+    unmount();
+
+    renderSection({ file: file({ file_type: "pdf", page_count: 10 }) });
+    expect(
+      screen.getByRole("button", { name: "Use table of contents page" }),
+    ).toBeInTheDocument();
+  });
+
+  it("explains why a browser that can't run text recognition can't use a table of contents page", async () => {
+    recognition.supported = false;
+    renderSection({ file: file({ file_type: "cbz", page_count: 10 }) });
+
+    const button = () =>
+      screen.getByRole("button", { name: "Use table of contents page" });
+    await waitFor(() => expect(button()).toBeDisabled());
+    // The disabled button can't take focus, so its wrapper does.
+    act(() => (button().parentElement as HTMLElement).focus());
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      /newer browser/,
+    );
+  });
+
+  it("still offers a table of contents page for typing rows in another language", async () => {
+    recognition.supported = false;
+    renderSection({
+      file: file({ file_type: "cbz", page_count: 10, language: "ja" }),
+    });
+
+    await act(async () => {});
+    expect(
+      screen.getByRole("button", { name: "Use table of contents page" }),
+    ).toBeEnabled();
+  });
+
+  it("leaves Use table of contents page out for a CBZ whose pages aren't counted", () => {
+    renderSection({ file: file({ file_type: "cbz" }) });
+    expect(
+      screen.queryByRole("button", { name: "Use table of contents page" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("leaves Use table of contents page out for an M4B or EPUB", () => {
+    const { unmount } = renderSection();
+    expect(
+      screen.queryByRole("button", { name: "Use table of contents page" }),
+    ).not.toBeInTheDocument();
+    unmount();
+
+    renderSection({ file: file({ file_type: "epub" }) });
+    expect(
+      screen.queryByRole("button", { name: "Use table of contents page" }),
+    ).not.toBeInTheDocument();
+  });
+
   it("shows no actions to a role that cannot edit", () => {
     renderSection({ canEdit: false });
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
 
+    renderSection({
+      canEdit: false,
+      file: file({ file_type: "cbz", page_count: 10 }),
+    });
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
   });
 });

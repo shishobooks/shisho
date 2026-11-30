@@ -1,13 +1,21 @@
-import { Download, Loader2, Pencil, Plus } from "lucide-react";
+import { Download, Loader2, Pencil, Plus, ScanText } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import FileChaptersEditor, {
   type ChaptersActionState,
   type FileChaptersEditorHandle,
 } from "@/components/files/FileChaptersEditor";
+import TOCPageDialog from "@/components/files/TOCPageDialog";
 import { Button } from "@/components/ui/button";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { useFileChapters } from "@/hooks/queries/chapters";
 import { SCROLL_CLEAR_OF_NAV } from "@/hooks/useSectionPaging";
+import { canRecognizeText, readsLanguage } from "@/libraries/textRecognition";
+import { isPageBasedFileType } from "@/libraries/utils";
 import { FileRoleSupplement, FileTypeM4B, type File } from "@/types";
 import { canAddChapters } from "@/utils/fileTypes";
 import { formatCount } from "@/utils/format";
@@ -28,12 +36,13 @@ interface FileChaptersSectionProps {
 }
 
 /**
- * The file's chapters in a window about ten rows tall, so a 3,000-chapter
- * EPUB neither buries the page below it nor does so while being edited. One
- * bar above the window holds every chapter action: Fetch from Audible and
- * Edit chapters, then while editing Add chapter, Fetch from Audible,
- * Cancel, and Save. Fetch from Audible enters edit mode and starts the
- * Audible lookup in one click.
+ * The file's chapters in a window about ten rows tall, so a 3,000-chapter EPUB
+ * neither buries the page below it nor does so while being edited. One bar
+ * above the window holds every chapter action: Fetch from Audible and Edit
+ * chapters, then while editing Add chapter, Fetch from Audible, Cancel, and
+ * Save. Fetch from Audible enters edit mode and starts the Audible lookup in
+ * one click. Use table of contents page, for CBZ and PDF Files, opens its
+ * dialog and enters edit mode only once its rows are applied.
  */
 const FileChaptersSection = ({
   file,
@@ -47,6 +56,22 @@ const FileChaptersSection = ({
   const sectionRef = useRef<HTMLElement>(null);
   const windowRef = useRef<HTMLDivElement>(null);
   const [editing, setEditing] = useState(false);
+  const [tocPageOpen, setTOCPageOpen] = useState(false);
+  // Whether this browser runs text recognition; null until it's known. Only
+  // a CBZ or PDF offers it, so only one checks.
+  const [recognizes, setRecognizes] = useState<boolean | null>(null);
+  const pageBased = isPageBasedFileType(file.file_type);
+  useEffect(() => {
+    if (!pageBased) return;
+    let current = true;
+    canRecognizeText().then(
+      (supported) => current && setRecognizes(supported),
+      () => current && setRecognizes(false),
+    );
+    return () => {
+      current = false;
+    };
+  }, [pageBased]);
   const [state, setState] = useState<ChaptersActionState>({
     isSaving: false,
     canSave: false,
@@ -133,6 +158,8 @@ const FileChaptersSection = ({
   if (file.file_role === FileRoleSupplement && !count && !editing) return null;
 
   const audio = file.file_type === FileTypeM4B;
+  // The dialog picks among the File's pages, so it needs them counted.
+  const tocPage = isPageBasedFileType(file.file_type) && !!file.page_count;
   const canEditChapters = (count ?? 0) > 0 || canAddChapters(file.file_type);
 
   return (
@@ -160,6 +187,38 @@ const FileChaptersSection = ({
                 Add chapter
               </Button>
             )}
+            {tocPage &&
+              (recognizes === false && readsLanguage(file.language) ? (
+                // The disabled button can't take focus, so its wrapper does,
+                // letting the keyboard open the tooltip that says why.
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <span
+                      className="inline-flex rounded-md focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                      tabIndex={0}
+                    >
+                      <Button disabled size="sm" variant="outline">
+                        <ScanText aria-hidden="true" className="h-3.5 w-3.5" />
+                        Use table of contents page
+                      </Button>
+                    </span>
+                  </TooltipTrigger>
+                  <TooltipContent side="bottom">
+                    Reading a table of contents page needs a newer browser, such
+                    as Safari 16.4, Chrome 91, or Firefox 89 or later.
+                  </TooltipContent>
+                </Tooltip>
+              ) : (
+                <Button
+                  disabled={state.isSaving}
+                  onClick={() => setTOCPageOpen(true)}
+                  size="sm"
+                  variant="outline"
+                >
+                  <ScanText aria-hidden="true" className="h-3.5 w-3.5" />
+                  Use table of contents page
+                </Button>
+              ))}
             {audio && (
               <Button onClick={fetchFromAudible} size="sm" variant="outline">
                 <Download aria-hidden="true" className="h-3.5 w-3.5" />
@@ -218,6 +277,15 @@ const FileChaptersSection = ({
           ref={editorRef}
         />
       </div>
+      {canEdit && tocPage && (
+        <TOCPageDialog
+          file={file}
+          hasChanges={state.hasChanges}
+          onApply={(chapters) => editorRef.current?.applyChapters(chapters)}
+          onOpenChange={setTOCPageOpen}
+          open={tocPageOpen}
+        />
+      )}
     </section>
   );
 };

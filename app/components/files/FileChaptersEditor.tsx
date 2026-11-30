@@ -49,6 +49,11 @@ export interface FileChaptersEditorHandle {
   fetchFromAudible: () => void;
   /** Adds a chapter at the end, in edit mode (page-based files and M4B). */
   addChapter: () => void;
+  /**
+   * Replaces the edited list with `chapters` as an unsaved change, entering
+   * edit mode if needed, as Use table of contents page does.
+   */
+  applyChapters: (chapters: ChapterInput[]) => void;
 }
 
 export interface ChaptersActionState {
@@ -383,11 +388,12 @@ const FileChaptersEditor = forwardRef<
   };
 
   /**
-   * Applies chapters from the Fetch from Audible dialog.
-   * Replaces editedChapters with the incoming chapters, and enters edit mode
-   * if not already editing. Sets initialChapters so Cancel reverts correctly.
+   * Applies chapters from the Fetch from Audible or Use table of contents page
+   * dialog. Replaces editedChapters with the incoming chapters, and enters
+   * edit mode if not already editing. Sets initialChapters so Cancel
+   * reverts correctly.
    */
-  const handleApplyAudnexus = useCallback(
+  const handleApplyChapters = useCallback(
     (chapters: ChapterInput[]) => {
       const newEdited = toEditedChapters(chapters);
       setEditedChapters(newEdited);
@@ -470,9 +476,10 @@ const FileChaptersEditor = forwardRef<
         if (file.file_type === FileTypeM4B) handleAddChapterM4B();
         else handleAddChapter();
       },
+      applyChapters: handleApplyChapters,
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [editedChapters, canSave],
+    [editedChapters, canSave, handleApplyChapters],
   );
 
   // Compute whether chapters have been modified
@@ -670,6 +677,47 @@ const FileChaptersEditor = forwardRef<
   };
 
   /**
+   * The notice that pages before the first chapter are in no chapter
+   * (display uses 1-indexed page numbers). Clicking it adds a chapter for
+   * them, so read-only users get a plain notice instead of a button. It
+   * shows while editing too, so a new list's gap shows before Save.
+   */
+  const renderUncoveredPages = (firstStartPage: number, onAdd: () => void) => {
+    const content = (
+      <>
+        <img
+          alt="Page 1"
+          className="h-[60px] w-auto rounded border border-border object-contain bg-muted"
+          src={filePageUrl(file, 0, pageThumbnailSize(90))}
+        />
+        <div className="flex-1 min-w-0">
+          <span className="text-amber-600 dark:text-amber-400 font-medium">
+            Pages 1-{firstStartPage.toLocaleString()} not in any chapter
+          </span>
+          {canEdit && (
+            <p className="text-muted-foreground text-sm mt-0.5">
+              Click to add chapter
+            </p>
+          )}
+        </div>
+      </>
+    );
+    const baseClass =
+      "w-full flex items-center gap-3 py-2 px-3 mb-2 border border-amber-500/50 bg-amber-500/10 rounded-md text-left";
+    return canEdit ? (
+      <Button
+        className={cn(baseClass, "hover:bg-amber-500/20 transition-colors")}
+        onClick={onAdd}
+        variant="unstyled"
+      >
+        {content}
+      </Button>
+    ) : (
+      <div className={baseClass}>{content}</div>
+    );
+  };
+
+  /**
    * Renders the edit-mode UI: optional Reflowable notice, hidden audio
    * element for M4B, and the mapped ChapterRow list. Add chapter and Fetch
    * from Audible live in the file page's chapter bar, through the handle.
@@ -682,6 +730,12 @@ const FileChaptersEditor = forwardRef<
     const isPageBased =
       file.file_type === FileTypeCBZ || file.file_type === FileTypePDF;
     const isM4b = file.file_type === FileTypeM4B;
+    // The edited list is sorted by start page only on blur, so its first
+    // chapter is the one with the lowest start page.
+    const editedFirstStartPage = Math.min(
+      Infinity,
+      ...editedChapters.map((c) => c.start_page ?? Infinity),
+    );
     const maxDurationMs = file.audiobook_duration_seconds
       ? file.audiobook_duration_seconds * 1000
       : undefined;
@@ -699,6 +753,27 @@ const FileChaptersEditor = forwardRef<
 
         {/* Hidden audio element for M4B playback */}
         {isM4b && <audio ref={audioRef} src={fileStreamUrl(file.id)} />}
+
+        {editedChapters.length === 0 && (
+          <p className="py-8 text-center text-sm text-muted-foreground">
+            No chapters
+          </p>
+        )}
+
+        {isPageBased &&
+          Number.isFinite(editedFirstStartPage) &&
+          editedFirstStartPage > 0 &&
+          renderUncoveredPages(editedFirstStartPage, () =>
+            setEditedChapters((prev) => [
+              {
+                title: "",
+                start_page: 0,
+                children: [],
+                _editKey: nextEditKey(),
+              },
+              ...prev,
+            ]),
+          )}
 
         {editedChapters.map((chapter, index) => (
           <ChapterRow
@@ -770,7 +845,7 @@ const FileChaptersEditor = forwardRef<
             fileDurationMs={(file.audiobook_duration_seconds ?? 0) * 1000}
             hasChanges={hasChanges}
             initialAsin={audibleAsin}
-            onApply={handleApplyAudnexus}
+            onApply={handleApplyChapters}
             onOpenChange={setIsFetchDialogOpen}
             open={isFetchDialogOpen}
           />
@@ -817,7 +892,7 @@ const FileChaptersEditor = forwardRef<
             fileDurationMs={(file.audiobook_duration_seconds ?? 0) * 1000}
             hasChanges={hasChanges}
             initialAsin={audibleAsin}
-            onApply={handleApplyAudnexus}
+            onApply={handleApplyChapters}
             onOpenChange={setIsFetchDialogOpen}
             open={isFetchDialogOpen}
           />
@@ -847,48 +922,8 @@ const FileChaptersEditor = forwardRef<
       {/* Hidden audio element for M4B playback */}
       {isM4bFile && <audio ref={audioRef} src={fileStreamUrl(file.id)} />}
 
-      {/* Uncovered pages warning (display uses 1-indexed page numbers).
-            Clicking it enters edit mode, so read-only users get a plain
-            notice instead of a button. */}
       {hasUncoveredPages &&
-        (() => {
-          const content = (
-            <>
-              <img
-                alt="Page 1"
-                className="h-[60px] w-auto rounded border border-border object-contain bg-muted"
-                src={filePageUrl(file, 0, pageThumbnailSize(90))}
-              />
-              <div className="flex-1 min-w-0">
-                <span className="text-amber-600 dark:text-amber-400 font-medium">
-                  Pages 1-{firstChapterStartPage.toLocaleString()} not in any
-                  chapter
-                </span>
-                {canEdit && (
-                  <p className="text-muted-foreground text-sm mt-0.5">
-                    Click to add chapter
-                  </p>
-                )}
-              </div>
-            </>
-          );
-          const baseClass =
-            "w-full flex items-center gap-3 py-2 px-3 mb-2 border border-amber-500/50 bg-amber-500/10 rounded-md text-left";
-          return canEdit ? (
-            <Button
-              className={cn(
-                baseClass,
-                "hover:bg-amber-500/20 transition-colors",
-              )}
-              onClick={handleAddChapterAtPageZero}
-              variant="unstyled"
-            >
-              {content}
-            </Button>
-          ) : (
-            <div className={baseClass}>{content}</div>
-          );
-        })()}
+        renderUncoveredPages(firstChapterStartPage, handleAddChapterAtPageZero)}
 
       {chapters.map((chapter, index) => (
         <ChapterRow

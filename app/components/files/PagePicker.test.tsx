@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
@@ -92,5 +92,40 @@ describe("PagePicker navigation", () => {
     // edited elsewhere (a chapter's page input) while the picker is closed.
     rerender(<PagePicker {...props} currentPage={2} open />);
     expect(screen.getByText("Page 3 of 3")).toBeInTheDocument();
+  });
+});
+
+describe("PagePicker thumbnail strip", () => {
+  it("brings the opening page's thumbnail into view", async () => {
+    const scrolled: { page: string | null; behavior?: ScrollBehavior }[] = [];
+    const scrollIntoView = vi
+      .spyOn(HTMLElement.prototype, "scrollIntoView")
+      .mockImplementation(function (this: HTMLElement, options) {
+        scrolled.push({
+          page: this.textContent,
+          behavior: (options as ScrollIntoViewOptions | undefined)?.behavior,
+        });
+      });
+    // Mounted closed with no page, as a picker kept for a list's rows is,
+    // then opened on page 72.
+    const props = {
+      file,
+      onOpenChange: vi.fn(),
+      onSelect: vi.fn(),
+      pageCount: 112,
+    };
+    const { rerender } = render(
+      <PagePicker {...props} currentPage={null} open={false} />,
+    );
+    rerender(<PagePicker {...props} currentPage={71} open />);
+    await act(async () => {
+      vi.advanceTimersToNextFrame();
+    });
+
+    expect(scrolled[scrolled.length - 1]).toEqual({
+      page: "72",
+      behavior: "instant",
+    });
+    scrollIntoView.mockRestore();
   });
 });

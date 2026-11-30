@@ -27,15 +27,15 @@ An ebook **File** made of fixed pages (CBZ, PDF). Positions within it are page n
 _Avoid_: fixed-layout (that is an EPUB rendering mode, not this distinction)
 
 **Printed page**:
-The page number printed on a page of a **Page-based** File, which is what a **Contents page** refers to. It often differs from that page's number in the File, because covers, front matter, and unnumbered inserts take up pages too.
+The page number printed on a page of a **Page-based** File, which is what a **Table of contents page** refers to. It often differs from that page's number in the File, because covers, front matter, and unnumbered inserts take up pages too.
 _Avoid_: book page, logical page
 
-**Contents page**:
-A page of a **Page-based** File that lists the book's chapters with their **Printed pages**, as printed in the book. "Table of contents" means the reader's list of the File's chapters, never this page.
-_Avoid_: TOC page, table of contents (for the printed page)
+**Table of contents page**:
+A page of a **Page-based** File that lists the book's chapters with their **Printed pages**, as printed in the book. "Table of contents" on its own means the reader's list of the File's chapters, never this page.
+_Avoid_: contents page, table of contents (for the printed page)
 
 **Page offset**:
-How many pages a **Printed page** sits from the File's page that carries it: page = printed page + offset.
+How many pages a **Printed page** sits from the File's page that carries it: printed page + offset is that page's number counting from 1, where a two-page spread stored as one CBZ page counts as two numbers.
 _Avoid_: shift, page delta
 
 **Original File**:

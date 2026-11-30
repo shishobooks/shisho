@@ -13,11 +13,13 @@ import (
 	"github.com/shishobooks/shisho/pkg/mediafile"
 	"github.com/shishobooks/shisho/pkg/models"
 	"github.com/shishobooks/shisho/pkg/sidecar"
+	"github.com/shishobooks/shisho/pkg/spreads"
 )
 
 type handler struct {
 	chapterService *Service
 	bookService    *books.Service
+	spreads        *spreads.Finder
 }
 
 func (h *handler) list(c echo.Context) error {

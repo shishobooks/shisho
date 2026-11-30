@@ -62,6 +62,7 @@ import (
 	"github.com/shishobooks/shisho/pkg/settings"
 	"github.com/shishobooks/shisho/pkg/sharelinks"
 	"github.com/shishobooks/shisho/pkg/shishoapp"
+	"github.com/shishobooks/shisho/pkg/spreads"
 	"github.com/shishobooks/shisho/pkg/tags"
 	"github.com/shishobooks/shisho/pkg/testutils"
 	"github.com/shishobooks/shisho/pkg/updatecheck"
@@ -178,6 +179,7 @@ func New(cfg *config.Config, db *bun.DB, w *worker.Worker, pluginService *plugin
 		cbzCache:    cbzCache,
 		pdfCache:    pdfCache,
 		coverCache:  covers.NewThumbnailCache(cfg.CacheDir, cacheSettings.CoverThumbnails.Bytes()),
+		spreads:     spreads.NewFinder(),
 	}
 	svcs.books = books.NewService(db, svcs.appSettings)
 
@@ -364,6 +366,7 @@ type sharedServices struct {
 	cbzCache    *cbzpages.Cache
 	pdfCache    *pdfpages.Cache
 	coverCache  *covers.ThumbnailCache
+	spreads     *spreads.Finder
 }
 
 // registerProtectedRoutes registers all protected API routes with proper authentication and authorization.
@@ -375,7 +378,7 @@ func registerProtectedRoutes(e *echo.Group, db *bun.DB, cfg *config.Config, auth
 	booksGroup.Use(authMiddleware.Authenticate)
 	booksGroup.Use(authMiddleware.RequirePermission(models.ResourceBooks, models.OperationRead))
 	books.RegisterRoutes(booksGroup, db, cfg, authMiddleware, w, pm, svcs.dlCache, bookService, svcs.cbzCache, svcs.pdfCache, svcs.coverCache)
-	chapters.RegisterRoutes(booksGroup, db, authMiddleware, bookService)
+	chapters.RegisterRoutes(booksGroup, db, authMiddleware, bookService, svcs.spreads)
 
 	// Share Link management under /books/:id/share-links. A role may hold
 	// only shares operations, so this group authenticates without Books
