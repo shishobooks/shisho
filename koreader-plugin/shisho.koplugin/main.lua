@@ -841,6 +841,7 @@ function Shisho:onSuspend()
     end
     self:cancelAttempt()
     self:endCheck()
+    if self.wake_task then UIManager:unschedule(self.wake_task) end
     if reconnecting and NetworkMgr.pending_connectivity_check and managerHas("unscheduleConnectivityCheck") then
         NetworkMgr:unscheduleConnectivityCheck()
     end
@@ -932,6 +933,7 @@ function Shisho:wifiFacts(context, check_online)
         held = shared.window ~= nil and NetworkMgr:isWifiOn() and true or false,
         was_on = NetworkMgr.wifi_was_on and true or false,
         auto_restore = G_reader_settings:isTrue("auto_restore_wifi"),
+        reconnect_known = self.state:get("reconnect_connected") == true,
         can_block = managerHas("goOnlineToRun"),
         can_turn_on = managerHas("turnOnWifiAndWaitForConnection"),
     }
@@ -1145,6 +1147,12 @@ function Shisho:settleAttempt(attempt, connected, owned, dropped, cancelled)
         self.state:set("wifi_failed_at", nil)
         self.state:flush()
     end
+    -- The background reconnect reaches a network here, so when it later
+    -- can't, a check takes it as out of range (Wifi.fallback).
+    if owned and attempt.reconnecting and not attempt.fell_back and not self.state:get("reconnect_connected") then
+        self.state:set("reconnect_connected", true)
+        self.state:flush()
+    end
     -- Requests that join while these run start an attempt of their own.
     for __, callback in ipairs(attempt.callbacks) do
         local ok, err = pcall(callback)
@@ -1288,6 +1296,7 @@ end
 
 -- fallBack follows a background reconnect that gave up (Wifi.fallback).
 function Shisho:fallBack(attempt)
+    attempt.fell_back = true
     self:closeConnecting(attempt)
     restoreWifiWasOn(attempt.was_on)
     local context = contextOf(attempt)
@@ -1459,8 +1468,9 @@ function Shisho:goToPosition(position)
     end
 end
 
--- pullOpenBook asks every signed-in server for the open book's position,
--- and goes to the newest, asks, or leaves it, by the settings. It returns
+-- pullOpenBook asks the enabled servers for the open book's position
+-- (Sync.pullsFrom), and goes to the newest, asks, or leaves it, by the
+-- settings. It returns
 -- what it did, and whether any server it asked answered, or nil when it
 -- asked none.
 function Shisho:pullOpenBook(interactive)
@@ -1469,8 +1479,9 @@ function Shisho:pullOpenBook(interactive)
     if not document or not here then return end
     local candidates = {}
     local reached
+    local asks = { mode = self:wifiSyncMode(), interactive = interactive, now = os.time() }
     for __, server in ipairs(self.state:enabledServers()) do
-        if not server.needs_login then
+        if Sync.pullsFrom(server, asks) then
             local client = Client.new(server.url, self.stamps.version, server.username, server.credential,
                 not interactive and Client.BACKGROUND or nil)
             local status, body, headers = client:pull({ document })
@@ -1744,7 +1755,15 @@ function Shisho:onWake()
         ran_recently = Sync.ranRecently(self.synced_at, os.time()),
         wifi_turns_on = self:wifiTurnsOnByItself("away"),
         wifi_failed_recently = self:wifiFailedRecently(),
+        sleep_screen = Device.screen_saver_mode and true or false,
     }
+    if action == "later" then
+        -- KOReader keeps the sleep screen up until a tap, or for a while,
+        -- and says so to no one, so the plugin looks again in a moment.
+        self.wake_task = self.wake_task or function() self:onWake() end
+        UIManager:scheduleIn(1, self.wake_task)
+        return
+    end
     if not action then return end
     local reading = self:reading()
     if reading then self:beginCheck() end
@@ -1805,6 +1824,7 @@ end
 
 function Shisho:onCloseWidget()
     self.closed = true
+    if self.wake_task then UIManager:unschedule(self.wake_task) end
     -- Its Go would jump in a reader that's gone.
     closePlaceBox()
     if self.daily_task then UIManager:unschedule(self.daily_task) end

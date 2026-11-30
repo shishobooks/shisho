@@ -159,8 +159,12 @@ return {
     end,
 
     ["a check the person is waiting on gives up rather than freeze the screen connecting"] = function()
-        assert_eq(Wifi.fallback(kobo("away", { check = true })), nil)
-        assert_eq(Wifi.fallback(kobo("tapped", { check = true })), "usual", "something tapped still does")
+        assert_eq(Wifi.fallback(kobo("away", { check = true, reconnect_known = true })), nil,
+            "the background reconnect has connected here before, so it's out of range")
+        assert_eq(Wifi.fallback(kobo("away", { check = true })), "turn_on",
+            "it never has, so the network is likely saved only in KOReader")
+        assert_eq(Wifi.fallback(kobo("tapped", { check = true, reconnect_known = true })), "usual",
+            "something tapped still does")
     end,
 
     ["only Wi-Fi a wake in the file browser turned on is held"] = function()

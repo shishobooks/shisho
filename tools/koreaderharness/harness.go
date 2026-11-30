@@ -132,6 +132,9 @@ type PluginReport struct {
 	// WifiOnBeforeWindowEnd says whether Wi-Fi was still on just before the
 	// 2 minutes plugin-wake held it for ran out.
 	WifiOnBeforeWindowEnd bool `json:"wifi_on_before_window_end"`
+	// ShownUnderSleepScreen says a question was shown while the sleep
+	// screen was still up, hidden behind it.
+	ShownUnderSleepScreen bool `json:"shown_under_sleep_screen"`
 	// GestureTitle is the title KOReader's gesture actions list Shisho's
 	// Sync now under.
 	GestureTitle string `json:"gesture_title"`
@@ -317,10 +320,13 @@ type Args struct {
 	// if given, OpenAfter seconds on (Wait unless given), before the 2
 	// minutes Wi-Fi is held for are up, and WindowEnds lets them run out.
 	// NetworkBusy has something else use Wi-Fi meanwhile, as a download
+	// does. SleepScreenFor keeps the sleep screen up that many seconds after
+	// plugin-wake wakes, as KOReader's Postpone screen update after wake-up
 	// does. Back uses KOReader's Back after
 	// plugin-wake. KOReaderRestore turns on KOReader's Restore Wi-Fi
 	// connection on resume for plugin-wake, with Wi-Fi noted as on.
 	FromBrowser     bool
+	SleepScreenFor  int
 	OpenAfter       int
 	NetworkBusy     bool
 	WindowEnds      bool
@@ -474,6 +480,9 @@ func (h *Harness) Run(ctx context.Context, a Args) (*Result, error) {
 	}
 	if a.FromBrowser {
 		payload["from_browser"] = true
+	}
+	if a.SleepScreenFor > 0 {
+		payload["sleep_screen_for"] = a.SleepScreenFor
 	}
 	if a.OpenAfter > 0 {
 		payload["open_after"] = a.OpenAfter

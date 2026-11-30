@@ -16,7 +16,8 @@ wake is under way), held (Wi-Fi the plugin turned on at a wake in the file
 browser is on, or coming on, and held for a while), was_on (KOReader's note
 that Wi-Fi was on), auto_restore (KOReader's Restore Wi-Fi connection on
 resume), check (a check for a newer place the person is waiting on),
-can_block (KOReader's blocking wait exists), can_turn_on
+reconnect_known (the background reconnect has connected on this device
+before), can_block (KOReader's blocking wait exists), can_turn_on
 (KOReader's direct turn-on exists) }.
 ]]
 local Wifi = {}
@@ -95,12 +96,15 @@ network saved only in KOReader, which a Kobo's own reconnect doesn't know:
 something tapped goes KOReader's usual way, which may ask; a sync while away
 turns Wi-Fi on directly, with KOReader's Connecting message, or the usual
 way under Turn on when the direct turn-on is missing. A check for a newer
-place gives up instead: on a Kobo, the direct turn-on scans for networks and
-freezes the screen the person is using.
+place gives up instead where the background reconnect has connected before,
+so its failing means out of range: on a Kobo, the direct turn-on would scan
+for networks, freezing the screen the person is using, for nothing. Where
+it never has, the network is likely saved only in KOReader, and only the
+direct turn-on reaches it.
 ]]
 function Wifi.fallback(facts)
     if facts.context == "tapped" then return "usual" end
-    if facts.check then return nil end
+    if facts.check and facts.reconnect_known then return nil end
     if facts.can_turn_on then return "turn_on" end
     if facts.turn_on then return "usual" end
     return nil

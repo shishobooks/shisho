@@ -156,16 +156,19 @@ end
 onWake is what waking does, from opts { mode, syncable, online (Wi-Fi is
 connected and reaches the internet), koreader_restores (KOReader's Restore
 Wi-Fi connection on resume is bringing Wi-Fi back), ran_recently,
-wifi_turns_on, wifi_failed_recently }: "sync" on Wi-Fi that's already
-connected, whatever the mode, since it costs nothing; with mode
-"sleep_and_wake", "wait" for KOReader's own connection, or "wifi" to turn
-Wi-Fi on, however short the sleep, unless it just failed to connect; or
-nil. A sync that just ran, such as the one going to sleep, isn't
+wifi_turns_on, wifi_failed_recently, sleep_screen (KOReader keeps the sleep
+screen up until a tap, or for a while) }: "later" while the sleep screen is
+still up, so a question or notice isn't drawn under it; "sync" on Wi-Fi
+that's already connected, whatever the mode, since it costs nothing; with
+mode "sleep_and_wake", "wait" for KOReader's own connection, or "wifi" to
+turn Wi-Fi on, however short the sleep, unless it just failed to connect;
+or nil. A sync that just ran, such as the one going to sleep, isn't
 repeated. Without "sleep_and_wake", KOReader's own connection syncs once it's
 up, as any connection does.
 ]]
 function Sync.onWake(opts)
     if (opts.syncable or 0) == 0 or opts.ran_recently then return nil end
+    if opts.sleep_screen then return "later" end
     if opts.online then return "sync" end
     if opts.mode ~= "sleep_and_wake" then return nil end
     if opts.koreader_restores then return "wait" end
@@ -234,6 +237,19 @@ Sync.WINDOW_NOISE = 12
 function Sync.usedMeanwhile(before, now)
     if not before or not now then return false end
     return now - before > Sync.WINDOW_NOISE
+end
+
+--[[--
+pullsFrom reports whether a pull of the open book's place asks server, from
+opts { mode, interactive, now }: never one that needs a new sign-in, and,
+outside "sleep_and_wake" and Sync now, not one that just failed (backingOff).
+Those checks run on Wi-Fi that happens to be on, as at every return to
+KOReader on Android, and a server that's out of reach would hold each one up.
+]]
+function Sync.pullsFrom(server, opts)
+    if server.needs_login then return false end
+    if opts.interactive or opts.mode == "sleep_and_wake" then return true end
+    return not Sync.backingOff(server, opts.now)
 end
 
 -- saysUnreached reports whether a wake or book-open check in mode, with a

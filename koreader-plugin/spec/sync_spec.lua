@@ -479,6 +479,10 @@ return {
         assert_eq(Sync.onWake(with{ mode = "sleep_and_wake", wifi_failed_recently = true, koreader_restores = true }),
             "wait", "KOReader's own connection costs the plugin nothing")
         assert_eq(Sync.onWake(with{ mode = "sleep_and_wake", syncable = 0 }), nil)
+        for __, mode in ipairs({ "never", "sleep_and_wake" }) do
+            assert_eq(Sync.onWake(with{ mode = mode, online = true, sleep_screen = true }), "later",
+                mode .. ": waits for a sleep screen KOReader keeps up until a tap")
+        end
     end,
 
     ["opening a book pulls its place online, and syncs and turns Wi-Fi on only for the last choice"] = function()
@@ -502,6 +506,20 @@ return {
         assert_eq(Sync.wifiFailedRecently(1000, 1000 + Sync.WIFI_BACKOFF - 1), true)
         assert_eq(Sync.wifiFailedRecently(1000, 1000 + Sync.WIFI_BACKOFF), false)
         assert_eq(Sync.wifiFailedRecently(1000, 900), false, "a clock set back since doesn't hold it off")
+    end,
+
+    ["checks on Wi-Fi that happens to be on skip a server that just failed"] = function()
+        local now = 50000
+        local failed = { url = "a", last_failed = now - 60 }
+        local fine = { url = "b" }
+        assert_eq(Sync.pullsFrom(fine, { mode = "never", now = now }), true)
+        assert_eq(Sync.pullsFrom(failed, { mode = "never", now = now }), false,
+            "on Android every return to KOReader is a wake, and each would wait on it")
+        assert_eq(Sync.pullsFrom(failed, { mode = "sleep", now = now }), false)
+        assert_eq(Sync.pullsFrom(failed, { mode = "sleep_and_wake", now = now }), true,
+            "the choice for switching devices always checks, and says when it couldn't")
+        assert_eq(Sync.pullsFrom(failed, { mode = "never", interactive = true, now = now }), true, "Sync now")
+        assert_eq(Sync.pullsFrom({ url = "c", needs_login = true }, { mode = "sleep_and_wake", now = now }), false)
     end,
 
     ["only the last choice says when a wake or book open couldn't check"] = function()

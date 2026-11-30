@@ -112,11 +112,14 @@ func TestPluginPageTurnsBeforeTheBookOpenCheckKeepTheReadersPlace(t *testing.T) 
 	assert.NotEqual(t, "25", opened.Progress)
 }
 
-// Out of range, a wake gives up once the background reconnect can't
-// connect, without KOReader's own turn-on freezing the screen, says so once,
-// and doesn't turn Wi-Fi on again at the next wake soon after.
+// Out of range, on a device whose background reconnect has connected
+// before, a wake gives up once that reconnect can't connect, without
+// KOReader's own turn-on freezing the screen, says so once, and doesn't turn
+// Wi-Fi on again at the next wake soon after.
 func TestPluginWakeOutOfRangeGivesUpQuietly(t *testing.T) {
 	s, _ := readingScenario(t)
+	home := s.run(Args{Command: "plugin-wake", FromBrowser: true, WifiSync: severalDevices, WindowEnds: true})
+	require.Equal(t, 1, home.Plugin.Reconnects, "shown: %v", home.Shown)
 
 	woken := s.run(Args{Command: "plugin-wake", File: "comic.cbz", WifiSync: severalDevices, ReconnectFails: true, Wait: 45})
 	assert.Equal(t, 1, woken.Plugin.Reconnects)
@@ -127,6 +130,29 @@ func TestPluginWakeOutOfRangeGivesUpQuietly(t *testing.T) {
 	again := s.run(Args{Command: "plugin-wake", File: "comic.cbz", WifiSync: severalDevices, ReconnectFails: true, Wait: 45})
 	assert.Equal(t, 0, again.Plugin.Reconnects, "shown: %v", again.Shown)
 	assert.NotContains(t, again.Shown, unreached)
+}
+
+// On a device whose background reconnect has never connected, as when the
+// only network was saved in KOReader, a wake falls back to KOReader's own
+// turn-on, which reaches it.
+func TestPluginWakeFallsBackWhereTheReconnectNeverConnected(t *testing.T) {
+	s := handoffScenario(t)
+
+	woken := s.run(Args{Command: "plugin-wake", File: "comic.cbz", WifiSync: severalDevices, ReconnectFails: true, Wait: 45})
+	assert.Equal(t, 1, woken.Plugin.Reconnects)
+	assert.Contains(t, woken.Shown, koreaderConnecting)
+	assert.Contains(t, woken.Prompted, "Shisho web reader", "shown: %v", woken.Shown)
+	assert.False(t, woken.Plugin.WifiLeftOn)
+}
+
+// With the sleep screen kept up after a wake, the check waits until it's
+// gone, so its question isn't hidden behind it.
+func TestPluginWakeWaitsForTheSleepScreen(t *testing.T) {
+	s := handoffScenario(t)
+
+	woken := s.run(Args{Command: "plugin-wake", File: "comic.cbz", WifiSync: severalDevices, SleepScreenFor: 10})
+	assert.Contains(t, woken.Prompted, "Shisho web reader", "shown: %v", woken.Shown)
+	assert.False(t, woken.Plugin.ShownUnderSleepScreen)
 }
 
 // Waking into the file browser holds the Wi-Fi it turns on, so a book opened

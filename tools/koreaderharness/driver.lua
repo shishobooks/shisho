@@ -62,6 +62,9 @@ end
 local UIManager = require("ui/uimanager")
 local shown = {}
 local confirm_box
+-- shown_under_sleep_screen says a question was shown while the sleep screen
+-- was still up, hidden behind it.
+local shown_under_sleep_screen = false
 -- net is the faked Wi-Fi, once a command fakes it (stubNetwork).
 local net
 local real_show = UIManager.show
@@ -71,6 +74,7 @@ UIManager.show = function(ui, widget, ...)
     end
     if widget and widget.ok_callback then
         confirm_box = widget
+        if require("device").screen_saver_mode then shown_under_sleep_screen = true end
     end
     return real_show(ui, widget, ...)
 end
@@ -397,6 +401,7 @@ local function pluginReport(plugin, extra)
         report.syncs = net.syncs
         report.synced_offline = net.synced_offline or false
     end
+    report.shown_under_sleep_screen = shown_under_sleep_screen
     local Dispatcher = require("dispatcher")
     local title = Dispatcher:getNameFromItem("shisho_sync_now")
     if title ~= "Unknown item" then report.gesture_title = title end
@@ -1094,13 +1099,21 @@ commands["plugin-open"] = function()
 end
 
 -- wake wakes the device as KOReader's Resume event does, the device having
--- slept a while, so the last sync isn't recent. With koreader_restore,
+-- slept a while, so the last sync isn't recent. With sleep_screen_for, the
+-- sleep screen stays up that many seconds after. With koreader_restore,
 -- KOReader's Restore Wi-Fi connection on resume is on and brings Wi-Fi back,
 -- hearing of the wake after the plugin, the order that tests the plugin
 -- waiting for it.
 local function wake(plugin)
     plugin.synced_at = nil
-    require("device").screen_saver_mode = false
+    local Device = require("device")
+    Device.screen_saver_mode = false
+    -- KOReader keeps the sleep screen up a while after the wake, as its
+    -- Postpone screen update after wake-up does.
+    if args.sleep_screen_for then
+        Device.screen_saver_mode = true
+        UIManager:scheduleIn(args.sleep_screen_for, function() Device.screen_saver_mode = false end)
+    end
     if args.koreader_restore then
         G_reader_settings:makeTrue("auto_restore_wifi")
         G_reader_settings:makeTrue("wifi_was_on")
