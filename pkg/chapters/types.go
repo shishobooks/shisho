@@ -32,13 +32,17 @@ type TOCPageLine struct {
 
 // TOCPageInput is one table of contents page: its 0-indexed page in the File
 // and, when the client has read it, its lines. Lines left out means the
-// page hasn't been read; an empty list means recognition found nothing.
-// AlternateLines are the lines of a second reading, made another way after
-// the first came back unclear; the server keeps whichever parses better.
+// page hasn't been read, so the server reads a PDF's page from its text
+// layer; an empty list means recognition found nothing. AlternateLines are
+// the lines of a second reading, made another way after the first came
+// back unclear; the server keeps whichever parses better. Area is the part
+// of the page to read from its text layer, as the client crops a page it
+// recognizes itself.
 type TOCPageInput struct {
 	Page           *int          `json:"page" validate:"required,min=0" tstype:"number,required"`
 	Lines          []TOCPageLine `json:"lines,omitempty" validate:"omitempty,max=1000,dive"`
 	AlternateLines []TOCPageLine `json:"alternate_lines,omitempty" validate:"omitempty,max=1000,dive"`
+	Area           *TOCPageBox   `json:"area,omitempty"`
 }
 
 // ParseTOCPagesPayload is the request body for turning a File's table of
@@ -53,6 +57,9 @@ type ParseTOCPagesPayload struct {
 type TOCPageSource string
 
 const (
+	// TOCPageSourceTextLayer is lines the server read from a PDF page's
+	// text layer.
+	TOCPageSourceTextLayer TOCPageSource = "text_layer"
 	// TOCPageSourceClient is lines the client's text recognition read.
 	TOCPageSourceClient TOCPageSource = "client"
 	// TOCPageSourceNeedsRecognition is a page sent without lines that
@@ -88,6 +95,10 @@ const (
 	// TOCPageOffsetSourceAfterTOCPages is the smallest offset that
 	// puts the first numbered row after the last table of contents page.
 	TOCPageOffsetSourceAfterTOCPages TOCPageOffsetSource = "after_toc_pages"
+	// TOCPageOffsetSourcePageLabels is the offset of the first row a PDF's
+	// page labels placed. They place each row they label exactly, so rows
+	// can start on pages the offset alone wouldn't give.
+	TOCPageOffsetSourcePageLabels TOCPageOffsetSource = "page_labels"
 )
 
 // TOCPageResult says where one table of contents page's lines came from.
@@ -95,12 +106,14 @@ const (
 // of order, or a page that couldn't be read, so a client that can read it
 // another way should send that reading as its alternate lines.
 // AlternateUsed is set when the rows come from the alternate lines, so a
-// client showing what was read shows those.
+// client showing what was read shows those. Lines are the lines read from a
+// page's text layer, which the client doesn't have; rows' lines index them.
 type TOCPageResult struct {
 	Page          int           `json:"page"`
 	Source        TOCPageSource `json:"source"`
 	Unclear       bool          `json:"unclear"`
 	AlternateUsed bool          `json:"alternate_used"`
+	Lines         []TOCPageLine `json:"lines,omitempty"`
 }
 
 // TOCPageLineRef is one line a row was read from: its File page and its

@@ -125,6 +125,25 @@ const nextKey = () => `row-${++keyCounter}`;
 const printedNumber = (printedPage: string): number | null =>
   /^\d+$/.test(printedPage.trim()) ? Number(printedPage.trim()) : null;
 
+/**
+ * A server row's own offset. A row a PDF's page labels placed can start off
+ * the response's offset, as one past an unnumbered insert, so it keeps the
+ * offset that lands it where it starts and moves from there.
+ */
+const serverRowOffset = (
+  row: TOCPageRow,
+  offset: number,
+  pages: PageMap,
+): number => {
+  const number = row.printed_page_number ?? null;
+  const start = row.start_page ?? null;
+  return number !== null &&
+    start !== null &&
+    pages.page(number + offset) !== start
+    ? pages.position(start) - number
+    : offset;
+};
+
 const fromServerRow = (
   row: TOCPageRow,
   index: number,
@@ -139,7 +158,7 @@ const fromServerRow = (
     titleCase: row.title_case ?? undefined,
     printedPage:
       number !== null ? String(number) : (row.printed_page ?? "").trim(),
-    offset,
+    offset: serverRowOffset(row, offset, pages),
     startPage:
       row.start_page ?? (number !== null ? pages.page(number + offset) : null),
     flags: row.flags,
@@ -372,7 +391,8 @@ export const moveRow = (
  * longer, and keeps the title and start page the user gave it. The
  * server's offset grows with each page, and the rows follow it until the
  * user moves them; after that the start pages are the user's, and each new
- * row takes the offset of the row before it. The rows are placed with the
+ * row moves as far from where the server put it as the row before it did.
+ * The rows are placed with the
  * spreads the server found this time, which can differ when it couldn't
  * read the File's page sizes before.
  */
@@ -381,7 +401,9 @@ export const mergeResponse = (
   response: ParseTOCPagesResponse,
 ): ReviewState => {
   const grown = state.moved ? 0 : response.page_offset - state.serverOffset;
-  let offset = state.offset + grown;
+  // How far the user moved the row before from where the server put it,
+  // which a new row after it takes too.
+  let shifted = state.offset + grown - response.page_offset;
   const pages = pageMap(state.pageCount, response.spread_pages ?? []);
   const sameSource =
     (row: TOCPageRow, i: number) => (source?: ReviewRow["source"]) =>
@@ -423,7 +445,7 @@ export const mergeResponse = (
       ? { ...carry(kept), lines: row.lines ?? [] }
       : shift(
           fromServerRow(row, i, response.page_offset, pages),
-          offset - response.page_offset,
+          shifted,
           pages,
         );
     if (wrapped) {
@@ -466,7 +488,9 @@ export const mergeResponse = (
     }
     // The Cover and the Table of Contents never give their offset to the
     // rows after them, even once the user gave one a Printed page.
-    if (!row.front_matter) offset = next.offset;
+    if (!row.front_matter) {
+      shifted = next.offset - serverRowOffset(row, response.page_offset, pages);
+    }
     return [next];
   });
   // Each row added by hand or dragged follows the nearest row above it that
