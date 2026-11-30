@@ -1,5 +1,5 @@
 import equal from "fast-deep-equal";
-import { Loader2, Minus, Plus, Trash2 } from "lucide-react";
+import { GripVertical, Loader2, Minus, Plus, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import PageAreaSelect from "@/components/files/PageAreaSelect";
@@ -24,6 +24,10 @@ import {
 import { FormDialog } from "@/components/ui/form-dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+  SortableList,
+  type DragHandleProps,
+} from "@/components/ui/SortableList";
 import {
   Tooltip,
   TooltipContent,
@@ -61,6 +65,7 @@ import {
   fromResponse,
   mergeResponse,
   moveAll,
+  moveRow,
   pickStartPage,
   removeRow,
   rowFlags,
@@ -69,6 +74,7 @@ import {
   toChapters,
   updateRow,
   withFrontMatter,
+  type ReviewRow,
   type ReviewState,
   type RowProblem,
 } from "./tocPageRows";
@@ -200,6 +206,9 @@ const TOCPageDialog = ({
   // The part of the page to read, or null for all of it.
   const [area, setArea] = useState<RecognitionArea | null>(null);
   const [zoomPage, setZoomPage] = useState<number | null>(null);
+  // The row whose title takes focus once it renders, after the user adds it.
+  const [focusRow, setFocusRow] = useState<number | null>(null);
+  const rowList = useRef<HTMLDivElement>(null);
   const pickerReturnRef = useRef<HTMLButtonElement | null>(null);
 
   // A read still running when the dialog closes or starts over is ignored.
@@ -330,6 +339,14 @@ const TOCPageDialog = ({
     () => review !== null && !equal(review, initialReview),
     [review, initialReview],
   );
+
+  useEffect(() => {
+    if (focusRow === null) return;
+    const titles =
+      rowList.current?.querySelectorAll<HTMLInputElement>("[data-row-title]");
+    titles?.[focusRow]?.focus();
+    setFocusRow(null);
+  }, [focusRow]);
 
   const change = (next: (state: ReviewState) => ReviewState) => {
     setConfirmingFlags(false);
@@ -686,130 +703,168 @@ const TOCPageDialog = ({
                     </p>
                   )}
 
-                  <ul aria-label="Chapter rows" className="space-y-2">
-                    {rows.map((row, index) => {
-                      const problem = problems[index];
-                      const n = (index + 1).toLocaleString();
-                      return (
-                        <li
-                          className={cn(
-                            "flex items-start gap-2 rounded-md border border-border p-2",
-                            !row.checked && "opacity-60",
-                          )}
-                          key={row.key}
-                        >
-                          <Checkbox
-                            aria-label={`Include row ${n}`}
-                            checked={row.checked}
-                            className="mt-2"
-                            onCheckedChange={(checked) =>
-                              change((s) =>
-                                updateRow(s, index, {
-                                  checked: Boolean(checked),
-                                }),
-                              )
-                            }
-                          />
-                          <div className="min-w-0 flex-1 space-y-1">
-                            <div className="flex gap-2">
-                              <Input
-                                aria-label={`Title of row ${n}`}
-                                className="min-w-0 flex-1"
-                                onChange={(e) =>
-                                  change((s) =>
-                                    updateRow(s, index, {
-                                      title: e.target.value,
-                                      titleCase: undefined,
-                                    }),
-                                  )
-                                }
-                                value={displayTitle(row, keepCapitalization)}
-                              />
-                              <Input
-                                aria-label={`Printed page of row ${n}`}
-                                className="w-20 shrink-0 tabular-nums"
-                                inputMode="numeric"
-                                onChange={(e) =>
-                                  change((s) =>
-                                    editPrintedPage(s, index, e.target.value),
-                                  )
-                                }
-                                value={row.printedPage}
-                              />
-                            </div>
-                            {(flags[index].length > 0 || problem) && (
-                              <div className="flex flex-wrap gap-1">
-                                {problem && (
-                                  <NoteBadge
-                                    help={PROBLEM_HELP[problem]}
-                                    label={PROBLEM_LABELS[problem]}
-                                    variant="destructive"
-                                  />
-                                )}
-                                {flags[index].map((flag) => (
-                                  <NoteBadge
-                                    help={FLAG_HELP[flag] ?? ""}
-                                    key={flag}
-                                    label={FLAG_LABELS[flag] ?? flag}
-                                    variant="outline"
-                                  />
-                                ))}
-                              </div>
+                  {rows.length > 0 && (
+                    <div
+                      aria-hidden="true"
+                      className="sticky top-0 z-10 flex gap-2 bg-background px-2 py-1 text-xs text-muted-foreground"
+                    >
+                      <span className="w-[3.25rem] shrink-0" />
+                      <span className="min-w-0 flex-1">Title</span>
+                      <span className="w-20 shrink-0">Printed page</span>
+                      <span className="w-14 shrink-0 text-center">
+                        Starts on
+                      </span>
+                      <span className="w-7 shrink-0" />
+                    </div>
+                  )}
+                  <div aria-label="Chapter rows" ref={rowList} role="list">
+                    <SortableList<ReviewRow>
+                      getItemId={(row) => row.key}
+                      items={rows}
+                      onMove={(from, to) => change((s) => moveRow(s, from, to))}
+                      renderItem={(row, index, drag: DragHandleProps) => {
+                        const problem = problems[index];
+                        const n = (index + 1).toLocaleString();
+                        return (
+                          <div
+                            className={cn(
+                              "flex items-start gap-2 rounded-md border border-border bg-background p-2",
+                              !row.checked && "opacity-60",
                             )}
-                          </div>
-                          <Button
-                            aria-label={
-                              row.startPage === null
-                                ? `Pick the start page of row ${n}`
-                                : `Row ${n} starts on page ${(row.startPage + 1).toLocaleString()}. Pick another`
-                            }
-                            className="flex w-14 shrink-0 flex-col items-center gap-0.5"
-                            onClick={(e) => {
-                              pickerReturnRef.current = e.currentTarget;
-                              setPickerRow(index);
-                            }}
-                            variant="unstyled"
+                            role="listitem"
                           >
-                            {startsInFile(row, pageCount) ? (
-                              <img
-                                alt=""
-                                className="h-16 w-12 rounded-sm border border-border bg-muted object-contain"
-                                loading="lazy"
-                                src={filePageUrl(
-                                  file,
-                                  row.startPage,
-                                  pageThumbnailSize(64),
-                                )}
+                            <Button
+                              aria-label={`Drag row ${n}`}
+                              className="mt-2 cursor-grab touch-none text-muted-foreground hover:text-foreground"
+                              variant="unstyled"
+                              {...drag.attributes}
+                              {...drag.listeners}
+                            >
+                              <GripVertical
+                                aria-hidden="true"
+                                className="h-4 w-4"
                               />
-                            ) : (
-                              <span className="flex h-16 w-12 items-center justify-center rounded-sm border border-dashed border-border text-xs text-muted-foreground">
-                                Pick
-                              </span>
-                            )}
-                            {row.startPage !== null && (
-                              <span className="text-xs tabular-nums text-muted-foreground">
-                                p. {(row.startPage + 1).toLocaleString()}
-                              </span>
-                            )}
-                          </Button>
-                          <Button
-                            aria-label={`Remove row ${n}`}
-                            className="mt-1 shrink-0 text-muted-foreground"
-                            onClick={() => change((s) => removeRow(s, index))}
-                            size="icon-sm"
-                            variant="ghost"
-                          >
-                            <Trash2
-                              aria-hidden="true"
-                              className="h-3.5 w-3.5"
+                            </Button>
+                            <Checkbox
+                              aria-label={`Include row ${n}`}
+                              checked={row.checked}
+                              className="mt-2"
+                              onCheckedChange={(checked) =>
+                                change((s) =>
+                                  updateRow(s, index, {
+                                    checked: Boolean(checked),
+                                  }),
+                                )
+                              }
                             />
-                          </Button>
-                        </li>
-                      );
-                    })}
-                  </ul>
+                            <div className="min-w-0 flex-1 space-y-1">
+                              <div className="flex gap-2">
+                                <Input
+                                  aria-label={`Title of row ${n}`}
+                                  className="min-w-0 flex-1"
+                                  data-row-title
+                                  onChange={(e) =>
+                                    change((s) =>
+                                      updateRow(s, index, {
+                                        title: e.target.value,
+                                        titleCase: undefined,
+                                      }),
+                                    )
+                                  }
+                                  value={displayTitle(row, keepCapitalization)}
+                                />
+                                <Input
+                                  aria-label={`Printed page of row ${n}`}
+                                  className="w-20 shrink-0 tabular-nums"
+                                  inputMode="numeric"
+                                  onChange={(e) =>
+                                    change((s) =>
+                                      editPrintedPage(s, index, e.target.value),
+                                    )
+                                  }
+                                  // The Cover and the Table of Contents aren't
+                                  // listed, so they have no Printed page.
+                                  placeholder={row.fixed ? "None" : undefined}
+                                  value={row.printedPage}
+                                />
+                              </div>
+                              {(flags[index].length > 0 || problem) && (
+                                <div className="flex flex-wrap gap-1">
+                                  {problem && (
+                                    <NoteBadge
+                                      help={PROBLEM_HELP[problem]}
+                                      label={PROBLEM_LABELS[problem]}
+                                      variant="destructive"
+                                    />
+                                  )}
+                                  {flags[index].map((flag) => (
+                                    <NoteBadge
+                                      help={FLAG_HELP[flag] ?? ""}
+                                      key={flag}
+                                      label={FLAG_LABELS[flag] ?? flag}
+                                      variant="outline"
+                                    />
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                            <Button
+                              aria-label={
+                                row.startPage === null
+                                  ? `Pick the start page of row ${n}`
+                                  : `Row ${n} starts on page ${(row.startPage + 1).toLocaleString()}. Pick another`
+                              }
+                              className="flex w-14 shrink-0 flex-col items-center gap-0.5"
+                              onClick={(e) => {
+                                pickerReturnRef.current = e.currentTarget;
+                                setPickerRow(index);
+                              }}
+                              variant="unstyled"
+                            >
+                              {startsInFile(row, pageCount) ? (
+                                <img
+                                  alt=""
+                                  className="h-16 w-12 rounded-sm border border-border bg-muted object-contain"
+                                  loading="lazy"
+                                  src={filePageUrl(
+                                    file,
+                                    row.startPage,
+                                    pageThumbnailSize(64),
+                                  )}
+                                />
+                              ) : (
+                                <span className="flex h-16 w-12 items-center justify-center rounded-sm border border-dashed border-border text-xs text-muted-foreground">
+                                  Pick
+                                </span>
+                              )}
+                              {row.startPage !== null && (
+                                <span className="text-xs tabular-nums text-muted-foreground">
+                                  p. {(row.startPage + 1).toLocaleString()}
+                                </span>
+                              )}
+                            </Button>
+                            <Button
+                              aria-label={`Remove row ${n}`}
+                              className="mt-1 shrink-0 text-muted-foreground"
+                              onClick={() => change((s) => removeRow(s, index))}
+                              size="icon-sm"
+                              variant="ghost"
+                            >
+                              <Trash2
+                                aria-hidden="true"
+                                className="h-3.5 w-3.5"
+                              />
+                            </Button>
+                          </div>
+                        );
+                      }}
+                    />
+                  </div>
                   <Button
-                    onClick={() => change(addRow)}
+                    onClick={() => {
+                      change(addRow);
+                      setFocusRow(rows.length);
+                    }}
                     size="sm"
                     variant="outline"
                   >

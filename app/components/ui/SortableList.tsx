@@ -22,7 +22,10 @@ export type { DragHandleProps };
 interface SortableListProps<T> {
   items: T[];
   getItemId: (item: T, index: number) => string;
-  onReorder: (items: T[]) => void;
+  onReorder?: (items: T[]) => void;
+  /** Called with the moved item's old and new index, for callers that do
+   * more with a move than reorder the items. */
+  onMove?: (from: number, to: number) => void;
   renderItem: (
     item: T,
     index: number,
@@ -34,6 +37,7 @@ export function SortableList<T>({
   items,
   getItemId,
   onReorder,
+  onMove,
   renderItem,
 }: SortableListProps<T>) {
   const sensors = useSensors(
@@ -59,11 +63,11 @@ export function SortableList<T>({
           (item, idx) => getItemId(item, idx) === over.id,
         );
 
-        const newItems = arrayMove(items, oldIndex, newIndex);
-        onReorder(newItems);
+        onMove?.(oldIndex, newIndex);
+        onReorder?.(arrayMove(items, oldIndex, newIndex));
       }
     },
-    [items, getItemId, onReorder],
+    [items, getItemId, onReorder, onMove],
   );
 
   const itemIds = items.map((item, index) => getItemId(item, index));

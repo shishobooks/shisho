@@ -1,5 +1,8 @@
+import type { DndContextProps } from "@dnd-kit/core";
+import type { SortableContextProps } from "@dnd-kit/sortable";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -36,6 +39,40 @@ vi.mock("@/libraries/textRecognition", async (importActual) => ({
   ...(await importActual<typeof import("@/libraries/textRecognition")>()),
   recognizePage: recognition.recognizePage,
 }));
+
+// Capture the drag handlers and the rows' ids so a test can finish a drag
+// directly; jsdom has no layout for dnd-kit's sensors to work with.
+let dnd: DndContextProps;
+let sortableIds: SortableContextProps["items"] = [];
+vi.mock("@dnd-kit/core", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@dnd-kit/core")>();
+  return {
+    ...actual,
+    DndContext: (props: DndContextProps) => {
+      dnd = props;
+      return <>{props.children}</>;
+    },
+  };
+});
+vi.mock("@dnd-kit/sortable", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@dnd-kit/sortable")>();
+  return {
+    ...actual,
+    SortableContext: (props: SortableContextProps) => {
+      sortableIds = props.items;
+      return <>{props.children}</>;
+    },
+  };
+});
+
+/** Drags row `from` onto row `to`, both counted from 1 as shown. */
+const dragRow = (from: number, to: number) =>
+  act(() =>
+    dnd.onDragEnd?.({
+      active: { id: sortableIds[from - 1] },
+      over: { id: sortableIds[to - 1] },
+    } as Parameters<NonNullable<DndContextProps["onDragEnd"]>>[0]),
+  );
 
 const deferred = () => {
   let resolve: () => void = () => {};
@@ -635,6 +672,47 @@ describe("TOCPageDialog", () => {
     await user.click(screen.getByRole("button", { name: "Apply" }));
     // The Cover, the Table of Contents, and the three chapters left.
     expect(onApply.mock.calls[0][0]).toHaveLength(5);
+  });
+
+  it("drags a row added at the end to where it goes", async () => {
+    const user = createUser();
+    recognizeAtOnce();
+    const { onApply } = renderDialog();
+    await readPageThree(user);
+
+    await user.click(screen.getByRole("button", { name: "Add row" }));
+    expect(screen.getByLabelText("Title of row 7")).toHaveFocus();
+    await user.keyboard("Cinders");
+    await user.type(screen.getByLabelText("Printed page of row 7"), "15");
+    expect(screen.getByText("Goes backward")).toBeInTheDocument();
+
+    dragRow(7, 6);
+    expect(titleOf(6)).toBe("Cinders");
+    expect(screen.queryByText("Goes backward")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+    expect(onApply.mock.calls[0][0].map((chapter) => chapter.title)).toEqual([
+      "Cover",
+      "Table of Contents",
+      "The Storm",
+      "Ashes",
+      "Cinders",
+      "Smoke",
+    ]);
+  });
+
+  it("shows no Printed page for the Cover and the Table of Contents", async () => {
+    const user = createUser();
+    recognizeAtOnce();
+    renderDialog();
+    await readPageThree(user);
+
+    expect(screen.getByLabelText("Printed page of row 1")).toHaveValue("");
+    expect(screen.getByLabelText("Printed page of row 1")).toHaveAttribute(
+      "placeholder",
+      "None",
+    );
+    expect(startLabel(1)).toBe("Row 1 starts on page 1. Pick another");
   });
 
   it("reads only the area dragged over, and keeps it to read again", async () => {

@@ -8,6 +8,7 @@ import {
   fromResponse as fromResponseOf,
   mergeResponse,
   moveAll,
+  moveRow,
   pageMap,
   pickStartPage,
   removeRow,
@@ -374,6 +375,54 @@ describe("tocPageRows", () => {
           .map((c) => c.title)
           .slice(0, 3),
       ).toEqual(["Cover", "Table of Contents", "The Storm"]);
+    });
+  });
+
+  describe("moving a row", () => {
+    it("puts a row added at the end where it goes, with the offset there", () => {
+      // The user moved Ashes on two pages, so rows from there have an
+      // offset of 5, and the row added at the end has the dialog's 3.
+      let state = addRow(pickStartPage(fromResponse(base), 2, 14));
+      state = editPrintedPage(state, 4, "15");
+      expect(rowFlags(state.rows)[4]).toEqual(["goes_backward"]);
+
+      state = moveRow(state, 4, 3);
+      expect(state.rows.map((r) => r.title)).toEqual([
+        "Part One",
+        "The Storm",
+        "Ashes",
+        "",
+        "Smoke",
+      ]);
+      expect(state.rows[3]).toMatchObject({ offset: 5, startPage: 19 });
+      expect(rowFlags(state.rows)[3]).toEqual([]);
+    });
+
+    it("keeps a row the user placed on its page", () => {
+      let state = pickStartPage(addRow(fromResponse(base)), 4, 30);
+      state = moveRow(state, 4, 1);
+      expect(state.rows[1]).toMatchObject({ title: "", startPage: 30 });
+    });
+
+    it("keeps moved rows where they were put when the next page is added", () => {
+      let state = moveRow(fromResponse(base), 2, 1);
+      state = moveRow(addRow(state), 4, 2);
+      expect(state.rows.map((r) => r.title)).toEqual([
+        "Part One",
+        "Ashes",
+        "",
+        "The Storm",
+        "Smoke",
+      ]);
+      const merged = mergeResponse(state, twoPages);
+      expect(merged.rows.map((r) => r.title)).toEqual([
+        "Part One",
+        "Ashes",
+        "",
+        "The Storm",
+        "Smoke and Fire",
+        "Embers",
+      ]);
     });
   });
 });

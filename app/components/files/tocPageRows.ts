@@ -87,6 +87,8 @@ export interface ReviewRow {
    * on its own page and doesn't move with the chapters.
    */
   fixed?: boolean;
+  /** Whether the user dragged the row, so it stays where they put it. */
+  dragged?: boolean;
   /** The server row it came from, so Add next page keeps the user's edits. */
   source?: { index: number; title: string; printedPage?: string };
 }
@@ -332,28 +334,61 @@ export const removeRow = (state: ReviewState, index: number): ReviewState => {
   };
 };
 
+const emptyRow = (offset: number): ReviewRow => ({
+  key: nextKey(),
+  checked: true,
+  title: "",
+  printedPage: "",
+  offset,
+  startPage: null,
+  flags: [],
+  lines: [],
+});
+
 /** Adds an empty, checked row at the end, for one recognition missed. */
 export const addRow = (state: ReviewState): ReviewState => ({
   ...state,
-  rows: [
-    ...state.rows,
-    {
-      key: nextKey(),
-      checked: true,
-      title: "",
-      printedPage: "",
-      offset: state.offset,
-      startPage: null,
-      flags: [],
-      lines: [],
-    },
-  ],
+  rows: [...state.rows, emptyRow(state.offset)],
 });
+
+/**
+ * Moves row `from` to `to`, for a row out of order, such as one added at
+ * the end for a chapter recognition missed partway through. A row placed by
+ * its Printed page takes the offset of the row now above it, so it lands as
+ * the rows around it do; a row the user picked a start page for keeps it.
+ */
+export const moveRow = (
+  state: ReviewState,
+  from: number,
+  to: number,
+): ReviewState => {
+  if (from === to) return state;
+  const rows = [...state.rows];
+  const [row] = rows.splice(from, 1);
+  const above = rows
+    .slice(0, to)
+    .reverse()
+    .find((r) => !r.fixed);
+  let moved: ReviewRow = { ...row, dragged: true };
+  if (!row.fixed && !row.placed) {
+    const offset = above?.offset ?? state.offset;
+    const number = printedNumber(row.printedPage);
+    moved = {
+      ...moved,
+      offset,
+      startPage:
+        number === null ? row.startPage : state.pages.page(number + offset),
+    };
+  }
+  rows.splice(to, 0, moved);
+  return { ...state, rows };
+};
 
 /**
  * Takes the rows of a response that read one more table of contents page. Rows the
  * server returns unchanged keep what the user did to them, and rows added
- * by hand stay at the end. A title that wraps onto the new page comes back
+ * by hand or dragged stay after the row they followed, or at the end when
+ * it's gone. A title that wraps onto the new page comes back
  * longer, and keeps the title and start page the user gave it. The
  * server's offset grows with each page, and the rows follow it until the
  * user moves them; after that the start pages are the user's, and each new
@@ -370,6 +405,8 @@ export const mergeResponse = (
       source?.index === i &&
       source.title === row.title &&
       source.printedPage === row.printed_page;
+  // A dragged row's new version, placed after the row it followed.
+  const draggedRows = new Map<string, ReviewRow>();
   const rows = response.rows.flatMap((row, i) => {
     if (state.removed.some(sameSource(row, i))) return [];
     const kept = state.rows.find(
@@ -413,17 +450,39 @@ export const mergeResponse = (
           : {}),
       };
     }
+    if (kept?.dragged) {
+      draggedRows.set(kept.key, next);
+      return [];
+    }
     offset = next.offset;
     return [next];
   });
+  // Each row added by hand or dragged follows the nearest row above it that
+  // wasn't. A dragged row the new response no longer has is gone.
+  const placedByUser = (r: ReviewRow) => r.dragged || (!r.source && !r.fixed);
+  const added = new Map<string | null, ReviewRow[]>();
+  let anchor: string | null = null;
+  for (const r of state.rows) {
+    if (!placedByUser(r)) {
+      anchor = r.key;
+      continue;
+    }
+    const next = r.source
+      ? draggedRows.get(r.key)
+      : shift(r, grown, state.pages);
+    if (next) added.set(anchor, [...(added.get(anchor) ?? []), next]);
+  }
+  const merged: ReviewRow[] = [...(added.get(null) ?? [])];
+  added.delete(null);
+  for (const r of [
+    ...state.rows.filter((r) => r.fixed && !r.dragged),
+    ...rows,
+  ]) {
+    merged.push(r, ...(added.get(r.key) ?? []));
+    added.delete(r.key);
+  }
   return {
-    rows: [
-      ...state.rows.filter((r) => r.fixed),
-      ...rows,
-      ...state.rows
-        .filter((r) => !r.source && !r.fixed)
-        .map((r) => shift(r, grown, state.pages)),
-    ],
+    rows: [...merged, ...[...added.values()].flat()],
     pages: state.pages,
     offset: state.offset + grown,
     serverOffset: response.page_offset,
