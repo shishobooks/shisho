@@ -70,11 +70,14 @@ const PagePicker = ({
   // `open` themselves, so Radix never reports the open through onOpenChange,
   // and currentPage may have changed since this component mounted.
   const prevOpenRef = useRef(open);
+  // The page the strip still has to jump to after the picker opens.
+  const openingPageRef = useRef<number | null>(null);
   useEffect(() => {
     const justOpened = open && !prevOpenRef.current;
     prevOpenRef.current = open;
     if (!justOpened) return;
 
+    openingPageRef.current = currentPage ?? 0;
     setFocusedPage(currentPage ?? 0);
     setLoadedPage(null);
     setPreviewLoaded(false);
@@ -153,17 +156,38 @@ const PagePicker = ({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [open, goToPrevious, goToNext, handleConfirmSelection]);
 
-  // Scroll focused thumbnail into view
+  // Scroll focused thumbnail into view. Right after opening, the dialog's
+  // content mounts a frame or two after this runs and is still animating
+  // in, where a smooth scroll doesn't land, so the strip jumps to the
+  // opening page once its thumbnail is there. Moves after that scroll
+  // smoothly.
   useEffect(() => {
     if (!open) return;
-    const thumbnail = thumbnailRefs.current.get(focusedPage);
-    if (thumbnail) {
-      thumbnail.scrollIntoView({
-        behavior: "smooth",
-        block: "nearest",
-        inline: "center",
-      });
+    if (openingPageRef.current !== null) {
+      if (openingPageRef.current !== focusedPage) return;
+      let frame = 0;
+      let tries = 0;
+      const jump = () => {
+        const thumbnail = thumbnailRefs.current.get(focusedPage);
+        if (thumbnail) {
+          openingPageRef.current = null;
+          thumbnail.scrollIntoView({
+            behavior: "instant",
+            block: "nearest",
+            inline: "center",
+          });
+        } else if (++tries < 10) {
+          frame = requestAnimationFrame(jump);
+        }
+      };
+      frame = requestAnimationFrame(jump);
+      return () => cancelAnimationFrame(frame);
     }
+    thumbnailRefs.current.get(focusedPage)?.scrollIntoView({
+      behavior: "smooth",
+      block: "nearest",
+      inline: "center",
+    });
   }, [focusedPage, open]);
 
   // Generate visible thumbnail range (focused page ± 20)

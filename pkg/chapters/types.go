@@ -103,6 +103,13 @@ type TOCPageResult struct {
 	AlternateUsed bool          `json:"alternate_used"`
 }
 
+// TOCPageLineRef is one line a row was read from: its File page and its
+// index among the lines of the reading kept for that page.
+type TOCPageLineRef struct {
+	Page  int `json:"page"`
+	Index int `json:"index"`
+}
+
 // TOCPageRow is one chapter row parsed from the table of contents pages.
 type TOCPageRow struct {
 	// Title is the title as read.
@@ -118,6 +125,8 @@ type TOCPageRow struct {
 	// Checked is whether the row starts checked for applying.
 	Checked bool             `json:"checked"`
 	Flags   []TOCPageRowFlag `json:"flags"`
+	// Lines are the lines the row was read from.
+	Lines []TOCPageLineRef `json:"lines"`
 }
 
 // ParseTOCPagesResponse is the chapter rows parsed from table of contents pages.

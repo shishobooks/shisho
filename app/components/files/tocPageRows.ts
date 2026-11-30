@@ -2,6 +2,7 @@ import {
   TOCPageRowFlagGoesBackward,
   type ChapterInput,
   type ParseTOCPagesResponse,
+  type TOCPageLineRef,
   type TOCPageRow,
   type TOCPageRowFlag,
 } from "@/types";
@@ -30,6 +31,8 @@ export interface ReviewRow {
   /** The 0-indexed start page in the File, or null when it has none. */
   startPage: number | null;
   flags: TOCPageRowFlag[];
+  /** The lines on the page the row was read from. */
+  lines: TOCPageLineRef[];
   /** Whether the user picked this row's start page. */
   placed?: boolean;
   /** The server row it came from, so Add next page keeps the user's edits. */
@@ -46,6 +49,8 @@ export interface ReviewState {
   moved: boolean;
   /** The server rows the user removed, so Add next page leaves them out. */
   removed: NonNullable<ReviewRow["source"]>[];
+  /** The lines of removed rows, which the page no longer outlines. */
+  removedLines: TOCPageLineRef[];
 }
 
 /** Why a checked row can't be applied, or null when it can. */
@@ -73,6 +78,7 @@ const fromServerRow = (
     offset,
     startPage: row.start_page ?? (number !== null ? number + offset - 1 : null),
     flags: row.flags,
+    lines: row.lines ?? [],
     source: { index, title: row.title, printedPage: row.printed_page },
   };
 };
@@ -85,6 +91,7 @@ export const fromResponse = (response: ParseTOCPagesResponse): ReviewState => ({
   serverOffset: response.page_offset,
   moved: false,
   removed: [],
+  removedLines: [],
 });
 
 const shift = (row: ReviewRow, by: number): ReviewRow => ({
@@ -180,6 +187,7 @@ export const removeRow = (state: ReviewState, index: number): ReviewState => {
     ...state,
     rows: state.rows.filter((_, i) => i !== index),
     removed: source ? [...state.removed, source] : state.removed,
+    removedLines: [...state.removedLines, ...state.rows[index].lines],
   };
 };
 
@@ -196,6 +204,7 @@ export const addRow = (state: ReviewState): ReviewState => ({
       offset: state.offset,
       startPage: null,
       flags: [],
+      lines: [],
     },
   ],
 });
@@ -237,7 +246,7 @@ export const mergeResponse = (
             row.title.startsWith(r.source.title),
         );
     let next = kept
-      ? shift(kept, grown)
+      ? { ...shift(kept, grown), lines: row.lines ?? [] }
       : shift(
           fromServerRow(row, i, response.page_offset),
           offset - response.page_offset,
@@ -272,6 +281,7 @@ export const mergeResponse = (
     serverOffset: response.page_offset,
     moved: state.moved,
     removed: state.removed,
+    removedLines: state.removedLines,
   };
 };
 

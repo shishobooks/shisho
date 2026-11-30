@@ -11,6 +11,34 @@ func at(text string, left, top, right float64) Line {
 	return Line{Text: text, Box: Box{Left: left, Top: top, Right: right, Bottom: top + 0.03}}
 }
 
+// texts returns the text of each ordered line.
+func texts(ordered []Ordered) []string {
+	out := make([]string, len(ordered))
+	for i, o := range ordered {
+		out[i] = o.Text
+	}
+	return out
+}
+
+// Each ordered line says which of the given lines it was made from, so a
+// row can be tied to the lines on the page.
+func TestOrderKeepsWhichLinesEachCameFrom(t *testing.T) {
+	t.Parallel()
+	got := Order([]Line{
+		at("CONTENTS", 0.40, 0.05, 0.60),
+		at("Ashes", 0.10, 0.25, 0.30),
+		at("The Storm", 0.10, 0.20, 0.30),
+		at("4", 0.88, 0.20, 0.90),
+		at("  ", 0.10, 0.50, 0.30),
+		at("12", 0.88, 0.25, 0.90),
+	})
+	assert.Equal(t, []Ordered{
+		{Text: "CONTENTS", Lines: []int{0}},
+		{Text: "The Storm 4", Lines: []int{2, 3}},
+		{Text: "Ashes 12", Lines: []int{1, 5}},
+	}, got)
+}
+
 func TestOrder(t *testing.T) {
 	t.Parallel()
 
@@ -332,7 +360,7 @@ func TestOrder(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, tt.want, Order(tt.lines))
+			assert.Equal(t, tt.want, texts(Order(tt.lines)))
 		})
 	}
 }

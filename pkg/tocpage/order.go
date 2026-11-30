@@ -25,6 +25,22 @@ func (b Box) height() float64  { return b.Bottom - b.Top }
 type Line struct {
 	Text string
 	Box  Box
+	// sources are the indexes of the lines given to Order that this one
+	// was made from.
+	sources []int
+}
+
+// Ordered is a line of a page in reading order, and the indexes of the
+// lines given to Order it was made from.
+type Ordered struct {
+	Text  string
+	Lines []int
+}
+
+// join appends b to a, as text after a space and as sources.
+func (a *Line) join(b Line) {
+	a.Text += " " + b.Text
+	a.sources = append(a.sources, b.sources...)
 }
 
 // minGutterWidth is the narrowest strip of empty space that splits a page
@@ -43,14 +59,14 @@ const folioMargin = 0.15
 // only page numbers is joined, line by line, to the column of titles beside
 // it, so each title keeps its number, and lines that sit side by side in one
 // column are joined into one.
-func Order(lines []Line) []string {
+func Order(lines []Line) []Ordered {
 	kept := make([]Line, 0, len(lines))
-	for _, l := range lines {
+	for i, l := range lines {
 		text := strings.Join(strings.Fields(l.Text), " ")
 		if text == "" {
 			continue
 		}
-		kept = append(kept, Line{Text: text, Box: l.Box})
+		kept = append(kept, Line{Text: text, Box: l.Box, sources: []int{i}})
 	}
 	kept = withoutFolios(kept)
 
@@ -77,28 +93,22 @@ func Order(lines []Line) []string {
 	columns = mergeLabelColumns(layout.join(columns))
 
 	sort.SliceStable(spanning, func(i, j int) bool { return spanning[i].Box.centerY() < spanning[j].Box.centerY() })
-	type bandedRow struct {
-		text string
-		band int
-	}
-	var rows []bandedRow
-	for _, column := range columns {
-		for _, row := range joinRows(column) {
-			rows = append(rows, bandedRow{text: row.Text, band: bandOf(row, spanning)})
-		}
-	}
-
 	// Each spanning line closes a band: the column rows above it, column by
 	// column, then the line itself.
-	byBand := make([][]string, len(spanning)+1)
-	for _, row := range rows {
-		byBand[row.band] = append(byBand[row.band], row.text)
+	byBand := make([][]Line, len(spanning)+1)
+	for _, column := range columns {
+		for _, row := range joinRows(column) {
+			band := bandOf(row, spanning)
+			byBand[band] = append(byBand[band], row)
+		}
 	}
-	ordered := make([]string, 0, len(kept))
-	for band, texts := range byBand {
-		ordered = append(ordered, texts...)
+	ordered := make([]Ordered, 0, len(kept))
+	for band, rows := range byBand {
+		for _, row := range rows {
+			ordered = append(ordered, Ordered{Text: row.Text, Lines: row.sources})
+		}
 		if band < len(spanning) {
-			ordered = append(ordered, spanning[band].Text)
+			ordered = append(ordered, Ordered{Text: spanning[band].Text, Lines: spanning[band].sources})
 		}
 	}
 	return ordered
@@ -421,9 +431,10 @@ func (layout numberLayout) join(columns [][]Line) [][]Line {
 			}
 			if target > i {
 				columns[target][row].Text = number.Text + " " + columns[target][row].Text
+				columns[target][row].sources = append(columns[target][row].sources, number.sources...)
 				chaptered[target][row] = true
 			} else {
-				columns[target][row].Text += " " + number.Text
+				columns[target][row].join(number)
 				paged[target][row] = true
 			}
 		}
@@ -456,7 +467,7 @@ func mergeLabelColumns(columns [][]Line) [][]Line {
 		joined := map[int]bool{}
 		for _, l := range right {
 			if r := lineAtHeight(merged, l, joined); r >= 0 {
-				merged[r].Text += " " + l.Text
+				merged[r].join(l)
 				merged[r].Box.Right = math.Max(merged[r].Box.Right, l.Box.Right)
 				joined[r] = true
 				continue
@@ -539,14 +550,16 @@ func joinRows(column []Line) []Line {
 	for _, row := range rows {
 		sort.SliceStable(row, func(i, j int) bool { return row[i].Box.Left < row[j].Box.Left })
 		texts := make([]string, len(row))
+		var sources []int
 		box := row[0].Box
 		for i, l := range row {
 			texts[i] = l.Text
+			sources = append(sources, l.sources...)
 			box.Top = math.Min(box.Top, l.Box.Top)
 			box.Bottom = math.Max(box.Bottom, l.Box.Bottom)
 			box.Right = math.Max(box.Right, l.Box.Right)
 		}
-		joined = append(joined, Line{Text: strings.Join(texts, " "), Box: box})
+		joined = append(joined, Line{Text: strings.Join(texts, " "), Box: box, sources: sources})
 	}
 	return joined
 }

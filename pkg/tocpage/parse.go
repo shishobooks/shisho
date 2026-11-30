@@ -33,6 +33,14 @@ type Row struct {
 	// Unreadable is set when the Printed page is something text recognition
 	// couldn't read as a number, kept as read in PrintedPage.
 	Unreadable bool
+	// Lines are the lines the row was read from.
+	Lines []LineRef
+}
+
+// LineRef is one line given to Order: the index of its page among the pages
+// given to Parse, and its index among that page's lines.
+type LineRef struct {
+	Page, Line int
 }
 
 // unreadable marks, in an ordered line, a scrap that stood where a page
@@ -82,6 +90,9 @@ type parsedLine struct {
 	// with, and the title after it.
 	leading *printedPage
 	rest    string
+	// text and refs are the line as ordered and the lines it was read from.
+	text string
+	refs []LineRef
 	// explicit is set when leader dots or a page prefix mark the page.
 	explicit bool
 }
@@ -89,21 +100,25 @@ type parsedLine struct {
 // Parse turns the ordered lines of consecutive table of contents pages into rows.
 // The pages are parsed as one run, so a title wrapping from one page onto
 // the next is one row.
-func Parse(pages [][]string) []Row {
-	var texts []string
+func Parse(pages [][]Ordered) []Row {
 	var lines []parsedLine
-	for _, page := range pages {
-		for _, text := range page {
-			if line, ok := splitLine(text); ok {
-				texts = append(texts, text)
-				lines = append(lines, line)
+	for p, page := range pages {
+		for _, ordered := range page {
+			line, ok := splitLine(ordered.Text)
+			if !ok {
+				continue
 			}
+			line.text = ordered.Text
+			for _, i := range ordered.Lines {
+				line.refs = append(line.refs, LineRef{Page: p, Line: i})
+			}
+			lines = append(lines, line)
 		}
 	}
 
 	rows := parseTrailing(lines)
-	if pagesLead(texts, lines) {
-		rows = parseLeading(texts)
+	if pagesLead(lines) {
+		rows = parseLeading(lines)
 	}
 
 	var previous *int
@@ -122,13 +137,13 @@ func Parse(pages [][]string) []Row {
 // pagesLead reports whether the pages print each page number before its
 // title, as "2 Rippling Waves": more lines start with a page than end with
 // one.
-func pagesLead(texts []string, lines []parsedLine) bool {
+func pagesLead(lines []parsedLine) bool {
 	leading, trailing := 0, 0
-	for i, line := range lines {
+	for _, line := range lines {
 		switch {
 		case line.page != nil && line.title != "":
 			trailing++
-		case hasLeadingPage(texts[i]):
+		case hasLeadingPage(line.text):
 			leading++
 		}
 	}
@@ -139,40 +154,47 @@ func pagesLead(texts []string, lines []parsedLine) bool {
 // starting with a page starts a row, and the lines after it, up to the next
 // one, continue its title. Lines before the first row, such as the book's
 // title, are left out, except a part heading.
-func parseLeading(texts []string) []Row {
+func parseLeading(lines []parsedLine) []Row {
 	rows := []Row{}
 	var page *printedPage
 	var title []string
+	var refs []LineRef
 	started := false
 	flush := func() {
 		if started {
-			rows = append(rows, newRow(strings.Join(title, " "), page))
+			rows = append(rows, withLines(newRow(strings.Join(title, " "), page), refs))
 		}
 	}
-	for _, text := range texts {
-		if rest, p, ok := leadingPage(text); ok {
+	for _, line := range lines {
+		if rest, p, ok := leadingPage(line.text); ok {
 			flush()
-			page, title, started = p, nil, true
+			page, title, refs, started = p, nil, line.refs, true
 			if rest != "" {
 				title = append(title, rest)
 			}
 			continue
 		}
-		line, _ := splitLine(text)
 		switch {
 		case line.page != nil && line.title != "":
 			// A row printed the other way round stands on its own.
 			flush()
 			started = false
-			rows = append(rows, newRow(line.title, line.page))
+			rows = append(rows, withLines(newRow(line.title, line.page), line.refs))
 		case started:
 			title = append(title, line.title)
+			refs = append(refs, line.refs...)
 		case partHeadingRE.MatchString(line.title):
-			rows = append(rows, newRow(line.title, nil))
+			rows = append(rows, withLines(newRow(line.title, nil), line.refs))
 		}
 	}
 	flush()
 	return rows
+}
+
+// withLines sets the lines a row was read from.
+func withLines(row Row, refs []LineRef) Row {
+	row.Lines = refs
+	return row
 }
 
 // hasLeadingPage reports whether a line starts with a page and goes on to a
@@ -214,8 +236,14 @@ func leadingPage(text string) (string, *printedPage, bool) {
 func parseTrailing(lines []parsedLine) []Row {
 	rows := []Row{}
 	var pending []string
+	var pendingRefs []LineRef
 	title := func(last string) string {
 		return strings.TrimSpace(strings.Join(append(pending, last), " "))
+	}
+	// add makes a row of the pending lines and this one.
+	add := func(row Row, line parsedLine) {
+		rows = append(rows, withLines(row, append(pendingRefs, line.refs...)))
+		pending, pendingRefs = nil, nil
 	}
 	for i, line := range lines {
 		switch {
@@ -223,32 +251,30 @@ func parseTrailing(lines []parsedLine) []Row {
 			// A number on the next line is the page, so a Roman numeral
 			// ending this one is part of the title, as in "WHO AM I".
 			pending = append(pending, line.whole)
+			pendingRefs = append(pendingRefs, line.refs...)
 		case line.page != nil && line.title == "":
 			// A number alone is the page of the line above it, and a stray
 			// one, such as the table of contents page's own number, is left out.
 			if len(pending) > 0 {
-				rows = append(rows, newRow(strings.Join(pending, " "), line.page))
-				pending = nil
+				add(newRow(strings.Join(pending, " "), line.page), line)
 			}
 		case line.page != nil:
-			rows = append(rows, newRow(title(line.title), line.page))
-			pending = nil
+			add(newRow(title(line.title), line.page), line)
 		case partHeadingRE.MatchString(line.title) && !nextIsPageOnly(lines, i):
-			rows = append(rows, newRow(title(line.title), nil))
-			pending = nil
+			add(newRow(title(line.title), nil), line)
 		case line.leading != nil && !nextIsPageOnly(lines, i) && !nextHasPage(lines, i):
 			// A page printed before its title, as on the right of two
 			// columns whose numbers run down the middle. Before a line that
 			// ends with its page, it's a chapter number starting a title
 			// that wraps onto that line.
-			rows = append(rows, newRow(title(line.rest), line.leading))
-			pending = nil
+			add(newRow(title(line.rest), line.leading), line)
 		default:
 			pending = append(pending, line.title)
+			pendingRefs = append(pendingRefs, line.refs...)
 		}
 	}
 	if len(pending) > 0 {
-		rows = append(rows, newRow(strings.Join(pending, " "), nil))
+		rows = append(rows, withLines(newRow(strings.Join(pending, " "), nil), pendingRefs))
 	}
 	return rows
 }

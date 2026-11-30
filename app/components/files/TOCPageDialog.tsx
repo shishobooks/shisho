@@ -283,6 +283,21 @@ const TOCPageDialog = ({
     return waiting < pickLoadsAtOnce(file);
   };
 
+  // How each recognized line shows on the page: in a checked row, in an
+  // unchecked one, or in none; a removed row's lines aren't shown.
+  const lineRows = new Map<string, "checked" | "unchecked">();
+  for (const row of rows) {
+    for (const ref of row.lines) {
+      const key = `${ref.page}:${ref.index}`;
+      if (row.checked || !lineRows.has(key)) {
+        lineRows.set(key, row.checked ? "checked" : "unchecked");
+      }
+    }
+  }
+  const removedLines = new Set(
+    (review?.removedLines ?? []).map((ref) => `${ref.page}:${ref.index}`),
+  );
+
   const pickerOpen = pickerRow !== null;
   const pickerStart = pickerRow !== null ? rows[pickerRow]?.startPage : null;
 
@@ -421,6 +436,13 @@ const TOCPageDialog = ({
                       (alternateUsed.has(p.page)
                         ? p.alternate_lines
                         : p.lines) ?? [];
+                    const shown = lines.flatMap((line, index) => {
+                      const key = `${p.page}:${index}`;
+                      if (removedLines.has(key)) return [];
+                      return [
+                        { line, index, row: lineRows.get(key) ?? "none" },
+                      ];
+                    });
                     return (
                       <div
                         className="relative mx-auto w-fit md:w-full"
@@ -435,17 +457,28 @@ const TOCPageDialog = ({
                             pageThumbnailSize(480),
                           )}
                         />
-                        {lines.map((line, i) => (
+                        {shown.map(({ line, index, row }) => (
                           <span
                             aria-hidden="true"
-                            className="pointer-events-none absolute rounded-sm border border-primary/70 bg-primary/10"
+                            className={cn(
+                              "pointer-events-none absolute rounded-sm border",
+                              row === "checked" &&
+                                "border-primary/80 bg-primary/10",
+                              row === "unchecked" &&
+                                "border-dashed border-muted-foreground/70",
+                              row === "none" &&
+                                "border-dotted border-muted-foreground/50",
+                            )}
+                            data-row={row}
                             data-testid="toc-line-outline"
-                            key={i}
+                            key={index}
                             style={{
-                              left: `${line.box.left * 100}%`,
-                              top: `${line.box.top * 100}%`,
-                              width: `${(line.box.right - line.box.left) * 100}%`,
-                              height: `${(line.box.bottom - line.box.top) * 100}%`,
+                              // A pixel past the line on every side, so the
+                              // outline doesn't sit on the text.
+                              left: `calc(${line.box.left * 100}% - 1px)`,
+                              top: `calc(${line.box.top * 100}% - 1px)`,
+                              width: `calc(${(line.box.right - line.box.left) * 100}% + 2px)`,
+                              height: `calc(${(line.box.bottom - line.box.top) * 100}% + 2px)`,
                             }}
                             title={line.text}
                           />

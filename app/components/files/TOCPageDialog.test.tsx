@@ -65,13 +65,17 @@ const row = (
   start_page: start ?? undefined,
   checked: printed !== null,
   flags: [],
+  lines: [],
   ...extra,
 });
 
 // The table of contents page is page 3 (index 2), so Printed page 1 starts on page 4.
 const FIRST_PAGE_ROWS = [
   row("Part One", null, null, { flags: ["no_page"] }),
-  row("THE STORM", 1, 3, { title_case: "The Storm" }),
+  row("THE STORM", 1, 3, {
+    title_case: "The Storm",
+    lines: [{ page: 2, index: 0 }],
+  }),
   row("Ashes", 10, 12),
   row("Smoke", 20, 22),
 ];
@@ -596,8 +600,9 @@ describe("TOCPageDialog", () => {
     const outlines = screen.getAllByTestId("toc-line-outline");
     expect(outlines).toHaveLength(2);
     expect(outlines[0]).toHaveAttribute("title", "Ashes 10");
-    expect(outlines[0].style.left).toBe("10%");
-    expect(outlines[0].style.width).toBe("50%");
+    // A pixel past the line on every side.
+    expect(outlines[0].style.left).toBe("calc(10% - 1px)");
+    expect(outlines[0].style.width).toBe("calc(50% + 2px)");
   });
 
   it("removes a row", async () => {
@@ -612,5 +617,22 @@ describe("TOCPageDialog", () => {
 
     await user.click(screen.getByRole("button", { name: "Apply" }));
     expect(onApply.mock.calls[0][0]).toHaveLength(3);
+  });
+
+  it("takes a removed row's outline off the page", async () => {
+    const user = createUser();
+    recognizeAtOnce();
+    renderDialog();
+    await readPageThree(user);
+
+    const outline = () => screen.queryAllByTestId("toc-line-outline");
+    expect(outline()).toHaveLength(1);
+    expect(outline()[0]).toHaveAttribute("data-row", "checked");
+
+    await user.click(screen.getByRole("checkbox", { name: "Include row 2" }));
+    expect(outline()[0]).toHaveAttribute("data-row", "unchecked");
+
+    await user.click(screen.getByRole("button", { name: "Remove row 2" }));
+    expect(outline()).toHaveLength(0);
   });
 });

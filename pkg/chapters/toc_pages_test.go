@@ -109,12 +109,21 @@ func TestParseTOCPages_CBZPageWithLines(t *testing.T) {
 	assert.Equal(t, 1, resp.PageOffset, "Printed page 3 lands on the page after the table of contents page")
 	assert.Equal(t, TOCPageOffsetSourceAfterTOCPages, resp.PageOffsetSource)
 	assert.Equal(t, []TOCPageRow{
-		{Title: "Part One", Flags: []TOCPageRowFlag{TOCPageRowFlagNoPage}},
-		{Title: "THE STORM", TitleCase: strPtr("The Storm"), PrintedPage: strPtr("3"), PrintedPageNumber: intPtr(3), StartPage: intPtr(3), Checked: true, Flags: []TOCPageRowFlag{}},
-		{Title: "Ashes", PrintedPage: strPtr("2l"), PrintedPageNumber: intPtr(21), StartPage: intPtr(21), Checked: true, Flags: []TOCPageRowFlag{TOCPageRowFlagCorrectedDigits}},
-		{Title: "Smoke", PrintedPage: strPtr("12"), PrintedPageNumber: intPtr(12), StartPage: intPtr(12), Checked: true, Flags: []TOCPageRowFlag{TOCPageRowFlagGoesBackward}},
-		{Title: "Afterword", PrintedPage: strPtr("xi"), Flags: []TOCPageRowFlag{TOCPageRowFlagRomanNumeral}},
+		{Title: "Part One", Flags: []TOCPageRowFlag{TOCPageRowFlagNoPage}, Lines: lineRefs(2, 1)},
+		{Title: "THE STORM", TitleCase: strPtr("The Storm"), PrintedPage: strPtr("3"), PrintedPageNumber: intPtr(3), StartPage: intPtr(3), Checked: true, Flags: []TOCPageRowFlag{}, Lines: lineRefs(2, 2)},
+		{Title: "Ashes", PrintedPage: strPtr("2l"), PrintedPageNumber: intPtr(21), StartPage: intPtr(21), Checked: true, Flags: []TOCPageRowFlag{TOCPageRowFlagCorrectedDigits}, Lines: lineRefs(2, 3)},
+		{Title: "Smoke", PrintedPage: strPtr("12"), PrintedPageNumber: intPtr(12), StartPage: intPtr(12), Checked: true, Flags: []TOCPageRowFlag{TOCPageRowFlagGoesBackward}, Lines: lineRefs(2, 4)},
+		{Title: "Afterword", PrintedPage: strPtr("xi"), Flags: []TOCPageRowFlag{TOCPageRowFlagRomanNumeral}, Lines: lineRefs(2, 5)},
 	}, resp.Rows)
+}
+
+// lineRefs refers to lines of one File page.
+func lineRefs(page int, indexes ...int) []TOCPageLineRef {
+	refs := make([]TOCPageLineRef, len(indexes))
+	for i, index := range indexes {
+		refs[i] = TOCPageLineRef{Page: page, Index: index}
+	}
+	return refs
 }
 
 // boxed is a request line with its own box.
@@ -145,6 +154,23 @@ func TestParseTOCPages_UnclearPageTakesItsAlternateLines(t *testing.T) {
 	assert.False(t, resp.Pages[0].AlternateUsed)
 }
 
+// Each row names the lines it was read from, by File page and their index
+// in the reading the server kept, so a client can outline them.
+func TestParseTOCPages_RowsNameTheirLines(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	file := seedPagedFile(t, db, models.FileTypeCBZ, 40)
+	e := tocPagesServer(t, db, models.RoleAdmin)
+
+	resp := decodeTOCPages(t, postTOCPages(t, e, file, `{"pages":[`+
+		`{"page":3,"lines":[`+line("CONTENTS", 0.05)+","+line("The Storm 1", 0.1)+","+line("A Title That", 0.9)+`]},`+
+		`{"page":4,"lines":[`+line("Wraps 20", 0.1)+`]}]}`))
+
+	require.Len(t, resp.Rows, 2)
+	assert.Equal(t, lineRefs(3, 1), resp.Rows[0].Lines)
+	assert.Equal(t, append(lineRefs(3, 2), lineRefs(4, 0)...), resp.Rows[1].Lines)
+}
+
 func TestParseTOCPages_UnreadablePage(t *testing.T) {
 	t.Parallel()
 	db := testdb.New(t)
@@ -162,6 +188,7 @@ func TestParseTOCPages_UnreadablePage(t *testing.T) {
 		PrintedPage: strPtr("fF"),
 		Checked:     true,
 		Flags:       []TOCPageRowFlag{TOCPageRowFlagUnreadablePage},
+		Lines:       lineRefs(2, 2, 3),
 	}, resp.Rows[1])
 }
 

@@ -28,6 +28,7 @@ const row = (
   start_page: start ?? undefined,
   checked: printed !== null,
   flags: [],
+  lines: [],
   ...extra,
 });
 

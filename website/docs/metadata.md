@@ -213,7 +213,7 @@ Rows that need a look are flagged rather than left out:
 - **Page unreadable**: a page number text recognition couldn't read as a number. The row keeps what it read; type the page number in before applying.
 - **Past the last page** and **Before the first page**: a row that would start outside the file. **Apply** stays disabled until you fix or uncheck it. A checked row with no start page also keeps **Apply** disabled.
 
-Titles keep their numbering as printed. A title printed entirely in capitals is shown in title case; check **Keep original capitalization** to keep the capitals. Fix a misread title or page number in its row, uncheck a row you might want back, remove one you don't, and use **Add row** for a chapter recognition missed. The page beside the rows outlines each line text recognition read, so a line on the page with no outline is one it missed.
+Titles keep their numbering as printed. A title printed entirely in capitals is shown in title case; check **Keep original capitalization** to keep the capitals. Fix a misread title or page number in its row, uncheck a row you might want back, remove one you don't, and use **Add row** for a chapter recognition missed. The page beside the rows outlines each line text recognition read, so a line on the page with no outline is one it missed. Lines in a checked row have a solid outline, lines in an unchecked row a dashed one, and lines read but left out of every row, such as the page's heading, a dotted one. Removing a row removes its outline.
 
 ### Applying the Rows
 

@@ -4,9 +4,38 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func number(n int) *int { return &n }
+
+// orderedTexts makes ordered lines of text, with no lines behind them.
+func orderedTexts(pages [][]string) [][]Ordered {
+	out := make([][]Ordered, len(pages))
+	for p, page := range pages {
+		out[p] = make([]Ordered, len(page))
+		for i, text := range page {
+			out[p][i] = Ordered{Text: text}
+		}
+	}
+	return out
+}
+
+// Each row says which lines it was read from, across pages too.
+func TestParseKeepsWhichLinesEachRowCameFrom(t *testing.T) {
+	t.Parallel()
+	rows := Parse([][]Ordered{
+		{
+			{Text: "CONTENTS", Lines: []int{0}},
+			{Text: "The Storm 4", Lines: []int{2, 3}},
+			{Text: "A Title That", Lines: []int{1}},
+		},
+		{{Text: "Wraps 12", Lines: []int{0}}},
+	})
+	require.Len(t, rows, 2)
+	assert.Equal(t, []LineRef{{Page: 0, Line: 2}, {Page: 0, Line: 3}}, rows[0].Lines)
+	assert.Equal(t, []LineRef{{Page: 0, Line: 1}, {Page: 1, Line: 0}}, rows[1].Lines)
+}
 
 func TestParse(t *testing.T) {
 	t.Parallel()
@@ -261,7 +290,7 @@ func TestParse(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, tt.want, Parse(tt.pages))
+			assert.Equal(t, tt.want, Parse(orderedTexts(tt.pages)))
 		})
 	}
 }

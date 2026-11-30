@@ -6,14 +6,14 @@ package tocpage
 // recognition reads some layouts better one way and others another, so a
 // client can read a page a second way when the first isn't clear. A tie
 // keeps the earlier reading.
-func Pick(candidates [][]string) (int, bool) {
+func Pick(candidates [][]Ordered) (int, bool) {
 	best, bestScore := 0, 0.0
 	for i, lines := range candidates {
-		if s := score(Parse([][]string{lines})); i == 0 || s > bestScore {
+		if s := score(Parse([][]Ordered{lines})); i == 0 || s > bestScore {
 			best, bestScore = i, s
 		}
 	}
-	return best, isClear(Parse([][]string{candidates[best]}))
+	return best, isClear(Parse([][]Ordered{candidates[best]}))
 }
 
 // score counts the longest run of page numbers that count up, less each of

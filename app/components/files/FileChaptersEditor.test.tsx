@@ -1021,6 +1021,47 @@ describe("FileChaptersEditor - uncovered pages banner", () => {
     ).not.toBeInTheDocument();
     expect(screen.queryByText("Click to add chapter")).not.toBeInTheDocument();
   });
+
+  it("warns about pages before the first chapter while editing", async () => {
+    const user = createUser();
+    renderWithProviders(
+      <FileChaptersEditor
+        canEdit
+        file={mockPdfFile}
+        isEditing
+        onEditingChange={vi.fn()}
+      />,
+    );
+
+    await user.click(
+      await screen.findByRole("button", {
+        name: /Pages 1-3 not in any chapter/,
+      }),
+    );
+    expect(
+      screen.getAllByRole("button", { name: "Delete chapter" }),
+    ).toHaveLength(2);
+    expect(
+      screen.queryByRole("button", { name: /not in any chapter/ }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("says there are no chapters once every one is deleted while editing", async () => {
+    const user = createUser();
+    renderWithProviders(
+      <FileChaptersEditor
+        canEdit
+        file={mockPdfFile}
+        isEditing
+        onEditingChange={vi.fn()}
+      />,
+    );
+
+    await user.click(
+      await screen.findByRole("button", { name: "Delete chapter" }),
+    );
+    expect(screen.getByText("No chapters")).toBeInTheDocument();
+  });
 });
 
 describe("FileChaptersEditor - EPUB heading left without chapters", () => {

@@ -58,13 +58,15 @@ func (h *handler) parseTOCPages(c echo.Context) error {
 
 func buildTOCPagesResponse(pages []TOCPageInput) ParseTOCPagesResponse {
 	results := make([]TOCPageResult, 0, len(pages))
-	var ordered [][]string
+	var ordered [][]tocpage.Ordered
+	// The File page of each page in ordered, which skips unread pages.
+	var orderedPages []int
 	for _, page := range pages {
 		if page.Lines == nil {
 			results = append(results, TOCPageResult{Page: *page.Page, Source: TOCPageSourceNeedsRecognition})
 			continue
 		}
-		readings := [][]string{tocpage.Order(toLines(page.Lines))}
+		readings := [][]tocpage.Ordered{tocpage.Order(toLines(page.Lines))}
 		if page.AlternateLines != nil {
 			readings = append(readings, tocpage.Order(toLines(page.AlternateLines)))
 		}
@@ -76,13 +78,18 @@ func buildTOCPagesResponse(pages []TOCPageInput) ParseTOCPagesResponse {
 			AlternateUsed: best == 1,
 		})
 		ordered = append(ordered, readings[best])
+		orderedPages = append(orderedPages, *page.Page)
 	}
 
 	parsed := tocpage.Parse(ordered)
 	offset := tocpage.StartingOffset(parsed, *pages[len(pages)-1].Page)
 	rows := make([]TOCPageRow, 0, len(parsed))
 	for _, p := range parsed {
-		rows = append(rows, buildTOCPageRow(p, offset))
+		row := buildTOCPageRow(p, offset)
+		for _, ref := range p.Lines {
+			row.Lines = append(row.Lines, TOCPageLineRef{Page: orderedPages[ref.Page], Index: ref.Line})
+		}
+		rows = append(rows, row)
 	}
 
 	return ParseTOCPagesResponse{
@@ -112,6 +119,7 @@ func buildTOCPageRow(p tocpage.Row, offset int) TOCPageRow {
 		PrintedPageNumber: p.Number,
 		Checked:           p.Number != nil || p.Unreadable,
 		Flags:             []TOCPageRowFlag{},
+		Lines:             []TOCPageLineRef{},
 	}
 	if p.TitleCase != "" {
 		row.TitleCase = &p.TitleCase

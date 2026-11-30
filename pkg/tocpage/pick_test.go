@@ -26,7 +26,11 @@ func TestPick(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			got, isClear := Pick(tt.candidates)
+			candidates := make([][]Ordered, len(tt.candidates))
+			for i, c := range tt.candidates {
+				candidates[i] = orderedTexts([][]string{c})[0]
+			}
+			got, isClear := Pick(candidates)
 			assert.Equal(t, tt.want, got)
 			assert.Equal(t, tt.wantClear, isClear)
 		})
