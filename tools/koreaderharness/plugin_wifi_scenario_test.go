@@ -192,6 +192,8 @@ func TestPluginSyncNowConnectsWithoutAsking(t *testing.T) {
 		assert.Contains(t, tapped.Shown, "Synced with Shisho.", "shown: %v", tapped.Shown)
 		assert.False(t, tapped.Plugin.SyncedOffline, "the sync waits until Wi-Fi reaches the internet")
 		assert.True(t, tapped.Plugin.WifiLeftOn)
+		assert.True(t, tapped.Plugin.WifiWasOn,
+			"Wi-Fi left on is noted as on, so Restore Wi-Fi connection on resume brings it back after sleep")
 		assert.Len(t, s.pluginSessions(), 1)
 	}
 }

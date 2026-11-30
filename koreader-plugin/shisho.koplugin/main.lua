@@ -822,8 +822,9 @@ request already waiting, such as a second Sync now, runs once. Wi-Fi a sync
 while away turned
 on goes off again once everything waiting has run (Wifi.turnsOffAfter).
 KOReader's note of whether Wi-Fi was on is put back as it was after every
-connection the plugin made, including one that failed, so Restore Wi-Fi
-connection on resume keeps doing what it did.
+connection the plugin made and turned off, or that failed, so Restore Wi-Fi
+connection on resume keeps doing what it did. Wi-Fi left on stays noted as
+on, as KOReader notes it.
 ]]
 function Shisho:goOnline(context, callback, key)
     local current = self.attempt
@@ -898,9 +899,9 @@ end
 
 --[[--
 settleAttempt ends attempt: once connected, it runs what's waiting, then
-turns Wi-Fi off when it should, and puts back KOReader's note of whether
-Wi-Fi was on, for a connection the plugin made (owned). Failed, it puts the
-note back. It runs once.
+turns off Wi-Fi the plugin turned on (owned) when it should, putting back
+KOReader's note of whether Wi-Fi was on. Failed, it puts the note back. It
+runs once.
 ]]
 function Shisho:settleAttempt(attempt, connected, owned)
     if attempt.settled then return end
@@ -922,14 +923,12 @@ function Shisho:settleAttempt(attempt, connected, owned)
         local ok, err = pcall(callback)
         if not ok then logger.warn("Shisho: running once online failed:", err) end
     end
-    if owned then
-        -- A Kobo can't sleep with Wi-Fi on, and someone who keeps Wi-Fi off
-        -- doesn't want it left on.
-        if away and Wifi.turnsOffAfter{ owned = owned, radio_was_on = attempt.radio_was_on, tapped = attempt.tapped } then
-            self:turnWifiOff(attempt.was_on)
-        else
-            self:restoreWifiWasOn(attempt.was_on)
-        end
+    -- A Kobo can't sleep with Wi-Fi on, and someone who keeps Wi-Fi off
+    -- doesn't want it left on. Wi-Fi left on keeps KOReader's note that it's
+    -- on, as KOReader's own turn-on sets it, so Restore Wi-Fi connection on
+    -- resume brings it back after sleep.
+    if owned and away and Wifi.turnsOffAfter{ owned = owned, radio_was_on = attempt.radio_was_on, tapped = attempt.tapped } then
+        self:turnWifiOff(attempt.was_on)
     end
     if away then self:markBackground() end
 end
