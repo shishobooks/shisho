@@ -16,6 +16,7 @@ import (
 	"github.com/shishobooks/shisho/pkg/errcodes"
 	"github.com/shishobooks/shisho/pkg/models"
 	"github.com/shishobooks/shisho/pkg/testutils/testdb"
+	"github.com/shishobooks/shisho/pkg/tocpage"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/uptrace/bun"
@@ -105,7 +106,7 @@ func TestParseTOCPages_CBZPageWithLines(t *testing.T) {
 
 	resp := decodeTOCPages(t, rec)
 	assert.Equal(t, []TOCPageResult{{Page: 2, Source: TOCPageSourceClient, Unclear: true}}, resp.Pages, "a page number goes backward")
-	assert.Equal(t, 0, resp.PageOffset, "Printed page 3 lands on the page after the table of contents page")
+	assert.Equal(t, 1, resp.PageOffset, "Printed page 3 lands on the page after the table of contents page")
 	assert.Equal(t, TOCPageOffsetSourceAfterTOCPages, resp.PageOffsetSource)
 	assert.Equal(t, []TOCPageRow{
 		{Title: "Part One", Flags: []TOCPageRowFlag{TOCPageRowFlagNoPage}},
@@ -135,12 +136,13 @@ func TestParseTOCPages_UnclearPageTakesItsAlternateLines(t *testing.T) {
 	assert.Equal(t, []TOCPageResult{{Page: 2, Source: TOCPageSourceClient, Unclear: true}}, resp.Pages)
 
 	resp = decodeTOCPages(t, postTOCPages(t, e, file, `{"pages":[{"page":2,"lines":`+unclear+`,"alternate_lines":`+clearLines+`}]}`))
-	assert.Equal(t, []TOCPageResult{{Page: 2, Source: TOCPageSourceClient}}, resp.Pages, "a page read twice isn't asked for again")
+	assert.Equal(t, []TOCPageResult{{Page: 2, Source: TOCPageSourceClient, AlternateUsed: true}}, resp.Pages, "a page read twice isn't asked for again")
 	require.Len(t, resp.Rows, 3)
 	assert.Equal(t, "Smoke", resp.Rows[2].Title)
 
 	resp = decodeTOCPages(t, postTOCPages(t, e, file, `{"pages":[{"page":2,"lines":`+clearLines+`,"alternate_lines":`+unclear+`}]}`))
 	require.Len(t, resp.Rows, 3, "the better reading wins whichever way round")
+	assert.False(t, resp.Pages[0].AlternateUsed)
 }
 
 func TestParseTOCPages_UnreadablePage(t *testing.T) {
@@ -183,7 +185,7 @@ func TestParseTOCPages_NothingRecognized(t *testing.T) {
 	resp := decodeTOCPages(t, postTOCPages(t, e, file, `{"pages":[{"page":4,"lines":[]}]}`))
 	assert.Equal(t, []TOCPageResult{{Page: 4, Source: TOCPageSourceClient, Unclear: true}}, resp.Pages, "a page with no rows is worth reading another way")
 	assert.Equal(t, []TOCPageRow{}, resp.Rows)
-	assert.Equal(t, 4, resp.PageOffset, "a row typed as Printed page 1 lands after the table of contents page")
+	assert.Equal(t, 5, resp.PageOffset, "a row typed as Printed page 1 lands after the table of contents page")
 }
 
 func TestParseTOCPages_SeveralPages(t *testing.T) {
@@ -200,7 +202,7 @@ func TestParseTOCPages_SeveralPages(t *testing.T) {
 		{Page: 3, Source: TOCPageSourceClient, Unclear: true},
 		{Page: 4, Source: TOCPageSourceClient, Unclear: true},
 	}, resp.Pages)
-	assert.Equal(t, 4, resp.PageOffset, "Printed page 1 lands on the page after the last table of contents page")
+	assert.Equal(t, 5, resp.PageOffset, "Printed page 1 lands on the page after the last table of contents page")
 	require.Len(t, resp.Rows, 2)
 	assert.Equal(t, intPtr(5), resp.Rows[0].StartPage)
 	assert.Equal(t, "A Title That Wraps Onto the Next One", resp.Rows[1].Title)
@@ -262,6 +264,15 @@ func TestParseTOCPages_RefusesAUserWithoutAccessToTheLibrary(t *testing.T) {
 
 	rec := postTOCPages(t, e, file, `{"pages":[{"page":2,"lines":[]}]}`)
 	assert.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
+}
+
+// The Page offset counts in the pages a user sees: with none, Printed page
+// 5 starts on the File's fifth page, which is page 4 counting from 0.
+func TestBuildTOCPageRow_OffsetCountsInShownPages(t *testing.T) {
+	t.Parallel()
+	five := 5
+	row := buildTOCPageRow(tocpage.Row{Title: "Ashes", PrintedPage: "5", Number: &five}, 0)
+	assert.Equal(t, intPtr(4), row.StartPage)
 }
 
 func TestParseTOCPages_LoadFailureIs500(t *testing.T) {

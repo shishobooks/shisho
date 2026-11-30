@@ -70,9 +70,10 @@ func buildTOCPagesResponse(pages []TOCPageInput) ParseTOCPagesResponse {
 		}
 		best, isClear := tocpage.Pick(readings)
 		results = append(results, TOCPageResult{
-			Page:    *page.Page,
-			Source:  TOCPageSourceClient,
-			Unclear: !isClear && page.AlternateLines == nil,
+			Page:          *page.Page,
+			Source:        TOCPageSourceClient,
+			Unclear:       !isClear && page.AlternateLines == nil,
+			AlternateUsed: best == 1,
 		})
 		ordered = append(ordered, readings[best])
 	}
@@ -119,7 +120,8 @@ func buildTOCPageRow(p tocpage.Row, offset int) TOCPageRow {
 		row.PrintedPage = &p.PrintedPage
 	}
 	if p.Number != nil {
-		if start := *p.Number + offset; start >= 0 {
+		// The offset counts in shown pages, which start at 1.
+		if start := *p.Number + offset - 1; start >= 0 {
 			row.StartPage = &start
 		}
 	}

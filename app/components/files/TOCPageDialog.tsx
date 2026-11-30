@@ -1,5 +1,5 @@
 import equal from "fast-deep-equal";
-import { Loader2, Minus, Plus } from "lucide-react";
+import { Loader2, Minus, Plus, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import PagePicker from "@/components/files/PagePicker";
@@ -50,6 +50,7 @@ import {
   mergeResponse,
   moveAll,
   pickStartPage,
+  removeRow,
   rowFlags,
   rowProblem,
   startsInFile,
@@ -128,6 +129,10 @@ const TOCPageDialog = ({
   const [status, setStatus] = useState<RecognitionStatus | null>(null);
   const [readingPage, setReadingPage] = useState<number | null>(null);
   const [pages, setPages] = useState<TOCPageInput[]>([]);
+  // Which reading of each page the server kept, for its outlines.
+  const [alternateUsed, setAlternateUsed] = useState<Set<number>>(
+    () => new Set(),
+  );
   const [review, setReview] = useState<ReviewState | null>(null);
   const [initialReview, setInitialReview] = useState<ReviewState | null>(null);
   const [note, setNote] = useState<Note | null>(null);
@@ -151,6 +156,7 @@ const TOCPageDialog = ({
     setStatus(null);
     setReadingPage(null);
     setPages([]);
+    setAlternateUsed(new Set());
     setReview(null);
     setInitialReview(null);
     setNote(null);
@@ -192,6 +198,11 @@ const TOCPageDialog = ({
           if (run.current !== id) return;
         }
         setPages(read);
+        setAlternateUsed(
+          new Set(
+            response.pages.filter((p) => p.alternate_used).map((p) => p.page),
+          ),
+        );
         if (before.length === 0) {
           const state = fromResponse(response);
           setReview(state);
@@ -282,7 +293,7 @@ const TOCPageDialog = ({
         onOpenChange={onOpenChange}
         open={open}
       >
-        <DialogContent className="max-w-5xl overflow-x-hidden">
+        <DialogContent className="max-w-6xl overflow-x-hidden">
           <DialogHeader>
             <DialogTitle>Chapters from a table of contents page</DialogTitle>
             <DialogDescription>
@@ -294,7 +305,13 @@ const TOCPageDialog = ({
             </DialogDescription>
           </DialogHeader>
 
-          <DialogBody>
+          {/* On a wide screen the page and the rows scroll apart, so the page
+              stays in view down a long list. */}
+          <DialogBody
+            className={cn(
+              stage === "review" && "md:flex md:flex-col md:overflow-hidden",
+            )}
+          >
             {stage === "pick" && (
               <div className="space-y-3">
                 <div className="grid grid-cols-[repeat(auto-fill,minmax(96px,1fr))] gap-3">
@@ -392,19 +409,53 @@ const TOCPageDialog = ({
             )}
 
             {stage === "review" && review && (
-              <div className="grid gap-4 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-                <div className="space-y-2">
-                  {pages.map(({ page }) => (
-                    <img
-                      alt={`Table of contents page ${(page + 1).toLocaleString()}`}
-                      className="max-h-64 w-full rounded border border-border bg-muted object-contain md:max-h-none"
-                      key={page}
-                      src={filePageUrl(file, page, pageThumbnailSize(480))}
-                    />
-                  ))}
+              <div className="grid gap-4 md:min-h-0 md:flex-1 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] md:grid-rows-[minmax(0,1fr)]">
+                <div className="space-y-2 md:overflow-y-auto md:pr-1">
+                  {pages.some((p) => (p.lines ?? []).length > 0) && (
+                    <p className="text-xs text-muted-foreground">
+                      Outlines show the lines text recognition read.
+                    </p>
+                  )}
+                  {pages.map((p) => {
+                    const lines =
+                      (alternateUsed.has(p.page)
+                        ? p.alternate_lines
+                        : p.lines) ?? [];
+                    return (
+                      <div
+                        className="relative mx-auto w-fit md:w-full"
+                        key={p.page}
+                      >
+                        <img
+                          alt={`Table of contents page ${(p.page + 1).toLocaleString()}`}
+                          className="block h-auto max-h-64 w-auto rounded bg-muted ring-1 ring-border md:max-h-none md:w-full"
+                          src={filePageUrl(
+                            file,
+                            p.page,
+                            pageThumbnailSize(480),
+                          )}
+                        />
+                        {lines.map((line, i) => (
+                          <span
+                            aria-hidden="true"
+                            className="pointer-events-none absolute rounded-sm border border-primary/70 bg-primary/10"
+                            data-testid="toc-line-outline"
+                            key={i}
+                            style={{
+                              left: `${line.box.left * 100}%`,
+                              top: `${line.box.top * 100}%`,
+                              width: `${(line.box.right - line.box.left) * 100}%`,
+                              height: `${(line.box.bottom - line.box.top) * 100}%`,
+                            }}
+                            title={line.text}
+                          />
+                        ))}
+                      </div>
+                    );
+                  })}
                 </div>
 
-                <div className="min-w-0 space-y-3">
+                <div className="min-w-0 space-y-3 md:overflow-y-auto md:pr-1">
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
                     <div
                       aria-labelledby="toc-offset-label"
@@ -610,6 +661,18 @@ const TOCPageDialog = ({
                                 p. {(row.startPage + 1).toLocaleString()}
                               </span>
                             )}
+                          </Button>
+                          <Button
+                            aria-label={`Remove row ${n}`}
+                            className="mt-1 shrink-0 text-muted-foreground"
+                            onClick={() => change((s) => removeRow(s, index))}
+                            size="icon-sm"
+                            variant="ghost"
+                          >
+                            <Trash2
+                              aria-hidden="true"
+                              className="h-3.5 w-3.5"
+                            />
                           </Button>
                         </li>
                       );

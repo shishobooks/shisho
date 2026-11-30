@@ -279,19 +279,19 @@ func TestStartingOffset(t *testing.T) {
 			name:        "the first numbered row lands right after the table of contents page",
 			rows:        []Row{{Title: "Part One", NoPage: true}, {Title: "Foreword", Roman: true}, {Title: "The Storm", Number: number(1)}, {Title: "Ashes", Number: number(12)}},
 			lastTOCPage: 4,
-			want:        4,
+			want:        5,
 		},
 		{
 			name:        "front matter counted in the printed pages",
 			rows:        []Row{{Title: "The Storm", Number: number(9)}},
 			lastTOCPage: 2,
-			want:        -6,
+			want:        -5,
 		},
 		{
 			name:        "no numbered rows",
 			rows:        []Row{},
 			lastTOCPage: 2,
-			want:        2,
+			want:        3,
 		},
 	}
 

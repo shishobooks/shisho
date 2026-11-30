@@ -93,6 +93,7 @@ const mockRoute = () =>
               page: p.page,
               source: "client",
               unclear: firstReadUnclear && !p.alternate_lines,
+              alternate_used: !!p.alternate_lines,
             })),
             // Each table of contents page added moves the offset on by a page.
             rows:
@@ -110,7 +111,7 @@ const mockRoute = () =>
                 : payload.pages[0].lines?.length
                   ? FIRST_PAGE_ROWS
                   : [],
-            page_offset: 1 + payload.pages.length,
+            page_offset: 2 + payload.pages.length,
             page_offset_source: "after_toc_pages",
           };
           return response;
@@ -242,18 +243,18 @@ describe("TOCPageDialog", () => {
     renderDialog();
     await readPageThree(user);
 
-    expect(offset()).toBe("2");
+    expect(offset()).toBe("3");
     await user.click(
       screen.getByRole("button", { name: "Move every row forward a page" }),
     );
 
-    expect(offset()).toBe("3");
+    expect(offset()).toBe("4");
     expect(startLabel(2)).toBe("Row 2 starts on page 5. Pick another");
     expect(startLabel(4)).toBe("Row 4 starts on page 24. Pick another");
 
     const input = screen.getByLabelText("Page offset in pages");
     await user.clear(input);
-    await user.type(input, "6");
+    await user.type(input, "7");
     expect(startLabel(2)).toBe("Row 2 starts on page 8. Pick another");
   });
 
@@ -267,7 +268,7 @@ describe("TOCPageDialog", () => {
     await user.click(screen.getByRole("button", { name: "Next page" }));
     await user.click(screen.getByRole("button", { name: "Select Page 5" }));
 
-    expect(offset()).toBe("3");
+    expect(offset()).toBe("4");
     expect(startLabel(2)).toBe("Row 2 starts on page 5. Pick another");
     expect(startLabel(3)).toBe("Row 3 starts on page 14. Pick another");
     expect(startLabel(4)).toBe("Row 4 starts on page 24. Pick another");
@@ -276,7 +277,7 @@ describe("TOCPageDialog", () => {
     await user.click(screen.getByRole("button", { name: "Next page" }));
     await user.click(screen.getByRole("button", { name: "Select Page 15" }));
 
-    expect(offset()).toBe("3");
+    expect(offset()).toBe("4");
     expect(startLabel(2)).toBe("Row 2 starts on page 5. Pick another");
     expect(startLabel(3)).toBe("Row 3 starts on page 15. Pick another");
     expect(startLabel(4)).toBe("Row 4 starts on page 25. Pick another");
@@ -356,7 +357,7 @@ describe("TOCPageDialog", () => {
     expect(titleOf(3)).toBe("Ash");
     expect(titleOf(5)).toBe("Embers");
     // The second table of contents page moves every row on a page, kept rows too.
-    expect(offset()).toBe("3");
+    expect(offset()).toBe("4");
     expect(startLabel(2)).toBe("Row 2 starts on page 5. Pick another");
     expect(startLabel(5)).toBe("Row 5 starts on page 34. Pick another");
     expect(
@@ -563,5 +564,53 @@ describe("TOCPageDialog", () => {
       lines: LINES,
       alternate_lines: SPARSE,
     });
+  });
+
+  it("outlines the lines recognition read on the page", async () => {
+    const user = createUser();
+    const SPARSE: TOCPageLine[] = [
+      {
+        text: "Ashes 10",
+        box: { left: 0.1, top: 0.2, right: 0.6, bottom: 0.25 },
+      },
+      {
+        text: "Smoke 20",
+        box: { left: 0.1, top: 0.3, right: 0.5, bottom: 0.35 },
+      },
+    ];
+    recognition.recognizePage.mockImplementation(
+      async (
+        _url: string,
+        onStatus: (s: RecognitionStatus) => void,
+        layout?: string,
+      ) => {
+        onStatus("reading");
+        return layout === "sparse" ? SPARSE : LINES;
+      },
+    );
+    firstReadUnclear = true;
+    renderDialog();
+    await readPageThree(user);
+
+    // The server kept the second reading, so its lines are outlined.
+    const outlines = screen.getAllByTestId("toc-line-outline");
+    expect(outlines).toHaveLength(2);
+    expect(outlines[0]).toHaveAttribute("title", "Ashes 10");
+    expect(outlines[0].style.left).toBe("10%");
+    expect(outlines[0].style.width).toBe("50%");
+  });
+
+  it("removes a row", async () => {
+    const user = createUser();
+    recognizeAtOnce();
+    const { onApply } = renderDialog();
+    await readPageThree(user);
+
+    await user.click(screen.getByRole("button", { name: "Remove row 1" }));
+    expect(titleOf(1)).toBe("The Storm");
+    expect(screen.queryByLabelText("Title of row 4")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+    expect(onApply.mock.calls[0][0]).toHaveLength(3);
   });
 });

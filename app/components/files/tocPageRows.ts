@@ -12,7 +12,8 @@ import {
  * every move after that happens here.
  *
  * A row with a Printed page starts on its Printed page plus its own Page
- * offset. Every row's offset starts as the dialog's, and picking a start
+ * offset, counted in the page numbers a user sees, which start at 1; start
+ * pages here count from 0, so that's one less. Every row's offset starts as the dialog's, and picking a start
  * page for a later row moves that row's offset and the offsets after it,
  * for an unnumbered insert partway through the book.
  */
@@ -43,6 +44,8 @@ export interface ReviewState {
   serverOffset: number;
   /** Whether the user has moved rows, so their start pages are theirs. */
   moved: boolean;
+  /** The server rows the user removed, so Add next page leaves them out. */
+  removed: NonNullable<ReviewRow["source"]>[];
 }
 
 /** Why a checked row can't be applied, or null when it can. */
@@ -68,7 +71,7 @@ const fromServerRow = (
     printedPage:
       number !== null ? String(number) : (row.printed_page ?? "").trim(),
     offset,
-    startPage: row.start_page ?? (number !== null ? number + offset : null),
+    startPage: row.start_page ?? (number !== null ? number + offset - 1 : null),
     flags: row.flags,
     source: { index, title: row.title, printedPage: row.printed_page },
   };
@@ -81,6 +84,7 @@ export const fromResponse = (response: ParseTOCPagesResponse): ReviewState => ({
   offset: response.page_offset,
   serverOffset: response.page_offset,
   moved: false,
+  removed: [],
 });
 
 const shift = (row: ReviewRow, by: number): ReviewRow => ({
@@ -118,7 +122,7 @@ export const pickStartPage = (
       ...row,
       placed: true,
       startPage: page,
-      offset: number === null ? row.offset : page - number,
+      offset: number === null ? row.offset : page - number + 1,
     };
     return { ...state, moved: true, rows };
   }
@@ -153,7 +157,7 @@ export const editPrintedPage = (
     ...row,
     printedPage,
     flags: [],
-    startPage: number === null ? null : number + row.offset,
+    startPage: number === null ? null : number + row.offset - 1,
   };
   return { ...state, rows };
 };
@@ -167,6 +171,16 @@ export const updateRow = (
   const rows = [...state.rows];
   rows[index] = { ...rows[index], ...changes };
   return { ...state, rows };
+};
+
+/** Removes row `index`, such as a heading read as a chapter. */
+export const removeRow = (state: ReviewState, index: number): ReviewState => {
+  const { source } = state.rows[index];
+  return {
+    ...state,
+    rows: state.rows.filter((_, i) => i !== index),
+    removed: source ? [...state.removed, source] : state.removed,
+  };
 };
 
 /** Adds an empty, checked row at the end, for one recognition missed. */
@@ -201,7 +215,13 @@ export const mergeResponse = (
 ): ReviewState => {
   const grown = state.moved ? 0 : response.page_offset - state.serverOffset;
   let offset = state.offset + grown;
-  const rows = response.rows.map((row, i) => {
+  const sameSource =
+    (row: TOCPageRow, i: number) => (source?: ReviewRow["source"]) =>
+      source?.index === i &&
+      source.title === row.title &&
+      source.printedPage === row.printed_page;
+  const rows = response.rows.flatMap((row, i) => {
+    if (state.removed.some(sameSource(row, i))) return [];
     const kept = state.rows.find(
       (r) =>
         r.source?.index === i &&
@@ -241,7 +261,7 @@ export const mergeResponse = (
       };
     }
     offset = next.offset;
-    return next;
+    return [next];
   });
   return {
     rows: [
@@ -251,6 +271,7 @@ export const mergeResponse = (
     offset: state.offset + grown,
     serverOffset: response.page_offset,
     moved: state.moved,
+    removed: state.removed,
   };
 };
 

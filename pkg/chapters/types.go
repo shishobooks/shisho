@@ -94,10 +94,13 @@ const (
 // Unclear is set when a page read once parses into too few rows, rows out
 // of order, or a page that couldn't be read, so a client that can read it
 // another way should send that reading as its alternate lines.
+// AlternateUsed is set when the rows come from the alternate lines, so a
+// client showing what was read shows those.
 type TOCPageResult struct {
-	Page    int           `json:"page"`
-	Source  TOCPageSource `json:"source"`
-	Unclear bool          `json:"unclear"`
+	Page          int           `json:"page"`
+	Source        TOCPageSource `json:"source"`
+	Unclear       bool          `json:"unclear"`
+	AlternateUsed bool          `json:"alternate_used"`
 }
 
 // TOCPageRow is one chapter row parsed from the table of contents pages.

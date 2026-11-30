@@ -9,6 +9,7 @@ import {
   mergeResponse,
   moveAll,
   pickStartPage,
+  removeRow,
   rowFlags,
   rowProblem,
   toChapters,
@@ -30,8 +31,8 @@ const row = (
   ...extra,
 });
 
-const response = (rows: TOCPageRow[], offset = 2): ParseTOCPagesResponse => ({
-  pages: [{ page: 1, source: "client", unclear: false }],
+const response = (rows: TOCPageRow[], offset = 3): ParseTOCPagesResponse => ({
+  pages: [{ page: 1, source: "client", unclear: false, alternate_used: false }],
   rows,
   page_offset: offset,
   page_offset_source: "after_toc_pages",
@@ -50,19 +51,19 @@ describe("tocPageRows", () => {
 
   it("moves every row with the offset control", () => {
     const state = moveAll(fromResponse(base), 3);
-    expect(state.offset).toBe(5);
+    expect(state.offset).toBe(6);
     expect(starts(state)).toEqual([null, 6, 15, 25]);
   });
 
   it("moves every row by the same amount from the first checked row", () => {
     const state = pickStartPage(fromResponse(base), 1, 5);
-    expect(state.offset).toBe(4);
+    expect(state.offset).toBe(5);
     expect(starts(state)).toEqual([null, 5, 14, 24]);
   });
 
   it("moves a later row and every row after it", () => {
     const state = pickStartPage(fromResponse(base), 2, 16);
-    expect(state.offset).toBe(2);
+    expect(state.offset).toBe(3);
     expect(starts(state)).toEqual([null, 3, 16, 26]);
     // A Printed page edited after the move keeps that row's own offset.
     expect(editPrintedPage(state, 3, "21").rows[3].startPage).toBe(27);
@@ -127,7 +128,7 @@ describe("tocPageRows", () => {
       row("Smoke and Fire", 20, 23),
       row("Embers", 30, 33),
     ],
-    3,
+    4,
   );
 
   it("follows the server's offset on the next page until rows are moved", () => {
@@ -147,7 +148,7 @@ describe("tocPageRows", () => {
       "Embers",
       "",
     ]);
-    expect(merged.offset).toBe(3);
+    expect(merged.offset).toBe(4);
     expect(starts(merged)).toEqual([null, 4, 13, 23, 33, null]);
   });
 
@@ -158,7 +159,7 @@ describe("tocPageRows", () => {
     state = pickStartPage(state, 2, 15);
 
     const merged = mergeResponse(state, twoPages);
-    expect(merged.offset).toBe(3);
+    expect(merged.offset).toBe(4);
     // Rows the user placed stay put, and the new page's rows continue from
     // the row before them.
     expect(starts(merged)).toEqual([null, 4, 15, 25, 35]);
@@ -183,7 +184,7 @@ describe("tocPageRows", () => {
       state,
       response(
         [row("The Storm", 1, 4), row("A Very Long Title That Wraps", 20, 23)],
-        3,
+        4,
       ),
     );
     expect(merged.rows[1].title).toBe("A Very Long Title");
@@ -208,5 +209,38 @@ describe("tocPageRows", () => {
     expect(rowFlags(state.rows)[3]).toEqual([]);
     // Flags that describe the page as read stay with their rows.
     expect(rowFlags(state.rows)[0]).toEqual(["no_page"]);
+  });
+
+  it("counts the offset in the pages a user sees", () => {
+    const state = fromResponse(response([row("Ashes", 5, null)], 0));
+    // Printed page 5 with no offset is the File's fifth page.
+    expect(state.rows[0].startPage).toBe(4);
+    expect(editPrintedPage(state, 0, "7").rows[0].startPage).toBe(6);
+    // Picking the File's tenth page (index 9) for Printed page 5 is an
+    // offset of 5.
+    expect(pickStartPage(state, 0, 9).rows[0].offset).toBe(5);
+  });
+
+  it("removes a row, and keeps it removed when the next page is added", () => {
+    let state = fromResponse(base);
+    state = addRow(state);
+    state = removeRow(state, 3);
+    state = removeRow(state, 3);
+    expect(state.rows.map((r) => r.title)).toEqual([
+      "Part One",
+      "The Storm",
+      "Ashes",
+    ]);
+
+    const merged = mergeResponse(
+      state,
+      response([...base.rows, row("Embers", 30, 33)], 4),
+    );
+    expect(merged.rows.map((r) => r.title)).toEqual([
+      "Part One",
+      "The Storm",
+      "Ashes",
+      "Embers",
+    ]);
   });
 });
