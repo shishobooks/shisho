@@ -1496,8 +1496,12 @@ function Shisho:pullOpenBook(interactive)
     end
     local remote = Positions.newest(candidates)
     here.at = Positions.localInstant(self.journal:lastPositionAt(document), self.last_page_turn)
-    -- Pages turned since a check on waking or opening began win.
-    here.moved = not interactive and self.check_turns ~= nil and (self.page_turns or 0) > self.check_turns
+    -- A check on waking or opening weighs the other place against where the
+    -- reader was as it began, and pages turned since make it ask, not jump.
+    if not interactive and self.check_turns ~= nil then
+        here.at = self.check_at
+        here.moved = (self.page_turns or 0) > self.check_turns
+    end
     -- A question still asking from an earlier check, as before the device
     -- slept, is out of date now, whatever this one finds.
     closePlaceBox()
@@ -1752,7 +1756,7 @@ function Shisho:onWake()
         syncable = #Sync.syncable(servers),
         online = #servers > 0 and NetworkMgr:isConnected() and NetworkMgr:isOnline() or false,
         koreader_restores = Wifi.koreaderRestores(self:wifiFacts("away")),
-        ran_recently = Sync.ranRecently(self.synced_at, os.time()),
+        ran_recently = Sync.syncedJustBefore(self.synced_at, os.time()),
         wifi_turns_on = self:wifiTurnsOnByItself("away"),
         wifi_failed_recently = self:wifiFailedRecently(),
         sleep_screen = Device.screen_saver_mode and true or false,
@@ -1764,6 +1768,9 @@ function Shisho:onWake()
         UIManager:scheduleIn(1, self.wake_task)
         return
     end
+    -- KOReader's own connection at a wake past that is a connection like any
+    -- other, not the late announcement of the sleep sync's (markBackground).
+    if not Sync.syncedJustBefore(self.synced_at, os.time()) then shared.background_until = nil end
     if not action then return end
     local reading = self:reading()
     if reading then self:beginCheck() end
@@ -1774,15 +1781,20 @@ function Shisho:onWake()
     end
 end
 
--- beginCheck notes the page turns so far as a check for a newer place
--- begins, so pages turned before it answers keep the reader where they are
--- (Positions.decide). A check under way keeps its start.
+-- beginCheck notes where the reader is as a check for a newer place begins:
+-- the page turns so far, and when they were last somewhere new, so a place
+-- from another device is weighed against that, and pages turned before the
+-- check answers turn a jump into a question (Positions.decide). A check
+-- under way keeps its start.
 function Shisho:beginCheck()
-    if self.check_turns == nil then self.check_turns = self.page_turns or 0 end
+    if self.check_turns ~= nil then return end
+    self.check_turns = self.page_turns or 0
+    local document = self:documentHash()
+    self.check_at = document and Positions.localInstant(self.journal:lastPositionAt(document), self.last_page_turn)
 end
 
 function Shisho:endCheck()
-    self.check_turns = nil
+    self.check_turns, self.check_at = nil, nil
 end
 
 -- reading reports whether a book is open in this plugin's reader.
@@ -1799,7 +1811,19 @@ device up. Only a check that couldn't reach any server says so
 ]]
 function Shisho:checkForNewerPlace(reading)
     checkWindowUse()
-    local __, reached = self:syncAll(false, false, true)
+    local reached
+    if reading then
+        -- Pulled first: the sync sends pages turned since the check began,
+        -- which would make this device's place the server's newest and hide
+        -- the other device's.
+        local pulled, result
+        pulled, result, reached = pcall(self.pullOpenBook, self, false)
+        if not pulled then logger.warn("Shisho: pulling the position failed:", result) end
+        -- Going to sleep is what skips syncAll's own pull.
+        self:syncAll(false, true, true)
+    else
+        self:syncAll(false, false, true)
+    end
     self:endCheck()
     noteWindowUse()
     if Sync.saysUnreached(self:wifiSyncMode(), reading, reached) then self:notify(UNREACHED, 5) end
@@ -2325,7 +2349,7 @@ end
 local WIFI_SYNC_CHOICES = {
     { "never", _("Never"), _("Don't turn Wi-Fi on for this: sync on Wi-Fi that's already on, and when you tap Sync now. It uses no battery of its own. Daily sync, when on, still turns Wi-Fi on once a day.") },
     { "sleep", _("When going to sleep, at most hourly"), _("Turn Wi-Fi on briefly when the device goes to sleep, sync, and turn Wi-Fi off again, so Shisho stays current even if you rarely use Wi-Fi. It does this at most once an hour, so short sittings don't turn Wi-Fi on every time. It uses some battery.") },
-    { "sleep_and_wake", _("When going to sleep and waking"), _("For reading on several devices, such as this one and the Shisho app. Turns Wi-Fi on at every sleep to send your place, and at every wake and every book you open to check for a newer one, then turns it off again. Waking into the file browser leaves it on for up to 2 minutes, so a book you open soon after checks over the same connection. If no server can be reached, a short message says it couldn't check for a newer place. On an e-reader that keeps Wi-Fi off, turning Wi-Fi on at every wake and every sleep can noticeably shorten battery life.") },
+    { "sleep_and_wake", _("When going to sleep and waking"), _("For reading on several devices, such as this one and the Shisho app. Turns Wi-Fi on at every sleep to send your place, and at every wake and every book you open to check for a newer one, then turns it off again. On an e-reader that keeps Wi-Fi off, turning Wi-Fi on at every wake and every sleep can noticeably shorten battery life.") },
 }
 
 -- wifiSyncMenu chooses when the plugin turns Wi-Fi on to sync.

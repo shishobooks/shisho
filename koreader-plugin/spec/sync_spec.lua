@@ -501,6 +501,15 @@ return {
             "a server that needs a new plugin still has the place")
     end,
 
+    ["a wake checks again unless the last sync ended moments before, as when it woke during the sleep sync"] = function()
+        assert_eq(Sync.WAKE_AFTER_SYNC, 30)
+        assert_eq(Sync.syncedJustBefore(nil, 1000), false)
+        assert_eq(Sync.syncedJustBefore(1000, 1000 + Sync.WAKE_AFTER_SYNC - 1), true)
+        assert_eq(Sync.syncedJustBefore(1000, 1000 + Sync.WAKE_AFTER_SYNC), false,
+            "a minute's reading on the phone after the sleep sync is checked for")
+        assert_eq(Sync.syncedJustBefore(1000, 900), false, "a clock set back since doesn't count")
+    end,
+
     ["Wi-Fi out of range isn't turned on again for a while"] = function()
         assert_eq(Sync.wifiFailedRecently(nil, 1000), false)
         assert_eq(Sync.wifiFailedRecently(1000, 1000 + Sync.WIFI_BACKOFF - 1), true)

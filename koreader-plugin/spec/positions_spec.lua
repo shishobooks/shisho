@@ -31,10 +31,13 @@ return {
         assert_eq(Positions.decide(remote{ timestamp = 1 }, { progress = "/body/p[1]", percentage = 0 }, {}), "prompt")
     end,
 
-    ["pages turned while a check was under way keep the reader where they are"] = function()
-        local moved = { progress = here.progress, percentage = here.percentage, at = 500, moved = true }
-        assert_eq(Positions.decide(remote(), moved, { newer = "jump" }), "ignore",
-            "even when a clock that's a little off makes the pulled place look newer")
+    ["pages turned while a check was under way turn a jump into a question"] = function()
+        local moved = { progress = here.progress, percentage = here.percentage, at = here.at, moved = true }
+        assert_eq(Positions.decide(remote(), moved, { newer = "jump" }), "prompt", "nothing moves under the reader")
+        assert_eq(Positions.decide(remote(), moved, {}), "prompt", "Ask still asks")
+        assert_eq(Positions.decide(remote(), moved, { newer = "ignore" }), "ignore")
+        assert_eq(Positions.decide(remote{ timestamp = 500 }, moved, { older = "jump" }), "prompt")
+        assert_eq(Positions.decide(remote{ timestamp = 500 }, moved, {}), "ignore", "an older place is still ignored")
     end,
 
     ["the device's own position and the current place are ignored"] = function()

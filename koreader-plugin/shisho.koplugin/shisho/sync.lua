@@ -53,6 +53,21 @@ function Sync.ranRecently(synced_at, now)
     return since >= 0 and since < Sync.RAN_RECENTLY
 end
 
+-- WAKE_AFTER_SYNC is how many seconds after a sync ends a wake doesn't check
+-- again: long enough to cover a device woken while its sleep sync ran, and
+-- the connection that takes, but short of a minute's reading on another
+-- device in between, which the wake must catch.
+Sync.WAKE_AFTER_SYNC = 30
+
+-- syncedJustBefore reports whether a sync that ended at synced_at is too
+-- recent at now for a wake to check again. A clock set back since doesn't
+-- count as recent.
+function Sync.syncedJustBefore(synced_at, now)
+    if not synced_at then return false end
+    local since = now - synced_at
+    return since >= 0 and since < Sync.WAKE_AFTER_SYNC
+end
+
 -- PAGES_BETWEEN is how many pages turned with Wi-Fi already on bring a
 -- sync, so a device that stays online keeps Shisho current as you read.
 Sync.PAGES_BETWEEN = 20

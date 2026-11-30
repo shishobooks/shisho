@@ -72,17 +72,22 @@ func TestPluginWakeGoesThereAndBackReturns(t *testing.T) {
 	assert.False(t, woken.Plugin.WifiLeftOn)
 }
 
-// Pages turned before the wake's check comes back make the pulled place the
-// older one, so the reader stays on their own page, with no question.
-func TestPluginPageTurnsBeforeTheCheckKeepTheReadersPlace(t *testing.T) {
-	s := handoffScenario(t)
+// Pages turned before the wake's check comes back don't hide the other
+// device's place: it's still offered, but asked about even under Go there,
+// so nothing jumps under the reader.
+func TestPluginPageTurnsBeforeTheCheckAskRatherThanJump(t *testing.T) {
+	for _, newer := range []string{"prompt", "jump"} {
+		t.Run(newer, func(t *testing.T) {
+			s := handoffScenario(t)
 
-	woken := s.run(Args{Command: "plugin-wake", File: "comic.cbz", WifiSync: severalDevices, Turns: 2})
-	assert.Equal(t, 1, woken.Plugin.Reconnects, "the wake checked")
-	assert.Positive(t, woken.Plugin.Syncs)
-	assert.Empty(t, woken.Prompted, "shown: %v", woken.Shown)
-	assert.NotEqual(t, "25", woken.Progress)
-	assert.NotEqual(t, "20", woken.Progress, "the pages were turned")
+			woken := s.run(Args{Command: "plugin-wake", File: "comic.cbz", WifiSync: severalDevices, Newer: newer, Turns: 2})
+			assert.Equal(t, 1, woken.Plugin.Reconnects, "the wake checked")
+			assert.Contains(t, woken.Prompted, "Shisho web reader", "shown: %v", woken.Shown)
+			assert.NotContains(t, shownText(woken), "Went to")
+			assert.NotEqual(t, "25", woken.Progress, "the reader stays on their page until they answer")
+			assert.NotEqual(t, "20", woken.Progress, "the pages were turned")
+		})
+	}
 }
 
 // Opening a book checks for a newer place too, turning Wi-Fi on for it and
@@ -101,15 +106,30 @@ func TestPluginOpeningABookChecksForANewerPlace(t *testing.T) {
 	assert.Empty(t, hourly.Prompted)
 }
 
-// Pages turned before the book-open check comes back keep the reader on
-// their own page.
-func TestPluginPageTurnsBeforeTheBookOpenCheckKeepTheReadersPlace(t *testing.T) {
+// Pages turned before the book-open check comes back don't hide the other
+// device's place either, and a jump becomes a question.
+func TestPluginPageTurnsBeforeTheBookOpenCheckAskRatherThanJump(t *testing.T) {
 	s := handoffScenario(t)
 
-	opened := s.run(Args{Command: "plugin-open", File: "comic.cbz", WifiSync: severalDevices, Wait: 30, Turns: 2})
+	opened := s.run(Args{Command: "plugin-open", File: "comic.cbz", WifiSync: severalDevices, Newer: "jump", Wait: 30, Turns: 2})
 	assert.Equal(t, 1, opened.Plugin.Reconnects, "the book checked")
-	assert.Empty(t, opened.Prompted, "shown: %v", opened.Shown)
+	assert.Contains(t, opened.Prompted, "Shisho web reader", "shown: %v", opened.Shown)
 	assert.NotEqual(t, "25", opened.Progress)
+}
+
+// A wake checks again unless the last sync ended moments before, as when the
+// device woke while its sleep sync ran, so reading elsewhere for a minute
+// after putting it down is still caught.
+func TestPluginWakeChecksAgainOnceTheSleepSyncIsHalfAMinuteOld(t *testing.T) {
+	s := handoffScenario(t)
+
+	soon := s.run(Args{Command: "plugin-wake", File: "comic.cbz", WifiSync: severalDevices, SyncedAgo: 10})
+	assert.Equal(t, 0, soon.Plugin.Reconnects, "shown: %v", soon.Shown)
+	assert.Empty(t, soon.Prompted)
+
+	later := s.run(Args{Command: "plugin-wake", File: "comic.cbz", WifiSync: severalDevices, SyncedAgo: 40})
+	assert.Equal(t, 1, later.Plugin.Reconnects)
+	assert.Contains(t, later.Prompted, "Shisho web reader", "shown: %v", later.Shown)
 }
 
 // Out of range, on a device whose background reconnect has connected
