@@ -137,7 +137,10 @@ type TOCPageRow struct {
 // ParseTOCPagesResponse is the chapter rows parsed from table of contents
 // pages.
 type ParseTOCPagesResponse struct {
-	Pages            []TOCPageResult     `json:"pages"`
+	Pages []TOCPageResult `json:"pages"`
+	// Rows start with the front matter rows, the same ones in every response
+	// for the same first page, then the rows read from the pages in order. A
+	// response whose rows are all front matter read no chapters.
 	Rows             []TOCPageRow        `json:"rows"`
 	PageOffset       int                 `json:"page_offset"`
 	PageOffsetSource TOCPageOffsetSource `json:"page_offset_source"`

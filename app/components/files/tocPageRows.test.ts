@@ -385,6 +385,23 @@ describe("tocPageRows", () => {
       expect(starts(merged).slice(0, 2)).toEqual([0, 1]);
     });
 
+    it("doesn't pass an edited front matter row's offset to new rows", () => {
+      // No chapters on the first page; the user moves the offset to 5 and
+      // types a Printed page into the Table of Contents row.
+      let state = fromResponse(withFront(response([], 3), 2));
+      state = moveAll(state, 2);
+      state = editPrintedPage(state, 1, "0");
+      const merged = mergeResponse(
+        state,
+        withFront(response([row("The Storm", 1, 4)], 4), 2),
+      );
+      // Printed page 1 plus the offset of 5 is the sixth page.
+      expect(merged.rows[2]).toMatchObject({
+        title: "The Storm",
+        startPage: 5,
+      });
+    });
+
     it("applies with the chapters", () => {
       expect(
         toChapters(front(), false)

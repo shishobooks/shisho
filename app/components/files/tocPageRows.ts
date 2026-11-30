@@ -464,8 +464,9 @@ export const mergeResponse = (
       draggedRows.set(next.key, next);
       return [];
     }
-    // The Cover and the Table of Contents don't follow the offset.
-    if (!next.fixed) offset = next.offset;
+    // The Cover and the Table of Contents never give their offset to the
+    // rows after them, even once the user gave one a Printed page.
+    if (!row.front_matter) offset = next.offset;
     return [next];
   });
   // Each row added by hand or dragged follows the nearest row above it that
