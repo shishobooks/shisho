@@ -130,7 +130,7 @@ local function endWindow(event)
     shared.window = nil
     UIManager:unschedule(window.task)
     local action = Sync.windowAction(event, NetworkMgr:isWifiOn() and true or false,
-        Sync.usedMeanwhile(window.tx, txPackets()))
+        window.used or Sync.usedMeanwhile(window.tx, txPackets()))
     if action == "turn_off" then
         turnWifiOff(window.was_on)
     elseif action == "end" then
@@ -138,10 +138,27 @@ local function endWindow(event)
     end
 end
 
+-- checkWindowUse notes, before the plugin syncs over held Wi-Fi, whether
+-- something else used it since the plugin last did (Sync.usedMeanwhile), so
+-- the plugin's own sync isn't mistaken for it, and once used, it stays so.
+local function checkWindowUse()
+    local window = shared.window
+    if window and Sync.usedMeanwhile(window.tx, txPackets()) then window.used = true end
+end
+
 -- noteWindowUse marks where the plugin's own use of held Wi-Fi ends, so only
--- what else uses it counts (Sync.usedMeanwhile).
+-- what else uses it after counts.
 local function noteWindowUse()
     if shared.window then shared.window.tx = txPackets() end
+end
+
+-- closePlaceBox closes a question about a pulled place still asking, as a
+-- newer check supersedes it or its reader closes.
+local function closePlaceBox()
+    if shared.place_box then
+        UIManager:close(shared.place_box)
+        shared.place_box = nil
+    end
 end
 
 local Shisho = WidgetContainer:extend{
@@ -823,6 +840,7 @@ function Shisho:onSuspend()
         if attempt.reconnecting then reconnecting = true end
     end
     self:cancelAttempt()
+    self:endCheck()
     if reconnecting and NetworkMgr.pending_connectivity_check and managerHas("unscheduleConnectivityCheck") then
         NetworkMgr:unscheduleConnectivityCheck()
     end
@@ -1111,7 +1129,7 @@ function Shisho:settleAttempt(attempt, connected, owned, dropped, cancelled)
             if attempt.window and shared.window == attempt.window then endWindow("failed") end
             -- Wi-Fi a sync while away turned on that didn't connect, as out
             -- of range, isn't turned on again at every sleep and wake.
-            if attempt.context ~= "tapped" and not attempt.waiting and not dropped then
+            if attempt.context ~= "tapped" and (not attempt.waiting or attempt.held_wait) and not dropped then
                 self.state:set("wifi_failed_at", os.time())
                 self.state:flush()
             end
@@ -1184,6 +1202,9 @@ function Shisho:startAttempt(attempt, action, assume_turn_on)
     if action == "wait" then
         -- KOReader's own reconnect makes its own connection, which stays on.
         attempt.waiting = true
+        -- Held Wi-Fi still coming up is the plugin's own reconnect, from a
+        -- file browser that closed meanwhile, so its failure counts.
+        attempt.held_wait = attempt.facts.held
         self:waitForConnection(attempt, false, function()
             if Wifi.afterWaitFailed(contextOf(attempt)) == "usual" then
                 self:goOnlineUsually(attempt)
@@ -1466,6 +1487,9 @@ function Shisho:pullOpenBook(interactive)
     here.at = Positions.localInstant(self.journal:lastPositionAt(document), self.last_page_turn)
     -- Pages turned since a check on waking or opening began win.
     here.moved = not interactive and self.check_turns ~= nil and (self.page_turns or 0) > self.check_turns
+    -- A question still asking from an earlier check, as before the device
+    -- slept, is out of date now, whatever this one finds.
+    closePlaceBox()
     local action, direction = Positions.decide(remote, here, self.state:get("settings"))
     if action == "ignore" then return action, reached end
     local percent = Math.round((tonumber(remote.percentage) or 0) * 100)
@@ -1479,17 +1503,18 @@ function Shisho:pullOpenBook(interactive)
     if direction == "older" then
         text = T(_("Go back to %1% from %2? It's older than your place on this device."), percent, source)
     end
-    -- A question still asking from an earlier check, as before the device
-    -- slept, gives way to this one.
-    if shared.place_box then UIManager:close(shared.place_box) end
     local box
+    local function answered()
+        if shared.place_box == box then shared.place_box = nil end
+    end
     box = ConfirmBox:new{
         text = text,
         ok_text = _("Go"),
-        ok_callback = function() self:goToPosition(remote) end,
-        dismiss_callback = function()
-            if shared.place_box == box then shared.place_box = nil end
+        ok_callback = function()
+            answered()
+            self:goToPosition(remote)
         end,
+        cancel_callback = answered,
     }
     shared.place_box = box
     UIManager:show(box)
@@ -1754,6 +1779,7 @@ device up. Only a check that couldn't reach any server says so
 (Sync.saysUnreached); otherwise only a place under Ask shows.
 ]]
 function Shisho:checkForNewerPlace(reading)
+    checkWindowUse()
     local __, reached = self:syncAll(false, false, true)
     self:endCheck()
     noteWindowUse()
@@ -1779,6 +1805,8 @@ end
 
 function Shisho:onCloseWidget()
     self.closed = true
+    -- Its Go would jump in a reader that's gone.
+    closePlaceBox()
     if self.daily_task then UIManager:unschedule(self.daily_task) end
     -- What this plugin waits for must not write its state over the state of
     -- the plugin in the file browser or reader that opens next.
