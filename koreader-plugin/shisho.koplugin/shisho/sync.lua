@@ -97,22 +97,153 @@ function Sync.syncable(servers)
     return out
 end
 
+Sync.MODES = { never = true, sleep = true, sleep_and_wake = true }
+
+--[[--
+mode is when the plugin turns Wi-Fi on to sync, from the saved settings:
+"never", the default; "sleep", going to sleep, at most hourly; or
+"sleep_and_wake", at every sleep and wake, for reading on several devices.
+Sync on sleep, the setting it replaced, reads as "sleep" when it was on, so
+nothing is migrated.
+]]
+function Sync.mode(saved)
+    saved = type(saved) == "table" and saved or {}
+    if Sync.MODES[saved.wifi_sync] then return saved.wifi_sync end
+    if saved.sync_on_sleep == true then return "sleep" end
+    return "never"
+end
+
+-- WIFI_BACKOFF is how many seconds "sleep_and_wake" waits after Wi-Fi it
+-- turned on failed to connect, as out of range of every network, before it
+-- turns Wi-Fi on again, so each sleep and wake doesn't try for nothing.
+Sync.WIFI_BACKOFF = 15 * 60
+
+-- wifiFailedRecently reports whether Wi-Fi the plugin turned on at
+-- failed_at, and that failed to connect, is recent at now. A clock set back
+-- since doesn't count as recent.
+function Sync.wifiFailedRecently(failed_at, now)
+    if not failed_at then return false end
+    local since = now - failed_at
+    return since >= 0 and since < Sync.WIFI_BACKOFF
+end
+
 --[[--
 onSleep is what going to sleep does, from opts { online, syncable (how many
-servers can take a sync), sync_on_sleep, last_synced, last_attempt,
-wifi_turns_on, now }: "sync" on Wi-Fi that's already on, which costs
-nothing; "wifi" to turn Wi-Fi on for it, only with sync on sleep on, an hour
-since the last sync or attempt, and Wi-Fi able to come on without anyone
-there (shisho/wifi); or nil.
+servers can take a sync), mode, last_synced, last_attempt, wifi_turns_on,
+wifi_failed_recently, now }: "sync" on Wi-Fi that's already on, which costs
+nothing, as the syncs while reading do; "full" on Wi-Fi that's already on
+with mode "sleep_and_wake", a full sync however recent the last, so the
+other device has the place; "wifi" to turn Wi-Fi on for it, with mode
+"sleep" an hour since the last sync or attempt, with "sleep_and_wake" every
+time unless Wi-Fi just failed to connect, and only where Wi-Fi can come on
+without anyone there (shisho/wifi); or nil.
 ]]
 function Sync.onSleep(opts)
     if (opts.syncable or 0) == 0 then return nil end
-    if opts.online then return "sync" end
-    if not opts.sync_on_sleep then return nil end
-    local last = math.max(opts.last_synced or 0, opts.last_attempt or 0)
-    if last > 0 and not Sync.dueOnSleep(last, opts.now) then return nil end
+    local every = opts.mode == "sleep_and_wake"
+    if opts.online then return every and "full" or "sync" end
+    if opts.mode == "sleep" then
+        local last = math.max(opts.last_synced or 0, opts.last_attempt or 0)
+        if last > 0 and not Sync.dueOnSleep(last, opts.now) then return nil end
+    elseif not every or opts.wifi_failed_recently then
+        return nil
+    end
     if not opts.wifi_turns_on then return nil end
     return "wifi"
+end
+
+--[[--
+onWake is what waking does, from opts { mode, syncable, online (Wi-Fi is
+connected and reaches the internet), koreader_restores (KOReader's Restore
+Wi-Fi connection on resume is bringing Wi-Fi back), ran_recently,
+wifi_turns_on, wifi_failed_recently }: "sync" on Wi-Fi that's already
+connected, whatever the mode, since it costs nothing; with mode
+"sleep_and_wake", "wait" for KOReader's own connection, or "wifi" to turn
+Wi-Fi on, however short the sleep, unless it just failed to connect; or
+nil. A sync that just ran, such as the one going to sleep, isn't
+repeated. Without "sleep_and_wake", KOReader's own connection syncs once it's
+up, as any connection does.
+]]
+function Sync.onWake(opts)
+    if (opts.syncable or 0) == 0 or opts.ran_recently then return nil end
+    if opts.online then return "sync" end
+    if opts.mode ~= "sleep_and_wake" then return nil end
+    if opts.koreader_restores then return "wait" end
+    if not opts.wifi_turns_on or opts.wifi_failed_recently then return nil end
+    return "wifi"
+end
+
+--[[--
+onOpen is what opening a book does, from opts { mode, servers (how many are
+enabled), syncable, online, wifi_turns_on, wifi_failed_recently }: with
+mode "sleep_and_wake", "sync" and pull its place on Wi-Fi that's on, or
+"wifi" to turn Wi-Fi on for that unless it just failed to connect, never
+skipped for a sync that ran recently, since that sync may not
+have pulled this book's place; otherwise "pull" its place on Wi-Fi that's
+on; or nil. Opening a book never waits for either.
+]]
+function Sync.onOpen(opts)
+    if opts.mode == "sleep_and_wake" and (opts.syncable or 0) > 0 then
+        if opts.online then return "sync" end
+        if opts.wifi_turns_on and not opts.wifi_failed_recently then return "wifi" end
+        return nil
+    end
+    if opts.online and (opts.servers or 0) > 0 then return "pull" end
+    return nil
+end
+
+-- WAKE_WINDOW is how many seconds Wi-Fi the plugin turned on at a wake in
+-- the file browser stays on, so a book opened soon after checks for a newer
+-- place over the same connection.
+Sync.WAKE_WINDOW = 2 * 60
+
+-- holdsAfterWake reports whether Wi-Fi the plugin turned on at a wake stays
+-- on once the wake's sync has run: in the file browser, for WAKE_WINDOW; with
+-- a book open, whose place was just checked, it goes off.
+function Sync.holdsAfterWake(reading)
+    return not reading
+end
+
+--[[--
+windowAction is what ends the window Wi-Fi turned on at a wake in the file
+browser is held for, at event: "timer" once WAKE_WINDOW is up, "sleep",
+"failed" when Wi-Fi never came up, "replaced" by a new window, or
+"disconnected" when Wi-Fi went off, as from KOReader's menu. wifi_on is
+whether Wi-Fi is on, and busy whether something other than the plugin used
+it meanwhile, such as a download (usedMeanwhile). "turn_off" turns it off,
+putting back KOReader's note of whether Wi-Fi was on; "end" leaves Wi-Fi
+alone and only puts the note back; "release" lets Wi-Fi in use go
+untouched, as no longer the plugin's. Opening a book doesn't end it.
+]]
+function Sync.windowAction(event, wifi_on, busy)
+    if event == "timer" and wifi_on and busy then return "release" end
+    -- A device can't sleep with Wi-Fi on, whatever is using it.
+    if (event == "timer" or event == "sleep") and wifi_on then return "turn_off" end
+    return "end"
+end
+
+-- WINDOW_NOISE is how many packets held Wi-Fi can send, after the plugin's
+-- own syncs over it, and still count as unused, as KOReader's own check
+-- before it turns idle Wi-Fi off allows.
+Sync.WINDOW_NOISE = 12
+
+-- usedMeanwhile reports whether held Wi-Fi was used by something other than
+-- the plugin, from the packets the device had sent after the plugin's last
+-- sync over it (before) and now. A device that doesn't count them reads as
+-- unused.
+function Sync.usedMeanwhile(before, now)
+    if not before or not now then return false end
+    return now - before > Sync.WINDOW_NOISE
+end
+
+-- saysUnreached reports whether a wake or book-open check in mode, with a
+-- book open (reading), says it couldn't reach any server: only when it
+-- asked one and none answered (reached false, not nil), and only for
+-- "sleep_and_wake", the choice for switching devices. Elsewhere it's a sync
+-- on Wi-Fi that happens to be on, and stays quiet, as on Android, where
+-- every return to KOReader is a wake.
+function Sync.saysUnreached(mode, reading, reached)
+    return mode == "sleep_and_wake" and reading and reached == false or false
 end
 
 -- BACKOFF is how many seconds a server that couldn't be reached, or failed,

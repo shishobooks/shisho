@@ -92,13 +92,45 @@ local function stepUI()
     UIManager:forceRePaint()
 end
 
+-- stepSeconds runs KOReader's event loop for seconds, a second at a time, so
+-- a timer a minute or two out comes due at its own time rather than with the
+-- first step, as it does in stepUI.
+local function stepSeconds(seconds)
+    local one = require("ui/time").s(1)
+    for __ = 1, seconds do
+        UIManager:shiftScheduledTasksBy(-one)
+        UIManager:setInputTimeout(0)
+        pcall(function() UIManager:handleInput() end)
+    end
+    UIManager:forceRePaint()
+end
+
+-- turnPages turns args.turns pages, as a reader does.
+local function turnPages(ui)
+    local Event = require("ui/event")
+    for __ = 1, args.turns or 0 do ui:handleEvent(Event:new("GotoViewRel", 1)) end
+end
+
+-- stubBusyNetwork has something other than the plugin send over Wi-Fi all
+-- the while, as a download does, in the count KOReader keeps of packets
+-- sent.
+local function stubBusyNetwork()
+    local sent = 0
+    require("ui/network/networklistener")._getTxPackets = function()
+        sent = sent + 1000
+        return sent
+    end
+end
+
 local function screenshot(path)
     if not path then return end
     stepUI()
     Screen:shot(path)
 end
 
-local function withReader(fn)
+-- openReader opens args.file in KOReader's reader, then runs step, stepUI
+-- unless given, and returns the reader.
+local function openReader(step)
     if not args.file then fail("--file is required") end
     if lfs.attributes(args.file, "mode") ~= "file" then fail("no such file: " .. args.file) end
     local DocumentRegistry = require("document/documentregistry")
@@ -108,7 +140,12 @@ local function withReader(fn)
     if not document then fail("KOReader could not open " .. args.file) end
     local ui = ReaderUI:new{ dimen = Screen:getSize(), document = document }
     UIManager:show(ui)
-    stepUI()
+    ;(step or stepUI)()
+    return ui
+end
+
+local function withReader(fn)
+    local ui = openReader()
     -- "page" or "scroll", KOReader's page and continuous views. Each run
     -- starts in the default, so a command that reads the position names the
     -- view it was read in.
@@ -394,6 +431,38 @@ local function pluginReport(plugin, extra)
     return report, opds.servers or {}
 end
 
+-- pluginSettings are the plugin's settings from args: wifi_sync, when it
+-- turns Wi-Fi on to sync, and newer, what a newer place from another reader
+-- does.
+local function pluginSettings()
+    return { wifi_sync = args.wifi_sync, newer = args.newer }
+end
+
+-- seedPluginSettings saves values among the plugin's settings before
+-- KOReader starts, as a person set them earlier.
+local function seedPluginSettings(values)
+    if next(values) == nil then return end
+    local LuaSettings = require("luasettings")
+    local file = LuaSettings:open(DataStorage:getSettingsDir() .. "/shisho.lua")
+    local settings = file:readSetting("settings") or {}
+    for key, value in pairs(values) do settings[key] = value end
+    file:saveSetting("settings", settings)
+    file:flush()
+end
+
+-- countSyncs counts the syncs plugin runs from now on in the report, and
+-- whether one started before Wi-Fi reached the internet.
+local function countSyncs(plugin)
+    local syncServers = plugin.syncServers
+    plugin.syncServers = function(...)
+        net.syncs = net.syncs + 1
+        -- A sync that starts before Wi-Fi reaches the internet fails to
+        -- reach the server.
+        if not net.online then net.synced_offline = true end
+        return syncServers(...)
+    end
+end
+
 -- stubNetwork fakes a Kobo's Wi-Fi under KOReader's own network manager.
 -- net.radio is whether Wi-Fi is on, net.connected whether it has an address
 -- on a network, and net.online whether it reaches the internet, which the
@@ -540,14 +609,7 @@ local function withPlugin(fn, network_after)
         net.radio = true
     end
     local checked_at = plugin.checked_at
-    local syncServers = plugin.syncServers
-    plugin.syncServers = function(...)
-        net.syncs = net.syncs + 1
-        -- A sync that starts before Wi-Fi reaches the internet fails to
-        -- reach the server.
-        if not net.online then net.synced_offline = true end
-        return syncServers(...)
-    end
+    countSyncs(plugin)
     net.listening = not network_after
     local extra = fn and fn(plugin) or {}
     stepUI()
@@ -803,14 +865,20 @@ local function sleepScreen()
     return top and top.text or nil
 end
 
--- plugin-sleep seeds statistics with Wi-Fi off unless online, turns on sync
--- on sleep, and puts the device to sleep: behind the sleep screen, as
--- KOReader shows it before plugins hear the device is going to sleep, or
--- with awake, without it.
+-- plugin-sleep seeds statistics with Wi-Fi off unless online, sets when the
+-- plugin turns Wi-Fi on to sync to wifi_sync, or without it, turns on Sync on
+-- sleep, the setting that choice replaced, as a plugin updated from before
+-- has it, and puts the device to sleep: behind the sleep screen, as KOReader
+-- shows it before plugins hear the device is going to sleep, or with awake,
+-- without it.
 commands["plugin-sleep"] = function()
     withPlugin(function(plugin)
         seedStatistics()
-        plugin:saveSetting("sync_on_sleep", true)
+        if args.wifi_sync then
+            plugin:saveSetting("wifi_sync", args.wifi_sync)
+        else
+            plugin:saveSetting("sync_on_sleep", true)
+        end
         local Device = require("device")
         Device.screen_saver_mode = not args.awake
         plugin:onSuspend()
@@ -985,14 +1053,23 @@ commands["plugin-read"] = function()
 end
 
 -- plugin-open opens a book in the reader with the plugin loaded, online or
--- not: opening pulls its position. Then it can go to a place, and tap Sync
--- now, or with gesture, run it as KOReader's gesture action.
+-- not, with the plugin's settings from args (seedPluginSettings): opening
+-- pulls its position. Then it can go to a place, and tap Sync now, or with
+-- gesture, run it as KOReader's gesture action.
 commands["plugin-open"] = function()
+    seedPluginSettings(pluginSettings())
     stubNetwork(args.online)
     runWithReader(function(ui)
         local plugin = ui.shisho
         if not plugin then fail("the KOReader plugin didn't load") end
         stepUI()
+        -- With wait, KOReader runs that many seconds, as while opening the
+        -- book turns Wi-Fi on and checks for a newer place, after turning
+        -- turns pages, before Wi-Fi is up.
+        if args.wait then
+            turnPages(ui)
+            stepSeconds(args.wait)
+        end
         local out = { prompted = confirm_box and confirm_box.text or nil }
         if confirm_box and args.confirm then
             confirm_box.ok_callback()
@@ -1012,6 +1089,112 @@ commands["plugin-open"] = function()
             settle()
         end
         out.plugin = pluginReport(plugin)
+        return out
+    end)
+end
+
+-- wake wakes the device as KOReader's Resume event does, the device having
+-- slept a while, so the last sync isn't recent. With koreader_restore,
+-- KOReader's Restore Wi-Fi connection on resume is on and brings Wi-Fi back,
+-- hearing of the wake after the plugin, the order that tests the plugin
+-- waiting for it.
+local function wake(plugin)
+    plugin.synced_at = nil
+    require("device").screen_saver_mode = false
+    if args.koreader_restore then
+        G_reader_settings:makeTrue("auto_restore_wifi")
+        G_reader_settings:makeTrue("wifi_was_on")
+        require("ui/network/manager").wifi_was_on = true
+    end
+    plugin:onResume()
+    if args.koreader_restore then net.startKOReaderReconnect() end
+end
+
+-- answer answers the question left asking, if any, as a person would: with
+-- confirm, Go; and reports it.
+local function answer(out)
+    out.prompted = confirm_box and confirm_box.text or nil
+    if confirm_box and args.confirm then
+        confirm_box.ok_callback()
+        stepUI()
+    end
+end
+
+-- goBack presses KOReader's Back, as its key or gesture does, reporting the
+-- place it left.
+local function goBack(ui, out)
+    out.went_to = state(ui).progress
+    ui:handleEvent(require("ui/event"):new("Back"))
+    stepUI()
+end
+
+--[[--
+plugin-wake wakes the device, with Wi-Fi off unless online, after setting the
+plugin's settings from args (pluginSettings) once the book is open, so
+opening it isn't what checks, and KOReader then runs for wait seconds, 30
+unless given.
+
+With file, it wakes with that book open, and with turns, pages are turned a
+second in, once the check has begun and before Wi-Fi is up. With confirm, a
+question is answered Go, and with back, KOReader's Back follows.
+
+With from_browser, it wakes in the file browser instead, after seeding
+statistics, and, with file, then opens that book open_after seconds on (wait
+unless given), before the 2 minutes Wi-Fi is held for are up. With
+window_ends, they run out, and wifi_on_before_window_end says whether Wi-Fi
+was still on just before. With network_busy, something else uses Wi-Fi
+meanwhile.
+]]
+commands["plugin-wake"] = function()
+    local wait = args.wait or 30
+    if args.file and not args.from_browser then
+        -- Opened as the setting stood before, so opening it doesn't check.
+        seedPluginSettings({ wifi_sync = "never" })
+        stubNetwork(args.online)
+        runWithReader(function(ui)
+            local plugin = ui.shisho
+            if not plugin then fail("the KOReader plugin didn't load") end
+            stepUI()
+            plugin:saveSettings(pluginSettings())
+            countSyncs(plugin)
+            net.listening = true
+            local out = {}
+            wake(plugin)
+            stepSeconds(1)
+            turnPages(ui)
+            stepSeconds(wait)
+            answer(out)
+            if args.back then goBack(ui, out) end
+            out.plugin = pluginReport(plugin)
+            return out
+        end)
+        return
+    end
+    withPlugin(function(plugin)
+        seedStatistics()
+        if args.network_busy then stubBusyNetwork() end
+        plugin:saveSettings(pluginSettings())
+        wake(plugin)
+        local elapsed = args.open_after or wait
+        stepSeconds(elapsed)
+        local out = { wifi_on_after_wake = net.radio }
+        if args.file then
+            -- Opening a book closes the file browser, and its plugin, and the
+            -- reader starts its own.
+            require("apps/filemanager/filemanager").instance:onClose()
+            local ui = openReader(function() end)
+            countSyncs(ui.shisho)
+            stepSeconds(wait)
+            elapsed = elapsed + wait
+            answer(out)
+            out.wifi_on_after_open = net.radio
+        end
+        if args.window_ends then
+            local window = require("shisho/sync").WAKE_WINDOW
+            stepSeconds(math.max(0, window - 5 - elapsed))
+            out.wifi_on_before_window_end = net.radio
+            stepSeconds(15)
+        end
         return out
     end)
 end

@@ -150,9 +150,17 @@ func TestPluginKeepsSyncingAfterABooksStatisticsAreReset(t *testing.T) {
 	assert.Equal(t, 120, sessions[1].Duration)
 }
 
-// Sync on sleep turns Wi-Fi on to sync and off again, since a Kobo can't
-// sleep with Wi-Fi on, and waits an hour after a sync before doing it again.
+// When going to sleep, at most hourly, turns Wi-Fi on to sync and off again,
+// since a Kobo can't sleep with Wi-Fi on, and waits an hour after a sync
+// before doing it again. Sync on sleep that was on, the setting it replaced,
+// reads as this choice.
 func TestPluginSyncsOnSleepAtMostHourly(t *testing.T) {
+	for _, mode := range []string{"", "sleep"} {
+		t.Run("mode "+mode, func(t *testing.T) { syncsOnSleepAtMostHourly(t, mode) })
+	}
+}
+
+func syncsOnSleepAtMostHourly(t *testing.T, mode string) {
 	s := newScenario(t)
 	epub := s.file(models.FileTypeEPUB)
 	document := s.documentHash(epub)
@@ -162,16 +170,21 @@ func TestPluginSyncsOnSleepAtMostHourly(t *testing.T) {
 		return StatRow{Document: document, Page: page, TotalPages: 100, StartTime: at.Unix(), Duration: 60}
 	}
 
-	slept := s.run(Args{Command: "plugin-sleep", Stats: []StatRow{row(2, start), row(3, start.Add(time.Minute))}})
+	slept := s.run(Args{Command: "plugin-sleep", WifiSync: mode, Stats: []StatRow{row(2, start), row(3, start.Add(time.Minute))}})
 	assert.True(t, slept.Plugin.WifiTurnedOn)
 	assert.False(t, slept.Plugin.WifiLeftOn, "Wi-Fi is off again before the device sleeps")
 	require.Len(t, s.pluginSessions(), 1)
 
 	// Sleeping again within the hour leaves Wi-Fi off and sends nothing.
-	again := s.run(Args{Command: "plugin-sleep", Stats: []StatRow{row(4, start.Add(2*time.Hour))}})
+	again := s.run(Args{Command: "plugin-sleep", WifiSync: mode, Stats: []StatRow{row(4, start.Add(2*time.Hour))}})
 	assert.False(t, again.Plugin.WifiTurnedOn)
 	assert.False(t, again.Plugin.WifiLeftOn)
 	assert.Len(t, s.pluginSessions(), 1)
+
+	// Nor does waking turn it on.
+	woken := s.run(Args{Command: "plugin-wake", FromBrowser: true, WifiSync: mode})
+	assert.False(t, woken.Plugin.WifiTurnedOn)
+	assert.Equal(t, 0, woken.Plugin.Syncs)
 }
 
 // Daily sync wakes a sleeping device at its time, syncs with Wi-Fi it turns

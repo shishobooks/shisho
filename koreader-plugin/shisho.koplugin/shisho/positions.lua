@@ -14,7 +14,6 @@ function Positions.settings(saved)
     return {
         newer = ACTIONS[saved.newer] and saved.newer or "prompt",
         older = ACTIONS[saved.older] and saved.older or "ignore",
-        sync_on_sleep = saved.sync_on_sleep == true,
     }
 end
 
@@ -25,8 +24,9 @@ end
 --[[--
 decide returns "prompt", "jump", or "ignore" for remote, a pulled position
 { progress, percentage, timestamp, source, own }, given here, this device's
-place { progress, percentage, at } where at is when it was last somewhere
-new in the book (nil if never), and the saved settings. Its second result
+place { progress, percentage, at, moved } where at is when it was last
+somewhere new in the book (nil if never), and moved says pages were turned
+while the check that pulled it was under way, and the saved settings. Its second result
 is "newer" or "older". A position with no progress is a percentage only,
 from a copy a user linked (ADR 0017), and is gone to by its percentage.
 ]]
@@ -38,6 +38,9 @@ function Positions.decide(remote, here, saved)
     if (remote.progress and remote.progress == here.progress) or samePercent(remote.percentage, here.percentage) then
         return "ignore"
     end
+    -- The reader moved on since the check began, so their own place is the
+    -- newer, whatever a clock a little off says.
+    if here.moved then return "ignore", "older" end
     local settings = Positions.settings(saved)
     local newer = here.at == nil or (tonumber(remote.timestamp) or 0) > here.at
     if newer then

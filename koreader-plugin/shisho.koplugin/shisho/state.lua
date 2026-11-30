@@ -20,7 +20,7 @@ The plugin's own state, in its own file in KOReader's settings directory:
 - pairing_handled: the short code of a paired zip the plugin already acted
   on, so it acts on it once.
 - journal: positions not yet acknowledged by every server (shisho/journal).
-- settings: sync on sleep, what to do with pulled positions
+- settings: when to turn Wi-Fi on to sync, what to do with pulled positions
   (shisho/positions), and what first sign-in does about history
   (shisho/history).
 

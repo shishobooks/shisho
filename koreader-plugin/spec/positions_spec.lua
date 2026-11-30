@@ -31,6 +31,12 @@ return {
         assert_eq(Positions.decide(remote{ timestamp = 1 }, { progress = "/body/p[1]", percentage = 0 }, {}), "prompt")
     end,
 
+    ["pages turned while a check was under way keep the reader where they are"] = function()
+        local moved = { progress = here.progress, percentage = here.percentage, at = 500, moved = true }
+        assert_eq(Positions.decide(remote(), moved, { newer = "jump" }), "ignore",
+            "even when a clock that's a little off makes the pulled place look newer")
+    end,
+
     ["the device's own position and the current place are ignored"] = function()
         assert_eq(Positions.decide(remote{ own = true }, here, { newer = "jump" }), "ignore")
         assert_eq(Positions.decide(remote{ progress = here.progress }, here, { newer = "jump" }), "ignore")
@@ -53,8 +59,8 @@ return {
     end,
 
     ["settings default to prompting for newer and ignoring older"] = function()
-        assert_eq(Positions.settings(nil), { newer = "prompt", older = "ignore", sync_on_sleep = false })
-        assert_eq(Positions.settings({ newer = "jump", sync_on_sleep = true }), { newer = "jump", older = "ignore", sync_on_sleep = true })
+        assert_eq(Positions.settings(nil), { newer = "prompt", older = "ignore" })
+        assert_eq(Positions.settings({ newer = "jump", sync_on_sleep = true }), { newer = "jump", older = "ignore" })
     end,
 
     ["a percentage-only position from a linked copy is offered by its percentage"] = function()

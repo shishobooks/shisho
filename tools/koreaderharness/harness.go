@@ -73,9 +73,11 @@ type Result struct {
 	Shown      []string `json:"-"`
 	LoggedIn   bool     `json:"logged_in"`
 	Prompted   string   `json:"prompted,omitempty"`
-	Queued     int      `json:"queued"`
-	Drained    int      `json:"drained"`
-	Path       string   `json:"path,omitempty"`
+	// WentTo is where plugin-wake was before its Back returned.
+	WentTo  string `json:"went_to,omitempty"`
+	Queued  int    `json:"queued"`
+	Drained int    `json:"drained"`
+	Path    string `json:"path,omitempty"`
 	// Plugin is what the KOReader plugin holds after a plugin command, and
 	// OPDS is KOReader's OPDS catalog list.
 	Plugin *PluginReport `json:"plugin,omitempty"`
@@ -123,6 +125,13 @@ type PluginReport struct {
 	// SyncedOffline says whether a sync started before Wi-Fi reached the
 	// internet.
 	SyncedOffline bool `json:"synced_offline"`
+	// WifiOnAfterWake and WifiOnAfterOpen say whether Wi-Fi was on once
+	// plugin-wake woke in the file browser, and once it then opened a book.
+	WifiOnAfterWake bool `json:"wifi_on_after_wake"`
+	WifiOnAfterOpen bool `json:"wifi_on_after_open"`
+	// WifiOnBeforeWindowEnd says whether Wi-Fi was still on just before the
+	// 2 minutes plugin-wake held it for ran out.
+	WifiOnBeforeWindowEnd bool `json:"wifi_on_before_window_end"`
 	// GestureTitle is the title KOReader's gesture actions list Shisho's
 	// Sync now under.
 	GestureTitle string `json:"gesture_title"`
@@ -294,6 +303,29 @@ type Args struct {
 	// Awake runs plugin-sleep and plugin-daily with the device still awake,
 	// not behind the sleep screen.
 	Awake bool
+	// WifiSync sets when the plugin turns Wi-Fi on to sync, in plugin-sleep,
+	// plugin-wake, and plugin-open: "never", "sleep", or "sleep_and_wake".
+	// Unset, plugin-sleep turns on Sync on sleep, the setting it replaced.
+	// Newer sets what a newer place from another reader does: "prompt",
+	// "jump", or "ignore".
+	WifiSync string
+	Newer    string
+	// Wait is how many seconds KOReader runs after plugin-wake wakes, and
+	// after plugin-open opens a book.
+	Wait int
+	// FromBrowser has plugin-wake wake in the file browser, then open File,
+	// if given, OpenAfter seconds on (Wait unless given), before the 2
+	// minutes Wi-Fi is held for are up, and WindowEnds lets them run out.
+	// NetworkBusy has something else use Wi-Fi meanwhile, as a download
+	// does. Back uses KOReader's Back after
+	// plugin-wake. KOReaderRestore turns on KOReader's Restore Wi-Fi
+	// connection on resume for plugin-wake, with Wi-Fi noted as on.
+	FromBrowser     bool
+	OpenAfter       int
+	NetworkBusy     bool
+	WindowEnds      bool
+	Back            bool
+	KOReaderRestore bool
 	// Tap is what plugin-tap taps: "Sync now", "Check for plugin update",
 	// "Sign in" (with Code), or "Sign in with password" (with Username and
 	// Password). Gesture runs Sync now as KOReader's gesture action, in
@@ -430,6 +462,33 @@ func (h *Harness) Run(ctx context.Context, a Args) (*Result, error) {
 	}
 	if a.Awake {
 		payload["awake"] = true
+	}
+	if a.WifiSync != "" {
+		payload["wifi_sync"] = a.WifiSync
+	}
+	if a.Newer != "" {
+		payload["newer"] = a.Newer
+	}
+	if a.Wait > 0 {
+		payload["wait"] = a.Wait
+	}
+	if a.FromBrowser {
+		payload["from_browser"] = true
+	}
+	if a.OpenAfter > 0 {
+		payload["open_after"] = a.OpenAfter
+	}
+	if a.NetworkBusy {
+		payload["network_busy"] = true
+	}
+	if a.WindowEnds {
+		payload["window_ends"] = true
+	}
+	if a.Back {
+		payload["back"] = true
+	}
+	if a.KOReaderRestore {
+		payload["koreader_restore"] = true
 	}
 	if a.Tap != "" {
 		payload["tap"] = a.Tap
