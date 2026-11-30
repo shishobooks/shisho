@@ -85,7 +85,7 @@ Your place carries between the Shisho reader, KOReader, and a Kobo in every dire
 
 When the exact spot can't be found, such as a place saved before the file was replaced with another edition, the book opens nearby: in the same chapter when the chapter is still there, and at the same percentage of the book when it isn't.
 
-If you switch between KOReader and another device, such as the Shisho app, set the KOReader plugin's **Turn Wi-Fi on to sync** to **When going to sleep and waking, for reading on several devices**. KOReader then sends your place each time the e-reader sleeps and checks for a newer one each time it wakes or you open a book, at some cost in battery. [Your Place](./koreader.md#your-place) covers what it does.
+If you switch between KOReader and another device, such as the Shisho app, set the KOReader plugin's **Turn Wi-Fi on to sync** to **When going to sleep and waking**. KOReader then sends your place each time the e-reader sleeps and checks for a newer one each time it wakes or you open a book, at some cost in battery. [Your Place](./koreader.md#your-place) covers what it does.
 
 ### Reading Time From Devices
 
