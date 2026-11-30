@@ -202,27 +202,6 @@ func TestPluginDailySyncWakesTheDevice(t *testing.T) {
 	assert.InDelta(t, 24*60*60, woken.Plugin.AlarmsAfter[0]-woken.Plugin.AlarmsArmed[0], 1)
 }
 
-// KOReader asks before turning Wi-Fi on unless told to turn it on by itself,
-// and a question on a sleeping screen helps no one, so syncing on sleep and
-// daily sync need that setting and otherwise leave Wi-Fi alone.
-func TestPluginSyncsOnSleepOnlyWhenKOReaderTurnsWifiOnByItself(t *testing.T) {
-	s := newScenario(t)
-	epub := s.file(models.FileTypeEPUB)
-	document := s.documentHash(epub)
-	start := time.Now().UTC().Add(-3 * time.Hour)
-	s.signInPlugin(start.Add(-24 * time.Hour))
-	stats := []StatRow{{Document: document, Page: 2, TotalPages: 100, StartTime: start.Unix(), Duration: 60}}
-
-	slept := s.run(Args{Command: "plugin-sleep", WifiPrompt: true, Stats: stats})
-	assert.False(t, slept.Plugin.WifiTurnedOn)
-	assert.Empty(t, slept.Prompted, "nothing asks on the sleep screen")
-	assert.Empty(t, s.pluginSessions())
-
-	woken := s.run(Args{Command: "plugin-daily", WifiPrompt: true, Fire: true})
-	assert.False(t, woken.Plugin.WifiTurnedOn)
-	assert.Empty(t, s.pluginSessions())
-}
-
 // readingScenario signs in to a scenario with a comic on the device, and
 // returns a way to ask where the server has this Device in it.
 func readingScenario(t *testing.T) (*scenario, func() *int) {

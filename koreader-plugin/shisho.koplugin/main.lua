@@ -15,6 +15,7 @@ local DataStorage = require("datastorage")
 local DateTimeWidget = require("ui/widget/datetimewidget")
 local Daily = require("shisho/daily")
 local Device = require("device")
+local Dispatcher = require("dispatcher")
 local DocSettings = require("docsettings")
 local Event = require("ui/event")
 local Files = require("shisho/files")
@@ -40,6 +41,7 @@ local UIManager = require("ui/uimanager")
 local Urls = require("shisho/urls")
 local Versions = require("shisho/versions")
 local WidgetContainer = require("ui/widget/container/widgetcontainer")
+local Wifi = require("shisho/wifi")
 local lfs = require("libs/libkoreader-lfs")
 local logger = require("logger")
 local util = require("util")
@@ -82,6 +84,7 @@ function Shisho:init()
     self.hashes = HashIndex.open(self.hashes_file)
     self.recognition = Recognition.open(self.recognition_file)
     self:scheduleDaily()
+    self:onDispatcherRegisterActions()
     self.ui.menu:registerToMainMenu(self)
 
     -- A zip from a Device's page signs itself in on first launch. Once its
@@ -102,6 +105,22 @@ function Shisho:init()
     if waiting then
         UIManager:nextTick(function() self:askHistory(waiting) end)
     end
+end
+
+-- Shisho: Sync now is one of KOReader's gesture actions, in the reader and
+-- the file browser alike.
+function Shisho:onDispatcherRegisterActions()
+    Dispatcher:registerAction("shisho_sync_now", {
+        category = "none",
+        event = "ShishoSyncNow",
+        title = _("Shisho: Sync now"),
+        general = true,
+    })
+end
+
+function Shisho:onShishoSyncNow()
+    self:syncNow()
+    return true
 end
 
 function Shisho:installed()
@@ -210,7 +229,7 @@ function Shisho:sendHistoryLater(server)
             if not self.state:find(server.url) or not History.sendable(server) then return end
             History.accept(server)
             self.state:flush()
-            NetworkMgr:runWhenOnline(function() self:syncAll(true) end)
+            self:goOnline("tapped", function() self:syncAll(true) end)
         end,
     })
 end
@@ -225,7 +244,7 @@ function Shisho:sendHistoryAgain(server)
             if not self.state:find(server.url) or not History.resendable(server) then return end
             History.resend(server)
             self.state:flush()
-            NetworkMgr:runWhenOnline(function() self:syncAll(true) end)
+            self:goOnline("tapped", function() self:syncAll(true) end)
         end,
     })
 end
@@ -337,7 +356,7 @@ function Shisho:showSignIn(url, message)
                 callback = function()
                     local fields = dialog:getFields()
                     UIManager:close(dialog)
-                    NetworkMgr:runWhenOnline(function()
+                    self:goOnline("tapped", function()
                         local ok, _outcome, err = self:signInWithCode(fields[1], fields[2])
                         if not ok then self:showSignIn(fields[1], err) end
                     end)
@@ -373,7 +392,7 @@ function Shisho:showPasswordSignIn(url, message)
                 callback = function()
                     local fields = dialog:getFields()
                     UIManager:close(dialog)
-                    NetworkMgr:runWhenOnline(function()
+                    self:goOnline("tapped", function()
                         local ok, _outcome, err = self:signInWithPassword(fields[1], fields[2], fields[3])
                         if not ok then self:showPasswordSignIn(fields[1], err) end
                     end)
@@ -423,15 +442,22 @@ end
 
 -- checkIn asks every signed-in server about itself, noting which need a new
 -- sign-in or a newer plugin. In the background it gives up on a server
--- quickly.
+-- quickly. It returns the servers it couldn't check, with what to say about
+-- each, since what they offer is only what they said last time.
 function Shisho:checkIn(background)
+    local unchecked = {}
     for __, server in ipairs(self.state:enabledServers()) do
         local client = Client.new(server.url, self.stamps.version, server.username, server.credential,
             background and Client.BACKGROUND or nil)
         local status, body, headers = client:status()
-        Responses.checkIn(server, status, body, headers)
+        local outcome = Responses.checkIn(server, status, body, headers)
+        -- One that needs a new sign-in says so on its own.
+        if Responses.unchecked(outcome) and not server.needs_login then
+            table.insert(unchecked, { server = server, outcome = outcome })
+        end
     end
     self.state:flush()
+    return unchecked
 end
 
 -- checkForUpdate offers an update when a server has one for every server
@@ -456,10 +482,31 @@ function Shisho:checkForUpdate(interactive)
         return nil
     end
     self.checked_at = os.time()
-    self:checkIn(not interactive)
+    local unchecked = self:checkIn(not interactive)
+    local unanswered = {}
+    for __, item in ipairs(unchecked) do unanswered[item.server.url] = true end
     -- Checking yourself also offers another server's build of this version.
-    local offer, blocked = Versions.offer(self:installed(), self.state:enabledServers(), { any_build = interactive })
+    local offer, blocked = Versions.offer(self:installed(), self.state:enabledServers(),
+        { any_build = interactive, unanswered = unanswered })
     self.offer = offer
+    -- A server that didn't answer, or that needs a new sign-in, offers
+    -- nothing, so the plugin can't be called up to date.
+    local lines = {}
+    for __, item in ipairs(unchecked) do
+        local label = Urls.label(item.server.url)
+        if item.outcome == "unreachable" then
+            table.insert(lines, T(_("Couldn't reach %1 to check for plugin updates."), label))
+        else
+            table.insert(lines, T(_("Couldn't check %1 for plugin updates. Try again later."), label))
+        end
+    end
+    local signed_out = {}
+    for __, server in ipairs(self.state:enabledServers()) do
+        if server.needs_login then table.insert(signed_out, Urls.label(server.url)) end
+    end
+    if #signed_out > 0 then
+        table.insert(lines, T(_("Sign in again to %1 to check it for plugin updates."), table.concat(signed_out, ", ")))
+    end
     -- An offer declined once isn't pressed again until something newer
     -- comes along, or the person checks themselves.
     if offer and not interactive and offer.hash == self.state:get("declined_offer") then
@@ -470,26 +517,24 @@ function Shisho:checkForUpdate(interactive)
         if Versions.compare(offer.version, self.stamps.version) == 0 then
             text = T(_("A new build of the Shisho KOReader plugin %1 is available from %2. Install it and restart KOReader?"), offer.version, Urls.label(offer.server))
         end
+        if interactive and #lines > 0 then text = text .. "\n\n" .. table.concat(lines, "\n") end
         UIManager:show(ConfirmBox:new{
             text = text,
             ok_text = _("Install"),
-            ok_callback = function() self:installFrom(offer.server) end,
+            ok_callback = function()
+                self:goOnline("tapped", function() self:installFrom(offer.server) end)
+            end,
             cancel_callback = function()
                 self.state:set("declined_offer", offer.hash)
                 self.state:flush()
             end,
         })
-    elseif blocked and interactive then
-        self:notify(T(_("Plugin %1 from %2 doesn't work with %3. Upgrade Shisho on %3 first."), blocked.version, Urls.label(blocked.server), Urls.label(blocked.upgrade)))
     elseif interactive then
-        -- A server that needs a new sign-in offers nothing, so it can't be
-        -- called up to date.
-        local signed_out = {}
-        for __, server in ipairs(self.state:enabledServers()) do
-            if server.needs_login then table.insert(signed_out, Urls.label(server.url)) end
+        if blocked then
+            table.insert(lines, 1, T(_("Plugin %1 from %2 doesn't work with %3. Upgrade Shisho on %3 first."), blocked.version, Urls.label(blocked.server), Urls.label(blocked.upgrade)))
         end
-        if #signed_out > 0 then
-            self:notify(T(_("Sign in again to %1 to check it for plugin updates."), table.concat(signed_out, ", ")))
+        if #lines > 0 then
+            self:notify(table.concat(lines, "\n"))
         else
             self:notify(_("The Shisho KOReader plugin is up to date."), 3)
         end
@@ -543,7 +588,19 @@ function Shisho:onNetworkConnected()
     -- Wi-Fi a sync while away turned on is known now, before that sync turns
     -- it off again.
     local background = self:inBackgroundSync()
-    UIManager:scheduleIn(1, function()
+    local waits = 0
+    local function handle()
+        -- This plugin's file browser or reader closed meanwhile, and the
+        -- next one's state replaced this one's; or Wi-Fi went off again.
+        if self.closed or not NetworkMgr:isConnected() then return end
+        -- KOReader announces Wi-Fi once it has an address, and a connection
+        -- the plugin made waits for the internet, then runs its own sync
+        -- (settleOnceOnline). What this does follows that, rather than
+        -- failing to reach anything first.
+        if self:waitingForInternet() and waits < Wifi.ONLINE_POLLS then
+            waits = waits + 1
+            return UIManager:scheduleIn(1, handle)
+        end
         if self:pairingAction() == "sign_in" then
             self:pairFromZip()
         end
@@ -564,7 +621,17 @@ function Shisho:onNetworkConnected()
         if actions.sync then
             self:syncAll(false)
         end
-    end)
+    end
+    UIManager:scheduleIn(1, handle)
+end
+
+-- waitingForInternet reports whether a connection the plugin made is up but
+-- doesn't reach the internet yet (settleOnceOnline).
+function Shisho:waitingForInternet()
+    for attempt in pairs(self.attempts or {}) do
+        if attempt.connected and not attempt.settled then return true end
+    end
+    return false
 end
 
 -- inBackgroundSync reports whether a sync while away turned Wi-Fi on a
@@ -639,6 +706,9 @@ function Shisho:syncWhileOnline()
 end
 
 function Shisho:onSuspend()
+    -- KOReader has turned Wi-Fi off for sleep, ending any connection the
+    -- plugin was waiting for.
+    self:cancelAttempt()
     if self.record_task then UIManager:unschedule(self.record_task) end
     self:observeStatus()
     self:recordPosition(true)
@@ -647,7 +717,9 @@ function Shisho:onSuspend()
     local now = os.time()
     -- With Wi-Fi left on, as on Android, going to sleep syncs at no cost. (A
     -- Kobo's Wi-Fi is already off by now: KOReader turns it off first.)
-    -- Otherwise, sync on sleep turns Wi-Fi on, at most once an hour.
+    -- Otherwise, sync on sleep turns Wi-Fi on, at most once an hour. KOReader
+    -- puts the device to sleep only once this returns, so behind the sleep
+    -- screen the sync is done by then.
     local action = Sync.onSleep{
         online = #servers > 0 and NetworkMgr:isConnected() and NetworkMgr:isOnline() or false,
         syncable = #Sync.syncable(servers),
@@ -666,61 +738,492 @@ function Shisho:onSuspend()
         -- device sleeps: a Kobo can fail to sleep, or hang, with Wi-Fi on.
         self.state:set("sleep_sync_attempted", now)
         self.state:flush()
-        self:syncInBackground(true)
+        self:syncWhileAway(true)
     end
-end
-
--- WIFI_ASKS is what to tell someone turning on a sync that happens while
--- they're away, when KOReader would ask before turning Wi-Fi on.
-local WIFI_ASKS = _("KOReader asks before turning Wi-Fi on, so this sync only happens when Wi-Fi is already on. To let it turn Wi-Fi on by itself, set Settings > Network > Action when Wi-Fi is off to Turn on.")
-
--- wifiTurnsOnByItself reports whether KOReader turns Wi-Fi on without
--- asking. A sync while the person is away, as the device goes to sleep or at
--- the daily time, never leaves a question on the screen.
-function Shisho:wifiTurnsOnByItself()
-    return G_reader_settings:readSetting("wifi_enable_action") == "turn_on"
 end
 
 --[[--
-syncInBackground syncs while the person is away: on Wi-Fi already on, or on
-Wi-Fi it turns on and off again, when KOReader turns it on without asking.
-Going to sleep, it pulls no position, since a question would wait on a
+syncWhileAway syncs while the person is away, as the device goes to sleep or
+at the daily time: on Wi-Fi already on, or on Wi-Fi it turns on and off
+again (goOnline). Behind the sleep screen, it returns once the sync is done.
+It pulls no position going to sleep, since a question would wait on a
 sleeping screen.
 ]]
-function Shisho:syncInBackground(going_to_sleep)
-    if NetworkMgr:isConnected() and NetworkMgr:isOnline() then
-        self:syncAll(false, going_to_sleep)
+function Shisho:syncWhileAway(going_to_sleep)
+    local context = Device.screen_saver_mode and "asleep" or "away"
+    self:goOnline(context, function() self:syncAll(false, going_to_sleep) end)
+end
+
+-- syncNow is the menu's Sync now, and KOReader's gesture action for it.
+function Shisho:syncNow()
+    if #self.state:servers() == 0 then
+        self:syncAll(true)
         return
     end
-    if not self:wifiTurnsOnByItself() then return end
-    local was_on = self:wifiWasOn()
+    if self:noneEnabled() then return end
+    self:goOnline("tapped", function() self:syncAll(true) end, "sync_now")
+end
+
+-- Getting online ---------------------------------------------------------------
+-- How the plugin gets online is decided in shisho/wifi (ADR 0029), and only
+-- these functions use KOReader's network manager to do it. The parts of it
+-- that aren't KOReader's documented calls are checked before use.
+
+-- CLOSE_AT_MOST is how many messages a connection behind the sleep screen
+-- can leave there that the plugin closes.
+local CLOSE_AT_MOST = 10
+
+local function managerHas(...)
+    for __, name in ipairs({ ... }) do
+        if type(NetworkMgr[name]) ~= "function" then return false end
+    end
+    return true
+end
+
+local function deviceHas(name)
+    return type(Device[name]) == "function" and Device[name](Device) and true or false
+end
+
+-- wifiFacts is what shisho/wifi decides from, for context. Whether Wi-Fi
+-- reaches the internet is a lookup, made only with check_online.
+function Shisho:wifiFacts(context, check_online)
+    local restore = deviceHas("hasWifiRestore")
+    return {
+        context = context,
+        online = check_online and NetworkMgr:isConnected() and NetworkMgr:isOnline() and true or false,
+        restore = restore,
+        reconnect = restore and managerHas("restoreWifiAsync", "scheduleConnectivityCheck",
+            "unscheduleConnectivityCheck"),
+        seamless = deviceHas("hasSeamlessWifiToggle"),
+        turn_on = G_reader_settings:readSetting("wifi_enable_action") == "turn_on",
+        koreader_reconnecting = NetworkMgr.pending_connectivity_check == true,
+        can_block = managerHas("goOnlineToRun"),
+        can_turn_on = managerHas("turnOnWifiAndWaitForConnection"),
+    }
+end
+
+-- awayContext is the context a sync while away has now: behind the sleep
+-- screen, or with the device awake.
+local function awayContext()
+    return Device.screen_saver_mode and "asleep" or "away"
+end
+
+-- wifiTurnsOnByItself reports whether a sync while the person is away, in
+-- context (the current one by default), can turn Wi-Fi on. It never leaves
+-- a question on the screen.
+function Shisho:wifiTurnsOnByItself(context)
+    return Wifi.turnsOnByItself(self:wifiFacts(context or awayContext()))
+end
+
+local WIFI_NOTES = {
+    asks = _("On this device, KOReader asks before turning Wi-Fi on, so this sync only happens when Wi-Fi is already on. To let it turn Wi-Fi on by itself, set Settings > Network > Action when Wi-Fi is off to Turn on."),
+    cannot = _("This device can't turn Wi-Fi on without you, so this sync only happens when Wi-Fi is already on."),
+}
+
+-- wifiNote is what to tell someone about a sync that happens while they're
+-- away, mostly behind the sleep screen, when it can't turn Wi-Fi on by
+-- itself, or nil when it can.
+function Shisho:wifiNote()
+    local note = Wifi.note(self:wifiFacts("asleep"))
+    return note and WIFI_NOTES[note]
+end
+
+-- withWifiNote is text followed by wifiNote, when there is one.
+function Shisho:withWifiNote(text)
+    local note = self:wifiNote()
+    return note and text .. "\n\n" .. note or text
+end
+
+-- markBackground notes that a sync while away is using Wi-Fi it turned on,
+-- so KOReader's announcement of the connection, which can come a few seconds
+-- later, after the sync and its cleanup, doesn't sync again.
+function Shisho:markBackground()
     self.background_until = os.time() + RECHECK_AFTER
-    NetworkMgr:willRerunWhenOnline(function()
-        self:syncAll(false, going_to_sleep)
-        self:turnWifiOff(was_on)
+end
+
+--[[--
+goOnline runs callback once online, getting online as shisho/wifi decides
+for context: "away" for a sync while the person is away and the device is
+awake, "asleep" for one behind the sleep screen, which returns only once
+callback has run or connecting failed, and "tapped" for something the person
+tapped.
+
+A request while the plugin is already getting online joins that attempt,
+so two taps don't connect twice or ask twice, and one with the key of a
+request already waiting, such as a second Sync now, runs once. Once
+everything waiting has run, Wi-Fi a sync while away turned on goes off
+again (Wifi.afterConnected), and KOReader's note of whether Wi-Fi was on is
+put back as it was, as after a connection that failed, so Restore Wi-Fi
+connection on resume keeps doing what it did. Wi-Fi left on for something
+tapped stays noted as on, as KOReader's own turn-on notes it.
+]]
+function Shisho:goOnline(context, callback, key)
+    local current = self.attempt
+    if current and not current.settled then
+        if not (key and current.keys[key]) then
+            table.insert(current.callbacks, callback)
+            if key then current.keys[key] = true end
+        end
+        if context == "tapped" then
+            current.tapped = true
+            self:showConnecting(current)
+        end
+        return
+    end
+    local facts = self:wifiFacts(context, true)
+    local action, assume_turn_on = Wifi.plan(facts)
+    if action == "run" then
+        callback()
+        return
+    end
+    if not action then
+        logger.dbg("Shisho: not turning Wi-Fi on for a sync while away")
+        return
+    end
+    local attempt = {
+        context = context,
+        facts = facts,
+        callbacks = { callback },
+        keys = key and { [key] = true } or {},
+        tapped = context == "tapped",
+        was_on = self:wifiWasOn(),
+        radio_was_on = NetworkMgr:isWifiOn(),
+        timers = {},
+    }
+    if context ~= "tapped" then self:markBackground() end
+    self.attempts = self.attempts or {}
+    self.attempts[attempt] = true
+    -- A thrown error from KOReader's network manager, as one that changed
+    -- under the plugin might throw, gives up rather than breaking the sync.
+    local ok, err = pcall(self.startAttempt, self, attempt, action, assume_turn_on)
+    if not ok then
+        logger.warn("Shisho: getting online failed:", err)
+        self:settleAttempt(attempt, false)
+    end
+end
+
+-- schedule runs fn in seconds as part of attempt, and not once the attempt
+-- is settled or cancelled.
+function Shisho:schedule(attempt, seconds, fn)
+    local task = function()
+        if not attempt.settled then fn() end
+    end
+    table.insert(attempt.timers, task)
+    UIManager:scheduleIn(seconds, task)
+end
+
+-- showConnecting shows the plugin's short message while something tapped
+-- waits for Wi-Fi.
+function Shisho:showConnecting(attempt)
+    if not attempt.tapped or attempt.message then return end
+    attempt.message = InfoMessage:new{ text = _("Turning Wi-Fi on…") }
+    UIManager:show(attempt.message)
+    UIManager:forceRePaint()
+end
+
+function Shisho:closeConnecting(attempt)
+    if attempt.message then
+        UIManager:close(attempt.message)
+        attempt.message = nil
+    end
+end
+
+--[[--
+settleAttempt ends attempt: once connected, it runs what's waiting, then
+turns off Wi-Fi the plugin turned on (owned) when it should, putting back
+KOReader's note of whether Wi-Fi was on. Failed, it puts the note back. It
+runs once.
+]]
+function Shisho:settleAttempt(attempt, connected, owned, dropped)
+    if attempt.settled then return end
+    attempt.settled = true
+    if self.attempt == attempt then self.attempt = nil end
+    if self.attempts then self.attempts[attempt] = nil end
+    for __, task in ipairs(attempt.timers) do UIManager:unschedule(task) end
+    self:closeConnecting(attempt)
+    if not connected then
+        -- Wi-Fi that went off meanwhile leaves the note to what turned it
+        -- off, as the person in KOReader's menu. Something tapped whose
+        -- Wi-Fi is still up, as when a closing reader drops it, keeps the
+        -- note KOReader set for it. Otherwise it goes back as it was, so a
+        -- sync while away never changes what KOReader restores at wake.
+        if not dropped and not (attempt.tapped and NetworkMgr:isConnected()) then
+            self:restoreWifiWasOn(attempt.was_on)
+        end
+        -- No connection of the plugin's is to come, so the next one that
+        -- does, as when the person turns Wi-Fi on, syncs as usual.
+        if attempt.context ~= "tapped" then self.background_until = nil end
+        return
+    end
+    local away = attempt.context ~= "tapped"
+    -- Requests that join while these run start an attempt of their own.
+    for __, callback in ipairs(attempt.callbacks) do
+        local ok, err = pcall(callback)
+        if not ok then logger.warn("Shisho: running once online failed:", err) end
+    end
+    -- A Kobo can't sleep with Wi-Fi on, and someone who keeps Wi-Fi off
+    -- doesn't want it left on.
+    local after = Wifi.afterConnected{
+        owned = owned, away = away, radio_was_on = attempt.radio_was_on, tapped = attempt.tapped,
+    }
+    if after == "turn_off" then
+        self:turnWifiOff(attempt.was_on)
+    elseif after == "restore_note" then
+        self:restoreWifiWasOn(attempt.was_on)
+    end
+    if away then self:markBackground() end
+end
+
+-- cancelAttempt drops every attempt under way, including one handed to
+-- KOReader, as the device goes to sleep, when KOReader turns Wi-Fi off and
+-- cancels its connectivity check itself, or as this plugin's file browser or
+-- reader closes, whose state the next one's replaces. Their timers and
+-- callbacks would otherwise run later, as after the device wakes, under a
+-- reconnect that isn't the plugin's.
+function Shisho:cancelAttempt()
+    for attempt in pairs(self.attempts or {}) do self:settleAttempt(attempt, false) end
+end
+
+-- contextOf is the context attempt now has: something tapped joined to a
+-- sync while away makes it tapped, unless the sleep screen came up since.
+local function contextOf(attempt)
+    if attempt.tapped and not Device.screen_saver_mode then return "tapped" end
+    return attempt.context
+end
+
+function Shisho:startAttempt(attempt, action, assume_turn_on)
+    if action == "block" then
+        return self:goOnlineBlocking(attempt, assume_turn_on)
+    end
+    if action == "usual" then
+        return self:goOnlineUsually(attempt)
+    end
+    -- The rest wait in the background, and later requests join them.
+    self.attempt = attempt
+    self:showConnecting(attempt)
+    if action == "wait" then
+        -- KOReader's own reconnect makes its own connection, which stays on.
+        self:waitForConnection(attempt, false, function()
+            if Wifi.afterWaitFailed(contextOf(attempt)) == "usual" then
+                self:goOnlineUsually(attempt)
+            else
+                self:settleAttempt(attempt, false)
+            end
+        end)
+    elseif action == "reconnect" then
+        self:reconnect(attempt)
+    end
+end
+
+--[[--
+reconnect turns Wi-Fi on in the background, as KOReader's Restore Wi-Fi
+connection on resume does, so the screen keeps responding: KOReader's
+reconnect, then its connectivity check, which settles attempt once Wi-Fi is
+up. The reconnect reports no failure, and on a Kobo knows only the networks
+the Kobo itself saved, so the plugin gives up after its own timeout and
+falls back (fallBack). Before that it cancels its own attempt, including
+the check, so KOReader's own timeout can't turn Wi-Fi off under what
+follows, but never turns off Wi-Fi that was on before, or that something
+else is turning on.
+]]
+function Shisho:reconnect(attempt)
+    self:schedule(attempt, Wifi.RECONNECT_TIMEOUT, function()
+        -- The plugin's reconnect got an address, and attempt waits for it
+        -- to reach the internet (settleOnceOnline).
+        if attempt.connected then return end
+        -- Wi-Fi the plugin's reconnect brought up would have been seen by
+        -- now, so this connection is someone else's, as from KOReader's
+        -- Wi-Fi menu, which replaced the plugin's check.
+        if NetworkMgr:isConnected() and NetworkMgr:isOnline() then
+            return self:settleAttempt(attempt, true, false)
+        end
+        if NetworkMgr.pending_connection then
+            -- Someone is turning Wi-Fi on another way, as in KOReader's Wi-Fi
+            -- menu, which replaced the plugin's check with its own.
+            return self:waitForConnection(attempt, false, function() self:fallBack(attempt) end)
+        end
+        logger.info("Shisho: KOReader's background reconnect didn't connect; falling back")
+        NetworkMgr:unscheduleConnectivityCheck()
+        if not attempt.radio_was_on and managerHas("disableWifi") then NetworkMgr:disableWifi() end
+        self:fallBack(attempt)
     end)
+    NetworkMgr:restoreWifiAsync()
+    NetworkMgr:scheduleConnectivityCheck(function() self:settleOnceOnline(attempt) end)
+end
+
+--[[--
+settleOnceOnline settles attempt, a connection the plugin made, once Wi-Fi
+reaches the internet. KOReader runs its callbacks once Wi-Fi has an address
+on the network, and a Kobo's background reconnect has one a moment before it
+can reach anything, so a sync started then couldn't reach the server. After
+a while (Wifi.ONLINE_WAIT), or one lookup that waits on the network, it
+settles anyway, and what's waiting reports what it couldn't reach. Wi-Fi
+dropping meanwhile gives attempt up. Requests meanwhile join it.
+]]
+function Shisho:settleOnceOnline(attempt)
+    if attempt.settled or attempt.connected then return end
+    attempt.connected = true
+    if not self.attempt then self.attempt = attempt end
+    local deadline = os.time() + Wifi.ONLINE_WAIT
+    local polls = 0
+    local function look()
+        polls = polls + 1
+        if not NetworkMgr:isConnected() then return self:settleAttempt(attempt, false, nil, true) end
+        if os.time() >= deadline or polls > Wifi.ONLINE_POLLS then
+            return self:settleAttempt(attempt, true, true)
+        end
+        local started = os.time()
+        local online = NetworkMgr:isOnline()
+        if not NetworkMgr:isConnected() then return self:settleAttempt(attempt, false, nil, true) end
+        if online or os.time() - started >= Wifi.SLOW_LOOKUP then
+            return self:settleAttempt(attempt, true, true)
+        end
+        self:schedule(attempt, Wifi.ONLINE_EVERY, look)
+    end
+    look()
+end
+
+-- fallBack follows a background reconnect that gave up (Wifi.fallback).
+function Shisho:fallBack(attempt)
+    self:closeConnecting(attempt)
+    self:restoreWifiWasOn(attempt.was_on)
+    local context = contextOf(attempt)
+    local facts = {}
+    for k, v in pairs(attempt.facts) do facts[k] = v end
+    facts.context = context
+    local next_action = Wifi.fallback(facts)
+    -- A sync while away doesn't turn Wi-Fi on behind a sleep screen that
+    -- came up meanwhile, nor where Wi-Fi was on but connected to nothing:
+    -- KOReader turns Wi-Fi off when its own attempt fails.
+    if context ~= "tapped" and (Device.screen_saver_mode or attempt.radio_was_on) then next_action = nil end
+    if next_action == "usual" then
+        self:goOnlineUsually(attempt)
+    elseif next_action == "turn_on" then
+        -- Called directly, so Turn on isn't consulted. It shows KOReader's
+        -- Connecting message.
+        self:watchForFailure(attempt, true)
+        local turned_on = NetworkMgr:turnOnWifiAndWaitForConnection(function()
+            self:settleOnceOnline(attempt)
+        end)
+        if turned_on == false then self:settleAttempt(attempt, false) end
+    else
+        self:settleAttempt(attempt, false)
+    end
+end
+
+-- goOnlineUsually goes KOReader's documented way, which follows Turn on and,
+-- for something tapped, may ask, as it always did. KOReader then has the
+-- connection in hand, so later requests start their own.
+function Shisho:goOnlineUsually(attempt)
+    if self.attempt == attempt then self.attempt = nil end
+    self:closeConnecting(attempt)
+    local tapped = contextOf(attempt) == "tapped"
+    -- A question may be waiting on the person, who may answer it late.
+    self:watchForFailure(attempt, not tapped)
+    local function connected() self:settleOnceOnline(attempt) end
+    if tapped then
+        NetworkMgr:runWhenOnline(connected)
+    else
+        NetworkMgr:willRerunWhenOnline(connected)
+    end
+end
+
+-- watchForFailure looks for a connection KOReader is making the usual way
+-- having failed, which KOReader reports to no one and marks by clearing its
+-- note of whether Wi-Fi was on. It puts the note back as attempt found it,
+-- and with settle, gives attempt up then, so what joined it doesn't wait for
+-- ever. It looks until attempt settles, for a while, since KOReader may ask
+-- first and the person may take a while to answer, and gives up after.
+function Shisho:watchForFailure(attempt, settle)
+    local polls = 0
+    local function look()
+        -- Connected, it waits for the internet (settleOnceOnline) instead.
+        if attempt.connected then return end
+        polls = polls + 1
+        if not (NetworkMgr.pending_connection or NetworkMgr.pending_connectivity_check or NetworkMgr:isConnected()) then
+            self:restoreWifiWasOn(attempt.was_on)
+            if settle then return self:settleAttempt(attempt, false) end
+        end
+        if polls >= Wifi.WATCH_POLLS then return self:settleAttempt(attempt, false) end
+        self:schedule(attempt, Wifi.WATCH_EVERY, look)
+    end
+    self:schedule(attempt, Wifi.WATCH_EVERY, look)
+end
+
+-- waitForConnection waits for a connection something else is making, such
+-- as KOReader's own reconnect at wake, rather than starting another, and
+-- settles attempt once it's up, or runs on_failed once it gives up.
+function Shisho:waitForConnection(attempt, owned, on_failed)
+    local polls = 0
+    local function poll()
+        polls = polls + 1
+        if NetworkMgr:isConnected() then
+            if NetworkMgr:isOnline() then return self:settleAttempt(attempt, true, owned) end
+        elseif not (NetworkMgr.pending_connectivity_check or NetworkMgr.pending_connection) then
+            return on_failed()
+        end
+        if polls >= Wifi.WAIT_POLLS then return on_failed() end
+        self:schedule(attempt, 1, poll)
+    end
+    self:schedule(attempt, 1, poll)
+end
+
+--[[--
+goOnlineBlocking waits for Wi-Fi behind the sleep screen with KOReader's own
+blocking wait, which only runs when KOReader's Turn on is set, so with
+assume_turn_on, Turn on is set in memory for the length of the wait alone,
+and put back even on error. It closes every message the connection left on
+the sleep screen, where they would stay until someone woke the device, and
+then syncs.
+]]
+function Shisho:goOnlineBlocking(attempt, assume_turn_on)
+    local top = UIManager:getTopmostVisibleWidget()
+    local saved = G_reader_settings:readSetting("wifi_enable_action")
+    if assume_turn_on then G_reader_settings:saveSetting("wifi_enable_action", "turn_on") end
+    local ok, connected = pcall(NetworkMgr.goOnlineToRun, NetworkMgr, function() end)
+    if assume_turn_on then
+        if saved == nil then
+            G_reader_settings:delSetting("wifi_enable_action")
+        else
+            G_reader_settings:saveSetting("wifi_enable_action", saved)
+        end
+    end
+    if not ok then logger.warn("Shisho: connecting behind the sleep screen failed:", connected) end
+    -- "Connecting to Wi-Fi…" can sit under "Connected to network…".
+    for __ = 1, CLOSE_AT_MOST do
+        local left = UIManager:getTopmostVisibleWidget()
+        if not left or left == top or not (getmetatable(left) and getmetatable(left).__index == InfoMessage) then
+            break
+        end
+        UIManager:close(left)
+    end
+    self:settleAttempt(attempt, ok and connected and true or false, true)
 end
 
 -- wifiWasOn is KOReader's note that Wi-Fi was on, which it uses to turn
--- Wi-Fi back on as the device wakes. Turning Wi-Fi on sets it.
+-- Wi-Fi back on as the device wakes. Turning Wi-Fi on sets it, and a failed
+-- connection clears it.
 function Shisho:wifiWasOn()
     return { setting = G_reader_settings:isTrue("wifi_was_on"), manager = NetworkMgr.wifi_was_on }
+end
+
+-- restoreWifiWasOn puts KOReader's note of whether Wi-Fi was on back as
+-- was_on had it.
+function Shisho:restoreWifiWasOn(was_on)
+    if was_on.setting then
+        G_reader_settings:makeTrue("wifi_was_on")
+    else
+        G_reader_settings:makeFalse("wifi_was_on")
+    end
+    NetworkMgr.wifi_was_on = was_on.manager
 end
 
 -- turnWifiOff turns off Wi-Fi a sync while away turned on, and puts back
 -- KOReader's note of whether Wi-Fi was on as it was before, so someone who
 -- keeps Wi-Fi off doesn't find it turned on at every wake afterwards.
 function Shisho:turnWifiOff(was_on)
-    local function restore()
-        if was_on.setting then
-            G_reader_settings:makeTrue("wifi_was_on")
-        else
-            G_reader_settings:makeFalse("wifi_was_on")
-        end
-        NetworkMgr.wifi_was_on = was_on.manager
-    end
-    NetworkMgr:disableWifi(restore)
-    restore()
+    NetworkMgr:disableWifi(function() self:restoreWifiWasOn(was_on) end)
+    self:restoreWifiWasOn(was_on)
 end
 
 -- documentHash is the open book's document hash, as KOReader keeps it.
@@ -995,8 +1498,9 @@ function Shisho:armDailyWakeup()
     self:removeDailyWakeup()
     if not Device.wakeup_mgr then return end
     local now = os.time()
+    -- The alarm wakes the device behind the sleep screen.
     local seconds = Daily.alarmIn(self.state:get("settings"), #self.state:enabledServers(),
-        self:wifiTurnsOnByItself(), now, self:dailyLastRun())
+        self:wifiTurnsOnByItself("asleep"), now, self:dailyLastRun())
     if not seconds then return end
     local target = now + seconds
     self.daily_wakeup = function() self:runDailySync(target) end
@@ -1015,7 +1519,11 @@ function Shisho:onResume()
 end
 
 function Shisho:onCloseWidget()
+    self.closed = true
     if self.daily_task then UIManager:unschedule(self.daily_task) end
+    -- What this plugin waits for must not write its state over the state of
+    -- the plugin in the file browser or reader that opens next.
+    self:cancelAttempt()
 end
 
 --[[--
@@ -1031,41 +1539,13 @@ function Shisho:runDailySync(target)
     if Daily.claim(target, self:dailyLastRun()) then
         self.state:set("daily_last_run", target)
         self.state:flush()
-        if Device.screen_saver_mode then
-            self:syncBehindSleepScreen()
-        else
-            self:syncInBackground(true)
-        end
+        self:syncWhileAway(true)
     end
     -- After KOReader removes the alarm that ran this, so the new one stays.
     UIManager:nextTick(function()
         if Device.screen_saver_mode then self:armDailyWakeup() end
         self:scheduleDaily()
     end)
-end
-
--- syncBehindSleepScreen syncs while the sleep screen shows, waiting for
--- Wi-Fi, and turns Wi-Fi off again. A failure to connect leaves no message
--- on the sleep screen, where it would stay until someone woke the device.
-function Shisho:syncBehindSleepScreen()
-    if NetworkMgr:isConnected() and NetworkMgr:isOnline() then
-        self:syncAll(false, true)
-        return
-    end
-    if not self:wifiTurnsOnByItself() then return end
-    local was_on = self:wifiWasOn()
-    local top = UIManager:getTopmostVisibleWidget()
-    self.background_until = os.time() + RECHECK_AFTER
-    local ok, err = pcall(function()
-        NetworkMgr:goOnlineToRun(function() self:syncAll(false, true) end)
-    end)
-    if not ok then logger.warn("Shisho: daily sync failed:", err) end
-    local left = UIManager:getTopmostVisibleWidget()
-    if left and left ~= top and getmetatable(left) and getmetatable(left).__index == InfoMessage then
-        UIManager:close(left)
-    end
-    -- A Kobo can't sleep with Wi-Fi on.
-    self:turnWifiOff(was_on)
 end
 
 function Shisho:showDailyTime()
@@ -1435,7 +1915,7 @@ function Shisho:serverMenu(server)
             help_text = _("Install the plugin this server serves, even an older version, and restart KOReader. Automatic updates then come from this server for builds of the same version."),
             keep_menu_open = true,
             callback = function()
-                NetworkMgr:runWhenOnline(function() self:installFrom(server.url) end)
+                self:goOnline("tapped", function() self:installFrom(server.url) end)
             end,
         })
     end
@@ -1530,18 +2010,20 @@ function Shisho:settingsMenu()
     return {
         {
             text = _("Sync on sleep"),
-            help_text = _("The plugin syncs on its own whenever Wi-Fi comes on, but never turns Wi-Fi on by itself. With this on, it also turns Wi-Fi on briefly when the device goes to sleep, syncs, and turns Wi-Fi off again, so Shisho stays current even if you rarely use Wi-Fi. It does this at most once an hour, so short sittings don't turn Wi-Fi on every time. It uses some battery. It turns Wi-Fi on only if Settings > Network > Action when Wi-Fi is off is set to Turn on."),
+            help_text_func = function()
+                return self:withWifiNote(_("The plugin syncs on its own whenever Wi-Fi comes on. With this on, it also turns Wi-Fi on briefly when the device goes to sleep, syncs, and turns Wi-Fi off again, so Shisho stays current even if you rarely use Wi-Fi. It does this at most once an hour, so short sittings don't turn Wi-Fi on every time. It uses some battery."))
+            end,
             checked_func = function() return self:settings().sync_on_sleep end,
             callback = function()
                 local on = not self:settings().sync_on_sleep
                 self:saveSetting("sync_on_sleep", on)
-                if on and not self:wifiTurnsOnByItself() then self:notify(WIFI_ASKS) end
+                if on and self:wifiNote() then self:notify(self:wifiNote()) end
             end,
         },
         {
             text = _("Daily sync"),
             help_text_func = function()
-                local text = _("Sync once a day at the time below, turning Wi-Fi on for it and off again, so Shisho is current each morning without you doing anything. It uses a little battery once a day. It turns Wi-Fi on only if Settings > Network > Action when Wi-Fi is off is set to Turn on.")
+                local text = self:withWifiNote(_("Sync once a day at the time below, turning Wi-Fi on for it and off again, so Shisho is current each morning without you doing anything. It uses a little battery once a day."))
                 if Device.wakeup_mgr then
                     return text .. "\n\n" .. _("If the device is asleep then, it wakes up to sync and goes back to sleep. A device that's turned off doesn't sync.")
                 end
@@ -1551,7 +2033,7 @@ function Shisho:settingsMenu()
             callback = function()
                 local on = not self:dailySettings().enabled
                 self:saveSetting("daily_sync", on)
-                if on and not self:wifiTurnsOnByItself() then self:notify(WIFI_ASKS) end
+                if on and self:wifiNote() then self:notify(self:wifiNote()) end
             end,
         },
         {
@@ -1587,7 +2069,7 @@ function Shisho:settingsMenu()
             keep_menu_open = true,
             callback = function()
                 if self:noneEnabled() then return end
-                NetworkMgr:runWhenOnline(function() self:checkForUpdate(true) end)
+                self:goOnline("tapped", function() self:checkForUpdate(true) end)
             end,
         },
         {
@@ -1649,16 +2131,9 @@ function Shisho:addToMainMenu(menu_items)
             })
             table.insert(items, {
                 text = _("Sync now"),
-                help_text = T(_("Send your reading time, places, and books' statuses and Ratings to every enabled server now, and bring back statuses and Ratings changed in Shisho, turning Wi-Fi on if it's off, and check the open book for a newer place. Use it before switching to another device. The plugin also syncs on its own whenever Wi-Fi comes on, and while Wi-Fi is on, every %1 pages, when a book closes, and when the device goes to sleep."), Sync.PAGES_BETWEEN),
+                help_text = T(_("Send your reading time, places, and books' statuses and Ratings to every enabled server now, and bring back statuses and Ratings changed in Shisho, turning Wi-Fi on if it's off, and check the open book for a newer place. Use it before switching to another device. To sync with a gesture or a tap instead, pick Shisho: Sync now in Settings > Taps and gestures > Gesture manager. The plugin also syncs on its own whenever Wi-Fi comes on, and while Wi-Fi is on, every %1 pages, when a book closes, and when the device goes to sleep."), Sync.PAGES_BETWEEN),
                 keep_menu_open = true,
-                callback = function()
-                    if #self.state:servers() == 0 then
-                        self:syncAll(true)
-                        return
-                    end
-                    if self:noneEnabled() then return end
-                    NetworkMgr:runWhenOnline(function() self:syncAll(true) end)
-                end,
+                callback = function() self:syncNow() end,
             })
             table.insert(items, {
                 text = _("Settings"),

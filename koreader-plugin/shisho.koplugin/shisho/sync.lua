@@ -102,8 +102,8 @@ onSleep is what going to sleep does, from opts { online, syncable (how many
 servers can take a sync), sync_on_sleep, last_synced, last_attempt,
 wifi_turns_on, now }: "sync" on Wi-Fi that's already on, which costs
 nothing; "wifi" to turn Wi-Fi on for it, only with sync on sleep on, an hour
-since the last sync or attempt, and KOReader turning Wi-Fi on without
-asking; or nil.
+since the last sync or attempt, and Wi-Fi able to come on without anyone
+there (shisho/wifi); or nil.
 ]]
 function Sync.onSleep(opts)
     if (opts.syncable or 0) == 0 then return nil end

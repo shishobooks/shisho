@@ -94,6 +94,11 @@ said. Returns the outcome.
 ]]
 function Responses.checkIn(server, code, body, headers)
     local outcome = Responses.classify(code, body)
+    -- A 200 that isn't the server's answer, as from a captive portal or a
+    -- proxy, says nothing about the server. Its answer always describes it.
+    if outcome == "ok" and not (type(body) == "table" and type(body.server) == "table") then
+        outcome = "error"
+    end
     Responses.note(server, code, body, headers)
     if outcome == "ok" then
         server.device_name = type(body) == "table" and body.device_name or server.device_name
@@ -107,6 +112,13 @@ function Responses.checkIn(server, code, body, headers)
         server.info = Responses.infoFromHeaders(headers) or server.info
     end
     return outcome
+end
+
+-- unchecked reports whether a check-in's outcome leaves what the server
+-- offers unknown: it didn't answer, or didn't answer usably. A refused
+-- sign-in or plugin has a status of its own.
+function Responses.unchecked(outcome)
+    return outcome ~= "ok" and outcome ~= "needs_login" and outcome ~= "update_required"
 end
 
 -- serverStatus is a short status for a signed-in server in the menu.

@@ -396,3 +396,15 @@ func TestPluginUpdateCheckOffersOnce(t *testing.T) {
 	require.NotNil(t, checked.Plugin.Offer, "shown: %v", checked.Shown)
 	assert.Equal(t, 1, strings.Count(strings.Join(checked.Shown, " | "), "new build"), "shown: %v", checked.Shown)
 }
+
+// Check for plugin update can't call the plugin up to date when a server
+// didn't answer: it says which server it couldn't check.
+func TestPluginUpdateCheckNamesAServerItCouldntReach(t *testing.T) {
+	s := newScenario(t)
+	s.signInPlugin(time.Now().Add(-time.Hour))
+	s.down()
+
+	checked := s.run(Args{Command: "plugin-tap", Tap: "Check for plugin update", Online: true})
+	assert.NotContains(t, checked.Shown, "The Shisho KOReader plugin is up to date.")
+	assert.Contains(t, shownText(checked), "Couldn't reach "+s.containerLabel()+" to check for plugin updates.", "shown: %v", checked.Shown)
+}

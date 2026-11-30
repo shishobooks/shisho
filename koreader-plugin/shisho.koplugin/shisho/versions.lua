@@ -103,7 +103,9 @@ hasn't yet).
 
 Returns the offer { server, version, hash }, or nil and, when a newer plugin
 exists that some server would refuse, { server, version, upgrade }, naming
-the server to upgrade.
+the server to upgrade. With opts.unanswered, a set of URLs, those servers
+offer nothing, since what they offer is only what they offered last time,
+but what they last accepted still counts.
 ]]
 function Versions.offer(installed, servers, opts)
     local known = {}
@@ -113,6 +115,11 @@ function Versions.offer(installed, servers, opts)
         end
     end
     if #known == 0 then return nil end
+    local unanswered = opts and opts.unanswered or {}
+    -- offers reports whether server can offer its plugin now.
+    local function offers(server)
+        return not server.needs_login and not unanswered[server.url]
+    end
 
     local function refuser(protocol)
         for __, server in ipairs(known) do
@@ -125,7 +132,7 @@ function Versions.offer(installed, servers, opts)
     local best, blocked
     for __, server in ipairs(known) do
         local version = server.info.plugin_version
-        if not server.needs_login and Versions.compare(version, installed.version) > 0 then
+        if offers(server) and Versions.compare(version, installed.version) > 0 then
             local refused_by = refuser(server.info.plugin_protocol)
             if not refused_by then
                 local cmp = best and Versions.compare(version, best.info.plugin_version) or 1
@@ -142,7 +149,7 @@ function Versions.offer(installed, servers, opts)
     end
 
     for __, server in ipairs(known) do
-        if not server.needs_login and Urls.same(server.url, installed.installed_from)
+        if offers(server) and Urls.same(server.url, installed.installed_from)
                 and Versions.compare(server.info.plugin_version, installed.version) == 0
                 and server.info.plugin_hash ~= installed.hash
                 and not refuser(server.info.plugin_protocol) then
@@ -151,7 +158,7 @@ function Versions.offer(installed, servers, opts)
     end
     if opts and opts.any_build then
         for __, server in ipairs(known) do
-            if not server.needs_login
+            if offers(server)
                     and Versions.compare(server.info.plugin_version, installed.version) == 0
                     and server.info.plugin_hash ~= installed.hash
                     and not refuser(server.info.plugin_protocol) then

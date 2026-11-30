@@ -54,8 +54,8 @@ function Daily.secondsToNext(saved, enabled_count, now, last_run)
 end
 
 -- alarmIn is how long from now to set the wake-up alarm for, or nil when
--- waking couldn't sync: when daily sync wouldn't run, or when KOReader asks
--- before turning Wi-Fi on, which no one is there to answer.
+-- waking couldn't sync: when daily sync wouldn't run, or when Wi-Fi can't
+-- come on without someone there (shisho/wifi).
 function Daily.alarmIn(saved, enabled_count, wifi_turns_on, now, last_run)
     if not wifi_turns_on then return nil end
     return Daily.secondsToNext(saved, enabled_count, now, last_run)
