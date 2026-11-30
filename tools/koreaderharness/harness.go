@@ -118,9 +118,10 @@ type PluginReport struct {
 	// CheckedForUpdate says whether the command checked for a plugin update.
 	CheckedForUpdate bool `json:"checked_for_update"`
 	// Syncs is how many syncs ran during the command itself, after any at
-	// launch, and SyncedOffline whether one started before Wi-Fi reached the
+	// launch.
+	Syncs int `json:"syncs"`
+	// SyncedOffline says whether a sync started before Wi-Fi reached the
 	// internet.
-	Syncs         int  `json:"syncs"`
 	SyncedOffline bool `json:"synced_offline"`
 	// GestureTitle is the title KOReader's gesture actions list Shisho's
 	// Sync now under.
@@ -284,9 +285,12 @@ type Args struct {
 	// Restore Wi-Fi connection on resume does, just before plugin-tap taps.
 	KOReaderReconnecting bool
 	// WifiWasOn sets KOReader's note that Wi-Fi was on before the command,
-	// and RadioOn starts with Wi-Fi on but connected to nothing.
-	WifiWasOn bool
-	RadioOn   bool
+	// and RadioOn starts with Wi-Fi on but connected to nothing. NoInternet
+	// leaves the background reconnect's network without a way to the
+	// internet.
+	WifiWasOn  bool
+	RadioOn    bool
+	NoInternet bool
 	// Awake runs plugin-sleep and plugin-daily with the device still awake,
 	// not behind the sleep screen.
 	Awake bool
@@ -438,6 +442,9 @@ func (h *Harness) Run(ctx context.Context, a Args) (*Result, error) {
 	}
 	if a.RadioOn {
 		payload["radio_on"] = true
+	}
+	if a.NoInternet {
+		payload["no_internet"] = true
 	}
 	if a.Turns > 0 {
 		payload["turns"] = a.Turns

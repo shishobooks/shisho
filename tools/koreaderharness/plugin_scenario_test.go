@@ -406,5 +406,5 @@ func TestPluginUpdateCheckNamesAServerItCouldntReach(t *testing.T) {
 
 	checked := s.run(Args{Command: "plugin-tap", Tap: "Check for plugin update", Online: true})
 	assert.NotContains(t, checked.Shown, "The Shisho KOReader plugin is up to date.")
-	assert.Contains(t, shownText(checked), "Couldn't check "+s.containerLabel()+" for plugin updates.", "shown: %v", checked.Shown)
+	assert.Contains(t, shownText(checked), "Couldn't reach "+s.containerLabel()+" to check for plugin updates.", "shown: %v", checked.Shown)
 }

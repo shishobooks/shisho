@@ -451,8 +451,9 @@ function Shisho:checkIn(background)
             background and Client.BACKGROUND or nil)
         local status, body, headers = client:status()
         local outcome = Responses.checkIn(server, status, body, headers)
-        if Responses.unchecked(outcome) then
-            table.insert(unchecked, { server = server, message = Responses.message(outcome, body, server.info) })
+        -- One that needs a new sign-in says so on its own.
+        if Responses.unchecked(outcome) and not server.needs_login then
+            table.insert(unchecked, { server = server, outcome = outcome })
         end
     end
     self.state:flush()
@@ -484,6 +485,11 @@ function Shisho:checkForUpdate(interactive)
     local unchecked = self:checkIn(not interactive)
     -- Checking yourself also offers another server's build of this version.
     local offer, blocked = Versions.offer(self:installed(), self.state:enabledServers(), { any_build = interactive })
+    -- What a server that didn't answer offered is only what it offered last
+    -- time, and it couldn't send the plugin now anyway.
+    for __, item in ipairs(unchecked) do
+        if offer and Urls.same(offer.server, item.server.url) then offer = nil end
+    end
     self.offer = offer
     -- An offer declined once isn't pressed again until something newer
     -- comes along, or the person checks themselves.
@@ -506,19 +512,24 @@ function Shisho:checkForUpdate(interactive)
                 self.state:flush()
             end,
         })
-    elseif blocked and interactive then
-        self:notify(T(_("Plugin %1 from %2 doesn't work with %3. Upgrade Shisho on %3 first."), blocked.version, Urls.label(blocked.server), Urls.label(blocked.upgrade)))
     elseif interactive then
-        -- A server that needs a new sign-in offers nothing, so it can't be
-        -- called up to date.
+        local lines = {}
+        if blocked then
+            table.insert(lines, T(_("Plugin %1 from %2 doesn't work with %3. Upgrade Shisho on %3 first."), blocked.version, Urls.label(blocked.server), Urls.label(blocked.upgrade)))
+        end
+        -- A server that didn't answer, or that needs a new sign-in, offers
+        -- nothing, so the plugin can't be called up to date.
+        for __, item in ipairs(unchecked) do
+            local label = Urls.label(item.server.url)
+            if item.outcome == "unreachable" then
+                table.insert(lines, T(_("Couldn't reach %1 to check for plugin updates."), label))
+            else
+                table.insert(lines, T(_("Couldn't check %1 for plugin updates. Try again later."), label))
+            end
+        end
         local signed_out = {}
         for __, server in ipairs(self.state:enabledServers()) do
             if server.needs_login then table.insert(signed_out, Urls.label(server.url)) end
-        end
-        -- Nor can one that didn't answer.
-        local lines = {}
-        for __, item in ipairs(unchecked) do
-            table.insert(lines, T(_("Couldn't check %1 for plugin updates. %2"), Urls.label(item.server.url), item.message))
         end
         if #signed_out > 0 then
             table.insert(lines, T(_("Sign in again to %1 to check it for plugin updates."), table.concat(signed_out, ", ")))
@@ -578,7 +589,16 @@ function Shisho:onNetworkConnected()
     -- Wi-Fi a sync while away turned on is known now, before that sync turns
     -- it off again.
     local background = self:inBackgroundSync()
-    UIManager:scheduleIn(1, function()
+    local waits = 0
+    local function handle()
+        -- KOReader announces Wi-Fi once it has an address, and a connection
+        -- the plugin made waits for the internet, then runs its own sync
+        -- (settleOnceOnline). What this does follows that, rather than
+        -- failing to reach anything first.
+        if self:waitingForInternet() and waits < Wifi.ONLINE_POLLS then
+            waits = waits + 1
+            return UIManager:scheduleIn(1, handle)
+        end
         if self:pairingAction() == "sign_in" then
             self:pairFromZip()
         end
@@ -599,7 +619,17 @@ function Shisho:onNetworkConnected()
         if actions.sync then
             self:syncAll(false)
         end
-    end)
+    end
+    UIManager:scheduleIn(1, handle)
+end
+
+-- waitingForInternet reports whether a connection the plugin made is up but
+-- doesn't reach the internet yet (settleOnceOnline).
+function Shisho:waitingForInternet()
+    for attempt in pairs(self.attempts or {}) do
+        if attempt.connected and not attempt.settled then return true end
+    end
+    return false
 end
 
 -- inBackgroundSync reports whether a sync while away turned Wi-Fi on a
@@ -818,13 +848,12 @@ tapped.
 
 A request while the plugin is already getting online joins that attempt,
 so two taps don't connect twice or ask twice, and one with the key of a
-request already waiting, such as a second Sync now, runs once. Wi-Fi a sync
-while away turned
-on goes off again once everything waiting has run (Wifi.turnsOffAfter).
-KOReader's note of whether Wi-Fi was on is put back as it was after every
-connection the plugin made and turned off, or that failed, so Restore Wi-Fi
-connection on resume keeps doing what it did. Wi-Fi left on stays noted as
-on, as KOReader notes it.
+request already waiting, such as a second Sync now, runs once. Once
+everything waiting has run, Wi-Fi a sync while away turned on goes off
+again (Wifi.afterConnected), and KOReader's note of whether Wi-Fi was on is
+put back as it was, as after a connection that failed, so Restore Wi-Fi
+connection on resume keeps doing what it did. Wi-Fi left on for something
+tapped stays noted as on, as KOReader's own turn-on notes it.
 ]]
 function Shisho:goOnline(context, callback, key)
     local current = self.attempt
@@ -911,7 +940,9 @@ function Shisho:settleAttempt(attempt, connected, owned)
     for __, task in ipairs(attempt.timers) do UIManager:unschedule(task) end
     self:closeConnecting(attempt)
     if not connected then
-        self:restoreWifiWasOn(attempt.was_on)
+        -- Wi-Fi still up, as when a closing reader drops a connection
+        -- KOReader finished, keeps the note KOReader set for it.
+        if not NetworkMgr:isConnected() then self:restoreWifiWasOn(attempt.was_on) end
         -- No connection of the plugin's is to come, so the next one that
         -- does, as when the person turns Wi-Fi on, syncs as usual.
         if attempt.context ~= "tapped" then self.background_until = nil end
@@ -924,11 +955,14 @@ function Shisho:settleAttempt(attempt, connected, owned)
         if not ok then logger.warn("Shisho: running once online failed:", err) end
     end
     -- A Kobo can't sleep with Wi-Fi on, and someone who keeps Wi-Fi off
-    -- doesn't want it left on. Wi-Fi left on keeps KOReader's note that it's
-    -- on, as KOReader's own turn-on sets it, so Restore Wi-Fi connection on
-    -- resume brings it back after sleep.
-    if owned and away and Wifi.turnsOffAfter{ owned = owned, radio_was_on = attempt.radio_was_on, tapped = attempt.tapped } then
+    -- doesn't want it left on.
+    local after = Wifi.afterConnected{
+        owned = owned, away = away, radio_was_on = attempt.radio_was_on, tapped = attempt.tapped,
+    }
+    if after == "turn_off" then
         self:turnWifiOff(attempt.was_on)
+    elseif after == "restore_note" then
+        self:restoreWifiWasOn(attempt.was_on)
     end
     if away then self:markBackground() end
 end
@@ -1015,16 +1049,23 @@ settleOnceOnline settles attempt, a connection the plugin made, once Wi-Fi
 reaches the internet. KOReader runs its callbacks once Wi-Fi has an address
 on the network, and a Kobo's background reconnect has one a moment before it
 can reach anything, so a sync started then couldn't reach the server. After
-a while it settles anyway, and what's waiting reports what it couldn't
-reach.
+a while (Wifi.ONLINE_WAIT), or one lookup that waits on the network, it
+settles anyway, and what's waiting reports what it couldn't reach. Wi-Fi
+dropping meanwhile gives attempt up. Requests meanwhile join it.
 ]]
 function Shisho:settleOnceOnline(attempt)
     if attempt.settled or attempt.connected then return end
     attempt.connected = true
+    if not self.attempt then self.attempt = attempt end
+    local deadline = os.time() + Wifi.ONLINE_WAIT
     local polls = 0
     local function look()
         polls = polls + 1
-        if NetworkMgr:isOnline() or polls >= Wifi.ONLINE_POLLS then
+        if not NetworkMgr:isConnected() then return self:settleAttempt(attempt, false) end
+        local started = os.time()
+        local online = NetworkMgr:isOnline()
+        local now = os.time()
+        if online or now - started >= Wifi.SLOW_LOOKUP or now >= deadline or polls >= Wifi.ONLINE_POLLS then
             return self:settleAttempt(attempt, true, true)
         end
         self:schedule(attempt, Wifi.ONLINE_EVERY, look)

@@ -411,7 +411,8 @@ end
 -- one without the background reconnect, or one that needs the person to turn
 -- Wi-Fi on, as Android does; missing removes network manager functions;
 -- wifi_was_on sets KOReader's note that Wi-Fi was on; radio_on starts with
--- Wi-Fi on but connected to nothing.
+-- Wi-Fi on but connected to nothing; no_internet leaves the background
+-- reconnect's network without a way to the internet.
 --
 -- Loading NetworkMgr broadcasts NetworkConnected when the machine running
 -- the container is online, so that's dropped until net.listening, and
@@ -448,10 +449,15 @@ local function stubNetwork(online)
         if args.wifi_fails or args.reconnect_fails then return end
         -- A Kobo's background reconnect gets an address a moment before
         -- Wi-Fi reaches the internet, which KOReader's connectivity check
-        -- doesn't wait for.
+        -- doesn't wait for: here two of stepUI's steps later, after
+        -- KOReader announced the connection and the plugin heard it. With
+        -- no_internet, it never does.
         net.connected = true
-        UIManager:scheduleIn(2, function()
-            if net.connected then net.online = true end
+        if args.no_internet then return end
+        UIManager:scheduleIn(1, function()
+            UIManager:scheduleIn(1, function()
+                if net.connected then net.online = true end
+            end)
         end)
     end
     NetworkMgr.turnOnWifi = function(_, complete_callback)
@@ -500,7 +506,7 @@ end
 -- settle runs what KOReader has scheduled a few times over, as its event
 -- loop would while a connection comes up and a sync runs after it.
 local function settle()
-    for __ = 1, 5 do stepUI() end
+    for __ = 1, args.no_internet and 40 or 5 do stepUI() end
 end
 
 -- withPlugin starts KOReader's file manager with the plugin loaded, online

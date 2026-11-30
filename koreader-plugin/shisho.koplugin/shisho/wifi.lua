@@ -23,12 +23,16 @@ local Wifi = {}
 -- network before asking for an address, so this leaves room for both.
 Wifi.RECONNECT_TIMEOUT = 30
 
--- ONLINE_EVERY and ONLINE_POLLS are how often, and how many times, the
--- plugin looks whether Wi-Fi reaches the internet once KOReader says it's
--- connected. KOReader's check only waits for an address on the network, and
--- a Kobo's background reconnect has one a moment before it can reach
--- anything.
+-- ONLINE_EVERY is how often, and ONLINE_WAIT for how many seconds at most,
+-- the plugin looks whether Wi-Fi reaches the internet once KOReader says
+-- it's connected. KOReader's check only waits for an address on the
+-- network, and a Kobo's background reconnect has one a moment before it can
+-- reach anything. Each look is a lookup that waits on the network's DNS, so
+-- one that takes SLOW_LOOKUP seconds or more ends the wait, and ONLINE_POLLS
+-- bounds the looks where the clock doesn't move between them.
 Wifi.ONLINE_EVERY = 0.5
+Wifi.ONLINE_WAIT = 15
+Wifi.SLOW_LOOKUP = 3
 Wifi.ONLINE_POLLS = 30
 
 -- WAIT_POLLS is how many times, a second apart, the plugin looks for the
@@ -97,12 +101,20 @@ function Wifi.afterWaitFailed(context)
     return context == "tapped" and "usual" or nil
 end
 
--- turnsOffAfter reports whether Wi-Fi goes off once everything waiting on a
--- connection has run: only Wi-Fi the plugin turned on (owned), that wasn't
--- already on, for a sync while away. Something tapped, even one that joined
--- a sync while away, keeps it, as KOReader does.
-function Wifi.turnsOffAfter(opts)
-    return opts.owned and not opts.radio_was_on and not opts.tapped or false
+--[[--
+afterConnected is what follows once everything waiting on a connection the
+plugin made (owned) has run, from opts { owned, away (a sync while the
+person is away started it), radio_was_on, tapped (something tapped started
+or joined it) }: "turn_off" for Wi-Fi a sync while away turned on, putting
+back KOReader's note of whether Wi-Fi was on; "restore_note" for one that
+connected Wi-Fi that was already on, which stays on, so KOReader doesn't
+start bringing Wi-Fi back at every wake; or nil, leaving Wi-Fi on with the
+note KOReader's own turn-on sets, as for anything tapped, so Restore Wi-Fi
+connection on resume brings it back after sleep.
+]]
+function Wifi.afterConnected(opts)
+    if not opts.owned or not opts.away or opts.tapped then return nil end
+    return opts.radio_was_on and "restore_note" or "turn_off"
 end
 
 local function offline(facts, overrides)

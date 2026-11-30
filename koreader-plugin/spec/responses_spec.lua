@@ -103,6 +103,14 @@ return {
         assert_eq(Responses.message("demo", body), "This action is unavailable in the demo.")
     end,
 
+    ["a check-in answered by something other than the server counts as an error"] = function()
+        local server = { needs_login = true }
+        assert_eq(Responses.checkIn(server, 200, "<html>Sign in to the Wi-Fi</html>", {}), "error")
+        assert_eq(server.needs_login, true, "what it last knew stays")
+        assert_eq(Responses.checkIn(server, 200, { device_name = "Kobo" }, {}), "ok")
+        assert_eq(server.needs_login, nil)
+    end,
+
     ["a check-in that got no usable answer leaves the server unchecked"] = function()
         assert_eq(Responses.unchecked("unreachable"), true)
         assert_eq(Responses.unchecked("error"), true)

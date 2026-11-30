@@ -191,6 +191,7 @@ func TestPluginSyncNowConnectsWithoutAsking(t *testing.T) {
 		assert.Contains(t, tapped.Shown, "Turning Wi-Fi on…")
 		assert.Contains(t, tapped.Shown, "Synced with Shisho.", "shown: %v", tapped.Shown)
 		assert.False(t, tapped.Plugin.SyncedOffline, "the sync waits until Wi-Fi reaches the internet")
+		assert.Equal(t, 1, tapped.Plugin.Syncs, "KOReader's announcement of the connection doesn't sync as well")
 		assert.True(t, tapped.Plugin.WifiLeftOn)
 		assert.True(t, tapped.Plugin.WifiWasOn,
 			"Wi-Fi left on is noted as on, so Restore Wi-Fi connection on resume brings it back after sleep")
@@ -362,4 +363,14 @@ func TestPluginSendsHistoryLaterWithoutAskingToTurnWifiOn(t *testing.T) {
 	assert.Equal(t, 1, sent.Plugin.Reconnects)
 	assert.NotContains(t, shownText(sent), koreaderAsks)
 	assert.Len(t, s.pluginSessions(), len(y.sittings), "shown: %v", sent.Shown)
+}
+
+// A network the background reconnect joins that never reaches the internet
+// doesn't hold Sync now for ever: it syncs after a while anyway, and says
+// what it couldn't reach.
+func TestPluginSyncNowStopsWaitingForTheInternet(t *testing.T) {
+	s, stats := sleepScenario(t)
+	tapped := s.run(Args{Command: "plugin-tap", Tap: "Sync now", NoInternet: true, Stats: stats})
+	assert.Equal(t, 1, tapped.Plugin.Syncs, "shown: %v", tapped.Shown)
+	assert.True(t, tapped.Plugin.SyncedOffline)
 }

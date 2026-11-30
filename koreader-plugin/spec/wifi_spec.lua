@@ -136,10 +136,13 @@ return {
     end,
 
     ["only Wi-Fi the plugin turned on for a sync while away goes off again"] = function()
-        assert_eq(Wifi.turnsOffAfter{ owned = true }, true)
-        assert_eq(Wifi.turnsOffAfter{ owned = false }, false, "KOReader's own connection")
-        assert_eq(Wifi.turnsOffAfter{ owned = true, radio_was_on = true }, false, "Wi-Fi was already on")
-        assert_eq(Wifi.turnsOffAfter{ owned = true, tapped = true }, false, "something tapped keeps it")
+        assert_eq(Wifi.afterConnected{ owned = true, away = true }, "turn_off")
+        assert_eq(Wifi.afterConnected{ owned = false, away = true }, nil, "KOReader's own connection")
+        assert_eq(Wifi.afterConnected{ owned = true, away = true, radio_was_on = true }, "restore_note",
+            "Wi-Fi was already on, and KOReader's note of it stays as it was")
+        assert_eq(Wifi.afterConnected{ owned = true, away = true, tapped = true }, nil,
+            "something tapped that joined keeps it, noted as on")
+        assert_eq(Wifi.afterConnected{ owned = true, tapped = true }, nil, "something tapped keeps it, noted as on")
     end,
 
     ["a setting that syncs while away explains why it can't turn Wi-Fi on"] = function()
