@@ -253,6 +253,42 @@ func TestParse(t *testing.T) {
 			},
 		},
 		{
+			// Short titles with their pages are chapters, as a novel's
+			// Roman numerals and "It" are; only a short scrap with no page
+			// is artwork.
+			name:  "short titles with pages",
+			pages: [][]string{{"I ...... 1", "II ...... 12", "IV ...... 40", "It ...... 70"}},
+			want: []Row{
+				{Title: "I", TitleCase: "I", PrintedPage: "1", Number: number(1)},
+				{Title: "II", TitleCase: "II", PrintedPage: "12", Number: number(12)},
+				{Title: "IV", TitleCase: "IV", PrintedPage: "40", Number: number(40)},
+				{Title: "It", PrintedPage: "70", Number: number(70)},
+			},
+		},
+		{
+			// Chapters with one-word titles on consecutive pages aren't
+			// labels: a label numbers the title below it.
+			name:  "one-word titles on consecutive pages",
+			pages: [][]string{{"Prologue 1", "Interlude 9", "Interlude 10", "Epilogue 30"}},
+			want: []Row{
+				{Title: "Prologue", PrintedPage: "1", Number: number(1)},
+				{Title: "Interlude", PrintedPage: "9", Number: number(9)},
+				{Title: "Interlude", PrintedPage: "10", Number: number(10)},
+				{Title: "Epilogue", PrintedPage: "30", Number: number(30)},
+			},
+		},
+		{
+			// A page on the line below a numbered title is that title's
+			// page, not a sign that pages lead.
+			name:  "numbered titles with pages below them",
+			pages: [][]string{{"1. The Storm", "4", "2. Ashes", "18", "3. Smoke", "47"}},
+			want: []Row{
+				{Title: "1. The Storm", PrintedPage: "4", Number: number(4)},
+				{Title: "2. Ashes", PrintedPage: "18", Number: number(18)},
+				{Title: "3. Smoke", PrintedPage: "47", Number: number(47)},
+			},
+		},
+		{
 			// A page number column's scrap that reads as digits once
 			// letters are read as their look-alikes is that page.
 			name:  "a scrap in a column of page numbers",

@@ -15,8 +15,8 @@ import (
 	"github.com/shishobooks/shisho/pkg/tocpage"
 )
 
-// parseTOCPages turns a File's table of contents pages into chapter rows for the
-// client to review. It saves nothing: the client applies the rows it keeps
+// parseTOCPages turns a File's table of contents pages into chapter rows for
+// the client to review. It saves nothing: the client applies the rows it keeps
 // through the chapter editor's own save.
 func (h *handler) parseTOCPages(c echo.Context) error {
 	ctx := c.Request().Context()
@@ -58,6 +58,9 @@ func (h *handler) parseTOCPages(c echo.Context) error {
 	// pages the user can move.
 	spreadPages, err := h.spreads.Find(ctx, file)
 	if err != nil {
+		if ctx.Err() != nil {
+			return errors.WithStack(ctx.Err())
+		}
 		logger.FromContext(ctx).Warn("failed to find the file's spreads", logger.Data{"file_id": file.ID, "error": err.Error()})
 		spreadPages = nil
 	}

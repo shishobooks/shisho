@@ -178,6 +178,9 @@ const PagePicker = ({
           });
         } else if (++tries < 10) {
           frame = requestAnimationFrame(jump);
+        } else {
+          // Never mounted: later moves scroll as usual.
+          openingPageRef.current = null;
         }
       };
       frame = requestAnimationFrame(jump);

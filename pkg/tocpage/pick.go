@@ -40,7 +40,8 @@ func countingUp(rows []Row) (int, int) {
 	var tails []int
 	numbers := 0
 	for _, row := range rows {
-		if row.Number == nil {
+		// A noise row is dropped, so it says nothing about the reading.
+		if row.Number == nil || row.Noise {
 			continue
 		}
 		numbers++

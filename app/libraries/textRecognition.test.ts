@@ -91,6 +91,10 @@ describe("reading an area of the page", () => {
     expect(cropScale(300, 600)).toBe(2);
     expect(cropScale(1200, 1600)).toBe(1.5);
     expect(cropScale(3000, 2000)).toBe(1);
+    // A huge area shrinks to fit a canvas iOS Safari can draw.
+    expect(cropScale(5000, 7000) * cropScale(5000, 7000) * 35e6).toBeCloseTo(
+      16e6,
+    );
   });
 
   it("places a line read in an area on the whole page", () => {

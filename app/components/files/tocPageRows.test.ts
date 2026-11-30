@@ -425,4 +425,44 @@ describe("tocPageRows", () => {
       ]);
     });
   });
+
+  describe("the next page, as the server sends it", () => {
+    // The server sends null, not nothing, for a row with no Printed page.
+    const unfinished = (title: string) =>
+      row(title, null, null, {
+        printed_page: null as unknown as undefined,
+        printed_page_number: null as unknown as undefined,
+      });
+
+    it("keeps edits to a title that wraps, and rows added after it", () => {
+      let state = fromResponse(
+        response([row("The Storm", 1, 3), unfinished("Across the")]),
+      );
+      state = updateRow(state, 1, { title: "Across", checked: true });
+      state = pickStartPage(state, 1, 20);
+      state = addRow(state);
+
+      const merged = mergeResponse(
+        state,
+        response([row("The Storm", 1, 4), row("Across the Sea", 18, 21)], 4),
+      );
+      expect(merged.rows.map((r) => r.title)).toEqual([
+        "The Storm",
+        "Across",
+        "",
+      ]);
+      expect(merged.rows[1].startPage).toBe(20);
+    });
+
+    it("places rows with the spreads the server found this time", () => {
+      // The first request couldn't read the page sizes; the second found a
+      // spread at page 4, so Printed page 10 is a page earlier.
+      const state = fromResponse(response([row("Ashes", 10, 12)], 3));
+      const merged = mergeResponse(state, {
+        ...response([row("Ashes", 10, 11), row("Smoke", 20, 21)], 3),
+        spread_pages: [4],
+      });
+      expect(starts(merged)).toEqual([11, 21]);
+    });
+  });
 });

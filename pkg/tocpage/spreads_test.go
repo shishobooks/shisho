@@ -21,6 +21,7 @@ func TestSpreads(t *testing.T) {
 		{name: "a slightly wider page isn't one", sizes: []Size{page, {Width: 1000, Height: 1291}, page, page}, want: nil},
 		{name: "a page of unknown size isn't one", sizes: []Size{page, {}, page, spread}, want: []int{3}},
 		{name: "too few pages to tell", sizes: []Size{page, spread}, want: nil},
+		{name: "as many spreads as pages", sizes: []Size{page, spread, page, spread}, want: []int{1, 3}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -36,6 +36,8 @@ export interface PageAreaSelectProps {
 /**
  * A page image the user drags a box over to pick the part of it to read.
  * Outside the box the page dims. A click without a drag clears the box.
+ * There's no keyboard way to draw one: the box is optional, and reading the
+ * whole page is the keyboard path.
  */
 const PageAreaSelect = ({
   src,

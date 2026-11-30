@@ -41,10 +41,10 @@ type TOCPageInput struct {
 	AlternateLines []TOCPageLine `json:"alternate_lines,omitempty" validate:"omitempty,max=1000,dive"`
 }
 
-// ParseTOCPagesPayload is the request body for turning a File's
-// table of contents pages into chapter rows. It carries every table of contents page read so
-// far, consecutive and in the File's order, since the server keeps nothing
-// between requests (ADR 0030).
+// ParseTOCPagesPayload is the request body for turning a File's table of
+// contents pages into chapter rows. It carries every table of contents page
+// read so far, consecutive and in the File's order, since the server keeps
+// nothing between requests (ADR 0030).
 type ParseTOCPagesPayload struct {
 	Pages []TOCPageInput `json:"pages" validate:"required,min=1,max=20,dive"`
 }
@@ -129,7 +129,8 @@ type TOCPageRow struct {
 	Lines []TOCPageLineRef `json:"lines"`
 }
 
-// ParseTOCPagesResponse is the chapter rows parsed from table of contents pages.
+// ParseTOCPagesResponse is the chapter rows parsed from table of contents
+// pages.
 type ParseTOCPagesResponse struct {
 	Pages            []TOCPageResult     `json:"pages"`
 	Rows             []TOCPageRow        `json:"rows"`

@@ -8,9 +8,9 @@ import {
 } from "@/types";
 
 /**
- * The rows of the Use table of contents page review grid, and the moves
- * the user makes on them. The server parses the rows and suggests where each starts;
- * every move after that happens here.
+ * The rows of the Use table of contents page review grid, and the moves the
+ * user makes on them. The server parses the rows and suggests where each
+ * starts; every move after that happens here.
  *
  * A row with a Printed page starts on its Printed page plus its own Page
  * offset. That sum is a position in the File, counted from 1 as page
@@ -95,7 +95,9 @@ export interface ReviewRow {
 
 export interface ReviewState {
   rows: ReviewRow[];
-  /** The File's pages, with its spreads. */
+  /** How many pages the File has. */
+  pageCount: number;
+  /** The File's pages, with the spreads the server last found. */
   pages: PageMap;
   /** The Page offset the control shows. */
   offset: number;
@@ -118,7 +120,7 @@ export interface ReviewState {
 export type RowProblem = "past_end" | "before_start" | "no_start_page";
 
 let keyCounter = 0;
-const nextKey = () => `cp-${++keyCounter}`;
+const nextKey = () => `row-${++keyCounter}`;
 
 const printedNumber = (printedPage: string): number | null =>
   /^\d+$/.test(printedPage.trim()) ? Number(printedPage.trim()) : null;
@@ -142,7 +144,12 @@ const fromServerRow = (
       row.start_page ?? (number !== null ? pages.page(number + offset) : null),
     flags: row.flags,
     lines: row.lines ?? [],
-    source: { index, title: row.title, printedPage: row.printed_page },
+    // The server sends null for a row with no Printed page.
+    source: {
+      index,
+      title: row.title,
+      printedPage: row.printed_page ?? undefined,
+    },
   };
 };
 
@@ -156,6 +163,7 @@ export const fromResponse = (
     rows: response.rows.map((row, i) =>
       fromServerRow(row, i, response.page_offset, pages),
     ),
+    pageCount,
     pages,
     offset: response.page_offset,
     serverOffset: response.page_offset,
@@ -207,8 +215,9 @@ export const withFrontMatter = (
 };
 
 /**
- * Moves a row by `by` positions. A front matter row stays put. A row with no Printed page has only its
- * start page, which moves `by` pages, so a spread can't hold it in place.
+ * Moves a row by `by` positions. A front matter row stays put. A row with
+ * no Printed page has only its start page, which moves `by` pages, so a
+ * spread can't hold it in place.
  */
 const shift = (row: ReviewRow, by: number, pages: PageMap): ReviewRow => {
   if (row.fixed) return row;
@@ -385,14 +394,16 @@ export const moveRow = (
 };
 
 /**
- * Takes the rows of a response that read one more table of contents page. Rows the
- * server returns unchanged keep what the user did to them, and rows added
- * by hand or dragged stay after the row they followed, or at the end when
- * it's gone. A title that wraps onto the new page comes back
+ * Takes the rows of a response that read one more table of contents page.
+ * Rows the server returns unchanged keep what the user did to them, and
+ * rows added by hand or dragged stay after the row they followed, or at the
+ * end when it's gone. A title that wraps onto the new page comes back
  * longer, and keeps the title and start page the user gave it. The
  * server's offset grows with each page, and the rows follow it until the
  * user moves them; after that the start pages are the user's, and each new
- * row takes the offset of the row before it.
+ * row takes the offset of the row before it. The rows are placed with the
+ * spreads the server found this time, which can differ when it couldn't
+ * read the File's page sizes before.
  */
 export const mergeResponse = (
   state: ReviewState,
@@ -400,21 +411,17 @@ export const mergeResponse = (
 ): ReviewState => {
   const grown = state.moved ? 0 : response.page_offset - state.serverOffset;
   let offset = state.offset + grown;
+  const pages = pageMap(state.pageCount, response.spread_pages ?? []);
   const sameSource =
     (row: TOCPageRow, i: number) => (source?: ReviewRow["source"]) =>
       source?.index === i &&
       source.title === row.title &&
-      source.printedPage === row.printed_page;
+      source.printedPage === (row.printed_page ?? undefined);
   // A dragged row's new version, placed after the row it followed.
   const draggedRows = new Map<string, ReviewRow>();
   const rows = response.rows.flatMap((row, i) => {
     if (state.removed.some(sameSource(row, i))) return [];
-    const kept = state.rows.find(
-      (r) =>
-        r.source?.index === i &&
-        r.source.title === row.title &&
-        r.source.printedPage === row.printed_page,
-    );
+    const kept = state.rows.find((r) => sameSource(row, i)(r.source));
     const wrapped = kept
       ? undefined
       : state.rows.find(
@@ -424,16 +431,19 @@ export const mergeResponse = (
             row.title.startsWith(r.source.title),
         );
     let next = kept
-      ? { ...shift(kept, grown, state.pages), lines: row.lines ?? [] }
+      ? { ...shift(kept, grown, pages), lines: row.lines ?? [] }
       : shift(
-          fromServerRow(row, i, response.page_offset, state.pages),
+          fromServerRow(row, i, response.page_offset, pages),
           offset - response.page_offset,
-          state.pages,
+          pages,
         );
     if (wrapped) {
       const number = printedNumber(next.printedPage);
       next = {
         ...next,
+        // The same row, so rows anchored after it stay there.
+        key: wrapped.key,
+        dragged: wrapped.dragged,
         checked: wrapped.checked || next.checked,
         ...(wrapped.source && wrapped.title !== wrapped.source.title
           ? { title: wrapped.title, titleCase: undefined }
@@ -445,13 +455,13 @@ export const mergeResponse = (
               offset:
                 number === null
                   ? next.offset
-                  : state.pages.position(wrapped.startPage) - number,
+                  : pages.position(wrapped.startPage) - number,
             }
           : {}),
       };
     }
-    if (kept?.dragged) {
-      draggedRows.set(kept.key, next);
+    if (next.dragged) {
+      draggedRows.set(next.key, next);
       return [];
     }
     offset = next.offset;
@@ -467,9 +477,7 @@ export const mergeResponse = (
       anchor = r.key;
       continue;
     }
-    const next = r.source
-      ? draggedRows.get(r.key)
-      : shift(r, grown, state.pages);
+    const next = r.source ? draggedRows.get(r.key) : shift(r, grown, pages);
     if (next) added.set(anchor, [...(added.get(anchor) ?? []), next]);
   }
   const merged: ReviewRow[] = [...(added.get(null) ?? [])];
@@ -483,7 +491,8 @@ export const mergeResponse = (
   }
   return {
     rows: [...merged, ...[...added.values()].flat()],
-    pages: state.pages,
+    pageCount: state.pageCount,
+    pages,
     offset: state.offset + grown,
     serverOffset: response.page_offset,
     moved: state.moved,

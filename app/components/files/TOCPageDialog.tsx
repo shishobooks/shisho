@@ -79,8 +79,8 @@ import {
   type RowProblem,
 } from "./tocPageRows";
 
-// The pick grid shows this many pages at a time; table of contents pages are near
-// the front.
+// The pick grid shows this many pages at a time; table of contents pages are
+// near the front.
 const PICK_PAGES = 24;
 
 // The server renders a PDF's pages one at a time, so the pick grid loads a
@@ -165,8 +165,8 @@ export interface TOCPageDialogProps {
 }
 
 /**
- * Turns a CBZ's or PDF's table of contents page into chapter rows: pick the page,
- * confirm it, let text recognition read it in the browser, and review the
+ * Turns a CBZ's or PDF's table of contents page into chapter rows: pick the
+ * page, confirm it, let text recognition read it in the browser, and review the
  * rows the server parsed from it. Applying hands the checked rows to the
  * chapter editor, unsaved.
  */
@@ -201,7 +201,9 @@ const TOCPageDialog = ({
   const [error, setError] = useState<string | null>(null);
   const [keepCapitalization, setKeepCapitalization] = useState(false);
   const [offsetDraft, setOffsetDraft] = useState<string | null>(null);
-  const [pickerRow, setPickerRow] = useState<number | null>(null);
+  // The key of the row whose start page the picker is open for. Add next
+  // page can change the rows while it's open, so it's found again by key.
+  const [pickerRow, setPickerRow] = useState<string | null>(null);
   const [confirmingFlags, setConfirmingFlags] = useState(false);
   // The part of the page to read, or null for all of it.
   const [area, setArea] = useState<RecognitionArea | null>(null);
@@ -402,7 +404,7 @@ const TOCPageDialog = ({
   const zoomed = pages.find((p) => p.page === zoomPage);
 
   const pickerOpen = pickerRow !== null;
-  const pickerStart = pickerRow !== null ? rows[pickerRow]?.startPage : null;
+  const pickerStart = rows.find((row) => row.key === pickerRow)?.startPage;
 
   return (
     <>
@@ -799,9 +801,9 @@ const TOCPageDialog = ({
                                   )}
                                   {flags[index].map((flag) => (
                                     <NoteBadge
-                                      help={FLAG_HELP[flag] ?? ""}
+                                      help={FLAG_HELP[flag]}
                                       key={flag}
-                                      label={FLAG_LABELS[flag] ?? flag}
+                                      label={FLAG_LABELS[flag]}
                                       variant="outline"
                                     />
                                   ))}
@@ -817,7 +819,7 @@ const TOCPageDialog = ({
                               className="flex w-14 shrink-0 flex-col items-center gap-0.5"
                               onClick={(e) => {
                                 pickerReturnRef.current = e.currentTarget;
-                                setPickerRow(index);
+                                setPickerRow(row.key);
                               }}
                               variant="unstyled"
                             >
@@ -955,6 +957,8 @@ const TOCPageDialog = ({
                 alt={`Table of contents page ${(zoomed.page + 1).toLocaleString()}`}
                 imageClassName="h-auto w-full"
                 lines={outlinedLines(zoomed)}
+                // The whole page, which recognition already loaded, so small
+                // printed digits can be checked against the rows.
                 src={filePageUrl(file, zoomed.page)}
               />
             )}
@@ -968,8 +972,10 @@ const TOCPageDialog = ({
         file={file}
         onOpenChange={(next) => !next && setPickerRow(null)}
         onSelect={(page) => {
-          if (pickerRow !== null)
-            change((s) => pickStartPage(s, pickerRow, page));
+          change((s) => {
+            const index = s.rows.findIndex((row) => row.key === pickerRow);
+            return index < 0 ? s : pickStartPage(s, index, page);
+          });
         }}
         open={pickerOpen}
         pageCount={pageCount}

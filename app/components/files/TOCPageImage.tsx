@@ -40,6 +40,7 @@ const TOCPageImage = ({
         )}
         data-row={row}
         data-testid="toc-line-outline"
+        data-text={line.text}
         key={index}
         style={{
           // Two pixels past the line on every side, so the 2px outline
@@ -49,7 +50,6 @@ const TOCPageImage = ({
           width: `calc(${(line.box.right - line.box.left) * 100}% + 4px)`,
           height: `calc(${(line.box.bottom - line.box.top) * 100}% + 4px)`,
         }}
-        title={line.text}
       />
     ))}
   </div>

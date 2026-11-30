@@ -35,7 +35,7 @@ A page of a **Page-based** File that lists the book's chapters with their **Prin
 _Avoid_: contents page, table of contents (for the printed page)
 
 **Page offset**:
-How many pages a **Printed page** sits from the File's page that carries it: page = printed page + offset.
+How many pages a **Printed page** sits from the File's page that carries it: printed page + offset is that page's number counting from 1, where a two-page spread stored as one CBZ page counts as two numbers.
 _Avoid_: shift, page delta
 
 **Original File**:

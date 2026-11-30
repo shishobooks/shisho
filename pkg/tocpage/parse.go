@@ -61,6 +61,9 @@ var (
 
 	digitsRE    = regexp.MustCompile(`^[0-9]{1,5}$`)
 	lookAlikeRE = regexp.MustCompile(`^[0-9lIOoS]{1,5}$`)
+	// lookAlikeDigits reads letters as the digits they look like. Which
+	// letters a token may have is up to lookAlikeRE and ledLookAlikeRE.
+	lookAlikeDigits = strings.NewReplacer("l", "1", "I", "1", "O", "0", "o", "0", "S", "5", "s", "5")
 	// After leader dots, a page can be all look-alike letters.
 	ledLookAlikeRE = regexp.MustCompile(`^[0-9lIOoSs]{1,4}$`)
 	romanRE        = regexp.MustCompile(`^(?i:m{0,4}(?:cm|cd|d?c{0,3})(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3}))$`)
@@ -108,8 +111,8 @@ type parsedLine struct {
 	label bool
 }
 
-// Parse turns the ordered lines of consecutive table of contents pages into rows.
-// The pages are parsed as one run, so a title wrapping from one page onto
+// Parse turns the ordered lines of consecutive table of contents pages into
+// rows. The pages are parsed as one run, so a title wrapping from one page onto
 // the next is one row.
 func Parse(pages [][]Ordered) []Row {
 	var lines []parsedLine
@@ -135,7 +138,7 @@ func Parse(pages [][]Ordered) []Row {
 
 	var previous *int
 	for i := range rows {
-		rows[i].Noise = isNoiseTitle(rows[i].Title)
+		rows[i].Noise = isNoise(rows[i])
 		if rows[i].Number == nil || rows[i].Noise {
 			continue
 		}
@@ -149,7 +152,7 @@ func Parse(pages [][]Ordered) []Row {
 
 // numberLabels finds the words a page numbers its chapters with, beyond
 // numberingWords: a word alone with a number, on lines whose numbers count
-// up by one, as "ADVENTURE 1", "ADVENTURE 2". Page numbers never do, so
+// up by one, each above a title, as "ADVENTURE 1", "ADVENTURE 2". Page numbers never do, so
 // those numbers are part of the titles, and the lines lose their pages.
 func numberLabels(lines []parsedLine) {
 	byWord := map[string][]int{}
@@ -168,6 +171,13 @@ func numberLabels(lines []parsedLine) {
 		for j := 1; j < len(indexes); j++ {
 			counts = counts && *lines[indexes[j]].page.number == *lines[indexes[j-1]].page.number+1
 		}
+		// Each label numbers the title on the line below it, so one-word
+		// chapters on consecutive pages ("Interlude 9", "Interlude 10")
+		// aren't labels.
+		for _, i := range indexes {
+			counts = counts && i+1 < len(lines) && lines[i+1].title != "" &&
+				!strings.EqualFold(lines[i+1].title, lines[i].title)
+		}
 		if !counts {
 			continue
 		}
@@ -182,14 +192,17 @@ var (
 	noiseSymbols = regexp.MustCompile(`[\\|{}\[\]~^<>=]`)
 )
 
-// isNoiseTitle reports whether a title is artwork read as text: no word of
-// three letters, and symbols no title uses or no more than two letters
-// and no number. A title like "#2" is a chapter's number.
-func isNoiseTitle(title string) bool {
-	if threeLetters.MatchString(title) {
+// isNoise reports whether a row is artwork read as text: a title with no
+// word of three letters that has symbols no title uses, is empty, or is a
+// scrap of a letter or two with no page. Short titles with pages, as a
+// novel's Roman numerals or "It", and a chapter's number such as "#2", are
+// chapters.
+func isNoise(row Row) bool {
+	title := strings.TrimSpace(row.Title)
+	if threeLetters.MatchString(title) || romanRE.MatchString(title) {
 		return false
 	}
-	if noiseSymbols.MatchString(title) {
+	if title == "" || noiseSymbols.MatchString(title) {
 		return true
 	}
 	letters := 0
@@ -201,7 +214,7 @@ func isNoiseTitle(title string) bool {
 			letters++
 		}
 	}
-	return letters <= 2
+	return row.NoPage && letters <= 2
 }
 
 // pagesLead reports whether the pages print each page number before its
@@ -209,9 +222,13 @@ func isNoiseTitle(title string) bool {
 // one.
 func pagesLead(lines []parsedLine) bool {
 	leading, trailing := 0, 0
-	for _, line := range lines {
+	for i, line := range lines {
 		switch {
 		case line.page != nil && line.title != "":
+			trailing++
+		case line.page != nil && i > 0 && lines[i-1].page == nil:
+			// A page alone below a title is that title's, even when the
+			// title starts with a number, as "1. The Storm".
 			trailing++
 		case hasLeadingPage(line.text):
 			leading++
@@ -494,7 +511,7 @@ func splitLine(text string) (parsedLine, bool) {
 // token from a column of page numbers is unreadable whatever it is.
 func misreadPage(token string, inNumberColumn bool) *printedPage {
 	if ledLookAlikeRE.MatchString(token) {
-		n, err := strconv.Atoi(strings.NewReplacer("l", "1", "I", "1", "O", "0", "o", "0", "S", "5", "s", "5").Replace(token))
+		n, err := strconv.Atoi(lookAlikeDigits.Replace(token))
 		if err == nil {
 			return &printedPage{text: token, number: &n, corrected: true}
 		}
@@ -601,7 +618,7 @@ func pageToken(token, title string) *printedPage {
 		}
 		return &printedPage{text: token, number: &n}
 	case lookAlikeRE.MatchString(token) && strings.ContainsAny(token, "0123456789"):
-		n, err := strconv.Atoi(strings.NewReplacer("l", "1", "I", "1", "O", "0", "o", "0", "S", "5").Replace(token))
+		n, err := strconv.Atoi(lookAlikeDigits.Replace(token))
 		if err != nil {
 			return nil
 		}

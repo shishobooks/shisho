@@ -44,13 +44,13 @@ const tesseractRoot = path.dirname(
   require.resolve("tesseract.js/package.json"),
 );
 
-// Text recognition for chapters from a table of contents page loads tesseract.js's
-// worker, a WASM core, and the English model from Shisho itself, never a
-// CDN, so a server with no internet access can read pages (ADR 0030). They
-// sit under assets/, which the Go server caches as immutable, in a folder
+// Text recognition for chapters from a table of contents page loads
+// tesseract.js's worker, a WASM core, and the English model from Shisho itself,
+// never a CDN, so a server with no internet access can read pages (ADR 0030).
+// They sit under assets/, which the Go server caches as immutable, in a folder
 // named for a hash of their contents, so updating any of the three packages
-// changes the URL. Only the SIMD LSTM core is kept: the model is LSTM only,
-// and every browser since 2023 has WebAssembly SIMD.
+// changes the URL. Only the SIMD LSTM core is kept: the model is LSTM only, and
+// Safari 16.4, Chrome 91, Firefox 89, and later run WebAssembly SIMD.
 // app/libraries/textRecognition.ts tells an older browser apart, and the
 // chapter editor offers nothing it can't run.
 const tesseractFiles: Record<string, string> = {

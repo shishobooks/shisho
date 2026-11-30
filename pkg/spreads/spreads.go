@@ -1,17 +1,20 @@
-// Package spreads finds the pages of a CBZ or PDF File that hold two printed
-// pages side by side, as a manga's two-page spread stored as one image, so a
-// table of contents page's Printed pages can be counted across them.
+// Package spreads finds the pages of a CBZ File that hold two printed pages
+// side by side, as a manga's two-page spread stored as one image, so a table
+// of contents page's Printed pages can be counted across them. A PDF's wide
+// page is as likely a landscape page with one page number, so a PDF has
+// none.
 package spreads
 
 import (
+	"container/list"
 	"context"
 	"fmt"
+	"os"
 	"sync"
 
 	"github.com/pkg/errors"
 	"github.com/shishobooks/shisho/pkg/cbz"
 	"github.com/shishobooks/shisho/pkg/models"
-	"github.com/shishobooks/shisho/pkg/pdf"
 	"github.com/shishobooks/shisho/pkg/tocpage"
 )
 
@@ -20,77 +23,69 @@ import (
 // read a page or two at a time, so the answer is kept for the Files in use.
 const capacity = 64
 
-// Finder finds a File's spreads and keeps the answer for recent Files.
+// Finder finds a File's spreads and keeps the answer for the Files used
+// most recently.
 type Finder struct {
 	mu      sync.Mutex
-	entries map[int]entry
-	// order holds the File ids in entries, oldest first.
-	order []int
+	entries map[int]*list.Element
+	// recent holds an entry per File, most recently used first.
+	recent *list.List
 }
 
 type entry struct {
-	// version is what the answer was read from; a File that changed since
-	// is read again.
+	fileID int
+	// version is the file on disk the answer was read from; a file that
+	// changed since is read again.
 	version string
 	spreads []int
 }
 
 // NewFinder returns a Finder with nothing kept.
 func NewFinder() *Finder {
-	return &Finder{entries: map[int]entry{}}
+	return &Finder{entries: map[int]*list.Element{}, recent: list.New()}
 }
 
-// Find returns the 0-indexed pages of a CBZ or PDF File that are spreads.
+// Find returns the 0-indexed pages of a File that are spreads.
 func (f *Finder) Find(ctx context.Context, file *models.File) ([]int, error) {
-	version := fmt.Sprintf("%s|%d|%d", file.Filepath, file.FilesizeBytes, file.UpdatedAt.UnixNano())
-	f.mu.Lock()
-	kept, ok := f.entries[file.ID]
-	f.mu.Unlock()
-	if ok && kept.version == version {
-		return kept.spreads, nil
+	if file.FileType != models.FileTypeCBZ {
+		return nil, nil
 	}
+	info, err := os.Stat(file.Filepath)
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+	// The file on disk, not the File's row: saving chapters touches the row.
+	version := fmt.Sprintf("%s|%d|%d", file.Filepath, info.Size(), info.ModTime().UnixNano())
 
-	sizes, err := pageSizes(ctx, file)
+	f.mu.Lock()
+	if el, ok := f.entries[file.ID]; ok && el.Value.(*entry).version == version {
+		f.recent.MoveToFront(el)
+		spreads := el.Value.(*entry).spreads
+		f.mu.Unlock()
+		return spreads, nil
+	}
+	f.mu.Unlock()
+
+	points, err := cbz.PageSizes(ctx, file.Filepath)
 	if err != nil {
 		return nil, err
+	}
+	sizes := make([]tocpage.Size, len(points))
+	for i, p := range points {
+		sizes[i] = tocpage.Size{Width: float64(p.X), Height: float64(p.Y)}
 	}
 	spreads := tocpage.Spreads(sizes)
 
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if _, ok := f.entries[file.ID]; !ok {
-		f.order = append(f.order, file.ID)
+	if el, ok := f.entries[file.ID]; ok {
+		f.recent.Remove(el)
 	}
-	f.entries[file.ID] = entry{version: version, spreads: spreads}
-	for len(f.order) > capacity {
-		delete(f.entries, f.order[0])
-		f.order = f.order[1:]
+	f.entries[file.ID] = f.recent.PushFront(&entry{fileID: file.ID, version: version, spreads: spreads})
+	for f.recent.Len() > capacity {
+		oldest := f.recent.Back()
+		f.recent.Remove(oldest)
+		delete(f.entries, oldest.Value.(*entry).fileID)
 	}
 	return spreads, nil
-}
-
-func pageSizes(ctx context.Context, file *models.File) ([]tocpage.Size, error) {
-	switch file.FileType {
-	case models.FileTypeCBZ:
-		points, err := cbz.PageSizes(ctx, file.Filepath)
-		if err != nil {
-			return nil, err
-		}
-		sizes := make([]tocpage.Size, len(points))
-		for i, p := range points {
-			sizes[i] = tocpage.Size{Width: float64(p.X), Height: float64(p.Y)}
-		}
-		return sizes, nil
-	case models.FileTypePDF:
-		pages, err := pdf.PageSizes(file.Filepath)
-		if err != nil {
-			return nil, err
-		}
-		sizes := make([]tocpage.Size, len(pages))
-		for i, p := range pages {
-			sizes[i] = tocpage.Size{Width: p.Width, Height: p.Height}
-		}
-		return sizes, nil
-	}
-	return nil, errors.Errorf("a %s file has no page sizes", file.FileType)
 }

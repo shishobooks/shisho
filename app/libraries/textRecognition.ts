@@ -3,9 +3,10 @@ import type { PSM, Worker } from "tesseract.js";
 import type { TOCPageLine } from "@/types";
 
 /**
- * Text recognition for chapters from a table of contents page, with tesseract.js and
- * its English model. Nothing loads until the first page is read, and the
- * worker then stays loaded, so the dialog's second opening skips the load.
+ * Text recognition for chapters from a table of contents page, with
+ * tesseract.js and its English model. Nothing loads until the first page is
+ * read, and the worker then stays loaded, so the dialog's second opening
+ * skips the load.
  * The worker, its WASM core, and the model come from Shisho's own assets
  * (the `shisho-tesseract-assets` plugin in vite.config.ts), never a CDN.
  */
@@ -32,13 +33,21 @@ export interface RecognitionArea {
   bottom: number;
 }
 
+// iOS Safari won't draw a canvas past about 16.7 million pixels.
+const MAX_CROP_PIXELS = 16_000_000;
+
 /**
  * How much an area of `width` by `height` pixels is enlarged before it's
  * read: small text reads better larger, up to twice its size, until the
- * longer side is about 2400 pixels. Past that, tesseract reads worse.
+ * longer side is about 2400 pixels. Past that, tesseract reads worse. A
+ * huge area is shrunk to fit a canvas the browser can draw.
  */
 export const cropScale = (width: number, height: number) =>
-  Math.min(2, Math.max(1, 2400 / Math.max(width, height)));
+  Math.min(
+    2,
+    Math.max(1, 2400 / Math.max(width, height)),
+    Math.sqrt(MAX_CROP_PIXELS / (width * height)),
+  );
 
 /** Places a line read in `area` on the whole page. */
 export const inArea = (
@@ -67,7 +76,8 @@ export const readsLanguage = (language: string | undefined) =>
 
 /**
  * Whether this browser can run text recognition. Shisho ships only the
- * WebAssembly SIMD build, which every browser since 2023 runs.
+ * WebAssembly SIMD build, which Safari 16.4, Chrome 91, Firefox 89, and
+ * later run.
  */
 export const canRecognizeText = async (): Promise<boolean> => {
   const { simd } = await import("wasm-feature-detect");
@@ -133,6 +143,16 @@ const loadWorker = (): Promise<Recognition> => {
 /** Whether recognition has loaded, so reading a page starts at once. */
 let loaded = false;
 
+// The worker's layout is a setting, not part of a job, so one page is read
+// at a time: a read still running from a closed dialog can't take the next
+// one's layout.
+let reading: Promise<unknown> = Promise.resolve();
+const inTurn = <T>(job: () => Promise<T>): Promise<T> => {
+  const run = reading.then(job, job);
+  reading = run.catch(() => {});
+  return run;
+};
+
 /**
  * Reads the page image at `url`, or only `area` of it, and returns its
  * lines, each with its box as fractions of the whole page from its top left
@@ -151,10 +171,12 @@ export const recognizePage = async (
   onStatus("reading");
 
   const { source, width, height } = await imageToRead(image, area);
-  await ready.worker.setParameters({
-    tessedit_pageseg_mode: ready.segmentation[layout],
+  const { data } = await inTurn(async () => {
+    await ready.worker.setParameters({
+      tessedit_pageseg_mode: ready.segmentation[layout],
+    });
+    return ready.worker.recognize(source, {}, { blocks: true });
   });
-  const { data } = await ready.worker.recognize(source, {}, { blocks: true });
   const lines: TOCPageLine[] = [];
   for (const block of data.blocks ?? []) {
     for (const paragraph of block.paragraphs) {
@@ -234,13 +256,13 @@ const isSure = (run: RecognizedWord[]) => {
 };
 
 /**
- * Splits one of tesseract's lines into the runs of words between its wide
- * gaps, with boxes as fractions of a `width` by `height` page. Tesseract
- * runs a line across a table of contents page's columns when their rows line up,
- * and the server can only find columns between boxes, not inside one. A
- * gap wider than twice the line's height is never a space between words.
- * Runs tesseract isn't sure of are left out: artwork behind a table of
- * contents reads as scraps and symbols that break up its columns.
+ * Splits one of tesseract's lines into the runs of words between its wide gaps,
+ * with boxes as fractions of a `width` by `height` page. Tesseract runs a line
+ * across a table of contents page's columns when their rows line up, and the
+ * server can only find columns between boxes, not inside one. A gap wider than
+ * twice the line's height is never a space between words. Runs tesseract isn't
+ * sure of are left out: artwork behind a table of contents reads as scraps and
+ * symbols that break up its columns.
  */
 export const splitAtGaps = (
   words: RecognizedWord[],

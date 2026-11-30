@@ -112,7 +112,8 @@ const row = (
   ...extra,
 });
 
-// The table of contents page is page 3 (index 2), so Printed page 1 starts on page 4.
+// The table of contents page is page 3 (index 2), so Printed page 1 starts on
+// page 4.
 const FIRST_PAGE_ROWS = [
   row("Part One", null, null, { flags: ["no_page"] }),
   row("THE STORM", 1, 3, {
@@ -407,7 +408,8 @@ describe("TOCPageDialog", () => {
     });
     expect(titleOf(5)).toBe("Ash");
     expect(titleOf(7)).toBe("Embers");
-    // The second table of contents page moves every row on a page, kept rows too.
+    // The second table of contents page moves every row on a page, kept rows
+    // too.
     expect(offset()).toBe("4");
     expect(startLabel(4)).toBe("Row 4 starts on page 5. Pick another");
     expect(startLabel(7)).toBe("Row 7 starts on page 34. Pick another");
@@ -653,7 +655,7 @@ describe("TOCPageDialog", () => {
     // The server kept the second reading, so its lines are outlined.
     const outlines = screen.getAllByTestId("toc-line-outline");
     expect(outlines).toHaveLength(2);
-    expect(outlines[0]).toHaveAttribute("title", "Ashes 10");
+    expect(outlines[0]).toHaveAttribute("data-text", "Ashes 10");
     // Two pixels past the line on every side.
     expect(outlines[0].style.left).toBe("calc(10% - 2px)");
     expect(outlines[0].style.width).toBe("calc(50% + 4px)");

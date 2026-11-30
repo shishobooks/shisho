@@ -36,13 +36,13 @@ interface FileChaptersSectionProps {
 }
 
 /**
- * The file's chapters in a window about ten rows tall, so a 3,000-chapter
- * EPUB neither buries the page below it nor does so while being edited. One
- * bar above the window holds every chapter action: Fetch from Audible and
- * Edit chapters, then while editing Add chapter, Fetch from Audible,
- * Cancel, and Save. Fetch from Audible enters edit mode and starts the
- * Audible lookup in one click. Use table of contents page, for CBZ and PDF Files,
- * opens its dialog and enters edit mode only once its rows are applied.
+ * The file's chapters in a window about ten rows tall, so a 3,000-chapter EPUB
+ * neither buries the page below it nor does so while being edited. One bar
+ * above the window holds every chapter action: Fetch from Audible and Edit
+ * chapters, then while editing Add chapter, Fetch from Audible, Cancel, and
+ * Save. Fetch from Audible enters edit mode and starts the Audible lookup in
+ * one click. Use table of contents page, for CBZ and PDF Files, opens its
+ * dialog and enters edit mode only once its rows are applied.
  */
 const FileChaptersSection = ({
   file,
@@ -57,9 +57,12 @@ const FileChaptersSection = ({
   const windowRef = useRef<HTMLDivElement>(null);
   const [editing, setEditing] = useState(false);
   const [tocPageOpen, setTOCPageOpen] = useState(false);
-  // Whether this browser runs text recognition; null until it's known.
+  // Whether this browser runs text recognition; null until it's known. Only
+  // a CBZ or PDF offers it, so only one checks.
   const [recognizes, setRecognizes] = useState<boolean | null>(null);
+  const pageBased = isPageBasedFileType(file.file_type);
   useEffect(() => {
+    if (!pageBased) return;
     let current = true;
     canRecognizeText().then(
       (supported) => current && setRecognizes(supported),
@@ -68,7 +71,7 @@ const FileChaptersSection = ({
     return () => {
       current = false;
     };
-  }, []);
+  }, [pageBased]);
   const [state, setState] = useState<ChaptersActionState>({
     isSaving: false,
     canSave: false,

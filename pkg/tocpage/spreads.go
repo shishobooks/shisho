@@ -15,9 +15,11 @@ const spreadRatio = 1.5
 
 // Spreads returns the 0-indexed pages that hold two printed pages side by
 // side, as a manga's two-page spread stored as one image: pages at least
-// half again as wide for their height as the book's typical page. A book of
-// landscape pages has no spreads, since every page is typical. It needs at
-// least three pages of known size to tell.
+// half again as wide for their height as the book's typical page, the
+// narrowest quarter of its pages, so a book with as many spreads as single
+// pages still has them. A book of landscape pages has no spreads, since
+// every page is typical. It needs at least three pages of known size to
+// tell.
 func Spreads(sizes []Size) []int {
 	var ratios []float64
 	for _, s := range sizes {
@@ -29,7 +31,7 @@ func Spreads(sizes []Size) []int {
 		return nil
 	}
 	sort.Float64s(ratios)
-	typical := ratios[len(ratios)/2]
+	typical := ratios[len(ratios)/4]
 
 	var spreads []int
 	for i, s := range sizes {

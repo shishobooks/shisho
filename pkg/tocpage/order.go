@@ -116,8 +116,8 @@ func Order(lines []Line) []Ordered {
 
 // withoutFolios leaves out the table of contents page's own page number: a page
 // number alone at the very top or bottom of the page, near its edge and far
-// from the lines next to it. Read as a row's page, it would end a title that wraps onto the
-// next table of contents page.
+// from the lines next to it. Read as a row's page, it would end a title that
+// wraps onto the next table of contents page.
 func withoutFolios(lines []Line) []Line {
 	if len(lines) < 2 {
 		return lines
