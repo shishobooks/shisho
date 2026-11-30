@@ -33,8 +33,14 @@ type Row struct {
 	// Unreadable is set when the Printed page is something text recognition
 	// couldn't read as a number, kept as read in PrintedPage.
 	Unreadable bool
+	// Noise is set when the title is text recognition reading artwork as
+	// text: symbols and scraps, with no word of three letters.
+	Noise bool
 	// Lines are the lines the row was read from.
 	Lines []LineRef
+	// Skipped are lines read for the row but left out of it, as the label
+	// "Chapter 1" above its title.
+	Skipped []LineRef
 }
 
 // LineRef is one line given to Order: the index of its page among the pages
@@ -55,9 +61,11 @@ var (
 
 	digitsRE    = regexp.MustCompile(`^[0-9]{1,5}$`)
 	lookAlikeRE = regexp.MustCompile(`^[0-9lIOoS]{1,5}$`)
-	romanRE     = regexp.MustCompile(`^(?i:m{0,4}(?:cm|cd|d?c{0,3})(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3}))$`)
-	prefixRE    = regexp.MustCompile(`^(?i:p|pg|page)\.?$`)
-	attachedRE  = regexp.MustCompile(`^(?i:p|pg|page)\.?(\S+)$`)
+	// After leader dots, a page can be all look-alike letters.
+	ledLookAlikeRE = regexp.MustCompile(`^[0-9lIOoSs]{1,4}$`)
+	romanRE        = regexp.MustCompile(`^(?i:m{0,4}(?:cm|cd|d?c{0,3})(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3}))$`)
+	prefixRE       = regexp.MustCompile(`^(?i:p|pg|page)\.?$`)
+	attachedRE     = regexp.MustCompile(`^(?i:p|pg|page)\.?(\S+)$`)
 
 	partHeadingRE = regexp.MustCompile(`^(?i:part|book|volume|vol\.?|act|section)\s+(?i:\d+|[ivxlcdm]+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)\b`)
 	contentsRE    = regexp.MustCompile(`^(?i:(?:table\s+of\s+)?contents)$`)
@@ -127,7 +135,8 @@ func Parse(pages [][]Ordered) []Row {
 
 	var previous *int
 	for i := range rows {
-		if rows[i].Number == nil {
+		rows[i].Noise = isNoiseTitle(rows[i].Title)
+		if rows[i].Number == nil || rows[i].Noise {
 			continue
 		}
 		if previous != nil && *rows[i].Number < *previous {
@@ -166,6 +175,33 @@ func numberLabels(lines []parsedLine) {
 			lines[i].title, lines[i].page, lines[i].label = lines[i].whole, nil, true
 		}
 	}
+}
+
+var (
+	threeLetters = regexp.MustCompile(`\pL{3}`)
+	noiseSymbols = regexp.MustCompile(`[\\|{}\[\]~^<>=]`)
+)
+
+// isNoiseTitle reports whether a title is artwork read as text: no word of
+// three letters, and symbols no title uses or no more than two letters
+// and no number. A title like "#2" is a chapter's number.
+func isNoiseTitle(title string) bool {
+	if threeLetters.MatchString(title) {
+		return false
+	}
+	if noiseSymbols.MatchString(title) {
+		return true
+	}
+	letters := 0
+	for _, r := range title {
+		switch {
+		case unicode.IsDigit(r):
+			return false
+		case unicode.IsLetter(r):
+			letters++
+		}
+	}
+	return letters <= 2
 }
 
 // pagesLead reports whether the pages print each page number before its
@@ -256,7 +292,7 @@ func leadingPage(text string) (string, *printedPage, bool) {
 	var page *printedPage
 	switch {
 	case strings.HasPrefix(first, unreadable):
-		page = &printedPage{text: strings.TrimPrefix(first, unreadable), unreadable: true}
+		page = misreadPage(strings.TrimPrefix(first, unreadable), true)
 	case first == strings.ToLower(first) || strings.ContainsAny(first, "0123456789"):
 		page = pageToken(first, "")
 	}
@@ -270,7 +306,8 @@ func leadingPage(text string) (string, *printedPage, bool) {
 func parseTrailing(lines []parsedLine) []Row {
 	rows := []Row{}
 	var pending []string
-	var pendingRefs []LineRef
+	// pendingRefs are the pending lines' lines, one slice per line.
+	var pendingRefs [][]LineRef
 	// pendingLabels marks the pending lines that only number a chapter.
 	var pendingLabels []bool
 	// title joins the pending lines and last, leaving out labels unless
@@ -287,18 +324,33 @@ func parseTrailing(lines []parsedLine) []Row {
 		}
 		return strings.TrimSpace(strings.Join(append(pending, last), " "))
 	}
-	// add makes a row of the pending lines and this one.
-	add := func(row Row, line parsedLine) {
-		rows = append(rows, withLines(row, append(pendingRefs, line.refs...)))
+	// finish gives a row the pending lines and refs, its labels skipped
+	// when its title left them out.
+	finish := func(row Row, refs []LineRef) {
+		stripped := false
+		for i, p := range pending {
+			stripped = stripped || (pendingLabels[i] && !strings.Contains(row.Title, p))
+		}
+		var lines []LineRef
+		for i, lineRefs := range pendingRefs {
+			if stripped && pendingLabels[i] {
+				row.Skipped = append(row.Skipped, lineRefs...)
+			} else {
+				lines = append(lines, lineRefs...)
+			}
+		}
+		rows = append(rows, withLines(row, append(lines, refs...)))
 		pending, pendingRefs, pendingLabels = nil, nil, nil
 	}
+	// add makes a row of the pending lines and this one.
+	add := func(row Row, line parsedLine) { finish(row, line.refs) }
 	for i, line := range lines {
 		switch {
 		case line.page != nil && line.page.roman && !line.explicit && line.title != "" && nextIsPageOnly(lines, i):
 			// A number on the next line is the page, so a Roman numeral
 			// ending this one is part of the title, as in "WHO AM I".
 			pending = append(pending, line.whole)
-			pendingRefs = append(pendingRefs, line.refs...)
+			pendingRefs = append(pendingRefs, line.refs)
 			pendingLabels = append(pendingLabels, false)
 		case line.page != nil && line.title == "":
 			// A number alone is the page of the line above it, and a stray
@@ -318,25 +370,26 @@ func parseTrailing(lines []parsedLine) []Row {
 			add(newRow(title(line.rest), line.leading), line)
 		default:
 			pending = append(pending, line.title)
-			pendingRefs = append(pendingRefs, line.refs...)
+			pendingRefs = append(pendingRefs, line.refs)
 			pendingLabels = append(pendingLabels, line.label)
 		}
 	}
 	if len(pending) > 0 {
-		rows = append(rows, withLines(newRow(title(""), nil), pendingRefs))
+		finish(newRow(title(""), nil), nil)
 	}
 	return rows
 }
 
 // StartingOffset is the smallest Page offset that puts the first numbered
 // row after the last table of contents page (0-indexed), as if a page with
-// no numbered rows listed a chapter on Printed page 1. A Printed page plus
+// no numbered rows listed a chapter on Printed page 1. Noise rows don't
+// count. A Printed page plus
 // the offset is a position in pages, which start at 1 as page numbers are
 // shown and count a spread as two.
 func StartingOffset(rows []Row, lastTOCPage int, pages PageMap) int {
 	first := 1
 	for _, row := range rows {
-		if row.Number != nil {
+		if row.Number != nil && !row.Noise {
 			first = *row.Number
 			break
 		}
@@ -426,14 +479,30 @@ func splitLine(text string) (parsedLine, bool) {
 		titleBefore = ""
 	}
 	page := pageToken(last, titleBefore)
-	if page == nil && led && strings.ContainsAny(last, "0123456789") {
-		// Leader dots point at a page text recognition misread, as "09%".
-		page = &printedPage{text: last, unreadable: true}
+	if page == nil && led {
+		page = misreadPage(last, false)
 	}
 	if page == nil {
 		return whole, true
 	}
 	return parsedLine{title: title, page: page, whole: whole.title, explicit: led || prefixed}, true
+}
+
+// misreadPage reads a token that stands where a page should be but isn't
+// one as is: letters that look like digits, "s" for 5 among them, as "oos"
+// for 005, or else a misread number such as "09%", which is unreadable. A
+// token from a column of page numbers is unreadable whatever it is.
+func misreadPage(token string, inNumberColumn bool) *printedPage {
+	if ledLookAlikeRE.MatchString(token) {
+		n, err := strconv.Atoi(strings.NewReplacer("l", "1", "I", "1", "O", "0", "o", "0", "S", "5", "s", "5").Replace(token))
+		if err == nil {
+			return &printedPage{text: token, number: &n, corrected: true}
+		}
+	}
+	if inNumberColumn || strings.ContainsAny(token, "0123456789") {
+		return &printedPage{text: token, unreadable: true}
+	}
+	return nil
 }
 
 // leader stands in for leader dots while a line is split into tokens. It
@@ -460,7 +529,7 @@ func markLeaderNoise(tokens []string) []string {
 		if len([]rune(letters)) < 4 || strings.ToLower(letters) != letters {
 			return false
 		}
-		return capitals || hasTripledLetter(letters)
+		return capitals || hasTripledLetter(letters) || isDotLetters(letters)
 	}
 	for i := 1; i < len(marked); i++ {
 		if isNoise(marked[i], false) {
@@ -482,6 +551,16 @@ func markLeaderNoise(tokens []string) []string {
 		}
 	}
 	return marked
+}
+
+// isDotLetters reports whether a lowercase "word" is small leader dots read
+// as letters, as "cesses": five or more of c, e, s, n, a, and o, half of
+// them s.
+func isDotLetters(letters string) bool {
+	if len(letters) < 5 || strings.Trim(letters, "cesnao") != "" {
+		return false
+	}
+	return strings.Count(letters, "s")*2 >= len(letters)
 }
 
 func hasTripledLetter(letters string) bool {
@@ -512,7 +591,9 @@ func pageToken(token, title string) *printedPage {
 	case token == "":
 		return nil
 	case strings.HasPrefix(token, unreadable):
-		return &printedPage{text: strings.TrimPrefix(token, unreadable), unreadable: true}
+		// It stood where a page number should be, as one after leader dots
+		// does.
+		return misreadPage(strings.TrimPrefix(token, unreadable), true)
 	case digitsRE.MatchString(token):
 		n, err := strconv.Atoi(token)
 		if err != nil {

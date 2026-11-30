@@ -43,6 +43,7 @@ const response = (
   page_offset: offset,
   page_offset_source: "after_toc_pages",
   spread_pages: spreads,
+  skipped_lines: [],
 });
 
 const fromResponse = (r: ParseTOCPagesResponse) => fromResponseOf(r, 40);
@@ -300,5 +301,19 @@ describe("tocPageRows", () => {
     // A row with no Printed page moves a page at a time, past a spread.
     const untitled = pickStartPage(addRow(state), 3, 4);
     expect(starts(moveAll(moveAll(untitled, 1), 1))[3]).toBe(6);
+  });
+
+  it("keeps the lines the server skipped from the latest response", () => {
+    const skipped = { ...base, skipped_lines: [{ page: 1, index: 0 }] };
+    const state = fromResponse(skipped);
+    expect(state.skippedLines).toEqual([{ page: 1, index: 0 }]);
+    const merged = mergeResponse(state, {
+      ...twoPages,
+      skipped_lines: [
+        { page: 1, index: 0 },
+        { page: 2, index: 3 },
+      ],
+    });
+    expect(merged.skippedLines).toHaveLength(2);
   });
 });

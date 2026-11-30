@@ -100,6 +100,11 @@ export interface ReviewState {
   removed: NonNullable<ReviewRow["source"]>[];
   /** The lines of removed rows, which the page no longer outlines. */
   removedLines: TOCPageLineRef[];
+  /**
+   * Lines the server left out of every row, as a chapter's label or
+   * artwork read as text, which the page doesn't outline.
+   */
+  skippedLines: TOCPageLineRef[];
 }
 
 /** Why a checked row can't be applied, or null when it can. */
@@ -150,6 +155,7 @@ export const fromResponse = (
     moved: false,
     removed: [],
     removedLines: [],
+    skippedLines: response.skipped_lines ?? [],
   };
 };
 
@@ -375,6 +381,7 @@ export const mergeResponse = (
     moved: state.moved,
     removed: state.removed,
     removedLines: state.removedLines,
+    skippedLines: response.skipped_lines ?? [],
   };
 };
 

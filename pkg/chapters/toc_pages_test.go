@@ -178,6 +178,24 @@ func TestParseTOCPages_RowsNameTheirLines(t *testing.T) {
 	assert.Equal(t, append(lineRefs(3, 2), lineRefs(4, 0)...), resp.Rows[1].Lines)
 }
 
+// Lines the server leaves out of every row on purpose, a chapter's label
+// and artwork read as text, are named so a client doesn't outline them,
+// and a row of artwork isn't returned.
+func TestParseTOCPages_SkipsLabelsAndNoise(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	file := seedPagedFile(t, db, models.FileTypeCBZ, 40)
+	e := tocPagesServer(t, db, models.RoleAdmin)
+
+	resp := decodeTOCPages(t, postTOCPages(t, e, file, `{"pages":[{"page":3,"lines":[`+
+		line("Chapter 1", 0.1)+","+line("The Storm 4", 0.15)+","+line("pr n \\\\ Ly 444", 0.2)+`]}]}`))
+
+	require.Len(t, resp.Rows, 1)
+	assert.Equal(t, "The Storm", resp.Rows[0].Title)
+	assert.Equal(t, lineRefs(3, 1), resp.Rows[0].Lines)
+	assert.ElementsMatch(t, lineRefs(3, 0, 2), resp.SkippedLines)
+}
+
 // A page holding two printed pages counts as two, so rows after it still
 // land on their pages, and so does the starting offset when one comes
 // before the table of contents page.

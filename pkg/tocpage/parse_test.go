@@ -37,8 +37,8 @@ func TestParseKeepsWhichLinesEachRowCameFrom(t *testing.T) {
 	assert.Equal(t, []LineRef{{Page: 0, Line: 1}, {Page: 1, Line: 0}}, rows[1].Lines)
 }
 
-// A label left out of a title is still one of its row's lines, so the
-// page outlines it with the row.
+// A label left out of a title isn't one of its row's lines, so the page
+// doesn't outline it, but the row names it as skipped.
 func TestParseKeepsALabelsLine(t *testing.T) {
 	t.Parallel()
 	rows := Parse([][]Ordered{{
@@ -47,7 +47,8 @@ func TestParseKeepsALabelsLine(t *testing.T) {
 	}})
 	require.Len(t, rows, 1)
 	assert.Equal(t, "The Storm", rows[0].Title)
-	assert.Equal(t, []LineRef{{Page: 0, Line: 0}, {Page: 0, Line: 1}}, rows[0].Lines)
+	assert.Equal(t, []LineRef{{Page: 0, Line: 1}}, rows[0].Lines)
+	assert.Equal(t, []LineRef{{Page: 0, Line: 0}}, rows[0].Skipped)
 }
 
 func TestParse(t *testing.T) {
@@ -223,6 +224,45 @@ func TestParse(t *testing.T) {
 			},
 		},
 		{
+			// Small leader dots read as words of s, c, and e, and a page
+			// after them read as letters.
+			name: "leader dots read as letters",
+			pages: [][]string{{
+				"Can You Introduce Yourself Properly? (Part 1) cesses oos",
+				"Can You Share Your Crisis? (Part 1) “esses sssessssssssnnas 061",
+				"Can You Share Your Life? (Part 1) cesses sssecsscssssssssenns 135",
+			}},
+			want: []Row{
+				{Title: "Can You Introduce Yourself Properly? (Part 1)", PrintedPage: "oos", Number: number(5), Corrected: true},
+				{Title: "Can You Share Your Crisis? (Part 1)", PrintedPage: "061", Number: number(61)},
+				{Title: "Can You Share Your Life? (Part 1)", PrintedPage: "135", Number: number(135)},
+			},
+		},
+		{
+			// Artwork read as text makes rows of symbols and scraps. They
+			// are noise, and a row after one doesn't go backward.
+			name:  "artwork read as text",
+			pages: [][]string{{"The Storm 4", "pr n \\ Ly 444", "Ashes 12", "(RE | IN 100", "#2 30", "J"}},
+			want: []Row{
+				{Title: "The Storm", PrintedPage: "4", Number: number(4)},
+				{Title: "pr n \\ Ly", PrintedPage: "444", Number: number(444), Noise: true},
+				{Title: "Ashes", PrintedPage: "12", Number: number(12)},
+				{Title: "(RE | IN", TitleCase: "(Re | in", PrintedPage: "100", Number: number(100), Noise: true},
+				{Title: "#2", PrintedPage: "30", Number: number(30)},
+				{Title: "J", TitleCase: "J", NoPage: true, Noise: true},
+			},
+		},
+		{
+			// A page number column's scrap that reads as digits once
+			// letters are read as their look-alikes is that page.
+			name:  "a scrap in a column of page numbers",
+			pages: [][]string{{"The Storm \x01oos", "Ashes \x01fF"}},
+			want: []Row{
+				{Title: "The Storm", PrintedPage: "oos", Number: number(5), Corrected: true},
+				{Title: "Ashes", PrintedPage: "fF", Unreadable: true},
+			},
+		},
+		{
 			name:  "numbering in titles is kept",
 			pages: [][]string{{"1. The Storm 4", "#2 Ashes 12", "Chapter 3: Smoke 20"}},
 			want: []Row{
@@ -374,6 +414,12 @@ func TestStartingOffset(t *testing.T) {
 			rows:        []Row{{Title: "The Storm", Number: number(9)}},
 			lastTOCPage: 2,
 			want:        -5,
+		},
+		{
+			name:        "a row of artwork read as text isn't the first",
+			rows:        []Row{{Title: "NN |", Number: number(1), Noise: true}, {Title: "The Storm", Number: number(5)}},
+			lastTOCPage: 2,
+			want:        -1,
 		},
 		{
 			name:        "no numbered rows",

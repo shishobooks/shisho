@@ -94,11 +94,22 @@ func buildTOCPagesResponse(pages []TOCPageInput, pageCount int, spreadPages []in
 	pageMap := tocpage.NewPageMap(pageCount, spreadPages)
 	offset := tocpage.StartingOffset(parsed, *pages[len(pages)-1].Page, pageMap)
 	rows := make([]TOCPageRow, 0, len(parsed))
-	for _, p := range parsed {
-		row := buildTOCPageRow(p, offset, pageMap)
-		for _, ref := range p.Lines {
-			row.Lines = append(row.Lines, TOCPageLineRef{Page: orderedPages[ref.Page], Index: ref.Line})
+	skipped := []TOCPageLineRef{}
+	refs := func(lines []tocpage.LineRef) []TOCPageLineRef {
+		out := make([]TOCPageLineRef, 0, len(lines))
+		for _, ref := range lines {
+			out = append(out, TOCPageLineRef{Page: orderedPages[ref.Page], Index: ref.Line})
 		}
+		return out
+	}
+	for _, p := range parsed {
+		skipped = append(skipped, refs(p.Skipped)...)
+		if p.Noise {
+			skipped = append(skipped, refs(p.Lines)...)
+			continue
+		}
+		row := buildTOCPageRow(p, offset, pageMap)
+		row.Lines = append(row.Lines, refs(p.Lines)...)
 		rows = append(rows, row)
 	}
 
@@ -108,6 +119,7 @@ func buildTOCPagesResponse(pages []TOCPageInput, pageCount int, spreadPages []in
 		PageOffset:       offset,
 		PageOffsetSource: TOCPageOffsetSourceAfterTOCPages,
 		SpreadPages:      append([]int{}, spreadPages...),
+		SkippedLines:     skipped,
 	}
 }
 

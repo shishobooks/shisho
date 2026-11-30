@@ -118,6 +118,7 @@ const mockRoute = () =>
             page_offset: 2 + payload.pages.length,
             page_offset_source: "after_toc_pages",
             spread_pages: [],
+            skipped_lines: [],
           };
           return response;
         }

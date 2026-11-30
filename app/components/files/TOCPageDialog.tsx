@@ -284,7 +284,8 @@ const TOCPageDialog = ({
   };
 
   // How each recognized line shows on the page: in a checked row, in an
-  // unchecked one, or in none; a removed row's lines aren't shown.
+  // unchecked one, or in none; a removed row's lines and the lines the server
+  // skipped aren't shown.
   const lineRows = new Map<string, "checked" | "unchecked">();
   for (const row of rows) {
     for (const ref of row.lines) {
@@ -295,7 +296,9 @@ const TOCPageDialog = ({
     }
   }
   const removedLines = new Set(
-    (review?.removedLines ?? []).map((ref) => `${ref.page}:${ref.index}`),
+    [...(review?.removedLines ?? []), ...(review?.skippedLines ?? [])].map(
+      (ref) => `${ref.page}:${ref.index}`,
+    ),
   );
 
   const pickerOpen = pickerRow !== null;

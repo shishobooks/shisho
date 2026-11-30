@@ -139,4 +139,8 @@ type ParseTOCPagesResponse struct {
 	// by side. Each counts as two pages when a Printed page plus the Page
 	// offset is placed.
 	SpreadPages []int `json:"spread_pages"`
+	// SkippedLines are lines left out of every row on purpose, as a
+	// chapter's label above its title or artwork read as text, which a
+	// client doesn't outline.
+	SkippedLines []TOCPageLineRef `json:"skipped_lines"`
 }

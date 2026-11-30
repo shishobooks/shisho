@@ -131,8 +131,24 @@ export const recognizePage = async (
 
 interface RecognizedWord {
   text: string;
+  /** Tesseract's confidence in the word, from 0 to 100. */
+  confidence: number;
   bbox: { x0: number; y0: number; x1: number; y1: number };
 }
+
+// Below these, a run of words is artwork read as text, or leader dots read
+// as letters, more often than a table of contents line. Digits in a small
+// font read less surely than words, so a run with one keeps a lower bar.
+const MIN_CONFIDENCE = 50;
+const MIN_NUMBER_CONFIDENCE = 30;
+
+const isSure = (run: RecognizedWord[]) => {
+  const mean = run.reduce((sum, w) => sum + w.confidence, 0) / run.length;
+  if (mean >= MIN_CONFIDENCE) return true;
+  return run.some(
+    (w) => /[0-9]/.test(w.text) && w.confidence >= MIN_NUMBER_CONFIDENCE,
+  );
+};
 
 /**
  * Splits one of tesseract's lines into the runs of words between its wide
@@ -140,6 +156,8 @@ interface RecognizedWord {
  * runs a line across a table of contents page's columns when their rows line up,
  * and the server can only find columns between boxes, not inside one. A
  * gap wider than twice the line's height is never a space between words.
+ * Runs tesseract isn't sure of are left out: artwork behind a table of
+ * contents reads as scraps and symbols that break up its columns.
  */
 export const splitAtGaps = (
   words: RecognizedWord[],
@@ -158,7 +176,7 @@ export const splitAtGaps = (
       runs.push([w]);
     }
   }
-  return runs.map((run) => ({
+  return runs.filter(isSure).map((run) => ({
     text: run.map((w) => w.text.trim()).join(" "),
     box: {
       left: clamp(Math.min(...run.map((w) => w.bbox.x0)) / width),
