@@ -109,6 +109,13 @@ function Responses.checkIn(server, code, body, headers)
     return outcome
 end
 
+-- unchecked reports whether a check-in's outcome leaves what the server
+-- offers unknown: it didn't answer, or didn't answer usably. A refused
+-- sign-in or plugin has a status of its own.
+function Responses.unchecked(outcome)
+    return outcome ~= "ok" and outcome ~= "needs_login" and outcome ~= "update_required"
+end
+
 -- serverStatus is a short status for a signed-in server in the menu.
 function Responses.serverStatus(server)
     if server.disabled then

@@ -69,6 +69,7 @@ Each time Wi-Fi comes on, the plugin asks every server it's signed in to which v
 - **Builds of one version:** a different build of the version installed, such as one from a development server, is offered automatically only by the server the plugin was last installed from, so two development servers don't keep asking to swap it. **Check for plugin update** offers another server's build too, when the server it was installed from has nothing different.
 - **On purpose:** **Reinstall plugin from this server** under a server installs the plugin that server serves, newer or older, and makes it the server the plugin was installed from. It's there when you're signed in to more than one server, or when the server serves a plugin an update would never install, such as an older version.
 - **Signed out:** a server that shows **Needs login** offers no update until you sign in to it again.
+- **Out of reach:** when a server doesn't answer, **Check for plugin update** names it and says it couldn't check it, rather than calling the plugin up to date.
 
 When a server no longer accepts the installed plugin, it shows **Update required** in the plugin's menu, and the plugin offers the update that server serves. If you'd rather not wait for Wi-Fi to come on again, choose **Check for plugin update**.
 

@@ -102,4 +102,13 @@ return {
         local body = errorBody("demo_mode", "This action is unavailable in the demo.")
         assert_eq(Responses.message("demo", body), "This action is unavailable in the demo.")
     end,
+
+    ["a check-in that got no usable answer leaves the server unchecked"] = function()
+        assert_eq(Responses.unchecked("unreachable"), true)
+        assert_eq(Responses.unchecked("error"), true)
+        assert_eq(Responses.unchecked("rate_limited"), true)
+        assert_eq(Responses.unchecked("ok"), false)
+        assert_eq(Responses.unchecked("needs_login"), false, "it has a status of its own")
+        assert_eq(Responses.unchecked("update_required"), false, "it says what it accepts")
+    end,
 }

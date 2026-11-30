@@ -442,15 +442,21 @@ end
 
 -- checkIn asks every signed-in server about itself, noting which need a new
 -- sign-in or a newer plugin. In the background it gives up on a server
--- quickly.
+-- quickly. It returns the servers it couldn't check, with what to say about
+-- each, since what they offer is only what they said last time.
 function Shisho:checkIn(background)
+    local unchecked = {}
     for __, server in ipairs(self.state:enabledServers()) do
         local client = Client.new(server.url, self.stamps.version, server.username, server.credential,
             background and Client.BACKGROUND or nil)
         local status, body, headers = client:status()
-        Responses.checkIn(server, status, body, headers)
+        local outcome = Responses.checkIn(server, status, body, headers)
+        if Responses.unchecked(outcome) then
+            table.insert(unchecked, { server = server, message = Responses.message(outcome, body, server.info) })
+        end
     end
     self.state:flush()
+    return unchecked
 end
 
 -- checkForUpdate offers an update when a server has one for every server
@@ -475,7 +481,7 @@ function Shisho:checkForUpdate(interactive)
         return nil
     end
     self.checked_at = os.time()
-    self:checkIn(not interactive)
+    local unchecked = self:checkIn(not interactive)
     -- Checking yourself also offers another server's build of this version.
     local offer, blocked = Versions.offer(self:installed(), self.state:enabledServers(), { any_build = interactive })
     self.offer = offer
@@ -509,8 +515,16 @@ function Shisho:checkForUpdate(interactive)
         for __, server in ipairs(self.state:enabledServers()) do
             if server.needs_login then table.insert(signed_out, Urls.label(server.url)) end
         end
+        -- Nor can one that didn't answer.
+        local lines = {}
+        for __, item in ipairs(unchecked) do
+            table.insert(lines, T(_("Couldn't check %1 for plugin updates. %2"), Urls.label(item.server.url), item.message))
+        end
         if #signed_out > 0 then
-            self:notify(T(_("Sign in again to %1 to check it for plugin updates."), table.concat(signed_out, ", ")))
+            table.insert(lines, T(_("Sign in again to %1 to check it for plugin updates."), table.concat(signed_out, ", ")))
+        end
+        if #lines > 0 then
+            self:notify(table.concat(lines, "\n"))
         else
             self:notify(_("The Shisho KOReader plugin is up to date."), 3)
         end
