@@ -419,7 +419,7 @@ func TestParseTOCPages_RefusesAUserWithoutAccessToTheLibrary(t *testing.T) {
 func TestBuildTOCPageRow_OffsetCountsInShownPages(t *testing.T) {
 	t.Parallel()
 	five := 5
-	row := buildTOCPageRow(tocpage.Row{Title: "Ashes", PrintedPage: "5", Number: &five}, 0, tocpage.NewPageMap(10, nil))
+	row := buildTOCPageRow(tocpage.Row{Title: "Ashes", PrintedPage: "5", Number: &five}, 0, tocpage.NewPageMap(10, nil), -1)
 	assert.Equal(t, intPtr(4), row.StartPage)
 }
 

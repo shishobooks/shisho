@@ -50,9 +50,13 @@ import {
   TOCPageRowFlagNoPage,
   TOCPageRowFlagRomanNumeral,
   TOCPageRowFlagUnreadablePage,
+  TOCPageSourceNeedsRecognition,
+  TOCPageSourceTextLayer,
   type ChapterInput,
   type File,
+  type ParseTOCPagesResponse,
   type TOCPageInput,
+  type TOCPageLine,
   type TOCPageRowFlag,
 } from "@/types";
 import { formatCount } from "@/utils/format";
@@ -165,9 +169,10 @@ export interface TOCPageDialogProps {
 
 /**
  * Turns a CBZ's or PDF's table of contents page into chapter rows: pick the
- * page, confirm it, let text recognition read it in the browser, and review the
- * rows the server parsed from it. Applying hands the checked rows to the
- * chapter editor, unsaved.
+ * page, confirm it, have it read, and review the rows the server parsed
+ * from it. The server reads a born-digital PDF's page from its text layer;
+ * any other page is read by text recognition in the browser. Applying
+ * hands the checked rows to the chapter editor, unsaved.
  */
 const TOCPageDialog = ({
   file,
@@ -180,6 +185,10 @@ const TOCPageDialog = ({
   const parse = useParseTOCPages(file.id);
   const pageCount = file.page_count ?? 0;
   const english = readsLanguage(file.language);
+  const isPDF = file.file_type === FileTypePDF;
+  // Whether a page can be read rather than typed in: by recognition, or
+  // from a PDF's text layer in any language.
+  const canRead = english || isPDF;
 
   const [stage, setStage] = useState<Stage>("pick");
   const [shownPages, setShownPages] = useState(PICK_PAGES);
@@ -194,6 +203,11 @@ const TOCPageDialog = ({
   const [alternateUsed, setAlternateUsed] = useState<Set<number>>(
     () => new Set(),
   );
+  // The lines the server read from each PDF page's text layer, for its
+  // outlines.
+  const [textLayerLines, setTextLayerLines] = useState<
+    ReadonlyMap<number, TOCPageLine[]>
+  >(() => new Map());
   const [review, setReview] = useState<ReviewState | null>(null);
   const [initialReview, setInitialReview] = useState<ReviewState | null>(null);
   const [note, setNote] = useState<Note | null>(null);
@@ -226,6 +240,7 @@ const TOCPageDialog = ({
     setReadingPage(null);
     setPages([]);
     setAlternateUsed(new Set());
+    setTextLayerLines(new Map());
     setReview(null);
     setInitialReview(null);
     setNote(null);
@@ -240,8 +255,10 @@ const TOCPageDialog = ({
 
   /**
    * Reads `page`, or only `within` it, and parses it after the pages
-   * already read. A File in a language recognition doesn't read sends no
-   * lines, which opens the empty grid.
+   * already read. A PDF's page goes to the server first, which reads it
+   * from its text layer when it has one; recognition reads the rest. A File
+   * in a language recognition doesn't read sends no lines, which opens the
+   * empty grid.
    */
   const readPage = useCallback(
     async (
@@ -257,30 +274,51 @@ const TOCPageDialog = ({
         const onStatus = (next: RecognitionStatus) => {
           if (run.current === id) setStatus(next);
         };
-        const url = filePageUrl(file, page);
-        const lines = english
-          ? await recognizePage(url, onStatus, "column", within)
-          : [];
-        let read: TOCPageInput[] = [...before, { page, lines }];
-        let response = await parse.mutateAsync({ pages: read });
-        if (run.current !== id) return;
-        // A page the server finds unclear gets read a second way, and the
-        // server keeps whichever reading parses better.
-        if (english && response.pages.find((p) => p.page === page)?.unclear) {
-          const alternate = await recognizePage(
-            url,
-            onStatus,
-            "sparse",
-            within,
-          );
-          read = [...before, { page, lines, alternate_lines: alternate }];
+        let read: TOCPageInput[] = [];
+        let response: ParseTOCPagesResponse | null = null;
+        if (isPDF) {
+          read = [...before, { page, ...(within ? { area: within } : {}) }];
           response = await parse.mutateAsync({ pages: read });
           if (run.current !== id) return;
         }
+        const recognize =
+          !response ||
+          response.pages.find((p) => p.page === page)?.source ===
+            TOCPageSourceNeedsRecognition;
+        if (recognize) {
+          const url = filePageUrl(file, page);
+          const lines = english
+            ? await recognizePage(url, onStatus, "column", within)
+            : [];
+          read = [...before, { page, lines }];
+          response = await parse.mutateAsync({ pages: read });
+          if (run.current !== id) return;
+          // A page the server finds unclear gets read a second way, and the
+          // server keeps whichever reading parses better.
+          if (english && response.pages.find((p) => p.page === page)?.unclear) {
+            const alternate = await recognizePage(
+              url,
+              onStatus,
+              "sparse",
+              within,
+            );
+            read = [...before, { page, lines, alternate_lines: alternate }];
+            response = await parse.mutateAsync({ pages: read });
+            if (run.current !== id) return;
+          }
+        }
+        if (!response) return;
         setPages(read);
         setAlternateUsed(
           new Set(
             response.pages.filter((p) => p.alternate_used).map((p) => p.page),
+          ),
+        );
+        setTextLayerLines(
+          new Map(
+            response.pages
+              .filter((p) => p.source === TOCPageSourceTextLayer)
+              .map((p) => [p.page, p.lines ?? []]),
           ),
         );
         if (before.length === 0) {
@@ -288,7 +326,7 @@ const TOCPageDialog = ({
           setReview(state);
           setInitialReview(state);
           setNote(
-            !english
+            recognize && !english
               ? "other_language"
               : response.rows.every((row) => row.front_matter)
                 ? "nothing_found"
@@ -319,7 +357,7 @@ const TOCPageDialog = ({
         }
       }
     },
-    [english, file, filePageUrl, pageCount, parse],
+    [english, file, filePageUrl, isPDF, pageCount, parse],
   );
 
   const rows = review?.rows ?? [];
@@ -389,14 +427,16 @@ const TOCPageDialog = ({
     ),
   );
 
+  const readLines = (p: TOCPageInput) =>
+    (alternateUsed.has(p.page) ? p.alternate_lines : p.lines) ??
+    textLayerLines.get(p.page) ??
+    [];
   const outlinedLines = (p: TOCPageInput): OutlinedLine[] =>
-    ((alternateUsed.has(p.page) ? p.alternate_lines : p.lines) ?? []).flatMap(
-      (line, index) => {
-        const key = `${p.page}:${index}`;
-        if (removedLines.has(key)) return [];
-        return [{ line, index, row: lineRows.get(key) ?? "none" }];
-      },
-    );
+    readLines(p).flatMap((line, index) => {
+      const key = `${p.page}:${index}`;
+      if (removedLines.has(key)) return [];
+      return [{ line, index, row: lineRows.get(key) ?? "none" }];
+    });
   const zoomed = pages.find((p) => p.page === zoomPage);
 
   const pickerOpen = pickerRow !== null;
@@ -482,7 +522,7 @@ const TOCPageDialog = ({
 
             {stage === "confirm" && (
               <div className="flex flex-col items-center gap-3">
-                {english ? (
+                {canRead ? (
                   <>
                     <p className="text-sm text-muted-foreground">
                       Optional: drag a box around the chapter list to read only
@@ -516,7 +556,9 @@ const TOCPageDialog = ({
                     src={filePageUrl(file, candidate, pageThumbnailSize(720))}
                   />
                 )}
-                {!english && (
+                {/* A PDF's page may have text to read in any language, which
+                    isn't known until it's read; the rows explain if it hasn't. */}
+                {!canRead && (
                   <p className="text-sm text-muted-foreground">
                     Text recognition only reads English, so you'll type the rows
                     in beside the page.
@@ -557,10 +599,10 @@ const TOCPageDialog = ({
             {stage === "review" && review && (
               <div className="grid gap-4 md:min-h-0 md:flex-1 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] md:grid-rows-[minmax(0,1fr)]">
                 <div className="space-y-2 md:overflow-y-auto md:pr-1">
-                  {pages.some((p) => (p.lines ?? []).length > 0) && (
+                  {pages.some((p) => readLines(p).length > 0) && (
                     <p className="text-xs text-muted-foreground">
-                      Outlines show the lines text recognition read. Select a
-                      page to zoom in.
+                      Outlines show the lines read from the page. Select a page
+                      to zoom in.
                     </p>
                   )}
                   {pages.map((p) => (
@@ -579,7 +621,7 @@ const TOCPageDialog = ({
                       />
                     </Button>
                   ))}
-                  {english && pages.length > 0 && (
+                  {canRead && pages.length > 0 && (
                     <Button
                       className="w-full"
                       disabled={readingPage !== null}
@@ -900,7 +942,7 @@ const TOCPageDialog = ({
                   Choose another page
                 </Button>
                 <Button onClick={() => void readPage(candidate, [], area)}>
-                  {!english
+                  {!canRead
                     ? "Use this page"
                     : area
                       ? "Read this area"
@@ -943,8 +985,7 @@ const TOCPageDialog = ({
               {((zoomed?.page ?? 0) + 1).toLocaleString()}
             </DialogTitle>
             <DialogDescription className="sr-only">
-              The page at full size, with the lines text recognition read
-              outlined.
+              The page at full size, with the lines read from it outlined.
             </DialogDescription>
           </DialogHeader>
           <DialogBody>
@@ -953,8 +994,8 @@ const TOCPageDialog = ({
                 alt={`Table of contents page ${(zoomed.page + 1).toLocaleString()}`}
                 imageClassName="h-auto w-full"
                 lines={outlinedLines(zoomed)}
-                // The whole page, which recognition already loaded, so small
-                // printed digits can be checked against the rows.
+                // The whole page, so small printed digits can be checked
+                // against the rows.
                 src={filePageUrl(file, zoomed.page)}
               />
             )}

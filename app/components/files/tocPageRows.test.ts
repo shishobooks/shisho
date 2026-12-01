@@ -61,6 +61,22 @@ describe("tocPageRows", () => {
     row("Smoke", 20, 22),
   ]);
 
+  it("keeps where page labels placed each row as the offset moves", () => {
+    // Labels place Smoke a page later than the offset would, past an
+    // unnumbered insert.
+    const labeled = fromResponse({
+      ...response(
+        [row("The Storm", 1, 5), row("Ashes", 3, 7), row("Smoke", 6, 11)],
+        5,
+      ),
+      page_offset_source: "page_labels",
+    });
+    expect(starts(labeled)).toEqual([5, 7, 11]);
+    expect(starts(moveAll(labeled, 1))).toEqual([6, 8, 12]);
+    // A Printed page edited on the row keeps the row's own offset.
+    expect(starts(editPrintedPage(labeled, 2, "7"))).toEqual([5, 7, 12]);
+  });
+
   it("moves every row with the offset control", () => {
     const state = moveAll(fromResponse(base), 3);
     expect(state.offset).toBe(6);
@@ -175,6 +191,42 @@ describe("tocPageRows", () => {
     // Rows the user placed stay put, and the new page's rows continue from
     // the row before them.
     expect(starts(merged)).toEqual([null, 4, 15, 25, 35]);
+  });
+
+  it("keeps where page labels placed new rows when the next page is added", () => {
+    const labeled = response([row("The Storm", 1, 5), row("Smoke", 6, 11)], 5);
+    // Labels place Embers a page past the offset too.
+    const next = response(
+      [row("The Storm", 1, 5), row("Smoke", 6, 11), row("Embers", 8, 13)],
+      5,
+    );
+    expect(starts(mergeResponse(fromResponse(labeled), next))).toEqual([
+      5, 11, 13,
+    ]);
+    expect(
+      starts(mergeResponse(moveAll(fromResponse(labeled), 1), next)),
+    ).toEqual([6, 12, 14]);
+  });
+
+  it("keeps a Roman numeral where its label placed it when the next page is added", () => {
+    const preface = row("Preface", null, 4, {
+      printed_page: "iv",
+      checked: false,
+    });
+    const first = response([preface], 3);
+    // The next page's first chapter moves the server's offset on.
+    const next = response([preface, row("The Storm", 1, 8)], 8);
+    expect(starts(mergeResponse(fromResponse(first), next))).toEqual([4, 8]);
+  });
+
+  it("keeps a row's start page cleared with its Printed page when the next page is added", () => {
+    const first = response([row("The Storm", 1, 4), row("Ashes", 10, 13)], 3);
+    const next = response(
+      [row("The Storm", 1, 5), row("Ashes", 10, 14), row("Embers", 30, 34)],
+      4,
+    );
+    const cleared = editPrintedPage(fromResponse(first), 1, "");
+    expect(starts(mergeResponse(cleared, next))).toEqual([5, null, 34]);
   });
 
   it("treats a move of no pages as no move", () => {

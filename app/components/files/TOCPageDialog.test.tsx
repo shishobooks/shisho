@@ -138,6 +138,21 @@ const front = (title: string, startPage: number): TOCPageRow => ({
 const requests: ParseTOCPagesPayload[] = [];
 // When set, the route calls a page read only once unclear.
 let firstReadUnclear = false;
+// The pages of a PDF the route reads from their text layer when sent
+// without lines; any other page sent without lines needs recognition.
+let textLayerPages = new Set<number>();
+
+/** The lines the route reads from a text layer. */
+const TEXT_LAYER_LINES: TOCPageLine[] = [
+  {
+    text: "THE STORM ........ 1",
+    box: { left: 0.1, top: 0.1, right: 0.9, bottom: 0.12 },
+  },
+  {
+    text: "Ashes ........ 10",
+    box: { left: 0.1, top: 0.15, right: 0.9, bottom: 0.17 },
+  },
+];
 
 const mockRoute = () =>
   vi
@@ -148,12 +163,29 @@ const mockRoute = () =>
           const payload = body as ParseTOCPagesPayload;
           requests.push(payload);
           const response: ParseTOCPagesResponse = {
-            pages: payload.pages.map((p) => ({
-              page: p.page,
-              source: "client",
-              unclear: firstReadUnclear && !p.alternate_lines,
-              alternate_used: !!p.alternate_lines,
-            })),
+            pages: payload.pages.map((p) =>
+              p.lines
+                ? {
+                    page: p.page,
+                    source: "client",
+                    unclear: firstReadUnclear && !p.alternate_lines,
+                    alternate_used: !!p.alternate_lines,
+                  }
+                : textLayerPages.has(p.page)
+                  ? {
+                      page: p.page,
+                      source: "text_layer",
+                      unclear: false,
+                      alternate_used: false,
+                      lines: TEXT_LAYER_LINES,
+                    }
+                  : {
+                      page: p.page,
+                      source: "needs_recognition",
+                      unclear: false,
+                      alternate_used: false,
+                    },
+            ),
             // The table of contents page is page 3, after the cover. Each
             // table of contents page added moves the offset on by a page.
             rows: [
@@ -170,7 +202,9 @@ const mockRoute = () =>
                     })),
                     row("Embers", 30, 33),
                   ]
-                : payload.pages[0].lines?.length
+                : payload.pages[0].lines?.length ||
+                    (!payload.pages[0].lines &&
+                      textLayerPages.has(payload.pages[0].page))
                   ? FIRST_PAGE_ROWS
                   : []),
             ],
@@ -258,6 +292,7 @@ beforeEach(() => {
   recognition.recognizePage.mockReset();
   requests.length = 0;
   firstReadUnclear = false;
+  textLayerPages = new Set();
   mockRoute();
 });
 
@@ -300,6 +335,105 @@ describe("TOCPageDialog", () => {
       .getByRole("button", { name: /^Row 5 starts on page 13/ })
       .querySelector("img");
     expect(thumbnail?.getAttribute("src")).toContain("/books/files/42/page/12");
+  });
+
+  it("reads a born-digital PDF's page from its text layer, with no recognition", async () => {
+    const user = createUser();
+    textLayerPages = new Set([2]);
+    renderDialog({ file: cbz({ file_type: "pdf" }) });
+    await readPageThree(user);
+
+    expect(recognition.recognizePage).not.toHaveBeenCalled();
+    expect(screen.queryByText("Loading text recognition...")).toBeNull();
+    expect(requests).toEqual([{ pages: [{ page: 2 }] }]);
+    expect(titleOf(4)).toBe("The Storm");
+    // The lines the server read are outlined on the page.
+    expect(
+      screen
+        .getAllByTestId("toc-line-outline")
+        .map((o) => o.getAttribute("data-text")),
+    ).toEqual(["THE STORM ........ 1", "Ashes ........ 10"]);
+
+    // The next page is read from its text layer too, the first sent again
+    // without lines for the server to read.
+    textLayerPages = new Set([2, 3]);
+    await user.click(screen.getByRole("button", { name: "Add next page" }));
+    await waitFor(() => expect(requests).toHaveLength(2));
+    expect(requests[1]).toEqual({ pages: [{ page: 2 }, { page: 3 }] });
+    expect(recognition.recognizePage).not.toHaveBeenCalled();
+  });
+
+  it("reads a scanned PDF's page with recognition once the server says it needs it", async () => {
+    const user = createUser();
+    recognizeAtOnce();
+    renderDialog({ file: cbz({ file_type: "pdf" }) });
+    await readPageThree(user);
+
+    expect(recognition.recognizePage).toHaveBeenCalledTimes(1);
+    expect(requests).toEqual([
+      { pages: [{ page: 2 }] },
+      { pages: [{ page: 2, lines: LINES }] },
+    ]);
+    expect(titleOf(4)).toBe("The Storm");
+  });
+
+  it("reads a PDF's text layer in a language recognition doesn't read", async () => {
+    const user = createUser();
+    textLayerPages = new Set([2]);
+    renderDialog({ file: cbz({ file_type: "pdf", language: "ja" }) });
+    await user.click(screen.getByRole("button", { name: "Page 3" }));
+    // Whether the page has text isn't known until it's read, so the larger
+    // view doesn't warn about recognition.
+    expect(screen.queryByText(/only reads English/)).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Read this page" }));
+    await screen.findByRole("list", { name: "Chapter rows" });
+
+    expect(recognition.recognizePage).not.toHaveBeenCalled();
+    expect(titleOf(4)).toBe("The Storm");
+    expect(
+      screen.queryByText(/Text recognition only reads English/),
+    ).toBeNull();
+  });
+
+  it("opens the empty grid for a scanned PDF in a language recognition doesn't read", async () => {
+    const user = createUser();
+    renderDialog({ file: cbz({ file_type: "pdf", language: "ja" }) });
+    await user.click(screen.getByRole("button", { name: "Page 3" }));
+    await user.click(screen.getByRole("button", { name: "Read this page" }));
+    await screen.findByRole("list", { name: "Chapter rows" });
+
+    expect(recognition.recognizePage).not.toHaveBeenCalled();
+    expect(requests).toEqual([
+      { pages: [{ page: 2 }] },
+      { pages: [{ page: 2, lines: [] }] },
+    ]);
+    expect(
+      screen.getByText(/Text recognition only reads English/),
+    ).toBeInTheDocument();
+  });
+
+  it("sends the area dragged over a PDF's page for the server to read", async () => {
+    const user = createUser();
+    textLayerPages = new Set([2]);
+    renderDialog({ file: cbz({ file_type: "pdf" }) });
+    await user.click(screen.getByRole("button", { name: "Page 3" }));
+
+    const frame = screen.getByTestId("toc-area-select");
+    frame.getBoundingClientRect = () =>
+      ({ left: 0, top: 0, width: 200, height: 400 }) as DOMRect;
+    fireEvent.pointerDown(frame, { button: 0, clientX: 20, clientY: 40 });
+    fireEvent.pointerMove(frame, { clientX: 180, clientY: 200 });
+    fireEvent.pointerUp(frame);
+    await user.click(screen.getByRole("button", { name: "Read this area" }));
+    await screen.findByRole("list", { name: "Chapter rows" });
+
+    expect(requests).toEqual([
+      {
+        pages: [
+          { page: 2, area: { left: 0.1, top: 0.1, right: 0.9, bottom: 0.5 } },
+        ],
+      },
+    ]);
   });
 
   it("moves every row with the offset control", async () => {
