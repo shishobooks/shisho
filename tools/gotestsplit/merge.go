@@ -20,8 +20,9 @@ var errMergeFlagsInvalid = errors.New("merge requires -junit-dir and -fresh-dir"
 const historyFile = "history.xml"
 
 // cmdMerge folds a run's fresh JUnit files into the timing cache, test by
-// test: each test the run timed takes its fresh time, and every other test
-// keeps the time the cache had, as one the run never reached does. The cache
+// test: each test the run timed takes its fresh time, except that a time
+// from a chunk of a package only ever raises it, and every other test keeps
+// the time the cache had, as one the run never reached does. The cache
 // becomes one file. Kept as the shards' own files, a file's name would decide
 // which time wins, since ReadHistory lets later files win: a run that split a
 // package writes step files a later run keeping it whole never rewrites, and
@@ -47,12 +48,23 @@ func cmdMerge(_ context.Context, argv []string, stdout, stderr io.Writer) error 
 	if err != nil {
 		return err
 	}
+	chunked, err := chunkedIn(*freshDir)
+	if err != nil {
+		return err
+	}
 	var updated int
 	for pkg, tests := range fresh {
 		if merged[pkg] == nil {
 			merged[pkg] = map[string]float64{}
 		}
 		for test, seconds := range tests {
+			// A chunk shares the runner with less than the whole package
+			// does, so its tests time faster. Taken as they are, they'd
+			// bring a package the planner split back under the cap, to run
+			// whole and slow again the next time, back and forth.
+			if cached, ok := merged[pkg][test]; ok && chunked[pkg] && seconds < cached {
+				continue
+			}
 			merged[pkg][test] = seconds
 			updated++
 		}
@@ -122,4 +134,31 @@ func writeHistory(path string, h History) error {
 		return err
 	}
 	return nil
+}
+
+// chunkedIn returns the packages any JUnit file in dir marks as run in a
+// chunk.
+func chunkedIn(dir string) (map[string]bool, error) {
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	chunked := map[string]bool{}
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".xml") {
+			continue
+		}
+		pkgs, err := chunkedPackages(filepath.Join(dir, e.Name()))
+		if err != nil {
+			// ReadHistory skips a file it can't read too.
+			continue
+		}
+		for pkg := range pkgs {
+			chunked[pkg] = true
+		}
+	}
+	return chunked, nil
 }

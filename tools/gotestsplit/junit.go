@@ -20,9 +20,41 @@ type junitTestSuites struct {
 }
 
 type junitTestSuite struct {
-	XMLName   xml.Name        `xml:"testsuite"`
-	Name      string          `xml:"name,attr"`
-	TestCases []junitTestCase `xml:"testcase"`
+	XMLName    xml.Name        `xml:"testsuite"`
+	Name       string          `xml:"name,attr"`
+	Properties []junitProperty `xml:"properties>property,omitempty"`
+	TestCases  []junitTestCase `xml:"testcase"`
+}
+
+type junitProperty struct {
+	Name  string `xml:"name,attr"`
+	Value string `xml:"value,attr"`
+}
+
+// chunkProperty marks a package's JUnit as timed in a chunk of it, run with
+// -run, rather than the whole package.
+const chunkProperty = "gotestsplit.chunk"
+
+// chunkedPackages returns the packages the JUnit file at path marks as run
+// in a chunk.
+func chunkedPackages(path string) (map[string]bool, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var ts junitTestSuites
+	if err := xml.Unmarshal(data, &ts); err != nil {
+		return nil, err
+	}
+	chunked := map[string]bool{}
+	for _, suite := range ts.TestSuites {
+		for _, p := range suite.Properties {
+			if p.Name == chunkProperty && p.Value == "true" {
+				chunked[suite.Name] = true
+			}
+		}
+	}
+	return chunked, nil
 }
 
 type junitTestCase struct {

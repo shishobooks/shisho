@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+
+	"github.com/jstemmer/go-junit-report/v2/gtr"
 )
 
 func TestReadHistory_ParsesAndMergesFiles(t *testing.T) {
@@ -72,5 +74,28 @@ func TestReadHistory_SkipsTestsWithoutAResult(t *testing.T) {
 	want := History{"pkg/slow": {"TestDone": 3, "TestFailed": 2}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("ReadHistory mismatch:\n got=%v\nwant=%v", got, want)
+	}
+}
+
+// run marks the JUnit of a package it ran as a chunk, so merge can tell
+// chunk times from whole-package times.
+func TestWriteJUnit_MarksAChunk(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	report := gtr.Report{Packages: []gtr.Package{{Name: "pkg/a", Tests: []gtr.Test{{Name: "TestA", Result: gtr.Pass}}}}}
+	if err := writeJUnit(filepath.Join(dir, "junit-0-1.xml"), report, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeJUnit(filepath.Join(dir, "junit-0-2.xml"), report, true); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]bool{"junit-0-1.xml": false, "junit-0-2.xml": true} {
+		chunked, err := chunkedPackages(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := chunked["pkg/a"]; got != want {
+			t.Errorf("%s: chunked = %v, want %v", name, got, want)
+		}
 	}
 }

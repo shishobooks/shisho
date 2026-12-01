@@ -200,3 +200,52 @@ func TestCmdMerge_KeepsTheCacheWhenItCantWriteTheHistory(t *testing.T) {
 		t.Fatalf("the cached times are gone: %v", err)
 	}
 }
+
+// junitChunkXML is junitXML for a package run as a chunk, with `-run`, as
+// run marks it.
+func junitChunkXML(pkg string, cases map[string]float64) string {
+	return strings.Replace(junitXML(pkg, cases), "\t<testsuite name="+fmt.Sprintf("%q", pkg)+">\n",
+		"\t<testsuite name="+fmt.Sprintf("%q", pkg)+">\n\t\t<properties><property name=\""+chunkProperty+"\" value=\"true\"></property></properties>\n", 1)
+}
+
+// Tests run in a chunk share the runner with less than they do in the
+// whole package, so they time faster. Taken as they are, they'd shrink a
+// package the planner split back under the cap, and it would run whole and
+// slow again the next time, back and forth. A chunk's times only ever raise
+// the history.
+func TestCmdMerge_ChunkTimesNeverLowerTheHistory(t *testing.T) {
+	t.Parallel()
+	cache, fresh := t.TempDir(), t.TempDir()
+	writeFiles(t, cache, map[string]string{
+		historyFile: junitXML("pkg/migrations", map[string]float64{"TestSlower": 40, "TestFaster": 5}),
+	})
+	writeFiles(t, fresh, map[string]string{
+		"junit-0-2.xml": junitChunkXML("pkg/migrations", map[string]float64{"TestSlower": 12, "TestFaster": 9, "TestNew": 3}),
+	})
+
+	merge(t, cache, fresh)
+
+	want := History{"pkg/migrations": {"TestSlower": 40, "TestFaster": 9, "TestNew": 3}}
+	if got := readHistory(t, cache); !reflect.DeepEqual(got, want) {
+		t.Fatalf("history after merge:\n got=%v\nwant=%v", got, want)
+	}
+}
+
+// A package run whole is timed as the planner plans it, so its times
+// replace the history either way, as a test that got faster should.
+func TestCmdMerge_WholePackageTimesReplaceTheHistory(t *testing.T) {
+	t.Parallel()
+	cache, fresh := t.TempDir(), t.TempDir()
+	writeFiles(t, cache, map[string]string{
+		historyFile: junitXML("pkg/books", map[string]float64{"TestA": 40}),
+	})
+	writeFiles(t, fresh, map[string]string{
+		"junit-0-1.xml": junitXML("pkg/books", map[string]float64{"TestA": 12}),
+	})
+
+	merge(t, cache, fresh)
+
+	if got := readHistory(t, cache)["pkg/books"]["TestA"]; got != 12 {
+		t.Fatalf("TestA after merge = %v, want the fresh 12", got)
+	}
+}
