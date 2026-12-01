@@ -163,6 +163,27 @@ func TestPluginWakeFallsBackWhereTheReconnectNeverConnected(t *testing.T) {
 	assert.Contains(t, woken.Shown, koreaderConnecting)
 	assert.Contains(t, woken.Prompted, "Shisho web reader", "shown: %v", woken.Shown)
 	assert.False(t, woken.Plugin.WifiLeftOn)
+
+	// Connecting that way doesn't make the background reconnect count as
+	// reaching the network, so the next wake falls back too.
+	again := s.run(Args{Command: "plugin-wake", File: "comic.cbz", WifiSync: severalDevices, ReconnectFails: true, Wait: 45})
+	assert.Contains(t, again.Shown, koreaderConnecting, "shown: %v", again.Shown)
+}
+
+// Once the background reconnect has connected, and a later wake's
+// connection came only through KOReader's own turn-on, as on a network saved
+// only in KOReader somewhere else, the wake after falls back again.
+func TestPluginWakeFallsBackAgainOnANetworkOnlyKOReaderKnows(t *testing.T) {
+	s, _ := readingScenario(t)
+	home := s.run(Args{Command: "plugin-wake", FromBrowser: true, WifiSync: severalDevices, WindowEnds: true})
+	require.Equal(t, 1, home.Plugin.Reconnects, "shown: %v", home.Shown)
+
+	away := s.run(Args{Command: "plugin-wake", File: "comic.cbz", WifiSync: severalDevices, ReconnectFails: true, Wait: 45})
+	assert.NotContains(t, away.Shown, koreaderConnecting, "out of range, as far as the plugin knows")
+
+	s.run(Args{Command: "plugin-tap", Tap: "Sync now", ReconnectFails: true, TurnOn: true})
+	elsewhere := s.run(Args{Command: "plugin-wake", File: "comic.cbz", WifiSync: severalDevices, ReconnectFails: true, Wait: 45})
+	assert.Contains(t, elsewhere.Shown, koreaderConnecting, "shown: %v", elsewhere.Shown)
 }
 
 // With the sleep screen kept up after a wake, the check waits until it's

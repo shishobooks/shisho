@@ -48,9 +48,15 @@ Sync.RAN_RECENTLY = 60
 -- ranRecently reports whether a sync at synced_at counts as just run at
 -- now. A clock set back since doesn't count as recent.
 function Sync.ranRecently(synced_at, now)
-    if not synced_at then return false end
-    local since = now - synced_at
-    return since >= 0 and since < Sync.RAN_RECENTLY
+    return Sync.within(synced_at, now, Sync.RAN_RECENTLY)
+end
+
+-- within reports whether at is less than seconds before now. A clock set
+-- back since doesn't count.
+function Sync.within(at, now, seconds)
+    if not at then return false end
+    local since = now - at
+    return since >= 0 and since < seconds
 end
 
 -- WAKE_AFTER_SYNC is how many seconds after a sync ends a wake doesn't check
@@ -63,9 +69,7 @@ Sync.WAKE_AFTER_SYNC = 30
 -- recent at now for a wake to check again. A clock set back since doesn't
 -- count as recent.
 function Sync.syncedJustBefore(synced_at, now)
-    if not synced_at then return false end
-    local since = now - synced_at
-    return since >= 0 and since < Sync.WAKE_AFTER_SYNC
+    return Sync.within(synced_at, now, Sync.WAKE_AFTER_SYNC)
 end
 
 -- PAGES_BETWEEN is how many pages turned with Wi-Fi already on bring a
@@ -170,7 +174,8 @@ end
 --[[--
 onWake is what waking does, from opts { mode, syncable, online (Wi-Fi is
 connected and reaches the internet), koreader_restores (KOReader's Restore
-Wi-Fi connection on resume is bringing Wi-Fi back), ran_recently,
+Wi-Fi connection on resume is bringing Wi-Fi back), synced_just_before
+(syncedJustBefore),
 wifi_turns_on, wifi_failed_recently, sleep_screen (KOReader keeps the sleep
 screen up until a tap, or for a while) }: "later" while the sleep screen is
 still up, so a question or notice isn't drawn under it; "sync" on Wi-Fi
@@ -182,7 +187,7 @@ repeated. Without "sleep_and_wake", KOReader's own connection syncs once it's
 up, as any connection does.
 ]]
 function Sync.onWake(opts)
-    if (opts.syncable or 0) == 0 or opts.ran_recently then return nil end
+    if (opts.syncable or 0) == 0 or opts.synced_just_before then return nil end
     if opts.sleep_screen then return "later" end
     if opts.online then return "sync" end
     if opts.mode ~= "sleep_and_wake" then return nil end
@@ -257,14 +262,15 @@ end
 --[[--
 pullsFrom reports whether a pull of the open book's place asks server, from
 opts { mode, interactive, now }: never one that needs a new sign-in, and,
-outside "sleep_and_wake" and Sync now, not one that just failed (backingOff).
-Those checks run on Wi-Fi that happens to be on, as at every return to
-KOReader on Android, and a server that's out of reach would hold each one up.
+outside "sleep_and_wake" and Sync now, not one that was just out of reach
+(unreachable). Those checks run on Wi-Fi that happens to be on, as at every
+return to KOReader on Android, and a server that's out of reach would hold
+each one up. One that answered with an error still has the place.
 ]]
 function Sync.pullsFrom(server, opts)
     if server.needs_login then return false end
     if opts.interactive or opts.mode == "sleep_and_wake" then return true end
-    return not Sync.backingOff(server, opts.now)
+    return not Sync.unreachable(server, opts.now)
 end
 
 -- saysUnreached reports whether a wake or book-open check in mode, with a
@@ -287,10 +293,17 @@ Sync.BACKOFF = 15 * 60
 -- refused sign-in or plugin isn't the network, and has its own status.
 function Sync.noteOutcome(server, outcome, now)
     if outcome == "ok" then
-        server.last_failed = nil
+        server.last_failed, server.last_unreachable = nil, nil
     elseif outcome == "unreachable" or outcome == "error" then
         server.last_failed = now
+        if outcome == "unreachable" then server.last_unreachable = now end
     end
+end
+
+-- unreachable reports whether server didn't answer at all a short while
+-- before now (BACKOFF), as when it's on a network the device isn't on.
+function Sync.unreachable(server, now)
+    return Sync.within(server.last_unreachable, now, Sync.BACKOFF)
 end
 
 -- backingOff reports whether server is left out of syncs while reading at

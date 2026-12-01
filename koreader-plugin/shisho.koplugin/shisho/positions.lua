@@ -25,9 +25,9 @@ end
 decide returns "prompt", "jump", or "ignore" for remote, a pulled position
 { progress, percentage, timestamp, source, own }, given here, this device's
 place { progress, percentage, at, moved } where at is when it was last
-somewhere new in the book (nil if never), as of when the check that pulled
-it began, and moved says pages were turned while that check was under way,
-and the saved settings. A place pulled after pages were turned is asked
+somewhere new in the book (nil if never), for a check on waking or opening
+a book as of when that check began, and moved says pages were turned while
+it was under way, and the saved settings. A place pulled after pages were turned is asked
 about rather than gone to, so nothing moves under the reader. Its second
 result is "newer" or "older". A position with no progress is a percentage only,
 from a copy a user linked (ADR 0017), and is gone to by its percentage.

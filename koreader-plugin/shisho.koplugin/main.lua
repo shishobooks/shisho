@@ -711,9 +711,16 @@ function Shisho:onNetworkConnected()
         if actions.check then
             self:checkForUpdate(false)
         end
-        -- Whatever turned Wi-Fi on, what's waiting goes out.
+        -- Whatever turned Wi-Fi on, what's waiting goes out, and an open
+        -- book is checked for a newer place, pulled before the sync sends
+        -- pages turned since (checkForNewerPlace).
         if actions.sync then
-            self:syncAll(false)
+            if self:reading() then
+                self:beginCheck()
+                self:checkForNewerPlace(true, true)
+            else
+                self:syncAll(false)
+            end
         end
     end
     UIManager:scheduleIn(1, handle)
@@ -939,6 +946,14 @@ function Shisho:wifiFacts(context, check_online)
     }
 end
 
+-- noteReconnect notes whether the background reconnect reaches the network
+-- the device was last on (Wifi.fallback's reconnect_known).
+function Shisho:noteReconnect(known)
+    if (self.state:get("reconnect_connected") == true) == known then return end
+    self.state:set("reconnect_connected", known or nil)
+    self.state:flush()
+end
+
 -- wifiFailedRecently reports whether Wi-Fi a sync while away turned on
 -- failed to connect a short while ago (Sync.wifiFailedRecently).
 function Shisho:wifiFailedRecently()
@@ -991,9 +1006,9 @@ plugin, checks for a newer place over it rather than connecting again. It
 goes off when the window ends or the device sleeps, whichever comes first,
 with KOReader's note of whether Wi-Fi was on as it was before.
 ]]
-function Shisho:openWindow(attempt)
+function Shisho:openWindow(attempt, action)
     endWindow("replaced")
-    local window = { was_on = attempt.was_on }
+    local window = { was_on = attempt.was_on, via_reconnect = action == "reconnect" }
     window.task = function() if shared.window == window then endWindow("timer") end end
     shared.window = window
     attempt.window = window
@@ -1059,7 +1074,7 @@ function Shisho:goOnline(context, callback, key, opts)
     }
     if context ~= "tapped" then self:markBackground() end
     if Wifi.holds{ hold = opts.hold, context = context, action = action, radio_was_on = attempt.radio_was_on } then
-        self:openWindow(attempt)
+        self:openWindow(attempt, action)
     end
     self.attempts = self.attempts or {}
     self.attempts[attempt] = true
@@ -1143,15 +1158,23 @@ function Shisho:settleAttempt(attempt, connected, owned, dropped, cancelled)
         return
     end
     local away = attempt.context ~= "tapped"
-    if owned and away and self.state:get("wifi_failed_at") then
+    -- Wi-Fi the plugin got online on works again, however it got there.
+    if owned and self.state:get("wifi_failed_at") then
         self.state:set("wifi_failed_at", nil)
         self.state:flush()
     end
-    -- The background reconnect reaches a network here, so when it later
-    -- can't, a check takes it as out of range (Wifi.fallback).
-    if owned and attempt.reconnecting and not attempt.fell_back and not self.state:get("reconnect_connected") then
-        self.state:set("reconnect_connected", true)
-        self.state:flush()
+    -- Whether the background reconnect reaches the network here, so a
+    -- check that later can't reconnect takes it as out of range, or as a
+    -- network saved only in KOReader, which only the direct turn-on reaches
+    -- (Wifi.fallback). Held Wi-Fi a reader waited for came from the file
+    -- browser's attempt, which closed before it connected.
+    local window = attempt.held_wait and shared.window or attempt.window
+    if owned and attempt.reconnecting and not attempt.fell_back then
+        self:noteReconnect(true)
+    elseif owned and attempt.fell_back then
+        self:noteReconnect(false)
+    elseif attempt.held_wait and window and window.via_reconnect and not window.fell_back then
+        self:noteReconnect(true)
     end
     -- Requests that join while these run start an attempt of their own.
     for __, callback in ipairs(attempt.callbacks) do
@@ -1297,6 +1320,7 @@ end
 -- fallBack follows a background reconnect that gave up (Wifi.fallback).
 function Shisho:fallBack(attempt)
     attempt.fell_back = true
+    if attempt.window then attempt.window.fell_back = true end
     self:closeConnecting(attempt)
     restoreWifiWasOn(attempt.was_on)
     local context = contextOf(attempt)
@@ -1470,10 +1494,10 @@ end
 
 -- pullOpenBook asks the enabled servers for the open book's position
 -- (Sync.pullsFrom), and goes to the newest, asks, or leaves it, by the
--- settings. It returns
--- what it did, and whether any server it asked answered, or nil when it
--- asked none.
-function Shisho:pullOpenBook(interactive)
+-- settings. It returns what it decided, and whether any server it asked
+-- answered, or nil when it asked none. With defer, it does nothing yet and
+-- also returns what does it, for after a sync.
+function Shisho:pullOpenBook(interactive, defer)
     local document = self:documentHash()
     local here = self:currentPlace()
     if not document or not here then return end
@@ -1487,6 +1511,13 @@ function Shisho:pullOpenBook(interactive)
             local status, body, headers = client:pull({ document })
             Responses.note(server, status, body, headers)
             reached = reached or status ~= nil
+            -- A server out of reach is left out of the next checks for a
+            -- while, and one that answers is back in (Sync.pullsFrom).
+            if status == nil then
+                Sync.noteOutcome(server, "unreachable", os.time())
+            elseif status == 200 then
+                Sync.noteOutcome(server, "ok", os.time())
+            end
             if status == 200 and type(body) == "table" and type(body.positions) == "table" then
                 for __, position in ipairs(body.positions) do
                     if position.document == document then table.insert(candidates, position) end
@@ -1494,6 +1525,7 @@ function Shisho:pullOpenBook(interactive)
             end
         end
     end
+    self.state:flush()
     local remote = Positions.newest(candidates)
     here.at = Positions.localInstant(self.journal:lastPositionAt(document), self.last_page_turn)
     -- A check on waking or opening weighs the other place against where the
@@ -1503,36 +1535,45 @@ function Shisho:pullOpenBook(interactive)
         here.moved = (self.page_turns or 0) > self.check_turns
     end
     -- A question still asking from an earlier check, as before the device
-    -- slept, is out of date now, whatever this one finds.
-    closePlaceBox()
+    -- slept, is out of date once another device's place comes back, whatever
+    -- this one decides. This device's own place, as at a Sync now right
+    -- after a check, says nothing new about it.
+    if remote and not remote.own then closePlaceBox() end
     local action, direction = Positions.decide(remote, here, self.state:get("settings"))
     if action == "ignore" then return action, reached end
     local percent = Math.round((tonumber(remote.percentage) or 0) * 100)
     local source = remote.source or _("another reader")
+    local apply
     if action == "jump" then
-        self:goToPosition(remote)
-        self:notify(T(_("Went to %1% from %2."), percent, source), 3)
-        return action, reached
-    end
-    local text = T(_("Go to %1% from %2? It's newer than your place on this device."), percent, source)
-    if direction == "older" then
-        text = T(_("Go back to %1% from %2? It's older than your place on this device."), percent, source)
-    end
-    local box
-    local function answered()
-        if shared.place_box == box then shared.place_box = nil end
-    end
-    box = ConfirmBox:new{
-        text = text,
-        ok_text = _("Go"),
-        ok_callback = function()
-            answered()
+        apply = function()
             self:goToPosition(remote)
-        end,
-        cancel_callback = answered,
-    }
-    shared.place_box = box
-    UIManager:show(box)
+            self:notify(T(_("Went to %1% from %2."), percent, source), 3)
+        end
+    else
+        local text = T(_("Go to %1% from %2? It's newer than your place on this device."), percent, source)
+        if direction == "older" then
+            text = T(_("Go back to %1% from %2? It's older than your place on this device."), percent, source)
+        end
+        apply = function()
+            local box
+            local function answered()
+                if shared.place_box == box then shared.place_box = nil end
+            end
+            box = ConfirmBox:new{
+                text = text,
+                ok_text = _("Go"),
+                ok_callback = function()
+                    answered()
+                    self:goToPosition(remote)
+                end,
+                cancel_callback = answered,
+            }
+            shared.place_box = box
+            UIManager:show(box)
+        end
+    end
+    if defer then return action, reached, apply end
+    apply()
     return action, reached
 end
 
@@ -1748,37 +1789,53 @@ end
 -- onWake syncs as the device wakes (Sync.onWake): on Wi-Fi that's already
 -- connected, or with the last choice of the setting, on Wi-Fi it turns on,
 -- checking the open book for a newer place.
+-- WAKE_LOOK_AGAIN is how many seconds apart the wake looks whether the
+-- sleep screen is gone, in case KOReader closes it without announcing it.
+local WAKE_LOOK_AGAIN = 10
+
 function Shisho:onWake()
     if self.closed then return end
+    if self.wake_task then UIManager:unschedule(self.wake_task) end
+    self.wake_waiting = nil
     local servers = self.state:enabledServers()
+    local reading = self:reading()
+    -- Whether Wi-Fi reaches the internet is a lookup, which the sleep screen
+    -- still being up makes moot.
+    local sleep_screen = Device.screen_saver_mode and true or false
+    local koreader_restores = Wifi.koreaderRestores(self:wifiFacts("away"))
     local action = Sync.onWake{
         mode = self:wifiSyncMode(),
         syncable = #Sync.syncable(servers),
-        online = #servers > 0 and NetworkMgr:isConnected() and NetworkMgr:isOnline() or false,
-        koreader_restores = Wifi.koreaderRestores(self:wifiFacts("away")),
-        ran_recently = Sync.syncedJustBefore(self.synced_at, os.time()),
+        online = not sleep_screen and #servers > 0 and NetworkMgr:isConnected() and NetworkMgr:isOnline() or false,
+        koreader_restores = koreader_restores,
+        synced_just_before = Sync.syncedJustBefore(self.synced_at, os.time()),
         wifi_turns_on = self:wifiTurnsOnByItself("away"),
         wifi_failed_recently = self:wifiFailedRecently(),
-        sleep_screen = Device.screen_saver_mode and true or false,
+        sleep_screen = sleep_screen,
     }
+    -- Where the reader is now is what another device's place is weighed
+    -- against, whatever they do before the check answers. KOReader's own
+    -- connection at wake checks too (onNetworkConnected).
+    if reading and (action or koreader_restores) then self:beginCheck() end
     if action == "later" then
-        -- KOReader keeps the sleep screen up until a tap, or for a while,
-        -- and says so to no one, so the plugin looks again in a moment.
+        -- KOReader keeps the sleep screen up until a tap, or for a while, and
+        -- announces when it closes it (onOutOfScreenSaver), though not on
+        -- every path, so the wake also looks again now and then.
+        self.wake_waiting = true
         self.wake_task = self.wake_task or function() self:onWake() end
-        UIManager:scheduleIn(1, self.wake_task)
+        UIManager:scheduleIn(WAKE_LOOK_AGAIN, self.wake_task)
         return
     end
-    -- KOReader's own connection at a wake past that is a connection like any
-    -- other, not the late announcement of the sleep sync's (markBackground).
-    if not Sync.syncedJustBefore(self.synced_at, os.time()) then shared.background_until = nil end
-    if not action then return end
-    local reading = self:reading()
-    if reading then self:beginCheck() end
     if action == "sync" then
         self:checkForNewerPlace(reading)
-    else
+    elseif action then
         self:checkWhileAway(reading)
     end
+end
+
+function Shisho:onOutOfScreenSaver()
+    -- KOReader announces it before it notes the sleep screen is gone.
+    if self.wake_waiting then UIManager:nextTick(function() self:onWake() end) end
 end
 
 -- beginCheck notes where the reader is as a check for a newer place begins:
@@ -1804,28 +1861,35 @@ end
 
 --[[--
 checkForNewerPlace syncs and, with a book open, checks it for a newer place,
-as waking or opening a book does. It's a sync while reading, which leaves
-the device's folders alone, so it doesn't hold up the person picking the
-device up. Only a check that couldn't reach any server says so
-(Sync.saysUnreached); otherwise only a place under Ask shows.
+as waking or opening a book does. Unless full, as when Wi-Fi comes on, it's
+a sync while reading, which leaves the device's folders alone, so it doesn't
+hold up the person picking the device up. Only a check that couldn't reach
+any server says so (Sync.saysUnreached); otherwise only a place under Ask
+shows.
+
+The place is pulled before the sync, which sends pages turned since the
+check began and would make this device's place the server's newest, hiding
+the other device's. What it decides is done after the sync, so a jump
+doesn't replace this device's own place before it's sent.
 ]]
-function Shisho:checkForNewerPlace(reading)
+function Shisho:checkForNewerPlace(reading, full)
     checkWindowUse()
-    local reached
+    local reached, apply
     if reading then
-        -- Pulled first: the sync sends pages turned since the check began,
-        -- which would make this device's place the server's newest and hide
-        -- the other device's.
         local pulled, result
-        pulled, result, reached = pcall(self.pullOpenBook, self, false)
-        if not pulled then logger.warn("Shisho: pulling the position failed:", result) end
-        -- Going to sleep is what skips syncAll's own pull.
-        self:syncAll(false, true, true)
-    else
-        self:syncAll(false, false, true)
+        pulled, result, reached, apply = pcall(self.pullOpenBook, self, false, true)
+        if not pulled then
+            logger.warn("Shisho: pulling the position failed:", result)
+            reached, apply = nil, nil
+        end
     end
+    self:syncAll(false, false, not full, reading)
     self:endCheck()
     noteWindowUse()
+    if apply then
+        local ok, err = pcall(apply)
+        if not ok then logger.warn("Shisho: going to the pulled position failed:", err) end
+    end
     if Sync.saysUnreached(self:wifiSyncMode(), reading, reached) then self:notify(UNREACHED, 5) end
 end
 
@@ -1946,9 +2010,9 @@ the open book's position, except when going to sleep. One server failing
 doesn't stop the others. A server that needs a new sign-in keeps everything
 queued until it gets one. Interactive, from Sync now, it says how it went.
 It returns what went wrong, and, when it pulled a place, whether any server
-answered.
+answered. With skip_pull, it pulls nothing, as for a check that pulled first.
 ]]
-function Shisho:syncAll(interactive, going_to_sleep, while_reading)
+function Shisho:syncAll(interactive, going_to_sleep, while_reading, skip_pull)
     if self.syncing then return end
     if #self.state:servers() == 0 then
         if interactive then
@@ -1977,7 +2041,7 @@ function Shisho:syncAll(interactive, going_to_sleep, while_reading)
         problems, statistics_on, synced = { _("Couldn't sync. Try again later.") }, true, {}
     end
     local reached
-    if not going_to_sleep then
+    if not going_to_sleep and not skip_pull then
         local pulled, result
         pulled, result, reached = pcall(self.pullOpenBook, self, interactive)
         if not pulled then logger.warn("Shisho: pulling the position failed:", result) end

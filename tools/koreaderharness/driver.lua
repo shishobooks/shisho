@@ -1113,7 +1113,12 @@ local function wake(plugin)
     -- Postpone screen update after wake-up does.
     if args.sleep_screen_for then
         Device.screen_saver_mode = true
-        UIManager:scheduleIn(args.sleep_screen_for, function() Device.screen_saver_mode = false end)
+        -- KOReader announces it as it closes the sleep screen, and notes
+        -- it's gone just after.
+        UIManager:scheduleIn(args.sleep_screen_for, function()
+            UIManager:broadcastEvent(require("ui/event"):new("OutOfScreenSaver"))
+            Device.screen_saver_mode = false
+        end)
     end
     if args.koreader_restore then
         G_reader_settings:makeTrue("auto_restore_wifi")

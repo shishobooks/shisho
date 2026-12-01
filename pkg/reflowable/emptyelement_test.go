@@ -78,3 +78,50 @@ func TestCFIForAnXPointerToAnEmptyElement(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "/body/DocFragment[2]/body/div/div[1]/div/div/div[2]/h1/text().0", book.XPointer(back))
 }
+
+// cfiAt is the CFI for offset in b's second spine item, with the text it
+// leads to.
+func cfiAt(t *testing.T, b *Book, offset int) (string, string) {
+	t.Helper()
+	cfi := b.CFI(Place{Spine: 1, Offset: offset, Exact: true})
+	place, err := b.FromCFI(cfi)
+	require.NoError(t, err, cfi)
+	return cfi, string(rawText(b, 1, place.Offset, place.Offset+1))
+}
+
+// A place in whitespace the browser draws nothing for moves on to the next
+// character it draws: past trailing whitespace at the end of a paragraph, and
+// past a space between inline elements, one character on. In a pre every
+// character is drawn, and a place after the last drawn text goes to its last
+// character. A chapter with no drawn text keeps its last text node.
+func TestCFISkipsWhitespaceTheBrowserDoesNotDraw(t *testing.T) {
+	t.Parallel()
+	before := `<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Before.</p></body></html>`
+
+	trailing := bookOf(t, before, `<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Hello.   </p>
+<p>Next</p></body></html>`)
+	// "Hello." is offsets 0 to 5, its trailing spaces 6 to 8.
+	_, at := cfiAt(t, trailing, 7)
+	assert.Equal(t, "N", at, "trailing whitespace moves to the next paragraph")
+	_, at = cfiAt(t, trailing, 2)
+	assert.Equal(t, "l", at, "drawn text is unchanged")
+
+	inline := bookOf(t, before, `<html xmlns="http://www.w3.org/1999/xhtml"><body><p><em>a</em> <em>b</em></p></body></html>`)
+	_, at = cfiAt(t, inline, 1)
+	assert.Equal(t, "b", at, "a space between inline elements moves one character on")
+
+	pre := bookOf(t, before, `<html xmlns="http://www.w3.org/1999/xhtml"><body><pre>  code  </pre></body></html>`)
+	_, at = cfiAt(t, pre, 0)
+	assert.Equal(t, " ", at, "a pre draws its whitespace")
+
+	end := bookOf(t, before, `<html xmlns="http://www.w3.org/1999/xhtml"><body><p>End.</p>
+</body></html>`)
+	_, at = cfiAt(t, end, 5)
+	assert.Equal(t, ".", at, "after the last drawn text, its last character")
+
+	blank := bookOf(t, before, `<html xmlns="http://www.w3.org/1999/xhtml"><body>
+  <div>   </div>
+</body></html>`)
+	cfi, _ := cfiAt(t, blank, 0)
+	assert.NotEmpty(t, cfi, "a chapter with no drawn text still has a CFI")
+}

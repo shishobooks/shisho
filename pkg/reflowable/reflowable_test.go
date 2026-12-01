@@ -3,6 +3,7 @@ package reflowable
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -111,12 +112,15 @@ func TestCFIsMatchFoliate(t *testing.T) {
 						continue
 					}
 					// A place in whitespace the browser doesn't draw moves on
-					// to the first character it draws, or after the last, back
-					// to the end of the last.
+					// to the first character it draws, or, after the last,
+					// back to the last, never past text it draws.
 					moved, err := book.FromCFI(got)
 					require.NoError(t, err, got)
-					from, to := min(moved.Offset, want.Offset), max(moved.Offset, want.Offset)
-					assert.True(t, whitespaceOnly(rawText(book, want.Spine, from, to)), want.CFI)
+					if moved.Offset >= want.Offset {
+						assert.True(t, whitespaceOnly(rawText(book, want.Spine, want.Offset, moved.Offset)), want.CFI)
+					} else {
+						assert.True(t, whitespaceOnly(rawText(book, want.Spine, moved.Offset+1, math.MaxInt)), want.CFI)
+					}
 				}
 			})
 		}

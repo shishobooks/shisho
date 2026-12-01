@@ -456,11 +456,11 @@ return {
 
     ["waking syncs on Wi-Fi that's connected, and turns it on only for the last choice"] = function()
         local base = { mode = "never", syncable = 1, online = false, koreader_restores = false,
-            ran_recently = false, wifi_turns_on = true }
+            synced_just_before = false, wifi_turns_on = true }
         local function with(changes) return merged(base, changes) end
         for __, mode in ipairs({ "never", "sleep", "sleep_and_wake" }) do
             assert_eq(Sync.onWake(with{ mode = mode, online = true }), "sync", mode .. ": Wi-Fi already connected")
-            assert_eq(Sync.onWake(with{ mode = mode, online = true, ran_recently = true }), nil,
+            assert_eq(Sync.onWake(with{ mode = mode, online = true, synced_just_before = true }), nil,
                 mode .. ": a sync that just ran, as the sleep sync, isn't repeated")
             assert_eq(Sync.onWake(with{ mode = mode, online = true, syncable = 0 }), nil, mode)
         end
@@ -470,7 +470,7 @@ return {
             "KOReader's own connection syncs once it's up, as any connection does")
 
         assert_eq(Sync.onWake(with{ mode = "sleep_and_wake" }), "wifi", "however short the sleep")
-        assert_eq(Sync.onWake(with{ mode = "sleep_and_wake", ran_recently = true }), nil)
+        assert_eq(Sync.onWake(with{ mode = "sleep_and_wake", synced_just_before = true }), nil)
         assert_eq(Sync.onWake(with{ mode = "sleep_and_wake", koreader_restores = true }), "wait",
             "KOReader's restore on resume is left to connect")
         assert_eq(Sync.onWake(with{ mode = "sleep_and_wake", wifi_turns_on = false }), nil)
@@ -517,9 +517,9 @@ return {
         assert_eq(Sync.wifiFailedRecently(1000, 900), false, "a clock set back since doesn't hold it off")
     end,
 
-    ["checks on Wi-Fi that happens to be on skip a server that just failed"] = function()
+    ["checks on Wi-Fi that happens to be on skip a server that was just out of reach"] = function()
         local now = 50000
-        local failed = { url = "a", last_failed = now - 60 }
+        local failed = { url = "a", last_failed = now - 60, last_unreachable = now - 60 }
         local fine = { url = "b" }
         assert_eq(Sync.pullsFrom(fine, { mode = "never", now = now }), true)
         assert_eq(Sync.pullsFrom(failed, { mode = "never", now = now }), false,
@@ -529,6 +529,8 @@ return {
             "the choice for switching devices always checks, and says when it couldn't")
         assert_eq(Sync.pullsFrom(failed, { mode = "never", interactive = true, now = now }), true, "Sync now")
         assert_eq(Sync.pullsFrom({ url = "c", needs_login = true }, { mode = "sleep_and_wake", now = now }), false)
+        assert_eq(Sync.pullsFrom({ url = "d", last_failed = now - 60 }, { mode = "never", now = now }), true,
+            "a server that answered with an error still has the place")
     end,
 
     ["only the last choice says when a wake or book open couldn't check"] = function()
@@ -571,8 +573,12 @@ return {
         assert_eq(Sync.backingOff(server, now + 60), true)
         assert_eq(Sync.backingOff(server, now + Sync.BACKOFF), false)
         assert_eq(Sync.backingOff(server, now - 60), false, "a clock set back since doesn't hold it off")
+        assert_eq(Sync.unreachable(server, now + 60), true)
+        assert_eq(Sync.unreachable(server, now + Sync.BACKOFF), false)
+        Sync.noteOutcome(server, "ok", now + 2)
         Sync.noteOutcome(server, "error", now)
         assert_eq(Sync.backingOff(server, now + 1), true)
+        assert_eq(Sync.unreachable(server, now + 1), false, "an error is an answer")
         Sync.noteOutcome(server, "ok", now + 2)
         assert_eq(Sync.backingOff(server, now + 3), false, "a success clears it")
         Sync.noteOutcome(server, "needs_login", now + 4)

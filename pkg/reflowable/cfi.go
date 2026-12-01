@@ -46,30 +46,33 @@ func (b *Book) CFI(p Place) string {
 		return "epubcfi(" + spine + ")"
 	}
 
-	// The text node holding offset. Whitespace between or at the edge of
-	// blocks has no box in the browser, so foliate can't turn to it and stays
-	// where it was. A place in it, or on an element with no text of its own,
-	// as KOReader names the start of a chapter that opens with an empty div,
-	// moves on to the first character drawn after it, and a place after the
-	// last drawn text goes to that text's end. With no drawn text at all,
-	// it's the last text node.
+	// The text node holding offset. Whitespace can have no box in the
+	// browser, as between blocks or at the end of a line, so foliate can't
+	// turn to it and stays where it was. So a place in a text node's leading
+	// or trailing whitespace, or in whitespace-only text, or on an element
+	// with no text of its own, as KOReader names the start of a chapter that
+	// opens with an empty div, moves on to the first character of text
+	// drawn after it. That can be one character on, past a space between
+	// two inline elements, which the browser does draw. A place after the
+	// last drawn text goes to its last character. With no drawn text at
+	// all, it's the last text node.
 	var target, lastDrawn *node
 	it.body.walk(func(n *node) {
 		if !n.isText() || target != nil {
 			return
 		}
-		first := drawnFrom(n)
+		first, end := drawnFrom(n), drawnTo(n)
 		if first == len(n.text) {
 			return
 		}
 		lastDrawn = n
-		if offset < n.end {
+		if offset < n.start+end {
 			target = n
 			offset = max(offset, n.start+first)
 		}
 	})
 	if target == nil && lastDrawn != nil {
-		target, offset = lastDrawn, lastDrawn.end
+		target, offset = lastDrawn, lastDrawn.start+drawnTo(lastDrawn)-1
 	}
 	if target == nil {
 		it.body.walk(func(n *node) {
@@ -352,6 +355,21 @@ func (b *Book) spineIndex(steps []cfiStep) int {
 		}
 	}
 	return -1
+}
+
+// drawnTo is the index after the last character of t the browser draws:
+// before trailing whitespace, or 0 for text that is all whitespace, except
+// in a pre, where every character is drawn.
+func drawnTo(t *node) int {
+	if preformatted(t) {
+		return len(t.text)
+	}
+	for i := len(t.text) - 1; i >= 0; i-- {
+		if !isXMLSpace(t.text[i]) {
+			return i + 1
+		}
+	}
+	return 0
 }
 
 // drawnFrom is the index of the first character of t the browser draws:
