@@ -51,7 +51,13 @@ import (
 //     record, a fixed-layout one also the comic writing mode, and an EPUB's
 //     own primary-writing-mode carries over (pkg/filegen/kindle_azw3.go,
 //     pkg/mobi/kf8_write.go).
-const GeneratorVersion = 11
+//   - 12: KePubs read elements written with a namespace prefix, such as
+//     opf: or s:, by their local name (pkg/kepub): a package document of
+//     <opf:item>s gets its content documents' spans, its cover's
+//     cover-image property, and kobo.js, prefixed elements in content
+//     documents get spans as unprefixed ones do, and a self-closed prefixed
+//     head is closed by its own name.
+const GeneratorVersion = 12
 
 // Fingerprint represents the metadata that affects file generation.
 // Changes to any of these fields should invalidate the cached file.

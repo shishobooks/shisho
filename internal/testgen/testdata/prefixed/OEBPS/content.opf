@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<opf:package xmlns:opf="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="id">
+  <opf:metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:title>Prefixed</dc:title>
+    <dc:identifier id="id">urn:shisho:reflowable:prefixed</dc:identifier>
+    <dc:language>en</dc:language>
+    <opf:meta name="cover" content="plate"/>
+  </opf:metadata>
+  <opf:manifest>
+    <opf:item id="one" href="text/one.xhtml" media-type="application/xhtml+xml"/>
+    <opf:item id="two" href="text/two.xhtml" media-type="application/xhtml+xml"/>
+    <opf:item id="plate" href="images/plate.png" media-type="image/png"/>
+    <opf:item id="style" href="styles/style.css" media-type="text/css"/>
+  </opf:manifest>
+  <opf:spine>
+    <opf:itemref idref="one"/>
+    <opf:itemref idref="two"/>
+  </opf:spine>
+</opf:package>

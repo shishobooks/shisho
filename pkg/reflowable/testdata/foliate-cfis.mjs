@@ -3,9 +3,11 @@
 // values. It runs foliate's epubcfi.js on the fixture parsed as XHTML, as the
 // browser parses it: places in text, and places at an image, which foliate
 // writes for a page that starts with one. From the repository root, after
-// TestWriteFixture:
+// TestWriteFixture, for the handoff fixture or the one named after the
+// directory:
 //
 //	node pkg/reflowable/testdata/foliate-cfis.mjs tmp/fixture > pkg/reflowable/testdata/handoff-cfis.json
+//	node pkg/reflowable/testdata/foliate-cfis.mjs tmp/fixture prefixed > pkg/reflowable/testdata/prefixed-cfis.json
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import process from "node:process";
@@ -16,11 +18,15 @@ const dom = new JSDOM("");
 globalThis.NodeFilter = dom.window.NodeFilter;
 const CFI = await import("../../../app/libraries/foliate/epubcfi.js");
 
-const [fixtureDir] = process.argv.slice(2);
+const [fixtureDir, fixture = "handoff"] = process.argv.slice(2);
 // The elements drawn with no text of their own, as replacedElements in
 // tree.go lists them: foliate's paginator's (REPLACED in paginator.js),
 // which it goes to when a place is at or leads with one, and hr.
 const REPLACED = "img, svg, video, canvas, object, embed, iframe, image, hr";
+// Elements by local name, whatever their prefix, as foliate finds them.
+const byName = (node, localName) => [
+  ...node.getElementsByTagNameNS("*", localName),
+];
 const parse = (text) =>
   new dom.window.DOMParser().parseFromString(text, "application/xhtml+xml");
 const entry = (archive, name) =>
@@ -85,16 +91,16 @@ const elementPlaces = (doc, body, spineCFI, spine) => {
 
 const out = {};
 for (const [variant, file] of [
-  ["epub", "handoff.epub"],
-  ["kepub", "handoff.kepub.epub"],
+  ["epub", `${fixture}.epub`],
+  ["kepub", `${fixture}.kepub.epub`],
 ]) {
   const archive = join(fixtureDir, file);
   const opfPath = "OEBPS/content.opf";
   const opf = parse(entry(archive, opfPath));
-  const itemrefs = [...opf.getElementsByTagName("itemref")];
+  const itemrefs = byName(opf, "itemref");
   const spineCFIs = CFI.fromElements(itemrefs);
   const manifest = new Map(
-    [...opf.getElementsByTagName("item")].map((item) => [
+    byName(opf, "item").map((item) => [
       item.getAttribute("id"),
       item.getAttribute("href"),
     ]),
@@ -103,7 +109,7 @@ for (const [variant, file] of [
   itemrefs.forEach((itemref, spine) => {
     const href = manifest.get(itemref.getAttribute("idref"));
     const doc = parse(entry(archive, "OEBPS/" + href));
-    const body = doc.getElementsByTagName("body")[0];
+    const body = byName(doc, "body")[0];
     // Every text node in the body in order, with where it starts in the
     // body's text, counted in code points as the Go side counts.
     const walker = doc.createTreeWalker(
@@ -115,8 +121,9 @@ for (const [variant, file] of [
       if (node.nodeType !== 3 && node.nodeType !== 4) continue;
       const points = Array.from(node.nodeValue);
       for (let i = 0; i < points.length; i++) {
-        // Every few characters, and fewer in the long chapter two.
-        if (i % (href === "text/two.xhtml" ? 40 : 5) !== 0) continue;
+        // Every few characters, and fewer in the handoff's long chapter two.
+        const long = fixture === "handoff" && href === "text/two.xhtml";
+        if (i % (long ? 40 : 5) !== 0) continue;
         const range = doc.createRange();
         const units = points.slice(0, i).join("").length;
         range.setStart(node, units);

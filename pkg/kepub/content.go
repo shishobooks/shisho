@@ -173,11 +173,14 @@ func transformDocument(data []byte, counter *SpanCounter, scriptPath string) ([]
 		switch tt {
 		case html.StartTagToken, html.SelfClosingTagToken:
 			if name == "head" && tt == html.SelfClosingTagToken && len(headEnd) > 0 {
-				// The style and script need the head's end tag.
+				// The style and script need the head's end tag, named as the
+				// start tag is, prefix and all.
 				out.Write(bytes.TrimRight(bytes.TrimSuffix(raw, []byte("/>")), " \t\n\r\f"))
 				out.WriteString(">")
 				out.Write(headEnd)
-				out.WriteString("</head>")
+				out.WriteString("</")
+				out.Write(writtenName(raw))
+				out.WriteString(">")
 				headEnd = nil
 				return
 			}
@@ -214,8 +217,7 @@ func transformDocument(data []byte, counter *SpanCounter, scriptPath string) ([]
 			stack = append(stack, o)
 			openCount[name]++
 		case html.EndTagToken:
-			nameBytes, _ := z.TagName()
-			name := string(nameBytes)
+			name := TagName(z)
 			if openCount[name] == 0 {
 				// An end tag with no start tag is copied as it was.
 				out.Write(raw)
@@ -243,6 +245,16 @@ func transformDocument(data []byte, counter *SpanCounter, scriptPath string) ([]
 	// Whatever is still open ends with the document.
 	closeFrom(0)
 	return out.Bytes(), nil
+}
+
+// writtenName returns a start tag's name as raw writes it, with any prefix
+// and in its own case, as XML needs its end tag to repeat it.
+func writtenName(raw []byte) []byte {
+	name := raw[1:]
+	if i := bytes.IndexAny(name, " \t\n\r\f/>"); i >= 0 {
+		name = name[:i]
+	}
+	return name
 }
 
 // spanlessElement reports whether an element's content gets no spans. A

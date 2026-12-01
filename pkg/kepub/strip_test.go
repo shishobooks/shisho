@@ -117,13 +117,13 @@ func bodyText(t *testing.T, doc string) string {
 		if tt == html.ErrorToken {
 			break
 		}
-		name, _ := z.TagName()
+		name := TagName(z)
 		switch {
 		case tt == html.SelfClosingTagToken:
 			z.NextIsNotRawText()
-		case tt == html.StartTagToken && string(name) == "body":
+		case tt == html.StartTagToken && name == "body":
 			inBody = true
-		case tt == html.EndTagToken && string(name) == "body":
+		case tt == html.EndTagToken && name == "body":
 			inBody = false
 		case tt == html.TextToken && inBody:
 			b.Write(z.Text())
@@ -258,6 +258,31 @@ func TestStrip_RoundTripFromEPUB(t *testing.T) {
 	assert.Contains(t, ch1, `<a href="#top">`)
 	assert.Contains(t, ch1, `<a href="../nav.xhtml">`)
 	assert.NotContains(t, files["OEBPS/content.opf"], "scripted")
+}
+
+// A KePub made from an EPUB whose package document writes its elements
+// with a prefix strips back to that EPUB: kobo.js and its manifest item go,
+// as does the scripted property, and each content document comes back byte
+// for byte.
+func TestStrip_RoundTripFromPrefixedEPUB(t *testing.T) {
+	t.Parallel()
+	source := prefixedEntries("3.0")
+	converted := convertEntries(t, source)
+	require.Contains(t, converted["OEBPS/text/ch1.xhtml"], "koboSpan")
+	var kepubEntries []Entry
+	for name, data := range converted {
+		kepubEntries = append(kepubEntries, Entry{Name: name, Content: []byte(data)})
+	}
+
+	files := stripEntries(t, kepubEntries)
+	assert.NotContains(t, files, "kobo.js")
+	assert.NotContains(t, files["OEBPS/content.opf"], "kobo")
+	assert.NotContains(t, files["OEBPS/content.opf"], "scripted")
+	for _, e := range source {
+		if strings.HasSuffix(e.Name, ".xhtml") {
+			assert.Equal(t, string(e.Content), files[e.Name], e.Name)
+		}
+	}
 }
 
 // Converting an EPUB to KePub and stripping the KePub gives back each

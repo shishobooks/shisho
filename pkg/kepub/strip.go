@@ -255,13 +255,13 @@ var (
 	// 2 when double-quoted and group 3 when single-quoted.
 	linkAttrPattern = regexp.MustCompile(`(\s(?:href|src)\s*=\s*)(?:"([^"]*)"|'([^']*)')`)
 	// scriptTagPattern matches a script element's start tag.
-	scriptTagPattern = regexp.MustCompile(`<script\b[^>]*>`)
+	scriptTagPattern = regexp.MustCompile(`<` + prefixPattern + `script\b[^>]*>`)
 	// formPattern matches the start tag of a form, which needs the
 	// scripted property as a script does.
-	formPattern = regexp.MustCompile(`<form\b`)
+	formPattern = regexp.MustCompile(`<` + prefixPattern + `form\b`)
 	// manifestItemElementPattern matches a whole manifest item element,
 	// self-closed or not.
-	manifestItemElementPattern = regexp.MustCompile(`[ \t]*<item\b[^>]*/>|[ \t]*<item\b[^>]*>\s*</item>`)
+	manifestItemElementPattern = regexp.MustCompile(`[ \t]*<` + prefixPattern + `item\b[^>]*/>|[ \t]*<` + prefixPattern + `item\b[^>]*>\s*</` + prefixPattern + `item>`)
 )
 
 // resolveLink returns the document and Kobo span id a link in the document
@@ -362,8 +362,8 @@ func stripDocument(data []byte, targets map[string]bool, rewriteLink func(string
 			stack = append(stack, &open{name: name, action: action, kept: kept})
 			openCount[name]++
 		case html.EndTagToken:
-			name, _ := z.TagName()
-			if openCount[string(name)] == 0 {
+			name := TagName(z)
+			if openCount[name] == 0 {
 				// An end tag with no start tag is copied as it was.
 				if dropping == 0 {
 					out.Write(raw)
@@ -371,7 +371,7 @@ func stripDocument(data []byte, targets map[string]bool, rewriteLink func(string
 				return
 			}
 			i := len(stack) - 1
-			for stack[i].name != string(name) {
+			for stack[i].name != name {
 				i--
 			}
 			closed := stack[i]

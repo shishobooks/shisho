@@ -402,6 +402,30 @@ func TestTransformDocument_ImagesAndSkippedElements(t *testing.T) {
 	assert.Equal(t, want, string(out))
 }
 
+// An element written with a namespace prefix is the element its local name
+// says, as a reader reads it: a prefixed body gets the wrappers and a
+// prefixed image a span of its own, after a prefixed paragraph's text. Its
+// tags are copied as they were, and stripping gives the document back. The
+// document also binds XHTML as its default namespace, which puts the
+// unprefixed markup Kobo's adds in XHTML too.
+func TestTransformDocument_PrefixedElements(t *testing.T) {
+	t.Parallel()
+	doc := func(head, body string) string {
+		return `<?xml version="1.0" encoding="UTF-8"?>
+<x:html xmlns="http://www.w3.org/1999/xhtml" xmlns:x="http://www.w3.org/1999/xhtml"><x:head><x:title>T</x:title>` + head + `</x:head><x:body>` + body + `</x:body></x:html>`
+	}
+	in := doc("", `<x:p>One.</x:p><x:p>Two <x:img src="a.png" alt="A"/></x:p>`)
+	out, err := transformDocument([]byte(in), NewSpanCounter(), "")
+	require.NoError(t, err)
+	want := doc(koboStyleHacksTag,
+		`<div id="book-columns"><div id="book-inner"><x:p><span class="koboSpan" id="kobo.1.1">One.</span></x:p><x:p><span class="koboSpan" id="kobo.2.1">Two </span><span class="koboSpan" id="kobo.3.1"><x:img src="a.png" alt="A"/></span></x:p></div></div>`)
+	assert.Equal(t, want, string(out))
+
+	stripped, _, err := stripDocument(out, nil, nil)
+	require.NoError(t, err)
+	assert.Equal(t, in, string(stripped))
+}
+
 // Elements HTML lets hold only text get no spans: a time with no datetime
 // attribute, whose text is the date, and an option. A time with a datetime
 // attribute holds phrasing content, so its text is wrapped.
@@ -517,6 +541,11 @@ func TestTransformDocument_HeadNotClosedOrMissing(t *testing.T) {
 			name: "a self-closed head",
 			in:   `<html><head lang="en" /><body><p>Hi.</p></body></html>`,
 			want: `<html><head lang="en">` + koboHeadEnd + "</head>" + body + "</html>",
+		},
+		{
+			name: "a self-closed head with a prefix",
+			in:   `<html xmlns="http://www.w3.org/1999/xhtml" xmlns:x="http://www.w3.org/1999/xhtml"><x:head/><body><p>Hi.</p></body></html>`,
+			want: `<html xmlns="http://www.w3.org/1999/xhtml" xmlns:x="http://www.w3.org/1999/xhtml"><x:head>` + koboHeadEnd + "</x:head>" + body + "</html>",
 		},
 	}
 	for _, tt := range tests {

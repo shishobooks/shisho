@@ -25,15 +25,17 @@ func transformOPFContent(data []byte) []byte {
 	return []byte(content)
 }
 
-// Patterns for finding the cover in an OPF, compiled once.
+// Patterns for finding the cover in an OPF, compiled once. Like every
+// pattern for the package document's elements, they allow a prefix before
+// the element's name: some tools write <opf:item>.
 var (
 	// <meta name="cover" content="cover-id"/>, in either attribute order.
-	coverMetaPattern             = regexp.MustCompile(`<meta[^>]+name\s*=\s*["']cover["'][^>]+content\s*=\s*["']([^"']+)["'][^>]*/?>`)
-	coverMetaContentFirstPattern = regexp.MustCompile(`<meta[^>]+content\s*=\s*["']([^"']+)["'][^>]+name\s*=\s*["']cover["'][^>]*/?>`)
+	coverMetaPattern             = regexp.MustCompile(`<` + prefixPattern + `meta\b[^>]+name\s*=\s*["']cover["'][^>]+content\s*=\s*["']([^"']+)["'][^>]*/?>`)
+	coverMetaContentFirstPattern = regexp.MustCompile(`<` + prefixPattern + `meta\b[^>]+content\s*=\s*["']([^"']+)["'][^>]+name\s*=\s*["']cover["'][^>]*/?>`)
 	// An item with properties="cover-image" (EPUB 3), in either attribute
 	// order.
-	coverItemPattern        = regexp.MustCompile(`<item[^>]+properties\s*=\s*["'][^"']*cover-image[^"']*["'][^>]+id\s*=\s*["']([^"']+)["']`)
-	coverItemIDFirstPattern = regexp.MustCompile(`<item[^>]+id\s*=\s*["']([^"']+)["'][^>]+properties\s*=\s*["'][^"']*cover-image[^"']*["']`)
+	coverItemPattern        = regexp.MustCompile(`<` + prefixPattern + `item\b[^>]+properties\s*=\s*["'][^"']*cover-image[^"']*["'][^>]+id\s*=\s*["']([^"']+)["']`)
+	coverItemIDFirstPattern = regexp.MustCompile(`<` + prefixPattern + `item\b[^>]+id\s*=\s*["']([^"']+)["'][^>]+properties\s*=\s*["'][^"']*cover-image[^"']*["']`)
 	propertiesPattern       = regexp.MustCompile(`(\sproperties\s*=\s*)(?:"([^"]*)"|'([^']*)')`)
 )
 
@@ -68,7 +70,7 @@ func findCoverID(content string) string {
 
 // addCoverImageProperty adds the cover-image property to the manifest item with the given ID.
 func addCoverImageProperty(content, coverID string) string {
-	itemPattern := regexp.MustCompile(`<item[^>]+id\s*=\s*["']` + regexp.QuoteMeta(coverID) + `["'][^>]*>`)
+	itemPattern := regexp.MustCompile(`<` + prefixPattern + `item\b[^>]+id\s*=\s*["']` + regexp.QuoteMeta(coverID) + `["'][^>]*>`)
 	match := itemPattern.FindString(content)
 	if match == "" {
 		return content // Item not found
@@ -77,8 +79,12 @@ func addCoverImageProperty(content, coverID string) string {
 }
 
 var (
-	packageVersionPattern = regexp.MustCompile(`<package\b[^>]*\bversion\s*=\s*["']\s*(\d+)`)
-	manifestItemPattern   = regexp.MustCompile(`<item\b[^>]*>`)
+	packageVersionPattern = regexp.MustCompile(`<` + prefixPattern + `package\b[^>]*\bversion\s*=\s*["']\s*(\d+)`)
+	manifestStartPattern  = regexp.MustCompile(`<` + prefixPattern + `manifest\b`)
+	manifestItemPattern   = regexp.MustCompile(`<` + prefixPattern + `item\b[^>]*>`)
+	// manifestEndPattern matches the manifest's end tag, with the prefix
+	// its elements are written with in group 1.
+	manifestEndPattern = regexp.MustCompile(`</(` + prefixPattern + `)manifest\s*>`)
 )
 
 // transformKepubOPF transforms the OPF at opfPath for a KePub: the cover
@@ -113,11 +119,16 @@ func transformKepubOPF(data []byte, opfPath string, contentFiles map[string]bool
 	for i := 2; strings.Contains(content, `id="`+id+`"`) || strings.Contains(content, `id='`+id+`'`); i++ {
 		id = "kobo-js-" + strconv.Itoa(i)
 	}
-	item := `<item id="` + id + `" href="` + computeRelativeScriptPath(opfPath) + `" media-type="application/javascript"/>`
-	if i := strings.LastIndex(content, "</manifest>"); i >= 0 {
-		content = content[:i] + item + content[i:]
+	// The item takes the manifest's prefix, so it's in the package's
+	// namespace when the package names it by a prefix alone.
+	ends := manifestEndPattern.FindAllStringSubmatchIndex(content, -1)
+	if len(ends) == 0 {
+		return []byte(content)
 	}
-	return []byte(content)
+	end := ends[len(ends)-1]
+	prefix := content[end[2]:end[3]]
+	item := `<` + prefix + `item id="` + id + `" href="` + computeRelativeScriptPath(opfPath) + `" media-type="application/javascript"/>`
+	return []byte(content[:end[0]] + item + content[end[0]:])
 }
 
 // manifestEntryPath resolves a manifest href to its zip entry name. Hrefs

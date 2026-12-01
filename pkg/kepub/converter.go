@@ -379,30 +379,17 @@ func extractManifestItems(data []byte) []manifestItem {
 	var items []manifestItem
 
 	// Find manifest section
-	manifestStart := strings.Index(content, "<manifest")
-	if manifestStart == -1 {
+	start := manifestStartPattern.FindStringIndex(content)
+	if start == nil {
 		return items
 	}
-	manifestEnd := strings.Index(content[manifestStart:], "</manifest>")
-	if manifestEnd == -1 {
+	end := manifestEndPattern.FindStringIndex(content[start[0]:])
+	if end == nil {
 		return items
 	}
-	manifestContent := content[manifestStart : manifestStart+manifestEnd]
+	manifestContent := content[start[0] : start[0]+end[0]]
 
-	// Find all item tags
-	pos := 0
-	for {
-		itemStart := strings.Index(manifestContent[pos:], "<item")
-		if itemStart == -1 {
-			break
-		}
-		itemStart += pos
-		itemEnd := strings.Index(manifestContent[itemStart:], ">")
-		if itemEnd == -1 {
-			break
-		}
-		itemTag := manifestContent[itemStart : itemStart+itemEnd+1]
-
+	for _, itemTag := range manifestItemPattern.FindAllString(manifestContent, -1) {
 		item := manifestItem{
 			ID:        extractAttribute(itemTag, "id"),
 			Href:      extractAttribute(itemTag, "href"),
@@ -411,8 +398,6 @@ func extractManifestItems(data []byte) []manifestItem {
 		if item.Href != "" {
 			items = append(items, item)
 		}
-
-		pos = itemStart + itemEnd + 1
 	}
 
 	return items
