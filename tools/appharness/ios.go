@@ -324,6 +324,12 @@ func startControl(ctx context.Context, srv *server) (*control, error) {
 	}
 	var mu sync.Mutex
 	var offlineAt, onlineAt time.Time
+	// A script that throws fails its flow with no message in Maestro's
+	// output, so a failed request says why here.
+	fail := func(w http.ResponseWriter, r *http.Request, err error) {
+		fmt.Fprintf(logOut(ctx), "appharness: control %s failed: %v\n", r.URL.Path, err)
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+	}
 	mux := http.NewServeMux()
 	// The app can't reach a stopped server, as it can't in airplane mode.
 	mux.HandleFunc("POST /offline", func(w http.ResponseWriter, _ *http.Request) {
@@ -340,7 +346,7 @@ func startControl(ctx context.Context, srv *server) (*control, error) {
 	mux.HandleFunc("POST /online", func(w http.ResponseWriter, r *http.Request) {
 		srv.ownAppProtocols()
 		if err := srv.seededDatabase(r.Context()); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			fail(w, r, err)
 			return
 		}
 		mu.Lock()
@@ -358,7 +364,7 @@ func startControl(ctx context.Context, srv *server) (*control, error) {
 			return
 		}
 		if err := srv.acceptAppProtocols(r.Context(), protocols); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			fail(w, r, err)
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
@@ -370,7 +376,7 @@ func startControl(ctx context.Context, srv *server) (*control, error) {
 	mux.HandleFunc("POST /fresh-server", func(w http.ResponseWriter, r *http.Request) {
 		logStart, err := srv.freshDatabase(r.Context())
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			fail(w, r, err)
 			return
 		}
 		mu.Lock()
@@ -380,7 +386,7 @@ func startControl(ctx context.Context, srv *server) (*control, error) {
 	})
 	// How many journal requests reached the fresh server, from its log, to
 	// check the app sent it nothing meant for the server it replaced.
-	mux.HandleFunc("GET /fresh-server/journal-requests", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("GET /fresh-server/journal-requests", func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		logStart := freshLogStart
 		mu.Unlock()
@@ -390,7 +396,7 @@ func startControl(ctx context.Context, srv *server) (*control, error) {
 		}
 		count, err := journalRequests(filepath.Join(srv.dir, "server.log"), logStart)
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			fail(w, r, err)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -400,7 +406,7 @@ func startControl(ctx context.Context, srv *server) (*control, error) {
 	// Library, as an admin would change it on the web.
 	mux.HandleFunc("POST /reader-access", func(w http.ResponseWriter, r *http.Request) {
 		if err := setReaderAccess(r.Context(), filepath.Join(srv.dir, "data.sqlite"), r.URL.Query().Get("access") != "none"); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			fail(w, r, err)
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
@@ -411,7 +417,7 @@ func startControl(ctx context.Context, srv *server) (*control, error) {
 	mux.HandleFunc("GET /reading", func(w http.ResponseWriter, r *http.Request) {
 		state, err := readReading(r.Context(), filepath.Join(srv.dir, "data.sqlite"), r.URL.Query().Get("title"))
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			fail(w, r, err)
 			return
 		}
 		mu.Lock()
@@ -425,7 +431,7 @@ func startControl(ctx context.Context, srv *server) (*control, error) {
 	mux.HandleFunc("GET /bookmarks", func(w http.ResponseWriter, r *http.Request) {
 		bookmarks, err := readBookmarks(r.Context(), filepath.Join(srv.dir, "data.sqlite"), r.URL.Query().Get("title"))
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			fail(w, r, err)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -435,7 +441,7 @@ func startControl(ctx context.Context, srv *server) (*control, error) {
 	// checks the ones it makes.
 	mux.HandleFunc("POST /bookmarks/clear", func(w http.ResponseWriter, r *http.Request) {
 		if err := clearBookmarks(r.Context(), filepath.Join(srv.dir, "data.sqlite"), r.URL.Query().Get("title")); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			fail(w, r, err)
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
@@ -446,7 +452,7 @@ func startControl(ctx context.Context, srv *server) (*control, error) {
 	mux.HandleFunc("GET /record", func(w http.ResponseWriter, r *http.Request) {
 		record, err := readRecord(r.Context(), filepath.Join(srv.dir, "data.sqlite"), splitParam(r.URL.Query().Get("titles")))
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			fail(w, r, err)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -458,7 +464,7 @@ func startControl(ctx context.Context, srv *server) (*control, error) {
 	mux.HandleFunc("POST /record/reset", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		if err := resetRecord(r.Context(), filepath.Join(srv.dir, "data.sqlite"), splitParam(q.Get("titles")), splitParam(q.Get("lists"))); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			fail(w, r, err)
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)

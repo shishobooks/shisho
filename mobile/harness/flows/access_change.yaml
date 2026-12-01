@@ -29,7 +29,8 @@ tags:
     env:
       CONTROL: ${CONTROL}
       ACCESS: none
-# Opening the app again syncs.
+# Opening the app again syncs. A CI runner short of CPU can take most of a
+# minute to answer, as with signing in, so its result is waited for longer.
 - stopApp
 - launchApp:
     stopApp: false
@@ -39,7 +40,7 @@ tags:
     id: tab.library
 - extendedWaitUntil:
     visible: No Books yet
-    timeout: 30000
+    timeout: 90000
 - assertNotVisible: The Harness Novel
 
 - runScript:
@@ -56,4 +57,4 @@ tags:
     id: tab.library
 - extendedWaitUntil:
     visible: The Harness Novel
-    timeout: 30000
+    timeout: 90000
