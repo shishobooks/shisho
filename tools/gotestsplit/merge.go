@@ -20,9 +20,9 @@ var errMergeFlagsInvalid = errors.New("merge requires -junit-dir and -fresh-dir"
 const historyFile = "history.xml"
 
 // cmdMerge folds a run's fresh JUnit files into the timing cache, test by
-// test: each test the run timed takes its fresh time (ReadHistory counts a
-// chunk's as a whole run's), and every other test keeps the time the cache
-// had, as one the run never reached does. The cache becomes one file. Kept
+// test and by how it was run (Timings): each time the run took replaces the
+// cached one of the same kind, and every other keeps the time the cache had,
+// as a test the run never reached, or a split package's whole-run time, does. The cache becomes one file. Kept
 // as the shards' own files, a file's name would decide which time wins,
 // since ReadHistory lets later files win: a run that split a package writes
 // step files a later run keeping it whole never rewrites, and a shard that
@@ -40,24 +40,15 @@ func cmdMerge(_ context.Context, argv []string, stdout, stderr io.Writer) error 
 		return errMergeFlagsInvalid
 	}
 
-	merged, err := ReadHistory(*junitDir)
+	merged, err := ReadTimings(*junitDir)
 	if err != nil {
 		return err
 	}
-	fresh, err := ReadHistory(*freshDir)
+	fresh, err := ReadTimings(*freshDir)
 	if err != nil {
 		return err
 	}
-	var updated int
-	for pkg, tests := range fresh {
-		if merged[pkg] == nil {
-			merged[pkg] = map[string]float64{}
-		}
-		for test, seconds := range tests {
-			merged[pkg][test] = seconds
-			updated++
-		}
-	}
+	updated := overlay(merged.Whole, fresh.Whole) + overlay(merged.Chunk, fresh.Chunk)
 
 	if err := os.MkdirAll(*junitDir, 0o755); err != nil {
 		return err
@@ -83,26 +74,49 @@ func cmdMerge(_ context.Context, argv []string, stdout, stderr io.Writer) error 
 	return nil
 }
 
-// writeHistory writes h to path as JUnit XML that ReadHistory reads back,
-// in a stable order.
-func writeHistory(path string, h History) error {
-	suites := junitTestSuites{}
-	pkgs := make([]string, 0, len(h))
-	for pkg := range h {
-		pkgs = append(pkgs, pkg)
+// overlay sets each of fresh's times in into, and returns how many.
+func overlay(into, fresh History) int {
+	var n int
+	for pkg, tests := range fresh {
+		if into[pkg] == nil {
+			into[pkg] = map[string]float64{}
+		}
+		for test, seconds := range tests {
+			into[pkg][test] = seconds
+			n++
+		}
 	}
-	sort.Strings(pkgs)
-	for _, pkg := range pkgs {
-		suite := junitTestSuite{Name: pkg}
-		tests := make([]string, 0, len(h[pkg]))
-		for test := range h[pkg] {
-			tests = append(tests, test)
+	return n
+}
+
+// writeHistory writes t to path as JUnit XML that ReadTimings reads back,
+// in a stable order, its chunk times marked with chunkProperty.
+func writeHistory(path string, t Timings) error {
+	suites := junitTestSuites{}
+	for _, part := range []struct {
+		h     History
+		chunk bool
+	}{{t.Whole, false}, {t.Chunk, true}} {
+		pkgs := make([]string, 0, len(part.h))
+		for pkg := range part.h {
+			pkgs = append(pkgs, pkg)
 		}
-		sort.Strings(tests)
-		for _, test := range tests {
-			suite.TestCases = append(suite.TestCases, junitTestCase{Name: test, Time: h[pkg][test]})
+		sort.Strings(pkgs)
+		for _, pkg := range pkgs {
+			suite := junitTestSuite{Name: pkg}
+			if part.chunk {
+				suite.Properties = []junitProperty{{Name: chunkProperty, Value: "true"}}
+			}
+			tests := make([]string, 0, len(part.h[pkg]))
+			for test := range part.h[pkg] {
+				tests = append(tests, test)
+			}
+			sort.Strings(tests)
+			for _, test := range tests {
+				suite.TestCases = append(suite.TestCases, junitTestCase{Name: test, Time: part.h[pkg][test]})
+			}
+			suites.TestSuites = append(suites.TestSuites, suite)
 		}
-		suites.TestSuites = append(suites.TestSuites, suite)
 	}
 	var buf bytes.Buffer
 	buf.WriteString(xml.Header)

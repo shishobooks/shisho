@@ -1,10 +1,12 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -348,5 +350,25 @@ func TestRunFlowsAgain_KeepsAFailureTheReportDoesntExplain(t *testing.T) {
 		report([2]string{warmUp, ""}, [2]string{"/flows/a.yaml", "Assertion is false"}),
 	}}
 	_, err := runWithWarmUp(t, []string{"/flows/a.yaml"}, f)
+	require.Error(t, err)
+}
+
+// Maestro writes its report before it exits, so a run stopped by a signal,
+// as when the job is cancelled or times out, can leave a report that reads
+// as recoverable. A stopped run stays failed.
+func TestRunFlowsAgain_NeverRecoversARunStoppedByASignal(t *testing.T) {
+	t.Parallel()
+	killed := exec.CommandContext(context.Background(), "sh", "-c", "kill -TERM $$").Run()
+	require.Error(t, killed)
+	dir := t.TempDir()
+	reportXML := report([2]string{warmUp, "Assertion is false"}, [2]string{"/flows/a.yaml", ""})
+	run := func(_, reportPath string, _ []string) error {
+		if err := os.WriteFile(reportPath, []byte(reportXML), 0o600); err != nil {
+			return err
+		}
+		return killed
+	}
+	_, err := runFlowsAgainIfDriverLost(io.Discard, dir, []string{"/flows/a.yaml"}, []string{warmUp, "/flows/a.yaml"}, warmUp, run)
+
 	require.Error(t, err)
 }

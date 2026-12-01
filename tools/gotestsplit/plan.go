@@ -29,13 +29,13 @@ func cmdPlan(ctx context.Context, argv []string, stdout, stderr io.Writer) error
 	}
 	pkgPatterns := fs.Args()
 
-	hist, err := ReadHistory(*junitDir)
+	timings, err := ReadTimings(*junitDir)
 	if err != nil {
 		return err
 	}
 	var pkgs []Package
 	if *noDiscover {
-		pkgs = packagesFromHistory(hist)
+		pkgs = packagesFromHistory(timings.Whole)
 	} else {
 		if len(pkgPatterns) == 0 {
 			return errPlanNeedsPackages
@@ -45,7 +45,7 @@ func cmdPlan(ctx context.Context, argv []string, stdout, stderr io.Writer) error
 			return err
 		}
 	}
-	shards := Pack(hist, pkgs, *total)
+	shards := Pack(timings, pkgs, *total)
 	if *detail {
 		for i, s := range shards {
 			printShard(stdout, i, *total, s)

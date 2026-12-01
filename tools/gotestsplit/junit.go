@@ -14,6 +14,17 @@ import (
 // History maps package import path → top-level test name → wallclock seconds.
 type History map[string]map[string]float64
 
+// Timings are the tests' times from history, kept by how they were run.
+// Whole are from runs of whole packages, beside the shard's others, which
+// say whether a package needs splitting. Chunk are from chunks of packages,
+// run with -run on their own after the whole packages, which finish far
+// faster, so they size and place a split package's chunks but never decide
+// whether it's split: taken for whole-run times, a split package would fall
+// back under the cap and run whole and slow again the next time.
+type Timings struct {
+	Whole, Chunk History
+}
+
 type junitTestSuites struct {
 	XMLName    xml.Name         `xml:"testsuites"`
 	TestSuites []junitTestSuite `xml:"testsuite"`
@@ -35,16 +46,6 @@ type junitProperty struct {
 // -run, rather than the whole package.
 const chunkProperty = "gotestsplit.chunk"
 
-// chunkScale is how many times longer a test runs in its whole package
-// than in a chunk of it. A chunk runs on its own after the shard's whole
-// packages, while a whole package shares the runner with the rest of them,
-// so its tests time faster: pkg/migrations summed about 480 s in chunks and
-// 1,200 s or more whole. History holds whole-run times, which the planner's
-// cap is set against, so ReadHistory counts a chunk's times this much
-// longer. Taken as they are, a split package would fall back under the cap
-// and run whole and slow again the next time, back and forth.
-const chunkScale = 2.5
-
 // chunked says whether suite was timed in a chunk (chunkProperty).
 func (suite junitTestSuite) chunked() bool {
 	for _, p := range suite.Properties {
@@ -64,21 +65,21 @@ type junitTestCase struct {
 	Error *struct{} `xml:"error"`
 }
 
-// ReadHistory walks dir for *.xml files, parses them as JUnit XML, and returns
-// a merged History. Subtests (Test/Subtest) are skipped, since only top-level
-// tests can be targeted with `go test -run`, and so are tests without a
-// result. A chunk's times count chunkScale times longer.
+// ReadTimings walks dir for *.xml files, parses them as JUnit XML, and
+// returns the merged Timings, a suite marked with chunkProperty going to
+// Chunk. Subtests (Test/Subtest) are skipped, since only top-level tests can
+// be targeted with `go test -run`, and so are tests without a result.
 //
 // Files are processed in lexical order; later files override earlier values
-// for the same (pkg, test). A missing dir returns an empty History (no error).
-func ReadHistory(dir string) (History, error) {
-	h := History{}
+// for the same (pkg, test). A missing dir returns empty Timings (no error).
+func ReadTimings(dir string) (Timings, error) {
+	t := Timings{Whole: History{}, Chunk: History{}}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return h, nil
+			return t, nil
 		}
-		return nil, err
+		return Timings{}, err
 	}
 	var paths []string
 	for _, e := range entries {
@@ -89,15 +90,21 @@ func ReadHistory(dir string) (History, error) {
 	}
 	sort.Strings(paths)
 	for _, p := range paths {
-		if err := mergeFile(h, p); err != nil {
+		if err := mergeFile(t, p); err != nil {
 			fmt.Fprintf(os.Stderr, "warning: skipping %s: %v\n", filepath.Base(p), err)
 			continue
 		}
 	}
-	return h, nil
+	return t, nil
 }
 
-func mergeFile(h History, path string) error {
+// ReadHistory returns the whole-run times ReadTimings reads from dir.
+func ReadHistory(dir string) (History, error) {
+	t, err := ReadTimings(dir)
+	return t.Whole, err
+}
+
+func mergeFile(t Timings, path string) error {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return err
@@ -116,14 +123,14 @@ func mergeFile(h History, path string) error {
 		if suite.Name == "" {
 			continue
 		}
+		h := t.Whole
+		if suite.chunked() {
+			h = t.Chunk
+		}
 		pkg := h[suite.Name]
 		if pkg == nil {
 			pkg = map[string]float64{}
 			h[suite.Name] = pkg
-		}
-		scale := 1.0
-		if suite.chunked() {
-			scale = chunkScale
 		}
 		for _, tc := range suite.TestCases {
 			if strings.Contains(tc.Name, "/") {
@@ -132,7 +139,7 @@ func mergeFile(h History, path string) error {
 			if tc.Error != nil {
 				continue // no result, so no time to learn from
 			}
-			pkg[tc.Name] = tc.Time * scale
+			pkg[tc.Name] = tc.Time
 		}
 	}
 	return nil

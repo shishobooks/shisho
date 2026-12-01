@@ -78,9 +78,9 @@ func TestReadHistory_SkipsTestsWithoutAResult(t *testing.T) {
 	}
 }
 
-// run marks the JUnit of a package it ran as a chunk, and ReadHistory counts
-// those times as a whole run's (chunkScale), with either root element.
-func TestReadHistory_CountsChunkTimesAsAWholeRunsWould(t *testing.T) {
+// run marks the JUnit of a package it ran as a chunk, and ReadTimings keeps
+// those times apart from whole-run times, with either root element.
+func TestReadTimings_KeepsChunkTimesApart(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	report := gtr.Report{Packages: []gtr.Package{{Name: "pkg/a", Tests: []gtr.Test{{Name: "TestA", Result: gtr.Pass, Duration: 2 * time.Second}}}}}
@@ -95,12 +95,15 @@ func TestReadHistory_CountsChunkTimesAsAWholeRunsWould(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, err := ReadHistory(dir)
+	got, err := ReadTimings(dir)
 	if err != nil {
-		t.Fatalf("ReadHistory: %v", err)
+		t.Fatalf("ReadTimings: %v", err)
 	}
-	want := History{"pkg/a": {"TestA": 2 * chunkScale}, "pkg/b": {"TestB": 4 * chunkScale}, "pkg/c": {"TestC": 3}}
+	want := Timings{
+		Whole: History{"pkg/c": {"TestC": 3}},
+		Chunk: History{"pkg/a": {"TestA": 2}, "pkg/b": {"TestB": 4}},
+	}
 	if !reflect.DeepEqual(got, want) {
-		t.Errorf("ReadHistory mismatch:\n got=%v\nwant=%v", got, want)
+		t.Errorf("ReadTimings mismatch:\n got=%+v\nwant=%+v", got, want)
 	}
 }

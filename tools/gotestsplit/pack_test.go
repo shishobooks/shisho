@@ -36,7 +36,7 @@ func TestPack_PackageOnly_LPT(t *testing.T) {
 		"pkg/d": {"TD": 50},
 		"pkg/e": {"TE": 50},
 	}
-	shards := Pack(hist, pkgs, 5)
+	shards := Pack(Timings{Whole: hist}, pkgs, 5)
 	if len(shards) != 5 {
 		t.Fatalf("got %d shards, want 5", len(shards))
 	}
@@ -65,7 +65,7 @@ func TestPack_PackageOnly_Skewed(t *testing.T) {
 		"small": {"T3": 40},
 		"tiny":  {"T4": 20},
 	}
-	shards := Pack(hist, pkgs, 2)
+	shards := Pack(Timings{Whole: hist}, pkgs, 2)
 	loads := shardLoads(shards)
 	// LPT places: big(100)→s0, med(60)→s1, small(40)→s1, tiny(20)→s0
 	// → s0=120, s1=100. Sorted: [100, 120].
@@ -95,7 +95,7 @@ func TestPack_SmartChunking_HotPackage(t *testing.T) {
 		pkgs = append(pkgs, Package{Path: name, Tests: []string{"T"}})
 		hist[name] = map[string]float64{"T": 50}
 	}
-	shards := Pack(hist, pkgs, 5)
+	shards := Pack(Timings{Whole: hist}, pkgs, 5)
 	loads := shardLoads(shards)
 	// 5 shards, total=700, fairness check: max ≤ 1.2 * ideal
 	if loads[len(loads)-1] > 168 { // 1.2 * 140
@@ -124,7 +124,7 @@ func TestPack_UnknownTest_UsesPackageMedian(t *testing.T) {
 	// The unknown should be estimated at 20s.
 	pkgs := []Package{{Path: "p", Tests: []string{"TA", "TB", "TC", "TUnknown"}}}
 	hist := History{"p": {"TA": 10, "TB": 20, "TC": 30}}
-	shards := Pack(hist, pkgs, 1)
+	shards := Pack(Timings{Whole: hist}, pkgs, 1)
 	var sum float64
 	for _, it := range shards[0] {
 		sum += it.Duration
@@ -145,7 +145,7 @@ func TestPack_UnknownPackage_Uses30sPerTest(t *testing.T) {
 		{Path: "known", Tests: []string{"TK"}},
 	}
 	hist := History{"known": {"TK": 10}} // non-empty history, but "p" is absent
-	shards := Pack(hist, pkgs, 1)
+	shards := Pack(Timings{Whole: hist}, pkgs, 1)
 	var pDuration float64
 	for _, it := range shards[0] {
 		if it.Pkg == "p" {
@@ -164,8 +164,8 @@ func TestPack_SmartChunking_TestsAssignedDeterministically(t *testing.T) {
 	pkgs := []Package{hot, {Path: "x", Tests: []string{"T"}}}
 	hist["x"] = map[string]float64{"T": 10}
 
-	a := Pack(hist, pkgs, 2)
-	b := Pack(hist, pkgs, 2)
+	a := Pack(Timings{Whole: hist}, pkgs, 2)
+	b := Pack(Timings{Whole: hist}, pkgs, 2)
 	// Same input → identical assignment ordering.
 	if len(a) != len(b) {
 		t.Fatalf("nondeterministic: %d vs %d shards", len(a), len(b))
@@ -189,7 +189,7 @@ func TestPack_NoHistoryAtAll_FallsBackToCountBased(t *testing.T) {
 		{Path: "a", Tests: []string{"T1", "T2", "T3"}},
 		{Path: "b", Tests: []string{"T4", "T5", "T6"}},
 	}
-	shards := Pack(History{}, pkgs, 3)
+	shards := Pack(Timings{}, pkgs, 3)
 	if len(shards) != 3 {
 		t.Fatalf("got %d shards, want 3", len(shards))
 	}
@@ -229,7 +229,7 @@ func TestPack_NoHistory_WholePackagesEmittedAsBatch(t *testing.T) {
 	t.Parallel()
 	// Single package, all tests on one shard → should emit a whole-pkg Item (Tests=nil).
 	pkgs := []Package{{Path: "p", Tests: []string{"T1", "T2"}}}
-	shards := Pack(History{}, pkgs, 1)
+	shards := Pack(Timings{}, pkgs, 1)
 	if len(shards[0]) != 1 {
 		t.Fatalf("got %d items, want 1", len(shards[0]))
 	}
@@ -247,7 +247,7 @@ func TestPack_NoHistory_FullPkgOnOneShard_EmitsWholePkgItem(t *testing.T) {
 		{Path: "a", Tests: []string{"T1", "T2", "T3"}},
 		{Path: "b", Tests: []string{"T4", "T5", "T6"}},
 	}
-	shards := Pack(History{}, pkgs, 2)
+	shards := Pack(Timings{}, pkgs, 2)
 	for i, s := range shards {
 		if len(s) != 1 {
 			t.Errorf("shard %d: got %d items, want 1", i, len(s))
@@ -264,7 +264,7 @@ func TestPack_NoHistory_PartialFragmentRetainsTests(t *testing.T) {
 	// 1 package of 4 tests, 2 shards. Each shard gets 2 of 4 tests → fragments.
 	// Both shards should emit Items with Tests populated (NOT nil).
 	pkgs := []Package{{Path: "p", Tests: []string{"T1", "T2", "T3", "T4"}}}
-	shards := Pack(History{}, pkgs, 2)
+	shards := Pack(Timings{}, pkgs, 2)
 	for i, s := range shards {
 		if len(s) != 1 {
 			t.Errorf("shard %d: got %d items, want 1", i, len(s))
@@ -293,7 +293,7 @@ func TestPack_SplitsPackageOverMaxItem(t *testing.T) {
 	}
 
 	var chunks []Item
-	for _, shard := range Pack(hist, pkgs, 2) {
+	for _, shard := range Pack(Timings{Whole: hist}, pkgs, 2) {
 		for _, it := range shard {
 			if it.Pkg == "big" {
 				chunks = append(chunks, it)
@@ -324,7 +324,7 @@ func TestPack_CoarseTestsStillFitUnderMaxItem(t *testing.T) {
 	}
 
 	var chunks []Item
-	for _, shard := range Pack(hist, pkgs, 2) {
+	for _, shard := range Pack(Timings{Whole: hist}, pkgs, 2) {
 		for _, it := range shard {
 			if it.Pkg == "big" {
 				chunks = append(chunks, it)
@@ -337,6 +337,78 @@ func TestPack_CoarseTestsStillFitUnderMaxItem(t *testing.T) {
 	for _, c := range chunks {
 		if c.Duration > maxItemSeconds {
 			t.Errorf("chunk %+v is over %v seconds", c, maxItemSeconds)
+		}
+	}
+}
+
+// A package goes in chunks when its whole-run times are over the cap, and
+// how many chunks, and how long each takes, comes from the times its chunks
+// took, which run on their own and finish far faster. One chunk is enough
+// when they all fit: it still runs on its own, away from the whole packages.
+func TestPack_SplitsOnWholeTimesAndSizesChunksByChunkTimes(t *testing.T) {
+	t.Parallel()
+	pkgs := []Package{
+		{Path: "pkg/m", Tests: []string{"T1", "T2", "T3", "T4"}},
+		{Path: "pkg/s", Tests: []string{"TS"}},
+	}
+	timings := Timings{
+		Whole: History{"pkg/m": {"T1": 300, "T2": 300, "T3": 300, "T4": 300}, "pkg/s": {"TS": 100}},
+		Chunk: History{"pkg/m": {"T1": 60, "T2": 60, "T3": 60, "T4": 60}},
+	}
+	var chunks []Item
+	for _, shard := range Pack(timings, pkgs, 2) {
+		for _, it := range shard {
+			if it.Pkg == "pkg/m" {
+				chunks = append(chunks, it)
+			}
+		}
+	}
+	if len(chunks) != 1 || len(chunks[0].Tests) != 4 || chunks[0].Duration != 240 {
+		t.Fatalf("pkg/m planned as %+v, want one chunk of its 4 tests taking 240", chunks)
+	}
+}
+
+// A package that has only ever run whole is chunked by its whole times, as
+// before there were chunk times to go on.
+func TestPack_ChunksByWholeTimesWithoutChunkTimes(t *testing.T) {
+	t.Parallel()
+	pkgs := []Package{{Path: "pkg/m", Tests: []string{"T1", "T2", "T3", "T4"}}, {Path: "pkg/s", Tests: []string{"TS"}}}
+	timings := Timings{Whole: History{"pkg/m": {"T1": 300, "T2": 300, "T3": 300, "T4": 300}, "pkg/s": {"TS": 100}}}
+	var count int
+	for _, shard := range Pack(timings, pkgs, 2) {
+		for _, it := range shard {
+			if it.Pkg == "pkg/m" {
+				count++
+				if it.Tests == nil {
+					t.Fatalf("pkg/m ran whole: %+v", it)
+				}
+			}
+		}
+	}
+	if count < 2 {
+		t.Fatalf("pkg/m in %d chunks, want 2 or more from its 1200 s whole", count)
+	}
+}
+
+// A package that has only run in chunks, as every package has after the
+// first run with no history (split by count, with -run), counts its chunk
+// times chunkScale times longer for its whole-run time, so a small one goes
+// back to running whole, where it's timed whole from then on.
+func TestPack_EstimatesWholeTimesFromChunkTimesAlone(t *testing.T) {
+	t.Parallel()
+	pkgs := []Package{
+		{Path: "pkg/small", Tests: []string{"T1", "T2"}},
+		{Path: "pkg/big", Tests: []string{"TB"}},
+	}
+	timings := Timings{
+		Whole: History{"pkg/big": {"TB": 2000}},
+		Chunk: History{"pkg/small": {"T1": 10, "T2": 10}},
+	}
+	for _, shard := range Pack(timings, pkgs, 2) {
+		for _, it := range shard {
+			if it.Pkg == "pkg/small" && (it.Tests != nil || it.Duration != 20*chunkScale) {
+				t.Fatalf("pkg/small planned as %+v, want whole, taking %v", it, 20*chunkScale)
+			}
 		}
 	}
 }

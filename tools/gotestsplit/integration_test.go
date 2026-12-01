@@ -27,10 +27,14 @@ func TestRun_ProducesJUnit_AndShardsAreRunnable(t *testing.T) {
 	}
 	t.Chdir(fixture) // Go 1.24+, repo go.mod is 1.25.
 
+	// As on CI, every shard plans from the same cache and writes its JUnit
+	// apart; the cache takes them all afterwards (merge).
+	freshDir := t.TempDir()
 	for shardIdx := 0; shardIdx < 2; shardIdx++ {
 		var stdout, stderr bytes.Buffer
 		err := cmdRun(context.Background(), []string{
 			"-junit-dir=" + cacheDir,
+			"-junit-out=" + freshDir,
 			"-total=2", "-index=" + strconv.Itoa(shardIdx),
 			"./...",
 		}, &stdout, &stderr)
@@ -40,6 +44,10 @@ func TestRun_ProducesJUnit_AndShardsAreRunnable(t *testing.T) {
 		if !strings.Contains(stdout.String(), "PASS") {
 			t.Errorf("shard %d stdout missing PASS:\n%s", shardIdx, stdout.String())
 		}
+	}
+	var mergeOut, mergeErr bytes.Buffer
+	if err := cmdMerge(context.Background(), []string{"-junit-dir=" + cacheDir, "-fresh-dir=" + freshDir}, &mergeOut, &mergeErr); err != nil {
+		t.Fatalf("merge: %v\n%s", err, mergeErr.String())
 	}
 
 	// JUnit files should exist now.

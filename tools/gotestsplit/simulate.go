@@ -30,14 +30,14 @@ func cmdSimulate(_ context.Context, argv []string, stdout, stderr io.Writer) err
 	if *minN < 1 || *maxN < *minN {
 		return fmt.Errorf("%w: min=%d max=%d", errInvalidRange, *minN, *maxN)
 	}
-	hist, err := ReadHistory(*junitDir)
+	timings, err := ReadTimings(*junitDir)
 	if err != nil {
 		return err
 	}
-	if len(hist) == 0 {
+	if len(timings.Whole) == 0 {
 		return fmt.Errorf("%w in %s", errNoJUnitData, *junitDir)
 	}
-	pkgs := packagesFromHistory(hist)
+	pkgs := packagesFromHistory(timings.Whole)
 	// NOTE: This projection sums per-test durations from JUnit history. Tests within
 	// a package run in parallel via t.Parallel(), so actual CI shard wallclock is
 	// often substantially less than the projected value here. Use this output for
@@ -45,7 +45,7 @@ func cmdSimulate(_ context.Context, argv []string, stdout, stderr io.Writer) err
 	// stops helping), not as an absolute prediction.
 	fmt.Fprintf(stdout, "%-5s  %-13s  %s\n", "N", "slowest", "cost")
 	for n := *minN; n <= *maxN; n++ {
-		shards := Pack(hist, pkgs, n)
+		shards := Pack(timings, pkgs, n)
 		var slowest float64
 		for _, s := range shards {
 			var load float64

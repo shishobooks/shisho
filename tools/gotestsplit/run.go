@@ -61,7 +61,7 @@ func cmdRun(ctx context.Context, argv []string, stdout, stderr io.Writer) error 
 			return err
 		}
 	}
-	hist, err := ReadHistory(*junitDir)
+	timings, err := ReadTimings(*junitDir)
 	if err != nil {
 		return err
 	}
@@ -69,7 +69,7 @@ func cmdRun(ctx context.Context, argv []string, stdout, stderr io.Writer) error 
 	if err != nil {
 		return err
 	}
-	shards := Pack(hist, discovered, *total)
+	shards := Pack(timings, discovered, *total)
 	mine := shards[*index]
 
 	// `go test` invocations: one for whole-pkg items grouped together (cheap),

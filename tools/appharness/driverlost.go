@@ -8,8 +8,10 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/pkg/errors"
 )
@@ -121,6 +123,12 @@ func runFlowsAgainIfDriverLost(out io.Writer, dir string, selected, flowArgs []s
 	if runErr == nil {
 		return "", nil
 	}
+	// Maestro writes its report before it exits, so one stopped by a signal,
+	// as a cancelled or timed-out job is, can leave a report that reads as
+	// recoverable.
+	if stoppedBySignal(runErr) {
+		return "", runErr
+	}
 	flows, err := readFlowReport(report)
 	if err != nil || !accountsFor(flows, selected) {
 		return "", runErr
@@ -174,6 +182,16 @@ func runFlowsAgainIfDriverLost(out io.Writer, dir string, selected, flowArgs []s
 		result = stderrors.Join(result, errors.Wrap(err, "running again the flows Maestro lost its driver during"))
 	}
 	return note, result
+}
+
+// stoppedBySignal says whether err is a process's exit from a signal.
+func stoppedBySignal(err error) bool {
+	var exit *exec.ExitError
+	if !stderrors.As(err, &exit) {
+		return false
+	}
+	status, ok := exit.Sys().(syscall.WaitStatus)
+	return ok && status.Signaled()
 }
 
 // sameFile says whether paths a and b, absolute or relative to the working
