@@ -139,42 +139,27 @@ func TestEnricherCoverPluginSourceCheck(t *testing.T) {
 	})
 }
 
-// TestUpgradeEnricherCover_RootLevelFile_SyntheticBookPath is a regression
-// test for a bug where upgradeEnricherCover silently failed to write the
-// upgraded cover when given a synthetic organized-folder bookPath that
-// did not yet exist on disk. For root-level new files in libraries with
-// OrganizeFileStructure enabled, scanFileCreateNew computes bookPath as
-// filepath.Join(libraryPath, organizedFolderName) — a planned path that
-// is not created until later in the batch. The cover dir must fall back
-// to filepath.Dir(file.Filepath) (the library dir where extractAndSaveCover
-// already wrote the embedded cover) in that case.
-func TestUpgradeEnricherCover_RootLevelFile_SyntheticBookPath(t *testing.T) {
+// A root-level new file that joins a Book whose organized folder already
+// exists still lives at the library root until the organize step moves it,
+// along with the covers named after it. The enricher cover must be written
+// next to the file, where extractAndSaveCover put the embedded cover, so it
+// is compared against that cover and travels with the file when organized.
+func TestUpgradeEnricherCover_RootLevelFile_ExistingBookFolder(t *testing.T) {
 	t.Parallel()
 	tc := newTestContext(t)
 
-	// Simulate a root-level new file: a real file at the library root,
-	// with a synthetic organized-folder bookPath that does not exist.
 	libraryDir := t.TempDir()
-	filePath := filepath.Join(libraryDir, "book.epub")
+	filePath := filepath.Join(libraryDir, "Author - Title.epub")
 	require.NoError(t, os.WriteFile(filePath, []byte("fake epub"), 0644))
+	rootCoverPath := filepath.Join(libraryDir, "Author - Title.epub.cover.jpg")
+	require.NoError(t, os.WriteFile(rootCoverPath, makeJPEG(200, 300), 0644))
 
-	// Write a small existing cover next to the file, as extractAndSaveCover
-	// would have done before enrichers run.
-	existingCoverPath := filepath.Join(libraryDir, "book.epub.cover.jpg")
-	require.NoError(t, os.WriteFile(existingCoverPath, makeJPEG(200, 300), 0644))
+	// The Book's organized folder already exists, as it does when another
+	// File of the Book was organized first.
+	bookDir := filepath.Join(libraryDir, "[Author] Title")
+	require.NoError(t, os.MkdirAll(bookDir, 0755))
 
-	// Synthetic bookPath that does not exist on disk (this is what
-	// scanFileCreateNew computes for a root-level file).
-	syntheticBookPath := filepath.Join(libraryDir, "Author Name", "Book Title")
-	_, err := os.Stat(syntheticBookPath)
-	require.True(t, os.IsNotExist(err), "synthetic bookPath must not exist on disk")
-
-	file := &models.File{
-		Filepath: filePath,
-		FileType: models.FileTypeEPUB,
-	}
-
-	// Plugin-sourced enricher metadata with a larger cover.
+	file := &models.File{Filepath: filePath, FileType: models.FileTypeEPUB}
 	metadata := &mediafile.ParsedMetadata{
 		CoverData:     makeJPEG(800, 1200),
 		CoverMimeType: "image/jpeg",
@@ -183,20 +168,55 @@ func TestUpgradeEnricherCover_RootLevelFile_SyntheticBookPath(t *testing.T) {
 		},
 	}
 
-	tc.worker.upgradeEnricherCover(tc.ctx, metadata, file, syntheticBookPath, scanRules{}, nil)
+	tc.worker.upgradeEnricherCover(tc.ctx, metadata, file, scanRules{}, nil)
 
-	// The upgraded cover must replace the existing one next to the file
-	// (the library dir), not be silently dropped into the nonexistent
-	// synthetic organized-folder path. Assert by resolution, not just
-	// existence, since the pre-upgrade small cover also lives at this
-	// path.
-	upgradedCoverPath := filepath.Join(libraryDir, "book.epub.cover.jpg")
-	upgradedBytes, err := os.ReadFile(upgradedCoverPath)
-	require.NoError(t, err, "upgraded cover should exist at the library-dir location")
-	upgradedRes := fileutils.ImageResolution(upgradedBytes)
-	assert.Greater(t, upgradedRes, 200*300, "cover on disk should be the upgraded (larger) image, not the pre-upgrade small cover")
+	upgraded, err := os.ReadFile(rootCoverPath)
+	require.NoError(t, err)
+	assert.Equal(t, 800*1200, fileutils.ImageResolution(upgraded), "the cover next to the file should be the enricher cover")
+	assert.NoFileExists(t, filepath.Join(bookDir, "Author - Title.epub.cover.jpg"), "no cover should be written into the folder under the file's pre-organize name")
 
-	// And nothing should have been written under the synthetic path.
-	_, err = os.Stat(syntheticBookPath)
-	assert.True(t, os.IsNotExist(err), "synthetic bookPath must still not exist after upgrade")
+	// Organizing then carries the upgraded cover with the file and leaves
+	// nothing behind.
+	result, err := fileutils.MoveFileIntoOrganizedFolder(filePath, bookDir, fileutils.OrganizedNameOptions{Title: "Title", FileType: models.FileTypeEPUB})
+	require.NoError(t, err)
+	entries, err := os.ReadDir(bookDir)
+	require.NoError(t, err)
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	assert.ElementsMatch(t, []string{filepath.Base(result.NewPath), filepath.Base(result.NewPath) + ".cover.jpg"}, names)
+}
+
+// The resolution gate compares against the cover next to the file, so a
+// smaller enricher cover does not replace a larger embedded one when the
+// Book's folder already exists.
+func TestUpgradeEnricherCover_RootLevelFile_ExistingBookFolder_SmallerCoverSkipped(t *testing.T) {
+	t.Parallel()
+	tc := newTestContext(t)
+
+	libraryDir := t.TempDir()
+	filePath := filepath.Join(libraryDir, "Author - Title.epub")
+	require.NoError(t, os.WriteFile(filePath, []byte("fake epub"), 0644))
+	rootCoverPath := filepath.Join(libraryDir, "Author - Title.epub.cover.jpg")
+	require.NoError(t, os.WriteFile(rootCoverPath, makeJPEG(800, 1200), 0644))
+	bookDir := filepath.Join(libraryDir, "[Author] Title")
+	require.NoError(t, os.MkdirAll(bookDir, 0755))
+
+	file := &models.File{Filepath: filePath, FileType: models.FileTypeEPUB}
+	metadata := &mediafile.ParsedMetadata{
+		CoverData:     makeJPEG(200, 300),
+		CoverMimeType: "image/jpeg",
+		FieldDataSources: map[string]string{
+			"cover": models.PluginDataSource("test", "enricher"),
+		},
+	}
+
+	tc.worker.upgradeEnricherCover(tc.ctx, metadata, file, scanRules{}, nil)
+
+	kept, err := os.ReadFile(rootCoverPath)
+	require.NoError(t, err)
+	assert.Equal(t, 800*1200, fileutils.ImageResolution(kept))
+	assert.NoFileExists(t, filepath.Join(bookDir, "Author - Title.epub.cover.jpg"))
+	assert.Nil(t, file.CoverSource)
 }

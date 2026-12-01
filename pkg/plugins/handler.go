@@ -105,7 +105,7 @@ type searchIndexer interface {
 // caller removes only after the row is saved, so the working cover is never
 // deleted first. A test stub must return the stale paths it wants removed.
 type pageExtractor interface {
-	ExtractCoverPage(file *models.File, bookFilepath string, page int, log logger.Logger) (filename, mimeType string, stale []string, err error)
+	ExtractCoverPage(file *models.File, page int, log logger.Logger) (filename, mimeType string, stale []string, err error)
 }
 
 type handler struct {

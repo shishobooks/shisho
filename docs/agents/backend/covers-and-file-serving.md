@@ -3,7 +3,7 @@
 ## Cover paths
 
 - **`file.CoverImageFilename` stores the filename only**, never a path; readers join it with the file's directory, so a stored path doubles. When renaming, store `filepath.Base` of the new cover path.
-- **Resolve cover paths from the file, never the book.** `book.Filepath` can be a synthetic organized-folder path that does not exist on disk. Read with `covers.FileCoverPath(file)`, never an inline join; write with `fileutils.ResolveCoverDirForWrite` when the book path may not exist yet.
+- **Resolve cover paths from the file, never the book.** `book.Filepath` can be a synthetic organized-folder path that does not exist on disk. Read with `covers.FileCoverPath(file)`, never an inline join; write into `filepath.Dir(file.Filepath)`. A new root-level file sits at the library root until it is organized, even when its Book's folder already exists, and organizing moves only the covers next to the file.
 - Serving covers: see `pkg/covers/AGENTS.md`.
 
 ## Cover writes never destroy a working cover

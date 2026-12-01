@@ -242,7 +242,7 @@ func (h *handler) persistMetadata(ctx context.Context, book *models.Book, target
 		if models.IsPageBasedFileType(targetFile.FileType) {
 			// Page-based: apply coverPage, silently ignore coverData/coverUrl.
 			if md.CoverPage != nil {
-				switch stale, err := h.applyCoverPage(targetFile, book.Filepath, *md.CoverPage, pluginSource, log); {
+				switch stale, err := h.applyCoverPage(targetFile, *md.CoverPage, pluginSource, log); {
 				case err == nil:
 					fileColumns = append(fileColumns, "cover_page", "cover_image_filename", "cover_mime_type", "cover_source")
 					staleCovers = stale
@@ -255,7 +255,7 @@ func (h *handler) persistMetadata(ctx context.Context, book *models.Book, target
 			}
 		} else if len(md.CoverData) > 0 {
 			// Image-based: write the downloaded or plugin-supplied bytes.
-			stale, err := applyCoverImage(targetFile, book.Filepath, md, pluginSource, log)
+			stale, err := applyCoverImage(targetFile, md, pluginSource, log)
 			if err != nil {
 				log.Warn("plugin-provided cover skipped", logger.Data{"file_id": targetFile.ID, "error": err.Error()})
 				warnings = append(warnings, coverWarning(err.Error()))
@@ -314,7 +314,7 @@ func coverWarning(reason string) string {
 // exists on disk, nothing is extracted and the existing provenance is
 // preserved. Like the image path, the caller removes the stale files only
 // after the column write succeeds.
-func (h *handler) applyCoverPage(targetFile *models.File, bookFilepath string, page int, pluginSource string, log logger.Logger) ([]string, error) {
+func (h *handler) applyCoverPage(targetFile *models.File, page int, pluginSource string, log logger.Logger) ([]string, error) {
 	switch {
 	case page < 0:
 		return nil, errors.Errorf("cover page %d is negative", page)
@@ -328,7 +328,7 @@ func (h *handler) applyCoverPage(targetFile *models.File, bookFilepath string, p
 		return nil, errors.New("no page extractor is configured")
 	}
 
-	coverFilename, mimeType, stale, err := h.enrich.pageExtractor.ExtractCoverPage(targetFile, bookFilepath, page, log)
+	coverFilename, mimeType, stale, err := h.enrich.pageExtractor.ExtractCoverPage(targetFile, page, log)
 	if err != nil {
 		log.Warn("failed to extract plugin-provided cover page", logger.Data{"file_id": targetFile.ID, "cover_page": page, "error": err.Error()})
 		return nil, errors.Errorf("cover page %d could not be extracted", page)
@@ -360,7 +360,7 @@ func coverImageExists(file *models.File) bool {
 // normalized bytes on disk, not the download's Content-Type. Stale covers
 // are found on disk by base name, matching how the scanner discovers covers,
 // and the caller removes them only after the column write succeeds.
-func applyCoverImage(targetFile *models.File, bookFilepath string, md *mediafile.ParsedMetadata, pluginSource string, log logger.Logger) ([]string, error) {
+func applyCoverImage(targetFile *models.File, md *mediafile.ParsedMetadata, pluginSource string, log logger.Logger) ([]string, error) {
 	// NormalizeImage decodes every pixel, so its error is the validation. A
 	// header-only check would accept a truncated body whose signature and
 	// header are intact.
@@ -370,7 +370,7 @@ func applyCoverImage(targetFile *models.File, bookFilepath string, md *mediafile
 		return nil, errors.Errorf("the downloaded file is not a decodable image (%s)", md.CoverMimeType)
 	}
 
-	coverDir := fileutils.ResolveCoverDirForWrite(bookFilepath, targetFile.Filepath)
+	coverDir := filepath.Dir(targetFile.Filepath)
 	coverBaseName := filepath.Base(targetFile.Filepath) + ".cover"
 
 	// A decodable image normalizes to exactly one of JPEG or PNG.

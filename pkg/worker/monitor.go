@@ -309,6 +309,36 @@ func (m *Monitor) addDirWatch(watcher dirWatcher, dir string) bool {
 	return true
 }
 
+// unwatchDir drops the watches on a renamed or removed directory and on every
+// watched directory under it. The Create for a renamed directory's new path
+// re-adds them.
+//
+// On inotify, a watch follows the directory's inode, and fsnotify only drops
+// it when it reads the directory's MOVE_SELF, which comes after the parent's
+// Create for the new path. If handleEvent re-adds the new path first, inotify
+// returns the same watch descriptor, fsnotify keeps it under the old path, and
+// the MOVE_SELF then removes it: the renamed folder is silently unwatched.
+// handleEvent sees the old path's Rename before that Create, so removing the
+// watches here makes the re-add a fresh watch. Watches on subdirectories also
+// keep their old paths, so they are re-added the same way.
+func (m *Monitor) unwatchDir(watcher *fsnotify.Watcher, dir string) {
+	if watcher == nil {
+		return
+	}
+	// Most paths here are plain files or already-deleted directories with no
+	// watch of their own. Only a watched directory needs the WatchList scan,
+	// which is linear in the number of watched directories.
+	if err := watcher.Remove(dir); err != nil {
+		return
+	}
+	prefix := dir + string(filepath.Separator)
+	for _, watched := range watcher.WatchList() {
+		if strings.HasPrefix(watched, prefix) {
+			_ = watcher.Remove(watched)
+		}
+	}
+}
+
 // findLibraryID returns the library ID for a file path by checking which
 // library path is a prefix of the given path. Returns 0 if no match.
 func (m *Monitor) findLibraryID(path string) int {
@@ -440,6 +470,7 @@ func (m *Monitor) handleEvent(watcher *fsnotify.Watcher, event fsnotify.Event) {
 		if isShishoSpecialFile(filepath.Base(path)) {
 			return
 		}
+		m.unwatchDir(watcher, path)
 		libID := m.findLibraryID(path)
 		if libID == 0 {
 			return

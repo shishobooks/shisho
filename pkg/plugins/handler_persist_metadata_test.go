@@ -79,14 +79,9 @@ func (s *stubBookStoreForPersist) OrganizeBookFiles(_ context.Context, _ *models
 	return nil
 }
 
-// TestPersistMetadata_CoverWrite_RootLevelFile_SyntheticBookPath is a
-// regression test for a bug where persistMetadata wrote plugin-provided
-// cover data unconditionally to book.Filepath as the cover directory. For
-// root-level new files, scanFileCreateNew computes a synthetic organized-
-// folder bookPath that does not exist on disk, so os.WriteFile failed with
-// "no such file or directory" and the cover was silently dropped. The fix
-// uses fileutils.ResolveCoverDirForWrite, which falls back to the file's
-// parent directory when book.Filepath does not resolve to a real directory.
+// A root-level file's Book can have a synthetic organized-folder Filepath
+// that does not exist on disk. Plugin-provided covers are written next to
+// the file, never under book.Filepath.
 func TestPersistMetadata_CoverWrite_RootLevelFile_SyntheticBookPath(t *testing.T) {
 	t.Parallel()
 
@@ -160,13 +155,12 @@ type stubPageExtractor struct {
 }
 
 type stubPageExtractorCall struct {
-	FileID       int
-	BookFilepath string
-	Page         int
+	FileID int
+	Page   int
 }
 
-func (s *stubPageExtractor) ExtractCoverPage(file *models.File, bookFilepath string, page int, _ logger.Logger) (string, string, []string, error) {
-	s.calls = append(s.calls, stubPageExtractorCall{FileID: file.ID, BookFilepath: bookFilepath, Page: page})
+func (s *stubPageExtractor) ExtractCoverPage(file *models.File, page int, _ logger.Logger) (string, string, []string, error) {
+	s.calls = append(s.calls, stubPageExtractorCall{FileID: file.ID, Page: page})
 	if s.wantErr != nil {
 		return "", "", nil, s.wantErr
 	}

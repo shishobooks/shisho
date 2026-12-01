@@ -38,7 +38,7 @@ func TestExtractCoverPageToFile_FailedInstallKeepsPreviousCover(t *testing.T) {
 	require.NoError(t, os.Mkdir(obstruction, 0700))
 	require.NoError(t, os.WriteFile(filepath.Join(obstruction, "keep"), []byte("x"), 0600))
 
-	filename, mimeType, stale, err := ExtractCoverPageToFile(file, bookDir, 2, cbzpages.NewCache(t.TempDir()), nil)
+	filename, mimeType, stale, err := ExtractCoverPageToFile(file, 2, cbzpages.NewCache(t.TempDir()), nil)
 	require.Error(t, err)
 	assert.Empty(t, filename)
 	assert.Empty(t, mimeType)
@@ -60,7 +60,7 @@ func TestExtractCoverPageToFile_ReportsPreviousCoverAsStale(t *testing.T) {
 
 	file, bookDir, prevPath, prevBytes := newExtractCoverFixture(t)
 
-	filename, mimeType, stale, err := ExtractCoverPageToFile(file, bookDir, 2, cbzpages.NewCache(t.TempDir()), nil)
+	filename, mimeType, stale, err := ExtractCoverPageToFile(file, 2, cbzpages.NewCache(t.TempDir()), nil)
 	require.NoError(t, err)
 	assert.Equal(t, "book.cbz.cover.jpg", filename)
 	assert.Equal(t, "image/jpeg", mimeType)
