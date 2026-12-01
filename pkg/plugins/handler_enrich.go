@@ -2,7 +2,6 @@ package plugins
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"mime"
 	"net/http"
@@ -243,7 +242,8 @@ func aggregateEnricherSearches[T enricherRuntime](
 
 // DownloadCoverFromURL fetches a cover image from a URL and populates md.CoverData and md.CoverMimeType.
 // Returns true if the download succeeded, false otherwise. Skips if CoverData is already set (precedence rule).
-// The URL's domain (and any redirect domains) must be in the plugin's httpAccess.domains allowlist.
+// The URL's domain (and any redirect domains) must be in the plugin's httpAccess.domains allowlist,
+// and the download never reaches a link-local or other special address (newPluginHTTPClient).
 func DownloadCoverFromURL(ctx context.Context, md *mediafile.ParsedMetadata, allowedDomains []string, log logger.Logger) bool {
 	if len(md.CoverData) > 0 || md.CoverURL == "" {
 		return false
@@ -264,15 +264,7 @@ func DownloadCoverFromURL(ctx context.Context, md *mediafile.ParsedMetadata, all
 		return false
 	}
 
-	client := &http.Client{
-		Timeout: 30 * time.Second,
-		CheckRedirect: func(req *http.Request, _ []*http.Request) error {
-			if err := validateDomain(req.URL.Host, allowedDomains); err != nil {
-				return fmt.Errorf("redirect blocked: %w", err)
-			}
-			return nil
-		},
-	}
+	client := newPluginHTTPClient(allowedDomains, 30*time.Second)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, md.CoverURL, nil)
 	if err != nil {
 		log.Warn("failed to create cover download request", logger.Data{"url": md.CoverURL, "error": err.Error()})

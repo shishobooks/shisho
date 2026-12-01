@@ -28,6 +28,7 @@ export {
   type SidecarImpactKind,
   type SidecarImpactResponse,
   type UpdateBookPayload,
+  type UpdateFileCoverFromURLPayload,
   type UpdateFileCoverPagePayload,
   type UpdateFilePayload,
 } from "./generated/books";

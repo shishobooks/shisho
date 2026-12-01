@@ -1,6 +1,20 @@
 import equal from "fast-deep-equal";
-import { Image, Loader2, Upload, X } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  ClipboardPaste,
+  Image,
+  Link as LinkIcon,
+  Loader2,
+  Upload,
+  X,
+} from "lucide-react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { toast } from "sonner";
 
 import { EntityCombobox } from "@/components/common/EntityCombobox";
@@ -34,6 +48,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import {
+  useSetFileCoverFromURL,
   useSetFileCoverPage,
   useUpdateFile,
   useUploadFileCover,
@@ -62,6 +77,12 @@ import {
   type ReadingDirection,
   type ReviewOverride,
 } from "@/types";
+import {
+  canReadClipboardImage,
+  pickCoverImage,
+  readClipboardCoverImage,
+} from "@/utils/clipboard";
+import { fetchCoverInBrowser } from "@/utils/coverLink";
 import { fileCoverUrl } from "@/utils/coverUrl";
 import { isEbookFileType, isMainEligibleFileType } from "@/utils/fileTypes";
 import {
@@ -128,6 +149,27 @@ export function FileEditDialog({
     null,
   );
   const pendingCoverPreviewRef = useRef<string | null>(null);
+  // A cover link the server downloads on save. It and pendingCoverFile are
+  // never both set: choosing one clears the other.
+  const [pendingCoverLink, setPendingCoverLink] = useState<string | null>(null);
+  const [coverLinkPreviewFailed, setCoverLinkPreviewFailed] = useState(false);
+  const [coverLinkFormOpen, setCoverLinkFormOpen] = useState(false);
+  const [coverLinkDraft, setCoverLinkDraft] = useState("");
+  const [coverLinkError, setCoverLinkError] = useState<string | null>(null);
+  const coverLinkErrorId = useId();
+  // Closing the link field removes the focused input, so focus returns to
+  // the From URL button that opened it.
+  const fromUrlButtonRef = useRef<HTMLButtonElement>(null);
+  const refocusFromUrlRef = useRef(false);
+  useEffect(() => {
+    if (!coverLinkFormOpen && refocusFromUrlRef.current) {
+      refocusFromUrlRef.current = false;
+      fromUrlButtonRef.current?.focus();
+    }
+  }, [coverLinkFormOpen]);
+  // True while the browser fetches a cover link on save, before either
+  // mutation starts, so Save shows its spinner and can't be pressed twice.
+  const [fetchingCoverLink, setFetchingCoverLink] = useState(false);
 
   // Identifier state
   const [identifiers, setIdentifiers] = useState<
@@ -143,6 +185,13 @@ export function FileEditDialog({
     formatDateForInput(file.release_date),
   );
   const [fileRole, setFileRole] = useState(file.file_role ?? FileRoleMain);
+  // Whether the cover section offers an image cover: main files that don't
+  // take their cover from a page.
+  const canSetCoverImage =
+    !isPageBased &&
+    file.file_role !== FileRoleSupplement &&
+    fileRole !== FileRoleSupplement;
+  const canPasteCoverButton = canReadClipboardImage();
   const [showDowngradeConfirm, setShowDowngradeConfirm] = useState(false);
   const [language, setLanguage] = useState(file.language || "");
   // Abridged is intentionally a binary checkbox in the UI, not a three-state
@@ -175,6 +224,7 @@ export function FileEditDialog({
 
   const updateFileMutation = useUpdateFile();
   const uploadCoverMutation = useUploadFileCover();
+  const setCoverFromURLMutation = useSetFileCoverFromURL();
   const setCoverPageMutation = useSetFileCoverPage();
   const setFileReviewMutation = useSetFileReview();
 
@@ -314,6 +364,11 @@ export function FileEditDialog({
     setPendingCoverPage(null);
     setPendingCoverFile(null);
     updatePendingCoverPreview(null);
+    setPendingCoverLink(null);
+    setCoverLinkPreviewFailed(false);
+    setCoverLinkFormOpen(false);
+    setCoverLinkDraft("");
+    setCoverLinkError(null);
     setDraftReviewOverride(undefined);
     setIsPreferredCover(initialIsPreferredCover);
 
@@ -350,6 +405,7 @@ export function FileEditDialog({
       abridged !== initialValues.abridged ||
       readingDirection !== initialValues.readingDirection ||
       pendingCoverFile !== null ||
+      pendingCoverLink !== null ||
       (pendingCoverPage !== null &&
         pendingCoverPage !== initialValues.coverPage) ||
       isPreferredCover !== initialValues.isPreferredCover ||
@@ -368,6 +424,7 @@ export function FileEditDialog({
     abridged,
     readingDirection,
     pendingCoverFile,
+    pendingCoverLink,
     pendingCoverPage,
     isPreferredCover,
     draftReviewOverride,
@@ -376,20 +433,90 @@ export function FileEditDialog({
 
   const { requestClose } = useFormDialogClose(open, onOpenChange, hasChanges);
 
+  // Stage an image (chosen, pasted, or read from the clipboard) for upload
+  // on save, replacing any staged link.
+  const stageCoverFile = (image: globalThis.File) => {
+    setPendingCoverFile(image);
+    setPendingCoverLink(null);
+    // Create preview URL (helper handles cleanup of old URL)
+    updatePendingCoverPreview(URL.createObjectURL(image));
+  };
+
   const handleCoverUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
     const uploadedFile = event.target.files?.[0];
     if (!uploadedFile) return;
-
-    // Store the file for upload on save
-    setPendingCoverFile(uploadedFile);
-
-    // Create preview URL (helper handles cleanup of old URL)
-    updatePendingCoverPreview(URL.createObjectURL(uploadedFile));
+    stageCoverFile(uploadedFile);
 
     // Reset the file input
     if (fileInputRef.current) {
       fileInputRef.current.value = "";
     }
+  };
+
+  // A paste anywhere in the dialog that carries an image sets the cover. A
+  // paste of text carries no image and goes through to the focused field.
+  const handleCoverPaste = (event: React.ClipboardEvent) => {
+    if (!canSetCoverImage) return;
+    const picked = pickCoverImage(Array.from(event.clipboardData?.files ?? []));
+    if (picked === null) return;
+    event.preventDefault();
+    if (picked === "unsupported") {
+      toast.error("Paste a JPEG, PNG, or WebP image.");
+      return;
+    }
+    stageCoverFile(picked);
+  };
+
+  const handlePasteCoverButton = async () => {
+    let picked: globalThis.File | "unsupported" | null;
+    try {
+      picked = await readClipboardCoverImage();
+    } catch (error) {
+      toast.error(
+        error instanceof DOMException && error.name === "NotAllowedError"
+          ? "Shisho wasn't allowed to read the clipboard."
+          : "Couldn't read the clipboard.",
+      );
+      return;
+    }
+    if (picked === null) {
+      toast.error("The clipboard has no image.");
+    } else if (picked === "unsupported") {
+      toast.error("Paste a JPEG, PNG, or WebP image.");
+    } else {
+      stageCoverFile(picked);
+    }
+  };
+
+  const closeCoverLinkForm = () => {
+    refocusFromUrlRef.current = true;
+    setCoverLinkFormOpen(false);
+    setCoverLinkDraft("");
+    setCoverLinkError(null);
+  };
+
+  // Stage a cover link for the server to download on save. Only the scheme
+  // is checked here; the server decides whether the address is allowed.
+  const handleUseCoverLink = () => {
+    const link = coverLinkDraft.trim();
+    let parsed: URL | null = null;
+    try {
+      parsed = new URL(link);
+    } catch {
+      parsed = null;
+    }
+    if (
+      !parsed ||
+      (parsed.protocol !== "http:" && parsed.protocol !== "https:")
+    ) {
+      setCoverLinkError("Enter a link starting with http:// or https://.");
+      return;
+    }
+    setPendingCoverFile(null);
+    updatePendingCoverPreview(null);
+    setPendingCoverLink(link);
+    setCoverLinkPreviewFailed(false);
+    closeCoverLinkForm();
   };
 
   const handleCoverPageSelect = (page: number) => {
@@ -508,14 +635,36 @@ export function FileEditDialog({
         }
       }
 
-      // Apply pending cover changes
-      if (pendingCoverFile) {
+      // Apply pending cover changes. A file that became a supplement has its
+      // cover deleted, so a cover staged before the switch is dropped.
+      if (canSetCoverImage && pendingCoverFile) {
         await uploadCoverMutation.mutateAsync({
           id: file.id,
           file: pendingCoverFile,
         });
         setCoverChangedAt(new Date().toISOString());
         setPendingCoverFile(null);
+      } else if (canSetCoverImage && pendingCoverLink) {
+        // The browser tries first; the server downloads the link only when
+        // the browser can't read it (see fetchCoverInBrowser).
+        setFetchingCoverLink(true);
+        const fetched = await fetchCoverInBrowser(pendingCoverLink).finally(
+          () => setFetchingCoverLink(false),
+        );
+        if (fetched) {
+          await uploadCoverMutation.mutateAsync({ id: file.id, file: fetched });
+        } else {
+          await setCoverFromURLMutation.mutateAsync({
+            id: file.id,
+            url: pendingCoverLink,
+          });
+        }
+        setCoverChangedAt(new Date().toISOString());
+        setPendingCoverLink(null);
+      } else if (!canSetCoverImage) {
+        setPendingCoverFile(null);
+        setPendingCoverLink(null);
+        updatePendingCoverPreview(null);
       }
 
       // Compare to initialValues.coverPage (snapshot) instead of file.cover_page (live prop)
@@ -591,7 +740,9 @@ export function FileEditDialog({
 
   const isLoading =
     updateFileMutation.isPending ||
+    fetchingCoverLink ||
     uploadCoverMutation.isPending ||
+    setCoverFromURLMutation.isPending ||
     setCoverPageMutation.isPending;
 
   const isSupplement = file.file_role === FileRoleSupplement;
@@ -616,7 +767,10 @@ export function FileEditDialog({
 
   return (
     <FormDialog hasChanges={hasChanges} onOpenChange={onOpenChange} open={open}>
-      <DialogContent className="max-w-3xl overflow-x-hidden">
+      <DialogContent
+        className="max-w-3xl overflow-x-hidden"
+        onPaste={handleCoverPaste}
+      >
         <DialogHeader>
           <DialogTitle>Edit File</DialogTitle>
           <DialogDescription>
@@ -712,6 +866,29 @@ export function FileEditDialog({
                               className="w-full h-full object-cover"
                               src={pendingCoverPreview}
                             />
+                          ) : pendingCoverLink ? (
+                            // The browser loads the link only to preview it;
+                            // no-referrer keeps this server's address from
+                            // the image host and gets past most hotlink
+                            // checks. The server does the real download.
+                            coverLinkPreviewFailed ? (
+                              <CoverPlaceholder
+                                className="w-full h-full"
+                                variant={
+                                  file.file_type === "m4b"
+                                    ? "audiobook"
+                                    : "book"
+                                }
+                              />
+                            ) : (
+                              <img
+                                alt="Pending cover"
+                                className="w-full h-full object-cover"
+                                onError={() => setCoverLinkPreviewFailed(true)}
+                                referrerPolicy="no-referrer"
+                                src={pendingCoverLink}
+                              />
+                            )
                           ) : file.cover_mime_type ||
                             file.cover_image_filename ? (
                             <CoverImage
@@ -771,7 +948,7 @@ export function FileEditDialog({
                   </div>
 
                   {/* Action buttons and status */}
-                  <div className="flex flex-col gap-2 pt-1">
+                  <div className="flex min-w-0 flex-1 flex-col items-start gap-2 pt-1">
                     {/* Upload button — hidden for files with page-derived covers */}
                     {!isPageBased && (
                       <>
@@ -796,10 +973,105 @@ export function FileEditDialog({
                           )}
                           {file.cover_mime_type ||
                           file.cover_image_filename ||
-                          pendingCoverFile
+                          pendingCoverFile ||
+                          pendingCoverLink
                             ? "Replace cover"
                             : "Upload cover"}
                         </Button>
+                        {coverLinkFormOpen ? (
+                          <div className="w-full max-w-md space-y-1.5">
+                            {/* On a phone the field takes its own line, with
+                                Use URL and the X below it. */}
+                            <div className="flex flex-wrap gap-2">
+                              <Input
+                                aria-describedby={
+                                  coverLinkError ? coverLinkErrorId : undefined
+                                }
+                                aria-invalid={coverLinkError ? true : undefined}
+                                aria-label="Cover image URL"
+                                autoFocus
+                                className={cn(
+                                  "h-8 min-w-0 basis-full sm:basis-0 sm:flex-1",
+                                  coverLinkError && "border-destructive",
+                                )}
+                                inputMode="url"
+                                onChange={(e) => {
+                                  setCoverLinkDraft(e.target.value);
+                                  setCoverLinkError(null);
+                                }}
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter") {
+                                    e.preventDefault();
+                                    handleUseCoverLink();
+                                  }
+                                }}
+                                placeholder="https://"
+                                value={coverLinkDraft}
+                              />
+                              <Button
+                                onClick={handleUseCoverLink}
+                                size="sm"
+                                type="button"
+                              >
+                                Use URL
+                              </Button>
+                              <Button
+                                aria-label="Cancel cover URL"
+                                onClick={closeCoverLinkForm}
+                                size="sm"
+                                type="button"
+                                variant="ghost"
+                              >
+                                <X className="h-4 w-4" />
+                              </Button>
+                            </div>
+                            {coverLinkError && (
+                              <p
+                                className="text-xs text-destructive"
+                                id={coverLinkErrorId}
+                              >
+                                {coverLinkError}
+                              </p>
+                            )}
+                          </div>
+                        ) : (
+                          <Button
+                            disabled={setCoverFromURLMutation.isPending}
+                            onClick={() => setCoverLinkFormOpen(true)}
+                            ref={fromUrlButtonRef}
+                            size="sm"
+                            type="button"
+                            variant="outline"
+                          >
+                            {setCoverFromURLMutation.isPending ? (
+                              <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                            ) : (
+                              <LinkIcon className="h-4 w-4 mr-2" />
+                            )}
+                            From URL
+                          </Button>
+                        )}
+                        {canPasteCoverButton ? (
+                          <Button
+                            onClick={handlePasteCoverButton}
+                            size="sm"
+                            type="button"
+                            variant="outline"
+                          >
+                            <ClipboardPaste className="h-4 w-4 mr-2" />
+                            Paste image
+                          </Button>
+                        ) : (
+                          <span className="text-xs text-muted-foreground">
+                            You can also paste a copied image.
+                          </span>
+                        )}
+                        {pendingCoverLink && coverLinkPreviewFailed && (
+                          <span className="text-xs text-muted-foreground">
+                            No preview available. Shisho will try to download
+                            the image when you save.
+                          </span>
+                        )}
                       </>
                     )}
                     {/* Select page button */}
@@ -820,7 +1092,8 @@ export function FileEditDialog({
                       </Button>
                     )}
                     {/* Unsaved indicator */}
-                    {((!isPageBased && pendingCoverFile) ||
+                    {((!isPageBased &&
+                      (pendingCoverFile || pendingCoverLink)) ||
                       (isPageBased &&
                         pendingCoverPage !== null &&
                         pendingCoverPage !== file.cover_page)) && (

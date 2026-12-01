@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -93,6 +92,9 @@ type handler struct {
 	coverCache         *covers.ThumbnailCache
 	scanner            Scanner
 	pluginManager      pluginManager
+	// coverURLClient downloads covers from URLs users give. It is a
+	// safehttp client everywhere but tests that serve images from loopback.
+	coverURLClient *http.Client
 }
 
 // pluginManager defines the interface for plugin operations needed by the books handler.
@@ -1520,18 +1522,6 @@ func (h *handler) uploadFileCover(c echo.Context) error {
 		return coverFormFileError(err)
 	}
 
-	// Validate file type
-	contentType := fileHeader.Header.Get("Content-Type")
-	if !isValidImageType(contentType) {
-		return errcodes.ValidationError("Invalid image type. Allowed types: JPEG, PNG, WebP")
-	}
-
-	// Get extension from content type
-	ext := getExtensionFromMimeType(contentType)
-	if ext == "" {
-		return errcodes.ValidationError("Could not determine image extension")
-	}
-
 	// Fetch the file
 	file, err := h.bookService.RetrieveFile(ctx, RetrieveFileOptions{
 		ID: &id,
@@ -1545,22 +1535,10 @@ func (h *handler) uploadFileCover(c echo.Context) error {
 		return err
 	}
 
-	// Page-based formats (CBZ, PDF) derive their cover from page content and
-	// cannot have it replaced by upload.
-	if models.IsPageBasedFileType(file.FileType) {
-		return errcodes.InvalidState("Cover upload is not supported for this file type.")
+	if err := manualCoverRefusal(file); err != nil {
+		return err
 	}
 
-	// The cover always lives next to the file — using book.Filepath here
-	// would fail for root-level books where book.Filepath is a synthetic
-	// path that doesn't exist on disk.
-	coverDir := filepath.Dir(file.Filepath)
-
-	// Generate the cover filename: {filename}.cover.{ext}
-	filename := filepath.Base(file.Filepath)
-	coverBaseName := filename + ".cover"
-
-	// Read the uploaded file data
 	src, err := fileHeader.Open()
 	if err != nil {
 		return errors.WithStack(err)
@@ -1572,54 +1550,23 @@ func (h *handler) uploadFileCover(c echo.Context) error {
 		return errors.WithStack(err)
 	}
 
-	// Normalize the image to strip problematic metadata. The full decode is
-	// also the validation: a truncated upload keeps a valid header, so this
-	// is the only check that catches it, and it runs before the previous
-	// cover is touched.
-	normalizedData, normalizedMime, err := fileutils.NormalizeImage(uploadedData, contentType)
-	if err != nil {
-		log.Warn("uploaded cover is not a decodable image", logger.Data{"file_id": file.ID, "content_type": contentType, "error": err.Error()})
+	// The type comes from the bytes, not the part's label: the web app
+	// uploads images it fetched from a link, which hosts often label
+	// application/octet-stream, and a label must not let another format in.
+	contentType := http.DetectContentType(uploadedData)
+	if !isValidImageType(contentType) {
+		return errcodes.ValidationError("The uploaded file is not a JPEG, PNG, or WebP image.")
+	}
+
+	file, err = h.installManualCover(ctx, file, uploadedData, contentType)
+	switch {
+	case errors.Is(err, errUndecodableCover):
+		log.Warn("uploaded cover is not a decodable image", logger.Data{"file_id": id, "content_type": contentType})
 		return errcodes.ValidationError("The uploaded file is not a decodable image")
-	}
-
-	// Determine final extension based on normalized MIME type
-	finalExt := getExtensionFromMimeType(normalizedMime)
-	if finalExt == "" {
-		finalExt = ext // fallback to original extension
-	}
-
-	// Install the replacement atomically. Previous covers at other
-	// extensions are removed only after the database names the replacement,
-	// so neither a failed write nor a failed update destroys a working cover.
-	coverFilePath := filepath.Join(coverDir, coverBaseName+finalExt)
-	if err := fileutils.WriteFileAtomic(coverFilePath, normalizedData, 0644); err != nil {
-		return errors.WithStack(err)
-	}
-	staleCovers := fileutils.OtherCoverExtensions(coverDir, coverBaseName, finalExt)
-
-	log.Info("uploaded file cover", logger.Data{
-		"file_id":       file.ID,
-		"cover_path":    coverFilePath,
-		"normalized_to": normalizedMime,
-	})
-
-	// Write the complete cover state in one column set, so a failed update
-	// can never leave the row naming the old file with the new provenance.
-	coverFilename := coverBaseName + finalExt
-	file.CoverImageFilename = &coverFilename
-	file.CoverMimeType = &normalizedMime
-	file.CoverSource = strPtr(models.DataSourceManual)
-	if err := h.bookService.UpdateFile(ctx, file, UpdateFileOptions{
-		Columns: []string{"cover_image_filename", "cover_mime_type", "cover_source"},
-	}); err != nil {
-		return errors.WithStack(err)
-	}
-	RemoveStaleCovers(staleCovers, log)
-
-	// Reload the file
-	file, err = h.bookService.RetrieveFileWithRelations(ctx, file.ID)
-	if err != nil {
-		return errors.WithStack(err)
+	case errors.Is(err, errCoverTooLarge):
+		return coverTooLargeError()
+	case err != nil:
+		return err
 	}
 
 	return errors.WithStack(c.JSON(http.StatusOK, file))
