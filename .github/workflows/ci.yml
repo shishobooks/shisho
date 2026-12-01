@@ -160,8 +160,8 @@ jobs:
             go.mod
             go.sum
       - name: Restore previous test timing cache
-        # Preserves shard history when a shard fails before writing junit
-        # or upload-artifact fails — fresh artifacts overlay on top.
+        # Keeps the times of tests this run didn't time, as when a shard
+        # fails before writing junit or upload-artifact fails.
         uses: actions/cache/restore@v6
         with:
           path: .gotest-timings
@@ -172,19 +172,22 @@ jobs:
       - name: Download all shard JUnit artifacts
         uses: actions/download-artifact@v8
         with:
-          path: .gotest-timings
+          path: .gotest-timings-fresh
           pattern: gotest-timings-shard-*
           merge-multiple: true
       - uses: jdx/mise-action@v5
         with:
           install_args: go
-      - name: Prune stale junit files
-        run: go run ./tools/gotestsplit prune -junit-dir=.gotest-timings -total=$SHARD_TOTAL
+      - name: Merge fresh test times
+        # Test by test into one history file, rather than overlaying the
+        # shards' files, whose names would decide which time wins
+        # (tools/gotestsplit/merge.go says how that froze plans).
+        run: go run ./tools/gotestsplit merge -junit-dir=.gotest-timings -fresh-dir=.gotest-timings-fresh
       - name: Report cache size
-        # Visibility check — a sudden drop beyond what prune removes means
-        # the merge-race bug or fresh-only upload assumption regressed.
+        # Visibility check: a sudden drop in tests means the merge or the
+        # fresh-only upload assumption regressed.
         run: |
-          echo "junit files: $(find .gotest-timings -name 'junit-*.xml' | wc -l)"
+          echo "tests timed: $(grep -c '<testcase' .gotest-timings/history.xml || true)"
           du -sh .gotest-timings || true
       - name: Save consolidated cache
         uses: actions/cache/save@v6

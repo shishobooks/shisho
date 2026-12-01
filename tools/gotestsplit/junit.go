@@ -28,11 +28,16 @@ type junitTestSuite struct {
 type junitTestCase struct {
 	Name string  `xml:"name,attr"`
 	Time float64 `xml:"time,attr"`
+	// Error is set for a test go test reported no result for, as the one
+	// running when the package timed out; its time is zero, not how long
+	// it takes. A test that failed has a failure instead, and a real time.
+	Error *struct{} `xml:"error"`
 }
 
 // ReadHistory walks dir for *.xml files, parses them as JUnit XML, and returns
-// a merged History. Subtests (Test/Subtest) are skipped — only top-level tests
-// can be targeted with `go test -run`.
+// a merged History. Subtests (Test/Subtest) are skipped, since only top-level
+// tests can be targeted with `go test -run`, and so are tests without a
+// result.
 //
 // Files are processed in lexical order; later files override earlier values
 // for the same (pkg, test). A missing dir returns an empty History (no error).
@@ -89,6 +94,9 @@ func mergeFile(h History, path string) error {
 		for _, tc := range suite.TestCases {
 			if strings.Contains(tc.Name, "/") {
 				continue // subtest, skip
+			}
+			if tc.Error != nil {
+				continue // no result, so no time to learn from
 			}
 			pkg[tc.Name] = tc.Time
 		}

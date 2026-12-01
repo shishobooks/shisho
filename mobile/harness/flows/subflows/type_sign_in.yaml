@@ -1,0 +1,145 @@
+# Types every field of the sign-in screen again, from wherever the focus
+# is, and leaves the focus on the password. Not a flow of its own.
+#
+# The fields are reached with the keyboard bar's Previous and Next, never
+# by tapping them: each focus change scrolls the form after a moment, so a
+# tap aimed at a field can land on the one that scrolled under it, and the
+# text then goes into the wrong field. The bar doesn't move, and its buttons
+# show where the focus is: Previous is disabled on the first field (the
+# server) and Next on the last (the password), and on the username between
+# them both are enabled. Each field is typed only once the bar shows the
+# focus is on it. A stall can still leave one untyped or mistyped, so
+# finish_sign_in.yaml checks what every field holds and comes back here.
+appId: ${APP_ID}
+---
+# With no field focused, as after an error, there's no bar yet. The tap
+# needn't land on the server field, only bring the keyboard up. If it never
+# comes up, nothing is typed, and finish_sign_in.yaml tries again.
+- evalScript: ${output.keyboardUp = false}
+- repeat:
+    while:
+      true: ${!output.keyboardUp}
+    times: 3
+    commands:
+      - runFlow:
+          when:
+            visible:
+              id: keyboard.previous
+          commands:
+            - evalScript: ${output.keyboardUp = true}
+      - runFlow:
+          when:
+            true: ${!output.keyboardUp}
+          commands:
+            - tapOn:
+                id: signin.server
+            - extendedWaitUntil:
+                visible:
+                  id: keyboard.previous
+                timeout: 30000
+                optional: true
+
+- runFlow:
+    when:
+      true: ${output.keyboardUp}
+    commands:
+      # The server.
+      - runFlow:
+          file: focus_sign_in_end.yaml
+          env:
+            BUTTON: keyboard.previous
+      - runFlow:
+          when:
+            visible:
+              id: keyboard.previous
+              enabled: false
+          commands:
+            - eraseText
+            - inputText: ${SERVER}
+
+      # The password.
+      - runFlow:
+          file: focus_sign_in_end.yaml
+          env:
+            BUTTON: keyboard.next
+      - runFlow:
+          when:
+            visible:
+              id: keyboard.next
+              enabled: false
+          commands:
+            - eraseText
+            - inputText: ${PASSWORD}
+
+      # The username, between them: one Previous from the password, or one Next
+      # from the server if a late tap and its retry both landed. Each is tapped
+      # only after the wait for the last one to land, so the two can't keep
+      # undoing each other.
+      - evalScript: ${output.atUsername = false}
+      - repeat:
+          while:
+            true: ${!output.atUsername}
+          times: 3
+          commands:
+            - runFlow:
+                when:
+                  visible:
+                    id: keyboard.next
+                    enabled: false
+                commands:
+                  - tapOn:
+                      id: keyboard.previous
+                      optional: true
+            - runFlow:
+                when:
+                  visible:
+                    id: keyboard.previous
+                    enabled: false
+                commands:
+                  - tapOn:
+                      id: keyboard.next
+                      optional: true
+            - extendedWaitUntil:
+                notVisible:
+                  id: keyboard.next
+                  enabled: false
+                timeout: 30000
+                optional: true
+            - extendedWaitUntil:
+                notVisible:
+                  id: keyboard.previous
+                  enabled: false
+                timeout: 30000
+                optional: true
+            # Nested, as there's no "and": the bar is up and neither end of it
+            # is disabled.
+            - runFlow:
+                when:
+                  visible:
+                    id: keyboard.previous
+                commands:
+                  - runFlow:
+                      when:
+                        notVisible:
+                          id: keyboard.previous
+                          enabled: false
+                      commands:
+                        - runFlow:
+                            when:
+                              notVisible:
+                                id: keyboard.next
+                                enabled: false
+                            commands:
+                              - evalScript: ${output.atUsername = true}
+      - runFlow:
+          when:
+            true: ${output.atUsername}
+          commands:
+            - eraseText
+            - inputText: ${USERNAME}
+
+      # Back to the password, where Return submits.
+      - runFlow:
+          file: focus_sign_in_end.yaml
+          env:
+            BUTTON: keyboard.next

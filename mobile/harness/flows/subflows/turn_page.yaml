@@ -1,0 +1,32 @@
+# Turns one page by tapping at POINT ("8%,50%" back, "92%,50%" on) and
+# leaves the new place in output.settledPlace. Start from a settled place in
+# output.settledPlace (subflows/settled_place.yaml). A stall on a CI
+# simulator can drop a tap, so it's tapped again while the place still
+# reads as it did before the turn. Before each retry it waits up to 30 s for
+# the place to move, as a turn queued behind a page still being laid out
+# lands late, so a retry is never a second turn. Not a flow of its own.
+appId: ${APP_ID}
+---
+- evalScript: ${output.beforeTurn = output.settledPlace}
+- evalScript: ${output.turnTries = 0}
+- repeat:
+    while:
+      true: ${output.turnTries === 0 || output.settledPlace === output.beforeTurn}
+    times: 3
+    commands:
+      - evalScript: ${output.turnTries = output.turnTries + 1}
+      - tapOn:
+          point: ${POINT}
+      # Ends as soon as the place reads differently. The place's text is
+      # matched as a pattern; the reader's, such as "Chapter One · 2 pages
+      # left in chapter · 11%", has nothing a pattern reads differently.
+      - extendedWaitUntil:
+          notVisible:
+            id: reader.progress
+            text: ${output.beforeTurn}
+          timeout: 30000
+          optional: true
+      - runFlow: settled_place.yaml
+- assertTrue:
+    condition: ${output.settledPlace !== output.beforeTurn}
+    label: The page turned

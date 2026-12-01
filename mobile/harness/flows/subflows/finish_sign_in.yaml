@@ -1,5 +1,6 @@
-# Waits until a sign-in submitted on the sign-in screen finishes, typing
-# every field again once if it failed. Not a flow of its own.
+# Waits until a sign-in submitted on the sign-in screen finishes, and if it
+# failed, types every field again and submits once more. Not a flow of its
+# own.
 appId: ${APP_ID}
 ---
 # Signed in once the sign-in screen goes. A CI runner short of CPU can take
@@ -12,23 +13,60 @@ appId: ${APP_ID}
 # A busy CI runner can drop typed characters. Some dropped show as an error:
 # the wrong username or password, or a server that can't be reached. A whole
 # field dropped leaves Sign In disabled and no error at all. Either way the
-# sign-in screen is still here, so every field is typed again, once. Any
-# other failure still fails the flow below.
+# sign-in screen is still here, so every field is typed again and submitted
+# once more. Any other failure still fails the flow below.
+#
+# Text can also land in the wrong field: typed into the password field, the
+# server's address would be submitted as the password. So nothing is
+# submitted until every field holds what was typed (the password field shows
+# a dot for each character) and the focus is on the password, typing them
+# all again, up to three times, until they do.
 - runFlow:
     when:
       visible:
         id: signin.server
     commands:
-      - tapOn:
-          id: signin.server
-      - eraseText
-      - inputText: ${SERVER}
-      - pressKey: Enter
-      - eraseText
-      - inputText: ${USERNAME}
-      - pressKey: Enter
-      - eraseText
-      - inputText: ${PASSWORD}
+      - evalScript: ${output.passwordDots = '\u2022'.repeat(PASSWORD.length)}
+      - evalScript: ${output.signInTyped = false}
+      - repeat:
+          while:
+            true: ${!output.signInTyped}
+          times: 3
+          commands:
+            - runFlow: type_sign_in.yaml
+            # Nested rather than three checks of their own, so a check
+            # passing costs no wait for the one before it to give up.
+            - runFlow:
+                when:
+                  visible:
+                    id: signin.server
+                    text: ${SERVER}
+                commands:
+                  - runFlow:
+                      when:
+                        visible:
+                          id: signin.username
+                          text: ${USERNAME}
+                      commands:
+                        - runFlow:
+                            when:
+                              visible:
+                                id: signin.password
+                                text: ${output.passwordDots}
+                            commands:
+                              # And the focus is on the password, where
+                              # Return submits rather than moving on.
+                              - runFlow:
+                                  when:
+                                    visible:
+                                      id: keyboard.next
+                                      enabled: false
+                                  commands:
+                                    - evalScript: ${output.signInTyped = true}
+      - assertTrue:
+          condition: ${output.signInTyped}
+          label: Every sign-in field holds what was typed
+      # Return on the password submits.
       - pressKey: Enter
       - extendedWaitUntil:
           notVisible:

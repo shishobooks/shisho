@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 )
@@ -47,5 +49,28 @@ func TestReadHistory_MissingDir(t *testing.T) {
 	}
 	if len(got) != 0 {
 		t.Errorf("expected empty history, got %v", got)
+	}
+}
+
+// go test reports the test it was in when it timed out with no result and
+// a zero time. That's not how long the test takes, so it isn't history.
+func TestReadHistory_SkipsTestsWithoutAResult(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	content := `<testsuites><testsuite name="pkg/slow">
+		<testcase name="TestDone" time="3.000"></testcase>
+		<testcase name="TestFailed" time="2.000"><failure message="Failed"></failure></testcase>
+		<testcase name="TestInterrupted" time="0.000"><error message="No test result found"></error></testcase>
+	</testsuite></testsuites>`
+	if err := os.WriteFile(filepath.Join(dir, "junit-0-1.xml"), []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ReadHistory(dir)
+	if err != nil {
+		t.Fatalf("ReadHistory: %v", err)
+	}
+	want := History{"pkg/slow": {"TestDone": 3, "TestFailed": 2}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("ReadHistory mismatch:\n got=%v\nwant=%v", got, want)
 	}
 }
