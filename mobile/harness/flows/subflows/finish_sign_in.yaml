@@ -19,8 +19,8 @@ appId: ${APP_ID}
 # Text can also land in the wrong field: typed into the password field, the
 # server's address would be submitted as the password. So nothing is
 # submitted until every field holds what was typed (the password field shows
-# a dot for each character), typing them all again, up to three times,
-# until they do.
+# a dot for each character) and the focus is on the password, typing them
+# all again, up to three times, until they do.
 - runFlow:
     when:
       visible:
@@ -54,12 +54,19 @@ appId: ${APP_ID}
                                 id: signin.password
                                 text: ${output.passwordDots}
                             commands:
-                              - evalScript: ${output.signInTyped = true}
+                              # And the focus is on the password, where
+                              # Return submits rather than moving on.
+                              - runFlow:
+                                  when:
+                                    visible:
+                                      id: keyboard.next
+                                      enabled: false
+                                  commands:
+                                    - evalScript: ${output.signInTyped = true}
       - assertTrue:
           condition: ${output.signInTyped}
           label: Every sign-in field holds what was typed
-      # type_sign_in.yaml leaves the focus on the password, where Return
-      # submits.
+      # Return on the password submits.
       - pressKey: Enter
       - extendedWaitUntil:
           notVisible:

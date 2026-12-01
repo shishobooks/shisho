@@ -61,6 +61,11 @@ func cmdMerge(_ context.Context, argv []string, stdout, stderr io.Writer) error 
 	if err := os.MkdirAll(*junitDir, 0o755); err != nil {
 		return err
 	}
+	// The history is in place before the files it replaces go, so a merge
+	// that fails leaves the cache as it was.
+	if err := writeHistory(filepath.Join(*junitDir, historyFile), merged); err != nil {
+		return err
+	}
 	entries, err := os.ReadDir(*junitDir)
 	if err != nil {
 		return err
@@ -72,9 +77,6 @@ func cmdMerge(_ context.Context, argv []string, stdout, stderr io.Writer) error 
 		if err := os.Remove(filepath.Join(*junitDir, e.Name())); err != nil {
 			return err
 		}
-	}
-	if err := writeHistory(filepath.Join(*junitDir, historyFile), merged); err != nil {
-		return err
 	}
 	fmt.Fprintf(stdout, "merged %d fresh test times into %s\n", updated, historyFile)
 	return nil
@@ -101,7 +103,6 @@ func writeHistory(path string, h History) error {
 		}
 		suites.TestSuites = append(suites.TestSuites, suite)
 	}
-	// Encoded whole first, so a failure never leaves half a cache.
 	var buf bytes.Buffer
 	buf.WriteString(xml.Header)
 	enc := xml.NewEncoder(&buf)
@@ -109,5 +110,16 @@ func writeHistory(path string, h History) error {
 	if err := enc.Encode(suites); err != nil {
 		return err
 	}
-	return os.WriteFile(path, buf.Bytes(), 0o600)
+	// Written beside it and renamed over it, so the old history stays whole
+	// until the new one is. The temporary name isn't .xml, which ReadHistory
+	// would read.
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, buf.Bytes(), 0o600); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
 }

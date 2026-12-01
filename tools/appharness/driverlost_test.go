@@ -270,3 +270,22 @@ func TestRunFlowsAgain_RunsNothingAgainFromAReportMissingAFlow(t *testing.T) {
 	require.Error(t, err)
 	assert.Len(t, f.calls, 1)
 }
+
+// A folder kept with -out holds an earlier run's Maestro output. A
+// screenshot timeout from then is no sign about this run's driver.
+func TestRunFlowsAgain_IgnoresAnEarlierRunsScreenshotTimeout(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	logDir := filepath.Join(dir, "maestro", ".maestro", "tests", "2026-11-27_010101")
+	require.NoError(t, os.MkdirAll(logDir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(logDir, "xctest_runner_2026-11-27_010101.log"), []byte(screenshotTimeoutMessage+"\n"), 0o600))
+	f := &fakeMaestro{reports: []string{
+		report([2]string{"/flows/lost.yaml", driverLostException}),
+		report([2]string{"/flows/lost.yaml", ""}),
+	}}
+
+	_, err := runWithFake(t, dir, []string{"/flows/lost.yaml"}, f)
+
+	require.Error(t, err)
+	assert.Len(t, f.calls, 1, "ran the flow the driver died in again on an earlier run's sign")
+}

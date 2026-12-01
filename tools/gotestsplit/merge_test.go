@@ -176,3 +176,27 @@ func TestCmdMerge_RequiresBothDirs(t *testing.T) {
 		}
 	}
 }
+
+// A merge that can't write the history leaves the cache as it was.
+func TestCmdMerge_KeepsTheCacheWhenItCantWriteTheHistory(t *testing.T) {
+	t.Parallel()
+	cache, fresh := t.TempDir(), t.TempDir()
+	writeFiles(t, cache, map[string]string{
+		"junit-0-1.xml": junitXML("pkg/a", map[string]float64{"TestA": 1}),
+	})
+	// Nothing can be written where a folder is.
+	if err := os.Mkdir(filepath.Join(cache, historyFile), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFiles(t, fresh, map[string]string{
+		"junit-0-1.xml": junitXML("pkg/a", map[string]float64{"TestA": 3}),
+	})
+
+	var stdout, stderr bytes.Buffer
+	if err := cmdMerge(context.Background(), []string{"-junit-dir=" + cache, "-fresh-dir=" + fresh}, &stdout, &stderr); err == nil {
+		t.Fatal("cmdMerge: want an error")
+	}
+	if _, err := os.Stat(filepath.Join(cache, "junit-0-1.xml")); err != nil {
+		t.Fatalf("the cached times are gone: %v", err)
+	}
+}

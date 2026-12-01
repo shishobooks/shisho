@@ -106,9 +106,10 @@ func runFlowsAgainIfDriverLost(out io.Writer, dir string, selected, flowArgs []s
 	againDebugDir, againReport := filepath.Join(dir, "maestro-again"), filepath.Join(dir, "maestro-again-report.xml")
 	notePath := filepath.Join(dir, driverLostNote)
 	// A folder kept with -out can hold an earlier run's, which would be read
-	// as this run's if Maestro failed before writing its own.
-	for _, path := range []string{report, againReport, notePath} {
-		if err := os.Remove(path); err != nil && !stderrors.Is(err, fs.ErrNotExist) {
+	// as this run's: its report if Maestro failed before writing its own, and
+	// its driver logs as a sign about this run's driver.
+	for _, path := range []string{debugDir, report, againDebugDir, againReport, notePath} {
+		if err := os.RemoveAll(path); err != nil {
 			return "", errors.WithStack(err)
 		}
 	}

@@ -13,7 +13,8 @@
 appId: ${APP_ID}
 ---
 # With no field focused, as after an error, there's no bar yet. The tap
-# needn't land on the server field, only bring the keyboard up.
+# needn't land on the server field, only bring the keyboard up. If it never
+# comes up, nothing is typed, and finish_sign_in.yaml tries again.
 - evalScript: ${output.keyboardUp = false}
 - repeat:
     while:
@@ -38,101 +39,107 @@ appId: ${APP_ID}
                 timeout: 30000
                 optional: true
 
-# The server.
-- runFlow:
-    file: focus_sign_in_end.yaml
-    env:
-      BUTTON: keyboard.previous
 - runFlow:
     when:
-      visible:
-        id: keyboard.previous
-        enabled: false
+      true: ${output.keyboardUp}
     commands:
-      - eraseText
-      - inputText: ${SERVER}
+      # The server.
+      - runFlow:
+          file: focus_sign_in_end.yaml
+          env:
+            BUTTON: keyboard.previous
+      - runFlow:
+          when:
+            visible:
+              id: keyboard.previous
+              enabled: false
+          commands:
+            - eraseText
+            - inputText: ${SERVER}
 
-# The password.
-- runFlow:
-    file: focus_sign_in_end.yaml
-    env:
-      BUTTON: keyboard.next
-- runFlow:
-    when:
-      visible:
-        id: keyboard.next
-        enabled: false
-    commands:
-      - eraseText
-      - inputText: ${PASSWORD}
-
-# The username, between them: one Previous from the password, or one Next
-# from the server if a late tap and its retry both landed. Each is tapped
-# only after the wait for the last one to land, so the two can't keep
-# undoing each other.
-- evalScript: ${output.atUsername = false}
-- repeat:
-    while:
-      true: ${!output.atUsername}
-    times: 3
-    commands:
+      # The password.
+      - runFlow:
+          file: focus_sign_in_end.yaml
+          env:
+            BUTTON: keyboard.next
       - runFlow:
           when:
             visible:
               id: keyboard.next
               enabled: false
           commands:
-            - tapOn:
-                id: keyboard.previous
-      - runFlow:
-          when:
-            visible:
-              id: keyboard.previous
-              enabled: false
-          commands:
-            - tapOn:
-                id: keyboard.next
-      - extendedWaitUntil:
-          notVisible:
-            id: keyboard.next
-            enabled: false
-          timeout: 30000
-          optional: true
-      - extendedWaitUntil:
-          notVisible:
-            id: keyboard.previous
-            enabled: false
-          timeout: 30000
-          optional: true
-      # Nested, as there's no "and": the bar is up and neither end of it
-      # is disabled.
-      - runFlow:
-          when:
-            visible:
-              id: keyboard.previous
+            - eraseText
+            - inputText: ${PASSWORD}
+
+      # The username, between them: one Previous from the password, or one Next
+      # from the server if a late tap and its retry both landed. Each is tapped
+      # only after the wait for the last one to land, so the two can't keep
+      # undoing each other.
+      - evalScript: ${output.atUsername = false}
+      - repeat:
+          while:
+            true: ${!output.atUsername}
+          times: 3
           commands:
             - runFlow:
                 when:
-                  notVisible:
+                  visible:
+                    id: keyboard.next
+                    enabled: false
+                commands:
+                  - tapOn:
+                      id: keyboard.previous
+                      optional: true
+            - runFlow:
+                when:
+                  visible:
                     id: keyboard.previous
                     enabled: false
+                commands:
+                  - tapOn:
+                      id: keyboard.next
+                      optional: true
+            - extendedWaitUntil:
+                notVisible:
+                  id: keyboard.next
+                  enabled: false
+                timeout: 30000
+                optional: true
+            - extendedWaitUntil:
+                notVisible:
+                  id: keyboard.previous
+                  enabled: false
+                timeout: 30000
+                optional: true
+            # Nested, as there's no "and": the bar is up and neither end of it
+            # is disabled.
+            - runFlow:
+                when:
+                  visible:
+                    id: keyboard.previous
                 commands:
                   - runFlow:
                       when:
                         notVisible:
-                          id: keyboard.next
+                          id: keyboard.previous
                           enabled: false
                       commands:
-                        - evalScript: ${output.atUsername = true}
-- runFlow:
-    when:
-      true: ${output.atUsername}
-    commands:
-      - eraseText
-      - inputText: ${USERNAME}
+                        - runFlow:
+                            when:
+                              notVisible:
+                                id: keyboard.next
+                                enabled: false
+                            commands:
+                              - evalScript: ${output.atUsername = true}
+      - runFlow:
+          when:
+            true: ${output.atUsername}
+          commands:
+            - eraseText
+            - inputText: ${USERNAME}
 
-# Back to the password, where Return submits.
-- runFlow:
-    file: focus_sign_in_end.yaml
-    env:
-      BUTTON: keyboard.next
+      # Back to the password, where Return submits.
+      - runFlow:
+          file: focus_sign_in_end.yaml
+          env:
+            BUTTON: keyboard.next

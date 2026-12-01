@@ -12,10 +12,14 @@ appId: ${APP_ID}
       true: ${!output.atEnd}
     times: 4
     commands:
+      # Optional, so a bar that goes, as a stall can make it, ends the
+      # loop rather than the flow, and finish_sign_in.yaml tries again.
       - tapOn:
           id: ${BUTTON}
+          optional: true
       - tapOn:
           id: ${BUTTON}
+          optional: true
       - extendedWaitUntil:
           visible:
             id: ${BUTTON}
