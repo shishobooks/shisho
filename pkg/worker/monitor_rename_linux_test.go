@@ -16,7 +16,22 @@ import (
 // folder's MOVE_SELF.
 func TestMonitor_RenamedDirectoryStaysWatched(t *testing.T) {
 	t.Parallel()
+	for _, tc := range []struct {
+		name        string
+		libraryPath bool
+	}{
+		{name: "book folder"},
+		// A library path nested in another library renames the same way.
+		{name: "nested library path", libraryPath: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			testRenamedDirectoryStaysWatched(t, tc.libraryPath)
+		})
+	}
+}
 
+func testRenamedDirectoryStaysWatched(t *testing.T, libraryPath bool) {
 	root := t.TempDir()
 	oldDir := filepath.Join(root, "Title [B000000000]")
 	newDir := filepath.Join(root, "[Author] Title")
@@ -25,6 +40,9 @@ func TestMonitor_RenamedDirectoryStaysWatched(t *testing.T) {
 	m := newTestMonitor(t)
 	m.delay = time.Hour // the queued events must never reach processPendingEvents
 	m.pathToLibrary[root] = 1
+	if libraryPath {
+		m.pathToLibrary[oldDir] = 2
+	}
 	defer func() {
 		m.mu.Lock()
 		if m.timer != nil {

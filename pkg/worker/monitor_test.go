@@ -980,13 +980,19 @@ func TestMonitor_UnwatchDir(t *testing.T) {
 		assert.False(t, w.registered[extras])
 	})
 
-	t.Run("keeps library paths and what is under them", func(t *testing.T) {
+	t.Run("keeps a library path whose parent is not watched", func(t *testing.T) {
 		t.Parallel()
 		m, w, root, sub1, extras, sub2 := setup(t)
-		m.pathToLibrary[sub1] = 1
 		m.unwatchDir(w, root)
-		m.unwatchDir(w, sub1)
 		assert.Equal(t, []bool{true, true, true, true}, watched(w, root, sub1, extras, sub2))
+	})
+
+	t.Run("drops a library path nested in a watched directory", func(t *testing.T) {
+		t.Parallel()
+		m, w, root, sub1, extras, sub2 := setup(t)
+		m.pathToLibrary[sub1] = 2
+		m.unwatchDir(w, sub1)
+		assert.Equal(t, []bool{true, false, false, true}, watched(w, root, sub1, extras, sub2))
 	})
 
 	t.Run("ignores paths it never watched", func(t *testing.T) {
@@ -1025,4 +1031,30 @@ func TestMonitor_HandleEvent_UnwatchesDirectoryNamedLikeABook(t *testing.T) {
 	m.handleEvent(watcher, fsnotify.Event{Name: dir, Op: fsnotify.Rename})
 
 	assert.Equal(t, []string{root}, watcher.WatchList())
+}
+
+// A library path can be a symlink inside another library. When a directory
+// above it reappears, the link is followed again as setupWatches follows it.
+func TestMonitor_WatchCreatedDir_FollowsLibraryPathSymlinks(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	target := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(target, "extras"), 0755))
+	group := filepath.Join(root, "group")
+	require.NoError(t, os.MkdirAll(group, 0755))
+	link := filepath.Join(group, "link")
+	require.NoError(t, os.Symlink(target, link))
+
+	m := newTestMonitor(t)
+	m.pathToLibrary[root] = 1
+	m.pathToLibrary[link] = 2
+	w := newFakeDirWatcher()
+
+	_, err := m.watchCreatedDir(w, group)
+	require.NoError(t, err)
+
+	assert.True(t, w.registered[group])
+	assert.True(t, w.registered[link])
+	assert.True(t, w.registered[filepath.Join(link, "extras")])
 }

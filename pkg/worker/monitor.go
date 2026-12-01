@@ -333,26 +333,55 @@ func (m *Monitor) addDirWatch(watcher dirWatcher, dir string) bool {
 // the renamed directory's own watch before sending the event, which is why
 // this goes by watchedDirs rather than by whether Remove succeeds.
 //
-// Library paths keep their watches: a library path can be a symlink, which
-// the Create's re-add (watchRecursive) does not follow.
+// A library path whose parent is not watched keeps its watches: nothing would
+// send the Create that re-adds them, as when a library's own folder is renamed
+// and renamed back.
 func (m *Monitor) unwatchDir(watcher dirWatcher, dir string) {
 	if _, ok := m.watchedDirs[dir]; !ok {
 		return
 	}
 	if _, isLibraryPath := m.pathToLibrary[dir]; isLibraryPath {
-		return
+		if _, parentWatched := m.watchedDirs[filepath.Dir(dir)]; !parentWatched {
+			return
+		}
 	}
 	prefix := dir + string(filepath.Separator)
 	for watched := range m.watchedDirs {
-		if watched != dir && !strings.HasPrefix(watched, prefix) {
-			continue
+		if watched == dir || strings.HasPrefix(watched, prefix) {
+			_ = watcher.Remove(watched)
+			delete(m.watchedDirs, watched)
 		}
-		if _, isLibraryPath := m.pathToLibrary[watched]; isLibraryPath {
-			continue
-		}
-		_ = watcher.Remove(watched)
-		delete(m.watchedDirs, watched)
 	}
+}
+
+// watchCreatedDir adds watches on a directory that appeared and everything
+// under it. watchRecursive does not follow symlinks, but a library path can be
+// one, so library paths under dir that are symlinks are re-added the way
+// setupWatches adds them. Returns the number of directories added.
+func (m *Monitor) watchCreatedDir(watcher dirWatcher, dir string) (int, error) {
+	count, err := m.watchRecursive(watcher, dir)
+	if err != nil {
+		return count, err
+	}
+	prefix := dir + string(filepath.Separator)
+	for libraryPath := range m.pathToLibrary {
+		if libraryPath != dir && !strings.HasPrefix(libraryPath, prefix) {
+			continue
+		}
+		if info, statErr := os.Lstat(libraryPath); statErr != nil || info.Mode()&os.ModeSymlink == 0 {
+			continue
+		}
+		n, watchErr := m.watchLibraryPath(watcher, libraryPath)
+		if watchErr != nil {
+			m.log.Warn("failed to watch library path", logger.Data{
+				"path":  libraryPath,
+				"error": watchErr.Error(),
+			})
+			continue
+		}
+		count += n
+	}
+	return count, nil
 }
 
 // findLibraryID returns the library ID for a file path by checking which
@@ -464,7 +493,7 @@ func (m *Monitor) handleEvent(watcher *fsnotify.Watcher, event fsnotify.Event) {
 	// before the watch is added during bulk copies, so we won't get events for them.
 	if event.Has(fsnotify.Create) {
 		if info, err := os.Stat(path); err == nil && info.IsDir() {
-			n, watchErr := m.watchRecursive(watcher, path)
+			n, watchErr := m.watchCreatedDir(watcher, path)
 			if watchErr != nil {
 				m.log.Warn("failed to watch new directory", logger.Data{
 					"path":  path,
