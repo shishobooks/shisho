@@ -35,26 +35,24 @@ type junitProperty struct {
 // -run, rather than the whole package.
 const chunkProperty = "gotestsplit.chunk"
 
-// chunkedPackages returns the packages the JUnit file at path marks as run
-// in a chunk.
-func chunkedPackages(path string) (map[string]bool, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	var ts junitTestSuites
-	if err := xml.Unmarshal(data, &ts); err != nil {
-		return nil, err
-	}
-	chunked := map[string]bool{}
-	for _, suite := range ts.TestSuites {
-		for _, p := range suite.Properties {
-			if p.Name == chunkProperty && p.Value == "true" {
-				chunked[suite.Name] = true
-			}
+// chunkScale is how many times longer a test runs in its whole package
+// than in a chunk of it. A chunk runs on its own after the shard's whole
+// packages, while a whole package shares the runner with the rest of them,
+// so its tests time faster: pkg/migrations summed about 480 s in chunks and
+// 1,200 s or more whole. History holds whole-run times, which the planner's
+// cap is set against, so ReadHistory counts a chunk's times this much
+// longer. Taken as they are, a split package would fall back under the cap
+// and run whole and slow again the next time, back and forth.
+const chunkScale = 2.5
+
+// chunked says whether suite was timed in a chunk (chunkProperty).
+func (suite junitTestSuite) chunked() bool {
+	for _, p := range suite.Properties {
+		if p.Name == chunkProperty && p.Value == "true" {
+			return true
 		}
 	}
-	return chunked, nil
+	return false
 }
 
 type junitTestCase struct {
@@ -69,7 +67,7 @@ type junitTestCase struct {
 // ReadHistory walks dir for *.xml files, parses them as JUnit XML, and returns
 // a merged History. Subtests (Test/Subtest) are skipped, since only top-level
 // tests can be targeted with `go test -run`, and so are tests without a
-// result.
+// result. A chunk's times count chunkScale times longer.
 //
 // Files are processed in lexical order; later files override earlier values
 // for the same (pkg, test). A missing dir returns an empty History (no error).
@@ -123,6 +121,10 @@ func mergeFile(h History, path string) error {
 			pkg = map[string]float64{}
 			h[suite.Name] = pkg
 		}
+		scale := 1.0
+		if suite.chunked() {
+			scale = chunkScale
+		}
 		for _, tc := range suite.TestCases {
 			if strings.Contains(tc.Name, "/") {
 				continue // subtest, skip
@@ -130,7 +132,7 @@ func mergeFile(h History, path string) error {
 			if tc.Error != nil {
 				continue // no result, so no time to learn from
 			}
-			pkg[tc.Name] = tc.Time
+			pkg[tc.Name] = tc.Time * scale
 		}
 	}
 	return nil

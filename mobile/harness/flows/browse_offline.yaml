@@ -47,10 +47,9 @@ name: Browse Books offline
 
 # Search finds a person in the device's own index, and their page lists
 # their Books. Choosing the Library's tab again goes back to its top.
-# Opening search brings up the keyboard, which on a fresh CI simulator can
-# stall the first screen read for most of half a minute, longer than a tap
-# waits for the field. So it's waited for, and the button tapped again only
-# while search hasn't opened, as a stall can drop that tap too.
+# A stall can hold up the screen read after search opens for longer than a
+# tap waits for the field, and can drop the tap that opens it. So search is
+# waited for, and the button tapped again only while it hasn't opened.
 - evalScript: ${output.searchShown = false}
 - repeat:
     while:

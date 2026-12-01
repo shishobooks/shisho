@@ -9,6 +9,9 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/jstemmer/go-junit-report/v2/gtr"
 )
 
 // junitXML returns a JUnit file with one suite, pkg, holding cases, each a
@@ -201,54 +204,35 @@ func TestCmdMerge_KeepsTheCacheWhenItCantWriteTheHistory(t *testing.T) {
 	}
 }
 
-// junitChunkXML is junitXML for a package run as a chunk, with `-run`, as
-// run marks it.
-func junitChunkXML(pkg string, cases map[string]float64) string {
-	return strings.Replace(junitXML(pkg, cases), "\t<testsuite name="+fmt.Sprintf("%q", pkg)+">\n",
-		"\t<testsuite name="+fmt.Sprintf("%q", pkg)+">\n\t\t<properties><property name=\""+chunkProperty+"\" value=\"true\"></property></properties>\n", 1)
+// writeChunk writes a JUnit file to dir as run does for a package it ran in
+// a chunk, with -run: each case a test and its seconds.
+func writeChunk(t *testing.T, dir, name, pkg string, cases map[string]float64) {
+	t.Helper()
+	var tests []gtr.Test
+	for test, seconds := range cases {
+		tests = append(tests, gtr.Test{Name: test, Result: gtr.Pass, Duration: time.Duration(seconds * float64(time.Second))})
+	}
+	report := gtr.Report{Packages: []gtr.Package{{Name: pkg, Tests: tests}}}
+	if err := writeJUnit(filepath.Join(dir, name), report, true); err != nil {
+		t.Fatal(err)
+	}
 }
 
-// Tests run in a chunk share the runner with less than they do in the
-// whole package, so they time faster. Taken as they are, they'd shrink a
-// package the planner split back under the cap, and it would run whole and
-// slow again the next time, back and forth. So a chunk's time lowers a
-// test's by at most chunkDecay a run, and raises it as much as it likes.
-func TestCmdMerge_ChunkTimesLowerTheHistoryOnlySlowly(t *testing.T) {
+// History holds whole-run times, so a chunk's count chunkScale times longer
+// (its comment says why).
+func TestCmdMerge_CountsAChunksTimesAsAWholeRunsWould(t *testing.T) {
 	t.Parallel()
 	cache, fresh := t.TempDir(), t.TempDir()
 	writeFiles(t, cache, map[string]string{
-		historyFile: junitXML("pkg/migrations", map[string]float64{"TestSlower": 40, "TestFaster": 5}),
+		historyFile: junitXML("pkg/migrations", map[string]float64{"TestA": 40}),
 	})
-	writeFiles(t, fresh, map[string]string{
-		"junit-0-2.xml": junitChunkXML("pkg/migrations", map[string]float64{"TestSlower": 12, "TestFaster": 9, "TestNew": 3}),
-	})
+	writeChunk(t, fresh, "junit-0-2.xml", "pkg/migrations", map[string]float64{"TestA": 12, "TestNew": 2})
 
 	merge(t, cache, fresh)
 
-	want := History{"pkg/migrations": {"TestSlower": 36, "TestFaster": 9, "TestNew": 3}}
+	want := History{"pkg/migrations": {"TestA": 12 * chunkScale, "TestNew": 2 * chunkScale}}
 	if got := readHistory(t, cache); !reflect.DeepEqual(got, want) {
 		t.Fatalf("history after merge:\n got=%v\nwant=%v", got, want)
-	}
-}
-
-// One slow run doesn't stick to a package that stays split: run after run
-// of faster chunks bring its time down to them.
-func TestCmdMerge_ChunkTimesWearDownAnOldSlowTime(t *testing.T) {
-	t.Parallel()
-	cache, fresh := t.TempDir(), t.TempDir()
-	writeFiles(t, cache, map[string]string{
-		historyFile: junitXML("pkg/worker", map[string]float64{"TestA": 100}),
-	})
-	writeFiles(t, fresh, map[string]string{
-		"junit-0-2.xml": junitChunkXML("pkg/worker", map[string]float64{"TestA": 10}),
-	})
-
-	for range 30 {
-		merge(t, cache, fresh)
-	}
-
-	if got := readHistory(t, cache)["pkg/worker"]["TestA"]; got != 10 {
-		t.Fatalf("TestA after 30 runs = %v, want the chunks' 10", got)
 	}
 }
 

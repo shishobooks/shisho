@@ -46,7 +46,10 @@ var errSimulatorBusy = errors.New("the simulator is in use")
 // runSimulator is the booted simulator a run uses, its UDID in UDID. Release
 // it when the run ends.
 type runSimulator struct {
-	UDID    string
+	UDID string
+	// cloned says the simulator was cloned from the base for this run, so
+	// it has never run a flow.
+	cloned  bool
 	release func()
 }
 
@@ -94,7 +97,7 @@ func simulatorForRun(ctx context.Context, root, purpose, bundleID string) (*runS
 	if err != nil {
 		return nil, err
 	}
-	return &runSimulator{UDID: clone.UDID, release: clone.Remove}, nil
+	return &runSimulator{UDID: clone.UDID, cloned: true, release: clone.Remove}, nil
 }
 
 // worktreeSimulatorState is what the harness keeps of a worktree's
@@ -265,47 +268,49 @@ func worktreeSimulator(ctx context.Context, root, purpose, bundleID string) (*ru
 	}
 	// Each attempt has its own deadline, so a simctl command that hangs
 	// leaves time for the replacement.
-	attempt := func(replace bool) (string, error) {
+	attempt := func(replace bool) (string, bool, error) {
 		attemptCtx, cancel := context.WithTimeout(ctx, readyTimeout)
 		defer cancel()
 		return readyWorktreeSimulator(attemptCtx, paths, root, base, bundleID, replace)
 	}
-	udid, err := attempt(false)
+	udid, cloned, err := attempt(false)
 	if err != nil && ctx.Err() == nil {
 		fmt.Fprintf(logOut(ctx), "appharness: this worktree's simulator failed (%v); replacing it\n", err)
-		udid, err = attempt(true)
+		udid, cloned, err = attempt(true)
 	}
 	if err != nil {
 		return nil, err
 	}
 	held = true
-	return &runSimulator{UDID: udid, release: func() { unlockFile(lock) }}, nil
+	return &runSimulator{UDID: udid, cloned: cloned, release: func() { unlockFile(lock) }}, nil
 }
 
 // readyWorktreeSimulator boots and resets the simulator paths names, first
 // cloning base for it when there's none yet, it's from another base, or
-// replace says to.
-func readyWorktreeSimulator(ctx context.Context, paths worktreeSimulatorFiles, root, base, bundleID string, replace bool) (string, error) {
+// replace says to, and says whether it cloned it.
+func readyWorktreeSimulator(ctx context.Context, paths worktreeSimulatorFiles, root, base, bundleID string, replace bool) (string, bool, error) {
 	state := readSimulatorState(paths.state)
 	devices, err := listDevices(ctx)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	device, exists := devices[state.UDID]
+	cloned := false
 	if replace || !exists || !device.IsAvailable || state.Base != base {
 		if exists {
 			removeSimulator(state.UDID)
 		}
-		cloned, udid, err := cloneBase(ctx, paths.name)
+		clonedBase, udid, err := cloneBase(ctx, paths.name)
 		if err != nil {
-			return "", err
+			return "", false, err
 		}
-		state = worktreeSimulatorState{UDID: udid, Base: cloned, Root: root}
+		state = worktreeSimulatorState{UDID: udid, Base: clonedBase, Root: root}
 		if err := writeSimulatorState(paths.state, state); err != nil {
 			removeSimulator(udid)
-			return "", err
+			return "", false, err
 		}
 		device = simctlDevice{UDID: udid, State: "Shutdown"}
+		cloned = true
 	}
 	// Its last use, for pruneWorktreeSimulators.
 	now := time.Now()
@@ -313,13 +318,13 @@ func readyWorktreeSimulator(ctx context.Context, paths worktreeSimulatorFiles, r
 	if device.State != "Booted" {
 		fmt.Fprintln(logOut(ctx), "appharness: booting this worktree's simulator, which stays booted for later runs")
 		if _, err := simctl(ctx, "boot", state.UDID); err != nil {
-			return "", err
+			return "", false, err
 		}
 	}
 	if err := waitForQuietBoot(ctx, state.UDID); err != nil {
-		return "", err
+		return "", false, err
 	}
-	return state.UDID, resetSimulator(ctx, state.UDID, bundleID)
+	return state.UDID, cloned, resetSimulator(ctx, state.UDID, bundleID)
 }
 
 // resetSimulator removes the app and its data, and empties the Keychain,

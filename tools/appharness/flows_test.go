@@ -321,16 +321,19 @@ func TestReleaseCheckFlows_RefusesAnEmptyCheck(t *testing.T) {
 	require.NoError(t, releaseCheckHasFlows(dir, flowSelection{releaseTag: "v0.10.0", everyFlow: true}))
 }
 
-// The harness runs the keyboard warm-up before the flows on CI, where a
-// failure in it would fail the run though no flow failed.
-func TestTheKeyboardWarmUpNeverFails(t *testing.T) {
+// A simulator cloned for the run opens the keyboard once before the flows,
+// from the flows folder; one that's run flows before goes straight to them.
+func TestWarmUpKeyboard_RunsFirstOnAClonedSimulator(t *testing.T) {
 	t.Parallel()
-	for _, command := range flowCommands(t, filepath.Join(flowsDir, warmUpFlow)) {
-		name, args := commandName(command)
-		if name == "runFlow" && argument(args, "when") != nil {
-			continue // its commands are checked on their own
-		}
-		optional := argument(args, "optional")
-		assert.True(t, optional != nil && optional.Value == "true", "%s in %s isn't optional", name, warmUpFlow)
-	}
+	flows, err := filepath.Abs(flowsDir)
+	require.NoError(t, err)
+	paths := []string{filepath.Join(flows, "a.yaml"), filepath.Join(flows, "b.yaml")}
+
+	args, warmUp := warmUpKeyboard(flows, paths, []string{flows}, true)
+	assert.Equal(t, filepath.Join(flows, warmUpFlow), warmUp)
+	assert.Equal(t, append([]string{warmUp}, paths...), args)
+
+	args, warmUp = warmUpKeyboard(flows, paths, []string{flows}, false)
+	assert.Empty(t, warmUp)
+	assert.Equal(t, []string{flows}, args)
 }
