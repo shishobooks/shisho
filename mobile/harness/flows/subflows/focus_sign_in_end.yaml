@@ -1,0 +1,31 @@
+# Moves the sign-in screen's focus to its first field (the server), with
+# BUTTON keyboard.previous, or its last (the password), with keyboard.next,
+# using the keyboard bar (type_sign_in.yaml says why). The button is
+# disabled on the field it ends at and does nothing there, so it's tapped
+# until it's disabled: a dropped tap is tapped again, and an extra one can't
+# overshoot. Not a flow of its own.
+appId: ${APP_ID}
+---
+- evalScript: ${output.atEnd = false}
+- repeat:
+    while:
+      true: ${!output.atEnd}
+    times: 4
+    commands:
+      - tapOn:
+          id: ${BUTTON}
+      - tapOn:
+          id: ${BUTTON}
+      - extendedWaitUntil:
+          visible:
+            id: ${BUTTON}
+            enabled: false
+          timeout: 30000
+          optional: true
+      - runFlow:
+          when:
+            visible:
+              id: ${BUTTON}
+              enabled: false
+          commands:
+            - evalScript: ${output.atEnd = true}

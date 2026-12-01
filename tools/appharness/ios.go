@@ -245,13 +245,13 @@ func runFlows(ctx context.Context, r flowRun) error {
 			"-e", "CONTROL=" + control.URL,
 		}, offers...),
 	}
-	report := filepath.Join(dir, "maestro-report.xml")
-	err = maestro.run(ctx, filepath.Join(dir, "maestro"), report, flowArgs)
-	if err != nil {
-		// In a folder and report of its own, keeping the first run's.
-		err = runAgainIfDriverLost(r.stderr, filepath.Join(dir, driverLostNote), err, report, func(flows []string) error {
-			return maestro.run(ctx, filepath.Join(dir, "maestro-again"), filepath.Join(dir, "maestro-again-report.xml"), flows)
-		})
+	ranAgain, err := runFlowsAgainIfDriverLost(r.stderr, dir, flowPaths, flowArgs, func(debugDir, report string, flows []string) error {
+		return maestro.run(ctx, debugDir, report, flows)
+	})
+	// Said again last, where it isn't lost in the flows' output, as when a
+	// signoff passes only because flows ran again.
+	if ranAgain != "" {
+		defer fmt.Fprintln(r.stderr, "appharness:", ranAgain)
 	}
 	if err != nil {
 		if !keep {

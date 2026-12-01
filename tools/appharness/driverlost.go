@@ -1,43 +1,53 @@
 package main
 
 import (
+	"bytes"
 	"encoding/xml"
 	stderrors "errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/pkg/errors"
 )
 
 // driverLostException starts the failure Maestro reports for a flow it lost
-// its driver on the simulator during. On GitHub's runners the simulator can
-// stall long enough that XCTest times out the driver (a screenshot or view
-// hierarchy request that never answers), and Maestro never reconnects to the
-// one XCTest starts again: the flow it was in, and every flow after it in
-// the run, fail at once with this. Those flows didn't fail; they didn't run.
+// its driver on the simulator during. Once XCTest times out a request to the
+// driver, Maestro never reconnects to the one XCTest starts again: the flow
+// it was in, and every flow after it in the run, fail at once with this.
 const driverLostException = "maestro.DeviceUnreachableException"
 
+// screenshotTimeoutMessage is how XCTest says, in the driver's log, that it
+// timed out taking a screenshot. On GitHub's runners a stalled simulator
+// does this and takes the driver down with it. A screenshot never waits on
+// the app, so it's the sign the simulator, not the app, lost the driver: a
+// hung app would time out a view hierarchy request instead.
+const screenshotTimeoutMessage = "Failed to get screenshot: Timed out while requesting screenshot"
+
 // driverLostNote is the file in a run's folder that says which flows ran
-// again because Maestro lost its driver, when any did.
+// again because Maestro lost its driver, when any did. CI turns it into a
+// warning on the run (.github/workflows/ios.yml says why the harness can't).
 const driverLostNote = "driver-lost.txt"
 
-// flowFailure is one flow that failed in a Maestro run, from its JUnit
-// report.
-type flowFailure struct {
-	name, file, message string
+// flowOutcome is one flow in a Maestro run, from its JUnit report.
+type flowOutcome struct {
+	name, file string
+	failed     bool
+	message    string
 }
 
 // driverLost says whether the flow failed only because Maestro lost its
 // driver, rather than on its own.
-func (f flowFailure) driverLost() bool {
-	return strings.HasPrefix(strings.TrimSpace(f.message), driverLostException)
+func (f flowOutcome) driverLost() bool {
+	return f.failed && strings.HasPrefix(strings.TrimSpace(f.message), driverLostException)
 }
 
-// readFlowFailures reads the flows that failed from the JUnit report Maestro
-// wrote at path (`--format JUNIT`).
-func readFlowFailures(path string) ([]flowFailure, error) {
+// readFlowReport reads every flow in the JUnit report Maestro wrote at path
+// (`--format JUNIT`), in the order they ran.
+func readFlowReport(path string) ([]flowOutcome, error) {
 	data, err := os.ReadFile(path) //nolint:gosec // The run's own report.
 	if err != nil {
 		return nil, errors.WithStack(err)
@@ -55,75 +65,136 @@ func readFlowFailures(path string) ([]flowFailure, error) {
 	if err := xml.Unmarshal(data, &report); err != nil {
 		return nil, errors.Wrapf(err, "read %s", path)
 	}
-	var failures []flowFailure
+	var flows []flowOutcome
 	for _, suite := range report.Suites {
 		for _, c := range suite.Cases {
+			flow := flowOutcome{name: c.Name, file: c.File}
 			message := c.Failure
 			if message == nil {
 				message = c.Error
 			}
-			if message == nil {
-				continue
+			if message != nil {
+				flow.failed, flow.message = true, *message
 			}
-			failures = append(failures, flowFailure{name: c.Name, file: c.File, message: *message})
+			flows = append(flows, flow)
 		}
 	}
-	return failures, nil
+	return flows, nil
 }
 
-// splitDriverLost returns the files of the flows that failed because Maestro
-// lost its driver, and the names of those that failed on their own.
-func splitDriverLost(failures []flowFailure) (lost, own []string) {
-	for _, f := range failures {
-		if f.driverLost() {
-			lost = append(lost, f.file)
-		} else {
-			own = append(own, f.name)
+// maestroRunner runs flows (a folder, or flow files), keeping Maestro's
+// debug output in debugDir and its JUnit report at report.
+type maestroRunner func(debugDir, report string, flows []string) error
+
+// runFlowsAgainIfDriverLost runs flowArgs, the flows in selected, through
+// run with its output in dir. When Maestro loses its driver on the
+// simulator, the flows that failed only because of it run once more, in a
+// Maestro run, folder, and report of their own, and the run passes if they
+// and every other flow do. A flow that failed on its own never runs again,
+// so a run with one still fails whatever the rerun does. The flow the
+// driver died in runs again only when the driver's log shows the simulator
+// was at fault (screenshotTimeoutMessage); otherwise the driver may have
+// died waiting on a hung app, so that flow stays failed, and only the flows
+// after it, which inherited the dead driver, run again. Nothing runs again
+// without a report from this run that accounts for every flow in selected.
+//
+// note says which flows ran again, or is "" when none did; it's printed to
+// out and written to driverLostNote in dir, so a lost driver that keeps
+// coming back is seen rather than passed over.
+func runFlowsAgainIfDriverLost(out io.Writer, dir string, selected, flowArgs []string, run maestroRunner) (note string, err error) {
+	debugDir, report := filepath.Join(dir, "maestro"), filepath.Join(dir, "maestro-report.xml")
+	againDebugDir, againReport := filepath.Join(dir, "maestro-again"), filepath.Join(dir, "maestro-again-report.xml")
+	notePath := filepath.Join(dir, driverLostNote)
+	// A folder kept with -out can hold an earlier run's, which would be read
+	// as this run's if Maestro failed before writing its own.
+	for _, path := range []string{report, againReport, notePath} {
+		if err := os.Remove(path); err != nil && !stderrors.Is(err, fs.ErrNotExist) {
+			return "", errors.WithStack(err)
 		}
 	}
-	return lost, own
-}
 
-// runAgainIfDriverLost decides a Maestro run that failed with runErr, from
-// the JUnit report it wrote at report. The flows that failed only because
-// Maestro lost its driver run once more, through again, in a Maestro run of
-// their own; a flow that failed on its own never does, so a run with one
-// still fails whatever the rerun does. Without a report the run can't tell
-// why its flows failed, so runErr stands and nothing runs again. What runs
-// again is said in out, and written to the file notePath, when set, which
-// CI turns into a warning on the run (.github/workflows/ios.yml), so a lost
-// driver that keeps coming back, as an app hang that XCTest times out would,
-// is seen rather than passed over. The harness can't print the warning
-// itself: mise puts the task's name in front of each line it prints, and
-// GitHub only reads a workflow command at the start of a line.
-func runAgainIfDriverLost(out io.Writer, notePath string, runErr error, report string, again func(flows []string) error) error {
-	failures, err := readFlowFailures(report)
-	if err != nil {
-		return runErr
+	runErr := run(debugDir, report, flowArgs)
+	if runErr == nil {
+		return "", nil
 	}
-	lost, own := splitDriverLost(failures)
+	flows, err := readFlowReport(report)
+	if err != nil || !accountsFor(flows, selected) {
+		return "", runErr
+	}
+	var lost []flowOutcome
+	var own []string
+	for _, flow := range flows {
+		switch {
+		case flow.driverLost():
+			lost = append(lost, flow)
+		case flow.failed:
+			own = append(own, flow.name)
+		}
+	}
 	if len(lost) == 0 {
-		return runErr
+		return "", runErr
 	}
-	var names []string
-	for _, f := range failures {
-		if f.driverLost() {
-			names = append(names, f.name)
-		}
-	}
-	note := fmt.Sprintf("Maestro lost its driver on the simulator, so %d flows that never finished run again, once: %s", len(lost), strings.Join(names, ", "))
-	fmt.Fprintln(out, "appharness:", note)
-	if notePath != "" {
-		if err := os.WriteFile(notePath, []byte(note+"\n"), 0o600); err != nil {
-			fmt.Fprintln(out, "appharness: couldn't write", notePath+":", err)
-		}
-	}
+
 	var result error
 	if len(own) > 0 {
 		result = errors.Errorf("failed on their own, so not run again: %s", strings.Join(own, ", "))
 	}
-	if err := again(lost); err != nil {
+	again := lost
+	if !simulatorLostDriver(debugDir) {
+		result = stderrors.Join(result, errors.Errorf(
+			"%s: Maestro lost its driver during it, with no sign the simulator was at fault, such as a screenshot XCTest timed out, so it may have waited on a hung app and doesn't run again",
+			lost[0].name))
+		again = lost[1:]
+	}
+	if len(again) == 0 {
+		return "", result
+	}
+
+	names, files := make([]string, len(again)), make([]string, len(again))
+	for i, flow := range again {
+		names[i], files[i] = flow.name, flow.file
+	}
+	note = fmt.Sprintf("Maestro lost its driver on the simulator, so %d flows that never finished ran again, once: %s", len(again), strings.Join(names, ", "))
+	fmt.Fprintln(out, "appharness:", note)
+	if err := os.WriteFile(notePath, []byte(note+"\n"), 0o600); err != nil {
+		fmt.Fprintln(out, "appharness: couldn't write", notePath+":", err)
+	}
+	if err := run(againDebugDir, againReport, files); err != nil {
 		result = stderrors.Join(result, errors.Wrap(err, "running again the flows Maestro lost its driver during"))
 	}
-	return result
+	return note, result
+}
+
+// accountsFor says whether flows, from a report, include every flow file in
+// selected.
+func accountsFor(flows []flowOutcome, selected []string) bool {
+	reported := make(map[string]bool, len(flows))
+	for _, flow := range flows {
+		if path, err := filepath.Abs(flow.file); err == nil {
+			reported[path] = true
+		}
+	}
+	for _, path := range selected {
+		if abs, err := filepath.Abs(path); err != nil || !reported[abs] {
+			return false
+		}
+	}
+	return true
+}
+
+// simulatorLostDriver says whether a driver log Maestro kept under
+// debugDir shows XCTest timed out a screenshot.
+func simulatorLostDriver(debugDir string) bool {
+	found := false
+	_ = filepath.WalkDir(debugDir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || found || d.IsDir() || !strings.HasPrefix(d.Name(), "xctest_runner_") {
+			return nil //nolint:nilerr // A folder it can't read only means no sign there.
+		}
+		data, err := os.ReadFile(path) //nolint:gosec // Maestro's own log in the run's folder.
+		if err == nil && bytes.Contains(data, []byte(screenshotTimeoutMessage)) {
+			found = true
+		}
+		return nil
+	})
+	return found
 }

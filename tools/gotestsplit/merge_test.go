@@ -3,14 +3,37 @@ package main
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
+	"reflect"
+	"strings"
 	"testing"
 )
 
+// junitXML returns a JUnit file with one suite, pkg, holding cases, each a
+// name and its time; a negative time writes a test go test never reported a
+// result for, as when the run timed out while it ran.
+func junitXML(pkg string, cases map[string]float64) string {
+	var b strings.Builder
+	b.WriteString(`<?xml version="1.0" encoding="UTF-8"?>` + "\n<testsuites>\n")
+	fmt.Fprintf(&b, "\t<testsuite name=%q>\n", pkg)
+	for name, seconds := range cases {
+		if seconds < 0 {
+			fmt.Fprintf(&b, "\t\t<testcase name=%q time=\"0.000\"><error message=\"No test result found\"></error></testcase>\n", name)
+			continue
+		}
+		fmt.Fprintf(&b, "\t\t<testcase name=%q time=\"%.3f\"></testcase>\n", name, seconds)
+	}
+	b.WriteString("\t</testsuite>\n</testsuites>\n")
+	return b.String()
+}
+
 func writeFiles(t *testing.T, dir string, files map[string]string) {
 	t.Helper()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	for name, content := range files {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
 			t.Fatal(err)
@@ -18,84 +41,114 @@ func writeFiles(t *testing.T, dir string, files map[string]string) {
 	}
 }
 
-func dirContents(t *testing.T, dir string) map[string]string {
+func merge(t *testing.T, cache, fresh string) {
 	t.Helper()
-	entries, err := os.ReadDir(dir)
+	var stdout, stderr bytes.Buffer
+	if err := cmdMerge(context.Background(), []string{"-junit-dir=" + cache, "-fresh-dir=" + fresh}, &stdout, &stderr); err != nil {
+		t.Fatalf("cmdMerge: %v\n%s", err, stderr.String())
+	}
+}
+
+func readHistory(t *testing.T, dir string) History {
+	t.Helper()
+	h, err := ReadHistory(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := map[string]string{}
-	for _, e := range entries {
-		data, err := os.ReadFile(filepath.Join(dir, e.Name()))
-		if err != nil {
-			t.Fatal(err)
-		}
-		got[e.Name()] = string(data)
-	}
-	return got
+	return h
 }
 
-// A run that split a package left step files a later run, keeping it whole,
-// doesn't write. Overlaid, the stale steps would outlive the fresh times,
+// A run that split a package wrote step files a later run, keeping it
+// whole, never writes. Left in the cache they'd outvote the fresh times,
 // since later files win in ReadHistory, and freeze the plan.
-func TestCmdMerge_ReplacesEveryFileOfAShardThatReported(t *testing.T) {
+func TestCmdMerge_FreshTimesWinOverStaleStepFiles(t *testing.T) {
 	t.Parallel()
 	cache, fresh := t.TempDir(), t.TempDir()
 	writeFiles(t, cache, map[string]string{
-		"junit-0-1.xml": "old 0-1",
-		"junit-1-1.xml": "old 1-1",
-		"junit-1-2.xml": "old 1-2",
-		"junit-1-3.xml": "old 1-3",
+		"junit-1-1.xml": junitXML("pkg/migrations", map[string]float64{"TestA": 300}),
+		"junit-1-2.xml": junitXML("pkg/migrations", map[string]float64{"TestA": 20, "TestB": 20}),
 	})
 	writeFiles(t, fresh, map[string]string{
-		"junit-0-1.xml": "new 0-1",
-		"junit-1-1.xml": "new 1-1",
+		"junit-1-1.xml": junitXML("pkg/migrations", map[string]float64{"TestA": 400, "TestB": 350}),
 	})
 
-	var stdout, stderr bytes.Buffer
-	if err := cmdMerge(context.Background(), []string{"-junit-dir=" + cache, "-fresh-dir=" + fresh}, &stdout, &stderr); err != nil {
-		t.Fatalf("cmdMerge: %v\n%s", err, stderr.String())
-	}
+	merge(t, cache, fresh)
 
-	want := map[string]string{
-		"junit-0-1.xml": "new 0-1",
-		"junit-1-1.xml": "new 1-1",
-	}
-	if got := dirContents(t, cache); !mapsEqual(got, want) {
-		t.Fatalf("cache after merge:\n got=%v\nwant=%v", got, want)
+	want := History{"pkg/migrations": {"TestA": 400, "TestB": 350}}
+	if got := readHistory(t, cache); !reflect.DeepEqual(got, want) {
+		t.Fatalf("history after merge:\n got=%v\nwant=%v", got, want)
 	}
 }
 
-// A shard that failed before writing any JUnit keeps its old history, which
-// is still the best estimate for its tests.
-func TestCmdMerge_KeepsTheFilesOfAShardThatDidntReport(t *testing.T) {
+// A package can move to another shard, and a shard can fail to report.
+// The fresh time still wins, whichever shard's file the stale one is in.
+func TestCmdMerge_FreshTimesWinAcrossShards(t *testing.T) {
 	t.Parallel()
 	cache, fresh := t.TempDir(), t.TempDir()
 	writeFiles(t, cache, map[string]string{
-		"junit-0-1.xml": "old 0-1",
-		"junit-0-2.xml": "old 0-2",
-		"junit-1-1.xml": "old 1-1",
-		"notes.txt":     "not junit",
+		"junit-1-2.xml": junitXML("pkg/big", map[string]float64{"TestBig": 50}),
 	})
 	writeFiles(t, fresh, map[string]string{
-		"junit-1-1.xml": "new 1-1",
-		"junit-1-2.xml": "new 1-2",
+		"junit-0-1.xml": junitXML("pkg/big", map[string]float64{"TestBig": 800}),
 	})
 
-	var stdout, stderr bytes.Buffer
-	if err := cmdMerge(context.Background(), []string{"-junit-dir=" + cache, "-fresh-dir=" + fresh}, &stdout, &stderr); err != nil {
-		t.Fatalf("cmdMerge: %v\n%s", err, stderr.String())
-	}
+	merge(t, cache, fresh)
 
-	want := map[string]string{
-		"junit-0-1.xml": "old 0-1",
-		"junit-0-2.xml": "old 0-2",
-		"junit-1-1.xml": "new 1-1",
-		"junit-1-2.xml": "new 1-2",
-		"notes.txt":     "not junit",
+	if got := readHistory(t, cache)["pkg/big"]["TestBig"]; got != 800 {
+		t.Fatalf("TestBig after merge = %v, want the fresh 800", got)
 	}
-	if got := dirContents(t, cache); !mapsEqual(got, want) {
-		t.Fatalf("cache after merge:\n got=%v\nwant=%v", got, want)
+}
+
+// A shard that hit go test's timeout reports the test it was in with no
+// result and a zero time, and leaves out the tests it never started. Both
+// keep what the cache knew, or a timeout would shrink the package's
+// estimate and keep it whole to time out again.
+func TestCmdMerge_KeepsCachedTimesForTestsWithoutAResult(t *testing.T) {
+	t.Parallel()
+	cache, fresh := t.TempDir(), t.TempDir()
+	writeFiles(t, cache, map[string]string{
+		"junit-1-1.xml": junitXML("pkg/slow", map[string]float64{"TestDone": 10, "TestInterrupted": 90, "TestNeverStarted": 80}),
+	})
+	writeFiles(t, fresh, map[string]string{
+		"junit-1-1.xml": junitXML("pkg/slow", map[string]float64{"TestDone": 12, "TestInterrupted": -1}),
+	})
+
+	merge(t, cache, fresh)
+
+	want := History{"pkg/slow": {"TestDone": 12, "TestInterrupted": 90, "TestNeverStarted": 80}}
+	if got := readHistory(t, cache); !reflect.DeepEqual(got, want) {
+		t.Fatalf("history after merge:\n got=%v\nwant=%v", got, want)
+	}
+}
+
+// The merged cache is one file, so no file's name decides which time wins.
+func TestCmdMerge_LeavesOneHistoryFile(t *testing.T) {
+	t.Parallel()
+	cache, fresh := t.TempDir(), t.TempDir()
+	writeFiles(t, cache, map[string]string{
+		"junit-0-1.xml": junitXML("pkg/a", map[string]float64{"TestA": 1}),
+		"junit-1-2.xml": junitXML("pkg/b", map[string]float64{"TestB": 2}),
+	})
+	writeFiles(t, fresh, map[string]string{
+		"junit-0-1.xml": junitXML("pkg/a", map[string]float64{"TestA": 3}),
+	})
+
+	merge(t, cache, fresh)
+
+	entries, err := os.ReadDir(cache)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	if !reflect.DeepEqual(names, []string{historyFile}) {
+		t.Fatalf("cache files after merge = %v, want only %s", names, historyFile)
+	}
+	want := History{"pkg/a": {"TestA": 3}, "pkg/b": {"TestB": 2}}
+	if got := readHistory(t, cache); !reflect.DeepEqual(got, want) {
+		t.Fatalf("history after merge:\n got=%v\nwant=%v", got, want)
 	}
 }
 
@@ -103,14 +156,14 @@ func TestCmdMerge_KeepsTheFilesOfAShardThatDidntReport(t *testing.T) {
 func TestCmdMerge_MakesAMissingCacheDir(t *testing.T) {
 	t.Parallel()
 	cache, fresh := filepath.Join(t.TempDir(), "cache"), t.TempDir()
-	writeFiles(t, fresh, map[string]string{"junit-0-1.xml": "new 0-1"})
+	writeFiles(t, fresh, map[string]string{
+		"junit-0-1.xml": junitXML("pkg/a", map[string]float64{"TestA": 1}),
+	})
 
-	var stdout, stderr bytes.Buffer
-	if err := cmdMerge(context.Background(), []string{"-junit-dir=" + cache, "-fresh-dir=" + fresh}, &stdout, &stderr); err != nil {
-		t.Fatalf("cmdMerge: %v\n%s", err, stderr.String())
-	}
-	if got, want := dirContents(t, cache), map[string]string{"junit-0-1.xml": "new 0-1"}; !mapsEqual(got, want) {
-		t.Fatalf("cache after merge:\n got=%v\nwant=%v", got, want)
+	merge(t, cache, fresh)
+
+	if got, want := readHistory(t, cache), (History{"pkg/a": {"TestA": 1}}); !reflect.DeepEqual(got, want) {
+		t.Fatalf("history after merge:\n got=%v\nwant=%v", got, want)
 	}
 }
 
@@ -122,21 +175,4 @@ func TestCmdMerge_RequiresBothDirs(t *testing.T) {
 			t.Errorf("cmdMerge(%v): want an error", args)
 		}
 	}
-}
-
-func mapsEqual(a, b map[string]string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	keys := make([]string, 0, len(a))
-	for k := range a {
-		keys = append(keys, k)
-	}
-	slices.Sort(keys)
-	for _, k := range keys {
-		if v, ok := b[k]; !ok || v != a[k] {
-			return false
-		}
-	}
-	return true
 }

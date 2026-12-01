@@ -45,7 +45,7 @@ jobs:
   flows:
     name: iOS flows
     runs-on: macos-26
-    timeout-minutes: 60
+    timeout-minutes: 70
     strategy:
       fail-fast: false
       matrix:
@@ -80,9 +80,10 @@ jobs:
           HOMEBREW_NO_INSTALL_CLEANUP: "1"
         run: brew install ffmpeg
       # Well inside the job's limit, so a hang still leaves time to upload
-      # the harness output below.
+      # the harness output below, and with room for the flows the harness
+      # runs again when Maestro loses its driver.
       - name: Run the Maestro flows
-        timeout-minutes: 50
+        timeout-minutes: 60
         run: mise ios:harness -- -out "$RUNNER_TEMP/harness" -shard ${{ matrix.shard }}/2
       # The harness ran again the flows Maestro lost its driver during
       # (tools/appharness/driverlost.go). It can't print this warning itself:

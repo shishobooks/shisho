@@ -1,5 +1,6 @@
-# Waits until a sign-in submitted on the sign-in screen finishes, typing
-# every field again once if it failed. Not a flow of its own.
+# Waits until a sign-in submitted on the sign-in screen finishes, and if it
+# failed, types every field again and submits once more. Not a flow of its
+# own.
 appId: ${APP_ID}
 ---
 # Signed in once the sign-in screen goes. A CI runner short of CPU can take
@@ -12,13 +13,14 @@ appId: ${APP_ID}
 # A busy CI runner can drop typed characters. Some dropped show as an error:
 # the wrong username or password, or a server that can't be reached. A whole
 # field dropped leaves Sign In disabled and no error at all. Either way the
-# sign-in screen is still here, so every field is typed again, once. Any
-# other failure still fails the flow below.
+# sign-in screen is still here, so every field is typed again and submitted
+# once more. Any other failure still fails the flow below.
 #
 # Text can also land in the wrong field: typed into the password field, the
 # server's address would be submitted as the password. So nothing is
 # submitted until every field holds what was typed (the password field shows
-# a dot for each character), typing them all again until they do.
+# a dot for each character), typing them all again, up to three times,
+# until they do.
 - runFlow:
     when:
       visible:

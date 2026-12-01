@@ -1,11 +1,12 @@
 package main
 
 import (
-	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -37,128 +38,235 @@ Caused by: ios.IOSDeviceErrors$Unreachable: Device became unreachable while proc
 </testsuites>
 `
 
-func writeReport(t *testing.T, content string) string {
-	t.Helper()
-	path := filepath.Join(t.TempDir(), "maestro-report.xml")
-	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
-	return path
+var driverLostSelected = []string{"/flows/a_driver_death.yaml", "/flows/b_after.yaml", "/flows/c_real_failure.yaml", "/flows/d_passes.yaml"}
+
+// report builds a Maestro JUnit report: each case a flow file and its
+// failure, "" for a pass, or driverLostException for a flow the driver was
+// lost during.
+func report(cases ...[2]string) string {
+	var b strings.Builder
+	b.WriteString("<testsuites><testsuite>\n")
+	for _, c := range cases {
+		name := strings.TrimSuffix(filepath.Base(c[0]), ".yaml")
+		if c[1] == "" {
+			fmt.Fprintf(&b, "<testcase name=%q file=%q status=\"SUCCESS\"/>\n", name, c[0])
+			continue
+		}
+		message := c[1]
+		if message == driverLostException {
+			message += ": Device became unreachable during deviceInfo"
+		}
+		fmt.Fprintf(&b, "<testcase name=%q file=%q status=\"ERROR\"><failure>%s</failure></testcase>\n", name, c[0], message)
+	}
+	b.WriteString("</testsuite></testsuites>\n")
+	return b.String()
 }
 
-func TestReadFlowFailures_TellsALostDriverFromAFlowsOwnFailure(t *testing.T) {
+// maestroCall is one run the fake runner was asked for.
+type maestroCall struct {
+	debugDir, report string
+	flows            []string
+}
+
+// fakeMaestro answers each run in turn by writing its report, when it has
+// one, and failing when the report has a failure, as Maestro does. A
+// screenshot timeout in the first run's driver log is the sign the
+// simulator lost the driver.
+type fakeMaestro struct {
+	reports           []string
+	screenshotTimeout bool
+	calls             []maestroCall
+}
+
+func (f *fakeMaestro) run(debugDir, reportPath string, flows []string) error {
+	i := len(f.calls)
+	f.calls = append(f.calls, maestroCall{debugDir, reportPath, flows})
+	if i == 0 && f.screenshotTimeout {
+		logDir := filepath.Join(debugDir, ".maestro", "tests", "2026-11-28_215247")
+		if err := os.MkdirAll(logDir, 0o755); err != nil {
+			return err
+		}
+		log := "<unknown>:0: error: -[maestro_driver_iosUITests.maestro_driver_iosUITests testHttpServer] : " + screenshotTimeoutMessage + ".\n"
+		if err := os.WriteFile(filepath.Join(logDir, "xctest_runner_2026-11-28_215300.log"), []byte(log), 0o600); err != nil {
+			return err
+		}
+	}
+	if i >= len(f.reports) || f.reports[i] == "" {
+		return errors.New("exit status 1")
+	}
+	if err := os.WriteFile(reportPath, []byte(f.reports[i]), 0o600); err != nil {
+		return err
+	}
+	if strings.Contains(f.reports[i], "<failure>") {
+		return errors.New("exit status 1")
+	}
+	return nil
+}
+
+func runWithFake(t *testing.T, dir string, selected []string, f *fakeMaestro) (string, error) {
+	t.Helper()
+	return runFlowsAgainIfDriverLost(io.Discard, dir, selected, []string{"/flows"}, f.run)
+}
+
+func TestReadFlowReport_TellsALostDriverFromAFlowsOwnFailure(t *testing.T) {
 	t.Parallel()
-	failures, err := readFlowFailures(writeReport(t, driverLostReport))
+	path := filepath.Join(t.TempDir(), "report.xml")
+	require.NoError(t, os.WriteFile(path, []byte(driverLostReport), 0o600))
+
+	flows, err := readFlowReport(path)
 	require.NoError(t, err)
 
-	lost, own := splitDriverLost(failures)
-	assert.Equal(t, []string{"/flows/a_driver_death.yaml", "/flows/b_after.yaml"}, lost)
+	var lost, own, passed []string
+	for _, f := range flows {
+		switch {
+		case !f.failed:
+			passed = append(passed, f.name)
+		case f.driverLost():
+			lost = append(lost, f.name)
+		default:
+			own = append(own, f.name)
+		}
+	}
+	assert.Equal(t, []string{"Driver dies here", "Runs after the death"}, lost)
 	assert.Equal(t, []string{"Fails on its own"}, own)
+	assert.Equal(t, []string{"Passes"}, passed)
 }
 
 // A failure that only mentions the exception further down, such as a
 // script's message quoting it, is the flow's own.
-func TestReadFlowFailures_OnlyCountsTheExceptionAsTheFailureItself(t *testing.T) {
+func TestReadFlowReport_OnlyCountsTheExceptionAsTheFailureItself(t *testing.T) {
 	t.Parallel()
-	failures, err := readFlowFailures(writeReport(t, `<testsuites><testsuite>
+	path := filepath.Join(t.TempDir(), "report.xml")
+	require.NoError(t, os.WriteFile(path, []byte(`<testsuites><testsuite>
     <testcase name="Quotes it" file="/flows/quotes.yaml" status="ERROR">
       <failure>Assertion is false: the app said maestro.DeviceUnreachableException</failure>
     </testcase>
-    <testcase name="Errors" file="/flows/errors.yaml" status="ERROR">
-      <error>Script threw</error>
-    </testcase>
-  </testsuite></testsuites>`))
+    <testcase name="Errors" file="/flows/errors.yaml" status="ERROR"><error>Script threw</error></testcase>
+  </testsuite></testsuites>`), 0o600))
+
+	flows, err := readFlowReport(path)
 	require.NoError(t, err)
-
-	lost, own := splitDriverLost(failures)
-	assert.Empty(t, lost)
-	assert.Equal(t, []string{"Quotes it", "Errors"}, own)
+	require.Len(t, flows, 2)
+	for _, f := range flows {
+		assert.True(t, f.failed, f.name)
+		assert.False(t, f.driverLost(), f.name)
+	}
 }
 
-// Without a report, as when Maestro couldn't start its driver at all, the
-// run can't tell why flows failed, so nothing runs again.
-func TestReadFlowFailures_FailsWithoutAReport(t *testing.T) {
+// The simulator took the driver down (XCTest timed out a screenshot, which
+// never waits on the app), so every flow it took down runs again, each in a
+// folder and report of its own. The flow that failed on its own still fails
+// the run.
+func TestRunFlowsAgain_RunsAgainEveryFlowTheSimulatorTookDown(t *testing.T) {
 	t.Parallel()
-	_, err := readFlowFailures(filepath.Join(t.TempDir(), "missing.xml"))
-	require.Error(t, err)
-}
+	dir := t.TempDir()
+	f := &fakeMaestro{
+		reports:           []string{driverLostReport, report([2]string{"/flows/a_driver_death.yaml", ""}, [2]string{"/flows/b_after.yaml", ""})},
+		screenshotTimeout: true,
+	}
+	note, err := runWithFake(t, dir, driverLostSelected, f)
 
-func TestRunAgainIfDriverLost_RunsOnlyTheFlowsItLostTheDriverDuring(t *testing.T) {
-	t.Parallel()
-	report := writeReport(t, driverLostReport)
-	var ranAgain []string
-	err := runAgainIfDriverLost(io.Discard, "", errors.New("exit status 1"), report, func(flows []string) error {
-		ranAgain = flows
-		return nil
-	})
-
-	assert.Equal(t, []string{"/flows/a_driver_death.yaml", "/flows/b_after.yaml"}, ranAgain)
-	// Passing again doesn't excuse the flow that failed on its own.
+	require.Len(t, f.calls, 2)
+	assert.Equal(t, []string{"/flows/a_driver_death.yaml", "/flows/b_after.yaml"}, f.calls[1].flows)
+	assert.NotEqual(t, f.calls[0].debugDir, f.calls[1].debugDir, "the rerun keeps the first run's Maestro output")
+	assert.NotEqual(t, f.calls[0].report, f.calls[1].report, "the rerun keeps the first run's report")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "Fails on its own")
+	assert.Contains(t, note, "Driver dies here")
+	written, readErr := os.ReadFile(filepath.Join(dir, driverLostNote))
+	require.NoError(t, readErr)
+	assert.Equal(t, note+"\n", string(written))
 }
 
-func TestRunAgainIfDriverLost_PassesWhenTheLostFlowsPassAgain(t *testing.T) {
+func TestRunFlowsAgain_PassesWhenTheFlowsTheSimulatorTookDownPass(t *testing.T) {
 	t.Parallel()
-	report := writeReport(t, `<testsuites><testsuite>
-    <testcase name="Lost" file="/flows/lost.yaml" status="ERROR">
-      <failure>maestro.DeviceUnreachableException: Device became unreachable during deviceInfo</failure>
-    </testcase>
-  </testsuite></testsuites>`)
-	var out bytes.Buffer
-	note := filepath.Join(t.TempDir(), driverLostNote)
-	err := runAgainIfDriverLost(&out, note, errors.New("exit status 1"), report, func([]string) error { return nil })
+	selected := []string{"/flows/lost.yaml", "/flows/after.yaml", "/flows/ok.yaml"}
+	f := &fakeMaestro{
+		reports: []string{
+			report([2]string{"/flows/ok.yaml", ""}, [2]string{"/flows/lost.yaml", driverLostException}, [2]string{"/flows/after.yaml", driverLostException}),
+			report([2]string{"/flows/lost.yaml", ""}, [2]string{"/flows/after.yaml", ""}),
+		},
+		screenshotTimeout: true,
+	}
+	note, err := runWithFake(t, t.TempDir(), selected, f)
 
 	require.NoError(t, err)
-	assert.Contains(t, out.String(), "Lost")
-	// CI turns the note into a warning on the run, so a pass that took a
-	// rerun still shows.
-	written, err := os.ReadFile(note)
-	require.NoError(t, err)
-	assert.Contains(t, string(written), "Lost")
+	assert.NotEmpty(t, note)
 }
 
-func TestRunAgainIfDriverLost_LeavesNoNoteWhenNothingRunsAgain(t *testing.T) {
+// Without a sign the simulator was at fault, the driver may have died
+// waiting on a hung app, so the flow it died in stays failed. The flows
+// after it only inherited the dead driver, so they run again.
+func TestRunFlowsAgain_KeepsTheFlowTheDriverDiedInWithoutASignOfTheSimulator(t *testing.T) {
 	t.Parallel()
-	report := writeReport(t, `<testsuites><testsuite>
-    <testcase name="Own" file="/flows/own.yaml" status="ERROR"><failure>Assertion is false</failure></testcase>
-  </testsuite></testsuites>`)
-	note := filepath.Join(t.TempDir(), driverLostNote)
-	_ = runAgainIfDriverLost(io.Discard, note, errors.New("exit status 1"), report, func([]string) error { return nil })
+	selected := []string{"/flows/lost.yaml", "/flows/after.yaml"}
+	f := &fakeMaestro{reports: []string{
+		report([2]string{"/flows/lost.yaml", driverLostException}, [2]string{"/flows/after.yaml", driverLostException}),
+		report([2]string{"/flows/after.yaml", ""}),
+	}}
+	_, err := runWithFake(t, t.TempDir(), selected, f)
 
-	assert.NoFileExists(t, note)
+	require.Len(t, f.calls, 2)
+	assert.Equal(t, []string{"/flows/after.yaml"}, f.calls[1].flows)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "lost")
 }
 
-func TestRunAgainIfDriverLost_FailsWhenALostFlowFailsAgain(t *testing.T) {
+func TestRunFlowsAgain_FailsWhenAFlowFailsAgain(t *testing.T) {
 	t.Parallel()
-	report := writeReport(t, driverLostReport)
-	err := runAgainIfDriverLost(io.Discard, "", errors.New("exit status 1"), report, func([]string) error {
-		return errors.New("exit status 1")
-	})
+	f := &fakeMaestro{
+		reports: []string{
+			report([2]string{"/flows/lost.yaml", driverLostException}),
+			report([2]string{"/flows/lost.yaml", "Assertion is false"}),
+		},
+		screenshotTimeout: true,
+	}
+	_, err := runWithFake(t, t.TempDir(), []string{"/flows/lost.yaml"}, f)
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "again")
 }
 
-func TestRunAgainIfDriverLost_RunsNothingAgainWhenEveryFlowFailedOnItsOwn(t *testing.T) {
+func TestRunFlowsAgain_RunsNothingAgainWhenEveryFlowFailedOnItsOwn(t *testing.T) {
 	t.Parallel()
-	report := writeReport(t, `<testsuites><testsuite>
-    <testcase name="Own" file="/flows/own.yaml" status="ERROR"><failure>Assertion is false</failure></testcase>
-  </testsuite></testsuites>`)
-	runErr := errors.New("exit status 1")
-	err := runAgainIfDriverLost(io.Discard, "", runErr, report, func([]string) error {
-		t.Fatal("ran flows again that failed on their own")
-		return nil
-	})
+	dir := t.TempDir()
+	f := &fakeMaestro{reports: []string{report([2]string{"/flows/own.yaml", "Assertion is false"})}}
+	note, err := runWithFake(t, dir, []string{"/flows/own.yaml"}, f)
 
-	assert.Same(t, runErr, err)
+	require.Error(t, err)
+	assert.Len(t, f.calls, 1)
+	assert.Empty(t, note)
+	assert.NoFileExists(t, filepath.Join(dir, driverLostNote))
 }
 
-func TestRunAgainIfDriverLost_RunsNothingAgainWithoutAReport(t *testing.T) {
+// Maestro can fail before it writes a report, as when its driver never
+// starts. A report left in the folder by an earlier run with -out mustn't
+// be read as this run's.
+func TestRunFlowsAgain_NeverReadsAReportFromAnEarlierRun(t *testing.T) {
 	t.Parallel()
-	runErr := errors.New("exit status 1")
-	err := runAgainIfDriverLost(io.Discard, "", runErr, filepath.Join(t.TempDir(), "missing.xml"), func([]string) error {
-		t.Fatal("ran flows again without knowing why they failed")
-		return nil
-	})
+	dir := t.TempDir()
+	stale := report([2]string{"/flows/lost.yaml", driverLostException})
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "maestro-report.xml"), []byte(stale), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, driverLostNote), []byte("old\n"), 0o600))
+	f := &fakeMaestro{reports: []string{""}, screenshotTimeout: true}
 
-	assert.Same(t, runErr, err)
+	_, err := runWithFake(t, dir, []string{"/flows/lost.yaml"}, f)
+
+	require.Error(t, err)
+	assert.Len(t, f.calls, 1, "ran flows again from an earlier run's report")
+	assert.NoFileExists(t, filepath.Join(dir, driverLostNote))
+}
+
+// A report that doesn't account for every flow the run took can't show the
+// rest passed, so the run's failure stands.
+func TestRunFlowsAgain_RunsNothingAgainFromAReportMissingAFlow(t *testing.T) {
+	t.Parallel()
+	f := &fakeMaestro{
+		reports:           []string{report([2]string{"/flows/lost.yaml", driverLostException}), report([2]string{"/flows/lost.yaml", ""})},
+		screenshotTimeout: true,
+	}
+	_, err := runWithFake(t, t.TempDir(), []string{"/flows/lost.yaml", "/flows/missing.yaml"}, f)
+
+	require.Error(t, err)
+	assert.Len(t, f.calls, 1)
 }

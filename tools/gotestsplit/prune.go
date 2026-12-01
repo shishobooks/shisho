@@ -43,8 +43,12 @@ func cmdPrune(_ context.Context, argv []string, stdout, stderr io.Writer) error 
 		if e.IsDir() {
 			continue
 		}
-		shard, ok := junitShard(e.Name())
-		if !ok || shard < *total {
+		m := junitFileRE.FindStringSubmatch(e.Name())
+		if m == nil {
+			continue
+		}
+		shard, _ := strconv.Atoi(m[1])
+		if shard < *total {
 			continue
 		}
 		path := filepath.Join(*junitDir, e.Name())
@@ -62,15 +66,4 @@ func cmdPrune(_ context.Context, argv []string, stdout, stderr io.Writer) error 
 		fmt.Fprintf(stderr, "prune: deleted %d stale file(s)\n", deleted)
 	}
 	return nil
-}
-
-// junitShard returns the shard index in a junit-<shard>-<step>.xml name, as
-// `run` writes them.
-func junitShard(name string) (int, bool) {
-	m := junitFileRE.FindStringSubmatch(name)
-	if m == nil {
-		return 0, false
-	}
-	shard, err := strconv.Atoi(m[1])
-	return shard, err == nil
 }

@@ -1,25 +1,32 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/xml"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
+	"strings"
 )
 
 var errMergeFlagsInvalid = errors.New("merge requires -junit-dir and -fresh-dir")
 
-// cmdMerge folds a run's fresh JUnit files into the timing cache. Each shard
-// that wrote any fresh file has every one of its cached files replaced, not
-// overlaid: a shard writes one file per step, and the number of steps
-// changes with the plan. A run that split a package wrote junit-I-2.xml and
-// up, which a later run keeping it whole never rewrites, and ReadHistory
-// lets later files win, so the stale steps would outvote the fresh times
-// for good. A shard that wrote nothing, as when it failed before any test
-// ran, keeps its cached files.
+// historyFile is the one file merge leaves in the timing cache.
+const historyFile = "history.xml"
+
+// cmdMerge folds a run's fresh JUnit files into the timing cache, test by
+// test: each test the run timed takes its fresh time, and every other test
+// keeps the time the cache had, as one the run never reached does. The cache
+// becomes one file. Kept as the shards' own files, a file's name would decide
+// which time wins, since ReadHistory lets later files win: a run that split a
+// package writes step files a later run keeping it whole never rewrites, and
+// a shard that fails to report keeps files for packages that have since moved
+// shards, and either outvotes the fresh times.
 func cmdMerge(_ context.Context, argv []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("merge", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -32,59 +39,75 @@ func cmdMerge(_ context.Context, argv []string, stdout, stderr io.Writer) error 
 		return errMergeFlagsInvalid
 	}
 
-	fresh, err := junitFilesByShard(*freshDir)
+	merged, err := ReadHistory(*junitDir)
 	if err != nil {
 		return err
 	}
+	fresh, err := ReadHistory(*freshDir)
+	if err != nil {
+		return err
+	}
+	var updated int
+	for pkg, tests := range fresh {
+		if merged[pkg] == nil {
+			merged[pkg] = map[string]float64{}
+		}
+		for test, seconds := range tests {
+			merged[pkg][test] = seconds
+			updated++
+		}
+	}
+
 	if err := os.MkdirAll(*junitDir, 0o755); err != nil {
 		return err
 	}
-	cached, err := junitFilesByShard(*junitDir)
+	entries, err := os.ReadDir(*junitDir)
 	if err != nil {
 		return err
 	}
-	for shard := range fresh {
-		for _, name := range cached[shard] {
-			if err := os.Remove(filepath.Join(*junitDir, name)); err != nil {
-				return err
-			}
-			fmt.Fprintf(stdout, "replaced %s (shard %d reported fresh times)\n", name, shard)
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".xml") || e.Name() == historyFile {
+			continue
+		}
+		if err := os.Remove(filepath.Join(*junitDir, e.Name())); err != nil {
+			return err
 		}
 	}
-	for _, names := range fresh {
-		for _, name := range names {
-			data, err := os.ReadFile(filepath.Join(*freshDir, name))
-			if err != nil {
-				return err
-			}
-			if err := os.WriteFile(filepath.Join(*junitDir, name), data, 0o600); err != nil {
-				return err
-			}
-		}
+	if err := writeHistory(filepath.Join(*junitDir, historyFile), merged); err != nil {
+		return err
 	}
+	fmt.Fprintf(stdout, "merged %d fresh test times into %s\n", updated, historyFile)
 	return nil
 }
 
-// junitFilesByShard returns the names of dir's junit-<shard>-<step>.xml
-// files by shard index. A missing dir has none.
-func junitFilesByShard(dir string) (map[int][]string, error) {
-	entries, err := os.ReadDir(dir)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
+// writeHistory writes h to path as JUnit XML that ReadHistory reads back,
+// in a stable order.
+func writeHistory(path string, h History) error {
+	suites := junitTestSuites{}
+	pkgs := make([]string, 0, len(h))
+	for pkg := range h {
+		pkgs = append(pkgs, pkg)
 	}
-	if err != nil {
-		return nil, err
-	}
-	byShard := map[int][]string{}
-	for _, e := range entries {
-		if e.IsDir() {
-			continue
+	sort.Strings(pkgs)
+	for _, pkg := range pkgs {
+		suite := junitTestSuite{Name: pkg}
+		tests := make([]string, 0, len(h[pkg]))
+		for test := range h[pkg] {
+			tests = append(tests, test)
 		}
-		shard, ok := junitShard(e.Name())
-		if !ok {
-			continue
+		sort.Strings(tests)
+		for _, test := range tests {
+			suite.TestCases = append(suite.TestCases, junitTestCase{Name: test, Time: h[pkg][test]})
 		}
-		byShard[shard] = append(byShard[shard], e.Name())
+		suites.TestSuites = append(suites.TestSuites, suite)
 	}
-	return byShard, nil
+	// Encoded whole first, so a failure never leaves half a cache.
+	var buf bytes.Buffer
+	buf.WriteString(xml.Header)
+	enc := xml.NewEncoder(&buf)
+	enc.Indent("", "\t")
+	if err := enc.Encode(suites); err != nil {
+		return err
+	}
+	return os.WriteFile(path, buf.Bytes(), 0o600)
 }
