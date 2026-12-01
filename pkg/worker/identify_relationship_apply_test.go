@@ -59,7 +59,7 @@ func newRelationshipApplyFixture(t *testing.T) *identifyScanFixture {
 	file.FileType = models.FileTypeM4B
 	_, err := f.tc.db.NewUpdate().Model(file).Column("file_type").WherePK().Exec(f.tc.ctx)
 	require.NoError(t, err)
-	postIdentifyApply(t, newIdentifyApplyServer(t, f.tc), plugins.PluginApplyPayload{
+	postIdentifyApply(t, newIdentifyServer(t, f.tc), plugins.PluginApplyPayload{
 		BookID: book.ID, FileID: &file.ID, Fields: relationshipFields(),
 		Sources: relationshipIntents(plugins.SourceIntentPlugin), PluginScope: "test", PluginID: "auto-enricher",
 	})
@@ -72,7 +72,7 @@ func TestIdentifyRelationships_ClearLeavesProtectedEmptySlot(t *testing.T) {
 	t.Parallel()
 	f := newRelationshipApplyFixture(t)
 	book, file := f.retrieve(t)
-	postIdentifyApply(t, newIdentifyApplyServer(t, f.tc), plugins.PluginApplyPayload{
+	postIdentifyApply(t, newIdentifyServer(t, f.tc), plugins.PluginApplyPayload{
 		BookID: book.ID, FileID: &file.ID,
 		Fields:  map[string]any{"authors": []any{}, "genres": []any{}, "tags": []any{}, "narrators": []any{}},
 		Sources: relationshipIntents(plugins.SourceIntentPlugin), PluginScope: "test", PluginID: "auto-enricher",
@@ -111,7 +111,7 @@ func TestIdentifyRelationships_NoOpPreservesSourceWithoutWrites(t *testing.T) {
 			fields["authors"] = []map[string]any{{"name": "first author", "role": ""}, {"name": "Second Author", "role": "editor"}}
 			writes := &identifyWrites{}
 			testdb.AddQueryHook(t, f.tc.db, writes)
-			postIdentifyApply(t, newIdentifyApplyServer(t, f.tc), plugins.PluginApplyPayload{
+			postIdentifyApply(t, newIdentifyServer(t, f.tc), plugins.PluginApplyPayload{
 				BookID: book.ID, FileID: &file.ID, Fields: fields, Sources: relationshipIntents(plugins.SourceIntentPlugin), PluginScope: "test", PluginID: "auto-enricher",
 			})
 			updated, updatedFile := f.retrieve(t)
@@ -146,7 +146,7 @@ func TestIdentifyRelationships_ChangedCollectionsUseIntent(t *testing.T) {
 			if intent == "" {
 				sources = nil
 			}
-			postIdentifyApply(t, newIdentifyApplyServer(t, f.tc), plugins.PluginApplyPayload{
+			postIdentifyApply(t, newIdentifyServer(t, f.tc), plugins.PluginApplyPayload{
 				BookID: book.ID, FileID: &file.ID, Fields: fields, Sources: sources, PluginScope: "test", PluginID: "auto-enricher",
 			})
 			book, file = f.retrieve(t)
@@ -188,7 +188,7 @@ func TestIdentifyRelationships_RoleChangeAndOmission(t *testing.T) {
 	t.Parallel()
 	f := newRelationshipApplyFixture(t)
 	original, originalFile := f.retrieve(t)
-	postIdentifyApply(t, newIdentifyApplyServer(t, f.tc), plugins.PluginApplyPayload{
+	postIdentifyApply(t, newIdentifyServer(t, f.tc), plugins.PluginApplyPayload{
 		BookID: original.ID, FileID: &originalFile.ID,
 		Fields:  map[string]any{"authors": []map[string]any{{"name": "First Author", "role": "writer"}, {"name": "Second Author", "role": "editor"}}},
 		Sources: relationshipIntents(plugins.SourceIntentUser), PluginScope: "test", PluginID: "auto-enricher",
@@ -229,7 +229,7 @@ func TestIdentifyRelationships_AliasesAreNoOps(t *testing.T) {
 	fields["tags"] = []string{"Tag Alias", book.BookTags[1].Tag.Name, book.BookTags[0].Tag.Name}
 	writes := &identifyWrites{}
 	testdb.AddQueryHook(t, f.tc.db, writes)
-	postIdentifyApply(t, newIdentifyApplyServer(t, f.tc), plugins.PluginApplyPayload{
+	postIdentifyApply(t, newIdentifyServer(t, f.tc), plugins.PluginApplyPayload{
 		BookID: book.ID, FileID: &file.ID, Fields: fields, Sources: relationshipIntents(plugins.SourceIntentUser), PluginScope: "test", PluginID: "auto-enricher",
 	})
 	updated, updatedFile := f.retrieve(t)
@@ -263,7 +263,7 @@ func TestIdentifyRelationships_InsertFailureReturnsError(t *testing.T) {
 			req := httptest.NewRequest(http.MethodPost, "/plugins/apply", strings.NewReader(string(body)))
 			req.Header.Set("Content-Type", "application/json")
 			rec := httptest.NewRecorder()
-			newIdentifyApplyServer(t, f.tc).ServeHTTP(rec, req)
+			newIdentifyServer(t, f.tc).ServeHTTP(rec, req)
 			assert.Equal(t, http.StatusInternalServerError, rec.Code, rec.Body.String())
 			// A failed collection must not be stamped as a completed manual edit.
 			updated, updatedFile := f.retrieve(t)

@@ -19,6 +19,7 @@ import type {
 
 import { QueryKey as BooksQueryKey } from "./books";
 import { useRequires } from "./permissions";
+import { invalidatePluginSearch } from "./pluginSearch";
 import { QueryKey as SearchQueryKey } from "./search";
 
 export enum QueryKey {
@@ -109,6 +110,7 @@ export const useUpdateSeries = () => {
       );
     },
     onSuccess: async (data, variables) => {
+      invalidatePluginSearch(queryClient);
       // Its edit dialog fills from the series when reopened, so it holds what
       // was saved at once rather than after the refetch below.
       // A fetch of it begun before the save would land over this one.
@@ -147,6 +149,7 @@ export const useMergeSeries = () => {
       });
     },
     onSuccess: (_data, variables) => {
+      invalidatePluginSearch(queryClient);
       queryClient.invalidateQueries({
         queryKey: [QueryKey.RetrieveSeries, variables.targetId],
       });
@@ -171,6 +174,7 @@ export const useDeleteSeries = () => {
       return API.request<void>("DELETE", `/series/${seriesId}`);
     },
     onSuccess: () => {
+      invalidatePluginSearch(queryClient);
       queryClient.invalidateQueries({ queryKey: [QueryKey.ListSeries] });
       // Invalidate book queries since they display series info
       queryClient.invalidateQueries({ queryKey: [BooksQueryKey.ListBooks] });

@@ -67,7 +67,7 @@ func TestIdentifyApply_ScalarClear_ThenOrdinaryScan_EPUB(t *testing.T) {
 	require.Equal(t, "fr", *file.Language)
 	require.NotNil(t, file.ReleaseDate)
 
-	postIdentifyApply(t, newIdentifyApplyServer(t, tc), plugins.PluginApplyPayload{
+	postIdentifyApply(t, newIdentifyServer(t, tc), plugins.PluginApplyPayload{
 		BookID: book.ID,
 		FileID: &file.ID,
 		Fields: map[string]any{
@@ -133,7 +133,7 @@ func TestIdentifyApply_ScalarClear_ThenOrdinaryScan_M4B(t *testing.T) {
 	require.NotNil(t, file.Abridged)
 	require.True(t, *file.Abridged)
 
-	postIdentifyApply(t, newIdentifyApplyServer(t, tc), plugins.PluginApplyPayload{
+	postIdentifyApply(t, newIdentifyServer(t, tc), plugins.PluginApplyPayload{
 		BookID: book.ID,
 		FileID: &file.ID,
 		Fields: map[string]any{

@@ -60,7 +60,7 @@ func TestIdentifyIdentifiers_DuplicateTypeIsRejectedBeforeDelete(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/plugins/apply", strings.NewReader(string(body)))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
-	newIdentifyApplyServer(t, f.tc).ServeHTTP(rec, req)
+	newIdentifyServer(t, f.tc).ServeHTTP(rec, req)
 	assert.Equal(t, http.StatusUnprocessableEntity, rec.Code, rec.Body.String())
 	assert.Contains(t, rec.Body.String(), "duplicate identifier type: asin")
 
@@ -80,7 +80,7 @@ func TestIdentifyIdentifiers_NoOpPreservesSourcesWithoutWrites(t *testing.T) {
 
 	writes := &identifyWrites{}
 	testdb.AddQueryHook(t, f.tc.db, writes)
-	postIdentifyApply(t, newIdentifyApplyServer(t, f.tc), plugins.PluginApplyPayload{
+	postIdentifyApply(t, newIdentifyServer(t, f.tc), plugins.PluginApplyPayload{
 		BookID: book.ID, FileID: &file.ID,
 		Fields: map[string]any{"identifiers": []any{
 			// Reordered and unnormalized, but the same set.
@@ -103,7 +103,7 @@ func TestIdentifyIdentifiers_MixedCollectionKeepsPerEntryOrigin(t *testing.T) {
 	book, file := f.retrieve(t)
 	requireEnricherIdentifiers(t, file)
 
-	postIdentifyApply(t, newIdentifyApplyServer(t, f.tc), plugins.PluginApplyPayload{
+	postIdentifyApply(t, newIdentifyServer(t, f.tc), plugins.PluginApplyPayload{
 		BookID: book.ID, FileID: &file.ID,
 		Fields: map[string]any{"identifiers": []any{
 			identifierEntryField("isbn_13", "9780316769488", plugins.SourceIntentPlugin),
@@ -131,7 +131,7 @@ func TestIdentifyIdentifiers_ClearThenOrdinaryScanStaysEmpty(t *testing.T) {
 	book, file := f.retrieve(t)
 	requireEnricherIdentifiers(t, file)
 
-	postIdentifyApply(t, newIdentifyApplyServer(t, f.tc), plugins.PluginApplyPayload{
+	postIdentifyApply(t, newIdentifyServer(t, f.tc), plugins.PluginApplyPayload{
 		BookID: book.ID, FileID: &file.ID,
 		Fields:  map[string]any{"identifiers": []any{}},
 		Sources: map[string]string{"identifiers": plugins.SourceIntentUser}, PluginScope: "test", PluginID: "auto-enricher",
@@ -156,7 +156,7 @@ func TestIdentifyIdentifiers_PartialRemovalSurvivesOrdinaryScan(t *testing.T) {
 	book, file := f.retrieve(t)
 	requireEnricherIdentifiers(t, file)
 
-	postIdentifyApply(t, newIdentifyApplyServer(t, f.tc), plugins.PluginApplyPayload{
+	postIdentifyApply(t, newIdentifyServer(t, f.tc), plugins.PluginApplyPayload{
 		BookID: book.ID, FileID: &file.ID,
 		Fields:  map[string]any{"identifiers": []any{identifierEntryField("isbn_13", "9780316769488", plugins.SourceIntentPlugin)}},
 		Sources: map[string]string{"identifiers": plugins.SourceIntentUser}, PluginScope: "test", PluginID: "auto-enricher",
@@ -184,7 +184,7 @@ func TestIdentifyIdentifiers_AcceptedProposalUsesPluginAggregate(t *testing.T) {
 	require.NoError(t, err)
 
 	// Replace the ASIN with the value a newer proposal carries.
-	postIdentifyApply(t, newIdentifyApplyServer(t, f.tc), plugins.PluginApplyPayload{
+	postIdentifyApply(t, newIdentifyServer(t, f.tc), plugins.PluginApplyPayload{
 		BookID: book.ID, FileID: &file.ID,
 		Fields: map[string]any{"identifiers": []any{
 			identifierEntryField("isbn_13", "9780316769488", plugins.SourceIntentPlugin),

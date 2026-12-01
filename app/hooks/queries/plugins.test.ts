@@ -1,11 +1,21 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import React from "react";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { API } from "@/libraries/api";
+import { setAuth } from "@/testing/auth";
 
-import { QueryKey, useUninstallPlugin, useUpdatePlugin } from "./plugins";
+import {
+  QueryKey,
+  usePluginSearch,
+  useUninstallPlugin,
+  useUpdatePlugin,
+  type PluginSearchParams,
+} from "./plugins";
+import { PluginSearchQueryKey } from "./pluginSearch";
+
+vi.mock("@/hooks/useAuth", () => import("@/testing/auth"));
 
 // Mock the API layer so the mutation completes without a real HTTP call.
 vi.mock("@/libraries/api", async () => {
@@ -210,5 +220,60 @@ describe("useUpdatePlugin", () => {
         client.getQueryState([QueryKey.PluginsInstalled])?.isInvalidated,
       ).toBe(true);
     });
+  });
+});
+
+describe("usePluginSearch", () => {
+  beforeEach(() => {
+    vi.mocked(API.request).mockClear();
+    setAuth({ permissions: ["books:write"] });
+  });
+
+  // Search results name the library's entities, so renaming one, or adding
+  // or removing an Alias, changes them. Those edits happen on another page,
+  // so returning to the book and identifying with the same parameters must
+  // search again rather than show the names from before the edit.
+  it("searches again after the book page is left and reopened", async () => {
+    vi.mocked(API.request).mockResolvedValue({
+      results: [],
+      total_plugins: 0,
+    });
+    // The app's defaults: results never go stale on their own.
+    const client = new QueryClient({
+      defaultOptions: {
+        queries: {
+          retry: false,
+          staleTime: Infinity,
+          refetchOnMount: "always",
+        },
+      },
+    });
+    const params: PluginSearchParams = { query: "Dune", bookId: 1 };
+
+    const first = renderHook(
+      ({ p }: { p: PluginSearchParams | null }) => usePluginSearch(p),
+      { initialProps: { p: params }, wrapper: makeWrapper(client) },
+    );
+    await waitFor(() => expect(first.result.current.isSuccess).toBe(true));
+    expect(API.request).toHaveBeenCalledTimes(1);
+    first.unmount();
+    // Time passes on the other page.
+    await waitFor(() =>
+      expect(
+        client.getQueryState([PluginSearchQueryKey, params]),
+      ).toBeUndefined(),
+    );
+
+    // The Identify dialog mounts with no search and submits one on open.
+    const second = renderHook(
+      ({ p }: { p: PluginSearchParams | null }) => usePluginSearch(p),
+      {
+        initialProps: { p: null as PluginSearchParams | null },
+        wrapper: makeWrapper(client),
+      },
+    );
+    second.rerender({ p: { ...params } });
+
+    await waitFor(() => expect(API.request).toHaveBeenCalledTimes(2));
   });
 });

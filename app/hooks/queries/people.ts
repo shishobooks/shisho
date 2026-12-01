@@ -19,6 +19,7 @@ import type {
 
 import { QueryKey as BooksQueryKey } from "./books";
 import { useRequires } from "./permissions";
+import { invalidatePluginSearch } from "./pluginSearch";
 import { invalidateReadingRecords } from "./reading";
 import { QueryKey as SearchQueryKey } from "./search";
 
@@ -111,6 +112,7 @@ export const useUpdatePerson = () => {
       );
     },
     onSuccess: async (data, variables) => {
+      invalidatePluginSearch(queryClient);
       // Its edit dialog fills from the person when reopened, so it holds what
       // was saved at once rather than after the refetch below.
       // A fetch of it begun before the save would land over this one.
@@ -151,6 +153,7 @@ export const useMergePerson = () => {
       });
     },
     onSuccess: (_data, variables) => {
+      invalidatePluginSearch(queryClient);
       queryClient.invalidateQueries({
         queryKey: [QueryKey.RetrievePerson, variables.targetId],
       });
@@ -180,6 +183,7 @@ export const useDeletePerson = () => {
       return API.request<void>("DELETE", `/people/${personId}`);
     },
     onSuccess: () => {
+      invalidatePluginSearch(queryClient);
       queryClient.invalidateQueries({ queryKey: [QueryKey.ListPeople] });
       // Invalidate book queries since they display author/narrator info
       queryClient.invalidateQueries({ queryKey: [BooksQueryKey.ListBooks] });

@@ -118,7 +118,8 @@ func TestSearchMetadata_ResponseWireShape(t *testing.T) {
 		service: service,
 		manager: mgr,
 		enrich: &enrichDeps{
-			bookStore: &stubBookStoreForApply{stubBookStoreForPersist: stubBookStoreForPersist{book: book}},
+			bookStore:    &stubBookStoreForApply{stubBookStoreForPersist: stubBookStoreForPersist{book: book}},
+			nameResolver: &stubNameResolver{},
 		},
 	}
 

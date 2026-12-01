@@ -132,7 +132,7 @@ func TestIdentifyApply_RelationshipClear_ThenOrdinaryScan(t *testing.T) {
 	book, file := f.retrieve(t)
 	assertIdentifyRelationships(t, book, file, "Embedded", true, models.DataSourceM4BMetadata)
 	require.False(t, t.Failed(), "precondition: all four relationships come from native M4B metadata")
-	e := newIdentifyApplyServer(t, f.tc)
+	e := newIdentifyServer(t, f.tc)
 
 	// Establish plugin provenance before clearing, so the clear has to replace
 	// it.
@@ -197,7 +197,7 @@ func TestIdentifyApply_OrganizedRelationshipClear_ThenOrdinaryScan(t *testing.T)
 	_, err := f.tc.db.NewUpdate().Model((*models.Library)(nil)).
 		Set("organize_file_structure = ?", true).Where("id = ?", book.LibraryID).Exec(f.tc.ctx)
 	require.NoError(t, err)
-	e := newIdentifyApplyServer(t, f.tc)
+	e := newIdentifyServer(t, f.tc)
 
 	postIdentifyApply(t, e, plugins.PluginApplyPayload{
 		BookID: book.ID, FileID: &file.ID,
@@ -253,7 +253,7 @@ func TestIdentifyApply_RelationshipPartialRemoval_ThenOrdinaryScan(t *testing.T)
 	assertIdentifyRelationships(t, book, file, "Plugin", true, models.PluginDataSource("test", "relationship-enricher"))
 	require.False(t, t.Failed(), "precondition: auto-enrichment supplies two entries for every relationship")
 
-	postIdentifyApply(t, newIdentifyApplyServer(t, f.tc), plugins.PluginApplyPayload{
+	postIdentifyApply(t, newIdentifyServer(t, f.tc), plugins.PluginApplyPayload{
 		BookID: book.ID,
 		FileID: &file.ID,
 		Fields: identifyRelationshipFields("Plugin", false),

@@ -15,6 +15,7 @@ import (
 	"github.com/robinjoseph08/golib/echo/v4/health"
 	"github.com/robinjoseph08/golib/echo/v4/middleware/recovery"
 	"github.com/robinjoseph08/golib/logger"
+	"github.com/shishobooks/shisho/pkg/aliases"
 	"github.com/shishobooks/shisho/pkg/appsettings"
 	"github.com/shishobooks/shisho/pkg/audnexus"
 	"github.com/shishobooks/shisho/pkg/auth"
@@ -499,6 +500,7 @@ func registerProtectedRoutes(e *echo.Group, db *bun.DB, cfg *config.Config, auth
 		PublisherFinder: publishers.NewService(db),
 		SearchIndexer:   search.NewService(db),
 		PageExtractor:   pageExtractor,
+		NameResolver:    aliases.NewService(db),
 	}
 	pluginIdentifyGroup := e.Group("/plugins")
 	pluginIdentifyGroup.Use(authMiddleware.Authenticate)

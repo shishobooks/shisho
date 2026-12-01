@@ -19,6 +19,25 @@ type EnrichDeps struct {
 	PublisherFinder publisherFinder
 	SearchIndexer   searchIndexer
 	PageExtractor   pageExtractor
+	NameResolver    nameResolver
+}
+
+func newEnrichDeps(ed *EnrichDeps) *enrichDeps {
+	if ed == nil {
+		return nil
+	}
+	return &enrichDeps{
+		bookStore:       ed.BookStore,
+		relStore:        ed.RelStore,
+		identStore:      ed.IdentStore,
+		personFinder:    ed.PersonFinder,
+		genreFinder:     ed.GenreFinder,
+		tagFinder:       ed.TagFinder,
+		publisherFinder: ed.PublisherFinder,
+		searchIndexer:   ed.SearchIndexer,
+		pageExtractor:   ed.PageExtractor,
+		nameResolver:    ed.NameResolver,
+	}
 }
 
 // RegisterRoutes registers the plugin management mutations. The server
@@ -26,19 +45,7 @@ type EnrichDeps struct {
 // page makes live in RegisterReadRoutes.
 func RegisterRoutes(g *echo.Group, service *Service, manager *Manager, installer *Installer, db *bun.DB, ed *EnrichDeps) {
 	h := &handler{service: service, manager: manager, installer: installer, db: db}
-	if ed != nil {
-		h.enrich = &enrichDeps{
-			bookStore:       ed.BookStore,
-			relStore:        ed.RelStore,
-			identStore:      ed.IdentStore,
-			personFinder:    ed.PersonFinder,
-			genreFinder:     ed.GenreFinder,
-			tagFinder:       ed.TagFinder,
-			publisherFinder: ed.PublisherFinder,
-			searchIndexer:   ed.SearchIndexer,
-			pageExtractor:   ed.PageExtractor,
-		}
-	}
+	h.enrich = newEnrichDeps(ed)
 
 	g.POST("/installed", h.install)
 	g.POST("/scan", h.scan)
@@ -91,19 +98,7 @@ func RegisterLookupRoutes(g *echo.Group, service *Service) {
 // These are separate from the admin plugin management routes which require config:write.
 func RegisterIdentifyRoutes(g *echo.Group, service *Service, manager *Manager, ed *EnrichDeps) {
 	h := &handler{service: service, manager: manager}
-	if ed != nil {
-		h.enrich = &enrichDeps{
-			bookStore:       ed.BookStore,
-			relStore:        ed.RelStore,
-			identStore:      ed.IdentStore,
-			personFinder:    ed.PersonFinder,
-			genreFinder:     ed.GenreFinder,
-			tagFinder:       ed.TagFinder,
-			publisherFinder: ed.PublisherFinder,
-			searchIndexer:   ed.SearchIndexer,
-			pageExtractor:   ed.PageExtractor,
-		}
-	}
+	h.enrich = newEnrichDeps(ed)
 
 	g.POST("/search", h.searchMetadata)
 	g.POST("/apply", h.applyMetadata)

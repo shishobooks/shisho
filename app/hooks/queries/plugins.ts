@@ -39,6 +39,7 @@ import type {
 
 import { invalidateGettingStarted } from "./gettingStarted";
 import { useRequires, type Requirement } from "./permissions";
+import { PluginSearchQueryKey } from "./pluginSearch";
 import { invalidateReadingRecords } from "./reading";
 
 // Re-export generated types so consumers can import from this module.
@@ -87,7 +88,6 @@ export enum QueryKey {
   PluginOrder = "PluginOrder",
   PluginRepositories = "PluginRepositories",
   PluginIdentifierTypes = "PluginIdentifierTypes",
-  PluginSearch = "PluginSearch",
   PluginManifest = "PluginManifest",
   LibraryPluginOrder = "LibraryPluginOrder",
 }
@@ -649,7 +649,7 @@ export const usePluginSearch = (params: PluginSearchParams | null) => {
       "books:write",
       Boolean(params && params.query),
     ),
-    queryKey: [QueryKey.PluginSearch, params],
+    queryKey: [PluginSearchQueryKey, params],
     queryFn: ({ signal }) => {
       // params is non-null here because the query is disabled otherwise.
       const p = params as PluginSearchParams;
@@ -669,6 +669,12 @@ export const usePluginSearch = (params: PluginSearchParams | null) => {
       );
     },
     placeholderData: keepPreviousData,
+    // Results name the library's entities as they were when searched, so a
+    // rename or Alias edit makes them stale. The entity mutations invalidate
+    // them (invalidatePluginSearch); edits from another tab or user can't,
+    // so also drop the results once the dialog unmounts. Reopening the
+    // dialog without leaving the page still reuses them.
+    gcTime: 0,
   });
 };
 

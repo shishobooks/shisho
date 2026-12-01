@@ -97,7 +97,7 @@ func TestIdentifyApply_CoverPage_FailedInstallKeepsPreviousCover(t *testing.T) {
 	require.NoError(t, os.Mkdir(obstruction, 0700))
 	require.NoError(t, os.WriteFile(filepath.Join(obstruction, "keep"), []byte("x"), 0600))
 
-	resp := postIdentifyApplyResponse(t, newIdentifyApplyServer(t, f.tc), plugins.PluginApplyPayload{
+	resp := postIdentifyApplyResponse(t, newIdentifyServer(t, f.tc), plugins.PluginApplyPayload{
 		BookID:      book.ID,
 		FileID:      &file.ID,
 		Fields:      map[string]any{"cover_page": 1},
@@ -122,7 +122,7 @@ func TestIdentifyApply_CoverPage_ReplacesPreviousCover(t *testing.T) {
 	f, prevPath, _ := newIdentifyCoverScanFixture(t)
 	book, file := f.retrieve(t)
 
-	resp := postIdentifyApplyResponse(t, newIdentifyApplyServer(t, f.tc), plugins.PluginApplyPayload{
+	resp := postIdentifyApplyResponse(t, newIdentifyServer(t, f.tc), plugins.PluginApplyPayload{
 		BookID:      book.ID,
 		FileID:      &file.ID,
 		Fields:      map[string]any{"cover_page": 1},
@@ -197,7 +197,7 @@ func TestIdentifyApply_CoverImage_RefreshesCacheKeyForSameFile(t *testing.T) {
 	staleKey := covers.CacheKey(book.Files, book.Library.CoverAspectRatio)
 	require.Equal(t, fmt.Sprintf("%d-%d", file.ID, past.Unix()), staleKey)
 
-	resp := postIdentifyApplyResponse(t, newIdentifyApplyServer(t, tc), plugins.PluginApplyPayload{
+	resp := postIdentifyApplyResponse(t, newIdentifyServer(t, tc), plugins.PluginApplyPayload{
 		BookID:      book.ID,
 		FileID:      &file.ID,
 		Fields:      map[string]any{"cover_url": srv.URL + "/cover.jpg"},

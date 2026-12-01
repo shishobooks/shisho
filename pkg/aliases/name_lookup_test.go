@@ -202,6 +202,24 @@ func TestNameLookups_CaseInsensitiveUsingNameIndex(t *testing.T) {
 			indexed: []string{"publishers", "publisher_aliases"},
 		},
 		{
+			name: "canonical name by name",
+			lookup: func() (int, error) {
+				id, _, err := aliasesSvc.FindCanonical(ctx, aliases.PublisherConfig, "TOR books", lib.ID)
+				return id, err
+			},
+			wantID:  tor.ID,
+			indexed: []string{"publishers"},
+		},
+		{
+			name: "canonical name by alias",
+			lookup: func() (int, error) {
+				id, _, err := aliasesSvc.FindCanonical(ctx, aliases.PersonConfig, "james OLIVER rigney jr.", lib.ID)
+				return id, err
+			},
+			wantID:  jordan.ID,
+			indexed: []string{"persons", "person_aliases"},
+		},
+		{
 			name: "alias resolution",
 			lookup: func() (int, error) {
 				return aliases.FindResourceIDByAlias(ctx, db, aliases.GenreConfig, "SCI-FI", lib.ID)
@@ -284,4 +302,100 @@ func explainAll(ctx context.Context, t *testing.T, db *bun.DB, queries []string)
 		}
 	}
 	return strings.Join(details, "\n")
+}
+
+// Identify shows a plugin's names as FindCanonical resolves them and attaches
+// them as the find-or-create lookups resolve them, so the two must agree on
+// every resource, or Identify shows a name the apply won't attach.
+func TestFindCanonical_AgreesWithFindOrCreate(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	db := testdb.New(t)
+
+	lib := &models.Library{Name: "Library", CoverAspectRatio: "book"}
+	_, err := db.NewInsert().Model(lib).Exec(ctx)
+	require.NoError(t, err)
+
+	aliasesSvc := aliases.NewService(db)
+	peopleSvc := people.NewService(db)
+	seriesSvc := series.NewService(db)
+	booksSvc := books.NewService(db, appsettings.NewService(db))
+	genresSvc := genres.NewService(db)
+	tagsSvc := tags.NewService(db)
+	publishersSvc := publishers.NewService(db)
+
+	cases := []struct {
+		resource     string
+		cfg          aliases.ResourceConfig
+		findOrCreate func(name string) (int, error)
+	}{
+		{"person", aliases.PersonConfig, func(name string) (int, error) {
+			p, err := peopleSvc.FindOrCreatePerson(ctx, name, lib.ID)
+			if err != nil {
+				return 0, err
+			}
+			return p.ID, nil
+		}},
+		{"series", aliases.SeriesConfig, func(name string) (int, error) {
+			s, err := seriesSvc.FindOrCreateSeries(ctx, name, lib.ID, models.DataSourceFilepath)
+			if err != nil {
+				return 0, err
+			}
+			return s.ID, nil
+		}},
+		{"series from the books service", aliases.SeriesConfig, func(name string) (int, error) {
+			s, err := booksSvc.FindOrCreateSeries(ctx, name, lib.ID, models.DataSourceFilepath)
+			if err != nil {
+				return 0, err
+			}
+			return s.ID, nil
+		}},
+		{"genre", aliases.GenreConfig, func(name string) (int, error) {
+			g, err := genresSvc.FindOrCreateGenre(ctx, name, lib.ID)
+			if err != nil {
+				return 0, err
+			}
+			return g.ID, nil
+		}},
+		{"tag", aliases.TagConfig, func(name string) (int, error) {
+			tag, err := tagsSvc.FindOrCreateTag(ctx, name, lib.ID)
+			if err != nil {
+				return 0, err
+			}
+			return tag.ID, nil
+		}},
+		{"publisher", aliases.PublisherConfig, func(name string) (int, error) {
+			p, err := publishersSvc.FindOrCreatePublisher(ctx, name, lib.ID)
+			if err != nil {
+				return 0, err
+			}
+			return p.ID, nil
+		}},
+	}
+
+	for _, tc := range cases {
+		// The entity is made through find-or-create, and its Alias through
+		// the service, as a scan and a rename would. Both series services
+		// share one table, so the second finds the first's series and Alias.
+		const primary = "Canonical Name"
+		wantID, err := tc.findOrCreate(primary)
+		require.NoError(t, err, tc.resource)
+		if tc.resource != "series from the books service" {
+			require.NoError(t, aliasesSvc.AddAlias(ctx, tc.cfg, wantID, "Old Name", lib.ID), tc.resource)
+		}
+
+		for _, name := range []string{primary, "canonical NAME", "  Canonical Name  ", "Old Name", "OLD name", "\tOld Name "} {
+			gotID, gotName, err := aliasesSvc.FindCanonical(ctx, tc.cfg, name, lib.ID)
+			require.NoError(t, err, "%s: %q", tc.resource, name)
+			assert.Equal(t, wantID, gotID, "%s: %q", tc.resource, name)
+			assert.Equal(t, primary, gotName, "%s: %q", tc.resource, name)
+
+			createdID, err := tc.findOrCreate(name)
+			require.NoError(t, err, "%s: %q", tc.resource, name)
+			assert.Equal(t, wantID, createdID, "%s: find-or-create of %q", tc.resource, name)
+		}
+
+		_, _, err = aliasesSvc.FindCanonical(ctx, tc.cfg, "Unknown Name", lib.ID)
+		require.ErrorIs(t, err, sql.ErrNoRows, tc.resource)
+	}
 }

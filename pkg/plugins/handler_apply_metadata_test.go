@@ -100,8 +100,9 @@ func newApplyTestHandler(store *stubBookStoreForApply) *handler {
 	return &handler{
 		manager: mgr,
 		enrich: &enrichDeps{
-			bookStore: store,
-			relStore:  &stubRelStoreForApply{},
+			bookStore:    store,
+			relStore:     &stubRelStoreForApply{},
+			nameResolver: &stubNameResolver{},
 		},
 	}
 }

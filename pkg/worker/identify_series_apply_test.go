@@ -171,7 +171,7 @@ func TestIdentifySeries_NoOpPreservesSourceWithoutWrites(t *testing.T) {
 			testdb.AddQueryHook(t, f.tc.db, writes)
 			// A different spelling that resolves to the same Series through
 			// an Alias is the same membership.
-			postIdentifyApply(t, newIdentifyApplyServer(t, f.tc), seriesApplyPayload(book, file, []map[string]any{seriesEntry("Series Alias", 1, nil)}, plugins.SourceIntentPlugin))
+			postIdentifyApply(t, newIdentifyServer(t, f.tc), seriesApplyPayload(book, file, []map[string]any{seriesEntry("Series Alias", 1, nil)}, plugins.SourceIntentPlugin))
 			updated, _ := f.retrieve(t)
 			assert.Equal(t, membershipSummary(book), membershipSummary(updated))
 			assert.Equal(t, &source, updated.SeriesSource)
@@ -203,7 +203,7 @@ func TestIdentifySeries_ChangesUseIntent(t *testing.T) {
 				t.Parallel()
 				f := newIdentifySeriesScanFixture(t, false)
 				book, file := f.retrieve(t)
-				postIdentifyApply(t, newIdentifyApplyServer(t, f.tc), seriesApplyPayload(book, file, tc.entries, intent))
+				postIdentifyApply(t, newIdentifyServer(t, f.tc), seriesApplyPayload(book, file, tc.entries, intent))
 				updated, _ := f.retrieve(t)
 				assert.Equal(t, tc.want, membershipSummary(updated))
 				want := models.DataSourceManual
@@ -224,7 +224,7 @@ func TestIdentifySeries_ReorderIsAChange(t *testing.T) {
 	t.Parallel()
 	f := newIdentifySeriesScanFixture(t, false)
 	book, file := f.retrieve(t)
-	e := newIdentifyApplyServer(t, f.tc)
+	e := newIdentifyServer(t, f.tc)
 	postIdentifyApply(t, e, seriesApplyPayload(book, file, []map[string]any{seriesEntry("Embedded Series", 1, nil), seriesEntry("Other Series", 4, nil)}, plugins.SourceIntentPlugin))
 	book, _ = f.retrieve(t)
 	require.Equal(t, []string{"Embedded Series|1||", "Other Series|4||"}, membershipSummary(book))
@@ -244,7 +244,7 @@ func TestIdentifySeries_ManualMembershipSurvivesOrdinaryScan(t *testing.T) {
 
 	// Keep the plugin's Series but correct its number. The Series name keeps
 	// its plugin source; only the membership becomes manual.
-	postIdentifyApply(t, newIdentifyApplyServer(t, f.tc), seriesApplyPayload(book, file, []map[string]any{seriesEntry("Plugin Series", 5, nil)}, plugins.SourceIntentUser))
+	postIdentifyApply(t, newIdentifyServer(t, f.tc), seriesApplyPayload(book, file, []map[string]any{seriesEntry("Plugin Series", 5, nil)}, plugins.SourceIntentUser))
 	book, _ = f.retrieve(t)
 	require.Equal(t, []string{"Plugin Series|5||"}, membershipSummary(book))
 	manual := models.DataSourceManual
@@ -264,7 +264,7 @@ func TestIdentifySeries_ClearLeavesProtectedEmptySlot(t *testing.T) {
 	t.Parallel()
 	f := newIdentifySeriesScanFixture(t, false)
 	book, file := f.retrieve(t)
-	e := newIdentifyApplyServer(t, f.tc)
+	e := newIdentifyServer(t, f.tc)
 	// Establish plugin provenance first, so the clear has to replace it.
 	postIdentifyApply(t, e, seriesApplyPayload(book, file, []map[string]any{seriesEntry("Plugin Series", 2, nil)}, plugins.SourceIntentPlugin))
 	book, _ = f.retrieve(t)
@@ -325,7 +325,7 @@ func TestIdentifySeries_MalformedGroupRejectedBeforeMutation(t *testing.T) {
 			req := httptest.NewRequest(http.MethodPost, "/plugins/apply", strings.NewReader(string(body)))
 			req.Header.Set("Content-Type", "application/json")
 			rec := httptest.NewRecorder()
-			newIdentifyApplyServer(t, f.tc).ServeHTTP(rec, req)
+			newIdentifyServer(t, f.tc).ServeHTTP(rec, req)
 			assert.Equal(t, http.StatusUnprocessableEntity, rec.Code, rec.Body.String())
 			updated, _ := f.retrieve(t)
 			assert.Equal(t, membershipSummary(book), membershipSummary(updated))
@@ -346,7 +346,7 @@ func TestIdentifySeries_InsertFailureReturnsError(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/plugins/apply", strings.NewReader(string(body)))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
-	newIdentifyApplyServer(t, f.tc).ServeHTTP(rec, req)
+	newIdentifyServer(t, f.tc).ServeHTTP(rec, req)
 	assert.Equal(t, http.StatusInternalServerError, rec.Code, rec.Body.String())
 	updated, _ := f.retrieve(t)
 	// Delete and insert are not wrapped in a transaction (out of scope per

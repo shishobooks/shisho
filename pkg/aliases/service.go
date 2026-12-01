@@ -2,6 +2,7 @@ package aliases
 
 import (
 	"context"
+	"database/sql"
 	"strings"
 	"time"
 
@@ -39,6 +40,40 @@ func FindResourceIDByAlias(ctx context.Context, db bun.IDB, cfg ResourceConfig, 
 		return 0, err
 	}
 	return resourceID, nil
+}
+
+// FindCanonical returns the id and stored name of the resource that name
+// refers to in the library, matching it the way the find-or-create lookups
+// do: the resource's own name first, then its Aliases, both
+// case-insensitively. It never creates anything, so callers can show what
+// saving name would attach. It returns sql.ErrNoRows when nothing matches.
+func (svc *Service) FindCanonical(ctx context.Context, cfg ResourceConfig, name string, libraryID int) (int, string, error) {
+	name = strings.TrimSpace(name)
+	var id int
+	var canonical string
+	err := svc.db.NewSelect().
+		TableExpr(cfg.ResourceTable).
+		Column("id", "name").
+		Where("name = ? COLLATE NOCASE AND library_id = ?", name, libraryID).
+		Limit(1).
+		Scan(ctx, &id, &canonical)
+	if err == nil {
+		return id, canonical, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return 0, "", errors.WithStack(err)
+	}
+	err = svc.db.NewSelect().
+		TableExpr(cfg.AliasTable+" AS a").
+		Join("JOIN "+cfg.ResourceTable+" AS r ON r.id = a."+cfg.ResourceFK).
+		ColumnExpr("r.id, r.name").
+		Where("a.name = ? COLLATE NOCASE AND a.library_id = ?", name, libraryID).
+		Limit(1).
+		Scan(ctx, &id, &canonical)
+	if err != nil {
+		return 0, "", errors.WithStack(err)
+	}
+	return id, canonical, nil
 }
 
 func (svc *Service) ListAliases(ctx context.Context, cfg ResourceConfig, resourceID int) ([]string, error) {

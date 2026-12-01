@@ -15,6 +15,7 @@ import type {
 
 import { QueryKey as BooksQueryKey } from "./books";
 import { useRequires } from "./permissions";
+import { invalidatePluginSearch } from "./pluginSearch";
 import { invalidateReadingRecords } from "./reading";
 
 export enum QueryKey {
@@ -85,6 +86,7 @@ export const useUpdateGenre = () => {
       return API.request<GenreResponse>("PATCH", `/genres/${genreId}`, payload);
     },
     onSuccess: async (data, variables) => {
+      invalidatePluginSearch(queryClient);
       // Its edit dialog fills from the genre when reopened, so it holds what
       // was saved at once rather than after the refetch below. A rename can
       // merge into another, which the response is, so it's keyed by its id.
@@ -114,6 +116,7 @@ export const useDeleteGenre = () => {
       return API.request<void>("DELETE", `/genres/${genreId}`);
     },
     onSuccess: () => {
+      invalidatePluginSearch(queryClient);
       queryClient.invalidateQueries({ queryKey: [QueryKey.ListGenres] });
       // Invalidate book queries since they display genre info
       queryClient.invalidateQueries({ queryKey: [BooksQueryKey.ListBooks] });
@@ -140,6 +143,7 @@ export const useMergeGenre = () => {
       });
     },
     onSuccess: (_data, variables) => {
+      invalidatePluginSearch(queryClient);
       queryClient.invalidateQueries({
         queryKey: [QueryKey.RetrieveGenre, variables.targetId],
       });
