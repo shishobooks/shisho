@@ -7,6 +7,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-01
+
+### Features
+- Pixel reader margins, iPad reader popovers and sheets, and fixes from iPad testing (#1021)
+- Read born-digital PDFs' table of contents pages from their text layer and page labels (#1018)
+- KOReader plugin syncs at every sleep and wake for reading on several devices (#1016)
+- Make a CBZ or PDF's chapters from its table of contents page on the web (#1014)
+- Turn Wi-Fi on for KOReader plugin syncs without KOReader's Turn on, and add a Sync now gesture (#1013)
+- Places from another device reach the Shisho app promptly and in the right order (#1012)
+- Browse and search publishers in the Shisho app, and find genres, tags, and publishers in the web's search (#1004)
+
+### Bug Fixes
+- Read EPUB elements written with a namespace prefix by their local name (#1023)
+- Fix flaky CI: warm up the keyboard on fresh simulators, wait out search in Browse Books offline, and stop Go test plans flip-flopping (#1022)
+- Carry Reading Positions at an image between KOReader and the Shisho reader as the image (#1020)
+- Fix flaky CI: stale Go test timings, dropped taps in two iOS flows, and flows lost to a dead Maestro driver (#1017)
+- Make the Shisho app's first sync fast and show its progress (#994)
+- Confirm instant-save settings and ratings with a toast (#993)
+
+### Documentation
+- Add ADR 0030 and glossary terms for chapters from a Contents page (#1010)
+- Add ADR 0029: a KOReader plugin setting that turns Wi-Fi on is the permission to turn it on (#1003)
+
+### Testing
+- Check the iOS app against the newest Shisho release in the signoff (#1011)
+
+### CI/CD
+- Build TestFlight uploads with Xcode 27 (#1000)
+- Upload a TestFlight build when master changes the iOS app (#990)
+
+### Other
+- Bump @testing-library/jest-dom from 7.0.1 to 8.0.0 (#992)
+- Bump the minor-and-patch group with 9 updates (#991)
+- Bump the minor-and-patch group with 2 updates (#989)
+
 ## [0.10.0] - 2026-11-27
 
 ### Features
