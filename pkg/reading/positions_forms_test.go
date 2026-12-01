@@ -472,6 +472,23 @@ func TestUpdatePosition_PlaybackEndingFinishesWhateverTheLength(t *testing.T) {
 	}
 }
 
+// A player can save its place once more as the audio stops, at the very
+// end, before it learns playback ended, as the Shisho app's does when its
+// timer runs first. Playback ending there still finishes the read: it's the
+// same place, but the first time it's reported as the end.
+func TestUpdatePosition_PlaybackEndingWhereTheLastSaveLandedFinishes(t *testing.T) {
+	t.Parallel()
+	f := newPositionsFixture(t)
+	audio := f.addAudiobook(9)
+	f.listenFor(audio, 9, 9)
+	require.Equal(t, models.ReadingStatusCurrentlyReading, f.status())
+
+	result := f.listen(audio, 9, 1, true)
+
+	require.NotNil(t, result.FinishedReadThroughID)
+	assert.Equal(t, models.ReadingStatusRead, f.status())
+}
+
 func TestUpdatePosition_AudioWithNoKnownLengthFinishesOnlyWhenPlaybackEnds(t *testing.T) {
 	t.Parallel()
 	f := newPositionsFixture(t)

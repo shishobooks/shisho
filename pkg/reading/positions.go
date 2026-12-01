@@ -249,7 +249,14 @@ func (svc *Service) UpdatePosition(ctx context.Context, u PositionUpdate) (*Upda
 		stayedAtEnd := stored != nil && !u.AtEnd && locatorAtEnd(file, stored.ReadingLocator)
 		reachedEnd := atEnd && !stayedAtEnd
 		// A source that reports its status says outright that this is reading.
-		progress := reported || moved && reading && (reachedEnd || isRealProgress(u, underway))
+		// Playback ending finishes what's underway even at the place last
+		// saved: a player can save once more as the audio stops, at the very
+		// end, before it learns playback ended. Only audio's at-end means
+		// playback ended; a reader's is where it was closed, which after
+		// Undo is staying at the end.
+		playbackEnded := u.AtEnd && u.Locator.Seconds != nil
+		progress := reported || moved && reading && (reachedEnd || isRealProgress(u, underway)) ||
+			playbackEnded && reachedEnd && underway != nil
 
 		starting := false
 		if underway == nil && progress {
