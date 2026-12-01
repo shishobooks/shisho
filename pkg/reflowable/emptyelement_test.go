@@ -116,12 +116,15 @@ func TestCFISkipsWhitespaceTheBrowserDoesNotDraw(t *testing.T) {
 
 	end := bookOf(t, before, `<html xmlns="http://www.w3.org/1999/xhtml"><body><p>End.</p>
 </body></html>`)
-	_, at = cfiAt(t, end, 5)
-	assert.Equal(t, ".", at, "after the last drawn text, its last character")
+	cfi, _ := cfiAt(t, end, 5)
+	place, err := end.FromCFI(cfi)
+	require.NoError(t, err)
+	assert.Equal(t, ".", string(rawText(end, 1, place.Offset-1, place.Offset)),
+		"after the last drawn text, just after its last character")
 
 	blank := bookOf(t, before, `<html xmlns="http://www.w3.org/1999/xhtml"><body>
   <div>   </div>
 </body></html>`)
-	cfi, _ := cfiAt(t, blank, 0)
+	cfi, _ = cfiAt(t, blank, 0)
 	assert.NotEmpty(t, cfi, "a chapter with no drawn text still has a CFI")
 }

@@ -47,6 +47,15 @@ function Positions.decide(remote, here, saved)
     return action, newer and "newer" or "older"
 end
 
+-- afterSync is what to do with action, decided before a sync, once it's run:
+-- a jump asks instead while this device's own place in the book hasn't gone
+-- out (unsent), as when the sync failed, since going there would replace it
+-- before it's sent.
+function Positions.afterSync(action, unsent)
+    if action == "jump" and unsent then return "prompt" end
+    return action
+end
+
 -- localInstant is when this device was last somewhere new in a book: the
 -- later of the journal's last position (journal_at) and a page turn not yet
 -- journaled (last_page_turn). Nil when neither is known.

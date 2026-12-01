@@ -54,8 +54,9 @@ func (b *Book) CFI(p Place) string {
 	// opens with an empty div, moves on to the first character of text
 	// drawn after it. That can be one character on, past a space between
 	// two inline elements, which the browser does draw. A place after the
-	// last drawn text goes to its last character. With no drawn text at
-	// all, it's the last text node.
+	// last drawn text goes to just after its last character, where foliate
+	// widens the range back onto that character. With no drawn text at all,
+	// it's the last text node.
 	var target, lastDrawn *node
 	it.body.walk(func(n *node) {
 		if !n.isText() || target != nil {
@@ -72,7 +73,7 @@ func (b *Book) CFI(p Place) string {
 		}
 	})
 	if target == nil && lastDrawn != nil {
-		target, offset = lastDrawn, lastDrawn.start+drawnTo(lastDrawn)-1
+		target, offset = lastDrawn, lastDrawn.start+drawnTo(lastDrawn)
 	}
 	if target == nil {
 		it.body.walk(func(n *node) {

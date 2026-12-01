@@ -113,13 +113,13 @@ func TestCFIsMatchFoliate(t *testing.T) {
 					}
 					// A place in whitespace the browser doesn't draw moves on
 					// to the first character it draws, or, after the last,
-					// back to the last, never past text it draws.
+					// back to just after the last, never past text it draws.
 					moved, err := book.FromCFI(got)
 					require.NoError(t, err, got)
 					if moved.Offset >= want.Offset {
 						assert.True(t, whitespaceOnly(rawText(book, want.Spine, want.Offset, moved.Offset)), want.CFI)
 					} else {
-						assert.True(t, whitespaceOnly(rawText(book, want.Spine, moved.Offset+1, math.MaxInt)), want.CFI)
+						assert.True(t, whitespaceOnly(rawText(book, want.Spine, moved.Offset, math.MaxInt)), want.CFI)
 					}
 				}
 			})

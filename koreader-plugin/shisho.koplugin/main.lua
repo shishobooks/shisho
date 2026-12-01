@@ -721,6 +721,10 @@ function Shisho:onNetworkConnected()
             else
                 self:syncAll(false)
             end
+        elseif not next(self.attempts or {}) then
+            -- No check of a wake's waits on this connection, so a snapshot
+            -- it took mustn't stand for a later one.
+            self:endCheck()
         end
     end
     UIManager:scheduleIn(1, handle)
@@ -848,6 +852,9 @@ function Shisho:onSuspend()
     end
     self:cancelAttempt()
     self:endCheck()
+    -- A wake that waited for the sleep screen to close is over, even if
+    -- KOReader announces it closing on the way to sleep.
+    self.wake_waiting = nil
     if self.wake_task then UIManager:unschedule(self.wake_task) end
     if reconnecting and NetworkMgr.pending_connectivity_check and managerHas("unscheduleConnectivityCheck") then
         NetworkMgr:unscheduleConnectivityCheck()
@@ -1513,11 +1520,7 @@ function Shisho:pullOpenBook(interactive, defer)
             reached = reached or status ~= nil
             -- A server out of reach is left out of the next checks for a
             -- while, and one that answers is back in (Sync.pullsFrom).
-            if status == nil then
-                Sync.noteOutcome(server, "unreachable", os.time())
-            elseif status == 200 then
-                Sync.noteOutcome(server, "ok", os.time())
-            end
+            Sync.notePull(server, status ~= nil, os.time())
             if status == 200 and type(body) == "table" and type(body.positions) == "table" then
                 for __, position in ipairs(body.positions) do
                     if position.document == document then table.insert(candidates, position) end
@@ -1543,33 +1546,35 @@ function Shisho:pullOpenBook(interactive, defer)
     if action == "ignore" then return action, reached end
     local percent = Math.round((tonumber(remote.percentage) or 0) * 100)
     local source = remote.source or _("another reader")
-    local apply
-    if action == "jump" then
-        apply = function()
+    local text = T(_("Go to %1% from %2? It's newer than your place on this device."), percent, source)
+    if direction == "older" then
+        text = T(_("Go back to %1% from %2? It's older than your place on this device."), percent, source)
+    end
+    local function ask()
+        local box
+        local function answered()
+            if shared.place_box == box then shared.place_box = nil end
+        end
+        box = ConfirmBox:new{
+            text = text,
+            ok_text = _("Go"),
+            ok_callback = function()
+                answered()
+                self:goToPosition(remote)
+            end,
+            cancel_callback = answered,
+        }
+        shared.place_box = box
+        UIManager:show(box)
+    end
+    -- A jump asks instead while this device's own place hasn't gone out,
+    -- as when the sync before it failed (Positions.afterSync).
+    local function apply()
+        if Positions.afterSync(action, self.journal:holdsPosition(document)) == "jump" then
             self:goToPosition(remote)
             self:notify(T(_("Went to %1% from %2."), percent, source), 3)
-        end
-    else
-        local text = T(_("Go to %1% from %2? It's newer than your place on this device."), percent, source)
-        if direction == "older" then
-            text = T(_("Go back to %1% from %2? It's older than your place on this device."), percent, source)
-        end
-        apply = function()
-            local box
-            local function answered()
-                if shared.place_box == box then shared.place_box = nil end
-            end
-            box = ConfirmBox:new{
-                text = text,
-                ok_text = _("Go"),
-                ok_callback = function()
-                    answered()
-                    self:goToPosition(remote)
-                end,
-                cancel_callback = answered,
-            }
-            shared.place_box = box
-            UIManager:show(box)
+        else
+            ask()
         end
     end
     if defer then return action, reached, apply end
@@ -1803,12 +1808,13 @@ function Shisho:onWake()
     -- still being up makes moot.
     local sleep_screen = Device.screen_saver_mode and true or false
     local koreader_restores = Wifi.koreaderRestores(self:wifiFacts("away"))
+    local synced_just_before = Sync.syncedJustBefore(self.synced_at, os.time())
     local action = Sync.onWake{
         mode = self:wifiSyncMode(),
         syncable = #Sync.syncable(servers),
         online = not sleep_screen and #servers > 0 and NetworkMgr:isConnected() and NetworkMgr:isOnline() or false,
         koreader_restores = koreader_restores,
-        synced_just_before = Sync.syncedJustBefore(self.synced_at, os.time()),
+        synced_just_before = synced_just_before,
         wifi_turns_on = self:wifiTurnsOnByItself("away"),
         wifi_failed_recently = self:wifiFailedRecently(),
         sleep_screen = sleep_screen,
@@ -1816,7 +1822,7 @@ function Shisho:onWake()
     -- Where the reader is now is what another device's place is weighed
     -- against, whatever they do before the check answers. KOReader's own
     -- connection at wake checks too (onNetworkConnected).
-    if reading and (action or koreader_restores) then self:beginCheck() end
+    if reading and (action or (koreader_restores and not synced_just_before)) then self:beginCheck() end
     if action == "later" then
         -- KOReader keeps the sleep screen up until a tap, or for a while, and
         -- announces when it closes it (onOutOfScreenSaver), though not on

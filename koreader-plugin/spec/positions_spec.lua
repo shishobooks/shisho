@@ -40,6 +40,12 @@ return {
         assert_eq(Positions.decide(remote{ timestamp = 500 }, moved, {}), "ignore", "an older place is still ignored")
     end,
 
+    ["a jump asks instead while this device's own place hasn't gone out"] = function()
+        assert_eq(Positions.afterSync("jump", true), "prompt", "going there would replace it before it's sent")
+        assert_eq(Positions.afterSync("jump", false), "jump")
+        assert_eq(Positions.afterSync("prompt", true), "prompt")
+    end,
+
     ["the device's own position and the current place are ignored"] = function()
         assert_eq(Positions.decide(remote{ own = true }, here, { newer = "jump" }), "ignore")
         assert_eq(Positions.decide(remote{ progress = here.progress }, here, { newer = "jump" }), "ignore")

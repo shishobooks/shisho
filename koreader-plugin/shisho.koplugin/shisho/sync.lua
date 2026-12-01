@@ -300,6 +300,13 @@ function Sync.noteOutcome(server, outcome, now)
     end
 end
 
+-- notePull records whether a pull of a place got any answer from server at
+-- now, which only says whether it's in reach (unreachable), not whether it
+-- takes a sync (backingOff).
+function Sync.notePull(server, answered, now)
+    server.last_unreachable = not answered and now or nil
+end
+
 -- unreachable reports whether server didn't answer at all a short while
 -- before now (BACKOFF), as when it's on a network the device isn't on.
 function Sync.unreachable(server, now)
