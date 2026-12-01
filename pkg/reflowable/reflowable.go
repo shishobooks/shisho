@@ -242,8 +242,9 @@ func (b *Book) atElement(i int, el *node) Place {
 	if it.body == nil {
 		return b.place(i, el.start, true)
 	}
+	// A path into an svg, or an object's fallback, is at the element drawn.
+	el = outermostReplaced(el)
 	if first := firstDrawn(it.body, el); first != nil && first.isReplaced() {
-		first = outermostReplaced(first)
 		p := b.place(i, first.start, true)
 		p.Element = slices.Index(it.body.replacedAt(first.start), first) + 1
 		return p

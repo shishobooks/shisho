@@ -27,11 +27,19 @@ const entry = (archive, name) =>
   execFileSync("unzip", ["-p", archive, name], { encoding: "utf8" });
 
 // The first thing foliate draws in el: an element in REPLACED, or text that
-// isn't only whitespace.
+// isn't only whitespace. A rule counts only as el itself, as contentStart
+// passes over one.
 const firstDrawn = (doc, el) => {
-  const walker = doc.createTreeWalker(el, dom.window.NodeFilter.SHOW_ELEMENT | dom.window.NodeFilter.SHOW_TEXT | 8);
+  const walker = doc.createTreeWalker(
+    el,
+    dom.window.NodeFilter.SHOW_ELEMENT | dom.window.NodeFilter.SHOW_TEXT | 8,
+  );
   for (let node = walker.currentNode; node; node = walker.nextNode()) {
-    if (node.nodeType === 1 ? node.matches(REPLACED) : node.nodeValue.trim())
+    if (
+      node.nodeType === 1
+        ? node.matches(REPLACED) && (node.localName !== "hr" || node === el)
+        : node.nodeValue.trim()
+    )
       return node;
   }
   return null;
@@ -43,7 +51,10 @@ const firstDrawn = (doc, el) => {
 // it, so every such element is a CFI foliate writes for it.
 const elementPlaces = (doc, body, spineCFI, spine) => {
   const places = [];
-  const walker = doc.createTreeWalker(body, dom.window.NodeFilter.SHOW_ELEMENT | dom.window.NodeFilter.SHOW_TEXT | 8);
+  const walker = doc.createTreeWalker(
+    body,
+    dom.window.NodeFilter.SHOW_ELEMENT | dom.window.NodeFilter.SHOW_TEXT | 8,
+  );
   let offset = 0;
   let last = { offset: -1, count: 0 };
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
@@ -51,9 +62,17 @@ const elementPlaces = (doc, body, spineCFI, spine) => {
       offset += Array.from(node.nodeValue).length;
       continue;
     }
-    if (!node.matches(REPLACED) || node.parentElement.closest(REPLACED)) continue;
-    last = last.offset === offset ? { offset, count: last.count + 1 } : { offset, count: 1 };
-    for (let el = node; el !== body && firstDrawn(doc, el) === node; el = el.parentElement) {
+    if (!node.matches(REPLACED) || node.parentElement.closest(REPLACED))
+      continue;
+    last =
+      last.offset === offset
+        ? { offset, count: last.count + 1 }
+        : { offset, count: 1 };
+    for (
+      let el = node;
+      el !== body && firstDrawn(doc, el) === node;
+      el = el.parentElement
+    ) {
       const range = doc.createRange();
       range.setStart(el, 0);
       range.collapse(true);

@@ -3,6 +3,7 @@ package reflowable
 import (
 	"bytes"
 	"slices"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/shishobooks/shisho/pkg/kepub"
@@ -106,10 +107,11 @@ func outermostReplaced(n *node) *node {
 }
 
 // firstDrawn returns the first thing under root, from el on in document
-// order, that the browser draws: a replaced element, or text with more than
-// whitespace. A no-break space alone is whitespace here, as foliate's
-// contentStart trims it, so a spacer paragraph before an image isn't what a
-// page starts with. It returns nil when nothing from el on is drawn.
+// order, that foliate's contentStart shows: a replaced element, or text that
+// isn't only whitespace. A rule counts only as el itself, as contentStart
+// passes over one inside the element it's given, and so does whitespace of
+// any kind, a spacer paragraph of no-break spaces or a pre included. It
+// returns nil when nothing from el on is drawn.
 //
 // It looks past el's end, as the CFI written for a place on an element with
 // nothing drawn moves on to the text drawn after it: KOReader names an empty
@@ -121,7 +123,7 @@ func firstDrawn(root, el *node) *node {
 	var visit func(n *node) bool
 	visit = func(n *node) bool {
 		started = started || n == el
-		if started && (n.isReplaced() || n.isText() && hasDrawnText(n)) {
+		if started && (n.isReplaced() && (n.name != "hr" || n == el) || n.isText() && hasDrawnText(n)) {
 			found = n
 			return true
 		}
@@ -136,14 +138,11 @@ func firstDrawn(root, el *node) *node {
 	return found
 }
 
-// hasDrawnText reports whether text node t has a character other than
-// whitespace or a no-break space, or is in a pre, where whitespace is drawn.
+// hasDrawnText reports whether text node t has a character that
+// JavaScript's trim, which foliate's contentStart uses, keeps.
 func hasDrawnText(t *node) bool {
-	if preformatted(t) {
-		return len(t.text) > 0
-	}
 	for _, r := range t.text {
-		if !isXMLSpace(r) && r != '\u00a0' {
+		if !unicode.IsSpace(r) && r != '\ufeff' {
 			return true
 		}
 	}

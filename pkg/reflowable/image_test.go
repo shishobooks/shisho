@@ -144,9 +144,9 @@ func TestAnElementInADocumentWithNoBody(t *testing.T) {
 }
 
 // An image drawn inside another replaced element, as an svg draws its image
-// or an object its fallback, is the outer element. A rule is drawn with no
-// text, as KOReader names it at the top of a page. A spacer of no-break
-// spaces before an image isn't what a page starts with.
+// or an object its fallback, is the outer element. A rule named directly is
+// drawn with no text, as KOReader names it at the top of a page. A spacer of
+// no-break spaces before an image isn't what a page starts with.
 func TestOtherElementsDrawnWithoutText(t *testing.T) {
 	t.Parallel()
 	book := bookOf(t, beforeImages, `<html xmlns="http://www.w3.org/1999/xhtml" xmlns:xlink="http://www.w3.org/1999/xlink"><head><title>Plates</title></head><body>
@@ -164,7 +164,7 @@ func TestOtherElementsDrawnWithoutText(t *testing.T) {
 		{"epubcfi(/6/4!/4/2/2/2)", "epubcfi(/6/4!/4/2/2)", "/body/DocFragment[2]/body/div[1]/svg.0"},
 		{"epubcfi(/6/4!/4/2)", "epubcfi(/6/4!/4/2/2)", "/body/DocFragment[2]/body/div[1]/svg.0"},
 		{"epubcfi(/6/4!/4/6/2/2)", "epubcfi(/6/4!/4/6/2)", "/body/DocFragment[2]/body/div[2]/object.0"},
-		{"epubcfi(/6/4!/4/10)", "epubcfi(/6/4!/4/10/2)", "/body/DocFragment[2]/body/div[3]/hr.0"},
+		{"epubcfi(/6/4!/4/10/2)", "epubcfi(/6/4!/4/10/2)", "/body/DocFragment[2]/body/div[3]/hr.0"},
 		{"epubcfi(/6/4!/4/14)", "epubcfi(/6/4!/4/14/4)", "/body/DocFragment[2]/body/div[4]/img.0"},
 	} {
 		place, err := book.FromCFI(c.in)
@@ -226,5 +226,41 @@ func TestWebReaderRangesStartingAtAPlate(t *testing.T) {
 		place, err := book.FromCFI(c.cfi)
 		require.NoError(t, err, c.cfi)
 		assert.Equal(t, c.xpointer, book.XPointer(place), c.cfi)
+	}
+}
+
+// An element names what foliate shows for it: contentStart passes over a
+// rule, and over text that is only whitespace of any kind, even in a pre, to
+// the first image or text in it. A rule counts only when a locator names it.
+// A locator inside an svg is the svg, not whatever is drawn after it.
+func TestAContainerIsAtWhatFoliateShowsFirst(t *testing.T) {
+	t.Parallel()
+	book := bookOf(t, beforeImages, `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Plates</title></head><body>
+<div id="ruled">
+<hr/><img id="art" src="a.png" alt="art"/></div>
+<p>After the ruled plate.</p>
+<div id="em"><p>&#x2003;</p><img src="b.png" alt="b"/></div>
+<p>After the em plate.</p>
+<div id="pre"><pre>  </pre><img src="c.png" alt="c"/></div>
+<p>After the pre plate.</p>
+<div id="drawn"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 20"><image width="10" height="20"/><rect id="crop" width="1" height="1"/></svg></div>
+<p>After the svg.</p>
+<div><img id="next" src="d.png" alt="d"/></div>
+</body></html>`)
+
+	for _, c := range []struct{ cfi, xpointer string }{
+		{"epubcfi(/6/4!/4/2[ruled])", "/body/DocFragment[2]/body/div[1]/img.0"},
+		{"epubcfi(/6/4!/4/2[ruled]/2)", "/body/DocFragment[2]/body/div[1]/hr.0"},
+		{"epubcfi(/6/4!/4/6[em])", "/body/DocFragment[2]/body/div[2]/img.0"},
+		{"epubcfi(/6/4!/4/10[pre])", "/body/DocFragment[2]/body/div[3]/img.0"},
+		{"epubcfi(/6/4!/4/14[drawn]/2/4[crop])", "/body/DocFragment[2]/body/div[4]/svg.0"},
+	} {
+		place, err := book.FromCFI(c.cfi)
+		require.NoError(t, err, c.cfi)
+		assert.Positive(t, place.Element, c.cfi)
+		assert.Equal(t, c.xpointer, book.XPointer(place), c.cfi)
+		back, err := book.FromXPointer(c.xpointer)
+		require.NoError(t, err, c.xpointer)
+		assert.Equal(t, place, back, c.xpointer)
 	}
 }
