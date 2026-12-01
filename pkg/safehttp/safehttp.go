@@ -58,7 +58,9 @@ var nonPublicPrefixes = []netip.Prefix{
 // unspecified, or one of the special-purpose ranges above. An IPv4-mapped
 // IPv6 address is judged by its IPv4 address.
 func IsPublic(addr netip.Addr) bool {
-	addr = addr.Unmap()
+	// A zone defeats Prefix.Contains and equality checks ("::%lo0" is not
+	// IPv6Unspecified), so judge the address without it.
+	addr = addr.Unmap().WithZone("")
 	if !addr.IsValid() || !addr.IsGlobalUnicast() || addr.IsPrivate() {
 		return false
 	}
@@ -92,7 +94,7 @@ var nat64Prefix = netip.MustParsePrefix("64:ff9b::/96")
 // addresses refused are the ones no plugin needs. A NAT64 address is judged
 // by the IPv4 address it carries.
 func IsPublicOrLocal(addr netip.Addr) bool {
-	addr = addr.Unmap()
+	addr = addr.Unmap().WithZone("")
 	if !addr.IsValid() || addr.IsUnspecified() || addr.IsMulticast() ||
 		addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() || addr.IsInterfaceLocalMulticast() {
 		return false
@@ -137,6 +139,12 @@ func newClient(timeout time.Duration, allow func(netip.Addr) bool) *http.Client 
 			if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
 				return errors.Wrapf(ErrUnsupportedScheme, "redirect to %s", req.URL.Scheme)
 			}
+			// A caller that names the image's own site as the referrer, to
+			// get past hotlink protection, means each hop's own site: Go
+			// would otherwise send the first host's on every hop.
+			if via[0].Header.Get("Referer") != "" {
+				req.Header.Set("Referer", req.URL.Scheme+"://"+req.URL.Host+"/")
+			}
 			return nil
 		},
 	}
@@ -153,23 +161,32 @@ func NewTransport(allow func(netip.Addr) bool) *http.Transport {
 		KeepAlive: 30 * time.Second,
 		// Control runs after DNS resolution, once for each address the
 		// dialer tries, with the address it is about to connect to.
-		Control: func(network, address string, _ syscall.RawConn) error {
-			if network != "tcp4" && network != "tcp6" {
-				return errors.Wrapf(ErrBlockedAddress, "network %s", network)
-			}
-			addrPort, err := netip.ParseAddrPort(address)
-			if err != nil {
-				return errors.Wrapf(ErrBlockedAddress, "unparseable address %q", address)
-			}
-			if !allow(addrPort.Addr()) {
-				return errors.Wrapf(ErrBlockedAddress, "%s", addrPort.Addr())
-			}
-			return nil
-		},
+		Control: dialControl(allow),
 	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
 		return dialer.DialContext(ctx, network, addr)
 	}
 	return transport
+}
+
+// dialControl returns a net.Dialer Control func that refuses any address
+// allow rejects, and any address with an IPv6 zone: no user- or
+// plugin-supplied URL needs one, and a zone is how "::%lo0" or a zoned
+// translation address would otherwise slip past a policy.
+func dialControl(allow func(netip.Addr) bool) func(network, address string, _ syscall.RawConn) error {
+	return func(network, address string, _ syscall.RawConn) error {
+		if network != "tcp4" && network != "tcp6" {
+			return errors.Wrapf(ErrBlockedAddress, "network %s", network)
+		}
+		addrPort, err := netip.ParseAddrPort(address)
+		if err != nil {
+			return errors.Wrapf(ErrBlockedAddress, "unparseable address %q", address)
+		}
+		addr := addrPort.Addr()
+		if addr.Zone() != "" || !allow(addr) {
+			return errors.Wrapf(ErrBlockedAddress, "%s", addr)
+		}
+		return nil
+	}
 }

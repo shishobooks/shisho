@@ -406,6 +406,7 @@ export function FileEditDialog({
       readingDirection !== initialValues.readingDirection ||
       pendingCoverFile !== null ||
       pendingCoverLink !== null ||
+      (coverLinkFormOpen && coverLinkDraft.trim() !== "") ||
       (pendingCoverPage !== null &&
         pendingCoverPage !== initialValues.coverPage) ||
       isPreferredCover !== initialValues.isPreferredCover ||
@@ -425,6 +426,8 @@ export function FileEditDialog({
     readingDirection,
     pendingCoverFile,
     pendingCoverLink,
+    coverLinkFormOpen,
+    coverLinkDraft,
     pendingCoverPage,
     isPreferredCover,
     draftReviewOverride,
@@ -456,7 +459,17 @@ export function FileEditDialog({
   // A paste anywhere in the dialog that carries an image sets the cover. A
   // paste of text carries no image and goes through to the focused field.
   const handleCoverPaste = (event: React.ClipboardEvent) => {
-    if (!canSetCoverImage) return;
+    // A cover chosen while a save runs would be cleared by it.
+    if (!canSetCoverImage || isLoading) return;
+    // Office apps put a picture of copied text beside the text: pasting into
+    // a field means the text.
+    const target = event.target instanceof HTMLElement ? event.target : null;
+    if (
+      target?.closest("input, textarea, [contenteditable]") &&
+      event.clipboardData?.types.includes("text/plain")
+    ) {
+      return;
+    }
     const picked = pickCoverImage(Array.from(event.clipboardData?.files ?? []));
     if (picked === null) return;
     event.preventDefault();
@@ -497,7 +510,8 @@ export function FileEditDialog({
 
   // Stage a cover link for the server to download on save. Only the scheme
   // is checked here; the server decides whether the address is allowed.
-  const handleUseCoverLink = () => {
+  // The URL typed in the link field, or null with the field's error shown.
+  const readCoverLinkDraft = (): string | null => {
     const link = coverLinkDraft.trim();
     let parsed: URL | null = null;
     try {
@@ -509,14 +523,23 @@ export function FileEditDialog({
       !parsed ||
       (parsed.protocol !== "http:" && parsed.protocol !== "https:")
     ) {
-      setCoverLinkError("Enter a link starting with http:// or https://.");
-      return;
+      setCoverLinkError("Enter a URL starting with http:// or https://.");
+      return null;
     }
+    return link;
+  };
+
+  const stageCoverLink = (link: string) => {
     setPendingCoverFile(null);
     updatePendingCoverPreview(null);
     setPendingCoverLink(link);
     setCoverLinkPreviewFailed(false);
     closeCoverLinkForm();
+  };
+
+  const handleUseCoverLink = () => {
+    const link = readCoverLinkDraft();
+    if (link) stageCoverLink(link);
   };
 
   const handleCoverPageSelect = (page: number) => {
@@ -526,6 +549,19 @@ export function FileEditDialog({
   };
 
   const handleSubmit = async () => {
+    // A URL typed in the link field but not confirmed with Use URL still
+    // counts: Save applies it, or stops with the field's error. The staged
+    // cover is read into locals, since state set here lands after this run.
+    let coverFileToSave = pendingCoverFile;
+    let coverLinkToSave = pendingCoverLink;
+    if (canSetCoverImage && coverLinkFormOpen && coverLinkDraft.trim()) {
+      const link = readCoverLinkDraft();
+      if (!link) return;
+      stageCoverLink(link);
+      coverFileToSave = null;
+      coverLinkToSave = link;
+    }
+
     const payload: {
       file_role?: FileRole;
       name?: string;
@@ -637,26 +673,26 @@ export function FileEditDialog({
 
       // Apply pending cover changes. A file that became a supplement has its
       // cover deleted, so a cover staged before the switch is dropped.
-      if (canSetCoverImage && pendingCoverFile) {
+      if (canSetCoverImage && coverFileToSave) {
         await uploadCoverMutation.mutateAsync({
           id: file.id,
-          file: pendingCoverFile,
+          file: coverFileToSave,
         });
         setCoverChangedAt(new Date().toISOString());
         setPendingCoverFile(null);
-      } else if (canSetCoverImage && pendingCoverLink) {
+      } else if (canSetCoverImage && coverLinkToSave) {
         // The browser tries first; the server downloads the link only when
         // the browser can't read it (see fetchCoverInBrowser).
         setFetchingCoverLink(true);
-        const fetched = await fetchCoverInBrowser(pendingCoverLink).finally(
-          () => setFetchingCoverLink(false),
+        const fetched = await fetchCoverInBrowser(coverLinkToSave).finally(() =>
+          setFetchingCoverLink(false),
         );
         if (fetched) {
           await uploadCoverMutation.mutateAsync({ id: file.id, file: fetched });
         } else {
           await setCoverFromURLMutation.mutateAsync({
             id: file.id,
-            url: pendingCoverLink,
+            url: coverLinkToSave,
           });
         }
         setCoverChangedAt(new Date().toISOString());
@@ -960,7 +996,7 @@ export function FileEditDialog({
                           type="file"
                         />
                         <Button
-                          disabled={uploadCoverMutation.isPending}
+                          disabled={isLoading}
                           onClick={() => fileInputRef.current?.click()}
                           size="sm"
                           type="button"
@@ -1009,6 +1045,7 @@ export function FileEditDialog({
                                 value={coverLinkDraft}
                               />
                               <Button
+                                disabled={isLoading}
                                 onClick={handleUseCoverLink}
                                 size="sm"
                                 type="button"
@@ -1036,7 +1073,7 @@ export function FileEditDialog({
                           </div>
                         ) : (
                           <Button
-                            disabled={setCoverFromURLMutation.isPending}
+                            disabled={isLoading}
                             onClick={() => setCoverLinkFormOpen(true)}
                             ref={fromUrlButtonRef}
                             size="sm"
@@ -1053,6 +1090,7 @@ export function FileEditDialog({
                         )}
                         {canPasteCoverButton ? (
                           <Button
+                            disabled={isLoading}
                             onClick={handlePasteCoverButton}
                             size="sm"
                             type="button"

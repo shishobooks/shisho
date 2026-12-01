@@ -802,6 +802,14 @@ func TestAPIContract_StatusCodes(t *testing.T) {
 			status: http.StatusBadRequest, code: "malformed_payload",
 		},
 		{
+			name:   "file cover upload for a supplement",
+			method: http.MethodPost, path: fmt.Sprintf("/api/books/files/%d/cover", supplementFile.ID),
+			header: map[string]string{"Content-Type": "multipart/form-data; boundary=b"},
+			body:   "--b\r\nContent-Disposition: form-data; name=\"cover\"; filename=\"c.png\"\r\nContent-Type: image/png\r\n\r\npng\r\n--b--\r\n",
+			status: http.StatusUnprocessableEntity, code: "invalid_state",
+			message: "Supplements don't have covers.",
+		},
+		{
 			name:   "file cover from a URL for a supplement",
 			method: http.MethodPost, path: fmt.Sprintf("/api/books/files/%d/cover-url", supplementFile.ID),
 			body:   `{"url":"https://example.com/cover.jpg"}`,

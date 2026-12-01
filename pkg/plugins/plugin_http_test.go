@@ -17,6 +17,7 @@ import (
 // manifest lists it.
 func TestHTTPFetch_RefusesLinkLocal(t *testing.T) {
 	t.Parallel()
+	skipIfProxied(t, "http://169.254.169.254/")
 	rt := newTestRuntimeWithHTTPAccess([]string{"169.254.169.254"})
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -28,12 +29,25 @@ func TestHTTPFetch_RefusesLinkLocal(t *testing.T) {
 	assert.Contains(t, err.Error(), "connections to this address are not allowed")
 }
 
+// skipIfProxied skips a test of the dial guard when the environment sends
+// rawURL through a proxy: plugin requests keep the operator's proxy, and the
+// proxy, not the guard, then makes the connection.
+func skipIfProxied(t *testing.T, rawURL string) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, rawURL, nil)
+	require.NoError(t, err)
+	if proxy, _ := http.ProxyFromEnvironment(req); proxy != nil {
+		t.Skip("a proxy from the environment makes this connection")
+	}
+}
+
 // Both plugin request paths (shisho.http.fetch and cover downloads) share
 // this client: an allowed host on loopback is reached, and a redirect from
 // it to the metadata endpoint is refused at the dial, after the domain check
 // passes.
 func TestNewPluginHTTPClient(t *testing.T) {
 	t.Parallel()
+	skipIfProxied(t, "http://169.254.169.254/")
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/hop" {
 			http.Redirect(w, r, "http://169.254.169.254/latest/meta-data/", http.StatusFound)

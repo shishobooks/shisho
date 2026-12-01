@@ -237,6 +237,9 @@ func TestNewTransport_KeepsEnvironmentProxy(t *testing.T) {
 	t.Parallel()
 	transport := NewTransport(IsPublicOrLocal)
 	require.NotNil(t, transport.Proxy)
+	// The dial is what's under test; with HTTP_PROXY set in the
+	// environment the request would dial the proxy instead.
+	transport.Proxy = nil
 
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://169.254.169.254/", nil)
 	require.NoError(t, err)
@@ -245,4 +248,50 @@ func TestNewTransport_KeepsEnvironmentProxy(t *testing.T) {
 		resp.Body.Close()
 	}
 	require.ErrorIs(t, err, ErrBlockedAddress)
+}
+
+// A zone (an interface name after %) defeats netip's prefix and equality
+// checks, so "::%lo0" would pass as public. Policies judge the address
+// without its zone, and the dial refuses zoned addresses outright: no
+// user- or plugin-supplied URL needs one.
+func TestZonedAddresses(t *testing.T) {
+	t.Parallel()
+
+	for _, s := range []string{"::%lo0", "::127.0.0.1%en0", "64:ff9b::7f00:1%en0", "2002:7f00::1%en0", "fd00:ec2::254%en0"} {
+		addr := netip.MustParseAddr(s)
+		assert.False(t, IsPublic(addr), "%s should not be public", s)
+	}
+	for _, s := range []string{"::%lo0", "64:ff9b::a9fe:a9fe%en0", "fd00:ec2::254%en0", "fe80::1%en0"} {
+		addr := netip.MustParseAddr(s)
+		assert.False(t, IsPublicOrLocal(addr), "%s should be refused for plugins", s)
+	}
+
+	control := dialControl(func(netip.Addr) bool { return true })
+	require.ErrorIs(t, control("tcp6", "[2606:4700:4700::1111%en0]:443", nil), ErrBlockedAddress)
+	require.NoError(t, control("tcp6", "[2606:4700:4700::1111]:443", nil))
+}
+
+// Each redirect hop names its own site as the referrer, when the first
+// request named one.
+func TestNewClient_SetsEachHopsRefererOrigin(t *testing.T) {
+	t.Parallel()
+	var got atomic.Value
+	second := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got.Store(r.Header.Get("Referer"))
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(second.Close)
+	first := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, localhostURL(second)+"/img.png", http.StatusFound)
+	}))
+	t.Cleanup(first.Close)
+
+	client := newClient(5*time.Second, func(netip.Addr) bool { return true })
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, first.URL+"/a?token=x", nil)
+	require.NoError(t, err)
+	req.Header.Set("Referer", first.URL+"/")
+	resp, err := client.Do(req)
+	require.NoError(t, err)
+	resp.Body.Close()
+	assert.Equal(t, localhostURL(second)+"/", got.Load())
 }

@@ -85,7 +85,7 @@ Requires `httpAccess`:
 
 Exact domains match only themselves. `*.example.com` matches the base domain and any depth of subdomain. Matching is case-insensitive. Standard HTTP and HTTPS ports are accepted; a non-standard port must be included in the manifest entry. Redirect destinations are checked against the same list, and a request follows at most 10 redirects.
 
-Requests, including `coverUrl` downloads, never connect to link-local addresses such as the cloud metadata endpoint `169.254.169.254`, or to unspecified, multicast, or reserved addresses, even when a listed domain resolves to one. Hosts on the server's own network, including `localhost`, stay reachable when the manifest lists them.
+Requests, including `coverUrl` downloads, never connect to link-local addresses such as the cloud metadata endpoint `169.254.169.254`, or to unspecified, multicast, or reserved addresses, even when a listed domain resolves to one. Hosts on the server's own network, including `localhost`, stay reachable when the manifest lists them. When the server sends requests through a proxy set with `HTTP_PROXY` or `HTTPS_PROXY`, the proxy makes the connection, and this check is the proxy's to apply.
 
 ### Fetch
 

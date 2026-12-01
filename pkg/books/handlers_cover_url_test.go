@@ -9,12 +9,9 @@ import (
 	"hash/crc32"
 	"image"
 	"image/jpeg"
-	"image/png"
-	"mime/multipart"
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/textproto"
 	"os"
 	"path/filepath"
 	"strings"
@@ -133,13 +130,6 @@ func urlPayload(u string) string {
 	return string(b)
 }
 
-func pngBytes(t *testing.T, w, h int) []byte {
-	t.Helper()
-	var buf bytes.Buffer
-	require.NoError(t, png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, w, h))))
-	return buf.Bytes()
-}
-
 // pngHeaderClaiming is a PNG signature and IHDR chunk declaring a w by h
 // image, with no pixel data: what a decompression bomb looks like to
 // image.DecodeConfig.
@@ -172,17 +162,6 @@ func imageServer(t *testing.T, status int, contentType string, body []byte) (*ht
 	return srv, &hits
 }
 
-func errorCode(t *testing.T, rec *httptest.ResponseRecorder) string {
-	t.Helper()
-	var body struct {
-		Error struct {
-			Code string `json:"code"`
-		} `json:"error"`
-	}
-	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body), rec.Body.String())
-	return body.Error.Code
-}
-
 // The server's Content-Type is not trusted: a CDN that labels a PNG
 // application/octet-stream still gives a PNG cover, named for what the
 // bytes are, and the previous JPEG cover is removed once the row names the
@@ -190,7 +169,7 @@ func errorCode(t *testing.T, rec *httptest.ResponseRecorder) string {
 func TestUploadFileCoverFromURL_InstallsSniffedImage(t *testing.T) {
 	t.Parallel()
 	f := newCoverURLFixture(t, models.FileTypeEPUB)
-	srv, hits := imageServer(t, http.StatusOK, "application/octet-stream", pngBytes(t, 20, 30))
+	srv, hits := imageServer(t, http.StatusOK, "application/octet-stream", makeTestPNGBytes(t, 20, 30))
 
 	rec := f.post(t, &http.Client{Timeout: 5 * time.Second}, allAccessUser(), urlPayload(srv.URL+"/cover"))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
@@ -214,14 +193,13 @@ func TestUploadFileCoverFromURL_InstallsSniffedImage(t *testing.T) {
 func TestUploadFileCoverFromURL_RefusesPrivateAddress(t *testing.T) {
 	t.Parallel()
 	f := newCoverURLFixture(t, models.FileTypeEPUB)
-	srv, hits := imageServer(t, http.StatusOK, "image/png", pngBytes(t, 20, 30))
+	srv, hits := imageServer(t, http.StatusOK, "image/png", makeTestPNGBytes(t, 20, 30))
 	port := srv.Listener.Addr().(*net.TCPAddr).Port
 
 	for _, u := range []string{srv.URL, fmt.Sprintf("http://localhost:%d/cover", port)} {
 		rec := f.post(t, safehttp.NewClient(5*time.Second), allAccessUser(), urlPayload(u))
-		require.Equal(t, http.StatusUnprocessableEntity, rec.Code, rec.Body.String())
-		assert.Equal(t, "validation_error", errorCode(t, rec))
-		assert.Contains(t, rec.Body.String(), "private or local network address")
+		assertErrorResponse(t, rec, http.StatusUnprocessableEntity, "validation_error",
+			"This URL points to a private or local network address. Shisho only downloads covers from public addresses.")
 	}
 	assert.Equal(t, int32(0), hits.Load())
 	assert.FileExists(t, filepath.Join(f.dir, "test.epub.cover.jpg"))
@@ -237,10 +215,9 @@ func TestUploadFileCoverFromURL_ChecksBeforeDownloading(t *testing.T) {
 		t.Parallel()
 		for _, fileType := range []string{models.FileTypeCBZ, models.FileTypePDF} {
 			f := newCoverURLFixture(t, fileType)
-			srv, hits := imageServer(t, http.StatusOK, "image/png", pngBytes(t, 20, 30))
+			srv, hits := imageServer(t, http.StatusOK, "image/png", makeTestPNGBytes(t, 20, 30))
 			rec := f.post(t, &http.Client{}, allAccessUser(), urlPayload(srv.URL))
-			require.Equal(t, http.StatusUnprocessableEntity, rec.Code, rec.Body.String())
-			assert.Equal(t, "invalid_state", errorCode(t, rec))
+			assertErrorResponse(t, rec, http.StatusUnprocessableEntity, "invalid_state", "Cover upload is not supported for this file type.")
 			assert.Equal(t, int32(0), hits.Load(), fileType)
 		}
 	})
@@ -248,7 +225,7 @@ func TestUploadFileCoverFromURL_ChecksBeforeDownloading(t *testing.T) {
 	t.Run("no library access", func(t *testing.T) {
 		t.Parallel()
 		f := newCoverURLFixture(t, models.FileTypeEPUB)
-		srv, hits := imageServer(t, http.StatusOK, "image/png", pngBytes(t, 20, 30))
+		srv, hits := imageServer(t, http.StatusOK, "image/png", makeTestPNGBytes(t, 20, 30))
 		otherLibrary := 999999
 		user := &models.User{ID: 1, LibraryAccess: []*models.UserLibraryAccess{{LibraryID: &otherLibrary}}}
 		rec := f.post(t, &http.Client{}, user, urlPayload(srv.URL))
@@ -257,25 +234,46 @@ func TestUploadFileCoverFromURL_ChecksBeforeDownloading(t *testing.T) {
 	})
 }
 
-// A supplement has no cover: becoming one deletes it. Neither route gives
-// it one, and the URL route refuses before downloading.
-func TestCoverRoutes_RefuseSupplements(t *testing.T) {
+// A supplement has no cover: becoming one deletes it. The URL route refuses
+// one before downloading.
+func TestUploadFileCoverFromURL_RefusesSupplements(t *testing.T) {
 	t.Parallel()
 	f := newCoverURLFixture(t, models.FileTypeEPUB)
 	_, err := f.db.NewUpdate().Model(f.file).Set("file_role = ?", models.FileRoleSupplement).WherePK().Exec(context.Background())
 	require.NoError(t, err)
-	srv, hits := imageServer(t, http.StatusOK, "image/png", pngBytes(t, 20, 30))
+	srv, hits := imageServer(t, http.StatusOK, "image/png", makeTestPNGBytes(t, 20, 30))
 
 	rec := f.post(t, &http.Client{}, allAccessUser(), urlPayload(srv.URL))
-	require.Equal(t, http.StatusUnprocessableEntity, rec.Code, rec.Body.String())
-	assert.Equal(t, "invalid_state", errorCode(t, rec))
+	assertErrorResponse(t, rec, http.StatusUnprocessableEntity, "invalid_state", "Supplements don't have covers.")
 	assert.Equal(t, int32(0), hits.Load())
+}
 
-	rec = f.postUpload(t, "image/png", pngBytes(t, 20, 30))
-	require.Equal(t, http.StatusUnprocessableEntity, rec.Code, rec.Body.String())
-	assert.Equal(t, "invalid_state", errorCode(t, rec))
-	assert.Contains(t, rec.Body.String(), "Supplements don't have covers.")
+// The download can take a while, and the file can change meanwhile: one
+// that became a supplement as it downloaded is refused before anything is
+// written, rather than given back the cover its downgrade deleted.
+func TestUploadFileCoverFromURL_RechecksFileAfterDownloading(t *testing.T) {
+	t.Parallel()
+	f := newCoverURLFixture(t, models.FileTypeEPUB)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, err := f.db.NewUpdate().Model((*models.File)(nil)).
+			Set("file_role = ?", models.FileRoleSupplement).
+			Set("cover_image_filename = NULL, cover_mime_type = NULL, cover_source = NULL").
+			Where("id = ?", f.file.ID).Exec(context.Background())
+		if err != nil {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write(makeTestPNGBytes(t, 20, 30))
+	}))
+	t.Cleanup(srv.Close)
+
+	rec := f.post(t, &http.Client{Timeout: 5 * time.Second}, allAccessUser(), urlPayload(srv.URL))
+	assertErrorResponse(t, rec, http.StatusUnprocessableEntity, "invalid_state", "Supplements don't have covers.")
 	assert.NoFileExists(t, filepath.Join(f.dir, "test.epub.cover.png"))
+	stored, err := NewService(f.db, appsettings.NewService(f.db)).RetrieveFile(context.Background(), RetrieveFileOptions{ID: &f.file.ID})
+	require.NoError(t, err)
+	assert.Nil(t, stored.CoverImageFilename)
 }
 
 func TestUploadFileCoverFromURL_RejectsBadURLs(t *testing.T) {
@@ -302,37 +300,42 @@ func TestUploadFileCoverFromURL_RejectsBadResponses(t *testing.T) {
 		{
 			name: "upstream error status", status: http.StatusNotFound, contentType: "text/html",
 			body:       func(*testing.T) []byte { return []byte("<html>not found</html>") },
-			wantStatus: http.StatusBadGateway, wantCode: "upstream_error", wantMessage: "status 404",
+			wantStatus: http.StatusBadGateway, wantCode: "upstream_error", wantMessage: "The server at this URL answered with status 404.",
 		},
 		{
 			name: "html page", status: http.StatusOK, contentType: "text/html",
 			body:       func(*testing.T) []byte { return []byte("<html><body>an image page</body></html>") },
-			wantStatus: http.StatusUnprocessableEntity, wantCode: "validation_error", wantMessage: "JPEG, PNG, or WebP",
+			wantStatus: http.StatusUnprocessableEntity, wantCode: "validation_error", wantMessage: "This URL does not point to a JPEG, PNG, or WebP image.",
 		},
 		{
 			name: "svg labeled as an image", status: http.StatusOK, contentType: "image/svg+xml",
 			body:       func(*testing.T) []byte { return []byte(`<svg xmlns="http://www.w3.org/2000/svg"></svg>`) },
-			wantStatus: http.StatusUnprocessableEntity, wantCode: "validation_error", wantMessage: "JPEG, PNG, or WebP",
+			wantStatus: http.StatusUnprocessableEntity, wantCode: "validation_error", wantMessage: "This URL does not point to a JPEG, PNG, or WebP image.",
 		},
 		{
 			name: "larger than the size limit", status: http.StatusOK, contentType: "image/png",
 			body: func(t *testing.T) []byte {
-				return append(pngBytes(t, 2, 2), make([]byte, maxCoverURLBytes)...)
+				return append(makeTestPNGBytes(t, 2, 2), make([]byte, maxCoverURLBytes)...)
 			},
-			wantStatus: http.StatusUnprocessableEntity, wantCode: "validation_error", wantMessage: "larger than 10 MB",
+			wantStatus: http.StatusUnprocessableEntity, wantCode: "validation_error", wantMessage: "The image at this URL is larger than 10 MB.",
 		},
 		{
 			name: "decompression bomb", status: http.StatusOK, contentType: "image/png",
 			body:       func(*testing.T) []byte { return pngHeaderClaiming(60000, 60000) },
-			wantStatus: http.StatusUnprocessableEntity, wantCode: "validation_error", wantMessage: "megapixels",
+			wantStatus: http.StatusUnprocessableEntity, wantCode: "validation_error", wantMessage: "The image is too large. Covers can be at most 25 megapixels.",
+		},
+		{
+			name: "just over the pixel limit", status: http.StatusOK, contentType: "image/png",
+			body:       func(*testing.T) []byte { return pngHeaderClaiming(5001, 5000) },
+			wantStatus: http.StatusUnprocessableEntity, wantCode: "validation_error", wantMessage: "The image is too large. Covers can be at most 25 megapixels.",
 		},
 		{
 			name: "truncated image", status: http.StatusOK, contentType: "image/png",
 			body: func(t *testing.T) []byte {
-				b := pngBytes(t, 200, 300)
+				b := makeTestPNGBytes(t, 200, 300)
 				return b[:len(b)/2]
 			},
-			wantStatus: http.StatusUnprocessableEntity, wantCode: "validation_error", wantMessage: "could not be decoded",
+			wantStatus: http.StatusUnprocessableEntity, wantCode: "validation_error", wantMessage: "The image could not be decoded.",
 		},
 	}
 	for _, tt := range tests {
@@ -341,9 +344,7 @@ func TestUploadFileCoverFromURL_RejectsBadResponses(t *testing.T) {
 			f := newCoverURLFixture(t, models.FileTypeEPUB)
 			srv, _ := imageServer(t, tt.status, tt.contentType, tt.body(t))
 			rec := f.post(t, &http.Client{Timeout: 5 * time.Second}, allAccessUser(), urlPayload(srv.URL))
-			require.Equal(t, tt.wantStatus, rec.Code, rec.Body.String())
-			assert.Equal(t, tt.wantCode, errorCode(t, rec))
-			assert.Contains(t, rec.Body.String(), tt.wantMessage)
+			assertErrorResponse(t, rec, tt.wantStatus, tt.wantCode, tt.wantMessage)
 			assert.FileExists(t, filepath.Join(f.dir, "test.epub.cover.jpg"))
 		})
 	}
@@ -359,8 +360,7 @@ func TestUploadFileCoverFromURL_UnreachableServerIs502(t *testing.T) {
 	srv.Close()
 
 	rec := f.post(t, &http.Client{Timeout: 5 * time.Second}, allAccessUser(), urlPayload(u))
-	require.Equal(t, http.StatusBadGateway, rec.Code, rec.Body.String())
-	assert.Equal(t, "upstream_error", errorCode(t, rec))
+	assertErrorResponse(t, rec, http.StatusBadGateway, "upstream_error", "Could not download an image from this URL.")
 }
 
 // A failure writing the cover after a good download is a server fault.
@@ -369,80 +369,11 @@ func TestUploadFileCoverFromURL_WriteFailureIs500(t *testing.T) {
 	f := newCoverURLFixture(t, models.FileTypeEPUB)
 	obstruction := filepath.Join(f.dir, "test.epub.cover.png")
 	require.NoError(t, os.MkdirAll(filepath.Join(obstruction, "child"), 0o755))
-	srv, _ := imageServer(t, http.StatusOK, "image/png", pngBytes(t, 20, 30))
+	srv, _ := imageServer(t, http.StatusOK, "image/png", makeTestPNGBytes(t, 20, 30))
 
 	rec := f.post(t, &http.Client{Timeout: 5 * time.Second}, allAccessUser(), urlPayload(srv.URL))
 	assert.Equal(t, http.StatusInternalServerError, rec.Code, rec.Body.String())
 	assert.FileExists(t, filepath.Join(f.dir, "test.epub.cover.jpg"))
-}
-
-// postUpload sends data to the upload route as a multipart part labeled
-// partType.
-func (f *coverURLFixture) postUpload(t *testing.T, partType string, data []byte) *httptest.ResponseRecorder {
-	t.Helper()
-	var body bytes.Buffer
-	w := multipart.NewWriter(&body)
-	header := make(textproto.MIMEHeader)
-	header.Set("Content-Disposition", `form-data; name="cover"; filename="cover"`)
-	header.Set("Content-Type", partType)
-	part, err := w.CreatePart(header)
-	require.NoError(t, err)
-	_, err = part.Write(data)
-	require.NoError(t, err)
-	require.NoError(t, w.Close())
-
-	e := echo.New()
-	e.HTTPErrorHandler = errcodes.NewHandler().Handle
-	h := &handler{bookService: NewService(f.db, appsettings.NewService(f.db))}
-	e.POST("/books/files/:id/cover", h.uploadFileCover, func(next echo.HandlerFunc) echo.HandlerFunc {
-		return func(c echo.Context) error {
-			auth.SetUser(c, allAccessUser())
-			return next(c)
-		}
-	})
-	req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/books/files/%d/cover", f.file.ID), &body)
-	req.Header.Set(echo.HeaderContentType, w.FormDataContentType())
-	rec := httptest.NewRecorder()
-	e.ServeHTTP(rec, req)
-	return rec
-}
-
-// The upload route shares the pixel limit: the same header-only bomb is
-// refused before it is decoded.
-func TestUploadFileCover_RejectsDecompressionBomb(t *testing.T) {
-	t.Parallel()
-	f := newCoverURLFixture(t, models.FileTypeEPUB)
-
-	rec := f.postUpload(t, "image/png", pngHeaderClaiming(60000, 60000))
-
-	require.Equal(t, http.StatusUnprocessableEntity, rec.Code, rec.Body.String())
-	assert.Contains(t, rec.Body.String(), "megapixels")
-	assert.FileExists(t, filepath.Join(f.dir, "test.epub.cover.jpg"))
-}
-
-// An upload's type comes from its bytes, not the part's label: the web app
-// uploads images it fetched from a link, which hosts often label
-// application/octet-stream, and a label can't sneak in another format.
-func TestUploadFileCover_TypesImageByItsBytes(t *testing.T) {
-	t.Parallel()
-
-	t.Run("unlabeled png", func(t *testing.T) {
-		t.Parallel()
-		f := newCoverURLFixture(t, models.FileTypeEPUB)
-		rec := f.postUpload(t, "application/octet-stream", pngBytes(t, 20, 30))
-		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-		assert.FileExists(t, filepath.Join(f.dir, "test.epub.cover.png"))
-		assert.NoFileExists(t, filepath.Join(f.dir, "test.epub.cover.jpg"))
-	})
-
-	t.Run("gif labeled png", func(t *testing.T) {
-		t.Parallel()
-		f := newCoverURLFixture(t, models.FileTypeEPUB)
-		rec := f.postUpload(t, "image/png", []byte("GIF89a\x01\x00\x01\x00\x00\x00\x00;"))
-		require.Equal(t, http.StatusUnprocessableEntity, rec.Code, rec.Body.String())
-		assert.Contains(t, rec.Body.String(), "JPEG, PNG, or WebP")
-		assert.FileExists(t, filepath.Join(f.dir, "test.epub.cover.jpg"))
-	})
 }
 
 // The download names the image's own site as the referrer, as a page on
@@ -454,7 +385,7 @@ func TestUploadFileCoverFromURL_SendsSameOriginReferer(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		referer.Store(r.Header.Get("Referer"))
 		w.Header().Set("Content-Type", "image/png")
-		_, _ = w.Write(pngBytes(t, 20, 30))
+		_, _ = w.Write(makeTestPNGBytes(t, 20, 30))
 	}))
 	t.Cleanup(srv.Close)
 

@@ -86,6 +86,31 @@ describe("fetchCoverInBrowser", () => {
     expect(BROWSER_FETCH_TIMEOUT_MS).toBe(8_000);
   });
 
+  // A body with no Content-Length (or a compressed one that understates
+  // its size) is read in pieces and dropped once it passes the limit,
+  // rather than buffered whole first.
+  it("stops reading a body that passes the size limit", async () => {
+    const chunk = new Uint8Array(1024 * 1024);
+    chunk.set(png);
+    let pulls = 0;
+    let cancelled = false;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulls++;
+        if (pulls > 64) controller.close();
+        else controller.enqueue(chunk.slice());
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    fetchSpy.mockResolvedValue(new Response(body));
+
+    expect(await fetchCoverInBrowser(link)).toBeNull();
+    expect(pulls).toBeLessThanOrEqual(12);
+    expect(cancelled).toBe(true);
+  });
+
   // Each of these leaves the server to try: it reports why it failed,
   // where the browser can't tell a CORS block from a dead host.
   it("returns null when the browser can't read the image", async () => {

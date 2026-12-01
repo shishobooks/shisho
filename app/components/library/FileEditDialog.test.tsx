@@ -1133,6 +1133,77 @@ describe("FileEditDialog", () => {
       expect(screen.getByRole("button", { name: "From URL" })).toHaveFocus();
     });
 
+    // A URL typed into the field but not confirmed with Use URL is still a
+    // change: Save applies it, as long as it's valid.
+    it("applies a typed URL on save without Use URL", async () => {
+      const user = createUser();
+      renderDialog({ file: epubFile });
+      await waitFor(() => {
+        expect(screen.getByText("Edit File")).toBeInTheDocument();
+      });
+      await user.click(screen.getByRole("button", { name: "From URL" }));
+      await user.type(screen.getByLabelText("Cover image URL"), coverLink);
+
+      await user.click(screen.getByRole("button", { name: /save changes/i }));
+
+      await waitFor(() => {
+        expect(mockSetFileCoverFromURL).toHaveBeenCalledWith({
+          id: epubFile.id,
+          url: coverLink,
+        });
+      });
+    });
+
+    it("keeps the dialog open on save when the typed URL is invalid", async () => {
+      const user = createUser();
+      const { onOpenChange } = renderDialog({ file: epubFile });
+      await waitFor(() => {
+        expect(screen.getByText("Edit File")).toBeInTheDocument();
+      });
+      await user.click(screen.getByRole("button", { name: "From URL" }));
+      await user.type(screen.getByLabelText("Cover image URL"), "nope");
+
+      await user.click(screen.getByRole("button", { name: /save changes/i }));
+
+      expect(
+        screen.getByText("Enter a URL starting with http:// or https://."),
+      ).toBeInTheDocument();
+      expect(mockUpdateFile).not.toHaveBeenCalled();
+      expect(mockFetchCoverInBrowser).not.toHaveBeenCalled();
+      expect(onOpenChange).not.toHaveBeenCalledWith(false);
+    });
+
+    // A cover chosen while a save is under way would be cleared by it.
+    it("disables the cover controls and paste while saving", async () => {
+      let finishFetch: (value: null) => void = () => {};
+      mockFetchCoverInBrowser.mockReturnValue(
+        new Promise<null>((resolve) => (finishFetch = resolve)),
+      );
+      const { user } = await openDialogWithURL(coverLink);
+
+      await user.click(screen.getByRole("button", { name: /save changes/i }));
+
+      expect(
+        screen.getByRole("button", { name: "Replace cover" }),
+      ).toBeDisabled();
+      expect(screen.getByRole("button", { name: "From URL" })).toBeDisabled();
+      fireEvent.paste(screen.getByRole("dialog"), {
+        clipboardData: {
+          files: [new File(["png"], "other.png", { type: "image/png" })],
+          getData: () => "",
+          types: ["Files"],
+        },
+      });
+      finishFetch(null);
+      await waitFor(() => {
+        expect(mockSetFileCoverFromURL).toHaveBeenCalledWith({
+          id: epubFile.id,
+          url: coverLink,
+        });
+      });
+      expect(mockUploadFileCover).not.toHaveBeenCalled();
+    });
+
     it("refuses a link that is not http or https without staging it", async () => {
       await openDialogWithURL("ftp://example.com/cover.jpg");
 
@@ -1141,7 +1212,7 @@ describe("FileEditDialog", () => {
         "true",
       );
       expect(
-        screen.getByText("Enter a link starting with http:// or https://."),
+        screen.getByText("Enter a URL starting with http:// or https://."),
       ).toBeInTheDocument();
       expect(screen.queryByAltText("Pending cover")).not.toBeInTheDocument();
     });
@@ -1221,7 +1292,14 @@ describe("FileEditDialog", () => {
 
     const pasteInto = (target: Element, files: globalThis.File[], text = "") =>
       fireEvent.paste(target, {
-        clipboardData: { files, getData: () => text, types: [] },
+        clipboardData: {
+          files,
+          getData: () => text,
+          types: [
+            ...(text ? ["text/plain"] : []),
+            ...(files.length ? ["Files"] : []),
+          ],
+        },
       });
 
     const openDialog = async (file: object = epubFile) => {
@@ -1271,6 +1349,22 @@ describe("FileEditDialog", () => {
       ]);
 
       expect(error).toHaveBeenCalledWith("Paste a JPEG, PNG, or WebP image.");
+      expect(screen.queryByAltText("Pending cover")).not.toBeInTheDocument();
+    });
+
+    // Office apps put a picture of the copied text on the clipboard beside
+    // the text; pasting into a field means the text.
+    it("lets a text paste into a field through when the clipboard also has an image", async () => {
+      await openDialog();
+      const name = screen.getByRole("textbox", { name: "Name" });
+
+      const event = pasteInto(
+        name,
+        [new File(["png"], "image.png", { type: "image/png" })],
+        "Copied title",
+      );
+
+      expect(event).toBe(true); // not default-prevented
       expect(screen.queryByAltText("Pending cover")).not.toBeInTheDocument();
     });
 

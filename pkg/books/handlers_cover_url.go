@@ -27,10 +27,24 @@ import (
 const maxCoverURLBytes = 10 << 20
 
 // maxCoverPixels caps the dimensions a user-supplied cover may declare. A
-// small compressed file can declare an enormous image, and decoding it
-// allocates four bytes per pixel, so the header is checked first. Fifty
-// megapixels is several times the largest real cover art.
-const maxCoverPixels = 50_000_000
+// small compressed file can declare an enormous image, so the header is
+// checked before decoding. Decoding costs far more than the image's own
+// bytes: a progressive JPEG also holds a block of coefficients per component
+// (four bytes per pixel each), so a 50-megapixel one took about 700 MB.
+// Twenty-five megapixels (5000 by 5000) is still above real cover art.
+const maxCoverPixels = 25_000_000
+
+// coverDecodeSlot lets one user-supplied cover decode at a time, so
+// concurrent requests can't multiply the memory a decode takes.
+var coverDecodeSlot = make(chan struct{}, 1)
+
+// errUndecodableCoverMessage is the 422 for bytes that aren't a complete
+// image, the same whether they were uploaded or downloaded from a URL (the
+// web app sends an image it fetched from a URL as an upload).
+const errUndecodableCoverMessage = "The image could not be decoded."
+
+// errBadCoverURLMessage is the 422 for a URL that isn't http or https.
+const errBadCoverURLMessage = "Cover URLs must start with http:// or https://."
 
 // errUndecodableCover is returned by installManualCover for bytes that are
 // not a complete image in a supported format.
@@ -78,7 +92,7 @@ func (h *handler) uploadFileCoverFromURL(c echo.Context) error {
 	}
 	coverURL, err := url.Parse(params.URL)
 	if err != nil || (coverURL.Scheme != "http" && coverURL.Scheme != "https") || coverURL.Host == "" {
-		return errcodes.ValidationError("Cover URLs must start with http:// or https://.")
+		return errcodes.ValidationError(errBadCoverURLMessage)
 	}
 
 	file, err := h.bookService.RetrieveFile(ctx, RetrieveFileOptions{ID: &id})
@@ -101,7 +115,7 @@ func (h *handler) uploadFileCoverFromURL(c echo.Context) error {
 	switch {
 	case errors.Is(err, errUndecodableCover):
 		log.Warn("cover from URL is not a decodable image", logger.Data{"file_id": file.ID, "host": coverURL.Host, "content_type": contentType})
-		return errcodes.ValidationError("The image at this URL could not be decoded.")
+		return errcodes.ValidationError(errUndecodableCoverMessage)
 	case errors.Is(err, errCoverTooLarge):
 		return coverTooLargeError()
 	case err != nil:
@@ -115,7 +129,8 @@ func (h *handler) uploadFileCoverFromURL(c echo.Context) error {
 // sniffed type. The response's Content-Type is ignored: servers label images
 // application/octet-stream, and an SVG or HTML page labeled image/* must not
 // pass. Errors are rendered responses with fixed messages; the URL is only
-// logged by host, since signed URLs carry credentials in the query.
+// logged by host, since signed URLs carry credentials in the query, and so
+// is never an error that names it (see logSafeError).
 func (h *handler) downloadCover(ctx context.Context, u *url.URL) ([]byte, string, error) {
 	log := logger.FromContext(ctx)
 	client := h.coverURLClient
@@ -125,7 +140,7 @@ func (h *handler) downloadCover(ctx context.Context, u *url.URL) ([]byte, string
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
-		return nil, "", errcodes.ValidationError("Cover URLs must start with http:// or https://.")
+		return nil, "", errors.WithStack(err)
 	}
 	req.Header.Set("User-Agent", "Shisho/"+version.Version)
 	// Name the image's own site as the referrer, as a page there showing
@@ -144,7 +159,7 @@ func (h *handler) downloadCover(ctx context.Context, u *url.URL) ([]byte, string
 		case errors.Is(err, safehttp.ErrUnsupportedScheme):
 			return nil, "", errcodes.ValidationError("This URL redirects to an address that is not http or https.")
 		}
-		log.Warn("failed to download cover from URL", logger.Data{"host": u.Host, "error": err.Error()})
+		log.Warn("failed to download cover from URL", logger.Data{"host": u.Host, "error": logSafeError(err)})
 		return nil, "", errcodes.UpstreamError("Could not download an image from this URL.")
 	}
 	defer resp.Body.Close()
@@ -158,11 +173,11 @@ func (h *handler) downloadCover(ctx context.Context, u *url.URL) ([]byte, string
 		if ctx.Err() != nil {
 			return nil, "", errors.WithStack(ctx.Err())
 		}
-		log.Warn("failed to read cover from URL", logger.Data{"host": u.Host, "error": err.Error()})
+		log.Warn("failed to read cover from URL", logger.Data{"host": u.Host, "error": logSafeError(err)})
 		return nil, "", errcodes.UpstreamError("Could not download an image from this URL.")
 	}
 	if len(data) > maxCoverURLBytes {
-		return nil, "", errcodes.ValidationError("The image at this URL is larger than 10 MB.")
+		return nil, "", errcodes.ValidationError("The image at this URL is larger than " + strconv.Itoa(maxCoverURLBytes>>20) + " MB.")
 	}
 
 	contentType := http.DetectContentType(data)
@@ -172,30 +187,42 @@ func (h *handler) downloadCover(ctx context.Context, u *url.URL) ([]byte, string
 	return data, contentType, nil
 }
 
+// logSafeError is err's text without the request URL: http.Client wraps
+// its failures in a *url.Error whose text names the full URL, query
+// included, and a signed image URL carries its credentials there.
+func logSafeError(err error) string {
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return urlErr.Err.Error()
+	}
+	return err.Error()
+}
+
 // installManualCover writes image bytes a user supplied (an upload or a
 // URL download) as the file's cover, records it as a manual cover, and
 // returns the reloaded file. It returns errCoverTooLarge or
-// errUndecodableCover, unwrapped, for bytes it refuses, before anything on
-// disk changes.
+// errUndecodableCover, unwrapped, for bytes it refuses, and
+// manualCoverRefusal's error for a file that can no longer take a cover,
+// before anything on disk changes.
 func (h *handler) installManualCover(ctx context.Context, file *models.File, data []byte, contentType string) (*models.File, error) {
 	log := logger.FromContext(ctx)
 
-	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+	normalizedData, normalizedMime, err := normalizeManualCover(ctx, data, contentType)
 	if err != nil {
-		return nil, errUndecodableCover
-	}
-	if int64(cfg.Width)*int64(cfg.Height) > maxCoverPixels {
-		return nil, errCoverTooLarge
+		return nil, err
 	}
 
-	// Normalize the image to strip problematic metadata. The full decode is
-	// also the validation: a truncated image keeps a valid header, so this
-	// is the only check that catches it, and it runs before the previous
-	// cover is touched.
-	normalizedData, normalizedMime, err := fileutils.NormalizeImage(data, contentType)
+	// The file is read again after the download and decode, which can take
+	// a while: one that became a supplement meanwhile had its cover deleted
+	// and must not get this one.
+	file, err = h.bookService.RetrieveFile(ctx, RetrieveFileOptions{ID: &file.ID})
 	if err != nil {
-		return nil, errUndecodableCover
+		return nil, errors.WithStack(err)
 	}
+	if err := manualCoverRefusal(file); err != nil {
+		return nil, err
+	}
+
 	finalExt := getExtensionFromMimeType(normalizedMime)
 	if finalExt == "" {
 		finalExt = getExtensionFromMimeType(contentType)
@@ -236,4 +263,32 @@ func (h *handler) installManualCover(ctx context.Context, file *models.File, dat
 
 	reloaded, err := h.bookService.RetrieveFileWithRelations(ctx, file.ID)
 	return reloaded, errors.WithStack(err)
+}
+
+// normalizeManualCover checks the image's declared size against
+// maxCoverPixels, then decodes and re-encodes it (fileutils.NormalizeImage),
+// one decode at a time (coverDecodeSlot). The full decode is also the
+// validation: a truncated image keeps a valid header, so it is the only
+// check that catches one.
+func normalizeManualCover(ctx context.Context, data []byte, contentType string) ([]byte, string, error) {
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return nil, "", errUndecodableCover
+	}
+	if int64(cfg.Width)*int64(cfg.Height) > maxCoverPixels {
+		return nil, "", errCoverTooLarge
+	}
+
+	select {
+	case coverDecodeSlot <- struct{}{}:
+	case <-ctx.Done():
+		return nil, "", errors.WithStack(ctx.Err())
+	}
+	defer func() { <-coverDecodeSlot }()
+
+	normalizedData, normalizedMime, err := fileutils.NormalizeImage(data, contentType)
+	if err != nil {
+		return nil, "", errUndecodableCover
+	}
+	return normalizedData, normalizedMime, nil
 }

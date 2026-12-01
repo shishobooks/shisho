@@ -1562,7 +1562,7 @@ func (h *handler) uploadFileCover(c echo.Context) error {
 	switch {
 	case errors.Is(err, errUndecodableCover):
 		log.Warn("uploaded cover is not a decodable image", logger.Data{"file_id": id, "content_type": contentType})
-		return errcodes.ValidationError("The uploaded file is not a decodable image")
+		return errcodes.ValidationError(errUndecodableCoverMessage)
 	case errors.Is(err, errCoverTooLarge):
 		return coverTooLargeError()
 	case err != nil:

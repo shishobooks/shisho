@@ -19,6 +19,35 @@ const isCoverImage = (b: Uint8Array): boolean =>
   (String.fromCharCode(...b.subarray(0, 4)) === "RIFF" &&
     String.fromCharCode(...b.subarray(8, 12)) === "WEBP");
 
+// Reads body into one array, or cancels it and returns null once it passes
+// limit bytes: a body with no Content-Length, or a compressed one that
+// decodes far larger, is never buffered past the limit.
+const readAtMost = async (
+  body: ReadableStream<Uint8Array>,
+  limit: number,
+): Promise<Uint8Array<ArrayBuffer> | null> => {
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > limit) {
+      await reader.cancel();
+      return null;
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(new ArrayBuffer(total));
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return bytes;
+};
+
 /**
  * Fetches the image at link in the browser, without Shisho's cookies or a
  * referrer naming this server. Returns null for anything that isn't a
@@ -42,17 +71,19 @@ export const fetchCoverInBrowser = async (
       referrerPolicy: "no-referrer",
       signal: controller.signal,
     });
-    if (!response.ok) return null;
     const length = Number(response.headers.get("content-length"));
-    if (length > MAX_COVER_LINK_BYTES) return null;
+    if (!response.ok || length > MAX_COVER_LINK_BYTES || !response.body) {
+      await response.body?.cancel();
+      return null;
+    }
 
-    const blob = await response.blob();
-    if (blob.size === 0 || blob.size > MAX_COVER_LINK_BYTES) return null;
-    const head = new Uint8Array(await blob.slice(0, 12).arrayBuffer());
-    if (!isCoverImage(head)) return null;
+    const bytes = await readAtMost(response.body, MAX_COVER_LINK_BYTES);
+    if (!bytes || bytes.length === 0 || !isCoverImage(bytes)) return null;
 
     // The server types the upload by its bytes, so the label is a hint.
-    return new File([blob], "cover", { type: blob.type });
+    return new File([bytes], "cover", {
+      type: response.headers.get("content-type") ?? "",
+    });
   } catch {
     return null;
   } finally {
