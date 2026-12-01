@@ -360,11 +360,19 @@ export default function ReaderSettingsPanel({
       />
       <NumberSetting
         ends={["Narrow", "Wide"]}
-        format={(margins) => `${margins}%`}
-        label="Margins"
-        onChange={(margins) => onChange({ margins })}
-        setting="margins"
-        value={settings.margins}
+        format={(margin) => `${margin} px`}
+        label="Horizontal margins"
+        onChange={(horizontalMargin) => onChange({ horizontalMargin })}
+        setting="horizontalMargin"
+        value={settings.horizontalMargin}
+      />
+      <NumberSetting
+        ends={["Narrow", "Wide"]}
+        format={(margin) => `${margin} px`}
+        label="Vertical margins"
+        onChange={(verticalMargin) => onChange({ verticalMargin })}
+        setting="verticalMargin"
+        value={settings.verticalMargin}
       />
       <div className="flex items-center justify-between">
         <Label htmlFor="reader-justify">Justify text</Label>

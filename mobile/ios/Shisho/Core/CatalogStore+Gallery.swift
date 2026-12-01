@@ -51,7 +51,8 @@ extension CatalogStore {
     /// The columns a BookSummary reads about the user's own reading, for
     /// `books b`: the Reading Status as the server derives it, the Rating,
     /// and how far through the Book a Read-through underway is: the furthest
-    /// place in its main Files, this device's own when it has one.
+    /// place in its main Files, this device's own while that's where the
+    /// File opens (`dropOutdatedProgress`).
     /// This device's place comes from local_progress, not local_positions:
     /// the player saves its place every few seconds, and reading that table
     /// would run every list and grid that shows these again each time, all

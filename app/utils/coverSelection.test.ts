@@ -2,7 +2,11 @@ import { describe, expect, it } from "vitest";
 
 import type { File } from "@/types";
 
-import { getCoverFileType, selectCoverFile } from "./coverSelection";
+import {
+  getCoverFileType,
+  getOwnCoverShape,
+  selectCoverFile,
+} from "./coverSelection";
 
 const file = (overrides: Partial<File> & { id: number }): File =>
   ({
@@ -246,5 +250,28 @@ describe("getCoverFileType", () => {
 
   it("returns book when no main file exists at all", () => {
     expect(getCoverFileType([pdfSupplement], "book")).toBe("book");
+  });
+});
+
+// A cover on its own, as on the book's page, takes the shape of the File
+// the server took it from, which needn't be the kind the library prefers.
+describe("getOwnCoverShape", () => {
+  it("follows the File the cover comes from", () => {
+    expect(getOwnCoverShape([epubMainNoCover, m4bMain], "book")).toBe(
+      "audiobook",
+    );
+    expect(getOwnCoverShape([epubMain, m4bMainNoCover], "audiobook")).toBe(
+      "book",
+    );
+    expect(getOwnCoverShape([epubMain, m4bMain], "audiobook")).toBe(
+      "audiobook",
+    );
+  });
+
+  it("falls back to the kind that would give the cover when none has one", () => {
+    expect(getOwnCoverShape([epubMainNoCover, m4bMainNoCover], "book")).toBe(
+      "book",
+    );
+    expect(getOwnCoverShape([m4bMainNoCover], "book")).toBe("audiobook");
   });
 });

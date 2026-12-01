@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   DEFAULT_READER_SETTINGS,
   footnoteStyle,
+  NUMERIC_SETTINGS,
   pageSettingsFor,
   readerCSS,
   readerLayout,
@@ -65,7 +66,8 @@ describe("readerSettingsFrom", () => {
       font: "imported:3",
       size: 18.5,
       lineSpacing: 1.8,
-      margins: 12,
+      horizontalMargin: 56,
+      verticalMargin: 20,
       justify: false,
       forceFontSize: true,
       theme: "dark",
@@ -80,7 +82,8 @@ describe("readerSettingsFrom", () => {
       font: "comic-sans",
       size: 47,
       lineSpacing: "relaxed",
-      margins: 16,
+      horizontalMargin: 4,
+      verticalMargin: 200,
       justify: "yes",
       forceFontSize: 1,
       theme: "purple",
@@ -95,13 +98,25 @@ describe("readerSettingsFrom", () => {
   it.each([
     ["size", 17.3, 17.5],
     ["lineSpacing", 1.62, 1.6],
-    ["margins", 4.4, 4],
+    ["horizontalMargin", 33, 32],
+    ["verticalMargin", 19, 20],
   ])("snaps a %s between steps to the nearest step", (key, value, snapped) => {
     expect(
       readerSettingsFrom(
         JSON.stringify({ ...DEFAULT_READER_SETTINGS, [key]: value }),
       )[key as "size"],
     ).toBe(snapped);
+  });
+
+  // Earlier versions kept one margin as a percentage of the page's width,
+  // which has no size in pixels to carry over.
+  it("starts the margins over from a stored percentage", () => {
+    const stored = readerSettingsFrom(JSON.stringify({ margins: 12 }));
+    expect(stored.horizontalMargin).toBe(
+      DEFAULT_READER_SETTINGS.horizontalMargin,
+    );
+    expect(stored.verticalMargin).toBe(DEFAULT_READER_SETTINGS.verticalMargin);
+    expect(stored).not.toHaveProperty("margins");
   });
 
   it("ignores stored text that isn't JSON", () => {
@@ -330,22 +345,25 @@ describe("readerLayout", () => {
     ).toBe("scrolled");
   });
 
-  it("makes the margin on each side the chosen share of the page", () => {
-    // foliate leaves its whole gap on each side of the text, half outside
-    // the frame and half inside it.
-    expect(readerLayout({ ...DEFAULT_READER_SETTINGS, margins: 6 }).gap).toBe(
-      "6%",
-    );
+  it("sets the margins in pixels, whatever the page's size", () => {
+    // foliate's gap is the space on each side of the text, and its margin
+    // the band above and below it.
+    const layout = readerLayout({
+      ...DEFAULT_READER_SETTINGS,
+      horizontalMargin: 40,
+      verticalMargin: 24,
+    });
+    expect(layout.gap).toBe("40px");
+    expect(layout.margin).toBe("24px");
   });
 
   it("keeps a gutter between two columns at the smallest margins", () => {
     // foliate also uses the gap between the columns of a two-page spread.
+    expect(NUMERIC_SETTINGS.horizontalMargin.min).toBeGreaterThan(0);
     expect(
-      parseFloat(readerLayout({ ...DEFAULT_READER_SETTINGS, margins: 1 }).gap),
-    ).toBeGreaterThan(0);
-    expect(readerSettingsFrom(JSON.stringify({ margins: 0 })).margins).toBe(
-      DEFAULT_READER_SETTINGS.margins,
-    );
+      readerSettingsFrom(JSON.stringify({ horizontalMargin: 0 }))
+        .horizontalMargin,
+    ).toBe(DEFAULT_READER_SETTINGS.horizontalMargin);
   });
 });
 
@@ -386,12 +404,12 @@ describe("stepSetting", () => {
   it("steps a setting up and down by its step", () => {
     expect(stepSetting("size", 16, 1)).toBe(16.5);
     expect(stepSetting("lineSpacing", 1.45, -1)).toBe(1.4);
-    expect(stepSetting("margins", 4, 1)).toBe(5);
+    expect(stepSetting("horizontalMargin", 32, 1)).toBe(36);
   });
 
   it("stops at the ends of the range", () => {
     expect(stepSetting("size", 40, 1)).toBe(40);
-    expect(stepSetting("margins", 1, -1)).toBe(1);
+    expect(stepSetting("verticalMargin", 0, -1)).toBe(0);
   });
 });
 

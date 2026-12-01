@@ -8,4 +8,8 @@ declare module "@/libraries/foliate/paginator.js" {
   }
   // A Shisho patch: clears forced breaks before a section's first content.
   export function clearLeadingBreaks(doc: Document): void;
+  // A Shisho patch: the gap in pixels, from pixels or a percentage of size.
+  export function gapSize(value: string, size: number): number;
+  // A Shisho patch: the band above and below the text, capped for height.
+  export function bandSize(margin: number, height: number): number;
 }

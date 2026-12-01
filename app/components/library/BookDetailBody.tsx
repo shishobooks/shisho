@@ -65,7 +65,7 @@ import type {
   LibrarySummary,
   ResyncMode,
 } from "@/types";
-import { getCoverFileType } from "@/utils/coverSelection";
+import { getOwnCoverShape } from "@/utils/coverSelection";
 import { bookCoverUrl } from "@/utils/coverUrl";
 import { defaultDeliveredFileType } from "@/utils/delivery";
 import { fileLabel, formatCount, formatDateTime } from "@/utils/format";
@@ -278,12 +278,13 @@ const BookDetailBody = ({ book, library, shareLink }: BookDetailBodyProps) => {
   const supplements =
     book.files?.filter((f) => f.file_role === "supplement") ?? [];
 
-  // The cover box takes the shape the library's gallery gives the book.
+  // The cover box takes the shape of the File the cover comes from, picked
+  // by the library's setting as the server picks it.
   const libraryCoverAspectRatio =
     shareLink?.coverAspectRatio ?? library?.cover_aspect_ratio ?? "book";
   const tagNamespaces =
     shareLink?.tagNamespaces ?? library?.tag_namespaces ?? NO_NAMESPACES;
-  const coverVariant = getCoverFileType(book.files, libraryCoverAspectRatio);
+  const coverVariant = getOwnCoverShape(book.files, libraryCoverAspectRatio);
 
   // The ⋮ menu's entries, grouped by separator. Each entry carries its own
   // permission. Book details and Add to list need none (the list's own

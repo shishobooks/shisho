@@ -90,8 +90,33 @@ name: Reading Stats count offline listening once, and a cleared place syncs
     # Home can't reach the middle, so Maestro keeps swiping a while.
     centerElement: true
     timeout: 45000
-- tapOn:
-    id: reading.history
+# A stall can drop the tap, so it's tapped again only while Home still
+# shows the button, after waiting for Reading History, as
+# subflows/pause_player.yaml does.
+- evalScript: ${output.historyOpen = false}
+- repeat:
+    while:
+      true: ${!output.historyOpen}
+    times: 3
+    commands:
+      - runFlow:
+          when:
+            visible:
+              id: reading.history
+          commands:
+            - tapOn:
+                id: reading.history
+      - extendedWaitUntil:
+          visible:
+            id: history.row
+          timeout: 30000
+          optional: true
+      - runFlow:
+          when:
+            visible:
+              id: history.row
+          commands:
+            - evalScript: ${output.historyOpen = true}
 - extendedWaitUntil:
     visible:
       id: history.row
@@ -114,7 +139,10 @@ name: Reading Stats count offline listening once, and a cleared place syncs
     element:
       id: "file\\.open\\..*"
     direction: DOWN
-    timeout: 30000
+    # In the middle, clear of the offline notice and the tab bar, where a
+    # tap on a row low on the screen lands instead.
+    centerElement: true
+    timeout: 45000
 - tapOn:
     id: "file\\.open\\..*"
 - tapOn:

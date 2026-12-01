@@ -94,10 +94,12 @@ export const bookCSS = (s) => {
 };
 
 // The attributes set on foliate's renderer: the gap is the margin on each
-// side and between two pages of a spread.
+// side and between two pages of a spread, and the margin the band above and
+// below the text, both in pixels.
 export const bookLayout = (s) => ({
   flow: s.layout,
-  gap: `${s.margins}%`,
+  gap: `${s.horizontalMargin}px`,
+  margin: `${s.verticalMargin}px`,
   maxColumnCount: s.pages === "one" ? "1" : "2",
 });
 

@@ -2,6 +2,7 @@ import SwiftUI
 
 struct RootView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
         @Bindable var model = model
@@ -68,6 +69,8 @@ struct RootView: View {
             .tint(Theme.primary)
             .presentationDragIndicator(.visible)
         }
+        // Last, so every sheet presented from here inherits it too.
+        .environment(\.screenSizeClass, sizeClass)
     }
 }
 

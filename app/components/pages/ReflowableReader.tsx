@@ -70,6 +70,7 @@ import {
   readerCSS,
   readerLayout,
   recordBookAlignment,
+  SEARCH_PANEL_BAND,
 } from "@/libraries/readerSettings";
 import { ACTIVITY_EVENTS } from "@/libraries/readingSession";
 import { cn } from "@/libraries/utils";
@@ -1068,13 +1069,27 @@ export default function ReflowableReader({
     const layout = readerLayout(pageSettings);
     // Setting an attribute lays the book out again even when it's unchanged.
     const set = (name: string, value: string) => {
-      if (renderer.getAttribute?.(name) !== value) {
-        renderer.setAttribute?.(name, value);
-      }
+      if (renderer.getAttribute?.(name) === value) return false;
+      renderer.setAttribute?.(name, value);
+      return true;
     };
-    set("gap", layout.gap);
-    set("flow", layout.flow);
-    set("max-column-count", layout.maxColumnCount);
+    const gap = set("gap", layout.gap);
+    // The search panel hangs into the band above a page's text. A scrolled
+    // book's band is only at its sections' ends, where a bigger one wouldn't
+    // clear the panel.
+    const band = set(
+      "margin",
+      searchOpen && pageSettings.layout === "paginated"
+        ? `${Math.max(pageSettings.verticalMargin, SEARCH_PANEL_BAND)}px`
+        : layout.margin,
+    );
+    const flow = set("flow", layout.flow);
+    const columns = set("max-column-count", layout.maxColumnCount);
+    // foliate only restyles itself for these, which the section on screen
+    // doesn't notice unless its frame changes size, and a scrolled page or
+    // a wide one whose outer space takes the change keeps its size; a new
+    // flow renders itself.
+    if ((gap || band || columns) && !flow) renderer.render?.();
 
     // A section already on screen lays out before a newly chosen font
     // arrives, and Firefox doesn't notice the text change size (see
@@ -1097,7 +1112,7 @@ export default function ReflowableReader({
     return () => {
       stale = true;
     };
-  }, [bookReady, fontPending, pageSettings, fontFace]);
+  }, [bookReady, fontPending, pageSettings, fontFace, searchOpen]);
 
   // The menu value for the current location. Entries are keyed by place in
   // the menu, since a book can list one href twice. foliate reports a heading

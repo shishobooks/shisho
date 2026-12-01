@@ -57,7 +57,8 @@ const appSettings = (
   size: page.size,
   forceFontSize: page.forceFontSize,
   lineSpacing: page.lineSpacing,
-  margins: page.margins,
+  horizontalMargin: page.horizontalMargin,
+  verticalMargin: page.verticalMargin,
   justify: page.justify,
   font,
 });
@@ -66,9 +67,21 @@ const squash = (css: string) => css.replace(/\s+/g, " ").trim();
 
 const cases: Array<Partial<ReaderSettings>> = [
   {},
-  { theme: "sepia", size: 21.5, lineSpacing: 1.8, margins: 3 },
+  {
+    theme: "sepia",
+    size: 21.5,
+    lineSpacing: 1.8,
+    horizontalMargin: 12,
+    verticalMargin: 0,
+  },
   { theme: "dark", justify: false, forceFontSize: true },
-  { theme: "black", pages: "one", layout: "scrolled", margins: 15 },
+  {
+    theme: "black",
+    pages: "one",
+    layout: "scrolled",
+    horizontalMargin: 120,
+    verticalMargin: 120,
+  },
 ];
 
 describe("the app reader's styles", () => {

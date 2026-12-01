@@ -416,7 +416,12 @@ class View {
         this.expand()
     }
     setImageSize() {
-        const { width, height, margin } = this.#layout
+        const { width, height } = this.#layout
+        // Shisho patch: a page's height already leaves out the bands above
+        // and below it, which upstream takes off again, so a wide margin
+        // shrank images by twice as much, to nothing in a short window.
+        // Only a scrolled section is padded by the band (`expand`).
+        const margin = this.#column ? 0 : this.#layout.margin
         const vertical = this.#vertical
         const doc = this.document
         for (const el of doc.body.querySelectorAll('img, svg, video')) {
@@ -497,6 +502,42 @@ class View {
     }
 }
 
+// Shisho patch: the gap in pixels for a #container `size` wide. Shisho's
+// readers give the gap in pixels (`readerLayout` in
+// app/libraries/readerSettings.ts), so a margin stays the same size on any
+// screen; upstream reads only a percentage. A pixel gap is the same on each
+// side and between two columns already, as each side has half of it outside
+// #container and half as the column's padding inside.
+export const gapSize = (value, size) => {
+    if (value.trim().endsWith('px')) return parseFloat(value)
+    const g = parseFloat(value) / 100
+    // The gap will be a percentage of the #container, not the whole view.
+    // This means the outer padding will be bigger than the column gap. Let
+    // `a` be the gap percentage. The actual percentage for the column gap
+    // will be (1 - a) * a. Let us call this `b`.
+    //
+    // To make them the same, we start by shrinking the outer padding
+    // setting to `b`, but keep the column gap setting the same at `a`. Then
+    // the actual size for the column gap will be (1 - b) * a. Repeating the
+    // process again and again, we get the sequence
+    //     x₁ = (1 - b) * a
+    //     x₂ = (1 - x₁) * a
+    //     ...
+    // which converges to x = (1 - x) * a. Solving for x, x = a / (1 + a).
+    // So to make the spacing even, we must shrink the outer padding with
+    //     f(x) = x / (1 + x).
+    // But we want to keep the outer padding, and make the inner gap bigger.
+    // So we apply the inverse, f⁻¹ = -x / (x - 1) to the column gap.
+    return -g / (g - 1) * size
+}
+
+// Shisho patch: the band above and below the text, from the margin the
+// reader set (up to 120px, `verticalMargin` in app/libraries/readerSettings.ts)
+// and the reader's height. Each band is at most a fifth of the height, so a
+// short window still has room for the text, but never capped below
+// foliate's own 48px, which the web's search panel needs above the text.
+export const bandSize = (margin, height) => Math.max(0, Math.min(margin, Math.max(height / 5, 48)))
+
 // NOTE: everything here assumes the so-called "negative scroll type" for RTL
 export class Paginator extends HTMLElement {
     static observedAttributes = [
@@ -561,9 +602,9 @@ export class Paginator extends HTMLElement {
                 var(--_half-gap)
                 minmax(var(--_half-gap), 1fr);
             grid-template-rows:
-                minmax(var(--_margin), 1fr)
+                minmax(var(--_band, var(--_margin)), 1fr)
                 minmax(0, var(--_max-height))
-                minmax(var(--_margin), 1fr);
+                minmax(var(--_band, var(--_margin)), 1fr);
             &.vertical {
                 --_max-column-count-spread: var(--_max-column-count-portrait);
                 --_max-width: var(--_max-block-size);
@@ -603,7 +644,7 @@ export class Paginator extends HTMLElement {
         }
         #header, #footer {
             display: grid;
-            height: var(--_margin);
+            height: var(--_band, var(--_margin));
         }
         :is(#header, #footer) > * {
             display: flex;
@@ -763,34 +804,20 @@ export class Paginator extends HTMLElement {
         // this is needed because the iframe does not fill the whole element
         this.#background.style.background = background
 
+        // Shisho patch: the band, capped for the reader's height
+        // (`bandSize`), before the container that's left is measured.
+        const style = getComputedStyle(this.#top)
+        const margin = bandSize(parseFloat(style.getPropertyValue('--_margin')), this.getBoundingClientRect().height)
+        this.#top.style.setProperty('--_band', `${margin}px`)
+        this.#margin = margin
+
         const { width, height } = this.#container.getBoundingClientRect()
         const size = vertical ? height : width
 
-        const style = getComputedStyle(this.#top)
         const maxInlineSize = parseFloat(style.getPropertyValue('--_max-inline-size'))
         const maxColumnCount = parseInt(style.getPropertyValue('--_max-column-count-spread'))
-        const margin = parseFloat(style.getPropertyValue('--_margin'))
-        this.#margin = margin
 
-        const g = parseFloat(style.getPropertyValue('--_gap')) / 100
-        // The gap will be a percentage of the #container, not the whole view.
-        // This means the outer padding will be bigger than the column gap. Let
-        // `a` be the gap percentage. The actual percentage for the column gap
-        // will be (1 - a) * a. Let us call this `b`.
-        //
-        // To make them the same, we start by shrinking the outer padding
-        // setting to `b`, but keep the column gap setting the same at `a`. Then
-        // the actual size for the column gap will be (1 - b) * a. Repeating the
-        // process again and again, we get the sequence
-        //     x₁ = (1 - b) * a
-        //     x₂ = (1 - x₁) * a
-        //     ...
-        // which converges to x = (1 - x) * a. Solving for x, x = a / (1 + a).
-        // So to make the spacing even, we must shrink the outer padding with
-        //     f(x) = x / (1 + x).
-        // But we want to keep the outer padding, and make the inner gap bigger.
-        // So we apply the inverse, f⁻¹ = -x / (x - 1) to the column gap.
-        const gap = -g / (g - 1) * size
+        const gap = gapSize(style.getPropertyValue('--_gap'), size)
 
         const flow = this.getAttribute('flow')
         if (flow === 'scrolled') {

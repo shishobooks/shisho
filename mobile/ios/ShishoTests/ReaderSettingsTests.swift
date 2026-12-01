@@ -27,14 +27,16 @@ final class ReaderSettingsTests: XCTestCase {
         XCTAssertEqual(settings.theme, .light)
     }
 
-    /// The web reader's defaults.
+    /// The web reader's defaults, but for the vertical margins: the app's
+    /// readout has room under the page, so its band starts smaller.
     func testTheDefaultsAreTheWebReaders() {
         let settings = ReaderSettings()
         XCTAssertEqual(settings.font, .book)
         XCTAssertEqual(settings.size, 16)
         XCTAssertFalse(settings.forceFontSize)
         XCTAssertEqual(settings.lineSpacing, 1.45)
-        XCTAssertEqual(settings.margins, 7)
+        XCTAssertEqual(settings.horizontalMargin, 32)
+        XCTAssertEqual(settings.verticalMargin, 16)
         XCTAssertTrue(settings.justify)
         XCTAssertEqual(settings.layout, .paginated)
         XCTAssertEqual(settings.pages, .auto)
@@ -46,8 +48,10 @@ final class ReaderSettingsTests: XCTestCase {
         XCTAssertEqual(ReaderSettings.Numeric.size.step, 0.5)
         XCTAssertEqual(ReaderSettings.Numeric.lineSpacing.range, 1...2.5)
         XCTAssertEqual(ReaderSettings.Numeric.lineSpacing.step, 0.05)
-        XCTAssertEqual(ReaderSettings.Numeric.margins.range, 1...15)
-        XCTAssertEqual(ReaderSettings.Numeric.margins.step, 1)
+        XCTAssertEqual(ReaderSettings.Numeric.horizontalMargin.range, 8...120)
+        XCTAssertEqual(ReaderSettings.Numeric.horizontalMargin.step, 4)
+        XCTAssertEqual(ReaderSettings.Numeric.verticalMargin.range, 0...120)
+        XCTAssertEqual(ReaderSettings.Numeric.verticalMargin.step, 4)
     }
 
     /// The minus and plus buttons move one step, held to the range, and land
@@ -58,15 +62,17 @@ final class ReaderSettingsTests: XCTestCase {
         XCTAssertEqual(ReaderSettings.Numeric.size.stepped(40, by: 1), 40)
         XCTAssertEqual(ReaderSettings.Numeric.lineSpacing.stepped(1.45, by: 1), 1.5)
         XCTAssertEqual(ReaderSettings.Numeric.lineSpacing.stepped(1.45, by: -1), 1.4)
-        XCTAssertEqual(ReaderSettings.Numeric.margins.stepped(15, by: 1), 15)
-        XCTAssertEqual(ReaderSettings.Numeric.margins.stepped(1, by: -1), 1)
+        XCTAssertEqual(ReaderSettings.Numeric.horizontalMargin.stepped(32, by: 1), 36)
+        XCTAssertEqual(ReaderSettings.Numeric.horizontalMargin.stepped(120, by: 1), 120)
+        XCTAssertEqual(ReaderSettings.Numeric.verticalMargin.stepped(0, by: -1), 0)
     }
 
     /// A slider's value lands on the nearest step.
     func testASliderValueSnapsToTheNearestStep() {
         XCTAssertEqual(ReaderSettings.Numeric.lineSpacing.snapped(1.4999999), 1.5)
         XCTAssertEqual(ReaderSettings.Numeric.size.snapped(17.3), 17.5)
-        XCTAssertEqual(ReaderSettings.Numeric.margins.snapped(0.2), 1)
+        XCTAssertEqual(ReaderSettings.Numeric.horizontalMargin.snapped(33), 32)
+        XCTAssertEqual(ReaderSettings.Numeric.verticalMargin.snapped(-3), 0)
     }
 
     /// How each number reads, as the web's panel shows it.
@@ -74,7 +80,8 @@ final class ReaderSettingsTests: XCTestCase {
         XCTAssertEqual(ReaderSettings.Numeric.size.text(16.5), "16.5 px")
         XCTAssertEqual(ReaderSettings.Numeric.size.text(16), "16 px")
         XCTAssertEqual(ReaderSettings.Numeric.lineSpacing.text(1.5), "1.50")
-        XCTAssertEqual(ReaderSettings.Numeric.margins.text(7), "7%")
+        XCTAssertEqual(ReaderSettings.Numeric.horizontalMargin.text(32), "32 px")
+        XCTAssertEqual(ReaderSettings.Numeric.verticalMargin.text(0), "0 px")
     }
 
     /// Fonts are kept as the web keeps them: "book", a bundled font's id, or
@@ -98,7 +105,8 @@ final class ReaderSettingsTests: XCTestCase {
         settings.size = 21.5
         settings.forceFontSize = true
         settings.lineSpacing = 1.8
-        settings.margins = 3
+        settings.horizontalMargin = 56
+        settings.verticalMargin = 40
         settings.justify = false
         settings.themeChoice = .black
         settings.layout = .scrolled
@@ -110,6 +118,17 @@ final class ReaderSettingsTests: XCTestCase {
         XCTAssertFalse(loaded.appDark)
         loaded.appDark = true
         XCTAssertEqual(loaded, settings)
+    }
+
+    /// Earlier builds kept one margin as a percentage of the page's width,
+    /// which has no size in pixels to carry over.
+    func testAKeptPercentageMarginStartsTheMarginsOver() throws {
+        let defaults = try defaults()
+        defaults.set(Data(#"{"margins":12,"size":20}"#.utf8), forKey: "reader.settings")
+        let older = ReaderSettings.load(defaults)
+        XCTAssertEqual(older.horizontalMargin, 32)
+        XCTAssertEqual(older.verticalMargin, 16)
+        XCTAssertEqual(older.size, 20)
     }
 
     /// A kept copy lacking a setting, as from an earlier build, or holding
@@ -125,7 +144,7 @@ final class ReaderSettingsTests: XCTestCase {
         XCTAssertEqual(older.size, 16)
 
         defaults.set(Data(#"""
-        {"font":"comic-sans","size":80,"lineSpacing":"wide","margins":7.4,"justify":"yes",
+        {"font":"comic-sans","size":80,"lineSpacing":"wide","horizontalMargin":33,"verticalMargin":200,"justify":"yes",
          "themeChoice":"neon","layout":"scrolled","pages":"three","forceFontSize":true}
         """#.utf8), forKey: "reader.settings")
         let odd = ReaderSettings.load(defaults)
@@ -133,7 +152,8 @@ final class ReaderSettingsTests: XCTestCase {
         XCTAssertEqual(odd.size, 16)
         XCTAssertEqual(odd.lineSpacing, 1.45)
         // In range, so it's kept, on the nearest step.
-        XCTAssertEqual(odd.margins, 7)
+        XCTAssertEqual(odd.horizontalMargin, 32)
+        XCTAssertEqual(odd.verticalMargin, 16)
         XCTAssertTrue(odd.justify)
         XCTAssertEqual(odd.themeChoice, .system)
         XCTAssertEqual(odd.layout, .scrolled)
@@ -150,7 +170,8 @@ final class ReaderSettingsTests: XCTestCase {
         settings.size = 18
         settings.forceFontSize = true
         settings.lineSpacing = 1.6
-        settings.margins = 4
+        settings.horizontalMargin = 44
+        settings.verticalMargin = 24
         settings.justify = false
         settings.themeChoice = .sepia
         settings.pages = .one
@@ -161,7 +182,8 @@ final class ReaderSettingsTests: XCTestCase {
         XCTAssertEqual(json["size"] as? Double, 18)
         XCTAssertEqual(json["forceFontSize"] as? Bool, true)
         XCTAssertEqual(json["lineSpacing"] as? Double, 1.6)
-        XCTAssertEqual(json["margins"] as? Double, 4)
+        XCTAssertEqual(json["horizontalMargin"] as? Double, 44)
+        XCTAssertEqual(json["verticalMargin"] as? Double, 24)
         XCTAssertEqual(json["justify"] as? Bool, false)
         XCTAssertEqual(json["layout"] as? String, "paginated")
         XCTAssertEqual(json["pages"] as? String, "one")

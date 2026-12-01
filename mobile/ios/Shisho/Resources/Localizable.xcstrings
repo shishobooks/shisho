@@ -694,10 +694,13 @@
     "Decrease font size" : {
 
     },
+    "Decrease horizontal margins" : {
+
+    },
     "Decrease line spacing" : {
 
     },
-    "Decrease margins" : {
+    "Decrease vertical margins" : {
 
     },
     "Delete" : {
@@ -970,6 +973,9 @@
     "Home" : {
 
     },
+    "Horizontal margins" : {
+
+    },
     "House" : {
 
     },
@@ -997,10 +1003,13 @@
     "Increase font size" : {
 
     },
+    "Increase horizontal margins" : {
+
+    },
     "Increase line spacing" : {
 
     },
-    "Increase margins" : {
+    "Increase vertical margins" : {
 
     },
     "Indigo" : {
@@ -1140,9 +1149,6 @@
 
     },
     "Makes the bar span the whole book" : {
-
-    },
-    "Margins" : {
 
     },
     "Mark as Did Not Finish" : {
@@ -2284,6 +2290,9 @@
     "Value" : {
 
     },
+    "Vertical margins" : {
+
+    },
     "View" : {
 
     },
@@ -2503,9 +2512,6 @@
 
     },
     "genres" : {
-
-    },
-    "https://shisho.example.com" : {
 
     },
     "kind" : {

@@ -57,7 +57,8 @@ Use the **Settings** button inside the reader to change how books look:
 | **Font size** | 10 to 40 px, in steps of 0.5 px. Headings and other text the book sizes relative to its body text scale with it. |
 | **Force font size** | Off by default. Turn it on when the font size has no effect because the book sets its own text sizes. All text then uses the font size, except headings, small print, and code. Text the book sizes for effect, such as a large first letter, also takes the font size. |
 | **Line spacing** | 1.00 to 2.50 times the font size, in steps of 0.05, from compact to relaxed |
-| **Margins** | 1% to 15% of the page's width on each side, in steps of 1%, from narrow to wide. When two pages show side by side, the same space separates them. |
+| **Horizontal margins** | 8 to 120 px on each side of the text, in steps of 4 px, from narrow to wide. The space stays the same whatever the size of the window or screen. When two pages show side by side, the same space separates them. |
+| **Vertical margins** | 0 to 120 px above and below the text, in steps of 4 px. In **Scrolled**, it's the space at the start and end of each chapter. In a short window, a margin over 48 px takes at most a fifth of the reader's height, so there's room left for the text. |
 | **Justify text** | On justifies and hyphenates paragraphs; off aligns them to the start of the line. Text the book centers or aligns right, such as scene breaks, keeps its alignment either way. |
 | **Theme** | **System** (the default), **Light**, **Sepia**, **Dark**, or **Black**. System matches Shisho's own appearance, set under **Preferences > Appearance**: it looks exactly like Light while Shisho is light and like Dark while Shisho is dark, and switches as soon as that changes. Light keeps the book's own text and background colors; the others replace them. In Dark and Black, images get a white background so transparent images stay visible. |
 | **Layout** | **Paginated** or **Scrolled** |

@@ -393,7 +393,7 @@ private struct FilterSheet: View {
             }
         }
         .tint(Theme.primary)
-        .presentationDetents([.medium, .large])
+        .sheetDetents([.medium, .large])
         .presentationDragIndicator(.visible)
         .presentationBackground(Theme.background)
         .observing(model.session?.store, id: "\(model.session?.account.id ?? "")-\(model.libraryID)", into: $options) {
@@ -812,7 +812,7 @@ private struct SortSheet: View {
         }
         .background(Theme.background)
         .tint(Theme.primary)
-        .presentationDetents([.medium, .large])
+        .sheetDetents([.medium, .large])
         .presentationDragIndicator(.visible)
         .presentationBackground(Theme.background)
     }

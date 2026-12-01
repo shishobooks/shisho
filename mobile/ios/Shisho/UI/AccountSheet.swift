@@ -53,7 +53,7 @@ struct AccountSheet: View {
             }
         }
         .tint(Theme.primary)
-        .presentationDetents([.medium, .large])
+        .sheetDetents([.medium, .large])
         .presentationDragIndicator(.visible)
         .presentationCornerRadius(24)
         .observing(model.session?.store, id: model.session?.account.id ?? "", into: $syncState) { db in
