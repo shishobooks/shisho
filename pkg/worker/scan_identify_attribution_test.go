@@ -87,10 +87,10 @@ const identifyTestEnricherJS = `var plugin = (function() {
   };
 })();`
 
-// newIdentifyApplyServer serves the real POST /plugins/search and
+// newIdentifyServer serves the real POST /plugins/search and
 // /plugins/apply routes against the test database, with the same store wiring
 // pkg/server uses.
-func newIdentifyApplyServer(t *testing.T, tc *testContext) *echo.Echo {
+func newIdentifyServer(t *testing.T, tc *testContext) *echo.Echo {
 	t.Helper()
 
 	e := echo.New()
@@ -216,7 +216,7 @@ func TestIdentifyApply_ThenOrdinaryScan(t *testing.T) {
 	require.Equal(t, "Plugin Publisher", file.Publisher.Name)
 	require.Equal(t, "Embedded Subtitle", *book.Subtitle)
 
-	postIdentifyApply(t, newIdentifyApplyServer(t, tc), plugins.PluginApplyPayload{
+	postIdentifyApply(t, newIdentifyServer(t, tc), plugins.PluginApplyPayload{
 		BookID: book.ID,
 		FileID: &file.ID,
 		Fields: map[string]any{
@@ -279,7 +279,7 @@ func TestIdentifyApply_ClearedEnricherFields_ThenOrdinaryScan(t *testing.T) {
 	require.NotNil(t, file.Abridged, "precondition: the first Scan reads embedded abridged")
 	require.True(t, *file.Abridged)
 
-	postIdentifyApply(t, newIdentifyApplyServer(t, f.tc), plugins.PluginApplyPayload{
+	postIdentifyApply(t, newIdentifyServer(t, f.tc), plugins.PluginApplyPayload{
 		BookID: book.ID,
 		FileID: &file.ID,
 		Fields: map[string]any{
@@ -317,7 +317,7 @@ func TestIdentifyApply_ClearedCollections_ThenOrdinaryScan(t *testing.T) {
 
 	require.Len(t, book.BookGenres, 1, "precondition: the auto-enricher sets a genre")
 
-	postIdentifyApply(t, newIdentifyApplyServer(t, f.tc), plugins.PluginApplyPayload{
+	postIdentifyApply(t, newIdentifyServer(t, f.tc), plugins.PluginApplyPayload{
 		BookID:      book.ID,
 		FileID:      &file.ID,
 		Fields:      map[string]any{"genres": []any{}},
@@ -341,7 +341,7 @@ func TestIdentifyApply_ClearedField_RefreshFillsIt(t *testing.T) {
 
 	f := newIdentifyScanFixture(t)
 	book, file := f.retrieve(t)
-	postIdentifyApply(t, newIdentifyApplyServer(t, f.tc), plugins.PluginApplyPayload{
+	postIdentifyApply(t, newIdentifyServer(t, f.tc), plugins.PluginApplyPayload{
 		BookID:      book.ID,
 		FileID:      &file.ID,
 		Fields:      map[string]any{"description": ""},
@@ -386,7 +386,7 @@ func TestIdentifySearch_ShowsAliasesAsTheirEntity(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, aliasSvc.AddAlias(tc.ctx, aliases.GenreConfig, genre.ID, "Plugin Genre", book.LibraryID))
 
-	resp := postIdentifySearch(t, newIdentifyApplyServer(t, tc), plugins.PluginSearchPayload{
+	resp := postIdentifySearch(t, newIdentifyServer(t, tc), plugins.PluginSearchPayload{
 		Query:  "Embedded Title",
 		BookID: book.ID,
 		FileID: &file.ID,

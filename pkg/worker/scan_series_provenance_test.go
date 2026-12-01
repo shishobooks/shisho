@@ -107,7 +107,7 @@ func TestScanSeries_RefreshReplacesManualMembership(t *testing.T) {
 	t.Parallel()
 	f := newIdentifySeriesScanFixture(t, true)
 	book, file := f.retrieve(t)
-	postIdentifyApply(t, newIdentifyApplyServer(t, f.tc), seriesApplyPayload(book, file, []map[string]any{seriesEntry("Plugin Series", 5, nil)}, plugins.SourceIntentUser))
+	postIdentifyApply(t, newIdentifyServer(t, f.tc), seriesApplyPayload(book, file, []map[string]any{seriesEntry("Plugin Series", 5, nil)}, plugins.SourceIntentUser))
 	book, _ = f.retrieve(t)
 	manual := models.DataSourceManual
 	require.Equal(t, &manual, book.SeriesSource)
@@ -153,7 +153,7 @@ func TestScanSeries_HybridBookKeepsManualMembership(t *testing.T) {
 	book, ebook, audio := retrieve()
 	require.Equal(t, []string{"Plugin Series|2||"}, membershipSummary(book))
 
-	postIdentifyApply(t, newIdentifyApplyServer(t, f.tc), seriesApplyPayload(book, ebook, []map[string]any{seriesEntry("Plugin Series", 5, nil)}, plugins.SourceIntentUser))
+	postIdentifyApply(t, newIdentifyServer(t, f.tc), seriesApplyPayload(book, ebook, []map[string]any{seriesEntry("Plugin Series", 5, nil)}, plugins.SourceIntentUser))
 	f.ordinaryScan(t, audio.ID)
 	f.ordinaryScan(t, ebook.ID)
 	book, _, _ = retrieve()

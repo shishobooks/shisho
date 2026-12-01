@@ -50,37 +50,37 @@ func TestCanonicalizeSearchResultNames(t *testing.T) {
 			"tags":       {"doorstopper": "Epic"},
 			"publishers": {"tor": "Tor Books"},
 		},
-		failing: map[string]bool{"Kate Reading": true},
 	}
 	results := []EnrichSearchResult{
 		{ParsedMetadata: mediafile.ParsedMetadata{
 			Authors: []mediafile.ParsedAuthor{
 				{Name: "James Oliver Rigney Jr."},
 				{Name: "brandon sanderson", Role: "writer"},
+				{Name: "Brandon Sanderson", Role: " writer "},
 				{Name: "Robert Jordan"},
 				{Name: "Someone New"},
 			},
 			Narrators: []string{"Mike Kramer", "Michael Kramer", "Kate Reading"},
 			Series:    "WoT",
 			Genres:    []string{"Sci-Fi", "Science Fiction", "Fantasy"},
-			Tags:      []string{"Doorstopper"},
+			Tags:      []string{"Doorstopper", " New Tag ", "New Tag"},
 			Publisher: "Tor",
 		}},
 		{ParsedMetadata: mediafile.ParsedMetadata{Publisher: "TOR", Series: "Unknown Series"}},
 	}
 
-	canonicalizeSearchResultNames(context.Background(), resolver, 7, results, testLogger())
+	require.NoError(t, canonicalizeSearchResultNames(context.Background(), resolver, 7, results))
 
 	first := results[0]
 	assert.Equal(t, []mediafile.ParsedAuthor{
 		{Name: "Robert Jordan"},
 		{Name: "Brandon Sanderson", Role: "writer"},
 		{Name: "Someone New"},
-	}, first.Authors, "an Alias becomes its entity's name, and authors that resolve to the same person and role collapse")
-	assert.Equal(t, []string{"Michael Kramer", "Kate Reading"}, first.Narrators, "a failed lookup keeps the plugin's name")
+	}, first.Authors, "an Alias becomes its entity's name, and authors that resolve to the same person and role collapse, as apply trims roles")
+	assert.Equal(t, []string{"Michael Kramer", "Kate Reading"}, first.Narrators)
 	assert.Equal(t, "The Wheel of Time", first.Series)
 	assert.Equal(t, []string{"Science Fiction", "Fantasy"}, first.Genres)
-	assert.Equal(t, []string{"Epic"}, first.Tags)
+	assert.Equal(t, []string{"Epic", "New Tag"}, first.Tags, "a name that matches nothing is trimmed, as apply trims it")
 	assert.Equal(t, "Tor Books", first.Publisher)
 
 	second := results[1]
@@ -96,7 +96,7 @@ func TestCanonicalizeSearchResultNames_LooksUpEachNameOnce(t *testing.T) {
 		{ParsedMetadata: mediafile.ParsedMetadata{Publisher: "Tor", Genres: []string{"Fantasy"}}},
 	}
 
-	canonicalizeSearchResultNames(context.Background(), resolver, 7, results, testLogger())
+	require.NoError(t, canonicalizeSearchResultNames(context.Background(), resolver, 7, results))
 
 	require.Equal(t, "Tor Books", results[1].Publisher)
 	assert.Equal(t, 2, resolver.lookups, "one lookup per resource and name across all results")
@@ -107,7 +107,20 @@ func TestCanonicalizeSearchResultNames_ScopedToLibrary(t *testing.T) {
 	resolver := &stubNameResolver{names: map[string]map[string]string{"publishers": {"tor": "Tor Books"}}}
 	results := []EnrichSearchResult{{ParsedMetadata: mediafile.ParsedMetadata{Publisher: "Tor"}}}
 
-	canonicalizeSearchResultNames(context.Background(), resolver, 8, results, testLogger())
+	require.NoError(t, canonicalizeSearchResultNames(context.Background(), resolver, 8, results))
 
 	assert.Equal(t, "Tor", results[0].Publisher)
+}
+
+// A failed lookup fails the search: showing the plugin's names would bring
+// back the changes the apply wouldn't make.
+func TestCanonicalizeSearchResultNames_LookupFailureFailsTheSearch(t *testing.T) {
+	t.Parallel()
+	resolver := &stubNameResolver{failing: map[string]bool{"Kate Reading": true}}
+	results := []EnrichSearchResult{{ParsedMetadata: mediafile.ParsedMetadata{Narrators: []string{"Kate Reading"}}}}
+
+	err := canonicalizeSearchResultNames(context.Background(), resolver, 7, results)
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "database is locked")
 }

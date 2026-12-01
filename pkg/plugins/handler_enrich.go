@@ -130,8 +130,11 @@ func (h *handler) searchMetadata(c echo.Context) error {
 	}
 
 	allResults, pluginErrors, skippedPlugins := aggregateEnricherSearches(ctx, runtimes, fileType, runSearch, disabledFields, log)
-	if h.enrich.nameResolver != nil {
-		canonicalizeSearchResultNames(ctx, h.enrich.nameResolver, book.LibraryID, allResults, log)
+	if h.enrich.nameResolver == nil {
+		return errors.New("name resolver not available")
+	}
+	if err := canonicalizeSearchResultNames(ctx, h.enrich.nameResolver, book.LibraryID, allResults); err != nil {
+		return err
 	}
 
 	return c.JSON(http.StatusOK, PluginSearchResponse{

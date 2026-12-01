@@ -202,7 +202,7 @@ func postFTSApply(t *testing.T, tc *testContext, payload plugins.PluginApplyPayl
 	req := httptest.NewRequest(http.MethodPost, "/plugins/apply", strings.NewReader(string(body)))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
-	newIdentifyApplyServer(t, tc).ServeHTTP(rec, req)
+	newIdentifyServer(t, tc).ServeHTTP(rec, req)
 	return rec
 }
 

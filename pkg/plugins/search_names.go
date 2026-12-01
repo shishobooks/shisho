@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/pkg/errors"
-	"github.com/robinjoseph08/golib/logger"
 	"github.com/shishobooks/shisho/pkg/aliases"
 	"github.com/shishobooks/shisho/pkg/mediafile"
 )
@@ -16,49 +15,54 @@ import (
 // to, by a different spelling or an Alias, so the review form shows what
 // applying the result would attach. Without it, an Alias the apply resolves
 // to an entity the book already has shows as a change. A name that matches
-// nothing, or whose lookup fails, is left as the plugin wrote it. Entries that
-// resolve to the same entity collapse into the first.
-func canonicalizeSearchResultNames(ctx context.Context, resolver nameResolver, libraryID int, results []EnrichSearchResult, log logger.Logger) {
+// nothing keeps the plugin's spelling, trimmed as the apply trims it, and
+// entries left with the same name (and author role) collapse into the first.
+// A failed lookup fails the search rather than showing the plugin's names as
+// changes the apply wouldn't make.
+func canonicalizeSearchResultNames(ctx context.Context, resolver nameResolver, libraryID int, results []EnrichSearchResult) error {
 	type key struct {
-		table string
-		name  string
+		cfg  aliases.ResourceConfig
+		name string
 	}
 	memo := make(map[key]string)
-	canonical := func(cfg aliases.ResourceConfig, name string) string {
+	canonical := func(cfg aliases.ResourceConfig, name string) (string, error) {
 		trimmed := strings.TrimSpace(name)
-		if trimmed == "" || ctx.Err() != nil {
-			return name
+		if trimmed == "" {
+			return name, nil
 		}
-		k := key{cfg.ResourceTable, trimmed}
+		k := key{cfg, trimmed}
 		if resolved, ok := memo[k]; ok {
-			return resolved
+			return resolved, nil
 		}
-		resolved := name
+		resolved := trimmed
 		_, found, err := resolver.FindCanonical(ctx, cfg, trimmed, libraryID)
 		switch {
 		case err == nil:
 			resolved = found
-		case !errors.Is(err, sql.ErrNoRows) && ctx.Err() == nil:
-			log.Warn("failed to resolve search result name", logger.Data{"table": cfg.ResourceTable, "name": trimmed, "error": err.Error()})
+		case !errors.Is(err, sql.ErrNoRows):
+			return "", errors.Wrapf(err, "failed to resolve %s name", cfg.ResourceTable)
 		}
 		memo[k] = resolved
-		return resolved
+		return resolved, nil
 	}
-	canonicalNames := func(cfg aliases.ResourceConfig, names []string) []string {
+	canonicalNames := func(cfg aliases.ResourceConfig, names []string) ([]string, error) {
 		if names == nil {
-			return nil
+			return nil, nil
 		}
 		out := make([]string, 0, len(names))
 		seen := make(map[string]struct{}, len(names))
 		for _, name := range names {
-			resolved := canonical(cfg, name)
+			resolved, err := canonical(cfg, name)
+			if err != nil {
+				return nil, err
+			}
 			if _, dup := seen[resolved]; dup {
 				continue
 			}
 			seen[resolved] = struct{}{}
 			out = append(out, resolved)
 		}
-		return out
+		return out, nil
 	}
 
 	for i := range results {
@@ -67,7 +71,12 @@ func canonicalizeSearchResultNames(ctx context.Context, resolver nameResolver, l
 			authors := make([]mediafile.ParsedAuthor, 0, len(md.Authors))
 			seen := make(map[mediafile.ParsedAuthor]struct{}, len(md.Authors))
 			for _, author := range md.Authors {
-				author.Name = canonical(aliases.PersonConfig, author.Name)
+				name, err := canonical(aliases.PersonConfig, author.Name)
+				if err != nil {
+					return err
+				}
+				author.Name = name
+				author.Role = strings.TrimSpace(author.Role)
 				if _, dup := seen[author]; dup {
 					continue
 				}
@@ -76,10 +85,22 @@ func canonicalizeSearchResultNames(ctx context.Context, resolver nameResolver, l
 			}
 			md.Authors = authors
 		}
-		md.Narrators = canonicalNames(aliases.PersonConfig, md.Narrators)
-		md.Series = canonical(aliases.SeriesConfig, md.Series)
-		md.Genres = canonicalNames(aliases.GenreConfig, md.Genres)
-		md.Tags = canonicalNames(aliases.TagConfig, md.Tags)
-		md.Publisher = canonical(aliases.PublisherConfig, md.Publisher)
+		var err error
+		if md.Narrators, err = canonicalNames(aliases.PersonConfig, md.Narrators); err != nil {
+			return err
+		}
+		if md.Series, err = canonical(aliases.SeriesConfig, md.Series); err != nil {
+			return err
+		}
+		if md.Genres, err = canonicalNames(aliases.GenreConfig, md.Genres); err != nil {
+			return err
+		}
+		if md.Tags, err = canonicalNames(aliases.TagConfig, md.Tags); err != nil {
+			return err
+		}
+		if md.Publisher, err = canonical(aliases.PublisherConfig, md.Publisher); err != nil {
+			return err
+		}
 	}
+	return nil
 }

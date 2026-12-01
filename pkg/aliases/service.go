@@ -71,9 +71,6 @@ func (svc *Service) FindCanonical(ctx context.Context, cfg ResourceConfig, name 
 		Limit(1).
 		Scan(ctx, &id, &canonical)
 	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return 0, "", err
-		}
 		return 0, "", errors.WithStack(err)
 	}
 	return id, canonical, nil

@@ -669,6 +669,11 @@ export const usePluginSearch = (params: PluginSearchParams | null) => {
       );
     },
     placeholderData: keepPreviousData,
+    // Results name the library's entities as they were when searched, so a
+    // rename or Alias edit makes them stale. Those edits happen on another
+    // page, so drop the results once the dialog unmounts. Reopening the
+    // dialog without leaving the page still reuses them.
+    gcTime: 0,
   });
 };
 

@@ -180,7 +180,7 @@ func TestScan_MixedIdentifierCollection_OrdinaryScanKeepsIdentifyAccept(t *testi
 	book, file := f.retrieve(t)
 	pluginSource := models.PluginDataSource("test", "id-enricher")
 
-	postIdentifyApply(t, newIdentifyApplyServer(t, f.tc), plugins.PluginApplyPayload{
+	postIdentifyApply(t, newIdentifyServer(t, f.tc), plugins.PluginApplyPayload{
 		BookID: book.ID, FileID: &file.ID,
 		Fields: map[string]any{"identifiers": []any{
 			identifierEntryField("isbn_13", "9780316769488", plugins.SourceIntentPlugin),
