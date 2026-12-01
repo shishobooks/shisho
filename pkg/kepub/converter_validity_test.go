@@ -66,7 +66,7 @@ func convertEntries(t *testing.T, entries []Entry) map[string]string {
 	return files
 }
 
-var itemTagRE = regexp.MustCompile(`<(?:opf:)?item\b[^>]*>`)
+var itemTagRE = regexp.MustCompile(`<` + prefixPattern + `item\b[^>]*>`)
 
 // manifestItemTags returns the manifest's item tags keyed by the zip entry
 // each names, for a package at OEBPS/content.opf.

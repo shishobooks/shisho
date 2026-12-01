@@ -90,7 +90,7 @@ func firstWord(text string) string {
 // drops, and comments and CDATA starting new text nodes.
 func TestXPointersMatchKOReader(t *testing.T) {
 	t.Parallel()
-	for _, fixture := range []string{"handoff", "prefixed"} {
+	for fixture := range fixtures {
 		words := loadJSON[harnessWord](t, fixture+"-xpointers.json")
 		for form, books := range fixtureVariants(t, fixture) {
 			for name, book := range books {
@@ -115,7 +115,7 @@ func TestXPointersMatchKOReader(t *testing.T) {
 // CFIs read and write exactly as the web reader's foliate does.
 func TestCFIsMatchFoliate(t *testing.T) {
 	t.Parallel()
-	for _, fixture := range []string{"handoff", "prefixed"} {
+	for fixture := range fixtures {
 		places := loadJSON[foliatePlace](t, fixture+"-cfis.json")
 		for form, books := range fixtureVariants(t, fixture) {
 			for name, book := range books {
@@ -174,7 +174,7 @@ var imageXPointer = regexp.MustCompile(`/(img|svg)(\[\d+\])?\.0$`)
 // the image, and is at the image rather than the text after it.
 func TestPageTopsMatchKOReader(t *testing.T) {
 	t.Parallel()
-	for _, fixture := range []string{"handoff", "prefixed"} {
+	for fixture := range fixtures {
 		pages := loadJSON[harnessPage](t, fixture+"-pages.json")
 		for form, books := range fixtureVariants(t, fixture) {
 			for name, book := range books {
@@ -206,7 +206,7 @@ func TestPageTopsMatchKOReader(t *testing.T) {
 // whichever element it begins at, becomes KOReader's XPointer.
 func TestImagePlacesBetweenReaders(t *testing.T) {
 	t.Parallel()
-	for _, fixture := range []string{"handoff", "prefixed"} {
+	for fixture := range fixtures {
 		pages := loadJSON[harnessPage](t, fixture+"-pages.json")
 		cfis := loadJSON[foliatePlace](t, fixture+"-cfis.json")
 		books := fixtureVariants(t, fixture)
