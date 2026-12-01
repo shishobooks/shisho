@@ -23,8 +23,7 @@ struct ReaderSettingsSheet: View {
                                   isOn: $settings.forceFontSize, identifier: "reader.forceFontSize")
                     NumberSetting(setting: .lineSpacing, value: $settings.lineSpacing)
                     NumberSetting(setting: .horizontalMargin, value: $settings.horizontalMargin)
-                    NumberSetting(setting: .verticalMargin, value: $settings.verticalMargin,
-                                  disabledReason: settings.applies(.verticalMargin) ? nil : "Only for Paginated")
+                    NumberSetting(setting: .verticalMargin, value: $settings.verticalMargin)
                     SettingToggle(title: "Justify text", isOn: $settings.justify, identifier: "reader.justify")
                     ChoiceSet(title: "Theme", options: ReaderSettings.ThemeChoice.allCases, selection: $settings.themeChoice,
                               label: \.label, identifier: "reader.theme")
@@ -100,8 +99,6 @@ private struct FontListRoute: Hashable {}
 private struct NumberSetting: View {
     let setting: ReaderSettings.Numeric
     @Binding var value: Double
-    /// Disables the setting and says why, beside its name.
-    var disabledReason: LocalizedStringResource?
     /// The slider's value while it's dragged.
     @State private var draft: Double?
 
@@ -109,15 +106,10 @@ private struct NumberSetting: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
                 Text(setting.label)
                     .font(.geist(.subheadline, weight: .medium))
-                if let disabledReason {
-                    Text(disabledReason)
-                        .font(.geist(.caption))
-                        .foregroundStyle(Theme.mutedForeground)
-                }
-                Spacer(minLength: 0)
+                Spacer(minLength: 8)
                 Text(setting.text(shown))
                     .font(.geist(.subheadline))
                     .monospacedDigit()
@@ -138,8 +130,6 @@ private struct NumberSetting: View {
                 .tint(Theme.primary)
                 .accessibilityLabel(Text(setting.label))
                 .accessibilityValue(Text(setting.text(shown)))
-                // The reason it's off, which the hidden label row shows.
-                .accessibilityHint(disabledReason.map { Text($0) } ?? Text(verbatim: ""))
                 // VoiceOver's swipes move one step and apply at once.
                 .accessibilityAdjustableAction { direction in
                     switch direction {
@@ -151,8 +141,6 @@ private struct NumberSetting: View {
                 .accessibilityIdentifier("reader.\(setting.identifier).slider")
                 step(1)
             }
-            .disabled(disabledReason != nil)
-            .opacity(disabledReason != nil ? 0.5 : 1)
             if let ends = setting.ends {
                 HStack {
                     Text(ends.0)

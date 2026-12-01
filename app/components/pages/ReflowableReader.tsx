@@ -70,6 +70,7 @@ import {
   readerCSS,
   readerLayout,
   recordBookAlignment,
+  SEARCH_PANEL_BAND,
 } from "@/libraries/readerSettings";
 import { ACTIVITY_EVENTS } from "@/libraries/readingSession";
 import { cn } from "@/libraries/utils";
@@ -1073,12 +1074,18 @@ export default function ReflowableReader({
       return true;
     };
     const gap = set("gap", layout.gap);
-    const band = set("margin", layout.margin);
+    const band = set(
+      "margin",
+      searchOpen
+        ? `${Math.max(pageSettings.verticalMargin, SEARCH_PANEL_BAND)}px`
+        : layout.margin,
+    );
     const flow = set("flow", layout.flow);
     const columns = set("max-column-count", layout.maxColumnCount);
-    // foliate only restyles itself for these. A paginated page notices as
-    // its frame changes size, but a scrolled one keeps its size, so the
-    // section is laid out again here; a new flow renders itself.
+    // foliate only restyles itself for these, which the section on screen
+    // doesn't notice unless its frame changes size, and a scrolled page or
+    // a wide one whose outer space takes the change keeps its size; a new
+    // flow renders itself.
     if ((gap || band || columns) && !flow) renderer.render?.();
 
     // A section already on screen lays out before a newly chosen font
@@ -1102,7 +1109,7 @@ export default function ReflowableReader({
     return () => {
       stale = true;
     };
-  }, [bookReady, fontPending, pageSettings, fontFace]);
+  }, [bookReady, fontPending, pageSettings, fontFace, searchOpen]);
 
   // The menu value for the current location. Entries are keyed by place in
   // the menu, since a book can list one href twice. foliate reports a heading

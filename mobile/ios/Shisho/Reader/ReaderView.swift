@@ -6,8 +6,10 @@ import UIKit
 /// book's; the controls take the reader's theme.
 struct ReaderView: View {
     let model: ReaderModel
-    @State private var showingContents = false
-    @State private var showingSettings = false
+    // How the contents and settings show while open (`PanelStyle`).
+    @State private var showingContents: PanelStyle?
+    @State private var showingSettings: PanelStyle?
+    @Environment(\.screenSizeClass) private var screenSizeClass
     @State private var showingSearch = false
     /// The page's frame on screen.
     @State private var pagerFrame: CGRect = .zero
@@ -35,7 +37,7 @@ struct ReaderView: View {
                     // sheet, which VoiceOver keeps to anyway, the page's
                     // text isn't read out of its web process each time
                     // the screen's elements are, which UI tests do often.
-                    .accessibilityHidden(model.phase != .reading || showingContents || showingSettings)
+                    .accessibilityHidden(model.phase != .reading || showingContents != nil || showingSettings != nil)
             }
             status
             if model.turnWaiting {
@@ -108,8 +110,8 @@ struct ReaderView: View {
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
             model.memoryWarning()
         }
-        .sheetOnPhone(isPresented: $showingContents) { contentsPanel }
-        .sheetOnPhone(isPresented: $showingSettings) { settingsPanel }
+        .sheet(isPresented: $showingContents.shows(.sheet)) { contentsPanel }
+        .sheet(isPresented: $showingSettings.shows(.sheet)) { settingsPanel }
         .sheet(isPresented: $showingSearch) {
             // Leaving the sheet for a result hides the controls, as a
             // contents jump does; stepping from the find bar leaves them as
@@ -223,7 +225,7 @@ struct ReaderView: View {
             .accessibilityIdentifier("reader.search")
             // A book with no table of contents has no Contents to show.
             if !model.contents.isEmpty {
-                Button { showingContents = true } label: {
+                Button { showingContents = PanelStyle(screenSizeClass) } label: {
                     Icon(.list, size: 20)
                         .frame(minWidth: 44, minHeight: 44)
                 }
@@ -232,9 +234,9 @@ struct ReaderView: View {
                 .accessibilityLabel(Text("Contents"))
                 .accessibilityShowsLargeContentViewer()
                 .accessibilityIdentifier("reader.contents")
-                .popoverSource(isPresented: $showingContents, height: 640) { contentsPanel }
+                .popoverSource(isPresented: $showingContents.shows(.popover), height: 640) { contentsPanel }
             }
-            Button { showingSettings = true } label: {
+            Button { showingSettings = PanelStyle(screenSizeClass) } label: {
                 Icon(.settings, size: 20)
                     .frame(minWidth: 44, minHeight: 44)
             }
@@ -242,14 +244,14 @@ struct ReaderView: View {
             .accessibilityLabel(Text("Settings"))
             .accessibilityShowsLargeContentViewer()
             .accessibilityIdentifier("reader.settings")
-            .popoverSource(isPresented: $showingSettings, height: 980) { settingsPanel }
+            .popoverSource(isPresented: $showingSettings.shows(.popover), height: 980) { settingsPanel }
         }
         .foregroundStyle(Theme.foreground)
     }
 
     private var contentsPanel: some View {
         ContentsSheet(entries: model.contents, currentID: model.currentEntry?.id) { entry in
-            showingContents = false
+            showingContents = nil
             model.go(to: entry)
         }
         .presentationDetents([.medium, .large])
@@ -261,7 +263,7 @@ struct ReaderView: View {
     private var settingsPanel: some View {
         // Half height first on a phone, so the page shows each change
         // beside it, as the popover leaves it in view on an iPad.
-        ReaderSettingsSheet(settings: Bindable(model).settings) { showingSettings = false }
+        ReaderSettingsSheet(settings: Bindable(model).settings) { showingSettings = nil }
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
             .presentationBackground(Theme.background)

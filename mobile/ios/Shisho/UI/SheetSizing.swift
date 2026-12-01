@@ -16,22 +16,40 @@ extension View {
         modifier(SheetDetents(detents: detents))
     }
 
-    /// A panel that's a sheet on a phone and a popover on an iPad's regular
-    /// width, as the reader's settings are: a popover from its button leaves
-    /// the page in view beside it, where a form sheet would cover it. Goes on
-    /// the view presenting the sheet, with `popoverSource` on the button.
-    func sheetOnPhone<Panel: View>(isPresented: Binding<Bool>, @ViewBuilder panel: @escaping () -> Panel) -> some View {
-        modifier(PhoneSheet(isPresented: isPresented, panel: panel))
-    }
-
-    /// The button a `sheetOnPhone` panel pops over from on an iPad. A
-    /// popover can't size itself to a panel that scrolls, so the panel
-    /// scrolls in a `FittingScrollView`, which says how tall it is, and
-    /// height is the guess the popover opens at. The popover is never
-    /// taller than the screen allows; the panel scrolls past that.
+    /// The button a reader panel pops over from on an iPad, while it's open
+    /// as a popover (`PanelStyle`): a popover from its button leaves the page
+    /// in view beside it, where a form sheet would cover it. A popover can't
+    /// size itself to a panel that scrolls, so the panel scrolls in a
+    /// `FittingScrollView`, which says how tall it is, and height is the
+    /// guess the popover opens at. The popover is never taller than the
+    /// screen allows; the panel scrolls past that.
     func popoverSource<Panel: View>(isPresented: Binding<Bool>, height: CGFloat,
                                     @ViewBuilder panel: @escaping () -> Panel) -> some View {
         modifier(PadPopover(isPresented: isPresented, height: height, panel: panel))
+    }
+}
+
+/// How a reader panel, such as its settings, shows: a popover from its
+/// button on an iPad's regular width, and a sheet from the reader otherwise.
+/// Picked when it opens and kept until it closes, so a window resized or a
+/// large iPhone turned with one open doesn't swap it for the other, which
+/// would close it. The sheet hangs from the reader rather than the button,
+/// so it stays while the reader's bars hide.
+enum PanelStyle: Equatable {
+    case sheet, popover
+
+    init(_ sizeClass: UserInterfaceSizeClass?) {
+        self = sizeClass == .regular ? .popover : .sheet
+    }
+}
+
+extension Binding where Value == PanelStyle? {
+    /// Whether the panel is open in style. Only that presentation closing
+    /// closes it: the other one may report itself closed as it gives way.
+    func shows(_ style: PanelStyle) -> Binding<Bool> {
+        Binding<Bool>(get: { wrappedValue == style }, set: { open in
+            if !open, wrappedValue == style { wrappedValue = nil }
+        })
     }
 }
 
@@ -82,10 +100,22 @@ struct FittingScrollView<Content: View>: View {
     }
 
     private func update() {
-        guard panel > 0, scroll > 0, content > 0 else { return }
+        if let fitted = PopoverFit.fittedHeight(panel: panel, scroll: scroll, content: content, asked: height) {
+            height = fitted
+        }
+    }
+
+    /// The height to ask for now, or nil to keep the one asked: nil before
+    /// every measurement is in, for a change of a point (layout rounding),
+    /// and for more height when the screen already held the popover shorter
+    /// than it asked, as a long list's estimated height grows while it
+    /// scrolls, which would only resize it for nothing.
+    nonisolated static func fittedHeight(panel: CGFloat, scroll: CGFloat, content: CGFloat, asked: CGFloat) -> CGFloat? {
+        guard panel > 0, scroll > 0, content > 0 else { return nil }
         let wanted = panel - scroll + content
-        // A point either way is layout rounding, not a change.
-        if abs(wanted - height) > 1 { height = wanted }
+        guard abs(wanted - asked) > 1 else { return nil }
+        if wanted > asked, panel + 1 < asked { return nil }
+        return wanted
     }
 }
 
@@ -103,20 +133,7 @@ private struct SheetDetents: ViewModifier {
     }
 }
 
-private struct PhoneSheet<Panel: View>: ViewModifier {
-    @Environment(\.screenSizeClass) private var sizeClass
-    @Binding var isPresented: Bool
-    let panel: () -> Panel
-
-    func body(content: Content) -> some View {
-        content.sheet(isPresented: Binding(get: { isPresented && sizeClass != .regular }, set: { isPresented = $0 })) {
-            panel()
-        }
-    }
-}
-
 private struct PadPopover<Panel: View>: ViewModifier {
-    @Environment(\.screenSizeClass) private var sizeClass
     @Binding var isPresented: Bool
     let panel: () -> Panel
     @State private var fit: PopoverFit
@@ -128,8 +145,7 @@ private struct PadPopover<Panel: View>: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        content.popover(isPresented: Binding(get: { isPresented && sizeClass == .regular }, set: { isPresented = $0 }),
-                        arrowEdge: .top) {
+        content.popover(isPresented: $isPresented, arrowEdge: .top) {
             panel()
                 .environment(\.popoverFit, fit)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fit.panel = $0 }

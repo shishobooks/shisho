@@ -124,9 +124,19 @@ struct BookDetailView: View {
         .accessibilityHidden(true)
     }
 
+    /// The cover's own shape, from which main Files have a cover once the
+    /// Book has loaded, and from their kinds alone until then.
+    private var ownCoverAspectRatio: CGFloat {
+        let files = (book ?? nil)?.files.filter { $0.fileRole != "supplement" }
+            .map { CoverSource(fileType: $0.fileType, hasCover: !$0.coverVersion.isEmpty) }
+            ?? summary.fileTypes.map { CoverSource(fileType: $0, hasCover: false) }
+        return CoverView.ownAspectRatio(coverAspectRatio: summary.coverAspectRatio, files: files)
+    }
+
     private var hero: some View {
         VStack(spacing: 0) {
-            CoverView(book: summary, width: sizeClass == .regular ? 260 : 200, alone: true, shadow: .large) { image in
+            CoverView(book: summary, width: sizeClass == .regular ? 260 : 200, ownAspectRatio: ownCoverAspectRatio,
+                      shadow: .large) { image in
                 let average = await CoverTint.average(of: image)
                 // A cover replaced meanwhile has its own tint coming.
                 guard !Task.isCancelled else { return }

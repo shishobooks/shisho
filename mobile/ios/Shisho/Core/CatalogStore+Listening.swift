@@ -243,20 +243,23 @@ extension CatalogStore {
     }
 
     /// Another device's place, newer than the one this device last moved
-    /// from, is where the File opens when nothing here is waiting to be sent
+    /// from, is where a File opens when nothing here is waiting to be sent
     /// or offered instead (`PlaceRules`). This device's place then stops
     /// being the one covers and lists show, so they show the server's, as
-    /// the Book page's cards do; reading here again shows this device's.
-    static func dropOutdatedProgress(_ position: Shishoapp.FeedReadingPosition, ownDeviceID: String, in db: Database) throws {
-        guard !ownDeviceID.isEmpty, position.deviceId != ownDeviceID,
-              let occurredAt = timestamp(position.occurredAt),
-              try !hasPendingMoves(db, fileID: position.fileId)
-        else { return }
+    /// the Book page's cards do; reading here again, or staying here when
+    /// it's offered, shows this device's again. Run after each feed page for
+    /// every File, so a place a device already had when it updated catches
+    /// up too.
+    static func dropOutdatedProgress(ownDeviceID: String, in db: Database) throws {
+        guard !ownDeviceID.isEmpty else { return }
         try db.execute(sql: """
-            DELETE FROM local_progress WHERE file_id = ? AND EXISTS (
-                SELECT 1 FROM local_positions
-                WHERE file_id = ? AND offer_seconds IS NULL AND ? > COALESCE(base_occurred_at, 0))
-            """, arguments: [position.fileId, position.fileId, occurredAt])
+            DELETE FROM local_progress WHERE file_id IN (
+                SELECT l.file_id FROM local_positions l JOIN reading_positions p ON p.file_id = l.file_id
+                WHERE l.offer_seconds IS NULL AND p.device_id IS NOT ?
+                    AND p.occurred_at > COALESCE(l.base_occurred_at, 0)
+                    AND NOT EXISTS (
+                        SELECT 1 FROM journal j WHERE j.type = ? AND j.file_id = l.file_id AND j.held_for IS NULL))
+            """, arguments: [ownDeviceID, Shishoapp.JournalEventType.readingPosition.rawValue])
     }
 
     /// The user went to the offered place, or chose to stay. Either way the
@@ -276,6 +279,12 @@ extension CatalogStore {
                 base_occurred_at = MAX(COALESCE(base_occurred_at, 0),
                     COALESCE((SELECT occurred_at FROM reading_positions WHERE file_id = ?), 0))
             WHERE file_id = ?
+            """, arguments: [fileID, fileID])
+        // This device's place is the one shown again (`dropOutdatedProgress`).
+        try db.execute(sql: """
+            INSERT INTO local_progress (file_id, percentage)
+            SELECT file_id, ROUND(percentage, 2) FROM local_positions
+            WHERE file_id = ? AND NOT EXISTS (SELECT 1 FROM local_progress WHERE file_id = ?)
             """, arguments: [fileID, fileID])
     }
 

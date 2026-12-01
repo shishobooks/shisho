@@ -289,6 +289,7 @@ final class CatalogStore: Sendable {
             for entry in page.entries {
                 try CatalogStore.applyEntry(entry, generation: generation, ownDeviceID: ownDeviceID, touched: &touched, in: db)
             }
+            try CatalogStore.dropOutdatedProgress(ownDeviceID: ownDeviceID, in: db)
             try CatalogStore.reindex(touched, in: db)
             if touched.reading {
                 try CatalogStore.rebuildLayer(db)
@@ -383,7 +384,6 @@ final class CatalogStore: Sendable {
             } else if let position = entry.readingPosition {
                 try CatalogStore.upsert(position, generation: generation, in: db)
                 try CatalogStore.keepOffer(position, ownDeviceID: ownDeviceID, in: db)
-                try CatalogStore.dropOutdatedProgress(position, ownDeviceID: ownDeviceID, in: db)
             }
         case .readThrough:
             touched.reading = true
@@ -603,7 +603,9 @@ final class CatalogStore: Sendable {
             SELECT id, file_type, file_role, size_bytes, display_name, cover_version, narrators, duration_seconds,
                 publisher_id, publisher, identifiers, page_count, word_count, release_date, codec, bitrate, language, abridged, url,
                 reading_direction, filepath, file_modified_at, created_at,
-                COALESCE((SELECT percentage FROM local_positions WHERE file_id = book_files.id),
+                -- This device's place while it's where the File opens, as the
+                -- covers show it (`dropOutdatedProgress`).
+                COALESCE((SELECT percentage FROM local_progress WHERE file_id = book_files.id),
                     (SELECT percentage FROM reading_positions WHERE file_id = book_files.id)) AS progress,
                 (SELECT json_group_array(person_id) FROM (SELECT person_id FROM book_narrators WHERE file_id = book_files.id ORDER BY position)) AS narrator_ids
             FROM book_files WHERE book_id = ? ORDER BY position

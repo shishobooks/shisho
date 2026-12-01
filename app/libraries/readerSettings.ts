@@ -41,8 +41,8 @@ export const NUMERIC_SETTINGS = {
   // any screen. At least 8: foliate leaves the same space between the two
   // columns of a spread, which would otherwise run together.
   horizontalMargin: { min: 8, max: 120, step: 4 },
-  // The space above and below the text, in CSS pixels. Only paginated
-  // books have it: a scrolled book runs from edge to edge.
+  // The space above and below the text, in CSS pixels. A scrolled book has
+  // it at the start and end of each section, as it runs edge to edge.
   verticalMargin: { min: 0, max: 120, step: 4 },
 } as const;
 export type NumericSetting = keyof typeof NUMERIC_SETTINGS;
@@ -86,9 +86,8 @@ export const DEFAULT_READER_SETTINGS: ReaderSettings = {
   forceFontSize: false,
   lineSpacing: 1.45,
   horizontalMargin: 32,
-  // foliate's own band above and below the text, which the search panel's
-  // single row fits inside, so it never covers the first line. The Shisho
-  // app starts smaller (ReaderSettings.swift): nothing hangs over its page.
+  // foliate's own band above and below the text. The Shisho app starts
+  // smaller (ReaderSettings.swift): its readout has room under the page.
   verticalMargin: 48,
   justify: true,
   theme: "system",
@@ -379,6 +378,10 @@ export const readerLayout = (settings: ReaderSettings) => ({
   margin: `${settings.verticalMargin}px`,
   maxColumnCount: settings.pages === "one" ? "1" : "2",
 });
+
+// The band above the text while the search panel is open: its single row
+// hangs into it, and a smaller band would put it over the first line.
+export const SEARCH_PANEL_BAND = 48;
 
 // A footnote popover is part of the book, so it takes the page's colors and
 // type, the text a little smaller as books set notes. `bookFontFamily` is the

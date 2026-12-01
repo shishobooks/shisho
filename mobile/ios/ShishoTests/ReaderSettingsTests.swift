@@ -27,9 +27,8 @@ final class ReaderSettingsTests: XCTestCase {
         XCTAssertEqual(settings.theme, .light)
     }
 
-    /// The web reader's defaults, but for the vertical margins: the web's
-    /// leave room for its search panel, which hangs over the page, and
-    /// nothing hangs over the app's.
+    /// The web reader's defaults, but for the vertical margins: the app's
+    /// readout has room under the page, so its band starts smaller.
     func testTheDefaultsAreTheWebReaders() {
         let settings = ReaderSettings()
         XCTAssertEqual(settings.font, .book)
@@ -130,17 +129,6 @@ final class ReaderSettingsTests: XCTestCase {
         XCTAssertEqual(older.horizontalMargin, 32)
         XCTAssertEqual(older.verticalMargin, 16)
         XCTAssertEqual(older.size, 20)
-    }
-
-    /// A scrolled book runs from edge to edge, with no band above and below.
-    func testTheVerticalMarginsAreOnlyForPaginated() {
-        var settings = ReaderSettings()
-        XCTAssertTrue(settings.applies(.verticalMargin))
-        XCTAssertTrue(settings.applies(.horizontalMargin))
-        settings.layout = .scrolled
-        XCTAssertFalse(settings.applies(.verticalMargin))
-        XCTAssertTrue(settings.applies(.horizontalMargin))
-        XCTAssertTrue(settings.applies(.size))
     }
 
     /// A kept copy lacking a setting, as from an earlier build, or holding

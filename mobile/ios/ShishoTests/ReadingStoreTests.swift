@@ -219,6 +219,8 @@ final class ReadingStoreTests: XCTestCase {
         let card = try XCTUnwrap(store.pool.read { try CatalogStore.readProgress($0, bookID: 1, ownDeviceID: "me") })
         XCTAssertEqual(card.percentage, 0.33)
         XCTAssertEqual(try coverProgress(), 0.33)
+        // The Book page's row for the File, as for one the card isn't about.
+        XCTAssertEqual(try store.pool.read { try CatalogStore.book($0, id: 1)?.files.first { $0.id == 8 }?.progress }, 0.33)
 
         // Reading here again makes this device's place the one shown.
         try store.recordReading(fileID: 8, cfi: "epubcfi(/6/8!/4/2)", percentage: 0.4, atEnd: false, at: now.addingTimeInterval(60),
@@ -237,6 +239,76 @@ final class ReadingStoreTests: XCTestCase {
                                 sessionID: "s", sessionStartedAt: now, session: nil)
 
         try serverPosition(cfi: "epubcfi(/6/6!/4/2)", percentage: 0.33, at: "2027-01-15T09:00:00Z", device: "web")
+
+        let card = try XCTUnwrap(store.pool.read { try CatalogStore.readProgress($0, bookID: 1, ownDeviceID: "me") })
+        XCTAssertEqual(card.percentage, 0.97)
+        XCTAssertEqual(try coverProgress(), 0.97)
+    }
+
+    private func startReadThrough() throws {
+        try store.apply(page("""
+        {"entries":[{"kind":"read_through","id":7,"read_through":{"id":7,"book_id":1,"begin_day":"2027-01-15","outcome":"underway","paused":false}}],
+         "cursor":3}
+        """), ownDeviceID: "me")
+    }
+
+    /// A device that already had another device's newer place when it
+    /// updated, which no new place will bring again, shows it at its next
+    /// sync.
+    func testTheCoverCatchesUpWithAPlaceAlreadySynced() throws {
+        try startReadThrough()
+        try store.recordReading(fileID: 8, cfi: "epubcfi(/6/14!/4/2)", percentage: 0.97, atEnd: false, at: now,
+                                sessionID: "s", sessionStartedAt: now, session: nil)
+        try sendJournal()
+        try serverPosition(cfi: "epubcfi(/6/6!/4/2)", percentage: 0.33, at: "2027-01-15T09:00:00Z", device: "web")
+        // As an earlier build left it: this device's place still on covers.
+        try store.pool.write { try $0.execute(sql: "INSERT INTO local_progress (file_id, percentage) VALUES (8, 0.97)") }
+        XCTAssertEqual(try coverProgress(), 0.97)
+
+        try store.apply(page(#"{"entries":[],"cursor":900}"#), ownDeviceID: "me")
+
+        XCTAssertEqual(try coverProgress(), 0.33)
+    }
+
+    /// Another device's place kept as an offer, while this one had moves to
+    /// send, leaves this device's place the one shown once they're sent.
+    func testTheCoverKeepsThisDevicesPlaceWithAnOffer() throws {
+        try startReadThrough()
+        try store.recordReading(fileID: 8, cfi: "epubcfi(/6/14!/4/2)", percentage: 0.97, atEnd: false, at: now,
+                                sessionID: "s", sessionStartedAt: now, session: nil)
+        try serverPosition(cfi: "epubcfi(/6/6!/4/2)", percentage: 0.33, at: "2027-01-15T09:00:00Z", device: "web")
+        try sendJournal()
+        try store.apply(page(#"{"entries":[],"cursor":900}"#), ownDeviceID: "me")
+
+        let card = try XCTUnwrap(store.pool.read { try CatalogStore.readProgress($0, bookID: 1, ownDeviceID: "me") })
+        XCTAssertEqual(card.percentage, 0.97)
+        XCTAssertEqual(try coverProgress(), 0.97)
+    }
+
+    /// A place another device left before this one began moving is older
+    /// than this device's, which stays the one shown.
+    func testTheCoverKeepsThisDevicesPlaceOverAnOlderOne() throws {
+        try startReadThrough()
+        try serverPosition(cfi: "epubcfi(/6/6!/4/2)", percentage: 0.33, at: "2027-01-15T09:00:00Z", device: "web")
+        try store.recordReading(fileID: 8, cfi: "epubcfi(/6/14!/4/2)", percentage: 0.97, atEnd: false, at: now,
+                                sessionID: "s", sessionStartedAt: now, session: nil)
+        try sendJournal()
+        try serverPosition(cfi: "epubcfi(/6/6!/4/2)", percentage: 0.33, at: "2027-01-15T09:00:00Z", device: "web")
+
+        XCTAssertEqual(try coverProgress(), 0.97)
+    }
+
+    /// Staying at this device's place, rather than going to another's, makes
+    /// it the place shown again.
+    func testStayingShowsThisDevicesPlaceAgain() throws {
+        try startReadThrough()
+        try store.recordReading(fileID: 8, cfi: "epubcfi(/6/14!/4/2)", percentage: 0.97, atEnd: false, at: now,
+                                sessionID: "s", sessionStartedAt: now, session: nil)
+        try sendJournal()
+        try serverPosition(cfi: "epubcfi(/6/6!/4/2)", percentage: 0.33, at: "2027-01-15T09:00:00Z", device: "web")
+        XCTAssertEqual(try coverProgress(), 0.33)
+
+        try store.resolveOffer(fileID: 8)
 
         let card = try XCTUnwrap(store.pool.read { try CatalogStore.readProgress($0, bookID: 1, ownDeviceID: "me") })
         XCTAssertEqual(card.percentage, 0.97)

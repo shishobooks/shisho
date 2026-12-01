@@ -2156,23 +2156,38 @@ describe("ReflowableReader display settings", () => {
     expect(renderer.render).toHaveBeenCalled();
   });
 
-  // A scrolled book runs from edge to edge, with no band above and below.
-  it("turns off the vertical margins in Scrolled", async () => {
-    await openBook();
+  // foliate keeps the band above and below each section in Scrolled too,
+  // as the space at its start and end, so the setting stays usable there.
+  it("keeps the vertical margins in Scrolled", async () => {
+    const { renderer } = await openBook();
     const user = await openSettings();
-    const slider = () =>
-      screen.getByRole("slider", { name: "Vertical margins" });
-    expect(slider()).not.toHaveAttribute("data-disabled");
-
     await pick("Scrolled")(user);
 
-    expect(slider()).toHaveAttribute("data-disabled");
+    await pick("Decrease vertical margins")(user);
+
     expect(
-      screen.getByRole("button", { name: "Increase vertical margins" }),
-    ).toBeDisabled();
-    expect(
-      screen.getByRole("button", { name: "Decrease vertical margins" }),
-    ).toBeDisabled();
+      screen.getByRole("slider", { name: "Vertical margins" }),
+    ).not.toHaveAttribute("data-disabled");
+    expect(attribute(renderer, "margin")).toBe("44px");
+  });
+
+  // The search panel's single row hangs into the band above the text, so
+  // while it's open the band is at least as tall as the row, whatever the
+  // setting, and it never covers the first line.
+  it("keeps room for the search panel above the text while searching", async () => {
+    localStorage.setItem(
+      READER_SETTINGS_KEY,
+      JSON.stringify({ verticalMargin: 8 }),
+    );
+    const { renderer } = await openBook();
+    expect(attribute(renderer, "margin")).toBe("8px");
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    expect(attribute(renderer, "margin")).toBe("48px");
+
+    await user.keyboard("{Escape}");
+    await vi.waitFor(() => expect(attribute(renderer, "margin")).toBe("8px"));
   });
 
   it("keeps a section's own centered text out of justification", async () => {
@@ -2228,8 +2243,7 @@ describe("ReflowableReader display settings", () => {
     await pick("Scrolled")(user);
 
     expect(within(pages).getByRole("button", { name: "One" })).toBeDisabled();
-    // Pages, and the vertical margins.
-    expect(screen.getAllByText("Only for Paginated")).toHaveLength(2);
+    expect(screen.getByText("Only for Paginated")).toBeInTheDocument();
   });
 
   it("says when Auto shows two pages", async () => {

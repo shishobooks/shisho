@@ -6,8 +6,10 @@ import UIKit
 /// that a tap in the middle shows and hides.
 struct PageReaderView: View {
     let model: PageReaderModel
-    @State private var showingContents = false
-    @State private var showingSettings = false
+    // How the contents and settings show while open (`PanelStyle`).
+    @State private var showingContents: PanelStyle?
+    @State private var showingSettings: PanelStyle?
+    @Environment(\.screenSizeClass) private var screenSizeClass
     let close: () -> Void
 
     private static let pageForeground = Color.white
@@ -21,7 +23,7 @@ struct PageReaderView: View {
                     .padding(.bottom, 24)
                     .accessibilityIdentifier("reader.page")
                     .opacity(model.phase == .reading ? 1 : 0)
-                    .accessibilityHidden(model.phase != .reading || showingContents || showingSettings)
+                    .accessibilityHidden(model.phase != .reading || showingContents != nil || showingSettings != nil)
             }
             status
             if model.turnWaiting {
@@ -61,8 +63,8 @@ struct PageReaderView: View {
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
             model.memoryWarning()
         }
-        .sheetOnPhone(isPresented: $showingContents) { contentsPanel }
-        .sheetOnPhone(isPresented: $showingSettings) { settingsPanel }
+        .sheet(isPresented: $showingContents.shows(.sheet)) { contentsPanel }
+        .sheet(isPresented: $showingSettings.shows(.sheet)) { settingsPanel }
     }
 
     private var status: some View {
@@ -89,7 +91,7 @@ struct PageReaderView: View {
             // A PDF's outline and a comic's chapters are Shisho's chapters;
             // a File with none has no Contents to show.
             if !model.contents.isEmpty {
-                Button { showingContents = true } label: {
+                Button { showingContents = PanelStyle(screenSizeClass) } label: {
                     Icon(.list, size: 20)
                         .frame(minWidth: 44, minHeight: 44)
                 }
@@ -97,9 +99,9 @@ struct PageReaderView: View {
                 .accessibilityLabel(Text("Contents"))
                 .accessibilityShowsLargeContentViewer()
                 .accessibilityIdentifier("reader.contents")
-                .popoverSource(isPresented: $showingContents, height: 640) { contentsPanel }
+                .popoverSource(isPresented: $showingContents.shows(.popover), height: 640) { contentsPanel }
             }
-            Button { showingSettings = true } label: {
+            Button { showingSettings = PanelStyle(screenSizeClass) } label: {
                 Icon(.settings, size: 20)
                     .frame(minWidth: 44, minHeight: 44)
             }
@@ -107,14 +109,14 @@ struct PageReaderView: View {
             .accessibilityLabel(Text("Settings"))
             .accessibilityShowsLargeContentViewer()
             .accessibilityIdentifier("reader.settings")
-            .popoverSource(isPresented: $showingSettings, height: 400) { settingsPanel }
+            .popoverSource(isPresented: $showingSettings.shows(.popover), height: 400) { settingsPanel }
         }
         .foregroundStyle(Theme.foreground)
     }
 
     private var contentsPanel: some View {
         ContentsSheet(entries: model.contents, currentID: model.currentEntry?.id) { entry in
-            showingContents = false
+            showingContents = nil
             model.go(to: entry)
         }
         .presentationDetents([.medium, .large])
@@ -124,7 +126,7 @@ struct PageReaderView: View {
     }
 
     private var settingsPanel: some View {
-        PageReaderSettingsSheet(model: model) { showingSettings = false }
+        PageReaderSettingsSheet(model: model) { showingSettings = nil }
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
             .presentationBackground(Theme.background)

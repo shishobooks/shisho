@@ -63,15 +63,15 @@ struct SignInView: View {
                                 TextField(text: $server, prompt: Text(verbatim: "https://shisho.example.com")) {
                                     Text("Server address")
                                 }
-                                    .textContentType(.URL)
-                                    .keyboardType(.URL)
-                                    .textInputAutocapitalization(.never)
-                                    .autocorrectionDisabled()
-                                    .submitLabel(.next)
-                                    .focused($focus, equals: .server)
-                                    .onSubmit { focus = .username }
-                                    .accessibilityLabel("Server address")
-                                    .accessibilityIdentifier("signin.server")
+                                .textContentType(.URL)
+                                .keyboardType(.URL)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .submitLabel(.next)
+                                .focused($focus, equals: .server)
+                                .onSubmit { focus = .username }
+                                .accessibilityLabel("Server address")
+                                .accessibilityIdentifier("signin.server")
                             }
                             .id(Field.server)
                             LabeledInput(label: "Username", icon: .user, focused: focus == .username) {

@@ -77,3 +77,19 @@ export const getCoverFileType = (
   }
   return "book";
 };
+
+/**
+ * The shape of a book's cover shown on its own, as on its page: the kind of
+ * File the server takes the cover from (`selectCoverFile`), which needn't be
+ * the kind the library prefers, as when only the audiobook has a cover.
+ * With no cover, the kind that would give one (`getCoverFileType`), for the
+ * placeholder. A grid shapes every cover by the library's setting instead.
+ */
+export const getOwnCoverShape = (
+  files: File[] | undefined,
+  coverAspectRatio: string,
+): "book" | "audiobook" => {
+  const coverFile = selectCoverFile(files, coverAspectRatio);
+  if (coverFile) return isAudiobookFile(coverFile) ? "audiobook" : "book";
+  return getCoverFileType(files, coverAspectRatio);
+};

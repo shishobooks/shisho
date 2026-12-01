@@ -43,8 +43,8 @@ struct ReaderSettings: Codable, Equatable, Sendable {
         /// any screen. At least 8: foliate leaves the same space between the
         /// two pages of a spread, which would otherwise run together.
         case horizontalMargin
-        /// The space above and below the text, in points. Only paginated
-        /// books have it: a scrolled book runs from edge to edge.
+        /// The space above and below the text, in points. A scrolled book has
+        /// it at the start and end of each section, as it runs edge to edge.
         case verticalMargin
 
         var range: ClosedRange<Double> {
@@ -90,9 +90,8 @@ struct ReaderSettings: Codable, Equatable, Sendable {
             case .size: 16
             case .lineSpacing: 1.45
             case .horizontalMargin: 32
-            // The web's is 48, room for its search panel, which hangs over
-            // the page. Nothing hangs over the app's, and its readout has
-            // room under the page, so the band is a little air.
+            // The web's is 48. The app's readout has room under the page,
+            // so the band is a little air.
             case .verticalMargin: 16
             }
         }
@@ -144,12 +143,6 @@ struct ReaderSettings: Codable, Equatable, Sendable {
             case .verticalMargin: verticalMargin = newValue
             }
         }
-    }
-
-    /// Whether a number changes the page in this layout: a scrolled book has
-    /// no band above and below the text for the vertical margins.
-    func applies(_ numeric: Numeric) -> Bool {
-        numeric != .verticalMargin || layout == .paginated
     }
 
     private static let key = "reader.settings"

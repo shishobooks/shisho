@@ -11,9 +11,9 @@ struct CoverView: View {
     /// cover stands in when it has none.
     var file: CoverFile?
     let width: CGFloat
-    /// Shown on its own rather than among others, so it takes its own
-    /// shape instead of the Library's (`ownAspectRatio(of:)`).
-    var alone = false
+    /// Shown on its own rather than among others, as on the Book's page: the
+    /// shape it takes then (`ownAspectRatio`), instead of the Library's.
+    var ownAspectRatio: CGFloat?
     var shadow: CoverShadow = .small
     /// Called with the cover once it shows. It runs in the view's task, so
     /// it's cancelled when the cover changes or the view goes away.
@@ -33,7 +33,7 @@ struct CoverView: View {
         if let file {
             return file.fileType == "m4b" ? 1 : 2.0 / 3.0
         }
-        return alone ? CoverView.ownAspectRatio(of: book) : CoverView.aspectRatio(of: book)
+        return ownAspectRatio ?? CoverView.aspectRatio(of: book)
     }
 
     /// Whose cover shows, and its version.
@@ -57,17 +57,22 @@ struct CoverView: View {
         return square ? 1 : 2.0 / 3.0
     }
 
-    /// The width over the height of book's cover on its own, as the Book's
-    /// screen shows it: the shape of the kind of File the cover comes from,
-    /// picked by the Library's setting as the server picks it, rather than
-    /// the shape a grid gives every cover. As the web's book page shapes it
-    /// (`getCoverFileType` in app/utils/coverSelection.ts).
-    static func ownAspectRatio(of book: BookSummary) -> CGFloat {
-        let hasAudiobook = book.fileTypes.contains("m4b")
-        let hasEbook = book.fileTypes.contains { $0 != "m4b" && FileTypes.isKnown($0) }
-        let square = switch book.coverAspectRatio {
-        case "audiobook", "audiobook_fallback_book": hasAudiobook
-        default: !hasEbook && hasAudiobook
+    /// The width over the height of a Book's cover on its own, as its page
+    /// shows it, from its main Files: the shape of the File the server takes
+    /// the cover from, picked by the Library's setting among those with a
+    /// cover, or with none, of the kind that would give one. As the web's
+    /// book page shapes it (`getOwnCoverShape` in app/utils/coverSelection.ts).
+    static func ownAspectRatio(coverAspectRatio: String, files: [CoverSource]) -> CGFloat {
+        let isEbook = { (type: String) in type != "m4b" && FileTypes.isKnown(type) }
+        let ebookCover = files.contains { $0.hasCover && isEbook($0.fileType) }
+        let audiobookCover = files.contains { $0.hasCover && $0.fileType == "m4b" }
+        let hasEbook = files.contains { isEbook($0.fileType) }
+        let hasAudiobook = files.contains { $0.fileType == "m4b" }
+        let square = switch coverAspectRatio {
+        case "audiobook", "audiobook_fallback_book":
+            audiobookCover || (!ebookCover && hasAudiobook)
+        default:
+            !ebookCover && (audiobookCover || (!hasEbook && hasAudiobook))
         }
         return square ? 1 : 2.0 / 3.0
     }
@@ -111,6 +116,12 @@ struct CoverView: View {
             if let image { await onImage?(image) }
         }
     }
+}
+
+/// A main File of a Book, for the shape of the Book's own cover.
+struct CoverSource: Equatable, Sendable {
+    let fileType: String
+    let hasCover: Bool
 }
 
 /// A File whose own cover a CoverView shows.

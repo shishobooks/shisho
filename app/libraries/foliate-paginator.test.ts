@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  bandSize,
   clearLeadingBreaks,
   gapSize,
   Paginator,
@@ -103,5 +104,18 @@ describe("the paginator's pixel gap patch", () => {
     // Upstream widens the gap between columns to match the outer margin,
     // which is a share of a larger box.
     expect(gapSize("7%", 1000)).toBeCloseTo((0.07 / 0.93) * 1000);
+  });
+});
+
+// The band above and below the text is the reader's vertical margin, up to
+// 120px, which in a short window would leave no room for the text.
+describe("the paginator's band cap patch", () => {
+  it("keeps the band the reader set when there's room", () => {
+    expect(bandSize(48, 900)).toBe(48);
+    expect(bandSize(0, 900)).toBe(0);
+  });
+
+  it("caps each band at a fifth of the reader's height", () => {
+    expect(bandSize(120, 220)).toBe(44);
   });
 });
