@@ -5,6 +5,9 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
+
+	"github.com/jstemmer/go-junit-report/v2/gtr"
 )
 
 func TestReadHistory_ParsesAndMergesFiles(t *testing.T) {
@@ -72,5 +75,35 @@ func TestReadHistory_SkipsTestsWithoutAResult(t *testing.T) {
 	want := History{"pkg/slow": {"TestDone": 3, "TestFailed": 2}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("ReadHistory mismatch:\n got=%v\nwant=%v", got, want)
+	}
+}
+
+// run marks the JUnit of a package it ran as a chunk, and ReadTimings keeps
+// those times apart from whole-run times, with either root element.
+func TestReadTimings_KeepsChunkTimesApart(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	report := gtr.Report{Packages: []gtr.Package{{Name: "pkg/a", Tests: []gtr.Test{{Name: "TestA", Result: gtr.Pass, Duration: 2 * time.Second}}}}}
+	if err := writeJUnit(filepath.Join(dir, "junit-0-1.xml"), report, true); err != nil {
+		t.Fatal(err)
+	}
+	bare := `<testsuite name="pkg/b"><properties><property name="` + chunkProperty + `" value="true"></property></properties><testcase name="TestB" time="4.000"></testcase></testsuite>`
+	if err := os.WriteFile(filepath.Join(dir, "junit-0-2.xml"), []byte(bare), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeJUnit(filepath.Join(dir, "junit-1-1.xml"), gtr.Report{Packages: []gtr.Package{{Name: "pkg/c", Tests: []gtr.Test{{Name: "TestC", Result: gtr.Pass, Duration: 3 * time.Second}}}}}, false); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := ReadTimings(dir)
+	if err != nil {
+		t.Fatalf("ReadTimings: %v", err)
+	}
+	want := Timings{
+		Whole: History{"pkg/c": {"TestC": 3}},
+		Chunk: History{"pkg/a": {"TestA": 2}, "pkg/b": {"TestB": 4}},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("ReadTimings mismatch:\n got=%+v\nwant=%+v", got, want)
 	}
 }

@@ -23,27 +23,35 @@ type Item struct {
 // Pack distributes packages (and chunks of hot packages) across N shards using
 // LPT bin-packing. Pure: same inputs produce identical outputs. Used by
 // simulate, plan, and run so they always agree.
-func Pack(hist History, pkgs []Package, n int) [][]Item {
+func Pack(t Timings, pkgs []Package, n int) [][]Item {
 	if n <= 0 {
 		return nil
 	}
 	// If we have zero historical data anywhere, fall back to count-based splitting
 	// (gotesplit's classic behavior). This is the first-run / fresh-cache case.
 	allEmpty := true
-	for _, m := range hist {
-		if len(m) > 0 {
-			allEmpty = false
-			break
+	for _, h := range []History{t.Whole, t.Chunk} {
+		for _, m := range h {
+			if len(m) > 0 {
+				allEmpty = false
+			}
 		}
 	}
 	if allEmpty {
 		return countBasedSplit(pkgs, n)
 	}
-	items := buildItems(hist, pkgs, n)
+	items := buildItems(t, pkgs, n)
 	return lpt(items, n)
 }
 
 const unknownPackageFallbackPerTest = 30.0
+
+// chunkScale estimates how many times longer a package's tests take run
+// whole, beside the shard's other packages, than in chunks on their own:
+// pkg/migrations summed about 480 s in chunks and 1,200 s or more whole. It
+// only stands in for whole-run times a package has never had, as after the
+// first run with no history, which splits every package by count.
+const chunkScale = 2.5
 
 // maxItemSeconds caps the estimated size of any one planned item, in summed
 // per-test seconds. go test times out each package's run after 10 minutes of
@@ -76,18 +84,29 @@ func estimateDuration(hist History, pkg, test string) float64 {
 	return unknownPackageFallbackPerTest
 }
 
-// buildItems turns each Package into one or more Items. Hot packages (wallclock
-// > ideal*0.8, or > maxItemSeconds) are split into K chunks via test-level LPT
-// so that no single item dominates a shard or runs long enough to time out.
-// Packages with ≤1 test are always kept whole.
-func buildItems(hist History, pkgs []Package, n int) []Item {
-	// First pass: compute each package's estimated wallclock and the global total.
+// buildItems turns each Package into one or more Items. Hot packages, whose
+// whole-run time is over ideal*0.8 or maxItemSeconds, are split into chunks
+// via test-level LPT so that no single item dominates a shard or runs long
+// enough to time out. How many chunks, and how long each takes, comes from
+// the package's chunk times when it has them (Timings says why), so one
+// chunk is enough when they all fit: it still runs on its own, away from the
+// whole packages. Packages with ≤1 test are always kept whole.
+func buildItems(t Timings, pkgs []Package, n int) []Item {
+	// First pass: compute each package's estimated whole-run time and the
+	// global total.
 	pkgWall := make(map[string]float64, len(pkgs))
 	var total float64
 	for _, p := range pkgs {
 		var sum float64
-		for _, t := range p.Tests {
-			sum += estimateDuration(hist, p.Path, t)
+		if len(t.Whole[p.Path]) == 0 && len(t.Chunk[p.Path]) > 0 {
+			// Never timed whole: its chunks' times, as a whole run's.
+			for _, test := range p.Tests {
+				sum += estimateDuration(t.Chunk, p.Path, test) * chunkScale
+			}
+		} else {
+			for _, test := range p.Tests {
+				sum += estimateDuration(t.Whole, p.Path, test)
+			}
 		}
 		pkgWall[p.Path] = sum
 		total += sum
@@ -110,16 +129,24 @@ func buildItems(hist History, pkgs []Package, n int) []Item {
 			items = append(items, Item{Pkg: p.Path, Duration: w})
 			continue
 		}
-		k := int(math.Ceil(w / threshold))
+		sizing := t.Whole
+		if len(t.Chunk[p.Path]) > 0 {
+			sizing = t.Chunk
+		}
+		var size float64
+		for _, test := range p.Tests {
+			size += estimateDuration(sizing, p.Path, test)
+		}
+		k := max(1, int(math.Ceil(size/threshold)))
 		if k > len(p.Tests) {
 			k = len(p.Tests)
 		}
-		chunks := chunkPackage(p, hist, k)
+		chunks := chunkPackage(p, sizing, k)
 		// Coarse tests can leave a chunk over the threshold; add chunks
 		// until each fits or every test has its own.
 		for k < len(p.Tests) && largest(chunks) > threshold {
 			k++
-			chunks = chunkPackage(p, hist, k)
+			chunks = chunkPackage(p, sizing, k)
 		}
 		items = append(items, chunks...)
 	}

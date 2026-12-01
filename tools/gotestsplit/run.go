@@ -61,7 +61,7 @@ func cmdRun(ctx context.Context, argv []string, stdout, stderr io.Writer) error 
 			return err
 		}
 	}
-	hist, err := ReadHistory(*junitDir)
+	timings, err := ReadTimings(*junitDir)
 	if err != nil {
 		return err
 	}
@@ -69,7 +69,7 @@ func cmdRun(ctx context.Context, argv []string, stdout, stderr io.Writer) error 
 	if err != nil {
 		return err
 	}
-	shards := Pack(hist, discovered, *total)
+	shards := Pack(timings, discovered, *total)
 	mine := shards[*index]
 
 	// `go test` invocations: one for whole-pkg items grouped together (cheap),
@@ -90,7 +90,9 @@ func cmdRun(ctx context.Context, argv []string, stdout, stderr io.Writer) error 
 	}
 
 	seq := 0
-	runOne := func(extraArgs []string) error {
+	// chunk says the run is a chunk of a package, with -run, rather than
+	// whole packages; its JUnit says so, for merge.
+	runOne := func(extraArgs []string, chunk bool) error {
 		seq++
 		goArgs := append([]string{"test"}, testOpts...)
 		goArgs = append(goArgs, extraArgs...)
@@ -100,7 +102,7 @@ func cmdRun(ctx context.Context, argv []string, stdout, stderr io.Writer) error 
 		if report != nil {
 			path := filepath.Join(*junitOut,
 				fmt.Sprintf("junit-%d-%d.xml", *index, seq))
-			if werr := writeJUnit(path, *report); werr != nil {
+			if werr := writeJUnit(path, *report, chunk); werr != nil {
 				fmt.Fprintf(stderr, "gotestsplit: failed to write %s: %v\n", path, werr)
 			}
 		}
@@ -109,13 +111,13 @@ func cmdRun(ctx context.Context, argv []string, stdout, stderr io.Writer) error 
 
 	var firstErr error
 	if len(wholePkgs) > 0 {
-		if err := runOne(wholePkgs); err != nil && firstErr == nil {
+		if err := runOne(wholePkgs, false); err != nil && firstErr == nil {
 			firstErr = err
 		}
 	}
 	for _, it := range chunkItems {
 		runRegex := "^(?:" + strings.Join(it.Tests, "|") + ")$"
-		if err := runOne([]string{"-run", runRegex, it.Pkg}); err != nil && firstErr == nil {
+		if err := runOne([]string{"-run", runRegex, it.Pkg}, true); err != nil && firstErr == nil {
 			firstErr = err
 		}
 	}
@@ -148,8 +150,15 @@ func goTest(ctx context.Context, args []string, stdout, stderr io.Writer) (*gtr.
 	return &report, runErr
 }
 
-func writeJUnit(path string, report gtr.Report) error {
+// writeJUnit writes report to path as JUnit XML, marking each package with
+// chunkProperty when chunk says it ran as a chunk.
+func writeJUnit(path string, report gtr.Report, chunk bool) error {
 	suites := junit.CreateFromReport(report, "")
+	if chunk {
+		for i := range suites.Suites {
+			suites.Suites[i].AddProperty(chunkProperty, "true")
+		}
+	}
 
 	// Encode into a buffer first so a partial file is never left on disk
 	// (which would corrupt the cached timing data for subsequent CI runs).

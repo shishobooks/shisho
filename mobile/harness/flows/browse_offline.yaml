@@ -47,8 +47,27 @@ name: Browse Books offline
 
 # Search finds a person in the device's own index, and their page lists
 # their Books. Choosing the Library's tab again goes back to its top.
-- tapOn:
-    id: search.button
+# A stall can hold up the screen read after search opens for longer than a
+# tap waits for the field, and can drop the tap that opens it. So search is
+# waited for, and the button tapped again only while it hasn't opened.
+- evalScript: ${output.searchShown = false}
+- repeat:
+    while:
+      true: ${!output.searchShown}
+    times: 3
+    commands:
+      - tapOn:
+          id: search.button
+          optional: true
+      - extendedWaitUntil:
+          visible: Books, series, people
+          timeout: 30000
+          optional: true
+      - runFlow:
+          when:
+            visible: Books, series, people
+          commands:
+            - evalScript: ${output.searchShown = true}
 - tapOn: Books, series, people
 # A stall can drop typed text, so the name is typed again, over what's
 # there, until the person shows. The loop ends on a flag a `when` sets, since

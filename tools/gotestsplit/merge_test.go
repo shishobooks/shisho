@@ -9,6 +9,9 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/jstemmer/go-junit-report/v2/gtr"
 )
 
 // junitXML returns a JUnit file with one suite, pkg, holding cases, each a
@@ -47,6 +50,15 @@ func merge(t *testing.T, cache, fresh string) {
 	if err := cmdMerge(context.Background(), []string{"-junit-dir=" + cache, "-fresh-dir=" + fresh}, &stdout, &stderr); err != nil {
 		t.Fatalf("cmdMerge: %v\n%s", err, stderr.String())
 	}
+}
+
+func readTimings(t *testing.T, dir string) Timings {
+	t.Helper()
+	timings, err := ReadTimings(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return timings
 }
 
 func readHistory(t *testing.T, dir string) History {
@@ -198,5 +210,105 @@ func TestCmdMerge_KeepsTheCacheWhenItCantWriteTheHistory(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(cache, "junit-0-1.xml")); err != nil {
 		t.Fatalf("the cached times are gone: %v", err)
+	}
+}
+
+// writeChunk writes a JUnit file to dir as run does for a package it ran in
+// a chunk, with -run: each case a test and its seconds.
+func writeChunk(t *testing.T, dir, name, pkg string, cases map[string]float64) {
+	t.Helper()
+	var tests []gtr.Test
+	for test, seconds := range cases {
+		tests = append(tests, gtr.Test{Name: test, Result: gtr.Pass, Duration: time.Duration(seconds * float64(time.Second))})
+	}
+	report := gtr.Report{Packages: []gtr.Package{{Name: pkg, Tests: tests}}}
+	if err := writeJUnit(filepath.Join(dir, name), report, true); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A chunk runs on its own and times far faster than its package does
+// whole, so its times are kept apart from the whole-run times, not over
+// them.
+func TestCmdMerge_KeepsChunkTimesApartFromWholeTimes(t *testing.T) {
+	t.Parallel()
+	cache, fresh := t.TempDir(), t.TempDir()
+	writeFiles(t, cache, map[string]string{
+		historyFile: junitXML("pkg/migrations", map[string]float64{"TestA": 40}),
+	})
+	writeChunk(t, fresh, "junit-0-2.xml", "pkg/migrations", map[string]float64{"TestA": 12})
+
+	merge(t, cache, fresh)
+
+	want := Timings{
+		Whole: History{"pkg/migrations": {"TestA": 40}},
+		Chunk: History{"pkg/migrations": {"TestA": 12}},
+	}
+	if got := readTimings(t, cache); !reflect.DeepEqual(got, want) {
+		t.Fatalf("timings after merge:\n got=%+v\nwant=%+v", got, want)
+	}
+	// And they last another merge, from a run with none of the package.
+	merge(t, cache, t.TempDir())
+	if got := readTimings(t, cache); !reflect.DeepEqual(got, want) {
+		t.Fatalf("timings after a second merge:\n got=%+v\nwant=%+v", got, want)
+	}
+}
+
+// Run after run, a package whose whole run is over the cap stays in chunks,
+// however much faster its chunks are, rather than going back to a whole run
+// every other time (780 s whole, 260 s in chunks, against the 720 s cap).
+func TestCmdMerge_APackageOverTheCapStaysInChunks(t *testing.T) {
+	t.Parallel()
+	pkgs := []Package{
+		{Path: "pkg/x", Tests: []string{"T1", "T2", "T3"}},
+		{Path: "pkg/big", Tests: []string{"TB"}},
+	}
+	planned := func(cache string) bool {
+		for _, shard := range Pack(readTimings(t, cache), pkgs, 2) {
+			for _, it := range shard {
+				if it.Pkg == "pkg/x" {
+					return it.Tests != nil
+				}
+			}
+		}
+		return false
+	}
+	cache := t.TempDir()
+	whole := t.TempDir()
+	writeFiles(t, whole, map[string]string{
+		"junit-0-1.xml": junitXML("pkg/x", map[string]float64{"T1": 260, "T2": 260, "T3": 260}),
+		"junit-1-1.xml": junitXML("pkg/big", map[string]float64{"TB": 5000}),
+	})
+	merge(t, cache, whole)
+	if !planned(cache) {
+		t.Fatal("pkg/x runs whole after a 780 s whole run")
+	}
+	for run := range 4 {
+		chunks := t.TempDir()
+		writeChunk(t, chunks, "junit-0-2.xml", "pkg/x", map[string]float64{"T1": 87, "T2": 87, "T3": 86})
+		writeFiles(t, chunks, map[string]string{"junit-1-1.xml": junitXML("pkg/big", map[string]float64{"TB": 5000})})
+		merge(t, cache, chunks)
+		if !planned(cache) {
+			t.Fatalf("pkg/x runs whole after %d runs in chunks", run+1)
+		}
+	}
+}
+
+// A package run whole is timed as the planner plans it, so its times
+// replace the history either way, as a test that got faster should.
+func TestCmdMerge_WholePackageTimesReplaceTheHistory(t *testing.T) {
+	t.Parallel()
+	cache, fresh := t.TempDir(), t.TempDir()
+	writeFiles(t, cache, map[string]string{
+		historyFile: junitXML("pkg/books", map[string]float64{"TestA": 40}),
+	})
+	writeFiles(t, fresh, map[string]string{
+		"junit-0-1.xml": junitXML("pkg/books", map[string]float64{"TestA": 12}),
+	})
+
+	merge(t, cache, fresh)
+
+	if got := readHistory(t, cache)["pkg/books"]["TestA"]; got != 12 {
+		t.Fatalf("TestA after merge = %v, want the fresh 12", got)
 	}
 }

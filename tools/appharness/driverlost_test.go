@@ -1,10 +1,12 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -105,7 +107,7 @@ func (f *fakeMaestro) run(debugDir, reportPath string, flows []string) error {
 
 func runWithFake(t *testing.T, dir string, selected []string, f *fakeMaestro) (string, error) {
 	t.Helper()
-	return runFlowsAgainIfDriverLost(io.Discard, dir, selected, []string{"/flows"}, f.run)
+	return runFlowsAgainIfDriverLost(io.Discard, dir, selected, []string{"/flows"}, "", f.run)
 }
 
 func TestReadFlowReport_TellsALostDriverFromAFlowsOwnFailure(t *testing.T) {
@@ -288,4 +290,85 @@ func TestRunFlowsAgain_IgnoresAnEarlierRunsScreenshotTimeout(t *testing.T) {
 
 	require.Error(t, err)
 	assert.Len(t, f.calls, 1, "ran the flow the driver died in again on an earlier run's sign")
+}
+
+const warmUp = "/flows/subflows/warm_up_keyboard.yaml"
+
+func runWithWarmUp(t *testing.T, selected []string, f *fakeMaestro) (string, error) {
+	t.Helper()
+	return runFlowsAgainIfDriverLost(io.Discard, t.TempDir(), selected, append([]string{warmUp}, selected...), warmUp, f.run)
+}
+
+// The warm-up only readies the simulator, so its own failure isn't the
+// run's.
+func TestRunFlowsAgain_PassesWhenOnlyTheWarmUpFailed(t *testing.T) {
+	t.Parallel()
+	f := &fakeMaestro{reports: []string{
+		report([2]string{warmUp, "Assertion is false"}, [2]string{"/flows/a.yaml", ""}),
+	}}
+	_, err := runWithWarmUp(t, []string{"/flows/a.yaml"}, f)
+
+	require.NoError(t, err)
+	assert.Len(t, f.calls, 1)
+}
+
+// The warm-up is where a fresh simulator stalls, so it's where Maestro
+// most often loses its driver. No flow was in it then, so every flow after
+// it only inherited the dead driver and runs again, and the warm-up doesn't.
+func TestRunFlowsAgain_RunsAgainEveryFlowAfterADriverLostInTheWarmUp(t *testing.T) {
+	t.Parallel()
+	f := &fakeMaestro{reports: []string{
+		report([2]string{warmUp, driverLostException}, [2]string{"/flows/a.yaml", driverLostException}, [2]string{"/flows/b.yaml", driverLostException}),
+		report([2]string{"/flows/a.yaml", ""}, [2]string{"/flows/b.yaml", ""}),
+	}}
+	_, err := runWithWarmUp(t, []string{"/flows/a.yaml", "/flows/b.yaml"}, f)
+
+	require.NoError(t, err)
+	require.Len(t, f.calls, 2)
+	assert.Equal(t, []string{"/flows/a.yaml", "/flows/b.yaml"}, f.calls[1].flows)
+}
+
+// Past the warm-up, the flow the driver died in is held to the usual rule.
+func TestRunFlowsAgain_KeepsTheFlowTheDriverDiedInAfterTheWarmUp(t *testing.T) {
+	t.Parallel()
+	f := &fakeMaestro{reports: []string{
+		report([2]string{warmUp, ""}, [2]string{"/flows/a.yaml", driverLostException}, [2]string{"/flows/b.yaml", driverLostException}),
+		report([2]string{"/flows/b.yaml", ""}),
+	}}
+	_, err := runWithWarmUp(t, []string{"/flows/a.yaml", "/flows/b.yaml"}, f)
+
+	require.Error(t, err)
+	require.Len(t, f.calls, 2)
+	assert.Equal(t, []string{"/flows/b.yaml"}, f.calls[1].flows)
+}
+
+// Maestro failing with every flow passed, the warm-up too, is still a
+// failure: something went wrong that the report doesn't show.
+func TestRunFlowsAgain_KeepsAFailureTheReportDoesntExplain(t *testing.T) {
+	t.Parallel()
+	f := &fakeMaestro{reports: []string{
+		report([2]string{warmUp, ""}, [2]string{"/flows/a.yaml", "Assertion is false"}),
+	}}
+	_, err := runWithWarmUp(t, []string{"/flows/a.yaml"}, f)
+	require.Error(t, err)
+}
+
+// Maestro writes its report before it exits, so a run stopped by a signal,
+// as when the job is cancelled or times out, can leave a report that reads
+// as recoverable. A stopped run stays failed.
+func TestRunFlowsAgain_NeverRecoversARunStoppedByASignal(t *testing.T) {
+	t.Parallel()
+	killed := exec.CommandContext(context.Background(), "sh", "-c", "kill -TERM $$").Run()
+	require.Error(t, killed)
+	dir := t.TempDir()
+	reportXML := report([2]string{warmUp, "Assertion is false"}, [2]string{"/flows/a.yaml", ""})
+	run := func(_, reportPath string, _ []string) error {
+		if err := os.WriteFile(reportPath, []byte(reportXML), 0o600); err != nil {
+			return err
+		}
+		return killed
+	}
+	_, err := runFlowsAgainIfDriverLost(io.Discard, dir, []string{"/flows/a.yaml"}, []string{warmUp, "/flows/a.yaml"}, warmUp, run)
+
+	require.Error(t, err)
 }

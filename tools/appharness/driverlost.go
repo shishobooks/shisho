@@ -8,8 +8,10 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/pkg/errors"
 )
@@ -86,8 +88,11 @@ func readFlowReport(path string) ([]flowOutcome, error) {
 // debug output in debugDir and its JUnit report at report.
 type maestroRunner func(debugDir, report string, flows []string) error
 
-// runFlowsAgainIfDriverLost runs flowArgs, the flows in selected, through
-// run with its output in dir. When Maestro loses its driver on the
+// runFlowsAgainIfDriverLost runs flowArgs, the flows in selected and the
+// keyboard warm-up warmUp before them when it isn't "", through run with
+// its output in dir. The warm-up only readies the simulator, so its outcome
+// is never the run's, and a driver lost during it was lost in no flow: every
+// flow after it inherited the dead driver and runs again. When Maestro loses its driver on the
 // simulator, the flows that failed only because of it run once more, in a
 // Maestro run, folder, and report of their own, and the run passes if they
 // and every other flow do. A flow that failed on its own never runs again,
@@ -101,7 +106,7 @@ type maestroRunner func(debugDir, report string, flows []string) error
 // note says which flows ran again, or is "" when none did; it's printed to
 // out and written to driverLostNote in dir, so a lost driver that keeps
 // coming back is seen rather than passed over.
-func runFlowsAgainIfDriverLost(out io.Writer, dir string, selected, flowArgs []string, run maestroRunner) (note string, err error) {
+func runFlowsAgainIfDriverLost(out io.Writer, dir string, selected, flowArgs []string, warmUp string, run maestroRunner) (note string, err error) {
 	debugDir, report := filepath.Join(dir, "maestro"), filepath.Join(dir, "maestro-report.xml")
 	againDebugDir, againReport := filepath.Join(dir, "maestro-again"), filepath.Join(dir, "maestro-again-report.xml")
 	notePath := filepath.Join(dir, driverLostNote)
@@ -118,14 +123,23 @@ func runFlowsAgainIfDriverLost(out io.Writer, dir string, selected, flowArgs []s
 	if runErr == nil {
 		return "", nil
 	}
+	// Maestro writes its report before it exits, so one stopped by a signal,
+	// as a cancelled or timed-out job is, can leave a report that reads as
+	// recoverable.
+	if stoppedBySignal(runErr) {
+		return "", runErr
+	}
 	flows, err := readFlowReport(report)
 	if err != nil || !accountsFor(flows, selected) {
 		return "", runErr
 	}
 	var lost []flowOutcome
 	var own []string
+	warmUpFailed, lostInWarmUp := false, false
 	for _, flow := range flows {
 		switch {
+		case warmUp != "" && sameFile(flow.file, warmUp):
+			warmUpFailed, lostInWarmUp = flow.failed, flow.driverLost()
 		case flow.driverLost():
 			lost = append(lost, flow)
 		case flow.failed:
@@ -133,6 +147,10 @@ func runFlowsAgainIfDriverLost(out io.Writer, dir string, selected, flowArgs []s
 		}
 	}
 	if len(lost) == 0 {
+		if len(own) == 0 && warmUpFailed {
+			// Only the warm-up failed.
+			return "", nil
+		}
 		return "", runErr
 	}
 
@@ -141,7 +159,7 @@ func runFlowsAgainIfDriverLost(out io.Writer, dir string, selected, flowArgs []s
 		result = errors.Errorf("failed on their own, so not run again: %s", strings.Join(own, ", "))
 	}
 	again := lost
-	if !simulatorLostDriver(debugDir) {
+	if !lostInWarmUp && !simulatorLostDriver(debugDir) {
 		result = stderrors.Join(result, errors.Errorf(
 			"%s: Maestro lost its driver during it, with no sign the simulator was at fault, such as a screenshot XCTest timed out, so it may have waited on a hung app and doesn't run again",
 			lost[0].name))
@@ -164,6 +182,24 @@ func runFlowsAgainIfDriverLost(out io.Writer, dir string, selected, flowArgs []s
 		result = stderrors.Join(result, errors.Wrap(err, "running again the flows Maestro lost its driver during"))
 	}
 	return note, result
+}
+
+// stoppedBySignal says whether err is a process's exit from a signal.
+func stoppedBySignal(err error) bool {
+	var exit *exec.ExitError
+	if !stderrors.As(err, &exit) {
+		return false
+	}
+	status, ok := exit.Sys().(syscall.WaitStatus)
+	return ok && status.Signaled()
+}
+
+// sameFile says whether paths a and b, absolute or relative to the working
+// directory, name the same file.
+func sameFile(a, b string) bool {
+	absA, errA := filepath.Abs(a)
+	absB, errB := filepath.Abs(b)
+	return errA == nil && errB == nil && absA == absB
 }
 
 // accountsFor says whether flows, from a report, include every flow file in
