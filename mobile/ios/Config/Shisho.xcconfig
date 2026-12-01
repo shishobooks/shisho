@@ -1,10 +1,11 @@
 // Settings every configuration of the Shisho app shares.
 //
 // Run in Xcode signs automatically with the maintainer's team and the
-// store's bundle id, so there's no team to pick. Debug builds add .dev to
-// the bundle id (Debug.xcconfig). To sign with your own team, copy
-// Signing.local.xcconfig.example to Signing.local.xcconfig (gitignored)
-// and set both there.
+// store's bundle id, so there's no team to pick; simulator builds sign ad
+// hoc with that team instead (simulatorSigning in project.yml). Debug
+// builds add .dev to the bundle id (Debug.xcconfig). To sign with your own
+// team, copy Signing.local.xcconfig.example to Signing.local.xcconfig
+// (gitignored) and set both there.
 DEVELOPMENT_TEAM = 5GBPBX69VA
 SHISHO_BUNDLE_ID = com.shishobooks.shisho
 CODE_SIGN_STYLE = Automatic
