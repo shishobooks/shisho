@@ -14,6 +14,7 @@
     <item id="two" href="text/two.xhtml" media-type="application/xhtml+xml"/>
     <item id="three" href="text/three.xhtml" media-type="application/xhtml+xml"/>
     <item id="plate" href="images/plate.png" media-type="image/png"/>
+    <item id="three-css" href="styles/three.css" media-type="text/css"/>
   </manifest>
   <spine>
     <itemref idref="cover"/>

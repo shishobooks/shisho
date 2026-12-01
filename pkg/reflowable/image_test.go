@@ -204,9 +204,9 @@ func TestReplacedElementsCoverFoliates(t *testing.T) {
 
 // The web reader saves the range a screen shows, and foliate starts it at the
 // outermost element wholly on screen. On the page with each of the fixture's
-// plates, in Chromium at one 600 by 800 page per screen, that's the plate's
-// container, so the place is at the plate. A spread that starts with text
-// stays in the text. These are the relocate event's CFIs from a page that
+// plates, in Chromium and WebKit at one 600 by 800 page per screen, that's
+// the plate's container, so the place is at the plate. A spread that starts
+// with text stays in the text. These are the relocate event's CFIs from a page that
 // imports app/libraries/foliate/view.js, opens the fixture in a 600 by 800
 // foliate-view, paginated, with max-column-count 1 (2 at 1200 wide for the
 // spread), goes to chapter three's start, and turns pages with view.next().
@@ -214,13 +214,13 @@ func TestWebReaderRangesStartingAtAPlate(t *testing.T) {
 	t.Parallel()
 	books := variants(t)
 	for _, c := range []struct{ form, book, cfi, xpointer string }{
-		{"epub", "EPUB as itself", "epubcfi(/6/10!/4,/12,/16/1:150)", "/body/DocFragment[5]/body/div[1]/img.0"},
-		{"epub", "EPUB as itself", "epubcfi(/6/10!/4,/24,/28/1:148)", "/body/DocFragment[5]/body/p[10]/img.0"},
-		{"epub", "EPUB as itself", "epubcfi(/6/10!/4,/36,/38/1:53)", "/body/DocFragment[5]/body/div[2]/svg.0"},
-		{"epub", "EPUB as itself", "epubcfi(/6/10!/4,/18,/28/1:148)", "/body/DocFragment[5]/body/p[7]/text().0"},
-		{"kepub", "KePub as itself", "epubcfi(/6/10!/4/2[book-columns]/2[book-inner],/12,/16/4[kobo.8.2]/1:96)", "/body/DocFragment[5]/body/div/div/div[1]/span/img.0"},
-		{"kepub", "KePub as itself", "epubcfi(/6/10!/4/2[book-columns]/2[book-inner],/24,/28/4[kobo.14.2]/1:96)", "/body/DocFragment[5]/body/div/div/p[10]/span/img.0"},
-		{"kepub", "KePub as itself", "epubcfi(/6/10!/4/2[book-columns]/2[book-inner],/36,/38/2[kobo.18.1]/1:53)", "/body/DocFragment[5]/body/div/div/div[2]/svg.0"},
+		{"epub", "EPUB as itself", "epubcfi(/6/10!/4/12,,/2)", "/body/DocFragment[5]/body/div[1]/img.0"},
+		{"epub", "EPUB as itself", "epubcfi(/6/10!/4/24,,/2[plate-two])", "/body/DocFragment[5]/body/p[10]/img.0"},
+		{"epub", "EPUB as itself", "epubcfi(/6/10!/4/36,,/2/2)", "/body/DocFragment[5]/body/div[2]/svg.0"},
+		{"epub", "EPUB as itself", "epubcfi(/6/10!/4,/14,/24/2[plate-two])", "/body/DocFragment[5]/body/p[5]/text().0"},
+		{"kepub", "KePub as itself", "epubcfi(/6/10!/4/2[book-columns]/2[book-inner]/12,,/2[kobo.6.1]/2)", "/body/DocFragment[5]/body/div/div/div[1]/span/img.0"},
+		{"kepub", "KePub as itself", "epubcfi(/6/10!/4/2[book-columns]/2[book-inner]/24,,/2[kobo.12.1]/2[plate-two])", "/body/DocFragment[5]/body/div/div/p[10]/span/img.0"},
+		{"kepub", "KePub as itself", "epubcfi(/6/10!/4/2[book-columns]/2[book-inner]/36,,/2/2)", "/body/DocFragment[5]/body/div/div/div[2]/svg.0"},
 	} {
 		book := books[c.form][c.book]
 		place, err := book.FromCFI(c.cfi)
