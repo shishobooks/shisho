@@ -3,6 +3,7 @@ package reflowable
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -106,7 +107,20 @@ func TestCFIsMatchFoliate(t *testing.T) {
 					require.True(t, place.Exact, want.CFI)
 					assert.Equal(t, want.Spine, place.Spine, want.CFI)
 					assert.Equal(t, want.Offset, place.Offset, want.CFI)
-					assert.Equal(t, want.CFI, book.CFI(Place{Spine: want.Spine, Offset: want.Offset, Exact: true}))
+					got := book.CFI(Place{Spine: want.Spine, Offset: want.Offset, Exact: true})
+					if got == want.CFI {
+						continue
+					}
+					// A place in whitespace the browser doesn't draw moves on
+					// to the first character it draws, or, after the last,
+					// back to just after the last, never past text it draws.
+					moved, err := book.FromCFI(got)
+					require.NoError(t, err, got)
+					if moved.Offset >= want.Offset {
+						assert.True(t, whitespaceOnly(rawText(book, want.Spine, want.Offset, moved.Offset)), want.CFI)
+					} else {
+						assert.True(t, whitespaceOnly(rawText(book, want.Spine, moved.Offset, math.MaxInt)), want.CFI)
+					}
 				}
 			})
 		}
@@ -310,4 +324,19 @@ func TestXPointerAtTheEndOfAParagraph(t *testing.T) {
 	emphasis, err := plain.FromXPointer("/body/DocFragment[2]/body/section/p[2]/em/text().0")
 	require.NoError(t, err)
 	assert.Equal(t, "/body/DocFragment[2]/body/section/p[2]/em/text().0", plain.XPointer(emphasis))
+}
+
+// rawText is spine item i's text from start to end, as the document holds it.
+func rawText(b *Book, i, start, end int) []rune {
+	var out []rune
+	b.items[i].body.walk(func(n *node) {
+		if !n.isText() {
+			return
+		}
+		from, to := max(start, n.start), min(end, n.end)
+		if from < to {
+			out = append(out, n.text[from-n.start:to-n.start]...)
+		}
+	})
+	return out
 }

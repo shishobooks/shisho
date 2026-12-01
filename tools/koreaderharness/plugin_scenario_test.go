@@ -331,7 +331,7 @@ func TestPluginMenuOpensASubmenu(t *testing.T) {
 	shot := filepath.Join(t.TempDir(), "settings.png")
 
 	settings := s.run(Args{Command: "plugin-menu", Open: "Settings", Screenshot: shot})
-	assert.Contains(t, settings.Plugin.Opened, "Sync on sleep")
+	assert.Contains(t, settings.Plugin.Opened, "Turn Wi-Fi on to sync")
 	assert.NotContains(t, settings.Plugin.Opened, "Sync now", "the submenu, not the top level")
 	info, err := os.Stat(shot)
 	require.NoError(t, err)
@@ -368,7 +368,7 @@ func TestPluginMenuOffersReinstallOnlyWithSeveralServers(t *testing.T) {
 	assert.Equal(t, []string{
 		"a.example", "a.example > Enabled", "a.example > Sign in again", "a.example > Send reading history",
 		"a.example > Remove server",
-		"Add a server", "Sync now", "Settings", "Settings > Sync on sleep",
+		"Add a server", "Sync now", "Settings", "Settings > Turn Wi-Fi on to sync",
 		"Settings > Daily sync", "Settings > Daily sync time: 04:00",
 		"Settings > Newer position from another reader", "Settings > Older position from another reader",
 		"Settings > Reading history on first sign-in",

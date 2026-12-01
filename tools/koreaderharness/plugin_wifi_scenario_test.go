@@ -65,7 +65,7 @@ func TestPluginSyncsOnSleepWithoutTurnOn(t *testing.T) {
 	assert.Len(t, s.pluginSessions(), 1)
 }
 
-// With the device still awake, Sync on sleep reconnects in the background:
+// With the device still awake, a sync going to sleep reconnects in the background:
 // nothing is shown, and Wi-Fi is off again after.
 func TestPluginSyncsOnSleepWhileAwakeInTheBackground(t *testing.T) {
 	s, stats := sleepScenario(t)

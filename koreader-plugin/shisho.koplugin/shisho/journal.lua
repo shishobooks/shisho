@@ -58,6 +58,15 @@ function Journal:recordPosition(document, progress, percentage, at)
     return true
 end
 
+-- holdsPosition reports whether a place in document waits for a server to
+-- take it.
+function Journal:holdsPosition(document)
+    for __, entry in ipairs(self.data.entries) do
+        if entry.type == "position" and entry.document == document then return true end
+    end
+    return false
+end
+
 -- lastPositionAt is when the reader was last at a new place in document on
 -- this device, or nil when it never was.
 function Journal:lastPositionAt(document)

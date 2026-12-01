@@ -95,8 +95,8 @@ return {
     ["KOReader's own reconnect at wake is waited for, never taken over"] = function()
         assert_eq(Wifi.plan(kobo("tapped", { koreader_reconnecting = true })), "wait")
         assert_eq(Wifi.plan(kobo("away", { koreader_reconnecting = true })), "wait")
-        assert_eq(Wifi.plan(kobo("asleep", { koreader_reconnecting = true })), "wait",
-            "the blocking wait would take KOReader's reconnect over")
+        assert_eq(Wifi.plan(kobo("asleep", { koreader_reconnecting = true })), nil,
+            "the blocking wait would take KOReader's reconnect over, and waiting would let the device sleep first")
     end,
 
     ["once the background reconnect gives up, something tapped goes KOReader's usual way"] = function()
@@ -143,6 +143,55 @@ return {
         assert_eq(Wifi.afterConnected{ owned = true, away = true, tapped = true }, nil,
             "something tapped that joined keeps it, noted as on")
         assert_eq(Wifi.afterConnected{ owned = true, tapped = true }, nil, "something tapped keeps it, noted as on")
+        assert_eq(Wifi.afterConnected{ owned = true, away = true, held = true }, "restore_note",
+            "Wi-Fi a wake in the file browser turned on stays on for a while, noted as it was")
+        assert_eq(Wifi.afterConnected{ owned = true, away = true, held = true, tapped = true }, "release",
+            "something tapped that joined keeps it on for good")
+    end,
+
+    ["Wi-Fi the plugin turned on and still holds is waited for, not turned on again"] = function()
+        for __, context in ipairs({ "away", "tapped" }) do
+            assert_eq(Wifi.plan(kobo(context, { held = true })), "wait", context)
+        end
+        assert_eq(Wifi.plan(kobo("asleep", { held = true })), nil, "never waited for behind the sleep screen")
+        assert_eq(Wifi.plan(kobo("away", { held = true, online = true })), "run")
+        assert_eq(Wifi.turnsOnByItself(kobo("away", { held = true })), true, "it's off again once the window ends")
+    end,
+
+    ["a check the person is waiting on gives up rather than freeze the screen connecting"] = function()
+        assert_eq(Wifi.fallback(kobo("away", { check = true, reconnect_known = true })), nil,
+            "the background reconnect has connected here before, so it's out of range")
+        assert_eq(Wifi.fallback(kobo("away", { check = true })), "turn_on",
+            "it never has, so the network is likely saved only in KOReader")
+        assert_eq(Wifi.fallback(kobo("tapped", { check = true, reconnect_known = true })), "usual",
+            "something tapped still does")
+    end,
+
+    ["only Wi-Fi a wake in the file browser turned on is held"] = function()
+        local base = { hold = true, context = "away", action = "reconnect", radio_was_on = false }
+        local function with(changes)
+            local o = {}
+            for k, v in pairs(base) do o[k] = v end
+            for k, v in pairs(changes) do o[k] = v end
+            return o
+        end
+        assert_eq(Wifi.holds(with{}), true)
+        assert_eq(Wifi.holds(with{ action = "usual" }), true)
+        assert_eq(Wifi.holds(with{ hold = false }), false, "with a book open, it goes off after the check")
+        assert_eq(Wifi.holds(with{ action = "wait" }), false, "KOReader's own connection isn't the plugin's")
+        assert_eq(Wifi.holds(with{ action = "run" }), false, "nor Wi-Fi that's already up")
+        assert_eq(Wifi.holds(with{ radio_was_on = true }), false, "nor Wi-Fi that was on before")
+        assert_eq(Wifi.holds(with{ context = "tapped" }), false)
+    end,
+
+    ["KOReader's Restore Wi-Fi connection on resume is known to be coming"] = function()
+        assert_eq(Wifi.koreaderRestores(kobo("away", { koreader_reconnecting = true })), true)
+        assert_eq(Wifi.koreaderRestores(kobo("away", { was_on = true, auto_restore = true })), true,
+            "before KOReader has started it")
+        assert_eq(Wifi.koreaderRestores(kobo("away", { was_on = true })), false, "the setting is off")
+        assert_eq(Wifi.koreaderRestores(kobo("away", { auto_restore = true })), false, "Wi-Fi wasn't on")
+        assert_eq(Wifi.koreaderRestores(other("away", { was_on = true, auto_restore = true })), false,
+            "the device has no background reconnect")
     end,
 
     ["a setting that syncs while away explains why it can't turn Wi-Fi on"] = function()

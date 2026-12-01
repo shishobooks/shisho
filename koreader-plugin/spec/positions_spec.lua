@@ -31,6 +31,21 @@ return {
         assert_eq(Positions.decide(remote{ timestamp = 1 }, { progress = "/body/p[1]", percentage = 0 }, {}), "prompt")
     end,
 
+    ["pages turned while a check was under way turn a jump into a question"] = function()
+        local moved = { progress = here.progress, percentage = here.percentage, at = here.at, moved = true }
+        assert_eq(Positions.decide(remote(), moved, { newer = "jump" }), "prompt", "nothing moves under the reader")
+        assert_eq(Positions.decide(remote(), moved, {}), "prompt", "Ask still asks")
+        assert_eq(Positions.decide(remote(), moved, { newer = "ignore" }), "ignore")
+        assert_eq(Positions.decide(remote{ timestamp = 500 }, moved, { older = "jump" }), "prompt")
+        assert_eq(Positions.decide(remote{ timestamp = 500 }, moved, {}), "ignore", "an older place is still ignored")
+    end,
+
+    ["a jump asks instead while this device's own place hasn't gone out"] = function()
+        assert_eq(Positions.afterSync("jump", true), "prompt", "going there would replace it before it's sent")
+        assert_eq(Positions.afterSync("jump", false), "jump")
+        assert_eq(Positions.afterSync("prompt", true), "prompt")
+    end,
+
     ["the device's own position and the current place are ignored"] = function()
         assert_eq(Positions.decide(remote{ own = true }, here, { newer = "jump" }), "ignore")
         assert_eq(Positions.decide(remote{ progress = here.progress }, here, { newer = "jump" }), "ignore")
@@ -53,8 +68,8 @@ return {
     end,
 
     ["settings default to prompting for newer and ignoring older"] = function()
-        assert_eq(Positions.settings(nil), { newer = "prompt", older = "ignore", sync_on_sleep = false })
-        assert_eq(Positions.settings({ newer = "jump", sync_on_sleep = true }), { newer = "jump", older = "ignore", sync_on_sleep = true })
+        assert_eq(Positions.settings(nil), { newer = "prompt", older = "ignore" })
+        assert_eq(Positions.settings({ newer = "jump", sync_on_sleep = true }), { newer = "jump", older = "ignore" })
     end,
 
     ["a percentage-only position from a linked copy is offered by its percentage"] = function()

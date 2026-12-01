@@ -22,6 +22,14 @@ local function row(start, page)
         start_time = start, duration = 30 }
 end
 
+-- merged is base with changes over it.
+local function merged(base, changes)
+    local o = {}
+    for k, v in pairs(base) do o[k] = v end
+    for k, v in pairs(changes or {}) do o[k] = v end
+    return o
+end
+
 local function setup(...)
     local state = State.open(scratch_dir() .. "/shisho.lua")
     for __, url in ipairs({ ... }) do
@@ -404,24 +412,157 @@ return {
         assert_eq(syncable[1].url, "a")
     end,
 
-    ["going to sleep syncs online, or turns Wi-Fi on only when all of it allows"] = function()
+    ["the Wi-Fi setting reads an old Sync on sleep as its middle choice"] = function()
+        assert_eq(Sync.mode(nil), "never", "never by default")
+        assert_eq(Sync.mode({}), "never")
+        assert_eq(Sync.mode({ sync_on_sleep = false }), "never")
+        assert_eq(Sync.mode({ sync_on_sleep = true }), "sleep", "Sync on sleep that's on")
+        assert_eq(Sync.mode({ wifi_sync = "sleep_and_wake" }), "sleep_and_wake")
+        assert_eq(Sync.mode({ wifi_sync = "never", sync_on_sleep = true }), "never", "a choice made since wins")
+        assert_eq(Sync.mode({ wifi_sync = "sometimes", sync_on_sleep = true }), "sleep", "an unknown value is ignored")
+    end,
+
+    ["going to sleep syncs online, or turns Wi-Fi on as the setting allows"] = function()
         local now = 100000
-        local base = { online = false, syncable = 1, sync_on_sleep = true, wifi_turns_on = true, now = now }
-        local function with(changes)
-            local o = {}
-            for k, v in pairs(base) do o[k] = v end
-            for k, v in pairs(changes) do o[k] = v end
-            return o
-        end
-        assert_eq(Sync.onSleep(with{ online = true, sync_on_sleep = false }), "sync", "Wi-Fi already on costs nothing")
-        assert_eq(Sync.onSleep(with{}), "wifi")
+        local base = { online = false, syncable = 1, mode = "sleep", wifi_turns_on = true, now = now }
+        local function with(changes) return merged(base, changes) end
+        -- Never: only Wi-Fi that's already on, which costs nothing.
+        assert_eq(Sync.onSleep(with{ mode = "never", online = true }), "sync", "Wi-Fi already on costs nothing")
+        assert_eq(Sync.onSleep(with{ mode = "never" }), nil)
         assert_eq(Sync.onSleep(with{ syncable = 0 }), nil, "no server could take it")
         assert_eq(Sync.onSleep(with{ syncable = 0, online = true }), nil)
-        assert_eq(Sync.onSleep(with{ sync_on_sleep = false }), nil)
+
+        -- When going to sleep, at most hourly.
+        assert_eq(Sync.onSleep(with{ online = true }), "sync")
+        assert_eq(Sync.onSleep(with{}), "wifi")
         assert_eq(Sync.onSleep(with{ wifi_turns_on = false }), nil, "KOReader would ask")
         assert_eq(Sync.onSleep(with{ last_synced = now - 60 }), nil, "synced within the hour")
         assert_eq(Sync.onSleep(with{ last_attempt = now - 60 }), nil, "tried within the hour, even if it failed")
         assert_eq(Sync.onSleep(with{ last_synced = now - Sync.SLEEP_GAP, last_attempt = now - Sync.SLEEP_GAP }), "wifi")
+
+        -- When going to sleep and waking: every sleep, as a full sync.
+        local every = with{ mode = "sleep_and_wake" }
+        assert_eq(Sync.onSleep(every), "wifi")
+        every.last_synced, every.last_attempt = now - 60, now - 60
+        assert_eq(Sync.onSleep(every), "wifi", "no hourly limit")
+        every.online = true
+        assert_eq(Sync.onSleep(every), "full", "Wi-Fi already on syncs in full too, however recent the last sync")
+        assert_eq(Sync.onSleep(with{ mode = "sleep_and_wake", wifi_turns_on = false }), nil, "KOReader would ask")
+        assert_eq(Sync.onSleep(with{ mode = "sleep_and_wake", wifi_failed_recently = true }), nil,
+            "out of range, Wi-Fi isn't turned on at every sleep")
+        assert_eq(Sync.onSleep(with{ mode = "sleep_and_wake", wifi_failed_recently = true, online = true }), "full")
+        assert_eq(Sync.onSleep(with{ mode = "sleep_and_wake", syncable = 0 }), nil)
+    end,
+
+    ["waking syncs on Wi-Fi that's connected, and turns it on only for the last choice"] = function()
+        local base = { mode = "never", syncable = 1, online = false, koreader_restores = false,
+            synced_just_before = false, wifi_turns_on = true }
+        local function with(changes) return merged(base, changes) end
+        for __, mode in ipairs({ "never", "sleep", "sleep_and_wake" }) do
+            assert_eq(Sync.onWake(with{ mode = mode, online = true }), "sync", mode .. ": Wi-Fi already connected")
+            assert_eq(Sync.onWake(with{ mode = mode, online = true, synced_just_before = true }), nil,
+                mode .. ": a sync that just ran, as the sleep sync, isn't repeated")
+            assert_eq(Sync.onWake(with{ mode = mode, online = true, syncable = 0 }), nil, mode)
+        end
+        assert_eq(Sync.onWake(with{ mode = "never" }), nil)
+        assert_eq(Sync.onWake(with{ mode = "sleep" }), nil, "the middle choice syncs only going to sleep")
+        assert_eq(Sync.onWake(with{ mode = "never", koreader_restores = true }), nil,
+            "KOReader's own connection syncs once it's up, as any connection does")
+
+        assert_eq(Sync.onWake(with{ mode = "sleep_and_wake" }), "wifi", "however short the sleep")
+        assert_eq(Sync.onWake(with{ mode = "sleep_and_wake", synced_just_before = true }), nil)
+        assert_eq(Sync.onWake(with{ mode = "sleep_and_wake", koreader_restores = true }), "wait",
+            "KOReader's restore on resume is left to connect")
+        assert_eq(Sync.onWake(with{ mode = "sleep_and_wake", wifi_turns_on = false }), nil)
+        assert_eq(Sync.onWake(with{ mode = "sleep_and_wake", wifi_failed_recently = true }), nil,
+            "out of range, Wi-Fi isn't turned on at every wake")
+        assert_eq(Sync.onWake(with{ mode = "sleep_and_wake", wifi_failed_recently = true, koreader_restores = true }),
+            "wait", "KOReader's own connection costs the plugin nothing")
+        assert_eq(Sync.onWake(with{ mode = "sleep_and_wake", syncable = 0 }), nil)
+        for __, mode in ipairs({ "never", "sleep_and_wake" }) do
+            assert_eq(Sync.onWake(with{ mode = mode, online = true, sleep_screen = true }), "later",
+                mode .. ": waits for a sleep screen KOReader keeps up until a tap")
+        end
+    end,
+
+    ["opening a book pulls its place online, and syncs and turns Wi-Fi on only for the last choice"] = function()
+        local base = { mode = "never", servers = 1, syncable = 1, online = false, wifi_turns_on = true }
+        local function with(changes) return merged(base, changes) end
+        for __, mode in ipairs({ "never", "sleep" }) do
+            assert_eq(Sync.onOpen(with{ mode = mode, online = true }), "pull", mode)
+            assert_eq(Sync.onOpen(with{ mode = mode }), nil, mode .. ": opening a book never turns Wi-Fi on")
+            assert_eq(Sync.onOpen(with{ mode = mode, online = true, servers = 0, syncable = 0 }), nil, mode)
+        end
+        assert_eq(Sync.onOpen(with{ mode = "sleep_and_wake", online = true }), "sync")
+        assert_eq(Sync.onOpen(with{ mode = "sleep_and_wake" }), "wifi")
+        assert_eq(Sync.onOpen(with{ mode = "sleep_and_wake", wifi_turns_on = false }), nil)
+        assert_eq(Sync.onOpen(with{ mode = "sleep_and_wake", wifi_failed_recently = true }), nil)
+        assert_eq(Sync.onOpen(with{ mode = "sleep_and_wake", online = true, syncable = 0 }), "pull",
+            "a server that needs a new plugin still has the place")
+    end,
+
+    ["a wake checks again unless the last sync ended moments before, as when it woke during the sleep sync"] = function()
+        assert_eq(Sync.WAKE_AFTER_SYNC, 30)
+        assert_eq(Sync.syncedJustBefore(nil, 1000), false)
+        assert_eq(Sync.syncedJustBefore(1000, 1000 + Sync.WAKE_AFTER_SYNC - 1), true)
+        assert_eq(Sync.syncedJustBefore(1000, 1000 + Sync.WAKE_AFTER_SYNC), false,
+            "a minute's reading on the phone after the sleep sync is checked for")
+        assert_eq(Sync.syncedJustBefore(1000, 900), false, "a clock set back since doesn't count")
+    end,
+
+    ["Wi-Fi out of range isn't turned on again for a while"] = function()
+        assert_eq(Sync.wifiFailedRecently(nil, 1000), false)
+        assert_eq(Sync.wifiFailedRecently(1000, 1000 + Sync.WIFI_BACKOFF - 1), true)
+        assert_eq(Sync.wifiFailedRecently(1000, 1000 + Sync.WIFI_BACKOFF), false)
+        assert_eq(Sync.wifiFailedRecently(1000, 900), false, "a clock set back since doesn't hold it off")
+    end,
+
+    ["checks on Wi-Fi that happens to be on skip a server that was just out of reach"] = function()
+        local now = 50000
+        local failed = { url = "a", last_failed = now - 60, last_unreachable = now - 60 }
+        local fine = { url = "b" }
+        assert_eq(Sync.pullsFrom(fine, { mode = "never", now = now }), true)
+        assert_eq(Sync.pullsFrom(failed, { mode = "never", now = now }), false,
+            "on Android every return to KOReader is a wake, and each would wait on it")
+        assert_eq(Sync.pullsFrom(failed, { mode = "sleep", now = now }), false)
+        assert_eq(Sync.pullsFrom(failed, { mode = "sleep_and_wake", now = now }), true,
+            "the choice for switching devices always checks, and says when it couldn't")
+        assert_eq(Sync.pullsFrom(failed, { mode = "never", interactive = true, now = now }), true, "Sync now")
+        assert_eq(Sync.pullsFrom({ url = "c", needs_login = true }, { mode = "sleep_and_wake", now = now }), false)
+        assert_eq(Sync.pullsFrom({ url = "d", last_failed = now - 60 }, { mode = "never", now = now }), true,
+            "a server that answered with an error still has the place")
+    end,
+
+    ["only the last choice says when a wake or book open couldn't check"] = function()
+        assert_eq(Sync.saysUnreached("sleep_and_wake", true, false), true)
+        assert_eq(Sync.saysUnreached("sleep_and_wake", true, true), false, "a server answered")
+        assert_eq(Sync.saysUnreached("sleep_and_wake", true, nil), false, "no server was asked")
+        assert_eq(Sync.saysUnreached("sleep_and_wake", false, false), false, "no book to check")
+        assert_eq(Sync.saysUnreached("never", true, false), false, "a sync on Wi-Fi that happens to be on stays quiet")
+        assert_eq(Sync.saysUnreached("sleep", true, false), false)
+    end,
+
+    ["Wi-Fi turned on at a wake in the file browser stays on until the window ends or the device sleeps"] = function()
+        assert_eq(Sync.holdsAfterWake(false), true, "in the file browser, a book opened soon after checks over it")
+        assert_eq(Sync.holdsAfterWake(true), false, "with a book open, it goes off once the check is done")
+        assert_eq(Sync.WAKE_WINDOW, 2 * 60)
+        assert_eq(Sync.windowAction("timer", true), "turn_off")
+        assert_eq(Sync.windowAction("sleep", true), "turn_off")
+        assert_eq(Sync.windowAction("timer", true, true), "release",
+            "Wi-Fi something else is using, such as a download, is left on")
+        assert_eq(Sync.windowAction("sleep", true, true), "turn_off", "a device can't sleep with Wi-Fi on")
+        assert_eq(Sync.windowAction("timer", false), "end", "Wi-Fi that went off meanwhile is left alone")
+        assert_eq(Sync.windowAction("sleep", false), "end")
+        assert_eq(Sync.windowAction("failed", false), "end", "nothing came on to hold")
+        assert_eq(Sync.windowAction("replaced", true), "end")
+        assert_eq(Sync.windowAction("disconnected", false), "end", "Wi-Fi turned off, as from KOReader's menu")
+    end,
+
+    ["held Wi-Fi counts as in use once something else sends more than a little over it"] = function()
+        assert_eq(Sync.usedMeanwhile(1000, 1000 + Sync.WINDOW_NOISE), false, "a few packets are noise")
+        assert_eq(Sync.usedMeanwhile(1000, 1000 + Sync.WINDOW_NOISE + 1), true)
+        assert_eq(Sync.usedMeanwhile(nil, 5000), false, "a device that doesn't count packets")
+        assert_eq(Sync.usedMeanwhile(1000, nil), false)
     end,
 
     ["a server that just failed is skipped by syncs while reading for a while"] = function()
@@ -432,10 +573,23 @@ return {
         assert_eq(Sync.backingOff(server, now + 60), true)
         assert_eq(Sync.backingOff(server, now + Sync.BACKOFF), false)
         assert_eq(Sync.backingOff(server, now - 60), false, "a clock set back since doesn't hold it off")
+        assert_eq(Sync.unreachable(server, now + 60), true)
+        assert_eq(Sync.unreachable(server, now + Sync.BACKOFF), false)
+        Sync.noteOutcome(server, "ok", now + 2)
         Sync.noteOutcome(server, "error", now)
         assert_eq(Sync.backingOff(server, now + 1), true)
+        assert_eq(Sync.unreachable(server, now + 1), false, "an error is an answer")
         Sync.noteOutcome(server, "ok", now + 2)
         assert_eq(Sync.backingOff(server, now + 3), false, "a success clears it")
+        Sync.noteOutcome(server, "ok", now + 3)
+        Sync.notePull(server, false, now + 3)
+        assert_eq(Sync.unreachable(server, now + 4), true, "a pull that got no answer")
+        assert_eq(Sync.backingOff(server, now + 4), false, "says nothing of whether the server takes a sync")
+        Sync.noteOutcome(server, "error", now + 3)
+        Sync.notePull(server, true, now + 3)
+        assert_eq(Sync.unreachable(server, now + 4), false, "a pull that got any answer")
+        assert_eq(Sync.backingOff(server, now + 4), true, "leaves a failed sync's back-off")
+        Sync.noteOutcome(server, "ok", now + 4)
         Sync.noteOutcome(server, "needs_login", now + 4)
         assert_eq(Sync.backingOff(server, now + 5), false, "a refusal isn't the network")
     end,
@@ -448,12 +602,7 @@ return {
 
     ["Wi-Fi coming on for a sync while away does nothing more"] = function()
         local base = { servers = 1, background = false, screen_saver = false, recent_check = false, ran_recently = false, awaiting_restart = false }
-        local function with(changes)
-            local o = {}
-            for k, v in pairs(base) do o[k] = v end
-            for k, v in pairs(changes) do o[k] = v end
-            return o
-        end
+        local function with(changes) return merged(base, changes) end
         assert_eq(Sync.onConnected(with{}), { check = true, sync = true })
         assert_eq(Sync.onConnected(with{ background = true }), { check = false, sync = false })
         assert_eq(Sync.onConnected(with{ screen_saver = true }), { check = false, sync = false })

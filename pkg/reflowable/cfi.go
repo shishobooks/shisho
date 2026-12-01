@@ -33,7 +33,9 @@ func elementStep(n *node) string {
 	return step
 }
 
-// CFI is the CFI foliate writes for p, collapsed to a point.
+// CFI is the CFI foliate writes for p, collapsed to a point, except that a
+// place in text the browser draws nothing for moves to text it draws, so
+// foliate has a page to turn to.
 func (b *Book) CFI(p Place) string {
 	it, offset := b.resolve(p)
 	if it == nil {
@@ -44,19 +46,44 @@ func (b *Book) CFI(p Place) string {
 		return "epubcfi(" + spine + ")"
 	}
 
-	// The text node holding offset, or at the end, the last one.
-	var target, last *node
+	// The text node holding offset. Whitespace can have no box in the
+	// browser, as between blocks or at the end of a line, so foliate can't
+	// turn to it and stays where it was. So a place in a text node's leading
+	// or trailing whitespace, or in whitespace-only text, or on an element
+	// with no text of its own, as KOReader names the start of a chapter that
+	// opens with an empty div, moves on to the first character of text
+	// drawn after it. That can be one character on, past a space between
+	// two inline elements, which the browser does draw. A place after the
+	// last drawn text goes to just after its last character, where foliate
+	// widens the range back onto that character. With no drawn text at all,
+	// it's the last text node.
+	var target, lastDrawn *node
 	it.body.walk(func(n *node) {
-		if !n.isText() {
+		if !n.isText() || target != nil {
 			return
 		}
-		last = n
-		if target == nil && n.start <= offset && offset < n.end {
+		first, end := drawnFrom(n), drawnTo(n)
+		if first == len(n.text) {
+			return
+		}
+		lastDrawn = n
+		if offset < n.start+end {
 			target = n
+			offset = max(offset, n.start+first)
 		}
 	})
+	if target == nil && lastDrawn != nil {
+		target, offset = lastDrawn, lastDrawn.start+drawnTo(lastDrawn)
+	}
 	if target == nil {
-		target = last
+		it.body.walk(func(n *node) {
+			if n.isText() {
+				target = n
+			}
+		})
+		if target != nil {
+			offset = max(target.start, min(offset, target.end))
+		}
 	}
 	var steps []string
 	if target == nil {
@@ -329,4 +356,34 @@ func (b *Book) spineIndex(steps []cfiStep) int {
 		}
 	}
 	return -1
+}
+
+// drawnTo is the index after the last character of t the browser draws:
+// before trailing whitespace, or 0 for text that is all whitespace, except
+// in a pre, where every character is drawn.
+func drawnTo(t *node) int {
+	if preformatted(t) {
+		return len(t.text)
+	}
+	for i := len(t.text) - 1; i >= 0; i-- {
+		if !isXMLSpace(t.text[i]) {
+			return i + 1
+		}
+	}
+	return 0
+}
+
+// drawnFrom is the index of the first character of t the browser draws:
+// past leading whitespace, or len(t.text) for text that is all whitespace,
+// except in a pre, where every character is drawn.
+func drawnFrom(t *node) int {
+	if preformatted(t) {
+		return 0
+	}
+	for i, r := range t.text {
+		if !isXMLSpace(r) {
+			return i
+		}
+	}
+	return len(t.text)
 }

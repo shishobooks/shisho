@@ -14,7 +14,6 @@ function Positions.settings(saved)
     return {
         newer = ACTIONS[saved.newer] and saved.newer or "prompt",
         older = ACTIONS[saved.older] and saved.older or "ignore",
-        sync_on_sleep = saved.sync_on_sleep == true,
     }
 end
 
@@ -25,9 +24,12 @@ end
 --[[--
 decide returns "prompt", "jump", or "ignore" for remote, a pulled position
 { progress, percentage, timestamp, source, own }, given here, this device's
-place { progress, percentage, at } where at is when it was last somewhere
-new in the book (nil if never), and the saved settings. Its second result
-is "newer" or "older". A position with no progress is a percentage only,
+place { progress, percentage, at, moved } where at is when it was last
+somewhere new in the book (nil if never), for a check on waking or opening
+a book as of when that check began, and moved says pages were turned while
+it was under way, and the saved settings. A place pulled after pages were turned is asked
+about rather than gone to, so nothing moves under the reader. Its second
+result is "newer" or "older". A position with no progress is a percentage only,
 from a copy a user linked (ADR 0017), and is gone to by its percentage.
 ]]
 function Positions.decide(remote, here, saved)
@@ -40,10 +42,18 @@ function Positions.decide(remote, here, saved)
     end
     local settings = Positions.settings(saved)
     local newer = here.at == nil or (tonumber(remote.timestamp) or 0) > here.at
-    if newer then
-        return settings.newer, "newer"
-    end
-    return settings.older, "older"
+    local action = newer and settings.newer or settings.older
+    if here.moved and action == "jump" then action = "prompt" end
+    return action, newer and "newer" or "older"
+end
+
+-- afterSync is what to do with action, decided before a sync, once it's run:
+-- a jump asks instead while this device's own place in the book hasn't gone
+-- out (unsent), as when the sync failed, since going there would replace it
+-- before it's sent.
+function Positions.afterSync(action, unsent)
+    if action == "jump" and unsent then return "prompt" end
+    return action
 end
 
 -- localInstant is when this device was last somewhere new in a book: the

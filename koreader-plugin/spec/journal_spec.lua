@@ -35,6 +35,18 @@ return {
         assert(pending[1].id ~= first.id, "a new id")
     end,
 
+    ["a place not yet taken by every server is held"] = function()
+        local state = stateWith("https://a.example")
+        local journal = Journal.new(state)
+        assert_eq(journal:holdsPosition("doc1"), false)
+        journal:recordPosition("doc1", "/body/p[1]", 0.1, 1000)
+        assert_eq(journal:holdsPosition("doc1"), true)
+        assert_eq(journal:holdsPosition("doc2"), false)
+        journal:acknowledge("https://a.example", { journal:pending("https://a.example")[1].id })
+        journal:prune()
+        assert_eq(journal:holdsPosition("doc1"), false, "sent")
+    end,
+
     ["the same place isn't recorded again"] = function()
         local state = stateWith("https://a.example")
         local journal = Journal.new(state)

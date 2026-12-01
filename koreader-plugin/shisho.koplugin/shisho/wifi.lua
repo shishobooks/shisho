@@ -12,7 +12,12 @@ Kobo, Kindle, Cervantes), reconnect (restore, and the network manager has
 every function the reconnect needs), seamless (Wi-Fi turns on without the
 person, unlike Android's system settings), turn_on (KOReader's Action when
 Wi-Fi is off is Turn on), koreader_reconnecting (KOReader's own reconnect at
-wake is under way), can_block (KOReader's blocking wait exists), can_turn_on
+wake is under way), held (Wi-Fi the plugin turned on at a wake in the file
+browser is on, or coming on, and held for a while), was_on (KOReader's note
+that Wi-Fi was on), auto_restore (KOReader's Restore Wi-Fi connection on
+resume), check (a check for a newer place the person is waiting on),
+reconnect_known (the background reconnect has connected on this device
+before), can_block (KOReader's blocking wait exists), can_turn_on
 (KOReader's direct turn-on exists) }.
 ]]
 local Wifi = {}
@@ -64,7 +69,12 @@ function Wifi.plan(facts)
     if facts.online then return "run" end
     -- KOReader's own reconnect is left to finish: the blocking wait would
     -- cancel it and take it over, and another reconnect would collide.
-    if facts.koreader_reconnecting then return "wait" end
+    -- Wi-Fi the plugin turned on and holds, still coming up, is the same
+    -- connection: starting another would connect twice. Behind the sleep
+    -- screen there's no waiting, which would let the device sleep first.
+    if facts.koreader_reconnecting or facts.held then
+        return facts.context ~= "asleep" and "wait" or nil
+    end
     if facts.context == "asleep" then
         if not facts.seamless or not facts.can_block then return nil end
         if facts.restore then return "block", not facts.turn_on end
@@ -85,10 +95,16 @@ fallback is what to do once the background reconnect gave up, as with a
 network saved only in KOReader, which a Kobo's own reconnect doesn't know:
 something tapped goes KOReader's usual way, which may ask; a sync while away
 turns Wi-Fi on directly, with KOReader's Connecting message, or the usual
-way under Turn on when the direct turn-on is missing.
+way under Turn on when the direct turn-on is missing. A check for a newer
+place gives up instead where the background reconnect has connected before,
+so its failing means out of range: on a Kobo, the direct turn-on would scan
+for networks, freezing the screen the person is using, for nothing. Where
+it never has, the network is likely saved only in KOReader, and only the
+direct turn-on reaches it.
 ]]
 function Wifi.fallback(facts)
     if facts.context == "tapped" then return "usual" end
+    if facts.check and facts.reconnect_known then return nil end
     if facts.can_turn_on then return "turn_on" end
     if facts.turn_on then return "usual" end
     return nil
@@ -105,22 +121,45 @@ end
 afterConnected is what follows once everything waiting on a connection the
 plugin made (owned) has run, from opts { owned, away (a sync while the
 person is away started it), radio_was_on, tapped (something tapped started
-or joined it) }: "turn_off" for Wi-Fi a sync while away turned on, putting
-back KOReader's note of whether Wi-Fi was on; "restore_note" for one that
-connected Wi-Fi that was already on, which stays on, so KOReader doesn't
+or joined it), held (a wake in the file browser holds it for a while) }:
+"turn_off" for Wi-Fi a sync while away turned on, putting back KOReader's
+note of whether Wi-Fi was on; "release" for held Wi-Fi something tapped
+joined, which stays on for good, and is no longer held; "restore_note" for
+one that connected Wi-Fi that was already on, or that's held, which stays
+on, so KOReader doesn't
 start bringing Wi-Fi back at every wake; or nil, leaving Wi-Fi on with the
 note KOReader's own turn-on sets, as for anything tapped, so Restore Wi-Fi
 connection on resume brings it back after sleep.
 ]]
 function Wifi.afterConnected(opts)
+    if opts.held and opts.tapped then return "release" end
     if not opts.owned or not opts.away or opts.tapped then return nil end
-    return opts.radio_was_on and "restore_note" or "turn_off"
+    return (opts.radio_was_on or opts.held) and "restore_note" or "turn_off"
+end
+
+--[[--
+holds reports whether Wi-Fi a sync is getting online on is held once the
+sync is done, from opts { hold (the sync asks for it: a wake in the file
+browser), context, action (what plan chose), radio_was_on }: only Wi-Fi a
+sync while away turns on from off. KOReader's own connection, Wi-Fi that's
+already up, and Wi-Fi that was on before aren't the plugin's to turn off.
+]]
+function Wifi.holds(opts)
+    return opts.hold and opts.context == "away" and opts.action ~= "wait" and opts.action ~= "run"
+        and not opts.radio_was_on and true or false
+end
+
+-- koreaderRestores reports whether KOReader's own Restore Wi-Fi connection
+-- on resume is bringing Wi-Fi back at a wake, or is about to.
+function Wifi.koreaderRestores(facts)
+    if facts.koreader_reconnecting then return true end
+    return facts.restore and facts.was_on and facts.auto_restore and true or false
 end
 
 local function offline(facts, overrides)
     local out = {}
     for key, value in pairs(facts) do out[key] = value end
-    out.online, out.koreader_reconnecting = false, false
+    out.online, out.koreader_reconnecting, out.held = false, false, false
     for key, value in pairs(overrides or {}) do out[key] = value end
     return out
 end
