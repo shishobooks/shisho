@@ -1,0 +1,41 @@
+# Opens the keyboard once, before the flows, on a simulator that has never
+# shown one, as CI's always are: the harness runs this first there
+# (warmUpKeyboard in tools/appharness/ios.go). A new simulator's first
+# keyboard can stall the driver's screen reads for 20 s, longer than a tap
+# waits for what it taps, and iOS shows its slide-to-type tip over it once;
+# here neither lands in a flow. Every step is optional, so it never fails the
+# run. Not a flow of its own.
+appId: ${APP_ID}
+name: Warm up the keyboard
+---
+- launchApp:
+    clearState: true
+    permissions: {}
+    arguments:
+      harnessServer: ${SERVER}
+      harnessUsername: ${USERNAME}
+      harnessPassword: ${PASSWORD}
+    optional: true
+- extendedWaitUntil:
+    visible:
+      id: account.button
+    timeout: 90000
+    optional: true
+# Search's field takes the keyboard the flows type the most into.
+- tapOn:
+    id: search.button
+    optional: true
+- extendedWaitUntil:
+    visible: Books, series, people
+    timeout: 30000
+    optional: true
+- inputText:
+    text: a
+    optional: true
+- runFlow:
+    when:
+      visible: .*sliding your finger.*
+    commands:
+      - tapOn:
+          text: Continue
+          optional: true

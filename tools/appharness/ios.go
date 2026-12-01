@@ -160,6 +160,7 @@ func runFlows(ctx context.Context, r flowRun) error {
 	if len(flowPaths) == 0 {
 		return nil
 	}
+	flowArgs = warmUpKeyboard(r.flows, flowPaths, flowArgs, r.stderr)
 
 	var dir string
 	keep := r.keep
@@ -510,4 +511,24 @@ func (m maestroRun) run(ctx context.Context, debugDir, report string, flows []st
 	err := maestro.Run()
 	killProcessGroup(ctx, maestro)
 	return errors.WithStack(err)
+}
+
+// warmUpFlow opens the keyboard once on a simulator that has never shown
+// one (its header says why), from the flows folder.
+const warmUpFlow = "subflows/warm_up_keyboard.yaml"
+
+// warmUpKeyboard returns the Maestro arguments that run warmUpFlow before
+// flowPaths, the flows in flows, on a simulator new to this run, as CI's
+// and SHISHO_HARNESS_FRESH's are, or flowArgs as they are. A worktree's own
+// simulators have shown a keyboard since their first run.
+func warmUpKeyboard(flows string, flowPaths, flowArgs []string, stderr io.Writer) []string {
+	if !disposableRunner() && !freshRun() {
+		return flowArgs
+	}
+	warmUp := filepath.Join(flows, warmUpFlow)
+	if _, err := os.Stat(warmUp); err != nil {
+		return flowArgs
+	}
+	fmt.Fprintln(stderr, "appharness: the simulator is new, so it opens a keyboard once before the flows")
+	return append([]string{warmUp}, flowPaths...)
 }

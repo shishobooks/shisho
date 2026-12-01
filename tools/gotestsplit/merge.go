@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -19,10 +20,15 @@ var errMergeFlagsInvalid = errors.New("merge requires -junit-dir and -fresh-dir"
 // historyFile is the one file merge leaves in the timing cache.
 const historyFile = "history.xml"
 
+// chunkDecay is the most a chunk's time lowers a test's in one run, as a
+// share of the time it had: 0.9 lowers it by at most a tenth.
+const chunkDecay = 0.9
+
 // cmdMerge folds a run's fresh JUnit files into the timing cache, test by
 // test: each test the run timed takes its fresh time, except that a time
-// from a chunk of a package only ever raises it, and every other test keeps
-// the time the cache had, as one the run never reached does. The cache
+// from a chunk of a package lowers it only slowly (chunkDecay), and every
+// other test keeps the time the cache had, as one the run never reached
+// does. The cache
 // becomes one file. Kept as the shards' own files, a file's name would decide
 // which time wins, since ReadHistory lets later files win: a run that split a
 // package writes step files a later run keeping it whole never rewrites, and
@@ -61,9 +67,12 @@ func cmdMerge(_ context.Context, argv []string, stdout, stderr io.Writer) error 
 			// A chunk shares the runner with less than the whole package
 			// does, so its tests time faster. Taken as they are, they'd
 			// bring a package the planner split back under the cap, to run
-			// whole and slow again the next time, back and forth.
+			// whole and slow again the next time, back and forth. Lowered a
+			// little a run, a split package runs whole only once in a while,
+			// which times it again as a whole, and an old slow time that no
+			// whole run replaces still wears away.
 			if cached, ok := merged[pkg][test]; ok && chunked[pkg] && seconds < cached {
-				continue
+				seconds = math.Max(seconds, math.Round(cached*chunkDecay*1000)/1000)
 			}
 			merged[pkg][test] = seconds
 			updated++

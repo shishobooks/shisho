@@ -320,3 +320,17 @@ func TestReleaseCheckFlows_RefusesAnEmptyCheck(t *testing.T) {
 	require.Error(t, err)
 	require.NoError(t, releaseCheckHasFlows(dir, flowSelection{releaseTag: "v0.10.0", everyFlow: true}))
 }
+
+// The harness runs the keyboard warm-up before the flows on CI, where a
+// failure in it would fail the run though no flow failed.
+func TestTheKeyboardWarmUpNeverFails(t *testing.T) {
+	t.Parallel()
+	for _, command := range flowCommands(t, filepath.Join(flowsDir, warmUpFlow)) {
+		name, args := commandName(command)
+		if name == "runFlow" && argument(args, "when") != nil {
+			continue // its commands are checked on their own
+		}
+		optional := argument(args, "optional")
+		assert.True(t, optional != nil && optional.Value == "true", "%s in %s isn't optional", name, warmUpFlow)
+	}
+}

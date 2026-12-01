@@ -211,9 +211,9 @@ func junitChunkXML(pkg string, cases map[string]float64) string {
 // Tests run in a chunk share the runner with less than they do in the
 // whole package, so they time faster. Taken as they are, they'd shrink a
 // package the planner split back under the cap, and it would run whole and
-// slow again the next time, back and forth. A chunk's times only ever raise
-// the history.
-func TestCmdMerge_ChunkTimesNeverLowerTheHistory(t *testing.T) {
+// slow again the next time, back and forth. So a chunk's time lowers a
+// test's by at most chunkDecay a run, and raises it as much as it likes.
+func TestCmdMerge_ChunkTimesLowerTheHistoryOnlySlowly(t *testing.T) {
 	t.Parallel()
 	cache, fresh := t.TempDir(), t.TempDir()
 	writeFiles(t, cache, map[string]string{
@@ -225,9 +225,30 @@ func TestCmdMerge_ChunkTimesNeverLowerTheHistory(t *testing.T) {
 
 	merge(t, cache, fresh)
 
-	want := History{"pkg/migrations": {"TestSlower": 40, "TestFaster": 9, "TestNew": 3}}
+	want := History{"pkg/migrations": {"TestSlower": 36, "TestFaster": 9, "TestNew": 3}}
 	if got := readHistory(t, cache); !reflect.DeepEqual(got, want) {
 		t.Fatalf("history after merge:\n got=%v\nwant=%v", got, want)
+	}
+}
+
+// One slow run doesn't stick to a package that stays split: run after run
+// of faster chunks bring its time down to them.
+func TestCmdMerge_ChunkTimesWearDownAnOldSlowTime(t *testing.T) {
+	t.Parallel()
+	cache, fresh := t.TempDir(), t.TempDir()
+	writeFiles(t, cache, map[string]string{
+		historyFile: junitXML("pkg/worker", map[string]float64{"TestA": 100}),
+	})
+	writeFiles(t, fresh, map[string]string{
+		"junit-0-2.xml": junitChunkXML("pkg/worker", map[string]float64{"TestA": 10}),
+	})
+
+	for range 30 {
+		merge(t, cache, fresh)
+	}
+
+	if got := readHistory(t, cache)["pkg/worker"]["TestA"]; got != 10 {
+		t.Fatalf("TestA after 30 runs = %v, want the chunks' 10", got)
 	}
 }
 
