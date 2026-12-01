@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   clearLeadingBreaks,
+  gapSize,
   Paginator,
 } from "@/libraries/foliate/paginator.js";
 
@@ -86,5 +87,21 @@ describe("the paginator's leading-break patch", () => {
     );
     clearLeadingBreaks(doc);
     expect(breakBefore(doc.querySelector(".chapter"))).toBe("page");
+  });
+});
+
+// The readers set their margins in pixels (readerLayout in
+// app/libraries/readerSettings.ts), which upstream's paginator would read as
+// a percentage: 32px would be a margin of a third of the page.
+describe("the paginator's pixel gap patch", () => {
+  it("takes a gap in pixels as it is, whatever the page's size", () => {
+    expect(gapSize("32px", 400)).toBe(32);
+    expect(gapSize("32px", 1400)).toBe(32);
+  });
+
+  it("still takes a percentage of the page", () => {
+    // Upstream widens the gap between columns to match the outer margin,
+    // which is a share of a larger box.
+    expect(gapSize("7%", 1000)).toBeCloseTo((0.07 / 0.93) * 1000);
   });
 });

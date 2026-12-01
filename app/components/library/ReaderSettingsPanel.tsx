@@ -103,6 +103,7 @@ function NumberSetting({
   format,
   ends,
   onChange,
+  disabledReason,
 }: {
   setting: NumericSetting;
   label: string;
@@ -111,7 +112,10 @@ function NumberSetting({
   // Words for the slider's two ends, which say what the number means.
   ends?: [string, string];
   onChange: (value: number) => void;
+  // Disables the setting and says why, next to its label.
+  disabledReason?: string;
 }) {
+  const disabled = disabledReason !== undefined;
   const { min, max, step } = NUMERIC_SETTINGS[setting];
   const [draft, setDraft] = useState(value);
   useEffect(() => {
@@ -132,7 +136,14 @@ function NumberSetting({
   return (
     <div>
       <div className="flex items-baseline justify-between">
-        <p className="text-sm font-medium">{label}</p>
+        <p className="text-sm font-medium">
+          {label}
+          {disabledReason && (
+            <span className="ml-2 text-xs font-normal text-muted-foreground">
+              {disabledReason}
+            </span>
+          )}
+        </p>
         {/* Announces a step from the buttons, which leave focus on the
             button rather than the slider. */}
         <span
@@ -145,7 +156,7 @@ function NumberSetting({
       <div className="flex items-center gap-2 mt-1">
         <Button
           aria-label={`Decrease ${name}`}
-          disabled={value <= min}
+          disabled={disabled || value <= min}
           onClick={() => stepTo(-1)}
           ref={decreaseRef}
           size="icon-sm"
@@ -154,6 +165,7 @@ function NumberSetting({
           <Minus className="h-4 w-4" />
         </Button>
         <Slider
+          disabled={disabled}
           max={max}
           min={min}
           onValueChange={([next]) => setDraft(next)}
@@ -165,7 +177,7 @@ function NumberSetting({
         />
         <Button
           aria-label={`Increase ${name}`}
-          disabled={value >= max}
+          disabled={disabled || value >= max}
           onClick={() => stepTo(1)}
           ref={increaseRef}
           size="icon-sm"
@@ -360,11 +372,22 @@ export default function ReaderSettingsPanel({
       />
       <NumberSetting
         ends={["Narrow", "Wide"]}
-        format={(margins) => `${margins}%`}
-        label="Margins"
-        onChange={(margins) => onChange({ margins })}
-        setting="margins"
-        value={settings.margins}
+        format={(margin) => `${margin} px`}
+        label="Horizontal margins"
+        onChange={(horizontalMargin) => onChange({ horizontalMargin })}
+        setting="horizontalMargin"
+        value={settings.horizontalMargin}
+      />
+      <NumberSetting
+        disabledReason={
+          settings.layout === "scrolled" ? "Only for Paginated" : undefined
+        }
+        ends={["Narrow", "Wide"]}
+        format={(margin) => `${margin} px`}
+        label="Vertical margins"
+        onChange={(verticalMargin) => onChange({ verticalMargin })}
+        setting="verticalMargin"
+        value={settings.verticalMargin}
       />
       <div className="flex items-center justify-between">
         <Label htmlFor="reader-justify">Justify text</Label>

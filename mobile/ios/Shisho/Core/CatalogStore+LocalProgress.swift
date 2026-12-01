@@ -5,6 +5,8 @@ extension CatalogStore {
     /// lists show, kept by triggers on local_positions. The player saves its
     /// place every few seconds; a list that reads local_progress instead of
     /// local_positions runs again only when the percent it shows changes.
+    /// A File's row goes while another device's newer place is where it
+    /// opens (`dropOutdatedProgress`), and comes back when it's read here.
     static func createLocalProgress(_ db: Database) throws {
         try db.create(table: "local_progress") { t in
             t.primaryKey("file_id", .integer)

@@ -126,7 +126,7 @@ struct BookDetailView: View {
 
     private var hero: some View {
         VStack(spacing: 0) {
-            CoverView(book: summary, width: sizeClass == .regular ? 260 : 200, shadow: .large) { image in
+            CoverView(book: summary, width: sizeClass == .regular ? 260 : 200, alone: true, shadow: .large) { image in
                 let average = await CoverTint.average(of: image)
                 // A cover replaced meanwhile has its own tint coming.
                 guard !Task.isCancelled else { return }

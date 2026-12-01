@@ -242,6 +242,23 @@ extension CatalogStore {
                              place.seconds, place.cfi, place.page, place.percentage])
     }
 
+    /// Another device's place, newer than the one this device last moved
+    /// from, is where the File opens when nothing here is waiting to be sent
+    /// or offered instead (`PlaceRules`). This device's place then stops
+    /// being the one covers and lists show, so they show the server's, as
+    /// the Book page's cards do; reading here again shows this device's.
+    static func dropOutdatedProgress(_ position: Shishoapp.FeedReadingPosition, ownDeviceID: String, in db: Database) throws {
+        guard !ownDeviceID.isEmpty, position.deviceId != ownDeviceID,
+              let occurredAt = timestamp(position.occurredAt),
+              try !hasPendingMoves(db, fileID: position.fileId)
+        else { return }
+        try db.execute(sql: """
+            DELETE FROM local_progress WHERE file_id = ? AND EXISTS (
+                SELECT 1 FROM local_positions
+                WHERE file_id = ? AND offer_seconds IS NULL AND ? > COALESCE(base_occurred_at, 0))
+            """, arguments: [position.fileId, position.fileId, occurredAt])
+    }
+
     /// The user went to the offered place, or chose to stay. Either way the
     /// server's place now is one they've seen, so it isn't offered or gone
     /// to again until another device moves.

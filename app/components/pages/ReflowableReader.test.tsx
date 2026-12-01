@@ -103,7 +103,20 @@ beforeAll(() => {
           },
           page: mockPage,
           setStyles: vi.fn(),
-          setAttribute: vi.fn(),
+          // Remembers what's set, as the element does, so the reader can
+          // tell a changed attribute from one it sets again.
+          attributes: new Map<string, string>(),
+          setAttribute: vi.fn(function (
+            this: { attributes: Map<string, string> },
+            name: string,
+            value: string,
+          ) {
+            this.attributes.set(name, value);
+          }),
+          getAttribute(name: string) {
+            return this.attributes.get(name) ?? null;
+          },
+          render: vi.fn(),
           focusView: vi.fn(),
         };
         lastLocation = { cfi: "epubcfi(/6/2!/4/2)", fraction: 0 };
@@ -1500,14 +1513,19 @@ describe("ReflowableReader", () => {
     expect(
       await screen.findByRole("slider", { name: "Font size" }),
     ).toHaveAttribute("aria-valuetext", "16 px");
-    expect(screen.getByRole("slider", { name: "Margins" })).toHaveAttribute(
-      "aria-valuetext",
-      "7%",
-    );
+    expect(
+      screen.getByRole("slider", { name: "Horizontal margins" }),
+    ).toHaveAttribute("aria-valuetext", "32 px");
+    expect(
+      screen.getByRole("slider", { name: "Vertical margins" }),
+    ).toHaveAttribute("aria-valuetext", "48 px");
   });
 
   it("keeps focus in the settings when a step reaches the end of its range", async () => {
-    localStorage.setItem(READER_SETTINGS_KEY, JSON.stringify({ margins: 14 }));
+    localStorage.setItem(
+      READER_SETTINGS_KEY,
+      JSON.stringify({ horizontalMargin: 116 }),
+    );
     vi.mocked(useUserSettings).mockReturnValue({
       data: { viewer_hide_chrome: false },
       isLoading: false,
@@ -1523,7 +1541,7 @@ describe("ReflowableReader", () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     await user.click(screen.getByRole("button", { name: "Settings" }));
     const increase = await screen.findByRole("button", {
-      name: "Increase margins",
+      name: "Increase horizontal margins",
     });
 
     act(() => increase.focus());
@@ -1532,7 +1550,7 @@ describe("ReflowableReader", () => {
     // The button it pressed is now disabled, so focus moves to the other.
     expect(increase).toBeDisabled();
     expect(
-      screen.getByRole("button", { name: "Decrease margins" }),
+      screen.getByRole("button", { name: "Decrease horizontal margins" }),
     ).toHaveFocus();
   });
 
@@ -1974,6 +1992,7 @@ describe("ReflowableReader display settings", () => {
   type MockRenderer = {
     setStyles: ReturnType<typeof vi.fn>;
     setAttribute: ReturnType<typeof vi.fn>;
+    render: ReturnType<typeof vi.fn>;
   };
 
   beforeEach(() => {
@@ -2071,12 +2090,24 @@ describe("ReflowableReader display settings", () => {
       (r) => expect(css(r)).toContain("line-height: 1.55 !important"),
     ],
     [
-      "margins",
+      "horizontal margins",
       async (user) => {
-        act(() => screen.getByRole("slider", { name: "Margins" }).focus());
+        act(() =>
+          screen.getByRole("slider", { name: "Horizontal margins" }).focus(),
+        );
         await user.keyboard("{End}");
       },
-      (r) => expect(attribute(r, "gap")).toBe("15%"),
+      (r) => expect(attribute(r, "gap")).toBe("120px"),
+    ],
+    [
+      "vertical margins",
+      async (user) => {
+        act(() =>
+          screen.getByRole("slider", { name: "Vertical margins" }).focus(),
+        );
+        await user.keyboard("{Home}");
+      },
+      (r) => expect(attribute(r, "margin")).toBe("0px"),
     ],
     [
       "justification",
@@ -2108,6 +2139,40 @@ describe("ReflowableReader display settings", () => {
 
     const reopened = await openBook();
     check(reopened.renderer);
+  });
+
+  // foliate only restyles itself for a new gap. A paginated page notices
+  // as its frame changes size, but a scrolled one keeps its size, so a
+  // margin change has to lay the section out again itself.
+  it("lays a scrolled book out again when its margins change", async () => {
+    const { renderer } = await openBook();
+    const user = await openSettings();
+    await pick("Scrolled")(user);
+    renderer.render.mockClear();
+
+    await pick("Increase horizontal margins")(user);
+
+    expect(attribute(renderer, "gap")).toBe("36px");
+    expect(renderer.render).toHaveBeenCalled();
+  });
+
+  // A scrolled book runs from edge to edge, with no band above and below.
+  it("turns off the vertical margins in Scrolled", async () => {
+    await openBook();
+    const user = await openSettings();
+    const slider = () =>
+      screen.getByRole("slider", { name: "Vertical margins" });
+    expect(slider()).not.toHaveAttribute("data-disabled");
+
+    await pick("Scrolled")(user);
+
+    expect(slider()).toHaveAttribute("data-disabled");
+    expect(
+      screen.getByRole("button", { name: "Increase vertical margins" }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Decrease vertical margins" }),
+    ).toBeDisabled();
   });
 
   it("keeps a section's own centered text out of justification", async () => {
@@ -2163,7 +2228,8 @@ describe("ReflowableReader display settings", () => {
     await pick("Scrolled")(user);
 
     expect(within(pages).getByRole("button", { name: "One" })).toBeDisabled();
-    expect(screen.getByText("Only for Paginated")).toBeInTheDocument();
+    // Pages, and the vertical margins.
+    expect(screen.getAllByText("Only for Paginated")).toHaveLength(2);
   });
 
   it("says when Auto shows two pages", async () => {

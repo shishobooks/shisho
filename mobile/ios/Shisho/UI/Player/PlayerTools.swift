@@ -298,7 +298,7 @@ struct PlayerListSheet: View {
         } message: {
             Text("Leave it empty to remove the note.")
         }
-        .presentationDetents([.medium, .large])
+        .sheetDetents([.medium, .large])
         .presentationDragIndicator(.visible)
     }
 

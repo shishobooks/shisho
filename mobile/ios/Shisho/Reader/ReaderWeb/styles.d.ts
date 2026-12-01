@@ -15,7 +15,8 @@ export interface PageStyleSettings {
   size: number;
   forceFontSize: boolean;
   lineSpacing: number;
-  margins: number;
+  horizontalMargin: number;
+  verticalMargin: number;
   justify: boolean;
   font: {
     family: string;
@@ -31,6 +32,7 @@ export declare const bookCSS: (s: PageStyleSettings) => string;
 export declare const bookLayout: (s: PageStyleSettings) => {
   flow: string;
   gap: string;
+  margin: string;
   maxColumnCount: string;
 };
 export declare const recordBookAlignment: (doc: Document) => void;

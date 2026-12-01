@@ -383,6 +383,7 @@ final class CatalogStore: Sendable {
             } else if let position = entry.readingPosition {
                 try CatalogStore.upsert(position, generation: generation, in: db)
                 try CatalogStore.keepOffer(position, ownDeviceID: ownDeviceID, in: db)
+                try CatalogStore.dropOutdatedProgress(position, ownDeviceID: ownDeviceID, in: db)
             }
         case .readThrough:
             touched.reading = true

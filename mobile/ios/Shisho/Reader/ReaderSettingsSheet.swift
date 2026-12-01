@@ -8,18 +8,23 @@ struct ReaderSettingsSheet: View {
     @Binding var settings: ReaderSettings
     let done: () -> Void
     private let fonts = ImportedFontStore.shared
+    /// In an iPad's popover, set a little closer, so every setting fits a
+    /// 13-inch iPad held sideways.
+    @Environment(\.popoverFit) private var popover
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
+            FittingScrollView {
+                VStack(alignment: .leading, spacing: popover == nil ? 22 : 16) {
                     fontRow
                     NumberSetting(setting: .size, value: $settings.size)
                     SettingToggle(title: "Force font size",
                                   description: "For books that set their own text sizes and ignore the font size.",
                                   isOn: $settings.forceFontSize, identifier: "reader.forceFontSize")
                     NumberSetting(setting: .lineSpacing, value: $settings.lineSpacing)
-                    NumberSetting(setting: .margins, value: $settings.margins)
+                    NumberSetting(setting: .horizontalMargin, value: $settings.horizontalMargin)
+                    NumberSetting(setting: .verticalMargin, value: $settings.verticalMargin,
+                                  disabledReason: settings.applies(.verticalMargin) ? nil : "Only for Paginated")
                     SettingToggle(title: "Justify text", isOn: $settings.justify, identifier: "reader.justify")
                     ChoiceSet(title: "Theme", options: ReaderSettings.ThemeChoice.allCases, selection: $settings.themeChoice,
                               label: \.label, identifier: "reader.theme")
@@ -31,8 +36,8 @@ struct ReaderSettingsSheet: View {
                               hint: "Auto shows two pages side by side when the reader is wider than it is tall and has room for both.")
                 }
                 .padding(.horizontal, 20)
-                .padding(.top, 8)
-                .padding(.bottom, 24)
+                .padding(.top, popover == nil ? 8 : 4)
+                .padding(.bottom, popover == nil ? 24 : 16)
                 .frame(maxWidth: 560, alignment: .leading)
                 .frame(maxWidth: .infinity)
             }
@@ -95,6 +100,8 @@ private struct FontListRoute: Hashable {}
 private struct NumberSetting: View {
     let setting: ReaderSettings.Numeric
     @Binding var value: Double
+    /// Disables the setting and says why, beside its name.
+    var disabledReason: LocalizedStringResource?
     /// The slider's value while it's dragged.
     @State private var draft: Double?
 
@@ -102,10 +109,15 @@ private struct NumberSetting: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            HStack(alignment: .firstTextBaseline) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(setting.label)
                     .font(.geist(.subheadline, weight: .medium))
-                Spacer(minLength: 8)
+                if let disabledReason {
+                    Text(disabledReason)
+                        .font(.geist(.caption))
+                        .foregroundStyle(Theme.mutedForeground)
+                }
+                Spacer(minLength: 0)
                 Text(setting.text(shown))
                     .font(.geist(.subheadline))
                     .monospacedDigit()
@@ -126,6 +138,8 @@ private struct NumberSetting: View {
                 .tint(Theme.primary)
                 .accessibilityLabel(Text(setting.label))
                 .accessibilityValue(Text(setting.text(shown)))
+                // The reason it's off, which the hidden label row shows.
+                .accessibilityHint(disabledReason.map { Text($0) } ?? Text(verbatim: ""))
                 // VoiceOver's swipes move one step and apply at once.
                 .accessibilityAdjustableAction { direction in
                     switch direction {
@@ -137,6 +151,8 @@ private struct NumberSetting: View {
                 .accessibilityIdentifier("reader.\(setting.identifier).slider")
                 step(1)
             }
+            .disabled(disabledReason != nil)
+            .opacity(disabledReason != nil ? 0.5 : 1)
             if let ends = setting.ends {
                 HStack {
                     Text(ends.0)

@@ -1068,13 +1068,18 @@ export default function ReflowableReader({
     const layout = readerLayout(pageSettings);
     // Setting an attribute lays the book out again even when it's unchanged.
     const set = (name: string, value: string) => {
-      if (renderer.getAttribute?.(name) !== value) {
-        renderer.setAttribute?.(name, value);
-      }
+      if (renderer.getAttribute?.(name) === value) return false;
+      renderer.setAttribute?.(name, value);
+      return true;
     };
-    set("gap", layout.gap);
-    set("flow", layout.flow);
-    set("max-column-count", layout.maxColumnCount);
+    const gap = set("gap", layout.gap);
+    const band = set("margin", layout.margin);
+    const flow = set("flow", layout.flow);
+    const columns = set("max-column-count", layout.maxColumnCount);
+    // foliate only restyles itself for these. A paginated page notices as
+    // its frame changes size, but a scrolled one keeps its size, so the
+    // section is laid out again here; a new flow renders itself.
+    if ((gap || band || columns) && !flow) renderer.render?.();
 
     // A section already on screen lays out before a newly chosen font
     // arrives, and Firefox doesn't notice the text change size (see

@@ -37,10 +37,13 @@ export const NUMERIC_SETTINGS = {
   size: { min: 10, max: 40, step: 0.5 },
   // A multiple of the font size.
   lineSpacing: { min: 1, max: 2.5, step: 0.05 },
-  // The space on each side of the text, as a percent of the page's width.
-  // At least 1: foliate leaves the same space between the two columns of a
-  // spread, which would otherwise run together.
-  margins: { min: 1, max: 15, step: 1 },
+  // The space on each side of the text, in CSS pixels, so it's the same on
+  // any screen. At least 8: foliate leaves the same space between the two
+  // columns of a spread, which would otherwise run together.
+  horizontalMargin: { min: 8, max: 120, step: 4 },
+  // The space above and below the text, in CSS pixels. Only paginated
+  // books have it: a scrolled book runs from edge to edge.
+  verticalMargin: { min: 0, max: 120, step: 4 },
 } as const;
 export type NumericSetting = keyof typeof NUMERIC_SETTINGS;
 
@@ -69,7 +72,8 @@ export interface ReaderSettings {
   // Sets body text at `size` even where the book sets its own sizes.
   forceFontSize: boolean;
   lineSpacing: number;
-  margins: number;
+  horizontalMargin: number;
+  verticalMargin: number;
   justify: boolean;
   theme: ReaderTheme;
   layout: ReaderLayout;
@@ -81,7 +85,11 @@ export const DEFAULT_READER_SETTINGS: ReaderSettings = {
   size: BROWSER_FONT_SIZE,
   forceFontSize: false,
   lineSpacing: 1.45,
-  margins: 7,
+  horizontalMargin: 32,
+  // foliate's own band above and below the text, which the search panel's
+  // single row fits inside, so it never covers the first line. The Shisho
+  // app starts smaller (ReaderSettings.swift): nothing hangs over its page.
+  verticalMargin: 48,
   justify: true,
   theme: "system",
   layout: "paginated",
@@ -191,7 +199,10 @@ export const readerSettingsFrom = (
     size: validNumber("size", stored.size),
     forceFontSize: validBoolean(stored.forceFontSize, d.forceFontSize),
     lineSpacing: validNumber("lineSpacing", stored.lineSpacing),
-    margins: validNumber("margins", stored.margins),
+    // Earlier versions kept `margins`, a percentage of the page's width,
+    // which has no size in pixels, so it's left behind.
+    horizontalMargin: validNumber("horizontalMargin", stored.horizontalMargin),
+    verticalMargin: validNumber("verticalMargin", stored.verticalMargin),
     justify: validBoolean(stored.justify, d.justify),
     theme: oneOf(READER_THEMES, stored.theme, d.theme),
     layout: oneOf(READER_LAYOUTS, stored.layout, d.layout),
@@ -359,10 +370,13 @@ export const recordBookAlignment = (doc: Document) => {
 
 // The attributes set on foliate's renderer. foliate leaves its whole gap on
 // each side of the text, half outside the frame and half as padding inside
-// it, and the same gap between two columns.
+// it, and the same gap between two columns; its margin is the band above and
+// below. A gap in pixels is a Shisho patch (`gapSize` in
+// app/libraries/foliate/paginator.js).
 export const readerLayout = (settings: ReaderSettings) => ({
   flow: settings.layout,
-  gap: `${settings.margins}%`,
+  gap: `${settings.horizontalMargin}px`,
+  margin: `${settings.verticalMargin}px`,
   maxColumnCount: settings.pages === "one" ? "1" : "2",
 });
 

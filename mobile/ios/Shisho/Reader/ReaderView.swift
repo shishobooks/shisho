@@ -108,24 +108,8 @@ struct ReaderView: View {
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
             model.memoryWarning()
         }
-        .sheet(isPresented: $showingContents) {
-            ContentsSheet(entries: model.contents, currentID: model.currentEntry?.id) { entry in
-                showingContents = false
-                model.go(to: entry)
-            }
-            .presentationDetents([.medium, .large])
-            .presentationDragIndicator(.visible)
-            .presentationBackground(Theme.background)
-            .tint(Theme.primary)
-        }
-        .sheet(isPresented: $showingSettings) {
-            // Half height first, so the page shows each change beside it.
-            ReaderSettingsSheet(settings: Bindable(model).settings) { showingSettings = false }
-                .presentationDetents([.medium, .large])
-                .presentationDragIndicator(.visible)
-                .presentationBackground(Theme.background)
-                .presentationContentInteraction(.scrolls)
-        }
+        .sheetOnPhone(isPresented: $showingContents) { contentsPanel }
+        .sheetOnPhone(isPresented: $showingSettings) { settingsPanel }
         .sheet(isPresented: $showingSearch) {
             // Leaving the sheet for a result hides the controls, as a
             // contents jump does; stepping from the find bar leaves them as
@@ -248,6 +232,7 @@ struct ReaderView: View {
                 .accessibilityLabel(Text("Contents"))
                 .accessibilityShowsLargeContentViewer()
                 .accessibilityIdentifier("reader.contents")
+                .popoverSource(isPresented: $showingContents, height: 640) { contentsPanel }
             }
             Button { showingSettings = true } label: {
                 Icon(.settings, size: 20)
@@ -257,8 +242,30 @@ struct ReaderView: View {
             .accessibilityLabel(Text("Settings"))
             .accessibilityShowsLargeContentViewer()
             .accessibilityIdentifier("reader.settings")
+            .popoverSource(isPresented: $showingSettings, height: 980) { settingsPanel }
         }
         .foregroundStyle(Theme.foreground)
+    }
+
+    private var contentsPanel: some View {
+        ContentsSheet(entries: model.contents, currentID: model.currentEntry?.id) { entry in
+            showingContents = false
+            model.go(to: entry)
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+        .presentationBackground(Theme.background)
+        .tint(Theme.primary)
+    }
+
+    private var settingsPanel: some View {
+        // Half height first on a phone, so the page shows each change
+        // beside it, as the popover leaves it in view on an iPad.
+        ReaderSettingsSheet(settings: Bindable(model).settings) { showingSettings = false }
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+            .presentationBackground(Theme.background)
+            .presentationContentInteraction(.scrolls)
     }
 }
 
@@ -771,7 +778,7 @@ struct ContentsSheet: View {
         VStack(spacing: 0) {
             header
             ScrollViewReader { scroller in
-                ScrollView {
+                FittingScrollView {
                     LazyVStack(spacing: 0) {
                         ForEach(entries) { entry in
                             if entry.id != entries.first?.id {

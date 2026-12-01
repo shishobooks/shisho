@@ -520,7 +520,7 @@ struct AddToListSheet: View {
                 }
             }
         }
-        .presentationDetents([.medium, .large])
+        .sheetDetents([.medium, .large])
         .presentationDragIndicator(.visible)
         .observing(model.session?.store, id: bookID, into: $choices) { [bookID] db in
             try CatalogStore.listChoices(db, bookID: bookID)

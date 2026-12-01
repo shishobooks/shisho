@@ -114,7 +114,10 @@ name: Reading Stats count offline listening once, and a cleared place syncs
     element:
       id: "file\\.open\\..*"
     direction: DOWN
-    timeout: 30000
+    # In the middle, clear of the offline notice and the tab bar, where a
+    # tap on a row low on the screen lands instead.
+    centerElement: true
+    timeout: 45000
 - tapOn:
     id: "file\\.open\\..*"
 - tapOn:

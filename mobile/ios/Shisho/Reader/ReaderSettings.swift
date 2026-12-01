@@ -39,16 +39,20 @@ struct ReaderSettings: Codable, Equatable, Sendable {
         case size
         /// A multiple of the font size.
         case lineSpacing
-        /// The space on each side of the text, as a percent of the page's
-        /// width. At least 1: foliate leaves the same space between the two
-        /// pages of a spread, which would otherwise run together.
-        case margins
+        /// The space on each side of the text, in points, so it's the same on
+        /// any screen. At least 8: foliate leaves the same space between the
+        /// two pages of a spread, which would otherwise run together.
+        case horizontalMargin
+        /// The space above and below the text, in points. Only paginated
+        /// books have it: a scrolled book runs from edge to edge.
+        case verticalMargin
 
         var range: ClosedRange<Double> {
             switch self {
             case .size: 10...40
             case .lineSpacing: 1...2.5
-            case .margins: 1...15
+            case .horizontalMargin: 8...120
+            case .verticalMargin: 0...120
             }
         }
 
@@ -56,7 +60,7 @@ struct ReaderSettings: Codable, Equatable, Sendable {
             switch self {
             case .size: 0.5
             case .lineSpacing: 0.05
-            case .margins: 1
+            case .horizontalMargin, .verticalMargin: 4
             }
         }
 
@@ -77,7 +81,7 @@ struct ReaderSettings: Codable, Equatable, Sendable {
             switch self {
             case .size: "\(value.formatted(.number.precision(.fractionLength(0...1)))) px"
             case .lineSpacing: value.formatted(.number.precision(.fractionLength(2)))
-            case .margins: "\(Int(value.rounded()))%"
+            case .horizontalMargin, .verticalMargin: "\(Int(value.rounded())) px"
             }
         }
 
@@ -85,7 +89,11 @@ struct ReaderSettings: Codable, Equatable, Sendable {
             switch self {
             case .size: 16
             case .lineSpacing: 1.45
-            case .margins: 7
+            case .horizontalMargin: 32
+            // The web's is 48, room for its search panel, which hangs over
+            // the page. Nothing hangs over the app's, and its readout has
+            // room under the page, so the band is a little air.
+            case .verticalMargin: 16
             }
         }
 
@@ -93,7 +101,8 @@ struct ReaderSettings: Codable, Equatable, Sendable {
             switch self {
             case .size: .size
             case .lineSpacing: .lineSpacing
-            case .margins: .margins
+            case .horizontalMargin: .horizontalMargin
+            case .verticalMargin: .verticalMargin
             }
         }
     }
@@ -103,7 +112,8 @@ struct ReaderSettings: Codable, Equatable, Sendable {
     /// Sets body text at size even where the book sets its own sizes.
     var forceFontSize = false
     var lineSpacing = Numeric.lineSpacing.defaultValue
-    var margins = Numeric.margins.defaultValue
+    var horizontalMargin = Numeric.horizontalMargin.defaultValue
+    var verticalMargin = Numeric.verticalMargin.defaultValue
     var justify = true
     var themeChoice = ThemeChoice.system
     var layout = Layout.paginated
@@ -122,22 +132,32 @@ struct ReaderSettings: Codable, Equatable, Sendable {
             switch numeric {
             case .size: size
             case .lineSpacing: lineSpacing
-            case .margins: margins
+            case .horizontalMargin: horizontalMargin
+            case .verticalMargin: verticalMargin
             }
         }
         set {
             switch numeric {
             case .size: size = newValue
             case .lineSpacing: lineSpacing = newValue
-            case .margins: margins = newValue
+            case .horizontalMargin: horizontalMargin = newValue
+            case .verticalMargin: verticalMargin = newValue
             }
         }
+    }
+
+    /// Whether a number changes the page in this layout: a scrolled book has
+    /// no band above and below the text for the vertical margins.
+    func applies(_ numeric: Numeric) -> Bool {
+        numeric != .verticalMargin || layout == .paginated
     }
 
     private static let key = "reader.settings"
 
     fileprivate enum CodingKeys: String, CodingKey {
-        case font, size, forceFontSize, lineSpacing, margins, justify, themeChoice, layout, pages
+        // Earlier builds kept `margins`, a percentage of the page's width,
+        // which has no size in points, so it's left behind.
+        case font, size, forceFontSize, lineSpacing, horizontalMargin, verticalMargin, justify, themeChoice, layout, pages
     }
 
     init() {}
@@ -185,7 +205,8 @@ struct ReaderSettings: Codable, Equatable, Sendable {
             "theme": theme.rawValue, "layout": layout.rawValue, "pages": pages.rawValue,
             "fg": colors.fg, "bg": colors.bg, "link": colors.link ?? NSNull(),
             "size": size, "forceFontSize": forceFontSize, "lineSpacing": lineSpacing,
-            "margins": margins, "justify": justify, "font": NSNull(),
+            "horizontalMargin": horizontalMargin, "verticalMargin": verticalMargin,
+            "justify": justify, "font": NSNull(),
         ]
         if let face {
             object["font"] = [
@@ -268,7 +289,8 @@ extension ReaderSettings.Numeric {
         switch self {
         case .size: "Font size"
         case .lineSpacing: "Line spacing"
-        case .margins: "Margins"
+        case .horizontalMargin: "Horizontal margins"
+        case .verticalMargin: "Vertical margins"
         }
     }
 
@@ -277,7 +299,7 @@ extension ReaderSettings.Numeric {
         switch self {
         case .size: nil
         case .lineSpacing: ("Compact", "Relaxed")
-        case .margins: ("Narrow", "Wide")
+        case .horizontalMargin, .verticalMargin: ("Narrow", "Wide")
         }
     }
 
@@ -285,7 +307,8 @@ extension ReaderSettings.Numeric {
         switch self {
         case .size: "Decrease font size"
         case .lineSpacing: "Decrease line spacing"
-        case .margins: "Decrease margins"
+        case .horizontalMargin: "Decrease horizontal margins"
+        case .verticalMargin: "Decrease vertical margins"
         }
     }
 
@@ -293,7 +316,8 @@ extension ReaderSettings.Numeric {
         switch self {
         case .size: "Increase font size"
         case .lineSpacing: "Increase line spacing"
-        case .margins: "Increase margins"
+        case .horizontalMargin: "Increase horizontal margins"
+        case .verticalMargin: "Increase vertical margins"
         }
     }
 
@@ -302,7 +326,8 @@ extension ReaderSettings.Numeric {
         switch self {
         case .size: "size"
         case .lineSpacing: "lineSpacing"
-        case .margins: "margins"
+        case .horizontalMargin: "horizontalMargin"
+        case .verticalMargin: "verticalMargin"
         }
     }
 }

@@ -61,22 +61,8 @@ struct PageReaderView: View {
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
             model.memoryWarning()
         }
-        .sheet(isPresented: $showingContents) {
-            ContentsSheet(entries: model.contents, currentID: model.currentEntry?.id) { entry in
-                showingContents = false
-                model.go(to: entry)
-            }
-            .presentationDetents([.medium, .large])
-            .presentationDragIndicator(.visible)
-            .presentationBackground(Theme.background)
-            .tint(Theme.primary)
-        }
-        .sheet(isPresented: $showingSettings) {
-            PageReaderSettingsSheet(model: model) { showingSettings = false }
-                .presentationDetents([.medium, .large])
-                .presentationDragIndicator(.visible)
-                .presentationBackground(Theme.background)
-        }
+        .sheetOnPhone(isPresented: $showingContents) { contentsPanel }
+        .sheetOnPhone(isPresented: $showingSettings) { settingsPanel }
     }
 
     private var status: some View {
@@ -111,6 +97,7 @@ struct PageReaderView: View {
                 .accessibilityLabel(Text("Contents"))
                 .accessibilityShowsLargeContentViewer()
                 .accessibilityIdentifier("reader.contents")
+                .popoverSource(isPresented: $showingContents, height: 640) { contentsPanel }
             }
             Button { showingSettings = true } label: {
                 Icon(.settings, size: 20)
@@ -120,8 +107,27 @@ struct PageReaderView: View {
             .accessibilityLabel(Text("Settings"))
             .accessibilityShowsLargeContentViewer()
             .accessibilityIdentifier("reader.settings")
+            .popoverSource(isPresented: $showingSettings, height: 400) { settingsPanel }
         }
         .foregroundStyle(Theme.foreground)
+    }
+
+    private var contentsPanel: some View {
+        ContentsSheet(entries: model.contents, currentID: model.currentEntry?.id) { entry in
+            showingContents = false
+            model.go(to: entry)
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+        .presentationBackground(Theme.background)
+        .tint(Theme.primary)
+    }
+
+    private var settingsPanel: some View {
+        PageReaderSettingsSheet(model: model) { showingSettings = false }
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+            .presentationBackground(Theme.background)
     }
 
 }
@@ -360,7 +366,7 @@ private struct PageReaderSettingsSheet: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
+            FittingScrollView {
                 VStack(alignment: .leading, spacing: 22) {
                     ChoiceSet(title: "Flow", options: PageFlow.allCases,
                               selection: Binding(get: { model.flow }, set: { model.choose($0) }), label: \.label,
