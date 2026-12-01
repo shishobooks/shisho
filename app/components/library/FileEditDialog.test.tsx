@@ -1,9 +1,16 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { toast } from "sonner";
 import {
   afterAll,
+  afterEach,
   beforeAll,
   beforeEach,
   describe,
@@ -50,6 +57,7 @@ beforeAll(() => {
 // Mock the mutation hooks
 const mockUpdateFile = vi.fn();
 const mockUploadFileCover = vi.fn();
+const mockSetFileCoverFromURL = vi.fn();
 const mockSetFileCoverPage = vi.fn();
 const mockSetFileReview = vi.fn();
 
@@ -62,10 +70,19 @@ vi.mock("@/hooks/queries/books", () => ({
     mutateAsync: mockUploadFileCover,
     isPending: false,
   }),
+  useSetFileCoverFromURL: () => ({
+    mutateAsync: mockSetFileCoverFromURL,
+    isPending: false,
+  }),
   useSetFileCoverPage: () => ({
     mutateAsync: mockSetFileCoverPage,
     isPending: false,
   }),
+}));
+
+const mockFetchCoverInBrowser = vi.fn();
+vi.mock("@/utils/coverLink", () => ({
+  fetchCoverInBrowser: (link: string) => mockFetchCoverInBrowser(link),
 }));
 
 // LanguageCombobox reads the role's Libraries Read permission.
@@ -292,12 +309,16 @@ describe("FileEditDialog", () => {
   beforeEach(() => {
     mockUpdateFile.mockClear();
     mockUploadFileCover.mockClear();
+    mockSetFileCoverFromURL.mockReset();
+    mockFetchCoverInBrowser.mockReset();
+    mockFetchCoverInBrowser.mockResolvedValue(null);
     mockSetFileCoverPage.mockClear();
     mockSetFileReview.mockClear();
     mockUpdateFile.mockResolvedValue({});
     mockSetFileReview.mockResolvedValue({});
     mockSetFileCoverPage.mockResolvedValue({});
     mockUploadFileCover.mockResolvedValue({});
+    mockSetFileCoverFromURL.mockResolvedValue({});
   });
 
   describe("cover preview URL", () => {
@@ -1023,6 +1044,478 @@ describe("FileEditDialog", () => {
       });
     });
   });
+  describe("cover from a URL", () => {
+    const epubFile = {
+      ...mockFile,
+      filepath: "/test/file.epub",
+      file_type: FileTypeEPUB,
+      cover_page: undefined,
+      page_count: undefined,
+    };
+    const coverLink = "https://images.example.com/covers/123.jpg";
+
+    const openDialogWithURL = async (link: string) => {
+      const user = createUser();
+      const result = renderDialog({ file: epubFile });
+      await waitFor(() => {
+        expect(screen.getByText("Edit File")).toBeInTheDocument();
+      });
+      await user.click(screen.getByRole("button", { name: "From URL" }));
+      await user.type(screen.getByLabelText("Cover image URL"), link);
+      await user.click(screen.getByRole("button", { name: "Use URL" }));
+      return { user, ...result };
+    };
+
+    it("uploads the image the browser fetched", async () => {
+      const fetched = new File(["png"], "cover", { type: "image/png" });
+      mockFetchCoverInBrowser.mockResolvedValue(fetched);
+      const { user } = await openDialogWithURL(coverLink);
+
+      const preview = screen.getByAltText("Pending cover");
+      expect(preview).toHaveAttribute("src", coverLink);
+      expect(preview).toHaveAttribute("referrerpolicy", "no-referrer");
+      expect(screen.getByText("Unsaved changes")).toBeInTheDocument();
+
+      await user.click(screen.getByRole("button", { name: /save changes/i }));
+      await waitFor(() => {
+        expect(mockUploadFileCover).toHaveBeenCalledWith({
+          id: epubFile.id,
+          file: fetched,
+        });
+      });
+      expect(mockFetchCoverInBrowser).toHaveBeenCalledWith(coverLink);
+      expect(mockSetFileCoverFromURL).not.toHaveBeenCalled();
+    });
+
+    it("has the server download the link when the browser can't", async () => {
+      const { user } = await openDialogWithURL(coverLink);
+
+      await user.click(screen.getByRole("button", { name: /save changes/i }));
+      await waitFor(() => {
+        expect(mockSetFileCoverFromURL).toHaveBeenCalledWith({
+          id: epubFile.id,
+          url: coverLink,
+        });
+      });
+      expect(mockFetchCoverInBrowser).toHaveBeenCalledWith(coverLink);
+      expect(mockUploadFileCover).not.toHaveBeenCalled();
+    });
+
+    // Becoming a supplement deletes the cover, so a cover staged before the
+    // switch is dropped rather than given to the supplement.
+    it("drops a staged cover when the file becomes a supplement", async () => {
+      mockFetchCoverInBrowser.mockResolvedValue(
+        new File(["png"], "cover", { type: "image/png" }),
+      );
+      const { user, onOpenChange } = await openDialogWithURL(coverLink);
+
+      await user.click(screen.getByText("Main File").closest("button")!);
+      await user.click(
+        await screen.findByRole("option", { name: /supplement/i }),
+      );
+      // The first Save asks to confirm the downgrade, the second confirms.
+      await user.click(screen.getByRole("button", { name: /save changes/i }));
+      await user.click(screen.getByRole("button", { name: /save changes/i }));
+
+      await waitFor(() => {
+        expect(onOpenChange).toHaveBeenCalledWith(false);
+      });
+      expect(mockUpdateFile).toHaveBeenCalled();
+      expect(mockFetchCoverInBrowser).not.toHaveBeenCalled();
+      expect(mockUploadFileCover).not.toHaveBeenCalled();
+      expect(mockSetFileCoverFromURL).not.toHaveBeenCalled();
+    });
+
+    // Closing the field removes the focused input, so focus goes back to
+    // the button that opened it instead of being lost.
+    it("returns focus to From URL when the field closes", async () => {
+      const { user } = await openDialogWithURL(coverLink);
+      expect(screen.getByRole("button", { name: "From URL" })).toHaveFocus();
+
+      await user.click(screen.getByRole("button", { name: "From URL" }));
+      await user.click(
+        screen.getByRole("button", { name: "Cancel cover URL" }),
+      );
+      expect(screen.getByRole("button", { name: "From URL" })).toHaveFocus();
+    });
+
+    // A URL typed into the field but not confirmed with Use URL is still a
+    // change: Save applies it, as long as it's valid.
+    it("applies a typed URL on save without Use URL", async () => {
+      const user = createUser();
+      renderDialog({ file: epubFile });
+      await waitFor(() => {
+        expect(screen.getByText("Edit File")).toBeInTheDocument();
+      });
+      await user.click(screen.getByRole("button", { name: "From URL" }));
+      await user.type(screen.getByLabelText("Cover image URL"), coverLink);
+
+      await user.click(screen.getByRole("button", { name: /save changes/i }));
+
+      await waitFor(() => {
+        expect(mockSetFileCoverFromURL).toHaveBeenCalledWith({
+          id: epubFile.id,
+          url: coverLink,
+        });
+      });
+    });
+
+    it("keeps the dialog open on save when the typed URL is invalid", async () => {
+      const user = createUser();
+      const { onOpenChange } = renderDialog({ file: epubFile });
+      await waitFor(() => {
+        expect(screen.getByText("Edit File")).toBeInTheDocument();
+      });
+      await user.click(screen.getByRole("button", { name: "From URL" }));
+      await user.type(screen.getByLabelText("Cover image URL"), "nope");
+
+      await user.click(screen.getByRole("button", { name: /save changes/i }));
+
+      expect(
+        screen.getByText("Enter a URL starting with http:// or https://."),
+      ).toBeInTheDocument();
+      expect(mockUpdateFile).not.toHaveBeenCalled();
+      expect(mockFetchCoverInBrowser).not.toHaveBeenCalled();
+      expect(onOpenChange).not.toHaveBeenCalledWith(false);
+    });
+
+    // A cover chosen while a save is under way would be cleared by it.
+    it("disables the cover controls and paste while saving", async () => {
+      let finishFetch: (value: null) => void = () => {};
+      mockFetchCoverInBrowser.mockReturnValue(
+        new Promise<null>((resolve) => (finishFetch = resolve)),
+      );
+      const { user } = await openDialogWithURL(coverLink);
+
+      await user.click(screen.getByRole("button", { name: /save changes/i }));
+
+      expect(
+        screen.getByRole("button", { name: "Replace cover" }),
+      ).toBeDisabled();
+      expect(screen.getByRole("button", { name: "From URL" })).toBeDisabled();
+      const pasted = fireEvent.paste(screen.getByRole("dialog"), {
+        clipboardData: {
+          files: [new File(["png"], "other.png", { type: "image/png" })],
+          getData: () => "",
+          types: ["Files"],
+        },
+      });
+      expect(pasted).toBe(true); // not taken as a cover
+      expect(screen.getByAltText("Pending cover")).toHaveAttribute(
+        "src",
+        coverLink,
+      );
+      finishFetch(null);
+      await waitFor(() => {
+        expect(mockSetFileCoverFromURL).toHaveBeenCalledWith({
+          id: epubFile.id,
+          url: coverLink,
+        });
+      });
+      expect(mockUploadFileCover).not.toHaveBeenCalled();
+    });
+
+    // The latest choice wins: a file picked while a URL sits typed in the
+    // field replaces it, rather than Save sending the URL.
+    it("drops a typed URL when a file is chosen", async () => {
+      vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:chosen");
+      vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+      const user = createUser();
+      renderDialog({ file: epubFile });
+      await waitFor(() => {
+        expect(screen.getByText("Edit File")).toBeInTheDocument();
+      });
+      await user.click(screen.getByRole("button", { name: "From URL" }));
+      await user.type(screen.getByLabelText("Cover image URL"), coverLink);
+
+      const chosen = new File(["png"], "cover.png", { type: "image/png" });
+      await user.upload(
+        document.querySelector('input[type="file"]') as HTMLInputElement,
+        chosen,
+      );
+      expect(
+        screen.queryByLabelText("Cover image URL"),
+      ).not.toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: /save changes/i }));
+
+      await waitFor(() => {
+        expect(mockUploadFileCover).toHaveBeenCalledWith({
+          id: epubFile.id,
+          file: chosen,
+        });
+      });
+      expect(mockFetchCoverInBrowser).not.toHaveBeenCalled();
+      expect(mockSetFileCoverFromURL).not.toHaveBeenCalled();
+    });
+
+    it("refuses a link that is not http or https without staging it", async () => {
+      await openDialogWithURL("ftp://example.com/cover.jpg");
+
+      expect(screen.getByLabelText("Cover image URL")).toHaveAttribute(
+        "aria-invalid",
+        "true",
+      );
+      expect(
+        screen.getByText("Enter a URL starting with http:// or https://."),
+      ).toBeInTheDocument();
+      expect(screen.queryByAltText("Pending cover")).not.toBeInTheDocument();
+    });
+
+    it("replaces a staged URL when a file is chosen afterward", async () => {
+      vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:test-url");
+      vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+      const { user } = await openDialogWithURL(coverLink);
+
+      const input = document.querySelector(
+        'input[type="file"]',
+      ) as HTMLInputElement;
+      await user.upload(
+        input,
+        new File(["png"], "cover.png", { type: "image/png" }),
+      );
+      await user.click(screen.getByRole("button", { name: /save changes/i }));
+
+      await waitFor(() => {
+        expect(mockUploadFileCover).toHaveBeenCalledTimes(1);
+      });
+      expect(mockFetchCoverInBrowser).not.toHaveBeenCalled();
+      expect(mockSetFileCoverFromURL).not.toHaveBeenCalled();
+    });
+
+    it("shows the server's message and stays open when the download is refused", async () => {
+      mockSetFileCoverFromURL.mockRejectedValue(
+        new ShishoAPIError(
+          "This URL points to a private or local network address. Shisho only downloads covers from public addresses.",
+          "validation_error",
+          422,
+        ),
+      );
+      const { user, onOpenChange } = await openDialogWithURL(coverLink);
+
+      await user.click(screen.getByRole("button", { name: /save changes/i }));
+
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        "private or local network address",
+      );
+      expect(onOpenChange).not.toHaveBeenCalledWith(false);
+    });
+
+    it("is not offered for files whose cover is a page", async () => {
+      renderDialog({
+        file: { ...mockFile, file_type: FileTypeCBZ, page_count: 10 },
+      });
+      await waitFor(() => {
+        expect(screen.getByText("Edit File")).toBeInTheDocument();
+      });
+      expect(
+        screen.queryByRole("button", { name: "From URL" }),
+      ).not.toBeInTheDocument();
+    });
+  });
+
+  describe("cover from the clipboard", () => {
+    const epubFile = {
+      ...mockFile,
+      filepath: "/test/file.epub",
+      file_type: FileTypeEPUB,
+      cover_page: undefined,
+      page_count: undefined,
+    };
+
+    beforeEach(() => {
+      vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:pasted");
+      vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    });
+
+    afterEach(() => {
+      Object.defineProperty(window, "isSecureContext", {
+        configurable: true,
+        value: false,
+      });
+    });
+
+    const pasteInto = (target: Element, files: globalThis.File[], text = "") =>
+      fireEvent.paste(target, {
+        clipboardData: {
+          files,
+          getData: () => text,
+          types: [
+            ...(text ? ["text/plain"] : []),
+            ...(files.length ? ["Files"] : []),
+          ],
+        },
+      });
+
+    const openDialog = async (file: object = epubFile) => {
+      const user = createUser();
+      renderDialog({ file });
+      await waitFor(() => {
+        expect(screen.getByText("Edit File")).toBeInTheDocument();
+      });
+      return user;
+    };
+
+    it("stages a pasted image and uploads it on save", async () => {
+      const user = await openDialog();
+      const image = new File(["png"], "image.png", { type: "image/png" });
+
+      pasteInto(screen.getByRole("dialog"), [image]);
+
+      expect(screen.getByAltText("Pending cover")).toHaveAttribute(
+        "src",
+        "blob:pasted",
+      );
+      await user.click(screen.getByRole("button", { name: /save changes/i }));
+      await waitFor(() => {
+        expect(mockUploadFileCover).toHaveBeenCalledWith({
+          id: epubFile.id,
+          file: image,
+        });
+      });
+    });
+
+    // Pasting text into a field must still paste the text.
+    it("leaves a paste of text alone", async () => {
+      await openDialog();
+
+      const event = pasteInto(screen.getByRole("dialog"), [], "Some name");
+
+      expect(event).toBe(true); // not default-prevented
+      expect(screen.queryByAltText("Pending cover")).not.toBeInTheDocument();
+    });
+
+    it("refuses an image in a format covers can't use", async () => {
+      const error = vi.spyOn(toast, "error");
+      await openDialog();
+
+      pasteInto(screen.getByRole("dialog"), [
+        new File(["gif"], "a.gif", { type: "image/gif" }),
+      ]);
+
+      expect(error).toHaveBeenCalledWith("Paste a JPEG, PNG, or WebP image.");
+      expect(screen.queryByAltText("Pending cover")).not.toBeInTheDocument();
+    });
+
+    // Office apps put a picture of the copied text on the clipboard beside
+    // the text; pasting into a field means the text.
+    it("lets a text paste into a field through when the clipboard also has an image", async () => {
+      await openDialog();
+      const name = screen.getByRole("textbox", { name: "Name" });
+
+      const event = pasteInto(
+        name,
+        [new File(["png"], "image.png", { type: "image/png" })],
+        "Copied title",
+      );
+
+      expect(event).toBe(true); // not default-prevented
+      expect(screen.queryByAltText("Pending cover")).not.toBeInTheDocument();
+    });
+
+    it("ignores a pasted image for files whose cover is a page", async () => {
+      await openDialog({ ...mockFile, file_type: FileTypeCBZ, page_count: 10 });
+
+      pasteInto(screen.getByRole("dialog"), [
+        new File(["png"], "a.png", { type: "image/png" }),
+      ]);
+
+      expect(screen.queryByAltText("Pending cover")).not.toBeInTheDocument();
+    });
+
+    it("reads the clipboard with the Paste image button where it can", async () => {
+      const user = createUser();
+      const blob = new Blob(["png"], { type: "image/png" });
+      Object.defineProperty(window, "isSecureContext", {
+        configurable: true,
+        value: true,
+      });
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: {
+          read: vi
+            .fn()
+            .mockResolvedValue([
+              { types: ["image/png"], getType: async () => blob },
+            ]),
+        },
+      });
+      renderDialog({ file: epubFile });
+      await waitFor(() => {
+        expect(screen.getByText("Edit File")).toBeInTheDocument();
+      });
+
+      await user.click(screen.getByRole("button", { name: "Paste image" }));
+
+      expect(await screen.findByAltText("Pending cover")).toHaveAttribute(
+        "src",
+        "blob:pasted",
+      );
+    });
+
+    // A clipboard read can wait on a permission prompt; one that finishes
+    // after Save started is ignored rather than changing the cover mid-save.
+    it("ignores a clipboard image that arrives after Save started", async () => {
+      const user = createUser();
+      let finishRead: (items: unknown[]) => void = () => {};
+      Object.defineProperty(window, "isSecureContext", {
+        configurable: true,
+        value: true,
+      });
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: {
+          read: vi.fn(() => new Promise((resolve) => (finishRead = resolve))),
+        },
+      });
+      let finishFetch: (value: null) => void = () => {};
+      mockFetchCoverInBrowser.mockReturnValue(
+        new Promise<null>((resolve) => (finishFetch = resolve)),
+      );
+      const { onOpenChange } = renderDialog({ file: epubFile });
+      await waitFor(() => {
+        expect(screen.getByText("Edit File")).toBeInTheDocument();
+      });
+      await user.click(screen.getByRole("button", { name: "From URL" }));
+      await user.type(
+        screen.getByLabelText("Cover image URL"),
+        "https://images.example.com/a.jpg",
+      );
+      await user.click(screen.getByRole("button", { name: "Use URL" }));
+
+      await user.click(screen.getByRole("button", { name: "Paste image" }));
+      await user.click(screen.getByRole("button", { name: /save changes/i }));
+      finishRead([
+        {
+          types: ["image/png"],
+          getType: async () => new Blob(["png"], { type: "image/png" }),
+        },
+      ]);
+      await act(async () => {});
+
+      finishFetch(null);
+      // The save finishes with nothing left staged, so the dialog closes
+      // without asking about unsaved changes.
+      await waitFor(() => {
+        expect(onOpenChange).toHaveBeenCalledWith(false);
+      });
+      expect(mockSetFileCoverFromURL).toHaveBeenCalled();
+      expect(mockUploadFileCover).not.toHaveBeenCalled();
+    });
+
+    // navigator.clipboard.read needs HTTPS; plain HTTP gets a hint about
+    // the keyboard paste instead of a button that can't work.
+    it("hints at pasting instead of the button over plain HTTP", async () => {
+      await openDialog();
+
+      expect(
+        screen.queryByRole("button", { name: "Paste image" }),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.getByText("You can also paste a copied image."),
+      ).toBeInTheDocument();
+    });
+  });
+
   // A rejected save must be visible. The upload path can now be rejected by
   // the server (an image that does not fully decode), so the dialog has to
   // show the message and keep the edits instead of failing silently.

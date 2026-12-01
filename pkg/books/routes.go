@@ -1,6 +1,8 @@
 package books
 
 import (
+	"time"
+
 	"github.com/labstack/echo/v4"
 	"github.com/shishobooks/shisho/pkg/auth"
 	"github.com/shishobooks/shisho/pkg/cbzpages"
@@ -15,6 +17,7 @@ import (
 	"github.com/shishobooks/shisho/pkg/people"
 	"github.com/shishobooks/shisho/pkg/plugins"
 	"github.com/shishobooks/shisho/pkg/publishers"
+	"github.com/shishobooks/shisho/pkg/safehttp"
 	"github.com/shishobooks/shisho/pkg/search"
 	"github.com/shishobooks/shisho/pkg/settings"
 	"github.com/shishobooks/shisho/pkg/tags"
@@ -61,6 +64,7 @@ func RegisterRoutes(g *echo.Group, db *bun.DB, cfg *config.Config, authMiddlewar
 		pdfPageCache:       pdfPageCache,
 		coverCache:         coverCache,
 		scanner:            scanner,
+		coverURLClient:     safehttp.NewClient(30 * time.Second),
 	}
 	// Only set pluginManager if it's not nil to avoid interface holding nil pointer
 	if pm != nil {
@@ -87,6 +91,7 @@ func RegisterRoutes(g *echo.Group, db *bun.DB, cfg *config.Config, authMiddlewar
 	g.GET("/files/:id/cover", h.fileCover)
 	g.POST("/files/:id", h.updateFile, authMiddleware.RequirePermission(models.ResourceBooks, models.OperationWrite))
 	g.POST("/files/:id/cover", h.uploadFileCover, authMiddleware.RequirePermission(models.ResourceBooks, models.OperationWrite))
+	g.POST("/files/:id/cover-url", h.uploadFileCoverFromURL, authMiddleware.RequirePermission(models.ResourceBooks, models.OperationWrite))
 	g.PUT("/files/:id/cover-page", h.updateFileCoverPage, authMiddleware.RequirePermission(models.ResourceBooks, models.OperationWrite))
 	g.GET("/files/:id/download", h.downloadFile)
 	g.HEAD("/files/:id/download", h.downloadFile)

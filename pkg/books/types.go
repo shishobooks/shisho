@@ -212,6 +212,13 @@ type UpdateFileCoverPagePayload struct {
 	Page int `json:"page"` // 0-indexed page number
 }
 
+// UpdateFileCoverFromURLPayload is the request body for POST
+// /books/files/:id/cover-url, which downloads an image from a URL and sets it
+// as the file's cover.
+type UpdateFileCoverFromURLPayload struct {
+	URL string `json:"url" mod:"trim" validate:"required,max=2048"`
+}
+
 // SidecarImpactKind names the kind of resource a rename or merge changes the
 // name of, for GET /books/sidecar-impact.
 const (

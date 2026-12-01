@@ -821,7 +821,64 @@ func TestUploadFileCover_FailedWriteKeepsPreviousCover(t *testing.T) {
 		return buf.Bytes()
 	}()
 	rr := executeRequestWithUser(t, e, uploadCoverRequest(t, file.ID, "image/jpeg", "cover.jpg", jpegData), user)
-	require.NotEqual(t, http.StatusOK, rr.Code, "the upload must not report success")
+	require.Equal(t, http.StatusInternalServerError, rr.Code, rr.Body.String())
 
+	assertUploadCoverUntouched(t, db, file.ID, prevPath, prevBytes)
+}
+
+// A small file can declare an enormous image, so the header is checked
+// against the pixel limit before the image is decoded.
+func TestUploadFileCover_RefusesImagesOverThePixelLimit(t *testing.T) {
+	t.Parallel()
+	for name, data := range map[string][]byte{
+		"decompression bomb":        pngHeaderClaiming(60000, 60000),
+		"just over the pixel limit": pngHeaderClaiming(5001, 5000),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			db, e, user, file, prevPath, prevBytes := newUploadCoverFixture(t)
+			rr := executeRequestWithUser(t, e, uploadCoverRequest(t, file.ID, "image/png", "cover.png", data), user)
+			assertErrorResponse(t, rr, http.StatusUnprocessableEntity, "validation_error", "The image is too large. Covers can be at most 25 megapixels.")
+			assertUploadCoverUntouched(t, db, file.ID, prevPath, prevBytes)
+		})
+	}
+}
+
+// An upload's type comes from its bytes, not the part's label: the web app
+// uploads images it fetched from a link, which hosts often label
+// application/octet-stream, and a label can't sneak in another format.
+func TestUploadFileCover_TypesImageByItsBytes(t *testing.T) {
+	t.Parallel()
+
+	t.Run("unlabeled jpeg", func(t *testing.T) {
+		t.Parallel()
+		_, e, user, file, prevPath, _ := newUploadCoverFixture(t)
+		var buf bytes.Buffer
+		require.NoError(t, jpeg.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 8, 8)), nil))
+		rr := executeRequestWithUser(t, e, uploadCoverRequest(t, file.ID, "application/octet-stream", "cover", buf.Bytes()), user)
+		require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+		assert.FileExists(t, filepath.Join(filepath.Dir(prevPath), "book.epub.cover.jpg"))
+		assert.NoFileExists(t, prevPath)
+	})
+
+	t.Run("gif labeled png", func(t *testing.T) {
+		t.Parallel()
+		db, e, user, file, prevPath, prevBytes := newUploadCoverFixture(t)
+		gif := []byte("GIF89a\x01\x00\x01\x00\x00\x00\x00;")
+		rr := executeRequestWithUser(t, e, uploadCoverRequest(t, file.ID, "image/png", "cover.png", gif), user)
+		assertErrorResponse(t, rr, http.StatusUnprocessableEntity, "validation_error", "The uploaded file is not a JPEG, PNG, or WebP image.")
+		assertUploadCoverUntouched(t, db, file.ID, prevPath, prevBytes)
+	})
+}
+
+// A supplement has no cover: becoming one deletes it.
+func TestUploadFileCover_RefusesSupplements(t *testing.T) {
+	t.Parallel()
+	db, e, user, file, prevPath, prevBytes := newUploadCoverFixture(t)
+	_, err := db.NewUpdate().Model(file).Set("file_role = ?", models.FileRoleSupplement).WherePK().Exec(context.Background())
+	require.NoError(t, err)
+
+	rr := executeRequestWithUser(t, e, uploadCoverRequest(t, file.ID, "image/png", "cover.png", makeTestPNGBytes(t, 8, 8)), user)
+	assertErrorResponse(t, rr, http.StatusUnprocessableEntity, "invalid_state", "Supplements don't have covers.")
 	assertUploadCoverUntouched(t, db, file.ID, prevPath, prevBytes)
 }

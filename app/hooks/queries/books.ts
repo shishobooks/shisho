@@ -24,6 +24,7 @@ import {
   type SidecarImpactKind,
   type SidecarImpactResponse,
   type UpdateBookPayload,
+  type UpdateFileCoverFromURLPayload,
   type UpdateFileCoverPagePayload,
   type UpdateFilePayload,
 } from "@/types";
@@ -200,6 +201,29 @@ export const useUploadFileCover = () => {
     },
     onSuccess: () => {
       // Invalidate book queries to refresh file/cover data
+      queryClient.invalidateQueries({ queryKey: [QueryKey.ListBooks] });
+      queryClient.invalidateQueries({ queryKey: [QueryKey.RetrieveBook] });
+      invalidateCoverPreviewLists(queryClient);
+    },
+  });
+};
+
+interface SetFileCoverFromURLVariables {
+  id: number;
+  url: string;
+}
+
+// Has the server download a cover link the browser couldn't read (see
+// fetchCoverInBrowser). The server refuses private and local addresses.
+export const useSetFileCoverFromURL = () => {
+  const queryClient = useQueryClient();
+
+  return useMutation<File, ShishoAPIError, SetFileCoverFromURLVariables>({
+    mutationFn: ({ id, url }) => {
+      const payload: UpdateFileCoverFromURLPayload = { url };
+      return API.request("POST", `/books/files/${id}/cover-url`, payload, null);
+    },
+    onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: [QueryKey.ListBooks] });
       queryClient.invalidateQueries({ queryKey: [QueryKey.RetrieveBook] });
       invalidateCoverPreviewLists(queryClient);

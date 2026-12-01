@@ -121,6 +121,8 @@ func TestAPIContract_StatusCodes(t *testing.T) {
 	countedCBZPath := testgen.GenerateCBZ(t, fileBook.Filepath, "counted.cbz", testgen.CBZOptions{Title: "Counted"})
 	countedCBZFile := &models.File{LibraryID: f.lib.ID, BookID: fileBook.ID, FileType: models.FileTypeCBZ, FileRole: models.FileRoleMain, Filepath: countedCBZPath, FilesizeBytes: 1, PageCount: &countedPages}
 	f.insert(countedCBZFile)
+	supplementFile := &models.File{LibraryID: f.lib.ID, BookID: fileBook.ID, FileType: models.FileTypeEPUB, FileRole: models.FileRoleSupplement, Filepath: testgen.WriteFile(t, fileBook.Filepath, "extras.epub", emptyEPUB.Bytes()), FilesizeBytes: 1}
+	f.insert(supplementFile)
 	var kindle struct {
 		ID string `json:"id"`
 	}
@@ -792,6 +794,34 @@ func TestAPIContract_StatusCodes(t *testing.T) {
 			method: http.MethodPut, path: fmt.Sprintf("/api/books/files/%d/cover-page", seeded.fileID),
 			body:   `{`,
 			status: http.StatusBadRequest, code: "malformed_payload",
+		},
+		{
+			name:   "file cover from a URL with a malformed body",
+			method: http.MethodPost, path: fmt.Sprintf("/api/books/files/%d/cover-url", seeded.fileID),
+			body:   `{`,
+			status: http.StatusBadRequest, code: "malformed_payload",
+		},
+		{
+			name:   "file cover upload for a supplement",
+			method: http.MethodPost, path: fmt.Sprintf("/api/books/files/%d/cover", supplementFile.ID),
+			header: map[string]string{"Content-Type": "multipart/form-data; boundary=b"},
+			body:   "--b\r\nContent-Disposition: form-data; name=\"cover\"; filename=\"c.png\"\r\nContent-Type: image/png\r\n\r\npng\r\n--b--\r\n",
+			status: http.StatusUnprocessableEntity, code: "invalid_state",
+			message: "Supplements don't have covers.",
+		},
+		{
+			name:   "file cover from a URL for a supplement",
+			method: http.MethodPost, path: fmt.Sprintf("/api/books/files/%d/cover-url", supplementFile.ID),
+			body:   `{"url":"https://example.com/cover.jpg"}`,
+			status: http.StatusUnprocessableEntity, code: "invalid_state",
+			message: "Supplements don't have covers.",
+		},
+		{
+			name:   "file cover from a URL that is not http",
+			method: http.MethodPost, path: fmt.Sprintf("/api/books/files/%d/cover-url", seeded.fileID),
+			body:   `{"url":"file:///etc/passwd"}`,
+			status: http.StatusUnprocessableEntity, code: "validation_error",
+			message: "Cover URLs must start with http:// or https://.",
 		},
 		{
 			name:   "plugin search with a malformed body",

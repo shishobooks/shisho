@@ -5,7 +5,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { API, ShishoAPIError } from "@/libraries/api";
 
-import { useUpdateFile, useUploadFileCover } from "./books";
+import {
+  useSetFileCoverFromURL,
+  useUpdateFile,
+  useUploadFileCover,
+} from "./books";
 import { QueryKey as GenresQueryKey } from "./genres";
 import { QueryKey as SeriesQueryKey } from "./series";
 import { QueryKey as TagsQueryKey } from "./tags";
@@ -136,5 +140,27 @@ describe("useUpdateFile", () => {
     expect(keys).not.toContain(SeriesQueryKey.ListSeries);
     expect(keys).not.toContain(GenresQueryKey.ListGenres);
     expect(keys).not.toContain(TagsQueryKey.ListTags);
+  });
+});
+
+describe("useSetFileCoverFromURL", () => {
+  it("posts the URL as JSON and resolves to the updated file", async () => {
+    const requestSpy = vi.spyOn(API, "request").mockResolvedValue({ id: 7 });
+
+    const { result } = renderHook(() => useSetFileCoverFromURL(), { wrapper });
+
+    await expect(
+      result.current.mutateAsync({
+        id: 7,
+        url: "https://example.com/cover.jpg",
+      }),
+    ).resolves.toEqual({ id: 7 });
+    expect(requestSpy).toHaveBeenCalledWith(
+      "POST",
+      "/books/files/7/cover-url",
+      { url: "https://example.com/cover.jpg" },
+      null,
+    );
+    requestSpy.mockRestore();
   });
 });

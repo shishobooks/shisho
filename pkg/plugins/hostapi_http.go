@@ -8,9 +8,11 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/dop251/goja"
 	"github.com/pkg/errors"
+	"github.com/shishobooks/shisho/pkg/safehttp"
 )
 
 // errDomainNotAllowed is returned when a request targets a domain not in the allowed list.
@@ -94,15 +96,7 @@ func injectHTTPNamespace(vm *goja.Runtime, shishoObj *goja.Object, rt *Runtime) 
 			req.Header.Set(k, v)
 		}
 
-		// Create client with redirect validation
-		client := &http.Client{
-			CheckRedirect: func(req *http.Request, _ []*http.Request) error {
-				if err := validateDomain(req.URL.Host, allowedDomains); err != nil {
-					return fmt.Errorf("redirect blocked: %w", err)
-				}
-				return nil
-			},
-		}
+		client := newPluginHTTPClient(allowedDomains, 0)
 
 		// Execute request
 		resp, err := client.Do(req)
@@ -238,4 +232,36 @@ func splitHostPort(host string) (hostname, port string) {
 		return host, ""
 	}
 	return host[:lastColon], host[lastColon+1:]
+}
+
+// pluginTransport carries every plugin request. Its dial refuses addresses
+// no plugin needs (link-local, which includes the cloud metadata endpoint,
+// and other special ranges) after DNS resolution, so a listed domain that
+// resolves there, or a redirect to one, is refused. Hosts on the operator's
+// network stay reachable: a plugin may name one in its manifest, and the
+// admin approves that list when installing it.
+var pluginTransport = safehttp.NewTransport(safehttp.IsPublicOrLocal)
+
+// maxPluginRedirects matches the limit http.Client applies when it has no
+// CheckRedirect of its own.
+const maxPluginRedirects = 10
+
+// newPluginHTTPClient returns the client for a plugin's requests: through
+// pluginTransport, with every redirect hop held to the manifest's domains.
+// A zero timeout leaves the request to its context, as shisho.http.fetch
+// does with the hook's.
+func newPluginHTTPClient(allowedDomains []string, timeout time.Duration) *http.Client {
+	return &http.Client{
+		Transport: pluginTransport,
+		Timeout:   timeout,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= maxPluginRedirects {
+				return errors.Errorf("stopped after %d redirects", maxPluginRedirects)
+			}
+			if err := validateDomain(req.URL.Host, allowedDomains); err != nil {
+				return fmt.Errorf("redirect blocked: %w", err)
+			}
+			return nil
+		},
+	}
 }

@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { copyText } from "./clipboard";
+import {
+  canReadClipboardImage,
+  copyText,
+  pickCoverImage,
+  readClipboardCoverImage,
+} from "./clipboard";
 
 const setClipboard = (value: unknown) =>
   Object.defineProperty(navigator, "clipboard", {
@@ -80,5 +85,88 @@ describe("copyText", () => {
     stubExecCommand(false);
 
     await expect(copyText("x")).resolves.toBe(false);
+  });
+});
+
+describe("pickCoverImage", () => {
+  const png = new File(["p"], "a.png", { type: "image/png" });
+  const gif = new File(["g"], "a.gif", { type: "image/gif" });
+  const text = new File(["t"], "a.txt", { type: "text/plain" });
+
+  it("takes the first JPEG, PNG, or WebP", () => {
+    expect(pickCoverImage([text, gif, png])).toBe(png);
+  });
+
+  it("flags an image in a format covers can't use", () => {
+    expect(pickCoverImage([text, gif])).toBe("unsupported");
+  });
+
+  it("is null when nothing is an image", () => {
+    expect(pickCoverImage([text])).toBeNull();
+    expect(pickCoverImage([])).toBeNull();
+  });
+});
+
+describe("readClipboardCoverImage", () => {
+  const setSecure = (value: boolean) =>
+    Object.defineProperty(window, "isSecureContext", {
+      configurable: true,
+      value,
+    });
+
+  afterEach(() => setSecure(false));
+
+  const item = (types: Record<string, Blob>) => ({
+    types: Object.keys(types),
+    getType: async (type: string) => types[type],
+  });
+
+  // navigator.clipboard.read exists only over HTTPS or on localhost.
+  it("is available only in a secure context with clipboard.read", () => {
+    setClipboard({ read: vi.fn() });
+    setSecure(false);
+    expect(canReadClipboardImage()).toBe(false);
+    setSecure(true);
+    expect(canReadClipboardImage()).toBe(true);
+    setClipboard({ writeText: vi.fn() });
+    expect(canReadClipboardImage()).toBe(false);
+  });
+
+  it("returns the clipboard's image as a file", async () => {
+    const blob = new Blob(["png-bytes"], { type: "image/png" });
+    setClipboard({
+      read: vi
+        .fn()
+        .mockResolvedValue([
+          item({ "text/plain": new Blob(["x"]) }),
+          item({ "image/png": blob }),
+        ]),
+    });
+
+    const result = await readClipboardCoverImage();
+
+    expect(result).toBeInstanceOf(File);
+    expect((result as File).type).toBe("image/png");
+    expect(await (result as File).text()).toBe("png-bytes");
+  });
+
+  it("is null when the clipboard has no image", async () => {
+    setClipboard({
+      read: vi
+        .fn()
+        .mockResolvedValue([item({ "text/plain": new Blob(["x"]) })]),
+    });
+    expect(await readClipboardCoverImage()).toBeNull();
+  });
+
+  it("passes on a refused permission", async () => {
+    setClipboard({
+      read: vi
+        .fn()
+        .mockRejectedValue(new DOMException("denied", "NotAllowedError")),
+    });
+    await expect(readClipboardCoverImage()).rejects.toMatchObject({
+      name: "NotAllowedError",
+    });
   });
 });
