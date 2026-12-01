@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/labstack/echo/v4"
+	"github.com/shishobooks/shisho/pkg/aliases"
 	"github.com/shishobooks/shisho/pkg/auth"
 	"github.com/shishobooks/shisho/pkg/binder"
 	"github.com/shishobooks/shisho/pkg/books"
@@ -86,8 +87,9 @@ const identifyTestEnricherJS = `var plugin = (function() {
   };
 })();`
 
-// newIdentifyApplyServer serves the real POST /plugins/apply route against the
-// test database, with the same store wiring pkg/server uses.
+// newIdentifyApplyServer serves the real POST /plugins/search and
+// /plugins/apply routes against the test database, with the same store wiring
+// pkg/server uses.
 func newIdentifyApplyServer(t *testing.T, tc *testContext) *echo.Echo {
 	t.Helper()
 
@@ -116,6 +118,7 @@ func newIdentifyApplyServer(t *testing.T, tc *testContext) *echo.Echo {
 		// The production extractor, so page-based cover applies exercise the
 		// real on-disk install rather than a stub.
 		PageExtractor: books.NewPluginPageExtractor(cbzpages.NewCache(t.TempDir()), pdfpages.NewCache(t.TempDir(), 150, 85)),
+		NameResolver:  aliases.NewService(tc.db),
 	})
 	return e
 }
@@ -137,6 +140,20 @@ func postIdentifyApplyResponse(t *testing.T, e *echo.Echo, payload plugins.Plugi
 	e.ServeHTTP(rec, req)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	var resp plugins.PluginApplyResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	return resp
+}
+
+func postIdentifySearch(t *testing.T, e *echo.Echo, payload plugins.PluginSearchPayload) plugins.PluginSearchResponse {
+	t.Helper()
+	body, err := json.Marshal(payload)
+	require.NoError(t, err)
+	req := httptest.NewRequest(http.MethodPost, "/plugins/search", strings.NewReader(string(body)))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var resp plugins.PluginSearchResponse
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
 	return resp
 }
@@ -341,4 +358,41 @@ func TestIdentifyApply_ClearedField_RefreshFillsIt(t *testing.T) {
 	book, _ = f.retrieve(t)
 	require.NotNil(t, book.Description)
 	assert.Equal(t, "Plugin description", *book.Description)
+}
+
+// TestIdentifySearch_ShowsAliasesAsTheirEntity covers a second Identify after
+// the publisher and genre a plugin proposes were renamed, keeping the plugin's
+// names as Aliases. The results must name the entities the book already has,
+// or the review form shows an unchanged field as a change.
+func TestIdentifySearch_ShowsAliasesAsTheirEntity(t *testing.T) {
+	t.Parallel()
+
+	f := newIdentifyScanFixture(t)
+	tc := f.tc
+	book, file := f.retrieve(t)
+	require.Equal(t, "Plugin Publisher", file.Publisher.Name, "precondition: the auto-enricher set the publisher")
+	require.Len(t, book.BookGenres, 1)
+	require.Equal(t, "Plugin Genre", book.BookGenres[0].Genre.Name, "precondition: the auto-enricher set the genre")
+
+	aliasSvc := aliases.NewService(tc.db)
+	publisher := file.Publisher
+	publisher.Name = "Real Publisher"
+	_, err := tc.db.NewUpdate().Model(publisher).Column("name").WherePK().Exec(tc.ctx)
+	require.NoError(t, err)
+	require.NoError(t, aliasSvc.AddAlias(tc.ctx, aliases.PublisherConfig, publisher.ID, "Plugin Publisher", book.LibraryID))
+	genre := book.BookGenres[0].Genre
+	genre.Name = "Real Genre"
+	_, err = tc.db.NewUpdate().Model(genre).Column("name").WherePK().Exec(tc.ctx)
+	require.NoError(t, err)
+	require.NoError(t, aliasSvc.AddAlias(tc.ctx, aliases.GenreConfig, genre.ID, "Plugin Genre", book.LibraryID))
+
+	resp := postIdentifySearch(t, newIdentifyApplyServer(t, tc), plugins.PluginSearchPayload{
+		Query:  "Embedded Title",
+		BookID: book.ID,
+		FileID: &file.ID,
+	})
+
+	require.Len(t, resp.Results, 1)
+	assert.Equal(t, "Real Publisher", resp.Results[0].Publisher)
+	assert.Equal(t, []string{"Real Genre"}, resp.Results[0].Genres)
 }

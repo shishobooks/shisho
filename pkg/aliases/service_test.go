@@ -2,6 +2,7 @@ package aliases
 
 import (
 	"context"
+	"database/sql"
 	"testing"
 
 	"github.com/shishobooks/shisho/pkg/errcodes"
@@ -453,4 +454,39 @@ func TestTransferAliasesOnMerge_InsertsUnderTargetLibrary(t *testing.T) {
 	var libraryID int
 	require.NoError(t, db.NewSelect().TableExpr("genre_aliases").Column("library_id").Where("genre_id = ?", target.ID).Scan(ctx, &libraryID))
 	assert.Equal(t, targetLib.ID, libraryID)
+}
+
+func TestFindCanonical(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	ctx := context.Background()
+	svc := NewService(db)
+
+	lib := createTestLibrary(t, db)
+	otherLib := createTestLibrary(t, db)
+	genre := createTestGenre(t, db, "Science Fiction", lib.ID)
+	require.NoError(t, svc.AddAlias(ctx, GenreConfig, genre.ID, "Sci-Fi", lib.ID))
+
+	for _, tc := range []struct {
+		name      string
+		libraryID int
+		found     bool
+	}{
+		{"Science Fiction", lib.ID, true},
+		{"science FICTION", lib.ID, true},
+		{"Sci-Fi", lib.ID, true},
+		{"SCI-FI", lib.ID, true},
+		{"Fantasy", lib.ID, false},
+		{"Sci-Fi", otherLib.ID, false},
+		{"Science Fiction", otherLib.ID, false},
+	} {
+		id, name, err := svc.FindCanonical(ctx, GenreConfig, tc.name, tc.libraryID)
+		if !tc.found {
+			require.ErrorIs(t, err, sql.ErrNoRows, tc.name)
+			continue
+		}
+		require.NoError(t, err, tc.name)
+		assert.Equal(t, genre.ID, id, tc.name)
+		assert.Equal(t, "Science Fiction", name, tc.name)
+	}
 }

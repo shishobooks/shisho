@@ -5,6 +5,7 @@ import (
 
 	"github.com/labstack/echo/v4"
 	"github.com/robinjoseph08/golib/logger"
+	"github.com/shishobooks/shisho/pkg/aliases"
 	"github.com/shishobooks/shisho/pkg/models"
 	"github.com/shishobooks/shisho/pkg/search"
 	"github.com/uptrace/bun"
@@ -22,6 +23,7 @@ type enrichDeps struct {
 	publisherFinder publisherFinder
 	searchIndexer   searchIndexer
 	pageExtractor   pageExtractor
+	nameResolver    nameResolver
 }
 
 // bookStore provides core book and file CRUD operations.
@@ -71,6 +73,12 @@ type tagFinder interface {
 // publisherFinder finds or creates publishers.
 type publisherFinder interface {
 	FindOrCreatePublisher(ctx context.Context, name string, libraryID int) (*models.Publisher, error)
+}
+
+// nameResolver finds the library's entity a name refers to, by its own name
+// or an Alias, without creating one.
+type nameResolver interface {
+	FindCanonical(ctx context.Context, cfg aliases.ResourceConfig, name string, libraryID int) (int, string, error)
 }
 
 // searchIndexer updates the search index after metadata changes. Each entity

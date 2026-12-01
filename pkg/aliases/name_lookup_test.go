@@ -202,6 +202,24 @@ func TestNameLookups_CaseInsensitiveUsingNameIndex(t *testing.T) {
 			indexed: []string{"publishers", "publisher_aliases"},
 		},
 		{
+			name: "canonical name by name",
+			lookup: func() (int, error) {
+				id, _, err := aliasesSvc.FindCanonical(ctx, aliases.PublisherConfig, "TOR books", lib.ID)
+				return id, err
+			},
+			wantID:  tor.ID,
+			indexed: []string{"publishers"},
+		},
+		{
+			name: "canonical name by alias",
+			lookup: func() (int, error) {
+				id, _, err := aliasesSvc.FindCanonical(ctx, aliases.PersonConfig, "james OLIVER rigney jr.", lib.ID)
+				return id, err
+			},
+			wantID:  jordan.ID,
+			indexed: []string{"persons", "person_aliases"},
+		},
+		{
 			name: "alias resolution",
 			lookup: func() (int, error) {
 				return aliases.FindResourceIDByAlias(ctx, db, aliases.GenreConfig, "SCI-FI", lib.ID)

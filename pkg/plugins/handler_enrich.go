@@ -130,6 +130,9 @@ func (h *handler) searchMetadata(c echo.Context) error {
 	}
 
 	allResults, pluginErrors, skippedPlugins := aggregateEnricherSearches(ctx, runtimes, fileType, runSearch, disabledFields, log)
+	if h.enrich.nameResolver != nil {
+		canonicalizeSearchResultNames(ctx, h.enrich.nameResolver, book.LibraryID, allResults, log)
+	}
 
 	return c.JSON(http.StatusOK, PluginSearchResponse{
 		Results:        allResults,
