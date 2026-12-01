@@ -1,4 +1,8 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  onlineManager,
+  QueryClient,
+  QueryClientProvider,
+} from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
@@ -12,6 +16,11 @@ import {
 } from "vitest";
 
 import type { PluginSearchResponse } from "@/hooks/queries/plugins";
+import {
+  invalidatePluginSearch,
+  PluginSearchQueryKey,
+} from "@/hooks/queries/pluginSearch";
+import { ShishoAPIError } from "@/libraries/api";
 import { ALL_PERMISSIONS, setAuth } from "@/testing/auth";
 import {
   AuthorRoleInker,
@@ -189,7 +198,7 @@ function renderDialog(book: Book) {
     </QueryClientProvider>
   );
   const view = render(dialogTree(book));
-  return { ...view, onOpenChange, dialogTree };
+  return { ...view, onOpenChange, dialogTree, queryClient };
 }
 
 describe("IdentifyBookDialog search sequencing", () => {
@@ -400,6 +409,109 @@ describe("IdentifyBookDialog search sequencing", () => {
     await user.keyboard("{Enter}");
 
     await waitFor(() => expect(abortedA).toBe(true));
+  });
+
+  it("shows the error and a Retry when searching again with the same parameters fails", async () => {
+    const user = createUser();
+    renderDialog(makeBook({ title: "Query A" }));
+
+    await waitFor(() => expect(requestMock).toHaveBeenCalledTimes(1));
+    deferredFor("Query A").resolve(response("Result A"));
+    expect(await screen.findByText("Result A")).toBeInTheDocument();
+
+    // Search again without changing anything, and have that request fail.
+    requestMock.mockImplementationOnce(() =>
+      Promise.reject(
+        new ShishoAPIError(
+          "The plugins are unavailable.",
+          "upstream_error",
+          502,
+        ),
+      ),
+    );
+    const input = screen.getByPlaceholderText(/Search by title/i);
+    await user.click(within(input.parentElement!).getByRole("button"));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("The plugins are unavailable.");
+    // The results on screen would otherwise read as this search's outcome.
+    expect(screen.queryByText("Result A")).not.toBeInTheDocument();
+
+    // Retry runs the search again; the harness answers it with Result A.
+    await user.click(within(alert).getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("Result A")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("takes earlier results out of reach while a search runs", async () => {
+    const user = createUser();
+    renderDialog(makeBook({ title: "Query A" }));
+
+    await waitFor(() => expect(requestMock).toHaveBeenCalledTimes(1));
+    deferredFor("Query A").resolve(response("Result A"));
+    const result = await screen.findByRole("button", { name: /Result A/ });
+    expect(result.closest("[inert]")).toBeNull();
+
+    // Search again, and leave that request unanswered.
+    requestMock.mockImplementationOnce(() => new Promise(() => {}));
+    const input = screen.getByPlaceholderText(/Search by title/i);
+    await user.click(within(input.parentElement!).getByRole("button"));
+
+    // Dimming alone leaves the keyboard able to open a result.
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: /Result A/ }).closest("[inert]"),
+      ).not.toBeNull(),
+    );
+  });
+
+  it("takes earlier results out of reach while a search waits for a connection", async () => {
+    const user = createUser();
+    renderDialog(makeBook({ title: "Query A" }));
+
+    await waitFor(() => expect(requestMock).toHaveBeenCalledTimes(1));
+    deferredFor("Query A").resolve(response("Result A"));
+    await screen.findByRole("button", { name: /Result A/ });
+
+    // Offline, the search pauses instead of fetching.
+    onlineManager.setOnline(false);
+    try {
+      const input = screen.getByPlaceholderText(/Search by title/i);
+      await user.click(within(input.parentElement!).getByRole("button"));
+
+      await waitFor(() =>
+        expect(
+          screen.getByRole("button", { name: /Result A/ }).closest("[inert]"),
+        ).not.toBeNull(),
+      );
+    } finally {
+      onlineManager.setOnline(true);
+    }
+  });
+
+  it("keeps the results when a background refresh of them fails", async () => {
+    const { queryClient } = renderDialog(makeBook({ title: "Query A" }));
+
+    await waitFor(() => expect(requestMock).toHaveBeenCalledTimes(1));
+    deferredFor("Query A").resolve(response("Result A"));
+    expect(await screen.findByText("Result A")).toBeInTheDocument();
+
+    // A rename elsewhere invalidates the results, and that refetch fails.
+    requestMock.mockImplementationOnce(() =>
+      Promise.reject(new ShishoAPIError("Server down.", "upstream_error", 502)),
+    );
+    await invalidatePluginSearch(queryClient);
+    await waitFor(() =>
+      expect(
+        queryClient
+          .getQueryCache()
+          .findAll({ queryKey: [PluginSearchQueryKey] })
+          .some((q) => q.state.status === "error"),
+      ).toBe(true),
+    );
+
+    expect(screen.getByText("Result A")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("names each identifier chip's remove button", async () => {

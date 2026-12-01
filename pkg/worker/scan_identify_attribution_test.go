@@ -396,3 +396,186 @@ func TestIdentifySearch_ShowsAliasesAsTheirEntity(t *testing.T) {
 	assert.Equal(t, "Real Publisher", resp.Results[0].Publisher)
 	assert.Equal(t, []string{"Real Genre"}, resp.Results[0].Genres)
 }
+
+// identifyApplyRelationshipsFixture is a scanned book with an Identify server
+// and a stored author and narrator, where each Person has an Alias.
+type identifyApplyRelationshipsFixture struct {
+	*identifyScanFixture
+	server *echo.Echo
+	bookID int
+	fileID int
+}
+
+func newIdentifyApplyRelationshipsFixture(t *testing.T) *identifyApplyRelationshipsFixture {
+	t.Helper()
+
+	f := &identifyApplyRelationshipsFixture{identifyScanFixture: newIdentifyScanFixture(t)}
+	tc := f.tc
+	book, file := f.retrieve(t)
+	f.bookID, f.fileID = book.ID, file.ID
+	f.server = newIdentifyServer(t, tc)
+
+	// Narrators apply only to audiobooks.
+	file.FileType = models.FileTypeM4B
+	_, err := tc.db.NewUpdate().Model(file).Column("file_type").WherePK().Exec(tc.ctx)
+	require.NoError(t, err)
+
+	f.apply(t, map[string]any{
+		"authors":   []any{map[string]any{"name": "Jane Doe", "role": "writer"}},
+		"narrators": []any{"Nora Reed"},
+	})
+	book, file = f.retrieve(t)
+	require.Len(t, book.Authors, 1, "precondition: the author is stored")
+	require.Len(t, file.Narrators, 1, "precondition: the narrator is stored")
+
+	aliasSvc := aliases.NewService(tc.db)
+	require.NoError(t, aliasSvc.AddAlias(tc.ctx, aliases.PersonConfig, book.Authors[0].PersonID, "J. Doe", book.LibraryID))
+	require.NoError(t, aliasSvc.AddAlias(tc.ctx, aliases.PersonConfig, file.Narrators[0].PersonID, "N. Reed", book.LibraryID))
+	return f
+}
+
+func (f *identifyApplyRelationshipsFixture) apply(t *testing.T, fields map[string]any) {
+	t.Helper()
+	f.applyWithSources(t, fields, nil)
+}
+
+// applyWithSources applies fields with the given SourceIntents. A field with
+// no intent counts as a user edit, which stores the manual source.
+func (f *identifyApplyRelationshipsFixture) applyWithSources(t *testing.T, fields map[string]any, sources map[string]string) {
+	t.Helper()
+	postIdentifyApply(t, f.server, plugins.PluginApplyPayload{
+		BookID:      f.bookID,
+		FileID:      &f.fileID,
+		Fields:      fields,
+		Sources:     sources,
+		PluginScope: "test",
+		PluginID:    "auto-enricher",
+	})
+}
+
+// fromPlugin marks every given field as accepted from the plugin, so a change
+// would store the plugin's source rather than manual.
+func fromPlugin(keys ...string) map[string]string {
+	sources := make(map[string]string, len(keys))
+	for _, key := range keys {
+		sources[key] = plugins.SourceIntentPlugin
+	}
+	return sources
+}
+
+// Names that resolve to one Person, by a different case or an Alias, are one
+// entry, as the book edit form stores them.
+func TestIdentifyApply_NamesForOnePersonAreStoredOnce(t *testing.T) {
+	t.Parallel()
+
+	f := newIdentifyApplyRelationshipsFixture(t)
+	// One collection per apply, so each apply exercises one of them.
+	f.apply(t, map[string]any{
+		"narrators": []any{"Nora Reed", "NORA REED", "N. Reed", "Ida Vale"},
+	})
+	f.apply(t, map[string]any{
+		"authors": []any{
+			map[string]any{"name": "Max Fern", "role": "writer"},
+			map[string]any{"name": "Jane Doe", "role": "writer"},
+			map[string]any{"name": "JANE DOE", "role": "writer"},
+			map[string]any{"name": "J. Doe", "role": " writer "},
+			map[string]any{"name": "Jane Doe", "role": "editor"},
+			map[string]any{"name": "Max Fern"},
+			map[string]any{"name": "max fern"},
+		},
+	})
+
+	book, file := f.retrieve(t)
+	assert.Equal(t, []credit{
+		{"Max Fern", "writer", 1},
+		{"Jane Doe", "writer", 2},
+		{"Jane Doe", "editor", 3},
+		{"Max Fern", "", 4},
+	}, authorCredits(book), "each Person and role once, numbered without gaps")
+
+	narrators := make([]credit, 0, len(file.Narrators))
+	for _, n := range file.Narrators {
+		narrators = append(narrators, credit{n.Person.Name, "", n.SortOrder})
+	}
+	assert.Equal(t, []credit{{"Nora Reed", "", 1}, {"Ida Vale", "", 2}}, narrators)
+}
+
+type credit struct {
+	name, role string
+	sortOrder  int
+}
+
+func authorCredits(book *models.Book) []credit {
+	credits := make([]credit, 0, len(book.Authors))
+	for _, a := range book.Authors {
+		role := ""
+		if a.Role != nil {
+			role = *a.Role
+		}
+		credits = append(credits, credit{a.Person.Name, role, a.SortOrder})
+	}
+	return credits
+}
+
+// Repeating a Person the book already lists is not a change, so the stored
+// rows and their sources stay as they are, even when the proposal is
+// accepted from the plugin.
+func TestIdentifyApply_RepeatedStoredPersonIsUnchanged(t *testing.T) {
+	t.Parallel()
+
+	f := newIdentifyApplyRelationshipsFixture(t)
+	before, beforeFile := f.retrieve(t)
+	require.Equal(t, models.DataSourceManual, before.AuthorSource, "precondition: the fixture's apply stored a manual source")
+	require.NotNil(t, beforeFile.NarratorSource)
+	require.Equal(t, models.DataSourceManual, *beforeFile.NarratorSource, "precondition: the fixture's apply stored a manual source")
+
+	f.applyWithSources(t, map[string]any{
+		"authors": []any{
+			map[string]any{"name": "Jane Doe", "role": "writer"},
+			map[string]any{"name": "J. Doe", "role": "writer"},
+		},
+		"narrators": []any{"Nora Reed", "nora reed"},
+	}, fromPlugin("authors", "narrators"))
+
+	book, file := f.retrieve(t)
+	require.Len(t, book.Authors, 1)
+	assert.Equal(t, before.Authors[0].ID, book.Authors[0].ID, "the author row is kept")
+	assert.Equal(t, models.DataSourceManual, book.AuthorSource, "an unchanged collection keeps its source")
+	require.Len(t, file.Narrators, 1)
+	assert.Equal(t, beforeFile.Narrators[0].ID, file.Narrators[0].ID, "the narrator row is kept")
+	require.NotNil(t, file.NarratorSource)
+	assert.Equal(t, models.DataSourceManual, *file.NarratorSource, "an unchanged collection keeps its source")
+}
+
+// A book can already hold a Person twice without a role, since the unique
+// index treats NULL roles as distinct. Applying the same credits removes the
+// repeated row and keeps the first one where it is, without rewriting the
+// rest, and is still no change to the collection, so its source stays.
+func TestIdentifyApply_StoredRepeatsAreMergedWithoutChangingSource(t *testing.T) {
+	t.Parallel()
+
+	f := newIdentifyApplyRelationshipsFixture(t)
+	before, _ := f.retrieve(t)
+	person := before.Authors[0].Person
+
+	for _, proposal := range [][]any{
+		{map[string]any{"name": "Jane Doe"}, map[string]any{"name": "JANE DOE"}},
+		{map[string]any{"name": "Jane Doe"}},
+	} {
+		_, err := f.tc.db.NewDelete().Model((*models.Author)(nil)).Where("book_id = ?", f.bookID).Exec(f.tc.ctx)
+		require.NoError(t, err)
+		rows := make([]*models.Author, 2)
+		for i := range rows {
+			rows[i] = &models.Author{BookID: f.bookID, PersonID: person.ID, SortOrder: i + 1}
+			_, err := f.tc.db.NewInsert().Model(rows[i]).Exec(f.tc.ctx)
+			require.NoError(t, err)
+		}
+
+		f.applyWithSources(t, map[string]any{"authors": proposal}, fromPlugin("authors"))
+
+		book, _ := f.retrieve(t)
+		assert.Equal(t, []credit{{"Jane Doe", "", 1}}, authorCredits(book), "the repeated rows are stored once")
+		assert.Equal(t, rows[0].ID, book.Authors[0].ID, "the first row is kept, not recreated")
+		assert.Equal(t, models.DataSourceManual, book.AuthorSource, "the same credits keep their source")
+	}
+}

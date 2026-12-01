@@ -45,6 +45,10 @@ func (s *stubRelStoreForApply) DeleteAuthors(_ context.Context, bookID int) erro
 	s.deletedAuthors = append(s.deletedAuthors, bookID)
 	return nil
 }
+func (s *stubRelStoreForApply) DeleteAuthorsByID(_ context.Context, _ int, _ []int) error {
+	return nil
+}
+
 func (s *stubRelStoreForApply) CreateAuthor(_ context.Context, _ *models.Author) error {
 	return nil
 }

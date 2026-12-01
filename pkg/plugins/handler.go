@@ -39,6 +39,7 @@ type bookStore interface {
 // relationStore provides book relationship CRUD operations.
 type relationStore interface {
 	DeleteAuthors(ctx context.Context, bookID int) error
+	DeleteAuthorsByID(ctx context.Context, bookID int, ids []int) error
 	CreateAuthor(ctx context.Context, author *models.Author) error
 	DeleteBookSeries(ctx context.Context, bookID int) error
 	CreateBookSeries(ctx context.Context, bs *models.BookSeries) error
