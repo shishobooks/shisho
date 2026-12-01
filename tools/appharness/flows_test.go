@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -356,7 +357,8 @@ func flowFiles(t *testing.T) []string {
 }
 
 // flowSteps calls visit with every command of the flow at path, in order,
-// and whether it sits inside a repeat.
+// and whether it sits inside a repeat with a while, which runs until what
+// it checks holds, rather than a set number of times.
 func flowSteps(t *testing.T, path string, visit func(command *yaml.Node, inRepeat bool)) {
 	t.Helper()
 	data, err := os.ReadFile(path) //nolint:gosec // The repository's own flows.
@@ -379,43 +381,15 @@ func flowSteps(t *testing.T, path string, visit func(command *yaml.Node, inRepea
 		for _, command := range list.Content {
 			visit(command, inRepeat)
 			name, args := commandName(command)
-			walk(argument(args, "commands"), inRepeat || name == "repeat")
+			walk(argument(args, "commands"), inRepeat || (name == "repeat" && argument(args, "while") != nil))
 		}
 	}
 	walk(last.Content[0], false)
 }
 
-// unretriedTapBudget is how many taps each flow has that nothing taps again
-// if a stall drops them, from before TestFlowTapsAreRetried. It only goes
-// down: a new flow has none, and one changed may not add any.
-var unretriedTapBudget = map[string]int{
-	"access_change.yaml":              2,
-	"browse_offline.yaml":             4,
-	"download_and_play_offline.yaml":  17,
-	"listen_offline.yaml":             3,
-	"read_and_reopen.yaml":            6,
-	"reader_footnote.yaml":            13,
-	"reader_rapid_turns.yaml":         2,
-	"reader_settings.yaml":            11,
-	"reading_record_offline.yaml":     9,
-	"reading_stats_offline.yaml":      9,
-	"server_set_up_again.yaml":        2,
-	"sign_out_sends_changes.yaml":     12,
-	"sleep_timer_end_of_chapter.yaml": 2,
-	"switch_accounts.yaml":            6,
-	"subflows/download_book.yaml":     1,
-	"subflows/finish_sign_in.yaml":    1,
-	"subflows/launch_signed_in.yaml":  1,
-	"subflows/pick_harness_font.yaml": 3,
-	"subflows/sign_in.yaml":           1,
-	"subflows/tap_player.yaml":        1,
-	"subflows/warm_up_keyboard.yaml":  1,
-}
-
 // A stall on CI's simulators can drop a tap, and the step after it then
 // fails though the app is fine: the most common way a flow has flaked. So
-// every tap is tapped again until what it does shows, or says why it needn't
-// be.
+// every tap is tapped again until what it does shows, or says why it isn't.
 func TestFlowTapsAreRetried(t *testing.T) {
 	t.Parallel()
 	for _, path := range flowFiles(t) {
@@ -431,18 +405,20 @@ func TestFlowTapsAreRetried(t *testing.T) {
 					return
 				}
 			}
+			// A tap that a second tap would undo or double, such as one
+			// adding a Bookmark, turns the retry off and says why above it.
+			if v := argument(args, "retryTapIfNoChange"); v != nil && v.Value == "false" && strings.TrimSpace(command.HeadComment) != "" {
+				return
+			}
 			lines = append(lines, command.Line)
 		})
-		budget := unretriedTapBudget[name]
-		switch {
-		case len(lines) > budget:
-			t.Errorf("%s has %d taps nothing taps again if a stall drops them (lines %v), %d more than before. "+
-				"Tap in a repeat that taps again only while the tap's result hasn't shown after a wait of at least 30 s, "+
+		for _, line := range lines {
+			t.Errorf("%s:%d: nothing taps again if a stall drops this tap. "+
+				"Tap in a repeat with a while that taps again only while the tap's result hasn't shown after a wait of at least 30 s, "+
 				"as subflows/show_reader_controls.yaml does; or give a tap that's safe to repeat retryTapIfNoChange: true; "+
-				"or make one whose result nothing needs optional: true (mobile/AGENTS.md, \"A stall can drop a tap\")",
-				name, len(lines), lines, len(lines)-budget)
-		case len(lines) < budget:
-			t.Errorf("%s now has %d unretried taps: lower its unretriedTapBudget from %d to %d", name, len(lines), budget, len(lines))
+				"or make one whose result nothing needs optional: true; or, for one a second tap would undo or double, "+
+				"set retryTapIfNoChange: false under a comment saying why (mobile/AGENTS.md, \"A stall can drop a tap\")",
+				name, line)
 		}
 	}
 }

@@ -23,4 +23,5 @@ appId: ${APP_ID}
     timeout: 90000
 # The app opens on Home; the flows start from the Library.
 - tapOn:
+    retryTapIfNoChange: true
     id: tab.library

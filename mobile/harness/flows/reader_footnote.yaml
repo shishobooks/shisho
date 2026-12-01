@@ -33,12 +33,14 @@ name: Open a picture and a footnote, go back, and search the Book
     visible: "A drawing in black lines"
     timeout: 30000
 - tapOn:
+    retryTapIfNoChange: true
     point: "50%,26%"
 - extendedWaitUntil:
     visible:
       id: reader.image.close
     timeout: 30000
 - tapOn:
+    retryTapIfNoChange: true
     id: reader.image.close
 - extendedWaitUntil:
     notVisible:
@@ -52,6 +54,7 @@ name: Open a picture and a footnote, go back, and search the Book
       text: ".* in chapter"
     timeout: 30000
 - tapOn:
+    retryTapIfNoChange: true
     id: reader.pagesLeft
 - extendedWaitUntil:
     visible:
@@ -59,6 +62,7 @@ name: Open a picture and a footnote, go back, and search the Book
       text: ".* in book"
     timeout: 30000
 - tapOn:
+    retryTapIfNoChange: true
     id: reader.contents
 # A chapter can be tapped once the reader has found it in the book.
 - extendedWaitUntil:
@@ -66,7 +70,9 @@ name: Open a picture and a footnote, go back, and search the Book
       text: Chapter Two
       enabled: true
     timeout: 30000
-- tapOn: Chapter Two
+- tapOn:
+    text: Chapter Two
+    retryTapIfNoChange: true
 - extendedWaitUntil:
     visible:
       id: reader.progress
@@ -75,6 +81,7 @@ name: Open a picture and a footnote, go back, and search the Book
 # Back returns from the jump, and the contents go to Chapter Two again.
 - runFlow: subflows/show_reader_controls.yaml
 - tapOn:
+    retryTapIfNoChange: true
     id: reader.back
 - extendedWaitUntil:
     visible:
@@ -86,11 +93,14 @@ name: Open a picture and a footnote, go back, and search the Book
     env:
       CHAPTER: Chapter Two
 # The note reference, a link in the book's text.
-- tapOn: "\\[1\\]"
+- tapOn:
+    text: "\\[1\\]"
+    retryTapIfNoChange: true
 - extendedWaitUntil:
     visible: ".*The footnote's text.*"
     timeout: 30000
 - tapOn:
+    retryTapIfNoChange: true
     id: reader.note.go
 - extendedWaitUntil:
     visible:
@@ -100,6 +110,7 @@ name: Open a picture and a footnote, go back, and search the Book
 # Back returns to where the jump left from.
 - runFlow: subflows/show_reader_controls.yaml
 - tapOn:
+    retryTapIfNoChange: true
     id: reader.back
 - extendedWaitUntil:
     visible:
@@ -109,6 +120,7 @@ name: Open a picture and a footnote, go back, and search the Book
 
 - runFlow: subflows/show_reader_controls.yaml
 - tapOn:
+    retryTapIfNoChange: true
     id: reader.search
 # The field has the keyboard as the sheet opens: the query is typed with
 # no tap on the field, which only lands in a focused one. (Maestro doesn't
@@ -149,6 +161,7 @@ name: Open a picture and a footnote, go back, and search the Book
     text: 3 results
 - assertVisible: Chapter Three
 - tapOn:
+    retryTapIfNoChange: true
     id: reader.search.result
     text: "Chapter Three, paragraph 9.*"
 - extendedWaitUntil:
@@ -166,6 +179,7 @@ name: Open a picture and a footnote, go back, and search the Book
     timeout: 30000
 # Next wraps to the first result, in Chapter One.
 - tapOn:
+    retryTapIfNoChange: true
     id: reader.search.next
 - extendedWaitUntil:
     visible:
@@ -180,6 +194,7 @@ name: Open a picture and a footnote, go back, and search the Book
     timeout: 30000
 # Closing the search takes its bar away.
 - tapOn:
+    retryTapIfNoChange: true
     id: reader.search.close
 - extendedWaitUntil:
     notVisible:

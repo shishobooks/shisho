@@ -19,6 +19,7 @@ name: Reading Stats count offline listening once, and a cleared place syncs
 - runFlow: subflows/launch_signed_in.yaml
 # Reading Stats are fetched while online, so a copy shows offline.
 - tapOn:
+    retryTapIfNoChange: true
     id: tab.home
 - scrollUntilVisible:
     element:
@@ -30,6 +31,7 @@ name: Reading Stats count offline listening once, and a cleared place syncs
     centerElement: true
     timeout: 45000
 - tapOn:
+    retryTapIfNoChange: true
     id: reading.stats
 # The tiles, or the empty state for a year with no reading yet.
 - extendedWaitUntil:
@@ -39,6 +41,7 @@ name: Reading Stats count offline listening once, and a cleared place syncs
 # Playback starts online, so the player buffers the whole (small) File,
 # then goes on offline.
 - tapOn:
+    retryTapIfNoChange: true
     id: tab.library
 - runFlow:
     file: subflows/listen_to.yaml
@@ -66,6 +69,7 @@ name: Reading Stats count offline listening once, and a cleared place syncs
     timeout: 60000
 - runFlow: subflows/pause_player.yaml
 - tapOn:
+    retryTapIfNoChange: true
     id: player.close
 # The player lets go of the File, so nothing saves a place after the clear.
 - swipe:
@@ -74,6 +78,7 @@ name: Reading Stats count offline listening once, and a cleared place syncs
     direction: DOWN
 
 - tapOn:
+    retryTapIfNoChange: true
     id: tab.home
 - extendedWaitUntil:
     visible:
@@ -129,6 +134,7 @@ name: Reading Stats count offline listening once, and a cleared place syncs
 # The File's saved place, cleared from its own page. The Library tab is
 # still on the Book's page, where listening started.
 - tapOn:
+    retryTapIfNoChange: true
     id: tab.library
 - extendedWaitUntil:
     visible:
@@ -144,6 +150,7 @@ name: Reading Stats count offline listening once, and a cleared place syncs
     centerElement: true
     timeout: 45000
 - tapOn:
+    retryTapIfNoChange: true
     id: "file\\.open\\..*"
 - tapOn:
     id: file.menu
@@ -152,6 +159,7 @@ name: Reading Stats count offline listening once, and a cleared place syncs
     text: Clear saved position
     retryTapIfNoChange: true
 - tapOn:
+    retryTapIfNoChange: true
     id: clearPosition.confirm
 
 # Back online, a refresh syncs, and Reading Stats are fetched again.
@@ -173,6 +181,7 @@ name: Reading Stats count offline listening once, and a cleared place syncs
     centerElement: true
     timeout: 45000
 - tapOn:
+    retryTapIfNoChange: true
     id: reading.stats
 - extendedWaitUntil:
     notVisible:

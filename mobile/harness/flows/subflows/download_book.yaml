@@ -13,6 +13,7 @@ appId: ${APP_ID}
     centerElement: true
     timeout: 60000
 - tapOn:
+    retryTapIfNoChange: true
     id: file\.download\.[0-9]+
 - extendedWaitUntil:
     visible:

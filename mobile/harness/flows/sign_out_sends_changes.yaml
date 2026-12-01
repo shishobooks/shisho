@@ -44,8 +44,10 @@ onFlowComplete:
     file: scripts/go_offline.js
     env:
       CONTROL: ${CONTROL}
+# One tap only: a repeat after a late tap would add a second Bookmark.
 - tapOn:
     id: player.bookmark
+    retryTapIfNoChange: false
 - runFlow:
     file: subflows/note_first_bookmark.yaml
     env:
@@ -55,12 +57,15 @@ onFlowComplete:
     env:
       CONTROL: ${CONTROL}
 - tapOn:
+    retryTapIfNoChange: true
     id: player.close
 # The Library tab, tapped again, goes back to its first screen, where Account
 # is.
 - tapOn:
+    retryTapIfNoChange: true
     id: tab.library
 - tapOn:
+    retryTapIfNoChange: true
     id: account.button
 # The Account sheet opens at half height, with Sign Out further down.
 - scrollUntilVisible:
@@ -69,8 +74,10 @@ onFlowComplete:
     direction: DOWN
     timeout: 30000
 - tapOn:
+    retryTapIfNoChange: true
     id: account.signOut
 - tapOn:
+    retryTapIfNoChange: true
     id: account.signOut.confirm
 - extendedWaitUntil:
     visible:
@@ -111,15 +118,20 @@ onFlowComplete:
     file: scripts/go_offline.js
     env:
       CONTROL: ${CONTROL}
+# One tap only: a repeat after a late tap would add a second Bookmark.
 - tapOn:
     id: player.bookmark
+    retryTapIfNoChange: false
 - tapOn:
+    retryTapIfNoChange: true
     id: player.close
 # The Library tab, tapped again, goes back to its first screen, where Account
 # is.
 - tapOn:
+    retryTapIfNoChange: true
     id: tab.library
 - tapOn:
+    retryTapIfNoChange: true
     id: account.button
 # The Account sheet opens at half height, with Sign Out further down.
 - scrollUntilVisible:
@@ -128,8 +140,10 @@ onFlowComplete:
     direction: DOWN
     timeout: 30000
 - tapOn:
+    retryTapIfNoChange: true
     id: account.signOut
 - tapOn:
+    retryTapIfNoChange: true
     id: account.signOut.confirm
 - extendedWaitUntil:
     visible:

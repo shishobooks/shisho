@@ -79,6 +79,7 @@ name: Listen offline and sync later, then kill and resume
 # only: a repeat after a late tap would add a second Bookmark.
 - tapOn:
     id: player.bookmark
+    retryTapIfNoChange: false
 - runFlow:
     file: subflows/note_first_bookmark.yaml
     env:
@@ -125,6 +126,7 @@ name: Listen offline and sync later, then kill and resume
 # long enough for a save or two: well before the chapter ends at 2:00, where
 # a stall could carry the place into the next chapter's own clock.
 - tapOn:
+    retryTapIfNoChange: true
     id: miniplayer.open
 - extendedWaitUntil:
     visible:
@@ -152,6 +154,7 @@ name: Listen offline and sync later, then kill and resume
       id: miniplayer.open
     timeout: 30000
 - tapOn:
+    retryTapIfNoChange: true
     id: miniplayer.open
 - extendedWaitUntil:
     visible:

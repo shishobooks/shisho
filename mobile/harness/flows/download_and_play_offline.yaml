@@ -15,14 +15,19 @@ name: Download, share, then listen and read offline
 # Remove when finished on, from the Downloads tab's settings. Tapping the
 # tab showing goes back to its first screen, the list.
 - tapOn:
+    retryTapIfNoChange: true
     id: tab.downloads
 - tapOn:
+    retryTapIfNoChange: true
     id: downloads.settings
 - tapOn:
+    retryTapIfNoChange: true
     id: downloads.removeWhenFinished
 - tapOn:
+    retryTapIfNoChange: true
     id: tab.downloads
 - tapOn:
+    retryTapIfNoChange: true
     id: tab.library
 
 - runFlow:
@@ -30,6 +35,7 @@ name: Download, share, then listen and read offline
     env:
       TITLE: The Harness Novel
 - tapOn:
+    retryTapIfNoChange: true
     id: tab.library
 - runFlow:
     file: subflows/download_book.yaml
@@ -37,6 +43,7 @@ name: Download, share, then listen and read offline
       TITLE: Harness Comic
 # Back to the Library's grid, then the audiobook.
 - tapOn:
+    retryTapIfNoChange: true
     id: tab.library
 - runFlow:
     file: subflows/download_book.yaml
@@ -53,12 +60,14 @@ name: Download, share, then listen and read offline
     centerElement: true
     timeout: 60000
 - tapOn:
+    retryTapIfNoChange: true
     id: file\.open\.[0-9]+
 - extendedWaitUntil:
     visible:
       id: file.share
     timeout: 30000
 - tapOn:
+    retryTapIfNoChange: true
     id: file.share
 - extendedWaitUntil:
     visible: Save to Files
@@ -79,6 +88,7 @@ name: Download, share, then listen and read offline
 
 # Both are listed with the space they take.
 - tapOn:
+    retryTapIfNoChange: true
     id: tab.downloads
 - extendedWaitUntil:
     visible:
@@ -92,6 +102,7 @@ name: Download, share, then listen and read offline
 # The audiobook plays to its end offline. Playing at the end starts over,
 # so this holds wherever another flow left it.
 - tapOn:
+    retryTapIfNoChange: true
     id: tab.library
 - runFlow:
     file: subflows/listen_to.yaml
@@ -106,13 +117,16 @@ name: Download, share, then listen and read offline
     id: player.chapter
     text: Chapter 3
 - tapOn:
+    retryTapIfNoChange: true
     id: player.close
 # Back to the Library's grid, for the ebook after the Downloads tab.
 - tapOn:
+    retryTapIfNoChange: true
     id: tab.library
 
 # Finished, so its Download is gone; the ebook's stays.
 - tapOn:
+    retryTapIfNoChange: true
     id: tab.downloads
 - extendedWaitUntil:
     notVisible:
@@ -125,6 +139,7 @@ name: Download, share, then listen and read offline
 
 # The ebook opens offline.
 - tapOn:
+    retryTapIfNoChange: true
     id: tab.library
 - runFlow:
     file: subflows/read.yaml
@@ -132,11 +147,13 @@ name: Download, share, then listen and read offline
       TITLE: The Harness Novel
 - runFlow: subflows/show_reader_controls.yaml
 - tapOn:
+    retryTapIfNoChange: true
     id: reader.close
 
 # The comic opens offline too: its pages are drawn from the Download. It's
 # below the novel in the Library, which open_book scrolls down to find.
 - tapOn:
+    retryTapIfNoChange: true
     id: tab.library
 - runFlow:
     file: subflows/read.yaml

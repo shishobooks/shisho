@@ -35,6 +35,7 @@ tags:
     stopApp: false
     permissions: {}
 - tapOn:
+    retryTapIfNoChange: true
     id: tab.library
 - extendedWaitUntil:
     visible: No Books yet
@@ -51,6 +52,7 @@ tags:
     stopApp: false
     permissions: {}
 - tapOn:
+    retryTapIfNoChange: true
     id: tab.library
 - extendedWaitUntil:
     visible: The Harness Novel

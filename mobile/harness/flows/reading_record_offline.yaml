@@ -33,6 +33,7 @@ name: Change the reading record offline, then sync
       ITEM: Mark as read
       STATUS: Read
 - tapOn:
+    retryTapIfNoChange: true
     id: tab.library
 - runFlow:
     file: subflows/open_book.yaml
@@ -44,6 +45,7 @@ name: Change the reading record offline, then sync
       ITEM: Add to To Read
       STATUS: To Read
 - tapOn:
+    retryTapIfNoChange: true
     id: tab.library
 - runFlow:
     file: subflows/open_book.yaml
@@ -57,10 +59,13 @@ name: Change the reading record offline, then sync
 
 # A new List, made from the Book's page with the Book in it.
 - tapOn:
+    retryTapIfNoChange: true
     id: book.detail.addToList
 - tapOn:
+    retryTapIfNoChange: true
     id: addToList.new
 - tapOn:
+    retryTapIfNoChange: true
     id: listForm.name
 - inputText: Offline Picks
 # A stall can drop typed text: typed again while the field doesn't hold it.
@@ -74,6 +79,7 @@ name: Change the reading record offline, then sync
       - eraseText
       - inputText: Offline Picks
 - tapOn:
+    retryTapIfNoChange: true
     id: listForm.save
 - extendedWaitUntil:
     visible:
@@ -81,6 +87,7 @@ name: Change the reading record offline, then sync
       text: ".*Offline Picks.*"
     timeout: 30000
 - tapOn:
+    retryTapIfNoChange: true
     id: addToList.done
 
 # The server is back but too new for the app, and a refresh on Home says
@@ -91,6 +98,7 @@ name: Change the reading record offline, then sync
       CONTROL: ${CONTROL}
       RANGE: 2-2
 - tapOn:
+    retryTapIfNoChange: true
     id: tab.home
 - runFlow:
     file: subflows/refresh_until.yaml
@@ -102,6 +110,7 @@ name: Change the reading record offline, then sync
 
 # The second Book queued moves to the top while the server refuses the app.
 - tapOn:
+    retryTapIfNoChange: true
     id: home.toRead.header
 - extendedWaitUntil:
     visible:

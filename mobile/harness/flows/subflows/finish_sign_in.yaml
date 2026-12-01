@@ -77,4 +77,5 @@ appId: ${APP_ID}
     id: signin.server
 # The app opens on Home; the flows start from the Library.
 - tapOn:
+    retryTapIfNoChange: true
     id: tab.library

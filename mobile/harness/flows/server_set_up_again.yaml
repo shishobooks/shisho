@@ -59,6 +59,7 @@ onFlowComplete:
 # The sign-in screen keeps the server and username; only the password is
 # typed.
 - tapOn:
+    retryTapIfNoChange: true
     id: signin.password
 - inputText: ${PASSWORD}
 - pressKey: Enter
@@ -85,6 +86,7 @@ onFlowComplete:
     condition: ${output.serverCheck == "ok"}
     label: The fresh server got nothing
 - tapOn:
+    retryTapIfNoChange: true
     id: account.replaced.dismiss
 - assertNotVisible:
     id: account.replaced

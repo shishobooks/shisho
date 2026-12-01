@@ -31,6 +31,7 @@ name: Sleep at the end of the chapter
     env:
       CONTROL_ID: player.chapters
 - tapOn:
+    retryTapIfNoChange: true
     id: chapters.row
     text: The Lights.*
 - extendedWaitUntil:
@@ -58,7 +59,9 @@ name: Sleep at the end of the chapter
     file: subflows/tap_player.yaml
     env:
       CONTROL_ID: player.sleep
-- tapOn: End of Chapter
+- tapOn:
+    text: End of Chapter
+    retryTapIfNoChange: true
 - runFlow:
     file: subflows/tap_player.yaml
     env:

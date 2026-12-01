@@ -40,4 +40,6 @@ name: Warm up the keyboard
           when:
             visible: .*sliding your finger.*
           commands:
-            - tapOn: Continue
+            - tapOn:
+                text: Continue
+                retryTapIfNoChange: true

@@ -6,6 +6,7 @@
 appId: ${APP_ID}
 ---
 - tapOn:
+    retryTapIfNoChange: true
     id: signin.server
 - inputText: ${SERVER}
 - pressKey: Enter

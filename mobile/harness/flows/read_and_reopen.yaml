@@ -42,8 +42,10 @@ tags:
     timeout: 30000
 - runFlow: subflows/show_reader_controls.yaml
 - tapOn:
+    retryTapIfNoChange: true
     id: reader.close
 - tapOn:
+    retryTapIfNoChange: true
     id: tab.library
 - extendedWaitUntil:
     visible:
@@ -162,6 +164,7 @@ tags:
 - runFlow: subflows/show_reader_controls.yaml
 # Closing ends the session, which syncs.
 - tapOn:
+    retryTapIfNoChange: true
     id: reader.close
 - extendedWaitUntil:
     visible:
@@ -183,6 +186,7 @@ tags:
 # The comic reopens at its page after the kill, and the server has the
 # place as a 0-based page.
 - tapOn:
+    retryTapIfNoChange: true
     id: tab.library
 - extendedWaitUntil:
     visible:
@@ -210,11 +214,13 @@ tags:
 # that way too.
 - runFlow: subflows/open_reader_settings.yaml
 - tapOn:
+    retryTapIfNoChange: true
     id: reader.flow.scrolled
 - extendedWaitUntil:
     visible: Saved for this book.
     timeout: 30000
 - tapOn:
+    retryTapIfNoChange: true
     id: reader.settings.done
 - runScript:
     file: scripts/assert_page_flow.js

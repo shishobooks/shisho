@@ -33,6 +33,7 @@ name: Browse Books offline
     stopApp: false
     permissions: {}
 - tapOn:
+    retryTapIfNoChange: true
     id: tab.library
 - extendedWaitUntil:
     visible:
@@ -68,7 +69,9 @@ name: Browse Books offline
             visible: Books, series, people
           commands:
             - evalScript: ${output.searchShown = true}
-- tapOn: Books, series, people
+- tapOn:
+    text: Books, series, people
+    retryTapIfNoChange: true
 # A stall can drop typed text, so the name is typed again, over what's
 # there, until the person shows. The loop ends on a flag a `when` sets, since
 # a `while` on an element takes about 7 s to give up on it once it shows.
@@ -97,6 +100,7 @@ name: Browse Books offline
     id: search.person
     text: .*Ann Author.*
 - tapOn:
+    retryTapIfNoChange: true
     id: search.person
 # The person's own grid, which only their page has: the search's results
 # list their Books too.
@@ -146,6 +150,7 @@ name: Browse Books offline
     centerElement: true
     timeout: 60000
 - tapOn:
+    retryTapIfNoChange: true
     id: "file\\.open\\..*"
 - assertVisible:
     id: file.from

@@ -23,8 +23,10 @@ tags:
 
 # Add the second account.
 - tapOn:
+    retryTapIfNoChange: true
     id: account.button
 - tapOn:
+    retryTapIfNoChange: true
     id: account.add
 - runFlow:
     file: subflows/sign_in.yaml
@@ -41,15 +43,19 @@ tags:
     env:
       CONTROL: ${CONTROL}
 - tapOn:
+    retryTapIfNoChange: true
     id: account.button
 - tapOn:
+    retryTapIfNoChange: true
     id: account.switch.harness
 - extendedWaitUntil:
     visible: The Harness Novel
     timeout: 30000
 - tapOn:
+    retryTapIfNoChange: true
     id: account.button
 - tapOn:
+    retryTapIfNoChange: true
     id: account.switch.${READER_USERNAME}
 - extendedWaitUntil:
     visible: No Books yet

@@ -24,6 +24,7 @@ name: Import a font, resize in place, and read scrolled
 # back in its own font. That it's kept on the device is ReaderFontsTests' to
 # check.
 - tapOn:
+    retryTapIfNoChange: true
     id: reader.font
 - scrollUntilVisible:
     element:
@@ -31,6 +32,7 @@ name: Import a font, resize in place, and read scrolled
     direction: DOWN
     timeout: 30000
 - tapOn:
+    retryTapIfNoChange: true
     id: reader.font.import
 - runFlow: subflows/pick_harness_font.yaml
 - extendedWaitUntil:
@@ -44,6 +46,7 @@ name: Import a font, resize in place, and read scrolled
     direction: DOWN
     timeout: 30000
 - tapOn:
+    retryTapIfNoChange: true
     id: reader.font.remove
 - extendedWaitUntil:
     notVisible:
@@ -59,6 +62,7 @@ name: Import a font, resize in place, and read scrolled
     id: reader.font.book
     selected: true
 - tapOn:
+    retryTapIfNoChange: true
     id: reader.settings.done
 - extendedWaitUntil:
     notVisible:
@@ -76,6 +80,7 @@ name: Import a font, resize in place, and read scrolled
 - evalScript: ${output.beforeRun = output.settledPlace}
 - runFlow: subflows/open_reader_settings.yaml
 - tapOn:
+    retryTapIfNoChange: true
     id: reader.size.increase
 - extendedWaitUntil:
     visible:
@@ -83,6 +88,7 @@ name: Import a font, resize in place, and read scrolled
       text: 16.5 px
     timeout: 30000
 - tapOn:
+    retryTapIfNoChange: true
     id: reader.size.increase
 - extendedWaitUntil:
     visible:
@@ -90,6 +96,7 @@ name: Import a font, resize in place, and read scrolled
       text: 17 px
     timeout: 30000
 - tapOn:
+    retryTapIfNoChange: true
     id: reader.size.decrease
 - extendedWaitUntil:
     visible:
@@ -97,6 +104,7 @@ name: Import a font, resize in place, and read scrolled
       text: 16.5 px
     timeout: 30000
 - tapOn:
+    retryTapIfNoChange: true
     id: reader.size.decrease
 - extendedWaitUntil:
     visible:
@@ -104,6 +112,7 @@ name: Import a font, resize in place, and read scrolled
       text: 16 px
     timeout: 30000
 - tapOn:
+    retryTapIfNoChange: true
     id: reader.settings.done
 - extendedWaitUntil:
     notVisible:
@@ -125,8 +134,10 @@ name: Import a font, resize in place, and read scrolled
     direction: DOWN
     timeout: 30000
 - tapOn:
+    retryTapIfNoChange: true
     id: reader.layout.scrolled
 - tapOn:
+    retryTapIfNoChange: true
     id: reader.settings.done
 - extendedWaitUntil:
     notVisible:

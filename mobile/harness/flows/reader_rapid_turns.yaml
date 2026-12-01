@@ -24,18 +24,22 @@ name: Turn pages quickly
 - repeat:
     times: 6
     commands:
+      # Quick turns, each on its own: a repeat would turn one page more.
       - tapOn:
           point: "92%,50%"
           waitToSettleTimeoutMs: 200
+          retryTapIfNoChange: false
 - repeat:
     times: 3
     commands:
       - swipe:
           direction: LEFT
           duration: 150
+# A quick turn back: a repeat would turn one page more.
 - tapOn:
     point: "8%,50%"
     waitToSettleTimeoutMs: 200
+    retryTapIfNoChange: false
 - swipe:
     direction: RIGHT
     duration: 150
@@ -73,6 +77,7 @@ name: Turn pages quickly
 # Nothing is stuck: the controls still show, and the contents open.
 - runFlow: subflows/show_reader_controls.yaml
 - tapOn:
+    retryTapIfNoChange: true
     id: reader.contents
 - extendedWaitUntil:
     visible:
