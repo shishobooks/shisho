@@ -30,6 +30,10 @@ func (a *PluginMetadataStore) DeleteAuthors(ctx context.Context, bookID int) err
 	return a.svc.DeleteAuthors(ctx, bookID)
 }
 
+func (a *PluginMetadataStore) DeleteAuthorsByID(ctx context.Context, bookID int, ids []int) error {
+	return a.svc.DeleteAuthorsByID(ctx, bookID, ids)
+}
+
 func (a *PluginMetadataStore) CreateAuthor(ctx context.Context, author *models.Author) error {
 	return a.svc.CreateAuthor(ctx, author)
 }

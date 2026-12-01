@@ -1479,6 +1479,21 @@ func (svc *Service) DeleteAuthors(ctx context.Context, bookID int) error {
 	return errors.WithStack(err)
 }
 
+// DeleteAuthorsByID deletes the given author associations of bookID. Rows of
+// another book are left alone.
+func (svc *Service) DeleteAuthorsByID(ctx context.Context, bookID int, ids []int) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	_, err := svc.db.
+		NewDelete().
+		Model((*models.Author)(nil)).
+		Where("book_id = ?", bookID).
+		Where("id IN (?)", bun.In(ids)).
+		Exec(ctx)
+	return errors.WithStack(err)
+}
+
 // CreateBookSeries creates a book-series association.
 func (svc *Service) CreateBookSeries(ctx context.Context, bookSeries *models.BookSeries) error {
 	_, err := svc.db.

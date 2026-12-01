@@ -1,4 +1,3 @@
-import equal from "fast-deep-equal";
 import { AlertTriangle, ExternalLink, Loader2, Search } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
@@ -76,7 +75,9 @@ export function IdentifyBookDialog({
   // a new submission supersedes (and aborts) any in-flight search.
   const [submittedParams, setSubmittedParams] =
     useState<PluginSearchParams | null>(null);
-  const searchQuery = usePluginSearch(submittedParams);
+  // Counts explicit searches (see submitSearch).
+  const [searchRun, setSearchRun] = useState(0);
+  const searchQuery = usePluginSearch(submittedParams, searchRun);
   const { data: pluginIdentifierTypes } = usePluginIdentifierTypes({
     enabled: open,
   });
@@ -98,19 +99,14 @@ export function IdentifyBookDialog({
     : pickInitialFile(book);
   const isAudiobook = selectedFile?.file_type === "m4b";
 
-  // Submit a search. Setting a new (distinct) snapshot supersedes any in-flight
-  // query and aborts it. For an identical re-submit (same snapshot) the query
-  // key is unchanged, so explicitly refetch. Pressing Search/Enter must always
-  // produce visible loading feedback rather than being a silent no-op, while
-  // distinct keys (and dialog re-opens) still benefit from caching.
+  // Submit a search. Each explicit search is a new query, even with the
+  // parameters of the last one: a refetch that failed would keep the earlier
+  // results, which would then read as this search's outcome. Re-opening the
+  // dialog is not a search, so it still reuses cached results.
   const submitSearch = (params: PluginSearchParams) => {
     setSelectedResult(null);
-    if (equal(params, submittedParams)) {
-      // refetch() runs even a disabled query, so respect its permission gate.
-      if (searchQuery.isEnabled) searchQuery.refetch();
-    } else {
-      setSubmittedParams(params);
-    }
+    setSubmittedParams(params);
+    setSearchRun((run) => run + 1);
   };
 
   // Pre-fill form and auto-search when dialog opens
@@ -174,11 +170,12 @@ export function IdentifyBookDialog({
     }
   };
 
-  // isFetching is true across new-key loads, identical-resubmit refetches, and
-  // stale-key background refetches: the full set of "a search is running"
-  // states. It drives the loading indicator and the dimming/disabling of any
-  // results kept on screen via keepPreviousData.
-  const isSearching = searchQuery.isFetching;
+  // isFetching is true across new searches, Retry, and background refetches
+  // after an invalidation; isPaused covers a search waiting for a connection.
+  // Together they are every "a search is running" state. They drive the
+  // loading indicator and the dimming/disabling of any results kept on screen
+  // via keepPreviousData.
+  const isSearching = searchQuery.isFetching || searchQuery.isPaused;
   const results = searchQuery.data?.results ?? [];
   const pluginErrors = searchQuery.data?.errors ?? [];
   const skippedPlugins = searchQuery.data?.skipped_plugins ?? [];
@@ -420,14 +417,16 @@ export function IdentifyBookDialog({
                 </div>
               )}
 
+              {/* inert, not just pointer-events, keeps the keyboard out too. */}
               <div
                 className={cn(
                   isSearching &&
                     searchQuery.data &&
                     "pointer-events-none opacity-50",
                 )}
+                inert={isSearching && !!searchQuery.data}
               >
-                {searchQuery.isSuccess && pluginErrors.length > 0 && (
+                {searchQuery.data && pluginErrors.length > 0 && (
                   <div className="mb-3 space-y-2">
                     {pluginErrors.map((err) => (
                       <div
@@ -451,7 +450,7 @@ export function IdentifyBookDialog({
                   </div>
                 )}
 
-                {searchQuery.isSuccess &&
+                {searchQuery.data &&
                   // The enricher list loads alongside the automatic search,
                   // so wait for it before saying none are installed.
                   enricherPlugins !== undefined &&
@@ -475,7 +474,7 @@ export function IdentifyBookDialog({
                     );
                   })()}
 
-                {searchQuery.isSuccess && results.length > 0 && (
+                {searchQuery.data && results.length > 0 && (
                   <div
                     aria-label="Search results"
                     className="space-y-2"
@@ -724,6 +723,8 @@ export function IdentifyBookDialog({
                   </div>
                 )}
 
+                {/* With data, the failure was a background refetch, which
+                    keeps the loaded results. */}
                 {searchQuery.error && !searchQuery.data && (
                   <QueryError fallback="Search failed" query={searchQuery} />
                 )}

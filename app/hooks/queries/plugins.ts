@@ -641,15 +641,18 @@ export interface PluginSearchParams {
 // `placeholderData: keepPreviousData` keeps the previous key's results mounted
 // while a new search loads, avoiding a dialog resize. Loading/dimming is driven
 // off `isFetching` by the caller, not `isPlaceholderData`. `isFetching` is
-// true across new-key loads, identical-resubmit refetches, and stale-key
-// background refetches, whereas `isPlaceholderData` misses the latter two.
-export const usePluginSearch = (params: PluginSearchParams | null) => {
+// true across new-key loads, Retry, and background refetches after an
+// invalidation, whereas `isPlaceholderData` misses the latter two.
+//
+// `run` is part of the key so a caller can make a search with the same
+// parameters a new query rather than a refetch of the old one.
+export const usePluginSearch = (params: PluginSearchParams | null, run = 0) => {
   return useQuery<PluginSearchResponse, ShishoAPIError>({
     enabled: usePluginRouteEnabled(
       "books:write",
       Boolean(params && params.query),
     ),
-    queryKey: [PluginSearchQueryKey, params],
+    queryKey: [PluginSearchQueryKey, params, run],
     queryFn: ({ signal }) => {
       // params is non-null here because the query is disabled otherwise.
       const p = params as PluginSearchParams;

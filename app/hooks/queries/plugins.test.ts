@@ -260,7 +260,7 @@ describe("usePluginSearch", () => {
     // Time passes on the other page.
     await waitFor(() =>
       expect(
-        client.getQueryState([PluginSearchQueryKey, params]),
+        client.getQueryState([PluginSearchQueryKey, params, 0]),
       ).toBeUndefined(),
     );
 

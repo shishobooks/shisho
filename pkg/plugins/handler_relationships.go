@@ -15,8 +15,17 @@ import (
 // Resolve the entire collection before deleting anything. Aliases and Primary
 // Names compare by resource identity; an unsuccessful lookup must not turn
 // a partial result into an attributed collection.
+//
+// A Person is credited once per role: names that resolve to one Person (a
+// different case, an Alias) are one entry, kept where it first appears, as
+// the book edit form stores them. Repeats are dropped before the delete,
+// since the unique index would refuse the second row only after the stored
+// ones were gone, and would let a second roleless row through, as it treats
+// NULL roles as distinct. The comparison drops them on both sides, so
+// repeating a stored author is no change. Stored rows that repeat a credit
+// lose only the repeats, which changes neither the collection nor its source.
 func (h *handler) applyAuthors(ctx context.Context, book *models.Book, proposed []mediafile.ParsedAuthor, attr applyAttribution, log logger.Logger) error {
-	resolved := make([]*models.Author, 0, len(proposed))
+	all := make([]*models.Author, 0, len(proposed))
 	for _, entry := range proposed {
 		if entry.Name == "" {
 			continue
@@ -29,13 +38,16 @@ func (h *handler) applyAuthors(ctx context.Context, book *models.Book, proposed 
 		if entry.Role != "" {
 			role = &entry.Role
 		}
-		resolved = append(resolved, &models.Author{BookID: book.ID, PersonID: person.ID, Person: person, Role: role, SortOrder: len(resolved) + 1})
+		all = append(all, &models.Author{BookID: book.ID, PersonID: person.ID, Person: person, Role: role})
 	}
-	same := slices.EqualFunc(book.Authors, resolved, func(a, b *models.Author) bool {
-		return a.PersonID == b.PersonID && roleValue(a.Role) == roleValue(b.Role)
-	})
+	resolved := uniqueCredits(all)
+	for i, author := range resolved {
+		author.SortOrder = i + 1
+	}
+	stored := uniqueCredits(book.Authors)
+	same := slices.EqualFunc(stored, resolved, func(a, b *models.Author) bool { return creditOf(a) == creditOf(b) })
 	if same && (len(resolved) > 0 || emptySlotSettled(&book.AuthorSource)) {
-		return nil
+		return h.deleteRepeatedAuthors(ctx, book, stored)
 	}
 	if !same {
 		if err := h.enrich.relStore.DeleteAuthors(ctx, book.ID); err != nil {
@@ -59,6 +71,47 @@ func (h *handler) applyAuthors(ctx context.Context, book *models.Book, proposed 
 		return errors.Wrap(err, "failed to update author source")
 	}
 	return nil
+}
+
+// deleteRepeatedAuthors deletes the book's author rows that are not in
+// unique, in one statement, so the rows that stay are never missing. Those
+// keep their sort order, which may leave a gap, as the scan's does.
+func (h *handler) deleteRepeatedAuthors(ctx context.Context, book *models.Book, unique []*models.Author) error {
+	if len(unique) == len(book.Authors) {
+		return nil
+	}
+	var repeated []int
+	for _, a := range book.Authors {
+		if !slices.Contains(unique, a) {
+			repeated = append(repeated, a.ID)
+		}
+	}
+	return errors.Wrap(h.enrich.relStore.DeleteAuthorsByID(ctx, book.ID, repeated), "failed to delete repeated authors")
+}
+
+// authorCredit identifies an author entry: a Person in a role, where no role
+// and an empty role are the same.
+type authorCredit struct {
+	personID int
+	role     string
+}
+
+func creditOf(a *models.Author) authorCredit {
+	return authorCredit{personID: a.PersonID, role: roleValue(a.Role)}
+}
+
+// uniqueCredits keeps the first author entry for each credit, in order.
+func uniqueCredits(authors []*models.Author) []*models.Author {
+	seen := make(map[authorCredit]struct{}, len(authors))
+	unique := make([]*models.Author, 0, len(authors))
+	for _, a := range authors {
+		if _, dup := seen[creditOf(a)]; dup {
+			continue
+		}
+		seen[creditOf(a)] = struct{}{}
+		unique = append(unique, a)
+	}
+	return unique
 }
 
 func roleValue(role *string) string {
@@ -161,8 +214,10 @@ func (h *handler) applyTags(ctx context.Context, book *models.Book, proposed []s
 }
 
 // The caller flushes narrator_source with the other file-level columns.
+// Names that resolve to one Person are one narrator, as in applyAuthors.
 func (h *handler) applyNarrators(ctx context.Context, libraryID int, file *models.File, proposed []string, attr applyAttribution, log logger.Logger) (bool, error) {
 	resolved := make([]*models.Narrator, 0, len(proposed))
+	seen := make(map[int]struct{}, len(proposed))
 	for _, name := range proposed {
 		if name == "" {
 			continue
@@ -171,6 +226,10 @@ func (h *handler) applyNarrators(ctx context.Context, libraryID int, file *model
 		if err != nil {
 			return false, errors.Wrap(err, "failed to resolve narrator")
 		}
+		if _, dup := seen[person.ID]; dup {
+			continue
+		}
+		seen[person.ID] = struct{}{}
 		resolved = append(resolved, &models.Narrator{FileID: file.ID, PersonID: person.ID, Person: person, SortOrder: len(resolved) + 1})
 	}
 	same := slices.EqualFunc(file.Narrators, resolved, func(a, b *models.Narrator) bool { return a.PersonID == b.PersonID })
