@@ -2,7 +2,7 @@
 
 This page covers operating a Docker deployment after the initial [Getting Started](./getting-started.md) setup.
 
-The image runs one Shisho process that serves both the web interface and API on container port `5173`. It does not require a separate web server inside the container. The entrypoint prepares `/config` ownership and starts Shisho as `PUID` and `PGID`; Shisho handles shutdown directly.
+The image runs one Shisho process that serves both the web interface and API on container port `5173`.
 
 ## Choose an Image Tag
 
@@ -73,8 +73,6 @@ docker compose logs -f shisho
 
 Startup applies migrations before the web frontend is served.
 
-Signed-in browser tabs left open across the update show **Shisho was updated** with a **Reload** button, and load the new version on their own at the next page change. A book open in a [reader or the M4B player](./reading-and-playback.md) shows no banner and loads the new version once it is closed.
-
 ## Restore a Backup
 
 :::warning[Restore a Consistent Backup]
@@ -113,7 +111,7 @@ Follow container output with:
 docker compose logs -f shisho
 ```
 
-The image emits JSON logs by default. Set `LOG_FORMAT=console` for human-readable output. Successful frontend asset requests are omitted from request logs; application API, integration, and error responses are logged. The **Administration > Logs** page shows recent application logs and streams new ones live to users with Config Read permission. Container logs remain important for startup failures and reverse proxy issues.
+The image emits JSON logs by default. Set `LOG_FORMAT=console` for human-readable output. **Administration > Logs** shows recent application logs to users with Config Read permission. Container logs remain important for startup failures and reverse proxy issues.
 
 ## HTTPS and Reverse Proxies
 
@@ -137,7 +135,13 @@ The reverse proxy must pass all of these public route families without rewriting
 - `/e/*` for short eReader setup URLs
 - `/mobile/*` for the [Shisho app](./shisho-app.md)
 
-Do not strip `/api` before forwarding it. Also pass `/health` if your external monitor uses it. Pass Shisho's `X-Shisho-*` response headers through unchanged; the KOReader plugin and the Shisho app use them to tell which features a server supports and when they need an update. Avoid response buffering for streaming API responses. The browser interface and API must share an origin; Shisho does not send CORS permission headers for cross-origin browser access.
+Do not strip `/api` before forwarding it. Also pass `/health` if your external monitor uses it. The browser interface and API must share an origin; Shisho does not send CORS permission headers for cross-origin browser access.
+
+The proxy must also:
+
+- Pass Shisho's `X-Shisho-*` response headers through unchanged. The KOReader plugin and the Shisho app use them to tell which features a server supports, and open browser tabs use them to notice an update.
+- Disable response buffering for event streams under `/api`, so live updates arrive promptly.
+- Leave Shisho's own caching headers alone. Do not add a blanket proxy cache rule.
 
 Review authentication for [OPDS](./opds.md), Kobo, and eReader links before publishing them. Treat device URLs and [Device passwords](./users-and-permissions.md#device-password) as secrets.
 
@@ -155,14 +159,6 @@ Kobo devices leave the port out of `Host`, so this matters most for Kobo sync:
 - **Behind a proxy on `443` or `80`** needs nothing extra. Shisho does not add its own container port to proxied requests.
 - **Behind a proxy on another public port**, such as `https://books.example.com:8443`, have the proxy send that public port as `X-Forwarded-Port` or include it in `X-Forwarded-Host`. Without either, Kobo downloads and covers point at the default port and fail.
 
-### Response Handling
-
-Shisho uses gzip for eligible responses of at least 1 KiB when the client accepts it. Event streams, covers, page images, and file downloads bypass gzip. Keep proxy buffering disabled for event streams so live updates arrive promptly.
-
-Hashed frontend files under `/assets/` carry `Cache-Control: public, max-age=31536000, immutable`. The frontend's `index.html` uses `Cache-Control: no-cache` so browsers revalidate it. Do not override these with a blanket proxy cache rule. Unknown paths under `/api`, `/mobile`, `/opds`, `/kobo`, `/ereader`, and `/e` return JSON errors rather than the frontend page, and missing files under `/assets/` return 404; other unknown paths open the frontend.
-
-Responses include `X-Frame-Options: SAMEORIGIN`, `X-Content-Type-Options: nosniff`, and `Referrer-Policy: strict-origin-when-cross-origin`. Shisho does not emit a `Server` header or the deprecated `X-XSS-Protection` header. Responses also carry `X-Shisho-Build`, which open tabs compare with their own version to notice an update; a proxy that strips it leaves stale tabs without the update banner. A reverse proxy may add its own headers, so check the public response when auditing the deployment.
-
 ## Outbound Connections
 
 Core local library management does not require sending your library to a hosted Shisho service. The web app's scripts, styles, and fonts all come from your Shisho server, so browsers can load it on a network without internet access. By default, Shisho asks GitHub whether a newer release is out; [`update_check_enabled`](./configuration.md#application) describes when it asks and what it sends, and turns it off. Features you explicitly use can also make outbound connections, including plugin repository access, plugin installation and updates, metadata or cover providers configured through plugins, Audible chapter lookup, and Kobo integration. Plugins can implement their own network behavior, so review a plugin and its configuration before enabling it.
@@ -171,19 +167,15 @@ Core local library management does not require sending your library to a hosted 
 
 Generated downloads, cover thumbnails, extracted CBZ pages, and rendered PDF pages live under `CACHE_DIR`, which defaults to `/config/cache`. Each of these four caches has its own size limit under **Administration > Cache**.
 
-Cover thumbnails are generated only when the web interface requests a size. Scanning a library does not generate every thumbnail size. The first view of an uncached cover or size can take longer; later requests reuse the saved thumbnail, including after a server restart. See [Gallery Size](./browsing-search-bulk-actions.md#gallery-size) for the display controls.
+Cover thumbnails are generated when a cover is first shown at a size, not by scans, so the first view of an uncached cover can take longer.
 
-Small versions of CBZ pages, shown wherever a page is smaller than in the reader, are kept in **Cover Thumbnails**. Small versions of PDF pages are rendered at their size rather than at `pdf_render_dpi`, and are kept in **PDF Pages**.
-
-To change a limit, set **Maximum size (GiB)** on the cache's card under **Administration > Cache**, then select **Save limit**. Fractional values are allowed, from 0 to 1024 GiB. Select **No limit** instead to let the cache use as much disk space as it needs; the size stays filled in, so clearing **No limit** later restores it. A saved limit applies immediately and survives restarts. Lowering a limit removes the least recently used files until the cache fits.
+To change a limit, set **Maximum size (GiB)** on the cache's card under **Administration > Cache**, then select **Save limit**. Fractional values are allowed, from 0 to 1024 GiB. Select **No limit** instead to let the cache use as much disk space as it needs. A saved limit applies immediately. Lowering a limit removes the least recently used files until the cache fits.
 
 | Cache | Default limit | Over the limit |
 |-------|---------------|----------------|
 | **Cover Thumbnails** | 1 GiB | The least recently used thumbnails are removed. `0` keeps no thumbnails on disk, so every uncached request resizes the cover again. |
-| **Downloads** | 5 GiB | After each generated download, the least recently used files are removed until the cache is at 80% of its limit. Cleanup is skipped while a bulk download is running. |
-| **CBZ Pages** and **PDF Pages** | No limit | The least recently used pages are removed. Pages opened in the last minute are kept so they can finish loading, so the cache can briefly go over its limit. |
-
-Changed covers get new thumbnails on demand, and their older versions are removed when a replacement is generated. Metadata-only edits reuse the existing thumbnails. Generating, evicting, or clearing thumbnails leaves the cover files in your library untouched.
+| **Downloads** | 5 GiB | The least recently used downloads are removed after each new one. The cache can go over its limit while a bulk download is running. |
+| **CBZ Pages** and **PDF Pages** | No limit | The least recently used pages are removed. The cache can briefly go over its limit while recently opened pages finish loading. |
 
 :::warning[Check the Cache Before Clearing]
 Clearing a cache permanently deletes its generated files, but does not delete the library database, source media, or original covers. Verify that you selected the intended cache. The content can be regenerated, although the next affected cover, download, or reader request may be slower.

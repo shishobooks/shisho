@@ -48,39 +48,28 @@ Some reads follow the data they return rather than the page that shows it:
 - The review criteria can be read with Books Read, for the **Needs review** badge on book pages, or with Config Read, for **Administration > Review Criteria**. Changing them requires Config Write.
 - The plugin order under **Administration > Plugins** needs Books Read as well as Config Read. See [Plugins](./plugins/overview.md#open-the-plugin-manager) for the plugin manager's other permissions.
 
-Share Links are managed with Shares permissions. Granting Shares Write lets a user expose books to people outside your server, so review [Sharing](./sharing.md) before adding it to a role. Shares permissions and library access are all the server checks; they do not depend on Books Read. The **Share** button lives on the book page, though, and opening a book page needs Books Read.
+Share Links are managed with Shares permissions. Granting Shares Write lets a user expose books to people outside your server, so review [Sharing](./sharing.md) before adding it to a role. The **Share** button is on the book page, so reaching it also takes Books Read.
 
-The server log under **Administration > Logs** requires Config Read. Live log updates follow the same rule, so users without Config Read never receive server log lines.
+The server log under **Administration > Logs** requires Config Read.
 
 ## What a Read-Only Role Sees
 
-A user whose role has Read but not Write for a resource does not see the controls that would change it. The server still rejects any unauthorized request; hiding the controls only keeps the interface honest about what the user can do.
+A user whose role has Read but not Write for a resource does not see the controls that would change it, and the server rejects those requests anyway. Each control follows the resource its request needs, not the page it appears on: a role with Books Write but not Series Write sees the edit controls on book, genre, tag, and publisher pages and not on series pages.
 
-With the built-in **viewer** role, or any role without Books Write, Series Write, or People Write:
-
-- Book tiles in the gallery show no actions menu (rescan, identify, delete). **Add to list** stays available.
-- The book page shows no **Edit**, **Identify**, rescan, merge, or delete actions, and a file's actions menu offers only **File details**, plus **Clear saved position** when the file has a saved position. The **Needs review** badge still says what is missing but opens no editor. Reading, listening, downloading, and **Add to list** remain.
-- The file page shows no **Edit** button, rescan, move, or delete, and offers no **Edit chapters** or **Fetch from Audible**. Its actions menu appears only when the file has a saved position, and then offers only **Clear saved position**.
-- Series, person, genre, tag, and publisher pages show no **Edit**, **Merge**, or **Delete** buttons.
-- Selection mode still works for adding books to lists, and for downloads when the role has the [bulk download permissions](./browsing-search-bulk-actions.md#bulk-download-permissions). **Merge**, **Delete**, and the review actions are hidden.
-
-Each control follows the resource its request needs, not the page it appears on. A role with Books Write but not Series Write sees the edit controls on book, genre, tag, and publisher pages and not on series pages.
-
-Lists use their own sharing roles, so **Add to list** does not need Books Write. See [Lists](./lists.md#permissions).
+Reading, listening, downloading, and **Add to list** stay available. Lists use their own sharing roles; see [Lists](./lists.md#permissions). Downloading several books at once also needs the [bulk download permissions](./browsing-search-bulk-actions.md#bulk-download-permissions).
 
 ## What a Role Sees Without Read Permissions
 
 Shisho hides pages and links that a role cannot read, rather than showing an error. Opening such a page by its address shows **Access Denied**.
 
-- **Books Read.** Library pages, book and file pages, and search are unavailable, and the library picker is hidden. The [OPDS Catalog](./opds.md), [Kobo Sync](./kobo-sync.md), and [eReader Browser](./ereader-browser.md) refuse the user too. The home page opens **Lists**, where a list's books are hidden. See [Lists](./lists.md#permissions).
-- **Series Read.** The library navigation has no **Series** entry, series names on book pages are plain text, and search shows no series. The edit dialogs suggest no existing series, but you can still type a name.
-- **People Read.** The library navigation has no **People** entry, author and narrator names are plain text, and search shows no people. The edit dialogs suggest no existing authors or narrators, but you can still type a name.
-- **Libraries Read.** Library settings and **Administration > Libraries** are unavailable. Every signed-in user still gets the name and display settings (cover aspect ratio, whether files are organized, and [tag namespaces](./metadata.md#tag-namespaces)) of each library in their [library access](#library-access) list, never its folders. The library picker, breadcrumbs, cover shapes, and the merge and move dialogs use these. A role with Users Write can list libraries without Libraries Read, so it can assign library access when creating or editing a user.
+- **Books Read.** Library pages, book and file pages, and search are unavailable. The [OPDS Catalog](./opds.md), [Kobo Sync](./kobo-sync.md), and [eReader Browser](./ereader-browser.md) refuse the user too. The home page opens **Lists**, where a list's books are hidden. See [Lists](./lists.md#permissions).
+- **Series Read** or **People Read.** Series, or authors and narrators, have no pages, links, or search results. The edit dialogs suggest no existing ones, but you can still type a name.
+- **Libraries Read.** Library settings and **Administration > Libraries** are unavailable. Users still see the names of the libraries in their [library access](#library-access) list, never their folders. A role with Users Write can list libraries without Libraries Read, so it can assign library access when creating or editing a user.
 - **Users Read.** **Administration > Users** is unavailable. [List sharing](./lists.md#sharing) still works.
 - **Jobs Read.** **Administration > Jobs** is unavailable, and so are the library rescan button and **Recompute now** on **Administration > Review Criteria**, which also need Jobs Write.
-- **Config Read.** The server settings, Server Stats, review criteria, sharing, plugin, cache, and log pages are unavailable, and the sidebar never says when a newer Shisho release is out. With Config Read but not Config Write, the review criteria are shown without a **Save** button.
+- **Config Read.** The server settings, Server Stats, review criteria, sharing, plugin, cache, and log pages are unavailable, and the sidebar never says when a newer Shisho release is out.
 
-**Administration** in the user menu opens the first administration page the role can view, and is hidden when there is none. When the role has Books Read, the home page opens the user's default library, which each user can choose under **Library** in **Preferences** once they can access two or more libraries. Without a default, or after losing access to it, the home page opens the first library the user can access. With no libraries it can open, it goes to **Administration > Libraries** for a user with Libraries Read and access to every library. Anyone else sees a page saying they don't have access to any libraries yet and should ask their server admin for it; **Lists** stays in the user menu. Give the user [library access](#library-access) and the home page opens that library on their next visit.
+With Books Read, the home page opens the user's default library, which each user can choose under **Library** in **Preferences** once they can access two or more libraries. A user with no library they can open goes to **Administration > Libraries** when they have Libraries Read and access to every library, and otherwise sees a page asking them to request access from their server admin; give them [library access](#library-access) and the home page opens that library on their next visit.
 
 ## Custom Roles
 
@@ -108,7 +97,7 @@ When creating or editing a user, choose one of these options under **Library Acc
 
 User accounts follow these requirements:
 
-- Username is required and must contain 3 to 50 characters. It can hold letters and numbers in any language, plus `.`, `_`, `-`, and `@`, but no spaces or other symbols, so it works for signing in to [OPDS](./opds.md) and [KOReader](./koreader.md) clients. An existing username that doesn't follow these rules still signs in, and has to follow them only when it's changed.
+- Username is required and must contain 3 to 50 characters. It can hold letters and numbers in any language, plus `.`, `_`, `-`, and `@`, but no spaces or other symbols.
 - Password is required and must contain at least 8 characters.
 - Email is optional.
 - Usernames and email addresses must be unique without regard to letter case.
@@ -138,15 +127,9 @@ Until it's used, an invite link works like a password: whoever opens it first ge
 
 4. Select **Create invite link**, then copy the link.
 
-Shisho never sends the link. Pass it on however you like, such as by text or chat. The link uses the address you have Shisho open at, so create it from an address the other person can reach, not `localhost`. At such an address, the link and the pending invites on the Users page carry a warning.
+Shisho never sends the link. Pass it on however you like, such as by text or chat. The link uses the address you have Shisho open at, so create it from an address the other person can reach, not `localhost`.
 
-Opening the link shows a welcome page naming who sent it. The person chooses a username, a password, and optionally an email address. Accepting creates the account with the invite's role and library access, signs them in, and opens their [Getting Started](#getting-started) panel.
-
-Pending invites are listed at the top of the **Users** tab, marked **Pending**, with their role, library access, and expiry. Select the copy button on one to copy its link again, or the revoke button to stop it.
-
-An invite works once. After that, and once it expires or is revoked, the link shows **This invite link is no longer valid** and asks the person to request a new one, without saying which happened. An invite also stops working when the user who created it is deleted, deactivated, or loses Users Write. Library access in a pending invite follows the libraries: deleting a library removes it from the invite.
-
-Someone who opens an invite while already signed in to Shisho is asked to sign out first, so accepting never switches accounts by accident.
+Pending invites are listed at the top of the **Users** tab, where you can copy a link again or revoke it. An invite works once. It also stops working when it expires, or when the user who created it is deleted, deactivated, or loses Users Write.
 
 ### Set a Password
 
@@ -155,9 +138,7 @@ Someone who opens an invite while already signed in to Shisho is asked to sign o
 3. Select a role and configure **Library Access**.
 4. Select **Create User**.
 
-Shisho then shows **Send these to them**: the address you're using Shisho at and the new username, each with a copy button. Give them those and the password you set. If you reach Shisho at an address other devices can't use, such as `localhost`, send the address they should use instead.
-
-The first time the new user signs in, after choosing a new password if a reset was required, their [Getting Started](#getting-started) panel opens on its own.
+Shisho then shows the address you're using Shisho at and the new username. Give them those and the password you set. If you reach Shisho at an address other devices can't use, such as `localhost`, send the address they should use instead.
 
 ## Edit Users
 
@@ -171,7 +152,7 @@ A user with Users Write permission can open another account under **Administrati
 
 ## Getting Started
 
-Getting Started is each user's short list of first steps, behind the **Getting Started** pill in the top nav. The ring in the pill shows how many are done. Each step links to where it gets done and ticks itself off once what it asks for exists, however it was done. A user sees only the steps their role allows:
+Getting Started is each user's short list of first steps, behind the **Getting Started** pill in the top nav. Each step ticks itself off once what it asks for exists, however it was done. A user sees only the steps their role allows:
 
 | Step | Shown to roles with | Done when |
 |------|---------------------|-----------|
@@ -182,13 +163,7 @@ Getting Started is each user's short list of first steps, behind the **Getting S
 | **Add a book to To Read** | Books Read, once they have access to a library | The user's To Read holds a book, or held one they then started |
 | **Start reading something** | Books Read, once they have access to a library | The user has a place saved in any book, or any [reading history](./reading-tracking.md) |
 
-- **Not for me** on a step takes it out of the count, and **Undo** puts it back.
-- **Dismiss this list** hides the pill without asking. **Getting Started** in the user menu brings it back. A hidden list also comes back on its own when a step that didn't apply when it was hidden starts to apply, such as **Add a book to To Read** once the user has access to a library, and stays until it's hidden again.
-- When every step is done or marked **Not for me**, the panel shows **You're all set**, and closing it hides the list the same way.
-- **Set up your first library** opens [Setup](./getting-started.md#set-up-shisho) at its library step, so metadata plugins are chosen before the first scan.
-- The panel opens on its own the first time a user added with **Add User** signs in, whether through an invite or a password you set. The first admin gets the pill, but the panel stays closed.
-- A user it isn't on for can turn it on with **Getting Started** in the user menu.
-- Getting Started never appears in [Demo Mode](./configuration.md#demo-mode).
+The panel opens on its own the first time a user added with **Add User** signs in. **Dismiss this list** hides the pill, and **Getting Started** in the user menu brings it back.
 
 ### Show Getting Started
 
@@ -198,7 +173,7 @@ A user with Users Write can open an account under **Administration > Users** and
 
 A Device is one reading app on one piece of hardware, such as Kobo's own reader on a Kobo Libra, KOReader on that same Kobo, or the web browser on a Kindle. [Kobo Sync](./kobo-sync.md), [KOReader](./koreader.md), the [eReader Browser](./ereader-browser.md), the [OPDS Catalog](./opds.md#sign-in-as-a-device), and the [Shisho app](./shisho-app.md) sign in as a Device. Any signed-in user can manage their own Devices from the user menu under **Devices**, with no role permission.
 
-**Connect Device** on that page adds one in three steps. It asks what you read on, shows the setup steps for that one way of connecting, and then waits, switching to **Connected!** the first time the device reaches Shisho. A Device's page leads with its **Status**, which says whether it has connected and when it was last used, and its **Setup** steps. Its password, which books it reaches, and its Delivery Rules are under **Advanced**.
+**Connect Device** on that page asks what you read on and shows the setup steps for that way of connecting. A Device's password, which books it reaches, and its Delivery Rules are under **Advanced** on its page.
 
 Set a device up from Shisho opened at the address your devices use, not `localhost` or another address only the server's own machine reaches. The setup steps warn when the page is open at such an address, because the URLs they give would not work on the device.
 
@@ -214,15 +189,15 @@ Set a device up from Shisho opened at the address your devices use, not `localho
 | **OPDS app** | OPDS, for other reading apps such as Thorium, Panels, etc. | Any file type | Your default Delivery Rules |
 | **Browser** | eReader browser, for any other e-reader's web browser | Any file type | Your default Delivery Rules |
 
-A **Shisho app** Device isn't added here: the [Shisho app](./shisho-app.md#sign-in) adds one when it signs in. It reaches every library you can access, receives each file as it is with no Delivery Rules, and has no password to show or regenerate, so its page shows only its status, the app's version, **Rename**, and **Delete**.
+A **Shisho app** Device isn't added here: the [Shisho app](./shisho-app.md#sign-in) adds one when it signs in. It reaches every library you can access, receives each file as it is with no Delivery Rules, and has no password to show or regenerate.
 
-The type alone decides how a Device connects, and the Device's page shows setup steps for each way it connects under **Setup**. A Device used in a way its type does not connect, such as a Browser Device's password in a Kobo sync URL, gets a forbidden response; an OPDS client given the password of a Device without OPDS, or KOReader's progress sync given one from a Device that isn't a KOReader Device, gets `401 Unauthorized`.
+A Device's password works only in the ways its type connects; a Browser Device's password in a Kobo sync URL, for example, is refused. The Device's page shows setup steps for each way it connects under **Setup**.
 
 **Change Type** on a Device's page switches its type and keeps its password and which books it reaches. The ways it connects change to the new type's, and its Delivery Rules go back to what the new type starts with, so a custom list is discarded.
 
 ### Device Password
 
-Each Device has one password, which it signs in with however it connects and which is also part of its URLs. It is 16 lowercase letters with no `l`, `i`, or `o`, so it can be typed on an e-ink keyboard. Shisho accepts it only exactly as shown: no spaces, hyphens, or capital letters. The Device's page shows it as **Device password** under **Advanced**, with a copy button.
+Each Device has one password, which it signs in with however it connects and which is also part of its URLs. It is 16 lowercase letters with no `l`, `i`, or `o`, so it can be typed on an e-ink keyboard. Shisho accepts it only exactly as shown: no spaces, hyphens, or capital letters. The Device's page shows it as **Device password** under **Advanced**.
 
 :::warning[Regenerating a Device Password]
 **Regenerate** on a Device's page replaces its password immediately, and cannot be undone. Every Kobo sync URL and eReader browser bookmark with the old password stops working, KOReader's progress sync, OPDS, and the KOReader plugin stop signing in with it, and any unexpired setup URL stops redirecting. Set the Device up again with the new password, everywhere it connects. Regenerate when a password may have leaked; delete the Device when the hardware is lost for good.
@@ -248,11 +223,11 @@ Each Device has its own [Delivery Rules](./supported-formats.md#delivery-rules),
 
 - **My default**: your default rules from **Preferences > Delivery Rules**, without any rule that delivers a file type the Device can't receive. A later edit to your default reaches the Device too. A Kindle following a default that has no rule delivering AZW3 or MOBI receives nothing, and its page says so.
 - **Kobo preset** or **Kindle preset**: the type's preset from the table above, for Kobo and Kindle Devices. A Shisho release that changes a preset changes it for every Device following it.
-- **Custom**: the Device's own list, which starts as a copy of what it followed and is saved with **Save**. It needs at least one rule, and a rule can only deliver a file type the Device can receive, so a Kindle can't have a rule that sends EPUB, though one can send EPUB as AZW3. Choosing **My default** or the preset again discards the list. While a Device follows your default, **Edit your default** under its rules opens **Preferences > Delivery Rules**.
+- **Custom**: the Device's own list, which starts as a copy of what it followed. It needs at least one rule, and a rule can only deliver a file type the Device can receive, so a Kindle can't have a rule that sends EPUB, though one can send EPUB as AZW3. Choosing **My default** or the preset again discards the list.
 
-Under the rules, the Device's page previews how many of the books it reaches the Device receives, and how many it receives nothing of, counted by the file types those books have. A book with files of two types counts under both. The preview updates while you edit a custom list. For a Kobo, the preview also says how many books on it the rules would move to a different edition, and Shisho asks before saving a change that switches books on it between KePub and EPUB; see [Kobo Sync](./kobo-sync.md#moving-to-a-different-edition).
+Under the rules, the Device's page previews how many of the books it reaches the Device receives, and how many it receives nothing of. For a Kobo, Shisho asks before saving a change that switches books on it between KePub and EPUB; see [Kobo Sync](./kobo-sync.md#moving-to-a-different-edition).
 
-The **Devices** tab on each book's page has a row for each of your Devices: the file type each of the book's files goes out as, such as EPUB to KePub, or why it receives nothing, such as no rule for the book's file types or the book not being among those the Device reaches. For a Kobo, the row also warns when its next sync would move the book to a different edition or switch it between KePub and EPUB.
+To check one book, open the **Devices** tab on its page, which shows what each of your Devices receives of it, or why it receives nothing.
 
 ### Delete a Device
 
@@ -260,7 +235,7 @@ Deleting a Device under **Devices** cannot be undone. The Device stops working i
 
 ### Manage Every User's Devices
 
-A user with Users Read can open **Administration > Devices** to see every user's Devices: their names, types, the ways each connects, owners, and when each was last used. The list never shows Device passwords, so an administrator cannot sign in as another user's Device. A user with Users Write can **Revoke** a Device, which deletes it as above, for example to cut off a lost device for someone.
+A user with Users Read can open **Administration > Devices** to see every user's Devices and when each was last used. The list never shows Device passwords, so an administrator cannot sign in as another user's Device. A user with Users Write can **Revoke** a Device, which deletes it as above, for example to cut off a lost device for someone.
 
 ## Deactivate Users
 

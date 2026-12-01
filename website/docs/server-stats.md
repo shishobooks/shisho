@@ -8,7 +8,7 @@ The totals across every library: books, files, library size, users, active reade
 
 ## Reading
 
-Reading totals across every user for one year, the current year unless you pick another with the range menu, or for all time. The menu offers each year back to the first one with any reading.
+Reading totals across every user for one year, the current year unless you pick another with the range menu, or for all time.
 
 - **Reading time** and **Listening time** are the time recorded in reading sessions. Listening is time spent in an audiobook; everything else counts as reading. A session counts in the year it started. Time from Kobo, and from KOReader without the [KOReader plugin](./koreader.md#sync-reading-with-the-plugin), is estimated, as [Reading Time From Devices](./reading-tracking.md#reading-time-from-devices) explains.
 - **Read-throughs finished** and **Did Not Finish** count every Read-through that ended in the year, so a reread counts again. A Read-through with no end date counts only toward all time.
@@ -30,15 +30,15 @@ Only the libraries in your [library access](./users-and-permissions.md#library-a
 
 ## Library Growth
 
-The number of books on the server over time, by when each was added to Shisho, in the server's time zone. Hover over the chart to see the total and how many were added in that month, quarter, or year. The chart always spans at least a year, and groups by quarter past three years and by year past nine. A library's first scan adds every book it finds at once, so the line usually jumps at the start.
+The number of books on the server over time, by when each was added to Shisho, in the server's time zone. A library's first scan adds every book it finds at once, so the line usually jumps at the start.
 
 ## Disk Space
 
 Free and used space on each volume that holds a library folder, the directory containing the database, or `CACHE_DIR`. When several of these share a volume, it's listed once with each path under it, along with how much Shisho keeps at that path. **Free** is the space Shisho can still write to. On a filesystem that reserves space for the system, such as ext4, the reserved space is in neither figure, so used and free add up to less than the total.
 
-Each volume's bar splits its used space into library files, the database, the caches, and **Other**, which is everything else on the volume; hover over a segment to see its size and share of the volume. Library files are counted by the sizes Shisho recorded at the last scan. On a filesystem that compresses data, such as ZFS with compression on, those can add up to more than the volume actually uses; the bar then shrinks them to fit, and the legend still shows the recorded size.
+Each volume's bar splits its used space into library files, the database, the caches, and **Other**, which is everything else on the volume. Library files are counted by the sizes Shisho recorded at the last scan, so on a filesystem that compresses data, such as ZFS with compression on, they can add up to more than the volume actually uses.
 
-Under each bar, a table lists each path on the volume with how much Shisho keeps there. The database's size includes its write-ahead log (the `-wal` file next to it). The cache row breaks down into each cache, with the same figures **Administration > Cache** shows; see [Maintain Server Caches](./deployment-and-maintenance.md#maintain-server-caches) to change limits or clear one.
+The database's size includes its write-ahead log (the `-wal` file next to it). The cache figures match **Administration > Cache**; see [Maintain Server Caches](./deployment-and-maintenance.md#maintain-server-caches) to change limits or clear one.
 
 Library folders are listed only for libraries you can access, and only with Libraries Read, matching what the library pages show. A volume whose folders are all hidden from you still shows its space.
 

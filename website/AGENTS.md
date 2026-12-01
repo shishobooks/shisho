@@ -20,17 +20,36 @@ Lead with the reader's task and the consequence of each choice. The docs are a p
 
 ### Inclusion Test
 
-The question for every addition is whether an operator running Shisho needs it to deploy, configure, use, troubleshoot, or extend it. If not, it stays out, however much work the change took.
+The question for every addition is whether a reader would act differently without it: set something up, pick a setting, avoid losing data or access, or recover from a failure. Being true, shipped, and visible to a user is not enough, and neither is how much work the change took.
 
 Document a fact only when all five statements are true:
 
 1. It is shipped in the version being documented.
-2. It is relevant to a user, operator, integration owner, or plugin developer.
-3. It teaches something beyond obvious labels in the interface.
+2. Leaving it out would cost a reader something: a wrong decision, a failed setup, lost data or access, or time spent on behavior that looks like a bug.
+3. The interface does not already say it.
 4. It has one canonical page that owns the fact.
 5. It describes a stable behavior or public contract that readers can rely on.
 
-If one statement is false, leave the detail out or wait until the feature and contract are ready.
+If one statement is false, leave the detail out. A detail that fails the second belongs in a test, a code comment, or the PR description instead.
+
+### Common Overreach
+
+Most excess in these docs came from feature and fix PRs describing their own behavior in full. These are the recurring shapes, each with what to write instead:
+
+- **Precedence rules and algorithms** ("the first rule that fits decides... otherwise... otherwise"): state the outcome the reader relies on in a sentence. The rule order lives in code and tests.
+- **Timings and thresholds the reader can't change**, such as debounce windows, retry intervals, session gaps, and refresh cadence: leave them out. Give a number only when it is a setting, or a limit the reader will hit and plan around.
+- **Exhaustive lists of what the server sends or a file contains**, such as response headers, media types, characters stripped from filenames, routes a client follows on its own, or every field of a payload: leave them out unless an operator configures or checks against them.
+- **Edge cases and tie-breakers**: keep one only when hitting it costs data, access, or work, or when readers commonly hit it. A symptom readers report goes in Troubleshooting.
+- **Restating the interface**: tooltips, error banners, what hovering shows, keyboard focus, or a bulk action that does what the single action does for each selected item.
+- **Upgrade and migration effects** ("a file scanned by an older version", "after upgrading", "as before"): these go in the PR body, under `## BREAKING CHANGES` when operators must act, which becomes the release notes. A page describes the current version only.
+- **Internal vocabulary**: a `CONTEXT.md` term appears in the docs only when the interface shows it. Otherwise describe the behavior in plain words.
+- **The reason behind a behavior** when the reason doesn't tell the reader what to do ("because KOReader recognizes downloads by...").
+
+### Documenting a Change
+
+A feature's docs say what it is for, how to use it, and what can go wrong. Its spec, acceptance criteria, and edge-case behavior belong in tests, not on the page. Most changes need a sentence or a table row, not a section. A bug fix touches the docs only when they described the bug, a workaround for it, or a limit the fix removes.
+
+Before adding a paragraph, read the section it lands in as its reader would. If the section's main point no longer comes first, condense what is there before adding more.
 
 ### Exclusions
 
@@ -53,7 +72,7 @@ Split mixed-audience content. Put operator setup and security decisions in Admin
 
 ### Technical Detail
 
-Include enough technical detail for a reader to make a decision, verify state, or recover from failure. Prefer exact supported values, paths, UI labels, and observable outcomes. Omit implementation mechanics that do not alter those actions.
+Include enough technical detail for a reader to make a decision, verify state, or recover from failure, and no more. Where a detail is needed, prefer exact supported values, paths, and UI labels. That a behavior is observable does not earn it a place: omit any detail, observable or not, that does not alter those actions.
 
 Do not infer behavior from a type name, route, or implementation alone. Verify user-facing claims against the interface, configuration reference, tests, and implementation as needed. Do not invent commands, recovery behavior, compatibility, defaults, or guarantees.
 

@@ -26,7 +26,7 @@ Otherwise, including whenever organization is disabled, Shisho deletes each trac
 
 Deleting a file removes the media file, its generated cover, and its file sidecar from disk. If other main files remain, the book remains.
 
-If you delete the last main file, Shisho promotes the oldest supported supplement, such as an EPUB, KePub, AZW3, MOBI, CBZ, M4B, or PDF, to become the new main file when possible. If no supplement can be promoted, Shisho deletes the remaining supplement files and the book record. Review the whole book before confirming deletion of its last main file.
+If you delete the last main file, Shisho promotes the oldest supplement in a supported format to become the new main file when possible. If no supplement can be promoted, Shisho deletes the remaining supplement files and the book record. Review the whole book before confirming deletion of its last main file.
 
 ## Main Files and Supplements
 
@@ -47,8 +47,7 @@ A source book may be removed when no files remain. Review the source and target 
 
 Merge is also limited to books in the same library. Choose the target carefully:
 
-- The target book keeps its metadata.
-- Source book metadata is not combined into the target.
+- The target book keeps its metadata. Source book metadata is not combined into it.
 - Files from source books move to the target.
 - Source books may be removed after their files move.
 - With file organization enabled, the files, covers, and file sidecars move physically into the target directory.
