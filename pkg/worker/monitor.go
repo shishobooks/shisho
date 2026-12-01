@@ -67,6 +67,13 @@ type Monitor struct {
 	// processEvent, which run in time.AfterFunc goroutines.
 	pathToLibrary map[string]int
 
+	// Directories this monitor added watches for, so a renamed or removed
+	// one can drop its watches and its subdirectories' (unwatchDir). fsnotify
+	// drops a deleted directory's watch on its own, so an entry can be stale;
+	// removing a stale watch is a no-op. Only accessed from the run()
+	// goroutine, like pathToLibrary.
+	watchedDirs map[string]struct{}
+
 	shutdown chan struct{}
 	done     chan struct{}
 	refresh  chan struct{} // signals run() to reload library watches
@@ -90,6 +97,7 @@ func newMonitor(w *Worker) *Monitor {
 		pending:       make(map[string]pendingEvent),
 		ignored:       make(map[string]time.Time),
 		pathToLibrary: make(map[string]int),
+		watchedDirs:   make(map[string]struct{}),
 		shutdown:      make(chan struct{}),
 		done:          make(chan struct{}),
 		refresh:       make(chan struct{}, 1),
@@ -306,7 +314,74 @@ func (m *Monitor) addDirWatch(watcher dirWatcher, dir string) bool {
 		})
 		return false
 	}
+	m.watchedDirs[dir] = struct{}{}
 	return true
+}
+
+// unwatchDir drops the watches on a renamed or removed directory and on every
+// watched directory under it. The Create for a renamed directory's new path
+// re-adds them.
+//
+// On inotify, a watch follows the directory's inode, and fsnotify only drops
+// it when it reads the directory's MOVE_SELF, which comes after the parent's
+// Create for the new path. If handleEvent re-adds the new path first, inotify
+// returns the same watch descriptor, fsnotify keeps it under the old path, and
+// the MOVE_SELF then removes it: the renamed folder is silently unwatched.
+// handleEvent sees the old path's Rename before that Create, so removing the
+// watches here makes the re-add a fresh watch. Subdirectory watches keep
+// their old paths on both inotify and kqueue, so they go too. kqueue drops
+// the renamed directory's own watch before sending the event, which is why
+// this goes by watchedDirs rather than by whether Remove succeeds.
+//
+// A library path whose parent is not watched keeps its watches: nothing would
+// send the Create that re-adds them, as when a library's own folder is renamed
+// and renamed back.
+func (m *Monitor) unwatchDir(watcher dirWatcher, dir string) {
+	if _, ok := m.watchedDirs[dir]; !ok {
+		return
+	}
+	if _, isLibraryPath := m.pathToLibrary[dir]; isLibraryPath {
+		if _, parentWatched := m.watchedDirs[filepath.Dir(dir)]; !parentWatched {
+			return
+		}
+	}
+	prefix := dir + string(filepath.Separator)
+	for watched := range m.watchedDirs {
+		if watched == dir || strings.HasPrefix(watched, prefix) {
+			_ = watcher.Remove(watched)
+			delete(m.watchedDirs, watched)
+		}
+	}
+}
+
+// watchCreatedDir adds watches on a directory that appeared and everything
+// under it. watchRecursive does not follow symlinks, but a library path can be
+// one, so library paths under dir that are symlinks are re-added the way
+// setupWatches adds them. Returns the number of directories added.
+func (m *Monitor) watchCreatedDir(watcher dirWatcher, dir string) (int, error) {
+	count, err := m.watchRecursive(watcher, dir)
+	if err != nil {
+		return count, err
+	}
+	prefix := dir + string(filepath.Separator)
+	for libraryPath := range m.pathToLibrary {
+		if libraryPath != dir && !strings.HasPrefix(libraryPath, prefix) {
+			continue
+		}
+		if info, statErr := os.Lstat(libraryPath); statErr != nil || info.Mode()&os.ModeSymlink == 0 {
+			continue
+		}
+		n, watchErr := m.watchLibraryPath(watcher, libraryPath)
+		if watchErr != nil {
+			m.log.Warn("failed to watch library path", logger.Data{
+				"path":  libraryPath,
+				"error": watchErr.Error(),
+			})
+			continue
+		}
+		count += n
+	}
+	return count, nil
 }
 
 // findLibraryID returns the library ID for a file path by checking which
@@ -402,6 +477,12 @@ func (m *Monitor) enqueueExistingFiles(root string) {
 func (m *Monitor) handleEvent(watcher *fsnotify.Watcher, event fsnotify.Event) {
 	path := event.Name
 
+	// Before any filtering: a directory can be named like a book file, and
+	// watches are dropped whether or not the event is ignored for scanning.
+	if watcher != nil && (event.Has(fsnotify.Remove) || event.Has(fsnotify.Rename)) {
+		m.unwatchDir(watcher, path)
+	}
+
 	if m.isIgnored(path) {
 		return
 	}
@@ -412,7 +493,7 @@ func (m *Monitor) handleEvent(watcher *fsnotify.Watcher, event fsnotify.Event) {
 	// before the watch is added during bulk copies, so we won't get events for them.
 	if event.Has(fsnotify.Create) {
 		if info, err := os.Stat(path); err == nil && info.IsDir() {
-			n, watchErr := m.watchRecursive(watcher, path)
+			n, watchErr := m.watchCreatedDir(watcher, path)
 			if watchErr != nil {
 				m.log.Warn("failed to watch new directory", logger.Data{
 					"path":  path,

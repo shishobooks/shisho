@@ -81,7 +81,7 @@ func TestUpgradeEnricherCover_TruncatedImageIsSkipped(t *testing.T) {
 	file, dir, prevPath, prevBytes := newEnricherCoverFixture(t)
 
 	truncated := makePNG(800, 1200)[:33]
-	tc.worker.upgradeEnricherCover(tc.ctx, enricherCoverMetadata(truncated), file, dir, scanRules{}, nil)
+	tc.worker.upgradeEnricherCover(tc.ctx, enricherCoverMetadata(truncated), file, scanRules{}, nil)
 
 	assertEnricherCoverUntouched(t, file, prevPath, prevBytes)
 	entries, err := filepath.Glob(filepath.Join(dir, "book.epub.cover.*"))
@@ -95,7 +95,7 @@ func TestUpgradeEnricherCover_FailedWriteKeepsPreviousCover(t *testing.T) {
 	file, dir, prevPath, prevBytes := newEnricherCoverFixture(t)
 	obstruct(t, filepath.Join(dir, "book.epub.cover.png"))
 
-	tc.worker.upgradeEnricherCover(tc.ctx, enricherCoverMetadata(makePNG(800, 1200)), file, dir, scanRules{}, nil)
+	tc.worker.upgradeEnricherCover(tc.ctx, enricherCoverMetadata(makePNG(800, 1200)), file, scanRules{}, nil)
 
 	assertEnricherCoverUntouched(t, file, prevPath, prevBytes)
 }
@@ -137,7 +137,7 @@ func TestExtractCBZPageCover_ReportsPreviousCoverAsStale(t *testing.T) {
 
 // newScannedCBZFixture scans a CBZ with JPEG pages and swaps its cover for a
 // PNG, so a page apply installs at a different extension than it replaces.
-func newScannedCBZFixture(t *testing.T) (tc *testContext, file *models.File, book *models.Book, prevPath string, prevBytes []byte) {
+func newScannedCBZFixture(t *testing.T) (tc *testContext, file *models.File, prevPath string, prevBytes []byte) {
 	t.Helper()
 	tc = newTestContext(t)
 	libraryPath := t.TempDir()
@@ -158,8 +158,7 @@ func newScannedCBZFixture(t *testing.T) (tc *testContext, file *models.File, boo
 	file.CoverImageFilename = &prevFilename
 	file.CoverMimeType = &prevMime
 	require.NoError(t, tc.bookService.UpdateFile(tc.ctx, file, books.UpdateFileOptions{Columns: []string{"cover_image_filename", "cover_mime_type"}}))
-	book = &models.Book{ID: file.BookID, Filepath: bookDir}
-	return tc, file, book, prevPath, prevBytes
+	return tc, file, prevPath, prevBytes
 }
 
 // The previous page cover is removed only after the database write succeeds.
@@ -169,11 +168,11 @@ func TestApplyPageCover_RemovesPreviousCoverOnlyAfterUpdate(t *testing.T) {
 
 	t.Run("update fails", func(t *testing.T) {
 		t.Parallel()
-		tc, file, book, prevPath, prevBytes := newScannedCBZFixture(t)
+		tc, file, prevPath, prevBytes := newScannedCBZFixture(t)
 		cancelled, cancel := context.WithCancel(tc.ctx)
 		cancel()
 
-		extractErr, updateErr := tc.worker.applyPageCover(cancelled, file, book, 1, models.DataSourceManual)
+		extractErr, updateErr := tc.worker.applyPageCover(cancelled, file, 1, models.DataSourceManual)
 		require.NoError(t, extractErr)
 		require.Error(t, updateErr)
 
@@ -184,9 +183,9 @@ func TestApplyPageCover_RemovesPreviousCoverOnlyAfterUpdate(t *testing.T) {
 
 	t.Run("update succeeds", func(t *testing.T) {
 		t.Parallel()
-		tc, file, book, prevPath, _ := newScannedCBZFixture(t)
+		tc, file, prevPath, _ := newScannedCBZFixture(t)
 
-		extractErr, updateErr := tc.worker.applyPageCover(tc.ctx, file, book, 1, models.DataSourceManual)
+		extractErr, updateErr := tc.worker.applyPageCover(tc.ctx, file, 1, models.DataSourceManual)
 		require.NoError(t, extractErr)
 		require.NoError(t, updateErr)
 
@@ -198,11 +197,11 @@ func TestApplyPageCover_RemovesPreviousCoverOnlyAfterUpdate(t *testing.T) {
 func TestUpgradeEnricherCover_KeepsPreviousCoverWhenUpdateFails(t *testing.T) {
 	t.Parallel()
 	tc := newTestContext(t)
-	file, dir, prevPath, prevBytes := newEnricherCoverFixture(t)
+	file, _, prevPath, prevBytes := newEnricherCoverFixture(t)
 	cancelled, cancel := context.WithCancel(tc.ctx)
 	cancel()
 
-	tc.worker.upgradeEnricherCover(cancelled, enricherCoverMetadata(makePNG(800, 1200)), file, dir, scanRules{}, nil)
+	tc.worker.upgradeEnricherCover(cancelled, enricherCoverMetadata(makePNG(800, 1200)), file, scanRules{}, nil)
 
 	got, err := os.ReadFile(prevPath)
 	require.NoError(t, err, "the previous cover must survive a failed database write")
@@ -238,10 +237,10 @@ func TestUpgradeEnricherCover_KeepsChosenCovers(t *testing.T) {
 		t.Run(existing, func(t *testing.T) {
 			t.Parallel()
 			tc := newTestContext(t)
-			file, dir, prevPath, prevBytes := newEnricherCoverFixture(t)
+			file, _, prevPath, prevBytes := newEnricherCoverFixture(t)
 			file.CoverSource = &existing
 
-			tc.worker.upgradeEnricherCover(tc.ctx, enricherCoverMetadata(makePNG(800, 1200)), file, dir, rescan, nil)
+			tc.worker.upgradeEnricherCover(tc.ctx, enricherCoverMetadata(makePNG(800, 1200)), file, rescan, nil)
 
 			got, err := os.ReadFile(prevPath)
 			require.NoError(t, err)
@@ -253,9 +252,9 @@ func TestUpgradeEnricherCover_KeepsChosenCovers(t *testing.T) {
 	t.Run("a cover from the file is upgraded", func(t *testing.T) {
 		t.Parallel()
 		tc := newTestContext(t)
-		file, dir, _, _ := newEnricherCoverFixture(t)
+		file, _, _, _ := newEnricherCoverFixture(t)
 
-		tc.worker.upgradeEnricherCover(tc.ctx, enricherCoverMetadata(makePNG(800, 1200)), file, dir, rescan, nil)
+		tc.worker.upgradeEnricherCover(tc.ctx, enricherCoverMetadata(makePNG(800, 1200)), file, rescan, nil)
 
 		assert.Equal(t, models.PluginDataSource("test", "enricher"), *file.CoverSource)
 	})

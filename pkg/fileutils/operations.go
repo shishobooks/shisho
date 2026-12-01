@@ -455,34 +455,6 @@ func getBaseNameWithoutExt(path string) string {
 	return strings.TrimSuffix(base, ext)
 }
 
-// ResolveCoverDirForWrite resolves the directory where a cover image should
-// be written. Handles the case where bookFilepath may be a synthetic
-// organized-folder path that does not yet exist on disk — common when
-// scanning root-level files in libraries with OrganizeFileStructure enabled,
-// where the organized directory is created later in the batch. In that case
-// the cover must land alongside the file at filepath.Dir(fileFilepath), which
-// is where extractAndSaveCover wrote the file-embedded cover.
-//
-// Read-side callers that already have a resolved file.Filepath from the DB
-// should NOT use this helper — prefer the pure-string
-// filepath.Join(filepath.Dir(file.Filepath), coverFilename) which is always
-// correct for both directory-backed and root-level books.
-//
-// If bookFilepath resolves to a real directory, it's used. Otherwise (stat
-// fails, or bookFilepath is a file), falls back to filepath.Dir(fileFilepath).
-// This is correct for all three scenarios:
-//   - directory-backed books: bookFilepath is a real dir, use it
-//   - root-level books (rescan): bookFilepath == fileFilepath, fall back
-//     gives filepath.Dir(fileFilepath) = library dir, same as before
-//   - root-level books (new file, synthetic path): stat fails, fall back
-//     gives filepath.Dir(fileFilepath) = library dir where the file lives
-func ResolveCoverDirForWrite(bookFilepath, fileFilepath string) string {
-	if info, err := os.Stat(bookFilepath); err == nil && info.IsDir() {
-		return bookFilepath
-	}
-	return filepath.Dir(fileFilepath)
-}
-
 // ComputeNewCoverFilename computes the new cover filename after a file has been renamed.
 // It preserves the cover's extension while updating the base filename to match the new file path.
 // Returns just the filename (e.g., "book.epub.cover.jpg"), not a full path.

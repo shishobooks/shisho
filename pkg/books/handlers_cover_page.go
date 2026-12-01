@@ -54,7 +54,6 @@ func (h *handler) updateFileCoverPage(c echo.Context) error {
 
 	coverFilename, mimeType, staleCovers, err := ExtractCoverPageToFile(
 		file,
-		file.Book.Filepath,
 		payload.Page,
 		h.pageCache,
 		h.pdfPageCache,

@@ -597,7 +597,7 @@ func (w *Worker) scanFileByID(ctx context.Context, opts ScanOptions, cache *Scan
 		// deleted the cover file from disk and cleared the DB columns).
 		// We use extractAndSaveCover instead of recoverMissingCover to avoid
 		// re-parsing the file — metadata.CoverData is already populated.
-		coverFilename, coverMime, _, coverErr := w.extractAndSaveCover(ctx, file.Filepath, book.Filepath, isRootLevelFile, metadata, opts.JobLog)
+		coverFilename, coverMime, _, coverErr := w.extractAndSaveCover(ctx, file.Filepath, metadata, opts.JobLog)
 		if coverErr != nil {
 			logWarn("failed to extract cover after reset", logger.Data{"error": coverErr.Error()})
 		} else if coverFilename != "" {
@@ -622,7 +622,7 @@ func (w *Worker) scanFileByID(ctx context.Context, opts ScanOptions, cache *Scan
 	}
 
 	// Apply enricher cover if it's higher resolution than the current cover
-	w.upgradeEnricherCover(ctx, metadata, file, book.Filepath, fileRules, opts.JobLog)
+	w.upgradeEnricherCover(ctx, metadata, file, fileRules, opts.JobLog)
 
 	// Use scanFileCore for all metadata updates, sidecars, and search index
 	// This is a resync (FileID mode), so pass isResync=true to enable book
@@ -2392,7 +2392,7 @@ func (w *Worker) scanFileCore(
 		if shouldApply && isDifferent {
 			fromPage := file.CoverPage
 			page := *fileSidecarData.CoverPage
-			extractErr, updateErr := w.applyPageCover(ctx, file, book, page, sidecarSource)
+			extractErr, updateErr := w.applyPageCover(ctx, file, page, sidecarSource)
 			switch {
 			case extractErr != nil:
 				logWarn("failed to extract cover page from sidecar", logger.Data{
@@ -2459,7 +2459,7 @@ func (w *Worker) scanFileCore(
 				})
 			default:
 				fromPage := file.CoverPage
-				extractErr, updateErr := w.applyPageCover(ctx, file, book, page, metadataCoverSource)
+				extractErr, updateErr := w.applyPageCover(ctx, file, page, metadataCoverSource)
 				switch {
 				case extractErr != nil:
 					logWarn("failed to extract cover page from metadata", logger.Data{
@@ -2744,7 +2744,7 @@ func (w *Worker) scanFileCreateNew(ctx context.Context, opts ScanOptions, cache 
 	var coverPage *int
 
 	if !classifyAsSupplement {
-		coverFilename, extractedMimeType, wasPreExisting, err := w.extractAndSaveCover(ctx, path, bookPath, isRootLevelFile, metadata, opts.JobLog)
+		coverFilename, extractedMimeType, wasPreExisting, err := w.extractAndSaveCover(ctx, path, metadata, opts.JobLog)
 		if err != nil {
 			logWarn("failed to extract cover", logger.Data{"error": err.Error()})
 		} else if coverFilename != "" {
@@ -2835,7 +2835,7 @@ func (w *Worker) scanFileCreateNew(ctx context.Context, opts ScanOptions, cache 
 	}
 
 	// Apply enricher cover if it's higher resolution than the current cover
-	w.upgradeEnricherCover(ctx, metadata, file, bookPath, createFileRules, opts.JobLog)
+	w.upgradeEnricherCover(ctx, metadata, file, createFileRules, opts.JobLog)
 
 	// Use scanFileCore to handle all metadata updates (authors, series, etc.)
 	// This is a batch scan (FilePath mode), so pass isResync=false to skip book organization
@@ -3249,8 +3249,7 @@ func extractNarratorsFromFilepath(filePath, bookPath string, isRootLevelFile boo
 // Returns the cover filename, mime type, whether it was pre-existing, and any error.
 func (w *Worker) extractAndSaveCover(
 	ctx context.Context,
-	filePath, bookPath string,
-	isRootLevelFile bool,
+	filePath string,
 	metadata *mediafile.ParsedMetadata,
 	jobLog *joblogs.JobLogger,
 ) (filename string, mimeType string, wasPreExisting bool, err error) {
@@ -3263,11 +3262,7 @@ func (w *Worker) extractAndSaveCover(
 		}
 	}
 
-	// Determine cover directory
-	coverDir := bookPath
-	if isRootLevelFile {
-		coverDir = filepath.Dir(filePath)
-	}
+	coverDir := filepath.Dir(filePath)
 
 	// Build cover base name: <filename>.cover
 	coverBaseName := filepath.Base(filePath) + ".cover"
@@ -3317,16 +3312,10 @@ func (w *Worker) extractAndSaveCover(
 // and rescan). It only applies covers from plugin sources, respects the cover
 // field setting (already enforced by filterMetadataFields), and never replaces
 // covers for page-based formats (CBZ, PDF).
-//
-// bookFilepath is the parent book's filepath. The cover directory is determined
-// automatically: if bookFilepath is a directory, covers are saved there; otherwise
-// (root-level files where the book path may not exist as a directory), covers are
-// saved in the file's parent directory.
 func (w *Worker) upgradeEnricherCover(
 	ctx context.Context,
 	metadata *mediafile.ParsedMetadata,
 	file *models.File,
-	bookFilepath string,
 	rules scanRules,
 	jobLog *joblogs.JobLogger,
 ) {
@@ -3372,11 +3361,11 @@ func (w *Worker) upgradeEnricherCover(
 		return
 	}
 
-	// 4. Determine the cover directory. bookFilepath may be a synthetic
-	// organized-folder path that does not yet exist for root-level new
-	// files (see scanFileCreateNew around line 2106), so use the
-	// write-side helper that falls back to the file's parent dir.
-	coverDir := fileutils.ResolveCoverDirForWrite(bookFilepath, file.Filepath)
+	// 4. The cover lives next to the file, where extractAndSaveCover wrote
+	// the embedded one and where organizing looks for covers to move. Not
+	// the Book's folder: a new root-level file is still at the library root
+	// when this runs, even when its Book's folder already exists.
+	coverDir := filepath.Dir(file.Filepath)
 
 	coverBaseName := filepath.Base(file.Filepath) + ".cover"
 	existingCoverPath := fileutils.CoverExistsWithBaseName(coverDir, coverBaseName)
@@ -4295,12 +4284,12 @@ func (w *Worker) recoverMissingCover(ctx context.Context, file *models.File, job
 }
 
 // applyPageCover renders `page` from the page-based file, writes it as the
-// cover image next to the book, and persists the cover_page /
+// cover image next to the file, and persists the cover_page /
 // cover_image_filename / cover_mime_type / cover_source update to the DB.
 // Returns (extractErr, updateErr). Callers typically treat extract errors as
 // non-fatal warnings and surface update errors.
-func (w *Worker) applyPageCover(ctx context.Context, file *models.File, book *models.Book, page int, source string) (extractErr, updateErr error) {
-	coverDir := fileutils.ResolveCoverDirForWrite(book.Filepath, file.Filepath)
+func (w *Worker) applyPageCover(ctx context.Context, file *models.File, page int, source string) (extractErr, updateErr error) {
+	coverDir := filepath.Dir(file.Filepath)
 	coverBaseName := filepath.Base(file.Filepath) + ".cover"
 
 	var coverFilename, coverMimeType string

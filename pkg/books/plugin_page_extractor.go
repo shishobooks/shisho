@@ -26,6 +26,6 @@ func NewPluginPageExtractor(cbzCache *cbzpages.Cache, pdfCache *pdfpages.Cache) 
 
 // ExtractCoverPage satisfies the plugins.pageExtractor interface by
 // delegating to ExtractCoverPageToFile.
-func (p *PluginPageExtractor) ExtractCoverPage(file *models.File, bookFilepath string, page int, _ logger.Logger) (string, string, []string, error) {
-	return ExtractCoverPageToFile(file, bookFilepath, page, p.cbzCache, p.pdfCache)
+func (p *PluginPageExtractor) ExtractCoverPage(file *models.File, page int, _ logger.Logger) (string, string, []string, error) {
+	return ExtractCoverPageToFile(file, page, p.cbzCache, p.pdfCache)
 }

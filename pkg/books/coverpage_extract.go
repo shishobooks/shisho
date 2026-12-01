@@ -14,7 +14,7 @@ import (
 
 // ExtractCoverPageToFile renders `page` from the given page-based file (CBZ or
 // PDF) via the appropriate page cache and writes the rendered image as the
-// cover file alongside the book. Returns the cover filename (not path), the
+// cover file alongside the file. Returns the cover filename (not path), the
 // MIME type, and the previous cover files with the same base name at other
 // extensions. The new cover is installed atomically and nothing is deleted
 // here: callers remove the stale files only after their database write
@@ -25,7 +25,6 @@ import (
 // CoverMimeType, and CoverSource fields on the model and persisting them.
 func ExtractCoverPageToFile(
 	file *models.File,
-	bookFilepath string,
 	page int,
 	cbzCache *cbzpages.Cache,
 	pdfCache *pdfpages.Cache,
@@ -43,10 +42,7 @@ func ExtractCoverPageToFile(
 		return "", "", nil, errors.Wrap(err, "failed to extract cover page")
 	}
 
-	// Use the write-side resolver so root-level files (whose bookFilepath may
-	// be a synthetic organized-folder path that doesn't yet exist on disk)
-	// land the cover next to the file instead of failing on a stale path.
-	coverDir := fileutils.ResolveCoverDirForWrite(bookFilepath, file.Filepath)
+	coverDir := filepath.Dir(file.Filepath)
 	coverBaseName := filepath.Base(file.Filepath) + ".cover"
 
 	ext := getExtensionFromMimeType(mimeType)
