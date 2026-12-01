@@ -556,11 +556,12 @@ const TOCPageDialog = ({
                     src={filePageUrl(file, candidate, pageThumbnailSize(720))}
                   />
                 )}
-                {!english && (
+                {/* A PDF's page may have text to read in any language, which
+                    isn't known until it's read; the rows explain if it hasn't. */}
+                {!canRead && (
                   <p className="text-sm text-muted-foreground">
-                    {isPDF
-                      ? "If this page is a scan with no text to read, you'll type the rows in beside it, since text recognition only reads English."
-                      : "Text recognition only reads English, so you'll type the rows in beside the page."}
+                    Text recognition only reads English, so you'll type the rows
+                    in beside the page.
                   </p>
                 )}
               </div>

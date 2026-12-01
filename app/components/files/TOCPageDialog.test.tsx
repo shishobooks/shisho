@@ -382,6 +382,9 @@ describe("TOCPageDialog", () => {
     textLayerPages = new Set([2]);
     renderDialog({ file: cbz({ file_type: "pdf", language: "ja" }) });
     await user.click(screen.getByRole("button", { name: "Page 3" }));
+    // Whether the page has text isn't known until it's read, so the larger
+    // view doesn't warn about recognition.
+    expect(screen.queryByText(/only reads English/)).toBeNull();
     await user.click(screen.getByRole("button", { name: "Read this page" }));
     await screen.findByRole("list", { name: "Chapter rows" });
 
