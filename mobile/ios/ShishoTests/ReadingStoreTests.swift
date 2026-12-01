@@ -222,10 +222,12 @@ final class ReadingStoreTests: XCTestCase {
         // The Book page's row for the File, as for one the card isn't about.
         XCTAssertEqual(try store.pool.read { try CatalogStore.book($0, id: 1)?.files.first { $0.id == 8 }?.progress }, 0.33)
 
-        // Reading here again makes this device's place the one shown.
-        try store.recordReading(fileID: 8, cfi: "epubcfi(/6/8!/4/2)", percentage: 0.4, atEnd: false, at: now.addingTimeInterval(60),
+        // Reading here again makes this device's place the one shown, and
+        // the File's row keeps it exactly, for the pages left.
+        try store.recordReading(fileID: 8, cfi: "epubcfi(/6/8!/4/2)", percentage: 0.4037, atEnd: false, at: now.addingTimeInterval(60),
                                 sessionID: "s2", sessionStartedAt: now, session: nil)
         XCTAssertEqual(try coverProgress(), 0.4)
+        XCTAssertEqual(try store.pool.read { try CatalogStore.book($0, id: 1)?.files.first { $0.id == 8 }?.progress }, 0.4037)
     }
 
     /// While this device has moves to send, its own place is the one shown,

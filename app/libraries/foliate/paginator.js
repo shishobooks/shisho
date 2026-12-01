@@ -534,8 +534,9 @@ export const gapSize = (value, size) => {
 // Shisho patch: the band above and below the text, from the margin the
 // reader set (up to 120px, `verticalMargin` in app/libraries/readerSettings.ts)
 // and the reader's height. Each band is at most a fifth of the height, so a
-// short window still has room for the text.
-export const bandSize = (margin, height) => Math.max(0, Math.min(margin, height / 5))
+// short window still has room for the text, but never capped below
+// foliate's own 48px, which the web's search panel needs above the text.
+export const bandSize = (margin, height) => Math.max(0, Math.min(margin, Math.max(height / 5, 48)))
 
 // NOTE: everything here assumes the so-called "negative scroll type" for RTL
 export class Paginator extends HTMLElement {

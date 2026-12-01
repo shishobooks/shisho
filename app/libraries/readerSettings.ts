@@ -379,8 +379,8 @@ export const readerLayout = (settings: ReaderSettings) => ({
   maxColumnCount: settings.pages === "one" ? "1" : "2",
 });
 
-// The band above the text while the search panel is open: its single row
-// hangs into it, and a smaller band would put it over the first line.
+// The band above a page's text while the search panel is open: its single
+// row hangs into it, and a smaller band would put it over the first line.
 export const SEARCH_PANEL_BAND = 48;
 
 // A footnote popover is part of the book, so it takes the page's colors and

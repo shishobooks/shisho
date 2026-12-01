@@ -1074,9 +1074,12 @@ export default function ReflowableReader({
       return true;
     };
     const gap = set("gap", layout.gap);
+    // The search panel hangs into the band above a page's text. A scrolled
+    // book's band is only at its sections' ends, where a bigger one wouldn't
+    // clear the panel.
     const band = set(
       "margin",
-      searchOpen
+      searchOpen && pageSettings.layout === "paginated"
         ? `${Math.max(pageSettings.verticalMargin, SEARCH_PANEL_BAND)}px`
         : layout.margin,
     );

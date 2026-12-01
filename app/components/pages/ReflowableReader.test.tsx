@@ -2190,6 +2190,24 @@ describe("ReflowableReader display settings", () => {
     await vi.waitFor(() => expect(attribute(renderer, "margin")).toBe("8px"));
   });
 
+  // A scrolled book's band is only at its sections' ends, so a bigger one
+  // wouldn't clear the panel, and laying the book out again for it could
+  // lose a place a scroll had just reached.
+  it("leaves a scrolled book's margins alone while searching", async () => {
+    localStorage.setItem(
+      READER_SETTINGS_KEY,
+      JSON.stringify({ verticalMargin: 8, layout: "scrolled" }),
+    );
+    const { renderer } = await openBook();
+    renderer.render.mockClear();
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+
+    await user.click(screen.getByRole("button", { name: "Search" }));
+
+    expect(attribute(renderer, "margin")).toBe("8px");
+    expect(renderer.render).not.toHaveBeenCalled();
+  });
+
   it("keeps a section's own centered text out of justification", async () => {
     const { container } = renderReader();
     const doc = document.implementation.createHTMLDocument("section");

@@ -116,6 +116,12 @@ describe("the paginator's band cap patch", () => {
   });
 
   it("caps each band at a fifth of the reader's height", () => {
-    expect(bandSize(120, 220)).toBe(44);
+    expect(bandSize(120, 400)).toBe(80);
+  });
+
+  // foliate's own band, which the web's search panel needs above the text.
+  it("never caps a band below foliate's default 48px", () => {
+    expect(bandSize(120, 220)).toBe(48);
+    expect(bandSize(48, 100)).toBe(48);
   });
 });
