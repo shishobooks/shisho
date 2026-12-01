@@ -487,8 +487,8 @@ final class CatalogBrowseTests: XCTestCase {
         try store.apply(page(#"{"entries":[{"kind":"read_through","id":5,"read_through":{"id":5,"book_id":2,"outcome":"underway","paused":false}},{"kind":"reading_position","id":20,"reading_position":{"file_id":20,"percentage":0.4,"occurred_at":"2026-01-01T00:00:00Z","source":"web_reader"}}],"cursor":10}"#))
         let changes = OSAllocatedUnfairLock(initialState: 0)
         let observation = DatabaseRegionObservation(tracking: SQLRequest<Row>(sql: "SELECT \(CatalogStore.readingColumns) FROM books b"))
-        let cancellable = try observation.start(in: store.pool, onError: { XCTFail("\($0)") },
-                                                onChange: { _ in changes.withLock { $0 += 1 } })
+        let cancellable = observation.start(in: store.pool, onError: { XCTFail("\($0)") },
+                                            onChange: { _ in changes.withLock { $0 += 1 } })
         defer { cancellable.cancel() }
         let progress = { try self.store.books(libraryID: nil).first { $0.id == 2 }?.progress }
         let move = { (percentage: Double) in

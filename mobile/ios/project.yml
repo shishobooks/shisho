@@ -18,6 +18,14 @@ settings:
     SWIFT_EMIT_LOC_STRINGS: YES
     ENABLE_USER_SCRIPT_SANDBOXING: YES
     DEAD_CODE_STRIPPING: YES
+settingGroups:
+  # Simulator builds sign ad hoc with the team, which needs no certificate,
+  # so they also build on CI. An unsigned build can't write the Keychain, so
+  # it would forget every sign-in. Set on each target, where it outranks the
+  # signing identity XcodeGen gives an app target.
+  simulatorSigning:
+    "CODE_SIGN_STYLE[sdk=iphonesimulator*]": Manual
+    "CODE_SIGN_IDENTITY[sdk=iphonesimulator*]": "-"
 packages:
   ShishoAPI:
     path: ShishoAPI
@@ -112,6 +120,8 @@ targets:
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
     settings:
+      groups:
+        - simulatorSigning
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(SHISHO_BUNDLE_ID)$(SHISHO_BUNDLE_ID_SUFFIX)
         TARGETED_DEVICE_FAMILY: "1,2"
@@ -126,6 +136,8 @@ targets:
     dependencies:
       - target: Shisho
     settings:
+      groups:
+        - simulatorSigning
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(SHISHO_BUNDLE_ID)$(SHISHO_BUNDLE_ID_SUFFIX).tests
         GENERATE_INFOPLIST_FILE: YES

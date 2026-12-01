@@ -24,12 +24,12 @@ final class ReadingTrackerTests: XCTestCase {
 
     /// Moves are saved on the writer's queue without waiting; a write
     /// waits for them, so reads after it see them.
-    private func settle() throws {
-        try store.pool.writeWithoutTransaction { _ in }
+    private func settle() {
+        store.pool.writeWithoutTransaction { _ in }
     }
 
     private func journal() throws -> [String] {
-        try settle()
+        settle()
         return try store.pool.read { try String.fetchAll($0, sql: "SELECT type FROM journal ORDER BY seq") }
     }
 
@@ -111,7 +111,7 @@ final class ReadingTrackerTests: XCTestCase {
         tracker.foreground()
         wait(8)
         tracker.moved(page(2))
-        try settle()
+        settle()
         let duration = try store.pool.read { db in
             try Data.fetchOne(db, sql: "SELECT payload FROM journal WHERE type = 'reading_session'")
         }.flatMap { try JSONSerialization.jsonObject(with: $0) as? [String: Any] }?["duration"] as? Int

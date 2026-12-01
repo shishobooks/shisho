@@ -274,10 +274,6 @@ run = "go run ./cmd/migrations rollback"
 # for the server and web app never downloads them. mobile/AGENTS.md covers
 # these tasks. `mise check:quiet` stays server and web only; mobile:check
 # runs the mobile checks.
-#
-# Simulator builds sign ad hoc (CODE_SIGN_IDENTITY=-) with the team, which
-# needs no certificate, so they also build on CI. An unsigned build can't
-# write the Keychain, so it would forget every sign-in.
 
 [tasks."ios:generate"]
 description = "Generate the iOS app's Xcode project from project.yml, and the API types it uses"
@@ -298,7 +294,7 @@ run = "open mobile/ios/Shisho.xcodeproj"
 description = "Build the iOS app and its tests for the simulator, into mobile/ios/build (never Xcode's DerivedData)"
 depends = ["ios:generate"]
 dir = "mobile/ios"
-run = "xcodebuild -project Shisho.xcodeproj -scheme Shisho -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath build/DerivedData CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- ARCHS=\"$(uname -m)\" COMPILER_INDEX_STORE_ENABLE=NO -quiet build-for-testing"
+run = "xcodebuild -project Shisho.xcodeproj -scheme Shisho -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath build/DerivedData ARCHS=\"$(uname -m)\" COMPILER_INDEX_STORE_ENABLE=NO -quiet build-for-testing"
 
 [tasks."ios:simulator"]
 description = "Make the harness's base simulator, booted once, if it doesn't exist yet: the tests and flows clone it"
@@ -355,7 +351,7 @@ if [ -n "${usage_device:-}" ]; then
   xcrun devicectl device process launch --device "$usage_device" "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")"
 else
   xcodebuild -project Shisho.xcodeproj -scheme Shisho -configuration Debug -destination 'generic/platform=iOS Simulator' \
-    -derivedDataPath "$derived" CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- -quiet build
+    -derivedDataPath "$derived" -quiet build
   xcrun simctl boot "$usage_simulator" 2>/dev/null || true
   # The selected Xcode's own: Xcode 27 replaced the Simulator app with Device Hub.
   developer="$(xcode-select -p)"
@@ -441,7 +437,7 @@ run = "swift test --scratch-path ../build/ShishoAPI"
 [tasks."ios:test"]
 description = "Run the iOS unit tests: the API types' decode tests, and the app's tests on this worktree's simulator"
 depends = ["ios:test:api", "ios:build", "ios:simulator"]
-run = "go run ./tools/appharness simulator -- sh -c 'cd mobile/ios && xcodebuild -project Shisho.xcodeproj -scheme Shisho -destination \"id=$SIMULATOR_UDID\" -derivedDataPath build/DerivedData CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- -quiet test-without-building'"
+run = "go run ./tools/appharness simulator -- sh -c 'cd mobile/ios && xcodebuild -project Shisho.xcodeproj -scheme Shisho -destination \"id=$SIMULATOR_UDID,arch=$(uname -m)\" -derivedDataPath build/DerivedData -quiet test-without-building'"
 
 [tasks."ios:harness"]
 description = "Run the Maestro flows against the iOS app on this worktree's simulator and a seeded server, built from this checkout, or from the newest release for the release check with `-- -server release` (needs ffmpeg until its fixtures are cached)"

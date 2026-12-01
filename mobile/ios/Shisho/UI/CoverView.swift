@@ -45,7 +45,7 @@ struct CoverView: View {
     }
 
     /// The width over the height of book's cover.
-    static func aspectRatio(of book: BookSummary) -> CGFloat {
+    nonisolated static func aspectRatio(of book: BookSummary) -> CGFloat {
         let hasAudiobook = book.fileTypes.contains("m4b")
         let hasEbook = book.fileTypes.contains { $0 != "m4b" && FileTypes.isKnown($0) }
         let square = switch book.coverAspectRatio {
@@ -62,7 +62,7 @@ struct CoverView: View {
     /// the cover from, picked by the Library's setting among those with a
     /// cover, or with none, of the kind that would give one. As the web's
     /// book page shapes it (`getOwnCoverShape` in app/utils/coverSelection.ts).
-    static func ownAspectRatio(coverAspectRatio: String, files: [CoverSource]) -> CGFloat {
+    nonisolated static func ownAspectRatio(coverAspectRatio: String, files: [CoverSource]) -> CGFloat {
         let isEbook = { (type: String) in type != "m4b" && FileTypes.isKnown(type) }
         let ebookCover = files.contains { $0.hasCover && isEbook($0.fileType) }
         let audiobookCover = files.contains { $0.hasCover && $0.fileType == "m4b" }

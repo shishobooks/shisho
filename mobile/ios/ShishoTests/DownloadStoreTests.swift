@@ -437,7 +437,7 @@ final class DownloadManagerTests: XCTestCase {
         let copy = try fetched(11)
         try replaceTheEbook()
         let veto = CommitVeto()
-        try session.store.pool.writeWithoutTransaction { $0.add(transactionObserver: veto, extent: .nextTransaction) }
+        session.store.pool.writeWithoutTransaction { $0.add(transactionObserver: veto, extent: .nextTransaction) }
         XCTAssertThrowsError(try session.downloads.copies.publish(fileID: 11, from: transferred("new")))
         XCTAssertEqual(try contents(11), "old")
         XCTAssertEqual(try session.store.pool.read { try CatalogStore.download($0, fileID: 11) }?.copy, copy)
