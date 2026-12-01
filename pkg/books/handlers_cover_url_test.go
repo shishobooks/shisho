@@ -393,3 +393,52 @@ func TestUploadFileCoverFromURL_SendsSameOriginReferer(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	assert.Equal(t, srv.URL+"/", referer.Load())
 }
+
+// A failed download is logged by a fixed category, never by the error's
+// text: a *url.Error names the full URL, and a redirect whose Location
+// can't be parsed puts that Location, signed query and all, in the inner
+// error.
+func TestDownloadFailure_NamesNoURL(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Location", "http://[bad host/img.png?token=SECRET")
+		w.WriteHeader(http.StatusFound)
+	}))
+	t.Cleanup(srv.Close)
+
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, srv.URL+"/a?sig=SIGNATURE", nil)
+	require.NoError(t, err)
+	resp, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
+	if resp != nil {
+		resp.Body.Close()
+	}
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "SECRET", "the raw error does carry the token")
+
+	got := downloadFailure(err)
+	assert.NotContains(t, got, "SECRET")
+	assert.NotContains(t, got, "SIGNATURE")
+	assert.NotEmpty(t, got)
+}
+
+// The cover columns are written only while the file is still a main file,
+// in the same statement, so a downgrade that lands between a check and the
+// write can't leave a supplement with a cover.
+func TestUpdateManualFileCover_SkipsSupplements(t *testing.T) {
+	t.Parallel()
+	f := newCoverURLFixture(t, models.FileTypeEPUB)
+	svc := NewService(f.db, appsettings.NewService(f.db))
+	_, err := f.db.NewUpdate().Model(f.file).Set("file_role = ?", models.FileRoleSupplement).WherePK().Exec(context.Background())
+	require.NoError(t, err)
+
+	name, mime := "test.epub.cover.png", "image/png"
+	f.file.CoverImageFilename, f.file.CoverMimeType = &name, &mime
+	updated, err := svc.UpdateManualFileCover(context.Background(), f.file)
+	require.NoError(t, err)
+	assert.False(t, updated)
+
+	stored, err := svc.RetrieveFile(context.Background(), RetrieveFileOptions{ID: &f.file.ID})
+	require.NoError(t, err)
+	require.NotNil(t, stored.CoverImageFilename)
+	assert.Equal(t, "test.epub.cover.jpg", *stored.CoverImageFilename)
+}

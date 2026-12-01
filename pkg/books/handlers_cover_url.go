@@ -3,10 +3,13 @@ package books
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"image"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strconv"
 
@@ -43,6 +46,9 @@ var coverDecodeSlot = make(chan struct{}, 1)
 // web app sends an image it fetched from a URL as an upload).
 const errUndecodableCoverMessage = "The image could not be decoded."
 
+// errSupplementCoverMessage is the 422 for a cover sent to a supplement.
+const errSupplementCoverMessage = "Supplements don't have covers."
+
 // errBadCoverURLMessage is the 422 for a URL that isn't http or https.
 const errBadCoverURLMessage = "Cover URLs must start with http:// or https://."
 
@@ -63,7 +69,7 @@ func coverTooLargeError() error {
 // a page, and a supplement has no cover: becoming one deletes it.
 func manualCoverRefusal(file *models.File) error {
 	if file.FileRole == models.FileRoleSupplement {
-		return errcodes.InvalidState("Supplements don't have covers.")
+		return errcodes.InvalidState(errSupplementCoverMessage)
 	}
 	if models.IsPageBasedFileType(file.FileType) {
 		return errcodes.InvalidState("Cover upload is not supported for this file type.")
@@ -130,7 +136,7 @@ func (h *handler) uploadFileCoverFromURL(c echo.Context) error {
 // application/octet-stream, and an SVG or HTML page labeled image/* must not
 // pass. Errors are rendered responses with fixed messages; the URL is only
 // logged by host, since signed URLs carry credentials in the query, and so
-// is never an error that names it (see logSafeError).
+// is never an error that names it (see downloadFailure).
 func (h *handler) downloadCover(ctx context.Context, u *url.URL) ([]byte, string, error) {
 	log := logger.FromContext(ctx)
 	client := h.coverURLClient
@@ -159,7 +165,7 @@ func (h *handler) downloadCover(ctx context.Context, u *url.URL) ([]byte, string
 		case errors.Is(err, safehttp.ErrUnsupportedScheme):
 			return nil, "", errcodes.ValidationError("This URL redirects to an address that is not http or https.")
 		}
-		log.Warn("failed to download cover from URL", logger.Data{"host": u.Host, "error": logSafeError(err)})
+		log.Warn("failed to download cover from URL", logger.Data{"host": u.Host, "failure": downloadFailure(err)})
 		return nil, "", errcodes.UpstreamError("Could not download an image from this URL.")
 	}
 	defer resp.Body.Close()
@@ -173,7 +179,7 @@ func (h *handler) downloadCover(ctx context.Context, u *url.URL) ([]byte, string
 		if ctx.Err() != nil {
 			return nil, "", errors.WithStack(ctx.Err())
 		}
-		log.Warn("failed to read cover from URL", logger.Data{"host": u.Host, "error": logSafeError(err)})
+		log.Warn("failed to read cover from URL", logger.Data{"host": u.Host, "failure": downloadFailure(err)})
 		return nil, "", errcodes.UpstreamError("Could not download an image from this URL.")
 	}
 	if len(data) > maxCoverURLBytes {
@@ -187,39 +193,43 @@ func (h *handler) downloadCover(ctx context.Context, u *url.URL) ([]byte, string
 	return data, contentType, nil
 }
 
-// logSafeError is err's text without the request URL: http.Client wraps
-// its failures in a *url.Error whose text names the full URL, query
-// included, and a signed image URL carries its credentials there.
-func logSafeError(err error) string {
-	var urlErr *url.Error
-	if errors.As(err, &urlErr) {
-		return urlErr.Err.Error()
+// downloadFailure names the kind of a failed download for the log, never
+// the error's text: a *url.Error names the full URL, query included, and a
+// redirect whose Location can't be parsed puts that Location in the inner
+// error, so a signed URL's credentials would reach the log either way.
+func downloadFailure(err error) string {
+	var dnsErr *net.DNSError
+	var certErr *tls.CertificateVerificationError
+	var recordErr tls.RecordHeaderError
+	var netErr net.Error
+	var opErr *net.OpError
+	switch {
+	case errors.As(err, &dnsErr):
+		return "DNS lookup failed"
+	case errors.As(err, &certErr):
+		return "TLS certificate not trusted"
+	case errors.As(err, &recordErr):
+		return "TLS handshake failed"
+	case errors.As(err, &netErr) && netErr.Timeout():
+		return "timed out"
+	case errors.As(err, &opErr):
+		return "connection failed during " + opErr.Op
+	default:
+		return "request failed"
 	}
-	return err.Error()
 }
 
 // installManualCover writes image bytes a user supplied (an upload or a
 // URL download) as the file's cover, records it as a manual cover, and
 // returns the reloaded file. It returns errCoverTooLarge or
-// errUndecodableCover, unwrapped, for bytes it refuses, and
-// manualCoverRefusal's error for a file that can no longer take a cover,
-// before anything on disk changes.
+// errUndecodableCover, unwrapped, for bytes it refuses, before anything on
+// disk changes, and the supplement 422 for a file that became a supplement
+// while its cover was downloaded or decoded.
 func (h *handler) installManualCover(ctx context.Context, file *models.File, data []byte, contentType string) (*models.File, error) {
 	log := logger.FromContext(ctx)
 
 	normalizedData, normalizedMime, err := normalizeManualCover(ctx, data, contentType)
 	if err != nil {
-		return nil, err
-	}
-
-	// The file is read again after the download and decode, which can take
-	// a while: one that became a supplement meanwhile had its cover deleted
-	// and must not get this one.
-	file, err = h.bookService.RetrieveFile(ctx, RetrieveFileOptions{ID: &file.ID})
-	if err != nil {
-		return nil, errors.WithStack(err)
-	}
-	if err := manualCoverRefusal(file); err != nil {
 		return nil, err
 	}
 
@@ -254,10 +264,18 @@ func (h *handler) installManualCover(ctx context.Context, file *models.File, dat
 	file.CoverImageFilename = &coverFilename
 	file.CoverMimeType = &normalizedMime
 	file.CoverSource = strPtr(models.DataSourceManual)
-	if err := h.bookService.UpdateFile(ctx, file, UpdateFileOptions{
-		Columns: []string{"cover_image_filename", "cover_mime_type", "cover_source"},
-	}); err != nil {
+	// The download and decode can take a while, and a file that became a
+	// supplement meanwhile had its cover deleted: the write skips it, and
+	// the image just written is removed again.
+	updated, err := h.bookService.UpdateManualFileCover(ctx, file)
+	if err != nil {
 		return nil, errors.WithStack(err)
+	}
+	if !updated {
+		if err := os.Remove(coverFilePath); err != nil && !os.IsNotExist(err) {
+			log.Warn("failed to remove a cover written for a file that became a supplement", logger.Data{"file_id": file.ID, "error": err.Error()})
+		}
+		return nil, errcodes.InvalidState(errSupplementCoverMessage)
 	}
 	RemoveStaleCovers(staleCovers, log)
 
@@ -285,6 +303,11 @@ func normalizeManualCover(ctx context.Context, data []byte, contentType string) 
 		return nil, "", errors.WithStack(ctx.Err())
 	}
 	defer func() { <-coverDecodeSlot }()
+	// select picks at random when both are ready, so a canceled request
+	// can win the slot.
+	if err := ctx.Err(); err != nil {
+		return nil, "", errors.WithStack(err)
+	}
 
 	normalizedData, normalizedMime, err := fileutils.NormalizeImage(data, contentType)
 	if err != nil {

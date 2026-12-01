@@ -2218,3 +2218,31 @@ func (svc *Service) DeleteFileAndCleanup(ctx context.Context, fileID int, librar
 
 	return result, nil
 }
+
+// UpdateManualFileCover writes file's cover columns (name, MIME type, and
+// source) only while the file isn't a supplement, in one statement, and
+// reports whether it did. Becoming a supplement deletes the cover, so a
+// downgrade that commits between a caller's check and this write must not
+// be undone by it.
+func (svc *Service) UpdateManualFileCover(ctx context.Context, file *models.File) (bool, error) {
+	file.UpdatedAt = time.Now()
+	res, err := svc.db.
+		NewUpdate().
+		Model(file).
+		Column("cover_image_filename", "cover_mime_type", "cover_source", "updated_at").
+		WherePK().
+		Where("f.file_role != ?", models.FileRoleSupplement).
+		Exec(ctx)
+	if err != nil {
+		return false, errors.WithStack(err)
+	}
+	rows, err := res.RowsAffected()
+	if err != nil {
+		return false, errors.WithStack(err)
+	}
+	if rows == 0 {
+		return false, nil
+	}
+	svc.RecomputeReviewedForFile(ctx, file.ID)
+	return true, nil
+}

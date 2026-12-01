@@ -167,9 +167,12 @@ export function FileEditDialog({
       fromUrlButtonRef.current?.focus();
     }
   }, [coverLinkFormOpen]);
-  // True while the browser fetches a cover link on save, before either
-  // mutation starts, so Save shows its spinner and can't be pressed twice.
-  const [fetchingCoverLink, setFetchingCoverLink] = useState(false);
+  // True for a whole save, including the browser's fetch of a cover URL
+  // before any mutation starts: Save shows its spinner and can't run twice,
+  // and no cover can be chosen that the save would then clear. The ref is
+  // what async handlers check, since they outlive the render they started in.
+  const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
 
   // Identifier state
   const [identifiers, setIdentifiers] = useState<
@@ -437,17 +440,20 @@ export function FileEditDialog({
   const { requestClose } = useFormDialogClose(open, onOpenChange, hasChanges);
 
   // Stage an image (chosen, pasted, or read from the clipboard) for upload
-  // on save, replacing any staged link.
+  // on save, replacing any staged link and any URL typed in the link field.
   const stageCoverFile = (image: globalThis.File) => {
     setPendingCoverFile(image);
     setPendingCoverLink(null);
+    setCoverLinkFormOpen(false);
+    setCoverLinkDraft("");
+    setCoverLinkError(null);
     // Create preview URL (helper handles cleanup of old URL)
     updatePendingCoverPreview(URL.createObjectURL(image));
   };
 
   const handleCoverUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
     const uploadedFile = event.target.files?.[0];
-    if (!uploadedFile) return;
+    if (!uploadedFile || savingRef.current) return;
     stageCoverFile(uploadedFile);
 
     // Reset the file input
@@ -460,7 +466,7 @@ export function FileEditDialog({
   // paste of text carries no image and goes through to the focused field.
   const handleCoverPaste = (event: React.ClipboardEvent) => {
     // A cover chosen while a save runs would be cleared by it.
-    if (!canSetCoverImage || isLoading) return;
+    if (!canSetCoverImage || savingRef.current) return;
     // Office apps put a picture of copied text beside the text: pasting into
     // a field means the text.
     const target = event.target instanceof HTMLElement ? event.target : null;
@@ -492,6 +498,9 @@ export function FileEditDialog({
       );
       return;
     }
+    // The read can wait on a permission prompt; a save started meanwhile
+    // would clear what it staged.
+    if (savingRef.current) return;
     if (picked === null) {
       toast.error("The clipboard has no image.");
     } else if (picked === "unsupported") {
@@ -508,8 +517,6 @@ export function FileEditDialog({
     setCoverLinkError(null);
   };
 
-  // Stage a cover link for the server to download on save. Only the scheme
-  // is checked here; the server decides whether the address is allowed.
   // The URL typed in the link field, or null with the field's error shown.
   const readCoverLinkDraft = (): string | null => {
     const link = coverLinkDraft.trim();
@@ -529,6 +536,8 @@ export function FileEditDialog({
     return link;
   };
 
+  // Stage a cover URL to fetch on save. Only the scheme is checked here; the
+  // server decides whether the address is allowed.
   const stageCoverLink = (link: string) => {
     setPendingCoverFile(null);
     updatePendingCoverPreview(null);
@@ -538,6 +547,7 @@ export function FileEditDialog({
   };
 
   const handleUseCoverLink = () => {
+    if (savingRef.current) return;
     const link = readCoverLinkDraft();
     if (link) stageCoverLink(link);
   };
@@ -549,6 +559,18 @@ export function FileEditDialog({
   };
 
   const handleSubmit = async () => {
+    if (savingRef.current) return;
+    savingRef.current = true;
+    setSaving(true);
+    try {
+      await saveChanges();
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
+  };
+
+  const saveChanges = async () => {
     // A URL typed in the link field but not confirmed with Use URL still
     // counts: Save applies it, or stops with the field's error. The staged
     // cover is read into locals, since state set here lands after this run.
@@ -683,10 +705,7 @@ export function FileEditDialog({
       } else if (canSetCoverImage && coverLinkToSave) {
         // The browser tries first; the server downloads the link only when
         // the browser can't read it (see fetchCoverInBrowser).
-        setFetchingCoverLink(true);
-        const fetched = await fetchCoverInBrowser(coverLinkToSave).finally(() =>
-          setFetchingCoverLink(false),
-        );
+        const fetched = await fetchCoverInBrowser(coverLinkToSave);
         if (fetched) {
           await uploadCoverMutation.mutateAsync({ id: file.id, file: fetched });
         } else {
@@ -775,8 +794,8 @@ export function FileEditDialog({
   };
 
   const isLoading =
+    saving ||
     updateFileMutation.isPending ||
-    fetchingCoverLink ||
     uploadCoverMutation.isPending ||
     setCoverFromURLMutation.isPending ||
     setCoverPageMutation.isPending;
