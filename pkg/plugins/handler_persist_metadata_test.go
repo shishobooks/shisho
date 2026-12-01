@@ -144,6 +144,30 @@ func TestPersistMetadata_CoverWrite_RootLevelFile_SyntheticBookPath(t *testing.T
 	assert.Equal(t, "book.epub.cover.jpg", *file.CoverImageFilename)
 }
 
+// A root-level file can join a Book whose organized folder already exists, and
+// stays at the library root until organizing moves it with the covers next to
+// it. A plugin cover written into the folder would be left behind.
+func TestPersistMetadata_CoverWrite_RootLevelFile_ExistingBookFolder(t *testing.T) {
+	t.Parallel()
+
+	libraryDir := t.TempDir()
+	filePath := filepath.Join(libraryDir, "Author - Title.epub")
+	require.NoError(t, os.WriteFile(filePath, []byte("fake epub"), 0600))
+	bookDir := filepath.Join(libraryDir, "[Author] Title")
+	require.NoError(t, os.MkdirAll(bookDir, 0755))
+
+	file := &models.File{ID: 1, BookID: 1, Filepath: filePath, FileType: models.FileTypeEPUB}
+	book := &models.Book{ID: 1, LibraryID: 1, Filepath: bookDir, Files: []*models.File{file}}
+	h := &handler{enrich: &enrichDeps{bookStore: &stubBookStoreForPersist{book: book}}}
+	md := &mediafile.ParsedMetadata{CoverData: makePersistTestJPEG(400, 600), CoverMimeType: "image/jpeg"}
+
+	_, err := h.persistMetadata(context.Background(), book, file, md, "test", "plugin-id", nil, testLogger())
+	require.NoError(t, err)
+
+	assert.FileExists(t, filepath.Join(libraryDir, "Author - Title.epub.cover.jpg"))
+	assert.NoFileExists(t, filepath.Join(bookDir, "Author - Title.epub.cover.jpg"))
+}
+
 // stubPageExtractor records calls and returns a fixed (filename, mimeType).
 // Set `wantErr` to simulate a failed extraction.
 type stubPageExtractor struct {

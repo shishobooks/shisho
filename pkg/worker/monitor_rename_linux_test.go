@@ -3,6 +3,7 @@ package worker
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -10,15 +11,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Renaming a watched directory makes inotify queue the parent's MOVED_FROM
-// and MOVED_TO before the directory's own MOVE_SELF, which fsnotify handles by
-// removing the watch under the old path. If the monitor re-adds the new path
-// before fsnotify reaches the MOVE_SELF, inotify returns the same watch
-// descriptor, fsnotify keeps it under the old path, and the MOVE_SELF then
-// removes it, leaving the renamed folder unwatched. A subfolder's watch keeps
-// its old path the same way, so its events arrive under a path that no longer
-// exists. Organize renames book folders, so this test drives that ordering on
-// purpose.
+// Organize renames book folders. This drives the event ordering unwatchDir
+// describes, where the new path is re-added before fsnotify reads the old
+// folder's MOVE_SELF.
 func TestMonitor_RenamedDirectoryStaysWatched(t *testing.T) {
 	t.Parallel()
 
@@ -28,6 +23,7 @@ func TestMonitor_RenamedDirectoryStaysWatched(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Join(oldDir, "extras"), 0755))
 
 	m := newTestMonitor(t)
+	m.delay = time.Hour // the queued events must never reach processPendingEvents
 	m.pathToLibrary[root] = 1
 	defer func() {
 		m.mu.Lock()
@@ -60,8 +56,9 @@ func TestMonitor_RenamedDirectoryStaysWatched(t *testing.T) {
 	// event loop can when it wins the race.
 	m.handleEvent(watcher, fsnotify.Event{Name: newDir, Op: fsnotify.Create})
 
-	// Let fsnotify process the rest of the rename.
-	drainUntilQuiet(watcher, 300*time.Millisecond)
+	// Let fsnotify process the rest of the rename. It has once the old path is
+	// no longer watched, whether or not the monitor removed it first.
+	waitUntilUnwatched(t, watcher, oldDir)
 
 	for _, path := range []string{
 		filepath.Join(newDir, "book.epub"),
@@ -87,12 +84,15 @@ func requireEventFor(t *testing.T, watcher *fsnotify.Watcher, path string) {
 	}
 }
 
-func drainUntilQuiet(watcher *fsnotify.Watcher, quiet time.Duration) {
-	for {
+func waitUntilUnwatched(t *testing.T, watcher *fsnotify.Watcher, path string) {
+	t.Helper()
+	deadline := time.After(2 * time.Second)
+	for slices.Contains(watcher.WatchList(), path) {
 		select {
 		case <-watcher.Events:
-		case <-time.After(quiet):
-			return
+		case <-time.After(10 * time.Millisecond):
+		case <-deadline:
+			t.Fatalf("%s is still watched", path)
 		}
 	}
 }

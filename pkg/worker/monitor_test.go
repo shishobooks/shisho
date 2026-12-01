@@ -940,3 +940,89 @@ func TestMonitor_ProcessEvent_KnownFileReplacedWithBadContent_RecordsScanError(t
 	require.Len(t, files, 1)
 	require.NotNil(t, files[0].ScanError, "known file replaced with unreadable content should be flagged")
 }
+
+func TestMonitor_UnwatchDir(t *testing.T) {
+	t.Parallel()
+
+	setup := func(t *testing.T) (m *Monitor, w *fakeDirWatcher, root, sub1, extras, sub2 string) {
+		t.Helper()
+		root, sub1, sub2 = makeWatchTree(t)
+		extras = filepath.Join(sub1, "extras")
+		require.NoError(t, os.MkdirAll(extras, 0755))
+		m = newTestMonitor(t)
+		m.pathToLibrary[root] = 1
+		w = newFakeDirWatcher()
+		_, err := m.watchLibraryPath(w, root)
+		require.NoError(t, err)
+		return m, w, root, sub1, extras, sub2
+	}
+	watched := func(w *fakeDirWatcher, paths ...string) []bool {
+		out := make([]bool, len(paths))
+		for i, p := range paths {
+			out[i] = w.registered[p]
+		}
+		return out
+	}
+
+	t.Run("drops a renamed directory and its subdirectories", func(t *testing.T) {
+		t.Parallel()
+		m, w, root, sub1, extras, sub2 := setup(t)
+		m.unwatchDir(w, sub1)
+		assert.Equal(t, []bool{true, false, false, true}, watched(w, root, sub1, extras, sub2))
+		assert.NotContains(t, m.watchedDirs, extras)
+	})
+
+	t.Run("drops subdirectories when fsnotify already dropped the directory", func(t *testing.T) {
+		t.Parallel()
+		m, w, _, sub1, extras, _ := setup(t)
+		require.NoError(t, w.Remove(sub1)) // kqueue removes it before sending the event
+		m.unwatchDir(w, sub1)
+		assert.False(t, w.registered[extras])
+	})
+
+	t.Run("keeps library paths and what is under them", func(t *testing.T) {
+		t.Parallel()
+		m, w, root, sub1, extras, sub2 := setup(t)
+		m.pathToLibrary[sub1] = 1
+		m.unwatchDir(w, root)
+		m.unwatchDir(w, sub1)
+		assert.Equal(t, []bool{true, true, true, true}, watched(w, root, sub1, extras, sub2))
+	})
+
+	t.Run("ignores paths it never watched", func(t *testing.T) {
+		t.Parallel()
+		m, w, root, sub1, extras, sub2 := setup(t)
+		m.unwatchDir(w, filepath.Join(sub1, "book.epub"))
+		assert.Equal(t, []bool{true, true, true, true}, watched(w, root, sub1, extras, sub2))
+	})
+}
+
+// A directory can be named like a book file, as an unpacked EPUB is.
+func TestMonitor_HandleEvent_UnwatchesDirectoryNamedLikeABook(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	dir := filepath.Join(root, "Title.epub")
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "extras"), 0755))
+
+	m := newTestMonitor(t)
+	m.delay = time.Hour
+	m.pathToLibrary[root] = 1
+	defer func() {
+		m.mu.Lock()
+		if m.timer != nil {
+			m.timer.Stop()
+		}
+		m.mu.Unlock()
+	}()
+
+	watcher, err := fsnotify.NewWatcher()
+	require.NoError(t, err)
+	defer watcher.Close()
+	_, err = m.watchLibraryPath(watcher, root)
+	require.NoError(t, err)
+
+	m.handleEvent(watcher, fsnotify.Event{Name: dir, Op: fsnotify.Rename})
+
+	assert.Equal(t, []string{root}, watcher.WatchList())
+}

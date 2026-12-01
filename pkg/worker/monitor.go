@@ -67,6 +67,13 @@ type Monitor struct {
 	// processEvent, which run in time.AfterFunc goroutines.
 	pathToLibrary map[string]int
 
+	// Directories this monitor added watches for, so a renamed or removed
+	// one can drop its watches and its subdirectories' (unwatchDir). fsnotify
+	// drops a deleted directory's watch on its own, so an entry can be stale;
+	// removing a stale watch is a no-op. Only accessed from the run()
+	// goroutine, like pathToLibrary.
+	watchedDirs map[string]struct{}
+
 	shutdown chan struct{}
 	done     chan struct{}
 	refresh  chan struct{} // signals run() to reload library watches
@@ -90,6 +97,7 @@ func newMonitor(w *Worker) *Monitor {
 		pending:       make(map[string]pendingEvent),
 		ignored:       make(map[string]time.Time),
 		pathToLibrary: make(map[string]int),
+		watchedDirs:   make(map[string]struct{}),
 		shutdown:      make(chan struct{}),
 		done:          make(chan struct{}),
 		refresh:       make(chan struct{}, 1),
@@ -306,6 +314,7 @@ func (m *Monitor) addDirWatch(watcher dirWatcher, dir string) bool {
 		})
 		return false
 	}
+	m.watchedDirs[dir] = struct{}{}
 	return true
 }
 
@@ -319,23 +328,30 @@ func (m *Monitor) addDirWatch(watcher dirWatcher, dir string) bool {
 // returns the same watch descriptor, fsnotify keeps it under the old path, and
 // the MOVE_SELF then removes it: the renamed folder is silently unwatched.
 // handleEvent sees the old path's Rename before that Create, so removing the
-// watches here makes the re-add a fresh watch. Watches on subdirectories also
-// keep their old paths, so they are re-added the same way.
-func (m *Monitor) unwatchDir(watcher *fsnotify.Watcher, dir string) {
-	if watcher == nil {
+// watches here makes the re-add a fresh watch. Subdirectory watches keep
+// their old paths on both inotify and kqueue, so they go too. kqueue drops
+// the renamed directory's own watch before sending the event, which is why
+// this goes by watchedDirs rather than by whether Remove succeeds.
+//
+// Library paths keep their watches: a library path can be a symlink, which
+// the Create's re-add (watchRecursive) does not follow.
+func (m *Monitor) unwatchDir(watcher dirWatcher, dir string) {
+	if _, ok := m.watchedDirs[dir]; !ok {
 		return
 	}
-	// Most paths here are plain files or already-deleted directories with no
-	// watch of their own. Only a watched directory needs the WatchList scan,
-	// which is linear in the number of watched directories.
-	if err := watcher.Remove(dir); err != nil {
+	if _, isLibraryPath := m.pathToLibrary[dir]; isLibraryPath {
 		return
 	}
 	prefix := dir + string(filepath.Separator)
-	for _, watched := range watcher.WatchList() {
-		if strings.HasPrefix(watched, prefix) {
-			_ = watcher.Remove(watched)
+	for watched := range m.watchedDirs {
+		if watched != dir && !strings.HasPrefix(watched, prefix) {
+			continue
 		}
+		if _, isLibraryPath := m.pathToLibrary[watched]; isLibraryPath {
+			continue
+		}
+		_ = watcher.Remove(watched)
+		delete(m.watchedDirs, watched)
 	}
 }
 
@@ -432,6 +448,12 @@ func (m *Monitor) enqueueExistingFiles(root string) {
 func (m *Monitor) handleEvent(watcher *fsnotify.Watcher, event fsnotify.Event) {
 	path := event.Name
 
+	// Before any filtering: a directory can be named like a book file, and
+	// watches are dropped whether or not the event is ignored for scanning.
+	if watcher != nil && (event.Has(fsnotify.Remove) || event.Has(fsnotify.Rename)) {
+		m.unwatchDir(watcher, path)
+	}
+
 	if m.isIgnored(path) {
 		return
 	}
@@ -470,7 +492,6 @@ func (m *Monitor) handleEvent(watcher *fsnotify.Watcher, event fsnotify.Event) {
 		if isShishoSpecialFile(filepath.Base(path)) {
 			return
 		}
-		m.unwatchDir(watcher, path)
 		libID := m.findLibraryID(path)
 		if libID == 0 {
 			return
