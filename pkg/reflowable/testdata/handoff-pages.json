@@ -1,0 +1,36 @@
+{
+  "epub": [
+    {"page": 1, "xpointer": "/body/DocFragment[1]/body/h1/text().0"},
+    {"page": 2, "xpointer": "/body/DocFragment[2]/body/section/h1/text().0"},
+    {"page": 3, "xpointer": "/body/DocFragment[2]/body/section/blockquote[2]/text()[1].1"},
+    {"page": 4, "xpointer": "/body/DocFragment[3]/body/p/text().0"},
+    {"page": 5, "xpointer": "/body/DocFragment[4]/body/h2/text().0"},
+    {"page": 6, "xpointer": "/body/DocFragment[4]/body/p[8]/text().55"},
+    {"page": 7, "xpointer": "/body/DocFragment[4]/body/p[16]/text().110"},
+    {"page": 8, "xpointer": "/body/DocFragment[4]/body/p[25]/text().0"},
+    {"page": 9, "xpointer": "/body/DocFragment[5]/body/h2/text().0"},
+    {"page": 10, "xpointer": "/body/DocFragment[5]/body/div[1]/img.0"},
+    {"page": 11, "xpointer": "/body/DocFragment[5]/body/p[5]/text().0"},
+    {"page": 12, "xpointer": "/body/DocFragment[5]/body/p[10]/img.0"},
+    {"page": 13, "xpointer": "/body/DocFragment[5]/body/p[11]/text().0"},
+    {"page": 14, "xpointer": "/body/DocFragment[5]/body/div[2]/svg.0"},
+    {"page": 15, "xpointer": "/body/DocFragment[5]/body/p[16]/text().0"}
+  ],
+  "kepub": [
+    {"page": 1, "xpointer": "/body/DocFragment[1]/body/div/div/h1/span/text().0"},
+    {"page": 2, "xpointer": "/body/DocFragment[2]/body/div/div/section/h1/span/text().0"},
+    {"page": 3, "xpointer": "/body/DocFragment[2]/body/div/div/section/blockquote[2]/span[1]/text().0"},
+    {"page": 4, "xpointer": "/body/DocFragment[3]/body/div/div/p/span/text().0"},
+    {"page": 5, "xpointer": "/body/DocFragment[4]/body/div/div/h2/span/text().0"},
+    {"page": 6, "xpointer": "/body/DocFragment[4]/body/div/div/p[8]/span[2]/text().15"},
+    {"page": 7, "xpointer": "/body/DocFragment[4]/body/div/div/p[16]/span[2]/text().69"},
+    {"page": 8, "xpointer": "/body/DocFragment[4]/body/div/div/p[25]/span[1]/text().0"},
+    {"page": 9, "xpointer": "/body/DocFragment[5]/body/div/div/h2/span/text().0"},
+    {"page": 10, "xpointer": "/body/DocFragment[5]/body/div/div/div[1]/span/img.0"},
+    {"page": 11, "xpointer": "/body/DocFragment[5]/body/div/div/p[5]/span/text().0"},
+    {"page": 12, "xpointer": "/body/DocFragment[5]/body/div/div/p[10]/span/img.0"},
+    {"page": 13, "xpointer": "/body/DocFragment[5]/body/div/div/p[11]/span/text().0"},
+    {"page": 14, "xpointer": "/body/DocFragment[5]/body/div/div/div[2]/svg.0"},
+    {"page": 15, "xpointer": "/body/DocFragment[5]/body/div/div/p[16]/span/text().0"}
+  ]
+}

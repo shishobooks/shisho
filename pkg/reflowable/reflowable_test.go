@@ -21,11 +21,19 @@ type harnessWord struct {
 	Text     string `json:"text"`
 }
 
-// foliatePlace is a place foliate made a CFI for.
+// foliatePlace is a place foliate made a CFI for. Element is set for a place
+// at an image, as Place.Element counts it.
 type foliatePlace struct {
-	Spine  int    `json:"spine"`
-	Offset int    `json:"offset"`
-	CFI    string `json:"cfi"`
+	Spine   int    `json:"spine"`
+	Offset  int    `json:"offset"`
+	Element int    `json:"element"`
+	CFI     string `json:"cfi"`
+}
+
+// harnessPage is the top of a page in KOReader, where it syncs its place.
+type harnessPage struct {
+	Page     int    `json:"page"`
+	XPointer string `json:"xpointer"`
 }
 
 func loadJSON[T any](t *testing.T, name string) map[string][]T {
@@ -107,8 +115,21 @@ func TestCFIsMatchFoliate(t *testing.T) {
 					require.True(t, place.Exact, want.CFI)
 					assert.Equal(t, want.Spine, place.Spine, want.CFI)
 					assert.Equal(t, want.Offset, place.Offset, want.CFI)
-					got := book.CFI(Place{Spine: want.Spine, Offset: want.Offset, Exact: true})
+					assert.Equal(t, want.Element, place.Element, want.CFI)
+					got := book.CFI(Place{Spine: want.Spine, Offset: want.Offset, Element: want.Element, Exact: true})
 					if got == want.CFI {
+						continue
+					}
+					if want.Element > 0 {
+						// foliate begins a page that starts with an image at
+						// the outermost element wholly on it, which can be
+						// one that leads with the image. The CFI written
+						// back names the image itself, under that element.
+						assert.True(t, strings.HasPrefix(got, strings.TrimSuffix(want.CFI, ")")+"/"),
+							"%s isn't under %s", got, want.CFI)
+						again, err := book.FromCFI(got)
+						require.NoError(t, err, got)
+						assert.Equal(t, place, again, got)
 						continue
 					}
 					// A place in whitespace the browser doesn't draw moves on
@@ -122,6 +143,93 @@ func TestCFIsMatchFoliate(t *testing.T) {
 						assert.True(t, whitespaceOnly(rawText(book, want.Spine, moved.Offset, math.MaxInt)), want.CFI)
 					}
 				}
+			})
+		}
+	}
+}
+
+// atImage reports whether KOReader's XPointer names an image, as it does for
+// a page that starts with one of the fixture's plates.
+func atImage(xp string) bool {
+	return strings.HasSuffix(xp, "/img.0") || strings.HasSuffix(xp, "/svg.0")
+}
+
+// The top of every page in KOReader, where it syncs its place, reads and
+// writes exactly as KOReader does. A page that starts with an image names
+// the image, and is at the image rather than the text after it.
+func TestPageTopsMatchKOReader(t *testing.T) {
+	t.Parallel()
+	pages := loadJSON[harnessPage](t, "handoff-pages.json")
+	for form, books := range variants(t) {
+		for name, book := range books {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				images := 0
+				for _, page := range pages[form] {
+					place, err := book.FromXPointer(page.XPointer)
+					require.NoError(t, err, page.XPointer)
+					require.True(t, place.Exact, page.XPointer)
+					assert.Equal(t, page.XPointer, book.XPointer(place))
+					if atImage(page.XPointer) {
+						images++
+						assert.Equal(t, 1, place.Element, page.XPointer)
+					} else {
+						assert.Zero(t, place.Element, page.XPointer)
+					}
+				}
+				assert.Equal(t, 3, images, "the fixture has three pages that start with a plate")
+			})
+		}
+	}
+}
+
+// A page that starts with an image goes between KOReader and the web reader
+// as the image, both ways: KOReader's XPointer becomes the CFI foliate writes
+// for the image, and each CFI foliate writes for a page starting with it,
+// whichever element it begins at, becomes KOReader's XPointer.
+func TestImagePlacesBetweenReaders(t *testing.T) {
+	t.Parallel()
+	pages := loadJSON[harnessPage](t, "handoff-pages.json")
+	cfis := loadJSON[foliatePlace](t, "handoff-cfis.json")
+	books := variants(t)
+	for _, webForm := range []string{"epub", "kepub"} {
+		for _, koreaderForm := range []string{"epub", "kepub"} {
+			web := books[webForm]["EPUB as itself"]
+			if webForm == "kepub" {
+				web = books[webForm]["KePub as itself"]
+			}
+			koreader := books[koreaderForm]["EPUB as itself"]
+			if koreaderForm == "kepub" {
+				koreader = books[koreaderForm]["EPUB as a KePub"]
+			}
+			t.Run(webForm+" web reader and "+koreaderForm+" KOReader", func(t *testing.T) {
+				t.Parallel()
+				checked := 0
+				for _, page := range pages[koreaderForm] {
+					if !atImage(page.XPointer) {
+						continue
+					}
+					fromKOReader, err := koreader.FromXPointer(page.XPointer)
+					require.NoError(t, err)
+					// foliate's CFIs for this image, the image's own the
+					// longest.
+					var own string
+					for _, want := range cfis[webForm] {
+						if want.Spine != fromKOReader.Spine || want.Offset != fromKOReader.Offset || want.Element != fromKOReader.Element {
+							continue
+						}
+						if len(want.CFI) > len(own) {
+							own = want.CFI
+						}
+						fromWeb, err := web.FromCFI(want.CFI)
+						require.NoError(t, err, want.CFI)
+						assert.Equal(t, page.XPointer, koreader.XPointer(fromWeb), want.CFI)
+						checked++
+					}
+					require.NotEmpty(t, own, page.XPointer)
+					assert.Equal(t, own, web.CFI(fromKOReader), page.XPointer)
+				}
+				assert.Positive(t, checked)
 			})
 		}
 	}
@@ -289,7 +397,7 @@ func TestFallbackOnMismatchedDocument(t *testing.T) {
 		place := plain.Locate(models.ReadingLocator{XPointer: &missing}, 0.9)
 		assert.False(t, place.Exact)
 		assert.Equal(t, plain.AtPercentage(0.9), place)
-		assert.Equal(t, 3, place.Spine, "90% of the text is in the last chapter")
+		assert.Equal(t, 4, place.Spine, "90% of the text is in the last chapter")
 
 		cfi := "epubcfi(/6/40!/4/2/1:0)"
 		assert.Equal(t, plain.AtPercentage(0.9), plain.Locate(models.ReadingLocator{CFI: &cfi}, 0.9))
