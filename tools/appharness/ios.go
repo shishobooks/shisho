@@ -232,28 +232,27 @@ func runFlows(ctx context.Context, r flowRun) error {
 	}
 
 	fmt.Fprintf(r.stderr, "appharness: server %s, simulator %s\n", srv.URL, sim.UDID)
-	//nolint:gosec // The harness's own flags and paths.
-	maestro := exec.CommandContext(ctx, "maestro", append([]string{"--device", sim.UDID, "test",
-		"--debug-output", filepath.Join(dir, "maestro"),
-		"-e", "APP_ID=" + appID,
-		"-e", "SERVER=" + srv.URL,
-		"-e", "USERNAME=" + harnessUsername,
-		"-e", "PASSWORD=" + harnessPassword,
-		"-e", "READER_USERNAME=" + readerUsername,
-		"-e", "READER_PASSWORD=" + readerPassword,
-		"-e", "CONTROL=" + control.URL,
-	}, append(offers, flowArgs...)...)...)
 	clock := newFlowClock(r.stdout)
-	maestro.Stdout, maestro.Stderr = clock, r.stderr
-	stopWithProcessGroup(maestro)
-	maestro.Env = append(os.Environ(), "MAESTRO_CLI_NO_ANALYTICS=1")
-	// Maestro installs and starts its driver on the simulator first, which
-	// takes minutes on a CI runner, far longer than Maestro's default.
-	if os.Getenv("MAESTRO_DRIVER_STARTUP_TIMEOUT") == "" {
-		maestro.Env = append(maestro.Env, "MAESTRO_DRIVER_STARTUP_TIMEOUT=600000")
+	maestro := maestroRun{
+		udid: sim.UDID, stdout: clock, stderr: r.stderr,
+		args: append([]string{
+			"-e", "APP_ID=" + appID,
+			"-e", "SERVER=" + srv.URL,
+			"-e", "USERNAME=" + harnessUsername,
+			"-e", "PASSWORD=" + harnessPassword,
+			"-e", "READER_USERNAME=" + readerUsername,
+			"-e", "READER_PASSWORD=" + readerPassword,
+			"-e", "CONTROL=" + control.URL,
+		}, offers...),
 	}
-	err = maestro.Run()
-	killProcessGroup(ctx, maestro)
+	report := filepath.Join(dir, "maestro-report.xml")
+	err = maestro.run(ctx, filepath.Join(dir, "maestro"), report, flowArgs)
+	if err != nil {
+		// In a folder and report of its own, keeping the first run's.
+		err = runAgainIfDriverLost(r.stderr, filepath.Join(dir, driverLostNote), err, report, func(flows []string) error {
+			return maestro.run(ctx, filepath.Join(dir, "maestro-again"), filepath.Join(dir, "maestro-again-report.xml"), flows)
+		})
+	}
 	if err != nil {
 		if !keep {
 			fmt.Fprintln(r.stderr, "appharness: a flow failed; run with -keep to keep the server log and Maestro's screenshots")
@@ -480,4 +479,35 @@ func startControl(ctx context.Context, srv *server) (*control, error) {
 
 func (c *control) Close() {
 	_ = c.listener.Close()
+}
+
+// maestroRun runs Maestro's tests on the simulator udid, with args (its
+// variables) before the flows.
+type maestroRun struct {
+	udid           string
+	args           []string
+	stdout, stderr io.Writer
+}
+
+// run runs flows (a folder, or flow files), keeping Maestro's debug output
+// in debugDir and its JUnit report at report.
+func (m maestroRun) run(ctx context.Context, debugDir, report string, flows []string) error {
+	args := []string{"--device", m.udid, "test",
+		"--debug-output", debugDir,
+		"--format", "JUNIT", "--output", report,
+	}
+	args = append(append(args, m.args...), flows...)
+	//nolint:gosec // The harness's own flags and paths.
+	maestro := exec.CommandContext(ctx, "maestro", args...)
+	maestro.Stdout, maestro.Stderr = m.stdout, m.stderr
+	stopWithProcessGroup(maestro)
+	maestro.Env = append(os.Environ(), "MAESTRO_CLI_NO_ANALYTICS=1")
+	// Maestro installs and starts its driver on the simulator first, which
+	// takes minutes on a CI runner, far longer than Maestro's default.
+	if os.Getenv("MAESTRO_DRIVER_STARTUP_TIMEOUT") == "" {
+		maestro.Env = append(maestro.Env, "MAESTRO_DRIVER_STARTUP_TIMEOUT=600000")
+	}
+	err := maestro.Run()
+	killProcessGroup(ctx, maestro)
+	return errors.WithStack(err)
 }

@@ -161,7 +161,7 @@ jobs:
             go.sum
       - name: Restore previous test timing cache
         # Preserves shard history when a shard fails before writing junit
-        # or upload-artifact fails — fresh artifacts overlay on top.
+        # or upload-artifact fails; the merge below replaces the rest.
         uses: actions/cache/restore@v6
         with:
           path: .gotest-timings
@@ -172,12 +172,17 @@ jobs:
       - name: Download all shard JUnit artifacts
         uses: actions/download-artifact@v8
         with:
-          path: .gotest-timings
+          path: .gotest-timings-fresh
           pattern: gotest-timings-shard-*
           merge-multiple: true
       - uses: jdx/mise-action@v5
         with:
           install_args: go
+      - name: Merge fresh junit files
+        # Replaces every cached file of each shard that reported, rather than
+        # overlaying them: a shard writes one file per step, so steps from an
+        # older plan would otherwise outlive this run's times.
+        run: go run ./tools/gotestsplit merge -junit-dir=.gotest-timings -fresh-dir=.gotest-timings-fresh
       - name: Prune stale junit files
         run: go run ./tools/gotestsplit prune -junit-dir=.gotest-timings -total=$SHARD_TOTAL
       - name: Report cache size

@@ -1,0 +1,96 @@
+# Types every field of the sign-in screen again, from wherever the focus
+# is, and leaves the focus on the password. Not a flow of its own.
+#
+# The fields are reached with the keyboard bar's Previous and Next, never
+# by tapping them: each focus change scrolls the form after a moment, so a
+# tap aimed at a field can land on the one that scrolled under it, and the
+# text then goes into the wrong field. The bar doesn't move, and its buttons
+# show where the focus is: Previous is disabled on the first field (the
+# server) and Next on the last (the password). Each button moves one field
+# and does nothing past the end, so tapping it more often than needed can't
+# overshoot an end, and a dropped tap is tapped again.
+appId: ${APP_ID}
+---
+# With no field focused, as after an error, there's no bar yet. The tap
+# needn't land on the server field, only bring the keyboard up.
+- runFlow:
+    when:
+      notVisible:
+        id: keyboard.previous
+    commands:
+      - tapOn:
+          id: signin.server
+- extendedWaitUntil:
+    visible:
+      id: keyboard.previous
+    timeout: 30000
+
+# The server: up as far as the bar goes.
+- evalScript: ${output.atServer = false}
+- repeat:
+    while:
+      true: ${!output.atServer}
+    times: 4
+    commands:
+      - tapOn:
+          id: keyboard.previous
+      - tapOn:
+          id: keyboard.previous
+      - extendedWaitUntil:
+          visible:
+            id: keyboard.previous
+            enabled: false
+          timeout: 10000
+          optional: true
+      - runFlow:
+          when:
+            visible:
+              id: keyboard.previous
+              enabled: false
+          commands:
+            - evalScript: ${output.atServer = true}
+- assertVisible:
+    id: keyboard.previous
+    enabled: false
+- eraseText
+- inputText: ${SERVER}
+
+# The password: down as far as it goes.
+- runFlow: focus_sign_in_password.yaml
+- eraseText
+- inputText: ${PASSWORD}
+
+# The username, between them: one Previous, tapped again only while the
+# focus is still on the password, so a late tap can't add a second turn.
+- evalScript: ${output.leftPassword = false}
+- repeat:
+    while:
+      true: ${!output.leftPassword}
+    times: 3
+    commands:
+      - tapOn:
+          id: keyboard.previous
+      - extendedWaitUntil:
+          notVisible:
+            id: keyboard.next
+            enabled: false
+          timeout: 10000
+          optional: true
+      - runFlow:
+          when:
+            notVisible:
+              id: keyboard.next
+              enabled: false
+          commands:
+            - evalScript: ${output.leftPassword = true}
+- assertNotVisible:
+    id: keyboard.next
+    enabled: false
+- assertNotVisible:
+    id: keyboard.previous
+    enabled: false
+- eraseText
+- inputText: ${USERNAME}
+
+# Back to the password, where Return submits.
+- runFlow: focus_sign_in_password.yaml

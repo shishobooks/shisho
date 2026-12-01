@@ -48,21 +48,25 @@ name: Turn pages quickly
 - assertTrue:
     condition: ${output.afterQuick != output.atOpen}
     label: The turns moved the reader on
+# One turn at a time, each tapped again if a CI stall drops it, so only the
+# quick turns above are judged on landing the first time.
 - repeat:
     times: 7
     commands:
-      - tapOn:
-          point: "8%,50%"
-      - runFlow: subflows/settled_place.yaml
+      - runFlow:
+          file: subflows/turn_page.yaml
+          env:
+            POINT: "8%,50%"
 - assertTrue:
     condition: ${output.settledPlace == output.atOpen}
     label: Seven turns back reach where the book opened
 - repeat:
     times: 7
     commands:
-      - tapOn:
-          point: "92%,50%"
-      - runFlow: subflows/settled_place.yaml
+      - runFlow:
+          file: subflows/turn_page.yaml
+          env:
+            POINT: "92%,50%"
 - assertTrue:
     condition: ${output.settledPlace == output.afterQuick}
     label: Seven turns on reach where the quick turns did

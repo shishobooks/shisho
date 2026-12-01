@@ -14,21 +14,50 @@ appId: ${APP_ID}
 # field dropped leaves Sign In disabled and no error at all. Either way the
 # sign-in screen is still here, so every field is typed again, once. Any
 # other failure still fails the flow below.
+#
+# Text can also land in the wrong field: typed into the password field, the
+# server's address would be submitted as the password. So nothing is
+# submitted until every field holds what was typed (the password field shows
+# a dot for each character), typing them all again until they do.
 - runFlow:
     when:
       visible:
         id: signin.server
     commands:
-      - tapOn:
-          id: signin.server
-      - eraseText
-      - inputText: ${SERVER}
-      - pressKey: Enter
-      - eraseText
-      - inputText: ${USERNAME}
-      - pressKey: Enter
-      - eraseText
-      - inputText: ${PASSWORD}
+      - evalScript: ${output.passwordDots = '\u2022'.repeat(PASSWORD.length)}
+      - evalScript: ${output.signInTyped = false}
+      - repeat:
+          while:
+            true: ${!output.signInTyped}
+          times: 3
+          commands:
+            - runFlow: type_sign_in.yaml
+            # Nested rather than three checks of their own, so a check
+            # passing costs no wait for the one before it to give up.
+            - runFlow:
+                when:
+                  visible:
+                    id: signin.server
+                    text: ${SERVER}
+                commands:
+                  - runFlow:
+                      when:
+                        visible:
+                          id: signin.username
+                          text: ${USERNAME}
+                      commands:
+                        - runFlow:
+                            when:
+                              visible:
+                                id: signin.password
+                                text: ${output.passwordDots}
+                            commands:
+                              - evalScript: ${output.signInTyped = true}
+      - assertTrue:
+          condition: ${output.signInTyped}
+          label: Every sign-in field holds what was typed
+      # type_sign_in.yaml leaves the focus on the password, where Return
+      # submits.
       - pressKey: Enter
       - extendedWaitUntil:
           notVisible:

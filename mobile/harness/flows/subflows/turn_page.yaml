@@ -1,0 +1,22 @@
+# Turns one page by tapping at POINT ("8%,50%" back, "92%,50%" on) and
+# leaves the new place in output.settledPlace. Start from a settled place in
+# output.settledPlace (subflows/settled_place.yaml). A stall on a CI
+# simulator can drop a tap, so it's tapped again only while the place, once
+# settled, still reads as it did before the turn: a tap that lands late has
+# moved it by then, so a retry never makes two turns. Not a flow of its own.
+appId: ${APP_ID}
+---
+- evalScript: ${output.beforeTurn = output.settledPlace}
+- evalScript: ${output.turnTries = 0}
+- repeat:
+    while:
+      true: ${output.turnTries === 0 || output.settledPlace === output.beforeTurn}
+    times: 3
+    commands:
+      - evalScript: ${output.turnTries = output.turnTries + 1}
+      - tapOn:
+          point: ${POINT}
+      - runFlow: settled_place.yaml
+- assertTrue:
+    condition: ${output.settledPlace !== output.beforeTurn}
+    label: The page turned
