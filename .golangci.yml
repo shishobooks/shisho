@@ -98,6 +98,12 @@ linters:
         - pattern: ^echo\.NotFoundHandler$
           pkg: ^github\.com/labstack/echo/v4$
           msg: register a per-router e.RouteNotFound handler instead of using echo.NotFoundHandler
+        # A tag's name as the tokenizer gives it keeps any namespace prefix, so
+        # <s:svg> would read as "s:svg" where the browser and KOReader see an
+        # svg. kepub.TagName and kepub.TokenAttrs give the local name.
+        - pattern: ^html\.Tokenizer\.TagName$
+          pkg: ^golang\.org/x/net/html$
+          msg: use kepub.TagName or kepub.TokenAttrs, which give the tag's local name, as readers of XHTML compare it
     gocritic:
       enabled-checks:
         - ruleguard

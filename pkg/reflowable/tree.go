@@ -14,7 +14,9 @@ import (
 // comments: each reader keeps a different subset of the rest, so a form
 // works out its own view of the tree.
 type node struct {
-	// name is an element's lowercase tag name, and empty for text.
+	// name is an element's lowercase local name, the tag's name after any
+	// namespace prefix, as the browser and crengine name it. It's empty for
+	// text.
 	name     string
 	attrs    map[string]string
 	parent   *node
@@ -184,9 +186,9 @@ func parse(data []byte) (*node, error) {
 			}
 		case html.EndTagToken:
 			boundary = false
-			name, _ := z.TagName()
+			name := kepub.TagName(z)
 			for open := current; open != root; open = open.parent {
-				if open.name == string(name) {
+				if open.name == name {
 					current = open.parent
 					break
 				}

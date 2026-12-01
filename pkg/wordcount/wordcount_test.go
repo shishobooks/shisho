@@ -167,3 +167,14 @@ func TestCount_Pictures(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, Document{Words: 2, Pictures: 2}, doc, "an svg holding an image is one picture")
 }
+
+// An element written with a namespace prefix is the element its local name
+// says, as a reader reads it: a prefixed svg holding a prefixed image is one
+// picture, and an image after it, outside the svg, is another.
+func TestCount_PrefixedPictures(t *testing.T) {
+	t.Parallel()
+
+	doc, err := Count(strings.NewReader(`<html xmlns="http://www.w3.org/1999/xhtml"><body><div class="plate"><s:svg xmlns:s="http://www.w3.org/2000/svg"><s:image href="p1.jpg"/></s:svg></div><s:image xmlns:s="http://www.w3.org/2000/svg" href="p2.jpg"/><p>A caption</p></body></html>`))
+	require.NoError(t, err)
+	assert.Equal(t, Document{Words: 2, Pictures: 2}, doc)
+}

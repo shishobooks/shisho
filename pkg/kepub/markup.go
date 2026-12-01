@@ -86,6 +86,8 @@ func IsVoidElement(name string) bool {
 //     the rest as markup.
 //   - A self-closed tag never starts raw text. Without NextIsNotRawText, a
 //     self-closed script or title swallows what follows as its text.
+//
+// Read a tag's name with TagName or TokenAttrs, which give its local name.
 func EachToken(data []byte, visit func(z *html.Tokenizer, tt html.TokenType)) error {
 	z := html.NewTokenizer(bytes.NewReader(data))
 	z.AllowCDATA(true)
@@ -104,9 +106,33 @@ func EachToken(data []byte, visit func(z *html.Tokenizer, tt html.TokenType)) er
 	}
 }
 
-// TokenAttrs returns the current tag token's name and attributes.
+// LocalName returns a tag's name without its namespace prefix, as readers
+// of XHTML name an element: <s:svg> is an svg, and <opf:item> an item. The
+// browser, KOReader's crengine, and Go's encoding/xml all go by it, so
+// anything deciding what an element is compares its local name.
+func LocalName(name string) string {
+	if i := strings.LastIndexByte(name, ':'); i >= 0 {
+		return name[i+1:]
+	}
+	return name
+}
+
+// prefixPattern matches the namespace prefix a tag's name may have before
+// its local name, for patterns that find elements in markup by name.
+const prefixPattern = `(?:[A-Za-z_][\w.-]*:)?`
+
+// TagName returns the current tag token's local name, which is what to
+// compare to decide what the element is. Markup copied through keeps the
+// tag as written, from the token's raw bytes.
+func TagName(z *html.Tokenizer) string {
+	name, _ := z.TagName() //nolint:forbidigo // The one place that reads it, to take the local name.
+	return LocalName(string(name))
+}
+
+// TokenAttrs returns the current tag token's local name, as TagName does,
+// and its attributes.
 func TokenAttrs(z *html.Tokenizer) (string, map[string]string) {
-	name, more := z.TagName()
+	name, more := z.TagName() //nolint:forbidigo // The one place that reads it, to take the local name.
 	attrs := map[string]string{}
 	for more {
 		var key, val []byte
@@ -115,5 +141,5 @@ func TokenAttrs(z *html.Tokenizer) (string, map[string]string) {
 			attrs[string(key)] = string(val)
 		}
 	}
-	return string(name), attrs
+	return LocalName(string(name)), attrs
 }

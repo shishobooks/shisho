@@ -318,7 +318,9 @@ func kf7Tokens(text []byte) ([]byte, int) {
 		case html.DoctypeToken:
 			continue
 		case html.SelfClosingTagToken:
-			name, _ := z.TagName()
+			// Mobipocket markup is HTML, where a prefix is part of the
+			// name, so names here are compared as written.
+			name, _ := z.TagName() //nolint:forbidigo // A MOBI's text isn't XHTML.
 			raw := z.Raw()
 			// A self-closed raw text element, such as <title/>, would
 			// otherwise read everything after it as its text.
@@ -331,7 +333,7 @@ func kf7Tokens(text []byte) ([]byte, int) {
 			out.Write(open)
 			out.WriteString("></" + string(name) + ">")
 		case html.EndTagToken:
-			name, _ := z.TagName()
+			name, _ := z.TagName() //nolint:forbidigo // A MOBI's text isn't XHTML.
 			if !voidElements[string(name)] {
 				out.Write(z.Raw())
 			}

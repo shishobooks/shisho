@@ -214,8 +214,7 @@ func transformDocument(data []byte, counter *SpanCounter, scriptPath string) ([]
 			stack = append(stack, o)
 			openCount[name]++
 		case html.EndTagToken:
-			nameBytes, _ := z.TagName()
-			name := string(nameBytes)
+			name := TagName(z)
 			if openCount[name] == 0 {
 				// An end tag with no start tag is copied as it was.
 				out.Write(raw)

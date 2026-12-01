@@ -17,7 +17,7 @@ func TestTranslateForKoboLandsInTheSameParagraph(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	words := loadJSON[harnessWord](t, "handoff-xpointers.json")
-	epubPath, kepubPath := buildFixture(t)
+	epubPath, kepubPath := buildFixture(t, "handoff")
 	plain, err := Open(ctx, epubPath, false)
 	require.NoError(t, err)
 	// The KePub a Kobo holds, read with its own span markup.
@@ -47,7 +47,7 @@ func TestTranslateFromKoboSpan(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	words := loadJSON[harnessWord](t, "handoff-xpointers.json")
-	epubPath, kepubPath := buildFixture(t)
+	epubPath, kepubPath := buildFixture(t, "handoff")
 	plain, err := Open(ctx, epubPath, false)
 	require.NoError(t, err)
 	kobo, err := Open(ctx, kepubPath, true)
@@ -137,5 +137,50 @@ func TestKoboSpanStringRoundTrips(t *testing.T) {
 	for _, bad := range []string{"", "kobo.1.1", "#kobo.1.1", "OEBPS/one.xhtml#"} {
 		_, ok := ParseKoboSpan(bad)
 		assert.False(t, ok, bad)
+	}
+}
+
+// A book whose package document writes its elements with a prefix goes to a
+// Kobo and back exactly: KOReader's place reaches the span holding it in the
+// KePub Shisho delivers, and that span comes back as the place it starts at.
+func TestPrefixedBookTranslatesForKobo(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	words := loadJSON[harnessWord](t, "prefixed-xpointers.json")
+	epubPath, kepubPath := buildFixture(t, "prefixed")
+	plain, err := Open(ctx, epubPath, false)
+	require.NoError(t, err)
+	delivered, err := Open(ctx, kepubPath, true)
+	require.NoError(t, err)
+	kepubType := models.FileTypeKePub
+
+	for _, word := range words["epub"] {
+		start, err := plain.FromXPointer(word.XPointer)
+		require.NoError(t, err)
+		xp := word.XPointer
+		position := &models.ReadingPosition{ReadingLocator: models.ReadingLocator{XPointer: &xp}, Percentage: 0.5}
+
+		bookmark, err := TranslateForKobo(ctx, epubPath, models.FileTypeEPUB, position, models.FileTypeKePub)
+		require.NoError(t, err, xp)
+		landed, err := delivered.FromKoboSpan(bookmark.Span)
+		require.NoError(t, err, "%s: span %v isn't in the delivered KePub", xp, bookmark.Span)
+		require.True(t, landed.Exact, xp)
+		assert.Equal(t, start.Spine, landed.Spine, xp)
+		assert.LessOrEqual(t, landed.Offset, start.Offset, xp)
+		held, err := delivered.KoboSpan(Place{Spine: start.Spine, Offset: start.Offset, Exact: true})
+		require.NoError(t, err)
+		assert.Equal(t, held, bookmark.Span, "%s is in the span it went to", xp)
+
+		stored := bookmark.Span.String()
+		back, err := Translate(ctx, epubPath, models.FileTypeEPUB, &models.ReadingPosition{
+			ReadingLocator:  models.ReadingLocator{KoboSpan: &stored},
+			LocatorFileType: &kepubType,
+			Percentage:      0.5,
+		}, models.FileTypeEPUB, FormXPointer)
+		require.NoError(t, err, stored)
+		require.NotNil(t, back.XPointer)
+		fromKobo, err := plain.FromXPointer(*back.XPointer)
+		require.NoError(t, err)
+		assert.Equal(t, landed.Offset, fromKobo.Offset, stored)
 	}
 }

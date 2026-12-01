@@ -131,6 +131,26 @@ func TestFindCoverID(t *testing.T) {
 			input:    `<meta name='cover' content='cover-id'/>`,
 			expected: "cover-id",
 		},
+		{
+			name:     "prefixed meta",
+			input:    `<opf:meta name="cover" content="cover-id"/>`,
+			expected: "cover-id",
+		},
+		{
+			name:     "prefixed meta with content before name",
+			input:    `<opf:meta content="cover-id" name="cover"/>`,
+			expected: "cover-id",
+		},
+		{
+			name:     "prefixed EPUB3 item",
+			input:    `<opf:item properties="cover-image" id="cover-img"/>`,
+			expected: "cover-img",
+		},
+		{
+			name:     "prefixed EPUB3 item with id before properties",
+			input:    `<opf:item id="the-cover" properties="cover-image"/>`,
+			expected: "the-cover",
+		},
 	}
 
 	for _, tt := range tests {
@@ -160,6 +180,12 @@ func TestAddCoverImageProperty(t *testing.T) {
 			content:  `<item id="cover" href="cover.svg" media-type="image/svg+xml" properties="svg"/>`,
 			coverID:  "cover",
 			contains: "cover-image",
+		},
+		{
+			name:     "prefixed item",
+			content:  `<opf:item id="cover" href="cover.jpg" media-type="image/jpeg"/>`,
+			coverID:  "cover",
+			contains: `<opf:item id="cover" href="cover.jpg" media-type="image/jpeg" properties="cover-image"/>`,
 		},
 		{
 			name:     "does not modify if already has cover-image",

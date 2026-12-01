@@ -87,28 +87,28 @@ func Count(r io.Reader) (Document, error) {
 				c.add(string(z.Text()))
 			}
 		case html.StartTagToken:
-			name, _ := z.TagName()
-			pictures += picture(string(name), &inSVG)
-			skip.start(string(name))
-			if !inline[string(name)] {
+			name := kepub.TagName(z)
+			pictures += picture(name, &inSVG)
+			skip.start(name)
+			if !inline[name] {
 				c.boundary()
 			}
 		case html.EndTagToken:
-			name, _ := z.TagName()
-			if string(name) == "svg" {
+			name := kepub.TagName(z)
+			if name == "svg" {
 				inSVG = false
 			}
-			skip.end(string(name))
-			if !inline[string(name)] {
+			skip.end(name)
+			if !inline[name] {
 				c.boundary()
 			}
 		case html.SelfClosingTagToken:
-			name, _ := z.TagName()
+			name := kepub.TagName(z)
 			// A self-closed svg holds nothing.
-			if string(name) != "svg" {
-				pictures += picture(string(name), &inSVG)
+			if name != "svg" {
+				pictures += picture(name, &inSVG)
 			}
-			if !inline[string(name)] {
+			if !inline[name] {
 				c.boundary()
 			}
 		case html.ErrorToken, html.CommentToken, html.DoctypeToken:

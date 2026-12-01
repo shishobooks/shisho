@@ -66,7 +66,7 @@ func convertEntries(t *testing.T, entries []Entry) map[string]string {
 	return files
 }
 
-var itemTagRE = regexp.MustCompile(`<item\b[^>]*>`)
+var itemTagRE = regexp.MustCompile(`<(?:opf:)?item\b[^>]*>`)
 
 // manifestItemTags returns the manifest's item tags keyed by the zip entry
 // each names, for a package at OEBPS/content.opf.
@@ -159,4 +159,61 @@ func TestWriteEPUB_SingleQuotedProperties(t *testing.T) {
 	opf := convertEntries(t, entries)["OEBPS/content.opf"]
 	assert.Contains(t, opf, `properties='nav scripted'`)
 	require.NoError(t, xml.Unmarshal([]byte(opf), new(struct{})), opf)
+}
+
+// prefixedEntries is validityEntries with every element of the package
+// document written with an opf: prefix, as some EPUB 2 tools write it.
+func prefixedEntries(version string) []Entry {
+	entries := validityEntries(version)
+	element := regexp.MustCompile(`<(/?)(package|metadata|meta|manifest|item|spine|itemref)\b`)
+	for i, e := range entries {
+		if e.Name == "OEBPS/content.opf" {
+			opf := element.ReplaceAllString(string(e.Content), "<${1}opf:$2")
+			opf = strings.Replace(opf, `xmlns="http://www.idpf.org/2007/opf"`, `xmlns:opf="http://www.idpf.org/2007/opf"`, 1)
+			entries[i].Content = []byte(opf)
+		}
+	}
+	return entries
+}
+
+// A package document that writes its elements with a prefix is read as one
+// without: its content documents get spans and load kobo.js, its cover gets
+// the cover-image property, and kobo.js is declared in the package's
+// namespace, with the same prefix.
+func TestWriteEPUB_PrefixedPackageDocument(t *testing.T) {
+	t.Parallel()
+	for _, version := range []string{"2.0", "3.0"} {
+		t.Run(version, func(t *testing.T) {
+			t.Parallel()
+			files := convertEntries(t, prefixedEntries(version))
+			opf := files["OEBPS/content.opf"]
+			assert.Contains(t, files["OEBPS/text/ch1.xhtml"], "koboSpan")
+			assert.Contains(t, files["OEBPS/text/ch1.xhtml"], "kobo.js")
+
+			items := manifestItemTags(opf)
+			require.Contains(t, items, "kobo.js", "kobo.js is in the manifest")
+			assert.True(t, strings.HasPrefix(items["kobo.js"], "<opf:item "), items["kobo.js"])
+			assert.Contains(t, strings.Fields(extractAttribute(items["OEBPS/images/cover.png"], "properties")), "cover-image")
+			if version == "3.0" {
+				assert.Contains(t, strings.Fields(extractAttribute(items["OEBPS/text/ch1.xhtml"], "properties")), "scripted")
+			} else {
+				assert.NotContains(t, opf, "scripted")
+			}
+
+			var pkg struct {
+				XMLName  xml.Name `xml:"http://www.idpf.org/2007/opf package"`
+				Manifest struct {
+					Items []struct {
+						Href string `xml:"href,attr"`
+					} `xml:"http://www.idpf.org/2007/opf item"`
+				} `xml:"http://www.idpf.org/2007/opf manifest"`
+			}
+			require.NoError(t, xml.Unmarshal([]byte(opf), &pkg), opf)
+			var hrefs []string
+			for _, item := range pkg.Manifest.Items {
+				hrefs = append(hrefs, item.Href)
+			}
+			assert.Contains(t, hrefs, "../kobo.js", "kobo.js is an item in the package's namespace")
+		})
+	}
 }

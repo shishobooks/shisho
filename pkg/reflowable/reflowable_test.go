@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -45,12 +46,20 @@ func loadJSON[T any](t *testing.T, name string) map[string][]T {
 	return out
 }
 
-// variants opens the fixture every way a File can be delivered: an EPUB as
-// itself and as a KePub, and a KePub as itself and stripped to EPUB. The key
-// says which reader data applies: "epub" or "kepub".
+// variants opens the handoff fixture every way a File can be delivered, as
+// fixtureVariants does.
 func variants(t *testing.T) map[string]map[string]*Book {
 	t.Helper()
-	epubPath, kepubPath := buildFixture(t)
+	return fixtureVariants(t, "handoff")
+}
+
+// fixtureVariants opens the fixture called name every way a File can be
+// delivered: an EPUB as itself and as a KePub, and a KePub as itself and
+// stripped to EPUB. The key says which reader data applies: "epub" or
+// "kepub".
+func fixtureVariants(t *testing.T, name string) map[string]map[string]*Book {
+	t.Helper()
+	epubPath, kepubPath := buildFixture(t, name)
 	open := func(path string, kobo bool) *Book {
 		book, err := Open(context.Background(), path, kobo)
 		require.NoError(t, err)
@@ -81,22 +90,24 @@ func firstWord(text string) string {
 // drops, and comments and CDATA starting new text nodes.
 func TestXPointersMatchKOReader(t *testing.T) {
 	t.Parallel()
-	words := loadJSON[harnessWord](t, "handoff-xpointers.json")
-	for form, books := range variants(t) {
-		for name, book := range books {
-			t.Run(name, func(t *testing.T) {
-				t.Parallel()
-				for _, word := range words[form] {
-					place, err := book.FromXPointer(word.XPointer)
-					require.NoError(t, err, word.XPointer)
-					require.True(t, place.Exact, word.XPointer)
-					assert.Equal(t, word.XPointer, book.XPointer(place))
-					if want := firstWord(word.Text); want != "" {
-						assert.True(t, strings.HasPrefix(book.textAt(place, 40), want),
-							"%s: %q doesn't start with %q", word.XPointer, book.textAt(place, 40), want)
+	for _, fixture := range []string{"handoff", "prefixed"} {
+		words := loadJSON[harnessWord](t, fixture+"-xpointers.json")
+		for form, books := range fixtureVariants(t, fixture) {
+			for name, book := range books {
+				t.Run(fixture+" "+name, func(t *testing.T) {
+					t.Parallel()
+					for _, word := range words[form] {
+						place, err := book.FromXPointer(word.XPointer)
+						require.NoError(t, err, word.XPointer)
+						require.True(t, place.Exact, word.XPointer)
+						assert.Equal(t, word.XPointer, book.XPointer(place))
+						if want := firstWord(word.Text); want != "" {
+							assert.True(t, strings.HasPrefix(book.textAt(place, 40), want),
+								"%s: %q doesn't start with %q", word.XPointer, book.textAt(place, 40), want)
+						}
 					}
-				}
-			})
+				})
+			}
 		}
 	}
 }
@@ -104,81 +115,87 @@ func TestXPointersMatchKOReader(t *testing.T) {
 // CFIs read and write exactly as the web reader's foliate does.
 func TestCFIsMatchFoliate(t *testing.T) {
 	t.Parallel()
-	places := loadJSON[foliatePlace](t, "handoff-cfis.json")
-	for form, books := range variants(t) {
-		for name, book := range books {
-			t.Run(name, func(t *testing.T) {
-				t.Parallel()
-				for _, want := range places[form] {
-					place, err := book.FromCFI(want.CFI)
-					require.NoError(t, err, want.CFI)
-					require.True(t, place.Exact, want.CFI)
-					assert.Equal(t, want.Spine, place.Spine, want.CFI)
-					assert.Equal(t, want.Offset, place.Offset, want.CFI)
-					assert.Equal(t, want.Element, place.Element, want.CFI)
-					got := book.CFI(Place{Spine: want.Spine, Offset: want.Offset, Element: want.Element, Exact: true})
-					if got == want.CFI {
-						continue
-					}
-					if want.Element > 0 {
-						// foliate begins a page that starts with an image at
-						// the outermost element wholly on it, which can be
-						// one that leads with the image. The CFI written
-						// back names the image itself, under that element.
-						assert.True(t, strings.HasPrefix(got, strings.TrimSuffix(want.CFI, ")")+"/"),
-							"%s isn't under %s", got, want.CFI)
-						again, err := book.FromCFI(got)
+	for _, fixture := range []string{"handoff", "prefixed"} {
+		places := loadJSON[foliatePlace](t, fixture+"-cfis.json")
+		for form, books := range fixtureVariants(t, fixture) {
+			for name, book := range books {
+				t.Run(fixture+" "+name, func(t *testing.T) {
+					t.Parallel()
+					for _, want := range places[form] {
+						place, err := book.FromCFI(want.CFI)
+						require.NoError(t, err, want.CFI)
+						require.True(t, place.Exact, want.CFI)
+						assert.Equal(t, want.Spine, place.Spine, want.CFI)
+						assert.Equal(t, want.Offset, place.Offset, want.CFI)
+						assert.Equal(t, want.Element, place.Element, want.CFI)
+						got := book.CFI(Place{Spine: want.Spine, Offset: want.Offset, Element: want.Element, Exact: true})
+						if got == want.CFI {
+							continue
+						}
+						if want.Element > 0 {
+							// foliate begins a page that starts with an image at
+							// the outermost element wholly on it, which can be
+							// one that leads with the image. The CFI written
+							// back names the image itself, under that element.
+							assert.True(t, strings.HasPrefix(got, strings.TrimSuffix(want.CFI, ")")+"/"),
+								"%s isn't under %s", got, want.CFI)
+							again, err := book.FromCFI(got)
+							require.NoError(t, err, got)
+							assert.Equal(t, place, again, got)
+							continue
+						}
+						// A place in whitespace the browser doesn't draw moves on
+						// to the first character it draws, or, after the last,
+						// back to just after the last, never past text it draws.
+						moved, err := book.FromCFI(got)
 						require.NoError(t, err, got)
-						assert.Equal(t, place, again, got)
-						continue
+						if moved.Offset >= want.Offset {
+							assert.True(t, whitespaceOnly(rawText(book, want.Spine, want.Offset, moved.Offset)), want.CFI)
+						} else {
+							assert.True(t, whitespaceOnly(rawText(book, want.Spine, moved.Offset, math.MaxInt)), want.CFI)
+						}
 					}
-					// A place in whitespace the browser doesn't draw moves on
-					// to the first character it draws, or, after the last,
-					// back to just after the last, never past text it draws.
-					moved, err := book.FromCFI(got)
-					require.NoError(t, err, got)
-					if moved.Offset >= want.Offset {
-						assert.True(t, whitespaceOnly(rawText(book, want.Spine, want.Offset, moved.Offset)), want.CFI)
-					} else {
-						assert.True(t, whitespaceOnly(rawText(book, want.Spine, moved.Offset, math.MaxInt)), want.CFI)
-					}
-				}
-			})
+				})
+			}
 		}
 	}
 }
 
 // atImage reports whether KOReader's XPointer names an image, as it does for
-// a page that starts with one of the fixture's plates.
+// a page that starts with one of a fixture's plates.
 func atImage(xp string) bool {
-	return strings.HasSuffix(xp, "/img.0") || strings.HasSuffix(xp, "/svg.0")
+	return imageXPointer.MatchString(xp)
 }
+
+var imageXPointer = regexp.MustCompile(`/(img|svg)(\[\d+\])?\.0$`)
 
 // The top of every page in KOReader, where it syncs its place, reads and
 // writes exactly as KOReader does. A page that starts with an image names
 // the image, and is at the image rather than the text after it.
 func TestPageTopsMatchKOReader(t *testing.T) {
 	t.Parallel()
-	pages := loadJSON[harnessPage](t, "handoff-pages.json")
-	for form, books := range variants(t) {
-		for name, book := range books {
-			t.Run(name, func(t *testing.T) {
-				t.Parallel()
-				images := 0
-				for _, page := range pages[form] {
-					place, err := book.FromXPointer(page.XPointer)
-					require.NoError(t, err, page.XPointer)
-					require.True(t, place.Exact, page.XPointer)
-					assert.Equal(t, page.XPointer, book.XPointer(place))
-					if atImage(page.XPointer) {
-						images++
-						assert.Equal(t, 1, place.Element, page.XPointer)
-					} else {
-						assert.Zero(t, place.Element, page.XPointer)
+	for _, fixture := range []string{"handoff", "prefixed"} {
+		pages := loadJSON[harnessPage](t, fixture+"-pages.json")
+		for form, books := range fixtureVariants(t, fixture) {
+			for name, book := range books {
+				t.Run(fixture+" "+name, func(t *testing.T) {
+					t.Parallel()
+					images := 0
+					for _, page := range pages[form] {
+						place, err := book.FromXPointer(page.XPointer)
+						require.NoError(t, err, page.XPointer)
+						require.True(t, place.Exact, page.XPointer)
+						assert.Equal(t, page.XPointer, book.XPointer(place))
+						if atImage(page.XPointer) {
+							images++
+							assert.Equal(t, 1, place.Element, page.XPointer)
+						} else {
+							assert.Zero(t, place.Element, page.XPointer)
+						}
 					}
-				}
-				assert.Equal(t, 3, images, "the fixture has three pages that start with a plate")
-			})
+					assert.Equal(t, 3, images, "the fixture has three pages that start with a plate")
+				})
+			}
 		}
 	}
 }
@@ -189,48 +206,50 @@ func TestPageTopsMatchKOReader(t *testing.T) {
 // whichever element it begins at, becomes KOReader's XPointer.
 func TestImagePlacesBetweenReaders(t *testing.T) {
 	t.Parallel()
-	pages := loadJSON[harnessPage](t, "handoff-pages.json")
-	cfis := loadJSON[foliatePlace](t, "handoff-cfis.json")
-	books := variants(t)
-	for _, webForm := range []string{"epub", "kepub"} {
-		for _, koreaderForm := range []string{"epub", "kepub"} {
-			web := books[webForm]["EPUB as itself"]
-			if webForm == "kepub" {
-				web = books[webForm]["KePub as itself"]
-			}
-			koreader := books[koreaderForm]["EPUB as itself"]
-			if koreaderForm == "kepub" {
-				koreader = books[koreaderForm]["EPUB as a KePub"]
-			}
-			t.Run(webForm+" web reader and "+koreaderForm+" KOReader", func(t *testing.T) {
-				t.Parallel()
-				checked := 0
-				for _, page := range pages[koreaderForm] {
-					if !atImage(page.XPointer) {
-						continue
-					}
-					fromKOReader, err := koreader.FromXPointer(page.XPointer)
-					require.NoError(t, err)
-					// foliate's CFIs for this image, the image's own the
-					// longest.
-					var own string
-					for _, want := range cfis[webForm] {
-						if want.Spine != fromKOReader.Spine || want.Offset != fromKOReader.Offset || want.Element != fromKOReader.Element {
+	for _, fixture := range []string{"handoff", "prefixed"} {
+		pages := loadJSON[harnessPage](t, fixture+"-pages.json")
+		cfis := loadJSON[foliatePlace](t, fixture+"-cfis.json")
+		books := fixtureVariants(t, fixture)
+		for _, webForm := range []string{"epub", "kepub"} {
+			for _, koreaderForm := range []string{"epub", "kepub"} {
+				web := books[webForm]["EPUB as itself"]
+				if webForm == "kepub" {
+					web = books[webForm]["KePub as itself"]
+				}
+				koreader := books[koreaderForm]["EPUB as itself"]
+				if koreaderForm == "kepub" {
+					koreader = books[koreaderForm]["EPUB as a KePub"]
+				}
+				t.Run(fixture+" "+webForm+" web reader and "+koreaderForm+" KOReader", func(t *testing.T) {
+					t.Parallel()
+					checked := 0
+					for _, page := range pages[koreaderForm] {
+						if !atImage(page.XPointer) {
 							continue
 						}
-						if len(want.CFI) > len(own) {
-							own = want.CFI
+						fromKOReader, err := koreader.FromXPointer(page.XPointer)
+						require.NoError(t, err)
+						// foliate's CFIs for this image, the image's own the
+						// longest.
+						var own string
+						for _, want := range cfis[webForm] {
+							if want.Spine != fromKOReader.Spine || want.Offset != fromKOReader.Offset || want.Element != fromKOReader.Element {
+								continue
+							}
+							if len(want.CFI) > len(own) {
+								own = want.CFI
+							}
+							fromWeb, err := web.FromCFI(want.CFI)
+							require.NoError(t, err, want.CFI)
+							assert.Equal(t, page.XPointer, koreader.XPointer(fromWeb), want.CFI)
+							checked++
 						}
-						fromWeb, err := web.FromCFI(want.CFI)
-						require.NoError(t, err, want.CFI)
-						assert.Equal(t, page.XPointer, koreader.XPointer(fromWeb), want.CFI)
-						checked++
+						require.NotEmpty(t, own, page.XPointer)
+						assert.Equal(t, own, web.CFI(fromKOReader), page.XPointer)
 					}
-					require.NotEmpty(t, own, page.XPointer)
-					assert.Equal(t, own, web.CFI(fromKOReader), page.XPointer)
-				}
-				assert.Positive(t, checked)
-			})
+					assert.Positive(t, checked)
+				})
+			}
 		}
 	}
 }
