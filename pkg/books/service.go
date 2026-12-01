@@ -1489,7 +1489,7 @@ func (svc *Service) DeleteAuthorsByID(ctx context.Context, bookID int, ids []int
 		NewDelete().
 		Model((*models.Author)(nil)).
 		Where("book_id = ?", bookID).
-		Where("id IN (?)", bun.In(ids)).
+		Where("id IN (?)", bun.List(ids)).
 		Exec(ctx)
 	return errors.WithStack(err)
 }
