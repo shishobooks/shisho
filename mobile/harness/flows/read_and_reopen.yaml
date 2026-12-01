@@ -208,9 +208,7 @@ tags:
     label: The server has the comic's page
 # The flow chosen here is the Book's, on the server, so the web reads it
 # that way too.
-- runFlow: subflows/show_reader_controls.yaml
-- tapOn:
-    id: reader.settings
+- runFlow: subflows/open_reader_settings.yaml
 - tapOn:
     id: reader.flow.scrolled
 - extendedWaitUntil:

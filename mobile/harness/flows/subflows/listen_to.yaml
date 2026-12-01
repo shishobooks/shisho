@@ -7,6 +7,7 @@ appId: ${APP_ID}
     element:
       id: book.listen
     direction: DOWN
+    timeout: 30000
 # Playback starts on the tap, so it's tapped as a player control.
 - runFlow:
     file: tap_player.yaml

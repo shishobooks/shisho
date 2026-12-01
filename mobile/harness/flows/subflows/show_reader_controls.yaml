@@ -1,15 +1,34 @@
 # Shows the reader's controls, which a page turn hides: a tap in the middle
-# of the page, the zone that shows them on every platform. Not a flow of its
-# own.
+# of the page, the zone that shows them on every platform. A stall can drop
+# the tap, so it's tapped again only while the controls still haven't shown
+# after a wait that outlasts a stall: the tap toggles them, and a retry right
+# after a late tap would hide them again. Not a flow of its own.
 appId: ${APP_ID}
 ---
-- runFlow:
-    when:
-      notVisible:
-        id: reader.close
+- evalScript: ${output.controlsShown = false}
+- repeat:
+    while:
+      true: ${!output.controlsShown}
+    times: 3
     commands:
-      - tapOn:
-          point: "50%,50%"
+      - runFlow:
+          when:
+            notVisible:
+              id: reader.close
+          commands:
+            - tapOn:
+                point: "50%,50%"
+      - extendedWaitUntil:
+          visible:
+            id: reader.close
+          timeout: 30000
+          optional: true
+      - runFlow:
+          when:
+            visible:
+              id: reader.close
+          commands:
+            - evalScript: ${output.controlsShown = true}
 - extendedWaitUntil:
     visible:
       id: reader.close

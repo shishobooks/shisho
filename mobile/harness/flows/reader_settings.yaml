@@ -18,9 +18,7 @@ name: Import a font, resize in place, and read scrolled
     file: subflows/go_to_chapter.yaml
     env:
       CHAPTER: Chapter Two
-- runFlow: subflows/show_reader_controls.yaml
-- tapOn:
-    id: reader.settings
+- runFlow: subflows/open_reader_settings.yaml
 
 # A font imported from Files is chosen. Removed, it's gone, and the book is
 # back in its own font. That it's kept on the device is ReaderFontsTests' to
@@ -76,9 +74,7 @@ name: Import a font, resize in place, and read scrolled
     direction: LEFT
 - runFlow: subflows/settled_place.yaml
 - evalScript: ${output.beforeRun = output.settledPlace}
-- runFlow: subflows/show_reader_controls.yaml
-- tapOn:
-    id: reader.settings
+- runFlow: subflows/open_reader_settings.yaml
 - tapOn:
     id: reader.size.increase
 - extendedWaitUntil:
@@ -121,9 +117,7 @@ name: Import a font, resize in place, and read scrolled
 # Last, since the layout stays scrolled: switched to scrolled layout and
 # scrolled into the next chapter, the place follows the scroll. A sideways
 # swipe and a pull past a chapter's start go to the chapter beside.
-- runFlow: subflows/show_reader_controls.yaml
-- tapOn:
-    id: reader.settings
+- runFlow: subflows/open_reader_settings.yaml
 # Below the fold of the half-height sheet.
 - scrollUntilVisible:
     element:

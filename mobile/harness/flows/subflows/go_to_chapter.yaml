@@ -3,15 +3,68 @@
 # after other flows. Not a flow of its own.
 appId: ${APP_ID}
 ---
-- runFlow: show_reader_controls.yaml
-- tapOn:
-    id: reader.contents
-- extendedWaitUntil:
-    visible:
-      text: ${CHAPTER}
-      enabled: true
-    timeout: 30000
-- tapOn: ${CHAPTER}
+# A stall can drop either tap, so each is tapped again only while what it
+# opens hasn't shown after a wait that outlasts a stall: the contents, then
+# the chapter, which closes them.
+- evalScript: ${output.contentsShown = false}
+- repeat:
+    while:
+      true: ${!output.contentsShown}
+    times: 3
+    commands:
+      - runFlow:
+          when:
+            notVisible:
+              id: reader.contents.done
+          commands:
+            - runFlow: show_reader_controls.yaml
+            - tapOn:
+                id: reader.contents
+      - extendedWaitUntil:
+          visible:
+            text: ${CHAPTER}
+            enabled: true
+          timeout: 30000
+          optional: true
+      # Keyed on the contents' Done, not the chapter's name, which the
+      # reader's header can show too.
+      - runFlow:
+          when:
+            visible:
+              id: reader.contents.done
+          commands:
+            - runFlow:
+                when:
+                  visible:
+                    text: ${CHAPTER}
+                    enabled: true
+                commands:
+                  - evalScript: ${output.contentsShown = true}
+- evalScript: ${output.chapterReached = false}
+- repeat:
+    while:
+      true: ${!output.chapterReached}
+    times: 3
+    commands:
+      - runFlow:
+          when:
+            visible:
+              id: reader.contents.done
+          commands:
+            - tapOn: ${CHAPTER}
+      - extendedWaitUntil:
+          visible:
+            id: reader.progress
+            text: "${CHAPTER}.*"
+          timeout: 30000
+          optional: true
+      - runFlow:
+          when:
+            visible:
+              id: reader.progress
+              text: "${CHAPTER}.*"
+          commands:
+            - evalScript: ${output.chapterReached = true}
 - extendedWaitUntil:
     visible:
       id: reader.progress

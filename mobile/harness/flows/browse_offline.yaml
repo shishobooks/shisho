@@ -144,6 +144,7 @@ name: Browse Books offline
       id: "file\\.open\\..*"
     direction: DOWN
     centerElement: true
+    timeout: 60000
 - tapOn:
     id: "file\\.open\\..*"
 - assertVisible:
@@ -152,3 +153,4 @@ name: Browse Books offline
 - scrollUntilVisible:
     element: On disk
     direction: DOWN
+    timeout: 30000

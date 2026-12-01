@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -336,4 +337,157 @@ func TestWarmUpKeyboard_RunsFirstOnAClonedSimulator(t *testing.T) {
 	args, warmUp = warmUpKeyboard(flows, paths, []string{flows}, false)
 	assert.Empty(t, warmUp)
 	assert.Equal(t, []string{flows}, args)
+}
+
+// flowFiles returns every flow and subflow in the suite.
+func flowFiles(t *testing.T) []string {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(flowsDir, "*.yaml"))
+	require.NoError(t, err)
+	subflows, err := filepath.Glob(filepath.Join(flowsDir, "subflows", "*.yaml"))
+	require.NoError(t, err)
+	var flows []string
+	for _, f := range append(files, subflows...) {
+		if filepath.Base(f) != "config.yaml" {
+			flows = append(flows, f)
+		}
+	}
+	return flows
+}
+
+// flowSteps calls visit with every command of the flow at path, in order,
+// and whether it sits inside a repeat.
+func flowSteps(t *testing.T, path string, visit func(command *yaml.Node, inRepeat bool)) {
+	t.Helper()
+	data, err := os.ReadFile(path) //nolint:gosec // The repository's own flows.
+	require.NoError(t, err)
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
+	var last *yaml.Node
+	for {
+		var doc yaml.Node
+		if err := decoder.Decode(&doc); err != nil {
+			break
+		}
+		last = &doc
+	}
+	require.NotNil(t, last, path)
+	var walk func(list *yaml.Node, inRepeat bool)
+	walk = func(list *yaml.Node, inRepeat bool) {
+		if list == nil || list.Kind != yaml.SequenceNode {
+			return
+		}
+		for _, command := range list.Content {
+			visit(command, inRepeat)
+			name, args := commandName(command)
+			walk(argument(args, "commands"), inRepeat || name == "repeat")
+		}
+	}
+	walk(last.Content[0], false)
+}
+
+// unretriedTapBudget is how many taps each flow has that nothing taps again
+// if a stall drops them, from before TestFlowTapsAreRetried. It only goes
+// down: a new flow has none, and one changed may not add any.
+var unretriedTapBudget = map[string]int{
+	"access_change.yaml":              2,
+	"browse_offline.yaml":             4,
+	"download_and_play_offline.yaml":  17,
+	"listen_offline.yaml":             3,
+	"read_and_reopen.yaml":            6,
+	"reader_footnote.yaml":            13,
+	"reader_rapid_turns.yaml":         2,
+	"reader_settings.yaml":            11,
+	"reading_record_offline.yaml":     9,
+	"reading_stats_offline.yaml":      9,
+	"server_set_up_again.yaml":        2,
+	"sign_out_sends_changes.yaml":     12,
+	"sleep_timer_end_of_chapter.yaml": 2,
+	"switch_accounts.yaml":            6,
+	"subflows/download_book.yaml":     1,
+	"subflows/finish_sign_in.yaml":    1,
+	"subflows/launch_signed_in.yaml":  1,
+	"subflows/pick_harness_font.yaml": 3,
+	"subflows/sign_in.yaml":           1,
+	"subflows/tap_player.yaml":        1,
+	"subflows/warm_up_keyboard.yaml":  1,
+}
+
+// A stall on CI's simulators can drop a tap, and the step after it then
+// fails though the app is fine: the most common way a flow has flaked. So
+// every tap is tapped again until what it does shows, or says why it needn't
+// be.
+func TestFlowTapsAreRetried(t *testing.T) {
+	t.Parallel()
+	for _, path := range flowFiles(t) {
+		name, _ := filepath.Rel(flowsDir, path)
+		var lines []int
+		flowSteps(t, path, func(command *yaml.Node, inRepeat bool) {
+			step, args := commandName(command)
+			if step != "tapOn" || inRepeat {
+				return
+			}
+			for _, key := range []string{"optional", "retryTapIfNoChange"} {
+				if v := argument(args, key); v != nil && v.Value == "true" {
+					return
+				}
+			}
+			lines = append(lines, command.Line)
+		})
+		budget := unretriedTapBudget[name]
+		switch {
+		case len(lines) > budget:
+			t.Errorf("%s has %d taps nothing taps again if a stall drops them (lines %v), %d more than before. "+
+				"Tap in a repeat that taps again only while the tap's result hasn't shown after a wait of at least 30 s, "+
+				"as subflows/show_reader_controls.yaml does; or give a tap that's safe to repeat retryTapIfNoChange: true; "+
+				"or make one whose result nothing needs optional: true (mobile/AGENTS.md, \"A stall can drop a tap\")",
+				name, len(lines), lines, len(lines)-budget)
+		case len(lines) < budget:
+			t.Errorf("%s now has %d unretried taps: lower its unretriedTapBudget from %d to %d", name, len(lines), budget, len(lines))
+		}
+	}
+}
+
+// A stall can freeze a screen read for 20 s, so a wait for the app that
+// gives up sooner fails a flow the app passes. A wait on "__never__" is a
+// pause, and an optional one in a repeat is one of the loop's tries, so
+// either may be shorter.
+func TestFlowWaitsOutlastAStall(t *testing.T) {
+	t.Parallel()
+	for _, path := range flowFiles(t) {
+		name, _ := filepath.Rel(flowsDir, path)
+		flowSteps(t, path, func(command *yaml.Node, inRepeat bool) {
+			step, args := commandName(command)
+			if step != "extendedWaitUntil" && step != "scrollUntilVisible" {
+				return
+			}
+			if visible := argument(args, "visible"); visible != nil && visible.Value == "__never__" {
+				return
+			}
+			if optional := argument(args, "optional"); inRepeat && optional != nil && optional.Value == "true" {
+				return
+			}
+			timeout := argument(args, "timeout")
+			if timeout == nil {
+				t.Errorf("%s:%d: %s has no timeout; give it one of at least 30000 (mobile/AGENTS.md)", name, command.Line, step)
+				return
+			}
+			if ms, err := strconv.Atoi(timeout.Value); err == nil && ms < 30000 {
+				t.Errorf("%s:%d: %s waits %d ms, less than a stall can last; wait at least 30000 (mobile/AGENTS.md)", name, command.Line, step, ms)
+			}
+		})
+	}
+}
+
+// Maestro's retry taps again without checking whether the first tap
+// landed, and only retries Maestro's own failures.
+func TestFlowsDontRetry(t *testing.T) {
+	t.Parallel()
+	for _, path := range flowFiles(t) {
+		name, _ := filepath.Rel(flowsDir, path)
+		flowSteps(t, path, func(command *yaml.Node, _ bool) {
+			if step, _ := commandName(command); step == "retry" {
+				t.Errorf("%s:%d: use a repeat with while, checking before each try, rather than retry (mobile/AGENTS.md)", name, command.Line)
+			}
+		})
+	}
 }
