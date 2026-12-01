@@ -31,7 +31,7 @@ func (h *handler) searchMetadata(c echo.Context) error {
 
 	// Only RegisterIdentifyRoutes registers this handler, and it always sets
 	// the enrich dependencies, so their absence is a server fault.
-	if h.enrich == nil {
+	if h.enrich == nil || h.enrich.nameResolver == nil {
 		return errors.New("search dependencies not available")
 	}
 
@@ -130,9 +130,6 @@ func (h *handler) searchMetadata(c echo.Context) error {
 	}
 
 	allResults, pluginErrors, skippedPlugins := aggregateEnricherSearches(ctx, runtimes, fileType, runSearch, disabledFields, log)
-	if h.enrich.nameResolver == nil {
-		return errors.New("name resolver not available")
-	}
 	if err := canonicalizeSearchResultNames(ctx, h.enrich.nameResolver, book.LibraryID, allResults); err != nil {
 		return err
 	}

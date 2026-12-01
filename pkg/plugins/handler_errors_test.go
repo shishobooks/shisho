@@ -11,6 +11,7 @@ import (
 	"github.com/shishobooks/shisho/pkg/auth"
 	"github.com/shishobooks/shisho/pkg/errcodes"
 	"github.com/shishobooks/shisho/pkg/models"
+	"github.com/shishobooks/shisho/pkg/testutils/testdb"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -163,6 +164,39 @@ func TestSearchMetadata_MissingDependenciesIsServerFault(t *testing.T) {
 	c := newErrorTestContext(`{"query":"dune","book_id":1}`)
 	auth.SetUser(c, &models.User{ID: 1, LibraryAccess: []*models.UserLibraryAccess{{}}})
 	assertServerFault(t, h.searchMetadata(c))
+
+	// Even with no plugins to run, so a missing resolver shows on the first
+	// search rather than the first one with results.
+	store := &stubBookStoreForApply{stubBookStoreForPersist: stubBookStoreForPersist{book: &models.Book{ID: 1}}}
+	h = &handler{manager: NewManager(nil, "", ""), enrich: &enrichDeps{bookStore: store}}
+	c = newErrorTestContext(`{"query":"dune","book_id":1}`)
+	auth.SetUser(c, &models.User{ID: 1, LibraryAccess: []*models.UserLibraryAccess{{LibraryID: nil}}})
+	assertServerFault(t, h.searchMetadata(c))
+}
+
+// A failed name lookup fails the search rather than showing a plugin's names
+// as changes the apply wouldn't make.
+func TestSearchMetadata_NameLookupFailureIsServerFault(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	service := NewService(db)
+	mgr := installShapeEnricher(t, service)
+	book, _ := newApplyTestBookWithFile(t, "Some Title", "epub")
+	h := &handler{
+		service: service,
+		manager: mgr,
+		enrich: &enrichDeps{
+			bookStore:    &stubBookStoreForApply{stubBookStoreForPersist: stubBookStoreForPersist{book: book}},
+			nameResolver: &stubNameResolver{failing: map[string]bool{"Saga": true}},
+		},
+	}
+	c := newErrorTestContext(`{"query":"dune","book_id":1}`)
+	auth.SetUser(c, &models.User{ID: 1, LibraryAccess: []*models.UserLibraryAccess{{LibraryID: nil}}})
+
+	err := h.searchMetadata(c)
+
+	assertServerFault(t, err)
+	assert.Contains(t, err.Error(), "database is locked")
 }
 
 // Search and apply load the book first. A missing book is a 404 and any

@@ -15,8 +15,9 @@ import (
 // to, by a different spelling or an Alias, so the review form shows what
 // applying the result would attach. Without it, an Alias the apply resolves
 // to an entity the book already has shows as a change. A name that matches
-// nothing keeps the plugin's spelling, trimmed as the apply trims it, and
-// entries left with the same name (and author role) collapse into the first.
+// nothing keeps the plugin's spelling, trimmed as the apply trims it. Entries
+// left with the same name (and author role) collapse into the first, ignoring
+// ASCII case as the apply's lookups do.
 // A failed lookup fails the search rather than showing the plugin's names as
 // changes the apply wouldn't make.
 func canonicalizeSearchResultNames(ctx context.Context, resolver nameResolver, libraryID int, results []EnrichSearchResult) error {
@@ -56,10 +57,10 @@ func canonicalizeSearchResultNames(ctx context.Context, resolver nameResolver, l
 			if err != nil {
 				return nil, err
 			}
-			if _, dup := seen[resolved]; dup {
+			if _, dup := seen[foldASCII(resolved)]; dup {
 				continue
 			}
-			seen[resolved] = struct{}{}
+			seen[foldASCII(resolved)] = struct{}{}
 			out = append(out, resolved)
 		}
 		return out, nil
@@ -77,10 +78,11 @@ func canonicalizeSearchResultNames(ctx context.Context, resolver nameResolver, l
 				}
 				author.Name = name
 				author.Role = strings.TrimSpace(author.Role)
-				if _, dup := seen[author]; dup {
+				k := mediafile.ParsedAuthor{Name: foldASCII(name), Role: author.Role}
+				if _, dup := seen[k]; dup {
 					continue
 				}
-				seen[author] = struct{}{}
+				seen[k] = struct{}{}
 				authors = append(authors, author)
 			}
 			md.Authors = authors
@@ -103,4 +105,16 @@ func canonicalizeSearchResultNames(ctx context.Context, resolver nameResolver, l
 		}
 	}
 	return nil
+}
+
+// foldASCII lowercases A-Z only, matching SQLite's NOCASE collation, which
+// the name lookups use, so names it equates are the ones the apply resolves
+// to one entity.
+func foldASCII(s string) string {
+	return strings.Map(func(r rune) rune {
+		if 'A' <= r && r <= 'Z' {
+			return r + ('a' - 'A')
+		}
+		return r
+	}, s)
 }

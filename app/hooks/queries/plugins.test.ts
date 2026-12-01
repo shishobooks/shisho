@@ -13,6 +13,7 @@ import {
   useUpdatePlugin,
   type PluginSearchParams,
 } from "./plugins";
+import { PluginSearchQueryKey } from "./pluginSearch";
 
 vi.mock("@/hooks/useAuth", () => import("@/testing/auth"));
 
@@ -259,7 +260,7 @@ describe("usePluginSearch", () => {
     // Time passes on the other page.
     await waitFor(() =>
       expect(
-        client.getQueryState([QueryKey.PluginSearch, params]),
+        client.getQueryState([PluginSearchQueryKey, params]),
       ).toBeUndefined(),
     );
 

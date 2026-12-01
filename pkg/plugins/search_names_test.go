@@ -23,11 +23,11 @@ type stubNameResolver struct {
 
 func (s *stubNameResolver) FindCanonical(_ context.Context, cfg aliases.ResourceConfig, name string, libraryID int) (int, string, error) {
 	s.lookups++
-	if libraryID != 7 {
-		return 0, "", sql.ErrNoRows
-	}
 	if s.failing[name] {
 		return 0, "", errors.New("database is locked")
+	}
+	if libraryID != 7 {
+		return 0, "", sql.ErrNoRows
 	}
 	canonical, ok := s.names[cfg.ResourceTable][strings.ToLower(name)]
 	if !ok {
@@ -86,6 +86,27 @@ func TestCanonicalizeSearchResultNames(t *testing.T) {
 	second := results[1]
 	assert.Equal(t, "Tor Books", second.Publisher)
 	assert.Equal(t, "Unknown Series", second.Series)
+}
+
+// Names that match nothing and differ only in case are one entity to the
+// apply, which matches names case-insensitively, so they collapse too.
+// Otherwise the apply would attach the same person twice in one role.
+func TestCanonicalizeSearchResultNames_CollapsesUnmatchedCaseVariants(t *testing.T) {
+	t.Parallel()
+	results := []EnrichSearchResult{{ParsedMetadata: mediafile.ParsedMetadata{
+		Authors:   []mediafile.ParsedAuthor{{Name: "Jane Doe", Role: "writer"}, {Name: "JANE DOE", Role: " writer "}, {Name: "jane doe", Role: "editor"}},
+		Narrators: []string{"New Narrator", "new narrator"},
+		Genres:    []string{"New Genre", "NEW GENRE", "Other"},
+		Tags:      []string{"Émile", "émile"},
+	}}}
+
+	require.NoError(t, canonicalizeSearchResultNames(context.Background(), &stubNameResolver{}, 7, results))
+
+	md := results[0].ParsedMetadata
+	assert.Equal(t, []mediafile.ParsedAuthor{{Name: "Jane Doe", Role: "writer"}, {Name: "jane doe", Role: "editor"}}, md.Authors)
+	assert.Equal(t, []string{"New Narrator"}, md.Narrators)
+	assert.Equal(t, []string{"New Genre", "Other"}, md.Genres)
+	assert.Equal(t, []string{"Émile", "émile"}, md.Tags, "case folding is ASCII only, as SQLite's NOCASE is")
 }
 
 func TestCanonicalizeSearchResultNames_LooksUpEachNameOnce(t *testing.T) {

@@ -20,6 +20,7 @@ import type {
 
 import { QueryKey as BooksQueryKey } from "./books";
 import { useRequires } from "./permissions";
+import { invalidatePluginSearch } from "./pluginSearch";
 
 export type ListPublishersData = ListPublishersResponse;
 
@@ -124,6 +125,7 @@ export const useUpdatePublisher = () => {
       );
     },
     onSuccess: async (data, variables) => {
+      invalidatePluginSearch(queryClient);
       // Its edit dialog fills from the publisher when reopened, so it holds what
       // was saved at once rather than after the refetch below. A rename can
       // merge into another, which the response is, so it's keyed by its id.
@@ -160,6 +162,7 @@ export const useDeletePublisher = () => {
       return API.request<void>("DELETE", `/publishers/${publisherId}`);
     },
     onSuccess: () => {
+      invalidatePluginSearch(queryClient);
       invalidatePublisherHierarchyQueries(queryClient);
       queryClient.invalidateQueries({ queryKey: [QueryKey.ListPublishers] });
       // Invalidate book queries since they display publisher info on files
@@ -185,6 +188,7 @@ export const useMergePublisher = () => {
       });
     },
     onSuccess: () => {
+      invalidatePluginSearch(queryClient);
       invalidatePublisherHierarchyQueries(queryClient);
       queryClient.invalidateQueries({ queryKey: [QueryKey.ListPublishers] });
       // Invalidate book queries since they display publisher info on files
