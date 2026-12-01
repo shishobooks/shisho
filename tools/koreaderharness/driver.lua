@@ -295,6 +295,23 @@ commands.xpointers = function()
     end)
 end
 
+-- The top of every page of a reflowable book, as KOReader syncs its place
+-- there: what tests of XPointer translation expect for a page that starts
+-- with an image, which no word start names.
+commands.pages = function()
+    runWithReader(function(ui, kosync)
+        if ui.document.info.has_pages then fail("pages needs a reflowable book") end
+        local Event = require("ui/event")
+        local pages = {}
+        for page = 1, ui.document:getPageCount() do
+            ui:handleEvent(Event:new("GotoPage", page))
+            stepUI()
+            table.insert(pages, { page = page, xpointer = tostring(kosync:getLastProgress()) })
+        end
+        return { pages = pages }
+    end)
+end
+
 local function accountCommand(call)
     if not args.file then fail("--file is required") end
     runWithReader(function(_, kosync)

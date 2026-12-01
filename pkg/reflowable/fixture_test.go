@@ -28,11 +28,15 @@ func buildFixture(t *testing.T) (epubPath, kepubPath string) {
 //	REFLOWABLE_FIXTURE_DIR=$PWD/tmp/fixture go test ./pkg/reflowable -run TestWriteFixture
 //	mise koreader xpointers --file tmp/fixture/handoff.epub
 //	mise koreader xpointers --file tmp/fixture/handoff.kepub.epub
+//	mise koreader pages --file tmp/fixture/handoff.epub
+//	mise koreader pages --file tmp/fixture/handoff.kepub.epub
 //	node pkg/reflowable/testdata/foliate-cfis.mjs tmp/fixture > pkg/reflowable/testdata/handoff-cfis.json
 //
 // testdata/handoff-xpointers.json holds the two xpointers outputs side by
-// side, word by word (both books have the same words), with every word from
-// the first three spine items and every seventh from the long last one.
+// side, word by word (both books have the same words), with every word but
+// those of the long chapter two (DocFragment[4]), where it keeps every
+// seventh from the 6th. testdata/handoff-pages.json holds the two pages
+// outputs, every page's top as KOReader syncs it.
 func TestWriteFixture(t *testing.T) {
 	t.Parallel()
 	dir := os.Getenv("REFLOWABLE_FIXTURE_DIR")

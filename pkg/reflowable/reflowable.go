@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -54,7 +55,8 @@ func (it *item) length() int {
 }
 
 // Place is a position in a Book: a spine item, and how far through its text,
-// as an offset in code points and as a fraction of the item's text.
+// as an offset in code points and as a fraction of the item's text, and,
+// when it's at an image, which image there.
 //
 // An Exact place is where a position resolved to. An estimated place is only
 // as precise as its fraction, which other variants and other forms read.
@@ -66,7 +68,13 @@ type Place struct {
 	Offset int
 	// Fraction is how far through the item's text the place is, from 0 to 1.
 	Fraction float64
-	Exact    bool
+	// Element is set for a place at an image, or another element the
+	// browser draws with no text of its own: which of those at Offset it
+	// is, from 1. A reader on a page that starts with an image names the
+	// image, and Offset alone is the text after it, a page on. Forms that
+	// can't name an element, and estimates, place it at that text.
+	Element int
+	Exact   bool
 }
 
 // Estimate is p as a spine item and a fraction through its text, which
@@ -223,6 +231,36 @@ func (b *Book) place(i, offset int, exact bool) Place {
 		fraction = float64(offset) / float64(length)
 	}
 	return Place{Spine: i, Offset: offset, Fraction: fraction, Exact: exact}
+}
+
+// atElement places el, where a reader's path ends, at the first thing drawn
+// from el on. A reader on a page that starts with an image, or with an
+// element that leads with one, names that element, so the place is at the
+// image. Otherwise it's el's start, in the text.
+func (b *Book) atElement(i int, el *node) Place {
+	it := b.items[i]
+	if it.body == nil {
+		return b.place(i, el.start, true)
+	}
+	if first := firstDrawn(it.body, el); first != nil && first.isReplaced() {
+		first = outermostReplaced(first)
+		p := b.place(i, first.start, true)
+		p.Element = slices.Index(it.body.replacedAt(first.start), first) + 1
+		return p
+	}
+	return b.place(i, el.start, true)
+}
+
+// element returns the replaced element exact place p is at in it, whose
+// offset resolve gave, or nil for a place in text.
+func element(it *item, offset int, p Place) *node {
+	if !p.Exact || p.Element <= 0 || it.body == nil {
+		return nil
+	}
+	if at := it.body.replacedAt(offset); p.Element <= len(at) {
+		return at[p.Element-1]
+	}
+	return nil
 }
 
 // resolve returns p's spine item and offset in b: the offset an exact place

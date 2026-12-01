@@ -33,9 +33,19 @@ func elementStep(n *node) string {
 	return step
 }
 
+// elementSteps are the CFI steps from the content document's root to el.
+func elementSteps(it *item, el *node) string {
+	var steps []string
+	for ; el != it.html; el = el.parent {
+		steps = append([]string{elementStep(el)}, steps...)
+	}
+	return strings.Join(steps, "")
+}
+
 // CFI is the CFI foliate writes for p, collapsed to a point, except that a
 // place in text the browser draws nothing for moves to text it draws, so
-// foliate has a page to turn to.
+// foliate has a page to turn to. A place at an image is the image's own
+// element, which foliate turns to the page showing.
 func (b *Book) CFI(p Place) string {
 	it, offset := b.resolve(p)
 	if it == nil {
@@ -44,6 +54,9 @@ func (b *Book) CFI(p Place) string {
 	spine := b.spineSteps + b.itemSteps[p.Spine]
 	if it.body == nil {
 		return "epubcfi(" + spine + ")"
+	}
+	if el := element(it, offset, p); el != nil {
+		return "epubcfi(" + spine + "!" + elementSteps(it, el) + ")"
 	}
 
 	// The text node holding offset. Whitespace can have no box in the
@@ -85,12 +98,8 @@ func (b *Book) CFI(p Place) string {
 			offset = max(target.start, min(offset, target.end))
 		}
 	}
-	var steps []string
 	if target == nil {
-		for el := it.body; el != it.html; el = el.parent {
-			steps = append([]string{elementStep(el)}, steps...)
-		}
-		return "epubcfi(" + spine + "!" + strings.Join(steps, "") + ")"
+		return "epubcfi(" + spine + "!" + elementSteps(it, it.body) + ")"
 	}
 
 	// The text step: which stretch of text between elements, and how far
@@ -109,11 +118,8 @@ func (b *Book) CFI(p Place) string {
 		}
 	}
 	units += utf16Len(target.text[:offset-target.start])
-	steps = append(steps, "/"+strconv.Itoa(elementsBefore*2+1)+":"+strconv.Itoa(units))
-	for el := parent; el != it.html; el = el.parent {
-		steps = append([]string{elementStep(el)}, steps...)
-	}
-	return "epubcfi(" + spine + "!" + strings.Join(steps, "") + ")"
+	text := "/" + strconv.Itoa(elementsBefore*2+1) + ":" + strconv.Itoa(units)
+	return "epubcfi(" + spine + "!" + elementSteps(it, parent) + text + ")"
 }
 
 // cfiStep is one step of a parsed CFI.
@@ -231,9 +237,11 @@ func parseCFISteps(path string) ([]cfiStep, error) {
 	return steps, nil
 }
 
-// FromCFI places a CFI foliate wrote. A path that doesn't resolve all the
-// way, as in another edition of the book, lands at the start of the deepest
-// element it reaches, as an estimate.
+// FromCFI places a CFI foliate wrote. A path ending at an element is at the
+// first thing drawn from there, as foliate shows it, which may be an image.
+// A path that doesn't resolve all the way, as in another edition of the
+// book, lands at the start of the deepest element it reaches, as an
+// estimate.
 func (b *Book) FromCFI(cfi string) (Place, error) {
 	paths, err := parseCFI(cfi)
 	if err != nil {
@@ -252,7 +260,7 @@ func (b *Book) FromCFI(cfi string) (Place, error) {
 	// An id assertion on the last step finds its element directly.
 	if last := steps[len(steps)-1]; last.id != "" {
 		if el := it.html.find(func(n *node) bool { return n.id() == last.id }); el != nil {
-			return b.place(spine, el.start, true), nil
+			return b.atElement(spine, el), nil
 		}
 	}
 
@@ -266,7 +274,7 @@ func (b *Book) FromCFI(cfi string) (Place, error) {
 		switch {
 		case chunk.element != nil:
 			if i == len(steps)-1 {
-				return b.place(spine, chunk.element.start, true), nil
+				return b.atElement(spine, chunk.element), nil
 			}
 			current = chunk.element
 		case i < len(steps)-1:

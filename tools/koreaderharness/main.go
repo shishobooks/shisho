@@ -38,6 +38,8 @@ const usage = `Drives a real, headless KOReader against a running Shisho. Every 
   digest     --file PATH                                  KOReader's document hash of any file
   xpointers  --file BOOK                                  every word start of a reflowable book, as
              KOReader writes its XPointer, with its text: the expected values for translation tests
+  pages      --file BOOK                                  the top of every page of a reflowable book, as
+             KOReader syncs its place there, including pages that start with an image
 
   The KOReader plugin, which runs in KOReader's file manager:
   plugin-install --zip ZIP                                unzip a plugin zip into KOReader's plugins folder

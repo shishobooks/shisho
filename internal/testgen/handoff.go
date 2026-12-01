@@ -12,8 +12,8 @@ import (
 
 // handoff is a short EPUB written to catch where readers disagree about a
 // position: whitespace in the source, inline markup, comments and CDATA
-// splitting text, entities, a non-linear spine item, and a long last
-// chapter.
+// splitting text, entities, a non-linear spine item, a long chapter, and
+// full-page images that start a page.
 //
 //go:embed testdata/handoff
 var handoff embed.FS

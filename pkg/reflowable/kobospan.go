@@ -95,11 +95,15 @@ func (b *Book) LocateKoboSpan(span KoboSpan, chapterFraction *float64, percentag
 }
 
 // KoboSpan is the span at p: the one holding it, or the next after it, or
-// at the end, the last.
+// at the end, the last. A place at an image is the span a KePub wraps the
+// image in, which holds no text, so its offset alone would be the next.
 func (b *Book) KoboSpan(p Place) (KoboSpan, error) {
 	it, offset := b.resolve(p)
 	if it == nil || it.body == nil {
 		return KoboSpan{}, ErrNoKoboSpans
+	}
+	if el := element(it, offset, p); el != nil && el.parent.isKoboSpan() {
+		return KoboSpan{Source: it.path, ID: el.parent.id()}, nil
 	}
 	var found, last *node
 	it.body.walk(func(n *node) {

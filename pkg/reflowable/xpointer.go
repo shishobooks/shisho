@@ -142,7 +142,17 @@ func xpointerStep(parent, child *node) string {
 	return name
 }
 
-// XPointer is the XPointer crengine writes for p.
+// xpointerSteps are the steps from it.body to n, in crengine's DOM.
+func xpointerSteps(it *item, n *node) []string {
+	var steps []string
+	for ; n != it.body; n = n.parent {
+		steps = append([]string{xpointerStep(n.parent, n)}, steps...)
+	}
+	return steps
+}
+
+// XPointer is the XPointer crengine writes for p: at an image, the image's
+// element, as KOReader writes for a page that starts with it.
 func (b *Book) XPointer(p Place) string {
 	it, offset := b.resolve(p)
 	if it == nil {
@@ -155,6 +165,9 @@ func (b *Book) XPointer(p Place) string {
 	prefix := "/body/" + fragment + "/body"
 	if it.body == nil {
 		return prefix
+	}
+	if el := element(it, offset, p); el != nil {
+		return prefix + "/" + strings.Join(xpointerSteps(it, el), "/") + ".0"
 	}
 
 	// The text node crengine has at offset: the one holding it, or the end of
@@ -191,11 +204,7 @@ func (b *Book) XPointer(p Place) string {
 		return prefix
 	}
 	raw := max(0, min(offset-target.start, len(target.text)))
-	steps := []string{xpointerStep(target.parent, target) + "." + strconv.Itoa(collapsedOffset(target, raw))}
-	for el := target.parent; el != it.body; el = el.parent {
-		steps = append([]string{xpointerStep(el.parent, el)}, steps...)
-	}
-	return prefix + "/" + strings.Join(steps, "/")
+	return prefix + "/" + strings.Join(xpointerSteps(it, target), "/") + "." + strconv.Itoa(collapsedOffset(target, raw))
 }
 
 // xpointerPart is one parsed step: a name, its 1-based index, or 0 for
@@ -241,10 +250,11 @@ func parseXPointer(xp string) ([]xpointerPart, error) {
 	return parts, nil
 }
 
-// FromXPointer places an XPointer crengine wrote. A path that doesn't
-// resolve all the way, as in another edition of the book, lands at the start
-// of the deepest element it reaches, and an offset past its text at the
-// text's end, as an estimate.
+// FromXPointer places an XPointer crengine wrote. A path ending at an
+// element is at the first thing drawn from there, which may be an image. A
+// path that doesn't resolve all the way, as in another edition of the book,
+// lands at the start of the deepest element it reaches, and an offset past
+// its text at the text's end, as an estimate.
 func (b *Book) FromXPointer(xp string) (Place, error) {
 	parts, err := parseXPointer(xp)
 	if err != nil {
@@ -293,5 +303,5 @@ func (b *Book) FromXPointer(xp string) (Place, error) {
 		}
 		current = found
 	}
-	return b.place(spine, current.start, true), nil
+	return b.atElement(spine, current), nil
 }

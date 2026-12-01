@@ -31,6 +31,18 @@ type node struct {
 
 func (n *node) isText() bool { return n.name == "" }
 
+// replacedElements are the elements the browser draws with no text of their
+// own: those foliate's paginator lists (REPLACED in paginator.js), which it
+// shows when a place is at one or at an element that leads with one, and hr,
+// which KOReader names at the top of a page and foliate shows when a CFI
+// names it. TestReplacedElementsCoverFoliates keeps the list in step.
+var replacedElements = map[string]bool{
+	"img": true, "svg": true, "video": true, "canvas": true, "object": true, "embed": true, "iframe": true, "image": true,
+	"hr": true,
+}
+
+func (n *node) isReplaced() bool { return !n.isText() && replacedElements[n.name] }
+
 func (n *node) id() string { return n.attrs["id"] }
 
 // isKoboSpan reports whether n is one of the spans a KePub wraps text in.
@@ -62,6 +74,80 @@ func (n *node) find(match func(*node) bool) *node {
 		}
 	}
 	return nil
+}
+
+// replacedAt returns the replaced elements under n that start at offset,
+// outside any other, in document order.
+func (n *node) replacedAt(offset int) []*node {
+	var out []*node
+	for _, c := range n.children {
+		switch {
+		case c.start > offset || c.end < offset:
+		case c.isReplaced():
+			if c.start == offset {
+				out = append(out, c)
+			}
+		default:
+			out = append(out, c.replacedAt(offset)...)
+		}
+	}
+	return out
+}
+
+// outermostReplaced is n, or the replaced element n is in, outside any
+// other, as an svg's image is drawn as part of the svg.
+func outermostReplaced(n *node) *node {
+	for p := n.parent; p != nil; p = p.parent {
+		if p.isReplaced() {
+			n = p
+		}
+	}
+	return n
+}
+
+// firstDrawn returns the first thing under root, from el on in document
+// order, that the browser draws: a replaced element, or text with more than
+// whitespace. A no-break space alone is whitespace here, as foliate's
+// contentStart trims it, so a spacer paragraph before an image isn't what a
+// page starts with. It returns nil when nothing from el on is drawn.
+//
+// It looks past el's end, as the CFI written for a place on an element with
+// nothing drawn moves on to the text drawn after it: KOReader names an empty
+// element at the top of a page, such as a chapter's decorative div, and what
+// the page shows first is what comes after it.
+func firstDrawn(root, el *node) *node {
+	var found *node
+	started := false
+	var visit func(n *node) bool
+	visit = func(n *node) bool {
+		started = started || n == el
+		if started && (n.isReplaced() || n.isText() && hasDrawnText(n)) {
+			found = n
+			return true
+		}
+		for _, c := range n.children {
+			if visit(c) {
+				return true
+			}
+		}
+		return false
+	}
+	visit(root)
+	return found
+}
+
+// hasDrawnText reports whether text node t has a character other than
+// whitespace or a no-break space, or is in a pre, where whitespace is drawn.
+func hasDrawnText(t *node) bool {
+	if preformatted(t) {
+		return len(t.text) > 0
+	}
+	for _, r := range t.text {
+		if !isXMLSpace(r) && r != '\u00a0' {
+			return true
+		}
+	}
+	return false
 }
 
 // walk calls visit on n and everything under it, in document order.
