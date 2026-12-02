@@ -20,13 +20,13 @@ Lead with the reader's task and the consequence of each choice. The docs are a p
 
 ### Inclusion Test
 
-The question for every addition is whether a reader would act differently without it: set something up, pick a setting, avoid losing data or access, or recover from a failure. Being true, shipped, and visible to a user is not enough, and neither is how much work the change took.
+The question for every addition is whether a reader would act differently without it: decide whether Shisho fits, set something up, complete a task, pick a setting, avoid losing data or access, or recover from a failure. Being true, shipped, and visible to a user is not enough, and neither is how much work the change took.
 
 Document a fact only when all five statements are true:
 
 1. It is shipped in the version being documented.
-2. Leaving it out would cost a reader something: a wrong decision, a failed setup, lost data or access, or time spent on behavior that looks like a bug.
-3. The interface does not already say it.
+2. Leaving it out would cost a reader something: a wrong decision, a failed setup or task, lost data or access, or time spent on behavior that looks like a bug.
+3. The interface does not already make it clear.
 4. It has one canonical page that owns the fact.
 5. It describes a stable behavior or public contract that readers can rely on.
 
@@ -34,14 +34,14 @@ If one statement is false, leave the detail out. A detail that fails the second 
 
 ### Common Overreach
 
-Most excess in these docs came from feature and fix PRs describing their own behavior in full. These are the recurring shapes, each with what to write instead:
+Feature and fix PRs tend to describe their own behavior in full. These are the recurring shapes, each with what to write instead:
 
 - **Precedence rules and algorithms** ("the first rule that fits decides... otherwise... otherwise"): state the outcome the reader relies on in a sentence. The rule order lives in code and tests.
 - **Timings and thresholds the reader can't change**, such as debounce windows, retry intervals, session gaps, and refresh cadence: leave them out. Give a number only when it is a setting, or a limit the reader will hit and plan around.
 - **Exhaustive lists of what the server sends or a file contains**, such as response headers, media types, characters stripped from filenames, routes a client follows on its own, or every field of a payload: leave them out unless an operator configures or checks against them.
 - **Edge cases and tie-breakers**: keep one only when hitting it costs data, access, or work, or when readers commonly hit it. A symptom readers report goes in Troubleshooting.
 - **Restating the interface**: tooltips, error banners, what hovering shows, keyboard focus, or a bulk action that does what the single action does for each selected item.
-- **Upgrade and migration effects** ("a file scanned by an older version", "after upgrading", "as before"): these go in the PR body, under `## BREAKING CHANGES` when operators must act, which becomes the release notes. A page describes the current version only.
+- **Upgrade and migration effects** ("a file scanned by an older version", "after upgrading", "as before"): these go in the PR body, under `## BREAKING CHANGES` when operators must act, which becomes the release notes. A page describes the current version only, except a Troubleshooting entry for a symptom that data from an older version still causes.
 - **Internal vocabulary**: a `CONTEXT.md` term appears in the docs only when the interface shows it. Otherwise describe the behavior in plain words.
 - **The reason behind a behavior** when the reason doesn't tell the reader what to do ("because KOReader recognizes downloads by...").
 

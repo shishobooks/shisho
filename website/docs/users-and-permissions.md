@@ -48,7 +48,7 @@ Some reads follow the data they return rather than the page that shows it:
 - The review criteria can be read with Books Read, for the **Needs review** badge on book pages, or with Config Read, for **Administration > Review Criteria**. Changing them requires Config Write.
 - The plugin order under **Administration > Plugins** needs Books Read as well as Config Read. See [Plugins](./plugins/overview.md#open-the-plugin-manager) for the plugin manager's other permissions.
 
-Share Links are managed with Shares permissions. Granting Shares Write lets a user expose books to people outside your server, so review [Sharing](./sharing.md) before adding it to a role. The **Share** button is on the book page, so reaching it also takes Books Read.
+Share Links are managed with Shares permissions. Granting Shares Write lets a user expose books to people outside your server, so review [Sharing](./sharing.md) before adding it to a role. The server checks only Shares permissions and library access, not Books Read, so removing Books Read from a role does not stop it from creating links. The **Share** button itself is on the book page, which needs Books Read.
 
 The server log under **Administration > Logs** requires Config Read.
 
