@@ -153,6 +153,10 @@ const config: Config = {
               label: "Issues",
               href: "https://github.com/shishobooks/shisho/issues",
             },
+            {
+              label: "Privacy",
+              to: "/privacy",
+            },
           ],
         },
         {
