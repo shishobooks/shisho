@@ -424,13 +424,12 @@ func TestFlowTapsAreRetried(t *testing.T) {
 			if step != "tapOn" || inRetry {
 				return
 			}
-			for _, key := range []string{"optional", "retryTapIfNoChange"} {
-				if v := argument(args, key); v != nil && v.Value == "true" {
-					return
-				}
+			if v := argument(args, "optional"); v != nil && v.Value == "true" {
+				return
 			}
 			// A tap that a second tap would undo or double, such as one
-			// adding a Bookmark, turns the retry off and says why above it.
+			// adding a Bookmark, says so with retryTapIfNoChange: false and
+			// why above it.
 			if v := argument(args, "retryTapIfNoChange"); v != nil && v.Value == "false" && strings.TrimSpace(command.HeadComment) != "" {
 				return
 			}
@@ -438,9 +437,10 @@ func TestFlowTapsAreRetried(t *testing.T) {
 		})
 		for _, line := range lines {
 			t.Errorf("%s:%d: nothing taps again if a stall drops this tap. "+
-				"Tap in a repeat with a while that taps again only while the tap's result hasn't shown after a wait of at least 30 s, "+
-				"as subflows/show_reader_controls.yaml does; or give a tap that's safe to repeat retryTapIfNoChange: true; "+
-				"or make one whose result nothing needs optional: true; or, for one a second tap would undo or double, "+
+				"Tap through subflows/tap_until.yaml, naming what the tap shows or takes away; "+
+				"or, where that needs a check it can't make, in a repeat with a while that taps again only while the result hasn't shown "+
+				"after a wait of at least 30 s, as subflows/show_reader_controls.yaml does; "+
+				"or make a tap whose result nothing needs optional: true; or, for one a second tap would undo or double, "+
 				"set retryTapIfNoChange: false under a comment saying why (mobile/AGENTS.md, \"A stall can drop a tap\")",
 				name, line)
 		}
@@ -484,14 +484,20 @@ func TestFlowWaitsOutlastAStall(t *testing.T) {
 }
 
 // Maestro's retry taps again without checking whether the first tap
-// landed, and only retries Maestro's own failures.
+// landed, and only retries Maestro's own failures. retryTapIfNoChange
+// does nothing on iOS: Maestro 2.12.1 sees a change in every screen read,
+// so it never taps again.
 func TestFlowsDontRetry(t *testing.T) {
 	t.Parallel()
 	for _, path := range flowFiles(t) {
 		name, _ := filepath.Rel(flowsDir, path)
 		flowSteps(t, path, func(command *yaml.Node, _ bool) {
-			if step, _ := commandName(command); step == "retry" {
+			step, args := commandName(command)
+			if step == "retry" {
 				t.Errorf("%s:%d: use a repeat with while, checking before each try, rather than retry (mobile/AGENTS.md)", name, command.Line)
+			}
+			if v := argument(args, "retryTapIfNoChange"); step == "tapOn" && v != nil && v.Value == "true" {
+				t.Errorf("%s:%d: retryTapIfNoChange never taps again on iOS; tap through subflows/tap_until.yaml (mobile/AGENTS.md)", name, command.Line)
 			}
 		})
 	}

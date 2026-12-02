@@ -12,9 +12,14 @@ appId: ${APP_ID}
     direction: DOWN
     centerElement: true
     timeout: 60000
-- tapOn:
-    retryTapIfNoChange: true
-    id: file\.download\.[0-9]+
+# A second tap stops a Download that has started, so it's tapped again
+# only while the File's status line, which a Download starting shows,
+# hasn't.
+- runFlow:
+    file: tap_until.yaml
+    env:
+      TAP_ID: "file\\.download\\.[0-9]+"
+      UNTIL_ID: "file\\.downloadStatus\\.[0-9]+"
 - extendedWaitUntil:
     visible:
       id: file\.downloadStatus\.[0-9]+

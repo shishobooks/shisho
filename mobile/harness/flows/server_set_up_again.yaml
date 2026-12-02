@@ -58,9 +58,10 @@ onFlowComplete:
 
 # The sign-in screen keeps the server and username; only the password is
 # typed.
+# finish_sign_in.yaml types every field again if a stall drops this tap.
 - tapOn:
-    retryTapIfNoChange: true
     id: signin.password
+    optional: true
 - inputText: ${PASSWORD}
 - pressKey: Enter
 - runFlow: subflows/finish_sign_in.yaml
@@ -85,8 +86,11 @@ onFlowComplete:
 - assertTrue:
     condition: ${output.serverCheck == "ok"}
     label: The fresh server got nothing
-- tapOn:
-    retryTapIfNoChange: true
-    id: account.replaced.dismiss
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: account.replaced.dismiss
+      UNTIL_ID: account.replaced
+      UNTIL_GONE: "true"
 - assertNotVisible:
     id: account.replaced

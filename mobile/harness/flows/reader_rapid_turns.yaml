@@ -76,9 +76,11 @@ name: Turn pages quickly
     label: Seven turns on reach where the quick turns did
 # Nothing is stuck: the controls still show, and the contents open.
 - runFlow: subflows/show_reader_controls.yaml
-- tapOn:
-    retryTapIfNoChange: true
-    id: reader.contents
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: reader.contents
+      UNTIL_ID: reader.contents.done
 - extendedWaitUntil:
     visible:
       text: Chapter One

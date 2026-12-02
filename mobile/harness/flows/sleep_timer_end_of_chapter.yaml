@@ -30,15 +30,13 @@ name: Sleep at the end of the chapter
     file: subflows/tap_player.yaml
     env:
       CONTROL_ID: player.chapters
-- tapOn:
-    retryTapIfNoChange: true
-    id: chapters.row
-    text: The Lights.*
-- extendedWaitUntil:
-    visible:
-      id: player.chapter
-      text: The Lights
-    timeout: 30000
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: chapters.row
+      TAP_TEXT: "The Lights.*"
+      UNTIL_ID: player.chapter
+      UNTIL_TEXT: The Lights
 # The list goes to the chapter's start.
 - extendedWaitUntil:
     visible:
@@ -59,9 +57,12 @@ name: Sleep at the end of the chapter
     file: subflows/tap_player.yaml
     env:
       CONTROL_ID: player.sleep
-- tapOn:
-    text: End of Chapter
-    retryTapIfNoChange: true
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_TEXT: End of Chapter
+      UNTIL_ID: player.sleep
+      UNTIL_TEXT: Sleep Timer, stops at the end of the chapter
 - runFlow:
     file: subflows/tap_player.yaml
     env:

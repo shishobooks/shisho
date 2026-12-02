@@ -18,9 +18,11 @@ name: Reading Stats count offline listening once, and a cleared place syncs
       TITLES: Harbor Lights
 - runFlow: subflows/launch_signed_in.yaml
 # Reading Stats are fetched while online, so a copy shows offline.
-- tapOn:
-    retryTapIfNoChange: true
-    id: tab.home
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: tab.home
+      UNTIL_ID: home.root
 - scrollUntilVisible:
     element:
       id: reading.stats
@@ -30,19 +32,19 @@ name: Reading Stats count offline listening once, and a cleared place syncs
     # Home can't reach the middle, so Maestro keeps swiping a while.
     centerElement: true
     timeout: 45000
-- tapOn:
-    retryTapIfNoChange: true
-    id: reading.stats
 # The tiles, or the empty state for a year with no reading yet.
-- extendedWaitUntil:
-    visible:
-      id: "stats\\.(listening|empty)"
-    timeout: 30000
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: reading.stats
+      UNTIL_ID: "stats\\.(listening|empty)"
 # Playback starts online, so the player buffers the whole (small) File,
 # then goes on offline.
-- tapOn:
-    retryTapIfNoChange: true
-    id: tab.library
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: tab.library
+      UNTIL_ID: library.grid
 - runFlow:
     file: subflows/listen_to.yaml
     env:
@@ -68,22 +70,23 @@ name: Reading Stats count offline listening once, and a cleared place syncs
       text: ".*(0:(2[0-9]|[3-5][0-9])|1:[0-5][0-9])"
     timeout: 60000
 - runFlow: subflows/pause_player.yaml
-- tapOn:
-    retryTapIfNoChange: true
-    id: player.close
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: player.close
+      UNTIL_ID: player.close
+      UNTIL_GONE: "true"
 # The player lets go of the File, so nothing saves a place after the clear.
 - swipe:
     from:
       id: miniplayer
     direction: DOWN
 
-- tapOn:
-    retryTapIfNoChange: true
-    id: tab.home
-- extendedWaitUntil:
-    visible:
-      id: stats.unsynced
-    timeout: 30000
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: tab.home
+      UNTIL_ID: stats.unsynced
 - runFlow: subflows/home_root.yaml
 # Below the shelves, which other flows' Books can fill.
 - scrollUntilVisible:
@@ -133,14 +136,12 @@ name: Reading Stats count offline listening once, and a cleared place syncs
 
 # The File's saved place, cleared from its own page. The Library tab is
 # still on the Book's page, where listening started.
-- tapOn:
-    retryTapIfNoChange: true
-    id: tab.library
-- extendedWaitUntil:
-    visible:
-      id: book.detail.title
-      text: Harbor Lights
-    timeout: 30000
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: tab.library
+      UNTIL_ID: book.detail.title
+      UNTIL_TEXT: Harbor Lights
 - scrollUntilVisible:
     element:
       id: "file\\.open\\..*"
@@ -149,18 +150,27 @@ name: Reading Stats count offline listening once, and a cleared place syncs
     # tap on a row low on the screen lands instead.
     centerElement: true
     timeout: 45000
-- tapOn:
-    retryTapIfNoChange: true
-    id: "file\\.open\\..*"
-- tapOn:
-    id: file.menu
-    retryTapIfNoChange: true
-- tapOn:
-    text: Clear saved position
-    retryTapIfNoChange: true
-- tapOn:
-    retryTapIfNoChange: true
-    id: clearPosition.confirm
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: "file\\.open\\..*"
+      UNTIL_ID: file.menu
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: file.menu
+      UNTIL_TEXT: Clear saved position
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_TEXT: Clear saved position
+      UNTIL_ID: clearPosition.confirm
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: clearPosition.confirm
+      UNTIL_ID: clearPosition.confirm
+      UNTIL_GONE: "true"
 
 # Back online, a refresh syncs, and Reading Stats are fetched again.
 - runScript:
@@ -180,9 +190,11 @@ name: Reading Stats count offline listening once, and a cleared place syncs
     # Home can't reach the middle, so Maestro keeps swiping a while.
     centerElement: true
     timeout: 45000
-- tapOn:
-    retryTapIfNoChange: true
-    id: reading.stats
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: reading.stats
+      UNTIL_ID: "stats\\.(listening|empty)"
 - extendedWaitUntil:
     notVisible:
       id: stats.unsynced

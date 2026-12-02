@@ -14,37 +14,79 @@ name: Download, share, then listen and read offline
 
 # Remove when finished on, from the Downloads tab's settings. Tapping the
 # tab showing goes back to its first screen, the list.
-- tapOn:
-    retryTapIfNoChange: true
-    id: tab.downloads
-- tapOn:
-    retryTapIfNoChange: true
-    id: downloads.settings
-- tapOn:
-    retryTapIfNoChange: true
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: tab.downloads
+      UNTIL_ID: downloads.settings
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: downloads.settings
+      UNTIL_ID: downloads.removeWhenFinished
+# The toggle is tapped again only while it's still off after a wait that
+# outlasts a stall, since a second tap turns it back off.
+- evalScript: ${output.removeOn = false}
+- repeat:
+    while:
+      true: ${!output.removeOn}
+    times: 3
+    commands:
+      - runFlow:
+          when:
+            visible:
+              id: downloads.removeWhenFinished
+              checked: false
+          commands:
+            - tapOn:
+                id: downloads.removeWhenFinished
+      - extendedWaitUntil:
+          visible:
+            id: downloads.removeWhenFinished
+            checked: true
+          timeout: 30000
+          optional: true
+      - runFlow:
+          when:
+            visible:
+              id: downloads.removeWhenFinished
+              checked: true
+          commands:
+            - evalScript: ${output.removeOn = true}
+- assertVisible:
     id: downloads.removeWhenFinished
-- tapOn:
-    retryTapIfNoChange: true
-    id: tab.downloads
-- tapOn:
-    retryTapIfNoChange: true
-    id: tab.library
+    checked: true
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: tab.downloads
+      UNTIL_ID: downloads.removeWhenFinished
+      UNTIL_GONE: "true"
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: tab.library
+      UNTIL_ID: library.grid
 
 - runFlow:
     file: subflows/download_book.yaml
     env:
       TITLE: The Harness Novel
-- tapOn:
-    retryTapIfNoChange: true
-    id: tab.library
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: tab.library
+      UNTIL_ID: library.grid
 - runFlow:
     file: subflows/download_book.yaml
     env:
       TITLE: Harness Comic
 # Back to the Library's grid, then the audiobook.
-- tapOn:
-    retryTapIfNoChange: true
-    id: tab.library
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: tab.library
+      UNTIL_ID: library.grid
 - runFlow:
     file: subflows/download_book.yaml
     env:
@@ -59,16 +101,18 @@ name: Download, share, then listen and read offline
     direction: DOWN
     centerElement: true
     timeout: 60000
-- tapOn:
-    retryTapIfNoChange: true
-    id: file\.open\.[0-9]+
-- extendedWaitUntil:
-    visible:
-      id: file.share
-    timeout: 30000
-- tapOn:
-    retryTapIfNoChange: true
-    id: file.share
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: "file\\.open\\.[0-9]+"
+      UNTIL_ID: file.share
+# A second tap while the File is still preparing cancels the share, so it's
+# tapped again only while it shows neither that nor the share sheet.
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: file.share
+      UNTIL_TEXT: "(Preparing .* to share\\. Cancel|Save to Files)"
 - extendedWaitUntil:
     visible: Save to Files
     timeout: 60000
@@ -87,23 +131,23 @@ name: Download, share, then listen and read offline
     timeout: 30000
 
 # Both are listed with the space they take.
-- tapOn:
-    retryTapIfNoChange: true
-    id: tab.downloads
-- extendedWaitUntil:
-    visible:
-      id: downloads.row
-      text: Quiet Lighthouse.*
-    timeout: 30000
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: tab.downloads
+      UNTIL_ID: downloads.row
+      UNTIL_TEXT: "Quiet Lighthouse.*"
 - assertVisible:
     id: downloads.row
     text: The Harness Novel.*
 
 # The audiobook plays to its end offline. Playing at the end starts over,
 # so this holds wherever another flow left it.
-- tapOn:
-    retryTapIfNoChange: true
-    id: tab.library
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: tab.library
+      UNTIL_ID: library.grid
 - runFlow:
     file: subflows/listen_to.yaml
     env:
@@ -116,45 +160,55 @@ name: Download, share, then listen and read offline
 - assertVisible:
     id: player.chapter
     text: Chapter 3
-- tapOn:
-    retryTapIfNoChange: true
-    id: player.close
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: player.close
+      UNTIL_ID: player.close
+      UNTIL_GONE: "true"
 # Back to the Library's grid, for the ebook after the Downloads tab.
-- tapOn:
-    retryTapIfNoChange: true
-    id: tab.library
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: tab.library
+      UNTIL_ID: library.grid
 
 # Finished, so its Download is gone; the ebook's stays.
-- tapOn:
-    retryTapIfNoChange: true
-    id: tab.downloads
-- extendedWaitUntil:
-    notVisible:
-      id: downloads.row
-      text: Quiet Lighthouse.*
-    timeout: 30000
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: tab.downloads
+      UNTIL_ID: downloads.row
+      UNTIL_TEXT: "Quiet Lighthouse.*"
+      UNTIL_GONE: "true"
 - assertVisible:
     id: downloads.row
     text: The Harness Novel.*
 
 # The ebook opens offline.
-- tapOn:
-    retryTapIfNoChange: true
-    id: tab.library
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: tab.library
+      UNTIL_ID: library.grid
 - runFlow:
     file: subflows/read.yaml
     env:
       TITLE: The Harness Novel
 - runFlow: subflows/show_reader_controls.yaml
-- tapOn:
-    retryTapIfNoChange: true
-    id: reader.close
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: reader.close
+      UNTIL_ID: book.read
 
 # The comic opens offline too: its pages are drawn from the Download. It's
 # below the novel in the Library, which open_book scrolls down to find.
-- tapOn:
-    retryTapIfNoChange: true
-    id: tab.library
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: tab.library
+      UNTIL_ID: library.grid
 - runFlow:
     file: subflows/read.yaml
     env:

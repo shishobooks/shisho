@@ -56,33 +56,41 @@ onFlowComplete:
     file: scripts/go_online.js
     env:
       CONTROL: ${CONTROL}
-- tapOn:
-    retryTapIfNoChange: true
-    id: player.close
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: player.close
+      UNTIL_ID: player.close
+      UNTIL_GONE: "true"
 # The Library tab, tapped again, goes back to its first screen, where Account
 # is.
-- tapOn:
-    retryTapIfNoChange: true
-    id: tab.library
-- tapOn:
-    retryTapIfNoChange: true
-    id: account.button
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: tab.library
+      UNTIL_ID: library.grid
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: account.button
+      UNTIL_ID: account.done
 # The Account sheet opens at half height, with Sign Out further down.
 - scrollUntilVisible:
     element:
       id: account.signOut
     direction: DOWN
     timeout: 30000
-- tapOn:
-    retryTapIfNoChange: true
-    id: account.signOut
-- tapOn:
-    retryTapIfNoChange: true
-    id: account.signOut.confirm
-- extendedWaitUntil:
-    visible:
-      id: signin.server
-    timeout: 60000
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: account.signOut
+      UNTIL_ID: account.signOut.confirm
+# Signing out sends the change first, which can take a while on CI.
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: account.signOut.confirm
+      UNTIL_ID: signin.server
 - runScript:
     file: scripts/assert_bookmark.js
     env:
@@ -122,33 +130,40 @@ onFlowComplete:
 - tapOn:
     id: player.bookmark
     retryTapIfNoChange: false
-- tapOn:
-    retryTapIfNoChange: true
-    id: player.close
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: player.close
+      UNTIL_ID: player.close
+      UNTIL_GONE: "true"
 # The Library tab, tapped again, goes back to its first screen, where Account
 # is.
-- tapOn:
-    retryTapIfNoChange: true
-    id: tab.library
-- tapOn:
-    retryTapIfNoChange: true
-    id: account.button
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: tab.library
+      UNTIL_ID: library.grid
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: account.button
+      UNTIL_ID: account.done
 # The Account sheet opens at half height, with Sign Out further down.
 - scrollUntilVisible:
     element:
       id: account.signOut
     direction: DOWN
     timeout: 30000
-- tapOn:
-    retryTapIfNoChange: true
-    id: account.signOut
-- tapOn:
-    retryTapIfNoChange: true
-    id: account.signOut.confirm
-- extendedWaitUntil:
-    visible:
-      id: signin.server
-    timeout: 30000
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: account.signOut
+      UNTIL_ID: account.signOut.confirm
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: account.signOut.confirm
+      UNTIL_ID: signin.server
 
 # Signing in again to the same server keeps the account, and sends the
 # change it kept.

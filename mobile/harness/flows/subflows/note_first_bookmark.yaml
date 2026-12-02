@@ -10,20 +10,16 @@
 # on an element takes about 7 s to give up on it once the element shows.
 appId: ${APP_ID}
 ---
-- tapOn:
-    id: player.chapters
-    retryTapIfNoChange: true
-- extendedWaitUntil:
-    visible:
-      id: list.bookmarks
-    timeout: 30000
-- tapOn:
-    id: list.bookmarks
-    retryTapIfNoChange: true
-- extendedWaitUntil:
-    visible:
-      id: bookmarks.editNote
-    timeout: 30000
+- runFlow:
+    file: tap_until.yaml
+    env:
+      TAP_ID: player.chapters
+      UNTIL_ID: list.bookmarks
+- runFlow:
+    file: tap_until.yaml
+    env:
+      TAP_ID: list.bookmarks
+      UNTIL_ID: bookmarks.editNote
 
 - evalScript: ${output.noted = false}
 - repeat:
@@ -32,22 +28,21 @@ appId: ${APP_ID}
     times: 3
     commands:
       # The note's field is in an alert, which names it.
-      - tapOn:
-          id: bookmarks.editNote
-          retryTapIfNoChange: true
-      - extendedWaitUntil:
-          visible: Edit Note
-          timeout: 30000
+      - runFlow:
+          file: tap_until.yaml
+          env:
+            TAP_ID: bookmarks.editNote
+            UNTIL_TEXT: Edit Note
       # The alert opens with its field focused, so the note is typed with no
       # tap, over whatever a try before left.
       - eraseText
       - inputText: ${NOTE}
-      - tapOn:
-          id: bookmarks.save
-          retryTapIfNoChange: true
-      - extendedWaitUntil:
-          notVisible: Edit Note
-          timeout: 30000
+      - runFlow:
+          file: tap_until.yaml
+          env:
+            TAP_ID: bookmarks.save
+            UNTIL_TEXT: Edit Note
+            UNTIL_GONE: "true"
       - extendedWaitUntil:
           visible: ".*${NOTE}.*"
           timeout: 30000
@@ -59,10 +54,9 @@ appId: ${APP_ID}
             - evalScript: ${output.noted = true}
 - assertVisible: ".*${NOTE}.*"
 
-- tapOn:
-    id: list.done
-    retryTapIfNoChange: true
-- extendedWaitUntil:
-    notVisible:
-      id: list.done
-    timeout: 30000
+- runFlow:
+    file: tap_until.yaml
+    env:
+      TAP_ID: list.done
+      UNTIL_ID: list.done
+      UNTIL_GONE: "true"

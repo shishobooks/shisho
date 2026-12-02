@@ -40,6 +40,9 @@ name: Warm up the keyboard
           when:
             visible: .*sliding your finger.*
           commands:
-            - tapOn:
-                text: Continue
-                retryTapIfNoChange: true
+            - runFlow:
+                file: tap_until.yaml
+                env:
+                  TAP_TEXT: Continue
+                  UNTIL_TEXT: ".*sliding your finger.*"
+                  UNTIL_GONE: "true"

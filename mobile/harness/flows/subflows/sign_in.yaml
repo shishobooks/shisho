@@ -5,9 +5,12 @@
 # while the keyboard is still sliding in can land on the wrong field.
 appId: ${APP_ID}
 ---
-- tapOn:
-    retryTapIfNoChange: true
-    id: signin.server
+# The keyboard's bar shows once the field has the focus.
+- runFlow:
+    file: tap_until.yaml
+    env:
+      TAP_ID: signin.server
+      UNTIL_ID: keyboard.previous
 - inputText: ${SERVER}
 - pressKey: Enter
 - inputText: ${USERNAME}

@@ -22,6 +22,8 @@ appId: ${APP_ID}
       id: account.button
     timeout: 90000
 # The app opens on Home; the flows start from the Library.
-- tapOn:
-    retryTapIfNoChange: true
-    id: tab.library
+- runFlow:
+    file: tap_until.yaml
+    env:
+      TAP_ID: tab.library
+      UNTIL_ID: "library\\.(grid|empty)"

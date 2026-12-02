@@ -7,16 +7,16 @@ appId: ${APP_ID}
       id: book.detail.status
     direction: DOWN
     timeout: 30000
-- tapOn:
-    id: book.detail.status
-    retryTapIfNoChange: true
+- runFlow:
+    file: tap_until.yaml
+    env:
+      TAP_ID: book.detail.status
+      UNTIL_TEXT: ${ITEM}
 # A tap a stall drops leaves the menu open, so it's tapped again; one that
 # landed closed the menu.
-- tapOn:
-    text: ${ITEM}
-    retryTapIfNoChange: true
-- extendedWaitUntil:
-    visible:
-      id: book.detail.status
-      text: "Reading status: ${STATUS}"
-    timeout: 30000
+- runFlow:
+    file: tap_until.yaml
+    env:
+      TAP_TEXT: ${ITEM}
+      UNTIL_ID: book.detail.status
+      UNTIL_TEXT: "Reading status: ${STATUS}"

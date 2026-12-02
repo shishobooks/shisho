@@ -1,0 +1,229 @@
+# Taps an element, then waits for what the tap does. A stall on CI's
+# simulators can drop a tap, so it's tapped again only while what it does
+# still hasn't shown after a wait that outlasts a stall. Not a flow of its
+# own.
+#
+# What to tap: TAP_ID, TAP_TEXT, or both, or TAP_POINT, such as "50%,50%".
+# What the tap does: UNTIL_ID, UNTIL_TEXT, or both, an element that shows,
+# or, with UNTIL_GONE: "true", one that goes away.
+#
+# It taps at least once, even when what the tap does already shows, so a
+# flow whose result may already hold checks that first, as
+# show_reader_controls.yaml does. The wait ends as soon as the result
+# shows, so it only costs time when a tap was dropped. A tap a second one
+# would undo or double, such as a toggle, is safe here because a stall ends
+# well within the wait. A tap whose target goes away once it lands isn't
+# tapped again once it has.
+appId: ${APP_ID}
+---
+- evalScript: "${output.tapUntil = {\
+    tapId: typeof TAP_ID === 'undefined' ? '' : TAP_ID,\
+    tapText: typeof TAP_TEXT === 'undefined' ? '' : TAP_TEXT,\
+    tapPoint: typeof TAP_POINT === 'undefined' ? '' : TAP_POINT,\
+    untilId: typeof UNTIL_ID === 'undefined' ? '' : UNTIL_ID,\
+    untilText: typeof UNTIL_TEXT === 'undefined' ? '' : UNTIL_TEXT,\
+    gone: typeof UNTIL_GONE !== 'undefined' && UNTIL_GONE === 'true',\
+    retry: false,\
+    done: false}}"
+- evalScript: "${console.log('tap_until: tapping ' + JSON.stringify(output.tapUntil))}"
+- assertTrue:
+    condition: ${output.tapUntil.tapId !== '' || output.tapUntil.tapText !== '' || output.tapUntil.tapPoint !== ''}
+    label: tap_until is given TAP_ID, TAP_TEXT, or TAP_POINT
+- assertTrue:
+    condition: ${output.tapUntil.untilId !== '' || output.tapUntil.untilText !== ''}
+    label: tap_until is given UNTIL_ID or UNTIL_TEXT
+- repeat:
+    while:
+      true: ${!output.tapUntil.done}
+    times: 3
+    commands:
+      # The tap. The first must find what it taps; a later one may find it
+      # gone, as a tap that landed late takes it away.
+      - runFlow:
+          when:
+            true: ${!output.tapUntil.retry && output.tapUntil.tapId !== '' && output.tapUntil.tapText === ''}
+          commands:
+            - tapOn:
+                id: ${output.tapUntil.tapId}
+      - runFlow:
+          when:
+            true: ${!output.tapUntil.retry && output.tapUntil.tapId === '' && output.tapUntil.tapText !== ''}
+          commands:
+            - tapOn:
+                text: ${output.tapUntil.tapText}
+      - runFlow:
+          when:
+            true: ${!output.tapUntil.retry && output.tapUntil.tapId !== '' && output.tapUntil.tapText !== ''}
+          commands:
+            - tapOn:
+                id: ${output.tapUntil.tapId}
+                text: ${output.tapUntil.tapText}
+      - runFlow:
+          when:
+            true: ${output.tapUntil.retry && output.tapUntil.tapId !== '' && output.tapUntil.tapText === ''}
+          commands:
+            - tapOn:
+                id: ${output.tapUntil.tapId}
+                optional: true
+      - runFlow:
+          when:
+            true: ${output.tapUntil.retry && output.tapUntil.tapId === '' && output.tapUntil.tapText !== ''}
+          commands:
+            - tapOn:
+                text: ${output.tapUntil.tapText}
+                optional: true
+      - runFlow:
+          when:
+            true: ${output.tapUntil.retry && output.tapUntil.tapId !== '' && output.tapUntil.tapText !== ''}
+          commands:
+            - tapOn:
+                id: ${output.tapUntil.tapId}
+                text: ${output.tapUntil.tapText}
+                optional: true
+      - runFlow:
+          when:
+            true: ${output.tapUntil.tapPoint !== ''}
+          commands:
+            - tapOn:
+                point: ${output.tapUntil.tapPoint}
+      - evalScript: ${output.tapUntil.retry = true}
+      # What it does showing. The loop ends on a flag a `when` sets, since a
+      # `while` on an element takes about 7 s to give up on it once it shows.
+      - runFlow:
+          when:
+            true: ${!output.tapUntil.gone && output.tapUntil.untilId !== '' && output.tapUntil.untilText === ''}
+          commands:
+            - extendedWaitUntil:
+                visible:
+                  id: ${output.tapUntil.untilId}
+                timeout: 30000
+                optional: true
+            - runFlow:
+                when:
+                  visible:
+                    id: ${output.tapUntil.untilId}
+                commands:
+                  - evalScript: ${output.tapUntil.done = true}
+      - runFlow:
+          when:
+            true: ${!output.tapUntil.gone && output.tapUntil.untilId === '' && output.tapUntil.untilText !== ''}
+          commands:
+            - extendedWaitUntil:
+                visible:
+                  text: ${output.tapUntil.untilText}
+                timeout: 30000
+                optional: true
+            - runFlow:
+                when:
+                  visible:
+                    text: ${output.tapUntil.untilText}
+                commands:
+                  - evalScript: ${output.tapUntil.done = true}
+      - runFlow:
+          when:
+            true: ${!output.tapUntil.gone && output.tapUntil.untilId !== '' && output.tapUntil.untilText !== ''}
+          commands:
+            - extendedWaitUntil:
+                visible:
+                  id: ${output.tapUntil.untilId}
+                  text: ${output.tapUntil.untilText}
+                timeout: 30000
+                optional: true
+            - runFlow:
+                when:
+                  visible:
+                    id: ${output.tapUntil.untilId}
+                    text: ${output.tapUntil.untilText}
+                commands:
+                  - evalScript: ${output.tapUntil.done = true}
+      # Or going away.
+      - runFlow:
+          when:
+            true: ${output.tapUntil.gone && output.tapUntil.untilId !== '' && output.tapUntil.untilText === ''}
+          commands:
+            - extendedWaitUntil:
+                notVisible:
+                  id: ${output.tapUntil.untilId}
+                timeout: 30000
+                optional: true
+            - runFlow:
+                when:
+                  notVisible:
+                    id: ${output.tapUntil.untilId}
+                commands:
+                  - evalScript: ${output.tapUntil.done = true}
+      - runFlow:
+          when:
+            true: ${output.tapUntil.gone && output.tapUntil.untilId === '' && output.tapUntil.untilText !== ''}
+          commands:
+            - extendedWaitUntil:
+                notVisible:
+                  text: ${output.tapUntil.untilText}
+                timeout: 30000
+                optional: true
+            - runFlow:
+                when:
+                  notVisible:
+                    text: ${output.tapUntil.untilText}
+                commands:
+                  - evalScript: ${output.tapUntil.done = true}
+      - runFlow:
+          when:
+            true: ${output.tapUntil.gone && output.tapUntil.untilId !== '' && output.tapUntil.untilText !== ''}
+          commands:
+            - extendedWaitUntil:
+                notVisible:
+                  id: ${output.tapUntil.untilId}
+                  text: ${output.tapUntil.untilText}
+                timeout: 30000
+                optional: true
+            - runFlow:
+                when:
+                  notVisible:
+                    id: ${output.tapUntil.untilId}
+                    text: ${output.tapUntil.untilText}
+                commands:
+                  - evalScript: ${output.tapUntil.done = true}
+# Never did: fail on what never showed, or never went, so the failure says.
+- runFlow:
+    when:
+      true: ${!output.tapUntil.done}
+    commands:
+      - runFlow:
+          when:
+            true: ${!output.tapUntil.gone && output.tapUntil.untilId !== '' && output.tapUntil.untilText === ''}
+          commands:
+            - assertVisible:
+                id: ${output.tapUntil.untilId}
+      - runFlow:
+          when:
+            true: ${!output.tapUntil.gone && output.tapUntil.untilId === '' && output.tapUntil.untilText !== ''}
+          commands:
+            - assertVisible:
+                text: ${output.tapUntil.untilText}
+      - runFlow:
+          when:
+            true: ${!output.tapUntil.gone && output.tapUntil.untilId !== '' && output.tapUntil.untilText !== ''}
+          commands:
+            - assertVisible:
+                id: ${output.tapUntil.untilId}
+                text: ${output.tapUntil.untilText}
+      - runFlow:
+          when:
+            true: ${output.tapUntil.gone && output.tapUntil.untilId !== '' && output.tapUntil.untilText === ''}
+          commands:
+            - assertNotVisible:
+                id: ${output.tapUntil.untilId}
+      - runFlow:
+          when:
+            true: ${output.tapUntil.gone && output.tapUntil.untilId === '' && output.tapUntil.untilText !== ''}
+          commands:
+            - assertNotVisible:
+                text: ${output.tapUntil.untilText}
+      - runFlow:
+          when:
+            true: ${output.tapUntil.gone && output.tapUntil.untilId !== '' && output.tapUntil.untilText !== ''}
+          commands:
+            - assertNotVisible:
+                id: ${output.tapUntil.untilId}
+                text: ${output.tapUntil.untilText}

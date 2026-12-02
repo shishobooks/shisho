@@ -30,17 +30,18 @@ tags:
       CONTROL: ${CONTROL}
       ACCESS: none
 # Opening the app again syncs. A CI runner short of CPU can take most of a
-# minute to answer, as with signing in, so its result is waited for longer.
+# minute to answer, as with signing in, so the Library tab is tapped until
+# the result shows, over three waits of 30 s. A tap on the tab showing only
+# scrolls it to its top.
 - stopApp
 - launchApp:
     stopApp: false
     permissions: {}
-- tapOn:
-    retryTapIfNoChange: true
-    id: tab.library
-- extendedWaitUntil:
-    visible: No Books yet
-    timeout: 90000
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: tab.library
+      UNTIL_TEXT: No Books yet
 - assertNotVisible: The Harness Novel
 
 - runScript:
@@ -52,9 +53,8 @@ tags:
 - launchApp:
     stopApp: false
     permissions: {}
-- tapOn:
-    retryTapIfNoChange: true
-    id: tab.library
-- extendedWaitUntil:
-    visible: The Harness Novel
-    timeout: 90000
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: tab.library
+      UNTIL_TEXT: The Harness Novel

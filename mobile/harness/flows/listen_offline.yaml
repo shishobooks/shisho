@@ -125,13 +125,11 @@ name: Listen offline and sync later, then kill and resume
 # Listening from the chapter's start (at most 0:02) until at least 12 s on,
 # long enough for a save or two: well before the chapter ends at 2:00, where
 # a stall could carry the place into the next chapter's own clock.
-- tapOn:
-    retryTapIfNoChange: true
-    id: miniplayer.open
-- extendedWaitUntil:
-    visible:
-      id: player.position
-    timeout: 30000
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: miniplayer.open
+      UNTIL_ID: player.position
 - runFlow: subflows/rewind_harbor_lights.yaml
 - extendedWaitUntil:
     visible:
@@ -153,13 +151,11 @@ name: Listen offline and sync later, then kill and resume
     visible:
       id: miniplayer.open
     timeout: 30000
-- tapOn:
-    retryTapIfNoChange: true
-    id: miniplayer.open
-- extendedWaitUntil:
-    visible:
-      id: player.position
-    timeout: 30000
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: miniplayer.open
+      UNTIL_ID: player.position
 - copyTextFrom:
     id: player.position
 - evalScript: ${output.afterRelaunch = maestro.copiedText}

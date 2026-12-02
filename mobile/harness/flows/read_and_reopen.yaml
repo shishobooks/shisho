@@ -41,16 +41,16 @@ tags:
       text: ".*Page 4 of 8.*"
     timeout: 30000
 - runFlow: subflows/show_reader_controls.yaml
-- tapOn:
-    retryTapIfNoChange: true
-    id: reader.close
-- tapOn:
-    retryTapIfNoChange: true
-    id: tab.library
-- extendedWaitUntil:
-    visible:
-      id: library.grid
-    timeout: 30000
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: reader.close
+      UNTIL_ID: book.read
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: tab.library
+      UNTIL_ID: library.grid
 
 - runFlow:
     file: subflows/read.yaml
@@ -163,13 +163,11 @@ tags:
 - evalScript: ${output.dwellEnded = Date.now()}
 - runFlow: subflows/show_reader_controls.yaml
 # Closing ends the session, which syncs.
-- tapOn:
-    retryTapIfNoChange: true
-    id: reader.close
-- extendedWaitUntil:
-    visible:
-      id: book.read
-    timeout: 30000
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: reader.close
+      UNTIL_ID: book.read
 # The script polls the server until the sync lands, for a session that
 # started after the relaunch and ended after the second page's wait (the
 # one from before the kill can reach the server after the place does), with
@@ -185,13 +183,11 @@ tags:
 
 # The comic reopens at its page after the kill, and the server has the
 # place as a 0-based page.
-- tapOn:
-    retryTapIfNoChange: true
-    id: tab.library
-- extendedWaitUntil:
-    visible:
-      id: library.grid
-    timeout: 30000
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: tab.library
+      UNTIL_ID: library.grid
 - runFlow:
     file: subflows/read.yaml
     env:
@@ -213,15 +209,17 @@ tags:
 # The flow chosen here is the Book's, on the server, so the web reads it
 # that way too.
 - runFlow: subflows/open_reader_settings.yaml
-- tapOn:
-    retryTapIfNoChange: true
-    id: reader.flow.scrolled
-- extendedWaitUntil:
-    visible: Saved for this book.
-    timeout: 30000
-- tapOn:
-    retryTapIfNoChange: true
-    id: reader.settings.done
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: reader.flow.scrolled
+      UNTIL_TEXT: Saved for this book.
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: reader.settings.done
+      UNTIL_ID: reader.settings.done
+      UNTIL_GONE: "true"
 - runScript:
     file: scripts/assert_page_flow.js
     env:
