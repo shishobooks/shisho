@@ -1,0 +1,46 @@
+name: Set up the Shisho app's Android checks
+description: >-
+  Restore Go's caches and Gradle's, which the Android jobs would otherwise
+  fill on every run. Only master saves Go's, as in ci.yml; Gradle's is saved by
+  the run that misses it, from any branch, and pull requests then find
+  master's.
+
+runs:
+  using: composite
+  steps:
+    - name: Name the caches
+      id: keys
+      shell: bash
+      run: |
+        echo "gocache=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
+        echo "gomodcache=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
+        echo "go=go-android-${{ github.job }}-${{ runner.os }}-$(go env GOVERSION)-${{ hashFiles('go.sum') }}" >> "$GITHUB_OUTPUT"
+    # tygo, the type generators, the harness, and the server it builds. The
+    # job is part of the key because only the flows build the server.
+    - name: Cache Go builds
+      if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+      uses: actions/cache@v6
+      with:
+        path: |
+          ${{ steps.keys.outputs.gocache }}
+          ${{ steps.keys.outputs.gomodcache }}
+        key: ${{ steps.keys.outputs.go }}-${{ github.sha }}
+        restore-keys: ${{ steps.keys.outputs.go }}-
+    - name: Restore Go builds
+      if: github.event_name != 'push' || github.ref != 'refs/heads/master'
+      uses: actions/cache/restore@v6
+      with:
+        path: |
+          ${{ steps.keys.outputs.gocache }}
+          ${{ steps.keys.outputs.gomodcache }}
+        key: ${{ steps.keys.outputs.go }}-${{ github.sha }}
+        restore-keys: ${{ steps.keys.outputs.go }}-
+    # Gradle itself and the app's dependencies. Their own job's: the tests and
+    # the build resolve different ones.
+    - name: Cache Gradle
+      uses: actions/cache@v6
+      with:
+        path: |
+          ~/.gradle/wrapper
+          ~/.gradle/caches/modules-2
+        key: gradle-android-${{ github.job }}-${{ hashFiles('mobile/android/gradle/**', 'mobile/android/**/*.gradle.kts') }}

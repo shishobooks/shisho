@@ -31,11 +31,11 @@ enum TagScope: Hashable, Sendable {
 /// Library lists prefixes, and a tag named "Circle: Moon Factory" is the tag
 /// "Moon Factory" in Circle. Only the display changes; tag names stay whole.
 ///
-/// The rule is the server's (`pkg/tags/namespaces.go`) and the web's
-/// (`app/utils/tagNamespaces.ts`): a tag is in a namespace when its name
-/// starts with the namespace and a colon, compared case-insensitively for
-/// ASCII letters only, and something other than spaces follows. Change all
-/// three together.
+/// The rule is the server's (`pkg/tags/namespaces.go`), the web's
+/// (`app/utils/tagNamespaces.ts`), and the Android app's
+/// (`TagNamespaces.kt`): a tag is in a namespace when its name starts with
+/// the namespace and a colon, compared case-insensitively for ASCII letters
+/// only, and something other than spaces follows. Change all four together.
 enum TagNamespaces {
     static func split(_ tag: String, _ namespaces: [String]) -> SplitTag {
         let folded = CatalogStore.nocase(tag)

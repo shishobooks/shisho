@@ -14,7 +14,9 @@ import (
 // compares), and something other than spaces follows. "Circle: Foo" and
 // "Circle:Foo" are both the tag "Foo" in "Circle"; "Circle:" alone is a plain
 // tag. splitTagNamespace in app/utils/tagNamespaces.ts applies the same rule
-// when the frontend splits tag names for display, so change both together.
+// when the frontend splits tag names for display, and the Shisho app's
+// TagNamespaces.swift and TagNamespaces.kt do in the app, so change them
+// together.
 
 var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 

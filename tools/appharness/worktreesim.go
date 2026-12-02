@@ -387,8 +387,8 @@ func discardWorktreeSimulator(root, purpose string) error {
 }
 
 // runCleanup deletes the simulators of the worktree at root, and of
-// worktrees that are gone, and the temp folders of runs that were killed
-// (rundir.go), for when a worktree is put away (`mise cleanup`). It leaves
+// worktrees that are gone, and the emulators and temp folders of runs that
+// were killed (emulator.go, rundir.go), for when a worktree is put away (`mise cleanup`). It leaves
 // the fixture cache, which worktrees share.
 func runCleanup(ctx context.Context, root string) error {
 	for _, purpose := range worktreePurposes {
@@ -406,6 +406,7 @@ func runCleanup(ctx context.Context, root string) error {
 		return err
 	}
 	pruneWorktreeSimulators(ctx, dir, "")
+	sweepLeftoverEmulators()
 	sweepLeftoverRunDirs()
 	return nil
 }

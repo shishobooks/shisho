@@ -1,0 +1,896 @@
+package com.shishobooks.shisho
+
+import android.content.Context
+import android.os.Build
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.ProcessLifecycleOwner
+import com.shishobooks.shisho.api.shishoapp.FeedAccess
+import com.shishobooks.shisho.api.shishoapp.SignInResponse
+import com.shishobooks.shisho.core.Account
+import com.shishobooks.shisho.core.AccountMatch
+import com.shishobooks.shisho.core.AccountStore
+import com.shishobooks.shisho.core.AccountSwitching
+import com.shishobooks.shisho.core.ApiClient
+import com.shishobooks.shisho.core.ApiError
+import com.shishobooks.shisho.core.AppTab
+import com.shishobooks.shisho.core.Connection
+import com.shishobooks.shisho.core.CoverFiles
+import com.shishobooks.shisho.core.CoverOwner
+import com.shishobooks.shisho.core.CredentialNotKept
+import com.shishobooks.shisho.core.Diagnostics
+import com.shishobooks.shisho.core.FeedProgress
+import com.shishobooks.shisho.core.Installation
+import com.shishobooks.shisho.core.LibraryChoice
+import com.shishobooks.shisho.core.LibraryFilter
+import com.shishobooks.shisho.core.Route
+import com.shishobooks.shisho.core.ServerAddress
+import com.shishobooks.shisho.core.SyncRunner
+import com.shishobooks.shisho.core.TabNavigation
+import com.shishobooks.shisho.core.coverKeys
+import com.shishobooks.shisho.core.defaultLibrary
+import com.shishobooks.shisho.core.describe
+import com.shishobooks.shisho.core.downloadingFirstCopy
+import com.shishobooks.shisho.core.reconcileAccess
+import com.shishobooks.shisho.core.titles
+import java.util.UUID
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+
+/** What the last sync found, shown above the Library until the next one finishes. */
+sealed interface SyncStatus {
+    data object Idle : SyncStatus
+
+    /**
+     * The device has no network, or the server couldn't be reached; the copy
+     * on the device still works.
+     */
+    data object Offline : SyncStatus
+
+    /** It failed, and error says why. serverVersion is the account's. */
+    data class Failed(val error: Throwable, val serverVersion: String) : SyncStatus
+}
+
+/** Why a sign-in didn't open its account. */
+sealed class SignInProblem(cause: Throwable? = null) : Exception(cause) {
+    class Address(val problem: ServerAddress.Problem) : SignInProblem()
+    class Refused(val error: ApiError) : SignInProblem(error)
+
+    /** Add Server was closed first. */
+    class Canceled : SignInProblem()
+
+    /** Another sign-in to this server opened its account first. */
+    class Overtaken : SignInProblem()
+
+    /** The sign-in couldn't be kept on this device. */
+    class NotSaved : SignInProblem()
+
+    /** The account's storage couldn't be opened. */
+    class Storage(cause: Throwable) : SignInProblem(cause)
+}
+
+/**
+ * The app's one model: which account shows, how it syncs, and where the user
+ * is in it. Everything on it runs on the main thread.
+ */
+class AppModel(private val context: Context) {
+    private val scope = MainScope()
+    private val settings = PreferenceSettings(context.getSharedPreferences("settings", Context.MODE_PRIVATE))
+    private val credentials = KeystoreCredentials(context)
+    private val diagnostics = Diagnostics(context.filesDir.resolve("diagnostics"))
+    private val accounts = AccountStore(
+        context.filesDir.resolve("accounts"), credentials, settings,
+        inBackground = { work -> scope.launch(Dispatchers.IO) { work() } },
+        log = { log(Diagnostics.Category.App, it) },
+    )
+    val installation: Installation = installation(context, settings)
+
+    private fun log(category: Diagnostics.Category, message: String) {
+        scope.launch(Dispatchers.IO) { diagnostics.log(category, message) }
+    }
+
+    // The account showing
+
+    var session: AccountSession? by mutableStateOf(null)
+        private set
+
+    var syncStatus: SyncStatus by mutableStateOf(SyncStatus.Idle)
+        private set
+
+    /**
+     * Set when the server ended this installation's sign-in, for the sign-in
+     * screen to explain.
+     */
+    var signedOutAccount: Account? by mutableStateOf(null)
+        private set
+
+    /**
+     * The account signed out because the server at its address is no longer
+     * the one it was made on, which the sign-in screen explains instead.
+     */
+    var serverReplacedAccountId: String? by mutableStateOf(null)
+        private set
+
+    /**
+     * An account the server signed out while another took over, which the
+     * tabs' notices say until dismissed or it signs in again.
+     */
+    var endedSignIn: Account? by mutableStateOf(null)
+        private set
+
+    // Navigation
+
+    /** The tab showing, and each tab's pages. */
+    var navigation by mutableStateOf(TabNavigation())
+        private set
+
+    var showingAccount by mutableStateOf(false)
+
+    /** The sign-in screen for adding another account is open. */
+    var addingAccount by mutableStateOf(false)
+        private set
+
+    /** Asks a tab's first screen to scroll to its top; each ask is a new number. */
+    val scrollToTop = mutableStateMapOf<AppTab, Int>()
+
+    // The Library
+
+    /** The Library picked, kept for each account, or 0 for every Library. */
+    var libraryId by mutableLongStateOf(0)
+        private set
+
+    /** What the Library grid is narrowed to. */
+    var filter by mutableStateOf(LibraryFilter())
+
+    /**
+     * The order picked on this device for the Library showing, in the sort
+     * parameter form, or null for the one the user saved on the web.
+     */
+    var sortSpec: String? by mutableStateOf(null)
+        private set
+
+    // Connection
+
+    /** Whether the account's server can be reached, which every screen shows. */
+    var connection by mutableStateOf(Connection.Online)
+        private set
+
+    private var network = DeviceNetwork(available = true, unmetered = false)
+    private var foreground = false
+    private var checking: Job? = null
+
+    private val syncs = SyncRunner(scope) { syncRunning = it }
+    private var syncRunning by mutableStateOf(false)
+    private var feedProgress: FeedProgress? by mutableStateOf(null)
+
+    val isSyncing: Boolean get() = syncRunning
+
+    /**
+     * How far a download longer than a page of the feed has got, while its
+     * sync runs.
+     */
+    val downloadProgress: FeedProgress? get() = if (syncRunning) feedProgress else null
+
+    private fun show(opened: AccountSession?) {
+        val old = session
+        session = opened
+        sessionChanged()
+        // Its screens are gone and its sync stopped, so nothing reads it.
+        old?.let { scope.launch { it.store.close() } }
+        // It was about the sign-in screen this takes the place of.
+        signInProblem = null
+    }
+
+    private fun sessionChanged() {
+        val session = session
+        navigation = TabNavigation()
+        showingAccount = false
+        stopPrefetching()
+        stopChecking()
+        feedProgress = null
+        libraryId = session?.let { settings.long(accounts.data(it.account.id).libraryKey) } ?: 0
+        filter = LibraryFilter()
+        sortSpec = session?.let { settings.string(accounts.data(it.account.id).sortKey(libraryId)) }
+        if (session == null) {
+            connection = if (network.available) Connection.Online else Connection.Offline
+            return
+        }
+        // The account's server: reachable until a request or a check says
+        // not, on whatever network the device has.
+        session.client.reachability.networkChanged(network.available)
+        session.client.reachability.observe {
+            scope.launch {
+                // As it is by then: requests on several threads can tell of
+                // their changes out of order.
+                val now = session.client.reachability.connection
+                if (this@AppModel.session === session && now != connection) connectionChanged(now)
+            }
+        }
+        connection = session.client.reachability.connection
+    }
+
+    // Navigation
+
+    /** Puts back where the user was, for the account they were in. */
+    fun restoreNavigation(accountId: String?, saved: TabNavigation) {
+        if (accountId != null && accountId == session?.account?.id && navigation == TabNavigation()) navigation = saved
+    }
+
+    fun push(route: Route) {
+        navigation = navigation.push(route)
+    }
+
+    /** Back from the page showing, or from another tab's first screen, to the Library. */
+    fun back() {
+        navigation = if (navigation.path(navigation.tab).isEmpty()) navigation.select(AppTab.Library) else navigation.pop()
+    }
+
+    /** Opens a Book from one of its own pages, such as a File's. */
+    fun returnTo(route: Route) {
+        navigation = navigation.returnTo(route)
+    }
+
+    /**
+     * Shows tab, or with it showing already, goes back to its first screen,
+     * or on that, back to its top.
+     */
+    fun choose(tab: AppTab) {
+        when {
+            navigation.tab != tab -> navigation = navigation.select(tab)
+            navigation.path(tab).isNotEmpty() -> navigation = navigation.popToRoot(tab)
+            else -> scrollToTop[tab] = (scrollToTop[tab] ?: 0) + 1
+        }
+    }
+
+    // The Library
+
+    fun pickLibrary(id: Long) {
+        val account = session?.account ?: return
+        if (id == libraryId) return
+        settings.set(accounts.data(account.id).libraryKey, id.toString())
+        showLibrary(id)
+    }
+
+    private fun showLibrary(id: Long) {
+        if (id == libraryId) return
+        libraryId = id
+        sortSpec = session?.let { settings.string(accounts.data(it.account.id).sortKey(id)) }
+        // Filters belong to the Library they were picked in, as the web drops
+        // them with the Library's address.
+        filter = LibraryFilter()
+    }
+
+    /** The order picked on this device for a Library of the account showing. */
+    fun sortSpec(libraryId: Long): String? = session?.let { settings.string(accounts.data(it.account.id).sortKey(libraryId)) }
+
+    fun pickSort(spec: String?) {
+        val account = session?.account ?: return
+        settings.set(accounts.data(account.id).sortKey(libraryId), spec)
+        sortSpec = spec
+    }
+
+    // Connection
+
+    private fun connectionChanged(now: Connection) {
+        val before = connection
+        connection = now
+        when (now) {
+            Connection.Online -> {
+                stopChecking()
+                // Back: what waited goes now.
+                if (before != Connection.Online) scope.launch { syncNow() }
+            }
+            Connection.Offline -> {
+                stopChecking()
+                // A sync in flight can't finish; it would only time out.
+                syncs.stop()
+                syncStatus = SyncStatus.Offline
+            }
+            Connection.Unreachable -> {
+                syncs.stop()
+                syncStatus = SyncStatus.Offline
+                startChecking()
+            }
+        }
+    }
+
+    private fun networkChanged(now: DeviceNetwork) {
+        val before = network
+        network = now
+        if (!now.unmetered) {
+            stopPrefetching()
+        } else if (!before.unmetered) {
+            session?.let(::prefetchCoversIfWanted)
+        }
+        if (now.available != before.available) {
+            session?.client?.reachability?.networkChanged(now.available)
+            if (session == null) connection = if (now.available) Connection.Online else Connection.Offline
+        }
+        // A quick check says at once whether this network reaches the server,
+        // rather than the first request finding out the slow way.
+        if (now.available && now != before) checkServer()
+    }
+
+    private fun checkServer() {
+        val session = session ?: return
+        scope.launch { session.client.checkServer() }
+    }
+
+    /**
+     * While the server can't be reached and the app is in front, asks it
+     * again every so often, so the app notices it's back without anyone
+     * waiting on a request.
+     */
+    private fun startChecking() {
+        val session = session
+        if (checking != null || !foreground || session == null) return
+        checking = scope.launch {
+            while (isActive && !session.client.checkServer()) delay(20.seconds)
+            checking = null
+        }
+    }
+
+    private fun stopChecking() {
+        checking?.cancel()
+        checking = null
+    }
+
+    // Accounts
+
+    /** Every account this installation signed in to, the current one first. */
+    val allAccounts: List<Account>
+        get() {
+            // The account store isn't observable; what shows changes whenever
+            // the list does.
+            session
+            signedOutAccount
+            val current = accounts.current?.id
+            return accounts.accounts.sortedBy { it.id != current }
+        }
+
+    /** The accounts the sign-in screen offers to switch to instead. */
+    val otherSignedInAccounts: List<Account>
+        get() = AccountSwitching.signedIn(allAccounts, except = signedOutAccount?.id, hasCredential = credentials::contains)
+
+    /**
+     * Opens another account at once: each has its own database, so what shows
+     * is that account's copy, and a sync brings it up to date. One whose
+     * sign-in ended opens the sign-in screen for it.
+     */
+    fun switchAccount(id: String) {
+        val account = accounts[id] ?: return
+        if (id == session?.account?.id) return
+        syncs.stop()
+        syncStatus = SyncStatus.Idle
+        accounts.save(account)
+        val opened = if (account.signedOut) null else credentials[id]?.let { openSessionOrNull(account, it) }
+        signedOutAccount = if (opened == null) account else null
+        show(opened)
+        if (opened != null) scope.launch { syncNow() }
+    }
+
+    fun addAccount() {
+        showingAccount = false
+        signInProblem = null
+        addingAccount = true
+    }
+
+    /** Closes Add Server, canceling a sign-in started there. */
+    fun closeAddAccount() {
+        addingAccount = false
+        addServerClosings++
+        signInAttempts++
+        signingIn = false
+        signInProblem = null
+    }
+
+    private var addServerClosings = 0
+
+    fun dismissEndedSignIn() {
+        endedSignIn = null
+    }
+
+    /** Each account's color and icon on this device. */
+    private val looks = mutableStateMapOf<String, AccountLook>()
+
+    fun look(accountId: String): AccountLook = looks[accountId] ?: settings.string(accounts.data(accountId).lookKey)
+        ?.let { saved -> runCatching { json.decodeFromString(AccountLook.serializer(), saved) }.getOrNull() } ?: AccountLook()
+
+    fun setLook(accountId: String, look: AccountLook) {
+        looks[accountId] = look
+        settings.set(accounts.data(accountId).lookKey, json.encodeToString(AccountLook.serializer(), look))
+    }
+
+    // Signing in and out
+
+    /** The sign-in screen's sign-in is running. */
+    var signingIn by mutableStateOf(false)
+        private set
+
+    /** Why the sign-in screen's last sign-in didn't open its account. */
+    var signInProblem: SignInProblem? by mutableStateOf(null)
+        private set
+
+    /** Tells the screen's last sign-in from one it turned away from. */
+    private var signInAttempts = 0
+
+    /**
+     * Signs in, and downloads the catalog. It's the model's, so it ends in an
+     * account or a problem even when the screen it was started on goes away
+     * partway, as when the phone turns.
+     */
+    fun signIn(server: String, username: String, password: String) {
+        val attempt = ++signInAttempts
+        signingIn = true
+        signInProblem = null
+        scope.launch {
+            val problem = openAccount(server, username, password)
+            if (attempt != signInAttempts) return@launch
+            signingIn = false
+            signInProblem = problem
+        }
+    }
+
+    /** Opens the account and starts its sync, or returns why it can't. */
+    private suspend fun openAccount(server: String, username: String, password: String): SignInProblem? {
+        try {
+            signInTo(server, username, password)
+        } catch (problem: SignInProblem) {
+            return problem
+        }
+        scope.launch { syncNow() }
+        return null
+    }
+
+    private suspend fun signInTo(server: String, username: String, password: String) {
+        val address = try {
+            ServerAddress.parse(server)
+        } catch (error: ServerAddress.ProblemException) {
+            throw SignInProblem.Address(error.problem)
+        }
+        val client = ApiClient(address.url, credential = null, installation = installation)
+        val startedAt = accountsOpened
+        val closingsAtStart = addServerClosings.takeIf { addingAccount }
+        val response = try {
+            client.signIn(username, password)
+        } catch (error: ApiError) {
+            throw SignInProblem.Refused(error)
+        }
+        changingAccounts.withLock { open(response, address, startedAt, closingsAtStart) }
+    }
+
+    /**
+     * Ends a sign-in that won't open its account: the server forgets the
+     * Device it made.
+     */
+    private fun abandon(response: SignInResponse, address: ServerAddress, problem: SignInProblem): SignInProblem {
+        val device = ApiClient(address.url, response.credential, installation)
+        scope.launch { device.signOut() }
+        return problem
+    }
+
+    /**
+     * Whether a sign-in or sign-out is changing the accounts. Each waits on
+     * the server or the disk partway, and one that ran in between could undo
+     * the other's work, so they take turns.
+     */
+    private val changingAccounts = Mutex()
+
+    /**
+     * How many accounts sign-ins have opened, and when each last was, so a
+     * sign-in answered late can tell what opened while it waited.
+     */
+    private var accountsOpened = 0
+    private val openedAt = mutableMapOf<String, Int>()
+
+    /**
+     * Opens the account a sign-in is for, replacing the one for a server that
+     * was here before, and shows it. Each sign-in matches accounts only once
+     * those before it have finished, so two can't both replace the same
+     * account.
+     */
+    private suspend fun open(response: SignInResponse, address: ServerAddress, startedAt: Int, closingsAtStart: Int?) {
+        // A sign-in from Add Server, canceled since, mustn't replace an
+        // account once the user has turned away from it.
+        fun canceled() = closingsAtStart != null && closingsAtStart != addServerClosings
+        if (canceled()) throw abandon(response, address, SignInProblem.Canceled())
+        val match = accounts.match(address.url, response.user.id, response.server.instanceId)
+        val known = (match as? AccountMatch.Same)?.account
+        val replaced = (match as? AccountMatch.Replaced)?.account
+        // An account a sign-in opened while this one waited for its answer is
+        // newer than that answer, which may be from a server since replaced
+        // again, so it isn't removed on that answer's word.
+        if (replaced != null && (openedAt[replaced.id] ?: 0) > startedAt) {
+            throw abandon(response, address, SignInProblem.Overtaken())
+        }
+        val account = Account(
+            id = known?.id ?: UUID.randomUUID().toString(), server = address.url, username = response.user.username,
+            userId = response.user.id, deviceId = response.deviceId, serverVersion = response.serverVersion,
+            thumbnailRenderKey = response.server.thumbnailRenderKey, capabilities = response.server.capabilities,
+            signedOut = false, instanceId = response.server.instanceId,
+        )
+        // A new account that couldn't open leaves nothing behind. A known one,
+        // and one it would replace, stay signed in or out as they were; at
+        // most a known one's copy downloads again.
+        fun giveUp(problem: SignInProblem): SignInProblem {
+            if (known == null) accounts.data(account.id).remove(credentials, settings)
+            return abandon(response, address, problem)
+        }
+        val opened = try {
+            // An account already showing has its database open: one writer
+            // and its readers, which the session made here takes the place of.
+            openSession(account, response.credential)
+        } catch (error: Exception) {
+            throw giveUp(SignInProblem.Storage(error))
+        }
+        fun closeAndGiveUp(problem: SignInProblem): SignInProblem {
+            scope.launch { opened.store.close() }
+            return giveUp(problem)
+        }
+        // A copy kept from an earlier sign-in may be from a server since
+        // reinstalled or restored at the same address, whose log has reused
+        // its cursor. It downloads again from the start, and stays on screen
+        // until that finishes.
+        if (known != null) {
+            try {
+                opened.store.startOverIfNeeded(serverSaidSo = true)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                throw closeAndGiveUp(SignInProblem.Storage(error))
+            }
+            // Add Server may have closed meanwhile.
+            if (canceled()) throw closeAndGiveUp(SignInProblem.Canceled())
+        }
+        // From here on nothing waits, so the credential, the account, and
+        // what shows change together.
+        val before = credentials[account.id]
+        try {
+            credentials[account.id] = response.credential
+            if (!accounts.save(account, replacing = replaced)) {
+                if (before == null) credentials.remove(account.id) else credentials[account.id] = before
+                throw closeAndGiveUp(SignInProblem.NotSaved())
+            }
+        } catch (error: CredentialNotKept) {
+            // The Device exists on the server, but this installation couldn't
+            // keep its credential, so it signs that Device out again.
+            log(Diagnostics.Category.App, "couldn't keep a credential: ${describe(error)}")
+            throw closeAndGiveUp(SignInProblem.NotSaved())
+        }
+        openedAt[account.id] = ++accountsOpened
+        // A sync of the account showing until now must not land on this one,
+        // nor sign it out.
+        syncs.stop()
+        syncStatus = SyncStatus.Idle
+        signedOutAccount = null
+        serverReplacedAccountId = null
+        // Signed in again, or in its place on a server set up again.
+        if (endedSignIn?.id == account.id || (replaced != null && endedSignIn?.id == replaced.id)) endedSignIn = null
+        addingAccount = false
+        show(opened)
+        if (replaced != null) log(Diagnostics.Category.App, "removed an account whose server was set up again")
+    }
+
+    /** The account a debug build's launch names, when there's none yet. */
+    fun harnessSignIn(harness: HarnessSignIn) {
+        if (session != null) return
+        scope.launch {
+            openAccount(harness.server, harness.username, harness.password)?.let { problem ->
+                log(Diagnostics.Category.App, "the harness's sign-in failed: ${describe(problem)}")
+            }
+        }
+    }
+
+    /**
+     * Signs this installation out of the current account: the app forgets the
+     * credential and the server the Device. The account's copy of the catalog
+     * stays for signing in again. It takes its turn with sign-ins.
+     */
+    fun signOut() {
+        val requested = session ?: return
+        scope.launch {
+            changingAccounts.withLock {
+                // A sign-in that opened the same account again meanwhile isn't
+                // what was signed out of.
+                if (session !== requested) return@launch
+                credentials.remove(requested.account.id)
+                // The account stays in the list, with its data, marked signed out.
+                accounts[requested.account.id]?.let { accounts.save(it.copy(signedOut = true), makeCurrent = false) }
+                syncs.stop()
+                accounts.leaveCurrent()
+                signedOutAccount = null
+                syncStatus = SyncStatus.Idle
+                // Another account still signed in takes over.
+                val next = AccountSwitching.next(requested.account.id, accounts.accounts, credentials::contains)
+                if (next != null) switchAccount(next.id) else show(null)
+            }
+            requested.client.signOut()
+        }
+    }
+
+    /**
+     * The server ended the sign-in of ended's account. Its data stays,
+     * waiting for the same user to sign in again. Another account still
+     * signed in takes over, as when the user signs out, with a notice saying
+     * so; with none, the sign-in screen opens for it.
+     */
+    private fun handleSignedOut(ended: AccountSession, serverReplaced: Boolean = false) {
+        if (ended !== session) return
+        val account = accounts[ended.account.id]?.copy(signedOut = true) ?: return
+        syncs.stop()
+        credentials.remove(account.id)
+        serverReplacedAccountId = account.id.takeIf { serverReplaced }
+        syncStatus = SyncStatus.Idle
+        val next = AccountSwitching.next(account.id, accounts.accounts, credentials::contains)
+        if (next != null) {
+            accounts.save(account, makeCurrent = false)
+            endedSignIn = account
+            switchAccount(next.id)
+            return
+        }
+        accounts.save(account)
+        signedOutAccount = account
+        show(null)
+    }
+
+    private fun openSessionOrNull(account: Account, credential: String): AccountSession? = try {
+        openSession(account, credential)
+    } catch (error: Exception) {
+        log(Diagnostics.Category.App, "couldn't open an account: ${describe(error)}")
+        null
+    }
+
+    /** The account's session, whose responses keep its capabilities current. */
+    private fun openSession(account: Account, credential: String) = AccountSession(
+        account, accounts.data(account.id), credential, installation,
+        onCapabilities = { listed -> scope.launch { updateAccount(account.id) { it.copy(capabilities = listed) } } },
+        onInstance = { instance -> scope.launch { updateAccount(account.id) { it.copy(instanceId = instance) } } },
+        onFeedProgress = { progress -> withContext(Dispatchers.Main) { if (session?.account?.id == account.id) feedProgress = progress } },
+        log = { log(Diagnostics.Category.Sync, it) },
+    )
+
+    /**
+     * Changes what's saved of an account. A session's account is as it was
+     * when the session opened, so saving that would undo what's been saved
+     * since.
+     */
+    private fun updateAccount(id: String, change: (Account) -> Account) {
+        val stored = accounts[id] ?: return
+        val changed = change(stored)
+        if (changed != stored) accounts.save(changed, makeCurrent = false)
+    }
+
+    // Syncing
+
+    /**
+     * Brings the catalog up to date. Failing to reach the server leaves the
+     * copy on the device as it is.
+     */
+    suspend fun syncNow() {
+        val session = session ?: return
+        if (!network.available) {
+            syncStatus = SyncStatus.Offline
+            return
+        }
+        syncs.run { isCurrent -> sync(session, isCurrent) }
+    }
+
+    /**
+     * A pull to refresh. It doesn't wait out a long download already running,
+     * whose banner says how far it has got: the spinner would turn for
+     * minutes, and the sync queued after it would find nothing new.
+     */
+    suspend fun refresh() {
+        val session = session ?: return
+        if (downloadProgress != null) return
+        // Nor the first copy's, before its first page says how far it has
+        // got, or from a server that doesn't count.
+        if (syncRunning && session.store.read(::downloadingFirstCopy)) return
+        syncNow()
+    }
+
+    /**
+     * One sync of session's catalog. A result the runner has since dropped,
+     * after a sign-out or the network going, changes nothing.
+     */
+    private suspend fun sync(session: AccountSession, isCurrent: () -> Boolean) {
+        feedProgress = null
+        // Last heard not to answer: asked once first, with nothing else
+        // checking while the app is in the background.
+        if (!session.client.reachability.allowsRequests) session.client.checkServer()
+        try {
+            session.sync.run()
+            if (!isCurrent()) return
+            syncStatus = SyncStatus.Idle
+            pickLibraryIfUnpicked(session, isCurrent)
+            prefetchCoversIfWanted(session)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            log(Diagnostics.Category.Sync, "sync failed: ${describe(error)}")
+            if (isCurrent()) record(error, session)
+        } finally {
+            // A pull that failed partway leaves no progress showing.
+            if (isCurrent()) feedProgress = null
+        }
+    }
+
+    /**
+     * Settles the Library an account with none picked on this device opens
+     * on, and keeps it as the device's pick.
+     */
+    private suspend fun pickLibraryIfUnpicked(session: AccountSession, isCurrent: () -> Boolean) {
+        val key = accounts.data(session.account.id).libraryKey
+        val firstCopy = session.store.takeFirstCopyFinished()
+        val default = session.store.read(::defaultLibrary)
+        if (!isCurrent()) return
+        val id = LibraryChoice.afterSync(settings.long(key), libraryId, firstCopy, default) ?: return
+        settings.set(key, id.toString())
+        showLibrary(id)
+    }
+
+    /**
+     * What a failed sync tells the user. Only the server's own refusal of the
+     * credential signs the device out.
+     */
+    private suspend fun record(error: Exception, session: AccountSession) {
+        when (error) {
+            is ApiError.SignedOut -> handleSignedOut(session)
+            is ApiError.ServerReplaced -> handleSignedOut(session, serverReplaced = true)
+            is ApiError.Unreachable -> syncStatus = SyncStatus.Offline
+            else -> {
+                syncStatus = SyncStatus.Failed(error, session.account.serverVersion)
+                // The user's role can't read Books anymore: nothing in the
+                // copy is theirs to see.
+                if (error is ApiError.NoAccess) {
+                    try {
+                        session.store.reconcileAccess(FeedAccess(libraryIds = emptyList(), listIds = emptyList()), force = true)
+                    } catch (failed: CancellationException) {
+                        throw failed
+                    } catch (failed: Exception) {
+                        // The next sync tries again.
+                        log(Diagnostics.Category.Sync, "couldn't empty the copy: ${describe(failed)}")
+                    }
+                }
+            }
+        }
+    }
+
+    // Covers
+
+    private val prefetchesCoversState = mutableStateOf(settings.string(PREFETCH_COVERS) == "true")
+
+    /**
+     * Whether to download every cover on Wi-Fi, for every account on this
+     * device. Off until the user turns it on.
+     */
+    var prefetchesCovers: Boolean
+        get() = prefetchesCoversState.value
+        set(value) {
+            prefetchesCoversState.value = value
+            settings.set(PREFETCH_COVERS, value.toString())
+            val session = session
+            if (value && session != null) prefetchCoversIfWanted(session) else stopPrefetching()
+        }
+
+    private var prefetching: Job? = null
+
+    /**
+     * A sync finished while a prefetch ran, perhaps bringing Books its list
+     * of covers predates: it goes over them again when it ends.
+     */
+    private var prefetchAgain = false
+
+    private fun stopPrefetching() {
+        prefetching?.cancel()
+        prefetching = null
+    }
+
+    /**
+     * Downloads every cover that isn't on the device yet while on Wi-Fi, so
+     * browsing offline shows them all: each Book's at the grid's size, and
+     * each File's own.
+     */
+    private fun prefetchCoversIfWanted(session: AccountSession) {
+        if (!prefetchesCovers || !network.unmetered) return
+        if (prefetching != null) {
+            prefetchAgain = true
+            return
+        }
+        val grid = CoverFiles.sizeFor((GRID_COVER_DP * context.resources.displayMetrics.density).toInt())
+        prefetching = scope.launch {
+            val mine = coroutineContext[Job]
+            do {
+                prefetchAgain = false
+                val covers = session.store.read(::coverKeys)
+                withContext(Dispatchers.IO) {
+                    for (key in covers) {
+                        ensureActive()
+                        val size = if (key.owner is CoverOwner.File) CoverFiles.FILE_SIZE else grid
+                        if (!session.covers.files.isKept(key, size)) session.covers.files.bytes(key, size)
+                    }
+                }
+            } while (prefetchAgain)
+            if (prefetching === mine) prefetching = null
+        }
+    }
+
+    // Diagnostics
+
+    /**
+     * The diagnostics export, for the user to read before sharing it: the log
+     * with every server address and credential removed, and titles only when
+     * includeTitles.
+     */
+    suspend fun diagnosticsText(includeTitles: Boolean): String {
+        val session = session
+        val account = session?.let { accounts[it.account.id] }
+        val servers = accounts.accounts.map { it.server }
+        return withContext(Dispatchers.IO) {
+            val titles = if (includeTitles && session != null) {
+                diagnostics.mentioned().let { named -> session.store.read { titles(it, named.books, named.files) } }
+            } else {
+                null
+            }
+            diagnostics.export(
+                listOfNotNull(account?.let { Diagnostics.AccountSummary(it.serverVersion, it.capabilities) }), servers, titles,
+                installation.appVersion, installation.deviceName, "Android ${Build.VERSION.RELEASE}",
+            )
+        }
+    }
+
+    // Last, once everything it touches is made.
+    init {
+        network = watchNetwork(context) { now -> scope.launch { networkChanged(now) } }
+        accounts.current?.let { current ->
+            if (current.signedOut) {
+                signedOutAccount = current
+            } else {
+                credentials[current.id]?.let { credential -> session = openSessionOrNull(current, credential) }
+            }
+        }
+        sessionChanged()
+        log(Diagnostics.Category.App, "launched ${installation.appVersion} on ${installation.deviceName}, Android ${Build.VERSION.RELEASE}")
+        ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
+            override fun onStart(owner: LifecycleOwner) {
+                foreground = true
+                // The network may have changed while the app was away.
+                if (connection != Connection.Online) {
+                    checkServer()
+                    if (connection == Connection.Unreachable) startChecking()
+                }
+                scope.launch { syncNow() }
+            }
+
+            override fun onStop(owner: LifecycleOwner) {
+                foreground = false
+                stopChecking()
+            }
+        })
+    }
+
+    private companion object {
+        const val PREFETCH_COVERS = "prefetchCovers"
+
+        /** A cover's width in a tablet's grid, the widest the grid shows. */
+        const val GRID_COVER_DP = 140
+
+        val json = Json { ignoreUnknownKeys = true }
+    }
+}

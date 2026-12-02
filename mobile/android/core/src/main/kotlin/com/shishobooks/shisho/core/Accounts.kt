@@ -1,0 +1,267 @@
+package com.shishobooks.shisho.core
+
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import java.io.File
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+
+/** One account on one server that this installation signed in to. */
+@Serializable
+data class Account(
+    /** The account's id on this installation, which names its folder. */
+    val id: String,
+    /** The server's address, with no slash at its end. */
+    val server: String,
+    val username: String,
+    val userId: Long,
+    val deviceId: String,
+    /** The Shisho release the server ran when it was last heard from. */
+    val serverVersion: String,
+    val thumbnailRenderKey: String,
+    val capabilities: List<String>,
+    /**
+     * The server ended the Device's sign-in (revoked, or the user was
+     * deactivated). The account keeps its data until it signs in again.
+     */
+    val signedOut: Boolean = false,
+    /**
+     * The server's instance id, which tells it apart from another server set
+     * up again from scratch at the same address.
+     */
+    val instanceId: String = "",
+)
+
+/** How a sign-in relates to the accounts already on this installation. */
+sealed interface AccountMatch {
+    /** No account for this user on this server yet. */
+    data object New : AccountMatch
+
+    /** The account signed in to before, to keep using with its data. */
+    data class Same(val account: Account) : AccountMatch
+
+    /**
+     * An account for the same address and user id on another server
+     * instance: the server was set up again from scratch, so this is a new
+     * account, and the old one's data is for a server that's gone.
+     */
+    data class Replaced(val account: Account) : AccountMatch
+}
+
+/** A credential couldn't be kept on this device. */
+class CredentialNotKept(cause: Throwable? = null) : Exception("the credential couldn't be kept", cause)
+
+/** Where each account's credential is kept, encrypted. */
+interface Credentials {
+    operator fun get(accountId: String): String?
+
+    /** Whether a credential is kept, found without decrypting it. */
+    operator fun contains(accountId: String): Boolean
+
+    /** Keeps credential, throwing [CredentialNotKept] when it can't. */
+    operator fun set(accountId: String, credential: String)
+
+    fun remove(accountId: String)
+}
+
+/** The app's settings on this device, by key. */
+interface Settings {
+    val keys: Set<String>
+    fun string(key: String): String?
+    fun set(key: String, value: String?)
+
+    fun long(key: String): Long? = string(key)?.toLongOrNull()
+    fun remove(key: String) = set(key, null)
+}
+
+/**
+ * Everything this installation keeps for one account, so removing the
+ * account removes all of it. Something new kept per account adds its
+ * location or settings key here, and removal follows.
+ */
+class AccountData(private val root: File, val accountId: String) {
+    /** The folder holding the account's database and covers. */
+    val folder: File get() = File(root, accountId)
+
+    /** The account's database. */
+    val catalog: File get() = File(folder, "catalog.sqlite")
+
+    /** The account's covers. */
+    val covers: File get() = File(folder, "covers")
+
+    // The account's settings on this device, by key.
+
+    /** The Library picked. */
+    val libraryKey: String get() = "library.$accountId"
+
+    /** The order picked for a Library, or 0 for every Library. */
+    fun sortKey(libraryId: Long): String = "$sortKeyPrefix$libraryId"
+    private val sortKeyPrefix get() = "sort.$accountId."
+
+    /** The account's color and icon. */
+    val lookKey: String get() = "look.$accountId"
+
+    /** Deletes the account's folder, its credential, and its settings. */
+    fun remove(credentials: Credentials, settings: Settings) {
+        removeFolder()
+        removeCredentialAndSettings(credentials, settings)
+    }
+
+    /** Deletes the account's folder, which can hold thousands of covers. */
+    fun removeFolder() {
+        folder.deleteRecursively()
+    }
+
+    fun removeCredentialAndSettings(credentials: Credentials, settings: Settings) {
+        credentials.remove(accountId)
+        for (key in settings.keys) {
+            if (key == libraryKey || key == lookKey || key.startsWith(sortKeyPrefix)) settings.remove(key)
+        }
+    }
+}
+
+/**
+ * The accounts this installation signed in to, in a file under root.
+ * Credentials stay in [credentials], never here.
+ */
+class AccountStore(
+    private val root: File,
+    private val credentials: Credentials,
+    private val settings: Settings,
+    /** Runs work that deletes a removed account's folders, off the main thread. */
+    private val inBackground: (() -> Unit) -> Unit,
+    private val log: (String) -> Unit = {},
+) {
+    @Serializable
+    private data class Index(
+        val accounts: List<Account> = emptyList(),
+        val currentId: String? = null,
+        /** Accounts removed whose folders may not all be deleted yet. */
+        val removing: List<String> = emptyList(),
+    )
+
+    private val file = File(root, "accounts.json")
+    private var index = readIndex()
+
+    init {
+        // Deleting a removed account's folder goes on in the background, so
+        // ending the app can cut it short. What's left is deleted now, and an
+        // account stays listed until a launch finds its folder gone.
+        val left = index.removing.filter { data(it).folder.exists() }
+        if (left != index.removing) {
+            index = index.copy(removing = left)
+            write()
+        }
+        if (left.isNotEmpty()) inBackground { left.forEach { data(it).removeFolder() } }
+    }
+
+    private fun readIndex(): Index = try {
+        json.decodeFromString(Index.serializer(), file.readText())
+    } catch (_: IOException) {
+        Index()
+    } catch (error: IllegalArgumentException) {
+        log("couldn't read the accounts: ${describe(error)}")
+        Index()
+    }
+
+    val accounts: List<Account> get() = index.accounts
+
+    val current: Account? get() = index.accounts.firstOrNull { it.id == index.currentId }
+
+    operator fun get(id: String): Account? = index.accounts.firstOrNull { it.id == id }
+
+    fun data(id: String) = AccountData(root, id)
+
+    /**
+     * The account a sign-in to a user on a server is, so signing in again
+     * reuses its database.
+     */
+    fun match(server: String, userId: Long, instanceId: String): AccountMatch = match(index.accounts, server, userId, instanceId)
+
+    /** Saves account, and whether that reached the disk. */
+    fun save(account: Account, makeCurrent: Boolean = true): Boolean {
+        val known = index.accounts.any { it.id == account.id }
+        index = index.copy(
+            accounts = if (known) index.accounts.map { if (it.id == account.id) account else it } else index.accounts + account,
+            currentId = if (makeCurrent) account.id else index.currentId,
+        )
+        return write()
+    }
+
+    /**
+     * Saves the account a sign-in opened as the current one, in place of
+     * replacing when it's set, in one write, then deletes everything kept for
+     * replacing. If the write fails, nothing changes, in memory or on disk,
+     * and it returns false.
+     */
+    fun save(account: Account, replacing: Account?): Boolean {
+        val before = index
+        index = index.copy(
+            accounts = index.accounts.filter { it.id != replacing?.id },
+            removing = index.removing + listOfNotNull(replacing?.id),
+        )
+        if (!save(account)) {
+            index = before
+            return false
+        }
+        if (replacing == null) return true
+        // The index no longer lists it, so nothing opens its folder again,
+        // and deleting what may be thousands of covers needn't hold up the
+        // account opening in its place.
+        val removed = data(replacing.id)
+        removed.removeCredentialAndSettings(credentials, settings)
+        inBackground { removed.removeFolder() }
+        return true
+    }
+
+    /** Stops using the current account, keeping its data for signing in again. */
+    fun leaveCurrent() {
+        index = index.copy(currentId = null)
+        write()
+    }
+
+    private fun write(): Boolean = try {
+        root.mkdirs()
+        val next = File(root, "accounts.json.new")
+        next.writeText(json.encodeToString(Index.serializer(), index))
+        Files.move(next.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+        true
+    } catch (error: IOException) {
+        log("couldn't save the accounts: ${describe(error)}")
+        false
+    }
+
+    companion object {
+        private val json = Json { ignoreUnknownKeys = true }
+
+        /**
+         * The account for a user on a server: the one with the same address
+         * and user id, unless it was made on another instance of the server.
+         */
+        fun match(accounts: List<Account>, server: String, userId: Long, instanceId: String): AccountMatch {
+            val candidates = accounts.filter { it.server == server && it.userId == userId }
+            // The account for this very instance wins over one it replaced.
+            val known = candidates.firstOrNull { it.instanceId == instanceId } ?: candidates.firstOrNull() ?: return AccountMatch.New
+            return if (known.instanceId == instanceId) AccountMatch.Same(known) else AccountMatch.Replaced(known)
+        }
+    }
+}
+
+/**
+ * Which account takes over when one's sign-in ends, by the user signing out
+ * or by the server ending it, so the user's other libraries stay in reach,
+ * and which the sign-in screen offers instead of signing in.
+ */
+object AccountSwitching {
+    /**
+     * The accounts signed in on this device, other than except, in order: not
+     * signed out, with their credential still kept.
+     */
+    fun signedIn(accounts: List<Account>, except: String?, hasCredential: (String) -> Boolean): List<Account> =
+        accounts.filter { !it.signedOut && it.id != except && hasCredential(it.id) }
+
+    /** The account to open after ended's sign-in ends, or null for none. */
+    fun next(after: String, accounts: List<Account>, hasCredential: (String) -> Boolean): Account? =
+        signedIn(accounts, after, hasCredential).firstOrNull()
+}

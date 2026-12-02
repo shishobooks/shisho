@@ -490,18 +490,74 @@ jobs:
           changed=$(scripts/app-changes.sh "origin/$BASE_REF")
           echo "changed=$changed" >> "$GITHUB_OUTPUT"
 
-  # The Shisho app's checks: the generated API types' decode tests on both
-  # platforms, the iOS unit tests and build, and the Maestro flows against a
-  # seeded server.
+  # The Android app's tests and lint, and the Maestro flows it has the
+  # features for, against a seeded server. They run here on every pull
+  # request: Linux runners start an emulator in a minute, so they need no
+  # signoff. The unit tests and flows get a runner each, as iOS's do.
   app-android:
-    name: Android API types
+    name: Android tests
     needs: app-changes
     if: needs.app-changes.outputs.changed == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
       - uses: jdx/mise-action@v5
+      - uses: ./.github/actions/setup-android
       - run: mise android:test
+
+  app-android-flows:
+    name: Android flows
+    needs: app-changes
+    if: needs.app-changes.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v5
+      - uses: ./.github/actions/setup-android
+      - name: Let the emulator use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Install the emulator
+        run: |
+          image=$(go run ./tools/appharness emulator -image)
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install emulator platform-tools "$image" > /dev/null
+      # Keyed by the harness's own cache key, as in ios.yml.
+      - name: Name the harness's fixtures
+        id: fixture-key
+        run: |
+          key=$(go run ./tools/appharness fixtures -key)
+          test -n "$key"
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+      - name: Restore the harness's fixtures
+        id: fixtures
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/shisho-appharness/fixtures
+          key: appharness-fixtures-${{ steps.fixture-key.outputs.key }}
+      - name: Install ffmpeg
+        if: steps.fixtures.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -q -y --no-install-recommends ffmpeg
+      # Well inside the job's limit, so a hang still leaves time to upload
+      # the harness output below.
+      - name: Run the Maestro flows
+        timeout-minutes: 35
+        run: mise android:harness -- -out "$RUNNER_TEMP/harness"
+      - name: Keep the harness output
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-harness-output
+          path: ${{ runner.temp }}/harness
+          if-no-files-found: ignore
+          retention-days: 7
+          # Maestro writes its log and screenshots under .maestro.
+          include-hidden-files: true
 
   # The iOS unit tests and flows, on GitHub's runners only when the pull
   # request doesn't pass them by signoff (app-changes above).
@@ -528,6 +584,7 @@ jobs:
       - koreader-harness
       - app-changes
       - app-android
+      - app-android-flows
       - app-ios
     if: always()
     runs-on: ubuntu-latest

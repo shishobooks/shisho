@@ -1,0 +1,4 @@
+<!-- What shows before the app draws (Theme.kt has every color). -->
+<resources>
+    <color name="background">#FFFFFF</color>
+</resources>

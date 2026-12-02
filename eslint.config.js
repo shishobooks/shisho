@@ -445,7 +445,13 @@ export default tseslint.config(
     },
   },
   {
-    files: ["*.js", "eslint-rules/*.js", "mobile/ios/scripts/*.mjs"],
+    files: [
+      "*.js",
+      "eslint-rules/*.js",
+      "mobile/ios/scripts/*.mjs",
+      "mobile/android/scripts/*.mjs",
+      "mobile/scripts/*.mjs",
+    ],
     ignores: ["app/**", "website/**"],
     languageOptions: {
       globals: globals.node,

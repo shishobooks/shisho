@@ -27,7 +27,7 @@ Guidance for coding agents (Claude Code, Codex, Pi, etc.) working in this reposi
 | `tools/gotestsplit/AGENTS.md` | Timing-aware Go test sharding |
 | `tools/koreaderharness/AGENTS.md` | Headless KOReader for QA of KOReader sync |
 | `koreader-plugin/AGENTS.md` | The KOReader plugin: Lua modules, Lua unit tests, protocol |
-| `mobile/AGENTS.md` | The Shisho app: the iOS project, generated Swift and Kotlin API types, Maestro harness |
+| `mobile/AGENTS.md` | The Shisho app: the iOS and Android projects, generated Swift and Kotlin API types, Maestro harness |
 
 Repo-wide topic docs:
 
