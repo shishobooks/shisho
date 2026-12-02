@@ -30,7 +30,7 @@ const (
 	// defaultFeedLimit is the page size when the app names none.
 	defaultFeedLimit = 500
 	// feedBudget is how long a page may take, building its documents and
-	// then reading its CBZs' archives for their pages, before it ends
+	// then reading its Files (CBZs' pages, positions' CFIs), before it ends
 	// early, well inside the app's 30-second request timeout. Opening every
 	// CBZ of a large comics Library on a slow disk can take longer, and a
 	// page that always timed out would never move the sync on.
@@ -211,7 +211,7 @@ func (h *handler) changes(c echo.Context) error {
 	}
 
 	var resp FeedResponse
-	pages := newPageLists(h.cbzOpener(), query.WithoutPages)
+	reads := newFileReads(h.cbzOpener(), query.WithoutPages)
 	err = h.feed.Read(ctx, func(ctx context.Context, tx bun.Tx) error {
 		access, err := h.feed.Access(ctx, tx, user)
 		if err != nil {
@@ -237,7 +237,7 @@ func (h *handler) changes(c echo.Context) error {
 		if err != nil {
 			return err
 		}
-		entries, built, err := h.buildWithin(ctx, tx, user, page.Entries, pages)
+		entries, built, err := h.buildWithin(ctx, tx, user, page.Entries, reads)
 		if err != nil {
 			return err
 		}
@@ -269,13 +269,13 @@ func (h *handler) changes(c echo.Context) error {
 	if err != nil {
 		return err
 	}
-	// The CBZs' archives are read now the database is free for other
-	// requests. Reading that outlasts the page's budget ends the page at
-	// the last Book it finished.
+	// Files are read now the database is free for other requests. Reading
+	// that outlasts the page's budget ends the page at the last entry it
+	// finished.
 	// The budget starts now, so time spent waiting for the connection
 	// doesn't shrink the page.
 	budget, _ := h.pageBudget()
-	whole, err := pages.fill(ctx, resp.Entries, time.Now().Add(budget))
+	whole, err := reads.fill(ctx, resp.Entries, time.Now().Add(budget))
 	if err != nil {
 		return err
 	}
@@ -367,7 +367,7 @@ func (h *handler) pageBudget() (time.Duration, int) {
 // buildWithin builds the documents of entries a chunk at a time, stopping
 // after the chunk that runs past the budget. It returns how many entries it
 // built, always at least the first chunk, so every page moves the cursor.
-func (h *handler) buildWithin(ctx context.Context, tx bun.IDB, user *models.User, entries []*changefeed.Entry, pages *pageLists) ([]FeedEntry, int, error) {
+func (h *handler) buildWithin(ctx context.Context, tx bun.IDB, user *models.User, entries []*changefeed.Entry, reads *fileReads) ([]FeedEntry, int, error) {
 	budget, chunk := h.pageBudget()
 	start := time.Now()
 	out := make([]FeedEntry, 0, len(entries))
@@ -375,7 +375,7 @@ func (h *handler) buildWithin(ctx context.Context, tx bun.IDB, user *models.User
 		if i > 0 && time.Since(start) > budget {
 			return out, i, nil
 		}
-		part, err := buildEntries(ctx, tx, user, entries[i:min(i+chunk, len(entries))], pages)
+		part, err := buildEntries(ctx, tx, user, entries[i:min(i+chunk, len(entries))], reads)
 		if err != nil {
 			return nil, 0, err
 		}

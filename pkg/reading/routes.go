@@ -8,7 +8,8 @@ import (
 // RegisterRoutes registers the reading routes on a group the server has
 // already configured with authentication and Books Read. Reading data is
 // the caller's own, so every route acts only on the signed-in user's
-// records and needs no further permission; each that names a Book or File
+// records, or on a File's text lengths that the readers measure progress
+// by, and needs no further permission; each that names a Book or File
 // checks its library access, except that a user's own Read-throughs can be
 // edited, ended, and deleted after their Book is gone or out of reach. Every
 // write is a POST, PATCH, PUT, or DELETE, which Demo Mode rejects.
@@ -46,6 +47,7 @@ func RegisterRoutes(g *echo.Group, db *bun.DB) {
 	g.DELETE("/sessions/:id", h.deleteSession)
 	g.POST("/read-throughs/:id/undo-finish", h.undoFinish)
 	g.GET("/files/:id/position", h.retrievePosition)
+	g.GET("/files/:id/text-lengths", h.retrieveTextLengths)
 	g.POST("/files/:id/position", h.updatePosition)
 	g.DELETE("/files/:id/position", h.clearPosition)
 }

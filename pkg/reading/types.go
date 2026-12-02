@@ -183,6 +183,15 @@ type FilePositionResponse struct {
 	Position *models.ReadingPosition `json:"position" tstype:"ReadingPosition | null,required"`
 }
 
+// FileTextLengthsResponse is how much text each content document of an EPUB
+// or KePub File holds, in code points, by its path in the archive, or null
+// for a File whose text the server can't count. The web reader measures how
+// far through the book it is by these, as the server and the Shisho app do,
+// rather than by each document's size in the archive, which counts markup.
+type FileTextLengthsResponse struct {
+	Lengths map[string]int `json:"lengths" tstype:"{ [path: string]: number } | null,required"`
+}
+
 // ListReadingHistoryQuery pages through the signed-in user's Read-throughs
 // for all time. Outcome keeps only Read-throughs with that outcome, and
 // Removed only those whose Book was deleted.

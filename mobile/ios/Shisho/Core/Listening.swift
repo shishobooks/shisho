@@ -140,7 +140,10 @@ struct ServerPlace: Equatable, Sendable {
     /// in the Device, and a place dismissed stays dismissed.
     func isSameMove(as other: ServerPlace?) -> Bool {
         guard let other else { return false }
-        return seconds == other.seconds && occurredAt == other.occurredAt && source == other.source && cfi == other.cfi
+        // An older server sent a KOReader or Kobo place without the CFI it
+        // now gives it.
+        let sameCFI = cfi == other.cfi || cfi == nil || other.cfi == nil
+        return seconds == other.seconds && occurredAt == other.occurredAt && source == other.source && sameCFI
             && page == other.page && percentage == other.percentage
     }
 }
@@ -225,16 +228,24 @@ enum PlaceRules {
         return cfi.map(EbookStart.cfi) ?? .fraction(percentage)
     }
 
-    /// Ebook places this close are the same place: one page laid out on
-    /// two screens has two CFIs.
+    /// Ebook places this close are the same place, when either has no CFI
+    /// to compare.
     static let ebookSameWithin = 0.005
 
     /// pages are each place's page in a Page-based File: two pages are
-    /// the same place only when they're the same page.
+    /// the same place only when they're the same page. Two places in a
+    /// Reflowable File are the same when one is on the other's page, as a
+    /// reader saves its page as a range: going there wouldn't move the
+    /// reader. Readers measure how far through a book they are each in
+    /// their own way (KOReader counts its pages), so percentages are only
+    /// the last resort, for a place without a CFI.
     static func ebookPlacesDiffer(_ a: (cfi: String?, percentage: Double), _ b: (cfi: String?, percentage: Double),
                                   pages: (Int?, Int?) = (nil, nil)) -> Bool {
         if let first = pages.0, let second = pages.1 { return first != second }
         if let cfi = a.cfi, cfi == b.cfi { return false }
+        if let first = a.cfi.flatMap(CFISpan.init), let second = b.cfi.flatMap(CFISpan.init) {
+            return !first.overlaps(second)
+        }
         return abs(a.percentage - b.percentage) >= ebookSameWithin
     }
 
@@ -269,13 +280,35 @@ enum PlaceRules {
     }
 
     /// The same for an ebook, where the reader is at a CFI, or at page in a
-    /// Page-based File.
-    static func offerWhileReading(server: ServerPlace?, at place: (cfi: String?, percentage: Double), page: Int? = nil, known: Date?,
-                                  ownDeviceID: String) -> ServerPlace? {
+    /// Page-based File. sentTo is the place the reader was sent to, opening
+    /// the book or from the offer, while they haven't moved from it: the
+    /// screen can land a few lines past it, as a scrolled book does, and
+    /// this device's own place, come back from a device that went there,
+    /// would otherwise be offered back.
+    static func offerWhileReading(server: ServerPlace?, at place: (cfi: String?, percentage: Double), page: Int? = nil,
+                                  sentTo: String? = nil, known: Date?, ownDeviceID: String) -> ServerPlace? {
         guard let server, server.deviceID != ownDeviceID, server.occurredAt > (known ?? .distantPast),
-              ebookPlacesDiffer((server.cfi, server.percentage), place, pages: (server.page, page))
+              ebookPlacesDiffer((server.cfi, server.percentage), place, pages: (server.page, page)),
+              !overlap(server.cfi, sentTo)
         else { return nil }
         return server
+    }
+
+    /// Whether two CFIs share some of the book: a point on a page, or two
+    /// pages that overlap. False when either isn't a CFI.
+    private static func overlap(_ a: String?, _ b: String?) -> Bool {
+        guard let first = a.flatMap(CFISpan.init), let second = b.flatMap(CFISpan.init) else { return false }
+        return first.overlaps(second)
+    }
+
+    /// The place to save for page, a reader's page as a range CFI, after a
+    /// jump to another device's place target: target itself while the page
+    /// holds it. Saved as the page, the place would go back to the other
+    /// device as the top of this page, a little before its own, and the
+    /// readers would move each other back a little at each handoff. Nil
+    /// once the page doesn't hold it, as after a turn.
+    static func arrived(at page: String?, goingTo target: String) -> String? {
+        overlap(page, target) ? target : nil
     }
 }
 

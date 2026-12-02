@@ -16,6 +16,7 @@ import {
   type BookReadingResponse,
   type BulkReadingResponse,
   type FilePositionResponse,
+  type FileTextLengthsResponse,
   type ListReadingHistoryQuery,
   type ListReadingHistoryResponse,
   type ListReadingStatsFinishedQuery,
@@ -50,6 +51,7 @@ import { QueryKey as SettingsQueryKey } from "./settings";
 export enum QueryKey {
   BookReading = "BookReading",
   FilePosition = "FilePosition",
+  FileTextLengths = "FileTextLengths",
   ReadingHistory = "ReadingHistory",
   ReadingStats = "ReadingStats",
 }
@@ -632,6 +634,30 @@ export const useFilePosition = (
       API.request(
         "GET",
         `/reading/files/${fileId}/position`,
+        null,
+        null,
+        signal,
+      ),
+  });
+};
+
+// How much text each content document of an EPUB holds, which the reader
+// measures how far through the book it is by (measureByText).
+export const useFileTextLengths = (
+  fileId?: number,
+  options: Omit<
+    UseQueryOptions<FileTextLengthsResponse, ShishoAPIError>,
+    "queryKey" | "queryFn"
+  > = {},
+) => {
+  return useQuery<FileTextLengthsResponse, ShishoAPIError>({
+    ...options,
+    enabled: useRequires("books:read", options.enabled ?? Boolean(fileId)),
+    queryKey: [QueryKey.FileTextLengths, fileId],
+    queryFn: ({ signal }) =>
+      API.request(
+        "GET",
+        `/reading/files/${fileId}/text-lengths`,
         null,
         null,
         signal,

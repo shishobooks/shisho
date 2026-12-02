@@ -49,8 +49,21 @@ return {
     ["the device's own position and the current place are ignored"] = function()
         assert_eq(Positions.decide(remote{ own = true }, here, { newer = "jump" }), "ignore")
         assert_eq(Positions.decide(remote{ progress = here.progress }, here, { newer = "jump" }), "ignore")
-        assert_eq(Positions.decide(remote{ percentage = 0.1 }, here, { newer = "jump" }), "ignore")
         assert_eq(Positions.decide(nil, here, {}), "ignore")
+    end,
+
+    ["a place on the page showing is where the reader is"] = function()
+        -- Another reader's place, as the Shisho app's page, measured to a
+        -- different percentage but on this page.
+        local showing = { progress = here.progress, percentage = here.percentage, at = here.at, showing = true }
+        assert_eq(Positions.decide(remote{ percentage = 0.13 }, showing, { newer = "jump" }), "ignore")
+        assert_eq(Positions.decide(remote{ percentage = 0.13 }, here, { newer = "jump" }), "jump", "another page")
+    end,
+
+    ["a place elsewhere is offered whatever its percentage"] = function()
+        -- Another reader measures its percentage its own way, so a place off
+        -- this page can come with this device's percentage.
+        assert_eq(Positions.decide(remote{ percentage = here.percentage }, here, { newer = "jump" }), "jump")
     end,
 
     ["of several servers' positions, the newest wins"] = function()

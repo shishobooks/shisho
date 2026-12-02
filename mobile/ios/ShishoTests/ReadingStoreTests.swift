@@ -317,17 +317,67 @@ final class ReadingStoreTests: XCTestCase {
         XCTAssertEqual(try coverProgress(), 0.97)
     }
 
-    /// Two places on the same page, laid out on different screens, aren't
-    /// offered as different.
-    func testNearbyPlacesAreTheSame() {
-        let place = ServerPlace(seconds: 0, occurredAt: now, deviceID: "tablet", source: "shisho_app", cfi: "epubcfi(/6/6!/4/8)",
+    /// A place with no CFI to compare, as one from a copy a user linked, is
+    /// the same as one this close by percentage.
+    func testNearbyPercentagesAreTheSame() {
+        let place = ServerPlace(seconds: 0, occurredAt: now, deviceID: "tablet", source: "shisho_app", cfi: nil,
                                 percentage: 0.2015)
         XCTAssertNil(PlaceRules.offerWhileReading(server: place, at: (cfi: "epubcfi(/6/6!/4/2)", percentage: 0.2), known: nil,
                                                   ownDeviceID: "me"))
-        let far = ServerPlace(seconds: 0, occurredAt: now, deviceID: "tablet", source: "shisho_app", cfi: "epubcfi(/6/14!/4/2)",
+        let far = ServerPlace(seconds: 0, occurredAt: now, deviceID: "tablet", source: "shisho_app", cfi: nil,
                               percentage: 0.6)
         XCTAssertEqual(PlaceRules.offerWhileReading(server: far, at: (cfi: "epubcfi(/6/6!/4/2)", percentage: 0.2), known: nil,
                                                     ownDeviceID: "me"), far)
+    }
+
+    /// Two places with CFIs are compared by where they are, whatever each
+    /// reader measures their percentages as: off the page showing is
+    /// somewhere else, even at the same percentage.
+    func testPlacesWithCFIsAreComparedByWhereTheyAre() {
+        let elsewhere = ServerPlace(seconds: 0, occurredAt: now, deviceID: "kobo", source: "koreader",
+                                    cfi: "epubcfi(/6/6!/4/40/1:0)", percentage: 0.2)
+        XCTAssertEqual(PlaceRules.offerWhileReading(server: elsewhere, at: (cfi: "epubcfi(/6/6!/4,/2/1:0,/8/1:0)", percentage: 0.2),
+                                                    known: nil, ownDeviceID: "me"), elsewhere)
+    }
+
+    /// A place on the page the reader is showing is where the reader is,
+    /// however differently another reader measures how far through the book
+    /// it is: KOReader's place comes as a point, and this reader's as its
+    /// page.
+    func testAPlaceOnThePageShowingIsTheSame() {
+        let page = (cfi: "epubcfi(/6/22!/4/2,/308/6/1:13,/322/1:127)", percentage: 0.2218)
+        let onIt = ServerPlace(seconds: 0, occurredAt: now, deviceID: "kobo", source: "koreader",
+                               cfi: "epubcfi(/6/22!/4/2/314/1:40)", percentage: 0.1938)
+        XCTAssertNil(PlaceRules.offerWhileReading(server: onIt, at: page, known: nil, ownDeviceID: "me"))
+        let pageBefore = ServerPlace(seconds: 0, occurredAt: now, deviceID: "kobo", source: "koreader",
+                                     cfi: "epubcfi(/6/22!/4/2/300/1:0)", percentage: 0.1917)
+        XCTAssertEqual(PlaceRules.offerWhileReading(server: pageBefore, at: page, known: nil, ownDeviceID: "me"), pageBefore)
+    }
+
+    /// A place where the reader was sent, opening the book or from the
+    /// offer, is where the reader is until they move, even when the screen
+    /// landed a few lines past it, as a scrolled book can: this device's
+    /// own place, come back from another device that went there, isn't
+    /// offered back.
+    func testThePlaceTheReaderWasSentToIsTheSame() {
+        let screen = (cfi: "epubcfi(/6/10!/4,/18/1:300,/26/1:75)", percentage: 0.419)
+        let back = ServerPlace(seconds: 0, occurredAt: now, deviceID: "kobo", source: "koreader",
+                               cfi: "epubcfi(/6/10!/4/18/1:142)", percentage: 0.4367)
+        XCTAssertNil(PlaceRules.offerWhileReading(server: back, at: screen, sentTo: "epubcfi(/6/10!/4,/18/1:142,/24/1:75)",
+                                                  known: nil, ownDeviceID: "me"))
+        XCTAssertEqual(PlaceRules.offerWhileReading(server: back, at: screen, known: nil, ownDeviceID: "me"), back,
+                       "once the reader moves, it's another place")
+    }
+
+    /// Gone to another device's place, the reader saves the page it landed
+    /// on as that place, not as the page's top: saving the top would send
+    /// the other device back a place a little before its own, and each
+    /// handoff would move both readers back.
+    func testALandedPageIsSavedAsThePlaceItWentTo() {
+        let target = "epubcfi(/6/22!/4/2/314/1:40)"
+        XCTAssertEqual(PlaceRules.arrived(at: "epubcfi(/6/22!/4/2,/308/6/1:13,/322/1:127)", goingTo: target), target)
+        XCTAssertNil(PlaceRules.arrived(at: "epubcfi(/6/22!/4/2,/322/1:127,/336/1:20)", goingTo: target), "the page after")
+        XCTAssertNil(PlaceRules.arrived(at: nil, goingTo: target))
     }
 
     // MARK: - Contents

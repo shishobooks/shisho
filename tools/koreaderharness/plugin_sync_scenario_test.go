@@ -14,6 +14,7 @@ import (
 	"github.com/shishobooks/shisho/pkg/koreaderplugin"
 	"github.com/shishobooks/shisho/pkg/models"
 	"github.com/shishobooks/shisho/pkg/reading"
+	"github.com/shishobooks/shisho/pkg/reflowable"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -416,6 +417,48 @@ func TestPluginPushesAndPullsPositions(t *testing.T) {
 	assert.Equal(t, "20", prompted.Progress, "the jump waits for an answer")
 	confirmed := s.run(Args{Command: "plugin-open", File: "comic.cbz", Online: true, Confirm: true})
 	assert.Equal(t, "25", confirmed.Progress)
+}
+
+// Another reader's place on the page KOReader shows is where the reader is,
+// so opening the book doesn't offer it, however differently that reader
+// measures how far through the book it is: the Shisho app saves its page
+// from its own top, which can fall part way down KOReader's page.
+func TestPluginLeavesAPlaceOnThePageShowing(t *testing.T) {
+	s := newScenario(t)
+	s.downloadOPDS("Long Book", "long.epub")
+	epub := s.file(models.FileTypeEPUB)
+	book, err := reflowable.Open(s.ctx, epub.Filepath, false)
+	require.NoError(t, err)
+	s.signInPlugin(time.Now().Add(-time.Hour))
+
+	at := s.run(Args{Command: "plugin-open", File: "long.epub", Page: 20})
+	top, err := book.FromXPointer(at.Progress)
+	require.NoError(t, err)
+	appAt := func(chars int, percentage float64) {
+		t.Helper()
+		// Newer than KOReader's place, by the second its times count in.
+		time.Sleep(1100 * time.Millisecond)
+		place := top
+		place.Offset += chars
+		cfi := book.CFI(place)
+		_, err := s.reading.UpdatePosition(s.ctx, reading.PositionUpdate{
+			UserID: s.user.ID, FileID: epub.ID, Source: models.ReadingSourceShishoApp,
+			Locator: models.ReadingLocator{CFI: &cfi}, Percentage: percentage,
+		})
+		require.NoError(t, err)
+	}
+
+	// A line down the page, and two points further through the book by the
+	// app's measure.
+	appAt(40, 0.5)
+	opened := s.run(Args{Command: "plugin-open", File: "long.epub", Online: true})
+	assert.Empty(t, opened.Prompted)
+	assert.Equal(t, at.Progress, opened.Progress)
+
+	// Pages on, it's offered.
+	appAt(5000, 0.52)
+	later := s.run(Args{Command: "plugin-open", File: "long.epub", Online: true})
+	assert.Contains(t, later.Prompted, "Go to 52%", "shown: %v", later.Shown)
 }
 
 // containerLabel is how the plugin's menu names the scenario's server: its

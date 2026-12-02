@@ -1471,6 +1471,17 @@ function Shisho:currentPlace()
     }
 end
 
+-- showing is whether progress, a pulled XPointer, is on the page showing.
+-- A page-based document's progress is its page, which Positions.decide compares
+-- as it is.
+function Shisho:showing(progress)
+    local document = self.ui and self.ui.document
+    if type(progress) ~= "string" or not document or document.info.has_pages then return false end
+    -- crengine finds no page for an XPointer that's not in this copy.
+    local ok, shown = pcall(document.isXPointerInCurrentPage, document, progress)
+    return ok and shown == true
+end
+
 -- recordPosition journals the open book's place, timed by the last page
 -- turn, for every signed-in server.
 function Shisho:recordPosition(flush)
@@ -1531,6 +1542,7 @@ function Shisho:pullOpenBook(interactive, defer)
     self.state:flush()
     local remote = Positions.newest(candidates)
     here.at = Positions.localInstant(self.journal:lastPositionAt(document), self.last_page_turn)
+    here.showing = remote ~= nil and self:showing(remote.progress)
     -- A check on waking or opening weighs the other place against where the
     -- reader was as it began, and pages turned since make it ask, not jump.
     if not interactive and self.check_turns ~= nil then

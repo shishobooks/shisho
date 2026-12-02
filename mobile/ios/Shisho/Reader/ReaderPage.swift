@@ -216,6 +216,8 @@ struct PageMessage: Decodable, Sendable {
     var toc: [TocItem]?
     var rtl: Bool?
     var fixedLayout: Bool?
+    /// Each section's text, as the page that opened the book counted it.
+    var lengths: [String: Int]?
     var contents: [ContentsEntry]?
     var active: Bool?
     var paragraphs: [String]?

@@ -77,13 +77,15 @@ A status chosen in the [Shisho app](./shisho-app.md#your-reading-record) while i
 
 Your place carries between the Shisho reader, KOReader, and a Kobo in every direction:
 
-- **EPUB and KePub books** carry the exact spot between the Shisho reader and the Shisho app, and between the Shisho reader and KOReader, whether KOReader holds the book as an EPUB or as a KePub. The Shisho app opens a place KOReader saved at its percentage. A book you read in KOReader opens in the Shisho reader where KOReader left off, and KOReader offers to jump to where you stopped in the Shisho reader.
-- **On a Kobo**, places are estimates within the chapter. The Kobo opens at the sentence nearest where you were, usually within a page or two, and the Shisho reader and KOReader open at or near the sentence the Kobo was on. This needs the Kobo to hold the book as a KePub.
+- **EPUB and KePub books** carry the exact spot between the Shisho reader, the Shisho app, and KOReader, whether KOReader holds the book as an EPUB or as a KePub. A book you read in KOReader opens in the Shisho reader and the Shisho app where KOReader left off, and KOReader offers to jump to where you stopped in either of them.
+- **On a Kobo**, places are estimates within the chapter. The Kobo opens at the sentence nearest where you were, usually within a page or two, and the Shisho reader, the Shisho app, and KOReader open at or near the sentence the Kobo was on. This needs the Kobo to hold the book as a KePub.
 - **Comics and PDFs** carry the page.
 - **MOBI and AZW3 books** don't carry between the Shisho reader and KOReader: KOReader shows no progress for a place the Shisho reader saved.
 - **A KOReader copy you [linked](./koreader.md#books-shisho-doesnt-recognize)** carries only its percentage, since its file isn't the one in your library: the Shisho reader and your other devices open the book at that percentage.
 
 When the exact spot can't be found, such as a place saved before the file was replaced with another edition, the book opens nearby: in the same chapter when the chapter is still there, and at the same percentage of the book when it isn't.
+
+The Shisho reader and the Shisho app measure how far through an EPUB you are by its text, so they agree on the percentage at the same spot, give or take the page on screen. KOReader and a Kobo count their own pages, which can put them a point or two away from Shisho's at the same spot.
 
 If you switch between KOReader and another device, such as the Shisho app, set the KOReader plugin's **Turn Wi-Fi on to sync** to **When going to sleep and waking**. KOReader then sends your place each time the e-reader sleeps and checks for a newer one each time it wakes or you open a book, at some cost in battery. [Your Place](./koreader.md#your-place) covers what it does.
 

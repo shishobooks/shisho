@@ -114,6 +114,8 @@ func (d *Documents) Source(ctx context.Context, user *models.User, position *mod
 		return removedDeviceName, removedDeviceID, nil
 	case position.Source == models.ReadingSourceKobo:
 		return removedKoboName, removedKoboID, nil
+	case position.Source == models.ReadingSourceShishoApp:
+		return removedAppName, removedAppID, nil
 	default:
 		return webReaderDeviceName, webReaderDeviceID, nil
 	}

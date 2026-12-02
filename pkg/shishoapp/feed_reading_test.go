@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shishobooks/shisho/internal/testgen"
+	"github.com/shishobooks/shisho/pkg/reflowable"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -144,6 +146,46 @@ func TestFeed_PositionCarriesItsDevicesName(t *testing.T) {
 	assert.Nil(t, deleted.Entries[0].ReadingPosition.DeviceID)
 	assert.Nil(t, deleted.Entries[0].ReadingPosition.DeviceName)
 	assert.Equal(t, "kobo", deleted.Entries[0].ReadingPosition.Source)
+}
+
+// A position KOReader or a Kobo wrote comes as a CFI in the File's own
+// copy, so the app opens where that reader left off rather than at its
+// percentage, which the app's reader measures differently. The place is the
+// start of "Beta" in the handoff EPUB, as foliate and KOReader write it.
+func TestFeed_OtherReadersPositionsComeAsCFIs(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.addLibrary(1, "Books")
+	f.addBook(1, 1, "Dune")
+	f.addBook(2, 1, "Emma")
+	dir := t.TempDir()
+	path := testgen.GenerateHandoffEPUB(t, dir, "dune.epub")
+	f.exec(`INSERT INTO files (id, library_id, book_id, filepath, file_type, filesize_bytes) VALUES (5, 1, 1, ?, 'epub', 1)`, path)
+	f.exec(`INSERT INTO files (id, library_id, book_id, filepath, file_type, filesize_bytes) VALUES (6, 1, 2, ?, 'epub', 1)`,
+		testgen.GenerateHandoffEPUB(t, dir, "emma.epub"))
+	userID := f.addUser()
+	credential := f.signIn()
+
+	xp := "/body/DocFragment[2]/body/div/div/section/p[1]/span[3]/text().0"
+	kepub, err := reflowable.Open(f.ctx, path, true)
+	require.NoError(t, err)
+	place, err := kepub.FromXPointer(xp)
+	require.NoError(t, err)
+	span, err := kepub.KoboSpan(place)
+	require.NoError(t, err)
+	f.exec(`INSERT INTO reading_positions (user_id, file_id, xpointer, locator_file_type, percentage, source, occurred_at)
+		VALUES (?, 5, ?, 'kepub', 0.12, 'koreader', '2026-05-01 10:00:00')`, userID, xp)
+	f.exec(`INSERT INTO reading_positions (user_id, file_id, kobo_span, locator_file_type, percentage, source, occurred_at)
+		VALUES (?, 6, ?, 'kepub', 0.12, 'kobo', '2026-05-01 10:00:00')`, userID, span.String())
+
+	resp := f.changes(credential, 0, 0)
+	for _, fileID := range []int{5, 6} {
+		position := entryOf(resp, "reading_position", fileID).ReadingPosition
+		require.NotNil(t, position)
+		require.NotNil(t, position.CFI, "file %d", fileID)
+		assert.Equal(t, "epubcfi(/6/4!/4/2/4/1:67)", *position.CFI, "file %d", fileID)
+		assert.InDelta(t, 0.12, position.Percentage, 0.0001)
+	}
 }
 
 // A File carries Shisho's chapters, and editing one moves its Book.

@@ -17,6 +17,7 @@ import "../foliate/view.js";
 import { cleanPackage } from "./package.js";
 import { stepPull } from "./pull.js";
 import { bookCSS, bookLayout, recordBookAlignment } from "./styles.js";
+import { measureByText, textLength } from "./textlength.js";
 
 const post = (msg) =>
   window.webkit?.messageHandlers?.bridge?.postMessage(JSON.stringify(msg));
@@ -1569,7 +1570,7 @@ const rangeBlob = (file, start, end) => {
 // An EPUB through zip.js, reading each entry as foliate asks for it, as
 // openRangeEPUB in app/libraries/rangeEpub.ts does. Reads are local, so it
 // needs none of the web's fetching ahead.
-const openEPUB = async (file) => {
+const openEPUB = async (file, known) => {
   const [
     { EPUB },
     { BlobReader, BlobWriter, configure, TextWriter, ZipReader },
@@ -1603,7 +1604,40 @@ const openEPUB = async (file) => {
   const loadBlob = (name, type) =>
     map.get(name)?.getData(new BlobWriter(type)) ?? null;
   const getSize = (name) => map.get(name)?.uncompressedSize ?? 0;
-  return new EPUB({ loadText, loadBlob, getSize }).init();
+  const book = await new EPUB({ loadText, loadBlob, getSize }).init();
+  // How far through the book a place is goes by each section's text, as the
+  // server and the web reader measure it, rather than by its size here
+  // (textlength.js). The page that opens the book first counts it; the app
+  // hands the counts to the pages beside it and to one it opens again.
+  // A fixed-layout book keeps its sizes (measureByText), so it isn't
+  // counted.
+  textLengths =
+    known ??
+    (book.rendition?.layout === "pre-paginated"
+      ? null
+      : await countText(book.sections, loadText));
+  measureByText(book, textLengths);
+  return book;
+};
+
+// Each section's text, counted by the page that opened the book.
+let textLengths = null;
+
+// Counts each section's text a few at a time, so a long book's text isn't
+// all in memory at once. A section that can't be read holds none, as the
+// server counts it.
+const countText = async (sections, loadText) => {
+  const lengths = {};
+  let next = 0;
+  const count = async () => {
+    while (next < sections.length) {
+      const { id } = sections[next++];
+      const text = await loadText(id).catch(() => null);
+      lengths[id] = text == null ? 0 : textLength(text);
+    }
+  };
+  await Promise.all(Array.from({ length: 4 }, count));
+  return lengths;
 };
 
 // A MOBI or AZW3 through foliate's MOBI reader, a record at a time
@@ -1627,9 +1661,11 @@ const open = async ({
   token,
   idle,
   language,
+  lengths,
 }) => {
   const file = localFile(url, size);
-  const book = format === "mobi" ? await openMOBI(file) : await openEPUB(file);
+  const book =
+    format === "mobi" ? await openMOBI(file) : await openEPUB(file, lengths);
   // Shisho's normalized language, for the page's lang and direction: a
   // book's own can be a form foliate can't use, as en_US or English.
   if (language && book.metadata) book.metadata.language = language;
@@ -1647,6 +1683,7 @@ const open = async ({
     rtl: view.book?.dir === "rtl",
     // Paged whatever the layout setting, as foliate lays it out.
     fixedLayout: !!view.isFixedLayout,
+    lengths: format === "mobi" ? null : textLengths,
   });
   if (idle) return;
   let restored = !!start;

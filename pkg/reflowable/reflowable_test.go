@@ -467,3 +467,24 @@ func rawText(b *Book, i, start, end int) []rune {
 	})
 	return out
 }
+
+// Every way a File is delivered holds the same text, so each counts it the
+// same. app/libraries/readerTextLengths.test.ts holds the Shisho app's
+// counter to these.
+func TestTextLengths(t *testing.T) {
+	t.Parallel()
+	want := map[string]map[string]int{
+		"handoff": {
+			"OEBPS/cover.xhtml": 41, "OEBPS/text/one.xhtml": 1083, "OEBPS/text/two.xhtml": 4915,
+			"OEBPS/text/notes.xhtml": 44, "OEBPS/text/three.xhtml": 1977,
+		},
+		"prefixed": {"OEBPS/text/one.xhtml": 167, "OEBPS/text/two.xhtml": 1313},
+	}
+	for name, lengths := range want {
+		for _, books := range fixtureVariants(t, name) {
+			for variant, book := range books {
+				assert.Equal(t, lengths, book.TextLengths(), "%s, %s", name, variant)
+			}
+		}
+	}
+}

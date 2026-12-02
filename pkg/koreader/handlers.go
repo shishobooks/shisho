@@ -23,12 +23,15 @@ const (
 	webReaderDeviceName = "Shisho web reader"
 	webReaderDeviceID   = models.ReadingSourceWebReader
 	// removedDeviceName and removedDeviceID label a position from a KOReader
-	// Device that's since been deleted, and removedKoboName and removedKoboID
-	// one from a deleted Kobo.
+	// Device that's since been deleted, removedKoboName and removedKoboID
+	// one from a deleted Kobo, and removedAppName and removedAppID one from a
+	// deleted Shisho app.
 	removedDeviceName = "KOReader"
 	removedDeviceID   = models.ReadingSourceKOReader
 	removedKoboName   = "Kobo"
 	removedKoboID     = models.ReadingSourceKobo
+	removedAppName    = "Shisho app"
+	removedAppID      = models.ReadingSourceShishoApp
 
 	// FinishedAt is the percentage that counts as the end. KOReader's
 	// continuous view never reports 100%, and the last pages are back matter,

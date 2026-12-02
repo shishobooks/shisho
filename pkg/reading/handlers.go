@@ -796,6 +796,18 @@ func (h *handler) retrievePosition(c echo.Context) error {
 	return errors.WithStack(c.JSON(http.StatusOK, FilePositionResponse{Position: position}))
 }
 
+func (h *handler) retrieveTextLengths(c echo.Context) error {
+	fileID, err := h.requireFile(c)
+	if err != nil {
+		return err
+	}
+	lengths, err := h.readingService.RetrieveTextLengths(c.Request().Context(), fileID)
+	if err != nil {
+		return err
+	}
+	return errors.WithStack(c.JSON(http.StatusOK, FileTextLengthsResponse{Lengths: lengths}))
+}
+
 func (h *handler) updatePosition(c echo.Context) error {
 	user, err := auth.RequireUser(c)
 	if err != nil {

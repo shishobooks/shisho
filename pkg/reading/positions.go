@@ -797,6 +797,32 @@ func (svc *Service) RetrieveWebReaderPosition(ctx context.Context, userID, fileI
 	return position, nil
 }
 
+// RetrieveTextLengths counts the text in each content document of fileID,
+// by its path in the archive, or returns nil for a File that isn't an EPUB
+// or KePub. One that can't be read also gets nil, and its reader measures
+// by the documents' sizes instead, as foliate does by default.
+func (svc *Service) RetrieveTextLengths(ctx context.Context, fileID int) (map[string]int, error) {
+	file := &models.File{}
+	err := svc.db.NewSelect().Model(file).Column("f.file_type", "f.filepath").Where("f.id = ?", fileID).Scan(ctx)
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+	if file.FileType != models.FileTypeEPUB && file.FileType != models.FileTypeKePub {
+		return nil, nil
+	}
+	book, err := reflowable.Open(ctx, file.Filepath, false)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, errors.WithStack(ctxErr)
+	}
+	if err != nil {
+		logger.FromContext(ctx).Warn("text not counted for the web reader", logger.Data{
+			"file_id": fileID, "error": err.Error(),
+		})
+		return nil, nil
+	}
+	return book.TextLengths(), nil
+}
+
 // DeviceUpdatedSince reports whether deviceID sent an update that arrived at
 // or after since.
 func (svc *Service) DeviceUpdatedSince(ctx context.Context, deviceID string, since time.Time) (bool, error) {

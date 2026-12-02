@@ -110,6 +110,11 @@ final class ReaderModel: FoliateSourceDelegate, ReaderSearchEngine, Identifiable
     /// later one from another device is offered.
     @ObservationIgnored private var knownServerAt: Date?
     @ObservationIgnored private var dismissedOffer: ServerPlace?
+    /// The place the reader was sent to, opening the book or from the
+    /// offer, until they move: the page the jump lands on saves it as that
+    /// place when it holds it (PlaceRules.arrived), and another device's
+    /// place there isn't offered (PlaceRules.offerWhileReading).
+    @ObservationIgnored private var arrivingAt: String?
     @ObservationIgnored private var placeWatch: Task<Void, Never>?
     @ObservationIgnored private var fileWatch: Task<Void, Never>?
     /// Shisho's chapters as the contents last showed them.
@@ -291,6 +296,7 @@ final class ReaderModel: FoliateSourceDelegate, ReaderSearchEngine, Identifiable
         // An EPUB with no chapters in Shisho, as when the scan couldn't read
         // its navigation, uses the book's own table of contents.
         chaptersFromShisho = file.usesShishoChapters && !shownChapters.isEmpty
+        if case .cfi(let cfi)? = start { arrivingAt = cfi }
         source.open(at: start, fallback: fallback, chapters: chaptersFromShisho ? shownChapters : nil)
         logMemory("opened")
         watch()
@@ -337,6 +343,7 @@ final class ReaderModel: FoliateSourceDelegate, ReaderSearchEngine, Identifiable
         // Any jump ends a run of the scrubber's adjustments; one of those
         // sets it again after.
         lastAdjustment = nil
+        arrivingAt = nil
         guard source?.isJumping != true, let cfi = location?.cfi else { return }
         unmovedCheck = (history, cfi)
         history.recordJump(from: cfi, group: group)
@@ -355,6 +362,7 @@ final class ReaderModel: FoliateSourceDelegate, ReaderSearchEngine, Identifiable
     func goBack() {
         guard source?.isJumping != true, let cfi = location?.cfi, let target = history.back(from: cfi) else { return }
         lastAdjustment = nil
+        arrivingAt = nil
         unmovedCheck = nil
         source?.jump(to: .cfi(target))
     }
@@ -363,6 +371,7 @@ final class ReaderModel: FoliateSourceDelegate, ReaderSearchEngine, Identifiable
     func goForward() {
         guard source?.isJumping != true, let cfi = location?.cfi, let target = history.forward(from: cfi) else { return }
         lastAdjustment = nil
+        arrivingAt = nil
         unmovedCheck = nil
         source?.jump(to: .cfi(target))
     }
@@ -451,6 +460,7 @@ final class ReaderModel: FoliateSourceDelegate, ReaderSearchEngine, Identifiable
         self.offer = nil
         resolveOffer()
         recordJump()
+        arrivingAt = offer.cfi
         source?.jump(to: offer.cfi.map(ReaderTarget.cfi) ?? .fraction(offer.percentage), fallback: offer.percentage)
     }
 
@@ -588,7 +598,7 @@ final class ReaderModel: FoliateSourceDelegate, ReaderSearchEngine, Identifiable
             return
         }
         let here = (cfi: location?.cfi, percentage: location?.fraction ?? fraction)
-        if let offered = PlaceRules.offerWhileReading(server: place, at: here, known: knownServerAt,
+        if let offered = PlaceRules.offerWhileReading(server: place, at: here, sentTo: arrivingAt, known: knownServerAt,
                                                       ownDeviceID: session.account.deviceID) {
             offer = offered
         }
@@ -632,7 +642,7 @@ final class ReaderModel: FoliateSourceDelegate, ReaderSearchEngine, Identifiable
         nextChapter = location.nextChapter
         noteSection(location)
         fraction = location.fraction ?? fraction
-        tracker.moved(location)
+        tracker.moved(arrival(location))
         if location.atEnd == true, !readToEnd {
             readToEnd = true
             // The pages read the file as they open, so it goes once the
@@ -643,6 +653,22 @@ final class ReaderModel: FoliateSourceDelegate, ReaderSearchEngine, Identifiable
             readToEnd = false
             session.downloads.unfinished(fileID: file.fileID)
         }
+    }
+
+    /// location as the tracker saves it: the page a jump lands on as the
+    /// place the reader was sent to, when it holds it. The reader's own
+    /// first move, even a scroll that keeps the place on the screen, ends
+    /// the arrival, so the place saved is where they've moved to.
+    private func arrival(_ location: PageLocation) -> PageLocation {
+        guard let target = arrivingAt else { return location }
+        guard source?.isJumping == true else {
+            arrivingAt = nil
+            return location
+        }
+        guard let place = PlaceRules.arrived(at: location.cfi, goingTo: target) else { return location }
+        var arrived = location
+        arrived.cfi = place
+        return arrived
     }
 
     func foliateLaidOut(_ location: PageLocation) {
