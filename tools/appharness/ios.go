@@ -326,9 +326,12 @@ func startControl(ctx context.Context, srv *server) (*control, error) {
 	var offlineAt, onlineAt time.Time
 	// A script that throws fails its flow with no message in Maestro's
 	// output, so a failed request says why here.
-	fail := func(w http.ResponseWriter, r *http.Request, err error) {
+	refuse := func(w http.ResponseWriter, r *http.Request, status int, err error) {
 		fmt.Fprintf(logOut(ctx), "appharness: control %s failed: %v\n", r.URL.Path, err)
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		http.Error(w, err.Error(), status)
+	}
+	fail := func(w http.ResponseWriter, r *http.Request, err error) {
+		refuse(w, r, http.StatusInternalServerError, err)
 	}
 	mux := http.NewServeMux()
 	// The app can't reach a stopped server, as it can't in airplane mode.
@@ -360,7 +363,7 @@ func startControl(ctx context.Context, srv *server) (*control, error) {
 	mux.HandleFunc("POST /app-protocols", func(w http.ResponseWriter, r *http.Request) {
 		protocols := r.URL.Query().Get("range")
 		if protocols == "" {
-			http.Error(w, "range must be MIN-MAX, such as 2-2", http.StatusBadRequest)
+			refuse(w, r, http.StatusBadRequest, errors.New("range must be MIN-MAX, such as 2-2"))
 			return
 		}
 		if err := srv.acceptAppProtocols(r.Context(), protocols); err != nil {
@@ -391,7 +394,7 @@ func startControl(ctx context.Context, srv *server) (*control, error) {
 		logStart := freshLogStart
 		mu.Unlock()
 		if logStart < 0 {
-			http.Error(w, "no fresh server was started", http.StatusConflict)
+			refuse(w, r, http.StatusConflict, errors.New("no fresh server was started"))
 			return
 		}
 		count, err := journalRequests(filepath.Join(srv.dir, "server.log"), logStart)
@@ -474,7 +477,7 @@ func startControl(ctx context.Context, srv *server) (*control, error) {
 	mux.HandleFunc("GET /wait", func(w http.ResponseWriter, r *http.Request) {
 		ms, err := strconv.Atoi(r.URL.Query().Get("ms"))
 		if err != nil || ms < 0 || ms > 5000 {
-			http.Error(w, "ms must be 0 to 5000", http.StatusBadRequest)
+			refuse(w, r, http.StatusBadRequest, errors.New("ms must be 0 to 5000"))
 			return
 		}
 		select {
