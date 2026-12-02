@@ -185,7 +185,7 @@ Register identifiers that Shisho can display and validate:
 }
 ```
 
-`id` and `name` are required, and each `id` may appear only once in the list. A manifest with an empty or repeated `id` is rejected: installing it fails as an invalid package, and an installed plugin with one fails to load. `urlTemplate` and validation `pattern` are optional. Use `{value}` as the value placeholder. Metadata can then return `{ "type": "example_books", "value": "EB-123" }`.
+`id` and `name` are required, and each `id` may appear only once in the list; a manifest with an empty or repeated `id` is rejected. `urlTemplate` and validation `pattern` are optional. Use `{value}` as the value placeholder. Metadata can then return `{ "type": "example_books", "value": "EB-123" }`.
 
 ## Configuration Schema
 
@@ -231,7 +231,7 @@ Register identifiers that Shisho can display and validate:
 | `min`, `max` | No | Numeric input limits |
 | `options` | For useful selects | Array of `{ value, label }` string pairs |
 
-At runtime, `shisho.config.get(key)` returns a configured string or `undefined`; `getAll()` returns string values. Parse booleans and numbers in plugin code when needed.
+At runtime every value is a string, so parse booleans and numbers yourself; see [Configuration](./host-api-reference.md#configuration) in the Host API Reference.
 
 ## Input Converter Hook
 
@@ -341,13 +341,7 @@ plugin = {
 
 There is no separate enrich hook. Each result contains candidate metadata directly.
 
-During automatic scans:
-
-1. Shisho uses the result with the highest `confidence`. Results without `confidence` rank below scored ones, and ties keep the order the enricher returned.
-2. A provided `confidence` below the effective threshold skips the enricher for that file. Omitted confidence does not trigger threshold rejection.
-3. Returned fields not declared by the manifest are removed. Disabled declared fields are also removed.
-4. Enrichers run in administrator-defined order. The first enricher to provide a value for a field wins.
-5. File-parsed metadata fills fields that no enricher supplied.
+During automatic scans, Shisho uses each enricher's highest-`confidence` result; unscored results rank below scored ones, and ties keep the order you returned them in. A `confidence` below the effective threshold skips the enricher for that file, while an omitted `confidence` is never rejected by the threshold. Fields the manifest doesn't declare, and declared fields an administrator disabled, are removed. Enrichers run in the administrator's order, the first to supply a field wins, and file-parsed metadata fills the rest.
 
 Interactive identification lists results from every enricher together, highest `confidence` first, with unscored results last. The user reviews candidate fields before applying them.
 
@@ -375,7 +369,7 @@ All properties are optional unless stated by a nested type.
 | `bitrateBps` | `number` | Audio bitrate in bits per second. |
 | `pageCount` | `number` | Page count. |
 | `identifiers` | `ParsedIdentifier[]` | Each entry requires string `type` and `value`. Standard identifier values are canonicalized when stored. |
-| `chapters` | `ParsedChapter[]` | Each chapter requires `title`; positions use `startPage`, `startTimestampMs`, or `href`, with optional nested `children`. `startPage` is zero-based. Shisho drops a chapter with a negative `startPage`, along with its children, when it stores chapters during a scan. |
+| `chapters` | `ParsedChapter[]` | Each chapter requires `title`; positions use `startPage`, `startTimestampMs`, or `href`, with optional nested `children`. `startPage` is zero-based; a scan drops a chapter with a negative `startPage`, along with its children. |
 | `confidence` | `number` | Enricher match score from `0` to `1`. |
 
 Known author roles include `writer`, `penciller`, `inker`, `colorist`, `letterer`, `cover_artist`, `editor`, and `translator`. Omitting a role creates a generic author association.

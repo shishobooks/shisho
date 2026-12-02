@@ -10,11 +10,7 @@ Use this root catalog URL:
 https://your-server/opds/v1/catalog
 ```
 
-Feeds list the books the [Delivery Rules](./supported-formats.md#delivery-rules) deliver something from, and each book offers one download link per file the rules pick, in the file type they send it as. Signed in with your account password, the catalog follows your own default rules; signed in as a [Device](#sign-in-as-a-device), it follows that Device's rules. With the rules untouched, every book offers its EPUB, or its earliest other file type in Shisho's default order, as itself, plus its M4B when it has one. To get CBZs as EPUB or EPUBs as KePub in a reading app, change your default under **Preferences > Delivery Rules**, which also decides the web app's download button, or give the reading app its own Device.
-
-Each download link carries the media type of the file type it sends, the one listed in [Supported Formats](./supported-formats.md), so the reading app knows how to open it, and a title naming that file type and the file's name, or the book's title when the file has no name, such as `EPUB · Illustrated Edition`. Reading apps that label downloads by title use it to tell a book's files apart. A KePub is typed as an EPUB, with a link ending in `.kepub.epub`, because KOReader recognizes downloads by their extension or media type. Downloads are generated with the book's current metadata, as that page describes for each format. The first download of some formats shows no progress or size in the reading app; later downloads of the same book do. [First Downloads](./supported-formats.md#first-downloads) lists those formats.
-
-A download delivered through a [conversion](./supported-formats.md#conversions), such as a KePub made from an EPUB, fails with `500 Internal Server Error` when the conversion fails, for example on a damaged EPUB. It never sends the original file in its place. A file delivered as its own file type still falls back to the original file when Shisho cannot write metadata into it.
+Feeds list the books the [Delivery Rules](./supported-formats.md#delivery-rules) deliver something from, and each book offers one download link per file the rules pick, in the file type they send it as. Signed in with your account password, the catalog follows your own default rules; signed in as a [Device](#sign-in-as-a-device), it follows that Device's rules. To get CBZs as EPUB or EPUBs as KePub in a reading app, change your default under **Preferences > Delivery Rules**, which also decides the web app's download button, or give the reading app its own Device. The first download of some formats shows no progress or size in the reading app; see [First Downloads](./supported-formats.md#first-downloads).
 
 ## Authentication and Access
 
@@ -25,9 +21,9 @@ OPDS uses HTTP Basic Authentication with your Shisho username and one of two pas
 
 Use HTTPS whenever the catalog is reachable outside a trusted local network.
 
-The user's role needs Books Read. Without it, every catalog feed, cover, and download returns `403 Forbidden`, the same rule [Kobo Sync](./kobo-sync.md) and [eReader Browser](./ereader-browser.md) URLs follow.
+The user's role needs Books Read. Without it, every catalog feed, cover, and download returns `403 Forbidden`.
 
-The root catalog lists only libraries the authenticated user can access that have something to download, followed by a **Currently Reading** entry when a book the user is reading or has paused has something to download, then a **To Read** entry when the user's [To Read](./reading-tracking.md#to-read) queue has something to download, then a **Lists** entry when the user owns or has been shared a [list](./lists.md) with something to download. A library's feed leaves out **Series** or **Authors** when none of them has anything to download, so no entry opens to an empty feed. Library feeds, covers, and downloads enforce the same [library access](./users-and-permissions.md), and return `403 Forbidden` for a library the user cannot access. OPDS remembers a successful sign-in with the account password for up to a minute, so a change to the user's role or library access, or deactivating the user, can take that long to reach a connected client. A Device sign-in is checked on every request.
+OPDS remembers a successful sign-in with the account password for up to a minute, so a change to the user's role or library access, or deactivating the user, can take that long to reach a connected client. A Device sign-in is checked on every request.
 
 ### Sign In as a Device
 
@@ -39,30 +35,18 @@ Give each reading app its own Device so it gets its own Delivery Rules and books
 
 Click **Next** in Shisho to wait for the app. The screen switches to **Connected!** on the app's first request. If it never does, **Not working?** opens [Troubleshooting](#troubleshooting).
 
-A new OPDS app Device follows your default Delivery Rules until you change its rules on its page; see [Devices](./users-and-permissions.md#delivery-rules-of-a-device). The Device password is accepted only with its owner's username, in any letter case, and only exactly as shown. A wrong Device password, or another user's, gets the same `401 Unauthorized` as a wrong account password. Only an OPDS app or KOReader Device's password signs in to OPDS; a Kobo, Kindle, or Browser Device's does not.
-
-A Device set to one library shows only that library in the root catalog, with no **Lists** entry, and its **Currently Reading** and **To Read** hold only that library's books. A Device set to a list shows only that list, plus **Currently Reading** and **To Read** holding only the books on that list. A library, list, book, cover, or download the Device doesn't reach returns `404 Not Found`, as one that does not exist would.
+A new OPDS app Device follows your default Delivery Rules until you change its rules on its page; see [Devices](./users-and-permissions.md#delivery-rules-of-a-device). A Device set to one library or list shows only the books it reaches, in every feed.
 
 ## Catalog Structure
 
-After the root catalog, clients follow these routes under `/opds/v1`:
+The root catalog leads to:
 
-| Catalog | Route |
-|---------|-------|
-| Library navigation | `/libraries/{libraryID}` |
-| All books | `/libraries/{libraryID}/all` |
-| Series list | `/libraries/{libraryID}/series` |
-| Books in a series | `/libraries/{libraryID}/series/{seriesID}` |
-| Authors list | `/libraries/{libraryID}/authors` |
-| Books by an author | `/libraries/{libraryID}/authors/{authorName}` |
-| Search | `/libraries/{libraryID}/search?q={query}` |
-| The books the user is [reading](./reading-tracking.md#reading-status), most recently started first, paused ones last | `/currently-reading` |
-| The user's To Read, in queue order | `/to-read` |
-| Lists the user owns or has been shared | `/lists` |
-| Books in a list | `/lists/{listID}` |
-| Search within a list | `/lists/{listID}/search?q={query}` |
+- Each library you can access, with **All Books**, **Series**, **Authors**, and search.
+- **Currently Reading**: the books you're [reading](./reading-tracking.md#reading-status), most recently started first, paused ones last.
+- **To Read**: your [To Read](./reading-tracking.md#to-read) queue, in order.
+- **Lists**: the [lists](./lists.md) you own or that are shared with you, each with its own search.
 
-There are no separate genre, tag, or recently added routes. A list can hold books from several libraries; its feed shows only the books in libraries the user can access. The lists feed leaves out a list with nothing the sign-in's Delivery Rules deliver from those libraries, and a list the user neither owns nor has been shared returns `404 Not Found`.
+An entry with nothing to download is left out. There are no genre, tag, or recently added feeds.
 
 ## Search and Sort
 
@@ -78,7 +62,7 @@ Shisho includes tested compatibility behavior for KOReader. Other OPDS 1.2 clien
 
 Add a **KOReader** Device and follow the [KOReader](./koreader.md) page, which covers the catalog and syncing your reading position.
 
-KOReader can't play audiobooks, so a [KOReader Device](./users-and-permissions.md#device-types) never receives them. Signed in with your account password or an OPDS app Device's password instead, KOReader gets the M4B files the rules deliver and lists those books with nothing to download.
+KOReader can't play audiobooks, so a [KOReader Device](./users-and-permissions.md#device-types) never receives them. Signed in with your account password or an OPDS app Device's password instead, KOReader lists audiobooks with nothing to download.
 
 ## Troubleshooting
 
@@ -96,7 +80,7 @@ KOReader can't play audiobooks, so a [KOReader Device](./users-and-permissions.m
 
 **Symptom:** A library or expected book is absent from the catalog.
 
-**Likely cause:** The account lacks library access, the [Delivery Rules](./supported-formats.md#delivery-rules) the catalog follows have no rule for the book's main file types, a Device's **Which books** setting leaves the book out, the file is a supplement, or the book is an audiobook and the reading app signs in as a [KOReader Device](#koreader). A file can also be absent while its book is listed: only the files of the first rule that fits the book are offered.
+**Likely cause:** The account lacks library access, the [Delivery Rules](./supported-formats.md#delivery-rules) the catalog follows have no rule for the book's main file types, a Device's **Which books** setting leaves the book out, the file is a supplement, or the book is an audiobook and the reading app signs in as a [KOReader Device](#koreader). A file can also be absent while its book is listed, when the rules deliver another of the book's file types.
 
 **Verify:** Check the user's library access. Signed in with the account password, compare the book's main-file types with the rules under **Preferences > Delivery Rules**; signed in as a Device, check **Delivery Rules** and **Which books** under **Advanced** on the Device's page.
 

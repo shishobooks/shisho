@@ -14,7 +14,7 @@ The complete TypeScript contract is in [`host-api.d.ts`](https://github.com/shis
 | `ffmpeg` | `ffmpegAccess` |
 | `shell` | `shellAccess` with the command in `commands` |
 
-The installation dialog shows capabilities supplied by the repository publisher. Shisho does not verify that this preview matches the downloaded plugin manifest, so administrators must still trust the publisher and review the plugin source. Plugin authors should declare only what the plugin needs in both places.
+Declare only what the plugin needs. Administrators review the capabilities in your repository index before installing, and Shisho does not check them against the manifest, so keep both identical; see [Publish Capabilities Per Version](./publishing.md#publish-capabilities-per-version).
 
 ## Persistent Data Directory
 
@@ -212,14 +212,7 @@ An enricher's scoped target access covers exactly that file, not siblings. Decla
 
 ### File Modes
 
-When `writeFile` or `writeTextFile` creates a new file, the mode depends on where it is:
-
-| Path | Mode requested |
-|------|----------------|
-| Plugin artifact directory, `shisho.dataDir`, or `shisho.fs.tempDir()` | `0600` (owner only) |
-| Any other permitted path, such as an input converter's `targetDir`, or a path allowed by `fileAccess: readwrite` | `0644` (readable by other users) |
-
-Files in the plugin's own directories stay private to the account running Shisho. Files written anywhere else, such as converted books, can be read by other users and tools on the host, like the rest of the files Shisho creates. The umask still applies, so a stricter umask gives stricter modes. Overwriting an existing file keeps its current mode. The mode cannot be chosen per write. This rule covers `writeFile` and `writeTextFile` only: `shisho.archive.extractZip` gives each extracted file the permission bits stored in its ZIP entry plus owner read and write, dropping any setuid, setgid, or sticky bit, and `shisho.archive.createZip` creates the archive like `os.Create` (`0666` before the umask, so `0644` under the usual `022`).
+A new file created by `writeFile` or `writeTextFile` is owner-only (`0600`) in the plugin artifact directory, `shisho.dataDir`, and `shisho.fs.tempDir()`. Anywhere else, such as converted books in an input converter's `targetDir`, it is `0644`, readable by other users and tools on the host. The umask still applies, overwriting an existing file keeps its mode, and the mode cannot be chosen per write. This covers `writeFile` and `writeTextFile` only, even in the plugin's own directories: `shisho.archive.extractZip` gives each file the permission bits stored in its ZIP entry plus owner read and write, and `shisho.archive.createZip` creates an archive readable by other users under the usual umask.
 
 ## ZIP Archives
 

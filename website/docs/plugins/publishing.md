@@ -19,20 +19,11 @@ example-metadata-1.2.0.zip
 
 Additional files and directories are allowed. Do not wrap the artifact in another top-level directory, because Shisho reads `manifest.json` and `main.js` directly from the extraction root.
 
-The artifact must satisfy these contracts:
+The artifact needs a valid [manifest](./manifest-hooks-reference.md#manifest-fields) whose `id` and `version` match the repository entry, every runtime dependency bundled or included, and a pass on the [Integration Checklist](./testing.md#integration-checklist).
 
-- `manifest.json` uses `manifestVersion: 1` and has the required `id`, `name`, and `version` fields.
-- The manifest ID and version match the repository entry.
-- Executing `main.js` creates the global `plugin` object.
-- Runtime dependencies are bundled or included as files the plugin reads through the host API.
-- The bundle does not rely on Node.js or browser-only APIs.
-- Every hook and permission is declared accurately.
-
-:::warning[Verify Repository and Artifact Identity]
-Shisho verifies the ZIP host, checksum, and manifest syntax, but it does not reject every mismatch between the repository entry and the artifact's manifest ID or version. Publishers must verify those values themselves. A mismatch can install a plugin under inconsistent identity or version data.
+:::warning[Verify the Manifest Version]
+Shisho rejects a package whose manifest `id` differs from the repository entry, but it does not check the manifest `version` against the entry. Verify it yourself: a mismatch installs the plugin with inconsistent version data.
 :::
-
-See [Manifest and Hooks Reference](./manifest-hooks-reference.md) and [Host API Reference](./host-api-reference.md).
 
 ## Host the ZIP on GitHub
 
@@ -129,7 +120,7 @@ The [official Shisho plugin repository](https://github.com/shishobooks/plugins) 
 | `name` | Recommended | Repository display name refreshed by **Sync**. |
 | `plugins` | Yes | Array of plugin entries. |
 
-An administrator supplies both the raw URL and scope. The scope must be unique among configured repositories. Changing it after users install plugins changes their identity and breaks the repository association, so choose it once and keep it stable.
+Changing the scope after users install plugins changes their identity and breaks the repository association, so choose it once and keep it stable.
 
 ## Plugin Entry Fields
 
@@ -161,24 +152,13 @@ For a multi-plugin repository, point `homepage` at the individual plugin's direc
 
 ### Keep Versions Newest First
 
-Order `versions` from newest to oldest. When no explicit version is requested, the current install service selects the first compatible entry. The UI also treats index order as version history order. Update detection compares versions, but correct ordering is still required for first-time installation and presentation.
-
-Do not put an incompatible newest version after older versions and expect Shisho to infer your intended order. Instead, keep strict newest-first order and set `minShishoVersion` accurately so Shisho can choose the first compatible release.
+Shisho installs the first compatible entry in `versions` and shows version history in index order, so keep strict newest-first order and set `minShishoVersion` accurately on each version.
 
 ### Publish Capabilities Per Version
 
 Repository capabilities mirror the artifact manifest's `capabilities` object. Include them on every version, because permissions and hooks can change between releases and administrators review the selected version before installing.
 
-Keep the index and artifact identical for:
-
-- three hook capabilities and their extensions, formats, file types, and enricher fields
-- custom identifier types
-- HTTP domains
-- filesystem access level
-- FFmpeg access
-- shell commands
-
-An omitted repository capability does not remove the artifact's runtime declaration. It only prevents an accurate pre-install review, which is why omission is discouraged.
+Keep the whole `capabilities` object identical in the index and the artifact manifest. An omitted repository capability does not remove the artifact's runtime declaration. It only prevents an accurate pre-install review, which is why omission is discouraged.
 
 ## Host the Repository Index
 
@@ -194,7 +174,7 @@ For example:
 https://raw.githubusercontent.com/example/shisho-plugins/main/repository.json
 ```
 
-A normal `github.com` blob page, GitHub API URL, redirect service, GitLab raw URL, or custom website is rejected even if it serves the same JSON.
+Any other URL is rejected, even one that serves the same JSON.
 
 After committing the index, test the exact raw URL without authentication. In Shisho, add that URL and the matching scope under **Administration > Plugins > Advanced plugin settings > Repositories**. **Discover** fetches the live index. **Sync** records fetch status and refreshes installed-plugin update indicators.
 
@@ -203,7 +183,6 @@ After committing the index, test the exact raw URL without authentication. In Sh
 ### Artifact
 
 - [ ] Build production `main.js` from the tagged source.
-- [ ] Confirm `main.js` creates the global `plugin` object.
 - [ ] Put `manifest.json` and `main.js` at the ZIP root.
 - [ ] Confirm the artifact manifest ID and version match the repository entry.
 - [ ] Include any additional runtime files with stable relative paths.

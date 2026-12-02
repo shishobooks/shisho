@@ -10,7 +10,7 @@ Paths must be visible from inside the Shisho container. A host path such as `/mn
 
 A path may be a symbolic link to a directory. A path entered twice in one library is saved once.
 
-Saving a library queues a global scan of all libraries, unless a scan is already pending or running. The new library may therefore take a little time to appear populated. While a library is being scanned, its page shows how many files the scan has found and how many books it has imported so far, and books appear in the gallery as they are imported. If your role has Jobs Read, the scan's log is under **Administration > Jobs**.
+Saving a library queues a global scan of all libraries, unless a scan is already pending or running. Books appear in the gallery as the scan imports them. If your role has Jobs Read, the scan's log is under **Administration > Jobs**.
 
 ### Cover Aspect Ratio
 
@@ -23,8 +23,6 @@ Saving a library queues a global scan of all libraries, unless a scan is already
 ### Tag Namespaces
 
 A library's settings can also list tag namespaces, which group tags such as `Circle: Moon Factory` under their own tabs and rows. See [Tag Namespaces](./metadata.md#tag-namespaces).
-
-Each user's [Delivery Rules](./supported-formats.md#delivery-rules) decide which file type a download button sends. See [Reading and Playback](./reading-and-playback.md) for the in-app readers.
 
 ## Directory Grouping
 
@@ -45,7 +43,7 @@ Keep unrelated books in separate directories when you manage the layout yourself
 
 ## File Organization
 
-The per-library **Organize file structure during scans** setting is backed by `organize_file_structure` and defaults to `true` for new libraries. When enabled, Shisho can move and rename media into its standardized author and title layout during scans and after metadata changes, identification, file moves, or book merges. Associated covers and file sidecars move with their media files.
+The per-library **Organize file structure during scans** setting is on by default for new libraries. When enabled, Shisho can move and rename media into its standardized author and title layout during scans and after metadata changes, identification, file moves, or book merges. Associated covers and file sidecars move with their media files.
 
 If another file already uses the organized name, either on disk or in Shisho's records, Shisho adds a number instead of replacing it, such as `Beach Read (1).epub`. If Shisho moves a file but cannot save its new location, it moves the file back to where it was, so the library keeps matching the files on disk.
 
@@ -65,7 +63,7 @@ Shisho discovers and reconciles content in three ways:
 - **Filesystem monitor:** `library_monitor_enabled` is enabled by default. It watches library paths and performs targeted rescans after changes settle. The default `library_monitor_delay_seconds` of 60 seconds acts as a debounce, so each new event restarts the wait. Some network filesystems do not provide reliable filesystem events, so scheduled or manual scans remain important.
 - **Manual scans:** A user whose role has Jobs Read and Jobs Write can open **Administration > Jobs** and select **Trigger Scan** for an immediate full reconciliation. The scan runs as a background job, and Jobs Read alone is enough to monitor its progress and errors. See [Users and Permissions](./users-and-permissions.md).
 
-The same two permissions let you start a library scan with the resync button beside the library picker in the top navigation. If Shisho rejects the request or cannot start the scan, an error notification appears. The button becomes available for another attempt.
+The same two permissions let you start a library scan with the resync button beside the library picker in the top navigation.
 
 See [Configuration](./configuration.md) for the server settings behind the schedule and monitor.
 
@@ -75,7 +73,7 @@ A normal scan reads only the files that are new or have changed on disk since th
 
 This scan runs **Scan for new metadata** on every main file in the library, including files that haven't changed. On a large library it takes a while, and each enabled metadata plugin calls its service for every book it applies to. It follows the same rules as running **Scan for new metadata** on a single book: plugins fill in empty fields and replace values that came from the files themselves. Manual edits are kept, and so are values another plugin already set (including ones you applied in Identify) and values from [sidecar files](./sidecar-files.md) you carried over from another library or edited by hand. It never refreshes or resets metadata. See [Metadata](./metadata.md#normal-scans-refresh-and-reset).
 
-When you install a metadata enricher from **Administration > Plugins** while any library has books, and your role has Jobs Read and Jobs Write, Shisho offers to enrich your existing books and says how many there are. **Enrich books** starts this scan across every library. **Not now** starts nothing, and you can run the scan later from each library's actions menu.
+When you install a metadata enricher from **Administration > Plugins** while any library has books, and your role has Jobs Read and Jobs Write, Shisho offers to enrich your existing books and says how many there are. **Enrich books** starts this scan across every library; otherwise you can run it later from each library's actions menu.
 
 ## Scan Outcomes
 
@@ -100,7 +98,7 @@ Move detection requires all of the following:
 
 If Shisho was offline during a move, the next full scan performs the same reconciliation for main files. Offline reconciliation does not match supplement moves: the scan removes the supplement at its old path and discovers it again at the new one. See [Supplement Files](./supplement-files.md#removed-supplement-files). A move that also rewrites or retags the file changes its fingerprint, so Shisho treats it as a removed file and a new import.
 
-Fingerprint generation runs as a background hash-generation job after discovery. Before renaming or moving many files outside Shisho, wait for that job to finish under **Administration > Jobs**. This is especially important after a first scan or an upgrade that introduces hashes for existing files.
+Fingerprint generation runs as a background hash-generation job after discovery. Before renaming or moving many files outside Shisho, wait for that job to finish under **Administration > Jobs**. This matters most after a first scan.
 
 ## Deleting a Library
 
@@ -108,8 +106,6 @@ Fingerprint generation runs as a background hash-generation job after discovery.
 Deleting a library permanently removes its metadata, settings, access grants, and other Shisho records. Its media, covers, and sidecars remain on disk, but recovering the removed Shisho state requires restoring a database backup. Back up `/config` and verify the selected library before continuing.
 :::
 
-Wait for active global scans to finish before deleting a library. At the bottom of the library settings page, **Delete library** removes the library and its Shisho-managed records. Pending and in-progress jobs assigned specifically to that library are marked failed, but already executing work may not stop immediately. A global scan is not assigned to one library and may still be running.
-
-Deleting a library does **not** delete its media, covers, or sidecars from disk. This is different from deleting a book or file, which is destructive. Type the library name to confirm only after checking that you selected the intended library.
+Wait for active scans to finish before deleting a library. At the bottom of the library settings page, **Delete library** removes the library and its Shisho records, and that library's pending and in-progress jobs are marked failed. Unlike deleting a book or file, it leaves the media on disk. Type the library name to confirm only after checking that you selected the intended library.
 
 See [Users and Permissions](./users-and-permissions.md) for library management permissions.

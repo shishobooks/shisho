@@ -7,18 +7,18 @@ Plugins extend Shisho with file conversion, file parsing, and metadata lookup. T
 Go to **Administration > Plugins**. The page has two tabs:
 
 - **Installed** lists plugins already on this Shisho server, their versions, capabilities, status, source repository, and available updates.
-- **Discover** fetches the current indexes from configured repositories. Use search, capability, and source filters to find a plugin. Until a metadata enricher is installed, a user with Config Write sees **Recommended for your library** at the top: the official metadata enrichers that suit the books in your libraries' folders, as [Setup recommends them](../getting-started.md#add-metadata-plugins). Installed ones drop off the list, and it's hidden while you search or filter.
+- **Discover** fetches the current indexes from configured repositories. Use search, capability, and source filters to find a plugin. Until a metadata enricher is installed, users with Config Write also see **Recommended for your library**: the official metadata enrichers that suit your libraries' books, as [Setup recommends them](../getting-started.md#add-metadata-plugins).
 
-Viewing this page, including installed plugins, their settings, and the Discover tab, requires the Config Read permission. The **Order** view under **Advanced plugin settings** also needs Books Read, because the identify dialog on book pages reads the same order. Installing, updating, configuring, reordering, and removing plugins, and managing repositories, require Config Write. Manual book identification requires Books Write and access to the relevant library.
+Viewing this page, including installed plugins, their settings, and the Discover tab, requires the Config Read permission. The **Order** view under **Advanced plugin settings** also needs Books Read. Installing, updating, configuring, reordering, and removing plugins, and managing repositories, require Config Write. Manual book identification requires Books Write and access to the relevant library.
 
 ## Install a Plugin
 
 1. Open **Discover**.
 2. Select a plugin to review its description, version history, compatibility, homepage, and declared capabilities.
 3. Select **Install**.
-4. Review the capabilities in the **Install \{name\}?** dialog, where `{name}` is the plugin's name, then select **Install Plugin**.
+4. Review the capabilities in the confirmation dialog, then select **Install Plugin**.
 
-An incompatible plugin version cannot be installed. A repository can provide several versions, but Shisho installs the first compatible version listed in its index.
+An incompatible plugin version cannot be installed.
 
 A metadata enricher runs on books as they are scanned, and a normal scan skips files that haven't changed. After you install one while any library has books, Shisho offers to enrich your existing books; see [Scanning a Library for New Metadata](../libraries.md#scanning-a-library-for-new-metadata).
 
@@ -35,7 +35,7 @@ A plugin executes code on the Shisho server. The sandbox limits access, but capa
 | **Error** | The plugin failed to load. Open it to see the load error. |
 | **Incompatible** | Its `minShishoVersion` requires a newer Shisho version. |
 
-A plugin can be globally enabled while one of its hooks is set to **Never**. The status controls whether the plugin is loaded at all. Hook modes control when each loaded capability runs.
+The status controls whether the plugin is loaded at all. Hook modes, described below, control when each loaded hook runs, so an enabled plugin can still have a hook set to **Never**.
 
 ## Configure a Plugin
 
@@ -44,7 +44,6 @@ Select an installed plugin to open its detail page. The page can show:
 - **Configuration** fields declared by the plugin, including masked secret fields
 - **Metadata Fields** for an enricher, which globally control which declared fields it may set
 - **Auto-identify confidence threshold**, which overrides the server default for that enricher
-- **Hook execution order**, capabilities, manifest, version history, and update information
 
 Select **Save** after changing configuration or global metadata field controls. The default confidence threshold is configured with `enrichment_confidence_threshold`; see [Configuration](../configuration.md).
 
@@ -60,21 +59,17 @@ From **Administration > Plugins**, select the gear button labeled **Advanced plu
    - **Never** makes that hook inactive.
 4. Select **Save Order**.
 
-For metadata enrichment, order matters per field. During automatic scans, the first enricher in order that supplies an enabled field wins. File metadata fills fields that no enricher supplies. On a book already in the library, a value an enricher set earlier stays, even after you change the order: later scans fill empty fields and replace values from the file, but don't replace one enricher's value with another's. Use **Refresh all metadata** on a book to apply the current order to it. See [Metadata Source Priority](../metadata.md#metadata-source-priority). A result below the effective confidence threshold is skipped; a result without `confidence` is eligible to apply.
+For metadata enrichment, the first enricher in order that supplies an enabled field wins, and a result below the effective confidence threshold is skipped. Changing the order doesn't replace one enricher's value with another's on books already in the library; use **Refresh all metadata** on a book to apply the current order. See [Metadata Source Priority](../metadata.md#metadata-source-priority).
 
 ## Customize a Library
 
-A library can override global hook order and modes. Open the library settings described in [Libraries](../libraries.md), find **Plugin Order**, choose a hook type, and select **Customize**. Use the mode selector and arrow buttons, then **Save**. **Reset to Default** restores the global order and modes for that hook type.
-
-Library settings do not expose per-library metadata field controls. Enricher field switches are managed globally on the plugin detail page.
+A library can override global hook order and modes. Open the library settings described in [Libraries](../libraries.md), find **Plugin Order**, choose a hook type, and select **Customize**. Use the mode selector and arrow buttons, then **Save**. **Reset to Default** restores the global order and modes for that hook type. Enricher **Metadata Fields** stay global; a library cannot override them.
 
 ## Update or Uninstall a Plugin
 
-When a repository reports a newer compatible version, the **Installed** tab shows an update badge and an **Update** action. The plugin detail page shows the installed version, available version, changelog, release date, and optional **View release** link. Updating replaces the installed artifact and loads the new version without a server restart.
+When a repository reports a newer compatible version, the **Installed** tab shows an update badge and an **Update** action. Updating loads the new version without a server restart.
 
-Shisho downloads and loads the new version before it touches the installed one. If the download is not a valid plugin package, or the new version fails to load, the update shows an error and the installed version stays in place and keeps running. Updating keeps the plugin's status. A disabled plugin stays disabled after an update and loads when you turn on **Enabled**. A plugin with the **Error** or **Incompatible** status becomes active when its new version loads.
-
-A plugin that is already installed cannot be installed again under the same scope and ID; use **Update** to change its version. Installing also refuses a scope and ID whose directory already exists under `plugin_dir` without being installed, such as a local plugin you have not scanned yet, instead of replacing those files.
+If the download is not a valid plugin package, or the new version fails to load, the update shows an error and the installed version keeps running. A disabled plugin stays disabled after an update. A plugin with the **Error** or **Incompatible** status becomes active when its new version loads.
 
 To remove a plugin, open its detail page and select **Uninstall** in **Danger zone**. This removes the installed plugin files and saved plugin configuration, including its entries in every library's plugin order. Persistent files under `plugin_data_dir` remain unless the plugin removes them during its `onUninstalling` callback. An error in that callback does not block uninstalling.
 
@@ -93,25 +88,17 @@ The entered scope must match the `scope` in the repository index. A scope identi
 
 ### Sync and Discover
 
-**Discover** fetches enabled repository indexes live whenever its data is refreshed. **Sync** is not required to populate Discover. Sync records the latest repository name, fetch status, and last-synced time, then refreshes update indicators for installed plugins in that repository. If update refresh fails after a successful fetch, Shisho warns that update indicators may be stale.
+**Discover** fetches repository indexes live, so it does not need **Sync**. **Sync** records the repository's name and fetch status, then refreshes update indicators for its installed plugins.
 
-There is no repository disable control in the current UI. The official Shisho repository cannot be removed. Removing a non-official repository leaves its installed plugins in place and working, but removes their source for repository updates and discovery.
+The official Shisho repository cannot be removed. Removing a non-official repository leaves its installed plugins in place and working, but removes their source for repository updates and discovery.
 
 For repository authors, see [Publishing Plugins](./publishing.md).
 
 ## Troubleshooting
 
-- **Nothing appears in Discover:** Check the repository URL, scope, and **Sync error** in **Advanced plugin settings > Repositories**. The repository URL must use `raw.githubusercontent.com`.
-- **Install fails:** Confirm the version is compatible, its ZIP URL starts with `https://github.com/`, and the repository SHA256 matches the ZIP exactly.
+- **Nothing appears in Discover:** Check the repository URL, scope, and **Sync error** in **Advanced plugin settings > Repositories**.
+- **Install fails:** Confirm the version is compatible. A ZIP URL outside `https://github.com/` or a SHA256 mismatch is a problem in the publisher's release, not your server. Installing also refuses a scope and ID whose directory already exists under `plugin_dir`, such as a local plugin you have not scanned yet.
 - **Plugin shows Error:** Open the plugin and read **Plugin failed to load**. Common causes are invalid `manifest.json`, missing `main.js`, invalid JavaScript, an undeclared hook capability, or an invalid enricher field.
 - **Plugin does not run:** Check the global **Enabled** switch, the hook's mode and order, any library-specific order customization, the enricher's global **Metadata Fields**, and required plugin configuration.
 - **Local changes do not appear:** Local reload is available only for active plugins with scope `local`. See [Developing Plugins](./development.md#test-in-shisho).
 - **Need server evidence:** Use plugin-tagged application logs and relevant job logs. See [Troubleshooting](../troubleshooting.md).
-
-## Developer Documentation
-
-- [Developing Plugins](./development.md)
-- [Manifest and Hooks Reference](./manifest-hooks-reference.md)
-- [Host API Reference](./host-api-reference.md)
-- [Testing Plugins](./testing.md)
-- [Publishing Plugins](./publishing.md)

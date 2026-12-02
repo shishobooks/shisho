@@ -6,24 +6,17 @@ Kobo Sync sends books from Shisho to a Kobo eReader over Wi-Fi, and keeps your r
 
 A Kobo receives what its Device's [Delivery Rules](./users-and-permissions.md#delivery-rules-of-a-device) select, from the books the Device [reaches](./users-and-permissions.md#which-books). Change them under **Advanced > Delivery Rules** on the Device's page. A new Kobo Device follows the [Kobo preset](./users-and-permissions.md#device-types).
 
-- For each book, the first rule that fits one of its main files decides what's sent, and every file of that rule's type is delivered. Under the preset, a book with a KePub and an EPUB sends only the KePub, as it is, a book with an EPUB and a CBZ sends only the EPUB, as a KePub, and a book with only an AZW3 or MOBI sends it as a KePub. Two EPUB editions of one book each appear on the Kobo as their own book.
-- A Kobo can receive KePub or EPUB, so only KePub, EPUB, CBZ, AZW3, and MOBI files can sync. A rule can send each of them as KePub or as EPUB. A CBZ sent as EPUB is a fixed-layout EPUB that opens with its pages in order. A Kindle file that cannot be converted, such as a damaged one, fails to download. See [Conversions](./supported-formats.md#conversions).
-- M4B, PDF, and [supplement files](./supplement-files.md) do not sync. A Kobo cannot read them, and they cannot be converted to KePub or EPUB.
-- A KePub's filename keeps only characters a Kobo can read: accented letters become plain ones, and other scripts are dropped. The book's metadata keeps them. See [Download Filenames](./supported-formats.md#download-filenames).
-- On the Kobo, each entry's title is the file's **Name**, or the book's title when the file has no name. The subtitle and authors come from the book. Changing a synced file's name updates the title on the Kobo at the next sync.
-- The first sync is full. Later syncs are incremental and send additions, removals, and detected metadata or cover changes, including books the Device starts or stops reaching.
+- Under the preset, a book with a KePub and an EPUB sends only the KePub, a book with an EPUB and a CBZ sends only the EPUB, as a KePub, and a book with only an AZW3 or MOBI sends it as a KePub. Two EPUB editions of one book each appear on the Kobo as their own book.
+- Only KePub, EPUB, CBZ, AZW3, and MOBI files can sync, each sent as KePub or as EPUB; see [Conversions](./supported-formats.md#conversions). M4B, PDF, and [supplement files](./supplement-files.md) do not sync.
+- On the Kobo, each entry's title is the file's **Name**, or the book's title when the file has no name.
+- Each sync brings the Kobo up to date: added and removed books, metadata and cover changes, and books the Device starts or stops reaching.
 - Moving, renaming, or replacing a synced file updates the book already on the Kobo instead of adding a second copy. The Kobo downloads the new file in place and keeps the reading position. Highlights can stay hidden for a while after the download, then reappear.
 
 To check what a Kobo gets before syncing, use the preview on the Device's page and the **Devices** tab on a book's page; see [Delivery Rules of a Device](./users-and-permissions.md#delivery-rules-of-a-device).
 
 ### Moving to a Different Edition
 
-Shisho keeps each delivered file on the Kobo as one entry. The next sync moves that entry to a different file of the same book, instead of adding a duplicate, when:
-
-- the file it holds is deleted or stops being delivered, and another file of the book is delivered as the same type, or
-- a newly added file is preferred by the rules, such as an EPUB added to a book that synced as a CBZ under the preset, or a KePub added to a book whose EPUB synced as a KePub.
-
-The Kobo downloads the other edition in place. It keeps the reading position when the two editions' chapter files line up, and may reopen the book at the start when they do not. Highlights can stay hidden for a while after the download, then reappear. When no other file of the book is delivered as the same type, the book is removed from the Kobo instead.
+When the file a Kobo holds for a book is deleted or stops being delivered, or the rules come to prefer a newly added file of the book, such as an EPUB added to a book that synced as a CBZ under the preset, the next sync moves the book on the Kobo to the other edition instead of adding a duplicate. The Kobo downloads the other edition in place. It keeps the reading position when the two editions' chapter files line up, and may reopen the book at the start when they do not. When no other file of the book is delivered as the same type, the book is removed from the Kobo instead.
 
 The **Devices** tab on a book's page warns when a newly added file would move a Kobo to a different edition, and the Device's rules editor shows how many books a change would move and asks before saving it.
 
@@ -35,19 +28,15 @@ A Kobo cannot change a book's format in place. When a rule change switches what 
 Each book that switches between KePub and EPUB comes back as a new book on the Kobo, without the old copy's reading position or highlights. Switching back later does the same again. The Device's rules editor asks before saving such a change and says how many books it affects.
 :::
 
-### Books Synced Before Delivery Rules
-
-Books already on a Kobo when Shisho is upgraded keep syncing with no duplicates and no action needed. A book that synced as both an EPUB and a CBZ keeps only the entry its Device's rules select, so under the Kobo preset its CBZ copy is removed from the Kobo at the next sync.
-
 ## Reading Progress
 
 For the books Shisho sends it, a Kobo and Shisho share your [reading status](./reading-tracking.md#reading-status), your place, and your reading time. Books from Kobo's store are not affected.
 
-- **Status:** opening a book on the Kobo makes it **Currently Reading** in Shisho. Opening a book on the Kobo that you paused in Shisho resumes it, but reading the Kobo did offline before the pause, synced later, doesn't. Finishing it on the Kobo marks it **Read**. A finish from the Kobo stays, even if you page back right after. Opening a book you have already read or abandoned saves your place but doesn't start a new Read-through; choose **Read again** in Shisho for that.
+- **Status:** opening a book on the Kobo makes it **Currently Reading** in Shisho, and resumes one you paused in Shisho. Finishing it on the Kobo marks it **Read**. A finish from the Kobo stays, even if you page back right after. Opening a book you have already read or abandoned saves your place but doesn't start a new Read-through; choose **Read again** in Shisho for that.
 - **Status back to the Kobo:** marking a book read in Shisho shows it finished on the Kobo after the next sync. A book you are reading, have paused, or abandoned shows as being read on the Kobo, and one on To Read or never read shows as unread.
 - **[Reference](./reading-tracking.md#reference-books) books:** the Kobo has no matching status, so a Reference book goes to it as unread, with your place. The Kobo may still show it as being read once you open it there. Reading it on the Kobo moves your place and adds reading time, but the Kobo's reading and finished statuses never change it in Shisho.
 - **Place:** the Kobo's place is saved in Shisho, and the next sync moves the Kobo to where you are when you read further in the Shisho reader or [KOReader](./koreader.md). See [Moving Between Readers](./reading-tracking.md#moving-between-readers) for how close it lands. This works for books the Kobo holds as KePub. A book sent as EPUB, and a comic, share their status and reading time, but not their place.
-- **Reading time:** the minutes the Kobo counts for a book become reading sessions in Shisho. A book already on the Kobo before you upgraded Shisho counts only the time read after its first report.
+- **Reading time:** the minutes the Kobo counts for a book become reading sessions in Shisho.
 - **Offline reading:** the Kobo sends its progress the next time it connects. Shisho dates it by the Kobo's own clock, so a book finished with Wi-Fi off is **Read** on the day you finished it, not the day it synced. Progress older than the place you last saved in another reader is ignored, a finish included, so it never moves you back.
 
 ## Setup
@@ -78,15 +67,9 @@ By default a Kobo gets books from every library you can access. To narrow it, op
 
 Book downloads, covers, and metadata follow the same choice, so a Kobo cannot fetch a book it doesn't reach.
 
-### Kobos Set Up Before Devices
-
-A Kobo set up with an older Shisho has a sync URL that ends in which books it syncs, such as `/all` or `/library/3`. Upgrading turned its API key into a Kobo Device whose password is that key, so the URL keeps working and the books already on the Kobo stay. Its first sync after the upgrade picks the Device's books from the end of the URL, unless you change the Device's **Which books** setting first. After that, the end of the URL is ignored, and the Device's **Which books** setting applies. You do not need to change the URL on the Kobo.
-
-A Device has one **Which books** setting. If several Kobos shared one API key with URLs ending in different books, the first to sync after the upgrade sets which books all of them reach. Add a Kobo Device for each of the others, choose its books, and update its `api_endpoint` with the new **Kobo sync URL**.
-
 ### How Long the URL Works
 
-The **Kobo sync URL** follows the same rules as an [eReader Browser URL](./ereader-browser.md#how-long-the-url-works): syncs fail once the Device is deleted, revoked, or its password is regenerated, while its owner is deactivated, and until the owner's role has Books Read again. A Kindle or Browser Device's password cannot sync; only a Kobo Device can.
+The **Kobo sync URL** stops working when the Device is deleted, revoked, or its password is regenerated, while its owner is deactivated, and while the owner's role lacks Books Read; see [How Long the URL Works](./ereader-browser.md#how-long-the-url-works). Only a Kobo Device's password can sync.
 
 ## Reset or Remove Sync
 
@@ -96,7 +79,7 @@ The **Kobo sync URL** follows the same rules as an [eReader Browser URL](./eread
 
 ## Network Requirements
 
-The Kobo must be able to reach the public or local Shisho URL in `api_endpoint`. Shisho also needs outbound HTTPS access to `https://storeapi.kobo.com` because unhandled store requests are proxied upstream. This outbound connection is an operational requirement and does not change which Shisho books a Kobo reaches.
+The Kobo must be able to reach the public or local Shisho URL in `api_endpoint`. Shisho also needs outbound HTTPS access to `https://storeapi.kobo.com` because unhandled store requests are proxied upstream.
 
 ## Troubleshooting
 
@@ -154,7 +137,7 @@ The Kobo must be able to reach the public or local Shisho URL in `api_endpoint`.
 
 **Symptom:** A book appears on the Kobo, but downloading it fails, while other books download.
 
-**Likely cause:** Shisho could not convert the file to the type the Device's rules chose, such as a KePub made from a damaged EPUB, or from a Kindle file Shisho cannot convert. A failed conversion fails the download instead of sending the original file, because the Kobo did not ask for that file type.
+**Likely cause:** Shisho could not convert the file to the type the Device's rules chose, such as a KePub made from a damaged EPUB, or from a Kindle file Shisho cannot convert. A failed conversion fails the download instead of sending the original file.
 
 **Verify:** Check the current-session server logs for an error naming the file, around the time of the download.
 

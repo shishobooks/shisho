@@ -28,8 +28,6 @@ dist/
 
 Shisho does not provide Node.js APIs, npm package loading, browser DOM APIs, Promises, or timers to plugin code. Bundle dependencies into `main.js` when they can run in the Shisho runtime, and use the synchronous [`shisho` host API](./host-api-reference.md) for supported host operations.
 
-An IIFE is a common bundler output pattern, not a runtime requirement by itself. The runtime requirement is that executing `main.js` creates the global `plugin` object. Do not depend on a particular ECMAScript version without testing the emitted bundle in Shisho, and do not assume that code accepted by Node.js will be accepted by the plugin runtime.
-
 ## Add a Manifest
 
 Create `manifest.json` in the project root:
@@ -95,23 +93,13 @@ npx esbuild src/main.ts --bundle --format=iife \
 cp manifest.json dist/manifest.json
 ```
 
-The IIFE is just this build's bundling pattern. Inspect `dist/main.js` before loading it. It must define a global `plugin` with the hook object, and it must not rely on `require`, Node built-ins, unbundled imports, or browser-only globals.
-
-A simple repeatable workflow is:
-
-1. Type-check source with `npx tsc --noEmit` using your project's `tsconfig.json`.
-2. Run unit tests against `@shisho/plugin-sdk/testing`.
-3. Bundle to `dist/main.js` and copy `manifest.json`.
-4. Copy the built artifact into Shisho's local plugin path.
-5. Scan, enable, and exercise it in a real library.
-
-See [Testing Plugins](./testing.md) for the unit and integration test sequence.
+The IIFE is only this build's bundling pattern; the runtime requirement is that executing `main.js` defines the global `plugin` with the hook object. Inspect `dist/main.js` before loading it: it must not rely on `require`, Node built-ins, unbundled imports, or browser-only globals. Code that Node.js accepts, or a particular ECMAScript version, can still fail in the plugin runtime, so test the emitted bundle in Shisho. [Testing Plugins](./testing.md) covers unit tests and testing in Shisho.
 
 ## Test in Shisho
 
 For the example, copy `dist/manifest.json` and `dist/main.js` to `{pluginDir}/local/example-parser/`, then add or scan a file with the declared extension in a test library. [Test the Built Artifact in Shisho](./testing.md#test-the-built-artifact-in-shisho) covers the local plugin location, scanning, enabling, and reloading after changes.
 
-Use `shisho.log.debug`, `info`, `warn`, and `error` for diagnostic messages. Logs include the plugin scope and ID. Keep secrets out of messages.
+Use [`shisho.log`](./host-api-reference.md#logging) for diagnostic messages.
 
 ## Expand the Plugin
 

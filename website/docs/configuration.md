@@ -33,7 +33,7 @@ Cache size limits are not configuration options either. They are saved in the da
 | Setting | Env Variable | Default | Description |
 |---------|--------------|---------|-------------|
 | `database_file_path` | `DATABASE_FILE_PATH` | `/config/shisho.db` | Path to the SQLite database file. Optional because the default is applied automatically |
-| `database_debug` | `DATABASE_DEBUG` | `false` | Log every SQL statement, with parameter values, at debug level. Very verbose, and exposes stored values such as password hashes and share tokens to **Administration > Logs**. Enable briefly for troubleshooting. Queries slower than 250 ms are always logged as warnings without their values |
+| `database_debug` | `DATABASE_DEBUG` | `false` | Log every SQL statement, with parameter values, at debug level. Very verbose, and exposes stored values such as password hashes and share tokens to **Administration > Logs**. Enable briefly for troubleshooting. Slow queries are always logged as warnings without their values |
 | `database_connect_retry_count` | `DATABASE_CONNECT_RETRY_COUNT` | `5` | Total number of connection attempts on startup, including the first. `0` skips the startup connection check. Minimum `0` |
 | `database_connect_retry_delay` | `DATABASE_CONNECT_RETRY_DELAY` | `2s` | Delay between connection attempts, as a duration. Minimum `1ms` |
 | `database_busy_timeout` | `DATABASE_BUSY_TIMEOUT` | `5s` | How long to wait when the database is locked, as a duration. Minimum `1ms` |
@@ -48,9 +48,9 @@ Keep the database on persistent storage. The standard image layout persists it t
 | `server_host` | `SERVER_HOST` | `0.0.0.0` | Address to bind the HTTP listener to. Use `127.0.0.1` to accept only local connections outside Docker |
 | `server_port` | `SERVER_PORT` | `3689` | HTTP port for both the web interface and API. The production image sets `SERVER_PORT=5173` |
 
-The built-in port default stays `3689` for local development and non-container runs. The production image's `SERVER_PORT=5173` environment variable overrides a YAML `server_port` value. Publish container port `5173` for normal Docker deployments. To change only the host-facing port, change the left side of the Compose mapping, for example `8080:5173`. A Kobo that syncs without a reverse proxy needs the same port on both sides instead; see [Device URLs](./deployment-and-maintenance.md#device-urls).
+In the image, `SERVER_PORT=5173` overrides a YAML `server_port` value. To change only the host-facing port, change the left side of the Compose mapping, for example `8080:5173`, unless a Kobo syncs without a reverse proxy; see [Device URLs](./deployment-and-maintenance.md#device-urls). If you override the container's `SERVER_PORT`, publish that port in the mapping too. The image's health check follows `SERVER_PORT`.
 
-Keep `SERVER_HOST=0.0.0.0` inside Docker so published ports can reach the listener. If you override the container's `SERVER_PORT`, publish that port in the mapping too, such as `SERVER_PORT=8080` with `8080:8080`. The image's health check follows `SERVER_PORT`. See [Deployment and Maintenance](./deployment-and-maintenance.md#https-and-reverse-proxies) for reverse proxy routing and forwarded-header trust.
+Keep `SERVER_HOST=0.0.0.0` inside Docker so published ports can reach the listener. See [Deployment and Maintenance](./deployment-and-maintenance.md#https-and-reverse-proxies) for reverse proxy routing and forwarded-header trust.
 
 ### Application
 
@@ -60,25 +60,21 @@ Keep `SERVER_HOST=0.0.0.0` inside Docker so published ports can reach the listen
 | `sync_interval_minutes` | `SYNC_INTERVAL_MINUTES` | `60` | How often to scan libraries for new content, in minutes. The first scheduled scan runs one interval after startup. Set to `0` to disable scheduled scans |
 | `worker_processes` | `WORKER_PROCESSES` | `2` | Number of background workers that run jobs at the same time. Minimum `1` |
 | `job_retention_days` | `JOB_RETENTION_DAYS` | `30` | Days to keep completed and failed jobs, with their logs. An hourly cleanup deletes jobs created longer ago than this. Set to `0` to disable cleanup |
-| `update_check_enabled` | `UPDATE_CHECK_ENABLED` | `true` | Check GitHub for a newer Shisho release, about twice a day while a user with Config Read permission uses the web app. When one is out, those users see **Update available** in place of the version at the bottom of the sidebar (the menu on phones), with how many releases behind the server is and a link to the release notes. The request sends only the running Shisho version, nothing about your library. Disable it for servers that should make no outbound requests. Demo Mode never checks |
+| `update_check_enabled` | `UPDATE_CHECK_ENABLED` | `true` | Check GitHub for a newer Shisho release while a user with Config Read permission uses the web app, and show those users **Update available** when one is out; see [Update Shisho Safely](./deployment-and-maintenance.md#update-shisho-safely). The request sends only the running Shisho version, nothing about your library. Disable it for servers that should make no outbound requests |
 
 ### Demo Mode
 
-Set `demo_mode: true` or `DEMO_MODE=true` to let visitors browse, search, read, and listen without changing the library through the API. The restriction applies to every user, including admins. Sign-in and sign-out still work; every other change returns `403` with code `demo_mode` and message `This action is unavailable in the demo.` The [Public Demo](./demo.md) page lists what visitors can do and [what is disabled](./demo.md#what-is-disabled), including downloads, integrations, Share Links, and list sharing.
-
-Every role loses the administration links and security settings, and gallery size, default sort, and reader preferences are stored in each visitor's browser instead of the server.
+Set `demo_mode: true` or `DEMO_MODE=true` to let visitors browse, search, read, and listen without changing the library through the API. The restriction applies to every user, including admins. Sign-in and sign-out still work. The [Public Demo](./demo.md) page lists [what is disabled](./demo.md#what-is-disabled).
 
 Prepare the library and user accounts before enabling Demo Mode. Scans, filesystem monitoring, job processing, and plugin loading are disabled regardless of their other settings. Reader caches, startup database migrations, and the date shift below still require writable storage.
 
 :::warning[Demo Mode Rewrites Stored Dates]
-At startup, and again on the first request of each new day (UTC), Demo Mode moves the dates the database records by the same number of whole days, so that the latest day with reading activity falls on yesterday (UTC). Reading activity is a reading session, a saved place or an earlier one, or a Read-through's start or end date. Dates later than that day, such as a book added afterwards, stay as they are. The move covers reading history, ratings, and To Read, and also when books, files, users, and everything else were added or changed, so a prepared demo looks current as a whole. Publication dates and the file modification times that scans compare against are left alone, and so is a database with no reading history. The change is written to the database and stays after Demo Mode is turned off. Run Demo Mode only on a copy of the database, or back up `shisho.db` first.
+At startup and each new day (UTC), Demo Mode moves the dates the database records by whole days, so the latest reading activity falls on yesterday. This covers reading history, ratings, and To Read, and when books, files, users, and everything else were added or changed. Publication dates and file modification times are left alone. The change is written to the database and stays after Demo Mode is turned off. Run Demo Mode only on a copy of the database, or back up `shisho.db` first.
 :::
 
-Hiding the download controls does not stop copying. The readers still need the generated download route, the page images, and the audio stream, so anyone signed in can save any main file by requesting its URL directly: the generated EPUB, CBZ, PDF, or M4B, or the full audiobook from the stream route. Demo Mode is not copy protection; only publish media you have permission to redistribute.
+Hiding the download controls does not stop copying. The readers still need the generated files, page images, and audio stream, so anyone signed in can save any main file by requesting its URL directly. Demo Mode is not copy protection; only publish media you have permission to redistribute.
 
-Restart after changing this setting. To curate the library or manage accounts again, disable Demo Mode on a private instance rather than making a public instance writable.
-
-The hosted Public Demo runs in this mode.
+To curate the library or manage accounts again, disable Demo Mode on a private instance rather than making a public instance writable.
 
 ### Library Monitor
 
@@ -113,7 +109,7 @@ sudo sysctl --system
 | `pdf_render_dpi` | `PDF_RENDER_DPI` | `200` | PDF viewer render resolution. Range: 72 to 600. Higher values produce sharper and larger images. After a change, pages render again at the new setting |
 | `pdf_render_quality` | `PDF_RENDER_QUALITY` | `85` | JPEG quality for rendered PDF pages. Range: 1 to 100. After a change, pages render again at the new setting |
 
-Rendered PDF pages are stored per render setting, so changing `pdf_render_dpi` or `pdf_render_quality` does not reuse pages rendered at the old values, on the server or in browsers. Pages from the old setting stay in the PDF cache until you clear it in **Administration > Cache**, or, when **PDF Pages** has a size limit, until they are removed as the least recently used.
+Pages rendered at an old `pdf_render_dpi` or `pdf_render_quality` stay in the **PDF Pages** cache until you clear it in **Administration > Cache** or its size limit removes them.
 
 For cache limits, inspection, and clearing, see [Deployment and Maintenance](./deployment-and-maintenance.md#maintain-server-caches).
 
@@ -135,7 +131,7 @@ For cache limits, inspection, and clearing, see [Deployment and Maintenance](./d
 | Setting | Env Variable | Default | Description |
 |---------|--------------|---------|-------------|
 | `supplement_exclude_patterns` | `SUPPLEMENT_EXCLUDE_PATTERNS` | `[".*", ".DS_Store", "Thumbs.db", "desktop.ini"]` | Glob patterns excluded from [supplement file](./supplement-files.md) discovery. Matching files are only skipped, never deleted. The environment variable accepts comma-separated values |
-| `pdf_supplement_filenames` | `PDF_SUPPLEMENT_FILENAMES` | See below | Case-insensitive exact PDF basenames, without extensions, used for [PDF auto-demotion](./supplement-files.md#pdf-auto-demotion) when a non-PDF main file or existing book is present in the same book directory. A root-level PDF remains a main file. The environment variable accepts comma-separated values. Set an empty list in YAML to disable |
+| `pdf_supplement_filenames` | `PDF_SUPPLEMENT_FILENAMES` | See below | Case-insensitive PDF basenames, without extensions, that [PDF auto-demotion](./supplement-files.md#pdf-auto-demotion) treats as supplements. The environment variable accepts comma-separated values. Set an empty list in YAML to disable |
 
 The default `pdf_supplement_filenames` list is:
 

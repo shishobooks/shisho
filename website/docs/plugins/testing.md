@@ -10,8 +10,6 @@ The `@shisho/plugin-sdk/testing` entry point includes `createMockShisho`:
 npm install --save-dev @shisho/plugin-sdk vitest
 ```
 
-The testing implementation is published with the SDK and typed as `ShishoHostAPI`.
-
 ## Create a Mock Host
 
 ```typescript
@@ -81,7 +79,7 @@ fs.writeTextFile
 fs.mkdir
 ```
 
-They do not update the `fs` fixture map. A test that writes and then reads the same path can therefore pass only if the path was already configured, or fail because the write was not recorded. Assert calls with spies or provide a custom filesystem mock when write effects are part of the behavior under test.
+They do not update the `fs` fixture map, so reading back a written path does not return what was written. Assert calls with spies or provide a custom filesystem mock when write effects are part of the behavior under test.
 
 ## Stubbed APIs
 
@@ -186,7 +184,7 @@ Copy the built artifact to:
 
 The local scan adds only previously unknown directories under the `local` scope. It does not reload an existing plugin. The directory name must equal the manifest `id`; a directory whose manifest names a different ID is skipped.
 
-After changing an already discovered plugin, rebuild and recopy it. Use **Reload plugin from disk** on the plugin detail page. That action appears for every plugin whose scope is `local` when your role has Config Write, but it reloads only an active plugin, one listed with no status badge. For a plugin with the **Disabled**, **Error**, or **Incompatible** status it shows an error instead. Turn on **Enabled** to load a disabled plugin. See [Understand Statuses](./overview.md#understand-statuses). Reload also rereads the manifest name, version, and description, and picks up hook types the new build adds or removes, including in libraries with a customized plugin order. If loading fails, reload shows the error, the detail page displays it, and the previously loaded build keeps running; correct the artifact and reload again.
+After changing an already discovered plugin, rebuild and recopy it, then, with Config Write, select **Reload plugin from disk** on the `local` plugin's detail page. Reload works only on an active plugin, one with no [status](./overview.md#understand-statuses) badge; turn on **Enabled** to load a disabled one. Reload picks up the new manifest name, version, and description and any hooks the build adds or removes. If loading fails, the error is shown and the previously loaded build keeps running.
 
 ## Integration Checklist
 

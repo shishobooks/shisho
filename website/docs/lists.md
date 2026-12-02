@@ -9,9 +9,7 @@ Create a list from **Lists**. Set its name and optional description, and choose 
 - With **Ordered list** selected, the list has a manual sequence.
 - With **Ordered list** clear, the list uses an automatic sort. This page calls these unordered lists.
 
-The **Favorites** template creates an unordered collection. It sets initial values only, and you can edit the resulting list normally.
-
-If creating or editing a list fails, an error notification appears and the dialog keeps your name, description, and ordering choice. Correct the problem and retry without re-entering them.
+The **Favorites** template creates an unordered collection that you can edit like any other list.
 
 ## Adding Books
 
@@ -24,14 +22,14 @@ The list detail page has no add-books picker. A list can contain books from diff
 
 ## Sorting and Reordering
 
-Ordered lists default to manual order. Drag and drop is available only on page 1 when all list items fit on that page. If the list spans pages, you cannot drag books between pages or move a book to a numbered position.
+Ordered lists default to manual order. Drag and drop works only when the whole list fits on one page; you cannot drag books between pages or move a book to a numbered position.
 
 Unordered lists can sort by:
 
 - **Recently Added** or **Oldest Added**
 - **Title (A-Z)** or **Title (Z-A)**
 - **Author (A-Z)** or **Author (Z-A)**
-- **Currently Reading First** or **Currently Reading Last**, **Rating (high to low)** or **Rating (low to high)**, and **Recently Finished** or **Earliest Finished**, by each viewer's own [reading](./reading-tracking.md#finding-books-by-status-and-rating)
+- **Currently Reading First** or **Currently Reading Last**, **Rating (high to low)** or **Rating (low to high)**, and **Recently Finished** or **Earliest Finished**, by each viewer's own [statuses, ratings, and dates](./reading-tracking.md#finding-books-by-status-and-rating)
 
 Any list can also be filtered by reading status and rating with **Filter**. A filtered ordered list can't be reordered until the filters are cleared.
 
@@ -60,9 +58,7 @@ The owner has full control, including deletion. Shares use these list-specific r
 | **Editor** | Yes | Yes | No | No |
 | **Manager** | Yes | Yes | Yes | Yes |
 
-The owner or a **Manager** of a list can manage its sharing whatever their role, without the global Users Read permission. The **Share** dialog lets them pick from every active username. In the [demo](./demo.md), the dialog shows a notice instead of the user picker. Lists identify other users by username only: a list's owner, the people it is shared with, and who added each book never show an email address or role. A list can be shared only with an active user.
-
-Shared lists record who added each book.
+The owner or a **Manager** of a list can share it with any active user, without the global Users Read permission. Lists show other users by username only, never their email address or role. Shared lists record who added each book.
 
 List sharing only reaches users who sign in to Shisho, and it never grants library access. To send one book to someone without an account or without access to its library, use a [Share Link](./sharing.md) instead.
 
@@ -70,11 +66,11 @@ List sharing only reaches users who sign in to Shisho, and it never grants libra
 
 Lists follow their own sharing roles rather than role permissions. Any signed-in user can create a list, and the owner or a **Manager** can rename it. Adding books to a list you own, or to one shared with you as **Editor** or **Manager**, does not need Books Write.
 
-The one exception is Books Read. A list's books are book data, so seeing them requires Books Read, even for the list's owner. Without it, a list still opens but its books are hidden.
+The one exception is Books Read. Seeing a list's books requires Books Read, even for the list's owner. Without it, a list still opens but its books are hidden.
 
 ## Library Access Filtering
 
-Each viewer sees only list books from libraries they can access. Hidden books remain members of the list and reappear if the viewer later gains access. List sharing never grants access to a library.
+Each viewer sees only list books from libraries they can access. Hidden books remain members of the list and reappear if the viewer later gains access.
 
 ## Reading Apps
 
