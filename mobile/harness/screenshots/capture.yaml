@@ -28,6 +28,37 @@ name: App Store screenshots
     file: ../flows/subflows/read.yaml
     env:
       TITLE: The Marvelous Land of Oz
+# Larger text, on sepia, which tell the page from the app's dark screens.
+- runFlow: ../flows/subflows/open_reader_settings.yaml
+- repeat:
+    while:
+      notVisible:
+        id: reader.size.value
+        text: 20 px
+    times: 12
+    commands:
+      - tapOn:
+          id: reader.size.increase
+- scrollUntilVisible:
+    element:
+      id: reader.theme.sepia
+    direction: DOWN
+    timeout: 30000
+- repeat:
+    while:
+      notVisible:
+        id: reader.theme.sepia
+        selected: true
+    times: 3
+    commands:
+      - tapOn:
+          id: reader.theme.sepia
+- runFlow:
+    file: ../flows/subflows/tap_until.yaml
+    env:
+      TAP_ID: reader.settings.done
+      UNTIL_ID: reader.settings.done
+      UNTIL_GONE: "true"
 - runFlow:
     file: ../flows/subflows/tap_until.yaml
     env:
