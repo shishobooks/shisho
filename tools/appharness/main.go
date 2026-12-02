@@ -10,6 +10,7 @@
 //	go run ./tools/appharness serve
 //	go run ./tools/appharness base
 //	go run ./tools/appharness fixtures DIR | -key
+//	go run ./tools/appharness screenshots -corpus DIR [-out DIR] [-device iphone|ipad] [-keep]
 //	go run ./tools/appharness cleanup
 //	go run ./tools/appharness simulator [-app Shisho.app] -- COMMAND...
 //
@@ -36,6 +37,8 @@
 // `serve`, and `cleanup` remove the temp folders of runs that were killed
 // outright (rundir.go), and `android`, `emulator`, and `cleanup` end their
 // emulators.
+// `screenshots` takes the App Store screenshots against a server on a copy of
+// the Demo Corpus (screenshots.go).
 // Use the mise tasks (`mise ios:harness`, `mise ios:test`,
 // `mise android:harness`), which build what these need first.
 package main
@@ -78,6 +81,8 @@ func main() {
 			usage()
 		}
 		err = rerunCIOK(ctx, os.Args[2])
+	case "screenshots":
+		err = runScreenshots(ctx, os.Args[2:])
 	case "serve":
 		err = runServe(ctx)
 	case "base":
@@ -124,7 +129,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: appharness ios [flags] | android [flags] | emulator [-image] | signoff [flags] | rerun-ci-ok SHA | serve | base | fixtures DIR | fixtures -key | cleanup | simulator [-app Shisho.app] -- COMMAND...")
+	fmt.Fprintln(os.Stderr, "usage: appharness ios [flags] | android [flags] | emulator [-image] | signoff [flags] | screenshots [flags] | rerun-ci-ok SHA | serve | base | fixtures DIR | fixtures -key | cleanup | simulator [-app Shisho.app] -- COMMAND...")
 	flag.PrintDefaults()
 	os.Exit(2)
 }

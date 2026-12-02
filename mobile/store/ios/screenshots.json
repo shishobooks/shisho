@@ -1,0 +1,9 @@
+[
+  { "shot": "1-home", "caption": "Your library, in your pocket" },
+  { "shot": "2-library", "caption": "Every book you own" },
+  { "shot": "3-reader", "caption": "Read your way" },
+  { "shot": "4-player", "caption": "Listen anywhere" },
+  { "shot": "5-downloads", "caption": "Take it all offline" },
+  { "shot": "6-comic", "caption": "Comics, page by page" },
+  { "shot": "7-stats", "caption": "See your reading add up" }
+]

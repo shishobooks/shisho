@@ -1,0 +1,139 @@
+# Takes the App Store screenshots, in the order the listing shows them, for
+# `mise ios:screenshots`. The server is a copy of the Demo Corpus, signed in
+# to as its reader, whose reading history fills Home and Reading Stats. A
+# book shown up close is in the public domain, or else credited in the
+# listing's description (mobile/store/ios/listing), as Pepper&Carrot is, and
+# fits the app's age rating.
+appId: ${APP_ID}
+name: App Store screenshots
+---
+- runFlow: ../flows/subflows/launch_signed_in.yaml
+# The whole library, since the sync brings it a piece at a time.
+- extendedWaitUntil:
+    visible: 15 books
+    timeout: 60000
+- runFlow: ../flows/subflows/home_root.yaml
+- waitForAnimationToEnd
+- takeScreenshot: 1-home
+
+- runFlow:
+    file: ../flows/subflows/tap_until.yaml
+    env:
+      TAP_ID: tab.library
+      UNTIL_ID: library.grid
+- waitForAnimationToEnd
+- takeScreenshot: 2-library
+
+- runFlow:
+    file: ../flows/subflows/read.yaml
+    env:
+      TITLE: The Marvelous Land of Oz
+- runFlow:
+    file: ../flows/subflows/tap_until.yaml
+    env:
+      TAP_POINT: "50%,50%"
+      UNTIL_ID: reader.close
+      UNTIL_GONE: "true"
+- waitForAnimationToEnd
+- takeScreenshot: 3-reader
+- runFlow: ../flows/subflows/show_reader_controls.yaml
+- runFlow:
+    file: ../flows/subflows/tap_until.yaml
+    env:
+      TAP_ID: reader.close
+      UNTIL_ID: book.read
+
+# The tab scrolls the grid to its top, which the last Book was well below.
+# A title seen before it gets there has moved by the time it's tapped.
+- runFlow:
+    file: ../flows/subflows/tap_until.yaml
+    env:
+      TAP_ID: tab.library
+      UNTIL_ID: library.grid
+- waitForAnimationToEnd
+- runFlow:
+    file: ../flows/subflows/listen_to.yaml
+    env:
+      TITLE: The Wonderful Wizard of Oz
+- waitForAnimationToEnd:
+    timeout: 5000
+- takeScreenshot: 4-player
+- runFlow: ../flows/subflows/pause_player.yaml
+- runFlow:
+    file: ../flows/subflows/tap_until.yaml
+    env:
+      TAP_ID: player.close
+      UNTIL_ID: player.close
+      UNTIL_GONE: "true"
+
+- runFlow:
+    file: ../flows/subflows/tap_until.yaml
+    env:
+      TAP_ID: tab.library
+      UNTIL_ID: library.grid
+- waitForAnimationToEnd
+- runFlow:
+    file: ../flows/subflows/download_book.yaml
+    env:
+      TITLE: A Christmas Carol
+- runFlow:
+    file: ../flows/subflows/tap_until.yaml
+    env:
+      TAP_ID: tab.library
+      UNTIL_ID: library.grid
+- waitForAnimationToEnd
+- runFlow:
+    file: ../flows/subflows/download_book.yaml
+    env:
+      TITLE: The Velveteen Rabbit
+- runFlow:
+    file: ../flows/subflows/tap_until.yaml
+    env:
+      TAP_ID: tab.library
+      UNTIL_ID: library.grid
+- waitForAnimationToEnd
+- runFlow:
+    file: ../flows/subflows/download_book.yaml
+    env:
+      TITLE: The Unity Tree
+- runFlow:
+    file: ../flows/subflows/tap_until.yaml
+    env:
+      TAP_ID: tab.downloads
+      UNTIL_ID: downloads.row
+- waitForAnimationToEnd
+- takeScreenshot: 5-downloads
+
+- runFlow:
+    file: ../flows/subflows/read.yaml
+    env:
+      TITLE: The Unity Tree
+- runFlow:
+    file: ../flows/subflows/tap_until.yaml
+    env:
+      TAP_POINT: "50%,50%"
+      UNTIL_ID: reader.close
+      UNTIL_GONE: "true"
+- waitForAnimationToEnd
+- takeScreenshot: 6-comic
+- runFlow: ../flows/subflows/show_reader_controls.yaml
+- runFlow:
+    file: ../flows/subflows/tap_until.yaml
+    env:
+      TAP_ID: reader.close
+      UNTIL_ID: book.read
+
+- runFlow: ../flows/subflows/home_root.yaml
+- scrollUntilVisible:
+    element:
+      id: reading.stats
+    direction: DOWN
+    centerElement: true
+    timeout: 45000
+- runFlow:
+    file: ../flows/subflows/tap_until.yaml
+    env:
+      TAP_ID: reading.stats
+      UNTIL_ID: "stats\\.(listening|empty)"
+- waitForAnimationToEnd
+- takeScreenshot: 7-stats
