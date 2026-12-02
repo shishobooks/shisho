@@ -56,7 +56,7 @@ struct NowPlayingView: View {
         }
         .presentationDragIndicator(.visible)
         .presentationCornerRadius(28)
-        .modifier(PlayerSheetSize())
+        .pageSheetOnPad()
     }
 
     /// The cover's color, strong at the top and fading into the page.
@@ -81,16 +81,16 @@ struct NowPlayingView: View {
             // scroll view would size it to its content instead, so it
             // scrolls only when it doesn't fit, as at large text sizes.
             ViewThatFits(in: .vertical) {
-                page(player, file, space: geometry.size, fits: true)
+                page(player, file, space: geometry.size, scrolls: false)
                 ScrollView {
-                    page(player, file, space: geometry.size, fits: false)
+                    page(player, file, space: geometry.size, scrolls: true)
                 }
                 .scrollBounceBehavior(.basedOnSize)
             }
         }
     }
 
-    private func page(_ player: AudioPlayer, _ file: ListeningFile, space: CGSize, fits: Bool) -> some View {
+    private func page(_ player: AudioPlayer, _ file: ListeningFile, space: CGSize, scrolls: Bool) -> some View {
         VStack(spacing: 0) {
             header(player, file)
             VStack(spacing: 0) {
@@ -109,20 +109,23 @@ struct NowPlayingView: View {
                 guard height != noticesHeight else { return }
                 withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) { noticesHeight = height }
             }
-            if fits, Self.onPad { gap(0) }
-            artwork(player, file, space: space, fits: fits)
-            if fits, Self.onPad { gap(0) }
+            if UIDevice.isPad { gap(0) }
+            artwork(player, file, space: space, scrolls: scrolls)
+            if UIDevice.isPad { gap(0) }
             titles(file)
+                // Never squeezed while an iPad's artwork has room to give.
+                .fixedSize(horizontal: false, vertical: UIDevice.isPad)
             NowPlayingPosition(player: player, file: file) { list = .chapters }
             gap(12)
             transport(player)
             gap(16)
             tools(player)
+                .fixedSize(horizontal: false, vertical: UIDevice.isPad)
         }
-        .padding(.horizontal, 22)
+        .padding(.horizontal, NowPlayingLayout.sidePadding)
         // The home indicator's safe area is room enough under the tools.
         .padding(.bottom, 8)
-        .frame(maxWidth: Self.onPad ? NowPlayingLayout.padColumn : 560)
+        .frame(maxWidth: UIDevice.isPad ? NowPlayingLayout.padColumn : 560)
         .frame(maxWidth: .infinity)
         .animation(.spring(response: 0.4, dampingFraction: 0.85), value: player.offer)
     }
@@ -133,7 +136,7 @@ struct NowPlayingView: View {
     /// squeezes the tools' captions.
     @ViewBuilder
     private func gap(_ minLength: CGFloat) -> some View {
-        if Self.onPad {
+        if UIDevice.isPad {
             Spacer(minLength: minLength).layoutPriority(-1)
         } else {
             Spacer(minLength: minLength)
@@ -189,26 +192,29 @@ struct NowPlayingView: View {
 
     /// On an iPad, where the sheet's height varies with the screen and the
     /// window, the artwork is as large as the rest of the page leaves room
-    /// for. On an iPhone, and while the page scrolls, it's sized by the
-    /// space alone.
+    /// for, and at its smallest once the page has to scroll. On an iPhone
+    /// it's sized by the space alone.
     @ViewBuilder
-    private func artwork(_ player: AudioPlayer, _ file: ListeningFile, space: CGSize, fits: Bool) -> some View {
+    private func artwork(_ player: AudioPlayer, _ file: ListeningFile, space: CGSize, scrolls: Bool) -> some View {
         let accessibilitySize = dynamicTypeSize.isAccessibilitySize
-        if fits, Self.onPad {
-            let range = NowPlayingLayout.padArtworkRange(space: space, accessibilitySize: accessibilitySize, noticesHeight: noticesHeight)
-            GeometryReader { geometry in
-                cover(player, file, size: min(geometry.size.width, geometry.size.height))
-                    .frame(maxWidth: .infinity)
+        Group {
+            if UIDevice.isPad {
+                let range = NowPlayingLayout.padArtworkRange(space: space, accessibilitySize: accessibilitySize, noticesHeight: noticesHeight)
+                if scrolls {
+                    cover(player, file, size: range.lowerBound)
+                } else {
+                    GeometryReader { geometry in
+                        cover(player, file, size: min(geometry.size.width, geometry.size.height))
+                            .frame(maxWidth: .infinity)
+                    }
+                    .frame(minHeight: range.lowerBound, idealHeight: range.lowerBound, maxHeight: range.upperBound)
+                }
+            } else {
+                cover(player, file, size: NowPlayingLayout.artworkWidth(space: space, accessibilitySize: accessibilitySize, noticesHeight: noticesHeight))
             }
-            .frame(minHeight: range.lowerBound, idealHeight: range.lowerBound, maxHeight: range.upperBound)
-            .padding(.top, 12)
-        } else {
-            cover(player, file, size: NowPlayingLayout.artworkWidth(space: space, accessibilitySize: accessibilitySize, noticesHeight: noticesHeight))
-                .padding(.top, 12)
         }
+        .padding(.top, 12)
     }
-
-    private static var onPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
 
     private func cover(_ player: AudioPlayer, _ file: ListeningFile, size: CGFloat) -> some View {
         CoverView(book: file.book, file: CoverFile(id: file.fileID, fileType: "m4b", coverVersion: file.coverVersion),
@@ -471,6 +477,13 @@ enum PlayerPeople {
 /// Now Playing's sizes, worked out apart from the view so they can be
 /// tested.
 enum NowPlayingLayout {
+    static let sidePadding: CGFloat = 22
+
+    /// How small the artwork gets: smaller under a notice.
+    private static func smallestArtwork(noticesHeight: CGFloat) -> CGFloat {
+        noticesHeight > 0 ? 72 : 120
+    }
+
     /// The artwork's width: as large as fits beside the controls and any
     /// notice over it, by its height for a portrait cover. A notice takes
     /// its height from the artwork, so the tools stay on screen; with no
@@ -478,7 +491,7 @@ enum NowPlayingLayout {
     static func artworkWidth(space: CGSize, accessibilitySize: Bool, noticesHeight: CGFloat) -> CGFloat {
         let height = space.height * (accessibilitySize ? 0.28 : 0.38) - noticesHeight
         // An audiobook's cover is square.
-        return max(noticesHeight > 0 ? 72 : 120, min(336, space.width - 44, height))
+        return max(smallestArtwork(noticesHeight: noticesHeight), min(336, space.width - 2 * sidePadding, height))
     }
 
     /// The player's column on an iPad, at most, with its side padding.
@@ -488,22 +501,9 @@ enum NowPlayingLayout {
     /// the room the controls leave (`NowPlayingView.artwork`): at largest
     /// the column's width, or half the sheet's height.
     static func padArtworkRange(space: CGSize, accessibilitySize: Bool, noticesHeight: CGFloat) -> ClosedRange<CGFloat> {
-        let floor: CGFloat = noticesHeight > 0 ? 72 : 120
-        let largest = min(min(space.width, padColumn) - 44, space.height * (accessibilitySize ? 0.28 : 0.5))
+        let floor = smallestArtwork(noticesHeight: noticesHeight)
+        let largest = min(min(space.width, padColumn) - 2 * sidePadding, space.height * (accessibilitySize ? 0.28 : 0.5))
         return floor...max(floor, largest)
-    }
-}
-
-/// The player's sheet on an iPad: the large page sheet, rather than the form
-/// sheet that cuts off the tools under the controls. iOS 17 has only the
-/// form sheet, which the artwork shrinks to fit.
-private struct PlayerSheetSize: ViewModifier {
-    func body(content: Content) -> some View {
-        if #available(iOS 18.0, *), UIDevice.current.userInterfaceIdiom == .pad {
-            content.presentationSizing(.page)
-        } else {
-            content
-        }
     }
 }
 

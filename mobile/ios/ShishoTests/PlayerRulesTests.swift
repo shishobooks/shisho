@@ -17,9 +17,9 @@ final class PlayerRulesTests: XCTestCase {
         XCTAssertEqual(NowPlayingLayout.artworkWidth(space: CGSize(width: 402, height: 200), accessibilitySize: false, noticesHeight: 0), 120)
     }
 
-    /// On an iPad the artwork can shrink well under its size on a phone, so
-    /// the tools stay on the sheet, and grow on a tall one.
-    func testAnIPadsArtworkFitsItsSheet() {
+    /// How far an iPad's artwork shrinks for the controls, and grows on a
+    /// tall sheet.
+    func testAnIPadsArtworkSizes() {
         func range(_ width: CGFloat, _ height: CGFloat, accessibilitySize: Bool = false, noticesHeight: CGFloat = 0) -> ClosedRange<CGFloat> {
             NowPlayingLayout.padArtworkRange(space: CGSize(width: width, height: height), accessibilitySize: accessibilitySize,
                                              noticesHeight: noticesHeight)

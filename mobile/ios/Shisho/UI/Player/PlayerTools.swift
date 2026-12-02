@@ -134,7 +134,8 @@ private struct ToolLabel: View {
                 .font(.geist(size: 11, relativeTo: .caption2, weight: .medium))
                 .monospacedDigit()
                 .lineLimit(1)
-                .minimumScaleFactor(0.8)
+                // Smaller, rather than cut off, in an iPad's narrow window.
+                .minimumScaleFactor(UIDevice.isPad ? 0.6 : 0.8)
         }
         .foregroundStyle(active ? Theme.primary : Theme.foreground.opacity(0.66))
         .frame(minWidth: 60, minHeight: 44)
