@@ -21,7 +21,7 @@ Whoever runs the server decides what happens to what it stores. Ask them about i
 
 The app keeps a copy of your libraries, your reading history, and any books you download on your device, so it works without a connection. Sign-in credentials are kept in the device's Keychain. If you back up your device, the backup can include the app's data, except downloaded books and covers. Deleting the app removes its libraries, history, and downloads from the device. iOS can keep a deleted app's sign-in credential in the Keychain, so sign out first, or remove the device from your server's **Devices** page. Deleting the app removes nothing from your server.
 
-Books can't load anything from the internet while you read them. A link you open in a book or a description goes to your web browser, under that site's own privacy policy.
+Books can't load anything from the internet while you read them. A link you open in a book or on a file's page goes to your web browser, under that site's own privacy policy.
 
 ## Diagnostics
 
