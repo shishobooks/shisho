@@ -2,12 +2,15 @@ package main
 
 import (
 	"bytes"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/pkg/errors"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
@@ -15,9 +18,9 @@ import (
 
 const flowsDir = "../../mobile/harness/flows"
 
-// flowCommands returns the commands of the Maestro flow at path, after its
-// header, and of every nested command list in them, in order.
-func flowCommands(t *testing.T, path string) []*yaml.Node {
+// flowDocs returns the YAML documents of the Maestro flow at path: its
+// header, when it has one, then its commands.
+func flowDocs(t *testing.T, path string) []*yaml.Node {
 	t.Helper()
 	data, err := os.ReadFile(path) //nolint:gosec // The repository's own flows.
 	require.NoError(t, err)
@@ -25,34 +28,15 @@ func flowCommands(t *testing.T, path string) []*yaml.Node {
 	var docs []*yaml.Node
 	for {
 		var doc yaml.Node
-		if err := decoder.Decode(&doc); err != nil {
+		err := decoder.Decode(&doc)
+		if errors.Is(err, io.EOF) {
 			break
 		}
+		require.NoError(t, err, path)
 		docs = append(docs, &doc)
 	}
 	require.NotEmpty(t, docs, path)
-	var commands []*yaml.Node
-	var walk func(list *yaml.Node)
-	walk = func(list *yaml.Node) {
-		for _, command := range list.Content {
-			commands = append(commands, command)
-			if command.Kind != yaml.MappingNode {
-				continue
-			}
-			for _, args := range command.Content {
-				if args.Kind != yaml.MappingNode {
-					continue
-				}
-				for i := 0; i+1 < len(args.Content); i += 2 {
-					if args.Content[i].Value == "commands" {
-						walk(args.Content[i+1])
-					}
-				}
-			}
-		}
-	}
-	walk(docs[len(docs)-1].Content[0])
-	return commands
+	return docs
 }
 
 // commandName returns a command's name, such as "launchApp", and its
@@ -97,7 +81,7 @@ func TestFlowLaunchesSkipPermissionsAndASecondStop(t *testing.T) {
 	launches := 0
 	for _, path := range paths {
 		stopped := false
-		for _, command := range flowCommands(t, path) {
+		flowSteps(t, path, func(command *yaml.Node, _ bool) {
 			name, args := commandName(command)
 			switch name {
 			case "stopApp", "killApp":
@@ -114,7 +98,7 @@ func TestFlowLaunchesSkipPermissionsAndASecondStop(t *testing.T) {
 				}
 				stopped = false
 			}
-		}
+		})
 	}
 	assert.Positive(t, launches)
 }
@@ -340,51 +324,91 @@ func TestWarmUpKeyboard_RunsFirstOnAClonedSimulator(t *testing.T) {
 	assert.Equal(t, []string{flows}, args)
 }
 
-// flowFiles returns every flow and subflow in the suite.
+// flowFiles returns every flow and subflow in the suite, at any depth.
 func flowFiles(t *testing.T) []string {
 	t.Helper()
-	files, err := filepath.Glob(filepath.Join(flowsDir, "*.yaml"))
-	require.NoError(t, err)
-	subflows, err := filepath.Glob(filepath.Join(flowsDir, "subflows", "*.yaml"))
-	require.NoError(t, err)
 	var flows []string
-	for _, f := range append(files, subflows...) {
-		if filepath.Base(f) != "config.yaml" {
-			flows = append(flows, f)
+	err := filepath.WalkDir(flowsDir, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
 		}
-	}
+		name := entry.Name()
+		ext := filepath.Ext(name)
+		if !entry.IsDir() && (ext == ".yaml" || ext == ".yml") && name != "config.yaml" && name != "config.yml" {
+			flows = append(flows, path)
+		}
+		return nil
+	})
+	require.NoError(t, err)
+	require.NotEmpty(t, flows)
 	return flows
 }
 
-// flowSteps calls visit with every command of the flow at path, in order,
-// and whether it sits inside a repeat with a while, which runs until what
-// it checks holds, rather than a set number of times.
-func flowSteps(t *testing.T, path string, visit func(command *yaml.Node, inRepeat bool)) {
+// minStallWait is the shortest wait for the app that outlasts a stall.
+const minStallWait = 30000
+
+// flowSteps calls visit with every command of the flow at path, its
+// onFlowStart and onFlowComplete hooks included, in order, and whether it
+// sits inside a retry loop: a repeat with a while that checks the app, run
+// more than once, whose commands wait for the app long enough to outlast a
+// stall.
+func flowSteps(t *testing.T, path string, visit func(command *yaml.Node, inRetry bool)) {
 	t.Helper()
-	data, err := os.ReadFile(path) //nolint:gosec // The repository's own flows.
-	require.NoError(t, err)
-	decoder := yaml.NewDecoder(bytes.NewReader(data))
-	var last *yaml.Node
-	for {
-		var doc yaml.Node
-		if err := decoder.Decode(&doc); err != nil {
-			break
-		}
-		last = &doc
-	}
-	require.NotNil(t, last, path)
-	var walk func(list *yaml.Node, inRepeat bool)
-	walk = func(list *yaml.Node, inRepeat bool) {
+	docs := flowDocs(t, path)
+	var walk func(list *yaml.Node, inRetry bool)
+	walk = func(list *yaml.Node, inRetry bool) {
 		if list == nil || list.Kind != yaml.SequenceNode {
 			return
 		}
 		for _, command := range list.Content {
-			visit(command, inRepeat)
+			visit(command, inRetry)
 			name, args := commandName(command)
-			walk(argument(args, "commands"), inRepeat || (name == "repeat" && argument(args, "while") != nil))
+			commands := argument(args, "commands")
+			walk(commands, inRetry || name == "repeat" && isRetryLoop(args, commands))
 		}
 	}
-	walk(last.Content[0], false)
+	var header *yaml.Node
+	if len(docs) > 1 {
+		header = docs[0].Content[0]
+	}
+	walk(argument(header, "onFlowStart"), false)
+	walk(docs[len(docs)-1].Content[0], false)
+	walk(argument(header, "onFlowComplete"), false)
+}
+
+// isRetryLoop reports whether a repeat's arguments make it a retry loop, as
+// flowSteps describes.
+func isRetryLoop(args, commands *yaml.Node) bool {
+	while := argument(args, "while")
+	if while == nil || while.Kind != yaml.MappingNode {
+		return false
+	}
+	if check := argument(while, "true"); check != nil && !strings.Contains(check.Value, "${") {
+		return false
+	}
+	if times := argument(args, "times"); times != nil && times.Value == "1" {
+		return false
+	}
+	waits := false
+	var find func(list *yaml.Node)
+	find = func(list *yaml.Node) {
+		if list == nil || list.Kind != yaml.SequenceNode {
+			return
+		}
+		for _, command := range list.Content {
+			name, args := commandName(command)
+			if name == "extendedWaitUntil" {
+				if timeout := argument(args, "timeout"); timeout != nil {
+					if ms, err := strconv.Atoi(timeout.Value); err == nil && ms >= minStallWait {
+						waits = true
+					}
+				}
+			}
+			find(argument(args, "commands"))
+		}
+	}
+	find(commands)
+	return waits
 }
 
 // A stall on CI's simulators can drop a tap, and the step after it then
@@ -395,9 +419,9 @@ func TestFlowTapsAreRetried(t *testing.T) {
 	for _, path := range flowFiles(t) {
 		name, _ := filepath.Rel(flowsDir, path)
 		var lines []int
-		flowSteps(t, path, func(command *yaml.Node, inRepeat bool) {
+		flowSteps(t, path, func(command *yaml.Node, inRetry bool) {
 			step, args := commandName(command)
-			if step != "tapOn" || inRepeat {
+			if step != "tapOn" || inRetry {
 				return
 			}
 			for _, key := range []string{"optional", "retryTapIfNoChange"} {
@@ -425,13 +449,13 @@ func TestFlowTapsAreRetried(t *testing.T) {
 
 // A stall can freeze a screen read for 20 s, so a wait for the app that
 // gives up sooner fails a flow the app passes. A wait on "__never__" is a
-// pause, and an optional one in a repeat is one of the loop's tries, so
+// pause, and an optional one in a retry loop is one of the loop's tries, so
 // either may be shorter.
 func TestFlowWaitsOutlastAStall(t *testing.T) {
 	t.Parallel()
 	for _, path := range flowFiles(t) {
 		name, _ := filepath.Rel(flowsDir, path)
-		flowSteps(t, path, func(command *yaml.Node, inRepeat bool) {
+		flowSteps(t, path, func(command *yaml.Node, inRetry bool) {
 			step, args := commandName(command)
 			if step != "extendedWaitUntil" && step != "scrollUntilVisible" {
 				return
@@ -439,7 +463,7 @@ func TestFlowWaitsOutlastAStall(t *testing.T) {
 			if visible := argument(args, "visible"); visible != nil && visible.Value == "__never__" {
 				return
 			}
-			if optional := argument(args, "optional"); inRepeat && optional != nil && optional.Value == "true" {
+			if optional := argument(args, "optional"); inRetry && optional != nil && optional.Value == "true" {
 				return
 			}
 			timeout := argument(args, "timeout")
@@ -447,7 +471,12 @@ func TestFlowWaitsOutlastAStall(t *testing.T) {
 				t.Errorf("%s:%d: %s has no timeout; give it one of at least 30000 (mobile/AGENTS.md)", name, command.Line, step)
 				return
 			}
-			if ms, err := strconv.Atoi(timeout.Value); err == nil && ms < 30000 {
+			ms, err := strconv.Atoi(timeout.Value)
+			if err != nil {
+				t.Errorf("%s:%d: %s's timeout %q isn't a number of ms; write one of at least 30000 so this can check it (mobile/AGENTS.md)", name, command.Line, step, timeout.Value)
+				return
+			}
+			if ms < minStallWait {
 				t.Errorf("%s:%d: %s waits %d ms, less than a stall can last; wait at least 30000 (mobile/AGENTS.md)", name, command.Line, step, ms)
 			}
 		})
