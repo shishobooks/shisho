@@ -3,7 +3,7 @@ import SwiftUI
 extension EnvironmentValues {
     /// The window's horizontal size class, set by `RootView`. A sheet's own
     /// `horizontalSizeClass` is compact even on an iPad's full screen, so
-    /// sheets read this one to tell an iPad from a phone.
+    /// sheets read this one to tell whether the window is wide.
     @Entry var screenSizeClass: UserInterfaceSizeClass?
 }
 
