@@ -2,9 +2,9 @@
 # ${NOTE}, from the list, a tab of the chapters sheet, rather than the
 # message offering one, which a stall could outlast. Not a flow of its own.
 #
-# The player is paused, so the screen holds still, and each tap here is safe
-# to repeat: `retryTapIfNoChange` taps again when the screen doesn't change
-# (Maestro doesn't by default), and each waits for what it opens.
+# The player is paused, so the screen holds still, and each tap goes
+# through tap_until.yaml, which taps again only while what it opens or
+# closes hasn't.
 # A stall can drop typed text too, so the note is typed again until the list
 # shows all of it. The loop ends on a flag a `when` sets, since a `while`
 # on an element takes about 7 s to give up on it once the element shows.

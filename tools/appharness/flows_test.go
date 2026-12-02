@@ -383,7 +383,7 @@ func isRetryLoop(args, commands *yaml.Node) bool {
 	if while == nil || while.Kind != yaml.MappingNode {
 		return false
 	}
-	if check := argument(while, "true"); check != nil && !strings.Contains(check.Value, "${") {
+	if check := argument(while, "true"); check != nil && (!strings.Contains(check.Value, "${") || strings.ReplaceAll(check.Value, " ", "") == "${true}") {
 		return false
 	}
 	if times := argument(args, "times"); times != nil && times.Value == "1" {
@@ -463,9 +463,6 @@ func TestFlowWaitsOutlastAStall(t *testing.T) {
 			if visible := argument(args, "visible"); visible != nil && visible.Value == "__never__" {
 				return
 			}
-			if optional := argument(args, "optional"); inRetry && optional != nil && optional.Value == "true" {
-				return
-			}
 			timeout := argument(args, "timeout")
 			if timeout == nil {
 				t.Errorf("%s:%d: %s has no timeout; give it one of at least 30000 (mobile/AGENTS.md)", name, command.Line, step)
@@ -474,6 +471,9 @@ func TestFlowWaitsOutlastAStall(t *testing.T) {
 			ms, err := strconv.Atoi(timeout.Value)
 			if err != nil {
 				t.Errorf("%s:%d: %s's timeout %q isn't a number of ms; write one of at least 30000 so this can check it (mobile/AGENTS.md)", name, command.Line, step, timeout.Value)
+				return
+			}
+			if optional := argument(args, "optional"); inRetry && optional != nil && optional.Value == "true" {
 				return
 			}
 			if ms < minStallWait {

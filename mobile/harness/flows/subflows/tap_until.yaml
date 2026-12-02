@@ -27,8 +27,8 @@ appId: ${APP_ID}
     done: false}}"
 - evalScript: "${console.log('tap_until: tapping ' + JSON.stringify(output.tapUntil))}"
 - assertTrue:
-    condition: ${output.tapUntil.tapId !== '' || output.tapUntil.tapText !== '' || output.tapUntil.tapPoint !== ''}
-    label: tap_until is given TAP_ID, TAP_TEXT, or TAP_POINT
+    condition: ${(output.tapUntil.tapId !== '' || output.tapUntil.tapText !== '') !== (output.tapUntil.tapPoint !== '')}
+    label: tap_until is given TAP_ID, TAP_TEXT, or both, or else TAP_POINT
 - assertTrue:
     condition: ${output.tapUntil.untilId !== '' || output.tapUntil.untilText !== ''}
     label: tap_until is given UNTIL_ID or UNTIL_TEXT

@@ -82,11 +82,18 @@ name: Reading Stats count offline listening once, and a cleared place syncs
       id: miniplayer
     direction: DOWN
 
+# Home comes back on Reading Stats, opened above. A second tap on Home
+# would go back to its first screen, so the tap waits only for the screen,
+# and the unsynced total, which the device's database fills in, apart.
 - runFlow:
     file: subflows/tap_until.yaml
     env:
       TAP_ID: tab.home
-      UNTIL_ID: stats.unsynced
+      UNTIL_ID: "stats\\.(listening|empty)"
+- extendedWaitUntil:
+    visible:
+      id: stats.unsynced
+    timeout: 30000
 - runFlow: subflows/home_root.yaml
 # Below the shelves, which other flows' Books can fill.
 - scrollUntilVisible:

@@ -3,6 +3,10 @@
 # after other flows. Not a flow of its own.
 appId: ${APP_ID}
 ---
+# Where the reader is, which already names the chapter when it's in it.
+- copyTextFrom:
+    id: reader.progress
+- evalScript: ${output.chapterFrom = maestro.copiedText}
 # A stall can drop either tap, so each is tapped again only while what it
 # opens hasn't shown after a wait that outlasts a stall: the contents, then
 # the chapter, which closes them.
@@ -86,3 +90,18 @@ appId: ${APP_ID}
       id: reader.progress
       text: "${CHAPTER}.*"
     timeout: 30000
+# From inside the chapter, the place above already names it, so the jump has
+# landed once the place changes and settles. From the chapter's start it
+# never changes, which costs the wait.
+- runFlow:
+    when:
+      true: ${output.chapterFrom.indexOf(CHAPTER) === 0}
+    commands:
+      - evalScript: '${output.chapterFromPattern = output.chapterFrom.split("").map(function (c) { return ".()+*?|^$[]\\".indexOf(c) >= 0 ? "\\" + c : c }).join("")}'
+      - extendedWaitUntil:
+          notVisible:
+            id: reader.progress
+            text: ${output.chapterFromPattern}
+          timeout: 30000
+          optional: true
+      - runFlow: settled_place.yaml

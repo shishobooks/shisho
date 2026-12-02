@@ -334,6 +334,11 @@ func startControl(ctx context.Context, srv *server) (*control, error) {
 		refuse(w, r, http.StatusInternalServerError, err)
 	}
 	mux := http.NewServeMux()
+	// A script asking for a route that isn't one, or with the wrong method,
+	// gets here rather than the mux's own unlogged 404 or 405.
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		refuse(w, r, http.StatusNotFound, errors.Errorf("no control route %s %s", r.Method, r.URL.Path))
+	})
 	// The app can't reach a stopped server, as it can't in airplane mode.
 	mux.HandleFunc("POST /offline", func(w http.ResponseWriter, _ *http.Request) {
 		srv.Stop()

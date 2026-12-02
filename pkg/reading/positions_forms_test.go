@@ -489,6 +489,26 @@ func TestUpdatePosition_PlaybackEndingWhereTheLastSaveLandedFinishes(t *testing.
 	assert.Equal(t, models.ReadingStatusRead, f.status())
 }
 
+// A Read-through from before the server recorded when reads change state
+// changed when it was last updated.
+func TestUpdatePosition_PlaybackEndingWhereTheLastSaveLandedFinishesAnOlderRead(t *testing.T) {
+	t.Parallel()
+	f := newPositionsFixture(t)
+	audio := f.addAudiobook(9)
+	f.listenFor(audio, 5, 5)
+	_, err := f.db.NewUpdate().Table("read_throughs").
+		Set("began_at = NULL").Set("state_changed_at = NULL").
+		Where("user_id = ?", f.user.ID).Exec(f.ctx)
+	require.NoError(t, err)
+	f.clock.advance(time.Minute)
+	require.Nil(t, f.listen(audio, 9, 1, false).FinishedReadThroughID)
+
+	result := f.listen(audio, 9, 1, true)
+
+	require.NotNil(t, result.FinishedReadThroughID)
+	assert.Equal(t, models.ReadingStatusRead, f.status())
+}
+
 // listenAt reports a place as it was at, as a device's offline queue sends it
 // late.
 func (f *positionsFixture) listenAt(file *models.File, seconds, percentage float64, ended bool, at time.Time) *UpdatePositionResponse {
@@ -554,10 +574,31 @@ func TestUpdatePosition_PlaybackEndReportedAgainAfterUndoDoesNotFinishAgain(t *t
 	require.NoError(t, f.svc.UndoAutoFinish(f.ctx, rts[0]))
 	f.clock.advance(time.Minute)
 
-	result := f.listen(audio, 9, 1, true)
+	first := f.listen(audio, 9, 1, true)
+	f.clock.advance(time.Minute)
+	again := f.listen(audio, 9, 1, true)
+
+	assert.Nil(t, first.FinishedReadThroughID)
+	assert.Nil(t, again.FinishedReadThroughID)
+	assert.Equal(t, models.ReadingStatusCurrentlyReading, f.status())
+}
+
+// Playback that ended past the place last saved before the user paused,
+// sent late, doesn't finish what they paused since.
+func TestUpdatePosition_PlaybackEndingPastTheLastSaveBeforeAPauseSentLateDoesNotFinish(t *testing.T) {
+	t.Parallel()
+	f := newPositionsFixture(t)
+	audio := f.addAudiobook(3600)
+	f.listenFor(audio, 3000, 120)
+	ended := f.clock.now.Add(10 * time.Minute)
+	f.clock.advance(20 * time.Minute)
+	require.NoError(t, f.svc.SetPaused(f.ctx, f.user.ID, f.book.ID, true))
+	f.clock.advance(time.Minute)
+
+	result := f.listenAt(audio, 3600, 1, true, ended)
 
 	assert.Nil(t, result.FinishedReadThroughID)
-	assert.Equal(t, models.ReadingStatusCurrentlyReading, f.status())
+	assert.Equal(t, models.ReadingStatusPaused, f.status())
 }
 
 // Playing on after Undo to where a save lands at the very end, then playback
