@@ -96,10 +96,13 @@ func release(ctx context.Context, s *store, r repo, args []string) error {
 	if err != nil {
 		return err
 	}
-	if existing != nil && existing.attr("appVersionState") == staged {
-		return sendStaged(ctx, s, existing, version, *check)
+	resuming := existing != nil && existing.attr("appVersionState") == staged
+	var build *resource
+	if resuming {
+		build, err = s.stagedBuild(ctx, existing, version)
+	} else {
+		build, err = s.newestBuild(ctx, version)
 	}
-	build, err := s.newestBuild(ctx, version)
 	if err != nil {
 		return err
 	}
@@ -110,7 +113,7 @@ func release(ctx context.Context, s *store, r repo, args []string) error {
 	if changed, err := r.appChangedSince(ctx, commit); err != nil {
 		return err
 	} else if changed {
-		return errors.Errorf("the app changed since build %s; wait for TestFlight's workflow to upload a newer one", build.attr("version"))
+		return errors.Errorf("the app changed since build %s; wait for TestFlight's workflow to upload a newer one%s", build.attr("version"), takeOut(resuming))
 	}
 	last, err := r.lastRelease(ctx)
 	if err != nil {
@@ -119,12 +122,22 @@ func release(ctx context.Context, s *store, r repo, args []string) error {
 	fmt.Printf("Version %s, build %s (%.9s), last release %s\n", version, build.attr("version"), commit, orNone(last))
 	var images map[string][]string
 	if *screenshots != "" {
+		if resuming {
+			return errors.New("the version is in a submission, which takes no screenshots" + takeOut(resuming))
+		}
 		if images, err = screenshotFiles(*screenshots); err != nil {
 			return err
 		}
 	}
 	if *check {
 		return nil
+	}
+	if resuming {
+		fmt.Println("It's in a submission that wasn't sent, and goes as it is" + takeOut(resuming))
+		if !confirm(fmt.Sprintf("Submit %s to App Review?", version)) {
+			return errors.New("stopped; nothing was sent to App Store Connect")
+		}
+		return sendForReview(ctx, s, existing.ID, version)
 	}
 	notes := ""
 	if last != "" {
@@ -163,26 +176,20 @@ func release(ctx context.Context, s *store, r repo, args []string) error {
 			return err
 		}
 	}
-	if err := s.submit(ctx, versionID); err != nil {
-		return err
-	}
-	fmt.Printf("Submitted %s. Run `mise ios:publish` once Apple approves it.\n", version)
-	return nil
+	return sendForReview(ctx, s, versionID, version)
 }
 
-// sendStaged sends the submission an earlier run made and didn't send.
-func sendStaged(ctx context.Context, s *store, staged *resource, version string, check bool) error {
-	fmt.Printf("Version %s is in a submission that wasn't sent. To change it first, take it out of the submission in App Store Connect.\n", staged.attr("versionString"))
-	if staged.attr("versionString") != version {
-		return errors.Errorf("the version in development is %s", version)
+// takeOut says how to change a version that's in a submission: Apple takes
+// no changes to it there.
+func takeOut(staged bool) string {
+	if !staged {
+		return ""
 	}
-	if check {
-		return nil
-	}
-	if !confirm(fmt.Sprintf("Submit %s to App Review as it is?", version)) {
-		return errors.New("stopped; nothing was sent to App Store Connect")
-	}
-	if err := s.submit(ctx, staged.ID); err != nil {
+	return "; to change it, take it out of the submission in App Store Connect"
+}
+
+func sendForReview(ctx context.Context, s *store, versionID, version string) error {
+	if err := s.submit(ctx, versionID); err != nil {
 		return err
 	}
 	fmt.Printf("Submitted %s. Run `mise ios:publish` once Apple approves it.\n", version)

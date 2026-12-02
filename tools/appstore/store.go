@@ -107,6 +107,19 @@ func (s *store) newestBuild(ctx context.Context, version string) (*resource, err
 	return &builds[0], nil
 }
 
+// stagedBuild is the build attached to a version in a submission that wasn't
+// sent, which must be the one in development.
+func (s *store) stagedBuild(ctx context.Context, staged *resource, version string) (*resource, error) {
+	if got := staged.attr("versionString"); got != version {
+		return nil, errors.Errorf("version %s is in a submission that wasn't sent, but the one in development is %s", got, version)
+	}
+	build, err := s.get(ctx, "/v1/appStoreVersions/"+staged.ID+"/build")
+	if err == nil && build == nil {
+		return nil, errors.Errorf("version %s has no build", version)
+	}
+	return build, err
+}
+
 func (s *store) attachBuild(ctx context.Context, versionID, buildID string) error {
 	return s.update(ctx, resource{Type: "appStoreVersions", ID: versionID,
 		Relationships: map[string]relationship{"build": to("builds", buildID)}})
@@ -361,6 +374,12 @@ func (s *store) submit(ctx context.Context, versionID string) error {
 		for _, item := range items {
 			if item.related("appStoreVersion") != versionID || item.attr("state") == "REMOVED" {
 				continue
+			}
+			// Sending it sends everything in it.
+			for _, other := range items {
+				if state := other.attr("state"); other.ID != item.ID && (state == "READY_FOR_REVIEW" || state == "REJECTED") {
+					return errors.New("the version's submission has other items in it; send it in App Store Connect")
+				}
 			}
 			if item.attr("state") == "REJECTED" {
 				if err := s.update(ctx, resource{Type: "reviewSubmissionItems", ID: item.ID, Attributes: map[string]any{"resolved": true}}); err != nil {

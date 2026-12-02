@@ -7,8 +7,15 @@
 //
 // A device with no captures is left out, and its last framed set left alone.
 
-import { cp, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -85,7 +92,8 @@ const exists = (path) =>
   );
 
 const browser = await chromium.launch();
-const work = await mkdtemp(join(tmpdir(), "shisho-framed-"));
+await mkdir(out, { recursive: true });
+const work = await mkdtemp(`${out}-`);
 try {
   for (const [name, device] of Object.entries(devices)) {
     if (!(await exists(join(raw, name)))) continue;
@@ -114,7 +122,7 @@ try {
     }
     // Only a whole set replaces the last one.
     await rm(join(out, name), { recursive: true, force: true });
-    await cp(framed, join(out, name), { recursive: true });
+    await rename(framed, join(out, name));
   }
 } finally {
   await browser.close();

@@ -158,9 +158,9 @@ func TestUploadScreenshots(t *testing.T) {
 	require.Error(t, err)
 }
 
-// reviewItem is an item of a review submission that holds the version.
-func reviewItem(id, version, state string) map[string]any {
-	return map[string]any{"type": "reviewSubmissionItems", "id": id, "attributes": map[string]any{"state": state},
+// reviewItem is the item of a review submission that holds the version.
+func reviewItem(version, state string) map[string]any {
+	return map[string]any{"type": "reviewSubmissionItems", "id": "item", "attributes": map[string]any{"state": state},
 		"relationships": map[string]any{"appStoreVersion": map[string]any{"data": map[string]string{"type": "appStoreVersions", "id": version}}}}
 }
 
@@ -174,22 +174,29 @@ func TestSubmit(t *testing.T) {
 		open  []resource
 		items map[string][]map[string]any
 		want  []string
+		fails bool
 	}{
 		"one a run didn't send is sent": {
 			open:  []resource{submission("a", "READY_FOR_REVIEW")},
-			items: map[string][]map[string]any{"a": {reviewItem("item", "version", "READY_FOR_REVIEW")}},
+			items: map[string][]map[string]any{"a": {reviewItem("version", "READY_FOR_REVIEW")}},
 			want:  []string{"GET /v1/reviewSubmissions/a/items", "PATCH /v1/reviewSubmissions/a"},
 		},
 		"a rejected one is resolved and sent again": {
 			open:  []resource{submission("a", "UNRESOLVED_ISSUES")},
-			items: map[string][]map[string]any{"a": {reviewItem("item", "version", "REJECTED")}},
+			items: map[string][]map[string]any{"a": {reviewItem("version", "REJECTED")}},
 			want:  []string{"GET /v1/reviewSubmissions/a/items", "PATCH /v1/reviewSubmissionItems/item", "PATCH /v1/reviewSubmissions/a"},
 		},
 		"another thing's submission is left alone": {
 			open:  []resource{submission("a", "READY_FOR_REVIEW"), submission("b", "UNRESOLVED_ISSUES")},
-			items: map[string][]map[string]any{"a": {event}, "b": {reviewItem("item", "other", "REJECTED")}},
+			items: map[string][]map[string]any{"a": {event}, "b": {reviewItem("other", "REJECTED")}},
 			want: []string{"GET /v1/reviewSubmissions/a/items", "GET /v1/reviewSubmissions/b/items",
 				"POST /v1/reviewSubmissions", "POST /v1/reviewSubmissionItems", "PATCH /v1/reviewSubmissions/new"},
+		},
+		"one with more in it is left to the maintainer": {
+			open:  []resource{submission("a", "READY_FOR_REVIEW")},
+			items: map[string][]map[string]any{"a": {reviewItem("version", "READY_FOR_REVIEW"), event}},
+			want:  []string{"GET /v1/reviewSubmissions/a/items"},
+			fails: true,
 		},
 		"an empty one is used": {
 			open:  []resource{submission("a", "READY_FOR_REVIEW")},
@@ -210,7 +217,8 @@ func TestSubmit(t *testing.T) {
 					reply(w, map[string]any{"data": tc.items[strings.Split(r.URL.Path, "/")[3]]})
 				}
 			})
-			require.NoError(t, s.submit(context.Background(), "version"))
+			err := s.submit(context.Background(), "version")
+			assert.Equal(t, tc.fails, err != nil, err)
 			assert.Equal(t, append([]string{"GET /v1/reviewSubmissions"}, tc.want...), *requests)
 		})
 	}
@@ -283,6 +291,19 @@ func TestNewestBuildReadsOnePage(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "newest", build.ID)
 	assert.Len(t, *requests, 1)
+}
+
+func TestStagedBuild(t *testing.T) {
+	t.Parallel()
+	s, _ := fakeStore(t, func(w http.ResponseWriter, _ *http.Request) {
+		reply(w, map[string]any{"data": resource{ID: "attached"}})
+	})
+	staged := version("0.1.0", "READY_FOR_REVIEW")
+	build, err := s.stagedBuild(context.Background(), &staged, "0.1.0")
+	require.NoError(t, err)
+	assert.Equal(t, "attached", build.ID)
+	_, err = s.stagedBuild(context.Background(), &staged, "0.2.0")
+	require.ErrorContains(t, err, "0.1.0")
 }
 
 func TestApproved(t *testing.T) {
