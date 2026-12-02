@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-01
+
+### Features
+- Set a file's cover from a URL or the clipboard (#1028)
+
+### Bug Fixes
+- Retry dropped taps in the app flows, and finish an audiobook when playback ends at its last save (#1030)
+- Open KOReader and Kobo places exactly in the Shisho app, and match percentages across readers (#1029)
+- Store a person listed twice in Identify once, and show a failed re-search's error (#1027)
+- Write covers next to the file and keep watching renamed folders (#1026)
+- Clear the iOS build's warnings and notes (#1025)
+- Show aliased names from Identify results as the entities they refer to (#1024)
+
+### Documentation
+- Cut implementation detail from the docs and tighten what belongs in them (#1031)
+
 ## [0.11.0] - 2026-12-01
 
 ### Features
