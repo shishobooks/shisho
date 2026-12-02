@@ -80,9 +80,14 @@ func cheapPasswordHash(password string) (string, error) {
 }
 
 // openServerDB opens the run's server database for the harness to write, as
-// an admin's change on the web would.
+// an admin's change on the web would. The server runs meanwhile, writing
+// its own changes, such as a sign-in's and the app's syncs, which a busy
+// runner can stretch past a few seconds; a flow's change waits them out
+// rather than failing with the database locked. A transaction takes the
+// write lock as it begins: in WAL mode, one that read first and then wrote
+// would fail at once, without waiting, if the server wrote in between.
 func openServerDB(path string) (*sql.DB, error) {
-	connector, err := sqliteconn.NewConnector("file:"+path, "PRAGMA busy_timeout = 5000", "PRAGMA foreign_keys = ON")
+	connector, err := sqliteconn.NewConnector("file:"+path+"?_txlock=immediate", "PRAGMA busy_timeout = 30000", "PRAGMA foreign_keys = ON")
 	if err != nil {
 		return nil, err
 	}

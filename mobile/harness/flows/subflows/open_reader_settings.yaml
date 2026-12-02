@@ -1,0 +1,35 @@
+# Opens the reader's settings, from its controls. A stall can drop the tap
+# on Settings, and a later step that swipes for an option then swipes the
+# page instead, so it's tapped again only while the settings haven't opened
+# after a wait that outlasts a stall. Not a flow of its own.
+appId: ${APP_ID}
+---
+- evalScript: ${output.settingsOpen = false}
+- repeat:
+    while:
+      true: ${!output.settingsOpen}
+    times: 3
+    commands:
+      - runFlow:
+          when:
+            notVisible:
+              id: reader.settings.done
+          commands:
+            - runFlow: show_reader_controls.yaml
+            - tapOn:
+                id: reader.settings
+      - extendedWaitUntil:
+          visible:
+            id: reader.settings.done
+          timeout: 30000
+          optional: true
+      - runFlow:
+          when:
+            visible:
+              id: reader.settings.done
+          commands:
+            - evalScript: ${output.settingsOpen = true}
+- extendedWaitUntil:
+    visible:
+      id: reader.settings.done
+    timeout: 30000

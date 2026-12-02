@@ -32,12 +32,11 @@ name: Browse Books offline
 - launchApp:
     stopApp: false
     permissions: {}
-- tapOn:
-    id: tab.library
-- extendedWaitUntil:
-    visible:
-      id: library.grid
-    timeout: 30000
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: tab.library
+      UNTIL_ID: library.grid
 - assertVisible: The Harness Novel
 - assertVisible: Quiet Lighthouse
 - extendedWaitUntil:
@@ -68,16 +67,22 @@ name: Browse Books offline
             visible: Books, series, people
           commands:
             - evalScript: ${output.searchShown = true}
-- tapOn: Books, series, people
-# A stall can drop typed text, so the name is typed again, over what's
-# there, until the person shows. The loop ends on a flag a `when` sets, since
-# a `while` on an element takes about 7 s to give up on it once it shows.
+# A stall can drop the tap that focuses the field, or typed text, so the
+# name is typed again, over what's there, until the person shows. The field
+# shows its placeholder only while the tap that focuses it hasn't landed.
+# The loop ends on a flag a `when` sets, since a `while` on an element takes
+# about 7 s to give up on it once it shows.
 - evalScript: ${output.personFound = false}
 - repeat:
     while:
       true: ${!output.personFound}
     times: 3
     commands:
+      - runFlow:
+          when:
+            visible: Books, series, people
+          commands:
+            - tapOn: Books, series, people
       - eraseText
       - inputText: Ann Auth
       - extendedWaitUntil:
@@ -96,14 +101,13 @@ name: Browse Books offline
 - assertVisible:
     id: search.person
     text: .*Ann Author.*
-- tapOn:
-    id: search.person
 # The person's own grid, which only their page has: the search's results
 # list their Books too.
-- extendedWaitUntil:
-    visible:
-      id: resource.grid
-    timeout: 30000
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: search.person
+      UNTIL_ID: resource.grid
 - assertVisible: Harbor Lights
 # A stalled CI simulator can drop the tap, so it's tapped again until the
 # Library shows. A tap that lands on the Library itself only scrolls it to
@@ -144,11 +148,16 @@ name: Browse Books offline
       id: "file\\.open\\..*"
     direction: DOWN
     centerElement: true
-- tapOn:
-    id: "file\\.open\\..*"
+    timeout: 60000
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: "file\\.open\\..*"
+      UNTIL_ID: file.from
 - assertVisible:
     id: file.from
     text: "From The Harness Novel.*"
 - scrollUntilVisible:
     element: On disk
     direction: DOWN
+    timeout: 30000

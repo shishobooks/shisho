@@ -248,8 +248,25 @@ func (svc *Service) UpdatePosition(ctx context.Context, u PositionUpdate) (*Upda
 		// Playback ending still is.
 		stayedAtEnd := stored != nil && !u.AtEnd && locatorAtEnd(file, stored.ReadingLocator)
 		reachedEnd := atEnd && !stayedAtEnd
+		// Playback ending finishes what's underway even at the place last
+		// saved: a player can save once more as the audio stops, at the very
+		// end, before it learns playback ended. Only audio's at-end means
+		// playback ended; a reader's is where it was closed, which after
+		// Undo is staying at the end.
+		//
+		// That place must have been saved since the Read-through last
+		// changed. One saved before a pause, or before Undo reopened it, is
+		// staying at the end, as a player reopened there reports, and an end
+		// sent late from before the change is older still. An end reported
+		// there that finishes nothing leaves the place as it was saved, so
+		// reporting it again doesn't make the place newer.
+		playbackEnded := u.AtEnd && u.Locator.Seconds != nil
+		endedWhereLastSaved := playbackEnded && reachedEnd && stored != nil &&
+			underway != nil && !stored.OccurredAt.Before(underway.StateChanged())
+		keepPlace := playbackEnded && !moved && !endedWhereLastSaved
 		// A source that reports its status says outright that this is reading.
-		progress := reported || moved && reading && (reachedEnd || isRealProgress(u, underway))
+		progress := reported || moved && reading && (reachedEnd || isRealProgress(u, underway)) ||
+			endedWhereLastSaved
 
 		starting := false
 		if underway == nil && progress {
@@ -266,10 +283,13 @@ func (svc *Service) UpdatePosition(ctx context.Context, u PositionUpdate) (*Upda
 				return err
 			}
 		}
-		// A finish from before the read underway began, sent late from a
-		// device that was offline through a reread starting, belongs to the
-		// earlier read, so it ends nothing.
-		if finishing && !starting && underway != nil && underway.BeginDay != nil && day < *underway.BeginDay {
+		// A finish from before the read underway last changed, sent late
+		// from a device that was offline, ends nothing: one from before a
+		// reread began belongs to the earlier read, and a pause or Undo since
+		// is the later choice. Its day is checked too, since a read can be
+		// dated a day earlier than the moment it began.
+		if finishing && !starting && underway != nil &&
+			(underway.BeginDay != nil && day < *underway.BeginDay || occurredAt.Before(underway.StateChanged())) {
 			finishing = false
 		}
 		// A read that a sitting of listening started began when the sitting did.
@@ -342,41 +362,10 @@ func (svc *Service) UpdatePosition(ctx context.Context, u PositionUpdate) (*Upda
 			return recordSession(ctx, tx, u.UserID, u.FileID, u.Source, u.Session, underway, now)
 		}
 
-		position := &models.ReadingPosition{
-			UserID:            u.UserID,
-			FileID:            u.FileID,
-			CreatedAt:         now,
-			UpdatedAt:         now,
-			ReadingLocator:    u.Locator,
-			LocatorFileType:   u.LocatorFileType,
-			Percentage:        u.Percentage,
-			ChapterPercentage: u.ChapterPercentage,
-			Source:            u.Source,
-			SourceDeviceID:    u.DeviceID,
-			ReportedDevice:    u.ReportedDevice,
-			ReportedDeviceID:  u.ReportedDeviceID,
-			OccurredAt:        occurredAt,
-		}
-		_, err = tx.NewInsert().
-			Model(position).
-			On("CONFLICT (user_id, file_id) DO UPDATE").
-			Set("updated_at = EXCLUDED.updated_at").
-			Set("cfi = EXCLUDED.cfi").
-			Set("xpointer = EXCLUDED.xpointer").
-			Set("page = EXCLUDED.page").
-			Set("seconds = EXCLUDED.seconds").
-			Set("kobo_span = EXCLUDED.kobo_span").
-			Set("locator_file_type = EXCLUDED.locator_file_type").
-			Set("percentage = EXCLUDED.percentage").
-			Set("chapter_percentage = EXCLUDED.chapter_percentage").
-			Set("source = EXCLUDED.source").
-			Set("source_device_id = EXCLUDED.source_device_id").
-			Set("reported_device = EXCLUDED.reported_device").
-			Set("reported_device_id = EXCLUDED.reported_device_id").
-			Set("occurred_at = EXCLUDED.occurred_at").
-			Exec(ctx)
-		if err != nil {
-			return errors.WithStack(err)
+		if !keepPlace {
+			if err := savePosition(ctx, tx, u, occurredAt, now); err != nil {
+				return err
+			}
 		}
 
 		fileID := u.FileID
@@ -404,6 +393,45 @@ func (svc *Service) UpdatePosition(ctx context.Context, u PositionUpdate) (*Upda
 		return nil, err
 	}
 	return result, nil
+}
+
+// savePosition stores u's place as the user's place in its File, as of
+// occurredAt.
+func savePosition(ctx context.Context, tx bun.Tx, u PositionUpdate, occurredAt, now time.Time) error {
+	position := &models.ReadingPosition{
+		UserID:            u.UserID,
+		FileID:            u.FileID,
+		CreatedAt:         now,
+		UpdatedAt:         now,
+		ReadingLocator:    u.Locator,
+		LocatorFileType:   u.LocatorFileType,
+		Percentage:        u.Percentage,
+		ChapterPercentage: u.ChapterPercentage,
+		Source:            u.Source,
+		SourceDeviceID:    u.DeviceID,
+		ReportedDevice:    u.ReportedDevice,
+		ReportedDeviceID:  u.ReportedDeviceID,
+		OccurredAt:        occurredAt,
+	}
+	_, err := tx.NewInsert().
+		Model(position).
+		On("CONFLICT (user_id, file_id) DO UPDATE").
+		Set("updated_at = EXCLUDED.updated_at").
+		Set("cfi = EXCLUDED.cfi").
+		Set("xpointer = EXCLUDED.xpointer").
+		Set("page = EXCLUDED.page").
+		Set("seconds = EXCLUDED.seconds").
+		Set("kobo_span = EXCLUDED.kobo_span").
+		Set("locator_file_type = EXCLUDED.locator_file_type").
+		Set("percentage = EXCLUDED.percentage").
+		Set("chapter_percentage = EXCLUDED.chapter_percentage").
+		Set("source = EXCLUDED.source").
+		Set("source_device_id = EXCLUDED.source_device_id").
+		Set("reported_device = EXCLUDED.reported_device").
+		Set("reported_device_id = EXCLUDED.reported_device_id").
+		Set("occurred_at = EXCLUDED.occurred_at").
+		Exec(ctx)
+	return errors.WithStack(err)
 }
 
 // isRealProgress reports whether u's position is past where merely opening

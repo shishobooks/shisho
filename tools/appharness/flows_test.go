@@ -2,10 +2,15 @@ package main
 
 import (
 	"bytes"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 
+	"github.com/pkg/errors"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
@@ -13,9 +18,9 @@ import (
 
 const flowsDir = "../../mobile/harness/flows"
 
-// flowCommands returns the commands of the Maestro flow at path, after its
-// header, and of every nested command list in them, in order.
-func flowCommands(t *testing.T, path string) []*yaml.Node {
+// flowDocs returns the YAML documents of the Maestro flow at path: its
+// header, when it has one, then its commands.
+func flowDocs(t *testing.T, path string) []*yaml.Node {
 	t.Helper()
 	data, err := os.ReadFile(path) //nolint:gosec // The repository's own flows.
 	require.NoError(t, err)
@@ -23,34 +28,15 @@ func flowCommands(t *testing.T, path string) []*yaml.Node {
 	var docs []*yaml.Node
 	for {
 		var doc yaml.Node
-		if err := decoder.Decode(&doc); err != nil {
+		err := decoder.Decode(&doc)
+		if errors.Is(err, io.EOF) {
 			break
 		}
+		require.NoError(t, err, path)
 		docs = append(docs, &doc)
 	}
 	require.NotEmpty(t, docs, path)
-	var commands []*yaml.Node
-	var walk func(list *yaml.Node)
-	walk = func(list *yaml.Node) {
-		for _, command := range list.Content {
-			commands = append(commands, command)
-			if command.Kind != yaml.MappingNode {
-				continue
-			}
-			for _, args := range command.Content {
-				if args.Kind != yaml.MappingNode {
-					continue
-				}
-				for i := 0; i+1 < len(args.Content); i += 2 {
-					if args.Content[i].Value == "commands" {
-						walk(args.Content[i+1])
-					}
-				}
-			}
-		}
-	}
-	walk(docs[len(docs)-1].Content[0])
-	return commands
+	return docs
 }
 
 // commandName returns a command's name, such as "launchApp", and its
@@ -95,7 +81,7 @@ func TestFlowLaunchesSkipPermissionsAndASecondStop(t *testing.T) {
 	launches := 0
 	for _, path := range paths {
 		stopped := false
-		for _, command := range flowCommands(t, path) {
+		flowSteps(t, path, func(command *yaml.Node, _ bool) {
 			name, args := commandName(command)
 			switch name {
 			case "stopApp", "killApp":
@@ -112,7 +98,7 @@ func TestFlowLaunchesSkipPermissionsAndASecondStop(t *testing.T) {
 				}
 				stopped = false
 			}
-		}
+		})
 	}
 	assert.Positive(t, launches)
 }
@@ -336,4 +322,183 @@ func TestWarmUpKeyboard_RunsFirstOnAClonedSimulator(t *testing.T) {
 	args, warmUp = warmUpKeyboard(flows, paths, []string{flows}, false)
 	assert.Empty(t, warmUp)
 	assert.Equal(t, []string{flows}, args)
+}
+
+// flowFiles returns every flow and subflow in the suite, at any depth.
+func flowFiles(t *testing.T) []string {
+	t.Helper()
+	var flows []string
+	err := filepath.WalkDir(flowsDir, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		name := entry.Name()
+		ext := filepath.Ext(name)
+		if !entry.IsDir() && (ext == ".yaml" || ext == ".yml") && name != "config.yaml" && name != "config.yml" {
+			flows = append(flows, path)
+		}
+		return nil
+	})
+	require.NoError(t, err)
+	require.NotEmpty(t, flows)
+	return flows
+}
+
+// minStallWait is the shortest wait for the app that outlasts a stall.
+const minStallWait = 30000
+
+// flowSteps calls visit with every command of the flow at path, its
+// onFlowStart and onFlowComplete hooks included, in order, and whether it
+// sits inside a retry loop: a repeat with a while that checks the app, run
+// more than once, whose commands wait for the app long enough to outlast a
+// stall.
+func flowSteps(t *testing.T, path string, visit func(command *yaml.Node, inRetry bool)) {
+	t.Helper()
+	docs := flowDocs(t, path)
+	var walk func(list *yaml.Node, inRetry bool)
+	walk = func(list *yaml.Node, inRetry bool) {
+		if list == nil || list.Kind != yaml.SequenceNode {
+			return
+		}
+		for _, command := range list.Content {
+			visit(command, inRetry)
+			name, args := commandName(command)
+			commands := argument(args, "commands")
+			walk(commands, inRetry || name == "repeat" && isRetryLoop(args, commands))
+		}
+	}
+	var header *yaml.Node
+	if len(docs) > 1 {
+		header = docs[0].Content[0]
+	}
+	walk(argument(header, "onFlowStart"), false)
+	walk(docs[len(docs)-1].Content[0], false)
+	walk(argument(header, "onFlowComplete"), false)
+}
+
+// isRetryLoop reports whether a repeat's arguments make it a retry loop, as
+// flowSteps describes.
+func isRetryLoop(args, commands *yaml.Node) bool {
+	while := argument(args, "while")
+	if while == nil || while.Kind != yaml.MappingNode {
+		return false
+	}
+	if check := argument(while, "true"); check != nil && (!strings.Contains(check.Value, "${") || strings.ReplaceAll(check.Value, " ", "") == "${true}") {
+		return false
+	}
+	if times := argument(args, "times"); times != nil && times.Value == "1" {
+		return false
+	}
+	waits := false
+	var find func(list *yaml.Node)
+	find = func(list *yaml.Node) {
+		if list == nil || list.Kind != yaml.SequenceNode {
+			return
+		}
+		for _, command := range list.Content {
+			name, args := commandName(command)
+			if name == "extendedWaitUntil" {
+				if timeout := argument(args, "timeout"); timeout != nil {
+					if ms, err := strconv.Atoi(timeout.Value); err == nil && ms >= minStallWait {
+						waits = true
+					}
+				}
+			}
+			find(argument(args, "commands"))
+		}
+	}
+	find(commands)
+	return waits
+}
+
+// A stall on CI's simulators can drop a tap, and the step after it then
+// fails though the app is fine: the most common way a flow has flaked. So
+// every tap is tapped again until what it does shows, or says why it isn't.
+func TestFlowTapsAreRetried(t *testing.T) {
+	t.Parallel()
+	for _, path := range flowFiles(t) {
+		name, _ := filepath.Rel(flowsDir, path)
+		var lines []int
+		flowSteps(t, path, func(command *yaml.Node, inRetry bool) {
+			step, args := commandName(command)
+			if step != "tapOn" || inRetry {
+				return
+			}
+			if v := argument(args, "optional"); v != nil && v.Value == "true" {
+				return
+			}
+			// A tap that a second tap would undo or double, such as one
+			// adding a Bookmark, says so with retryTapIfNoChange: false and
+			// why above it.
+			if v := argument(args, "retryTapIfNoChange"); v != nil && v.Value == "false" && strings.TrimSpace(command.HeadComment) != "" {
+				return
+			}
+			lines = append(lines, command.Line)
+		})
+		for _, line := range lines {
+			t.Errorf("%s:%d: nothing taps again if a stall drops this tap. "+
+				"Tap through subflows/tap_until.yaml, naming what the tap shows or takes away; "+
+				"or, where that needs a check it can't make, in a repeat with a while that taps again only while the result hasn't shown "+
+				"after a wait of at least 30 s, as subflows/show_reader_controls.yaml does; "+
+				"or make a tap whose result nothing needs optional: true; or, for one a second tap would undo or double, "+
+				"set retryTapIfNoChange: false under a comment saying why (mobile/AGENTS.md, \"A stall can drop a tap\")",
+				name, line)
+		}
+	}
+}
+
+// A stall can freeze a screen read for 20 s, so a wait for the app that
+// gives up sooner fails a flow the app passes. A wait on "__never__" is a
+// pause, and an optional one in a retry loop is one of the loop's tries, so
+// either may be shorter.
+func TestFlowWaitsOutlastAStall(t *testing.T) {
+	t.Parallel()
+	for _, path := range flowFiles(t) {
+		name, _ := filepath.Rel(flowsDir, path)
+		flowSteps(t, path, func(command *yaml.Node, inRetry bool) {
+			step, args := commandName(command)
+			if step != "extendedWaitUntil" && step != "scrollUntilVisible" {
+				return
+			}
+			if visible := argument(args, "visible"); visible != nil && visible.Value == "__never__" {
+				return
+			}
+			timeout := argument(args, "timeout")
+			if timeout == nil {
+				t.Errorf("%s:%d: %s has no timeout; give it one of at least 30000 (mobile/AGENTS.md)", name, command.Line, step)
+				return
+			}
+			ms, err := strconv.Atoi(timeout.Value)
+			if err != nil {
+				t.Errorf("%s:%d: %s's timeout %q isn't a number of ms; write one of at least 30000 so this can check it (mobile/AGENTS.md)", name, command.Line, step, timeout.Value)
+				return
+			}
+			if optional := argument(args, "optional"); inRetry && optional != nil && optional.Value == "true" {
+				return
+			}
+			if ms < minStallWait {
+				t.Errorf("%s:%d: %s waits %d ms, less than a stall can last; wait at least 30000 (mobile/AGENTS.md)", name, command.Line, step, ms)
+			}
+		})
+	}
+}
+
+// Maestro's retry taps again without checking whether the first tap
+// landed, and only retries Maestro's own failures. retryTapIfNoChange
+// does nothing on iOS: Maestro 2.12.1 sees a change in every screen read,
+// so it never taps again.
+func TestFlowsDontRetry(t *testing.T) {
+	t.Parallel()
+	for _, path := range flowFiles(t) {
+		name, _ := filepath.Rel(flowsDir, path)
+		flowSteps(t, path, func(command *yaml.Node, _ bool) {
+			step, args := commandName(command)
+			if step == "retry" {
+				t.Errorf("%s:%d: use a repeat with while, checking before each try, rather than retry (mobile/AGENTS.md)", name, command.Line)
+			}
+			if v := argument(args, "retryTapIfNoChange"); step == "tapOn" && v != nil && v.Value == "true" {
+				t.Errorf("%s:%d: retryTapIfNoChange never taps again on iOS; tap through subflows/tap_until.yaml (mobile/AGENTS.md)", name, command.Line)
+			}
+		})
+	}
 }

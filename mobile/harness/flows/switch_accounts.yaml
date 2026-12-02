@@ -22,10 +22,16 @@ tags:
     timeout: 30000
 
 # Add the second account.
-- tapOn:
-    id: account.button
-- tapOn:
-    id: account.add
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: account.button
+      UNTIL_ID: account.done
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: account.add
+      UNTIL_ID: signin.server
 - runFlow:
     file: subflows/sign_in.yaml
     env:
@@ -40,20 +46,26 @@ tags:
     file: scripts/go_offline.js
     env:
       CONTROL: ${CONTROL}
-- tapOn:
-    id: account.button
-- tapOn:
-    id: account.switch.harness
-- extendedWaitUntil:
-    visible: The Harness Novel
-    timeout: 30000
-- tapOn:
-    id: account.button
-- tapOn:
-    id: account.switch.${READER_USERNAME}
-- extendedWaitUntil:
-    visible: No Books yet
-    timeout: 30000
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: account.button
+      UNTIL_ID: account.done
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: account.switch.harness
+      UNTIL_TEXT: The Harness Novel
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: account.button
+      UNTIL_ID: account.done
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: account.switch.${READER_USERNAME}
+      UNTIL_TEXT: No Books yet
 - assertNotVisible: The Harness Novel
 
 - runScript:

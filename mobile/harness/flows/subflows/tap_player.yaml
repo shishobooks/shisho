@@ -4,6 +4,7 @@
 # its own.
 appId: ${APP_ID}
 ---
+# A control such as Play toggles, so a repeat would undo the tap.
 - tapOn:
     id: ${CONTROL_ID}
     waitToSettleTimeoutMs: 500

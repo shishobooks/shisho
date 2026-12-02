@@ -3,17 +3,105 @@
 # after other flows. Not a flow of its own.
 appId: ${APP_ID}
 ---
-- runFlow: show_reader_controls.yaml
-- tapOn:
-    id: reader.contents
+# Where the reader is, which already names the chapter when it's in it.
+- copyTextFrom:
+    id: reader.progress
+- evalScript: ${output.chapterFrom = maestro.copiedText}
+# A stall can drop either tap, so each is tapped again only while what it
+# opens hasn't shown after a wait that outlasts a stall: the contents, then
+# the chapter, which closes them.
+- evalScript: ${output.contentsShown = false}
+- repeat:
+    while:
+      true: ${!output.contentsShown}
+    times: 3
+    commands:
+      - runFlow:
+          when:
+            notVisible:
+              id: reader.contents.done
+          commands:
+            - runFlow: show_reader_controls.yaml
+            - tapOn:
+                id: reader.contents
+      - extendedWaitUntil:
+          visible:
+            text: ${CHAPTER}
+            enabled: true
+          timeout: 30000
+          optional: true
+      # Keyed on the contents' Done, not the chapter's name, which the
+      # reader's header can show too.
+      - runFlow:
+          when:
+            visible:
+              id: reader.contents.done
+          commands:
+            - runFlow:
+                when:
+                  visible:
+                    text: ${CHAPTER}
+                    enabled: true
+                commands:
+                  - evalScript: ${output.contentsShown = true}
+# The chapter is chosen only from the contents: the reader may already be
+# somewhere in it, past its start.
 - extendedWaitUntil:
     visible:
-      text: ${CHAPTER}
-      enabled: true
+      id: reader.contents.done
     timeout: 30000
-- tapOn: ${CHAPTER}
+- evalScript: ${output.chapterReached = false}
+- repeat:
+    while:
+      true: ${!output.chapterReached}
+    times: 3
+    commands:
+      - runFlow:
+          when:
+            visible:
+              id: reader.contents.done
+          commands:
+            - tapOn: ${CHAPTER}
+      - extendedWaitUntil:
+          visible:
+            id: reader.progress
+            text: "${CHAPTER}.*"
+          timeout: 30000
+          optional: true
+      # Reached once the contents have closed on it.
+      - runFlow:
+          when:
+            notVisible:
+              id: reader.contents.done
+          commands:
+            - runFlow:
+                when:
+                  visible:
+                    id: reader.progress
+                    text: "${CHAPTER}.*"
+                commands:
+                  - evalScript: ${output.chapterReached = true}
+- extendedWaitUntil:
+    notVisible:
+      id: reader.contents.done
+    timeout: 30000
 - extendedWaitUntil:
     visible:
       id: reader.progress
       text: "${CHAPTER}.*"
     timeout: 30000
+# From inside the chapter, the place above already names it, so the jump has
+# landed once the place changes and settles. From the chapter's start it
+# never changes, which costs the wait.
+- runFlow:
+    when:
+      true: ${output.chapterFrom.indexOf(CHAPTER) === 0}
+    commands:
+      - evalScript: '${output.chapterFromPattern = output.chapterFrom.split("").map(function (c) { return ".()+*?|^$[]\\".indexOf(c) >= 0 ? "\\" + c : c }).join("")}'
+      - extendedWaitUntil:
+          notVisible:
+            id: reader.progress
+            text: ${output.chapterFromPattern}
+          timeout: 30000
+          optional: true
+      - runFlow: settled_place.yaml

@@ -18,22 +18,26 @@ name: Import a font, resize in place, and read scrolled
     file: subflows/go_to_chapter.yaml
     env:
       CHAPTER: Chapter Two
-- runFlow: subflows/show_reader_controls.yaml
-- tapOn:
-    id: reader.settings
+- runFlow: subflows/open_reader_settings.yaml
 
 # A font imported from Files is chosen. Removed, it's gone, and the book is
 # back in its own font. That it's kept on the device is ReaderFontsTests' to
 # check.
-- tapOn:
-    id: reader.font
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: reader.font
+      UNTIL_ID: reader.font.book
 - scrollUntilVisible:
     element:
       id: reader.font.import
     direction: DOWN
     timeout: 30000
-- tapOn:
-    id: reader.font.import
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: reader.font.import
+      UNTIL_TEXT: Browse
 - runFlow: subflows/pick_harness_font.yaml
 - extendedWaitUntil:
     visible:
@@ -45,12 +49,12 @@ name: Import a font, resize in place, and read scrolled
       id: reader.font.remove
     direction: DOWN
     timeout: 30000
-- tapOn:
-    id: reader.font.remove
-- extendedWaitUntil:
-    notVisible:
-      id: reader.font.remove
-    timeout: 30000
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: reader.font.remove
+      UNTIL_ID: reader.font.remove
+      UNTIL_GONE: "true"
 - assertNotVisible: Harness Font
 - scrollUntilVisible:
     element:
@@ -60,12 +64,12 @@ name: Import a font, resize in place, and read scrolled
 - assertVisible:
     id: reader.font.book
     selected: true
-- tapOn:
-    id: reader.settings.done
-- extendedWaitUntil:
-    notVisible:
-      id: reader.settings.done
-    timeout: 30000
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: reader.settings.done
+      UNTIL_ID: reader.settings.done
+      UNTIL_GONE: "true"
 
 # A few pages in, a run of changes that ends at the size it started at
 # lands on the page it started on: each change keeps the place the first
@@ -76,43 +80,37 @@ name: Import a font, resize in place, and read scrolled
     direction: LEFT
 - runFlow: subflows/settled_place.yaml
 - evalScript: ${output.beforeRun = output.settledPlace}
-- runFlow: subflows/show_reader_controls.yaml
-- tapOn:
-    id: reader.settings
-- tapOn:
-    id: reader.size.increase
-- extendedWaitUntil:
-    visible:
-      id: reader.size.value
-      text: 16.5 px
-    timeout: 30000
-- tapOn:
-    id: reader.size.increase
-- extendedWaitUntil:
-    visible:
-      id: reader.size.value
-      text: 17 px
-    timeout: 30000
-- tapOn:
-    id: reader.size.decrease
-- extendedWaitUntil:
-    visible:
-      id: reader.size.value
-      text: 16.5 px
-    timeout: 30000
-- tapOn:
-    id: reader.size.decrease
-- extendedWaitUntil:
-    visible:
-      id: reader.size.value
-      text: 16 px
-    timeout: 30000
-- tapOn:
-    id: reader.settings.done
-- extendedWaitUntil:
-    notVisible:
-      id: reader.settings.done
-    timeout: 30000
+- runFlow: subflows/open_reader_settings.yaml
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: reader.size.increase
+      UNTIL_ID: reader.size.value
+      UNTIL_TEXT: 16.5 px
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: reader.size.increase
+      UNTIL_ID: reader.size.value
+      UNTIL_TEXT: 17 px
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: reader.size.decrease
+      UNTIL_ID: reader.size.value
+      UNTIL_TEXT: 16.5 px
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: reader.size.decrease
+      UNTIL_ID: reader.size.value
+      UNTIL_TEXT: 16 px
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: reader.settings.done
+      UNTIL_ID: reader.settings.done
+      UNTIL_GONE: "true"
 - runFlow: subflows/settled_place.yaml
 - assertTrue:
     condition: ${output.settledPlace == output.beforeRun}
@@ -121,23 +119,44 @@ name: Import a font, resize in place, and read scrolled
 # Last, since the layout stays scrolled: switched to scrolled layout and
 # scrolled into the next chapter, the place follows the scroll. A sideways
 # swipe and a pull past a chapter's start go to the chapter beside.
-- runFlow: subflows/show_reader_controls.yaml
-- tapOn:
-    id: reader.settings
+- runFlow: subflows/open_reader_settings.yaml
 # Below the fold of the half-height sheet.
 - scrollUntilVisible:
     element:
       id: reader.layout.scrolled
     direction: DOWN
     timeout: 30000
-- tapOn:
+# Choosing it again keeps it, so it's tapped until it's chosen.
+- evalScript: ${output.scrolledChosen = false}
+- repeat:
+    while:
+      true: ${!output.scrolledChosen}
+    times: 3
+    commands:
+      - tapOn:
+          id: reader.layout.scrolled
+      - extendedWaitUntil:
+          visible:
+            id: reader.layout.scrolled
+            selected: true
+          timeout: 30000
+          optional: true
+      - runFlow:
+          when:
+            visible:
+              id: reader.layout.scrolled
+              selected: true
+          commands:
+            - evalScript: ${output.scrolledChosen = true}
+- assertVisible:
     id: reader.layout.scrolled
-- tapOn:
-    id: reader.settings.done
-- extendedWaitUntil:
-    notVisible:
-      id: reader.settings.done
-    timeout: 30000
+    selected: true
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: reader.settings.done
+      UNTIL_ID: reader.settings.done
+      UNTIL_GONE: "true"
 # Switching the layout keeps the place.
 - extendedWaitUntil:
     visible:

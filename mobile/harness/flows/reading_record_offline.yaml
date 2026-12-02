@@ -32,8 +32,11 @@ name: Change the reading record offline, then sync
     env:
       ITEM: Mark as read
       STATUS: Read
-- tapOn:
-    id: tab.library
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: tab.library
+      UNTIL_ID: library.grid
 - runFlow:
     file: subflows/open_book.yaml
     env:
@@ -43,8 +46,11 @@ name: Change the reading record offline, then sync
     env:
       ITEM: Add to To Read
       STATUS: To Read
-- tapOn:
-    id: tab.library
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: tab.library
+      UNTIL_ID: library.grid
 - runFlow:
     file: subflows/open_book.yaml
     env:
@@ -56,32 +62,53 @@ name: Change the reading record offline, then sync
       STATUS: To Read
 
 # A new List, made from the Book's page with the Book in it.
-- tapOn:
-    id: book.detail.addToList
-- tapOn:
-    id: addToList.new
-- tapOn:
-    id: listForm.name
-- inputText: Offline Picks
-# A stall can drop typed text: typed again while the field doesn't hold it.
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: book.detail.addToList
+      UNTIL_ID: addToList.new
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: addToList.new
+      UNTIL_ID: listForm.name
+# A stall can drop the tap that focuses the field, or the typed text, so
+# both are done again while the field doesn't hold the name.
+- evalScript: ${output.listNamed = false}
 - repeat:
     while:
-      notVisible:
-        id: listForm.name
-        text: Offline Picks
+      true: ${!output.listNamed}
     times: 3
     commands:
+      - tapOn:
+          id: listForm.name
       - eraseText
       - inputText: Offline Picks
-- tapOn:
-    id: listForm.save
-- extendedWaitUntil:
-    visible:
-      id: addToList.row
-      text: ".*Offline Picks.*"
-    timeout: 30000
-- tapOn:
-    id: addToList.done
+      - extendedWaitUntil:
+          visible:
+            id: listForm.name
+            text: Offline Picks
+          timeout: 30000
+          optional: true
+      - runFlow:
+          when:
+            visible:
+              id: listForm.name
+              text: Offline Picks
+          commands:
+            - evalScript: ${output.listNamed = true}
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: listForm.save
+      UNTIL_ID: addToList.row
+      UNTIL_TEXT: ".*Offline Picks.*"
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: addToList.done
+      UNTIL_ID: addToList.done
+      UNTIL_GONE: "true"
 
 # The server is back but too new for the app, and a refresh on Home says
 # so.
@@ -90,8 +117,11 @@ name: Change the reading record offline, then sync
     env:
       CONTROL: ${CONTROL}
       RANGE: 2-2
-- tapOn:
-    id: tab.home
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: tab.home
+      UNTIL_ID: home.root
 - runFlow:
     file: subflows/refresh_until.yaml
     env:
@@ -101,24 +131,21 @@ name: Change the reading record offline, then sync
     id: sync.banner
 
 # The second Book queued moves to the top while the server refuses the app.
-- tapOn:
-    id: home.toRead.header
-- extendedWaitUntil:
-    visible:
-      id: toRead.row
-      text: ".*Harness Webtoon.*"
-    timeout: 30000
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: home.toRead.header
+      UNTIL_ID: toRead.row
+      UNTIL_TEXT: ".*Harness Webtoon.*"
 - longPressOn:
     id: toRead.row
     text: ".*Harness Webtoon.*"
-- tapOn:
-    text: Move to Top
-    retryTapIfNoChange: true
-- extendedWaitUntil:
-    visible:
-      id: toRead.row
-      text: "1.*Harness Webtoon.*"
-    timeout: 30000
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_TEXT: Move to Top
+      UNTIL_ID: toRead.row
+      UNTIL_TEXT: "1.*Harness Webtoon.*"
 
 # A server too old for the app refuses it the other way.
 - runScript:
@@ -128,13 +155,11 @@ name: Change the reading record offline, then sync
       RANGE: 0-0
 # Back to Home's first screen, where the notices show: a tap on the tab
 # showing goes back to it.
-- tapOn:
-    id: tab.home
-    retryTapIfNoChange: true
-- extendedWaitUntil:
-    visible:
-      id: home.toRead.header
-    timeout: 30000
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: tab.home
+      UNTIL_ID: home.toRead.header
 - runFlow:
     file: subflows/refresh_until.yaml
     env:

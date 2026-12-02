@@ -5,6 +5,9 @@ appId: ${APP_ID}
 name: Listen to the end and check the server
 tags:
   - release-check
+  # The finish when playback ends where the player last saved, which the
+  # player can race, is a server fix.
+  - since:v0.12.0
 ---
 - runScript:
     file: scripts/go_online.js
