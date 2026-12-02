@@ -52,7 +52,7 @@ Search, from the magnifying glass at the top of the **Home**, **Library**, and *
 
 Edits on the web reach the app the next time it syncs. When an admin changes which libraries a user can access, or a list is shared or unshared, the app follows on its next sync: a library you lose leaves the device, and one you gain downloads in the background. A user whose role can no longer read books keeps nothing from the server on the device.
 
-Covers download as you browse. To have every cover on the device before going offline, turn on **Download all covers on Wi-Fi** in **Download Settings**, the gear at the top of the **Downloads** tab, or on Android under **Account**. It applies to every account on the phone.
+Covers download as you browse. To have every cover on the device before going offline, turn on **Download all covers on Wi-Fi** in **Download Settings**, the gear at the top of the **Downloads** tab. It applies to every account on the phone.
 
 ### When the Server Can't Be Reached
 

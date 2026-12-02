@@ -27,12 +27,14 @@ import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.tappableElement
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -61,6 +63,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -266,7 +269,9 @@ fun Sheet(close: () -> Unit, content: @Composable ColumnScope.(close: () -> Unit
         contentWindowInsets = { WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal) },
     ) {
         // A sheet is a window of its own, which the root's doesn't reach.
-        Column(Modifier.testIds()) {
+        // Buttons for Back and Home are see-through, so the sheet's content
+        // ends above them instead of scrolling under.
+        Column(Modifier.testIds().windowInsetsPadding(WindowInsets.tappableElement.only(WindowInsetsSides.Bottom))) {
             content { scope.launch { state.hide() }.invokeOnCompletion { close() } }
         }
     }
@@ -577,6 +582,13 @@ private fun RatingRange(min: Int?, max: Int?, set: (Int?, Int?) -> Unit) {
             onValueChangeFinished = { set(low, high) },
             startThumb = { RatingThumb(lowest, "filters.rating.low", endName(low, resources)) },
             endThumb = { RatingThumb(highest, "filters.rating.high", endName(high, resources)) },
+            // Material's own track is as thick as a button, and stops short
+            // of the thumbs.
+            track = { range ->
+                SliderDefaults.Track(
+                    range, Modifier.height(6.dp), colors = colors, drawStopIndicator = null, thumbTrackGapSize = 0.dp, trackInsideCornerSize = 3.dp,
+                )
+            },
         )
         Row(Modifier.clearAndSetSemantics {}) {
             Text(text(R.string.any), color = Theme.mutedForeground, style = Type.caption2)
@@ -598,6 +610,7 @@ private fun RatingThumb(label: String, tag: String, value: String) {
                 stateDescription = value
             }
             .size(26.dp)
+            .shadow(2.dp, CircleShape)
             .background(Theme.background, CircleShape)
             .border(1.5.dp, Theme.ratingStrong, CircleShape),
     )

@@ -127,7 +127,7 @@ fun CoverPage(title: String, scroll: ScrollState, tint: Color?, content: @Compos
                         .windowInsetsPadding(WindowInsets.statusBars)
                         .widthIn(max = 680.dp)
                         .fillMaxWidth()
-                        .padding(start = 20.dp, end = 20.dp, top = 60.dp, bottom = 40.dp),
+                        .padding(start = 20.dp, end = 20.dp, top = 68.dp, bottom = 40.dp),
                     content = content,
                 )
             }
@@ -135,6 +135,7 @@ fun CoverPage(title: String, scroll: ScrollState, tint: Color?, content: @Compos
         CenterAlignedTopAppBar(
             title = { Text(title, Modifier.alpha(shown).then(if (collapsed) Modifier.semantics { heading() } else Modifier.clearAndSetSemantics {}), style = Type.headline.semibold, maxLines = 1, overflow = TextOverflow.Ellipsis) },
             navigationIcon = { BarButton(Lucide.ChevronLeft, text(R.string.back), model::back, Modifier.testTag("back")) },
+            windowInsets = topBarInsets(),
             colors = TopAppBarDefaults.topAppBarColors(containerColor = Theme.background.copy(alpha = shown), scrolledContainerColor = Theme.background.copy(alpha = shown)),
         )
     }

@@ -53,7 +53,7 @@ The mise tasks are the way in: `mise tasks | grep -E '^(ios|android|mobile)'` li
 - **A sheet, dialog, or menu is a window of its own**, where `testTag` isn't an id for Maestro until its content has `testIds()`.
 - **Android trims a string resource's outer spaces.** Quote the string when the spaces count, as in `"by "`.
 - **Text that mustn't scale uses `fixed(...)`**, never a size divided by the font scale: from Android 14 large sizes scale less than small ones.
-- **Check new screens at the largest font size (2.0), on a tablet, and turned sideways**, where the navigation bar is a rail. The emulator images have no TalkBack, so read the accessibility tree and say what you couldn't hear.
+- **Check new screens at the largest font size (2.0), on a tablet, where the navigation bar is a rail, and turned sideways.** The emulator images have no TalkBack, so read the accessibility tree and say what you couldn't hear.
 - **The flows run on an emulator of their own**, started read-only from a base image the harness makes once (`tools/appharness/emulator.go`) and worktrees share. Never open, change, or QA on the base, whose name starts with `shisho-harness-`.
 
 ## Checks

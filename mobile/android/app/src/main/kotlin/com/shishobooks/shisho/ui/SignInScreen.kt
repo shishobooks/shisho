@@ -124,6 +124,7 @@ fun SignInScreen(adding: Boolean = false) {
             CenterAlignedTopAppBar(
                 title = { Text(text(R.string.add_server), style = Type.headline.semibold) },
                 navigationIcon = { BarButton(Lucide.X, text(R.string.cancel), model::closeAddAccount, Modifier.testTag("signin.cancel")) },
+                windowInsets = topBarInsets(),
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
             )
         }
@@ -135,12 +136,12 @@ fun SignInScreen(adding: Boolean = false) {
                     Column(
                         Modifier
                             .widthIn(max = 460.dp)
-                            // Centered on a tablet's tall screen, where the
-                            // form at the top leaves most of it empty.
-                            .then(if (Theme.tablet) Modifier.heightIn(min = height) else Modifier)
+                            // Centered where the screen is taller than the
+                            // form, as a tablet's is.
+                            .then(if (Theme.tablet || !adding) Modifier.heightIn(min = height) else Modifier)
                             .padding(horizontal = 24.dp)
-                            .padding(top = if (adding) 8.dp else 40.dp, bottom = 32.dp),
-                        Arrangement.spacedBy(26.dp, if (Theme.tablet) Alignment.CenterVertically else Alignment.Top),
+                            .padding(top = if (adding) 8.dp else 64.dp, bottom = if (adding) 32.dp else 24.dp),
+                        Arrangement.spacedBy(26.dp, if (Theme.tablet || !adding) Alignment.CenterVertically else Alignment.Top),
                         Alignment.CenterHorizontally,
                     ) {
                         if (adding) {

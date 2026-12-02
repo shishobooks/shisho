@@ -354,8 +354,6 @@
     <string name="sign_out">Sign Out</string>
     <string name="sign_out_title">Sign out %1$s on %2$s?</string>
     <string name="sign_out_hint">Signing out removes this device from your account on the server. The library on it stays until you sign in again.</string>
-    <string name="prefetch_covers">Download all covers on Wi-Fi</string>
-    <string name="prefetch_covers_hint">Every cover in your Libraries shows offline. Otherwise covers download as you browse.</string>
     <string name="avatar">Avatar</string>
     <string name="avatar_color">Color</string>
     <string name="avatar_icon">Icon</string>

@@ -67,6 +67,7 @@ fun PushedPage(title: String, content: @Composable () -> Unit) {
         MediumTopAppBar(
             title = { Text(title, Modifier.semantics { heading() }, maxLines = 2, overflow = TextOverflow.Ellipsis) },
             navigationIcon = { BarButton(Lucide.ChevronLeft, text(R.string.back), model::back, Modifier.testTag("back")) },
+            windowInsets = topBarInsets(),
             colors = TopAppBarDefaults.topAppBarColors(containerColor = Theme.background, scrolledContainerColor = Theme.background),
             scrollBehavior = bar,
         )

@@ -89,13 +89,14 @@ private val AppTab.tag: String get() = "tab.${name.lowercase()}"
 
 /**
  * The signed-in app: its tabs, each with its own pages, and the Account
- * sheet any tab opens. The tabs are a bar along the bottom of a phone, and a
- * rail beside a wide window, as a tablet's or a phone's on its side.
+ * sheet any tab opens. The tabs are a bar along the bottom of a phone, even
+ * on its side, as iOS and Google's own apps have them, and a rail beside a
+ * tablet's pages.
  */
 @Composable
 fun MainTabs() {
     val model = LocalModel.current
-    val wide = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() } >= 600.dp
+    val wide = Theme.tablet
     val navigationBars = WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)
     var below by remember { mutableIntStateOf(0) }
     Column(Modifier.fillMaxSize().background(Theme.background).then(if (wide) Modifier.windowInsetsPadding(navigationBars) else Modifier)) {
@@ -279,6 +280,7 @@ fun RootTopBar(title: String, showsTitle: Boolean) {
                     }
                 }
             },
+            windowInsets = topBarInsets(),
             colors = TopAppBarDefaults.topAppBarColors(containerColor = Theme.background, scrolledContainerColor = Theme.background),
         )
         val line by animateFloatAsState(if (showsTitle) 1f else 0f, label = "line")

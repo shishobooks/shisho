@@ -82,6 +82,7 @@ fun SearchScreen() {
         TopAppBar(
             title = { SearchField(text, { text = it }, text(R.string.search_prompt), Modifier.focusRequester(focus).padding(end = 12.dp)) },
             navigationIcon = { BarButton(Lucide.ChevronLeft, text(R.string.back), model::back, Modifier.testTag("back")) },
+            windowInsets = topBarInsets(),
             colors = TopAppBarDefaults.topAppBarColors(containerColor = Theme.background, scrolledContainerColor = Theme.background),
         )
         val results = found?.takeIf { searchQuery(text) != null }?.results

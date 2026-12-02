@@ -71,7 +71,6 @@ fun AccountSheet() {
                 Identity(account) { pickingLook = true }
                 AccountsCard(account)
                 DetailsCard(account)
-                Card { SettingToggle(text(R.string.prefetch_covers), text(R.string.prefetch_covers_hint), model.prefetchesCovers, { model.prefetchesCovers = it }, "downloads.prefetchCovers") }
                 Actions({ diagnosing = true }, { signingOut = true })
                 Text(
                     text(R.string.sign_out_hint), Modifier.fillMaxWidth().padding(horizontal = 8.dp), Theme.mutedForeground,
