@@ -251,6 +251,9 @@ private fun Page(route: Route) {
 @Composable
 fun RootTopBar(title: String, showsTitle: Boolean) {
     val model = LocalModel.current
+    // A narrow screen, or a large display size, has no room for the full logo.
+    val narrow = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() } < 360.dp
+    val logo = if (narrow) 21.dp else 26.dp
     Column {
         TopAppBar(
             title = {
@@ -259,7 +262,7 @@ fun RootTopBar(title: String, showsTitle: Boolean) {
                 val shown by animateFloatAsState(if (showsTitle) 1f else 0f, tween(220), label = "title")
                 val travel by animateDpAsState(if (showsTitle) 0.dp else 14.dp, tween(220), label = "travel")
                 Box(contentAlignment = Alignment.CenterStart) {
-                    Wordmark(26.dp, Modifier.offset { IntOffset(0, (travel - 14.dp).roundToPx()) }.alpha(1f - shown).then(if (showsTitle) Modifier.clearAndSetSemantics {} else Modifier))
+                    Wordmark(logo, Modifier.offset { IntOffset(0, (travel - 14.dp).roundToPx()) }.alpha(1f - shown).then(if (showsTitle) Modifier.clearAndSetSemantics {} else Modifier))
                     Text(
                         title, Modifier.offset { IntOffset(0, travel.roundToPx()) }.alpha(shown).then(if (showsTitle) Modifier.semantics { heading() } else Modifier.clearAndSetSemantics {}),
                         style = Type.title3.semibold,

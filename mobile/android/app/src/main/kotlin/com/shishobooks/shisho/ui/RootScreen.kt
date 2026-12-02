@@ -16,6 +16,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import com.shishobooks.shisho.AppModel
 
 /** The app: the tabs of the account showing, or signing in to one. */
@@ -27,7 +28,11 @@ fun RootScreen(model: AppModel) {
             // one's rows while its own load.
             val session = model.session
             key(session?.account?.id) {
-                FadedIn { if (session != null) MainTabs() else SignInScreen() }
+                // Covered, not gone, while adding a server, so TalkBack mustn't
+                // find what's underneath.
+                FadedIn(if (model.addingAccount) Modifier.clearAndSetSemantics {} else Modifier) {
+                    if (session != null) MainTabs() else SignInScreen()
+                }
             }
             AnimatedVisibility(
                 model.addingAccount, enter = slideInVertically(tween(300)) { it }, exit = slideOutVertically(tween(250)) { it },
@@ -40,8 +45,8 @@ fun RootScreen(model: AppModel) {
 }
 
 @Composable
-private fun FadedIn(content: @Composable () -> Unit) {
+private fun FadedIn(modifier: Modifier, content: @Composable () -> Unit) {
     val alpha = remember { Animatable(0f) }
     LaunchedEffect(Unit) { alpha.animateTo(1f, tween(250)) }
-    Box(Modifier.fillMaxSize().graphicsLayer { this.alpha = alpha.value }) { content() }
+    Box(modifier.fillMaxSize().graphicsLayer { this.alpha = alpha.value }) { content() }
 }
