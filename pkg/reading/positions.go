@@ -248,15 +248,23 @@ func (svc *Service) UpdatePosition(ctx context.Context, u PositionUpdate) (*Upda
 		// Playback ending still is.
 		stayedAtEnd := stored != nil && !u.AtEnd && locatorAtEnd(file, stored.ReadingLocator)
 		reachedEnd := atEnd && !stayedAtEnd
-		// A source that reports its status says outright that this is reading.
 		// Playback ending finishes what's underway even at the place last
 		// saved: a player can save once more as the audio stops, at the very
 		// end, before it learns playback ended. Only audio's at-end means
 		// playback ended; a reader's is where it was closed, which after
 		// Undo is staying at the end.
+		//
+		// That place must have been saved since the Read-through last
+		// changed. One saved before a pause, or before Undo reopened it, is
+		// staying at the end, as a player reopened there reports, and an end
+		// sent late from before the change is older still.
 		playbackEnded := u.AtEnd && u.Locator.Seconds != nil
+		endedWhereLastSaved := playbackEnded && reachedEnd && stored != nil &&
+			underway != nil && underway.StateChangedAt != nil &&
+			!stored.OccurredAt.Before(*underway.StateChangedAt)
+		// A source that reports its status says outright that this is reading.
 		progress := reported || moved && reading && (reachedEnd || isRealProgress(u, underway)) ||
-			playbackEnded && reachedEnd && underway != nil
+			endedWhereLastSaved
 
 		starting := false
 		if underway == nil && progress {
@@ -275,8 +283,11 @@ func (svc *Service) UpdatePosition(ctx context.Context, u PositionUpdate) (*Upda
 		}
 		// A finish from before the read underway began, sent late from a
 		// device that was offline through a reread starting, belongs to the
-		// earlier read, so it ends nothing.
-		if finishing && !starting && underway != nil && underway.BeginDay != nil && day < *underway.BeginDay {
+		// earlier read, so it ends nothing. Older Read-throughs know only the
+		// day they began.
+		if finishing && !starting && underway != nil &&
+			(underway.BeginDay != nil && day < *underway.BeginDay ||
+				underway.BeganAt != nil && occurredAt.Before(*underway.BeganAt)) {
 			finishing = false
 		}
 		// A read that a sitting of listening started began when the sitting did.

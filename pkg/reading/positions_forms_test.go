@@ -489,6 +489,99 @@ func TestUpdatePosition_PlaybackEndingWhereTheLastSaveLandedFinishes(t *testing.
 	assert.Equal(t, models.ReadingStatusRead, f.status())
 }
 
+// listenAt reports a place as it was at, as a device's offline queue sends it
+// late.
+func (f *positionsFixture) listenAt(file *models.File, seconds, percentage float64, ended bool, at time.Time) *UpdatePositionResponse {
+	f.t.Helper()
+	result, err := f.svc.UpdatePosition(f.ctx, PositionUpdate{
+		UserID: f.user.ID, FileID: file.ID, Source: models.ReadingSourceWebReader,
+		Locator: models.ReadingLocator{Seconds: &seconds}, Percentage: percentage, AtEnd: ended,
+		OccurredAt: &at,
+	})
+	require.NoError(f.t, err)
+	return result
+}
+
+// Playback that ended before the user paused, sent late, doesn't finish what
+// they paused since.
+func TestUpdatePosition_PlaybackEndingBeforeAPauseSentLateDoesNotFinish(t *testing.T) {
+	t.Parallel()
+	f := newPositionsFixture(t)
+	audio := f.addAudiobook(9)
+	f.listenFor(audio, 9, 9)
+	ended := f.clock.now.Add(time.Second)
+	f.clock.advance(time.Minute)
+	require.NoError(t, f.svc.SetPaused(f.ctx, f.user.ID, f.book.ID, true))
+	f.clock.advance(time.Minute)
+
+	result := f.listenAt(audio, 9, 1, true, ended)
+
+	assert.Nil(t, result.FinishedReadThroughID)
+	assert.Equal(t, models.ReadingStatusPaused, f.status())
+}
+
+// Playback that ended in an earlier read, sent late, doesn't finish a reread
+// started since, even on the same day.
+func TestUpdatePosition_PlaybackEndingBeforeARereadSentLateDoesNotFinishIt(t *testing.T) {
+	t.Parallel()
+	f := newPositionsFixture(t)
+	audio := f.addAudiobook(9)
+	f.listenFor(audio, 9, 9)
+	ended := f.clock.now.Add(time.Second)
+	f.clock.advance(time.Minute)
+	require.NoError(t, f.svc.End(f.ctx, f.user.ID, f.book.ID, models.ReadThroughOutcomeFinished, f.clock.now.Format(time.DateOnly)))
+	f.clock.advance(time.Minute)
+	require.NoError(t, f.svc.Start(f.ctx, f.user.ID, f.book.ID, f.clock.now.Format(time.DateOnly)))
+	f.clock.advance(time.Minute)
+
+	result := f.listenAt(audio, 9, 1, true, ended)
+
+	assert.Nil(t, result.FinishedReadThroughID)
+	assert.Equal(t, models.ReadingStatusCurrentlyReading, f.status())
+}
+
+// After Undo, the player reporting again that playback ended where it already
+// had, as the web player does when reopened at the end, is staying there.
+func TestUpdatePosition_PlaybackEndReportedAgainAfterUndoDoesNotFinishAgain(t *testing.T) {
+	t.Parallel()
+	f := newPositionsFixture(t)
+	audio := f.addAudiobook(9)
+	f.listenFor(audio, 5, 5)
+	require.NotNil(t, f.listen(audio, 9, 1, true).FinishedReadThroughID)
+	rts := f.readThroughs()
+	require.Len(t, rts, 1)
+	f.clock.advance(5 * time.Second)
+	require.NoError(t, f.svc.UndoAutoFinish(f.ctx, rts[0]))
+	f.clock.advance(time.Minute)
+
+	result := f.listen(audio, 9, 1, true)
+
+	assert.Nil(t, result.FinishedReadThroughID)
+	assert.Equal(t, models.ReadingStatusCurrentlyReading, f.status())
+}
+
+// Playing on after Undo to where a save lands at the very end, then playback
+// ending there, is listening to the end again.
+func TestUpdatePosition_PlaybackEndingWhereASaveSinceUndoLandedFinishes(t *testing.T) {
+	t.Parallel()
+	f := newPositionsFixture(t)
+	audio := f.addAudiobook(3600)
+	f.listen(audio, 300, 300.0/3600, false)
+	require.NotNil(t, f.listen(audio, 3545, 3545.0/3600, false).FinishedReadThroughID)
+	rts := f.readThroughs()
+	require.Len(t, rts, 1)
+	f.clock.advance(5 * time.Second)
+	require.NoError(t, f.svc.UndoAutoFinish(f.ctx, rts[0]))
+	f.clock.advance(time.Minute)
+	require.Nil(t, f.listen(audio, 3600, 1, false).FinishedReadThroughID)
+	f.clock.advance(time.Second)
+
+	result := f.listen(audio, 3600, 1, true)
+
+	assert.NotNil(t, result.FinishedReadThroughID)
+	assert.Equal(t, models.ReadingStatusRead, f.status())
+}
+
 func TestUpdatePosition_AudioWithNoKnownLengthFinishesOnlyWhenPlaybackEnds(t *testing.T) {
 	t.Parallel()
 	f := newPositionsFixture(t)
