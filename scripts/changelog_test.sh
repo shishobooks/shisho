@@ -47,6 +47,17 @@ commit() {
 commit "[Release] v0.0.1"
 git tag v0.0.1
 
+# An app release's tag, newer than the server's, is never the server's
+# previous release.
+if [[ "$(previous_release_tag)" != "v0.0.1" ]]; then
+    fail "previous release: expected v0.0.1, got $(previous_release_tag)"
+fi
+commit "[Release] ios-v0.1.0"
+git tag -a ios-v0.1.0 -m "Release ios-v0.1.0"
+if [[ "$(previous_release_tag)" != "v0.0.1" ]]; then
+    fail "previous release past an app tag: expected v0.0.1, got $(previous_release_tag)"
+fi
+
 commit "[Feature] Add dark mode (#1)" "## What changed
 
 A fenced example of the heading must not start a section:

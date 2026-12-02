@@ -20,7 +20,7 @@ pnpm build
 # Keep the tracked placeholder, but remove assets from previous builds.
 find pkg/frontend/dist -mindepth 1 -maxdepth 1 ! -name placeholder.html -exec rm -rf {} +
 cp -R build/app/. pkg/frontend/dist/
-VERSION=$(git describe --tags --always --dirty 2>/dev/null || echo "dev")
+VERSION=$(git describe --tags --match 'v[0-9]*' --always --dirty 2>/dev/null || echo "dev")
 CGO_ENABLED=0 go build -o ./build/api/api -installsuffix cgo \
   -ldflags "-w -s -X github.com/shishobooks/shisho/pkg/version.Version=$VERSION" \
   ./cmd/api
@@ -30,7 +30,7 @@ CGO_ENABLED=0 go build -o ./build/api/api -installsuffix cgo \
 description = "Build development API binary (used by air)"
 # The KOReader plugin it serves carries the latest release tag, with -dev.
 run = """
-RELEASE=$(git describe --tags --abbrev=0 2>/dev/null || true)
+RELEASE=$(git describe --tags --match 'v[0-9]*' --abbrev=0 2>/dev/null || true)
 go build -ldflags "-X github.com/shishobooks/shisho/pkg/koreaderplugin.devRelease=$RELEASE" -o ./build/api/api-air ./cmd/api
 """
 
