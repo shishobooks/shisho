@@ -398,6 +398,28 @@ final class CatalogBrowseTests: XCTestCase {
         XCTAssertEqual(try store.libraries(), [])
     }
 
+    /// What the user recorded for Books isn't in a Library's whole fetch, so
+    /// a copy emptied because the user could read no Books downloads from the
+    /// start once they can again.
+    func testACopyEmptiedDownloadsAgainFromTheStart() throws {
+        try catalog()
+        let nothing = Shishoapp.FeedAccess(libraryIds: [], listIds: [])
+        try store.reconcileAccess(nothing, force: true)
+        let emptied = try store.syncState()
+        XCTAssertEqual(emptied.cursor, 0)
+        XCTAssertTrue(emptied.startingOver)
+
+        // Refused again, there's nothing more to start over.
+        try store.reconcileAccess(nothing, force: true)
+        XCTAssertEqual(try store.syncState().generation, emptied.generation)
+
+        // What the user recorded comes back with the Books.
+        let entries = #"\#(library(1, "Fiction")),\#(book(1, "Dune")),{"kind":"user_book","id":1,"user_book":{"book_id":1,"rating":18,"reference":false}}"#
+        try store.apply(page(#"{"entries":[\#(entries)],"cursor":12}"#), after: 0, access: Shishoapp.FeedAccess(libraryIds: [1], listIds: []))
+        XCTAssertEqual(try store.books(libraryID: nil).map(\.id), [1])
+        XCTAssertEqual(try store.pool.read { try Int.fetchOne($0, sql: "SELECT rating FROM user_books WHERE book_id = 1") }, 18)
+    }
+
     /// A List holds only the Books the user can access, so a Library gained
     /// or lost fetches every List again.
     func testALibraryAccessChangeFetchesListsAgain() throws {

@@ -225,7 +225,7 @@ final class CatalogStore: Sendable {
     /// Begins downloading the catalog from the start, noting whether it's
     /// the first copy: one that begins with no Books on the device, or a
     /// first copy started again partway.
-    private static func startOver(_ db: Database) throws {
+    static func startOver(_ db: Database) throws {
         try db.execute(
             sql: """
                 UPDATE sync_state SET cursor = 0, generation = generation + 1, starting_over = 1, access_known = 0, feed_version = ?,
