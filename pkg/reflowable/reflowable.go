@@ -279,6 +279,18 @@ func (b *Book) resolve(p Place) (*item, int) {
 	return it, min(p.Offset, length)
 }
 
+// TextLengths is how much text each spine item's content document holds,
+// in code points, by its path in the archive. Shisho's readers measure how
+// far through the book a place is by it, as AtPercentage does, so their
+// percentages line up with each other's and nearly with KOReader's.
+func (b *Book) TextLengths() map[string]int {
+	lengths := map[string]int{}
+	for _, it := range b.items {
+		lengths[it.path] = it.length()
+	}
+	return lengths
+}
+
 // AtPercentage estimates the place percentage of the way through the book's
 // text.
 func (b *Book) AtPercentage(percentage float64) Place {

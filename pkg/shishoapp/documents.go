@@ -18,7 +18,7 @@ import (
 // reading each record as it is now in tx, the snapshot the entries came
 // from. A record the entry doesn't mark deleted always exists in that
 // snapshot, since its delete would have moved its entry.
-func buildEntries(ctx context.Context, tx bun.IDB, user *models.User, entries []*changefeed.Entry, pages *pageLists) ([]FeedEntry, error) {
+func buildEntries(ctx context.Context, tx bun.IDB, user *models.User, entries []*changefeed.Entry, reads *fileReads) ([]FeedEntry, error) {
 	userID := user.ID
 	ids := map[string][]int{}
 	for _, entry := range entries {
@@ -28,7 +28,7 @@ func buildEntries(ctx context.Context, tx bun.IDB, user *models.User, entries []
 	}
 	bookIDs, libraryIDs := ids[changefeed.KindBook], ids[changefeed.KindLibrary]
 	positionFileIDs, readThroughIDs := ids[changefeed.KindReadingPosition], ids[changefeed.KindReadThrough]
-	books, err := loadBooks(ctx, tx, bookIDs, pages)
+	books, err := loadBooks(ctx, tx, bookIDs, reads)
 	if err != nil {
 		return nil, err
 	}
@@ -64,7 +64,7 @@ func buildEntries(ctx context.Context, tx bun.IDB, user *models.User, entries []
 	if err != nil {
 		return nil, err
 	}
-	positions, err := loadPositions(ctx, tx, userID, positionFileIDs)
+	positions, err := loadPositions(ctx, tx, userID, positionFileIDs, reads)
 	if err != nil {
 		return nil, err
 	}
@@ -167,7 +167,7 @@ func tagNamespaces(library *models.Library) []string {
 	return []string(library.TagNamespaces)
 }
 
-func loadBooks(ctx context.Context, tx bun.IDB, ids []int, pages *pageLists) (map[int]*FeedBook, error) {
+func loadBooks(ctx context.Context, tx bun.IDB, ids []int, reads *fileReads) (map[int]*FeedBook, error) {
 	out := map[int]*FeedBook{}
 	if len(ids) == 0 {
 		return out, nil
@@ -209,14 +209,14 @@ func loadBooks(ctx context.Context, tx bun.IDB, ids []int, pages *pageLists) (ma
 		if err := ctx.Err(); err != nil {
 			return nil, errors.WithStack(err)
 		}
-		out[book.ID] = bookDocument(book, pages)
+		out[book.ID] = bookDocument(book, reads)
 	}
 	return out, nil
 }
 
 // bookDocument is book as the app keeps it. The triggers move a Book's
 // entry when anything read here changes.
-func bookDocument(book *models.Book, pages *pageLists) *FeedBook {
+func bookDocument(book *models.Book, reads *fileReads) *FeedBook {
 	doc := &FeedBook{
 		ID:          book.ID,
 		LibraryID:   book.LibraryID,
@@ -298,7 +298,7 @@ func bookDocument(book *models.Book, pages *pageLists) *FeedBook {
 			Filepath:                 file.Filepath,
 			FileModifiedAt:           utcPointer(file.FileModifiedAt),
 			CreatedAt:                file.CreatedAt.UTC(),
-			Pages:                    pages.later(file),
+			Pages:                    reads.pagesLater(file),
 			CoverVersion:             fileCoverVersion(file),
 			Narrators:                narrators,
 			Chapters:                 chapterDocuments(file.Chapters),
@@ -352,8 +352,9 @@ func chapterDocuments(chapters []*models.Chapter) []FeedChapter {
 	return out
 }
 
-// loadPositions reads userID's Reading Positions in fileIDs, by File.
-func loadPositions(ctx context.Context, tx bun.IDB, userID int, fileIDs []int) (map[int]*FeedReadingPosition, error) {
+// loadPositions reads userID's Reading Positions in fileIDs, by File,
+// noting those another reader wrote for reads to give a CFI.
+func loadPositions(ctx context.Context, tx bun.IDB, userID int, fileIDs []int, reads *fileReads) (map[int]*FeedReadingPosition, error) {
 	out := map[int]*FeedReadingPosition{}
 	if len(fileIDs) == 0 {
 		return out, nil
@@ -367,14 +368,31 @@ func loadPositions(ctx context.Context, tx bun.IDB, userID int, fileIDs []int) (
 		return nil, errors.WithStack(err)
 	}
 	deviceIDs := []string{}
+	untranslated := []int{}
 	for _, position := range positions {
 		if position.SourceDeviceID != nil {
 			deviceIDs = append(deviceIDs, *position.SourceDeviceID)
+		}
+		if translatable(position) {
+			untranslated = append(untranslated, position.FileID)
 		}
 	}
 	names, err := loadDeviceNames(ctx, tx, deviceIDs)
 	if err != nil {
 		return nil, err
+	}
+	files := map[int]*models.File{}
+	if len(untranslated) > 0 {
+		var found []*models.File
+		err := tx.NewSelect().Model(&found).Column("f.id", "f.filepath", "f.file_type").
+			Where("f.id IN (?)", bun.List(untranslated)).
+			Scan(ctx)
+		if err != nil {
+			return nil, errors.WithStack(err)
+		}
+		for _, file := range found {
+			files[file.ID] = file
+		}
 	}
 	for _, position := range positions {
 		var name *string
@@ -382,6 +400,9 @@ func loadPositions(ctx context.Context, tx bun.IDB, userID int, fileIDs []int) (
 			if n, ok := names[*position.SourceDeviceID]; ok {
 				name = &n
 			}
+		}
+		if file, ok := files[position.FileID]; ok {
+			reads.translateLater(position, file.Filepath, file.FileType)
 		}
 		out[position.FileID] = &FeedReadingPosition{
 			FileID: position.FileID, CFI: position.CFI, Page: position.Page, Seconds: position.Seconds,

@@ -215,6 +215,22 @@ final class JournalStoreTests: XCTestCase {
         XCTAssertEqual(offer.percentage, 0.6)
     }
 
+    /// A KOReader place an older server sent without a CFI comes again with
+    /// one: an offer kept from it takes the CFI, so going there opens at
+    /// that reader's spot rather than its percentage.
+    func testAKeptOfferTakesTheCFIItsMoveComesWithAgain() throws {
+        try store.recordPosition(fileID: 5, seconds: 30, percentage: 0.05, at: now, atEnd: false, sitting: nil)
+        for (cfi, cursor) in [("null", 4), (#""epubcfi(/6/4!/4/2/1:7)""#, 6)] {
+            try store.apply(page("""
+            {"entries":[{"kind":"reading_position","id":5,"reading_position":{"file_id":5,"cfi":\(cfi),"percentage":0.6,
+              "occurred_at":"2030-05-02T10:00:00Z","source":"koreader","device_id":"kobo-1","device_name":"Kobo"}}],"cursor":\(cursor)}
+            """), ownDeviceID: "me")
+        }
+        let offer = try XCTUnwrap(store.pool.read { try CatalogStore.localPlace($0, fileID: 5) }?.offer)
+        XCTAssertEqual(offer.cfi, "epubcfi(/6/4!/4/2/1:7)")
+        XCTAssertEqual(offer.percentage, 0.6)
+    }
+
     /// Another Device's move at the same moment is a different move: the
     /// offer kept stays the first, with its own Device's name.
     func testAMoveAtTheSameMomentFromAnotherDeviceKeepsTheOffersName() throws {

@@ -30,6 +30,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { useFileTextLengths } from "@/hooks/queries/reading";
 import {
   useReflowableBook,
   type ReflowableBook,
@@ -72,6 +73,7 @@ import {
   recordBookAlignment,
   SEARCH_PANEL_BAND,
 } from "@/libraries/readerSettings";
+import { measureByText } from "@/libraries/readerTextLengths";
 import { ACTIVITY_EVENTS } from "@/libraries/readingSession";
 import { cn } from "@/libraries/utils";
 import { canKeepWholeBook } from "@/libraries/wholeBook";
@@ -313,6 +315,19 @@ export default function ReflowableReader({
   useEffect(() => {
     savedRef.current = saved;
   }, [saved]);
+  // An EPUB waits for its text to be counted, or for the count to fail,
+  // and then measures how far through it is by text (measureByText). A MOBI
+  // or AZW3 has no count and opens at once.
+  const textLengths = useFileTextLengths(file.id, {
+    retry: 1,
+    enabled: ZIPPED_TYPES.has(fileType),
+  });
+  const lengthsSettled =
+    textLengths.isFetched || textLengths.isError || !textLengths.isEnabled;
+  const lengthsRef = useRef<Record<string, number> | null>(null);
+  useEffect(() => {
+    lengthsRef.current = textLengths.data?.lengths ?? null;
+  }, [textLengths.data]);
   const { opened, moved, recordActivity } = useReadingProgress(file.id, {
     enabled: !positionFailed,
   });
@@ -404,7 +419,7 @@ export default function ReflowableReader({
   // Load the book into foliate once both it and the saved location are
   // available.
   useEffect(() => {
-    if (!source || !positionSettled) return;
+    if (!source || !positionSettled || !lengthsSettled) return;
     const view = viewRef.current as
       | (HTMLElement & {
           open?: (book: Blob | FoliateEPUB | FoliateMOBI) => Promise<void>;
@@ -442,12 +457,17 @@ export default function ReflowableReader({
 
     (async () => {
       // A book read by part is parsed here, and foliate opens the parsed
-      // book; a whole file foliate parses itself.
+      // book; a whole file foliate parses itself, and measures by size, as
+      // only a server that ignores Range sends one.
       let book: Blob | FoliateEPUB | FoliateMOBI;
       if (source instanceof RangeFile) {
-        book = ZIPPED_TYPES.has(fileType)
-          ? await openRangeEPUB(source)
-          : await openRangeMOBI(source);
+        if (ZIPPED_TYPES.has(fileType)) {
+          const epub = await openRangeEPUB(source);
+          measureByText(epub, lengthsRef.current);
+          book = epub;
+        } else {
+          book = await openRangeMOBI(source);
+        }
         if (cancelled) return;
       } else {
         // Hardcoded name. foliate doesn't surface the synthetic File's name
@@ -561,7 +581,14 @@ export default function ReflowableReader({
       ).book?.destroy?.();
       if (source instanceof RangeFile) source.cancelPending();
     };
-  }, [source, fileType, positionSettled, opened, resetLocations]);
+  }, [
+    source,
+    fileType,
+    positionSettled,
+    lengthsSettled,
+    opened,
+    resetLocations,
+  ]);
 
   // A book read by part can't go on once a read fails for good: the server's
   // copy changed, so the parts still to come would be from another file, or

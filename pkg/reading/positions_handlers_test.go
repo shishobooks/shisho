@@ -356,6 +356,38 @@ func TestPositionRoutes_KOReadersPositionComesAsACFI(t *testing.T) {
 	assert.Equal(t, models.ReadingSourceKOReader, got.Position.Source)
 }
 
+// The web reader measures how far through an EPUB it is by each content
+// document's text, which the server counts, rather than by its size in the
+// archive. A File it can't count, such as an audiobook, has none.
+func TestPositionRoutes_TextLengths(t *testing.T) {
+	t.Parallel()
+	f := newPositionsFixture(t)
+	path := testgen.GenerateHandoffEPUB(t, t.TempDir(), "handoff.epub")
+	_, err := f.db.NewUpdate().Model(f.file).Set("filepath = ?", path).WherePK().Exec(f.ctx)
+	require.NoError(t, err)
+	audio := f.addAudiobook(3600)
+	api := newReadingAPI(t, f.db, f.user)
+
+	rec := api.do(http.MethodGet, fmt.Sprintf("/files/%d/text-lengths", f.file.ID), nil)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	got := decode[FileTextLengthsResponse](t, rec.Body.Bytes())
+	assert.Equal(t, map[string]int{
+		"OEBPS/cover.xhtml": 41, "OEBPS/text/one.xhtml": 1083, "OEBPS/text/two.xhtml": 4915,
+		"OEBPS/text/notes.xhtml": 44, "OEBPS/text/three.xhtml": 1977,
+	}, got.Lengths)
+
+	rec = api.do(http.MethodGet, fmt.Sprintf("/files/%d/text-lengths", audio.ID), nil)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Nil(t, decode[FileTextLengthsResponse](t, rec.Body.Bytes()).Lengths)
+	assert.Equal(t, http.StatusNotFound, api.do(http.MethodGet, "/files/9999/text-lengths", nil).Code)
+
+	// A File that can't be looked up is a server fault, not a missing File.
+	_, err = f.db.Exec("DROP TABLE files")
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusInternalServerError,
+		api.do(http.MethodGet, fmt.Sprintf("/files/%d/text-lengths", f.file.ID), nil).Code)
+}
+
 func TestPositionRoutes_ClearRemovesOnlyThatFilesPosition(t *testing.T) {
 	t.Parallel()
 	f := newPositionsFixture(t)

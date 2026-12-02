@@ -121,6 +121,10 @@ final class FoliateSource: PagerSource {
     private var contentsToken = 0
     /// Where the book first opened, and how far through that is.
     private var openStart: ReaderTarget?
+    /// Each section's text, as the current page counted it opening the
+    /// book: the pages beside it and a page opened again take it rather
+    /// than counting the whole book again.
+    private var textLengths: String?
     private var fallback: Double?
     /// When pages' content processes ended lately, to stop reopening a book
     /// that keeps failing.
@@ -219,7 +223,7 @@ final class FoliateSource: PagerSource {
             + "start: \(start?.script ?? "null"), "
             + "fallback: \(fallback.map { String($0) } ?? "null"), settings: \(settings.pageScript), "
             + "neighborDir: \(neighbor), token: \(token), idle: \(idle), "
-            + "language: \(language.map(javaScriptLiteral) ?? "null")}"
+            + "language: \(language.map(javaScriptLiteral) ?? "null"), lengths: \(textLengths ?? "null")}"
     }
 
     /// WebKit ended a page's content process, as under memory pressure: it
@@ -463,6 +467,10 @@ final class FoliateSource: PagerSource {
         guard page === current else { return }
         switch message.type {
         case "opened":
+            if textLengths == nil, let lengths = message.lengths,
+               let json = try? JSONSerialization.data(withJSONObject: lengths, options: [.sortedKeys]) {
+                textLengths = String(decoding: json, as: UTF8.self)
+            }
             let toc = message.toc ?? []
             if !chaptersFromShisho {
                 chapters = toc.map { ReaderChapter(title: $0.label, href: $0.href.isEmpty ? nil : $0.href, depth: $0.depth) }

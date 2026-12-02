@@ -468,8 +468,10 @@ type FeedUserBook struct {
 
 // FeedReadingPosition is the user's place in a File, the newest any source
 // reported (the web, a device, or this or another installation of the app).
-// The locator is in one form, the one the source reads; a form the app
-// can't go to, such as KOReader's, is opened at Percentage.
+// The locator is in one form, the one the source reads, except that a
+// position another reader wrote, such as KOReader's XPointer or a Kobo's
+// span, comes as a CFI in the File's own copy. One with no locator the app
+// can go to is opened at Percentage.
 type FeedReadingPosition struct {
 	FileID     int      `json:"file_id"`
 	CFI        *string  `json:"cfi"`

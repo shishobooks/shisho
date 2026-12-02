@@ -217,7 +217,8 @@ extension CatalogStore {
     /// device has moves of its own to send, since sending them may replace
     /// it on the server. A newer one replaces an offer kept already, and the
     /// same move sent again, as when its Device is renamed or deleted,
-    /// brings the Device's name up to date.
+    /// brings the Device's name up to date, and a CFI the server gives a
+    /// KOReader or Kobo place it once sent without one.
     static func keepOffer(_ position: Shishoapp.FeedReadingPosition, ownDeviceID: String, in db: Database) throws {
         guard !ownDeviceID.isEmpty, position.deviceId != ownDeviceID,
               let occurredAt = timestamp(position.occurredAt),
@@ -235,10 +236,10 @@ extension CatalogStore {
         // The same move by ServerPlace.isSameMove: another Device's move at
         // the same moment is a different one.
         try db.execute(sql: """
-            UPDATE local_positions SET offer_device_id = ?, offer_device_name = ?
+            UPDATE local_positions SET offer_device_id = ?, offer_device_name = ?, offer_cfi = COALESCE(offer_cfi, ?)
             WHERE file_id = ? AND offer_occurred_at = ? AND offer_source = ? AND offer_seconds = ?
-                AND offer_cfi IS ? AND offer_page IS ? AND offer_percentage = ?
-            """, arguments: [position.deviceId, position.deviceName, position.fileId, occurredAt, position.source.rawValue,
+                AND (offer_cfi IS ? OR offer_cfi IS NULL) AND offer_page IS ? AND offer_percentage = ?
+            """, arguments: [position.deviceId, position.deviceName, place.cfi, position.fileId, occurredAt, position.source.rawValue,
                              place.seconds, place.cfi, place.page, place.percentage])
     }
 

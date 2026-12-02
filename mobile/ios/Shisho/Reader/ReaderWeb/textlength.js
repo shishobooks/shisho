@@ -1,0 +1,72 @@
+// How far through a book a place is, measured by text. foliate measures by
+// each section's size in the archive, which counts markup, so a chapter
+// heavy with tags weighs more than its words. Shisho measures by the text
+// each section holds instead: the server places a percentage that way
+// (AtPercentage in pkg/reflowable), it tells the web reader each section's
+// count (TextLengths there), and the app counts the copy it holds here. The
+// three then agree, and come within a point or so of KOReader, which counts
+// its own pages.
+//
+// The web reader repeats measureByText in app/libraries/readerTextLengths.ts,
+// since this page can't import TypeScript: change both.
+
+// A content document's pieces: a comment, CDATA (its text is the group), a
+// tag (a > in a quoted attribute doesn't end it), an entity, a run of text,
+// or a stray < or & that starts none of them.
+const PIECE =
+  /<!--[\s\S]*?-->|<!\[CDATA\[([\s\S]*?)\]\]>|<[a-z/!?](?:"[^"]*"|'[^']*'|[^"'>])*>|&(?:#x[0-9a-f]+|#[0-9]+|[a-z][a-z0-9]*);|[^<&]+|[<&]/giy;
+const BODY_START = /<(?:[\w.-]+:)?body(?:\s(?:"[^"]*"|'[^']*'|[^"'>])*)?>/i;
+const BODY_END = /<\/(?:[\w.-]+:)?body\s*>/gi;
+
+// Code points in text: a surrogate pair is one.
+const codePoints = (text) => {
+  let pairs = 0;
+  for (let i = 0; i < text.length; i++) {
+    const unit = text.charCodeAt(i);
+    if (unit >= 0xd800 && unit <= 0xdbff) pairs++;
+  }
+  return text.length - pairs;
+};
+
+// How much text the content document xhtml holds in its body, in code
+// points, as the server counts it: every character of text, whitespace
+// included, an entity as the one character it stands for, and nothing of
+// tags or comments. A line break is one character, written \r\n or not. A
+// document with no body holds none.
+export const textLength = (source) => {
+  const xhtml = source.replace(/\r\n?/g, "\n");
+  const start = BODY_START.exec(xhtml);
+  if (!start || start[0].endsWith("/>")) return 0;
+  const from = start.index + start[0].length;
+  let to = xhtml.length;
+  for (const end of xhtml.matchAll(BODY_END)) to = end.index;
+  const body = xhtml.slice(from, Math.max(from, to));
+  let length = 0;
+  PIECE.lastIndex = 0;
+  for (let piece = PIECE.exec(body); piece; piece = PIECE.exec(body)) {
+    const text = piece[0];
+    if (piece[1] !== undefined) length += codePoints(piece[1]);
+    else if (text[0] === "&") length += 1;
+    else if (text[0] !== "<" || text.length === 1) length += codePoints(text);
+  }
+  return length;
+};
+
+// Has book's progress measure each section by lengths, its text by the
+// section's path in the archive, in place of its size. A book whose
+// sections aren't all counted keeps foliate's sizes, since a mix of the two
+// measures would be worse than either, as does a book with no text to
+// measure by, such as one of photos laid out as pages. A fixed-layout book
+// keeps them too: its pages are pictures as much as text, so a page with no
+// text still counts.
+export const measureByText = (book, lengths) => {
+  const sections = book?.sections;
+  if (!lengths || !sections?.length) return false;
+  if (book.rendition?.layout === "pre-paginated") return false;
+  if (!sections.every((section) => Number.isFinite(lengths[section.id])))
+    return false;
+  const linear = sections.filter((section) => section.linear !== "no");
+  if (!linear.some((section) => lengths[section.id] > 0)) return false;
+  for (const section of sections) section.size = lengths[section.id];
+  return true;
+};

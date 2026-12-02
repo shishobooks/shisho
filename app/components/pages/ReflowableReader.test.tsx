@@ -77,6 +77,8 @@ const SAVED_AT = "2026-10-01T09:00:00.000Z";
 // What POST /reading/files/:id/position reports it did.
 let saveResult: object = {};
 let positionLoadFails = false;
+// What GET /reading/files/:id/text-lengths returns.
+let textLengths: Record<string, number> | null = null;
 // What the mocked foliate search finds, one entry per section with matches.
 let mockSearchSections: Array<{
   label: string;
@@ -163,11 +165,15 @@ beforeEach(() => {
   savedPercentageOnly = null;
   saveResult = {};
   positionLoadFails = false;
+  textLengths = null;
   mockSearchSections = [];
   vi.spyOn(API, "request").mockImplementation(((
     method: string,
     endpoint: string,
   ) => {
+    if (method === "GET" && endpoint === "/reading/files/7/text-lengths") {
+      return Promise.resolve({ lengths: textLengths });
+    }
     if (method === "GET" && endpoint === "/reading/files/7/position") {
       if (positionLoadFails) return Promise.reject(new Error("offline"));
       if (savedPercentageOnly !== null) {
@@ -488,6 +494,14 @@ describe("ReflowableReader", () => {
     const opened = vi.mocked(view!.open).mock.calls[0][0] as globalThis.File;
     expect(opened.name).toBe("book.mobi");
     expect(opened.type).toBe("application/x-mobipocket-ebook");
+    // A MOBI has no text count to wait for.
+    expect(API.request).not.toHaveBeenCalledWith(
+      "GET",
+      "/reading/files/7/text-lengths",
+      null,
+      null,
+      expect.anything(),
+    );
   });
 
   describe("an EPUB read by part", () => {
@@ -524,6 +538,34 @@ describe("ReflowableReader", () => {
         expect(vi.mocked(view.open)).toHaveBeenCalledWith(parsed),
       );
       expect(openRangeEPUB).toHaveBeenCalledWith(source);
+    });
+
+    // foliate measures progress by each section's size in the archive; the
+    // reader has it measure by the text the server counted instead.
+    it("measures how far through the book it is by its text", async () => {
+      textLengths = { "a.xhtml": 300, "b.xhtml": 50 };
+      const parsed = {
+        sections: [
+          { id: "a.xhtml", size: 9000 },
+          { id: "b.xhtml", size: 100 },
+        ],
+      };
+      vi.mocked(openRangeEPUB).mockResolvedValue(parsed as never);
+      await readByPart(server());
+
+      const { container } = renderReader();
+      const view = container.querySelector("foliate-view")!;
+      let sizesAtOpen: number[] = [];
+      vi.mocked(view.open).mockImplementation(async (book) => {
+        sizesAtOpen = (book as unknown as typeof parsed).sections.map(
+          (s) => s.size,
+        );
+      });
+
+      await vi.waitFor(() =>
+        expect(vi.mocked(view.open)).toHaveBeenCalledWith(parsed),
+      );
+      expect(sizesAtOpen).toEqual([300, 50]);
     });
 
     it("opens an AZW3 with the MOBI reader", async () => {
