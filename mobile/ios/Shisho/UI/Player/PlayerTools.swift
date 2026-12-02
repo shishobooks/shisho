@@ -9,30 +9,55 @@ struct PlayerToolbar: View {
     let showChapters: () -> Void
 
     var body: some View {
-        HStack(alignment: .top, spacing: 0) {
-            speed
-            Spacer(minLength: 4)
-            sleepMenu
-            Spacer(minLength: 4)
-            Button(action: addBookmark) {
-                ToolLabel(icon: .bookmarkPlus, caption: Text("Bookmark"))
+        Group {
+            if UIDevice.isPad {
+                // The speed stepper gets a row of its own where a narrow
+                // window can't hold every caption at full size.
+                ViewThatFits(in: .horizontal) {
+                    row
+                    VStack(spacing: 12) {
+                        speed
+                        HStack(alignment: .top, spacing: 0) {
+                            tools
+                        }
+                    }
+                }
+            } else {
+                row
             }
-            .accessibilityLabel("Add Bookmark")
-            .accessibilityHint("Bookmarks where playback is")
-            .accessibilityIdentifier("player.bookmark")
-            Spacer(minLength: 4)
-            Button(action: showChapters) {
-                ToolLabel(icon: .listMusic, caption: Text("Chapters"))
-            }
-            .disabled(player.file?.chapters.isEmpty ?? true)
-            .accessibilityLabel("Chapters")
-            .accessibilityIdentifier("player.chapters")
         }
         .buttonStyle(.plain)
         // The row keeps its size, as the transport does; at accessibility
         // sizes a long press shows each tool large.
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .accessibilityShowsLargeContentViewer()
+    }
+
+    private var row: some View {
+        HStack(alignment: .top, spacing: 0) {
+            speed
+            Spacer(minLength: 4)
+            tools
+        }
+    }
+
+    @ViewBuilder
+    private var tools: some View {
+        sleepMenu
+        Spacer(minLength: 4)
+        Button(action: addBookmark) {
+            ToolLabel(icon: .bookmarkPlus, caption: Text("Bookmark"))
+        }
+        .accessibilityLabel("Add Bookmark")
+        .accessibilityHint("Bookmarks where playback is")
+        .accessibilityIdentifier("player.bookmark")
+        Spacer(minLength: 4)
+        Button(action: showChapters) {
+            ToolLabel(icon: .listMusic, caption: Text("Chapters"))
+        }
+        .disabled(player.file?.chapters.isEmpty ?? true)
+        .accessibilityLabel("Chapters")
+        .accessibilityIdentifier("player.chapters")
     }
 
     /// Speed in the web player's 0.1 steps, remembered per File, in the web

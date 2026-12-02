@@ -17,6 +17,21 @@ final class PlayerRulesTests: XCTestCase {
         XCTAssertEqual(NowPlayingLayout.artworkWidth(space: CGSize(width: 402, height: 200), accessibilitySize: false, noticesHeight: 0), 120)
     }
 
+    /// How far an iPad's artwork shrinks for the controls, and grows on a
+    /// tall sheet.
+    func testAnIPadsArtworkSizes() {
+        func range(_ width: CGFloat, _ height: CGFloat, accessibilitySize: Bool = false, noticesHeight: CGFloat = 0) -> ClosedRange<CGFloat> {
+            NowPlayingLayout.padArtworkRange(space: CGSize(width: width, height: height), accessibilitySize: accessibilitySize,
+                                             noticesHeight: noticesHeight)
+        }
+        XCTAssertEqual(range(580, 660), 120...330, "half a form sheet's height")
+        XCTAssertEqual(range(928, 1300), 120...596, "a tall page sheet's column")
+        XCTAssertEqual(range(375, 1300), 120...331, "a narrow window's width")
+        XCTAssertEqual(range(580, 660, noticesHeight: 100), 72...330, "a notice can shrink it further")
+        XCTAssertEqual(range(580, 1000, accessibilitySize: true), 120...280, "large text gets more of the sheet")
+        XCTAssertEqual(range(320, 200, accessibilitySize: true), 120...120, "never largest under smallest")
+    }
+
     /// A car's seek button skips once, as it's let go.
     func testACarsSeekButtonSkipsOnceAsItsLetGo() {
         XCTAssertFalse(RemoteSkipRules.seekSkips(.began))

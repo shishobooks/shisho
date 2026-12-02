@@ -3,8 +3,15 @@ import SwiftUI
 extension EnvironmentValues {
     /// The window's horizontal size class, set by `RootView`. A sheet's own
     /// `horizontalSizeClass` is compact even on an iPad's full screen, so
-    /// sheets read this one to tell an iPad from a phone.
+    /// sheets read this one to tell whether the window is wide.
     @Entry var screenSizeClass: UserInterfaceSizeClass?
+}
+
+extension UIDevice {
+    /// An iPad, at any window size, for what must never change on an
+    /// iPhone: a large iPhone in landscape has a regular width too, and an
+    /// iPad's narrow window a compact one, so `screenSizeClass` can't say.
+    static var isPad: Bool { current.userInterfaceIdiom == .pad }
 }
 
 extension View {
@@ -14,6 +21,18 @@ extension View {
     /// Goes on the sheet's content, in place of `presentationDetents`.
     func sheetDetents(_ detents: Set<PresentationDetent>) -> some View {
         modifier(SheetDetents(detents: detents))
+    }
+
+    /// The large page sheet on an iPad, for a screen that needs more than
+    /// the form sheet that's the default from iPadOS 18. Earlier iPadOS
+    /// versions show a page sheet already.
+    @ViewBuilder
+    func pageSheetOnPad() -> some View {
+        if #available(iOS 18.0, *), UIDevice.isPad {
+            presentationSizing(.page)
+        } else {
+            self
+        }
     }
 
     /// The button a reader panel pops over from on an iPad, while it's open
