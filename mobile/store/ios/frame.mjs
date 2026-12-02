@@ -1,7 +1,8 @@
 // Frames the App Store screenshots: each capture from `mise ios:screenshots`
-// in a drawn device, under its caption from screenshots.json, in the web
-// app's dark colors and Geist. Each comes out at its capture's own size, one
-// App Store Connect accepts, as a PNG without the alpha it refuses.
+// in a drawn device, under its caption, on a flat color like a book's cloth,
+// both from screenshots.json. The device runs off the bottom edge. Each image
+// comes out at its capture's own size, one App Store Connect accepts, as a PNG
+// without the alpha it refuses.
 //
 //   node mobile/store/ios/frame.mjs
 //
@@ -32,11 +33,25 @@ const font = pathToFileURL(
   ),
 );
 
-// Fractions of the image's width, except the corner radii, which are of the
-// screen's.
+// Fractions of the image's width, except the corner radius and the island,
+// which are of the screen's, and what shows of the screen's height: down to
+// the tab bar, which a cut through its icons would spoil.
 const devices = {
-  iphone: { screen: 0.8, bezel: 0.014, radius: 0.13, caption: 0.088, top: 0.1 },
-  ipad: { screen: 0.8, bezel: 0.02, radius: 0.028, caption: 0.062, top: 0.06 },
+  iphone: {
+    screen: 0.8,
+    bezel: 0.0125,
+    radius: 0.128,
+    caption: 0.1,
+    shows: 0.91,
+    island: { top: 0.0295, width: 0.284, height: 0.084 },
+  },
+  ipad: {
+    screen: 0.78,
+    bezel: 0.022,
+    radius: 0.026,
+    caption: 0.066,
+    shows: 0.94,
+  },
 };
 
 const shots = JSON.parse(
@@ -44,39 +59,45 @@ const shots = JSON.parse(
 );
 const escape = (text) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;");
 
-function page({ caption, capture, width, height, device, index }) {
+function page({ shot, name, capture, width, height, device }) {
   const px = (fraction) => `${Math.round(fraction * width)}px`;
   const screen = Math.round(device.screen * width);
-  const radius = Math.round(device.radius * screen);
   const bezel = Math.round(device.bezel * width);
-  // The glow behind the device moves across the set.
-  const glow = 15 + ((index * 37) % 70);
+  const radius = Math.round(device.radius * screen);
+  const top = Math.round(
+    height - bezel - (device.shows * screen * height) / width,
+  );
+  const caption = (name === "ipad" && shot.ipadCaption) || shot.caption;
+  const { island } = device;
+  const of = (fraction) => `${Math.round(fraction * screen)}px`;
   return `<!doctype html><meta charset="utf-8"><style>
     @font-face { font-family: Geist; src: url("${font}"); font-weight: 100 900; }
     * { margin: 0; box-sizing: border-box; }
     body {
       width: ${width}px; height: ${height}px; overflow: hidden;
-      display: flex; flex-direction: column; align-items: center;
-      background:
-        radial-gradient(90% 45% at ${glow}% 38%, oklch(0.45 0.18 280 / 60%), transparent),
-        linear-gradient(oklch(0.2 0.03 280), oklch(0.14 0.01 280));
+      position: relative; background: ${shot.cloth};
     }
     h1 {
-      font: 700 ${px(device.caption)}/1.1 Geist; letter-spacing: -0.035em;
-      color: oklch(0.985 0 0); text-align: center; text-wrap: balance;
-      padding: 0 ${px(0.07)};
-      /* Room for two lines, so the device sits at one height in every image. */
-      flex: none; display: grid; place-items: center;
-      height: ${px(device.caption * 2.2 + device.top)};
+      position: absolute; top: 0; height: ${top}px;
+      left: ${px((1 - device.screen) / 2)}; right: ${px((1 - device.screen) / 2)};
+      display: flex; align-items: center;
+      font: 600 ${px(device.caption)}/1.06 Geist; letter-spacing: -0.03em;
+      color: ${shot.ink}; text-wrap: balance;
     }
     .device {
-      flex: none; padding: ${bezel}px; border-radius: ${radius + bezel}px;
-      background: #0b0b0d;
-      box-shadow: 0 0 0 ${Math.max(2, Math.round(bezel / 5))}px oklch(0.42 0.02 280),
-        0 ${px(0.03)} ${px(0.09)} rgb(0 0 0 / 60%);
+      position: absolute; top: ${top}px;
+      left: 50%; transform: translateX(-50%);
+      width: ${screen + 2 * bezel}px; padding: ${bezel}px;
+      border-radius: ${radius + bezel}px; background: #050506;
+      box-shadow: 0 0 0 ${px(0.004)} #3a3b40, 0 ${px(0.02)} ${px(0.07)} rgb(0 0 0 / 28%);
     }
-    img { display: block; width: ${screen}px; border-radius: ${radius}px; }
-  </style><h1>${escape(caption)}</h1><div class="device"><img src="${capture}"></div>`;
+    img { display: block; width: 100%; border-radius: ${radius}px; }
+    i {
+      position: absolute; left: 50%; transform: translateX(-50%);
+      border-radius: 999px; background: #000;
+      ${island ? `top: calc(${bezel}px + ${of(island.top)}); width: ${of(island.width)}; height: ${of(island.height)};` : "display: none;"}
+    }
+  </style><h1>${escape(caption)}</h1><div class="device"><img src="${capture}"><i></i></div>`;
 }
 
 // A PNG's size is in its header.
@@ -98,26 +119,26 @@ try {
   for (const [name, device] of Object.entries(devices)) {
     if (!(await exists(join(raw, name)))) continue;
     const framed = await mkdtemp(join(work, `${name}-`));
-    for (const [index, { shot, caption }] of shots.entries()) {
-      const png = await readFile(join(raw, name, `${shot}.png`));
+    for (const shot of shots) {
+      const png = await readFile(join(raw, name, `${shot.shot}.png`));
       const { width, height } = size(png);
       const tab = await browser.newPage({ viewport: { width, height } });
       const html = join(work, "page.html");
       await writeFile(
         html,
         page({
-          caption,
+          shot,
+          name,
           capture: `data:image/png;base64,${png.toString("base64")}`,
           width,
           height,
           device,
-          index,
         }),
       );
       // From a file, so the page may load the font from one.
       await tab.goto(pathToFileURL(html).href);
       await tab.evaluate(() => globalThis.document.fonts.ready);
-      await tab.screenshot({ path: join(framed, `${shot}.png`) });
+      await tab.screenshot({ path: join(framed, `${shot.shot}.png`) });
       await tab.close();
     }
     // Only a whole set replaces the last one.
