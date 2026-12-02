@@ -30,7 +30,7 @@ while IFS= read -r path || [ -n "$path" ]; do
         app/* | public/* | assets/* | website/* | docs/* | e2e/* | demo/* | eslint-rules/* | \
             koreader-plugin/* | tools/koreaderharness/* | packages/plugin-sdk/* | \
             tools/checkdocrefs/* | tools/checkversions/* | tools/gotestsplit/* | \
-            tools/koreaderpluginzip/* | tools/ruleguard/* | scripts/* | \
+            tools/koreaderpluginzip/* | tools/appstore/* | mobile/store/* | tools/ruleguard/* | scripts/* | \
             .github/actions/setup-js/* | .github/actions/setup-playwright/* | \
             .golangci.yml | .air.toml | .wktr.yaml | .npmrc | .idea/* | eslint.config.js | shisho.dev.yaml | \
             .claude/* | .agents/* | .codex/* | .cursor/* | *.md | LICENSE | \

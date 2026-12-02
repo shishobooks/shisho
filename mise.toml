@@ -453,6 +453,29 @@ depends = ["ios:build", "ios:simulator"]
 tools = { maestro = "cli-2.12.1", java = "temurin-21.0.13+9.0.LTS" }
 run = "go run ./tools/appharness ios"
 
+[tasks."ios:screenshots"]
+description = "Take the App Store screenshots on simulators made for the run, against a server on a copy of the Demo Corpus (DEMO_CORPUS_DIR), into tmp/app-store"
+depends = ["ios:build"]
+tools = { maestro = "cli-2.12.1", java = "temurin-21.0.13+9.0.LTS" }
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+go run ./tools/appharness screenshots "$@"
+node mobile/store/ios/frame.mjs
+'''
+
+[tasks."ios:screenshots:frame"]
+description = "Frame and caption the App Store screenshots in tmp/app-store/raw, into tmp/app-store/framed"
+run = "node mobile/store/ios/frame.mjs"
+
+[tasks."ios:release"]
+description = "Submit the iOS app's marketing version to App Review, with the listing in mobile/store/ios (-- -check only checks, -- -screenshots DIR uploads new ones)"
+run = "go run ./tools/appstore release"
+
+[tasks."ios:publish"]
+description = "Release the approved iOS app version to the App Store, tag it, and move the marketing version on"
+run = "go run ./tools/appstore publish"
+
 # No depends: the signoff checks the commit before building it, and a
 # commit that already passed here posts without building.
 [tasks."ios:signoff"]

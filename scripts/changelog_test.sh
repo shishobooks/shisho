@@ -58,6 +58,8 @@ if [[ "$(previous_release_tag)" != "v0.0.1" ]]; then
     fail "previous release past an app tag: expected v0.0.1, got $(previous_release_tag)"
 fi
 
+SECTION=$(generate_changelog_section 0.0.2 v0.0.1..HEAD)
+assert_not_contains "$SECTION" "ios-v0.1.0" "an app release in the server's changelog"
 commit "[Feature] Add dark mode (#1)" "## What changed
 
 A fenced example of the heading must not start a section:

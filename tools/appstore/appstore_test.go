@@ -1,0 +1,423 @@
+package main
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/golang-jwt/jwt/v5"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// fakeStore is a store on handler, recording "METHOD path" of each request.
+func fakeStore(t *testing.T, handler http.HandlerFunc) (*store, *[]string) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	var requests []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests = append(requests, r.Method+" "+r.URL.Path)
+		handler(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	return &store{appID: "app", client: &client{url: srv.URL, key: key, keyID: "KEY", issuerID: "issuer", http: srv.Client()}}, &requests
+}
+
+func reply(w http.ResponseWriter, body any) { _ = json.NewEncoder(w).Encode(body) }
+
+func version(number, state string) resource {
+	return resource{Type: "appStoreVersions", ID: number, Attributes: map[string]any{"versionString": number, "appVersionState": state}}
+}
+
+func TestTokenIsWhatAppleTakes(t *testing.T) {
+	t.Parallel()
+	s, _ := fakeStore(t, func(http.ResponseWriter, *http.Request) {})
+	signed, err := s.token()
+	require.NoError(t, err)
+	parsed, err := jwt.Parse(signed, func(*jwt.Token) (any, error) { return &s.key.PublicKey, nil },
+		jwt.WithAudience("appstoreconnect-v1"), jwt.WithIssuer("issuer"), jwt.WithExpirationRequired())
+	require.NoError(t, err)
+	assert.Equal(t, "ES256", parsed.Method.Alg())
+	assert.Equal(t, "KEY", parsed.Header["kid"])
+}
+
+func TestDraft(t *testing.T) {
+	t.Parallel()
+	found, err := draft([]resource{version("0.1.0", "READY_FOR_DISTRIBUTION"), version("0.2.0", "REJECTED")})
+	require.NoError(t, err)
+	assert.Equal(t, "0.2.0", found.ID)
+
+	found, err = draft([]resource{version("0.1.0", "READY_FOR_DISTRIBUTION")})
+	require.NoError(t, err)
+	assert.Nil(t, found, "a new version is made")
+
+	found, err = draft([]resource{version("0.1.0", "READY_FOR_REVIEW")})
+	require.NoError(t, err)
+	assert.Equal(t, "0.1.0", found.ID, "a run that stopped before sending it can finish")
+
+	for _, state := range []string{"IN_REVIEW", "WAITING_FOR_REVIEW", "PENDING_DEVELOPER_RELEASE"} {
+		_, err = draft([]resource{version("0.1.0", state)})
+		require.ErrorContains(t, err, state)
+	}
+}
+
+func TestListFollowsPages(t *testing.T) {
+	t.Parallel()
+	var base string
+	s, _ := fakeStore(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("cursor") == "" {
+			reply(w, map[string]any{"data": []resource{{ID: "a"}}, "links": map[string]string{"next": base + "/v1/x?cursor=2"}})
+			return
+		}
+		reply(w, map[string]any{"data": []resource{{ID: "b"}}})
+	})
+	base = s.url
+	all, err := s.list(context.Background(), "/v1/x")
+	require.NoError(t, err)
+	assert.Len(t, all, 2)
+}
+
+func TestErrorsSayWhatAppleRefused(t *testing.T) {
+	t.Parallel()
+	s, _ := fakeStore(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusConflict)
+		_, _ = io.WriteString(w, `{"errors":[{"title":"Not ready","detail":"Missing pieces","meta":{"associatedErrors":{"/v1/x":[{"title":"Required","detail":"Set a category"}]}}}]}`)
+	})
+	err := s.update(context.Background(), resource{Type: "x", ID: "1"})
+	require.ErrorContains(t, err, "Missing pieces")
+	require.ErrorContains(t, err, "Set a category")
+}
+
+func TestUploadScreenshots(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	for folder, image := range map[string]string{"iphone": "iphone image", "ipad": "ipad's image"} {
+		require.NoError(t, os.MkdirAll(filepath.Join(dir, folder), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, folder, "1.png"), []byte(image), 0o644))
+	}
+	var sent strings.Builder
+	var uploaded map[string]any
+	sameState := "UPLOAD_COMPLETE"
+	var s *store
+	handler := func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/appScreenshotSets"):
+			reply(w, map[string]any{"data": []resource{
+				{ID: "iphone-set", Attributes: map[string]any{"screenshotDisplayType": "APP_IPHONE_67"}},
+				{ID: "ipad-set", Attributes: map[string]any{"screenshotDisplayType": "APP_IPAD_PRO_3GEN_129"}},
+			}})
+		case r.URL.Path == "/v1/appScreenshotSets/iphone-set/appScreenshots":
+			reply(w, map[string]any{"data": []resource{{ID: "old", Attributes: map[string]any{"sourceFileChecksum": "stale"}}}})
+		case r.URL.Path == "/v1/appScreenshotSets/ipad-set/appScreenshots":
+			reply(w, map[string]any{"data": []resource{{ID: "same", Attributes: map[string]any{
+				"sourceFileChecksum": checksum([]byte("ipad's image")), "assetDeliveryState": map[string]any{"state": sameState}}}}})
+		case r.Method == http.MethodPost:
+			reply(w, map[string]any{"data": resource{ID: "new", Attributes: map[string]any{"uploadOperations": []map[string]any{
+				{"method": "PUT", "url": s.url + "/part", "offset": 0, "length": 6},
+				{"method": "PUT", "url": s.url + "/part", "offset": 6, "length": 6},
+			}}}})
+		case r.URL.Path == "/part":
+			_, _ = io.Copy(&sent, r.Body)
+			assert.Empty(t, r.Header.Get("Authorization"), "the token is only for Apple's API")
+		case r.Method == http.MethodPatch:
+			var body struct{ Data resource }
+			assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+			uploaded = body.Data.Attributes
+		case r.Method == http.MethodGet:
+			reply(w, map[string]any{"data": resource{ID: "new", Attributes: map[string]any{"assetDeliveryState": map[string]any{"state": "COMPLETE"}}}})
+		}
+	}
+	var requests *[]string
+	s, requests = fakeStore(t, handler)
+
+	files, err := screenshotFiles(dir)
+	require.NoError(t, err)
+	require.NoError(t, s.uploadScreenshots(context.Background(), "local", files))
+	assert.Equal(t, "iphone image", sent.String())
+	assert.Equal(t, checksum([]byte("iphone image")), uploaded["sourceFileChecksum"])
+	assert.Contains(t, *requests, "DELETE /v1/appScreenshots/old")
+	assert.NotContains(t, *requests, "DELETE /v1/appScreenshots/same", "an unchanged set is left alone")
+	assert.Contains(t, *requests, "GET /v1/appScreenshots/same", "once Apple has checked it")
+
+	// Apple's refusal leaves the file's checksum in place.
+	sameState = "FAILED"
+	require.NoError(t, s.uploadScreenshots(context.Background(), "local", files))
+	assert.Contains(t, *requests, "DELETE /v1/appScreenshots/same", "a refused one is sent again")
+
+	_, err = screenshotFiles(t.TempDir())
+	require.Error(t, err)
+}
+
+// reviewItem is an item of a review submission that holds the version.
+func reviewItem(id, version, state string) map[string]any {
+	return map[string]any{"type": "reviewSubmissionItems", "id": id, "attributes": map[string]any{"state": state},
+		"relationships": map[string]any{"appStoreVersion": map[string]any{"data": map[string]string{"type": "appStoreVersions", "id": version}}}}
+}
+
+func TestSubmit(t *testing.T) {
+	t.Parallel()
+	submission := func(id, state string) resource {
+		return resource{Type: "reviewSubmissions", ID: id, Attributes: map[string]any{"state": state}}
+	}
+	event := map[string]any{"type": "reviewSubmissionItems", "id": "event", "attributes": map[string]any{"state": "READY_FOR_REVIEW"}}
+	for name, tc := range map[string]struct {
+		open  []resource
+		items map[string][]map[string]any
+		want  []string
+	}{
+		"one a run didn't send is sent": {
+			open:  []resource{submission("a", "READY_FOR_REVIEW")},
+			items: map[string][]map[string]any{"a": {reviewItem("item", "version", "READY_FOR_REVIEW")}},
+			want:  []string{"GET /v1/reviewSubmissions/a/items", "PATCH /v1/reviewSubmissions/a"},
+		},
+		"a rejected one is resolved and sent again": {
+			open:  []resource{submission("a", "UNRESOLVED_ISSUES")},
+			items: map[string][]map[string]any{"a": {reviewItem("item", "version", "REJECTED")}},
+			want:  []string{"GET /v1/reviewSubmissions/a/items", "PATCH /v1/reviewSubmissionItems/item", "PATCH /v1/reviewSubmissions/a"},
+		},
+		"another thing's submission is left alone": {
+			open:  []resource{submission("a", "READY_FOR_REVIEW"), submission("b", "UNRESOLVED_ISSUES")},
+			items: map[string][]map[string]any{"a": {event}, "b": {reviewItem("item", "other", "REJECTED")}},
+			want: []string{"GET /v1/reviewSubmissions/a/items", "GET /v1/reviewSubmissions/b/items",
+				"POST /v1/reviewSubmissions", "POST /v1/reviewSubmissionItems", "PATCH /v1/reviewSubmissions/new"},
+		},
+		"an empty one is used": {
+			open:  []resource{submission("a", "READY_FOR_REVIEW")},
+			items: map[string][]map[string]any{},
+			want:  []string{"GET /v1/reviewSubmissions/a/items", "POST /v1/reviewSubmissionItems", "PATCH /v1/reviewSubmissions/a"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s, requests := fakeStore(t, func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.Method == http.MethodPost:
+					reply(w, map[string]any{"data": resource{ID: "new"}})
+				case r.URL.Path == "/v1/reviewSubmissions":
+					reply(w, map[string]any{"data": tc.open})
+				case r.Method == http.MethodGet:
+					assert.Equal(t, "appStoreVersion", r.URL.Query().Get("include"), "Apple sends what an item holds only when asked")
+					reply(w, map[string]any{"data": tc.items[strings.Split(r.URL.Path, "/")[3]]})
+				}
+			})
+			require.NoError(t, s.submit(context.Background(), "version"))
+			assert.Equal(t, append([]string{"GET /v1/reviewSubmissions"}, tc.want...), *requests)
+		})
+	}
+}
+
+func TestPrepareVersion(t *testing.T) {
+	t.Parallel()
+	var sent resource
+	s, requests := fakeStore(t, func(w http.ResponseWriter, r *http.Request) {
+		var body struct{ Data resource }
+		assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+		sent = body.Data
+		reply(w, map[string]any{"data": resource{ID: "new"}})
+	})
+	ctx := context.Background()
+	existing := version("1.0", "PREPARE_FOR_SUBMISSION")
+	id, err := s.prepareVersion(ctx, &existing, "0.1.0")
+	require.NoError(t, err)
+	assert.Equal(t, "1.0", id)
+	assert.Equal(t, map[string]any{"versionString": "0.1.0", "releaseType": "MANUAL"}, sent.Attributes)
+
+	id, err = s.prepareVersion(ctx, nil, "0.2.0")
+	require.NoError(t, err)
+	assert.Equal(t, "new", id)
+	assert.Equal(t, map[string]any{"versionString": "0.2.0", "releaseType": "MANUAL", "platform": "IOS"}, sent.Attributes)
+	assert.Equal(t, []string{"PATCH /v1/appStoreVersions/1.0", "POST /v1/appStoreVersions"}, *requests)
+}
+
+func TestUploadText(t *testing.T) {
+	t.Parallel()
+	sent := map[string]resource{}
+	s, _ := fakeStore(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPatch:
+			var body struct{ Data resource }
+			assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+			sent[r.URL.Path] = body.Data
+		case strings.HasSuffix(r.URL.Path, "/appInfos"):
+			reply(w, map[string]any{"data": []resource{
+				{ID: "live", Attributes: map[string]any{"state": "READY_FOR_DISTRIBUTION"}},
+				{ID: "next", Attributes: map[string]any{"state": "PREPARE_FOR_SUBMISSION"}},
+			}})
+		default:
+			id := strings.Split(r.URL.Path, "/")[3]
+			reply(w, map[string]any{"data": []resource{
+				{Type: "texts", ID: id + "-fr", Attributes: map[string]any{"locale": "fr-FR"}},
+				{Type: "texts", ID: id + "-en", Attributes: map[string]any{"locale": locale}},
+			}})
+		}
+	})
+	ctx := context.Background()
+	local, err := s.uploadText(ctx, "version", listing{description: "About", subtitle: "Books"}, "")
+	require.NoError(t, err)
+	assert.Equal(t, "version-en", local)
+	assert.Equal(t, "About", sent["/v1/texts/version-en"].Attributes["description"])
+	assert.NotContains(t, sent["/v1/texts/version-en"].Attributes, "whatsNew", "the first version takes none")
+	assert.Equal(t, "Books", sent["/v1/texts/next-en"].Attributes["subtitle"], "the listing that takes changes, not the one in the store")
+
+	_, err = s.uploadText(ctx, "version", listing{}, "- New.")
+	require.NoError(t, err)
+	assert.Equal(t, "- New.", sent["/v1/texts/version-en"].Attributes["whatsNew"])
+}
+
+func TestNewestBuildReadsOnePage(t *testing.T) {
+	t.Parallel()
+	s, requests := fakeStore(t, func(w http.ResponseWriter, r *http.Request) {
+		reply(w, map[string]any{"data": []resource{{ID: "newest"}}, "links": map[string]string{"next": "http://" + r.Host + "/v1/builds?cursor=2"}})
+	})
+	build, err := s.newestBuild(context.Background(), "0.1.0")
+	require.NoError(t, err)
+	assert.Equal(t, "newest", build.ID)
+	assert.Len(t, *requests, 1)
+}
+
+func TestApproved(t *testing.T) {
+	t.Parallel()
+	for state, released := range map[string]bool{"PENDING_DEVELOPER_RELEASE": false, "READY_FOR_DISTRIBUTION": true, "PROCESSING_FOR_DISTRIBUTION": true} {
+		found, got, err := approved([]resource{version("0.2.0", "IN_REVIEW"), version("0.1.0", state)}, "0.1.0")
+		require.NoError(t, err)
+		assert.Equal(t, "0.1.0", found.ID)
+		assert.Equal(t, released, got, state)
+	}
+	_, _, err := approved([]resource{version("0.1.0", "IN_REVIEW")}, "0.1.0")
+	require.ErrorContains(t, err, "IN_REVIEW")
+	_, _, err = approved(nil, "0.1.0")
+	require.Error(t, err)
+}
+
+// testRepo is a checkout with an origin, on master, with one commit.
+func testRepo(t *testing.T) (r repo, head string) {
+	t.Helper()
+	ctx := context.Background()
+	origin, root := t.TempDir(), t.TempDir()
+	_, err := repo{origin}.git(ctx, "init", "-q", "--bare", "-b", "master")
+	require.NoError(t, err)
+	r = repo{root}
+	for _, args := range [][]string{
+		{"init", "-q", "-b", "master"},
+		{"config", "user.name", "Test"},
+		{"config", "user.email", "test@example.com"},
+		{"config", "commit.gpgsign", "false"},
+		{"config", "tag.gpgsign", "false"},
+		{"remote", "add", "origin", origin},
+		{"commit", "-q", "--allow-empty", "-m", "First"},
+		{"push", "-q", "origin", "master"},
+	} {
+		_, err := r.git(ctx, args...)
+		require.NoError(t, err)
+	}
+	head, err = r.git(ctx, "rev-parse", "HEAD")
+	require.NoError(t, err)
+	return r, head
+}
+
+func TestPushTag(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	r, commit := testRepo(t)
+	_, err := r.git(ctx, "commit", "-q", "--allow-empty", "-m", "Second")
+	require.NoError(t, err)
+
+	require.NoError(t, r.pushTag(ctx, "ios-v0.1.0", commit))
+	require.NoError(t, r.pushTag(ctx, "ios-v0.1.0", commit), "a run again finds it done")
+	remote, err := r.git(ctx, "ls-remote", "origin", "refs/tags/ios-v0.1.0^{}")
+	require.NoError(t, err)
+	assert.True(t, strings.HasPrefix(remote, commit), "the build's commit is tagged, not HEAD")
+
+	head, err := r.git(ctx, "rev-parse", "HEAD")
+	require.NoError(t, err)
+	require.ErrorContains(t, r.checkTag(ctx, "ios-v0.1.0", head), "ios-v0.1.0")
+	last, err := r.lastRelease(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, "ios-v0.1.0", last)
+}
+
+func TestCommitAndPush(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	r, _ := testRepo(t)
+	require.NoError(t, writeFile(r.path("notes.txt"), []byte("- New.\n")))
+	require.NoError(t, r.commitAndPush(ctx, "[Release] ios-v0.1.0", "notes.txt"))
+	require.NoError(t, r.ready(ctx))
+	head, err := r.git(ctx, "rev-parse", "HEAD")
+	require.NoError(t, err)
+	require.NoError(t, r.commitAndPush(ctx, "[Release] ios-v0.1.0", "notes.txt"), "a run again makes no second commit")
+	again, err := r.git(ctx, "rev-parse", "HEAD")
+	require.NoError(t, err)
+	assert.Equal(t, head, again)
+
+	require.NoError(t, writeFile(r.path("stray.txt"), nil))
+	require.ErrorContains(t, r.ready(ctx), "stray.txt")
+}
+
+func TestIsLater(t *testing.T) {
+	t.Parallel()
+	for next, want := range map[string]bool{"0.2.0": true, "0.1.1": true, "1.0.0": true, "0.10.0": true, "0.1.0": false, "0.0.9": false} {
+		got, err := isLater(next, "0.1.0")
+		require.NoError(t, err)
+		assert.Equal(t, want, got, next)
+	}
+	for _, next := range []string{"v0.2.0", "0.2.0-beta", "a.5.b", "0.2"} {
+		_, err := isLater(next, "0.1.0")
+		require.Error(t, err, next)
+	}
+}
+
+func TestVersions(t *testing.T) {
+	t.Parallel()
+	r := repo{t.TempDir()}
+	require.NoError(t, writeFile(r.path(xcconfig), []byte("// 1.2.3\nMARKETING_VERSION = 0.1.0\nCURRENT_PROJECT_VERSION = 1\n")))
+	got, err := r.version()
+	require.NoError(t, err)
+	assert.Equal(t, "0.1.0", got)
+	next, err := nextMinor(got)
+	require.NoError(t, err)
+	assert.Equal(t, "0.2.0", next)
+	require.NoError(t, r.setVersion(next))
+	data, err := os.ReadFile(r.path(xcconfig))
+	require.NoError(t, err)
+	assert.Equal(t, "// 1.2.3\nMARKETING_VERSION = 0.2.0\nCURRENT_PROJECT_VERSION = 1\n", string(data))
+}
+
+func TestCheckNotes(t *testing.T) {
+	t.Parallel()
+	require.NoError(t, checkNotes("- Faster.\n\nNeeds Shisho 0.10.0 or newer.", "0.10.0"))
+	for _, notes := range []string{"", "- Faster.", "Shisho 0.10.0 " + string(rune(0x2014)), "Shisho 0.10.0" + strings.Repeat("x", maxNotes)} {
+		require.Error(t, checkNotes(notes, "0.10.0"))
+	}
+}
+
+func TestCommittedListingFits(t *testing.T) {
+	t.Parallel()
+	r := repo{filepath.Join("..", "..")}
+	server, err := r.minimumServer()
+	require.NoError(t, err)
+	_, err = r.version()
+	require.NoError(t, err)
+	_, err = r.listing(server)
+	require.NoError(t, err)
+}
+
+func TestCommitOfRun(t *testing.T) {
+	t.Parallel()
+	listing := []byte(`[{"headSha":"aaa","number":28},{"headSha":"bbb","number":27}]`)
+	sha, err := commitOfRun(listing, "27")
+	require.NoError(t, err)
+	assert.Equal(t, "bbb", sha)
+	_, err = commitOfRun(listing, "2")
+	require.Error(t, err)
+}

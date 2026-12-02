@@ -207,6 +207,8 @@ generate_changelog_section() {
     while IFS= read -r sha; do
         [[ -z "$sha" ]] && continue
         subject=$(git show -s --format=%s "$sha")
+        # A Shisho app release is the app's own, with notes of its own.
+        [[ "$subject" =~ ^\[Release\].*ios-v ]] && continue
         marker=""
 
         # Extract category from "[Category]" or "[Category]!" format. The

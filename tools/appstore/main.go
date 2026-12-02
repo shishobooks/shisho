@@ -1,0 +1,378 @@
+// Command appstore releases the Shisho app on the App Store.
+//
+//	go run ./tools/appstore release [-screenshots DIR] [-check]
+//	go run ./tools/appstore publish [-next VERSION]
+//
+// `release` submits the marketing version for App Review: it drafts What's
+// New with Claude, for the maintainer to edit, uploads the listing
+// (mobile/store/ios/listing), attaches the newest TestFlight build, and
+// submits it. `-check` stops before changing anything. `publish` releases
+// the version once Apple approved it, tags the commit its build came from,
+// and moves the marketing version on. docs/agents/releases.md has the
+// process; use the mise tasks (`mise ios:release`, `mise ios:publish`).
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+
+	"github.com/pkg/errors"
+)
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	err := run(ctx, os.Args[1:])
+	stop()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "appstore:", err)
+		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context, args []string) error {
+	if len(args) == 0 {
+		return errors.New("usage: appstore release [flags] | publish [flags]")
+	}
+	root, err := os.Getwd()
+	if err != nil {
+		return errors.WithStack(err)
+	}
+	c, err := newClient()
+	if err != nil {
+		return err
+	}
+	s, err := openStore(ctx, c)
+	if err != nil {
+		return err
+	}
+	switch args[0] {
+	case "release":
+		return release(ctx, s, repo{root}, args[1:])
+	case "publish":
+		return publish(ctx, s, repo{root}, args[1:])
+	}
+	return errors.Errorf("unknown command %q", args[0])
+}
+
+func release(ctx context.Context, s *store, r repo, args []string) error {
+	flags := flag.NewFlagSet("release", flag.ExitOnError)
+	screenshots := flags.String("screenshots", "", "upload the framed screenshots in this folder; without it, the version keeps the last one's")
+	check := flags.Bool("check", false, "check that the version could be submitted, and change nothing")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if !*check {
+		if err := r.ready(ctx); err != nil {
+			return err
+		}
+	}
+	version, err := r.version()
+	if err != nil {
+		return err
+	}
+	server, err := r.minimumServer()
+	if err != nil {
+		return err
+	}
+	text, err := r.listing(server)
+	if err != nil {
+		return err
+	}
+	versions, err := s.versions(ctx)
+	if err != nil {
+		return err
+	}
+	existing, err := draft(versions)
+	if err != nil {
+		return err
+	}
+	if existing != nil && existing.attr("appVersionState") == staged {
+		return sendStaged(ctx, s, existing, version, *check)
+	}
+	build, err := s.newestBuild(ctx, version)
+	if err != nil {
+		return err
+	}
+	commit, err := buildCommit(ctx, build.attr("version"))
+	if err != nil {
+		return err
+	}
+	if changed, err := r.appChangedSince(ctx, commit); err != nil {
+		return err
+	} else if changed {
+		return errors.Errorf("the app changed since build %s; wait for TestFlight's workflow to upload a newer one", build.attr("version"))
+	}
+	last, err := r.lastRelease(ctx)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("Version %s, build %s (%.9s), last release %s\n", version, build.attr("version"), commit, orNone(last))
+	var images map[string][]string
+	if *screenshots != "" {
+		if images, err = screenshotFiles(*screenshots); err != nil {
+			return err
+		}
+	}
+	if *check {
+		return nil
+	}
+	notes := ""
+	if last != "" {
+		if notes, err = r.notes(ctx, version, last, server); err != nil {
+			return err
+		}
+		fmt.Printf("\nWhat's New:\n\n%s\n\n", notes)
+	}
+	if !confirm(fmt.Sprintf("Submit %s to App Review?", version)) {
+		return errors.New("stopped; nothing was sent to App Store Connect")
+	}
+
+	versionID, err := s.prepareVersion(ctx, existing, version)
+	if err != nil {
+		return err
+	}
+	localID, err := s.uploadText(ctx, versionID, text, notes)
+	if err != nil {
+		return err
+	}
+	if images != nil {
+		if err := s.uploadScreenshots(ctx, localID, images); err != nil {
+			return err
+		}
+	}
+	if err := s.attachBuild(ctx, versionID, build.ID); err != nil {
+		return err
+	}
+	// The notes go in the repository before the submission, so a failed
+	// push never leaves Apple with notes it doesn't have.
+	if notes != "" {
+		if err := writeFile(r.notesPath(version), []byte(notes+"\n")); err != nil {
+			return err
+		}
+		if err := r.commitAndPush(ctx, "[Release] "+tagPrefix+version, filepath.Join(notesDir, version+".txt")); err != nil {
+			return err
+		}
+	}
+	if err := s.submit(ctx, versionID); err != nil {
+		return err
+	}
+	fmt.Printf("Submitted %s. Run `mise ios:publish` once Apple approves it.\n", version)
+	return nil
+}
+
+// sendStaged sends the submission an earlier run made and didn't send.
+func sendStaged(ctx context.Context, s *store, staged *resource, version string, check bool) error {
+	fmt.Printf("Version %s is in a submission that wasn't sent. To change it first, take it out of the submission in App Store Connect.\n", staged.attr("versionString"))
+	if staged.attr("versionString") != version {
+		return errors.Errorf("the version in development is %s", version)
+	}
+	if check {
+		return nil
+	}
+	if !confirm(fmt.Sprintf("Submit %s to App Review as it is?", version)) {
+		return errors.New("stopped; nothing was sent to App Store Connect")
+	}
+	if err := s.submit(ctx, staged.ID); err != nil {
+		return err
+	}
+	fmt.Printf("Submitted %s. Run `mise ios:publish` once Apple approves it.\n", version)
+	return nil
+}
+
+func publish(ctx context.Context, s *store, r repo, args []string) error {
+	flags := flag.NewFlagSet("publish", flag.ExitOnError)
+	next := flags.String("next", "", "the marketing version to move on to; the next minor version by default")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if err := r.ready(ctx); err != nil {
+		return err
+	}
+	version, err := r.version()
+	if err != nil {
+		return err
+	}
+	if *next == "" {
+		if *next, err = nextMinor(version); err != nil {
+			return err
+		}
+	}
+	if later, err := isLater(*next, version); err != nil || !later {
+		return errors.Errorf("-next %q: want a version after %s, such as 1.2.0", *next, version)
+	}
+	versions, err := s.versions(ctx)
+	if err != nil {
+		return err
+	}
+	found, released, err := approved(versions, version)
+	if err != nil {
+		return err
+	}
+	build, err := s.get(ctx, "/v1/appStoreVersions/"+found.ID+"/build")
+	if err != nil {
+		return err
+	}
+	if build == nil {
+		return errors.Errorf("version %s has no build", version)
+	}
+	commit, err := buildCommit(ctx, build.attr("version"))
+	if err != nil {
+		return err
+	}
+	tag := tagPrefix + version
+	if err := r.checkTag(ctx, tag, commit); err != nil {
+		return err
+	}
+	if !confirm(fmt.Sprintf("Release %s (build %s) to the App Store, tag %.9s as %s, and move on to %s?", version, build.attr("version"), commit, tag, *next)) {
+		return errors.New("stopped; nothing changed")
+	}
+	if !released {
+		if _, err := s.create(ctx, resource{Type: "appStoreVersionReleaseRequests",
+			Relationships: map[string]relationship{"appStoreVersion": to("appStoreVersions", found.ID)}}); err != nil {
+			return err
+		}
+	}
+	if err := r.pushTag(ctx, tag, commit); err != nil {
+		return err
+	}
+	if err := r.setVersion(*next); err != nil {
+		return err
+	}
+	if err := r.commitAndPush(ctx, "[Release] Move on from "+tag+" to "+*next, xcconfig); err != nil {
+		return err
+	}
+	fmt.Printf("Released %s. master is on %s.\n", version, *next)
+	return nil
+}
+
+// notes returns What's New for version after the maintainer edits it: what an
+// earlier run committed or drafted, or else Claude's draft of what changed
+// since last. The draft stays in tmp until the release commits it, so a run
+// that stops leaves the checkout clean.
+func (r repo) notes(ctx context.Context, version, last, server string) (string, error) {
+	path := r.path(filepath.Join("tmp", "app-store", "whats-new-"+version+".txt"))
+	if _, err := os.Stat(path); os.IsNotExist(err) {
+		text, err := os.ReadFile(r.notesPath(version))
+		if os.IsNotExist(err) {
+			changes, err := r.changes(ctx, last)
+			if err != nil {
+				return "", err
+			}
+			drafted, err := draftNotes(ctx, changes)
+			if err != nil {
+				return "", err
+			}
+			text = []byte(drafted + "\n\nNeeds Shisho " + server + " or newer on your server.\n")
+		} else if err != nil {
+			return "", errors.WithStack(err)
+		}
+		if err := writeFile(path, text); err != nil {
+			return "", err
+		}
+	}
+	editor := os.Getenv("EDITOR")
+	if editor == "" {
+		editor = "vi"
+	}
+	cmd := exec.CommandContext(ctx, "sh", "-c", editor+` "$1"`, "sh", path) //nolint:gosec // The maintainer's own editor.
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	if err := cmd.Run(); err != nil {
+		return "", errors.Wrap(err, "edit What's New")
+	}
+	data, err := os.ReadFile(path) //nolint:gosec // The file just edited.
+	if err != nil {
+		return "", errors.WithStack(err)
+	}
+	notes := strings.TrimSpace(string(data))
+	return notes, checkNotes(notes, server)
+}
+
+func writeFile(path string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return errors.WithStack(err)
+	}
+	return errors.WithStack(os.WriteFile(path, data, 0o644)) //nolint:gosec // A committed file, or its draft.
+}
+
+const notesPrompt = `Write the App Store "What's New" text for the Shisho app, an iPhone and iPad app for reading and listening to the books on your own Shisho server. The commits since its last release are below.
+
+Cover only what someone using the app would notice, most important first, as short plain lines starting with "- ". Leave out tests, tooling, refactors, and server or web changes the app doesn't show. No headings, no marketing, no em dashes, and no mention of commits or issue numbers. Print only the text.`
+
+func draftNotes(ctx context.Context, changes string) (string, error) {
+	// No tools: it only turns the commits into text.
+	cmd := exec.CommandContext(ctx, "claude", "-p", notesPrompt, "--tools", "", "--strict-mcp-config", "--no-session-persistence")
+	cmd.Stdin = strings.NewReader(changes)
+	cmd.Stderr = os.Stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return "", errors.Wrap(err, "draft What's New with claude")
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+// commitAndPush commits only file, when it changed, and pushes master.
+func (r repo) commitAndPush(ctx context.Context, subject, file string) error {
+	if _, err := r.git(ctx, "add", "--", file); err != nil {
+		return err
+	}
+	if staged, err := r.git(ctx, "diff", "--cached", "--name-only"); err != nil {
+		return err
+	} else if staged != "" {
+		if _, err := r.git(ctx, "commit", "-q", "-m", subject, "--", file); err != nil {
+			return err
+		}
+	}
+	_, err := r.git(ctx, "push", "origin", "master")
+	return err
+}
+
+// buildCommit is the commit a build came from: its number is the run number
+// of TestFlight's workflow.
+func buildCommit(ctx context.Context, number string) (string, error) {
+	//nolint:gosec // The build number only picks from what gh prints.
+	out, err := exec.CommandContext(ctx, "gh", "run", "list", "--workflow", "testflight.yml", "--branch", "master",
+		"--limit", "1000", "--json", "number,headSha").Output()
+	if err != nil {
+		return "", errors.Wrap(err, "list TestFlight's runs")
+	}
+	return commitOfRun(out, number)
+}
+
+func commitOfRun(listing []byte, number string) (string, error) {
+	var runs []struct {
+		Number  json.Number `json:"number"`
+		HeadSHA string      `json:"headSha"`
+	}
+	if err := json.NewDecoder(bytes.NewReader(listing)).Decode(&runs); err != nil {
+		return "", errors.WithStack(err)
+	}
+	for _, run := range runs {
+		if run.Number.String() == number {
+			return run.HeadSHA, nil
+		}
+	}
+	return "", errors.Errorf("no TestFlight run %s, so its build's commit is unknown", number)
+}
+
+func confirm(question string) bool {
+	fmt.Print(question, " [y/N] ")
+	line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+	return strings.EqualFold(strings.TrimSpace(line), "y")
+}
+
+func orNone(s string) string {
+	if s == "" {
+		return "none"
+	}
+	return s
+}

@@ -1,0 +1,27 @@
+Shisho is the app for your own Shisho server, the home for your ebooks, audiobooks, and comics. Sign in to read and listen anywhere, with or without a connection.
+
+You need a Shisho server to use this app: Shisho 0.10.0 or newer. Shisho is free and open source, and you run it yourself. See shishobooks.com to get started.
+
+YOUR WHOLE LIBRARY, OFFLINE
+- The app keeps a copy of your catalog on your device, so you can browse, search, and filter without a connection.
+- Download books, series, and lists, or have the top of your To Read list download by itself.
+- What you do offline syncs when your server is back in reach.
+
+READ
+- EPUB, KePub, MOBI, and AZW3 books with your choice of fonts, including your own, sizes, and layouts.
+- CBZ comics and PDFs with zoom, two-page spreads, and right-to-left reading.
+- Search inside a book, tap footnotes, and jump between chapters.
+
+LISTEN
+- M4B audiobooks with chapters, bookmarks, per-book speed, and a sleep timer.
+- Controls on the lock screen, in Control Center, on headphones, and in CarPlay.
+
+KEEP YOUR PLACE
+- Pick up on your phone where you left off on another device.
+- Reading stats, a calendar, ratings, and your reading history, all kept on your server.
+
+PRIVATE
+- No ads, no analytics, and no tracking. The app talks only to your own servers.
+- Use several servers and accounts, and switch between them instantly.
+
+Screenshots show works in the public domain and Pepper&Carrot by David Revoy (peppercarrot.com), licensed CC BY 4.0, and other works under Creative Commons licenses, credited at github.com/shishobooks/demo-corpus.

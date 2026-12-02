@@ -10,6 +10,19 @@ Pull requests squash-merge with the PR body as the commit message, so these bull
 
 `mise release <version>` cuts a release (`--dry-run` prints the changelog entry and changes nothing); `scripts/release.sh` is the procedure. The comments in `.goreleaser.yaml` explain why breaking changes appear only in the release header.
 
+## App Store releases of the Shisho app
+
+The app has versions of its own, apart from the server's. `MARKETING_VERSION` in `mobile/ios/Config/Shisho.xcconfig` is the version in development; TestFlight's builds carry it. The listing's text and the screenshots' captions are in `mobile/store/ios`; the API key's variables are the ones `mise ios:upload` takes. `tools/appstore` is the procedure:
+
+1. If a screen in the screenshots changed, `mise ios:screenshots`, with `DEMO_CORPUS_DIR` naming a demo-corpus clone. Look at every image in `tmp/app-store/framed`.
+2. `mise ios:release`, on a clean master, once TestFlight's workflow has uploaded its newest app change. It drafts What's New for the maintainer to edit, and asks before it sends anything to Apple. Add `-- -screenshots tmp/app-store/framed` after step 1. After a rejection, run it again once the fix is merged and uploaded.
+3. `mise ios:publish`, once Apple approves the version. It releases the version, tags the commit its build came from, such as `ios-v0.1.0`, and moves `MARKETING_VERSION` on.
+
+- **Publish soon after approval.** App Store Connect refuses builds under an approved version, so TestFlight's uploads fail until `MARKETING_VERSION` moves on.
+- **What's New names the minimum server version**, which is `minimumServerVersion` in `Installation.swift`. App Store Connect has no What's New for an app's first version, so the description names it too.
+- **App Privacy, the category, age rating, price, availability, copyright, and review notes are set in App Store Connect**, not by these tasks. The reviewer's password is never committed.
+- **Server tooling only looks at `v` tags.** Anything new that reads tags has to, too, or an app release passes for a server's.
+
 ## TestFlight builds of the Shisho app
 
 `.github/workflows/testflight.yml` uploads an iOS build to App Store Connect when a push to master finds the app changed since the last successful run, as `scripts/testflight-changes.sh` decides, and on a manual run on master from the Actions tab. App Store Connect gives each processed build to the internal testing group, the maintainer and their partner, through the group's automatic distribution; internal testers need no Beta App Review. TestFlight's copy is the everyday Shisho on their phones. How the archive is signed, and why the API key in the repository secrets is an Admin key, is in the comments on `ios:archive` and `ios:upload` in `mise.toml`.
