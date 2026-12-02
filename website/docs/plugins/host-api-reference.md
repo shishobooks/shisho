@@ -212,7 +212,7 @@ An enricher's scoped target access covers exactly that file, not siblings. Decla
 
 ### File Modes
 
-A new file created by `writeFile` or `writeTextFile` is owner-only (`0600`) in the plugin artifact directory, `shisho.dataDir`, and `shisho.fs.tempDir()`. Anywhere else, such as converted books in an input converter's `targetDir`, it is `0644`, readable by other users and tools on the host. The umask still applies, overwriting an existing file keeps its mode, and the mode cannot be chosen per write.
+A new file created by `writeFile` or `writeTextFile` is owner-only (`0600`) in the plugin artifact directory, `shisho.dataDir`, and `shisho.fs.tempDir()`. Anywhere else, such as converted books in an input converter's `targetDir`, it is `0644`, readable by other users and tools on the host. The umask still applies, overwriting an existing file keeps its mode, and the mode cannot be chosen per write. This covers `writeFile` and `writeTextFile` only, even in the plugin's own directories: `shisho.archive.extractZip` gives each file the permission bits stored in its ZIP entry plus owner read and write, and `shisho.archive.createZip` creates an archive readable by other users under the usual umask.
 
 ## ZIP Archives
 

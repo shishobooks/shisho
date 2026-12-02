@@ -98,7 +98,7 @@ Reading time needs KOReader's statistics, which are on by default: **Enabled** u
 
 ### The E-Reader's Clock
 
-Shisho dates your reading sessions and status changes by the e-reader's clock. If the clock is off when the plugin syncs, Shisho shifts everything in that sync by the difference. Times before 2000, as after a clock resets when the battery runs flat, are ignored. Days follow [your time zone](./reading-tracking.md#your-time-zone) in Shisho, not the e-reader's.
+Shisho dates your reading sessions and status changes by the e-reader's clock. If the clock is off when the plugin syncs, Shisho shifts everything in that sync by the difference. [History you send](#send-your-existing-reading-history) is not shifted. Times before 2000, as after a clock resets when the battery runs flat, are ignored. Days follow [your time zone](./reading-tracking.md#your-time-zone) in Shisho, not the e-reader's.
 
 ### Your Place
 

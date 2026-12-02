@@ -38,7 +38,7 @@ Signing out in the app first sends changes it hasn't sent yet, such as listening
 
 When the server at the app's address has been set up again from scratch, such as a fresh install with a new database, the app sends it nothing at its next sync and asks you to sign in again. Signing in makes a new account in the app, and removes the old one with its copy of the libraries, its [downloads](#downloads), and any changes made in the app that hadn't reached the old server. The app says how many changes were removed.
 
-Restoring a [backup](./deployment-and-maintenance.md#restore-a-backup) taken since the app first signed in keeps the server's identity, so the app carries on as the same account and sends what it hasn't sent.
+Restoring a [backup](./deployment-and-maintenance.md#restore-a-backup) taken since the app first signed in keeps the server's identity, so the app carries on as the same account and sends what it hasn't sent. A backup from a Shisho release before the app could tell servers apart counts as a server set up again, which removes the app's unsent changes, so let the app sync before restoring one.
 
 After restoring a backup, sign out of the Shisho app and sign in again (**Account > Sign Out**). Signing in downloads the libraries again, so the app drops books the restore removed and picks up changes it could otherwise miss. Changes made in the app that hadn't reached the server are sent first when the server can be reached.
 

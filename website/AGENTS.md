@@ -32,6 +32,8 @@ Document a fact only when all five statements are true:
 
 If one statement is false, leave the detail out. A detail that fails the second belongs in a test, a code comment, or the PR description instead.
 
+Complete references stay complete: the configuration page, the plugin contract, and the sidecar schema list every setting, field, and API, including ones the interface also shows. A warning before a destructive or security-sensitive step stays even when the interface also warns.
+
 ### Common Overreach
 
 Feature and fix PRs tend to describe their own behavior in full. These are the recurring shapes, each with what to write instead:
