@@ -56,6 +56,8 @@ class CarBrowser(private val context: Context, private val model: AppModel) {
         if (parentId == ROOT) return tabs.page(page, pageSize)
         val session = model.session ?: return emptyList()
         val rows = session.store.read { db -> rows(db, parentId, session) } ?: return null
+        // Another account took over while the rows were read.
+        if (model.session !== session) return emptyList()
         return rows.page(page, pageSize).map { row ->
             when (row) {
                 is CarRow.Audiobook -> audiobook(row.audiobook, session, browser)
@@ -95,14 +97,10 @@ class CarBrowser(private val context: Context, private val model: AppModel) {
         lists.mapValues { it.value - car }.filterValues { it.isNotEmpty() }
     }
 
-    /**
-     * The File a spoken title names, as "play Hyperion" by voice, or null
-     * for none, or when another account took over while it was looked for.
-     */
+    /** The File a spoken title names, as "play Hyperion" by voice, or null for none. */
     suspend fun spoken(query: String): Long? {
         val session = model.session ?: return null
-        val fileId = session.store.read { CarCatalog.spoken(it, query) }?.fileId
-        return fileId?.takeIf { model.session === session }
+        return session.store.read { CarCatalog.spoken(it, query) }?.fileId
     }
 
     /**
@@ -124,10 +122,10 @@ class CarBrowser(private val context: Context, private val model: AppModel) {
         tabs.firstOrNull { it.mediaId == mediaId }?.let { return it }
         val session = model.session ?: return null
         mediaId.takeIf { it.startsWith(LIBRARY_PREFIX) }?.removePrefix(LIBRARY_PREFIX)?.toLongOrNull()?.let { id ->
-            return session.store.read { CarCatalog.library(it, id) }?.let(::library)
+            return session.store.read { CarCatalog.library(it, id) }?.takeIf { model.session === session }?.let(::library)
         }
         val fileId = fileId(mediaId) ?: return null
-        return session.store.read { CarCatalog.audiobook(it, fileId) }?.let { audiobook(it, session, browser) }
+        return session.store.read { CarCatalog.audiobook(it, fileId) }?.takeIf { model.session === session }?.let { audiobook(it, session, browser) }
     }
 
     /**

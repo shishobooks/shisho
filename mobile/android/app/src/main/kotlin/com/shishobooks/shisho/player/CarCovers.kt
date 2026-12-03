@@ -35,16 +35,20 @@ class CarCovers : ContentProvider() {
         // call's thread, which its other calls need.
         val (read, write) = ParcelFileDescriptor.createPipe()
         thread(name = "car cover") {
-            val bytes = runBlocking {
-                try {
-                    withTimeoutOrNull(FETCH_WAIT_MS) { session.covers.files.bytes(CoverKey(CoverOwner.File(fileId), version), CoverFiles.sizeFor(SIZE)) }
-                } catch (error: CancellationException) {
-                    throw error
-                } catch (_: Exception) {
-                    null
+            // Closed whatever happens, so the car never waits on it for good.
+            ParcelFileDescriptor.AutoCloseOutputStream(write).use { output ->
+                val bytes = runBlocking {
+                    try {
+                        withTimeoutOrNull(FETCH_WAIT_MS) { session.covers.files.bytes(CoverKey(CoverOwner.File(fileId), version), CoverFiles.sizeFor(SIZE)) }
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (_: Exception) {
+                        null
+                    }
                 }
+                // The car may close its end first, having moved on.
+                if (bytes != null) runCatching { output.write(bytes) }
             }
-            ParcelFileDescriptor.AutoCloseOutputStream(write).use { output -> if (bytes != null) runCatching { output.write(bytes) } }
         }
         return read
     }

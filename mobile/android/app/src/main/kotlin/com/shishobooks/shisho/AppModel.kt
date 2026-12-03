@@ -272,10 +272,15 @@ class AppModel(private val context: Context) {
 
     // The account showing
 
-    var session: AccountSession? by mutableStateOf(null)
-        private set
-
+    private var showing: AccountSession? by mutableStateOf(null)
     private val currentSession = MutableStateFlow<AccountSession?>(null)
+
+    var session: AccountSession?
+        get() = showing
+        private set(value) {
+            showing = value
+            currentSession.value = value
+        }
 
     /**
      * The account showing, for what follows it outside the screens, such as
@@ -364,7 +369,6 @@ class AppModel(private val context: Context) {
     private fun show(opened: AccountSession?) {
         val old = session
         session = opened
-        currentSession.value = opened
         showPlayer(false)
         // Its screens are gone and its sync stopped, so nothing reads it. Its
         // player lets go of ExoPlayer first, keeping what was listened.

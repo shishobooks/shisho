@@ -50,6 +50,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -218,9 +219,10 @@ private fun MenuRow(
 fun NowPlayingPosition(player: AudioPlayer, file: ListeningFile, showChapters: () -> Unit) {
     val model = LocalModel.current
     // Where the scrubber is while it's dragged, in seconds into the File.
-    var scrubbing by remember { mutableStateOf<Double?>(null) }
+    // Another File opening, as from a car, ends the drag.
+    var scrubbing by remember(file.fileId) { mutableStateOf<Double?>(null) }
     // The span the scrubber keeps for the whole of a drag.
-    var dragBounds by remember { mutableStateOf<Pair<Double, Double>?>(null) }
+    var dragBounds by remember(file.fileId) { mutableStateOf<Pair<Double, Double>?>(null) }
     val wholeBook = model.scrubsWholeBook
     Column(Modifier.fillMaxWidth()) {
         ChapterRow(player, file, wholeBook, scrubbing, showChapters)
@@ -229,23 +231,25 @@ fun NowPlayingPosition(player: AudioPlayer, file: ListeningFile, showChapters: (
         val shown = scrubbing ?: player.position
         val elapsed = (shown - bounds.first).coerceIn(0.0, length)
         val left = PlaybackSpeed.timeLeft(shown, bounds.second, player.rate)
-        Scrubber(
-            elapsed, length,
-            label = text(if (wholeBook) R.string.position_in_book else R.string.position_in_chapter),
-            spoken = text(R.string.position_of, Format.clock(elapsed), Format.clock(length)),
-            onDrag = { dragged ->
-                if (dragged != null) {
-                    if (dragBounds == null) dragBounds = bounds
-                    scrubbing = bounds.first + dragged
-                } else {
-                    scrubbing = null
-                    dragBounds = null
-                }
-            },
-            // The end of a chapter is just before the next one starts.
-            onCommit = { place -> player.seek(bounds.first + minOf(place, maxOf(0.0, length - 0.5))) },
-            modifier = Modifier.padding(top = 12.dp),
-        )
+        key(file.fileId) {
+            Scrubber(
+                elapsed, length,
+                label = text(if (wholeBook) R.string.position_in_book else R.string.position_in_chapter),
+                spoken = text(R.string.position_of, Format.clock(elapsed), Format.clock(length)),
+                onDrag = { dragged ->
+                    if (dragged != null) {
+                        if (dragBounds == null) dragBounds = bounds
+                        scrubbing = bounds.first + dragged
+                    } else {
+                        scrubbing = null
+                        dragBounds = null
+                    }
+                },
+                // The end of a chapter is just before the next one starts.
+                onCommit = { place -> player.seek(bounds.first + minOf(place, maxOf(0.0, length - 0.5))) },
+                modifier = Modifier.padding(top = 12.dp),
+            )
+        }
         val leftText = text(if (wholeBook) R.string.left_in_book else R.string.left_in_chapter, Format.clock(left), PlaybackSpeed.label(player.rate))
         val timeLeft: @Composable (Modifier) -> Unit = { modifier ->
             Control(

@@ -4,6 +4,8 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Bundle
 import android.os.Handler
@@ -155,22 +157,29 @@ class PlaybackService : MediaLibraryService() {
 
     private inner class Callback : MediaLibrarySession.Callback {
         /**
-         * The system, this app, and the car and assistant apps browse the
-         * account's audiobooks and control what plays. Any other app on the
-         * phone only sees what's playing, as the system's controls show it.
+         * This app and the system's own apps, Android Auto and the Assistant
+         * among them, browse the account's audiobooks and pick one. Other
+         * apps the system trusts with media, such as a watch's, control
+         * what plays, and any other app only sees it.
          */
         override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
-            val trusted = controller.isTrusted || controller.packageName == packageName ||
-                (controller.isPackageNameVerified && controller.packageName in CAR_APPS)
+            val own = controller.packageName == packageName
+            val system = isSystemApp(controller.packageName)
             val result = MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller)
-            if (trusted) {
-                result.setAvailableSessionCommands(
-                    MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon().add(PREVIOUS_CHAPTER).add(NEXT_CHAPTER).build(),
-                ).setAvailablePlayerCommands(ChapterPlayer.COMMANDS)
-            } else {
-                log("${controller.packageName} only sees what's playing")
-                result.setAvailableSessionCommands(MediaSession.ConnectionResult.DEFAULT_UNTRUSTED_SESSION_COMMANDS)
-                    .setAvailablePlayerCommands(MediaSession.ConnectionResult.DEFAULT_UNTRUSTED_PLAYER_COMMANDS)
+            when {
+                own || (system && controller.isPackageNameVerified) -> result
+                    .setAvailableSessionCommands(MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon().add(PREVIOUS_CHAPTER).add(NEXT_CHAPTER).build())
+                    .setAvailablePlayerCommands(ChapterPlayer.COMMANDS)
+                // Before Android 13 a car's controls connect apart from its
+                // browsing, under a name Media3 can't verify.
+                controller.isTrusted || system -> result
+                    .setAvailableSessionCommands(MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon().add(PREVIOUS_CHAPTER).add(NEXT_CHAPTER).build())
+                    .setAvailablePlayerCommands(ChapterPlayer.COMMANDS)
+                else -> {
+                    log("${controller.packageName} only sees what's playing")
+                    result.setAvailableSessionCommands(MediaSession.ConnectionResult.DEFAULT_UNTRUSTED_SESSION_COMMANDS)
+                        .setAvailablePlayerCommands(MediaSession.ConnectionResult.DEFAULT_UNTRUSTED_PLAYER_COMMANDS)
+                }
             }
             return result.build()
         }
@@ -188,6 +197,12 @@ class PlaybackService : MediaLibraryService() {
             val ask = player.asks
             controls.resumable { item, positionMs ->
                 when {
+                    // Another account took over while it loaded; the play
+                    // that follows mustn't start that account's File.
+                    player.controls !== controls -> {
+                        player.dropNextPlay = isForPlayback
+                        result.setFuture(nothingToResume(isForPlayback, "account changed"))
+                    }
                     item == null -> result.setFuture(nothingToResume(isForPlayback, "nothing to resume"))
                     // A stop or pause while the File loaded calls it off.
                     player.asks != ask -> {
@@ -272,6 +287,7 @@ class PlaybackService : MediaLibraryService() {
             if (picked.isNotEmpty()) return super.onSetMediaItems(session, controller, mediaItems, startIndex, startPositionMs)
             if (query.isEmpty()) return onPlaybackResumption(session, controller, false)
             val result = SettableFuture.create<MediaSession.MediaItemsWithStartPosition>()
+            val searched = (application as ShishoApp).model.session
             scope.launch {
                 val fileId = try {
                     car.spoken(query)
@@ -280,6 +296,10 @@ class PlaybackService : MediaLibraryService() {
                 } catch (error: Exception) {
                     log("voice search for an audiobook failed: ${describe(error)}")
                     null
+                }
+                if ((application as ShishoApp).model.session !== searched) {
+                    result.setException(UnsupportedOperationException("the account changed"))
+                    return@launch
                 }
                 log("voice search for an audiobook ${if (fileId == null) "found none" else "found file $fileId"}")
                 result.setFuture(if (fileId == null) onPlaybackResumption(session, controller, false) else open(session, controller, fileId))
@@ -367,6 +387,14 @@ class PlaybackService : MediaLibraryService() {
 
     private fun log(message: String) = (application as ShishoApp).model.logControl(message)
 
+    /** An app installed with the system, as Android Auto and the Assistant are, which no app installed later can pose as. */
+    private fun isSystemApp(name: String): Boolean = try {
+        val flags = packageManager.getApplicationInfo(name, 0).flags
+        flags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
+    } catch (_: PackageManager.NameNotFoundException) {
+        false
+    }
+
     private fun commandName(command: Int): String? = when (command) {
         Player.COMMAND_PLAY_PAUSE -> "play/pause"
         Player.COMMAND_STOP -> "stop"
@@ -382,12 +410,6 @@ class PlaybackService : MediaLibraryService() {
     private companion object {
         val PREVIOUS_CHAPTER = SessionCommand("shisho.previousChapter", Bundle.EMPTY)
         val NEXT_CHAPTER = SessionCommand("shisho.nextChapter", Bundle.EMPTY)
-
-        /**
-         * Android Auto and the Google Assistant, which voice requests come
-         * from; Android Automotive's media app is part of the system.
-         */
-        val CAR_APPS = setOf("com.google.android.projection.gearhead", "com.google.android.googlequicksearchbox", "com.google.android.carassistant")
 
         /** Shown for the moment the service takes to stop with nothing to play (stopSafely). */
         const val STOPPING_NOTIFICATION = DefaultMediaNotificationProvider.DEFAULT_NOTIFICATION_ID + 1
