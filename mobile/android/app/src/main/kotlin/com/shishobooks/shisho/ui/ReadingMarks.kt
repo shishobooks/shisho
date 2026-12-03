@@ -22,7 +22,11 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.dp
 import com.shishobooks.shisho.R
 import com.shishobooks.shisho.core.BookDetail
+import com.shishobooks.shisho.core.FileProgress
+import com.shishobooks.shisho.core.FileTypes
 import com.shishobooks.shisho.core.Format
+import com.shishobooks.shisho.core.ListenProgress
+import com.shishobooks.shisho.core.PlayerPlace
 import com.shishobooks.shisho.core.ProgressLeft
 
 /** A Reading Status as the web app colors it (`ReadingStatusBookmark`). */
@@ -98,12 +102,20 @@ fun CoverRatingBadge(units: Int, modifier: Modifier = Modifier) {
 /**
  * How far through a File the user is, under its facts on its row: a thin
  * bar, the percentage, and the time, pages, or words left, as the web's row
- * has it.
+ * has it. An audiobook's follows the player while it has the File, and
+ * otherwise the Listen card ([listen]), so the two agree.
  */
 @Composable
-fun FileProgressLine(file: BookDetail.File, progress: Double, modifier: Modifier = Modifier) {
+fun FileProgressLine(file: BookDetail.File, listen: ListenProgress?, modifier: Modifier = Modifier) {
+    val player = LocalModel.current.session?.player
+    val loaded = player?.file?.takeIf { it.fileId == file.id }
+    val audiobook = FileTypes.isAudiobook(file.fileType)
+    val place = loaded?.let { PlayerPlace(it.fileId, player.position, it.duration) }
+    val progress = FileProgress.shown(file.id, audiobook, file.progress, listen, place) ?: return
+    // At the speed it plays at, so the time left matches the Listen card's.
+    val length = file.durationSeconds?.let { if (loaded != null) it / maxOf(player.rate, 0.1) else it }
     val percent = Format.percent(progress)
-    val left = ProgressLeft.of(progress, file.durationSeconds, file.pageCount, file.wordCount)?.let { resources().progressLeft(it) }
+    val left = ProgressLeft.of(progress, length, file.pageCount, file.wordCount)?.let { resources().progressLeft(it) }
     val spoken = if (left == null) percent else text(R.string.progress_left, percent, left)
     Column(modifier.clearAndSetSemantics { contentDescription = spoken }, Arrangement.spacedBy(4.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {

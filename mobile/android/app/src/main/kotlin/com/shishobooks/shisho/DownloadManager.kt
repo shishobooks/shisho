@@ -45,11 +45,14 @@ import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -108,8 +111,8 @@ class DownloadManager(
     /** How far each running transfer has got, from 0 to 1, by File. */
     val progress = mutableStateMapOf<Long, Double>()
 
-    /** The File transferring now, if any. */
-    var running: Long? by mutableStateOf(null)
+    /** The Files transferring now. */
+    var running: Set<Long> by mutableStateOf(emptySet())
         private set
 
     var network: DownloadNetwork by mutableStateOf(DownloadNetwork.Wifi)
@@ -125,9 +128,11 @@ class DownloadManager(
     @Volatile
     private var done: Map<Long, String> = emptyMap()
 
-    /** The transfer running, so removing its File stops it. */
-    @Volatile
-    private var transfer: Pair<Long, Job>? = null
+    /** The transfers running, by File, so removing a File stops its transfer. */
+    private val transfers = ConcurrentHashMap<Long, Job>()
+
+    /** Wakes a worker waiting on its transfers to start what's newly queued. */
+    private val wake = Channel<Unit>(Channel.CONFLATED)
 
     /** Transfers that failed in a row without finishing, by File, so one that keeps failing stops being tried. */
     private val failures = ConcurrentHashMap<Long, Int>()
@@ -184,7 +189,7 @@ class DownloadManager(
 
     override fun localFile(fileId: Long): File? = done[fileId]?.let { location(fileId, it) }?.takeIf(File::exists)
 
-    fun status(row: DownloadRow?): DownloadStatus = DownloadRules.status(row, row?.fileId == running, row?.let { progress[it.fileId] }, wait)
+    fun status(row: DownloadRow?): DownloadStatus = DownloadRules.status(row, row != null && row.fileId in running, row?.let { progress[it.fileId] }, wait)
 
     // Asking for Downloads
 
@@ -221,7 +226,7 @@ class DownloadManager(
             }
             for (fileId in fileIds) {
                 // Its transfer has stopped writing before its files go.
-                transfer?.takeIf { it.first == fileId }?.second?.cancelAndJoin()
+                transfers[fileId]?.cancelAndJoin()
                 progress.remove(fileId)
                 failures.remove(fileId)
                 val row = rows.firstOrNull { it.fileId == fileId }
@@ -307,7 +312,7 @@ class DownloadManager(
     fun wifiOnlyChanged() = pump(replace = true)
 
     /**
-     * Starts the worker, which transfers what's queued one File at a time,
+     * Starts the worker, which transfers what's queued, two Files at a time,
      * when the network allows. One running already picks up what's newly
      * queued.
      */
@@ -326,6 +331,7 @@ class DownloadManager(
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
             .build()
         asked++
+        wake.trySend(Unit)
         work.enqueueUniqueWork(workName(accountId), if (replace) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.APPEND_OR_REPLACE, request)
     }
 
@@ -348,42 +354,64 @@ class DownloadManager(
         // Files that stopped for a reason that may pass, tried again only
         // once the rest have had their turn.
         val later = mutableSetOf<Long>()
+        val jobs = mutableMapOf<Long, Job>()
+        val ended = Channel<Pair<Long, Boolean>>(Channel.UNLIMITED)
         var left: Boolean? = null
         while (left == null) {
             val askedBefore = asked
             val queued = store.read(::downloads).filter { it.state == DownloadState.Queued }
-            val next = queued.firstOrNull { it.fileId !in later }
-            if (next == null) {
+            val starts = DownloadRules.starts(queued.map { it.fileId }, jobs.keys, later)
+            // What's left once the transfers running end, when no more may start.
+            var halted: Boolean? = null
+            if (starts.isNotEmpty()) {
+                // WorkManager's unmetered constraint lets an unmetered
+                // cellular plan by, which Wi-Fi only doesn't: the worker
+                // ends, and the network changing to Wi-Fi starts another
+                // (networkChanged).
+                if (wait == DownloadRules.Wait.Wifi) {
+                    halted = false
+                } else if (!client.reachability.allowsRequests && !client.checkServer()) {
+                    // The app may have last heard nothing from the server;
+                    // asked again, a server that's back is found, and one
+                    // still away isn't held against the Files, which wait
+                    // for the next try.
+                    halted = true
+                } else {
+                    foreground(queued.size)
+                    for (row in queued.filter { it.fileId in starts }) {
+                        val job = launch {
+                            var stopped = false
+                            try {
+                                stopped = transfer(row)
+                            } finally {
+                                withContext(NonCancellable + Dispatchers.Main) {
+                                    running = running - row.fileId
+                                    progress.remove(row.fileId)
+                                }
+                                ended.trySend(row.fileId to stopped)
+                            }
+                        }
+                        jobs[row.fileId] = job
+                        transfers[row.fileId] = job
+                    }
+                    continue
+                }
+            }
+            if (jobs.isEmpty()) {
                 // Something queued after the read would wait for the next
                 // worker, which the one running keeps from starting.
-                if (asked == askedBefore) left = queued.isNotEmpty()
+                left = halted ?: if (asked == askedBefore) queued.isNotEmpty() else null
                 continue
             }
-            // WorkManager's unmetered constraint lets an unmetered cellular
-            // plan by, which Wi-Fi only doesn't: the worker ends, and the
-            // network changing to Wi-Fi starts another (networkChanged).
-            if (wait == DownloadRules.Wait.Wifi) {
-                left = false
-                continue
+            // Waits for a transfer to end, or for more to be queued.
+            select {
+                ended.onReceive { (fileId, stopped) ->
+                    jobs.remove(fileId)
+                    transfers.remove(fileId)
+                    if (stopped) later += fileId
+                }
+                wake.onReceive {}
             }
-            // The app may have last heard nothing from the server; asked
-            // again, a server that's back is found, and one still away isn't
-            // held against the Files, which wait for the next try.
-            if (!client.reachability.allowsRequests && !client.checkServer()) {
-                left = true
-                continue
-            }
-            foreground(queued.size)
-            var stopped = false
-            val job = launch { stopped = transfer(next) }
-            transfer = next.fileId to job
-            job.join()
-            transfer = null
-            withContext(Dispatchers.Main) {
-                if (running == next.fileId) running = null
-                progress.remove(next.fileId)
-            }
-            if (stopped) later += next.fileId
         }
         left
     }
@@ -392,12 +420,12 @@ class DownloadManager(
     private suspend fun transfer(row: DownloadRow): Boolean {
         val partial = File(folder, DownloadRules.partialName(row.fileId))
         withContext(Dispatchers.Main) {
-            running = row.fileId
+            running = running + row.fileId
             progress.remove(row.fileId)
         }
         try {
             val fetched = client.download(row.fileId, partial) { fraction ->
-                if (fraction != null) scope.launch { if (running == row.fileId) progress[row.fileId] = fraction }
+                if (fraction != null) scope.launch { if (row.fileId in running) progress[row.fileId] = fraction }
             }
             val kept = store.markDownloaded(row.fileId, fetched.bytes) {
                 // In the transaction that records it, so a Download is never
@@ -443,7 +471,7 @@ class DownloadManager(
     /** Stops the transfers for another account, keeping what they've done for later. */
     fun stop() {
         work.cancelUniqueWork(workName(accountId))
-        transfer?.second?.cancel()
+        transfers.values.forEach { it.cancel() }
         scope.cancel()
     }
 

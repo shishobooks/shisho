@@ -37,6 +37,7 @@ import com.shishobooks.shisho.core.CoverShape
 import com.shishobooks.shisho.core.FileChapter
 import com.shishobooks.shisho.core.FileTypes
 import com.shishobooks.shisho.core.Format
+import com.shishobooks.shisho.core.ListenProgress
 import com.shishobooks.shisho.core.ResourceKind
 import com.shishobooks.shisho.core.Route
 import com.shishobooks.shisho.core.book as readBook
@@ -71,7 +72,7 @@ fun FileScreen(bookId: Long, fileId: Long) {
     CoverPage(file?.label.orEmpty(), rememberScrollState(), tint) {
         when {
             file != null -> {
-                FileHero(book, file) { tint = it }
+                FileHero(book, file, listen?.value) { tint = it }
                 FileActions(file.id, file.label, FileTypes.isKnown(file.fileType), download, Modifier.padding(top = 20.dp))
                 listen?.value?.let { ListenCard(it, Modifier.padding(top = 22.dp), LocalModel.current.canOpen(it.fileId)) }
                 val edition = editionRows(file)
@@ -86,7 +87,7 @@ fun FileScreen(bookId: Long, fileId: Long) {
 }
 
 @Composable
-private fun FileHero(book: BookDetail, file: BookDetail.File, onTint: (Color) -> Unit) {
+private fun FileHero(book: BookDetail, file: BookDetail.File, listen: ListenProgress?, onTint: (Color) -> Unit) {
     val model = LocalModel.current
     val resources = resources()
     val supplement = file.fileRole == "supplement"
@@ -128,7 +129,7 @@ private fun FileHero(book: BookDetail, file: BookDetail.File, onTint: (Color) ->
             fileSize(file.sizeBytes),
         ).joinToString(" · ")
         Box(Modifier.padding(top = 10.dp).semantics(mergeDescendants = true) {}) { Facts(file, facts, centered = true) }
-        file.progress?.let { FileProgressLine(file, it, Modifier.padding(top = 10.dp)) }
+        FileProgressLine(file, listen, Modifier.padding(top = 10.dp))
     }
 }
 

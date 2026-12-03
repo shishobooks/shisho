@@ -241,3 +241,26 @@ class PlayerRulesTest {
         assertEquals(30.0, PlayerSettings.skip(17.0))
     }
 }
+
+class FileProgressTest {
+    private fun listen(fileId: Long, seconds: Double) =
+        ListenProgress(fileId, seconds, duration = 1000.0, underway = true, fileName = "", audiobookCount = 1, sizeBytes = 0)
+
+    /** A File's row on the Book page says what the Listen card and the player say. */
+    @Test
+    fun anAudiobooksRowFollowsThePlayerThenTheListenCard() {
+        val playing = PlayerPlace(fileId = 3, seconds = 500.0, duration = 1000.0)
+        // The player's place, live, while it has the File.
+        assertEquals(0.5, FileProgress.shown(3, audiobook = true, saved = 0.2, listen = listen(3, 300.0), player = playing))
+        // Otherwise the Listen card's, when it's about the File.
+        assertEquals(0.3, FileProgress.shown(3, audiobook = true, saved = 0.2, listen = listen(3, 300.0), player = null))
+        assertEquals(0.3, FileProgress.shown(3, audiobook = true, saved = 0.2, listen = listen(3, 300.0), player = playing.copy(fileId = 4)))
+        // A card that hasn't started says what was saved.
+        assertEquals(0.2, FileProgress.shown(3, audiobook = true, saved = 0.2, listen = listen(3, 0.0), player = null))
+        // Another File says what was saved with it.
+        assertEquals(0.2, FileProgress.shown(3, audiobook = true, saved = 0.2, listen = listen(4, 300.0), player = null))
+        assertNull(FileProgress.shown(3, audiobook = true, saved = null, listen = null, player = null))
+        // An ebook's is what was saved.
+        assertEquals(0.2, FileProgress.shown(3, audiobook = false, saved = 0.2, listen = listen(3, 300.0), player = playing))
+    }
+}

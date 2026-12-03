@@ -124,6 +124,16 @@ object DownloadRules {
         else -> false
     }
 
+    /** How many Files transfer at once, as iOS's background session runs two to a server. */
+    const val MAX_TRANSFERS = 2
+
+    /**
+     * The queued Files to start now, in the order asked for, beside those
+     * running, leaving out those skipped until the next try.
+     */
+    fun starts(queued: List<Long>, running: Set<Long>, skipped: Set<Long>): List<Long> =
+        queued.filter { it !in running && it !in skipped }.take(maxOf(0, MAX_TRANSFERS - running.size))
+
     /** The file a Download keeps on the device, by its File and type. */
     fun fileName(fileId: Long, fileType: String): String = "$fileId.$fileType"
 

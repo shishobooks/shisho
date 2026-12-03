@@ -51,6 +51,24 @@ data class ListenProgress(
     val fraction: Double get() = if (duration > 0) (seconds / duration).coerceIn(0.0, 1.0) else 0.0
 }
 
+/** Where the player is in the File it has. */
+data class PlayerPlace(val fileId: Long, val seconds: Double, val duration: Double)
+
+/**
+ * How far through a File its row on the Book page says the user is, so it
+ * says what the Listen card does, as on iOS: for an audiobook, the
+ * player's place, live while it has the File, then the Listen card's when
+ * it's about the File; otherwise the place saved with its percentage.
+ */
+object FileProgress {
+    fun shown(fileId: Long, audiobook: Boolean, saved: Double?, listen: ListenProgress?, player: PlayerPlace?): Double? {
+        if (!audiobook) return saved
+        if (player != null && player.fileId == fileId && player.duration > 0) return (player.seconds / player.duration).coerceIn(0.0, 1.0)
+        if (listen != null && listen.fileId == fileId) return if (listen.seconds > 1) listen.fraction else saved
+        return saved
+    }
+}
+
 /** A change the server refused, for the user to read. */
 data class JournalNote(val id: Long, val at: Double, val eventType: String, val reason: String)
 

@@ -65,6 +65,7 @@ import com.shishobooks.shisho.core.BookSummary
 import com.shishobooks.shisho.core.CoverShape
 import com.shishobooks.shisho.core.FileTypes
 import com.shishobooks.shisho.core.Format
+import com.shishobooks.shisho.core.ListenProgress
 import com.shishobooks.shisho.core.ResourceKind
 import com.shishobooks.shisho.core.Route
 import com.shishobooks.shisho.core.TagNamespaces
@@ -102,7 +103,7 @@ fun BookScreen(id: Long, relatedTab: String?) {
                     if (progress != null) ListenCard(progress, Modifier.padding(top = 22.dp), LocalModel.current.canOpen(progress.fileId))
                     BookDownloadButton(id, Modifier.padding(top = if (progress == null) 22.dp else 10.dp))
                 }
-                Details(book, standing)
+                Details(book, standing, progress)
                 val near = related?.value
                 // The Books near this one, at the bottom as the web's phone
                 // layout has its Related panel.
@@ -218,7 +219,7 @@ private fun LinkedText.byline(authors: List<BookDetail.Author>, resources: Resou
 }
 
 @Composable
-private fun Details(book: BookDetail, standing: BookStanding?) {
+private fun Details(book: BookDetail, standing: BookStanding?, listen: ListenProgress?) {
     Column(Modifier.padding(top = 24.dp), Arrangement.spacedBy(14.dp)) {
         // The user's own Reading Status and Rating, which show here; they're
         // changed on the web.
@@ -265,7 +266,7 @@ private fun Details(book: BookDetail, standing: BookStanding?) {
             countOf(R.plurals.files, book.files.size), Modifier.padding(top = 32.dp, bottom = 10.dp).semantics { heading() },
             Theme.mutedForeground, style = Type.subheadline,
         )
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) { book.files.forEach { FileCard(it, book.summary) } }
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) { book.files.forEach { FileCard(it, book.summary, listen) } }
     }
 }
 
@@ -333,7 +334,7 @@ private const val CHIPS = 12
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun FileCard(file: BookDetail.File, book: BookSummary) {
+private fun FileCard(file: BookDetail.File, book: BookSummary, listen: ListenProgress?) {
     val model = LocalModel.current
     val download by observed("download.${file.id}", file.id) { readDownload(it, file.id) }
     val supported = FileTypes.isKnown(file.fileType)
@@ -362,7 +363,7 @@ private fun FileCard(file: BookDetail.File, book: BookSummary) {
                     } else {
                         Facts(file, fileFacts(file))
                         Narrators(file, Modifier.testTag("book.detail.narrator"), Type.footnote)
-                        file.progress?.let { FileProgressLine(file, it, Modifier.padding(top = 3.dp)) }
+                        FileProgressLine(file, listen, Modifier.padding(top = 3.dp))
                         DownloadStatusLine(file.id, download)
                     }
                 }

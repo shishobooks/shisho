@@ -208,6 +208,16 @@ class DownloadRulesTest {
         assertFalse(DownloadRules.retries(ApiError.Server(404, "")))
         assertFalse(DownloadRules.retries(ApiError.SignedOut))
     }
+
+    @Test
+    fun twoTransferAtOnceInTheOrderAskedFor() {
+        assertEquals(listOf(4L, 7L), DownloadRules.starts(listOf(4, 7, 9), running = emptySet(), skipped = emptySet()))
+        // One running leaves room for one more.
+        assertEquals(listOf(7L), DownloadRules.starts(listOf(4, 7, 9), running = setOf(4), skipped = emptySet()))
+        assertEquals(emptyList(), DownloadRules.starts(listOf(4, 7, 9), running = setOf(4, 7), skipped = emptySet()))
+        // One that stopped for now waits until the next try.
+        assertEquals(listOf(7L, 9L), DownloadRules.starts(listOf(4, 7, 9), running = emptySet(), skipped = setOf(4)))
+    }
 }
 
 /** A whole Book's Downloads: where they stand together for its Download button. */
