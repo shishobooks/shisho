@@ -321,6 +321,14 @@ try {
       // From a file, so the page may load the captures and fonts from files.
       await tab.goto(pathToFileURL(html).href);
       await tab.evaluate(() => globalThis.document.fonts.ready);
+      // A missing capture draws as nothing rather than failing the page.
+      const broken = await tab.evaluate(() =>
+        [...globalThis.document.images]
+          .filter((image) => !image.complete || image.naturalWidth === 0)
+          .map((image) => decodeURIComponent(new URL(image.src).pathname)),
+      );
+      if (broken.length > 0)
+        throw new Error(`${name} ${key}: couldn't load ${broken.join(", ")}`);
       await tab.screenshot({ path: join(framed, `${key}.png`) });
       await tab.close();
     }

@@ -130,6 +130,10 @@ func release(ctx context.Context, s *store, r repo, args []string) error {
 		}
 	}
 	if *check {
+		if existing != nil {
+			_, _, err := s.findSubmission(ctx, existing.ID)
+			return err
+		}
 		return nil
 	}
 	if resuming {
@@ -338,6 +342,14 @@ func (r repo) commitAndPush(ctx context.Context, subject, file string) error {
 		if _, err := r.git(ctx, "commit", "-q", "-m", subject, "--", file); err != nil {
 			return err
 		}
+	}
+	if _, err := r.git(ctx, "push", "origin", "master"); err == nil {
+		return nil
+	}
+	// A merge while the maintainer confirmed leaves master behind origin's.
+	// The commit touches only the release's own file, so it goes on top.
+	if _, err := r.git(ctx, "pull", "--rebase", "--quiet", "origin", "master"); err != nil {
+		return err
 	}
 	_, err := r.git(ctx, "push", "origin", "master")
 	return err

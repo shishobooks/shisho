@@ -7,6 +7,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"image/color"
+	"image/png"
 	"net/http"
 	"net/url"
 	"os"
@@ -33,10 +35,14 @@ const staged = "READY_FOR_REVIEW"
 var done = []string{"READY_FOR_DISTRIBUTION", "REPLACED_WITH_NEW_VERSION", "REMOVED_FROM_SALE", "DEVELOPER_REMOVED_FROM_SALE"}
 
 // displayTypes are App Store Connect's names for the devices' screenshots,
-// by the folder `mise ios:screenshots` writes them to.
-var displayTypes = []struct{ folder, name string }{
-	{"iphone", "APP_IPHONE_67"},
-	{"ipad", "APP_IPAD_PRO_3GEN_129"},
+// by the folder `mise ios:screenshots` writes them to, with the portrait
+// sizes Apple takes for each; it takes them turned sideways too.
+var displayTypes = []struct {
+	folder, name string
+	sizes        [][2]int
+}{
+	{"iphone", "APP_IPHONE_67", [][2]int{{1320, 2868}, {1290, 2796}, {1260, 2736}}},
+	{"ipad", "APP_IPAD_PRO_3GEN_129", [][2]int{{2064, 2752}, {2048, 2732}}},
 }
 
 // store is the app's record in App Store Connect.
@@ -188,9 +194,39 @@ func screenshotFiles(dir string) (map[string][]string, error) {
 		if len(found) == 0 || len(found) > 10 {
 			return nil, errors.Errorf("%s has %d screenshots; App Store Connect takes 1 to 10", filepath.Join(dir, display.folder), len(found))
 		}
+		// Checked here, since a set is replaced by deleting what's there
+		// before Apple sees the new ones.
+		for _, file := range found {
+			if err := checkScreenshot(file, display.sizes); err != nil {
+				return nil, err
+			}
+		}
 		files[display.name] = found
 	}
 	return files, nil
+}
+
+// checkScreenshot fails on a PNG Apple would refuse: one of a size it
+// doesn't take for the device, or with an alpha channel.
+func checkScreenshot(file string, sizes [][2]int) error {
+	f, err := os.Open(file) //nolint:gosec // The maintainer's own screenshots.
+	if err != nil {
+		return errors.WithStack(err)
+	}
+	defer f.Close()
+	config, err := png.DecodeConfig(f)
+	if err != nil {
+		return errors.Wrapf(err, "%s isn't a PNG", file)
+	}
+	if config.ColorModel == color.NRGBAModel || config.ColorModel == color.NRGBA64Model {
+		return errors.Errorf("%s has an alpha channel, which App Store Connect refuses", file)
+	}
+	for _, size := range sizes {
+		if config.Width == size[0] && config.Height == size[1] || config.Width == size[1] && config.Height == size[0] {
+			return nil
+		}
+	}
+	return errors.Errorf("%s is %dx%d, a size App Store Connect doesn't take for this device", file, config.Width, config.Height)
 }
 
 // uploadScreenshots makes each device's screenshots these, leaving a set
@@ -359,36 +395,17 @@ func (s *store) waitForScreenshot(ctx context.Context, id string) error {
 // when a run stopped before sending it or Apple rejected it, or else in a new
 // one. Submissions of anything else are left alone.
 func (s *store) submit(ctx context.Context, versionID string) error {
-	open, err := s.list(ctx, "/v1/reviewSubmissions?filter[app]="+s.appID+"&filter[platform]=IOS&filter[state]=READY_FOR_REVIEW,UNRESOLVED_ISSUES")
+	submissionID, item, err := s.findSubmission(ctx, versionID)
 	if err != nil {
 		return err
 	}
-	var submissionID string
-	for _, submission := range open {
-		items, err := s.list(ctx, "/v1/reviewSubmissions/"+submission.ID+"/items?include=appStoreVersion")
-		if err != nil {
-			return err
-		}
-		if len(items) == 0 && submission.attr("state") == "READY_FOR_REVIEW" {
-			submissionID = submission.ID // Made by a run that stopped before adding the version.
-		}
-		for _, item := range items {
-			if item.related("appStoreVersion") != versionID || item.attr("state") == "REMOVED" {
-				continue
+	if item != nil {
+		if item.attr("state") == "REJECTED" {
+			if err := s.update(ctx, resource{Type: "reviewSubmissionItems", ID: item.ID, Attributes: map[string]any{"resolved": true}}); err != nil {
+				return err
 			}
-			// Sending it sends everything in it.
-			for _, other := range items {
-				if state := other.attr("state"); other.ID != item.ID && (state == "READY_FOR_REVIEW" || state == "REJECTED") {
-					return errors.New("the version's submission has other items in it; send it in App Store Connect")
-				}
-			}
-			if item.attr("state") == "REJECTED" {
-				if err := s.update(ctx, resource{Type: "reviewSubmissionItems", ID: item.ID, Attributes: map[string]any{"resolved": true}}); err != nil {
-					return err
-				}
-			}
-			return s.send(ctx, submission.ID)
 		}
+		return s.send(ctx, submissionID)
 	}
 	if submissionID == "" {
 		submission, err := s.create(ctx, resource{Type: "reviewSubmissions", Attributes: map[string]any{"platform": "IOS"},
@@ -404,6 +421,38 @@ func (s *store) submit(ctx context.Context, versionID string) error {
 		return err
 	}
 	return s.send(ctx, submissionID)
+}
+
+// findSubmission finds, changing nothing, the open submission the version
+// goes in: the one holding its item, or else an empty one a run made before
+// it stopped, or none. It fails on a submission that holds more than the
+// version, since sending it sends everything in it.
+func (s *store) findSubmission(ctx context.Context, versionID string) (submissionID string, item *resource, err error) {
+	open, err := s.list(ctx, "/v1/reviewSubmissions?filter[app]="+s.appID+"&filter[platform]=IOS&filter[state]=READY_FOR_REVIEW,UNRESOLVED_ISSUES")
+	if err != nil {
+		return "", nil, err
+	}
+	for _, submission := range open {
+		items, err := s.list(ctx, "/v1/reviewSubmissions/"+submission.ID+"/items?include=appStoreVersion")
+		if err != nil {
+			return "", nil, err
+		}
+		if len(items) == 0 && submission.attr("state") == "READY_FOR_REVIEW" {
+			submissionID = submission.ID // Made by a run that stopped before adding the version.
+		}
+		for i, found := range items {
+			if found.related("appStoreVersion") != versionID || found.attr("state") == "REMOVED" {
+				continue
+			}
+			for _, other := range items {
+				if state := other.attr("state"); other.ID != found.ID && (state == "READY_FOR_REVIEW" || state == "REJECTED") {
+					return "", nil, errors.New("the version's submission has other items in it; send it in App Store Connect")
+				}
+			}
+			return submission.ID, &items[i], nil
+		}
+	}
+	return submissionID, nil, nil
 }
 
 func (s *store) send(ctx context.Context, submissionID string) error {

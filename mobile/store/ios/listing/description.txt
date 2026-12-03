@@ -38,4 +38,4 @@ PRIVATE
 - No ads, no analytics, and no tracking. The app talks only to your own servers.
 - Use several servers and accounts, and switch between them instantly.
 
-Screenshots show works in the public domain and Pepper&Carrot by David Revoy (peppercarrot.com), licensed CC BY 4.0, and other works under Creative Commons licenses, credited at github.com/shishobooks/demo-corpus.
+Screenshots show works in the public domain and works under Creative Commons licenses, credited at github.com/shishobooks/demo-corpus. Among them is Pepper&Carrot by David Revoy (peppercarrot.com), licensed CC BY 4.0.

@@ -10,7 +10,9 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/pkg/errors"
@@ -77,6 +79,7 @@ func runScreenshots(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	removeAbandonedScreenshotSimulators(ctx)
 	matched := false
 	for _, device := range screenshotDevices {
 		if *only != "" && *only != device.folder {
@@ -154,7 +157,7 @@ func takeScreenshots(ctx context.Context, root, corpus, appPath, appID, out, app
 }
 
 // startCorpusServer starts a server outside Demo Mode, which the app refuses
-// to sign in to, on a copy of the Demo Corpus in dir, with its reading dated
+// to sign in to, on a copy of the Demo Corpus in dir, with its reading history dated
 // up to yesterday. It returns the reader's password.
 func startCorpusServer(ctx context.Context, root, corpus, dir string) (*server, string, error) {
 	library := filepath.Join(dir, "library")
@@ -324,6 +327,49 @@ func moveCorpusMedia(ctx context.Context, db *sql.DB, library string) error {
 	return nil
 }
 
+// screenshotSimulatorPrefix starts the names of the simulators screenshot
+// runs make, which go on with the run's process ID.
+const screenshotSimulatorPrefix = "Shisho Screenshots "
+
+func screenshotSimulatorName(pid int) string {
+	return fmt.Sprintf("%s%d %d", screenshotSimulatorPrefix, pid, time.Now().UnixNano())
+}
+
+// abandonedScreenshotSimulator says whether a simulator is one a screenshot
+// run made and was killed before it could delete it. A run deletes its own
+// as it ends, Ctrl-C included.
+func abandonedScreenshotSimulator(name string, alive func(pid int) bool) bool {
+	rest, ok := strings.CutPrefix(name, screenshotSimulatorPrefix)
+	if !ok {
+		return false
+	}
+	pidText, _, ok := strings.Cut(rest, " ")
+	if !ok {
+		return false
+	}
+	pid, err := strconv.Atoi(pidText)
+	return err == nil && !alive(pid)
+}
+
+func processAlive(pid int) bool {
+	err := syscall.Kill(pid, 0)
+	return err == nil || errors.Is(err, syscall.EPERM)
+}
+
+// removeAbandonedScreenshotSimulators deletes the simulators of screenshot
+// runs that were killed: each is a whole iPhone or iPad on disk.
+func removeAbandonedScreenshotSimulators(ctx context.Context) {
+	devices, err := listDevices(ctx)
+	if err != nil {
+		return
+	}
+	for udid, device := range devices {
+		if abandonedScreenshotSimulator(device.Name, processAlive) {
+			removeSimulator(udid)
+		}
+	}
+}
+
 // makeScreenshotSimulator makes and boots a simulator for the run, with the
 // status bar App Store screenshots use.
 func makeScreenshotSimulator(ctx context.Context, name, appearance string) (string, error) {
@@ -335,7 +381,7 @@ func makeScreenshotSimulator(ctx context.Context, name, appearance string) (stri
 	if err != nil {
 		return "", err
 	}
-	udid, err := simctl(ctx, "create", fmt.Sprintf("Shisho Screenshots %d", time.Now().UnixNano()), deviceType.Identifier, runtime.Identifier)
+	udid, err := simctl(ctx, "create", screenshotSimulatorName(os.Getpid()), deviceType.Identifier, runtime.Identifier)
 	if err != nil {
 		return "", err
 	}

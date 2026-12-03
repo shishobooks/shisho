@@ -78,3 +78,17 @@ func TestScreenshotsFlowRunsFlowsThatExist(t *testing.T) {
 	})
 	assert.Positive(t, ran)
 }
+
+func TestAbandonedScreenshotSimulator(t *testing.T) {
+	t.Parallel()
+	alive := func(pid int) bool { return pid == 42 }
+	for name, want := range map[string]bool{
+		screenshotSimulatorName(7):               true,
+		screenshotSimulatorName(42):              false,
+		"Shisho Screenshots 1764000000000000000": false, // No run to ask about.
+		"Shisho Worktree flows 1 abc":            false,
+		"iPhone 17 Pro":                          false,
+	} {
+		assert.Equal(t, want, abandonedScreenshotSimulator(name, alive), name)
+	}
+}

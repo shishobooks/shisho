@@ -6,6 +6,8 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"encoding/json"
+	"image"
+	"image/png"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -98,13 +100,61 @@ func TestErrorsSayWhatAppleRefused(t *testing.T) {
 	require.ErrorContains(t, err, "Set a category")
 }
 
+// writePNG writes a w by h PNG of one shade, with an alpha channel or
+// without, and returns its bytes.
+func writePNG(t *testing.T, path string, w, h int, alpha bool, shade uint8) []byte {
+	t.Helper()
+	img := image.NewNRGBA(image.Rect(0, 0, w, h))
+	opacity := uint8(255)
+	if alpha {
+		opacity = 128
+	}
+	for i := 0; i < len(img.Pix); i += 4 {
+		img.Pix[i], img.Pix[i+1], img.Pix[i+2], img.Pix[i+3] = shade, shade, shade, opacity
+	}
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	f, err := os.Create(path) //nolint:gosec // The test's own folder.
+	require.NoError(t, err)
+	require.NoError(t, (&png.Encoder{CompressionLevel: png.BestSpeed}).Encode(f, img))
+	require.NoError(t, f.Close())
+	data, err := os.ReadFile(path) //nolint:gosec // The file just written.
+	require.NoError(t, err)
+	return data
+}
+
+func TestScreenshotFilesTakeOnlyWhatAppleTakes(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		iphone [2]int
+		alpha  bool
+		fails  string
+	}{
+		"the framed sizes":         {iphone: [2]int{1320, 2868}},
+		"another size Apple takes": {iphone: [2]int{1290, 2796}},
+		"a size it doesn't":        {iphone: [2]int{1170, 2532}, fails: "1170x2532"},
+		"an alpha channel":         {iphone: [2]int{1320, 2868}, alpha: true, fails: "alpha"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			writePNG(t, filepath.Join(dir, "iphone", "1.png"), tc.iphone[0], tc.iphone[1], tc.alpha, 1)
+			writePNG(t, filepath.Join(dir, "ipad", "1.png"), 2064, 2752, false, 1)
+			_, err := screenshotFiles(dir)
+			if tc.fails == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, tc.fails)
+			require.ErrorContains(t, err, filepath.Join("iphone", "1.png"))
+		})
+	}
+}
+
 func TestUploadScreenshots(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	for folder, image := range map[string]string{"iphone": "iphone image", "ipad": "ipad's image"} {
-		require.NoError(t, os.MkdirAll(filepath.Join(dir, folder), 0o755))
-		require.NoError(t, os.WriteFile(filepath.Join(dir, folder, "1.png"), []byte(image), 0o644))
-	}
+	iphoneImage := writePNG(t, filepath.Join(dir, "iphone", "1.png"), 1320, 2868, false, 10)
+	ipadImage := writePNG(t, filepath.Join(dir, "ipad", "1.png"), 2064, 2752, false, 20)
 	var sent strings.Builder
 	var uploaded map[string]any
 	sameState := "UPLOAD_COMPLETE"
@@ -120,7 +170,7 @@ func TestUploadScreenshots(t *testing.T) {
 			reply(w, map[string]any{"data": []resource{{ID: "old", Attributes: map[string]any{"sourceFileChecksum": "stale"}}}})
 		case r.URL.Path == "/v1/appScreenshotSets/ipad-set/appScreenshots":
 			reply(w, map[string]any{"data": []resource{{ID: "same", Attributes: map[string]any{
-				"sourceFileChecksum": checksum([]byte("ipad's image")), "assetDeliveryState": map[string]any{"state": sameState}}}}})
+				"sourceFileChecksum": checksum(ipadImage), "assetDeliveryState": map[string]any{"state": sameState}}}}})
 		case r.Method == http.MethodPost:
 			reply(w, map[string]any{"data": resource{ID: "new", Attributes: map[string]any{"uploadOperations": []map[string]any{
 				{"method": "PUT", "url": s.url + "/part", "offset": 0, "length": 6},
@@ -143,8 +193,8 @@ func TestUploadScreenshots(t *testing.T) {
 	files, err := screenshotFiles(dir)
 	require.NoError(t, err)
 	require.NoError(t, s.uploadScreenshots(context.Background(), "local", files))
-	assert.Equal(t, "iphone image", sent.String())
-	assert.Equal(t, checksum([]byte("iphone image")), uploaded["sourceFileChecksum"])
+	assert.Equal(t, string(iphoneImage[:12]), sent.String())
+	assert.Equal(t, checksum(iphoneImage), uploaded["sourceFileChecksum"])
 	assert.Contains(t, *requests, "DELETE /v1/appScreenshots/old")
 	assert.NotContains(t, *requests, "DELETE /v1/appScreenshots/same", "an unchanged set is left alone")
 	assert.Contains(t, *requests, "GET /v1/appScreenshots/same", "once Apple has checked it")
@@ -217,7 +267,14 @@ func TestSubmit(t *testing.T) {
 					reply(w, map[string]any{"data": tc.items[strings.Split(r.URL.Path, "/")[3]]})
 				}
 			})
-			err := s.submit(context.Background(), "version")
+			_, _, err := s.findSubmission(context.Background(), "version")
+			assert.Equal(t, tc.fails, err != nil, "-check refuses what sending would: %v", err)
+			for _, request := range *requests {
+				assert.True(t, strings.HasPrefix(request, "GET "), "-check changes nothing: %s", request)
+			}
+			*requests = (*requests)[:0]
+
+			err = s.submit(context.Background(), "version")
 			assert.Equal(t, tc.fails, err != nil, err)
 			assert.Equal(t, append([]string{"GET /v1/reviewSubmissions"}, tc.want...), *requests)
 		})
@@ -384,6 +441,31 @@ func TestCommitAndPush(t *testing.T) {
 
 	require.NoError(t, writeFile(r.path("stray.txt"), nil))
 	require.ErrorContains(t, r.ready(ctx), "stray.txt")
+}
+
+func TestCommitAndPushAfterMasterMoved(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	r, _ := testRepo(t)
+	origin, err := r.git(ctx, "remote", "get-url", "origin")
+	require.NoError(t, err)
+	other := repo{t.TempDir()}
+	for _, args := range [][]string{
+		{"clone", "-q", origin, "."},
+		{"-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false",
+			"commit", "-q", "--allow-empty", "-m", "Merged meanwhile"},
+		{"push", "-q", "origin", "master"},
+	} {
+		_, err := other.git(ctx, args...)
+		require.NoError(t, err)
+	}
+
+	require.NoError(t, writeFile(r.path("notes.txt"), []byte("- New.\n")))
+	require.NoError(t, r.commitAndPush(ctx, "[Release] ios-v0.1.0", "notes.txt"))
+	require.NoError(t, r.ready(ctx), "master matches origin's again")
+	log, err := r.git(ctx, "log", "--format=%s", "origin/master")
+	require.NoError(t, err)
+	assert.Equal(t, "[Release] ios-v0.1.0\nMerged meanwhile\nFirst", log)
 }
 
 func TestIsLater(t *testing.T) {

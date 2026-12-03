@@ -10,7 +10,7 @@
 //	go run ./tools/appharness serve
 //	go run ./tools/appharness base
 //	go run ./tools/appharness fixtures DIR | -key
-//	go run ./tools/appharness screenshots -corpus DIR [-out DIR] [-device iphone|ipad] [-keep]
+//	go run ./tools/appharness screenshots [-corpus DIR] [-device iphone|ipad] [-appearance dark|light] [-keep]
 //	go run ./tools/appharness cleanup
 //	go run ./tools/appharness simulator [-app Shisho.app] -- COMMAND...
 //
