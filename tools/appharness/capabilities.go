@@ -107,6 +107,10 @@ type flowHeader struct {
 	// ReleaseCheck puts the flow in the few that run against the release
 	// (release-check).
 	ReleaseCheck bool
+	// Platform is the one platform whose app runs the flow
+	// (platform:android), for one that drives something only it has, or ""
+	// for both.
+	Platform string
 }
 
 // releaseCheckTag marks the flows a run against the release takes, unless
@@ -121,6 +125,11 @@ const releaseCheckTag = "release-check"
 // release doesn't have: a capability is for a feature the app hides, not a
 // fix.
 const sinceTag = "since:"
+
+// platformTag is the prefix of the tag naming the one platform a flow runs
+// on, ios or android, for a flow that drives something only that platform
+// has, such as Android's media notification.
+const platformTag = "platform:"
 
 // readFlowHeader reads the header of the flow at path. A subflow without
 // one, only commands, declares nothing.
@@ -148,6 +157,11 @@ func readFlowHeader(path string) (flowHeader, error) {
 			header.Capabilities = append(header.Capabilities, capability)
 		} else if since, ok := strings.CutPrefix(tag, sinceTag); ok {
 			header.Since = since
+		} else if platform, ok := strings.CutPrefix(tag, platformTag); ok {
+			if platform != "ios" && platform != "android" {
+				return flowHeader{}, errors.Errorf("%s's tag %s names neither ios nor android", path, tag)
+			}
+			header.Platform = platform
 		} else if tag == releaseCheckTag {
 			header.ReleaseCheck = true
 		}
@@ -165,6 +179,9 @@ type flowSelection struct {
 	everyFlow  bool
 	// waiting names the flows the platform's app can't run yet.
 	waiting map[string]string
+	// platform is the app's platform, ios or android, which leaves out the
+	// other's own flows.
+	platform string
 }
 
 // selectFlows returns the paths of the flows in dir that a run takes, and
@@ -179,13 +196,16 @@ func selectFlows(dir string, sel flowSelection) (paths, held []string, err error
 		if _, ok := sel.waiting[filepath.Base(path)]; ok {
 			continue
 		}
-		if sel.releaseTag == "" {
-			paths = append(paths, path)
-			continue
-		}
 		header, err := readFlowHeader(path)
 		if err != nil {
 			return nil, nil, err
+		}
+		if header.Platform != "" && sel.platform != "" && header.Platform != sel.platform {
+			continue
+		}
+		if sel.releaseTag == "" {
+			paths = append(paths, path)
+			continue
 		}
 		switch {
 		case header.Since != "" && versionLess(strings.TrimPrefix(sel.releaseTag, "v"), strings.TrimPrefix(header.Since, "v")):

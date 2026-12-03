@@ -3,17 +3,26 @@ package com.shishobooks.shisho.core
 import com.shishobooks.shisho.api.ShishoJson
 import com.shishobooks.shisho.api.shishoapp.FeedAccess
 import com.shishobooks.shisho.api.shishoapp.FeedResponse
+import com.shishobooks.shisho.api.shishoapp.JournalPayload
+import com.shishobooks.shisho.api.shishoapp.JournalResponse
 import com.shishobooks.shisho.api.shishoapp.SignInPayload
 import com.shishobooks.shisho.api.shishoapp.SignInResponse
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -22,7 +31,10 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
+import java.net.URLDecoder
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.coroutineContext
 import kotlin.coroutines.resume
@@ -148,6 +160,174 @@ class ApiClient(
     private suspend fun feed(body: ByteArray): FeedPage = withContext(Dispatchers.Default) {
         FeedPage(feedPage(body), feedAccess(body))
     }
+
+    /**
+     * Sends a batch of the journal (ADR 0024). The answer has a result for
+     * every event, in order; one without, from something other than Shisho,
+     * fails, so the batch is kept to send again.
+     */
+    suspend fun journal(rows: List<JournalRow>, clock: Double = nowSeconds()): JournalResponse {
+        val events = rows.map { row ->
+            buildJsonObject {
+                put("id", JsonPrimitive(row.eventId))
+                put("type", JsonPrimitive(row.type))
+                put("at", JsonPrimitive(JournalTime.string(row.at)))
+                put("payload", ShishoJson.parseToJsonElement(row.payload))
+            }
+        }
+        val body = ShishoJson.encodeToString(JournalPayload.serializer(), JournalPayload(clock = JournalTime.string(clock), events = events))
+        return journalResponse(data("mobile/journal", method = "POST", body = body), rows.size)
+    }
+
+    /** A File fetched to the device: how many bytes it has, and the name the server gave it. */
+    data class Fetched(val bytes: Long, val filename: String?)
+
+    /**
+     * Downloads a File as it is into into, carrying on from what's there
+     * already when the server can (Range), and starting over when it can't.
+     * progress hears how far it has got, from 0 to 1, or null before the
+     * size is known.
+     */
+    suspend fun download(fileId: Long, into: File, progress: (Double?) -> Unit = {}): Fetched =
+        transfer("mobile/files/$fileId/download", into, resume = true, timeoutSeconds = null, progress = progress)
+
+    /**
+     * The File as the server generates it to share, with Shisho's current
+     * metadata. The server builds it before answering, which can take a
+     * while for a large File the first time.
+     */
+    suspend fun share(fileId: Long, into: File, progress: (Double?) -> Unit = {}): Fetched =
+        transfer("mobile/files/$fileId/share", into, resume = false, timeoutSeconds = SHARE_TIMEOUT_SECONDS, progress = progress)
+
+    private suspend fun transfer(path: String, into: File, resume: Boolean, timeoutSeconds: Long?, progress: (Double?) -> Unit): Fetched =
+        withContext(Dispatchers.IO) {
+            if (!reachability.allowsRequests) throw ApiError.Unreachable("offline")
+            // Names the copy of the File what's there came from, so carrying
+            // on never appends a replaced File to the old one's start.
+            val validator = validatorFile(into)
+            // Without the name of the copy it came from, what's there can't
+            // be told from another copy's start, so it starts over.
+            var from = if (resume && into.exists() && validator.exists()) into.length() else 0L
+            if (from == 0L) into.delete()
+            // The server builds a shared File before answering, which can
+            // outlast the usual wait for a read.
+            val http = if (timeoutSeconds != null) http.newBuilder().readTimeout(timeoutSeconds, TimeUnit.SECONDS).build() else http
+            repeat(2) {
+                val base = request(path, "GET", emptyList(), null)
+                if (!base.url.isHttps && !ServerAddress.isLocal(base.url.host)) throw ApiError.Unreachable("plain HTTP to ${base.url.host}")
+                val copy = if (from > 0 && validator.exists()) validator.readText() else null
+                val request = base.newBuilder().header("Accept", "*/*").apply {
+                    if (from > 0) header("Range", "bytes=$from-")
+                    if (copy != null) header("If-Range", copy)
+                }.build()
+                val call = http.newCall(request)
+                val fetched = coroutineScope<Fetched?> {
+                    // A transfer that's stopped stops reading at once, so
+                    // nothing else writes to its file meanwhile.
+                    val stopping = launch(start = CoroutineStart.UNDISPATCHED) {
+                        try {
+                            awaitCancellation()
+                        } finally {
+                            call.cancel()
+                        }
+                    }
+                    try {
+                        val response = try {
+                            call.execute()
+                        } catch (error: IOException) {
+                            ensureActive()
+                            reachability.failed(error)
+                            throw transportError(error)
+                        }
+                        reachability.answered()
+                        response.use {
+                            val served = response.header("X-Shisho-Instance")
+                            val instance = synchronized(lock) { instance }
+                            if (!served.isNullOrEmpty() && instance.isNotEmpty() && served != instance) throw ApiError.ServerReplaced
+                            // A part that doesn't start where what's there
+                            // ends can't be appended to it.
+                            val followsOn = response.code != 206 || rangeStart(response.header("Content-Range")) == from
+                            when {
+                                // What's there is the whole File already, or not
+                                // a part of this one: start over.
+                                (response.code == 416 && from > 0) || !followsOn -> {
+                                    into.delete()
+                                    from = 0
+                                    return@coroutineScope null
+                                }
+                                !response.isSuccessful -> throw errorFor(response.code, HEADERS.associateWith { response.header(it) }, response.body.bytes())
+                            }
+                            val appending = response.code == 206 && from > 0
+                            if (!appending) from = 0
+                            // A new copy's name goes only once the old copy's
+                            // bytes are gone, so a stop between the two never
+                            // pairs them.
+                            if (!appending) validator.delete()
+                            val named = response.header("ETag")?.takeUnless { it.startsWith("W/") } ?: response.header("Last-Modified")
+                            val length = response.body.contentLength().takeIf { it >= 0 }
+                            // A part names the whole File's size, which a part
+                            // short of its end doesn't reach.
+                            val total = (if (response.code == 206) rangeTotal(response.header("Content-Range")) else null) ?: length?.let { it + from }
+                            var got = from
+                            progress(total?.let { got.toDouble() / it })
+                            try {
+                                FileOutputStream(into, appending).use { out ->
+                                    if (resume && !appending && named != null) validator.writeText(named)
+                                    response.body.source().use { source ->
+                                        val buffer = ByteArray(BUFFER)
+                                        var reported = got
+                                        while (true) {
+                                            val read = source.read(buffer)
+                                            if (read < 0) break
+                                            out.write(buffer, 0, read)
+                                            got += read
+                                            if (total != null && got - reported >= total / 200 + 1) {
+                                                reported = got
+                                                progress(got.toDouble() / total)
+                                            }
+                                        }
+                                    }
+                                }
+                            } catch (error: IOException) {
+                                ensureActive()
+                                reachability.failed(error)
+                                throw transportError(error)
+                            }
+                            if (total != null && got != total) throw ApiError.Unreachable("ended after $got of $total bytes")
+                            validator.delete()
+                            progress(1.0)
+                            Fetched(got, filename(response.header("Content-Disposition")))
+                        }
+                    } finally {
+                        stopping.cancel()
+                    }
+                }
+                if (fetched != null) return@withContext fetched
+            }
+            throw ApiError.Server(416, "HTTP 416")
+        }
+
+    /**
+     * A File's address on the server for the player or a Download: its bytes
+     * as they are ("download"), for playing ("stream"), or as the server
+     * generates it to share ("share"). Requests to it carry [identity].
+     */
+    fun fileUrl(fileId: Long, kind: String): String = baseUrl.toHttpUrl().newBuilder().addPathSegments("mobile/files/$fileId/$kind").build().toString()
+
+    /**
+     * The headers every request names the app and the account with, for
+     * requests made outside this class, such as the player's.
+     */
+    fun identity(): Map<String, String> = request("mobile/server", "GET", emptyList(), null).headers.toMap() - "Accept"
+
+    /**
+     * Whether a request to url may go: plain HTTP only to the local network,
+     * as every request of this class.
+     */
+    fun allows(url: String): Boolean = url.toHttpUrl().let { it.isHttps || ServerAddress.isLocal(it.host) }
+
+    /** The connections every account's requests share, for requests made outside this class. */
+    val callFactory: OkHttpClient get() = http
 
     /**
      * A Book's cover at size pixels, keyed by its cover version so the
@@ -283,8 +463,24 @@ class ApiClient(
         )
     }
 
+    @Serializable
+    private data class JournalShape(val results: List<Result>) {
+        @Serializable
+        data class Result(val id: String, val result: String)
+    }
+
     companion object {
         private val JSON_TYPE = "application/json".toMediaType()
+
+        /** Where a transfer into into keeps the name of the copy it's fetching. */
+        fun validatorFile(into: File): File = File(into.path + ".validator")
+
+        /** Where a Content-Range ("bytes 400-999/1000") starts, or null. */
+        internal fun rangeStart(header: String?): Long? =
+            header?.removePrefix("bytes ")?.substringBefore('-')?.trim()?.toLongOrNull()
+
+        /** The whole File's size a Content-Range ("bytes 400-999/1000") names, or null. */
+        internal fun rangeTotal(header: String?): Long? = header?.substringAfterLast('/', "")?.trim()?.toLongOrNull()
 
         /** The response headers the app reads. */
         private val HEADERS = listOf("X-Shisho-Capabilities", "X-Shisho-Instance", "X-Shisho-Server-Version", "Location")
@@ -323,6 +519,38 @@ class ApiClient(
             val text = body.decodeToString()
             strict.decodeFromString(AccessShape.serializer(), text)
             ShishoJson.decodeFromString(FeedResponse.serializer(), text).access
+        }
+
+        /** How long the server may take to build a File to share. */
+        const val SHARE_TIMEOUT_SECONDS = 15 * 60L
+
+        private const val BUFFER = 64 * 1024
+
+        /**
+         * The name a Content-Disposition header gives a file, preferring its
+         * UTF-8 form, with any folder taken off, or null without one.
+         */
+        fun filename(disposition: String?): String? {
+            if (disposition == null) return null
+            val extended = Regex("(?i)filename\\*\\s*=\\s*(?:UTF-8|utf-8)''([^;]+)").find(disposition)?.groupValues?.get(1)?.let {
+                try {
+                    URLDecoder.decode(it.trim().replace("+", "%2B"), "UTF-8")
+                } catch (_: IllegalArgumentException) {
+                    null
+                }
+            }
+            val plain = Regex("(?i)filename\\s*=\\s*(\"([^\"]*)\"|[^;]+)").find(disposition)?.let { match ->
+                match.groupValues[2].ifEmpty { match.groupValues[1] }.trim()
+            }
+            return (extended ?: plain)?.replace('/', '-')?.replace('\\', '-')?.trim()?.takeIf { it.isNotEmpty() && it != "." && it != ".." }
+        }
+
+        /** A journal answer, which has a result for every event sent. */
+        fun journalResponse(body: ByteArray, sent: Int): JournalResponse {
+            val text = body.decodeToString()
+            parse { strict.decodeFromString(JournalShape.serializer(), text) }?.takeIf { it.results.size == sent }
+                ?: throw ApiError.ServerPredatesApp
+            return parse { ShishoJson.decodeFromString(JournalResponse.serializer(), text) } ?: throw ApiError.ServerPredatesApp
         }
 
         /** A sign-in, which always names its credential, Device, and user. */

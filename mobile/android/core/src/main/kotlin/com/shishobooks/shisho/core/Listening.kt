@@ -1,0 +1,324 @@
+package com.shishobooks.shisho.core
+
+import kotlinx.serialization.Serializable
+import java.util.Locale
+import java.util.UUID
+import kotlin.math.abs
+import kotlin.math.roundToLong
+
+// Times here are seconds since 1970, as the account database keeps them.
+
+/**
+ * One sitting of listening to a File, timed in wall-clock time while
+ * playing. A pause of up to [ListeningRules.SPLIT_AFTER] keeps it going
+ * without counting the pause; a longer one ends it where the pause began.
+ * It's kept in the account's database as it goes, so a sitting the app was
+ * killed during still becomes a Reading Session on the next launch.
+ */
+@Serializable
+data class ListeningSitting(
+    /**
+     * Names the sitting's Reading Session: every snapshot of it sent on a
+     * pause carries this, and the server keeps one session for it.
+     */
+    val id: String = UUID.randomUUID().toString(),
+    val fileId: Long,
+    val startedAt: Double,
+    val startPercentage: Double,
+    /** Time played before [playingSince]. */
+    val playedSeconds: Double,
+    /** When playback last started, while it plays. */
+    val playingSince: Double?,
+    /**
+     * The last moment known to belong to the sitting: now while playing (as
+     * of the last save), and the pause while paused.
+     */
+    val lastActiveAt: Double,
+    val lastPercentage: Double,
+) {
+    val isPlaying: Boolean get() = playingSince != null
+
+    /** Seconds played up to at, which counts only while playing. */
+    fun played(at: Double): Double = playedSeconds + (playingSince?.let { maxOf(0.0, at - it) } ?: 0.0)
+}
+
+/**
+ * A Reading Session ready for the journal: a sitting's session so far, or
+ * all of it once the sitting ends.
+ */
+data class FinishedSession(
+    /** The sitting's id, which every snapshot of its session carries. */
+    val sittingId: String,
+    val fileId: Long,
+    val startedAt: Double,
+    val endedAt: Double,
+    val startPercentage: Double,
+    val endPercentage: Double,
+    /** Seconds played, which leaves out pauses and interruptions. */
+    val duration: Long,
+)
+
+/**
+ * How listening is timed, the same rules as the web player's: a session is
+ * a sitting, a pause longer than five minutes splits it, and only time
+ * playing counts.
+ */
+object ListeningRules {
+    const val SPLIT_AFTER = 5 * 60.0
+
+    /** The position is saved this often while playing, and on pause. */
+    const val SAVE_INTERVAL = 5.0
+
+    /** A place this close to a File's end is the end: playing from it starts over. */
+    fun isAtEnd(seconds: Double, duration: Double): Boolean = duration > 0 && seconds >= duration - 0.5
+
+    /**
+     * Starts playing fileId at at. The current sitting goes on unless it's
+     * for another File or was paused too long; then it's finished and
+     * returned, to record, beside the new one.
+     */
+    fun play(current: ListeningSitting?, fileId: Long, at: Double, percentage: Double): Pair<ListeningSitting, FinishedSession?> {
+        if (current != null && current.fileId == fileId && !isOver(current, at)) {
+            return current.copy(playingSince = current.playingSince ?: at, lastActiveAt = at) to null
+        }
+        val ended = current?.let { finish(it, at) }
+        val fresh = ListeningSitting(
+            fileId = fileId, startedAt = at, startPercentage = percentage, playedSeconds = 0.0, playingSince = at,
+            lastActiveAt = at, lastPercentage = percentage,
+        )
+        return fresh to ended
+    }
+
+    /** Notes that the sitting is still playing at at, at percentage. */
+    fun tick(sitting: ListeningSitting, at: Double, percentage: Double): ListeningSitting = sitting.copy(
+        lastActiveAt = if (sitting.isPlaying) maxOf(sitting.lastActiveAt, at) else sitting.lastActiveAt,
+        lastPercentage = percentage,
+    )
+
+    /** Pauses the sitting at at. It goes on if playback resumes in time. */
+    fun pause(sitting: ListeningSitting, at: Double, percentage: Double): ListeningSitting = sitting.copy(
+        playedSeconds = sitting.played(at), playingSince = null, lastActiveAt = maxOf(sitting.lastActiveAt, at), lastPercentage = percentage,
+    )
+
+    /** Whether the sitting, paused, has been paused long enough at at to be over. */
+    fun isOver(sitting: ListeningSitting, at: Double): Boolean = !sitting.isPlaying && at - sitting.lastActiveAt > SPLIT_AFTER
+
+    /**
+     * The Reading Session the sitting makes so far, ending where it was last
+     * known to be going, or null when nothing was played. Sent on every
+     * pause, and again when the sitting ends. at is now, for a sitting still
+     * playing; a sitting found after a relaunch ends at its last save.
+     */
+    fun finish(sitting: ListeningSitting, at: Double? = null): FinishedSession? {
+        val end = if (sitting.isPlaying) maxOf(sitting.lastActiveAt, at ?: sitting.lastActiveAt) else sitting.lastActiveAt
+        val played = sitting.played(end)
+        if (played < 1 || end <= sitting.startedAt) return null
+        return FinishedSession(
+            sittingId = sitting.id, fileId = sitting.fileId, startedAt = sitting.startedAt, endedAt = end,
+            startPercentage = sitting.startPercentage, endPercentage = sitting.lastPercentage, duration = played.roundToLong(),
+        )
+    }
+}
+
+/**
+ * A place in a File, as the server last said: seconds in an audiobook, or a
+ * CFI and how far through in an ebook.
+ */
+data class ServerPlace(
+    val seconds: Double,
+    val occurredAt: Double,
+    val deviceId: String?,
+    val source: String,
+    /** The place in an ebook's text, or null where the reader that left it gave only a percentage. */
+    val cfi: String? = null,
+    val percentage: Double = 0.0,
+    /** The 0-based page in a Page-based File. */
+    val page: Long? = null,
+    /** The Device's name as its user sees it, or null for the web and for a Device deleted since. */
+    val deviceName: String? = null,
+) {
+    /**
+     * Whether other is this same move, whatever its Device is called now:
+     * renaming or deleting a Device sends its places again, changed only in
+     * the Device, and a place dismissed stays dismissed.
+     */
+    fun isSameMove(other: ServerPlace?): Boolean {
+        if (other == null) return false
+        // An older server sent a KOReader or Kobo place without the CFI it now gives it.
+        val sameCfi = cfi == other.cfi || cfi == null || other.cfi == null
+        return seconds == other.seconds && occurredAt == other.occurredAt && source == other.source && sameCfi &&
+            page == other.page && percentage == other.percentage
+    }
+}
+
+/** This installation's own place in a File. */
+data class LocalPlace(
+    val seconds: Double,
+    val updatedAt: Double,
+    /** Moves not yet taken in by the server are waiting in the journal. */
+    val pending: Boolean,
+    /**
+     * When the server's place was from, as this installation knew it when it
+     * first moved since its last sync, or null when the server had none.
+     */
+    val base: Double?,
+    /**
+     * Another device's place that arrived while this one had moves of its
+     * own to send, kept until the user picks one: once both sent theirs, the
+     * server holds only the newer.
+     */
+    val offer: ServerPlace? = null,
+    val cfi: String? = null,
+    val percentage: Double = 0.0,
+    val page: Long? = null,
+)
+
+/**
+ * Where a File opens, across devices (#912): the newest synced place when
+ * this device hasn't moved since its last sync; its own when it has, with
+ * the other place offered when another device moved too.
+ */
+object PlaceRules {
+    /** Places closer than this are the same place. */
+    const val SAME_WITHIN = 5.0
+
+    data class Choice(val start: Double, val offer: ServerPlace?)
+
+    /**
+     * Places are compared by what this device knew of the server's place
+     * when it began moving ([LocalPlace.base]), never by the phone's clock
+     * against the server's.
+     */
+    fun open(local: LocalPlace?, server: ServerPlace?, ownDeviceId: String): Choice {
+        val (useServer, offer) = decide(local, server, ownDeviceId) { s, l -> abs(s.seconds - l.seconds) > SAME_WITHIN }
+        return Choice(start = if (useServer) server?.seconds ?: 0.0 else local?.seconds ?: 0.0, offer = offer)
+    }
+
+    /**
+     * Which side's place a File opens at, and the other device's place to
+     * offer instead. differs says whether a server place and a local one are
+     * different places.
+     */
+    private fun decide(
+        local: LocalPlace?, server: ServerPlace?, ownDeviceId: String, differs: (ServerPlace, LocalPlace) -> Boolean,
+    ): Pair<Boolean, ServerPlace?> {
+        if (server == null) return false to local?.offer
+        if (local == null) return true to null
+        local.offer?.let { offer -> return false to offer.takeIf { differs(it, local) } }
+        // Another device moved since this one began moving. A place this
+        // device already knew is older than its own moves, as when the feed
+        // hasn't brought back its last move yet.
+        val movedElsewhere = server.deviceId != ownDeviceId && server.occurredAt > (local.base ?: Double.NEGATIVE_INFINITY)
+        if (!local.pending) return movedElsewhere to null
+        return false to server.takeIf { movedElsewhere && differs(it, local) }
+    }
+
+    /**
+     * A place that arrives while listening is only ever offered: when
+     * another device moved after the place the player knew when it opened
+     * the File, somewhere else.
+     */
+    fun offerDuringListening(server: ServerPlace?, at: Double, known: Double?, ownDeviceId: String): ServerPlace? =
+        server?.takeIf {
+            it.deviceId != ownDeviceId && it.occurredAt > (known ?: Double.NEGATIVE_INFINITY) && abs(it.seconds - at) > SAME_WITHIN
+        }
+}
+
+/** A chapter of an audiobook, from Shisho's chapter list (ADR 0022). */
+data class AudioChapter(val title: String, val start: Double)
+
+object AudioChapters {
+    /**
+     * The index of the chapter playing at seconds, or null without chapters.
+     * A chapter counts from a quarter second before its start, so a seek to
+     * its start lands in it.
+     */
+    fun index(seconds: Double, chapters: List<AudioChapter>): Int? {
+        if (chapters.isEmpty()) return null
+        return chapters.indexOfLast { it.start <= seconds + 0.25 }.coerceAtLeast(0)
+    }
+
+    /**
+     * The chapter's title, or null when it has none, for the player to name
+     * by its number instead. Never its number beside its title, which can
+     * disagree with it, as "2. Chapter 1" after an introduction.
+     */
+    fun title(index: Int, chapters: List<AudioChapter>): String? = chapters[index].title.trim().ifEmpty { null }
+
+    /** Where chapter index ends: the next one's start, or the end. */
+    fun end(index: Int, chapters: List<AudioChapter>, duration: Double): Double =
+        if (index + 1 < chapters.size) chapters[index + 1].start else duration
+
+    /**
+     * Where "previous chapter" goes from seconds: the start of this chapter,
+     * or of the one before when this one started under three seconds ago.
+     */
+    fun previousTarget(seconds: Double, chapters: List<AudioChapter>): Double {
+        val index = index(seconds, chapters) ?: return 0.0
+        if (seconds - chapters[index].start > 3 || index == 0) return chapters[index].start
+        return chapters[index - 1].start
+    }
+
+    /** Where "next chapter" goes from seconds, or null in the last chapter. */
+    fun nextTarget(seconds: Double, chapters: List<AudioChapter>): Double? {
+        val index = index(seconds, chapters) ?: return null
+        return chapters.getOrNull(index + 1)?.start
+    }
+}
+
+/** Playback speed, in the web player's 0.1 steps. */
+object PlaybackSpeed {
+    val range = 0.5..4.0
+    const val STEP = 0.1
+
+    fun clamp(rate: Double): Double = Math.round(rate.coerceIn(range) * 10) / 10.0
+
+    /** The speed as the web player writes it, such as "1.4x". */
+    fun label(rate: Double): String = String.format(Locale.ROOT, "%.1fx", rate)
+
+    /** How long playing from seconds to end takes at rate, never below nothing. */
+    fun timeLeft(seconds: Double, end: Double, rate: Double): Double = maxOf(0.0, end - seconds) / rate
+}
+
+/**
+ * Going back a little after a long pause, so the listener picks up the
+ * thread. The longer the pause, the further back.
+ */
+object SmartRewind {
+    fun seconds(afterPause: Double): Double = when {
+        afterPause < 60 -> 0.0
+        afterPause < 10 * 60 -> 5.0
+        afterPause < 3600 -> 10.0
+        else -> 20.0
+    }
+}
+
+/** When a stream that stopped with an error is played again on its own: once per failure. */
+object StreamStopRules {
+    /** How long after a failure the player may play again on its own. */
+    const val WINDOW = 5.0
+
+    /** How far listening must get past the last failure for the next to be a failure of its own. */
+    const val PROGRESS = 2.0
+
+    /**
+     * Whether a stop at position is a failure of its own, with its own
+     * retry, rather than the last one again: one failure is reported several
+     * times in a row, and a stream that can't play fails at the same place
+     * each time it's played again.
+     */
+    fun isNew(at: Double, position: Double, last: Pair<Double, Double>?): Boolean {
+        if (last == null) return true
+        return at - last.first > WINDOW && abs(position - last.second) > PROGRESS
+    }
+}
+
+/** The player's settings on this installation, the same for every account. */
+object PlayerSettings {
+    /** The skip lengths offered. */
+    val skipLengths = listOf(5.0, 10.0, 15.0, 30.0, 45.0, 60.0, 75.0, 90.0)
+    const val DEFAULT_SKIP = 30.0
+
+    /** A length offered, or the default for anything else. */
+    fun skip(seconds: Double): Double = if (seconds in skipLengths) seconds else DEFAULT_SKIP
+}

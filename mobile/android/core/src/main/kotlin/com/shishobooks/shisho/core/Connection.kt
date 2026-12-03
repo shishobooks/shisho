@@ -80,6 +80,13 @@ class ServerReachability {
 
 object ConnectionRules {
     /**
+     * Whether a File can be opened: with the server, or from its Download,
+     * or because it's already playing.
+     */
+    fun canOpen(connection: Connection, downloaded: Boolean, playing: Boolean): Boolean =
+        connection == Connection.Online || downloaded || playing
+
+    /**
      * Whether a request's failure says the server can't be reached now,
      * rather than, say, that its certificate isn't trusted.
      */

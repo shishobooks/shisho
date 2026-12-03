@@ -45,4 +45,13 @@ class ConnectionTest {
         }
         assertEquals<ApiError>(ApiError.UntrustedCertificate, ApiClient.transportError(untrusted))
     }
+
+    @Test
+    fun aFileOpensOnlineOrDownloadedOrAlreadyPlaying() {
+        assertTrue(ConnectionRules.canOpen(Connection.Online, downloaded = false, playing = false))
+        assertTrue(ConnectionRules.canOpen(Connection.Offline, downloaded = true, playing = false))
+        assertTrue(ConnectionRules.canOpen(Connection.Unreachable, downloaded = false, playing = true))
+        assertFalse(ConnectionRules.canOpen(Connection.Offline, downloaded = false, playing = false))
+        assertFalse(ConnectionRules.canOpen(Connection.Unreachable, downloaded = false, playing = false))
+    }
 }

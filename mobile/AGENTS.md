@@ -1,6 +1,6 @@
 # The Shisho App
 
-The Shisho app for iPhone and iPad (`ios/`) and for Android (`android/`), and one suite of Maestro flows (`harness/flows/`) both run unchanged. Each platform is written natively with no shared code (ADR 0021). The iOS app came first, so the Android app is built to match it, screen by screen, with Android's own navigation; `waitingOnAndroid` (`tools/appharness/android.go`) names the flows it can't run yet and what each waits for. The decisions are in ADRs 0020 to 0026; the server side is in `docs/agents/backend/change-feed.md`.
+The Shisho app for iPhone and iPad (`ios/`) and for Android (`android/`), and one suite of Maestro flows (`harness/flows/`) both run unchanged. Each platform is written natively with no shared code (ADR 0021). The iOS app came first, so the Android app is built to match it, screen by screen, with Android's own navigation; `waitingOnAndroid` (`tools/appharness/android.go`) names the flows it can't run yet and what each waits for. A flow that drives something only one platform has, such as Android's media notification, is tagged `platform:android` or `platform:ios`; anything both apps have stays in one shared flow. The decisions are in ADRs 0020 to 0026; the server side is in `docs/agents/backend/change-feed.md`.
 
 ## Rules every change needs
 

@@ -60,13 +60,14 @@ import com.shishobooks.shisho.core.tagNamespaces
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PushedPage(title: String, content: @Composable () -> Unit) {
+fun PushedPage(title: String, actions: @Composable () -> Unit = {}, content: @Composable () -> Unit) {
     val model = LocalModel.current
     val bar = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     Column(Modifier.fillMaxSize().nestedScroll(bar.nestedScrollConnection)) {
         MediumTopAppBar(
             title = { Text(title, Modifier.semantics { heading() }, maxLines = 2, overflow = TextOverflow.Ellipsis) },
             navigationIcon = { BarButton(Lucide.ChevronLeft, text(R.string.back), model::back, Modifier.testTag("back")) },
+            actions = { actions() },
             windowInsets = topBarInsets(),
             colors = TopAppBarDefaults.topAppBarColors(containerColor = Theme.background, scrolledContainerColor = Theme.background),
             scrollBehavior = bar,
@@ -220,7 +221,8 @@ fun ResourceScreen(kind: ResourceKind, id: Long, name: String) {
     val detail = found?.value
 
     // A namespaced Tag's name without its prefix, which its header names.
-    PushedPage(detail?.shownName ?: name) {
+    // A whole Series downloads in one tap, for a trip.
+    PushedPage(detail?.shownName ?: name, { if (kind == ResourceKind.Series) DownloadAllButton(seriesId = id) }) {
         val authored = books
         val read = narrated
         val published = files

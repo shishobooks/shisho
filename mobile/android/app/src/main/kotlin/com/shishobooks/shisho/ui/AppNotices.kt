@@ -11,6 +11,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.stateDescription
@@ -20,12 +21,14 @@ import com.shishobooks.shisho.SyncStatus
 import com.shishobooks.shisho.core.ApiError
 import com.shishobooks.shisho.core.FeedProgress
 import com.shishobooks.shisho.core.Format
+import com.shishobooks.shisho.core.journalNotes
 
 /**
  * What the user has to know whichever tab they're on: how far a long
  * download of the library has got, why the device's copy can't be brought up
- * to date, such as the app or the server being too old, and accounts signed
- * out. Each tab's first screen shows it at its top.
+ * to date, such as the app or the server being too old, changes made on the
+ * device the server refused, and accounts signed out. Each tab's first
+ * screen shows it at its top.
  */
 @Composable
 fun AppNotices(modifier: Modifier = Modifier) {
@@ -33,9 +36,16 @@ fun AppNotices(modifier: Modifier = Modifier) {
     val progress = model.downloadProgress
     val failed = model.syncStatus as? SyncStatus.Failed
     val ended = model.endedSignIn
-    if (progress == null && failed == null && ended == null) return
+    val notes = observed("journalNotes") { journalNotes(it) }.value.orEmpty()
+    if (progress == null && failed == null && ended == null && notes.isEmpty()) return
     Column(modifier.padding(top = 10.dp), Arrangement.spacedBy(10.dp)) {
         if (progress != null) DownloadProgressBanner(progress)
+        if (notes.isNotEmpty()) {
+            val text = if (notes.size == 1) text(R.string.journal_note, notes[0].reason) else pluralStringResource(R.plurals.journal_notes, notes.size, notes.size, notes.last().reason)
+            NoticeCard(text, Lucide.MessageCircleWarning, Modifier.testTag("journal.notes"), Theme.destructive) {
+                TextLink(text(R.string.dismiss), model::dismissJournalNotes, Modifier.testTag("journal.notes.dismiss"))
+            }
+        }
         // Being offline shows across the app, above the tabs.
         if (failed != null) {
             NoticeCard(

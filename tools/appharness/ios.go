@@ -75,7 +75,7 @@ func runIOSWith(ctx context.Context, o iosOptions) error {
 	if err != nil {
 		return err
 	}
-	run := flowRun{root: root, appPath: appPath, appID: appID, flows: flows, out: o.out, keep: o.keep, serverName: "this checkout", device: iosDevice}
+	run := flowRun{root: root, appPath: appPath, appID: appID, flows: flows, out: o.out, keep: o.keep, serverName: "this checkout", platform: "ios", device: iosDevice}
 	switch o.server {
 	case checkoutTarget, "":
 	case releaseTarget:
@@ -86,7 +86,7 @@ func runIOSWith(ctx context.Context, o iosOptions) error {
 				return err
 			}
 		}
-		if err := releaseCheckHasFlows(flows, flowSelection{releaseTag: rel.Tag, everyFlow: o.everyFlow}); err != nil {
+		if err := releaseCheckHasFlows(flows, flowSelection{releaseTag: rel.Tag, everyFlow: o.everyFlow, platform: "ios"}); err != nil {
 			return err
 		}
 		if run.serverBinary, err = releaseServer(ctx, root, rel); err != nil {

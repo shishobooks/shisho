@@ -22,10 +22,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -99,19 +97,6 @@ private fun timeAgo(at: Long): String {
         return RelativeDateTimeFormatter.getInstance().format(RelativeDateTimeFormatter.Direction.PLAIN, RelativeDateTimeFormatter.AbsoluteUnit.NOW)
     }
     return DateUtils.getRelativeTimeSpanString(at, now, DateUtils.MINUTE_IN_MILLIS).toString()
-}
-
-/** Asks before something that can't be taken back. */
-@Composable
-private fun ConfirmDialog(title: String, action: String, tag: String, dismiss: () -> Unit, confirm: () -> Unit) {
-    AlertDialog(
-        dismiss,
-        modifier = Modifier.testIds(),
-        title = { Text(title, style = Type.title3.semibold) },
-        confirmButton = { TextButton(confirm, Modifier.testTag(tag)) { Text(action, color = Theme.destructive, style = Type.subheadline.semibold) } },
-        dismissButton = { TextButton(dismiss, Modifier.testTag("$tag.cancel")) { Text(text(R.string.cancel), color = Theme.foreground, style = Type.subheadline.medium) } },
-        shape = Theme.cardShape, containerColor = Theme.card, titleContentColor = Theme.foreground, tonalElevation = 0.dp,
-    )
 }
 
 @Composable

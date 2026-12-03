@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -35,6 +36,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
@@ -180,14 +182,17 @@ fun PrimaryButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: B
 
 /** The outlined button, full width, for secondary actions. */
 @Composable
-fun OutlineButton(label: String, icon: Lucide, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, destructive: Boolean = false) {
+fun OutlineButton(
+    label: String, icon: Lucide, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, destructive: Boolean = false,
+    description: String? = null,
+) {
     Surface(
-        onClick, modifier.fillMaxWidth(), enabled = enabled, shape = Theme.controlShape, color = Theme.card,
+        onClick, modifier.fillMaxWidth().then(if (description != null) Modifier.semantics { contentDescription = description } else Modifier), enabled = enabled, shape = Theme.controlShape, color = Theme.card,
         contentColor = (if (destructive) Theme.destructive else Theme.foreground).copy(alpha = if (enabled) 1f else 0.45f),
         border = BorderStroke(1.dp, Theme.border),
     ) {
         Row(
-            Modifier.heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+            Modifier.heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 8.dp).then(if (description != null) Modifier.clearAndSetSemantics {} else Modifier),
             Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), Alignment.CenterVertically,
         ) {
             Icon(icon, 19.dp)
@@ -420,4 +425,21 @@ fun CardRow(onClick: () -> Unit, modifier: Modifier = Modifier, label: String? =
 @Composable
 fun OneLine(text: String, modifier: Modifier = Modifier, color: Color = LocalContentColor.current, style: TextStyle = LocalTextStyle.current) {
     Text(text, modifier, color, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
+}
+
+/**
+ * Asks before something that can't be taken back, with what happens when
+ * there's more to say. tag is the confirm button's id, shared with iOS.
+ */
+@Composable
+fun ConfirmDialog(title: String, action: String, tag: String, dismiss: () -> Unit, message: String? = null, confirm: () -> Unit) {
+    AlertDialog(
+        dismiss,
+        modifier = Modifier.testIds(),
+        title = { Text(title, style = Type.title3.semibold) },
+        text = message?.let { { Text(it, style = Type.subheadline, color = Theme.mutedForeground) } },
+        confirmButton = { TextButton(confirm, Modifier.testTag(tag)) { Text(action, color = Theme.destructive, style = Type.subheadline.semibold) } },
+        dismissButton = { TextButton(dismiss, Modifier.testTag("$tag.cancel")) { Text(text(R.string.cancel), color = Theme.foreground, style = Type.subheadline.medium) } },
+        shape = Theme.cardShape, containerColor = Theme.card, titleContentColor = Theme.foreground, tonalElevation = 0.dp,
+    )
 }

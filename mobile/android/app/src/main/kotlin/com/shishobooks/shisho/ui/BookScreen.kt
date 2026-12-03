@@ -50,6 +50,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
@@ -64,10 +65,13 @@ import com.shishobooks.shisho.core.BookSummary
 import com.shishobooks.shisho.core.CoverShape
 import com.shishobooks.shisho.core.FileTypes
 import com.shishobooks.shisho.core.Format
+import com.shishobooks.shisho.core.ListenProgress
 import com.shishobooks.shisho.core.ResourceKind
 import com.shishobooks.shisho.core.Route
 import com.shishobooks.shisho.core.TagNamespaces
 import com.shishobooks.shisho.core.book as readBook
+import com.shishobooks.shisho.core.download as readDownload
+import com.shishobooks.shisho.core.listenProgress
 import com.shishobooks.shisho.core.plainText
 import com.shishobooks.shisho.core.related as readRelated
 import com.shishobooks.shisho.core.standing as readStanding
@@ -83,6 +87,8 @@ fun BookScreen(id: Long, relatedTab: String?) {
     val found by observed("book", id) { Read(readBook(it, id)) }
     val standing by observed("standing", id) { readStanding(it, id) }
     val related by observed("related", id) { Read(readRelated(it, id)) }
+    val deviceId = LocalModel.current.session?.account?.deviceId.orEmpty()
+    val listen by observed("listen", id, deviceId) { Read(listenProgress(it, id, ownDeviceId = deviceId)) }
     var tab by rememberSaveable { mutableStateOf(relatedTab) }
     val scroll = rememberScrollState()
     var tint by remember { mutableStateOf<Color?>(null) }
@@ -92,7 +98,12 @@ fun BookScreen(id: Long, relatedTab: String?) {
         when {
             book != null -> {
                 BookHero(book, standing) { tint = it }
-                Details(book, standing)
+                val progress = listen?.value
+                Column(Modifier.widthIn(max = 520.dp).fillMaxWidth().align(Alignment.CenterHorizontally)) {
+                    if (progress != null) ListenCard(progress, Modifier.padding(top = 22.dp), LocalModel.current.canOpen(progress.fileId))
+                    BookDownloadButton(id, Modifier.padding(top = if (progress == null) 22.dp else 10.dp))
+                }
+                Details(book, standing, progress)
                 val near = related?.value
                 // The Books near this one, at the bottom as the web's phone
                 // layout has its Related panel.
@@ -208,7 +219,7 @@ private fun LinkedText.byline(authors: List<BookDetail.Author>, resources: Resou
 }
 
 @Composable
-private fun Details(book: BookDetail, standing: BookStanding?) {
+private fun Details(book: BookDetail, standing: BookStanding?, listen: ListenProgress?) {
     Column(Modifier.padding(top = 24.dp), Arrangement.spacedBy(14.dp)) {
         // The user's own Reading Status and Rating, which show here; they're
         // changed on the web.
@@ -255,7 +266,7 @@ private fun Details(book: BookDetail, standing: BookStanding?) {
             countOf(R.plurals.files, book.files.size), Modifier.padding(top = 32.dp, bottom = 10.dp).semantics { heading() },
             Theme.mutedForeground, style = Type.subheadline,
         )
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) { book.files.forEach { FileCard(it, book.summary) } }
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) { book.files.forEach { FileCard(it, book.summary, listen) } }
     }
 }
 
@@ -323,29 +334,46 @@ private const val CHIPS = 12
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun FileCard(file: BookDetail.File, book: BookSummary) {
+private fun FileCard(file: BookDetail.File, book: BookSummary, listen: ListenProgress?) {
     val model = LocalModel.current
-    Card(
-        Modifier.testTag("file.open.${file.id}").fillMaxWidth(),
-        onClick = { model.push(Route.File(book.id, file.id)) },
-    ) {
-        Row(Modifier.padding(12.dp), Arrangement.spacedBy(12.dp)) {
-            FileCover(file.id, file.fileType, file.coverVersion, book)
-            Column(Modifier.weight(1f).heightIn(min = COVER_SLOT), Arrangement.spacedBy(5.dp, Alignment.CenterVertically)) {
-                // Each File by its own label, as the web app's file list
-                // does; the Book's title would name every File the same.
-                Text(file.label, style = Type.subheadline.semibold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                if (!FileTypes.isKnown(file.fileType)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Lucide.CircleAlert, 14.dp, tint = Theme.mutedForeground)
-                        Text(text(R.string.not_supported), color = Theme.mutedForeground, style = Type.footnote)
+    val download by observed("download.${file.id}", file.id) { readDownload(it, file.id) }
+    val supported = FileTypes.isKnown(file.fileType)
+    Card(Modifier.fillMaxWidth()) {
+        // One line: the File, then its actions. How far through it the user
+        // is sits under its facts, as on the web's row.
+        Row(Modifier.padding(12.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+            Row(
+                Modifier
+                    .weight(1f)
+                    .testTag("file.open.${file.id}")
+                    .semantics(mergeDescendants = true) { role = Role.Button }
+                    .clickable { model.push(Route.File(book.id, file.id)) },
+                Arrangement.spacedBy(12.dp),
+            ) {
+                FileCover(file.id, file.fileType, file.coverVersion, book)
+                Column(Modifier.weight(1f).heightIn(min = COVER_SLOT), Arrangement.spacedBy(5.dp, Alignment.CenterVertically)) {
+                    // Each File by its own label, as the web app's file list
+                    // does; the Book's title would name every File the same.
+                    Text(file.label, style = Type.subheadline.semibold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    if (!supported) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Lucide.CircleAlert, 14.dp, tint = Theme.mutedForeground)
+                            Text(text(R.string.not_supported), color = Theme.mutedForeground, style = Type.footnote)
+                        }
+                    } else {
+                        Facts(file, fileFacts(file))
+                        Narrators(file, Modifier.testTag("book.detail.narrator"), Type.footnote)
+                        FileProgressLine(file, listen, Modifier.padding(top = 3.dp))
+                        DownloadStatusLine(file.id, download)
                     }
-                } else {
-                    Facts(file, fileFacts(file))
-                    Narrators(file, Modifier.testTag("book.detail.narrator"), Type.footnote)
-                    file.progress?.let { FileProgressLine(file, it, Modifier.padding(top = 3.dp)) }
                 }
             }
+            // Every audiobook File plays from here; Listen above plays the
+            // one listened to last.
+            if (FileTypes.isAudiobook(file.fileType)) FileListenButton(file.id, file.label, model.canOpen(file.id))
+            // Every File downloads on its own, so the space goes only to
+            // what the user wants offline.
+            DownloadControl(file.id, file.label, supported, download)
         }
     }
 }
@@ -366,11 +394,15 @@ fun Narrators(file: BookDetail.File, modifier: Modifier, style: TextStyle, align
 
 /** A File's format beside its facts, or over them at large text sizes, so they keep the row's width. */
 @Composable
-fun Facts(file: BookDetail.File, facts: String) {
+fun Facts(file: BookDetail.File, facts: String, centered: Boolean = false) {
     if (Theme.largeText) {
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        // Stacked at large sizes, lined up as the page around it is.
+        Column(
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalAlignment = if (centered) Alignment.CenterHorizontally else Alignment.Start,
+        ) {
             FileTypeChip(file.fileType, outlined = true)
-            Text(facts, color = Theme.mutedForeground, style = Type.footnote.tabular)
+            Text(facts, color = Theme.mutedForeground, style = Type.footnote.tabular, textAlign = if (centered) TextAlign.Center else null)
         }
     } else {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {

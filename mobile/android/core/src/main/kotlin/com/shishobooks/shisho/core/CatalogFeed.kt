@@ -25,7 +25,7 @@ internal class Touched {
  * Applies one feed entry of any kind this version knows, noting what it
  * touched for the search index. Kinds it doesn't know are skipped (ADR 0023).
  */
-internal fun applyEntry(db: Db, entry: FeedEntry, generation: Long, touched: Touched) {
+internal fun applyEntry(db: Db, entry: FeedEntry, generation: Long, touched: Touched, ownDeviceId: String = "") {
     when (entry.kind) {
         FeedKind.Book -> {
             touched.books += entry.id
@@ -92,11 +92,29 @@ internal fun applyEntry(db: Db, entry: FeedEntry, generation: Long, touched: Tou
             val position = entry.readingPosition
             if (entry.deleted) {
                 db.execute("DELETE FROM reading_positions WHERE file_id = ?", entry.id)
+                // The server's place was reset, as by reading again on the
+                // web: this device's synced place goes too, unless it has
+                // moves still to send.
+                db.execute(
+                    """
+                    DELETE FROM local_positions WHERE file_id = ? AND NOT EXISTS (
+                        SELECT 1 FROM journal WHERE type = 'reading_position' AND file_id = ? AND held_for IS NULL)
+                    """,
+                    entry.id, entry.id,
+                )
+                // An offer kept from the server's place is gone with it.
+                resolveOffer(db, entry.id)
             } else if (position != null) {
                 db.execute(
-                    "INSERT OR REPLACE INTO reading_positions (file_id, percentage, generation) VALUES (?, ?, ?)",
-                    position.fileId, position.percentage, generation,
+                    """
+                    INSERT OR REPLACE INTO reading_positions
+                        (file_id, seconds, cfi, page, percentage, occurred_at, device_id, device_name, source, generation)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    position.fileId, position.seconds, position.cfi, position.page, position.percentage,
+                    timestamp(position.occurredAt) ?: 0.0, position.deviceId, position.deviceName, position.source.raw, generation,
                 )
+                keepOffer(db, position, ownDeviceId)
             }
         }
         FeedKind.ReadThrough -> {
@@ -405,10 +423,12 @@ suspend fun CatalogStore.pendingAccess(): PendingAccess = read { db ->
  * feed's cursor, and records how far it got. access is what the page said the
  * user can access, as for [CatalogStore.apply].
  */
-suspend fun CatalogStore.applyScoped(page: FeedResponse, libraryId: Long? = null, listId: Long? = null, access: FeedAccess? = null) = write { db ->
+suspend fun CatalogStore.applyScoped(
+    page: FeedResponse, libraryId: Long? = null, listId: Long? = null, access: FeedAccess? = null, ownDeviceId: String = "",
+) = write { db ->
     val generation = syncState(db).generation
     val touched = Touched()
-    for (entry in page.entries) if (!entry.deleted) applyEntry(db, entry, generation, touched)
+    for (entry in page.entries) if (!entry.deleted) applyEntry(db, entry, generation, touched, ownDeviceId)
     reindex(db, touched)
     if (libraryId != null) {
         db.execute("UPDATE library_access SET cursor = ?, complete = ? WHERE library_id = ?", page.cursor, !page.hasMore, libraryId)

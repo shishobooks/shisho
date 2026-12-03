@@ -22,7 +22,8 @@ struct BookDownloadButton: View {
             if let downloads {
                 // Progress is only read while something downloads, so the
                 // page isn't redrawn for other Books' transfers.
-                let phase = downloads.phase(progress: downloads.isDownloading ? model.session?.downloads.progress ?? [:] : [:])
+                let phase = downloads.phase(progress: downloads.isDownloading ? model.session?.downloads.progress ?? [:] : [:],
+                                            wait: model.session?.downloads.wait)
                 if phase != .unavailable {
                     control(phase, stoppable: !downloads.cancellable.isEmpty)
                         .padding(.top, spacing)
@@ -51,11 +52,14 @@ struct BookDownloadButton: View {
             .accessibilityIdentifier("book.download")
             // Downloading needs the server, as listening and reading do.
             .modifier(NeedsConnection(available: model.connection == .online))
-        case .downloading(let fraction):
+        case .downloading(let fraction, let waiting):
+            // Held, as for Wi-Fi, it says why rather than a percentage that
+            // isn't moving.
+            let waitWords = waiting.flatMap { DownloadWords.status(.waiting($0)) }
             Button { confirmingStop = true } label: {
                 HStack(spacing: 8) {
                     DownloadRing(fraction: fraction)
-                    Text(verbatim: fraction.map { String(localized: "Downloading · \($0.formatted(.percent.precision(.fractionLength(0))))") }
+                    Text(verbatim: waitWords ?? fraction.map { String(localized: "Downloading · \($0.formatted(.percent.precision(.fractionLength(0))))") }
                         ?? String(localized: "Downloading"))
                         .monospacedDigit()
                 }
@@ -64,7 +68,7 @@ struct BookDownloadButton: View {
             .buttonStyle(SmallOutlineStyle())
             .allowsHitTesting(stoppable)
             .accessibilityLabel(stoppable ? String(localized: "Stop downloading this Book") : String(localized: "Downloading"))
-            .accessibilityValue(fraction.map { $0.formatted(.percent.precision(.fractionLength(0))) } ?? String(localized: "Downloading"))
+            .accessibilityValue(waitWords ?? fraction.map { $0.formatted(.percent.precision(.fractionLength(0))) } ?? String(localized: "Downloading"))
             .accessibilityIdentifier("book.download")
             // On the button, so where iOS shows it as a popover, it points
             // at the button.
@@ -72,7 +76,11 @@ struct BookDownloadButton: View {
                 Button("Stop Download", role: .destructive) { model.session?.downloads.cancelBook(bookID) }
                     .accessibilityIdentifier("book.download.stop")
             } message: {
-                Text("What's already downloaded stays on this device.")
+                // Stopping deletes what's partway, so only Files already
+                // here stay: a Book with none says nothing about it.
+                if downloads?.hasDownloaded == true {
+                    Text("What's already downloaded stays on this device.")
+                }
             }
         case .downloaded(_, let bytes):
             Button { confirmingRemove = true } label: {

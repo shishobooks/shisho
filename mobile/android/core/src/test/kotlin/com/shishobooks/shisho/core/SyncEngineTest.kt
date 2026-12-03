@@ -127,4 +127,80 @@ class SyncEngineTest {
         SyncEngine(client, store).run()
         assertEquals(emptyList(), store.titles())
     }
+
+    // The journal (ADR 0024)
+
+    private val journalBodies = mutableListOf<String>()
+
+    /** Answers the journal by taking in every event, and the feed with nothing new. */
+    private fun acceptingJournal(feed: (RecordedRequest) -> MockResponse = { page(cursor = 10) }): (RecordedRequest) -> MockResponse = { request ->
+        if (request.url.encodedPath.endsWith("/mobile/journal")) {
+            val body = request.body?.utf8() ?: ""
+            synchronized(journalBodies) { journalBodies += body }
+            val ids = Regex("\"id\":\"([0-9a-f-]{36})\"").findAll(body).map { it.groupValues[1] }.toList()
+            json("""{"results":[${ids.joinToString(",") { "{\"id\":\"$it\",\"result\":\"accepted\"}" }}],"clock_offset_seconds":0}""")
+        } else {
+            feed(request)
+        }
+    }
+
+    /**
+     * The feed comes first, so another device's place is seen before this
+     * device's moves replace it; then the journal; then the feed again for
+     * what the journal changed.
+     */
+    @Test
+    fun sendsTheJournalBetweenTwoPulls() = runTest {
+        val store = CatalogFixture.dune()
+        store.recordPosition(10, 30.0, 0.1, 1_800_000_000.0, atEnd = false, sitting = null)
+        answer = acceptingJournal()
+        SyncEngine(client, store, deviceId = "me").run()
+
+        assertEquals(listOf("changes", "journal", "changes"), asked.map { if ("journal" in it) "journal" else "changes" })
+        assertEquals(0, store.read(::pendingCount))
+        val body = journalBodies.single()
+        assertTrue("\"type\":\"reading_position\"" in body)
+        assertTrue("\"clock\":" in body)
+        assertTrue("\"seconds\":30.0" in body)
+    }
+
+    @Test
+    fun nothingToSendSkipsTheJournal() = runTest {
+        answer = acceptingJournal()
+        SyncEngine(client, CatalogFixture.dune()).run()
+        assertEquals(1, asked.size)
+    }
+
+    /** A feed that fails doesn't keep the journal from being sent, and still fails the sync. */
+    @Test
+    fun aFailedFeedStillSendsTheJournal() = runTest {
+        val store = CatalogFixture.dune()
+        store.recordPosition(10, 30.0, 0.1, 1_800_000_000.0, atEnd = false, sitting = null)
+        answer = acceptingJournal { json("""{"error":{"code":"internal","message":"boom"}}""", 500) }
+        assertFailsWith<ApiError.Server> { SyncEngine(client, store).run() }
+        assertEquals(0, store.read(::pendingCount))
+    }
+
+    /** An answer without a result for every event, from something other than Shisho, keeps the batch. */
+    @Test
+    fun aJournalAnswerWithoutResultsKeepsTheBatch() = runTest {
+        val store = CatalogFixture.dune()
+        store.recordPosition(10, 30.0, 0.1, 1_800_000_000.0, atEnd = false, sitting = null)
+        answer = { if (it.url.encodedPath.endsWith("/mobile/journal")) json("""{"items":[]}""") else page(cursor = 10) }
+        assertFailsWith<ApiError.ServerPredatesApp> { SyncEngine(client, store).run() }
+        assertEquals(1, store.read(::pendingCount))
+        assertFailsWith<ApiError.ServerPredatesApp> { ApiClient.journalResponse("""{"results":[{"id":"a","result":"accepted"}]}""".toByteArray(), sent = 2) }
+        ApiClient.journalResponse("""{"results":[{"id":"a","result":"accepted"}]}""".toByteArray(), sent = 1)
+    }
+
+    /** Signing out sends what's waiting first. */
+    @Test
+    fun sendsTheJournalAlone() = runTest {
+        val store = CatalogFixture.dune()
+        store.recordPosition(10, 30.0, 0.1, 1_800_000_000.0, atEnd = false, sitting = null)
+        answer = acceptingJournal()
+        SyncEngine(client, store).sendJournalCheckingFirst()
+        assertEquals(1, asked.size)
+        assertEquals(0, store.read(::pendingCount))
+    }
 }

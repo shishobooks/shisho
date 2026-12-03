@@ -73,7 +73,9 @@ struct AccountData {
     var lastFileKey: String { "player.lastFile.\(accountID)" }
     /// The Books downloaded since they came into the top of To Read
     /// (`ToReadDownloads`).
-    var toReadDownloadsKey: String { "downloads.toRead.\(accountID)" }
+    var toReadDownloadsKey: String { Self.toReadDownloadsPrefix + accountID }
+    /// What each account's `toReadDownloadsKey` starts with.
+    static let toReadDownloadsPrefix = "downloads.toRead."
     /// The account's color and icon (`AccountLook`).
     var lookKey: String { "accountLook.\(accountID)" }
     /// The speed picked for an audiobook File.

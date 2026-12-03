@@ -37,11 +37,14 @@ import com.shishobooks.shisho.core.CoverShape
 import com.shishobooks.shisho.core.FileChapter
 import com.shishobooks.shisho.core.FileTypes
 import com.shishobooks.shisho.core.Format
+import com.shishobooks.shisho.core.ListenProgress
 import com.shishobooks.shisho.core.ResourceKind
 import com.shishobooks.shisho.core.Route
 import com.shishobooks.shisho.core.book as readBook
+import com.shishobooks.shisho.core.download as readDownload
 import com.shishobooks.shisho.core.fileChapters
 import com.shishobooks.shisho.core.languageName
+import com.shishobooks.shisho.core.listenProgress
 import java.text.DateFormat
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
@@ -59,6 +62,9 @@ import java.util.Date
 fun FileScreen(bookId: Long, fileId: Long) {
     val found by observed("book", bookId) { Read(readBook(it, bookId)) }
     val chapters by observed("chapters", fileId) { fileChapters(it, fileId) }
+    val download by observed("download", fileId) { readDownload(it, fileId) }
+    val deviceId = LocalModel.current.session?.account?.deviceId.orEmpty()
+    val listen by observed("listen", bookId, fileId, deviceId) { Read(listenProgress(it, bookId, fileId, ownDeviceId = deviceId)) }
     val book = found?.value
     val file = book?.files?.firstOrNull { it.id == fileId }
     var tint by remember { mutableStateOf<Color?>(null) }
@@ -66,7 +72,9 @@ fun FileScreen(bookId: Long, fileId: Long) {
     CoverPage(file?.label.orEmpty(), rememberScrollState(), tint) {
         when {
             file != null -> {
-                FileHero(book, file) { tint = it }
+                FileHero(book, file, listen?.value) { tint = it }
+                FileActions(file.id, file.label, FileTypes.isKnown(file.fileType), download, Modifier.padding(top = 20.dp))
+                listen?.value?.let { ListenCard(it, Modifier.padding(top = 22.dp), LocalModel.current.canOpen(it.fileId)) }
                 val edition = editionRows(file)
                 if (edition.isNotEmpty()) Rows(edition, Modifier.padding(top = 24.dp))
                 Chapters(file, chapters.orEmpty())
@@ -79,7 +87,7 @@ fun FileScreen(bookId: Long, fileId: Long) {
 }
 
 @Composable
-private fun FileHero(book: BookDetail, file: BookDetail.File, onTint: (Color) -> Unit) {
+private fun FileHero(book: BookDetail, file: BookDetail.File, listen: ListenProgress?, onTint: (Color) -> Unit) {
     val model = LocalModel.current
     val resources = resources()
     val supplement = file.fileRole == "supplement"
@@ -120,8 +128,8 @@ private fun FileHero(book: BookDetail, file: BookDetail.File, onTint: (Color) ->
             file.bitrate?.takeIf { it > 0 }?.let(Format::bitrate),
             fileSize(file.sizeBytes),
         ).joinToString(" · ")
-        Box(Modifier.padding(top = 10.dp).semantics(mergeDescendants = true) {}) { Facts(file, facts) }
-        file.progress?.let { FileProgressLine(file, it, Modifier.padding(top = 10.dp)) }
+        Box(Modifier.padding(top = 10.dp).semantics(mergeDescendants = true) {}) { Facts(file, facts, centered = true) }
+        FileProgressLine(file, listen, Modifier.padding(top = 10.dp))
     }
 }
 

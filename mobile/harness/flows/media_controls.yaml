@@ -1,0 +1,117 @@
+# The media session reaches the player from outside the app: headphone keys
+# play, pause, and skip, and the notification names the chapter playing and
+# plays from the shade (#923). Android's own: iOS has no media notification
+# for Maestro to reach.
+appId: ${APP_ID}
+name: Control playback from headphones and the notification
+tags:
+  - platform:android
+---
+- runScript:
+    file: scripts/go_online.js
+    env:
+      CONTROL: ${CONTROL}
+- runFlow: subflows/launch_signed_in.yaml
+- runFlow:
+    file: subflows/listen_to.yaml
+    env:
+      TITLE: Harbor Lights
+# From the start of The Harbor, playing.
+- runFlow: subflows/rewind_harbor_lights.yaml
+
+# A headphone's play/pause key pauses, then plays again. An emulator under
+# load can drop a key press, so each is pressed again only while the player
+# still reads what it read before, after a wait that outlasts a stall.
+- repeat:
+    times: 3
+    while:
+      visible:
+        id: player.playPause
+        text: Pause
+    commands:
+      - pressKey: Remote Media Play Pause
+      - extendedWaitUntil:
+          visible:
+            id: player.playPause
+            text: Play
+          timeout: 30000
+          optional: true
+- assertVisible:
+    id: player.playPause
+    text: Play
+- repeat:
+    times: 3
+    while:
+      visible:
+        id: player.playPause
+        text: Play
+    commands:
+      - pressKey: Remote Media Play Pause
+      - extendedWaitUntil:
+          visible:
+            id: player.playPause
+            text: Pause
+          timeout: 30000
+          optional: true
+- assertVisible:
+    id: player.playPause
+    text: Pause
+# Next skips forward 30 seconds, as a headphone's double press does: still
+# in The Harbor, which runs to 2:00. Paused, the place holds still, so a
+# press is tried again only while it still reads under 0:30.
+- runFlow: subflows/pause_player.yaml
+- repeat:
+    times: 3
+    while:
+      visible:
+        id: player.position
+        text: ".*[^0-9]0:[0-2][0-9]"
+    commands:
+      - pressKey: Remote Media Next
+      - extendedWaitUntil:
+          visible:
+            id: player.position
+            text: ".*[^0-9]0:(3[0-9]|[4-5][0-9])"
+          timeout: 30000
+          optional: true
+- assertVisible:
+    id: player.position
+    text: ".*[^0-9]0:(3[0-9]|[4-5][0-9])"
+- assertVisible:
+    id: player.chapter
+    text: The Harbor
+
+# Away from the app, the notification names the chapter, and its play
+# button plays.
+# The swipe that opens the shade can be lost while Home's animation runs,
+# so it's swiped again while the notification still doesn't show.
+- pressKey: Home
+- repeat:
+    times: 3
+    while:
+      notVisible: The Harbor
+    commands:
+      - swipe:
+          start: 50%, 0%
+          end: 50%, 80%
+      - extendedWaitUntil:
+          visible: The Harbor
+          timeout: 30000
+          optional: true
+- assertVisible: The Harbor
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_TEXT: Play
+      UNTIL_TEXT: Pause
+- pressKey: Back
+- launchApp:
+    stopApp: false
+    permissions: {}
+# The app comes back as it was left, with Now Playing open, now playing.
+- extendedWaitUntil:
+    visible:
+      id: player.playPause
+      text: Pause
+    timeout: 30000
+- runFlow: subflows/pause_player.yaml

@@ -4,6 +4,10 @@
     <string name="app_name_spoken" translatable="false">Shisho</string>
 
     <!-- Counts -->
+    <plurals name="to_read_count">
+        <item quantity="one">%d Book</item>
+        <item quantity="other">%d Books</item>
+    </plurals>
     <plurals name="books">
         <item quantity="one">%d book</item>
         <item quantity="other">%d books</item>
@@ -143,6 +147,7 @@
     <string name="through">%1$s through</string>
     <string name="rated">Rated %1$s of 5 stars</string>
     <string name="not_supported">Not supported in this version of the app</string>
+    <string name="not_supported_short">Not supported</string>
 
     <!-- Filter and sort -->
     <string name="filter">Filter</string>
@@ -396,4 +401,129 @@
     <string name="color_pink">Pink</string>
     <string name="color_brown">Brown</string>
     <string name="color_slate">Slate</string>
+
+    <!-- Listening -->
+    <string name="chapter_n">Chapter %1$d</string>
+    <string name="play">Play</string>
+    <string name="pause">Pause</string>
+    <string name="previous_chapter">Previous Chapter</string>
+    <string name="next_chapter">Next Chapter</string>
+    <string name="close_player">Close Player</string>
+    <string name="go_to_book">Go to %1$s</string>
+    <string name="loading">Loading</string>
+    <string name="nothing_playing">Nothing is playing</string>
+    <string name="narrated_by_names">Narrated by %1$s</string>
+    <string name="elapsed">Elapsed %1$s</string>
+    <string name="chapter_remaining">Chapter remaining %1$s</string>
+    <string name="left_in_chapter">%1$s left in the chapter at %2$s</string>
+    <string name="listening">Listening</string>
+    <string name="listen_again">Listen again</string>
+    <string name="resume_listening">Resume listening</string>
+    <string name="listen">Listen</string>
+    <string name="listen_to">Listen to %1$s</string>
+    <string name="time_left_at">%1$s left at %2$s</string>
+    <string name="finished">Finished</string>
+    <string name="not_started">Not started</string>
+    <string name="listening_percent">Listening %1$s</string>
+    <string name="reading_percent">Reading %1$s</string>
+    <string name="audiobook_offline">You\'re offline, and this audiobook isn\'t downloaded. Download it to listen without a connection.</string>
+    <string name="audiobook_unreachable">Your server can\'t be reached, and this audiobook isn\'t downloaded. Download it to listen without a connection.</string>
+    <string name="audiobook_failed">This audiobook couldn\'t be played. Check your connection to the server and try again.</string>
+    <string name="offer_web">You listened up to %1$s on the web.</string>
+    <string name="offer_device">You listened up to %1$s on %2$s.</string>
+    <string name="offer_other">You listened up to %1$s on another device.</string>
+    <string name="go_there">Go There</string>
+    <string name="stay_here">Stay Here</string>
+
+    <!-- Downloads -->
+    <string name="downloads">Downloads</string>
+    <string name="download">Download</string>
+    <string name="download_named">Download %1$s</string>
+    <string name="download_size">Download · %1$s</string>
+    <string name="download_all_size">Download all · %1$s</string>
+    <string name="download_rest_size">Download the rest · %1$s</string>
+    <string name="downloaded">Downloaded</string>
+    <string name="downloaded_size">Downloaded · %1$s</string>
+    <string name="downloaded_spoken">Downloaded, %1$s</string>
+    <string name="downloading">Downloading</string>
+    <plurals name="downloading_count">
+        <item quantity="one">%d downloading</item>
+        <item quantity="other">%d downloading</item>
+    </plurals>
+    <string name="downloading_percent">Downloading · %1$s</string>
+    <string name="waiting_for_wifi">Waiting for Wi-Fi</string>
+    <string name="waiting_for_connection">Waiting for a connection</string>
+    <string name="waiting_to_download">Waiting to download</string>
+    <string name="download_failed">Download failed: %1$s</string>
+    <string name="download_failed_plain">Download failed</string>
+    <string name="download_kept_stopping">It kept stopping. Check your connection and try again.</string>
+    <string name="download_gone">The server doesn\'t have this File anymore.</string>
+    <string name="download_redirected">The server sent it to another address, which the app doesn\'t follow with your sign-in.</string>
+    <string name="stop_downloading">Stop downloading %1$s</string>
+    <string name="downloading_again">Downloading %1$s again</string>
+    <string name="is_downloaded">%1$s is downloaded</string>
+    <string name="remove_download">Remove Download</string>
+    <string name="stop_download">Stop Download</string>
+    <string name="remove">Remove</string>
+    <string name="cannot_download">Download %1$s, not supported in this version of the app</string>
+    <string name="stop_downloading_book">Stop downloading this Book</string>
+    <string name="stop_downloading_book_title">Stop downloading this Book?</string>
+    <string name="stop_downloading_book_message">What\'s already downloaded stays on this device.</string>
+    <string name="remove_book_downloads_title">Remove this Book\'s Downloads from this device?</string>
+    <string name="remove_book_downloads_message">It stays in your library, and you can download it again later.</string>
+    <string name="download_all">Download All</string>
+    <string name="all_downloaded">All downloaded or on their way</string>
+    <string name="no_downloads">No Downloads</string>
+    <string name="no_downloads_hint">Download audiobooks and ebooks from a Book\'s page to listen and read offline.</string>
+    <string name="downloaded_heading">Downloaded</string>
+    <string name="downloading_heading">Downloading</string>
+    <string name="remove_all_downloads">Remove All Downloads</string>
+    <string name="remove_all_downloads_title">Remove every Download from this device?</string>
+    <string name="remove_all_downloads_message">They stay in your library, and you can redownload them later.</string>
+    <string name="on_the_way">%1$d on the way</string>
+    <string name="available_space">%1$s available</string>
+    <string name="remove_download_named">Remove the Download of %1$s</string>
+    <string name="remove_download_of">Remove the Download of %1$s, %2$s</string>
+    <string name="stop_downloading_of">Stop downloading %1$s, %2$s</string>
+    <string name="journal_note">A change made on this device couldn\'t be saved on the server: %1$s</string>
+    <string name="download_settings">Download Settings</string>
+    <string name="wifi_only">Download on Wi-Fi only</string>
+    <string name="wifi_only_waiting">Downloads wait until you\'re on Wi-Fi.</string>
+    <string name="wifi_only_hint">Keeps Downloads off mobile data.</string>
+    <string name="remove_when_finished">Remove when finished</string>
+    <string name="remove_when_finished_hint">A Download is removed once you listen to or read it to the end.</string>
+    <string name="to_read_downloads">Download the top of To Read</string>
+    <string name="to_read_downloads_hint">The first Books on To Read download by themselves, with all their Files, so what\'s next is ready offline.</string>
+    <string name="to_read_count_label">Books to download from To Read</string>
+    <string name="prefetch_covers">Download all covers on Wi-Fi</string>
+    <string name="prefetch_covers_hint">Every cover in your Libraries shows offline. Otherwise covers download as you browse.</string>
+    <string name="preparing">Preparing…</string>
+    <string name="preparing_to_share">Preparing %1$s to share. Cancel</string>
+    <string name="share_named">Share %1$s</string>
+    <string name="could_not_share">Couldn\'t share this File</string>
+    <string name="ok">OK</string>
+    <plurals name="downloads_count">
+        <item quantity="one">%d download</item>
+        <item quantity="other">%d downloads</item>
+    </plurals>
+    <plurals name="downloading_files">
+        <item quantity="one">Downloading %d file</item>
+        <item quantity="other">Downloading %d files</item>
+    </plurals>
+    <plurals name="back_seconds">
+        <item quantity="one">Back %d Second</item>
+        <item quantity="other">Back %d Seconds</item>
+    </plurals>
+    <plurals name="forward_seconds">
+        <item quantity="one">Forward %d Second</item>
+        <item quantity="other">Forward %d Seconds</item>
+    </plurals>
+    <plurals name="journal_notes">
+        <item quantity="one">%1$d change made on this device couldn\'t be saved on the server. The last: %2$s</item>
+        <item quantity="other">%1$d changes made on this device couldn\'t be saved on the server. The last: %2$s</item>
+    </plurals>
+    <plurals name="files_missing">
+        <item quantity="one">%d file</item>
+        <item quantity="other">%d files</item>
+    </plurals>
 </resources>

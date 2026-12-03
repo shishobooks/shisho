@@ -130,7 +130,7 @@ fun ListScreen(id: Long, name: String) {
     val found by observed("list", id) { Read(readList(it, id)) }
     val books by observed("books", id) { listBooks(it, id) }
     val list = found?.value
-    PushedPage(list?.name ?: name) {
+    PushedPage(list?.name ?: name, { DownloadAllButton(listId = id) }) {
         val shown = books
         if (found != null && shown != null) {
             CoverGrid(Modifier.testTag("list.grid")) { layout ->

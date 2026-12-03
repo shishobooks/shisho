@@ -73,19 +73,22 @@ class CatalogStore(path: String, eraseOnSchemaChange: Boolean = false) {
      * dropped and apply returns false. Tests that apply pages in order may
      * leave it out.
      *
+     * ownDeviceId is this installation's Device, so another device's place
+     * that arrives while this one has moves to send is kept as an offer.
+     *
      * access is what the page said the user can access, or null from a server
      * that doesn't say. The first page of a download from the start records
      * it, and every page's counts: a Library lost and gained again between
      * two pages had its records skipped meanwhile.
      */
-    suspend fun apply(page: FeedResponse, after: Long? = null, access: FeedAccess? = null): Boolean = write { db ->
+    suspend fun apply(page: FeedResponse, after: Long? = null, access: FeedAccess? = null, ownDeviceId: String = ""): Boolean = write { db ->
         val state = syncState(db)
         if (after != null && after != state.cursor) return@write false
         // The first page of a download from the start records the access it
         // began with.
         if (state.cursor == 0L && access != null && !accessKnown(db)) setAccess(db, access)
         val touched = Touched()
-        for (entry in page.entries) applyEntry(db, entry, state.generation, touched)
+        for (entry in page.entries) applyEntry(db, entry, state.generation, touched, ownDeviceId)
         reindex(db, touched)
         db.execute(
             "UPDATE sync_state SET cursor = ?, expired_through = ?, last_synced_at = ? WHERE id = 1",
@@ -111,6 +114,15 @@ class CatalogStore(path: String, eraseOnSchemaChange: Boolean = false) {
         for (table in listOf("books", "libraries", "reading_positions", "read_throughs", "lists", "user_books") + ResourceKind.entries.map { it.table }) {
             db.execute("DELETE FROM $table WHERE generation < ?", generation)
         }
+        // A place the server reset while its deletion expired goes too,
+        // unless this device has moves still to send.
+        db.execute(
+            """
+            DELETE FROM local_positions
+            WHERE file_id NOT IN (SELECT file_id FROM reading_positions)
+                AND file_id NOT IN (SELECT file_id FROM journal WHERE type = 'reading_position' AND held_for IS NULL AND file_id IS NOT NULL)
+            """,
+        )
         db.execute("UPDATE sync_state SET starting_over = 0, first_copy_finished = first_copy WHERE id = 1")
         // Each page indexed what it brought, so only what went needs pruning.
         for ((index, table) in listOf("books_fts" to "books") + ResourceKind.entries.map { it.index to it.table }) {

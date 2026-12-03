@@ -1,0 +1,476 @@
+package com.shishobooks.shisho.core
+
+/**
+ * Where a Download stands on the device (ADR 0022). How far one that's
+ * running has got is kept in memory by the app's download manager, not here.
+ */
+enum class DownloadState(val raw: String) {
+    /** Wanted and not on the device yet: running, or waiting for a connection or for Wi-Fi. */
+    Queued("queued"),
+
+    /** On the device, kept until removed. */
+    Done("done"),
+
+    /**
+     * Stopped by something trying again won't fix, such as the File being
+     * gone from the server. Download tries again.
+     */
+    Failed("failed"),
+    ;
+
+    companion object {
+        fun of(raw: String?): DownloadState? = raw?.let { value -> entries.firstOrNull { it.raw == value } ?: Failed }
+    }
+}
+
+/** One Download's row. */
+data class DownloadRow(
+    val fileId: Long,
+    val fileType: String,
+    val state: DownloadState,
+    /** The File's size in the catalog while queued, and the bytes on the device once done. */
+    val sizeBytes: Long,
+    val error: String?,
+    /**
+     * Queued again because the server replaced its File, with the old copy
+     * still on the device, used until the new one arrives.
+     */
+    val replacing: Boolean,
+)
+
+/** One Download, as the Downloads tab lists it. */
+data class StoredDownload(
+    val fileId: Long,
+    val book: BookSummary,
+    val fileType: String,
+    /** The File's label among its Book's Files, or empty for its type's. */
+    val displayName: String,
+    val state: DownloadState,
+    val sizeBytes: Long,
+    val error: String?,
+    /** Keys the File's own cover; empty when it has none and shows its Book's. */
+    val coverVersion: String,
+    /**
+     * How far through the File the user is, from 0 to 1: this device's
+     * place, or the server's; null when it hasn't been started.
+     */
+    val progress: Double?,
+    val replacing: Boolean,
+)
+
+/** The network a Download would use, as [DownloadRules] weighs it. */
+enum class DownloadNetwork {
+    Offline,
+    Wifi,
+
+    /** Cellular, or any network Android calls metered, such as a hotspot. */
+    Metered,
+}
+
+/** What a File's Download is doing, as its button and the Downloads tab say. */
+sealed interface DownloadStatus {
+    data object NotDownloaded : DownloadStatus
+
+    /** Queued, and waiting for why. */
+    data class Waiting(val wait: DownloadRules.Wait) : DownloadStatus
+
+    /** Transferring, with how far it's got from 0 to 1, or null before the size is known. */
+    data class Running(val fraction: Double?) : DownloadStatus
+    data object Downloaded : DownloadStatus
+
+    /** Failed, with why, or null when nothing said. */
+    data class Failed(val message: String?) : DownloadStatus
+}
+
+/** When Downloads may transfer, as pure rules. */
+object DownloadRules {
+    enum class Wait {
+        /** Wi-Fi only is on and the device isn't on Wi-Fi. */
+        Wifi,
+
+        /** No network at all. */
+        Connection,
+
+        /** About to start. */
+        Turn,
+    }
+
+    /** Why queued Downloads can't transfer now, or null when they can. */
+    fun wait(wifiOnly: Boolean, network: DownloadNetwork): Wait? = when {
+        network == DownloadNetwork.Offline -> Wait.Connection
+        network == DownloadNetwork.Metered && wifiOnly -> Wait.Wifi
+        else -> null
+    }
+
+    /** A row's status, given what's running and how far each has got. */
+    fun status(row: DownloadRow?, running: Boolean, progress: Double?, wait: Wait?): DownloadStatus = when (row?.state) {
+        null -> DownloadStatus.NotDownloaded
+        DownloadState.Done -> DownloadStatus.Downloaded
+        DownloadState.Failed -> DownloadStatus.Failed(row.error)
+        DownloadState.Queued -> when {
+            wait != null -> DownloadStatus.Waiting(wait)
+            running -> DownloadStatus.Running(progress)
+            else -> DownloadStatus.Waiting(Wait.Turn)
+        }
+    }
+
+    /**
+     * Whether a server's answer is worth trying again later, as while a
+     * reverse proxy waits for Shisho to restart, rather than a refusal.
+     */
+    fun retries(error: ApiError): Boolean = when (error) {
+        is ApiError.Unreachable -> true
+        is ApiError.Server -> error.status >= 500 || error.status == 408 || error.status == 429
+        else -> false
+    }
+
+    /** How many Files transfer at once, as iOS's background session runs two to a server. */
+    const val MAX_TRANSFERS = 2
+
+    /**
+     * The queued Files to start now, in the order asked for, beside those
+     * running, leaving out those skipped until the next try.
+     */
+    fun starts(queued: List<Long>, running: Set<Long>, skipped: Set<Long>): List<Long> =
+        queued.filter { it !in running && it !in skipped }.take(maxOf(0, MAX_TRANSFERS - running.size))
+
+    /** The file a Download keeps on the device, by its File and type. */
+    fun fileName(fileId: Long, fileType: String): String = "$fileId.$fileType"
+
+    /** What an interrupted transfer carries on from. */
+    fun partialName(fileId: Long): String = "$fileId.partial"
+}
+
+/**
+ * A Book's Downloads taken together, for its page's Download button. A
+ * whole Book downloads every File of a type this version knows, its
+ * supplements too, since they're usually small and go with it, as a Series'
+ * Download All does.
+ */
+data class BookDownloads(val bookId: Long, val files: List<File>) {
+    data class File(
+        val fileId: Long,
+        /** The File's size in the catalog, or the bytes on the device once it's downloaded. */
+        val sizeBytes: Long,
+        /** Null without a Download. */
+        val state: DownloadState?,
+        val supplement: Boolean,
+        /** Queued again because the server replaced it, with the old copy still on the device. */
+        val replacing: Boolean = false,
+    )
+
+    /** Where the Book's Downloads stand, as its Download button shows it. */
+    sealed interface Phase {
+        /** Nothing it could download. */
+        data object Unavailable : Phase
+
+        /** Nothing downloaded or on its way: Download, with how many Files and bytes. */
+        data class NotDownloaded(val files: Int, val bytes: Long) : Phase
+
+        /**
+         * Something on its way, with how far all of it has got from 0 to 1,
+         * or null before anything is known, and why it isn't moving, as when
+         * it waits for Wi-Fi, or null while it may.
+         */
+        data class Downloading(val fraction: Double?, val waiting: DownloadRules.Wait? = null) : Phase
+
+        /** Some downloaded and the rest not: Download the rest. */
+        data class PartlyDownloaded(val files: Int, val bytes: Long) : Phase
+
+        /** Everything downloaded, with how many Files and bytes. */
+        data class Downloaded(val files: Int, val bytes: Long) : Phase
+    }
+
+    /** Something is on its way. */
+    val isDownloading: Boolean get() = files.any { it.state == DownloadState.Queued }
+
+    /** A File is on the device: done, or queued again with its old copy still here. */
+    val hasDownloaded: Boolean get() = files.any { it.state == DownloadState.Done || it.replacing }
+
+    /** Files with no Download, or one that failed, supplements included: what Download starts. */
+    val missing: List<File> get() = files.filter { it.state == null || it.state == DownloadState.Failed }
+
+    /** What stopping stops: everything on its way except a replaced File's new copy. */
+    val cancellable: List<Long> get() = files.filter { it.state == DownloadState.Queued && !it.replacing }.map { it.fileId }
+
+    /** Every File with a Download of any kind, for removing them all. */
+    val removable: List<Long> get() = files.filter { it.state != null }.map { it.fileId }
+
+    /** Where the Book's Downloads stand, given how far each has got and why queued Downloads wait (`DownloadManager.wait`). */
+    fun phase(progress: Map<Long, Double>, wait: DownloadRules.Wait? = null): Phase {
+        if (isDownloading) return Phase.Downloading(fraction(progress), wait)
+        val missing = missing
+        if (missing.isEmpty()) {
+            val onDevice = files.filter { it.state == DownloadState.Done }
+            return if (onDevice.isEmpty()) Phase.Unavailable else Phase.Downloaded(onDevice.size, onDevice.sumOf { it.sizeBytes })
+        }
+        val bytes = missing.sumOf { it.sizeBytes }
+        return if (hasDownloaded) Phase.PartlyDownloaded(missing.size, bytes) else Phase.NotDownloaded(missing.size, bytes)
+    }
+
+    /**
+     * How far the Book's Downloads have got, from 0 to 1, by bytes: the Files
+     * downloaded count whole, and each on its way by how far it has got. Null
+     * while nothing is known yet.
+     */
+    fun fraction(progress: Map<Long, Double>): Double? {
+        val counted = files.filter { it.state == DownloadState.Queued || it.state == DownloadState.Done }
+        if (counted.isEmpty()) return null
+        // Sizes can be missing from the catalog, so each File counts the same when none is known.
+        val bySize = counted.any { it.sizeBytes > 0 }
+        var known = false
+        var got = 0.0
+        var total = 0.0
+        for (file in counted) {
+            val weight = if (bySize) maxOf(0L, file.sizeBytes).toDouble() else 1.0
+            total += weight
+            if (file.state == DownloadState.Done) {
+                got += weight
+                known = true
+            } else {
+                progress[file.fileId]?.let {
+                    got += weight * it.coerceIn(0.0, 1.0)
+                    known = true
+                }
+            }
+        }
+        if (!known || total <= 0) return null
+        return minOf(1.0, got / total)
+    }
+}
+
+// The account's database
+
+private val downloadableTypes get() = FileTypes.all.sorted().joinToString(",") { "'$it'" }
+
+private fun downloadRow(row: Row) = DownloadRow(
+    fileId = row.long("file_id"), fileType = row.string("file_type"), state = DownloadState.of(row.string("state")) ?: DownloadState.Failed,
+    sizeBytes = row.long("size_bytes"), error = row.stringOrNull("error"), replacing = row.boolean("replacing"),
+)
+
+fun downloads(db: Db): List<DownloadRow> =
+    db.query("SELECT file_id, file_type, state, size_bytes, error, replacing FROM downloads ORDER BY requested_at, file_id", read = ::downloadRow)
+
+fun download(db: Db, fileId: Long): DownloadRow? =
+    db.first("SELECT file_id, file_type, state, size_bytes, error, replacing FROM downloads WHERE file_id = ?", fileId, read = ::downloadRow)
+
+/** Finished Downloads whose File was replaced on the server, which the catalog shows as a size other than the one they were queued at. */
+fun replacedDownloads(db: Db): List<Long> = db.longs(
+    """
+    SELECT d.file_id FROM downloads d JOIN book_files f ON f.id = d.file_id
+    WHERE d.state = 'done' AND f.size_bytes != d.catalog_size ORDER BY d.file_id
+    """,
+)
+
+/** How many Downloads are on their way, for the Downloads tab's badge. */
+fun downloadingCount(db: Db): Int = db.first("SELECT COUNT(*) FROM downloads WHERE state = 'queued'") { it.int(0) } ?: 0
+
+/** Downloads whose File isn't in the catalog copy anymore: deleted on the server, or in a Library the user lost. */
+fun orphanedDownloads(db: Db): List<Long> = db.longs("SELECT file_id FROM downloads WHERE file_id NOT IN (SELECT id FROM book_files)")
+
+/** Every Download with its Book, the newest first, for the Downloads tab. */
+fun storedDownloads(db: Db): List<StoredDownload> {
+    data class Found(val row: DownloadRow, val bookId: Long, val name: String, val cover: String, val progress: Double?)
+    val found = db.query(
+        """
+        SELECT d.file_id, d.file_type, d.state, d.size_bytes, d.error, d.replacing, f.display_name, f.book_id, f.cover_version,
+            COALESCE((SELECT percentage FROM local_positions WHERE file_id = d.file_id),
+                (SELECT percentage FROM reading_positions WHERE file_id = d.file_id)) AS progress
+        FROM downloads d JOIN book_files f ON f.id = d.file_id
+        ORDER BY d.requested_at DESC, d.file_id
+        """,
+    ) { Found(downloadRow(it), it.long("book_id"), it.string("display_name"), it.string("cover_version"), it.doubleOrNull("progress")) }
+    if (found.isEmpty()) return emptyList()
+    val books = bookSummaries(db, found.map { it.bookId }.toSet())
+    return found.mapNotNull { item ->
+        val book = books[item.bookId] ?: return@mapNotNull null
+        StoredDownload(
+            fileId = item.row.fileId, book = book, fileType = item.row.fileType, displayName = item.name, state = item.row.state,
+            sizeBytes = item.row.sizeBytes, error = item.row.error, coverVersion = item.cover, progress = item.progress,
+            replacing = item.row.replacing,
+        )
+    }
+}
+
+/** The space finished Downloads take on the device. */
+fun totalSize(downloads: List<StoredDownload>): Long = downloads.filter { it.state == DownloadState.Done }.sumOf { it.sizeBytes }
+
+/**
+ * To Read's Books in the user's order, each with how many of its Files a
+ * Download can be made of, so one whose Files haven't synced yet isn't
+ * taken as having nothing to download.
+ */
+fun toReadDownloadables(db: Db): List<Pair<Long, Int>> = db.query(
+    """
+    SELECT ub.book_id,
+        (SELECT COUNT(*) FROM book_files f WHERE f.book_id = ub.book_id AND f.file_type IN ($downloadableTypes)) AS files
+    FROM user_books ub JOIN books b ON b.id = ub.book_id
+    WHERE ub.to_read_position IS NOT NULL
+    ORDER BY ub.to_read_position, b.id
+    """,
+) { it.long("book_id") to it.long("files").toInt() }
+
+/**
+ * Downloading the top of To Read: the first few Books on it download, so
+ * what's next is on the device before it's needed. A Book downloads each
+ * time it comes into the top: one whose Download the user removed isn't
+ * downloaded again while it stays there, and nothing is removed when a
+ * Book moves down or the count goes down.
+ */
+object ToReadDownloads {
+    /** The fewest and most Books the setting downloads. */
+    val COUNTS = 1..20
+
+    /** The count the setting starts at when it's turned on. */
+    const val DEFAULT_COUNT = 3
+
+    /**
+     * The Books to download now, in their order on To Read, and those in
+     * the top now, downloaded since they came into it, to remember for next
+     * time.
+     */
+    data class Plan(val download: List<Long>, val handled: Set<Long>)
+
+    /** What to download with the top count Books wanted, given the Books handled before. A count of 0 is off. */
+    fun plan(toRead: List<Long>, count: Int, handled: Set<Long>): Plan {
+        if (count <= 0) return Plan(emptyList(), emptySet())
+        val top = toRead.take(count)
+        // A Book that left the top is forgotten, so it downloads again when
+        // it comes back.
+        return Plan(top.filter { it !in handled }, top.toSet())
+    }
+
+    /**
+     * The Books to remember after a plan's downloads were queued, or
+     * couldn't be: then only those remembered before and still in the top,
+     * so the rest are tried again.
+     */
+    fun remembered(previous: Set<Long>, plan: Plan, queued: Boolean): Set<Long> =
+        if (queued) plan.handled else previous intersect plan.handled
+}
+
+/**
+ * Every File of a Series' Books, or a List's, that a Download can be made
+ * of, for downloading them all at once: supplements too, each Book's main
+ * Files first.
+ */
+fun downloadableFiles(db: Db, seriesId: Long? = null, listId: Long? = null): List<Long> {
+    val books = when {
+        seriesId != null -> "SELECT book_id FROM book_series WHERE series_id = $seriesId"
+        listId != null -> "SELECT book_id FROM list_books WHERE list_id = $listId"
+        else -> return emptyList()
+    }
+    return db.longs(
+        """
+        SELECT id FROM book_files WHERE book_id IN ($books) AND file_type IN ($downloadableTypes)
+        ORDER BY book_id, file_role = 'supplement', position
+        """,
+    )
+}
+
+/** How many of fileIds have no Download, or one that failed: what Download All would start. */
+fun notDownloaded(db: Db, fileIds: List<Long>): Int {
+    if (fileIds.isEmpty()) return 0
+    val wanted = db.first("SELECT COUNT(*) FROM downloads WHERE file_id IN (${idList(fileIds)}) AND state != 'failed'") { it.int(0) } ?: 0
+    return fileIds.size - wanted
+}
+
+/** A supplement never finishes a Read-through, so Remove when finished leaves it. */
+fun isSupplement(db: Db, fileId: Long): Boolean =
+    db.first("SELECT file_role FROM book_files WHERE id = ?", fileId) { it.string(0) } == "supplement"
+
+/** The Files a Book's Downloads are about: its Files a Download can be made of, and any other File of it with a Download. */
+fun bookDownloads(db: Db, bookId: Long): BookDownloads = BookDownloads(
+    bookId,
+    db.query(
+        """
+        SELECT f.id, COALESCE(d.size_bytes, f.size_bytes) AS size_bytes, f.file_role, d.state, d.replacing
+        FROM book_files f LEFT JOIN downloads d ON d.file_id = f.id
+        WHERE f.book_id = ? AND (d.file_id IS NOT NULL OR f.file_type IN ($downloadableTypes))
+        ORDER BY f.position
+        """,
+        bookId,
+    ) {
+        BookDownloads.File(
+            fileId = it.long("id"), sizeBytes = it.long("size_bytes"), state = DownloadState.of(it.stringOrNull("state")),
+            supplement = it.string("file_role") == "supplement", replacing = it.booleanOrNull("replacing") ?: false,
+        )
+    },
+)
+
+/**
+ * Asks for Downloads of fileIds, skipping Files of a type this version
+ * doesn't know, and ones already downloaded or on their way. A failed one is
+ * tried again from the start. Returns the Files newly queued.
+ */
+suspend fun CatalogStore.queueDownloads(fileIds: List<Long>, at: Double = nowSeconds()): List<Long> {
+    if (fileIds.isEmpty()) return emptyList()
+    return write { db ->
+        fileIds.withIndex().mapNotNull { (offset, fileId) ->
+            val file = db.first("SELECT file_type, size_bytes FROM book_files WHERE id = ? AND file_type IN ($downloadableTypes)", fileId) {
+                it.string("file_type") to it.long("size_bytes")
+            } ?: return@mapNotNull null
+            val existing = db.first("SELECT state FROM downloads WHERE file_id = ?", fileId) { it.string(0) }
+            if (existing != null && existing != DownloadState.Failed.raw) return@mapNotNull null
+            // In the order asked for, so a Series downloads in order.
+            db.execute(
+                """
+                INSERT INTO downloads (file_id, file_type, state, size_bytes, catalog_size, error, requested_at)
+                VALUES (?, ?, 'queued', ?, ?, NULL, ?)
+                ON CONFLICT (file_id) DO UPDATE SET file_type = excluded.file_type, state = 'queued', size_bytes = excluded.size_bytes,
+                    catalog_size = excluded.catalog_size, error = NULL, requested_at = excluded.requested_at
+                """,
+                fileId, file.first, file.second, file.second, at + offset / 1000.0,
+            )
+            fileId
+        }
+    }
+}
+
+/**
+ * Records a finished transfer, in the transaction that keeps its file, or
+ * false when the Download was removed meanwhile, so its file isn't wanted.
+ */
+suspend fun CatalogStore.markDownloaded(fileId: Long, sizeBytes: Long, keep: () -> Unit = {}): Boolean = write { db ->
+    val queued = db.first("SELECT 1 FROM downloads WHERE file_id = ? AND state = 'queued'", fileId) { true } ?: false
+    if (queued) {
+        keep()
+        db.execute("UPDATE downloads SET state = 'done', size_bytes = ?, error = NULL, replacing = 0 WHERE file_id = ?", sizeBytes, fileId)
+    }
+    queued
+}
+
+suspend fun CatalogStore.markDownloadFailed(fileId: Long, message: String?) = write { db ->
+    db.execute("UPDATE downloads SET state = 'failed', error = ? WHERE file_id = ? AND state = 'queued'", message, fileId)
+}
+
+/** Finished Downloads whose files aren't on the device go back in the queue. */
+suspend fun CatalogStore.requeueDownloads(fileIds: List<Long>) {
+    if (fileIds.isEmpty()) return
+    write { db -> db.execute("UPDATE downloads SET state = 'queued', error = NULL WHERE file_id IN (${idList(fileIds)})") }
+}
+
+/**
+ * Queues every replaced Download again at its File's new size, and returns
+ * them. Each keeps its file until the new one arrives.
+ */
+suspend fun CatalogStore.requeueReplaced(): List<Long> = write { db ->
+    val replaced = replacedDownloads(db)
+    for (fileId in replaced) {
+        db.execute(
+            """
+            UPDATE downloads SET state = 'queued', error = NULL, replacing = 1,
+                size_bytes = (SELECT size_bytes FROM book_files WHERE id = downloads.file_id),
+                catalog_size = (SELECT size_bytes FROM book_files WHERE id = downloads.file_id)
+            WHERE file_id = ?
+            """,
+            fileId,
+        )
+    }
+    replaced
+}
+
+suspend fun CatalogStore.deleteDownloads(fileIds: List<Long>) {
+    if (fileIds.isEmpty()) return
+    write { db -> db.execute("DELETE FROM downloads WHERE file_id IN (${idList(fileIds)})") }
+}
