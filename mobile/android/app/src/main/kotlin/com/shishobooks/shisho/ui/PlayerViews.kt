@@ -84,6 +84,7 @@ import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.dismiss
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -128,7 +129,8 @@ import kotlinx.coroutines.launch
 @Composable
 fun Control(
     tag: String, label: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, scale: Float = 0.9f,
-    shape: Shape = CircleShape, hint: String? = null, selected: Boolean = false, content: @Composable BoxScope.() -> Unit,
+    shape: Shape = CircleShape, hint: String? = null, selected: Boolean = false, onLongClick: (() -> Unit)? = null,
+    content: @Composable BoxScope.() -> Unit,
 ) {
     Box(
         modifier
@@ -142,8 +144,14 @@ fun Control(
                     if (enabled) onClick()
                     enabled
                 }
+                if (onLongClick != null && enabled) {
+                    onLongClick {
+                        onLongClick()
+                        true
+                    }
+                }
             }
-            .then(if (enabled) Modifier.pressable(scale = scale, shape = shape, onClick = onClick) else Modifier.alpha(0.5f)),
+            .then(if (enabled) Modifier.pressable(scale = scale, shape = shape, onLongClick = onLongClick, onClick = onClick) else Modifier.alpha(0.5f)),
         Alignment.Center, content = content,
     )
 }

@@ -344,9 +344,7 @@
     <string name="label_published">Published</string>
     <string name="more_count" tools:ignore="PluralsCandidate">+%1$d more</string>
     <string name="supplement">Supplement</string>
-    <string name="your_rating">Rating</string>
     <string name="rating_value">%1$s of 5 stars</string>
-    <string name="label_status">Status</string>
     <string name="time_left">%1$s left</string>
     <string name="progress_left">%1$s · %2$s</string>
     <string name="role_writer">Writer</string>
@@ -806,4 +804,48 @@
 
     <!-- A Read-through's row, as Reading History lists it -->
     <string name="history_ended_start_unknown">Ended %1$s, start date unknown</string>
+    <!-- Reading controls -->
+    <string name="reading_status_named">Reading status: %1$s</string>
+    <string name="add_to_to_read">Add to To Read</string>
+    <string name="start_reading">Start reading</string>
+    <string name="read_again">Read again</string>
+    <string name="resume">Resume</string>
+    <string name="mark_as_read">Mark as read</string>
+    <string name="mark_did_not_finish">Mark as Did Not Finish</string>
+    <string name="mark_as_reference">Mark as Reference</string>
+    <string name="remove_from_reference">Remove from Reference</string>
+    <string name="mark_not_started">Mark as not started</string>
+    <string name="mark_as_reference_title">Mark as Reference?</string>
+    <string name="mark_as_reference_message">Your current Read-through of this book is deleted from your reading history, and this can\'t be undone. The reading time recorded during it still counts toward your Reading Stats, and every file keeps its place. While the book is Reference, opening it never starts or finishes a Read-through.</string>
+    <string name="mark_not_started_title">Mark as not started?</string>
+    <string name="mark_not_started_message">Your current Read-through is deleted along with the reading time and places recorded during it, and every main file opens at the start again. If starting it took the book off To Read, it goes back to its place there.</string>
+    <string name="to_read_place">#%1$d on To Read</string>
+    <string name="add_to_list">Add to List</string>
+    <string name="not_rated">Not rated</string>
+    <string name="quarter_star_less">A quarter star less</string>
+    <string name="quarter_star_more">A quarter star more</string>
+    <string name="tap_or_drag_stars">Tap or drag the stars</string>
+    <string name="clear_rating">Clear Rating</string>
+    <string name="new_list">New List</string>
+    <string name="add_to_list_empty">Lists you can add Books to appear here.</string>
+    <string name="list_name">Name</string>
+    <string name="keep_own_order">Keep Books in my own order</string>
+    <string name="clear_saved_position">Clear saved position</string>
+    <string name="clear_saved_position_title">Clear saved position?</string>
+    <string name="clear_saved_position_message">%1$s will open at the start. Your reading history and status stay as they are.</string>
+
+    <!-- Editing Lists -->
+    <string name="list_actions">List actions</string>
+    <string name="reorder_or_remove_books">Reorder or Remove Books</string>
+    <string name="remove_books">Remove Books</string>
+    <string name="reorder_or_remove">Reorder or Remove</string>
+    <string name="rename">Rename</string>
+    <string name="rename_list">Rename List</string>
+    <string name="delete_list">Delete List</string>
+    <string name="delete_list_title">Delete this List?</string>
+    <string name="delete_list_message">The List goes for everyone it\'s shared with. The Books in it stay in your Libraries.</string>
+    <string name="remove_from_list">Remove from List</string>
+
+    <!-- Download menus -->
+    <string name="downloading_book_percent">Downloading, %1$s</string>
 </resources>

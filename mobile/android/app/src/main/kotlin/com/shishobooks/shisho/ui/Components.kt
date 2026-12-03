@@ -5,6 +5,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -70,12 +71,20 @@ import com.shishobooks.shisho.core.Installation
 
 /**
  * A tap target that gives a little under the finger, as the iOS app's do,
- * with Android's ripple. Its children are read as one.
+ * with Android's ripple. Its children are read as one. onLongClick, when
+ * given, is what pressing and holding it does, such as opening its menu.
  */
 @Composable
-fun Modifier.pressable(label: String? = null, scale: Float = 0.97f, shape: Shape = Theme.shape, onClick: () -> Unit): Modifier {
+fun Modifier.pressable(
+    label: String? = null, scale: Float = 0.97f, shape: Shape = Theme.shape, onLongClick: (() -> Unit)? = null, longClickLabel: String? = null,
+    onClick: () -> Unit,
+): Modifier {
     val interactions = remember { MutableInteractionSource() }
-    return this.givesUnder(interactions, scale).clickableIn(shape, interactions, label, onClick)
+    val given = this.givesUnder(interactions, scale)
+    if (onLongClick == null) return given.clickableIn(shape, interactions, label, onClick)
+    return given.clip(shape).combinedClickable(
+        interactions, ripple(), onClickLabel = label, role = Role.Button, onLongClickLabel = longClickLabel, onLongClick = onLongClick, onClick = onClick,
+    )
 }
 
 /** Gives a little while interactions says it's pressed. */
@@ -223,9 +232,12 @@ fun SmallOutlineButton(onClick: () -> Unit, modifier: Modifier = Modifier, conte
 
 /** The small primary button, for a sheet's Done. */
 @Composable
-fun SmallPrimaryButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun SmallPrimaryButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
     Compact {
-        Surface(onClick, modifier, shape = Theme.shape, color = Theme.primary, contentColor = Theme.primaryForeground) {
+        Surface(
+            onClick, modifier, enabled = enabled, shape = Theme.shape, color = Theme.primary.copy(alpha = if (enabled) 1f else 0.45f),
+            contentColor = Theme.primaryForeground,
+        ) {
             Box(Modifier.heightIn(min = 36.dp).padding(horizontal = 14.dp, vertical = 6.dp), Alignment.Center) {
                 Text(label, style = Type.footnote.semibold)
             }

@@ -69,6 +69,15 @@ object FileProgress {
         if (listen != null && listen.fileId == fileId) return if (listen.seconds > 1) listen.fraction else saved
         return saved
     }
+
+    /**
+     * Whether the File page offers to clear the File's saved place, as the
+     * iOS app's does: a place saved, or listened to past its first second. A
+     * File loaded into the player and not played has none, though its place
+     * shows.
+     */
+    fun hasSavedPlace(fileId: Long, saved: Double?, listen: ListenProgress?): Boolean =
+        saved != null || (listen != null && listen.fileId == fileId && listen.seconds > 1)
 }
 
 /** A change the server refused, for the user to read. */

@@ -96,4 +96,16 @@ object RatingRules {
         val next = value + by
         return if (next < 1) 0 else minOf(20, next)
     }
+
+    /** How much of the star at index, from 0, a Rating of units fills, from 0 to 1: to the quarter, as the web draws it. */
+    fun fill(units: Int, index: Int): Double = (units / 4.0 - index).coerceIn(0.0, 1.0)
+
+    /** The Rating the sheet's value saves: none for 0. */
+    fun saved(value: Int): Int? = value.takeIf { it > 0 }
+
+    /**
+     * Whether Done changes the Rating: compared with the Rating as the sheet
+     * opened, so a sync meanwhile isn't overwritten by what wasn't touched.
+     */
+    fun changed(value: Int, opened: Int?): Boolean = saved(value) != opened
 }

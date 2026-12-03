@@ -17,6 +17,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -35,6 +36,7 @@ import com.shishobooks.shisho.R
 import com.shishobooks.shisho.core.BookDetail
 import com.shishobooks.shisho.core.CoverShape
 import com.shishobooks.shisho.core.FileChapter
+import com.shishobooks.shisho.core.FileProgress
 import com.shishobooks.shisho.core.FileTypes
 import com.shishobooks.shisho.core.Format
 import com.shishobooks.shisho.core.ListenProgress
@@ -68,8 +70,11 @@ fun FileScreen(bookId: Long, fileId: Long) {
     val book = found?.value
     val file = book?.files?.firstOrNull { it.id == fileId }
     var tint by remember { mutableStateOf<Color?>(null) }
+    var clearing by rememberSaveable { mutableStateOf(false) }
 
-    CoverPage(file?.label.orEmpty(), rememberScrollState(), tint) {
+    // Its menu clears the saved place, when there's one to clear.
+    val canClear = file != null && FileProgress.hasSavedPlace(file.id, file.progress, listen?.value)
+    CoverPage(file?.label.orEmpty(), rememberScrollState(), tint, { if (canClear) FileMenu { clearing = true } }) {
         when {
             file != null -> {
                 FileHero(book, file, listen?.value) { tint = it }
@@ -82,6 +87,26 @@ fun FileScreen(bookId: Long, fileId: Long) {
                 Rows(diskRows(file), Modifier.testTag("file.disk"))
             }
             found != null -> EmptyNotice(text(R.string.file_gone), Lucide.FileX, Modifier.padding(top = 60.dp))
+        }
+    }
+    if (clearing && file != null) ClearPositionDialog(file.id, file.label) { clearing = false }
+}
+
+/** The File page's menu, in its bar. */
+@Composable
+private fun FileMenu(clear: () -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        BarButton(Lucide.Ellipsis, text(R.string.more), { open = true }, Modifier.testTag("file.menu"))
+        ChoiceMenu(open, { open = false }) {
+            MenuItem(
+                text(R.string.clear_saved_position), "file.clearPosition",
+                {
+                    open = false
+                    clear()
+                },
+                Lucide.RotateCcw,
+            )
         }
     }
 }

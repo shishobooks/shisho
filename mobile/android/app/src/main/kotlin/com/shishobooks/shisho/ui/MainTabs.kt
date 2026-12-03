@@ -20,13 +20,17 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.add
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
@@ -77,6 +81,7 @@ import androidx.navigation3.ui.NavDisplay
 import com.shishobooks.shisho.R
 import com.shishobooks.shisho.core.AppTab
 import com.shishobooks.shisho.core.Connection
+import com.shishobooks.shisho.core.KeyboardRules
 import com.shishobooks.shisho.core.Route
 import com.shishobooks.shisho.core.downloadingCount
 
@@ -111,6 +116,11 @@ fun MainTabs() {
     val rail = Theme.tablet
     val navigationBars = WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)
     var below by remember { mutableIntStateOf(0) }
+    var tabBar by remember { mutableIntStateOf(0) }
+    // A docked keyboard covers the tab bar, or beside a rail the navigation
+    // bar, and the mini player rises by the rest, just above it.
+    val density = LocalDensity.current
+    val lift = KeyboardRules.lift(WindowInsets.ime.getBottom(density), if (rail) navigationBars.getBottom(density) else tabBar)
     Column(Modifier.fillMaxSize().background(Theme.background).then(if (rail) Modifier.windowInsetsPadding(navigationBars) else Modifier)) {
         Row(Modifier.weight(1f)) {
             if (rail) {
@@ -122,7 +132,7 @@ fun MainTabs() {
                     .weight(1f)
                     // The keyboard covers what's below first, so pages make
                     // room only for the rest of it.
-                    .consumeWindowInsets(if (rail) navigationBars else WindowInsets(bottom = below))
+                    .consumeWindowInsets(if (rail) navigationBars.add(WindowInsets(bottom = below)) else WindowInsets(bottom = below))
                     .consumeWindowInsets(if (rail) WindowInsets.safeDrawing.only(WindowInsetsSides.Start) else WindowInsets(0))
                     .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
             ) { Pages() }
@@ -136,7 +146,8 @@ fun MainTabs() {
                 MiniPlayer()
                 ConnectionStrip(model.connection)
             }
-            if (!rail) TabBar()
+            Spacer(Modifier.height(with(density) { lift.toDp() }))
+            if (!rail) Box(Modifier.onSizeChanged { tabBar = it.height }) { TabBar() }
         }
     }
     if (model.showingAccount) AccountSheet()
