@@ -180,6 +180,13 @@ func release(ctx context.Context, s *store, r repo, args []string) error {
 		if err := r.commitAndPush(ctx, "[Release] "+tagPrefix+version, filepath.Join(notesDir, version+".txt")); err != nil {
 			return err
 		}
+		// The push may have brought in a merge made while the maintainer
+		// edited the notes.
+		if changed, err := r.appChangedSince(ctx, commit); err != nil {
+			return err
+		} else if changed {
+			return errors.Errorf("the app changed while you edited What's New, after build %s; run this again once TestFlight's workflow uploads a newer one", build.attr("version"))
+		}
 	}
 	return sendForReview(ctx, s, versionID, version)
 }
@@ -350,6 +357,7 @@ func (r repo) commitAndPush(ctx context.Context, subject, file string) error {
 	// A merge while the maintainer confirmed leaves master behind origin's.
 	// The commit touches only the release's own file, so it goes on top.
 	if _, err := r.git(ctx, "pull", "--rebase", "--quiet", "origin", "master"); err != nil {
+		_, _ = r.git(ctx, "rebase", "--abort")
 		return err
 	}
 	_, err := r.git(ctx, "push", "origin", "master")
@@ -399,7 +407,7 @@ func confirmFrom(ctx context.Context, in io.Reader, question string) bool {
 	}()
 	select {
 	case line := <-answer:
-		return strings.EqualFold(strings.TrimSpace(line), "y")
+		return ctx.Err() == nil && strings.EqualFold(strings.TrimSpace(line), "y")
 	case <-ctx.Done():
 		fmt.Println()
 		return false

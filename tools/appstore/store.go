@@ -213,27 +213,32 @@ func screenshotFiles(dir string) (map[string][]string, error) {
 	return files, nil
 }
 
-// checkScreenshot fails on a PNG Apple would refuse: one of a size it
-// doesn't take for the device, or with an alpha channel.
+// checkScreenshot fails on a PNG Apple would refuse: one that doesn't
+// decode, one of a size it doesn't take for the device, or one with an alpha
+// channel or a transparent color.
 func checkScreenshot(file string, sizes [][2]int) error {
 	f, err := os.Open(file) //nolint:gosec // The maintainer's own screenshots.
 	if err != nil {
 		return errors.WithStack(err)
 	}
 	defer f.Close()
-	config, err := png.DecodeConfig(f)
+	img, err := png.Decode(f)
 	if err != nil {
-		return errors.Wrapf(err, "%s isn't a PNG", file)
+		return errors.Wrapf(err, "%s isn't a whole PNG", file)
 	}
-	if config.ColorModel == color.NRGBAModel || config.ColorModel == color.NRGBA64Model {
+	if model := img.ColorModel(); model == color.NRGBAModel || model == color.NRGBA64Model {
 		return errors.Errorf("%s has an alpha channel, which App Store Connect refuses", file)
 	}
+	if opaque, ok := img.(interface{ Opaque() bool }); !ok || !opaque.Opaque() {
+		return errors.Errorf("%s has transparent colors, which App Store Connect refuses", file)
+	}
+	width, height := img.Bounds().Dx(), img.Bounds().Dy()
 	for _, size := range sizes {
-		if config.Width == size[0] && config.Height == size[1] || config.Width == size[1] && config.Height == size[0] {
+		if width == size[0] && height == size[1] || width == size[1] && height == size[0] {
 			return nil
 		}
 	}
-	return errors.Errorf("%s is %dx%d, a size App Store Connect doesn't take for this device", file, config.Width, config.Height)
+	return errors.Errorf("%s is %dx%d, a size App Store Connect doesn't take for this device", file, width, height)
 }
 
 // uploadScreenshots makes each device's screenshots these, leaving a set
@@ -452,7 +457,7 @@ func (s *store) findSubmission(ctx context.Context, versionID string) (submissio
 				continue
 			}
 			for _, other := range items {
-				if state := other.attr("state"); other.ID != found.ID && (state == "READY_FOR_REVIEW" || state == "REJECTED") {
+				if other.ID != found.ID && other.attr("state") != "REMOVED" {
 					return "", nil, errors.New("the version's submission has other items in it; send it in App Store Connect")
 				}
 			}

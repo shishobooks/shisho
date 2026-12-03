@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"image"
+	"image/color"
 	"image/png"
 	"io"
 	"net/http"
@@ -125,10 +126,25 @@ func writePNG(t *testing.T, path string, w, h int, alpha bool, shade uint8) []by
 func TestScreenshotFilesTakeOnlyWhatAppleTakes(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
-		iphone [2]int
-		alpha  bool
-		fails  string
+		iphone  [2]int
+		alpha   bool
+		replace func(t *testing.T, path string)
+		fails   string
 	}{
+		"a transparent palette entry": {iphone: [2]int{1320, 2868}, fails: "transparen", replace: func(t *testing.T, path string) {
+			t.Helper()
+			img := image.NewPaletted(image.Rect(0, 0, 1320, 2868), color.Palette{color.Transparent, color.Black})
+			f, err := os.Create(path) //nolint:gosec // The test's own folder.
+			require.NoError(t, err)
+			require.NoError(t, png.Encode(f, img))
+			require.NoError(t, f.Close())
+		}},
+		"a file cut short": {iphone: [2]int{1320, 2868}, fails: "PNG", replace: func(t *testing.T, path string) {
+			t.Helper()
+			data, err := os.ReadFile(path) //nolint:gosec // The test's own folder.
+			require.NoError(t, err)
+			require.NoError(t, os.WriteFile(path, data[:len(data)/2], 0o644))
+		}},
 		"the framed sizes":         {iphone: [2]int{1320, 2868}},
 		"another size Apple takes": {iphone: [2]int{1290, 2796}},
 		"a size it doesn't":        {iphone: [2]int{1170, 2532}, fails: "1170x2532"},
@@ -139,6 +155,9 @@ func TestScreenshotFilesTakeOnlyWhatAppleTakes(t *testing.T) {
 			dir := t.TempDir()
 			writePNG(t, filepath.Join(dir, "iphone", "1.png"), tc.iphone[0], tc.iphone[1], tc.alpha, 1)
 			writePNG(t, filepath.Join(dir, "ipad", "1.png"), 2064, 2752, false, 1)
+			if tc.replace != nil {
+				tc.replace(t, filepath.Join(dir, "iphone", "1.png"))
+			}
 			_, err := screenshotFiles(dir)
 			if tc.fails == "" {
 				require.NoError(t, err)
@@ -245,6 +264,13 @@ func TestSubmit(t *testing.T) {
 		"one with more in it is left to the maintainer": {
 			open:  []resource{submission("a", "READY_FOR_REVIEW")},
 			items: map[string][]map[string]any{"a": {reviewItem("version", "READY_FOR_REVIEW"), event}},
+			want:  []string{"GET /v1/reviewSubmissions/a/items"},
+			fails: true,
+		},
+		"one with an accepted event in it is left to the maintainer": {
+			open: []resource{submission("a", "UNRESOLVED_ISSUES")},
+			items: map[string][]map[string]any{"a": {reviewItem("version", "REJECTED"),
+				{"type": "reviewSubmissionItems", "id": "event", "attributes": map[string]any{"state": "ACCEPTED"}}}},
 			want:  []string{"GET /v1/reviewSubmissions/a/items"},
 			fails: true,
 		},
@@ -546,4 +572,5 @@ func TestConfirmStopsOnInterrupt(t *testing.T) {
 	assert.False(t, confirmFrom(ctx, in, "Submit?"), "Ctrl-C answers no without waiting for Enter")
 	assert.True(t, confirmFrom(context.Background(), strings.NewReader("y\n"), "Submit?"))
 	assert.False(t, confirmFrom(context.Background(), strings.NewReader("\n"), "Submit?"))
+	assert.False(t, confirmFrom(ctx, strings.NewReader("y\n"), "Submit?"), "an answer racing Ctrl-C is no")
 }

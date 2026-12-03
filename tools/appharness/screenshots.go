@@ -129,7 +129,7 @@ func takeScreenshots(ctx context.Context, root, corpus, appPath, appID, out, app
 		return err
 	}
 	results := filepath.Join(run.Path, "results")
-	maestro := maestroRun{udid: udid, stdout: os.Stdout, stderr: os.Stderr, args: []string{
+	maestro := maestroRun{device: udid, stdout: os.Stdout, stderr: os.Stderr, args: []string{
 		"-e", "APP_ID=" + appID,
 		"-e", "SERVER=" + srv.URL,
 		"-e", "USERNAME=" + corpusUsername,
@@ -343,12 +343,18 @@ func abandonedScreenshotSimulator(name string, alive func(pid int) bool) bool {
 	if !ok {
 		return false
 	}
-	pidText, _, ok := strings.Cut(rest, " ")
-	if !ok {
+	fields := strings.Split(rest, " ")
+	if len(fields) != 2 {
 		return false
 	}
-	pid, err := strconv.Atoi(pidText)
-	return err == nil && !alive(pid)
+	pid, err := strconv.Atoi(fields[0])
+	if err != nil {
+		return false
+	}
+	if _, err := strconv.ParseInt(fields[1], 10, 64); err != nil {
+		return false
+	}
+	return !alive(pid)
 }
 
 func processAlive(pid int) bool {

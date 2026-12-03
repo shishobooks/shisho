@@ -10,8 +10,8 @@ enum Installation {
     static let platform = "ios"
 
     /// The first Shisho release whose Device surface speaks `appProtocol`,
-    /// named when a server is too old, and in each App Store release's
-    /// What's New, which `tools/appstore` reads it from.
+    /// named when a server is too old. `tools/appstore` reads it from here
+    /// for each App Store release's What's New.
     static let minimumServerVersion = "0.10.0"
 
     /// Where to update the app: its App Store page.

@@ -86,6 +86,8 @@ func TestAbandonedScreenshotSimulator(t *testing.T) {
 		screenshotSimulatorName(7):               true,
 		screenshotSimulatorName(42):              false,
 		"Shisho Screenshots 1764000000000000000": false, // No run to ask about.
+		"Shisho Screenshots 7 archive":           false, // Named by hand.
+		"Shisho Screenshots 7 1 2":               false,
 		"Shisho Worktree flows 1 abc":            false,
 		"iPhone 17 Pro":                          false,
 	} {
