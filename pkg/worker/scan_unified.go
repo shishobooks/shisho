@@ -343,6 +343,9 @@ func (w *Worker) scanFileByPath(ctx context.Context, opts ScanOptions, cache *Sc
 						JobLog:        opts.JobLog,
 					}, cache)
 				}
+				if result, err := w.checkUnchangedFileDRM(ctx, existingFile, opts, cache); result != nil || err != nil {
+					return result, err
+				}
 				w.countUnchangedFileWords(ctx, existingFile, opts)
 				return &ScanResult{File: existingFile, Book: existingFile.Book}, nil
 			}
@@ -376,6 +379,9 @@ func (w *Worker) scanFileByPath(ctx context.Context, opts ScanOptions, cache *Sc
 			// unchanged and we must not invalidate its fingerprint.
 			changed, changedErr := fileContentChanged(opts.FilePath, existingFile, opts.ForceRefresh)
 			if changedErr == nil && !changed {
+				if result, err := w.checkUnchangedFileDRM(ctx, existingFile, opts, cache); result != nil || err != nil {
+					return result, err
+				}
 				w.countUnchangedFileWords(ctx, existingFile, opts)
 				return &ScanResult{File: existingFile, Book: existingFile.Book}, nil
 			}

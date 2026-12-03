@@ -76,7 +76,7 @@ A plugin can declare and implement any combination of the three hook capabilitie
 - `targetType` is required and names the produced extension.
 - `mimeTypes` and `description` are optional.
 
-Input converters also receive files of built-in types. Shisho does not import DRM-protected MOBI, AZW3, and KePub files, but a converter that declares `mobi`, `azw3`, `epub` (for a `.kepub.epub`), or `kepub` (for a `.kepub`) still receives them, and a DRM-free copy it writes beside the source is imported like any other file. MOBI files can also have the `azw` or `prc` extension, so list those too to receive them.
+Input converters also receive files of built-in types. Shisho does not import DRM-protected files, but a converter that declares a file's extension still receives it, and a DRM-free copy it writes beside the source is imported like any other file. A `.kepub.epub` file's extension is `epub`. MOBI files can also have the `azw` or `prc` extension, so list those too to receive them.
 
 ### File Parser Capability
 

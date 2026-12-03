@@ -20,6 +20,10 @@ When a generated copy can't be made, such as for a damaged EPUB or a PDF that ne
 
 CBR is not a native format. [Using Plugins](./plugins/overview.md) may add parsers or converters for CBR and other formats.
 
+## DRM-Protected Files
+
+Shisho never imports a DRM-protected file of any format, such as an EPUB or PDF bought from a store or borrowed from a library, a KePub bought from the Kobo store and copied off a Kobo, or a Kindle book. Each one is named in the scan's job log; see [Troubleshooting](./troubleshooting.md#a-drm-protected-file-never-appears). A PDF that needs a password to open, or that only restricts printing or copying, is not DRM-protected.
+
 ## Download Filenames
 
 A generated download is named `Author - Series 002 - Title.epub`, and an audiobook adds its narrator: `Author - Series 002 - Title (Narrator).m4b`. Series and volume numbers are padded to three digits so a series sorts in order by filename. A supplement is named after its book, followed by its own name, such as `Author - Series 002 - Title - Map.pdf`. A Kindle names its downloads from the link instead, as [eReader Browser](./ereader-browser.md) describes.
@@ -35,8 +39,6 @@ The first download of a CBZ, of a KePub converted from another file type, or of 
 A KePub is the EPUB variant Kobo's own reader is built for. Shisho imports any file named `.kepub.epub`, or just `.kepub` as Calibre stores one, as a **KePub**, and every other `.epub` as an EPUB. A scan reads a KePub the same way it reads an EPUB. The file keeps its own extension on disk and when downloaded unmodified; a generated KePub download is always named `.kepub.epub`.
 
 A KePub downloaded as KePub gets Shisho's current metadata, cover, and chapter edits and keeps its Kobo markup, so it still opens in Kobo's own reader. It can also be downloaded as a plain EPUB for readers that aren't Kobos; see [Conversions](#conversions).
-
-DRM-protected KePubs, such as books bought from the Kobo store and copied off a Kobo, are never imported. Each one is named in the scan's job log; see [Troubleshooting](./troubleshooting.md#a-drm-protected-file-never-appears).
 
 ## M4B and M4A
 
@@ -65,13 +67,13 @@ Series, tags, and author roles have no place in these formats. Set them through 
 
 Downloads write the same fields back with Shisho's current values: title, authors, description, publisher, release date, language, ISBN and ASIN, genres, and the cover, along with [chapter edits](./metadata.md#chapters). A field Shisho has no value for keeps the value already in the file. Series, tags, author roles, and narrators are not written. Every download is marked as a personal document, so a Kindle shows its cover but lists it under **Docs**, not **Books**. Some older files store text in an encoding that has no room for non-Latin scripts, and those characters are written as `?`.
 
-DRM-protected files are never imported. Each one is named in the scan's job log; see [Troubleshooting](./troubleshooting.md#a-drm-protected-file-never-appears). KFX, Topaz, and other Kindle formats that are not MOBI or AZW3 are skipped, even when they use the `.azw` extension.
+[DRM-protected files](#drm-protected-files) are never imported. KFX, Topaz, and other Kindle formats that are not MOBI or AZW3 are skipped, even when they use the `.azw` extension.
 
 ## Word Count
 
 EPUB, KePub, MOBI, and AZW3 files show how many words they hold wherever an audiobook shows its duration or a comic its pages: under the file's name, in its details, and as the words left beside your progress. Only the book's text in reading order is counted, and a scan counts it again when the file changes on disk.
 
-Some files have no word count: a fixed-layout EPUB, a book that is mostly pictures, such as a comic or manga made into an EPUB, MOBI, or AZW3, and a file whose text Shisho can't read, such as an EPUB with Adobe DRM. The scan that finds an unreadable file names it in its job log.
+Some files have no word count: a fixed-layout EPUB, a book that is mostly pictures, such as a comic or manga made into an EPUB, MOBI, or AZW3, and a file whose text Shisho can't read. The scan that finds an unreadable file names it in its job log.
 
 ## CBZ Page Images
 

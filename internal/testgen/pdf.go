@@ -9,6 +9,7 @@ import (
 	"github.com/pdfcpu/pdfcpu/pkg/api"
 	"github.com/pdfcpu/pdfcpu/pkg/pdfcpu/model"
 	"github.com/shishobooks/shisho/pkg/pdf"
+	"github.com/shishobooks/shisho/pkg/pdf/pdftest"
 )
 
 // PDFOptions configures the generated PDF file.
@@ -17,6 +18,9 @@ type PDFOptions struct {
 	// UserPassword, when set, encrypts the PDF with AES-256 so it needs
 	// this password to open.
 	UserPassword string
+	// SecurityHandler, when set, adds an /Encrypt dictionary naming this
+	// security handler, as a store's DRM does (see pdftest.Doc).
+	SecurityHandler string
 }
 
 // GeneratePDF writes a minimal valid PDF with the given page count to the
@@ -30,6 +34,13 @@ func GeneratePDF(t TB, dir, filename string, opts PDFOptions) string {
 	}
 
 	path := filepath.Join(dir, filename)
+	if opts.SecurityHandler != "" {
+		doc := pdftest.Doc{Pages: make([]pdftest.Page, pageCount), SecurityHandler: opts.SecurityHandler}
+		if err := os.WriteFile(path, pdftest.Bytes(doc), 0o600); err != nil {
+			t.Fatalf("failed to generate pdf %s: %v", path, err)
+		}
+		return path
+	}
 	if err := writeMinimalPDF(path, pageCount); err != nil {
 		t.Fatalf("failed to generate pdf %s: %v", path, err)
 	}

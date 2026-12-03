@@ -40,6 +40,14 @@ type Doc struct {
 	PageLabels string
 	// Rotate is every page's /Rotate, in degrees.
 	Rotate int
+	// SecurityHandler, when set, adds an /Encrypt dictionary whose /Filter
+	// names it, as a store's DRM does. The content is not encrypted, which
+	// a check of the handler never needs.
+	SecurityHandler string
+	// XRefStream writes the cross-reference section as an uncompressed
+	// cross-reference stream, whose dictionary holds the trailer's entries,
+	// in place of a table and a trailer.
+	XRefStream bool
 }
 
 // Write writes doc to path.
@@ -90,19 +98,44 @@ func Bytes(doc Doc) []byte {
 		)
 	}
 
+	trailer := "/Root 1 0 R"
+	if doc.SecurityHandler != "" {
+		objects = append(objects, fmt.Sprintf("<< /Filter /%s /V 2 /Length 128 >>", doc.SecurityHandler))
+		trailer += fmt.Sprintf(" /Encrypt %d 0 R /ID [<0123456789abcdef0123456789abcdef> <0123456789abcdef0123456789abcdef>]", len(objects))
+	}
+
 	var b strings.Builder
-	b.WriteString("%PDF-1.4\n")
+	if doc.XRefStream {
+		b.WriteString("%PDF-1.5\n")
+	} else {
+		b.WriteString("%PDF-1.4\n")
+	}
 	offsets := make([]int, len(objects))
 	for i, o := range objects {
 		offsets[i] = b.Len()
 		fmt.Fprintf(&b, "%d 0 obj\n%s\nendobj\n", i+1, o)
 	}
 	xref := b.Len()
-	fmt.Fprintf(&b, "xref\n0 %d\n0000000000 65535 f \n", len(objects)+1)
-	for _, off := range offsets {
-		fmt.Fprintf(&b, "%010d 00000 n \n", off)
+	if doc.XRefStream {
+		// The stream is its own last object. Each entry is a type byte, a
+		// four-byte offset, and a generation byte.
+		size := len(objects) + 2
+		offsets = append(offsets, xref)
+		var entries []byte
+		entries = append(entries, 0, 0, 0, 0, 0, 0xff)
+		for _, off := range offsets {
+			entries = append(entries, 1, byte(off>>24), byte(off>>16), byte(off>>8), byte(off), 0)
+		}
+		fmt.Fprintf(&b, "%d 0 obj\n<< /Type /XRef /Size %d /W [1 4 1] %s /Length %d >>\nstream\n%s\nendstream\nendobj\n",
+			size-1, size, trailer, len(entries), entries)
+	} else {
+		fmt.Fprintf(&b, "xref\n0 %d\n0000000000 65535 f \n", len(objects)+1)
+		for _, off := range offsets {
+			fmt.Fprintf(&b, "%010d 00000 n \n", off)
+		}
+		fmt.Fprintf(&b, "trailer\n<< /Size %d %s >>\n", len(objects)+1, trailer)
 	}
-	fmt.Fprintf(&b, "trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", len(objects)+1, xref)
+	fmt.Fprintf(&b, "startxref\n%d\n%%%%EOF\n", xref)
 	return []byte(b.String())
 }
 
