@@ -64,6 +64,24 @@ func TestRecordApp_UpdatesOnlyWhatChanged(t *testing.T) {
 	assert.Equal(t, AppPlatformIOS, *stored.AppPlatform)
 }
 
+// The middleware calls RecordApp on every app request, so a new version and
+// platform together are one write, and a repeat is none.
+func TestRecordApp_WritesOnceForBothAndNotAtAllForARepeat(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	service := NewService(db)
+	insertTestUser(t, db, 1, "reader")
+	device, err := service.CreateAppDevice(context.Background(), 1, AppDeviceOptions{Name: "Pixel", InstallationID: "i", AppVersion: "1.0.0"})
+	require.NoError(t, err)
+	counter := &queryCounter{}
+	testdb.AddQueryHook(t, db, counter)
+
+	require.NoError(t, service.RecordApp(context.Background(), device, "1.1.0", AppPlatformAndroid))
+	assert.Equal(t, int64(1), counter.n.Load())
+	require.NoError(t, service.RecordApp(context.Background(), device, "1.1.0", AppPlatformAndroid))
+	assert.Equal(t, int64(1), counter.n.Load())
+}
+
 // An app Device's type, scope, Delivery Rules, and credential belong to the
 // installation: the app can't learn a new credential, and ADR 0022 gives it
 // every Library and no Delivery Rules.

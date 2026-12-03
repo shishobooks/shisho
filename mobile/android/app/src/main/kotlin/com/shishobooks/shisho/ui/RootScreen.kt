@@ -32,8 +32,9 @@ fun RootScreen(model: AppModel) {
             adding.targetState = model.addingAccount
             key(session?.account?.id) {
                 // Covered, not gone, while adding a server, until it has slid
-                // away, so TalkBack mustn't find what's underneath.
-                FadedIn(if (adding.currentState || adding.targetState) Modifier.clearAndSetSemantics {} else Modifier) {
+                // away (or back, when Back cuts its entrance short), so
+                // TalkBack mustn't find what's underneath.
+                FadedIn(if (adding.targetState || !adding.isIdle) Modifier.clearAndSetSemantics {} else Modifier) {
                     if (session != null) MainTabs() else SignInScreen()
                 }
             }

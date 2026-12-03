@@ -18,7 +18,7 @@ The app can't sign in to a server in [Demo Mode](./demo.md), including the publi
 
 In the app, enter the server's address and the same username and password you use on the web. The address is the one you open in a browser, such as `https://shisho.example.com`.
 
-Each sign-in adds a [Device](./users-and-permissions.md#devices) to your account, shown as **Shisho iOS app** or **Shisho Android app**. An iPhone or iPad is named after its model, and an Android phone or tablet by the name in its settings.
+Each sign-in adds a [Device](./users-and-permissions.md#devices) to your account, shown as **Shisho iOS app** or **Shisho Android app**. An iPhone or iPad is named after its model, and an Android phone or tablet by the name in its settings, or its make and model when it has none.
 
 A user who must change their password signs in on the web first: the app refuses the sign-in until the password is changed. The role needs Books Read.
 
