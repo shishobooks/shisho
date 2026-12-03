@@ -325,11 +325,14 @@ object ReadingLayer {
 
     /**
      * Whether a place is at the end of the File by its own length: the last
-     * page, or an audiobook's last minute.
+     * page, or an audiobook's last minute, as the server's locatorAtEnd judges
+     * it. A length the catalog doesn't have leaves it to the source, as does
+     * audio no longer than that minute, and a page is judged by the page count
+     * alone.
      */
     fun reachesEnd(file: LayerFile, seconds: Double?, page: Long?): Boolean {
         val count = file.pageCount
-        if (page != null && count != null && count > 0) return page >= count - 1
+        if (page != null) return count != null && count > 0 && page >= count - 1
         val duration = file.duration
         if (seconds != null && duration != null && duration > AUDIO_END_SECONDS) return seconds >= duration - AUDIO_END_SECONDS
         return false

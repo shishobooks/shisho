@@ -10,18 +10,56 @@ final class ReadingCalendarStaleTests: XCTestCase {
         JournalRow(seq: 1, eventID: UUID().uuidString, type: type.rawValue, at: at, payload: try JSONEncoder().encode(payload))
     }
 
-    func testReadingChangesAndPositionsNearTheEndCanChangeTheCalendar() throws {
+    func testReadingChangesCanChangeTheCalendar() throws {
         let session = try row(.readingSession, Shishoapp.JournalSessionPayload(sessionId: "sit", fileId: 10, startedAt: "2026-11-11T05:40:00Z",
                                                                                endedAt: "2026-11-11T06:20:00Z", startPercentage: 0, endPercentage: 0.5))
-        XCTAssertTrue(CatalogStore.changesCalendar(session))
-        XCTAssertTrue(CatalogStore.changesCalendar(try row(.readThroughFinish, Shishoapp.JournalBookPayload(bookId: 2, day: "2026-11-12"))))
-        XCTAssertTrue(CatalogStore.changesCalendar(try row(.readThroughDelete, Shishoapp.JournalReadThroughDeletePayload(readThroughId: 7))))
-        XCTAssertTrue(CatalogStore.changesCalendar(try row(.referenceMark, Shishoapp.JournalBookPayload(bookId: 2))))
-        // A position at the end can finish a Read-through on the server.
-        XCTAssertTrue(CatalogStore.changesCalendar(try row(.readingPosition, Shishoapp.JournalPositionPayload(fileId: 10, percentage: 0.4, atEnd: true))))
-        XCTAssertTrue(CatalogStore.changesCalendar(try row(.readingPosition, Shishoapp.JournalPositionPayload(fileId: 10, percentage: 0.95))))
-        XCTAssertFalse(CatalogStore.changesCalendar(try row(.readingPosition, Shishoapp.JournalPositionPayload(fileId: 10, percentage: 0.4))))
-        XCTAssertFalse(CatalogStore.changesCalendar(try row(.ratingSet, Shishoapp.JournalRatingPayload(bookId: 2, rating: 4))))
+        XCTAssertTrue(CatalogStore.changesCalendar(session, files: [:]))
+        XCTAssertTrue(CatalogStore.changesCalendar(try row(.readThroughFinish, Shishoapp.JournalBookPayload(bookId: 2, day: "2026-11-12")), files: [:]))
+        XCTAssertTrue(CatalogStore.changesCalendar(try row(.readThroughDelete, Shishoapp.JournalReadThroughDeletePayload(readThroughId: 7)), files: [:]))
+        XCTAssertTrue(CatalogStore.changesCalendar(try row(.referenceMark, Shishoapp.JournalBookPayload(bookId: 2)), files: [:]))
+        XCTAssertFalse(CatalogStore.changesCalendar(try row(.ratingSet, Shishoapp.JournalRatingPayload(bookId: 2, rating: 4)), files: [:]))
+    }
+
+    private func position(_ file: Int, seconds: Double? = nil, page: Int? = nil, percentage: Double, atEnd: Bool = false) throws -> JournalRow {
+        try row(.readingPosition, Shishoapp.JournalPositionPayload(fileId: file, page: page, seconds: seconds, percentage: percentage, atEnd: atEnd))
+    }
+
+    func testAPositionChangesTheCalendarWhereTheServerWouldCallItTheEnd() throws {
+        let files: [Int: CalendarFile] = [
+            10: CalendarFile(file: LayerFile(bookID: 1, supplement: false, duration: 120), finished: false),
+            20: CalendarFile(file: LayerFile(bookID: 2, supplement: false, duration: 600), finished: false),
+            30: CalendarFile(file: LayerFile(bookID: 3, supplement: false), finished: false),
+            40: CalendarFile(file: LayerFile(bookID: 4, supplement: false, pageCount: 20), finished: false),
+            50: CalendarFile(file: LayerFile(bookID: 5, supplement: false, duration: 60), finished: false),
+            60: CalendarFile(file: LayerFile(bookID: 6, supplement: true, duration: 600), finished: false),
+            70: CalendarFile(file: LayerFile(bookID: 7, supplement: false), finished: true),
+        ]
+        func changes(_ row: JournalRow) -> Bool { CatalogStore.changesCalendar(row, files: files) }
+
+        // A source reporting the end can finish a Read-through.
+        XCTAssertTrue(changes(try position(30, percentage: 0.4, atEnd: true)))
+        // The last minute of a two-minute audiobook is its end, 58% in.
+        XCTAssertTrue(changes(try position(10, seconds: 70, percentage: 0.58)))
+        XCTAssertTrue(changes(try position(10, seconds: 60, percentage: 0.5)))
+        XCTAssertFalse(changes(try position(10, seconds: 59.5, percentage: 0.49)))
+        // And of a ten-minute one, from 9:00.
+        XCTAssertTrue(changes(try position(20, seconds: 540, percentage: 0.9)))
+        XCTAssertFalse(changes(try position(20, seconds: 539, percentage: 0.89)))
+        XCTAssertFalse(changes(try position(20, seconds: 500, percentage: 0.83)))
+        // An audiobook no longer than that minute ends only when playback does.
+        XCTAssertFalse(changes(try position(50, seconds: 59, percentage: 0.98)))
+        // A Page-based File's last page.
+        XCTAssertTrue(changes(try position(40, page: 19, percentage: 0.95)))
+        XCTAssertFalse(changes(try position(40, page: 18, percentage: 0.9)))
+        // An ebook's place says nothing of its end; only its reader can.
+        XCTAssertFalse(changes(try position(30, percentage: 0.99)))
+        // A supplement isn't the Book.
+        XCTAssertFalse(changes(try position(60, seconds: 590, percentage: 0.98, atEnd: true)))
+        // Any place in a Book finished with nothing underway can take back an
+        // automatic finish.
+        XCTAssertTrue(changes(try position(70, percentage: 0.5)))
+        // A File the catalog doesn't have can't be told.
+        XCTAssertTrue(changes(try position(99, percentage: 0.1)))
     }
 
     func testAKeyReadsBackFromItsRaw() {
@@ -65,7 +103,7 @@ final class ReadingCalendarRefreshStoreTests: XCTestCase {
             """
             {"kind":"book","id":\(id),"library_id":1,"book":{"id":\(id),"library_id":1,"title":"Book \(id)","sort_title":"Book \(id)",
              "created_at":"2026-01-01T00:00:00Z","cover_version":"","files":[{"id":\(id * 10),"file_type":"m4b","file_role":"main",
-             "size_bytes":10,"audiobook_duration_seconds":600}]}}
+             "size_bytes":10,"audiobook_duration_seconds":\(id == 1 ? 120 : 600)}]}}
             """
         }.joined(separator: ",")
         try store.apply(makeShishoDecoder().decode(Shishoapp.FeedResponse.self, from: Data("""
@@ -112,6 +150,26 @@ final class ReadingCalendarRefreshStoreTests: XCTestCase {
         try store.calendarRefreshed(before: Date().addingTimeInterval(1))
         XCTAssertEqual(try store.calendarCopiesToRefresh(), [])
         XCTAssertEqual(try count("calendar_cache"), 3, "fetching again doesn't drop copies")
+    }
+
+    func testAPlaceInAShortAudiobooksLastMinuteMarksTheCalendarStale() throws {
+        try store.saveCalendar(Shishoapp.StatsHeatmapResponse(), key: .heatmap(year: nil), fetchedAt: start)
+        // Book 1's audiobook is two minutes long, and Book 2's ten.
+        func marks(file: Int, seconds: Double) throws -> Bool {
+            try store.calendarRefreshed(before: Date().addingTimeInterval(1))
+            XCTAssertEqual(try store.calendarCopiesToRefresh(), [])
+            let payload = Shishoapp.JournalPositionPayload(fileId: file, seconds: seconds, percentage: seconds / (file == 10 ? 120 : 600))
+            try store.markCalendarStale([JournalRow(seq: 1, eventID: UUID().uuidString, type: Shishoapp.JournalEventType.readingPosition.rawValue,
+                                                    at: Date(), payload: try JSONEncoder().encode(payload))])
+            return try !store.calendarCopiesToRefresh().isEmpty
+        }
+        XCTAssertTrue(try marks(file: 10, seconds: 70), "1:10 of 2:00 is the server's end, though 58% in")
+        XCTAssertFalse(try marks(file: 20, seconds: 70))
+        XCTAssertTrue(try marks(file: 20, seconds: 540))
+
+        // Once Book 2 is finished, any place in it can take the finish back.
+        try store.record(.finish(book: 2))
+        XCTAssertTrue(try marks(file: 20, seconds: 70))
     }
 
     func testTheDeviceKeepsTheCopiesTheCalendarShowedLast() throws {

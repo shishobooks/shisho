@@ -50,6 +50,15 @@ enum CalendarCacheKey: Hashable, Sendable {
 
 /// A response of the calendar's as last fetched, and the time zone its days
 /// are in, which the device lays its own reading over it in.
+/// What the calendar's rule for a position needs of its File
+/// (CatalogStore.changesCalendar).
+struct CalendarFile: Equatable, Sendable {
+    let file: LayerFile
+    /// Its Book has a finished Read-through and none underway, so a place in
+    /// it can take back an automatic finish.
+    let finished: Bool
+}
+
 struct CalendarCopy<Value: Sendable & Equatable>: Sendable, Equatable {
     let value: Value
     let fetchedAt: Date
@@ -116,19 +125,49 @@ extension CatalogStore {
 
     // MARK: - Keeping copies current
 
-    /// Whether row can change what the calendar shows. A position near the
-    /// end can finish a Read-through, or take back one it finished.
-    static func changesCalendar(_ row: JournalRow) -> Bool {
+    /// Whether row can change what the calendar shows, with files, the
+    /// Files of the positions in it (calendarFiles). A position at the end,
+    /// by the server's rule (ReadingLayer.reachesEnd), can finish a
+    /// Read-through. And the server takes back an automatic finish when the
+    /// reader that made it moves back from the end soon after, which the
+    /// device can't tell apart from other places, so any place in a Book
+    /// finished with nothing underway counts. A supplement's place is never
+    /// the Book's, and one in a File the device doesn't have counts.
+    static func changesCalendar(_ row: JournalRow, files: [Int: CalendarFile]) -> Bool {
         switch Shishoapp.JournalEventType(rawValue: row.type) {
         case .readingSession, .readThroughStart, .readThroughFinish, .readThroughAbandon, .readThroughPause,
              .readThroughResume, .readThroughDelete, .referenceMark, .referenceRemove:
             return true
         case .readingPosition:
-            guard let position = try? makeShishoDecoder().decode(Shishoapp.JournalPositionPayload.self, from: row.payload) else { return true }
-            return position.atEnd || position.percentage >= 0.9
+            guard let position = try? makeShishoDecoder().decode(Shishoapp.JournalPositionPayload.self, from: row.payload),
+                  let file = files[position.fileId] else { return true }
+            if file.file.supplement { return false }
+            return position.atEnd || file.finished || ReadingLayer.reachesEnd(file.file, seconds: position.seconds, page: position.page)
         default:
             return false
         }
+    }
+
+    /// The Files of the positions in rows, for changesCalendar.
+    static func calendarFiles(_ db: Database, rows: [JournalRow]) throws -> [Int: CalendarFile] {
+        let decoder = makeShishoDecoder()
+        let ids = Set(rows.compactMap { row -> Int? in
+            guard row.type == Shishoapp.JournalEventType.readingPosition.rawValue else { return nil }
+            return try? decoder.decode(Shishoapp.JournalPositionPayload.self, from: row.payload).fileId
+        })
+        guard !ids.isEmpty else { return [:] }
+        var files: [Int: CalendarFile] = [:]
+        for row in try Row.fetchAll(db, sql: """
+            SELECT f.id, f.book_id, f.file_role, f.page_count, f.duration_seconds,
+                EXISTS (SELECT 1 FROM read_throughs WHERE book_id = f.book_id AND outcome = 'finished')
+                    AND NOT EXISTS (SELECT 1 FROM read_throughs WHERE book_id = f.book_id AND outcome = 'underway') AS finished
+            FROM book_files f WHERE f.id IN (\(databaseQuestionMarks(count: ids.count)))
+            """, arguments: StatementArguments(Array(ids))) {
+            let file = LayerFile(bookID: row["book_id"], supplement: (row["file_role"] as String) == "supplement",
+                                 pageCount: row["page_count"], duration: row["duration_seconds"])
+            files[row["id"]] = CalendarFile(file: file, finished: row["finished"])
+        }
+        return files
     }
 
     /// Notes that rows, about to be sent, can change what the calendar
@@ -139,8 +178,9 @@ extension CatalogStore {
     /// sync that stops once the server took them in, or a server that
     /// stops offering the Calendar for a while, still leaves it for later.
     func markCalendarStale(_ rows: [JournalRow], at date: Date = Date()) throws {
-        guard rows.contains(where: CatalogStore.changesCalendar) else { return }
         try pool.write { db in
+            let files = try CatalogStore.calendarFiles(db, rows: rows)
+            guard rows.contains(where: { CatalogStore.changesCalendar($0, files: files) }) else { return }
             try db.execute(sql: "INSERT INTO calendar_stale (marked_at) VALUES (?)", arguments: [date.timeIntervalSince1970])
         }
     }

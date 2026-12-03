@@ -308,9 +308,13 @@ enum ReadingLayer {
     }
 
     /// Whether a place is at the end of the File by its own length: the last
-    /// page, or an audiobook's last minute.
+    /// page, or an audiobook's last minute, as the server's locatorAtEnd
+    /// judges it. A length the catalog doesn't have leaves it to the
+    /// source, as does audio no longer than that minute, and a page is
+    /// judged by the page count alone.
     static func reachesEnd(_ file: LayerFile, seconds: Double?, page: Int?) -> Bool {
-        if let page, let count = file.pageCount, count > 0 {
+        if let page {
+            guard let count = file.pageCount, count > 0 else { return false }
             return page >= count - 1
         }
         if let seconds, let duration = file.duration, duration > audioEndSeconds {

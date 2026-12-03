@@ -525,6 +525,21 @@ class ReadingRecordTest {
         assertEquals(1, totals.didNotFinish)
     }
 
+    /** A place is at the end of its File where the server's locatorAtEnd says so. */
+    @Test
+    fun aPlaceIsAtTheEndByTheServersRule() {
+        val audio = LayerFile(1, supplement = false, duration = 120.0)
+        assertTrue(ReadingLayer.reachesEnd(audio, 60.0, null))
+        assertFalse(ReadingLayer.reachesEnd(audio, 59.9, null))
+        assertFalse(ReadingLayer.reachesEnd(LayerFile(1, supplement = false, duration = 60.0), 59.0, null))
+        val pages = LayerFile(1, supplement = false, pageCount = 20)
+        assertTrue(ReadingLayer.reachesEnd(pages, null, 19))
+        assertFalse(ReadingLayer.reachesEnd(pages, null, 18))
+        // A page is judged by the page count alone: without one, the source
+        // says when it's at the end, whatever seconds come with it.
+        assertFalse(ReadingLayer.reachesEnd(audio, 70.0, 0))
+    }
+
     // Local progress
 
     private suspend fun CatalogStore.localProgress() =

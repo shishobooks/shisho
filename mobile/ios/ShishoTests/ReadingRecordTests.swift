@@ -145,6 +145,19 @@ final class ReadingRecordTests: XCTestCase {
         XCTAssertEqual(try status(2), "reference")
     }
 
+    func testAPlaceIsAtTheEndByTheServersRule() {
+        let audio = LayerFile(bookID: 1, supplement: false, duration: 120)
+        XCTAssertTrue(ReadingLayer.reachesEnd(audio, seconds: 60, page: nil))
+        XCTAssertFalse(ReadingLayer.reachesEnd(audio, seconds: 59.9, page: nil))
+        XCTAssertFalse(ReadingLayer.reachesEnd(LayerFile(bookID: 1, supplement: false, duration: 60), seconds: 59, page: nil))
+        let pages = LayerFile(bookID: 1, supplement: false, pageCount: 20)
+        XCTAssertTrue(ReadingLayer.reachesEnd(pages, seconds: nil, page: 19))
+        XCTAssertFalse(ReadingLayer.reachesEnd(pages, seconds: nil, page: 18))
+        // A page is judged by the page count alone: without one, the source
+        // says when it's at the end, whatever seconds come with it.
+        XCTAssertFalse(ReadingLayer.reachesEnd(audio, seconds: 70, page: 0))
+    }
+
     func testAStatusChangeThatDeletesTheReadThroughStillShowsItsNotSynced() throws {
         func pending(_ book: Int) throws -> Bool {
             try store.pool.read { try ReadingControlsState.pendingStatus($0, bookID: book) }

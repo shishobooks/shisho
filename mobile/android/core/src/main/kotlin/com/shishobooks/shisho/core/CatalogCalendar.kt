@@ -112,19 +112,63 @@ suspend fun CatalogStore.deleteCalendar(key: CalendarCacheKey) = write { db -> d
 
 // Keeping copies current
 
-/** Whether row can change what the calendar shows. A position near the end can finish a Read-through, or take back one it finished. */
-internal fun changesCalendar(row: JournalRow): Boolean = when (JournalEventType.of(row.type)) {
+/**
+ * What the calendar's rule for a position needs of its File (changesCalendar).
+ * finished is its Book having a finished Read-through and none underway, so a
+ * place in it can take back an automatic finish.
+ */
+data class CalendarFile(val file: LayerFile, val finished: Boolean)
+
+/**
+ * Whether row can change what the calendar shows, with files, the Files of
+ * the positions in it (calendarFiles). A position at the end, by the server's
+ * rule (ReadingLayer.reachesEnd), can finish a Read-through. And the server
+ * takes back an automatic finish when the reader that made it moves back from
+ * the end soon after, which the device can't tell apart from other places, so
+ * any place in a Book finished with nothing underway counts. A supplement's
+ * place is never the Book's, and one in a File the device doesn't have counts.
+ */
+internal fun changesCalendar(row: JournalRow, files: Map<Long, CalendarFile>): Boolean = when (JournalEventType.of(row.type)) {
     JournalEventType.ReadingSession, JournalEventType.ReadThroughStart, JournalEventType.ReadThroughFinish,
     JournalEventType.ReadThroughAbandon, JournalEventType.ReadThroughPause, JournalEventType.ReadThroughResume,
     JournalEventType.ReadThroughDelete, JournalEventType.ReferenceMark, JournalEventType.ReferenceRemove,
     -> true
-    JournalEventType.ReadingPosition -> try {
-        val position = ShishoJson.decodeFromString(JournalPositionPayload.serializer(), row.payload)
-        position.atEnd || position.percentage >= 0.9
-    } catch (_: IllegalArgumentException) {
-        true
+    JournalEventType.ReadingPosition -> {
+        val position = positionOf(row)
+        val file = position?.let { files[it.fileId] }
+        when {
+            position == null || file == null -> true
+            file.file.supplement -> false
+            else -> position.atEnd || file.finished || ReadingLayer.reachesEnd(file.file, position.seconds, position.page)
+        }
     }
     else -> false
+}
+
+private fun positionOf(row: JournalRow): JournalPositionPayload? = try {
+    ShishoJson.decodeFromString(JournalPositionPayload.serializer(), row.payload)
+} catch (_: IllegalArgumentException) {
+    null
+}
+
+/** The Files of the positions in rows, for changesCalendar. */
+internal fun calendarFiles(db: Db, rows: List<JournalRow>): Map<Long, CalendarFile> {
+    val ids = rows.filter { it.type == JournalEventType.ReadingPosition.raw }.mapNotNull { positionOf(it)?.fileId }.toSet()
+    if (ids.isEmpty()) return emptyMap()
+    return db.query(
+        """
+        SELECT f.id, f.book_id, f.file_role, f.page_count, f.duration_seconds,
+            EXISTS (SELECT 1 FROM read_throughs WHERE book_id = f.book_id AND outcome = 'finished')
+                AND NOT EXISTS (SELECT 1 FROM read_throughs WHERE book_id = f.book_id AND outcome = 'underway') AS finished
+        FROM book_files f WHERE f.id IN (${idList(ids)})
+        """,
+    ) {
+        val file = LayerFile(
+            bookId = it.long("book_id"), supplement = it.string("file_role") == "supplement", pageCount = it.longOrNull("page_count"),
+            duration = it.doubleOrNull("duration_seconds"),
+        )
+        it.long("id") to CalendarFile(file, it.boolean("finished"))
+    }.toMap()
 }
 
 /**
@@ -135,9 +179,9 @@ internal fun changesCalendar(row: JournalRow): Boolean = when (JournalEventType.
  * sending, whatever the server lists, so a sync that stops once the server
  * took them in still leaves it for later.
  */
-suspend fun CatalogStore.markCalendarStale(rows: List<JournalRow>, at: Double = nowSeconds()) {
-    if (rows.none(::changesCalendar)) return
-    write { db -> db.execute("INSERT INTO calendar_stale (marked_at) VALUES (?)", at) }
+suspend fun CatalogStore.markCalendarStale(rows: List<JournalRow>, at: Double = nowSeconds()) = write { db ->
+    val files = calendarFiles(db, rows)
+    if (rows.any { changesCalendar(it, files) }) db.execute("INSERT INTO calendar_stale (marked_at) VALUES (?)", at)
 }
 
 /**

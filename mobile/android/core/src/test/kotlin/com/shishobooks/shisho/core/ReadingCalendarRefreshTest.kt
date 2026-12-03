@@ -29,20 +29,58 @@ class ReadingCalendarStaleTest {
         JournalRow(1, "e", type.raw, 0.0, journalJson.encodeToString(serializer, payload))
 
     @Test
-    fun readingChangesAndPositionsNearTheEndCanChangeTheCalendar() {
+    fun readingChangesCanChangeTheCalendar() {
         val session = row(
             JournalEventType.ReadingSession, JournalSessionPayload.serializer(),
             JournalSessionPayload(sessionId = "sit", fileId = 10, startedAt = "2026-11-11T05:40:00Z", endedAt = "2026-11-11T06:20:00Z", endPercentage = 0.5),
         )
-        assertTrue(changesCalendar(session))
-        assertTrue(changesCalendar(row(JournalEventType.ReadThroughFinish, JournalBookPayload.serializer(), JournalBookPayload(2, "2026-11-12"))))
-        assertTrue(changesCalendar(row(JournalEventType.ReadThroughDelete, JournalReadThroughDeletePayload.serializer(), JournalReadThroughDeletePayload(readThroughId = 7))))
-        assertTrue(changesCalendar(row(JournalEventType.ReferenceMark, JournalBookPayload.serializer(), JournalBookPayload(2))))
-        // A position at the end can finish a Read-through on the server.
-        assertTrue(changesCalendar(row(JournalEventType.ReadingPosition, JournalPositionPayload.serializer(), JournalPositionPayload(fileId = 10, percentage = 0.4, atEnd = true))))
-        assertTrue(changesCalendar(row(JournalEventType.ReadingPosition, JournalPositionPayload.serializer(), JournalPositionPayload(fileId = 10, percentage = 0.95))))
-        assertFalse(changesCalendar(row(JournalEventType.ReadingPosition, JournalPositionPayload.serializer(), JournalPositionPayload(fileId = 10, percentage = 0.4))))
-        assertFalse(changesCalendar(row(JournalEventType.RatingSet, JournalRatingPayload.serializer(), JournalRatingPayload(2, 4))))
+        assertTrue(changesCalendar(session, emptyMap()))
+        assertTrue(changesCalendar(row(JournalEventType.ReadThroughFinish, JournalBookPayload.serializer(), JournalBookPayload(2, "2026-11-12")), emptyMap()))
+        assertTrue(changesCalendar(row(JournalEventType.ReadThroughDelete, JournalReadThroughDeletePayload.serializer(), JournalReadThroughDeletePayload(readThroughId = 7)), emptyMap()))
+        assertTrue(changesCalendar(row(JournalEventType.ReferenceMark, JournalBookPayload.serializer(), JournalBookPayload(2)), emptyMap()))
+        assertFalse(changesCalendar(row(JournalEventType.RatingSet, JournalRatingPayload.serializer(), JournalRatingPayload(2, 4)), emptyMap()))
+    }
+
+    private fun position(file: Long, seconds: Double? = null, page: Long? = null, percentage: Double, atEnd: Boolean = false) =
+        row(JournalEventType.ReadingPosition, JournalPositionPayload.serializer(), JournalPositionPayload(file, page = page, seconds = seconds, percentage = percentage, atEnd = atEnd))
+
+    @Test
+    fun aPositionChangesTheCalendarWhereTheServerWouldCallItTheEnd() {
+        val files = mapOf(
+            10L to CalendarFile(LayerFile(1, supplement = false, duration = 120.0), finished = false),
+            20L to CalendarFile(LayerFile(2, supplement = false, duration = 600.0), finished = false),
+            30L to CalendarFile(LayerFile(3, supplement = false), finished = false),
+            40L to CalendarFile(LayerFile(4, supplement = false, pageCount = 20), finished = false),
+            50L to CalendarFile(LayerFile(5, supplement = false, duration = 60.0), finished = false),
+            60L to CalendarFile(LayerFile(6, supplement = true, duration = 600.0), finished = false),
+            70L to CalendarFile(LayerFile(7, supplement = false), finished = true),
+        )
+        fun changes(row: JournalRow) = changesCalendar(row, files)
+
+        // A source reporting the end can finish a Read-through.
+        assertTrue(changes(position(30, percentage = 0.4, atEnd = true)))
+        // The last minute of a two-minute audiobook is its end, 58% in.
+        assertTrue(changes(position(10, seconds = 70.0, percentage = 0.58)))
+        assertTrue(changes(position(10, seconds = 60.0, percentage = 0.5)))
+        assertFalse(changes(position(10, seconds = 59.5, percentage = 0.49)))
+        // And of a ten-minute one, from 9:00.
+        assertTrue(changes(position(20, seconds = 540.0, percentage = 0.9)))
+        assertFalse(changes(position(20, seconds = 539.0, percentage = 0.89)))
+        assertFalse(changes(position(20, seconds = 500.0, percentage = 0.83)))
+        // An audiobook no longer than that minute ends only when playback does.
+        assertFalse(changes(position(50, seconds = 59.0, percentage = 0.98)))
+        // A Page-based File's last page.
+        assertTrue(changes(position(40, page = 19, percentage = 0.95)))
+        assertFalse(changes(position(40, page = 18, percentage = 0.9)))
+        // An ebook's place says nothing of its end; only its reader can.
+        assertFalse(changes(position(30, percentage = 0.99)))
+        // A supplement isn't the Book.
+        assertFalse(changes(position(60, seconds = 590.0, percentage = 0.98, atEnd = true)))
+        // Any place in a Book finished with nothing underway can take back an
+        // automatic finish.
+        assertTrue(changes(position(70, percentage = 0.5)))
+        // A File the catalog doesn't have can't be told.
+        assertTrue(changes(position(99, percentage = 0.1)))
     }
 
     @Test
@@ -85,7 +123,7 @@ class ReadingCalendarRefreshStoreTest {
             """
             {"kind":"book","id":$id,"library_id":1,"book":{"id":$id,"library_id":1,"title":"Book $id","sort_title":"Book $id",
              "created_at":"2026-01-01T00:00:00Z","cover_version":"","files":[{"id":${id * 10},"file_type":"m4b","file_role":"main",
-             "size_bytes":10,"audiobook_duration_seconds":600}]}}
+             "size_bytes":10,"audiobook_duration_seconds":${if (id == 1) 120 else 600}}]}}
             """
         }
         apply(
@@ -133,6 +171,29 @@ class ReadingCalendarRefreshStoreTest {
         store.calendarRefreshed(nowSeconds() + 1)
         assertEquals(emptyList(), store.calendarCopiesToRefresh())
         assertEquals(3, store.count("calendar_cache"), "fetching again doesn't drop copies")
+    }
+
+    @Test
+    fun aPlaceInAShortAudiobooksLastMinuteMarksTheCalendarStale() = runTest {
+        val store = store()
+        store.saveCalendar(StatsHeatmapResponse(), CalendarCacheKey.Heatmap(null), start)
+        // Book 1's audiobook is two minutes long, and Book 2's ten.
+        suspend fun marks(file: Long, seconds: Double): Boolean {
+            store.calendarRefreshed(nowSeconds() + 1)
+            assertEquals(emptyList(), store.calendarCopiesToRefresh())
+            val payload = JournalPositionPayload(file, seconds = seconds, percentage = seconds / if (file == 10L) 120 else 600)
+            store.markCalendarStale(
+                listOf(JournalRow(1, "e", JournalEventType.ReadingPosition.raw, nowSeconds(), journalJson.encodeToString(JournalPositionPayload.serializer(), payload))),
+            )
+            return store.calendarCopiesToRefresh().isNotEmpty()
+        }
+        assertTrue(marks(10, 70.0), "1:10 of 2:00 is the server's end, though 58% in")
+        assertFalse(marks(20, 70.0))
+        assertTrue(marks(20, 540.0))
+
+        // Once Book 2 is finished, any place in it can take the finish back.
+        store.record(ReadingChange.Finish(2))
+        assertTrue(marks(20, 70.0))
     }
 
     @Test
