@@ -101,6 +101,9 @@ type AppDeviceOptions struct {
 	// and back in.
 	InstallationID string
 	AppVersion     string
+	// AppPlatform is AppPlatformIOS or AppPlatformAndroid, or empty when
+	// the app doesn't say.
+	AppPlatform string
 }
 
 // CreateAppDevice adds a Shisho app Device for userID, made when an
@@ -118,6 +121,7 @@ func (s *Service) CreateAppDevice(ctx context.Context, userID int, opts AppDevic
 		DeliveryRulesMode: startingRulesMode(DeviceTypeShishoApp),
 		InstallationID:    &opts.InstallationID,
 		AppVersion:        &opts.AppVersion,
+		AppPlatform:       nilIfEmpty(opts.AppPlatform),
 		CreatedAt:         now,
 		UpdatedAt:         now,
 	}
@@ -127,22 +131,39 @@ func (s *Service) CreateAppDevice(ctx context.Context, userID int, opts AppDevic
 	return device, nil
 }
 
-// RecordAppVersion stores the app version a Shisho app Device reports, when
-// it differs from the one stored. An empty version changes nothing.
-func (s *Service) RecordAppVersion(ctx context.Context, device *Device, version string) error {
-	if version == "" || (device.AppVersion != nil && *device.AppVersion == version) {
+// RecordApp stores the app version and platform a Shisho app Device
+// reports, each only when it differs from the one stored, in one write. An
+// empty value changes nothing.
+func (s *Service) RecordApp(ctx context.Context, device *Device, version, platform string) error {
+	newVersion := version != "" && (device.AppVersion == nil || *device.AppVersion != version)
+	newPlatform := platform != "" && (device.AppPlatform == nil || *device.AppPlatform != platform)
+	if !newVersion && !newPlatform {
 		return nil
 	}
-	_, err := s.db.NewUpdate().
-		Model((*Device)(nil)).
-		Set("app_version = ?", version).
-		Where("id = ?", device.ID).
-		Exec(ctx)
-	if err != nil {
+	update := s.db.NewUpdate().Model((*Device)(nil)).Where("id = ?", device.ID)
+	if newVersion {
+		update = update.Set("app_version = ?", version)
+	}
+	if newPlatform {
+		update = update.Set("app_platform = ?", platform)
+	}
+	if _, err := update.Exec(ctx); err != nil {
 		return errors.WithStack(err)
 	}
-	device.AppVersion = &version
+	if newVersion {
+		device.AppVersion = &version
+	}
+	if newPlatform {
+		device.AppPlatform = &platform
+	}
 	return nil
+}
+
+func nilIfEmpty(value string) *string {
+	if value == "" {
+		return nil
+	}
+	return &value
 }
 
 func (s *Service) selectDevices(model any) *bun.SelectQuery {

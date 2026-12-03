@@ -1,0 +1,97 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestWithConfig(t *testing.T) {
+	t.Parallel()
+	config := "hw.keyboard = yes\nhw.lcd.width=1080\n\nhw.ramSize=1536M\n"
+	assert.Equal(t, "hw.lcd.width=1080\nhw.keyboard=no\nhw.ramSize=2560\n", withConfig(config, []string{"hw.keyboard=no", "hw.ramSize=2560"}))
+}
+
+func TestEmulatorBaseNameFollowsWhatItsMadeFrom(t *testing.T) {
+	t.Parallel()
+	arm, intel := emulatorBaseName("system-images;android-36;google_apis;arm64-v8a"), emulatorBaseName("system-images;android-36;google_apis;x86_64")
+	assert.Regexp(t, `^shisho-harness-[0-9a-f]{8}$`, arm)
+	assert.NotEqual(t, arm, intel)
+}
+
+// Only the harness's own emulators are ever ended, and only by port.
+func TestEmulatorCommand(t *testing.T) {
+	t.Parallel()
+	for command, port := range map[string]string{
+		"/sdk/emulator/qemu/darwin-aarch64/qemu-system-aarch64-headless -avd shisho-harness-1a2b3c4d -port 5602 -no-window": "5602",
+		"/sdk/emulator/emulator -avd shisho-harness-1a2b3c4d -port 5600 -no-window":                                         "5600",
+		"/sdk/emulator/qemu/darwin-aarch64/qemu-system-aarch64 -avd Pixel_9 -port 5602 -no-window":                          "",
+		"/sdk/emulator/qemu/darwin-aarch64/qemu-system-aarch64 -avd shisho-proto":                                           "",
+		"vim notes-about -avd shisho-harness-1a2b3c4d -port 5600 .txt":                                                      "",
+	} {
+		match := emulatorCommandRE.FindStringSubmatch(command)
+		if port == "" {
+			assert.Empty(t, match, command)
+		} else if assert.Len(t, match, 2, command) {
+			assert.Equal(t, port, match[1])
+		}
+	}
+}
+
+func TestTailKeepsTheEnd(t *testing.T) {
+	t.Parallel()
+	var out tail
+	_, err := out.Write(make([]byte, 8192))
+	require.NoError(t, err)
+	_, err = out.Write([]byte("the end\n"))
+	require.NoError(t, err)
+	assert.Len(t, out.data, 4096)
+	assert.Contains(t, out.String(), "the end")
+}
+
+func TestBuiltAPK(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	_, _, err := builtAPK(dir)
+	require.ErrorContains(t, err, "mise android:build")
+
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "output-metadata.json"),
+		[]byte(`{"applicationId": "com.shishobooks.shisho.dev", "elements": [{"outputFile": "app-debug.apk"}]}`), 0o600))
+	path, id, err := builtAPK(dir)
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(dir, "app-debug.apk"), path)
+	assert.Equal(t, "com.shishobooks.shisho.dev", id)
+}
+
+// A flow that waits on Android is one there is, so a renamed or deleted one
+// isn't left here, and those that don't wait run.
+func TestWaitingOnAndroidNamesFlows(t *testing.T) {
+	t.Parallel()
+	all, err := topLevelFlows(flowsDir)
+	require.NoError(t, err)
+	for flow := range waitingOnAndroid {
+		assert.Contains(t, all, flow)
+	}
+	paths, held, err := selectFlows(flowsDir, flowSelection{waiting: waitingOnAndroid})
+	require.NoError(t, err)
+	assert.Empty(t, held)
+	assert.Len(t, paths, len(all)-len(waitingOnAndroid))
+	assert.Contains(t, paths, filepath.Join(flowsDir, "browse_offline.yaml"))
+}
+
+func TestSDKDir(t *testing.T) {
+	t.Parallel()
+	for properties, want := range map[string]string{
+		"# Local\nsdk.dir=/opt/android sdk\n":  "/opt/android sdk",
+		"sdk.dir = /opt/sdk":                   "/opt/sdk",
+		"sdk.dir=C\\:\\\\Users\\\\me\\\\sdk\n": `C:\Users\me\sdk`,
+		"ndk.dir=/opt/ndk\n":                   "",
+	} {
+		if got := sdkDir(properties); got != want {
+			t.Errorf("sdkDir(%q) = %q, want %q", properties, got, want)
+		}
+	}
+}

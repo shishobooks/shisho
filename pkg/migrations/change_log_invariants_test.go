@@ -254,6 +254,7 @@ var columnsNotCompared = map[string]string{
 	"devices.plugin_last_synced_at":    reasonDeviceOnlyName,
 	"devices.installation_id":          reasonDeviceOnlyName,
 	"devices.app_version":              reasonDeviceOnlyName,
+	"devices.app_platform":             reasonDeviceOnlyName,
 }
 
 const (

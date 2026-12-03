@@ -35,6 +35,7 @@ func (s *Service) BookDevices(ctx context.Context, user *models.User, book *mode
 			DeviceID:     device.ID,
 			DeviceName:   device.Name,
 			DeviceType:   device.DeviceType,
+			AppPlatform:  device.AppPlatform,
 			Deliveries:   []BookDelivery{},
 			EditionMoves: []EditionMove{},
 		}

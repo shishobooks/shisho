@@ -1,0 +1,109 @@
+package com.shishobooks.shisho.ui
+
+import androidx.annotation.DrawableRes
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.sp
+import com.shishobooks.shisho.R
+
+/**
+ * The web app's icons, Lucide, drawn the same way: a 24 point grid with a
+ * stroke of 2 that scales with the icon. Add an entry naming the Lucide
+ * icon's drawable, then run `mise android:icons`, which writes it from the
+ * web app's lucide-react. A name ending in "_fill" is the icon filled.
+ */
+enum class Lucide(@DrawableRes val drawable: Int) {
+    ArrowDown(R.drawable.lucide_arrow_down),
+    ArrowDownUp(R.drawable.lucide_arrow_down_up),
+    ArrowUp(R.drawable.lucide_arrow_up),
+    ArrowUpRight(R.drawable.lucide_arrow_up_right),
+    Book(R.drawable.lucide_book),
+    BookOpen(R.drawable.lucide_book_open),
+    BookOpenCheck(R.drawable.lucide_book_open_check),
+    Bookmark(R.drawable.lucide_bookmark),
+    Briefcase(R.drawable.lucide_briefcase),
+    Building2(R.drawable.lucide_building_2),
+    Cat(R.drawable.lucide_cat),
+    Check(R.drawable.lucide_check),
+    ChevronDown(R.drawable.lucide_chevron_down),
+    ChevronLeft(R.drawable.lucide_chevron_left),
+    ChevronRight(R.drawable.lucide_chevron_right),
+    ChevronUp(R.drawable.lucide_chevron_up),
+    ChevronsUpDown(R.drawable.lucide_chevrons_up_down),
+    CircleAlert(R.drawable.lucide_circle_alert),
+    Clock(R.drawable.lucide_clock),
+    Coffee(R.drawable.lucide_coffee),
+    Dog(R.drawable.lucide_dog),
+    File(R.drawable.lucide_file),
+    FileSearch(R.drawable.lucide_file_search),
+    FileX(R.drawable.lucide_file_x),
+    Ghost(R.drawable.lucide_ghost),
+    Globe(R.drawable.lucide_globe),
+    GraduationCap(R.drawable.lucide_graduation_cap),
+    GripVertical(R.drawable.lucide_grip_vertical),
+    Headphones(R.drawable.lucide_headphones),
+    Heart(R.drawable.lucide_heart),
+    House(R.drawable.lucide_house),
+    Languages(R.drawable.lucide_languages),
+    Layers(R.drawable.lucide_layers),
+    Leaf(R.drawable.lucide_leaf),
+    Library(R.drawable.lucide_library),
+    List(R.drawable.lucide_list),
+    ListX(R.drawable.lucide_list_x),
+    ListFilter(R.drawable.lucide_list_filter),
+    Lock(R.drawable.lucide_lock),
+    LogOut(R.drawable.lucide_log_out),
+    Moon(R.drawable.lucide_moon),
+    Mountain(R.drawable.lucide_mountain),
+    Music(R.drawable.lucide_music),
+    Palette(R.drawable.lucide_palette),
+    Pause(R.drawable.lucide_pause),
+    Pencil(R.drawable.lucide_pencil),
+    Plus(R.drawable.lucide_plus),
+    Refresh(R.drawable.lucide_refresh_cw),
+    Rocket(R.drawable.lucide_rocket),
+    Search(R.drawable.lucide_search),
+    SearchX(R.drawable.lucide_search_x),
+    Server(R.drawable.lucide_server),
+    Share(R.drawable.lucide_share),
+    Sparkles(R.drawable.lucide_sparkles),
+    Square(R.drawable.lucide_square),
+    SquareCheck(R.drawable.lucide_square_check_big),
+    Star(R.drawable.lucide_star),
+    StarFill(R.drawable.lucide_star_fill),
+    StarHalfFill(R.drawable.lucide_star_half_fill),
+    Sun(R.drawable.lucide_sun),
+    Tags(R.drawable.lucide_tags),
+    TriangleAlert(R.drawable.lucide_triangle_alert),
+    User(R.drawable.lucide_user),
+    UserX(R.drawable.lucide_user_x),
+    Users(R.drawable.lucide_users),
+    WifiOff(R.drawable.lucide_wifi_off),
+    X(R.drawable.lucide_x),
+}
+
+/**
+ * A Lucide icon, size across at the default text size, growing with the
+ * user's text size. It's decorative: the control it's in carries the label.
+ */
+@Composable
+fun Icon(icon: Lucide, size: Dp, modifier: Modifier = Modifier, tint: Color = LocalContentColor.current) {
+    val scaled = with(LocalDensity.current) { size.value.sp.toDp() }
+    FixedIcon(icon, scaled, modifier, tint)
+}
+
+/**
+ * A Lucide icon that stays its size, for one in a fixed-size frame, such as
+ * a cover's ribbon.
+ */
+@Composable
+fun FixedIcon(icon: Lucide, size: Dp, modifier: Modifier = Modifier, tint: Color = LocalContentColor.current) {
+    Icon(painterResource(icon.drawable), contentDescription = null, modifier = modifier.size(size), tint = tint)
+}

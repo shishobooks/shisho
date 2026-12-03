@@ -746,7 +746,9 @@ extension CatalogStore {
     }
 
     /// Forgets the whole catalog, keeping the journal and this device's own
-    /// places, for when the user can't read Books at all.
+    /// places, for when the user can't read Books at all. It downloads from
+    /// the start once they can: what the user recorded for Books isn't in a
+    /// Library's whole fetch.
     static func dropCatalog(in db: Database) throws {
         for table in ["books", "libraries", "series", "persons", "genres", "tags", "publishers", "synced_lists", "synced_user_books",
                       "library_access", "list_access", "books_fts", "series_fts", "persons_fts", "genres_fts", "tags_fts",
@@ -754,6 +756,10 @@ extension CatalogStore {
             try db.execute(sql: "DELETE FROM \(table)")
         }
         try rebuildLayer(db)
+        let state = try syncState(db)
+        if !state.startingOver || state.cursor != 0 {
+            try startOver(db)
+        }
     }
 
     /// Forgets a List deleted, or no longer shared with the user.

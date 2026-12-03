@@ -4,7 +4,9 @@
 The Shisho app is under development and isn't available to install yet. This page describes what the server supports for it, and grows as the app does.
 :::
 
-The Shisho app is Shisho's own app for iPhone and iPad. It keeps a copy of every library you can access on the device, so browsing works without a connection, and it syncs with your server whenever it can reach it.
+The Shisho app is Shisho's own app for iPhone, iPad, and Android 10 or newer. It keeps a copy of every library you can access on the device, so browsing works without a connection, and it syncs with your server whenever it can reach it.
+
+On Android, you can sign in, browse and search offline, and switch between accounts. It shows reading statuses, ratings, and lists without changing them, and has no **Home** or **Downloads** tab, listening, or reading; what this page says about those is for iPhone and iPad.
 
 ## Server Requirements
 
@@ -16,7 +18,7 @@ The app can't sign in to a server in [Demo Mode](./demo.md), including the publi
 
 In the app, enter the server's address and the same username and password you use on the web. The address is the one you open in a browser, such as `https://shisho.example.com`.
 
-Each sign-in adds a **Shisho app** [Device](./users-and-permissions.md#devices) to your account, named after the iPhone or iPad.
+Each sign-in adds a [Device](./users-and-permissions.md#devices) to your account, shown as **Shisho iOS app** or **Shisho Android app**. An iPhone or iPad is named after its model, and an Android phone or tablet by the name in its settings, or its make and model when it has none.
 
 A user who must change their password signs in on the web first: the app refuses the sign-in until the password is changed. The role needs Books Read.
 
@@ -54,7 +56,7 @@ Covers download as you browse. To have every cover on the device before going of
 
 ### When the Server Can't Be Reached
 
-When the phone has no network, or your server doesn't answer, as with a home server when you're away from home, a bar above the tabs says **Offline** or **Can't reach your server**. Browsing, searching, and your downloads keep working. Books with nothing downloaded look dimmed, and need a connection to open or play.
+When the phone has no network, or your server doesn't answer, as with a home server when you're away from home, a bar above the tabs says **Offline** or **Can't reach your server**. Browsing, searching, and your downloads keep working. On iPhone and iPad, books with nothing downloaded look dimmed, and need a connection to open or play.
 
 ## Your Reading Record
 
@@ -174,7 +176,7 @@ A downloaded file that's deleted from your library, or is in a library you lose 
 
 ## Diagnostics
 
-**Account > Export Diagnostics** shows the app's log of syncs, playback problems, books that wouldn't open, and downloads that failed, with the app, iOS, and server versions, and shares it as a text file. Server addresses and sign-in details are always removed. Books and files are named by id unless you turn on **Include titles**. Read it before you send it anywhere.
+**Account > Export Diagnostics** shows the app's log of syncs, playback problems, books that wouldn't open, and downloads that failed, with the app, system, and server versions, and shares it as a text file. Server addresses and sign-in details are always removed. Books and files are named by id unless you turn on **Include titles**. Read it before you send it anywhere.
 
 ## Paths the App Uses
 
@@ -189,6 +191,8 @@ The app calls these paths on your server. A reverse proxy has to pass them, as [
 The app connects over HTTPS. It also connects over plain HTTP to a server on your local network: a private IP address such as `192.168.1.20`, a Tailscale address, a `.local` or `.localhost` name, or a name without dots. Typing an address without `http://` or `https://` picks HTTP for those and HTTPS for anything else. The app refuses plain HTTP to any other address, since your password would cross the internet unencrypted. The first time it connects to the local network, iOS asks to allow it.
 
 A server with a certificate from your own certificate authority works once the authority's profile is installed on the iPhone or iPad and turned on under **Settings > General > About > Certificate Trust Settings**. The app trusts what iOS trusts.
+
+On Android, install the authority's certificate in the system settings, as a **CA certificate** under **Encryption & credentials** (where that is varies by phone).
 
 ## Troubleshooting
 
@@ -246,11 +250,11 @@ A server with a certificate from your own certificate authority works once the a
 
 **Symptom:** Signing in says it couldn't reach the server.
 
-**Likely cause:** The address is wrong, the phone isn't on the same network as a local server, or iOS was told not to allow the app on the local network.
+**Likely cause:** The address is wrong, the phone isn't on the same network as a local server, or, on an iPhone or iPad, iOS was told not to allow the app on the local network.
 
 **Verify:** Open the same address in the phone's browser.
 
-**Fix:** Correct the address, or turn on Shisho under **Settings > Privacy & Security > Local Network**.
+**Fix:** Correct the address, or turn on Shisho under iOS's **Settings > Privacy & Security > Local Network**.
 
 ### Signing In Fails Behind an Authentication Proxy
 

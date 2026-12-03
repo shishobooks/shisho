@@ -1,0 +1,412 @@
+package com.shishobooks.shisho.ui
+
+import android.content.res.Resources
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CenterAlignedTopAppBar
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.shishobooks.shisho.R
+import com.shishobooks.shisho.core.BookDetail
+import com.shishobooks.shisho.core.BookStanding
+import com.shishobooks.shisho.core.BookSummary
+import com.shishobooks.shisho.core.CoverShape
+import com.shishobooks.shisho.core.FileTypes
+import com.shishobooks.shisho.core.Format
+import com.shishobooks.shisho.core.ResourceKind
+import com.shishobooks.shisho.core.Route
+import com.shishobooks.shisho.core.TagNamespaces
+import com.shishobooks.shisho.core.book as readBook
+import com.shishobooks.shisho.core.plainText
+import com.shishobooks.shisho.core.related as readRelated
+import com.shishobooks.shisho.core.standing as readStanding
+import kotlinx.coroutines.launch
+
+/**
+ * A Book from the device's copy of the catalog: its cover, with the cover's
+ * color washed behind it, its title and authors, and its Files.
+ */
+@Composable
+fun BookScreen(id: Long, relatedTab: String?) {
+    // Read is null until it's read, and its book null when it's gone.
+    val found by observed("book", id) { Read(readBook(it, id)) }
+    val standing by observed("standing", id) { readStanding(it, id) }
+    val related by observed("related", id) { Read(readRelated(it, id)) }
+    var tab by rememberSaveable { mutableStateOf(relatedTab) }
+    val scroll = rememberScrollState()
+    var tint by remember { mutableStateOf<Color?>(null) }
+    val book = found?.value
+
+    CoverPage(book?.summary?.title.orEmpty(), scroll, tint) {
+        when {
+            book != null -> {
+                BookHero(book, standing) { tint = it }
+                Details(book, standing)
+                val near = related?.value
+                // The Books near this one, at the bottom as the web's phone
+                // layout has its Related panel.
+                if (near != null && !near.isEmpty) RelatedPanel(id, near, tab, { tab = it }, Modifier.padding(top = 32.dp))
+            }
+            found != null -> EmptyNotice(text(R.string.book_gone), Lucide.Book, Modifier.padding(top = 60.dp))
+        }
+    }
+}
+
+/** What a page read, which may be nothing, as for a Book that's gone. */
+data class Read<T>(val value: T?)
+
+/**
+ * A page led by a cover, whose color washes it from the top. Its bar is
+ * clear until the cover has scrolled away, then shows the page's title.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun CoverPage(title: String, scroll: ScrollState, tint: Color?, content: @Composable ColumnScope.() -> Unit) {
+    val model = LocalModel.current
+    val collapseAfter = with(LocalDensity.current) { 210.dp.roundToPx() }
+    val collapsed by remember { derivedStateOf { scroll.value > collapseAfter } }
+    val shown by animateFloatAsState(if (collapsed) 1f else 0f, label = "bar")
+    Box(Modifier.fillMaxSize()) {
+        // Scrolls away with the page it washes.
+        Box(Modifier.fillMaxWidth().height(640.dp).graphicsLayer { translationY = -scroll.value.toFloat() }.background(coverWash(tint)))
+        Refreshable {
+            Column(Modifier.fillMaxSize().verticalScroll(scroll), horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(
+                    Modifier
+                        .windowInsetsPadding(WindowInsets.statusBars)
+                        .widthIn(max = 680.dp)
+                        .fillMaxWidth()
+                        .padding(start = 20.dp, end = 20.dp, top = 68.dp, bottom = 40.dp),
+                    content = content,
+                )
+            }
+        }
+        CenterAlignedTopAppBar(
+            title = { Text(title, Modifier.alpha(shown).then(if (collapsed) Modifier.semantics { heading() } else Modifier.clearAndSetSemantics {}), style = Type.headline.semibold, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            navigationIcon = { BarButton(Lucide.ChevronLeft, text(R.string.back), model::back, Modifier.testTag("back")) },
+            windowInsets = topBarInsets(),
+            colors = TopAppBarDefaults.topAppBarColors(containerColor = Theme.background.copy(alpha = shown), scrolledContainerColor = Theme.background.copy(alpha = shown)),
+        )
+    }
+}
+
+/** A large cover over a page's title, which washes the page with its color. */
+@Composable
+fun HeroCover(book: BookSummary, width: Dp, shape: Float, modifier: Modifier = Modifier, file: CoverFile? = null, onTint: (Color) -> Unit) {
+    val scope = rememberCoroutineScope()
+    Cover(book, width, modifier, file, shape, large = true) { image: ImageBitmap -> scope.launch { onTint(averageColor(image)) } }
+}
+
+@Composable
+private fun BookHero(book: BookDetail, standing: BookStanding?, onTint: (Color) -> Unit) {
+    val model = LocalModel.current
+    val resources = resources()
+    val summary = book.summary
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box {
+            val shape = CoverShape.own(summary.coverAspectRatio, book.files.filter { it.fileRole != "supplement" }.map { CoverShape.Source(it.fileType, it.coverVersion.isNotEmpty()) })
+            HeroCover(summary, if (Theme.tablet) 260.dp else 200.dp, shape, onTint = onTint)
+            standing?.status?.let { ReadingStatusRibbon(it, summary.progress, Modifier.padding(start = 10.dp), 1.25f) }
+        }
+        book.series.firstOrNull()?.let { series ->
+            val range = series.number?.let { Format.seriesRange(it, series.numberEnd) }
+            val spoken = listOfNotNull(range?.let { spokenNumber(it, resources) }, series.name).joinToString(", ")
+            Row(
+                Modifier
+                    .padding(top = 11.dp)
+                    .testTag("book.detail.series")
+                    .pressable { model.push(Route.Resource(ResourceKind.Series, series.seriesId, series.name)) }
+                    .semantics { contentDescription = spoken }
+                    .heightIn(min = 48.dp)
+                    .padding(horizontal = 8.dp),
+                Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
+            ) {
+                if (range != null) SeriesNumberBadge(range)
+                Text(series.name, style = Type.callout.semibold, textAlign = TextAlign.Center)
+            }
+        }
+        Text(
+            summary.title, Modifier.padding(top = if (book.series.isEmpty()) 20.dp else 6.dp).testTag("book.detail.title").semantics { heading() },
+            style = Type.geist(30.sp).bold.copy(letterSpacing = (-0.4).sp, lineHeight = 36.sp), textAlign = TextAlign.Center,
+        )
+        book.subtitle?.takeIf(String::isNotEmpty)?.let {
+            Text(it, Modifier.padding(top = 6.dp), Theme.mutedForeground, style = Type.callout, textAlign = TextAlign.Center)
+        }
+        if (book.authors.isNotEmpty()) {
+            val by = text(R.string.by_links)
+            Text(
+                linkedText {
+                    muted(by)
+                    byline(book.authors, resources)
+                },
+                Modifier.padding(top = 10.dp).testTag("book.detail.authors"), style = Type.callout, textAlign = TextAlign.Center,
+            )
+        }
+    }
+}
+
+/** Each creator once, with their roles, linked to their page, as the web's byline writes them. */
+private fun LinkedText.byline(authors: List<BookDetail.Author>, resources: Resources) {
+    authors.groupBy { it.personId }.values.forEachIndexed { index, credits ->
+        if (index > 0) muted(", ")
+        val person = credits.first()
+        link(person.name, Route.Resource(ResourceKind.Person, person.personId, person.name))
+        val roles = credits.mapNotNull { it.role }.distinct().map(resources::roleName)
+        if (roles.isNotEmpty()) muted(" (${roles.joinToString(", ")})")
+    }
+}
+
+@Composable
+private fun Details(book: BookDetail, standing: BookStanding?) {
+    Column(Modifier.padding(top = 24.dp), Arrangement.spacedBy(14.dp)) {
+        // The user's own Reading Status and Rating, which show here; they're
+        // changed on the web.
+        standing?.status?.let { status ->
+            InfoRow(text(R.string.label_status)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(statusIcon(status), 16.dp, tint = statusColor(status))
+                    Text(resources().statusName(status), style = Type.subheadline.medium)
+                }
+            }
+        }
+        standing?.rating?.let { InfoRow(text(R.string.your_rating)) { Stars(it) } }
+        if (book.series.isNotEmpty()) {
+            val resources = resources()
+            InfoRow(text(R.string.label_series)) {
+                Text(
+                    linkedText { links(book.series.map { Route.Resource(ResourceKind.Series, it.seriesId, it.name) to seriesLine(it, resources) }) },
+                    Modifier.testTag("book.detail.series.link"), style = Type.subheadline,
+                )
+            }
+        }
+        if (book.genres.isNotEmpty()) {
+            InfoRow(text(R.string.label_genres), chips = true) {
+                LinkChips(book.genres.map { Route.Resource(ResourceKind.Genre, it.id, it.name) to it.name }, "book.detail.genre")
+            }
+        }
+        // Plain tags under Tags, then a row for each tag namespace, in the
+        // Library's order, as the web's Book page lists them.
+        TagNamespaces.group(book.tags, { it.name }, book.tagNamespaces).forEach { row ->
+            InfoRow(row.namespace ?: text(R.string.label_tags), chips = true) {
+                LinkChips(row.tags.map { (tag, name) -> Route.Resource(ResourceKind.Tag, tag.id, tag.name) to name }, "book.detail.tag")
+            }
+        }
+        book.publishedYear?.let { InfoRow(text(R.string.label_published)) { Text(it, style = Type.subheadline) } }
+    }
+    book.description?.takeIf(String::isNotEmpty)?.let { description ->
+        ExpandableText(
+            remember(description) { plainText(description) }, "book.detail.description", Modifier.padding(top = 22.dp),
+            style = Type.subheadline.copy(color = Theme.foreground.copy(alpha = 0.85f), lineHeight = 22.sp),
+        )
+    }
+    if (book.files.isNotEmpty()) {
+        Text(
+            countOf(R.plurals.files, book.files.size), Modifier.padding(top = 32.dp, bottom = 10.dp).semantics { heading() },
+            Theme.mutedForeground, style = Type.subheadline,
+        )
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) { book.files.forEach { FileCard(it, book.summary) } }
+    }
+}
+
+@Composable
+private fun InfoRow(label: String, chips: Boolean = false, value: @Composable () -> Unit) {
+    // Beside chips, the label lines up with the first row's text.
+    LabeledRow(label, 96.dp, Modifier.then(if (chips) Modifier else Modifier.semantics(mergeDescendants = true) {}), value)
+}
+
+private fun seriesLine(series: BookDetail.Series, resources: Resources): String =
+    series.number?.let { resources.getString(R.string.series_numbered, series.name, Format.seriesRange(it, series.numberEnd)) } ?: series.name
+
+/** A Rating as the web's five stars, filled to the half, and its number. */
+@Composable
+private fun Stars(units: Int) {
+    val spoken = text(R.string.rating_value, Format.rating(units))
+    Row(Modifier.clearAndSetSemantics { contentDescription = spoken }, Arrangement.spacedBy(2.dp), Alignment.CenterVertically) {
+        for (star in 1..5) {
+            val left = units - (star - 1) * 4
+            Icon(
+                when {
+                    left >= 4 -> Lucide.StarFill
+                    left >= 2 -> Lucide.StarHalfFill
+                    else -> Lucide.Star
+                },
+                17.dp, tint = if (left >= 2) Theme.rating else Theme.mutedForeground.copy(alpha = 0.5f),
+            )
+        }
+        Text(Format.rating(units), Modifier.padding(start = 6.dp), Theme.mutedForeground, style = Type.footnote.tabular)
+    }
+}
+
+/**
+ * Links that wrap onto as many lines as they need, each opening its page. A
+ * long run collapses, as on the web: sources like MangaUpdates attach dozens
+ * of tags. One a couple past the limit shows whole, so the button never
+ * hides just one or two.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LinkChips(items: List<Pair<Route, String>>, tag: String) {
+    val model = LocalModel.current
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val collapsible = items.size > CHIPS + 2
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+        (if (collapsible && !expanded) items.take(CHIPS) else items).forEach { (route, name) ->
+            CountBadge(name, Modifier.testTag(tag).pressable(shape = RoundedCornerShape(6.dp)) { model.push(route) })
+        }
+        if (collapsible) {
+            Text(
+                if (expanded) text(R.string.show_less) else text(R.string.more_count, items.size - CHIPS),
+                Modifier.testTag("$tag.more").clickable(role = Role.Button) { expanded = !expanded }.padding(4.dp),
+                Theme.primary, style = Type.footnote.medium,
+            )
+        }
+    }
+}
+
+private const val CHIPS = 12
+
+/**
+ * One of a Book's Files, as the web app's file row shows it: its cover,
+ * name, format, a quiet line of facts, its narrators, and how far through it
+ * the user is. Tapping it opens the File's own page.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun FileCard(file: BookDetail.File, book: BookSummary) {
+    val model = LocalModel.current
+    Card(
+        Modifier.testTag("file.open.${file.id}").fillMaxWidth(),
+        onClick = { model.push(Route.File(book.id, file.id)) },
+    ) {
+        Row(Modifier.padding(12.dp), Arrangement.spacedBy(12.dp)) {
+            FileCover(file.id, file.fileType, file.coverVersion, book)
+            Column(Modifier.weight(1f).heightIn(min = COVER_SLOT), Arrangement.spacedBy(5.dp, Alignment.CenterVertically)) {
+                // Each File by its own label, as the web app's file list
+                // does; the Book's title would name every File the same.
+                Text(file.label, style = Type.subheadline.semibold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (!FileTypes.isKnown(file.fileType)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Lucide.CircleAlert, 14.dp, tint = Theme.mutedForeground)
+                        Text(text(R.string.not_supported), color = Theme.mutedForeground, style = Type.footnote)
+                    }
+                } else {
+                    Facts(file, fileFacts(file))
+                    Narrators(file, Modifier.testTag("book.detail.narrator"), Type.footnote)
+                    file.progress?.let { FileProgressLine(file, it, Modifier.padding(top = 3.dp)) }
+                }
+            }
+        }
+    }
+}
+
+/** Who narrates the File, each linked to their page. */
+@Composable
+fun Narrators(file: BookDetail.File, modifier: Modifier, style: TextStyle, align: TextAlign? = null) {
+    if (file.narrators.isEmpty()) return
+    val narratedBy = text(R.string.narrated_by)
+    Text(
+        linkedText {
+            muted(narratedBy)
+            links(file.narrators.map { Route.Resource(ResourceKind.Person, it.personId, it.name) to it.name })
+        },
+        modifier, style = style, textAlign = align,
+    )
+}
+
+/** A File's format beside its facts, or over them at large text sizes, so they keep the row's width. */
+@Composable
+fun Facts(file: BookDetail.File, facts: String) {
+    if (Theme.largeText) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            FileTypeChip(file.fileType, outlined = true)
+            Text(facts, color = Theme.mutedForeground, style = Type.footnote.tabular)
+        }
+    } else {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            FileTypeChip(file.fileType, outlined = true)
+            Text(facts, Modifier.weight(1f, fill = false), Theme.mutedForeground, style = Type.footnote.tabular)
+        }
+    }
+}
+
+/**
+ * A File's cover in a square slot, as on the web, so a tall ebook cover
+ * doesn't make its row taller than an audiobook's.
+ */
+@Composable
+fun FileCover(id: Long, fileType: String, coverVersion: String, book: BookSummary) {
+    Box(Modifier.width(COVER_SLOT), Alignment.TopCenter) {
+        Cover(book, if (FileTypes.isAudiobook(fileType)) COVER_SLOT else COVER_SLOT * 2 / 3, file = CoverFile(id, fileType, coverVersion))
+    }
+}
+
+private val COVER_SLOT = 52.dp
+
+/**
+ * The facts the web's row shows under a File's name: length, pages or words,
+ * an audiobook's bitrate, year, and size, and whether it's a supplement.
+ */
+@Composable
+private fun fileFacts(file: BookDetail.File): String {
+    val resources = resources()
+    return listOfNotNull(
+        file.durationSeconds?.takeIf { it > 0 }?.let(Format::duration),
+        file.pageCount?.takeIf { it > 0 }?.let(resources::pages),
+        file.wordCount?.takeIf { it > 0 }?.let(resources::words),
+        file.bitrate?.takeIf { it > 0 }?.let(Format::bitrate),
+        file.releaseDate?.let(Format::year),
+        fileSize(file.sizeBytes),
+        if (file.fileRole == "supplement") text(R.string.supplement) else null,
+    ).joinToString(" · ")
+}

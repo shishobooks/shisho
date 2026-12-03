@@ -153,6 +153,7 @@ type call struct {
 	credential string
 	protocol   string
 	version    string
+	platform   string
 	instance   string
 }
 
@@ -175,6 +176,9 @@ func (f *fixture) do(r call) *httptest.ResponseRecorder {
 	}
 	if r.version != "" {
 		req.Header.Set(HeaderAppVersion, r.version)
+	}
+	if r.platform != "" {
+		req.Header.Set(HeaderAppPlatform, r.platform)
 	}
 	if r.credential != "" {
 		req.Header.Set(echo.HeaderAuthorization, "Bearer "+r.credential)
@@ -274,6 +278,45 @@ func TestSignIn_CreatesAnAppDevice(t *testing.T) {
 	device, err = f.h.devices.Retrieve(f.ctx, userID, resp.DeviceID)
 	require.NoError(t, err)
 	assert.Equal(t, "1.1.0 (2)", *device.AppVersion)
+}
+
+// The Device list names the app's platform, from what each request says.
+// An app from before the header leaves it unknown, and a value the server
+// doesn't know changes nothing.
+func TestSignIn_RecordsTheAppsPlatform(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	userID := f.addUser()
+
+	rec := f.do(call{method: http.MethodPost, path: "/mobile/sign-in", body: signInBody("reader", testPassword), platform: "android"})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var resp SignInResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	device, err := f.h.devices.Retrieve(f.ctx, userID, resp.DeviceID)
+	require.NoError(t, err)
+	require.NotNil(t, device.AppPlatform)
+	assert.Equal(t, devices.AppPlatformAndroid, *device.AppPlatform)
+
+	rec = f.do(call{path: "/mobile/changes?cursor=0", credential: resp.Credential, platform: "windows"})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	device, err = f.h.devices.Retrieve(f.ctx, userID, resp.DeviceID)
+	require.NoError(t, err)
+	assert.Equal(t, devices.AppPlatformAndroid, *device.AppPlatform)
+
+	// An app that signed in before the header names its platform on its
+	// next sync.
+	rec = f.do(call{method: http.MethodPost, path: "/mobile/sign-in", body: signInBody("reader", testPassword)})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	device, err = f.h.devices.Retrieve(f.ctx, userID, resp.DeviceID)
+	require.NoError(t, err)
+	assert.Nil(t, device.AppPlatform)
+	rec = f.do(call{path: "/mobile/changes?cursor=0", credential: resp.Credential, platform: "ios"})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	device, err = f.h.devices.Retrieve(f.ctx, userID, resp.DeviceID)
+	require.NoError(t, err)
+	require.NotNil(t, device.AppPlatform)
+	assert.Equal(t, devices.AppPlatformIOS, *device.AppPlatform)
 }
 
 func TestSignIn_WrongPasswordIsRefused(t *testing.T) {

@@ -1,11 +1,11 @@
 /// The order of a Library's Books from the user's saved sort for it, made of
 /// the same expressions the server sorts with (`pkg/sortspec/sql.go`), so a
-/// Library reads the same on the web and on the device. Change both together.
+/// Library reads the same on the web and on the device. Change them together,
+/// with the Android app's (`LibrarySort.kt`).
 ///
 /// Levels on the reader's own reading data read the device's copy of it.
-/// Last read isn't in the copy yet, so it's skipped, as are fields this
-/// version doesn't know. With no level left, it's the web app's default:
-/// newest first.
+/// Fields this version doesn't know are skipped. With no level left, it's the
+/// web app's default: newest first.
 enum LibrarySort {
     /// An ORDER BY for `books b` in the device's copy, ending with the
     /// Book's id so ties always come out the same.

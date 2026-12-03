@@ -1,5 +1,7 @@
 import { DOCS_URL } from "@/constants/docs";
 import {
+  AppPlatformAndroid,
+  AppPlatformIOS,
   ConnectionEReaderBrowser,
   ConnectionKoboSync,
   ConnectionKOReaderPlugin,
@@ -14,6 +16,7 @@ import {
   DeviceTypeShishoApp,
   ScopeLibrary,
   ScopeList,
+  type AppPlatform,
   type Connection,
   type DeviceResponse,
   type DeviceType,
@@ -28,6 +31,23 @@ export const DEVICE_TYPE_LABELS: Record<DeviceType, string> = {
   [DeviceTypeBrowser]: "Browser",
   [DeviceTypeShishoApp]: "Shisho app",
 };
+
+const APP_PLATFORM_LABELS: Record<AppPlatform, string> = {
+  [AppPlatformIOS]: "Shisho iOS app",
+  [AppPlatformAndroid]: "Shisho Android app",
+};
+
+/**
+ * The name of one Device's type, which for a Shisho app Device names its
+ * platform once the app has reported it.
+ */
+export const deviceTypeLabel = (
+  device: Pick<DeviceResponse, "device_type" | "app_platform">,
+) =>
+  (isShishoApp(device) &&
+    device.app_platform &&
+    APP_PLATFORM_LABELS[device.app_platform]) ||
+  DEVICE_TYPE_LABELS[device.device_type];
 
 /**
  * Whether device is a Shisho app installation. The app made it by signing

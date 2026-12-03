@@ -5,10 +5,6 @@
 // shapes filled, as the web fills a rated star. Each is a template image
 // under Lucide/, drawn on Lucide's 24 point grid with a stroke of 2.
 //
-// It reads lucide-react's built modules (dist/esm/icons/<name>.mjs and their
-// __iconData export), so a lucide-react upgrade that changes that layout
-// fails here rather than drawing nothing.
-//
 // `mise ios:icons` writes them; commit what it writes. `--check` (run by
 // `mise lint:icons`) writes nothing and fails when the catalog differs from
 // what lucide-react draws now, as after a lucide-react bump, or when the
@@ -18,19 +14,12 @@ import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { iconData } from "../../scripts/lucide.mjs";
+
 const check = process.argv.includes("--check");
 const here = dirname(fileURLToPath(import.meta.url));
-const root = join(here, "..", "..", "..");
 const app = join(here, "..", "Shisho");
 const catalog = join(app, "Resources", "Assets.xcassets", "Lucide");
-const iconsDir = join(
-  root,
-  "node_modules",
-  "lucide-react",
-  "dist",
-  "esm",
-  "icons",
-);
 
 // The `Lucide` enum's raw values: a case's own name, or its explicit value.
 const iconNames = async () => {
@@ -70,20 +59,6 @@ const element = ([tag, attrs]) => {
     .map(([name, value]) => `${name}="${escape(value)}"`)
     .join(" ");
   return `<${tag} ${fields}/>`;
-};
-
-// An icon's drawing. A renamed icon's module only re-exports the new name's,
-// so it's followed there.
-const iconData = async (name) => {
-  const file = join(iconsDir, `${name}.mjs`);
-  const alias = /export \{ default \} from '\.\/(.+)\.mjs'/.exec(
-    await readFile(file, "utf8"),
-  );
-  if (alias) return iconData(alias[1]);
-  const data = (await import(file)).__iconData;
-  if (!data?.node)
-    throw new Error(`lucide-react's ${name}.mjs has no __iconData`);
-  return data;
 };
 
 const json = (value) => JSON.stringify(value, null, 2) + "\n";

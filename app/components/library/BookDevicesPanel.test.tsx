@@ -60,6 +60,22 @@ describe("BookDevicesPanel", () => {
   beforeEach(() => setAuth({ permissions: ["books:read"] }));
   afterEach(() => vi.restoreAllMocks());
 
+  it("names a Shisho app Device's platform", async () => {
+    renderPanel([
+      line({
+        device_id: "app",
+        device_name: "Galaxy S23+",
+        device_type: "shisho_app",
+        app_platform: "android",
+      }),
+    ]);
+
+    expect(await row("Galaxy S23+")).toBeDefined();
+    expect(
+      (await row("Galaxy S23+")).getByText("Shisho Android app"),
+    ).toBeInTheDocument();
+  });
+
   it("lists each Device with what it gets, and why it gets nothing", async () => {
     renderPanel([
       line({

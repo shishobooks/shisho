@@ -1,0 +1,204 @@
+package com.shishobooks.shisho.ui
+
+import android.content.res.Resources
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridScope
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.text.InlineTextContent
+import androidx.compose.foundation.text.appendInlineContent
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.Placeholder
+import androidx.compose.ui.text.PlaceholderVerticalAlign
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.shishobooks.shisho.R
+import com.shishobooks.shisho.core.AppTab
+import com.shishobooks.shisho.core.BookSummary
+import com.shishobooks.shisho.core.Format
+import com.shishobooks.shisho.core.GridLayout
+import com.shishobooks.shisho.core.Route
+import kotlinx.coroutines.launch
+
+val PageMargin = GridLayout.MARGIN.dp
+
+/** Pulls down to sync. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun Refreshable(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    val model = LocalModel.current
+    val scope = rememberCoroutineScope()
+    var refreshing by remember { mutableStateOf(false) }
+    val state = rememberPullToRefreshState()
+    PullToRefreshBox(
+        refreshing,
+        onRefresh = {
+            refreshing = true
+            scope.launch {
+                try {
+                    model.refresh()
+                } finally {
+                    refreshing = false
+                }
+            }
+        },
+        modifier.fillMaxSize(), state,
+        indicator = {
+            PullToRefreshDefaults.Indicator(state, refreshing, Modifier.align(Alignment.TopCenter), containerColor = Theme.card, color = Theme.primary)
+        },
+    ) { content() }
+}
+
+/** Scrolls to the top when the tab showing is tapped again. */
+@Composable
+fun ScrollToTop(tab: AppTab, state: LazyGridState) {
+    val asked = LocalModel.current.scrollToTop[tab] ?: 0
+    val seen = remember { asked }
+    LaunchedEffect(asked) { if (asked != seen) state.animateScrollToItem(0) }
+}
+
+/**
+ * A scrolling page of Books: as many columns as fit, with headings across
+ * them.
+ */
+@Composable
+fun CoverGrid(
+    modifier: Modifier = Modifier, state: LazyGridState = rememberLazyGridState(),
+    content: LazyGridScope.(GridLayout) -> Unit,
+) {
+    BoxWithConstraints(modifier) {
+        val layout = GridLayout.of(maxWidth.value, Theme.tablet, Theme.largeText)
+        LazyVerticalGrid(
+            GridCells.Fixed(layout.columns), Modifier.fillMaxSize(), state,
+            contentPadding = PaddingValues(start = PageMargin, end = PageMargin, bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(22.dp),
+            horizontalArrangement = Arrangement.spacedBy(GridLayout.SPACING.dp),
+        ) { content(layout) }
+    }
+}
+
+/** Something across every column of a [CoverGrid]. */
+fun LazyGridScope.wide(key: Any, content: @Composable () -> Unit) {
+    item(key = key, span = { GridItemSpan(maxLineSpan) }, contentType = "wide") { content() }
+}
+
+/** Books in a [CoverGrid], each opening its Book. numbers are Series Numbers to show inline with titles. */
+fun LazyGridScope.books(books: List<BookSummary>, layout: GridLayout, numbers: Map<Long, String> = emptyMap(), prefix: String = "book") {
+    items(books, key = { "$prefix.${it.id}" }, contentType = { "book" }) { book ->
+        val model = LocalModel.current
+        BookCell(book, layout.cellWidth.dp, numbers[book.id]) { model.push(Route.Book(book.id)) }
+    }
+}
+
+/**
+ * A Book on its cover: the user's Reading Status as a ribbon from the
+ * cover's top, their Rating on its corner, and how far through a Book being
+ * read is, as the web gallery shows them.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun BookCell(book: BookSummary, width: Dp, seriesNumber: String?, open: () -> Unit) {
+    val spoken = spokenBook(book, seriesNumber)
+    Column(
+        Modifier.testTag("book.cell").pressable(scale = 0.96f, onClick = open).semantics { contentDescription = spoken },
+        Arrangement.spacedBy(6.dp),
+    ) {
+        Box(Modifier.padding(bottom = if (book.progress == null) 4.dp else 0.dp)) {
+            Cover(book, width)
+            book.status?.let { ReadingStatusRibbon(it, book.progress, Modifier.padding(start = 6.dp)) }
+            book.rating?.let { CoverRatingBadge(it, Modifier.align(Alignment.BottomStart).padding(4.dp)) }
+        }
+        book.progress?.let { ProgressBar(it.toFloat(), Modifier.padding(vertical = 2.dp).clearAndSetSemantics {}) }
+        // Larger text fits fewer words on a line, so it gets more lines.
+        BookTitle(book.title, seriesNumber, if (Theme.largeText) 5 else 2)
+        if (book.authors.isNotEmpty()) OneLine(book.authors, color = Theme.mutedForeground, style = Type.footnote)
+        if (book.fileTypes.isNotEmpty()) {
+            FlowRow(Modifier.padding(top = 2.dp).clearAndSetSemantics {}, Arrangement.spacedBy(4.dp), maxLines = 1) {
+                book.fileTypes.take(3).forEach { FileTypeChip(it) }
+            }
+        }
+    }
+}
+
+/**
+ * The title, after its Series Number's badge on a Series' page, in the text,
+ * so the title wraps under it rather than beside it.
+ */
+@Composable
+private fun BookTitle(title: String, seriesNumber: String?, maxLines: Int) {
+    val style = Type.subheadline.semibold
+    val modifier = Modifier.testTag("book.title")
+    if (seriesNumber == null) {
+        Text(title, modifier, style = style, maxLines = maxLines, overflow = TextOverflow.Ellipsis)
+        return
+    }
+    val measurer = rememberTextMeasurer()
+    val badge = with(LocalDensity.current) {
+        val size = measurer.measure(seriesNumber, Type.caption.bold.tabular, maxLines = 1).size
+        Placeholder(maxOf(18.dp, size.width.toDp() + 10.dp).toSp(), maxOf(18.dp, size.height.toDp() + 2.dp).toSp(), PlaceholderVerticalAlign.Center)
+    }
+    val text = buildAnnotatedString {
+        appendInlineContent("number", seriesNumber)
+        append(" ")
+        append(title)
+    }
+    Text(
+        text, modifier, style = style, maxLines = maxLines, overflow = TextOverflow.Ellipsis,
+        inlineContent = mapOf("number" to InlineTextContent(badge) { SeriesNumberBadge(seriesNumber) }),
+    )
+}
+
+/** What TalkBack says of a Book in a grid. */
+@Composable
+private fun spokenBook(book: BookSummary, seriesNumber: String?): String {
+    val resources = resources()
+    return remember(book, seriesNumber, resources) {
+        listOfNotNull(
+            seriesNumber?.let { spokenNumber(it, resources) },
+            book.title,
+            book.authors.takeIf(String::isNotEmpty)?.let { resources.getString(R.string.by, it) },
+            book.status?.let(resources::statusName),
+            book.progress?.takeIf { book.status == "currently_reading" }?.let { resources.getString(R.string.through, Format.percent(it)) },
+            book.rating?.let { resources.getString(R.string.rated, Format.rating(it)) },
+        ).joinToString(", ")
+    }
+}
+
+/** A Series Number as TalkBack says it: "Number 3", or "Numbers 1 to 6". */
+fun spokenNumber(range: String, resources: Resources): String {
+    val (from, to) = range.split("-").let { it.first() to it.getOrNull(1) }
+    return if (to == null) resources.getString(R.string.number_label, from) else resources.getString(R.string.numbers_label, from, to)
+}

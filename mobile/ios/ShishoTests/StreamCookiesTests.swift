@@ -50,6 +50,7 @@ final class StreamCookiesTests: XCTestCase {
             XCTAssertEqual(cookies[field.cookie], field.cookieValue, field.cookie)
         }
         XCTAssertEqual(cookies["shisho_app_instance"], "instance-1", "the instance reaches the stream too")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "X-Shisho-App-Platform"), "ios")
         XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer secret-credential")
         XCTAssertEqual(cookies["shisho_app_credential"], "secret-credential")
     }

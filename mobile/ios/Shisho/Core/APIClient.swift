@@ -382,6 +382,9 @@ final class APIClient: Sendable {
             // For the server's access log.
             IdentityField(header: "X-Shisho-App-Version", headerValue: Installation.appVersion,
                           cookie: "shisho_app_version", cookieValue: Installation.appVersion),
+            // For the Device list, which names the app's platform.
+            IdentityField(header: "X-Shisho-App-Platform", headerValue: Installation.platform,
+                          cookie: "shisho_app_platform", cookieValue: Installation.platform),
         ]
         if let credential {
             fields.append(IdentityField(header: "Authorization", headerValue: "Bearer \(credential)",

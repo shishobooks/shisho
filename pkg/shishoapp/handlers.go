@@ -108,9 +108,9 @@ func (h *handler) requireProtocol(next echo.HandlerFunc) echo.HandlerFunc {
 	}
 }
 
-// recordAppVersion stores the app version a signed-in request reports on
-// its Device, so the Device list shows the version in use.
-func (h *handler) recordAppVersion(next echo.HandlerFunc) echo.HandlerFunc {
+// recordApp stores the app version and platform a signed-in request
+// reports on its Device, so the Device list shows what's in use.
+func (h *handler) recordApp(next echo.HandlerFunc) echo.HandlerFunc {
 	return func(c echo.Context) error {
 		device, err := devices.RequireDevice(c)
 		if err != nil {
@@ -120,10 +120,21 @@ func (h *handler) recordAppVersion(next echo.HandlerFunc) echo.HandlerFunc {
 		if runes := []rune(version); len(runes) > 64 {
 			version = string(runes[:64])
 		}
-		if err := h.devices.RecordAppVersion(c.Request().Context(), device, version); err != nil {
+		if err := h.devices.RecordApp(c.Request().Context(), device, version, requestPlatform(c)); err != nil {
 			return err
 		}
 		return next(c)
+	}
+}
+
+// requestPlatform is the platform a request's app names, or empty when it
+// names none the server knows.
+func requestPlatform(c echo.Context) string {
+	switch platform := strings.ToLower(strings.TrimSpace(c.Request().Header.Get(HeaderAppPlatform))); platform {
+	case devices.AppPlatformIOS, devices.AppPlatformAndroid:
+		return platform
+	default:
+		return ""
 	}
 }
 
@@ -162,6 +173,7 @@ func (h *handler) signIn(c echo.Context) error {
 		Name:           payload.DeviceName,
 		InstallationID: payload.InstallationID,
 		AppVersion:     payload.AppVersion,
+		AppPlatform:    requestPlatform(c),
 	})
 	if err != nil {
 		return err

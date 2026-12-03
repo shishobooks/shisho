@@ -86,6 +86,7 @@ import {
   connectChoiceFor,
   CONNECTION_LABELS,
   DEVICE_TYPE_LABELS,
+  deviceTypeLabel,
   isShishoApp,
 } from "@/utils/devices";
 import { formatDateTime } from "@/utils/format";
@@ -654,9 +655,7 @@ const DeviceDetail = () => {
               <h1 className="break-words text-2xl font-semibold">
                 {device.name}
               </h1>
-              <Badge variant="secondary">
-                {DEVICE_TYPE_LABELS[device.device_type]}
-              </Badge>
+              <Badge variant="secondary">{deviceTypeLabel(device)}</Badge>
             </div>
             <p className="mt-1 text-sm text-muted-foreground">
               Added {formatDateTime(device.created_at)}

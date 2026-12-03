@@ -1,18 +1,21 @@
-// The Shisho app for Android (ADR 0021). For now it holds only the API
-// types generated from the Go structs and their decode tests; the app
-// module joins it with the Android app.
+// The Shisho app for Android (ADR 0021): the API types generated from the Go
+// structs (:api), everything that doesn't need Android (:core), and the app
+// itself (:app).
 pluginManagement {
     repositories {
-        gradlePluginPortal()
+        google()
         mavenCentral()
+        gradlePluginPortal()
     }
 }
 
 dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
+        google()
         mavenCentral()
     }
 }
 
 rootProject.name = "shisho"
-include(":api")
+include(":api", ":core", ":app")

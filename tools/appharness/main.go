@@ -3,6 +3,8 @@
 // Shisho server seeded with small fixtures made for the run.
 //
 //	go run ./tools/appharness ios [-app Shisho.app] [-flows dir] [-keep] [-server checkout|release] [-shard i/n | -parallel 2]
+//	go run ./tools/appharness android [-apks folder] [-flows dir] [-keep]
+//	go run ./tools/appharness emulator [-image]
 //	go run ./tools/appharness signoff [-keep] [-parallel n]
 //	go run ./tools/appharness rerun-ci-ok SHA
 //	go run ./tools/appharness serve
@@ -16,9 +18,11 @@
 // files afterwards; `-parallel` splits the flows into shards run at once,
 // each with its own simulator and server (parallel.go), and `-server
 // release` runs the release check against a server built from the newest
-// release instead of this checkout (release.go). `serve` runs the same
-// seeded server until interrupted, for QA without touching real data
-// (`mise start:qa`).
+// release instead of this checkout (release.go). `android` runs the flows
+// the Android app can run so far on an emulator of its own, started
+// read-only from a base image worktrees share (emulator.go), which
+// `emulator` makes. `serve` runs the same seeded server until interrupted,
+// for QA without touching real data (`mise start:qa`).
 // `simulator` runs a command against the worktree's simulator for tests,
 // its UDID in SIMULATOR_UDID. Each worktree's simulators are its own,
 // cloned from a base once and kept booted between runs (worktreesim.go),
@@ -28,11 +32,12 @@
 // commit status this repository's pull requests merge on (signoff.go), and
 // `rerun-ci-ok` reruns a CI OK that gave up waiting for it, for
 // ios-on-github.yml. `fixtures -key` prints the cache's key, and `cleanup`
-// deletes the worktree's simulators (`mise cleanup`). `ios`, `serve`, and
-// `cleanup` remove the temp folders of runs that were killed outright
-// (rundir.go).
-// Use the mise tasks (`mise ios:harness`, `mise ios:test`), which build what
-// these need first.
+// deletes the worktree's simulators (`mise cleanup`). `ios`, `android`,
+// `serve`, and `cleanup` remove the temp folders of runs that were killed
+// outright (rundir.go), and `android`, `emulator`, and `cleanup` end their
+// emulators.
+// Use the mise tasks (`mise ios:harness`, `mise ios:test`,
+// `mise android:harness`), which build what these need first.
 package main
 
 import (
@@ -55,6 +60,17 @@ func main() {
 	switch os.Args[1] {
 	case "ios":
 		err = runIOS(ctx, os.Args[2:])
+	case "android":
+		err = runAndroid(ctx, os.Args[2:])
+	case "emulator":
+		// Makes the base emulator ahead of a run, so its first boot can happen
+		// while the app builds (`mise android:emulator`). With -image, names
+		// the SDK package it's made from, for CI to install.
+		if len(os.Args) == 3 && os.Args[2] == "-image" {
+			fmt.Println(emulatorImage())
+			break
+		}
+		_, err = baseEmulator(ctx)
 	case "signoff":
 		err = runSignoff(ctx, os.Args[2:])
 	case "rerun-ci-ok":
@@ -108,7 +124,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: appharness ios [flags] | signoff [flags] | rerun-ci-ok SHA | serve | base | fixtures DIR | fixtures -key | cleanup | simulator [-app Shisho.app] -- COMMAND...")
+	fmt.Fprintln(os.Stderr, "usage: appharness ios [flags] | android [flags] | emulator [-image] | signoff [flags] | rerun-ci-ok SHA | serve | base | fixtures DIR | fixtures -key | cleanup | simulator [-app Shisho.app] -- COMMAND...")
 	flag.PrintDefaults()
 	os.Exit(2)
 }

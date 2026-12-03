@@ -1,0 +1,12 @@
+<!-- Trusts the device's own certificates and the ones its user installed, as
+     for a home server's own certificate authority. Plain HTTP is allowed here
+     because Android can't limit it to the local network by address; the app's
+     HTTP layer does (ServerAddress.isLocal). -->
+<network-security-config xmlns:tools="http://schemas.android.com/tools" tools:ignore="AcceptsUserCertificates,InsecureBaseConfiguration">
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="user" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

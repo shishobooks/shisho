@@ -44,10 +44,12 @@ type Device struct {
 	PluginLastSyncedAt *time.Time `bun:"plugin_last_synced_at" json:"plugin_last_synced_at"`
 	// InstallationID names the Shisho app installation that signed in as a
 	// Shisho app Device. The installation keeps it across signing out and
-	// back in. AppVersion is the app version it last reported. Both are nil
-	// for other Device types.
+	// back in. AppVersion is the app version it last reported, and
+	// AppPlatform the platform, which an app from before it was reported
+	// leaves nil. All are nil for other Device types.
 	InstallationID *string `bun:"installation_id" json:"-"`
 	AppVersion     *string `bun:"app_version" json:"app_version"`
+	AppPlatform    *string `bun:"app_platform" json:"app_platform" tstype:"AppPlatform"`
 
 	Owner        *models.UserRef `bun:"rel:belongs-to,join:user_id=id" json:"-"`
 	ScopeLibrary *models.Library `bun:"rel:belongs-to,join:scope_library_id=id" json:"-"`
@@ -90,6 +92,13 @@ const (
 	// signing in from the app, never on the web. It has no scope or
 	// Delivery Rules: it reaches every Library its owner can (ADR 0022).
 	DeviceTypeShishoApp = "shisho_app"
+)
+
+const (
+	//tygo:emit export type AppPlatform = typeof AppPlatformIOS | typeof AppPlatformAndroid;
+	// AppPlatformIOS is the iPhone and iPad app.
+	AppPlatformIOS     = "ios"
+	AppPlatformAndroid = "android"
 )
 
 const (

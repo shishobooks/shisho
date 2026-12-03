@@ -1,0 +1,423 @@
+package com.shishobooks.shisho.ui
+
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.add
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
+import androidx.compose.material3.LocalTextStyle
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.ripple
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.shishobooks.shisho.R
+import com.shishobooks.shisho.core.FileTypes
+import com.shishobooks.shisho.core.Installation
+
+// Taps
+
+/**
+ * A tap target that gives a little under the finger, as the iOS app's do,
+ * with Android's ripple. Its children are read as one.
+ */
+@Composable
+fun Modifier.pressable(label: String? = null, scale: Float = 0.97f, shape: Shape = Theme.shape, onClick: () -> Unit): Modifier {
+    val interactions = remember { MutableInteractionSource() }
+    return this.givesUnder(interactions, scale).clickableIn(shape, interactions, label, onClick)
+}
+
+/** Gives a little while interactions says it's pressed. */
+@Composable
+private fun Modifier.givesUnder(interactions: MutableInteractionSource, scale: Float): Modifier {
+    val pressed by interactions.collectIsPressedAsState()
+    val shown by animateFloatAsState(if (pressed) scale else 1f, label = "press")
+    return this.graphicsLayer {
+        scaleX = shown
+        scaleY = shown
+    }
+}
+
+internal fun Modifier.clickableIn(shape: Shape, interactions: MutableInteractionSource, label: String?, onClick: () -> Unit): Modifier =
+    clip(shape).clickable(interactions, ripple(), onClickLabel = label, role = Role.Button, onClick = onClick)
+
+/** Makes test tags Android resource ids, which the harness finds controls by. */
+fun Modifier.testIds(): Modifier = semantics { testTagsAsResourceId = true }
+
+// Cards
+
+/** The web app's card: its background, a hairline border, and a soft shadow. */
+@Composable
+fun Card(modifier: Modifier = Modifier, shape: Shape = Theme.cardShape, onClick: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
+    val border = BorderStroke(1.dp, Theme.border)
+    if (onClick == null) {
+        Surface(modifier, shape, Theme.card, Theme.foreground, shadowElevation = 1.dp, border = border) { Column(content = content) }
+    } else {
+        val interactions = remember { MutableInteractionSource() }
+        Surface(
+            onClick, modifier.givesUnder(interactions, 0.98f),
+            shape = shape, color = Theme.card, contentColor = Theme.foreground, shadowElevation = 1.dp, border = border, interactionSource = interactions,
+        ) { Column(content = content) }
+    }
+}
+
+@Composable
+fun Hairline(modifier: Modifier = Modifier) = HorizontalDivider(modifier, 1.dp, Theme.border)
+
+// Badges
+
+/**
+ * A File Type, as the web app's secondary badge draws it: a rounded
+ * rectangle, not a pill.
+ */
+@Composable
+fun FileTypeChip(fileType: String, modifier: Modifier = Modifier, outlined: Boolean = false) {
+    val shape = RoundedCornerShape(5.dp)
+    val look = if (outlined) Modifier.border(1.dp, Theme.border, shape) else Modifier.background(Theme.secondary, shape)
+    Text(
+        FileTypes.label(fileType),
+        modifier.then(look).padding(horizontal = 7.dp, vertical = 2.dp),
+        color = Theme.foreground, style = Type.caption.medium, maxLines = 1, softWrap = false,
+    )
+}
+
+/**
+ * The web app's secondary badge: a count or label in a muted rounded
+ * rectangle, such as "3 books".
+ */
+@Composable
+fun CountBadge(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text,
+        modifier.background(Theme.secondary, RoundedCornerShape(6.dp)).padding(horizontal = 9.dp, vertical = 4.dp),
+        color = Theme.foreground, style = Type.footnote.medium,
+    )
+}
+
+/**
+ * A Series Number in the primary color's square, as the web app badges it:
+ * "3", or a range such as "1-6".
+ */
+@Composable
+fun SeriesNumberBadge(range: String, modifier: Modifier = Modifier) {
+    Box(
+        modifier
+            .background(Theme.primary, RoundedCornerShape(4.dp))
+            .defaultMinSize(18.dp, 18.dp)
+            .padding(horizontal = 5.dp, vertical = 1.dp)
+            .clearAndSetSemantics {},
+        Alignment.Center,
+    ) {
+        Text(range, color = Theme.primaryForeground, style = Type.caption.bold.tabular)
+    }
+}
+
+// Buttons
+
+/** The primary button: full width, the primary color. */
+@Composable
+fun PrimaryButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, content: @Composable () -> Unit) {
+    val interactions = remember { MutableInteractionSource() }
+    Surface(
+        onClick, modifier.fillMaxWidth().givesUnder(interactions, 0.98f),
+        enabled = enabled, shape = Theme.controlShape,
+        color = Theme.primary.copy(alpha = if (enabled) 1f else 0.45f), contentColor = Theme.primaryForeground, interactionSource = interactions,
+    ) {
+        Box(Modifier.heightIn(min = 50.dp).padding(horizontal = 16.dp, vertical = 8.dp), Alignment.Center) {
+            CompositionLocalProvider(LocalTextStyle provides Type.headline.semibold, content = content)
+        }
+    }
+}
+
+/** The outlined button, full width, for secondary actions. */
+@Composable
+fun OutlineButton(label: String, icon: Lucide, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, destructive: Boolean = false) {
+    Surface(
+        onClick, modifier.fillMaxWidth(), enabled = enabled, shape = Theme.controlShape, color = Theme.card,
+        contentColor = (if (destructive) Theme.destructive else Theme.foreground).copy(alpha = if (enabled) 1f else 0.45f),
+        border = BorderStroke(1.dp, Theme.border),
+    ) {
+        Row(
+            Modifier.heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+            Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), Alignment.CenterVertically,
+        ) {
+            Icon(icon, 19.dp)
+            Text(label, style = Type.headline.medium)
+        }
+    }
+}
+
+/**
+ * The web app's small outlined button (`Button variant="outline"
+ * size="sm"`), for choosing and browsing.
+ */
+@Composable
+fun SmallOutlineButton(onClick: () -> Unit, modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
+    Compact {
+        Surface(
+            onClick, modifier, shape = Theme.shape, color = Theme.card, contentColor = Theme.foreground, border = BorderStroke(1.dp, Theme.border),
+        ) {
+            Row(
+                Modifier.heightIn(min = 36.dp).padding(horizontal = 12.dp, vertical = 6.dp),
+                Arrangement.spacedBy(6.dp), Alignment.CenterVertically,
+            ) {
+                CompositionLocalProvider(LocalTextStyle provides Type.footnote.medium) { content() }
+            }
+        }
+    }
+}
+
+/** The small primary button, for a sheet's Done. */
+@Composable
+fun SmallPrimaryButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Compact {
+        Surface(onClick, modifier, shape = Theme.shape, color = Theme.primary, contentColor = Theme.primaryForeground) {
+            Box(Modifier.heightIn(min = 36.dp).padding(horizontal = 14.dp, vertical = 6.dp), Alignment.Center) {
+                Text(label, style = Type.footnote.semibold)
+            }
+        }
+    }
+}
+
+/**
+ * Lays its controls out at their own size. They still answer to touches
+ * around them, as far as Android asks, without spacing themselves out for it.
+ */
+@Composable
+private fun Compact(content: @Composable () -> Unit) {
+    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified, content = content)
+}
+
+/** A button that's only its words, in the primary color or muted. */
+@Composable
+fun TextLink(
+    label: String, onClick: () -> Unit, modifier: Modifier = Modifier, style: TextStyle = Type.subheadline.semibold, color: Color = Theme.primary,
+    spoken: String? = null,
+) {
+    Text(
+        label,
+        modifier
+            .clickableIn(Theme.shape, remember { MutableInteractionSource() }, null, onClick)
+            .heightIn(min = 44.dp)
+            .padding(horizontal = 4.dp)
+            .then(if (spoken == null) Modifier else Modifier.semantics { contentDescription = spoken })
+            .wrapContentHeight(Alignment.CenterVertically),
+        color = color, style = style,
+    )
+}
+
+/** Room above a bar, so it isn't tight under a short status bar, as a Galaxy's is. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun topBarInsets(): WindowInsets = TopAppBarDefaults.windowInsets.add(WindowInsets(top = 8.dp))
+
+/** An icon in a bar, with the target Android asks for. */
+@Composable
+fun BarButton(icon: Lucide, label: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
+    IconButton(onClick, modifier, enabled = enabled) {
+        Box(Modifier.semantics { contentDescription = label }) { FixedIcon(icon, 22.dp) }
+    }
+}
+
+/** Opens a web page in the browser, or does nothing on a device without one. */
+@Composable
+fun webOpener(): (String) -> Unit {
+    val uris = LocalUriHandler.current
+    return { url ->
+        try {
+            uris.openUri(url)
+        } catch (_: IllegalArgumentException) {
+        }
+    }
+}
+
+/** Opens where the app is updated, for a server too new for this version. */
+@Composable
+fun UpdateAppLink() {
+    val open = webOpener()
+    Row(
+        Modifier
+            .testTag("update.link")
+            .clickableIn(Theme.shape, remember { MutableInteractionSource() }, null) { open(Installation.UPDATE_URL) }
+            .heightIn(min = 44.dp),
+        Arrangement.spacedBy(6.dp), Alignment.CenterVertically,
+    ) {
+        Icon(Lucide.ArrowUpRight, 18.dp, tint = Theme.primary)
+        Text(text(R.string.update_app), color = Theme.primary, style = Type.subheadline.semibold)
+    }
+}
+
+// Notices
+
+/** A notice above content: an icon, text, and an optional action. */
+@Composable
+fun NoticeCard(
+    text: String, icon: Lucide, modifier: Modifier = Modifier, tint: Color = Theme.mutedForeground,
+    action: (@Composable () -> Unit)? = null,
+) {
+    Card(modifier.fillMaxWidth()) {
+        Row(Modifier.padding(14.dp), Arrangement.spacedBy(12.dp)) {
+            Icon(icon, 19.dp, Modifier.padding(top = 1.dp), tint)
+            Column {
+                Text(text, style = Type.subheadline)
+                if (action != null) action()
+            }
+        }
+    }
+}
+
+/** Says a screen has nothing to show yet. */
+@Composable
+fun EmptyNotice(title: String, icon: Lucide, modifier: Modifier = Modifier, message: String? = null) {
+    Column(
+        modifier.fillMaxWidth().semantics(mergeDescendants = true) {}.padding(horizontal = 32.dp, vertical = 56.dp),
+        Arrangement.spacedBy(10.dp), Alignment.CenterHorizontally,
+    ) {
+        FixedIcon(icon, 40.dp, Modifier.padding(bottom = 4.dp), Theme.primary)
+        Text(title, style = Type.headline.semibold, textAlign = TextAlign.Center)
+        if (message != null) Text(message, color = Theme.mutedForeground, style = Type.subheadline, textAlign = TextAlign.Center)
+    }
+}
+
+/**
+ * An empty screen while a sync runs, as just after signing in, so it doesn't
+ * read as having nothing in it.
+ */
+@Composable
+fun SyncingNotice(modifier: Modifier = Modifier) {
+    Column(
+        modifier.fillMaxWidth().semantics(mergeDescendants = true) {}.padding(horizontal = 32.dp, vertical = 56.dp),
+        Arrangement.spacedBy(14.dp), Alignment.CenterHorizontally,
+    ) {
+        CircularProgressIndicator(Modifier.size(36.dp), color = Theme.primary)
+        Text(text(R.string.downloading_library_wait), color = Theme.mutedForeground, style = Type.subheadline, textAlign = TextAlign.Center)
+    }
+}
+
+// Headings
+
+/** A screen's heading over its content, with a count beside it. */
+@Composable
+fun SectionHeading(title: String, modifier: Modifier = Modifier, count: String? = null) {
+    Row(modifier.fillMaxWidth().padding(top = 20.dp, bottom = 12.dp), Arrangement.spacedBy(8.dp), Alignment.Bottom) {
+        Text(title, Modifier.weight(1f).semantics { heading() }, style = Type.title3.semibold)
+        if (count != null) Text(count, color = Theme.mutedForeground, style = Type.subheadline)
+    }
+}
+
+/** A tab's own heading at the top of its first screen. */
+@Composable
+fun TabHeading(title: String, modifier: Modifier = Modifier) {
+    Text(title, modifier.semantics { heading() }, style = Type.title2.semibold)
+}
+
+// Progress
+
+/** How far through something is, as a thin bar. */
+@Composable
+fun ProgressBar(value: Float, modifier: Modifier = Modifier) {
+    val shape = RoundedCornerShape(2.dp)
+    Box(modifier.height(4.dp).fillMaxWidth().background(Theme.primary.copy(alpha = 0.2f), shape)) {
+        Box(Modifier.fillMaxWidth(value.coerceIn(0f, 1f)).height(4.dp).background(Theme.primary, shape))
+    }
+}
+
+// Settings
+
+/**
+ * A setting that's on or off: its name beside its switch, with what it does
+ * in smaller text under the name. The whole row is the control.
+ */
+@Composable
+fun SettingToggle(title: String, description: String, on: Boolean, onChange: (Boolean) -> Unit, tag: String) {
+    Row(
+        Modifier
+            .testTag(tag)
+            .toggleable(on, role = Role.Switch, onValueChange = onChange)
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .heightIn(min = 44.dp),
+        Arrangement.spacedBy(16.dp), Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
+            Text(title, style = Type.subheadline.medium)
+            Text(description, color = Theme.mutedForeground, style = Type.footnote)
+        }
+        // Drawn only; the row is the control.
+        Switch(
+            on, onCheckedChange = null,
+            colors = SwitchDefaults.colors(
+                checkedTrackColor = Theme.primary, checkedThumbColor = Theme.primaryForeground,
+                uncheckedTrackColor = Theme.muted, uncheckedThumbColor = Theme.mutedForeground, uncheckedBorderColor = Theme.mutedForeground,
+            ),
+        )
+    }
+}
+
+/** A row of a card: an icon's or avatar's place, words, and what's at its end. */
+@Composable
+fun CardRow(onClick: () -> Unit, modifier: Modifier = Modifier, label: String? = null, minHeight: Dp = 56.dp, content: @Composable RowScope.() -> Unit) {
+    Row(
+        modifier
+            .clickable(onClickLabel = label, role = Role.Button, onClick = onClick)
+            .fillMaxWidth()
+            .heightIn(min = minHeight)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        Arrangement.spacedBy(12.dp), Alignment.CenterVertically, content,
+    )
+}
+
+/** One line of a name, cut at its end. */
+@Composable
+fun OneLine(text: String, modifier: Modifier = Modifier, color: Color = LocalContentColor.current, style: TextStyle = LocalTextStyle.current) {
+    Text(text, modifier, color, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
+}

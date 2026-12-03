@@ -163,6 +163,8 @@ type flowSelection struct {
 	// one; everyFlow then takes every flow, not only the release check.
 	releaseTag string
 	everyFlow  bool
+	// waiting names the flows the platform's app can't run yet.
+	waiting map[string]string
 }
 
 // selectFlows returns the paths of the flows in dir that a run takes, and
@@ -174,6 +176,9 @@ func selectFlows(dir string, sel flowSelection) (paths, held []string, err error
 		return nil, nil, err
 	}
 	for _, path := range all {
+		if _, ok := sel.waiting[filepath.Base(path)]; ok {
+			continue
+		}
 		if sel.releaseTag == "" {
 			paths = append(paths, path)
 			continue

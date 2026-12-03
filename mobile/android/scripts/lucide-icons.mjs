@@ -1,0 +1,125 @@
+// Writes the Lucide icons the Shisho app for Android uses as vector
+// drawables, from the lucide-react the web app is built with, so both draw
+// the same icons. They're the `lucide_*` drawables the `Lucide` enum in
+// ui/Icons.kt names; a name ending in "_fill" is that icon with its shapes
+// filled, as the web fills a rated star. Each is drawn on Lucide's 24 point
+// grid with a stroke of 2, in black: `Icon` tints it.
+//
+// `mise android:icons` writes them; commit what it writes. `--check` (run by
+// `mise lint:icons`) writes nothing and fails when the drawables differ from
+// what lucide-react draws now, as after a lucide-react bump.
+
+import { readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { iconData } from "../../scripts/lucide.mjs";
+
+const check = process.argv.includes("--check");
+const app = join(
+  dirname(fileURLToPath(import.meta.url)),
+  "..",
+  "app",
+  "src",
+  "main",
+);
+const drawables = join(app, "res", "drawable");
+const source = join(
+  app,
+  "kotlin",
+  "com",
+  "shishobooks",
+  "shisho",
+  "ui",
+  "Icons.kt",
+);
+
+// A vector drawable has only paths, so SVG's other shapes are drawn as one.
+const circle = (cx, cy, rx, ry) =>
+  `M${cx - rx},${cy}a${rx},${ry} 0 1 0 ${2 * rx},0a${rx},${ry} 0 1 0 ${-2 * rx},0z`;
+const points = (list) =>
+  list
+    .trim()
+    .split(/\s+/)
+    .map((point, index) => (index ? "L" : "M") + point)
+    .join("");
+const shapes = {
+  path: ({ d }) => d,
+  line: ({ x1, y1, x2, y2 }) => `M${x1},${y1}L${x2},${y2}`,
+  polyline: ({ points: list }) => points(list),
+  polygon: ({ points: list }) => points(list) + "z",
+  circle: ({ cx, cy, r }) => circle(+cx, +cy, +r, +r),
+  ellipse: ({ cx, cy, rx, ry }) => circle(+cx, +cy, +rx, +ry),
+  rect: ({ x = 0, y = 0, width, height, rx, ry }) => {
+    const r = Math.min(+(rx ?? ry ?? 0), width / 2, height / 2);
+    const arc = (dx, dy) => (r ? `a${r},${r} 0 0 1 ${dx},${dy}` : "");
+    return (
+      `M${+x + r},${y}h${width - 2 * r}${arc(r, r)}v${height - 2 * r}${arc(-r, r)}` +
+      `h${-(width - 2 * r)}${arc(-r, -r)}v${-(height - 2 * r)}${arc(r, -r)}z`
+    );
+  },
+};
+
+const pathData = ([tag, attrs], name) => {
+  if (!shapes[tag])
+    throw new Error(`${name} has a <${tag}>, which isn't drawn`);
+  return shapes[tag](attrs);
+};
+
+// Every drawable there should be, by file name.
+const files = new Map();
+const names = new Set(
+  [
+    ...(await readFile(source, "utf8")).matchAll(/R\.drawable\.(lucide_\w+)/g),
+  ].map((match) => match[1]),
+);
+for (const drawable of names) {
+  const filled = drawable.endsWith("_fill");
+  const name = drawable
+    .slice("lucide_".length, filled ? -"_fill".length : undefined)
+    .replaceAll("_", "-");
+  const { node } = await iconData(name);
+  const paths = node.map(
+    (element) =>
+      `    <path android:pathData="${pathData(element, name)}" ` +
+      (filled ? `android:fillColor="#000" ` : "") +
+      `android:strokeColor="#000" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round" />\n`,
+  );
+  files.set(
+    `${drawable}.xml`,
+    `<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp"` +
+      ` android:viewportWidth="24" android:viewportHeight="24">\n${paths.join("")}</vector>\n`,
+  );
+}
+
+const committed = (await readdir(drawables)).filter((name) =>
+  name.startsWith("lucide_"),
+);
+if (!check) {
+  for (const name of committed) {
+    if (!files.has(name)) await rm(join(drawables, name));
+  }
+  for (const [name, content] of files) {
+    await writeFile(join(drawables, name), content);
+  }
+  console.log(`wrote ${files.size} icons to ${drawables}`);
+} else {
+  const problems = committed
+    .filter((name) => !files.has(name))
+    .map((name) => `${name} isn't a Lucide icon the app names`);
+  for (const [name, content] of files) {
+    const current = await readFile(join(drawables, name), "utf8").catch(
+      () => null,
+    );
+    if (current !== content)
+      problems.push(
+        `${name} ${current === null ? "is missing" : "differs from lucide-react's"}`,
+      );
+  }
+  if (problems.length) {
+    console.error(problems.join("\n"));
+    console.error("Run `mise android:icons` and commit what it writes.");
+    process.exit(1);
+  }
+  console.log(`the app's ${files.size} Lucide icons match lucide-react`);
+}

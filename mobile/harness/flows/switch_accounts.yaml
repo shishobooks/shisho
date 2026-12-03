@@ -32,6 +32,16 @@ tags:
     env:
       TAP_ID: account.add
       UNTIL_ID: signin.server
+# What it covers is hidden from a screen reader too. On Android that's the
+# app's own doing.
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - extendedWaitUntil:
+          notVisible:
+            id: account.button
+          timeout: 30000
 - runFlow:
     file: subflows/sign_in.yaml
     env:

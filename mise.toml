@@ -6,6 +6,10 @@ node = "24.21.0"
 "github:gzuidhof/tygo" = "0.2.20"
 "github:golangci/golangci-lint" = "2.9.0"
 
+[vars]
+# The Android SDK: ANDROID_HOME, or where Android Studio puts it.
+android_sdk = "{% if env.ANDROID_HOME %}{{ env.ANDROID_HOME }}{% elif os() == 'macos' %}{{ env.HOME }}/Library/Android/sdk{% else %}{{ env.HOME }}/Android/Sdk{% endif %}"
+
 # === Build ===
 
 [tasks.build]
@@ -305,8 +309,8 @@ description = "Write the Lucide icons the iOS app uses into its asset catalog, f
 run = "node mobile/ios/scripts/lucide-icons.mjs"
 
 [tasks."lint:icons"]
-description = "Fail when the iOS app's Lucide icons differ from lucide-react's, or its Swift names an SF Symbol"
-run = "node mobile/ios/scripts/lucide-icons.mjs --check"
+description = "Fail when the apps' Lucide icons differ from lucide-react's, or the iOS app's Swift names an SF Symbol"
+run = ["node mobile/ios/scripts/lucide-icons.mjs --check", "node mobile/android/scripts/lucide-icons.mjs --check"]
 
 [tasks."ios:strings"]
 description = "Update the iOS app's String Catalog from the strings in its code, which command-line builds leave alone"
@@ -456,23 +460,101 @@ description = "Run the iOS unit tests and every Maestro flow on this commit, the
 tools = { maestro = "cli-2.12.1", java = "temurin-21.0.13+9.0.LTS" }
 run = "go run ./tools/appharness signoff"
 
-[tasks."android:test"]
-description = "Run the Android API types' decode tests"
+# Java comes from mise and Gradle from its wrapper, and the SDK from
+# vars.android_sdk, or a gitignored local.properties, which Gradle, the
+# harness, and android:run read first.
+
+[tasks."android:build"]
+description = "Build the debug Android app, Shisho Dev"
 depends = ["tygo"]
-tools = { java = "temurin-21.0.13+9.0.LTS", gradle = "9.8.2" }
+tools = { java = "temurin-21.0.13+9.0.LTS" }
+env = { ANDROID_HOME = "{{ vars.android_sdk }}" }
 dir = "mobile/android"
-run = "gradle :api:test --console=plain --quiet"
+run = "./gradlew :app:assembleDebug --console=plain --quiet"
+
+[tasks."android:run"]
+description = "Build the Android app and run it on the connected phone, tablet, or emulator, or on an emulator it starts"
+usage = '''
+flag "--device <serial>" help="The device to run it on, from adb devices. Omit it with one connected."
+flag "--emulator <name>" help="The emulator to start when no device is connected, from emulator -list-avds. Omit it to use the first."
+'''
+depends = ["android:build"]
+env = { ANDROID_HOME = "{{ vars.android_sdk }}" }
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+# A properties file escapes spaces and colons.
+sdk=$(sed -n 's/^ *sdk\.dir *= *//p' mobile/android/local.properties 2>/dev/null | tail -1 | sed 's/\\\(.\)/\1/g' || true)
+sdk=${sdk:-$ANDROID_HOME}
+export ANDROID_HOME="$sdk" ANDROID_SDK_ROOT="$sdk"
+adb="$sdk/platform-tools/adb"
+# The harness's emulators, whose ports and names tools/appharness/emulator.go
+# sets, aren't for running it on.
+connected() { "$adb" devices | awk '$2 == "device" && $1 !~ /^emulator-56/ { print $1 }'; }
+serial="${usage_device:-}"
+if [ -z "$serial" ]; then
+  serial=$(connected)
+  if [ "$(wc -w <<<"$serial")" -gt 1 ]; then
+    echo "More than one device is connected; pick one with --device:" $serial >&2
+    exit 1
+  fi
+fi
+if [ -z "$serial" ]; then
+  emulator="${usage_emulator:-$("$sdk/emulator/emulator" -list-avds | grep -v '^shisho-harness-' | head -1)}"
+  if [ -z "$emulator" ]; then
+    echo "No device is connected and there's no emulator to start; make one in Android Studio or with avdmanager." >&2
+    exit 1
+  fi
+  echo "Starting the emulator $emulator"
+  nohup "$sdk/emulator/emulator" -avd "$emulator" >/dev/null 2>&1 &
+  for _ in $(seq 120); do
+    serial=$(connected)
+    [ -z "$serial" ] || break
+    sleep 1
+  done
+  [ -n "$serial" ] || { echo "The emulator didn't start" >&2; exit 1; }
+fi
+"$adb" -s "$serial" shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done'
+"$adb" -s "$serial" install -r mobile/android/app/build/outputs/apk/debug/app-debug.apk
+"$adb" -s "$serial" shell am start -n com.shishobooks.shisho.dev/com.shishobooks.shisho.MainActivity
+'''
+
+[tasks."android:test"]
+description = "Run the Android app's tests, on this machine's JVM, and Android lint"
+depends = ["tygo"]
+tools = { java = "temurin-21.0.13+9.0.LTS" }
+env = { ANDROID_HOME = "{{ vars.android_sdk }}" }
+dir = "mobile/android"
+run = "./gradlew :api:test :core:test :app:lintDebug --console=plain --quiet"
+
+[tasks."android:icons"]
+description = "Write the Lucide icons the Android app uses into its drawables, from the web app's lucide-react"
+run = "node mobile/android/scripts/lucide-icons.mjs"
+
+[tasks."android:emulator"]
+description = "Make the harness's base emulator, booted once, if it doesn't exist yet: each run of the flows starts its own from it"
+env = { ANDROID_HOME = "{{ vars.android_sdk }}" }
+tools = { java = "temurin-21.0.13+9.0.LTS" }
+run = "go run ./tools/appharness emulator"
+
+[tasks."android:harness"]
+description = "Run the Maestro flows the Android app has the features for, on an emulator of the run's own and a seeded server (needs ffmpeg until its fixtures are cached)"
+depends = ["android:build", "android:emulator"]
+env = { ANDROID_HOME = "{{ vars.android_sdk }}" }
+tools = { maestro = "cli-2.12.1", java = "temurin-21.0.13+9.0.LTS" }
+run = "go run ./tools/appharness android"
 
 [tasks."lint:apptypes"]
 description = "Fail when generated Swift or Kotlin API types are out of date with the Go structs (a folder never generated passes)"
 run = "go run ./tools/apptypes -check"
 
 [tasks."mobile:check"]
-description = "Run the Shisho app's checks: generated types, iOS and Android tests, and the iOS build"
+description = "Run the Shisho app's checks: generated types, iOS and Android tests, and both builds"
 run = [
   "mise lint:apptypes",
   "mise ios:test",
   "mise android:test",
+  "mise android:build",
 ]
 
 # === Other ===
@@ -480,7 +562,7 @@ run = [
 # What a worktree keeps outside its folder that's worth removing with it.
 # Shared caches stay, since other worktrees use them.
 [tasks.cleanup]
-description = "Delete this worktree's simulators, those of worktrees already gone, and the temp folders of harness runs that were killed; run it before removing a worktree"
+description = "Delete this worktree's simulators, those of worktrees already gone, and the temp folders and emulators of harness runs that were killed; run it before removing a worktree"
 run = "go run ./tools/appharness cleanup"
 
 [tasks.docker]
