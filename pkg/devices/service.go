@@ -131,39 +131,31 @@ func (s *Service) CreateAppDevice(ctx context.Context, userID int, opts AppDevic
 	return device, nil
 }
 
-// RecordAppVersion stores the app version a Shisho app Device reports, when
-// it differs from the one stored. An empty version changes nothing.
-func (s *Service) RecordAppVersion(ctx context.Context, device *Device, version string) error {
-	if version == "" || (device.AppVersion != nil && *device.AppVersion == version) {
+// RecordApp stores the app version and platform a Shisho app Device
+// reports, each only when it differs from the one stored, in one write. An
+// empty value changes nothing.
+func (s *Service) RecordApp(ctx context.Context, device *Device, version, platform string) error {
+	newVersion := version != "" && (device.AppVersion == nil || *device.AppVersion != version)
+	newPlatform := platform != "" && (device.AppPlatform == nil || *device.AppPlatform != platform)
+	if !newVersion && !newPlatform {
 		return nil
 	}
-	_, err := s.db.NewUpdate().
-		Model((*Device)(nil)).
-		Set("app_version = ?", version).
-		Where("id = ?", device.ID).
-		Exec(ctx)
-	if err != nil {
+	update := s.db.NewUpdate().Model((*Device)(nil)).Where("id = ?", device.ID)
+	if newVersion {
+		update = update.Set("app_version = ?", version)
+	}
+	if newPlatform {
+		update = update.Set("app_platform = ?", platform)
+	}
+	if _, err := update.Exec(ctx); err != nil {
 		return errors.WithStack(err)
 	}
-	device.AppVersion = &version
-	return nil
-}
-
-// RecordAppPlatform stores the platform a Shisho app Device reports, when
-// it differs from the one stored. An empty platform changes nothing.
-func (s *Service) RecordAppPlatform(ctx context.Context, device *Device, platform string) error {
-	if platform == "" || (device.AppPlatform != nil && *device.AppPlatform == platform) {
-		return nil
+	if newVersion {
+		device.AppVersion = &version
 	}
-	_, err := s.db.NewUpdate().
-		Model((*Device)(nil)).
-		Set("app_platform = ?", platform).
-		Where("id = ?", device.ID).
-		Exec(ctx)
-	if err != nil {
-		return errors.WithStack(err)
+	if newPlatform {
+		device.AppPlatform = &platform
 	}
-	device.AppPlatform = &platform
 	return nil
 }
 

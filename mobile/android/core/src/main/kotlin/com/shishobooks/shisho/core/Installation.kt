@@ -28,7 +28,8 @@ data class Installation(
             val named = given?.trim().orEmpty().ifEmpty {
                 if (model.startsWith(manufacturer, ignoreCase = true)) model else "${manufacturer.replaceFirstChar(Char::uppercase)} $model"
             }
-            return named.take(MAX_DEVICE_NAME)
+            // Cut by character, as the server counts, never inside an emoji.
+            return if (named.codePointCount(0, named.length) <= MAX_DEVICE_NAME) named else named.substring(0, named.offsetByCodePoints(0, MAX_DEVICE_NAME))
         }
 
         /**

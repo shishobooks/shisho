@@ -39,7 +39,7 @@ func TestCreateAppDevice_RecordsTheInstallation(t *testing.T) {
 	assert.Equal(t, []string{ConnectionShishoApp}, stored.ConnectionNames())
 }
 
-func TestRecordAppVersion_UpdatesOnlyAChangedVersion(t *testing.T) {
+func TestRecordApp_UpdatesOnlyWhatChanged(t *testing.T) {
 	t.Parallel()
 	db := testdb.New(t)
 	service := NewService(db)
@@ -47,15 +47,21 @@ func TestRecordAppVersion_UpdatesOnlyAChangedVersion(t *testing.T) {
 	device, err := service.CreateAppDevice(context.Background(), 1, AppDeviceOptions{Name: "iPhone", InstallationID: "i", AppVersion: "1.0.0"})
 	require.NoError(t, err)
 
-	require.NoError(t, service.RecordAppVersion(context.Background(), device, "1.1.0"))
+	require.NoError(t, service.RecordApp(context.Background(), device, "1.1.0", ""))
 	stored, err := service.Retrieve(context.Background(), 1, device.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "1.1.0", *stored.AppVersion)
-	// An empty version, as a request without the header sends, keeps it.
-	require.NoError(t, service.RecordAppVersion(context.Background(), stored, ""))
+	assert.Nil(t, stored.AppPlatform)
+	require.NoError(t, service.RecordApp(context.Background(), stored, "1.1.0", AppPlatformIOS))
+	stored, err = service.Retrieve(context.Background(), 1, device.ID)
+	require.NoError(t, err)
+	assert.Equal(t, AppPlatformIOS, *stored.AppPlatform)
+	// Empty values, as a request without the headers sends, keep both.
+	require.NoError(t, service.RecordApp(context.Background(), stored, "", ""))
 	stored, err = service.Retrieve(context.Background(), 1, device.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "1.1.0", *stored.AppVersion)
+	assert.Equal(t, AppPlatformIOS, *stored.AppPlatform)
 }
 
 // An app Device's type, scope, Delivery Rules, and credential belong to the

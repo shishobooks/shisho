@@ -24,7 +24,6 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -35,6 +34,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.tappableElement
+import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -504,7 +504,7 @@ private fun NamePicker(
         if (shown.isEmpty()) {
             Text(empty, Modifier.fillMaxWidth().padding(40.dp), Theme.mutedForeground, style = Type.subheadline, textAlign = TextAlign.Center)
         }
-        LazyColumn(Modifier.padding(top = 8.dp), contentPadding = WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom).asPaddingValues()) {
+        LazyColumn(Modifier.padding(top = 8.dp)) {
             items(shown, key = { it.name }) { option ->
                 // Ignoring case as the filter's SQLite NOCASE does, for ASCII
                 // letters only, so a pick spelled differently in another
@@ -513,6 +513,9 @@ private fun NamePicker(
                 val picked = selected.filter { nocase(it) == nocase(option.name) }.toSet()
                 OptionRow(option, scope, picked.isNotEmpty()) { on -> change(if (on) selected + option.name else selected - picked) }
             }
+            // Only what the sheet hasn't kept clear already, as with
+            // three-button navigation.
+            item { Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.safeDrawing)) }
         }
     }
 }

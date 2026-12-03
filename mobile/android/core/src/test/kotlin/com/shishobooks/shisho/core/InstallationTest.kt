@@ -22,5 +22,8 @@ class InstallationTest {
     @Test
     fun aNameIsCutToWhatTheServerTakes() {
         assertEquals("a".repeat(100), Installation.deviceName("a".repeat(140), "samsung", "SM-S916U"))
+        // An emoji is one character to the server, and is never cut in half.
+        assertEquals("a".repeat(99) + "📚", Installation.deviceName("a".repeat(99) + "📚", "samsung", "SM-S916U"))
+        assertEquals("a".repeat(99) + "📚", Installation.deviceName("a".repeat(99) + "📚📚", "samsung", "SM-S916U"))
     }
 }

@@ -108,9 +108,9 @@ func (h *handler) requireProtocol(next echo.HandlerFunc) echo.HandlerFunc {
 	}
 }
 
-// recordAppVersion stores the app version and platform a signed-in request
+// recordApp stores the app version and platform a signed-in request
 // reports on its Device, so the Device list shows what's in use.
-func (h *handler) recordAppVersion(next echo.HandlerFunc) echo.HandlerFunc {
+func (h *handler) recordApp(next echo.HandlerFunc) echo.HandlerFunc {
 	return func(c echo.Context) error {
 		device, err := devices.RequireDevice(c)
 		if err != nil {
@@ -120,10 +120,7 @@ func (h *handler) recordAppVersion(next echo.HandlerFunc) echo.HandlerFunc {
 		if runes := []rune(version); len(runes) > 64 {
 			version = string(runes[:64])
 		}
-		if err := h.devices.RecordAppVersion(c.Request().Context(), device, version); err != nil {
-			return err
-		}
-		if err := h.devices.RecordAppPlatform(c.Request().Context(), device, requestPlatform(c)); err != nil {
+		if err := h.devices.RecordApp(c.Request().Context(), device, version, requestPlatform(c)); err != nil {
 			return err
 		}
 		return next(c)

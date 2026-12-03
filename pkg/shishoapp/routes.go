@@ -45,10 +45,10 @@ func registerRoutes(e *echo.Echo, h *handler, mw *devices.Middleware) {
 	g.DELETE("/device", h.signOut, signedIn)
 	// Both ways of syncing check the instance first, so a server set up
 	// again says so rather than only that the Device is unknown.
-	g.GET("/changes", h.changes, h.requireInstance, signedIn, h.requireProtocol, h.recordAppVersion)
+	g.GET("/changes", h.changes, h.requireInstance, signedIn, h.requireProtocol, h.recordApp)
 	g.GET("/books/:id/cover", h.cover, signedIn, h.requireProtocol)
 	g.GET("/files/:id/cover", h.fileCover, signedIn, h.requireProtocol)
-	g.POST("/journal", h.journal, h.requireInstance, signedIn, h.requireProtocol, h.recordAppVersion)
+	g.POST("/journal", h.journal, h.requireInstance, signedIn, h.requireProtocol, h.recordApp)
 	// The user's Reading Stats, which the app keeps a copy of to show offline.
 	g.GET("/stats", h.stats, signedIn, h.requireProtocol)
 	// Reading Stats' Calendar, a day at a time.

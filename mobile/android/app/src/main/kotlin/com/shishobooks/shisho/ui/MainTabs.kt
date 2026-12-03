@@ -96,12 +96,12 @@ private val AppTab.tag: String get() = "tab.${name.lowercase()}"
 @Composable
 fun MainTabs() {
     val model = LocalModel.current
-    val wide = Theme.tablet
+    val rail = Theme.tablet
     val navigationBars = WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)
     var below by remember { mutableIntStateOf(0) }
-    Column(Modifier.fillMaxSize().background(Theme.background).then(if (wide) Modifier.windowInsetsPadding(navigationBars) else Modifier)) {
+    Column(Modifier.fillMaxSize().background(Theme.background).then(if (rail) Modifier.windowInsetsPadding(navigationBars) else Modifier)) {
         Row(Modifier.weight(1f)) {
-            if (wide) {
+            if (rail) {
                 TabRail()
                 Box(Modifier.fillMaxHeight().width(1.dp).background(Theme.border))
             }
@@ -110,14 +110,14 @@ fun MainTabs() {
                     .weight(1f)
                     // The keyboard covers what's below first, so pages make
                     // room only for the rest of it.
-                    .consumeWindowInsets(if (wide) navigationBars else WindowInsets(bottom = below))
-                    .consumeWindowInsets(if (wide) WindowInsets.safeDrawing.only(WindowInsetsSides.Start) else WindowInsets(0))
+                    .consumeWindowInsets(if (rail) navigationBars else WindowInsets(bottom = below))
+                    .consumeWindowInsets(if (rail) WindowInsets.safeDrawing.only(WindowInsetsSides.Start) else WindowInsets(0))
                     .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
             ) { Pages() }
         }
         Column(Modifier.onSizeChanged { below = it.height }) {
             ConnectionStrip(model.connection)
-            if (!wide) TabBar()
+            if (!rail) TabBar()
         }
     }
     if (model.showingAccount) AccountSheet()

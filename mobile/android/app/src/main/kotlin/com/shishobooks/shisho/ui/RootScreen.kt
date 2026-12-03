@@ -2,6 +2,7 @@ package com.shishobooks.shisho.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInVertically
@@ -27,15 +28,17 @@ fun RootScreen(model: AppModel) {
             // Another account's screens start fresh, never showing the last
             // one's rows while its own load.
             val session = model.session
+            val adding = remember { MutableTransitionState(model.addingAccount) }
+            adding.targetState = model.addingAccount
             key(session?.account?.id) {
-                // Covered, not gone, while adding a server, so TalkBack mustn't
-                // find what's underneath.
-                FadedIn(if (model.addingAccount) Modifier.clearAndSetSemantics {} else Modifier) {
+                // Covered, not gone, while adding a server, until it has slid
+                // away, so TalkBack mustn't find what's underneath.
+                FadedIn(if (adding.currentState || adding.targetState) Modifier.clearAndSetSemantics {} else Modifier) {
                     if (session != null) MainTabs() else SignInScreen()
                 }
             }
             AnimatedVisibility(
-                model.addingAccount, enter = slideInVertically(tween(300)) { it }, exit = slideOutVertically(tween(250)) { it },
+                adding, enter = slideInVertically(tween(300)) { it }, exit = slideOutVertically(tween(250)) { it },
             ) {
                 BackHandler { model.closeAddAccount() }
                 SignInScreen(adding = true)

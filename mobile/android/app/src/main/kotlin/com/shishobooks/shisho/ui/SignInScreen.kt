@@ -129,6 +129,8 @@ fun SignInScreen(adding: Boolean = false) {
             )
         }
         val insets = WindowInsets.safeDrawing.only(if (adding) WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom else WindowInsetsSides.Horizontal + WindowInsetsSides.Vertical)
+        // Centered, except on a phone's Add Server, which sits under its bar.
+        val centered = Theme.tablet || !adding
         Column(Modifier.weight(1f).windowInsetsPadding(insets)) {
             BoxWithConstraints(Modifier.weight(1f)) {
                 val height = maxHeight
@@ -136,12 +138,10 @@ fun SignInScreen(adding: Boolean = false) {
                     Column(
                         Modifier
                             .widthIn(max = 460.dp)
-                            // Centered where the screen is taller than the
-                            // form, as a tablet's is.
-                            .then(if (Theme.tablet || !adding) Modifier.heightIn(min = height) else Modifier)
+                            .then(if (centered) Modifier.heightIn(min = height) else Modifier)
                             .padding(horizontal = 24.dp)
                             .padding(top = if (adding) 8.dp else 64.dp, bottom = if (adding) 32.dp else 24.dp),
-                        Arrangement.spacedBy(26.dp, if (Theme.tablet || !adding) Alignment.CenterVertically else Alignment.Top),
+                        Arrangement.spacedBy(26.dp, if (centered) Alignment.CenterVertically else Alignment.Top),
                         Alignment.CenterHorizontally,
                     ) {
                         if (adding) {
