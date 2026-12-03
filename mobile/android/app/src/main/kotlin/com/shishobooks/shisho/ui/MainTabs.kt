@@ -125,9 +125,13 @@ fun MainTabs() {
         }
         Column(Modifier.onSizeChanged { below = it.height }) {
             // What's playing sits above the tabs on every page, as the
-            // prototype's mini player does.
-            MiniPlayer()
-            ConnectionStrip(model.connection)
+            // prototype's mini player does. On a phone's side, it stops at
+            // the navigation buttons and the camera cutout, as the tab bar
+            // does.
+            Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
+                MiniPlayer()
+                ConnectionStrip(model.connection)
+            }
             if (!rail) TabBar()
         }
     }
