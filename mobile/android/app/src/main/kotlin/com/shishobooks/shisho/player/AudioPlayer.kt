@@ -118,6 +118,17 @@ class AudioPlayer(
         private set
 
     /**
+     * Playback is wanted but the system holds it back, as for a call. It
+     * shows as paused, as the iOS app pauses for a call, and carries on by
+     * itself when the system lets it.
+     */
+    var isHeld by mutableStateOf(false)
+        private set
+
+    /** What the play button and the playing indicators show. */
+    val showsPlaying get() = isPlaying && !isHeld
+
+    /**
      * Where playback is, as the screens show it: changed only when the whole
      * second does, so a screen showing it redraws once a second.
      */
@@ -228,6 +239,10 @@ class AudioPlayer(
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (loaded && owns) refreshBuffering()
+        }
+
+        override fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason: Int) {
             if (loaded && owns) refreshBuffering()
         }
 
@@ -439,7 +454,8 @@ class AudioPlayer(
 
     // Controls
 
-    fun togglePlay() = if (isPlaying) pause() else play()
+    // Held for a call, it shows Play, which keeps it wanted rather than pausing.
+    fun togglePlay() = if (showsPlaying) pause() else play()
 
     override fun play() {
         val file = file ?: return
@@ -607,6 +623,8 @@ class AudioPlayer(
     private fun refreshBuffering() {
         val buffering = isPlaying && owns && !exo.isPlaying && exo.playbackState != Player.STATE_ENDED && !suppressed()
         if (buffering != isBuffering) isBuffering = buffering
+        val held = isPlaying && suppressed()
+        if (held != isHeld) isHeld = held
     }
 
     /** Playback held back by the system, such as for a call, rather than waiting on the stream. */
@@ -634,6 +652,8 @@ class AudioPlayer(
             // buffering.
             val buffering = !owns || !exo.isPlaying
             val loading = buffering && !suppressed()
+            val held = owns && suppressed()
+            if (held != isHeld) isHeld = held
             noteWaiting(loading, now)
             if (loading != isBuffering) {
                 isBuffering = loading

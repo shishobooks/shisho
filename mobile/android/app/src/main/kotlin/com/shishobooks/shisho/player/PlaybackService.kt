@@ -43,6 +43,7 @@ class PlaybackService : MediaLibraryService() {
             .setSessionActivity(open)
             .setMediaButtonPreferences(buttons())
             .build()
+            .also { built -> player.foreground = { onUpdateNotificationAsync(built, true) } }
     }
 
     /** Skip back and forward beside play, and the chapters in the overflow. */
@@ -60,6 +61,7 @@ class PlaybackService : MediaLibraryService() {
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? = session
 
     override fun onDestroy() {
+        (application as ShishoApp).model.playback.session.foreground = null
         session?.release()
         session = null
         super.onDestroy()

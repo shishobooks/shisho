@@ -1,6 +1,8 @@
 package com.shishobooks.shisho.player
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -13,6 +15,7 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import com.google.common.util.concurrent.SettableFuture
 
 /**
  * What the media notification, headphones, and a car ask of the account's
@@ -151,10 +154,35 @@ class ChapterPlayer(private val player: Player) : ForwardingSimpleBasePlayer(pla
         val COMMANDS: Player.Commands = Player.Commands.Builder().addAll(*ALLOWED).build()
     }
 
+    /**
+     * Puts the playback service in the foreground, set by PlaybackService
+     * while it runs. A controller's play can come with the app in the
+     * background, as a headphone's does after a restart, and from Android 15
+     * a background app is refused audio focus. Media3 starts the service
+     * before a play only on Android 12, so a play waits for this first.
+     */
+    var foreground: (() -> ListenableFuture<*>)? = null
+
+    private val main = Handler(Looper.getMainLooper())
+
     override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
         val controls = controls ?: return super.handleSetPlayWhenReady(playWhenReady)
-        if (playWhenReady) controls.play() else controls.pause()
-        return Futures.immediateVoidFuture()
+        if (!playWhenReady) {
+            controls.pause()
+            return Futures.immediateVoidFuture()
+        }
+        val ready = foreground?.invoke()
+        if (ready == null) {
+            controls.play()
+            return Futures.immediateVoidFuture()
+        }
+        val played = SettableFuture.create<Unit>()
+        // It plays whether or not the service made it to the foreground.
+        ready.addListener({
+            controls.play()
+            played.set(Unit)
+        }, { main.post(it) })
+        return played
     }
 
     override fun handleSetMediaItems(mediaItems: MutableList<MediaItem>, startIndex: Int, startPositionMs: Long): ListenableFuture<*> {

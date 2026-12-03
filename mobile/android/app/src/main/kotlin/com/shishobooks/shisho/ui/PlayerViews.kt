@@ -228,14 +228,14 @@ private fun MiniPlayerBar(player: AudioPlayer, file: ListeningFile) {
                     Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
                         OneLine(file.book.title, style = Type.subheadline.semibold)
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            PlayingIndicator(player.isPlaying && !player.isBuffering)
+                            PlayingIndicator(player.showsPlaying && !player.isBuffering)
                             OneLine(chapter ?: file.book.authors, color = Theme.foreground.copy(alpha = 0.66f), style = Type.footnote)
                         }
                     }
                 }
             }
-            Control("miniplayer.playPause", text(if (player.isPlaying) R.string.pause else R.string.play), player::togglePlay, Modifier.size(44.dp)) {
-                FixedIcon(if (player.isPlaying) Lucide.PauseFill else Lucide.PlayFill, 22.dp)
+            Control("miniplayer.playPause", text(if (player.showsPlaying) R.string.pause else R.string.play), player::togglePlay, Modifier.size(44.dp)) {
+                FixedIcon(if (player.showsPlaying) Lucide.PauseFill else Lucide.PlayFill, 22.dp)
             }
             Control("miniplayer.skipForward", countOf(R.plurals.forward_seconds, player.forwardInterval.toInt()), player::skipForward, Modifier.size(44.dp)) {
                 SkipIcon(true, player.forwardInterval, 26.dp)
@@ -377,7 +377,7 @@ private fun Position(player: AudioPlayer, file: ListeningFile) {
     val left = PlaybackSpeed.timeLeft(player.position, end, player.rate)
     Column(Modifier.fillMaxWidth().padding(top = 12.dp)) {
         Row(Modifier.heightIn(min = 32.dp), Arrangement.spacedBy(7.dp), Alignment.CenterVertically) {
-            PlayingIndicator(player.isPlaying && !player.isBuffering)
+            PlayingIndicator(player.showsPlaying && !player.isBuffering)
             Text(
                 player.chapterTitle ?: text(R.string.no_chapters), Modifier.testTag("player.chapter").weight(1f, fill = false),
                 Theme.primary, style = Type.footnote.medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -411,13 +411,13 @@ private fun Transport(player: AudioPlayer, modifier: Modifier = Modifier) {
         Control("player.skipBack", countOf(R.plurals.back_seconds, player.backInterval.toInt()), player::skipBack, Modifier.size(48.dp)) {
             SkipIcon(false, player.backInterval, 34.dp)
         }
-        Control("player.playPause", text(if (player.isPlaying) R.string.pause else R.string.play), player::togglePlay, Modifier.size(76.dp)) {
+        Control("player.playPause", text(if (player.showsPlaying) R.string.pause else R.string.play), player::togglePlay, Modifier.size(76.dp)) {
             Box(
                 Modifier.size(72.dp).shadow(16.dp, CircleShape, ambientColor = Theme.primary, spotColor = Theme.primary).background(Theme.primary, CircleShape),
                 Alignment.Center,
             ) {
                 // The triangle's weight sits left of its box's center.
-                FixedIcon(if (player.isPlaying) Lucide.PauseFill else Lucide.PlayFill, 30.dp, Modifier.offset(x = if (player.isPlaying) 0.dp else 2.dp), Theme.primaryForeground)
+                FixedIcon(if (player.showsPlaying) Lucide.PauseFill else Lucide.PlayFill, 30.dp, Modifier.offset(x = if (player.showsPlaying) 0.dp else 2.dp), Theme.primaryForeground)
             }
         }
         Control("player.skipForward", countOf(R.plurals.forward_seconds, player.forwardInterval.toInt()), player::skipForward, Modifier.size(48.dp)) {
@@ -469,7 +469,7 @@ fun ListenCard(progress: ListenProgress, modifier: Modifier = Modifier, enabled:
     val model = LocalModel.current
     val player = model.session?.player
     val isThisFile = player?.file?.fileId == progress.fileId
-    val playing = isThisFile && player?.isPlaying == true
+    val playing = isThisFile && player?.showsPlaying == true
     val seconds = if (isThisFile) player.position else progress.seconds
     val rate = if (isThisFile) player.rate else 1.0
     val fraction = if (progress.duration > 0) (seconds / progress.duration).coerceIn(0.0, 1.0) else 0.0
@@ -560,7 +560,7 @@ fun ListenCard(progress: ListenProgress, modifier: Modifier = Modifier, enabled:
 fun FileListenButton(fileId: Long, label: String, enabled: Boolean) {
     val model = LocalModel.current
     val player = model.session?.player
-    val playing = player?.file?.fileId == fileId && player.isPlaying
+    val playing = player?.file?.fileId == fileId && player.showsPlaying
     Control(
         "file.listen.$fileId", text(R.string.listen_to, label), { model.listen(fileId) }, Modifier.size(44.dp),
         enabled = enabled, shape = RoundedCornerShape(10.dp),
