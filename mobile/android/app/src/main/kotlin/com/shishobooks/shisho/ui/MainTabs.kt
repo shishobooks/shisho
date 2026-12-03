@@ -314,7 +314,7 @@ private fun Page(route: Route) {
         is Route.File -> FileScreen(route.bookId, route.fileId)
         is Route.Browse -> BrowseScreen(route.kind)
         is Route.Resource -> ResourceScreen(route.kind, route.id, route.name)
-        is Route.List -> ListScreen(route.id, route.name)
+        is Route.List -> ListScreen(route.id, route.name, route.localId)
         Route.Search -> SearchScreen()
         Route.DownloadSettings -> DownloadSettingsScreen()
         Route.CurrentlyReading -> CurrentlyReadingScreen()

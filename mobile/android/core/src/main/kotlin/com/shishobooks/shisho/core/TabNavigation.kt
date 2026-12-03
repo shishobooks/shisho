@@ -29,8 +29,13 @@ sealed interface Route {
     @Serializable
     data class Resource(val kind: ResourceKind, val id: Long, val name: String) : Route
 
+    /**
+     * localId is the one a List made on this device was made under, known
+     * where the page is opened from, which the page follows to the server's
+     * id once the feed brings it.
+     */
     @Serializable
-    data class List(val id: Long, val name: String) : Route
+    data class List(val id: Long, val name: String, val localId: String? = null) : Route
 
     /** Search over the device's copy. */
     @Serializable
@@ -71,7 +76,7 @@ sealed interface Route {
     fun isSamePage(other: Route): Boolean = when {
         this is Book && other is Book -> id == other.id
         this is Resource && other is Resource -> kind == other.kind && id == other.id
-        this is List && other is List -> id == other.id
+        this is List && other is List -> id == other.id || (localId != null && localId == other.localId)
         else -> this == other
     }
 }
@@ -104,6 +109,13 @@ data class TabNavigation(val tab: AppTab = AppTab.Home, private val paths: Map<A
     fun pop(): TabNavigation = copy(paths = paths + (tab to path(tab).dropLast(1)))
 
     fun popToRoot(tab: AppTab): TabNavigation = copy(paths = paths + (tab to emptyList()))
+
+    /**
+     * Away from the page of a List just deleted: to the Lists tab's first
+     * screen when it's on the Lists tab, or else back to the page it was
+     * opened from, such as a Book's.
+     */
+    fun leaveDeletedList(): TabNavigation = if (tab == AppTab.Lists) popToRoot(AppTab.Lists) else pop()
 
     /**
      * Opens a page from one of its own pages, such as a Book from its File's:

@@ -9,6 +9,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -126,10 +127,8 @@ fun TimeChart(periods: List<StatsPeriod>) {
             },
         ) { period ->
             ChartTooltip(Format.duration((period.readingSeconds + period.listeningSeconds).toDouble()), resources.periodTitle(period)) {
-                Column(Modifier.padding(top = 4.dp).width(IntrinsicSize.Max), Arrangement.spacedBy(2.dp)) {
-                    TooltipSeries(colors[0], text(R.string.stats_reading), Format.duration(period.readingSeconds.toDouble()))
-                    TooltipSeries(colors[1], text(R.string.listening), Format.duration(period.listeningSeconds.toDouble()))
-                }
+                TooltipSeries(colors[0], text(R.string.stats_reading), Format.duration(period.readingSeconds.toDouble()))
+                TooltipSeries(colors[1], text(R.string.listening), Format.duration(period.listeningSeconds.toDouble()))
             }
         }
     }
@@ -167,32 +166,37 @@ private fun ChartTotal(heading: String, hint: String, detail: @Composable () -> 
     }
 }
 
-/** A tooltip over a chart, as the web's: the period's figure in bold, its name, and any breakdown. */
+/**
+ * A tooltip over a chart or the Calendar's heatmap, as the web's: the
+ * figure in bold, what it's of, and its breakdown into [TooltipSeries], at
+ * its own size.
+ */
 @Composable
-private fun ChartTooltip(heading: String, title: String, detail: @Composable () -> Unit = {}) {
+fun ChartTooltip(heading: String, title: String?, series: (@Composable ColumnScope.() -> Unit)? = null) {
+    val shadow = Color.Black.copy(alpha = 0.12f)
     Column(
         Modifier
-            .widthIn(max = 240.dp)
-            .shadow(6.dp, Theme.shape)
+            .width(IntrinsicSize.Max)
+            .shadow(6.dp, Theme.shape, ambientColor = shadow, spotColor = shadow)
             .background(Theme.card, Theme.shape)
             .border(1.dp, Theme.border, Theme.shape)
             .padding(horizontal = 10.dp, vertical = 8.dp),
         Arrangement.spacedBy(2.dp),
     ) {
-        Text(heading, style = Type.subheadline.semibold.tabular)
-        Text(title, color = Theme.mutedForeground, style = Type.caption)
-        detail()
+        Text(heading, color = Theme.foreground, style = Type.subheadline.semibold.tabular)
+        if (title != null) Text(title, color = Theme.mutedForeground, style = Type.caption)
+        if (series != null) Column(Modifier.padding(top = 2.dp), Arrangement.spacedBy(2.dp)) { series() }
     }
 }
 
 /** One row of a tooltip's breakdown, as the web's `TooltipSeries`. */
 @Composable
-private fun TooltipSeries(color: Color, label: String, value: String) {
+fun TooltipSeries(color: Color, label: String, value: String) {
     Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
         Swatch(color)
-        Text(label, color = Theme.mutedForeground, style = Type.caption)
+        Text(label, color = Theme.mutedForeground, style = Type.caption, maxLines = 1)
         Spacer(Modifier.weight(1f).widthIn(min = 12.dp))
-        Text(value, color = Theme.mutedForeground, style = Type.caption.tabular)
+        Text(value, color = Theme.mutedForeground, style = Type.caption.tabular, maxLines = 1)
     }
 }
 

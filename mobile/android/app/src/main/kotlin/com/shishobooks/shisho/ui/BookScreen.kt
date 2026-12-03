@@ -224,8 +224,9 @@ private fun LinkedText.byline(authors: List<BookDetail.Author>, resources: Resou
 
 @Composable
 private fun Details(book: BookDetail, listen: ListenProgress?) {
-    // The user's Reading Status and Rating, as the prototype sets them above
-    // the details, changed here online or not.
+    // The user's Reading Status and Rating, changed here online or not,
+    // between its Download button and its facts, where iOS's Book page has
+    // them.
     BookReadingControls(book.summary.id, book.summary.title, Modifier.padding(top = 24.dp))
     // Its facts, when it has any: an empty column would leave a gap.
     val hasFacts = book.series.isNotEmpty() || book.genres.isNotEmpty() || book.tags.isNotEmpty() || book.publishedYear != null

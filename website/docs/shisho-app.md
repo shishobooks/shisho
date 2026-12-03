@@ -70,13 +70,13 @@ The **Home** tab, where the app opens, has a row for each of these, which you sw
 
 - **Currently Reading**, the books you're reading. As on the web, a paused book waits until you resume it.
 - **Recent Reference**, the [Reference](./reading-tracking.md#reference-books) books you've opened on this phone lately. Nothing records that you're reading a Reference book, so this is kept on the phone only.
-- **To Read**, in your order. **Edit** reorders it. On Android, drag a book by its handle, or press and hold it to move it to the top or bottom.
+- **To Read**, in your order. Press and hold a book to move it to the top or bottom, or drag it to a new place: after tapping **Edit** on iPhone and iPad, or by its handle on Android.
 
 A book in **Currently Reading** or **Recent Reference** has a **Listen** or **Read** button that goes straight back to the player or reader where you left off, in the file you used last.
 
 Below the rows are:
 
-- **Reading History**, every Read-through, as on the web's [Reading History page](./reading-tracking.md#reading-history-page). Swipe one to delete it, or on Android, press and hold it.
+- **Reading History**, every Read-through, as on the web's [Reading History page](./reading-tracking.md#reading-history-page). Swipe one to delete it.
 - **Reading Stats**, as on the web's [Reading Stats](./reading-stats.md), from the copy the app last fetched from your server, so it opens offline. Reading time and the Finished, Did Not Finish, and reread counts include what you've done on the phone since it last synced. The breakdowns by genre, author, and tag, pace, words read, and the average rating catch up at the next sync. Reading sessions can be deleted only on the web.
 
 Something you did on the phone that your server hasn't confirmed yet, such as a book you started or finished offline, or reading time not sent yet, has a small cloud mark in Reading History and beside the status. It goes once the app syncs.

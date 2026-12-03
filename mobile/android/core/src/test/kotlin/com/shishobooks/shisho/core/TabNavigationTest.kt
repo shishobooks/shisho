@@ -33,6 +33,17 @@ class TabNavigationTest {
         assertEquals(listOf(Route.Root(AppTab.Library)), navigation.stack(AppTab.Library).map { it.route })
     }
 
+    @Test
+    fun deletingAListLeavesItsPageOnTheTabItWasOpenedOn() {
+        val onLists = TabNavigation().select(AppTab.Lists).push(Route.List(3, "Beach")).push(Route.Book(1)).push(Route.List(3, "Beach"))
+        assertEquals(emptyList(), onLists.leaveDeletedList().path(AppTab.Lists))
+        // From a Book's related Lists on Home, back to the Book.
+        val onHome = TabNavigation().select(AppTab.Lists).push(Route.List(3, "Beach")).select(AppTab.Home).push(Route.Book(1)).push(Route.List(3, "Beach"))
+        val left = onHome.leaveDeletedList()
+        assertEquals(AppTab.Home, left.tab)
+        assertEquals(listOf<Route>(Route.Book(1)), left.routes)
+    }
+
     /** The same page pushed twice keeps a place for each. */
     @Test
     fun pagesPushedTwiceAreApart() {
@@ -53,12 +64,15 @@ class TabNavigationTest {
     fun aResourceIsTheSamePageWhateverItsName() {
         assertEquals(true, Route.Resource(ResourceKind.Tag, 1, "Old").isSamePage(Route.Resource(ResourceKind.Tag, 1, "New")))
         assertEquals(false, Route.Resource(ResourceKind.Tag, 1, "A").isSamePage(Route.Resource(ResourceKind.Genre, 1, "A")))
+        // A List made here is the same page by its local id once the server's id arrives.
+        assertEquals(true, Route.List(-3, "Trip", "made-here").isSamePage(Route.List(40, "Trip", "made-here")))
+        assertEquals(false, Route.List(-3, "Trip").isSamePage(Route.List(40, "Trip")))
     }
 
     /** Where the user was comes back after Android ends the app. */
     @Test
     fun survivesBeingSaved() {
-        val navigation = TabNavigation().push(Route.ReadingHistory).select(AppTab.Lists).push(Route.List(3, "Beach")).push(Route.Book(2))
+        val navigation = TabNavigation().push(Route.ReadingHistory).select(AppTab.Lists).push(Route.List(-3, "Beach", "made-here")).push(Route.Book(2))
         val saved = Json.encodeToString(TabNavigation.serializer(), navigation)
         assertEquals(navigation, Json.decodeFromString(TabNavigation.serializer(), saved))
     }

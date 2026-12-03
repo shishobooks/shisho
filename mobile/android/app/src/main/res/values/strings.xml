@@ -292,7 +292,6 @@
     <string name="remove_from_recent">Remove from Recent</string>
     <string name="cancel_download">Cancel Download</string>
     <string name="downloading_short">Downloading %1$s</string>
-    <string name="downloading_spoken">Downloading, %1$s</string>
     <string name="needs_connection">Needs a connection to your server</string>
     <string name="no_recent_reference">No Reference Books opened lately</string>
     <string name="no_recent_reference_hint">Reference Books you open in the reader or player appear here, so you can jump back in.</string>
@@ -314,7 +313,7 @@
     <string name="history_reading">Reading</string>
     <string name="history_started">Started %1$s</string>
     <string name="history_start_unknown">Start date unknown</string>
-    <string name="history_between">%1$s to %2$s</string>
+    <string name="from_to">%1$s to %2$s</string>
     <string name="history_ended">Ended %1$s, start date unknown</string>
     <string name="history_started_end_unknown">Started %1$s, end date unknown</string>
     <string name="history_dates_unknown">Dates unknown</string>
@@ -558,6 +557,7 @@
     <string name="download_all_size">Download all · %1$s</string>
     <string name="download_rest_size">Download the rest · %1$s</string>
     <string name="downloaded">Downloaded</string>
+    <string name="show_download_options">Show Download options</string>
     <string name="downloaded_size">Downloaded · %1$s</string>
     <string name="downloaded_spoken">Downloaded, %1$s</string>
     <string name="downloading">Downloading</string>
@@ -665,7 +665,6 @@
     <string name="calendar_less">Less</string>
     <string name="calendar_more">More</string>
     <string name="calendar_no_reading">No reading</string>
-    <string name="calendar_reading">Reading</string>
     <string name="calendar_day_before">Day before</string>
     <string name="calendar_day_after">Day after</string>
     <string name="calendar_week_before">Week before</string>
@@ -678,17 +677,10 @@
     <string name="calendar_day_total">Total %1$s</string>
     <string name="calendar_close_day">Close day</string>
     <string name="calendar_nothing_on_day">No reading on this day.</string>
-    <string name="calendar_not_synced">Not synced yet</string>
     <string name="calendar_device_only">Only this device\'s reading sessions show here until the app syncs.</string>
-    <string name="calendar_span">%1$s to %2$s</string>
     <string name="calendar_at">at %1$s</string>
     <string name="calendar_day_and_time">%1$s, %2$s</string>
-    <string name="calendar_web_player">Shisho web player</string>
-    <string name="calendar_web_reader">Shisho web reader</string>
-    <string name="calendar_app_player">Shisho app player</string>
-    <string name="calendar_app_reader">Shisho app reader</string>
     <string name="calendar_estimated">%1$s (estimated)</string>
-    <string name="calendar_unknown_book">Unknown Book</string>
     <string name="calendar_removed">Removed from library</string>
     <string name="calendar_no_access">No access to this library</string>
     <!-- Reading Stats -->
@@ -747,12 +739,12 @@
     <string name="stats_reading">Reading</string>
     <string name="stats_this_device_named">%1$s (this device)</string>
     <string name="stats_this_device">This device</string>
-    <string name="stats_web_reader">Shisho web reader</string>
-    <string name="stats_web_player">Shisho web player</string>
-    <string name="stats_app_reader">Shisho app reader</string>
-    <string name="stats_app_player">Shisho app player</string>
-    <string name="stats_kobo" translatable="false">Kobo</string>
-    <string name="stats_koreader" translatable="false">KOReader</string>
+    <string name="source_web_reader">Shisho web reader</string>
+    <string name="source_web_player">Shisho web player</string>
+    <string name="source_app_reader">Shisho app reader</string>
+    <string name="source_app_player">Shisho app player</string>
+    <string name="source_kobo" translatable="false">Kobo</string>
+    <string name="source_koreader" translatable="false">KOReader</string>
     <string name="stats_place_reading">%1$s reading</string>
     <string name="stats_place_listening">%1$s listening</string>
     <string name="stats_hint_month">Press and hold the chart to see each month.</string>
@@ -765,6 +757,7 @@
     <string name="stats_next_year">Show the next year</string>
     <string name="stats_previous_year">Show the previous year</string>
     <string name="stats_show_all">Show all %1$s</string>
+    <string name="stats_show_fewer">Show fewer</string>
     <string name="stats_no_match">No %1$s match.</string>
     <string name="stats_noun_genres">genres</string>
     <string name="stats_noun_tags">tags</string>

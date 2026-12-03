@@ -152,7 +152,7 @@ fun BookCell(book: BookSummary, width: Dp, seriesNumber: String?, downloads: Boo
         Column(
             Modifier
                 .testTag("book.cell")
-                .pressable(scale = 0.96f, onLongClick = if (hasMenu) ({ menu = true }) else null, longClickLabel = text(R.string.downloads), onClick = open)
+                .pressable(scale = 0.96f, onLongClick = if (hasMenu) ({ menu = true }) else null, longClickLabel = text(R.string.show_download_options), onClick = open)
                 .semantics { contentDescription = spoken },
             Arrangement.spacedBy(6.dp),
         ) {

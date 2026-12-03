@@ -2,6 +2,7 @@ package com.shishobooks.shisho.core
 
 import kotlin.math.roundToLong
 import kotlinx.serialization.Serializable
+import java.util.Locale
 
 /**
  * A row of a Reading Stats breakdown, whose finished Books the Finished page
@@ -45,8 +46,8 @@ fun statsFinished(db: Db, year: Int?, filter: StatsFinishedFilter): List<History
     val arguments = mutableListOf<Any?>()
     if (year != null) {
         sql.append(" AND rt.end_day >= ? AND rt.end_day <= ?")
-        arguments += "%04d-01-01".format(year)
-        arguments += "%04d-12-31".format(year)
+        arguments += "%04d-01-01".format(Locale.ROOT, year)
+        arguments += "%04d-12-31".format(Locale.ROOT, year)
     }
     when (filter) {
         is StatsFinishedFilter.Genre -> {

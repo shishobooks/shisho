@@ -41,8 +41,13 @@ sealed interface ReadingChange {
     data class RemoveFromToRead(val book: Long) : ReadingChange
     data class MoveToRead(val book: Long, val after: Long?) : ReadingChange
 
-    /** record returns the List's id here. */
-    data class CreateList(val name: String, val description: String?, val ordered: Boolean) : ReadingChange
+    /**
+     * record returns the List's id here. localId names it until the feed
+     * brings the server's id, so the page opened on it can follow it there.
+     */
+    data class CreateList(
+        val name: String, val description: String?, val ordered: Boolean, val localId: String = UUID.randomUUID().toString().lowercase(),
+    ) : ReadingChange
     data class RenameList(val id: Long, val name: String) : ReadingChange
     data class DeleteList(val id: Long) : ReadingChange
     data class AddToList(val id: Long, val book: Long) : ReadingChange
@@ -171,7 +176,7 @@ internal fun record(db: Db, change: ReadingChange, at: Double, zone: ZoneId = Zo
             payload = encode(
                 JournalListCreatePayload.serializer(),
                 JournalListCreatePayload(
-                    localId = UUID.randomUUID().toString().lowercase(), name = change.name, description = change.description,
+                    localId = change.localId, name = change.name, description = change.description,
                     isOrdered = change.ordered,
                 ),
             )

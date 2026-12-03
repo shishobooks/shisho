@@ -32,7 +32,6 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
@@ -70,8 +69,6 @@ import androidx.compose.ui.unit.sp
 import com.shishobooks.shisho.R
 import com.shishobooks.shisho.core.AppTab
 import com.shishobooks.shisho.core.BookDownloads
-import com.shishobooks.shisho.core.BookSummary
-import com.shishobooks.shisho.core.Connection
 import com.shishobooks.shisho.core.ContinueItem
 import com.shishobooks.shisho.core.CoverShape
 import com.shishobooks.shisho.core.FirstDownloadHold
@@ -165,9 +162,13 @@ fun HomeScreen() {
                     item("toRead.shelf") {
                         // All laid out at once, so a later Book's longer title
                         // isn't cut to the first ones' height.
-                        Shelf("home.toRead.shelf") {
-                            val width = with(LocalDensity.current) { 112.sp.toDp() }
-                            books.take(SHELF_LIMIT).forEach { book -> BookCell(book, width, null) { model.push(Route.Book(book.id)) } }
+                        Box(Modifier.homeWidth()) {
+                            Shelf("home.toRead.shelf") {
+                                val width = with(LocalDensity.current) { 112.sp.toDp() }
+                                books.take(SHELF_LIMIT).forEach { book ->
+                                    BookCell(book, width, null, downloads?.get(book.id)) { model.push(Route.Book(book.id)) }
+                                }
+                            }
                         }
                     }
                 }
@@ -193,7 +194,7 @@ private fun LazyListScope.resumeShelf(
     item("$name.heading") { ShelfHeading(title, items.size, route, "home.$name") }
     item("$name.shelf") {
         BoxWithConstraints(Modifier.homeWidth()) {
-            val width = ShelfLayout.cardWidth(maxWidth.value, bodyScale()).dp
+            val width = ShelfLayout.cardWidth(maxWidth.value, textScale()).dp
             Shelf("home.$name.shelf") {
                 items.take(SHELF_LIMIT).forEach { item ->
                     ResumeTile(item, "home.$name.tile", downloads?.get(item.book.id), Modifier.width(width), remove?.let { { it(item) } })
@@ -204,10 +205,6 @@ private fun LazyListScope.resumeShelf(
 }
 
 private fun Modifier.homeWidth(): Modifier = widthIn(max = HomeWidth).fillMaxWidth()
-
-/** How much the user's text size scales body text, as iOS's scaled metrics follow it. */
-@Composable
-private fun bodyScale(): Float = with(LocalDensity.current) { 16.sp.toDp().value / 16f }
 
 /** Scrolls to the top when the tab showing is tapped again. */
 @Composable
@@ -283,7 +280,7 @@ private fun Shelf(tag: String, content: @Composable RowScope.() -> Unit) {
 @Composable
 fun ResumeTile(item: ContinueItem, tag: String, downloads: BookDownloads?, modifier: Modifier = Modifier, remove: (() -> Unit)? = null) {
     val model = LocalModel.current
-    val scale = bodyScale()
+    val scale = textScale()
     // The text beside the cover is this tall, whatever the cover's shape.
     val rowHeight = 72.dp * scale
     val coverShape = CoverShape.of(item.fileType)
@@ -309,8 +306,7 @@ fun ResumeTile(item: ContinueItem, tag: String, downloads: BookDownloads?, modif
     val transfers = if (downloads?.isDownloading == true) model.session?.downloads?.progress.orEmpty() else emptyMap()
     val detail = listOfNotNull(
         progress?.let(Format::percent),
-        downloads?.let { if (it.isDownloading) it.fraction(transfers)?.let { f -> text(R.string.downloading_spoken, Format.percent(f)) } ?: text(R.string.downloading) else null },
-        text(R.string.downloaded).takeIf { downloads?.isDownloading != true && downloads?.hasDownloaded == true },
+        bookDownloadWords(downloads),
         text(R.string.needs_connection).takeIf { !available },
     ).joinToString(", ")
     val openPage = text(R.string.open_book_page)
@@ -385,17 +381,17 @@ fun ResumeTile(item: ContinueItem, tag: String, downloads: BookDownloads?, modif
             }
         }
         ChoiceMenu(menu, { menu = false }) {
-            HoldMenuItem(openPage, Lucide.Book, "$tag.book") {
+            MenuItem(openPage, "$tag.book", {
                 menu = false
                 openBook()
-            }
+            }, Lucide.Book)
             if (remove != null) {
-                HoldMenuItem(removeLabel, Lucide.X, "$tag.remove") {
+                MenuItem(removeLabel, "$tag.remove", {
                     menu = false
                     remove()
-                }
+                }, Lucide.X)
             }
-            BookDownloadMenu(item.book, downloads) { menu = false }
+            BookDownloadMenuItems(item.book, downloads) { menu = false }
         }
     }
 }
@@ -470,46 +466,6 @@ private fun ResumeDownloadLine(downloads: BookDownloads?, transfers: Map<Long, D
         downloads?.hasDownloaded == true -> Row(modifier.clearAndSetSemantics {}, Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
             Icon(Lucide.ArrowDownToLine, 10.dp, tint = Theme.mutedForeground)
             OneLine(text(R.string.downloaded), color = Theme.mutedForeground, style = style)
-        }
-    }
-}
-
-/** One item of a press-and-hold menu, with its icon, and iOS's id. */
-@Composable
-fun HoldMenuItem(label: String, icon: Lucide, tag: String, destructive: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
-    val color = if (destructive) Theme.destructive else Theme.foreground
-    DropdownMenuItem(
-        text = { Text(label, color = color, style = Type.subheadline) }, onClick = onClick, modifier = Modifier.testTag(tag), enabled = enabled,
-        leadingIcon = { FixedIcon(icon, 18.dp, tint = color) },
-    )
-}
-
-/**
- * A Book's Download items for its press-and-hold menu: Cancel while it
- * downloads, Download while something's missing, and Remove once anything
- * is here. close closes the menu.
- */
-@Composable
-private fun BookDownloadMenu(book: BookSummary, downloads: BookDownloads?, close: () -> Unit) {
-    val model = LocalModel.current
-    val manager = model.session?.downloads ?: return
-    // Not while only a replaced File's new copy is on its way, which Cancel
-    // would leave going.
-    if (downloads?.cancellable?.isNotEmpty() == true) {
-        HoldMenuItem(text(R.string.cancel_download), Lucide.X, "book.menu.cancelDownload") {
-            close()
-            manager.cancelBook(book.id)
-        }
-    } else if (BookDownloads.canDownload(downloads, book.fileTypes)) {
-        HoldMenuItem(text(R.string.download), Lucide.Download, "book.menu.download", enabled = model.connection == Connection.Online) {
-            close()
-            manager.downloadBook(book.id)
-        }
-    }
-    if (downloads?.hasDownloaded == true) {
-        HoldMenuItem(text(R.string.remove_download), Lucide.Trash, "book.menu.removeDownload", destructive = true) {
-            close()
-            manager.removeBook(book.id)
         }
     }
 }

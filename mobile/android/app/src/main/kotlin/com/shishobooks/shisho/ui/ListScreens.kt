@@ -3,7 +3,6 @@ package com.shishobooks.shisho.ui
 import android.content.res.Resources
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,26 +11,23 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -39,26 +35,23 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.zIndex
 import com.shishobooks.shisho.R
 import com.shishobooks.shisho.core.AppTab
 import com.shishobooks.shisho.core.BookSummary
 import com.shishobooks.shisho.core.ListAbilities
 import com.shishobooks.shisho.core.ListSummary
 import com.shishobooks.shisho.core.ReadingChange
-import com.shishobooks.shisho.core.ReadingLayer
 import com.shishobooks.shisho.core.Route
 import com.shishobooks.shisho.core.currentListId
 import com.shishobooks.shisho.core.list as readList
@@ -68,7 +61,6 @@ import com.shishobooks.shisho.core.listLocalId
 import com.shishobooks.shisho.core.listOrder
 import com.shishobooks.shisho.core.lists as readLists
 import com.shishobooks.shisho.core.plainText
-import kotlin.math.roundToInt
 
 /**
  * The user's Lists and the ones shared with them, read from the device, as
@@ -113,7 +105,8 @@ fun ListsScreen() {
     }
     if (making) {
         ListFormSheet(text(R.string.new_list), close = { making = false }) { name, ordered ->
-            scope.record(model, ReadingChange.CreateList(name, null, ordered)) { id -> if (id != null) model.push(Route.List(id, name)) }
+            val create = ReadingChange.CreateList(name, null, ordered)
+            scope.record(model, create) { id -> if (id != null) model.push(Route.List(id, name, create.localId)) }
         }
     }
 }
@@ -128,7 +121,7 @@ private fun ListRow(list: ListSummary) {
     val model = LocalModel.current
     val description = list.description?.takeIf(String::isNotEmpty)?.let { remember(it) { plainText(it) } }
     val shared = list.permission != "owner"
-    Card(Modifier.testTag("lists.row").fillMaxWidth(), Theme.rowShape, onClick = { model.push(Route.List(list.id, list.name)) }) {
+    Card(Modifier.testTag("lists.row").fillMaxWidth(), Theme.rowShape, onClick = { model.push(Route.List(list.id, list.name, list.localId)) }) {
         val counts: @Composable () -> Unit = {
             if (shared) {
                 Text(
@@ -173,13 +166,16 @@ private fun Resources.permissionText(permission: String): String = when (permiss
  * A List's Books, in the order the List's people chose for it, with what the
  * user may do with the List under its menu. A List made here and not synced
  * yet has a negative id until the feed brings the server's, and the page
- * follows it there by the local id it was made under.
+ * follows it there by madeAs, the local id it was made under, which the
+ * route carries from where it was opened, so the feed can't take it away
+ * before the page looks.
  */
 @Composable
-fun ListScreen(id: Long, name: String) {
+fun ListScreen(id: Long, name: String, madeAs: String?) {
     val model = LocalModel.current
     val scope = rememberCoroutineScope()
-    var localId by rememberSaveable(id) { mutableStateOf<String?>(null) }
+    // Should the route not carry it, the page looks it up.
+    var localId by rememberSaveable(id) { mutableStateOf(madeAs) }
     LaunchedEffect(id) {
         if (id < 0 && localId == null) localId = model.session?.store?.read { listLocalId(it, id) }
     }
@@ -236,7 +232,7 @@ fun ListScreen(id: Long, name: String) {
         ) {
             deleting = false
             scope.record(model, ReadingChange.DeleteList(shownId))
-            model.popToRoot(AppTab.Lists)
+            model.leaveDeletedList()
         }
     }
 }
@@ -284,95 +280,84 @@ private fun ListEditSheet(listId: Long, ordered: Boolean, close: () -> Unit) {
         val byId = listBooks(db, listId).associateBy { it.id }
         listOrder(db, listId).mapNotNull(byId::get)
     }
-    val books = found.orEmpty()
-    // The order while a row is dragged, set once it's let go.
-    var moved by remember(books) { mutableStateOf(books) }
-    var dragging by remember { mutableStateOf<Long?>(null) }
-    var offset by remember { mutableFloatStateOf(0f) }
-    var rowHeight by remember { mutableIntStateOf(1) }
-
-    fun move(from: Int, to: Int) {
-        val move = ReadingLayer.move(books.map { it.id }, from, to) ?: return
-        scope.record(model, ReadingChange.MoveInList(listId, move.book, move.after))
-    }
-
-    fun drop() {
-        val id = dragging
-        dragging = null
-        offset = 0f
-        if (id == null) return
-        val from = books.indexOfFirst { it.id == id }
-        val to = moved.indexOfFirst { it.id == id }
-        if (from >= 0 && to >= 0) move(from, to)
-    }
-
-    fun remove(book: BookSummary) = scope.record(model, ReadingChange.RemoveFromList(listId, book.id))
-
+    val list = rememberLazyListState()
+    val order = rememberDragOrder(list, found?.map(BookSummary::id)) { scope.record(model, ReadingChange.MoveInList(listId, it.book, it.after)) }
     Sheet(close) { hide ->
         SheetHeading(text(if (ordered) R.string.reorder_or_remove else R.string.remove_books)) {
             SmallPrimaryButton(text(R.string.done), hide, Modifier.testTag("list.edit.done"))
         }
-        Column(Modifier.verticalScroll(rememberScrollState()).sheetEnd().padding(bottom = 24.dp)) {
-            moved.forEachIndexed { index, book ->
-                key(book.id) {
-                    val lifted = dragging == book.id
-                    val place = if (ordered) index + 1 else null
-                    val spoken = listOfNotNull(place?.toString(), book.title).joinToString(". ")
-                    val (up, down, removeLabel) = Triple(text(R.string.move_up), text(R.string.move_down), text(R.string.remove_from_list))
-                    Row(
-                        Modifier
-                            .testTag("list.edit.row")
-                            .onSizeChanged { rowHeight = it.height }
-                            .zIndex(if (lifted) 1f else 0f)
-                            .offset { IntOffset(0, if (lifted) offset.roundToInt() else 0) }
-                            .background(Theme.background)
-                            .fillMaxWidth()
-                            .clearAndSetSemantics {
-                                contentDescription = spoken
-                                customActions = listOfNotNull(
-                                    CustomAccessibilityAction(up) { move(index, index - 1); true }.takeIf { ordered && index > 0 },
-                                    CustomAccessibilityAction(down) { move(index, index + 1); true }.takeIf { ordered && index < books.lastIndex },
-                                    CustomAccessibilityAction(removeLabel) { remove(book); true },
-                                )
-                            }
-                            .heightIn(min = 56.dp)
-                            .padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
-                        Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
-                    ) {
-                        // The row's actions speak for it.
-                        IconButton({ remove(book) }, Modifier.testTag("list.edit.remove")) { FixedIcon(Lucide.CircleMinus, 22.dp, tint = Theme.destructive) }
-                        if (place != null) {
-                            Text(place.toString(), Modifier.widthIn(min = 20.dp), Theme.mutedForeground, style = Type.footnote.medium, textAlign = TextAlign.End)
-                        }
-                        Cover(book, 36.dp)
-                        Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
-                            Text(book.title, style = Type.callout.medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            if (book.authors.isNotEmpty()) OneLine(book.authors, color = Theme.mutedForeground, style = Type.footnote)
-                        }
-                        if (ordered) {
-                            Box(
-                                Modifier
-                                    .testTag("list.edit.handle")
-                                    .size(44.dp)
-                                    .pointerInput(book.id) {
-                                        detectVerticalDragGestures(
-                                            onDragStart = { dragging = book.id }, onDragEnd = { drop() }, onDragCancel = { drop() },
-                                        ) { change, by ->
-                                            change.consume()
-                                            offset += by
-                                            val from = moved.indexOfFirst { it.id == book.id }
-                                            val to = (from + if (offset > rowHeight / 2) 1 else if (offset < -rowHeight / 2) -1 else 0).coerceIn(moved.indices)
-                                            if (to != from) {
-                                                moved = moved.toMutableList().apply { add(to, removeAt(from)) }
-                                                offset -= (to - from) * rowHeight
-                                            }
-                                        }
-                                    },
-                                Alignment.Center,
-                            ) { FixedIcon(Lucide.GripVertical, 18.dp, tint = Theme.mutedForeground) }
-                        }
-                    }
-                }
+        val byId = remember(found) { found.orEmpty().associateBy(BookSummary::id) }
+        LazyColumn(Modifier.sheetEnd(), list, PaddingValues(bottom = 24.dp)) {
+            itemsIndexed(order.order.shown.mapNotNull(byId::get), key = { _, book -> book.id }) { index, book ->
+                ListEditRow(
+                    book, if (ordered) index + 1 else null, order, { scope.record(model, ReadingChange.RemoveFromList(listId, book.id)) },
+                    Modifier.dragPlace(this, order, book.id),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * A Book in the List's edit sheet: the button that removes it, its place in
+ * an ordered List, and the handle that drags it there. Its moves go by its
+ * id, whatever order shows.
+ */
+@Composable
+private fun ListEditRow(book: BookSummary, place: Int?, order: DragOrder, remove: () -> Unit, modifier: Modifier) {
+    val reorder = order.order
+    val spoken = listOfNotNull(place?.toString(), book.title).joinToString(". ")
+    val up = text(R.string.move_up)
+    val down = text(R.string.move_down)
+    val removeLabel = text(R.string.remove_from_list)
+    Row(
+        modifier
+            .then(if (reorder.dragged == book.id) Modifier.shadow(8.dp, RoundedCornerShape(10.dp)) else Modifier)
+            .background(Theme.background, RoundedCornerShape(10.dp))
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+        Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
+    ) {
+        IconButton(remove, Modifier.testTag("list.edit.remove").semantics { contentDescription = removeLabel }) {
+            FixedIcon(Lucide.CircleMinus, 22.dp, tint = Theme.destructive)
+        }
+        Row(
+            Modifier
+                .weight(1f)
+                .testTag("list.edit.row")
+                .clearAndSetSemantics {
+                    contentDescription = spoken
+                    customActions = listOfNotNull(
+                        CustomAccessibilityAction(up) {
+                            order.send(order.order.up(book.id))
+                            true
+                        }.takeIf { place != null && reorder.canMoveUp(book.id) },
+                        CustomAccessibilityAction(down) {
+                            order.send(order.order.down(book.id))
+                            true
+                        }.takeIf { place != null && reorder.canMoveDown(book.id) },
+                        CustomAccessibilityAction(removeLabel) {
+                            remove()
+                            true
+                        },
+                    )
+                },
+            Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
+        ) {
+            if (place != null) {
+                Text(place.toString(), Modifier.widthIn(min = 20.dp), Theme.mutedForeground, style = Type.footnote.medium, textAlign = TextAlign.End)
+            }
+            Cover(book, 36.dp)
+            Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
+                Text(book.title, style = Type.callout.medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (book.authors.isNotEmpty()) OneLine(book.authors, color = Theme.mutedForeground, style = Type.footnote)
+            }
+        }
+        if (place != null) {
+            // Drags the row; TalkBack moves it with the row's actions.
+            Box(Modifier.dragHandle(order, book.id).clearAndSetSemantics {}.size(44.dp), Alignment.Center) {
+                FixedIcon(Lucide.GripVertical, 18.dp, tint = Theme.mutedForeground)
             }
         }
     }

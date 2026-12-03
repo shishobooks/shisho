@@ -56,9 +56,6 @@ class AccountSession(
         onInstance = onInstance,
     )
 
-    /** The account's server listed capability in its last response. */
-    fun offers(capability: String): Boolean = capability in capabilities
-
     // A debug build has no data worth keeping across a schema it changed
     // without a migration.
     val store: CatalogStore = data.folder.mkdirs().let { CatalogStore(data.catalog.path, eraseOnSchemaChange = BuildConfig.DEBUG) }

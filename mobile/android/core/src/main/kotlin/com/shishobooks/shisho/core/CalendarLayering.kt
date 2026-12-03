@@ -13,6 +13,7 @@ import com.shishobooks.shisho.api.shishoapp.StatsHeatmapResponse
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 /**
  * A sitting of this device's reading that a copy of the calendar doesn't
@@ -81,13 +82,13 @@ object CalendarLayering {
 
     /** The heatmap's days for year, or for the 12 months to today when null, as the server picks them. */
     fun window(year: Int?, today: String): Pair<String, String> {
-        if (year != null) return "%04d-01-01".format(year) to "%04d-12-31".format(year)
+        if (year != null) return "%04d-01-01".format(Locale.ROOT, year) to "%04d-12-31".format(Locale.ROOT, year)
         // A year back from tomorrow, and from March 1 when that would be
         // February 29 of a year without one, as Go's AddDate does.
         val parts = CalendarLayout.shiftDay(today, 1).split("-").mapNotNull { it.toIntOrNull() }
         if (parts.size != 3) return today to today
-        val from = "%04d-%02d-%02d".format(parts[0] - 1, parts[1], parts[2])
-        return (if (CalendarLayout.date(from) == null) "%04d-03-01".format(parts[0] - 1) else from) to today
+        val from = "%04d-%02d-%02d".format(Locale.ROOT, parts[0] - 1, parts[1], parts[2])
+        return (if (CalendarLayout.date(from) == null) "%04d-03-01".format(Locale.ROOT, parts[0] - 1) else from) to today
     }
 
     // The heatmap
@@ -156,7 +157,7 @@ object CalendarLayering {
         copy: StatsCalendarResponse?, year: Int, month: Int, sessions: List<UnsyncedCalendarSession>, finishes: List<UnsyncedFinish>,
         zone: ZoneId,
     ): StatsCalendarResponse? {
-        val prefix = "%04d-%02d-".format(year, month)
+        val prefix = "%04d-%02d-".format(Locale.ROOT, year, month)
         val added = linkedMapOf<String, LinkedHashMap<String, Double>>()
         val refs = mutableMapOf<String, StatsBookRef>()
         for (session in sessions) {

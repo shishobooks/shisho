@@ -221,6 +221,16 @@ class DownloadStoreTest {
         assertEquals(listOf(20L), books[2]?.files?.map { it.fileId }, "the File of a type this version doesn't know isn't counted")
         assertEquals(BookDownloads.Phase.Downloading(null, null), books[2]?.phase(emptyMap()))
     }
+
+    @Test
+    fun aBookOfOnlyFileTypesItDoesntKnowHasNothingToDownload() = runTest {
+        val store = store()
+        store.apply(CatalogFixture.page(listOf(book(4, listOf(Triple(40, "cbr", "main"), Triple(41, "djvu", "supplement")))), 4))
+        val book = store.read { bookDownloads(it, 4) }
+        assertEquals(emptyList(), book.files)
+        assertEquals(BookDownloads.Phase.Unavailable, book.phase(emptyMap()), "its Download button shows nothing")
+        assertEquals(emptyList(), store.queueDownloads(listOf(40, 41)))
+    }
 }
 
 class DownloadRulesTest {
@@ -288,20 +298,6 @@ class BookDownloadsTest {
         assertEquals(BookDownloads.Phase.Downloading(350.0 / 400), downloading.phase(mapOf(11L to 0.5)))
         assertEquals(listOf(11L), downloading.cancellable)
         assertEquals(BookDownloads.Phase.Unavailable, BookDownloads(1, emptyList()).phase(emptyMap()))
-    }
-
-    /**
-     * A press-and-hold menu offers Download for a Book with a File not on
-     * the device, or with no Downloads at all (booksDownloads leaves those
-     * out), one with a File of a type this version knows.
-     */
-    @Test
-    fun aBooksMenuOffersDownloadWhileSomethingIsMissing() {
-        assertTrue(BookDownloads.canDownload(book(file(10, 300, DownloadState.Done), file(11, 100, null)), listOf("epub")))
-        assertFalse(BookDownloads.canDownload(book(file(10, 300, DownloadState.Done)), listOf("epub")))
-        assertTrue(BookDownloads.canDownload(null, listOf("pdf", "m4b")))
-        assertFalse(BookDownloads.canDownload(null, listOf("djvu")))
-        assertFalse(BookDownloads.canDownload(null, emptyList()))
     }
 
     @Test

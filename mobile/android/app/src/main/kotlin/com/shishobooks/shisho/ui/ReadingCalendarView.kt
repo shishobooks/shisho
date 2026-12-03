@@ -1,7 +1,6 @@
 package com.shishobooks.shisho.ui
 
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,7 +15,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -25,7 +23,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -77,9 +74,11 @@ fun ReadingCalendarView() {
     // offers the picker back and the month calendar, which has copies of its
     // own; and the earliest day a heatmap the server sent starts its years
     // at, so a year shown from this device's reading alone still offers
-    // every year before it.
-    var lastHeatmap by remember { mutableStateOf<StatsHeatmapResponse?>(null) }
-    var firstDayKnown by remember { mutableStateOf<String?>(null) }
+    // every year before it. Both outlast the screen being made again, as
+    // when the phone turns: the last heatmap is kept by its key and read
+    // again from its copy on the device.
+    var lastShown by rememberSaveable { mutableStateOf<String?>(null) }
+    var firstDayKnown by rememberSaveable { mutableStateOf<String?>(null) }
     // Copies being fetched, each by the fetch's own token, and ones a fetch
     // was tried for, so a copy that can't come says so rather than spinning.
     var fetching by remember { mutableStateOf(mapOf<CalendarCacheKey, Any>()) }
@@ -87,6 +86,9 @@ fun ReadingCalendarView() {
 
     val heatmapRead by observed("calendar.heatmap", heatmapYear) { Read(calendarHeatmap(it, heatmapYear)) }
     val heatmap = heatmapRead?.value
+    val lastRead by observed("calendar.lastHeatmap", lastShown) { db ->
+        Read((lastShown?.let(CalendarCacheKey::of) as? CalendarCacheKey.Heatmap)?.let { calendarHeatmap(db, it.year)?.value })
+    }
     // Today as the server last said, or the device's.
     val today = heatmap?.value?.today?.ifEmpty { null } ?: LocalDate.now().toString()
     val shownMonth = monthIndex?.let(YearMonth::of) ?: CalendarLayout.yearMonth(today)
@@ -108,7 +110,7 @@ fun ReadingCalendarView() {
 
     LaunchedEffect(heatmap) {
         val shown = heatmap ?: return@LaunchedEffect
-        lastHeatmap = shown.value
+        lastShown = heatmapKey.raw
         val first = shown.value.firstDay
         if (!shown.deviceOnly && first != null && firstDayKnown.let { it == null || first < it }) firstDayKnown = first
     }
@@ -175,7 +177,7 @@ fun ReadingCalendarView() {
     }
 
     Column(Modifier.fillMaxWidth()) {
-        val last = lastHeatmap
+        val last = lastRead?.value
         when {
             heatmap != null -> sections(heatmap.value, HeatmapState.Shown(heatmap.deviceOnly))
             last != null -> sections(last, if (heatmapRead != null && !waiting(heatmapKey)) HeatmapState.Unavailable else HeatmapState.Waiting)

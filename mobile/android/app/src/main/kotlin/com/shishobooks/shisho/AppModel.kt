@@ -460,9 +460,9 @@ class AppModel(private val context: Context) {
         navigation = if (navigation.path(navigation.tab).isEmpty()) navigation.select(AppTab.Home) else navigation.pop()
     }
 
-    /** Back to tab's first screen, as after deleting the List a page showed. */
-    fun popToRoot(tab: AppTab) {
-        navigation = navigation.popToRoot(tab)
+    /** Away from the page of a List just deleted. */
+    fun leaveDeletedList() {
+        navigation = navigation.leaveDeletedList()
     }
 
     /** Opens a Book from one of its own pages, such as a File's. */
@@ -979,14 +979,6 @@ class AppModel(private val context: Context) {
         if (year != null) session.sync.want(year)
         syncNow()
     }
-
-    /**
-     * The account's server lists capability, by the name the server lists it
-     * under. Nothing needs it yet: every reading record change and the
-     * Calendar are in protocol 1's baseline. The first capability added
-     * after it will, to hide its feature on a server that doesn't list it.
-     */
-    fun offers(capability: String): Boolean = session?.offers(capability) == true
 
     /**
      * Records a change to the user's reading record: it shows at once, and

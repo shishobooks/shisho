@@ -1,8 +1,5 @@
 package com.shishobooks.shisho.ui
 
-import android.content.res.Resources
-import android.icu.text.RelativeDateTimeFormatter
-import android.text.format.DateUtils
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -23,22 +20,22 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -47,9 +44,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -62,8 +62,10 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import android.content.res.Resources
+import android.icu.text.RelativeDateTimeFormatter
+import android.text.format.DateUtils
 import com.shishobooks.shisho.R
-import com.shishobooks.shisho.api.models.ReadingSource
 import com.shishobooks.shisho.api.shishoapp.StatsResponse
 import com.shishobooks.shisho.api.shishoapp.StatsTotals
 import com.shishobooks.shisho.core.BreakdownTotal
@@ -80,6 +82,7 @@ import com.shishobooks.shisho.core.StatsRules
 import com.shishobooks.shisho.core.stats
 import java.text.NumberFormat
 import java.time.LocalDate
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 // The web draws these sections too, in
@@ -214,7 +217,7 @@ private fun LazyListScope.breakdowns(stats: StatsResponse, year: Int?) {
         StatsCard(text(R.string.stats_genres)) {
             CountList(
                 finished, stats.genres.map { CountRow(it.name, it.books, Route.StatsFinished(StatsFinishedFilter.Genre(it.name), year)) },
-                Noun(R.string.stats_noun_genres, R.plurals.stats_genres_count), text(R.string.stats_genres), emptyMessage = text(R.string.stats_no_genres), tag = "stats.genres",
+                Noun(R.string.stats_noun_genres, R.plurals.stats_genres_count), emptyMessage = text(R.string.stats_no_genres), tag = "stats.genres",
             )
         }
     }
@@ -222,7 +225,7 @@ private fun LazyListScope.breakdowns(stats: StatsResponse, year: Int?) {
         StatsCard(text(R.string.stats_tags)) {
             CountList(
                 finished, stats.tags.map { CountRow(it.name, it.books, Route.StatsFinished(StatsFinishedFilter.Tag(it.name), year)) },
-                Noun(R.string.stats_noun_tags, R.plurals.stats_tags_count), text(R.string.stats_tags), emptyMessage = text(R.string.stats_no_tags), tag = "stats.tags",
+                Noun(R.string.stats_noun_tags, R.plurals.stats_tags_count), emptyMessage = text(R.string.stats_no_tags), tag = "stats.tags",
             )
         }
     }
@@ -230,7 +233,7 @@ private fun LazyListScope.breakdowns(stats: StatsResponse, year: Int?) {
         StatsCard(text(R.string.stats_authors)) {
             CountList(
                 finished, stats.authors.map { CountRow(it.name, it.books, Route.StatsFinished(StatsFinishedFilter.Author(it.name), year)) },
-                Noun(R.string.stats_noun_authors, R.plurals.stats_authors_count), text(R.string.stats_authors), emptyMessage = text(R.string.stats_no_authors), tag = "stats.authors",
+                Noun(R.string.stats_noun_authors, R.plurals.stats_authors_count), emptyMessage = text(R.string.stats_no_authors), tag = "stats.authors",
             )
         }
     }
@@ -240,7 +243,7 @@ private fun LazyListScope.breakdowns(stats: StatsResponse, year: Int?) {
         StatsCard(text(R.string.stats_kind)) {
             CountList(
                 finished, stats.kinds.map { CountRow(resources.kindName(it.kind), it.books, null) },
-                Noun(R.string.stats_noun_kinds, R.plurals.stats_kinds_count), text(R.string.stats_kind), emptyMessage = text(R.string.stats_no_finished), tag = "stats.kinds",
+                Noun(R.string.stats_noun_kinds, R.plurals.stats_kinds_count), emptyMessage = text(R.string.stats_no_finished), tag = "stats.kinds",
             )
         }
     }
@@ -252,7 +255,7 @@ private fun LazyListScope.breakdowns(stats: StatsResponse, year: Int?) {
                 StatsLayout.ratings(stats.ratings).map {
                     CountRow(resources.stars(it.rating), it.books, Route.StatsFinished(StatsFinishedFilter.Rating(it.rating), year))
                 },
-                Noun(R.string.stats_noun_ratings, R.plurals.stats_ratings_count), text(R.string.stats_ratings), emptyMessage = text(R.string.stats_no_ratings), tag = "stats.ratings",
+                Noun(R.string.stats_noun_ratings, R.plurals.stats_ratings_count), emptyMessage = text(R.string.stats_no_ratings), tag = "stats.ratings",
             )
         }
     }
@@ -516,15 +519,15 @@ private class Noun(val many: Int, val count: Int)
 
 /**
  * A breakdown of finished books, most first: the first few, and all of them
- * in a sheet with a search, so hundreds of tags stay usable, as the web's.
- * Each row's bar is its share of the finished books, so 2 mysteries of 3
- * books fill two thirds; a book can count under several rows, so the shares
+ * on "Show all", scrolling inside the card with a search so hundreds of tags
+ * stay usable, as the web's. The card keeps its height either way. Each
+ * row's bar is its share of the finished books, so 2 mysteries of 3 books
+ * fill two thirds; a book can count under several rows, so the shares
  * needn't add up to a whole. A row that opens a page lists the finished
  * books it counts, as the web's rows filter its Finished section.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun CountList(books: Long?, rows: List<CountRow>, noun: Noun, title: String, emptyMessage: String, tag: String) {
+private fun CountList(books: Long?, rows: List<CountRow>, noun: Noun, emptyMessage: String, tag: String) {
     if (rows.isEmpty()) {
         EmptyNote(emptyMessage)
         return
@@ -533,36 +536,65 @@ private fun CountList(books: Long?, rows: List<CountRow>, noun: Noun, title: Str
     val resources = resources()
     // Never less than a row's own count, so no bar overflows.
     val total = BreakdownTotal(books, rows.maxOf { it.books })
-    var showingAll by rememberSaveable { mutableStateOf(false) }
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        rows.take(StatsLayout.BREAKDOWN_ROWS).forEach { row -> CountRowView(row, total, tag) { model.push(it) } }
-        if (StatsLayout.showsAll(rows.size)) {
-            TextLink(
-                text(R.string.stats_show_all, resources.getQuantityString(noun.count, rows.size, grouped(rows.size.toLong()))),
-                { showingAll = true }, Modifier.testTag("$tag.toggle"), Type.footnote.medium,
-            )
-        }
-    }
-    if (!showingAll) return
-    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val scope = rememberCoroutineScope()
+    var expanded by rememberSaveable { mutableStateOf(false) }
     var search by rememberSaveable { mutableStateOf("") }
-    val close = { scope.launch { sheet.hide() }.invokeOnCompletion { showingAll = false } }
-    ModalBottomSheet({ showingAll = false }, Modifier.testIds(), sheet, containerColor = Theme.background) {
-        // A fixed height, so the sheet doesn't jump as the search narrows it.
-        Column(Modifier.fillMaxWidth().fillMaxHeight(0.8f).padding(horizontal = PageMargin), Arrangement.spacedBy(12.dp)) {
-            Text(title, Modifier.semantics { heading() }, style = Type.headline.semibold)
-            SearchField(search, { search = it }, text(R.string.search_named, text(noun.many)), tag = "$tag.search")
-            val matching = StatsLayout.matching(rows, search) { it.label }
-            LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                items(matching) { row ->
-                    CountRowView(row, total, tag) {
-                        close()
-                        model.push(it)
+    // The list's height with its first few rows, which it keeps expanded,
+    // so "Show all" never changes the card's size.
+    var collapsedHeight by rememberSaveable { mutableIntStateOf(0) }
+    val reveal = remember { BringIntoViewRequester() }
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    Column(
+        Modifier
+            .bringIntoViewRequester(reveal)
+            .then(
+                when {
+                    !expanded -> Modifier
+                    collapsedHeight > 0 -> Modifier.height(with(density) { collapsedHeight.toDp() })
+                    // Never measured, should it open expanded: still bounded, for the list inside.
+                    else -> Modifier.heightIn(max = 360.dp)
+                },
+            )
+            .onSizeChanged { if (!expanded) collapsedHeight = it.height },
+        Arrangement.spacedBy(2.dp),
+    ) {
+        if (expanded) {
+            SearchField(
+                search, { search = it }, text(R.string.search_named, text(noun.many)),
+                // Typing in the search, the whole card shows, not only the
+                // field: the matches are under it. After the keyboard's own
+                // scrolling, which would undo it.
+                Modifier.padding(bottom = 8.dp).onFocusChanged { focus ->
+                    if (focus.isFocused) {
+                        scope.launch {
+                            delay(350)
+                            reveal.bringIntoView()
+                        }
                     }
-                }
+                },
+                tag = "$tag.search",
+            )
+            val matching = StatsLayout.matching(rows, search) { it.label }
+            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                items(matching) { row -> CountRowView(row, total, tag) { model.push(it) } }
                 if (matching.isEmpty()) item("none") { EmptyNote(text(R.string.stats_no_match, text(noun.many))) }
             }
+        } else {
+            rows.take(StatsLayout.BREAKDOWN_ROWS).forEach { row -> CountRowView(row, total, tag) { model.push(it) } }
+        }
+        if (expanded || StatsLayout.showsAll(rows.size)) {
+            TextLink(
+                if (expanded) {
+                    text(R.string.stats_show_fewer)
+                } else {
+                    text(R.string.stats_show_all, resources.getQuantityString(noun.count, rows.size, grouped(rows.size.toLong())))
+                },
+                {
+                    expanded = !expanded
+                    search = ""
+                },
+                Modifier.testTag("$tag.toggle"), Type.footnote.medium,
+            )
         }
     }
 }
@@ -637,18 +669,8 @@ private fun Resources.pace(row: PaceRow): Pair<String, String> = when (row) {
 private fun Resources.placeName(name: PlaceName): String = when (name) {
     is PlaceName.Device -> if (name.thisDevice) getString(R.string.stats_this_device_named, name.name) else name.name
     PlaceName.ThisDevice -> getString(R.string.stats_this_device)
-    is PlaceName.Reader -> when (name.source) {
-        ReadingSource.WebReader -> getString(R.string.stats_web_reader)
-        ReadingSource.ShishoApp -> getString(R.string.stats_app_reader)
-        ReadingSource.Kobo -> getString(R.string.stats_kobo)
-        ReadingSource.Koreader -> getString(R.string.stats_koreader)
-        is ReadingSource.Unknown -> name.source.raw
-    }
-    is PlaceName.Player -> when (name.source) {
-        ReadingSource.WebReader -> getString(R.string.stats_web_player)
-        ReadingSource.ShishoApp -> getString(R.string.stats_app_player)
-        else -> name.source.raw
-    }
+    is PlaceName.Reader -> sourceName(name.source, listening = false)
+    is PlaceName.Player -> sourceName(name.source, listening = true)
 }
 
 /** A place's time, as "2h 5m reading, 40m listening". */

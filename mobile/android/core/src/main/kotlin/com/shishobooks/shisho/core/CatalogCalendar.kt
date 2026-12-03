@@ -10,6 +10,7 @@ import com.shishobooks.shisho.api.shishoapp.StatsHeatmapResponse
 import com.shishobooks.shisho.api.shishoapp.StatsResponse
 import kotlinx.serialization.KSerializer
 import java.time.ZoneId
+import java.util.Locale
 
 /** What of Reading Stats' Calendar the device keeps a copy of, so the tab shows the last one offline. */
 sealed interface CalendarCacheKey {
@@ -25,7 +26,7 @@ sealed interface CalendarCacheKey {
     val raw: String
         get() = when (this) {
             is Heatmap -> "heatmap:" + (year?.toString() ?: "last")
-            is Month -> "calendar:" + "%04d-%02d".format(year, month)
+            is Month -> "calendar:" + "%04d-%02d".format(Locale.ROOT, year, month)
             is Day -> "day:$day"
         }
 

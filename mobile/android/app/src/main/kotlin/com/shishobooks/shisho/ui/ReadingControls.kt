@@ -102,9 +102,12 @@ fun CoroutineScope.record(model: AppModel, change: ReadingChange, then: suspend 
     launch(start = CoroutineStart.UNDISPATCHED) { withContext(NonCancellable) { then(model.change(change)) } }
 }
 
-/** A size that grows with the user's text size, as [Icon] grows. */
+/**
+ * How much the user's text size scales body text, which sizes beside text
+ * grow by, as iOS's scaled metrics relative to body do.
+ */
 @Composable
-fun scaled(size: Dp): Dp = with(LocalDensity.current) { size.value.sp.toDp() }
+fun textScale(): Float = with(LocalDensity.current) { 16.sp.toDp().value / 16f }
 
 /** What the Book page asks before, for its status menu. */
 private enum class Confirmation { Reference, NotStarted }
@@ -303,7 +306,7 @@ fun RatingControl(units: Int?, title: String, set: (Int?) -> Unit) {
             .heightIn(min = 44.dp)
             .padding(horizontal = 4.dp),
         Alignment.Center,
-    ) { PreciseStars(units ?: 0, scaled(22.dp)) }
+    ) { PreciseStars(units ?: 0, 22.dp * textScale()) }
     if (rating) RatingSheet(title, units, set) { rating = false }
 }
 
@@ -373,7 +376,7 @@ private fun RatingSheet(title: String, initial: Int?, set: (Int?) -> Unit, close
             BoxWithConstraints(Modifier.fillMaxWidth(), Alignment.Center) {
                 val spacing = 6.dp
                 // As big as the text size asks, but never wider than the sheet.
-                val size = min(scaled(42.dp), (maxWidth - spacing * 4) / 5)
+                val size = min(42.dp * textScale(), (maxWidth - spacing * 4) / 5)
                 val across = with(LocalDensity.current) { (size * 5 + spacing * 4).toPx() }
                 Box(
                     Modifier

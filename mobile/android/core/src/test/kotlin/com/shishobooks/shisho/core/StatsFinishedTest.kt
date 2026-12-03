@@ -103,6 +103,12 @@ class StatsFinishedTest {
     }
 
     @Test
+    fun aYearMatchesInAnyLocale() = runTest {
+        val store = store()
+        assertEquals(listOf(11L, 10L), inArabicDigits { store.read { statsFinished(it, 2026, StatsFinishedFilter.Genre("Mystery")) } }.map { it.id })
+    }
+
+    @Test
     fun entriesOpenTheirBooks() = runTest {
         val entries = store().read { statsFinished(it, 2026, StatsFinishedFilter.Tag("Oxford")) }
         assertEquals(listOf(1L, 1L), entries.map { it.book?.id })

@@ -469,13 +469,14 @@ fun seriesNumbers(db: Db, seriesId: Long): Map<Long, String> =
 
 fun lists(db: Db): List<ListSummary> = db.query(
     """
-    SELECT l.id, l.name, l.description, l.permission, l.owner_name, l.shares,
+    SELECT l.id, l.local_id, l.name, l.description, l.permission, l.owner_name, l.shares,
         (SELECT COUNT(*) FROM list_books lb JOIN books b ON b.id = lb.book_id WHERE lb.list_id = l.id) AS book_count
     FROM lists l ORDER BY l.permission != 'owner', l.name COLLATE NOCASE, l.id
     """,
 ) {
     ListSummary(
-        id = it.long("id"), name = it.string("name"), description = it.stringOrNull("description"), permission = it.string("permission"),
+        id = it.long("id"), name = it.string("name"), localId = it.stringOrNull("local_id"), description = it.stringOrNull("description"),
+        permission = it.string("permission"),
         ownerName = it.string("owner_name"), bookCount = it.int("book_count"), shares = fromJson(it.string("shares"), ListShare.serializer()),
     )
 }
@@ -571,7 +572,7 @@ private fun relatedAuthor(db: Db, bookId: Long, libraryId: Long, limit: Int): Bo
 }
 
 private fun relatedLists(db: Db, bookId: Long, limit: Int): List<BookRelated.Group> {
-    class Found(val id: Long, val name: String, val ordered: Boolean)
+    class Found(val id: Long, val localId: String?, val name: String, val ordered: Boolean)
 
     // To Read, numbered by place, when this Book is on it.
     val queued = " JOIN user_books tr ON tr.book_id = b.id WHERE tr.to_read_position IS NOT NULL"
@@ -588,11 +589,11 @@ private fun relatedLists(db: Db, bookId: Long, limit: Int): List<BookRelated.Gro
     }
     val lists = db.query(
         """
-        SELECT l.id, l.name, l.is_ordered FROM lists l WHERE l.id IN (SELECT list_id FROM list_books WHERE book_id = ?)
+        SELECT l.id, l.local_id, l.name, l.is_ordered FROM lists l WHERE l.id IN (SELECT list_id FROM list_books WHERE book_id = ?)
         ORDER BY l.name COLLATE NOCASE, l.id
         """,
         bookId,
-    ) { Found(it.long("id"), it.string("name"), it.boolean("is_ordered")) }
+    ) { Found(it.long("id"), it.stringOrNull("local_id"), it.string("name"), it.boolean("is_ordered")) }
     return toRead + lists.map { list ->
         // An ordered List reads in its own order and numbers each Book by its
         // place, whatever its default sort, as on the web.
@@ -603,7 +604,7 @@ private fun relatedLists(db: Db, bookId: Long, limit: Int): List<BookRelated.Gro
             emptyMap()
         }
         BookRelated.Group(
-            BookRelated.Source.List(list.id, list.name),
+            BookRelated.Source.List(list.id, list.name, list.localId),
             count(db, "SELECT COUNT(*) FROM list_books lb JOIN books b ON b.id = lb.book_id WHERE lb.list_id = ?", list.id),
             books.map { book -> BookRelated.Line(book, places[book.id]?.let { BookRelated.Meta.Place(it) }) },
         )

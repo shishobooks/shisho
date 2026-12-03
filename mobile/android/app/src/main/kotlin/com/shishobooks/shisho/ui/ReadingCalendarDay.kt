@@ -80,7 +80,7 @@ internal fun DayDetail(
                 } else {
                     if (response.finished.isNotEmpty()) {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            val notSynced = text(R.string.calendar_not_synced)
+                            val notSynced = text(R.string.not_synced_yet)
                             for (ref in response.finished) {
                                 val pending = ref.key in detail.pendingFinished
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -135,10 +135,10 @@ private fun LaneCard(
 @Composable
 private fun SessionRow(session: StatsDaySession, day: String, zone: ZoneId, pending: Boolean, words: CalendarText) {
     val shown = listOf(
-        text(R.string.calendar_span, words.time(session.startedAt, day, zone), words.time(session.endedAt, day, zone)),
+        text(R.string.from_to, words.time(session.startedAt, day, zone), words.time(session.endedAt, day, zone)),
         Format.duration(session.seconds.toDouble()), words.progress(session), words.source(session),
     ).joinToString(" · ")
-    val notSynced = text(R.string.calendar_not_synced)
+    val notSynced = text(R.string.not_synced_yet)
     Row(
         Modifier
             // A Session not synced yet has no id on the server; its own is

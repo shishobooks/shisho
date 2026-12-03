@@ -160,6 +160,39 @@ class ReadingRecordTest {
     }
 
     @Test
+    fun aListOpenedByItsLocalIdIsFoundAfterTheFeedReplacesIt() = runTest {
+        val store = store()
+        val create = ReadingChange.CreateList("Trip", null, ordered = true)
+        val id = assertNotNull(store.record(create, now))
+        store.record(ReadingChange.AddToList(id, 1), now)
+        // The row that opens the List, and the Book's related Lists, know
+        // the local id it was made under, so the page needn't look it up.
+        assertEquals(create.localId, store.read(::lists).single().localId)
+        val related = assertNotNull(store.read { related(it, 1) }).lists.map { it.source }.filterIsInstance<BookRelated.Source.List>().single()
+        assertEquals(create.localId, related.localId)
+
+        val began = nowSeconds()
+        store.answer(JournalResultKind.Accepted)
+        store.apply(
+            CatalogFixture.page(
+                listOf(
+                    """
+                    {"kind":"list","id":40,"list":{"id":40,"name":"Trip","is_ordered":true,"default_sort":"manual","owner":{"id":1,"username":"me"},
+                      "permission":"owner","books":[{"book_id":1,"sort_order":1,"added_at":"2027-01-01T00:00:00Z"}],"shares":[],
+                      "local_id":"${create.localId}"}}
+                    """,
+                ),
+                cursor = 3,
+            ),
+        )
+        store.feedCaughtUp(began + 1)
+        // A page opened by the negative id only now couldn't look the local id up.
+        assertNull(store.read { listLocalId(it, id) })
+        assertEquals(40L, store.read { currentListId(it, id, create.localId) })
+        assertEquals("Trip", store.read { list(it, 40) }?.name)
+    }
+
+    @Test
     fun listeningOfflineStartsAndFinishesTheBook() = runTest {
         val store = store()
         val (sitting, _) = ListeningRules.play(null, 10, now, 0.0)
@@ -471,6 +504,67 @@ class ReadingRecordTest {
         assertEquals(0.12, store.read { bookSummaries(it, listOf(1L)) }[1]?.progress)
         store.recordPosition(10, 60.0, 0.1, now + 60, false, sitting)
         assertEquals(listOf(10L to 0.1), store.localProgress())
+    }
+
+    private suspend fun CatalogStore.startReadThrough() = apply(
+        CatalogFixture.page(
+            listOf("""{"kind":"read_through","id":7,"read_through":{"id":7,"book_id":1,"begin_day":"2027-01-15","outcome":"underway","paused":false}}"""),
+            cursor = 3,
+        ),
+        ownDeviceId = "me",
+    )
+
+    /** Another device's place for file 10, at the time at, as the feed brings it. */
+    private suspend fun CatalogStore.serverPosition(percentage: Double, at: String, device: String) = apply(
+        CatalogFixture.page(
+            listOf(
+                """{"kind":"reading_position","id":10,"reading_position":{"file_id":10,"seconds":${percentage * 600},"percentage":$percentage,
+                  "occurred_at":"$at","source":"web_player","device_id":"$device"}}""",
+            ),
+            cursor = (3..1000).random().toLong(),
+        ),
+        ownDeviceId = "me",
+    )
+
+    private suspend fun CatalogStore.coverProgress() = read { bookSummaries(it, listOf(1L)) }[1L]?.progress
+
+    /** Where the Book's card and the player would start. */
+    private suspend fun CatalogStore.cardSeconds() = read { listenProgress(it, 1, ownDeviceId = "me") }?.seconds
+
+    /** While this device has moves to send, its own place is the one shown, with the other device's offered. */
+    @Test
+    fun theCoverKeepsThisDevicesUnsentPlace() = runTest {
+        val store = store()
+        store.startReadThrough()
+        store.recordPosition(10, 300.0, 0.5, now, false, null)
+        store.serverPosition(0.33, "2027-01-15T09:00:00Z", "web")
+        assertEquals(300.0, store.cardSeconds())
+        assertEquals(0.5, store.coverProgress())
+    }
+
+    /** Another device's place kept as an offer while this one had moves to send leaves this device's shown once they're sent. */
+    @Test
+    fun theCoverKeepsThisDevicesPlaceWithAnOffer() = runTest {
+        val store = store()
+        store.startReadThrough()
+        store.recordPosition(10, 300.0, 0.5, now, false, null)
+        store.serverPosition(0.33, "2027-01-15T09:00:00Z", "web")
+        store.answer(JournalResultKind.Accepted)
+        store.apply(CatalogFixture.page(emptyList(), cursor = 900), ownDeviceId = "me")
+        assertEquals(300.0, store.cardSeconds())
+        assertEquals(0.5, store.coverProgress())
+    }
+
+    /** A place another device left before this one began moving is older than this device's, which stays the one shown. */
+    @Test
+    fun theCoverKeepsThisDevicesPlaceOverAnOlderOne() = runTest {
+        val store = store()
+        store.startReadThrough()
+        store.serverPosition(0.33, "2027-01-15T09:00:00Z", "web")
+        store.recordPosition(10, 300.0, 0.5, now, false, null)
+        store.answer(JournalResultKind.Accepted)
+        store.serverPosition(0.33, "2027-01-15T09:00:00Z", "web")
+        assertEquals(0.5, store.coverProgress())
     }
 
     @Test

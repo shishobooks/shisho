@@ -149,7 +149,7 @@ private fun GroupHeading(group: BookRelated.Group, height: Dp) {
     val (name, route) = when (val source = group.source) {
         is BookRelated.Source.Series -> source.name to Route.Resource(ResourceKind.Series, source.id, source.name)
         is BookRelated.Source.Person -> source.name to Route.Resource(ResourceKind.Person, source.id, source.name)
-        is BookRelated.Source.List -> source.name to Route.List(source.id, source.name)
+        is BookRelated.Source.List -> source.name to Route.List(source.id, source.name, source.localId)
         BookRelated.Source.ToRead -> text(R.string.status_to_read) to null
     }
     Row(

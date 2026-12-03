@@ -173,6 +173,19 @@ class ReadingCalendarLayeringTest {
         assertNull(CalendarLayering.month(null, 2026, 11, listOf(counted), emptyList(), utc))
     }
 
+    @Test
+    fun keysAndDaysKeepLatinDigitsInAnyLocale() = inArabicDigits {
+        assertEquals("calendar:2026-12", CalendarCacheKey.Month(2026, 12).raw)
+        assertEquals(CalendarCacheKey.Month(2026, 12), CalendarCacheKey.of("calendar:2026-12"))
+        assertEquals("2026-01-01" to "2026-12-31", CalendarLayering.window(2026, "2026-12-03"))
+        assertEquals("2025-12-04" to "2026-12-03", CalendarLayering.window(null, "2026-12-03"))
+        assertEquals("2023-03-01" to "2024-02-28", CalendarLayering.window(null, "2024-02-28"))
+        val month = assertNotNull(
+            CalendarLayering.month(null, 2026, 11, listOf(session(1, "2026-11-20T10:00:00Z", "2026-11-20T10:30:00Z")), emptyList(), utc),
+        )
+        assertEquals(listOf("2026-11-20"), month.days.map { it.day })
+    }
+
     // The month and the day
 
     @Test

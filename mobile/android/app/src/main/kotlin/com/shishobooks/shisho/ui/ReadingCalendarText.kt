@@ -8,7 +8,6 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import com.shishobooks.shisho.R
 import com.shishobooks.shisho.api.models.ReadingKind
-import com.shishobooks.shisho.api.models.ReadingSource
 import com.shishobooks.shisho.api.shishoapp.StatsBookRef
 import com.shishobooks.shisho.api.shishoapp.StatsDaySession
 import com.shishobooks.shisho.core.CalendarLayout
@@ -74,7 +73,7 @@ class CalendarText(private val resources: Resources, private val locale: Locale,
     fun progress(session: StatsDaySession): String {
         val from = Format.percent(session.startPercentage)
         val to = Format.percent(session.endPercentage)
-        return if (from == to) resources.getString(R.string.calendar_at, from) else resources.getString(R.string.calendar_span, from, to)
+        return if (from == to) resources.getString(R.string.calendar_at, from) else resources.getString(R.string.from_to, from, to)
     }
 
     /**
@@ -84,17 +83,11 @@ class CalendarText(private val resources: Resources, private val locale: Locale,
     fun source(session: StatsDaySession): String {
         val listening = session.kind == ReadingKind.Listening
         val device = session.deviceName?.takeIf { session.deviceId != null && it.isNotEmpty() }
-        val name = device ?: when (val source = session.source) {
-            ReadingSource.WebReader -> resources.getString(if (listening) R.string.calendar_web_player else R.string.calendar_web_reader)
-            ReadingSource.ShishoApp -> resources.getString(if (listening) R.string.calendar_app_player else R.string.calendar_app_reader)
-            ReadingSource.Kobo -> "Kobo"
-            ReadingSource.Koreader -> "KOReader"
-            is ReadingSource.Unknown -> source.raw
-        }
+        val name = device ?: resources.sourceName(session.source, listening)
         return if (session.measured) name else resources.getString(R.string.calendar_estimated, name)
     }
 
-    fun title(ref: StatsBookRef): String = ref.title.ifEmpty { resources.getString(R.string.calendar_unknown_book) }
+    fun title(ref: StatsBookRef): String = ref.title.ifEmpty { resources.getString(R.string.unknown_book) }
 
     /** A Book the calendar names only by key, as one no longer in the catalog. */
     fun title(key: String, refs: Map<String, StatsBookRef>): String = title(refs[key] ?: StatsBookRef(key = key, removed = true))
