@@ -32,6 +32,12 @@ jobs:
       - name: Build the KOReader plugin zip
         # Unpaired, for installing by hand. GoReleaser attaches it.
         run: go run ./tools/koreaderpluginzip -version "${GITHUB_REF_NAME}" -out build/koreader-plugin/shisho.koplugin.zip
+      - name: Find the previous release
+        # Server releases only: GoReleaser's own lookup would take a Shisho
+        # app release's tag for one.
+        run: |
+          source scripts/lib/changelog.sh
+          echo "GORELEASER_PREVIOUS_TAG=$(previous_release_tag "$GITHUB_REF_NAME^")" >> "$GITHUB_ENV"
       - name: Run GoReleaser
         uses: goreleaser/goreleaser-action@v7
         with:

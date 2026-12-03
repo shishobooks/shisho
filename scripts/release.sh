@@ -68,9 +68,6 @@ else
     echo "Creating release $TAG..."
 fi
 
-# Get the previous tag for changelog generation
-PREV_TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo "")
-
 # Generate the changelog entry from commits since the last tag. The generator
 # lives in scripts/lib/changelog.sh so scripts/changelog_test.sh can exercise it
 # against a fixture repository. Commits marked breaking (a "!" after the
@@ -78,15 +75,16 @@ PREV_TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo "")
 # first with their upgrade notes; see docs/agents/releases.md.
 echo "Generating changelog..."
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib/changelog.sh
+source "$SCRIPT_DIR/lib/changelog.sh"
+
+PREV_TAG=$(previous_release_tag)
 if [[ -n "$PREV_TAG" ]]; then
     COMMIT_RANGE="$PREV_TAG..HEAD"
 else
     COMMIT_RANGE="HEAD"
 fi
-
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# shellcheck source=lib/changelog.sh
-source "$SCRIPT_DIR/lib/changelog.sh"
 
 CHANGELOG_SECTION=$(generate_changelog_section "$VERSION" "$COMMIT_RANGE")
 

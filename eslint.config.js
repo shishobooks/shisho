@@ -451,6 +451,7 @@ export default tseslint.config(
       "mobile/ios/scripts/*.mjs",
       "mobile/android/scripts/*.mjs",
       "mobile/scripts/*.mjs",
+      "mobile/store/ios/*.mjs",
     ],
     ignores: ["app/**", "website/**"],
     languageOptions: {
