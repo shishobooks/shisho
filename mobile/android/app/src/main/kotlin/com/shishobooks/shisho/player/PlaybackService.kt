@@ -1,14 +1,22 @@
 package com.shishobooks.shisho.player
 
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.KeyEvent
 import androidx.annotation.OptIn
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
 import androidx.core.os.BundleCompat
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.CommandButton
+import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
 import androidx.media3.session.SessionCommand
@@ -62,6 +70,41 @@ class PlaybackService : MediaLibraryService() {
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? = session
 
+    /**
+     * Resuming found nothing to play. A media button may have started the
+     * service, which Android ends the app for unless it shows a
+     * notification in time, and Media3 shows none for an empty player, so
+     * a play's service shows one and takes it down at once, as Media3 does
+     * for a start it can't act on.
+     */
+    private fun nothingToResume(isForPlayback: Boolean, why: String): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+        if (isForPlayback) {
+            Handler(Looper.getMainLooper()).post {
+                if (session?.player?.currentTimeline?.isEmpty != false) stopSafely()
+            }
+        }
+        return Futures.immediateFailedFuture(UnsupportedOperationException(why))
+    }
+
+    private fun stopSafely() {
+        try {
+            val manager = getSystemService(NotificationManager::class.java)
+            // Media3's own channel, which the player's notification uses.
+            val channel = DefaultMediaNotificationProvider.DEFAULT_CHANNEL_ID
+            manager.createNotificationChannel(
+                NotificationChannel(channel, getString(DefaultMediaNotificationProvider.DEFAULT_CHANNEL_NAME_RESOURCE_ID), NotificationManager.IMPORTANCE_LOW),
+            )
+            val notification = NotificationCompat.Builder(this, channel).setSmallIcon(R.drawable.lucide_headphones).build()
+            ServiceCompat.startForeground(this, STOPPING_NOTIFICATION, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        } catch (error: IllegalStateException) {
+            // Refused the foreground with the app in the background, which
+            // only a service not started by a media button is.
+        } finally {
+            stopSelf()
+        }
+    }
+
     override fun onDestroy() {
         (application as ShishoApp).model.playback.session.foreground = null
         session?.release()
@@ -85,14 +128,19 @@ class PlaybackService : MediaLibraryService() {
         override fun onPlaybackResumption(
             session: MediaSession, controller: MediaSession.ControllerInfo, isForPlayback: Boolean,
         ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
-            val controls = (application as ShishoApp).model.playback.session.controls
-                ?: return Futures.immediateFailedFuture(UnsupportedOperationException("no account"))
+            val player = (application as ShishoApp).model.playback.session
+            val controls = player.controls ?: return nothingToResume(isForPlayback, "no account")
             val result = SettableFuture.create<MediaSession.MediaItemsWithStartPosition>()
+            val ask = player.asks
             controls.resumable { item, positionMs ->
-                if (item == null) {
-                    result.setException(UnsupportedOperationException("nothing to resume"))
-                } else {
-                    result.set(MediaSession.MediaItemsWithStartPosition(listOf(item), 0, positionMs))
+                when {
+                    item == null -> result.setFuture(nothingToResume(isForPlayback, "nothing to resume"))
+                    // A stop or pause while the File loaded calls it off.
+                    player.asks != ask -> {
+                        player.dropNextPlay = isForPlayback
+                        result.setFuture(nothingToResume(isForPlayback, "called off"))
+                    }
+                    else -> result.set(MediaSession.MediaItemsWithStartPosition(listOf(item), 0, positionMs))
                 }
             }
             return result
@@ -149,5 +197,8 @@ class PlaybackService : MediaLibraryService() {
         val PREVIOUS_CHAPTER = SessionCommand("shisho.previousChapter", Bundle.EMPTY)
         val NEXT_CHAPTER = SessionCommand("shisho.nextChapter", Bundle.EMPTY)
         const val SKIP_SECONDS = (Playback.SKIP_MS / 1000).toInt()
+
+        /** Shown for the moment the service takes to stop with nothing to play (stopSafely). */
+        const val STOPPING_NOTIFICATION = DefaultMediaNotificationProvider.DEFAULT_NOTIFICATION_ID + 1
     }
 }

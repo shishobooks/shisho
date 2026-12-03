@@ -331,6 +331,11 @@ class AudioPlayer(
                     null
                 }
             }
+            // Another File opened while the cover loaded is the one to play.
+            if (this@AudioPlayer.file?.fileId != file.fileId) {
+                done(null, 0)
+                return@launch
+            }
             val item = MediaItem.Builder().setMediaId(file.fileId.toString()).setMediaMetadata(nowPlayingMetadata(file, cover)).build()
             done(item, (exactPosition * 1000).toLong())
         }

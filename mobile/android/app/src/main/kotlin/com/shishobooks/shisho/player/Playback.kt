@@ -172,11 +172,23 @@ class ChapterPlayer(private val player: Player) : ForwardingSimpleBasePlayer(pla
     private val main = Handler(Looper.getMainLooper())
 
     /** Counts a controller's asks, so a play waiting for the foreground gives way to a pause or stop after it. */
-    private var asks = 0
+    var asks = 0
+        private set
+
+    /**
+     * Media3 plays after resuming even when resuming was called off, as by
+     * a stop while it loaded (PlaybackService.onPlaybackResumption), so
+     * that play is dropped.
+     */
+    var dropNextPlay = false
 
     override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
         val controls = controls ?: return super.handleSetPlayWhenReady(playWhenReady)
         val ask = ++asks
+        if (dropNextPlay) {
+            dropNextPlay = false
+            if (playWhenReady) return Futures.immediateVoidFuture()
+        }
         if (!playWhenReady) {
             controls.pause()
             return Futures.immediateVoidFuture()

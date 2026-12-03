@@ -157,6 +157,14 @@ class DownloadManager(
      */
     private val removing: MutableSet<Long> = ConcurrentHashMap.newKeySet()
 
+    /**
+     * Taken in turn by a worker starting transfers, a removal deleting
+     * rows, and the sweep, so a removal finds the transfer to stop or the
+     * worker finds the Download gone, and the sweep sees every transfer's
+     * row.
+     */
+    private val claims = Mutex()
+
     /** Wakes a worker waiting on its transfers to start what's newly queued. */
     private val wake = Channel<Unit>(Channel.CONFLATED)
 
@@ -190,7 +198,7 @@ class DownloadManager(
             }
             val missing = rows.filter { it.state == DownloadState.Done && !location(it.fileId, it.fileType).exists() }
             store.requeueDownloads(missing.map { it.fileId })
-            withContext(Dispatchers.IO) { sweep(rows) }
+            sweep()
             if (rows.any { it.state == DownloadState.Queued } || missing.isNotEmpty()) pump()
             // After the sweep, so it doesn't take the part of a Book it
             // queues for one left over.
@@ -206,16 +214,24 @@ class DownloadManager(
     }
 
     /** Deletes files in the folder no row accounts for, as one whose removal was cut short. */
-    private fun sweep(rows: List<DownloadRow>) {
-        // A transfer a worker started since the read keeps its part too.
-        val writing = transfers.keys.flatMap { fileId -> File(folder, DownloadRules.partialName(fileId)).let { listOf(it.name, ApiClient.validatorFile(it).name) } }
-        val kept = writing.toSet() + rows.flatMap { row ->
+    private suspend fun sweep() = claims.withLock {
+        // Read again under claims, so a transfer started since the first
+        // read has its row here. A read that fails sweeps nothing.
+        val rows = try {
+            store.read(::downloads)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            log("couldn't read the Downloads to sweep: ${describe(error)}")
+            return@withLock
+        }
+        val kept = rows.flatMap { row ->
             val partial = File(folder, DownloadRules.partialName(row.fileId))
             listOf(DownloadRules.fileName(row.fileId, row.fileType)) +
                 // A failed one's part stays, so trying again carries on from it.
                 if (row.state != DownloadState.Done) listOf(partial.name, ApiClient.validatorFile(partial).name) else emptyList()
-        }
-        folder.listFiles()?.filter { it.name !in kept }?.forEach { it.delete() }
+        }.toSet()
+        withContext(Dispatchers.IO) { folder.listFiles()?.filter { it.name !in kept }?.forEach { it.delete() } }
     }
 
     // Where Files are
@@ -268,7 +284,7 @@ class DownloadManager(
 
     private suspend fun removeNow(fileIds: List<Long>) {
         val rows = try {
-            store.read(::downloads).also { store.deleteDownloads(fileIds) }
+            claims.withLock { store.read(::downloads).also { store.deleteDownloads(fileIds) } }
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
@@ -477,32 +493,37 @@ class DownloadManager(
                     halted = true
                 } else {
                     foreground(queued.size)
-                    for (row in queued.filter { it.fileId in starts }) {
-                        var stopped = false
-                        val job = launch {
-                            // A store that can't record how it went, as with
-                            // a full disk, ends this transfer only, not the
-                            // one beside it, and it's tried again later.
-                            stopped = try {
-                                transfer(row)
-                            } catch (error: CancellationException) {
-                                throw error
-                            } catch (error: Exception) {
-                                log("file ${row.fileId}: couldn't record how it went: ${describe(error)}")
-                                true
+                    // Started only if still queued: a removal may have come
+                    // while the worker came to the foreground.
+                    claims.withLock {
+                        val still = store.read(::downloads).filter { it.state == DownloadState.Queued }.map { it.fileId }.toSet() - removing
+                        for (row in queued.filter { it.fileId in starts && it.fileId in still }) {
+                            var stopped = false
+                            val job = launch {
+                                // A store that can't record how it went, as with
+                                // a full disk, ends this transfer only, not the
+                                // one beside it, and it's tried again later.
+                                stopped = try {
+                                    transfer(row)
+                                } catch (error: CancellationException) {
+                                    throw error
+                                } catch (error: Exception) {
+                                    log("file ${row.fileId}: couldn't record how it went: ${describe(error)}")
+                                    true
+                                }
                             }
-                        }
-                        jobs[row.fileId] = job
-                        transfers[row.fileId] = job
-                        // On completion rather than in the transfer, so one
-                        // stopped before it began still frees its place.
-                        job.invokeOnCompletion {
-                            transfers.remove(row.fileId, job)
-                            scope.launch {
-                                running = running - row.fileId
-                                progress.remove(row.fileId)
+                            jobs[row.fileId] = job
+                            transfers[row.fileId] = job
+                            // On completion rather than in the transfer, so one
+                            // stopped before it began still frees its place.
+                            job.invokeOnCompletion {
+                                transfers.remove(row.fileId, job)
+                                scope.launch {
+                                    running = running - row.fileId
+                                    progress.remove(row.fileId)
+                                }
+                                ended.trySend(row.fileId to stopped)
                             }
-                            ended.trySend(row.fileId to stopped)
                         }
                     }
                     continue
