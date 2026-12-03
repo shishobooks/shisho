@@ -22,7 +22,7 @@ CBR is not a native format. [Using Plugins](./plugins/overview.md) may add parse
 
 ## DRM-Protected Files
 
-Shisho never imports a DRM-protected file of any format, such as an EPUB or PDF bought from a store or borrowed from a library, a KePub bought from the Kobo store and copied off a Kobo, or a Kindle book. Each one is named in the scan's job log; see [Troubleshooting](./troubleshooting.md#a-drm-protected-file-never-appears). A PDF that needs a password to open, or that only restricts printing or copying, is not DRM-protected.
+Shisho never imports a DRM-protected file of any format, such as an EPUB or PDF bought from a store or borrowed from a library, a KePub bought from the Kobo store and copied off a Kobo, or a Kindle book. Each one is named in the scan's job log; see [Troubleshooting](./troubleshooting.md#a-drm-protected-file-never-appears). A PDF protected only by a password, whether to open it or to restrict printing or copying, is not DRM-protected; see [PDF Downloads](#pdf-downloads).
 
 ## Download Filenames
 

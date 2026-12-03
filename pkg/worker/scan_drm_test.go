@@ -75,13 +75,13 @@ func TestProcessScanJob_EPUBReplacedByDRMCopyIsRemoved(t *testing.T) {
 	assert.Equal(t, "skipped DRM-protected file", warnings[0].Message)
 }
 
-// upgradedLibrary is a library scanned before EPUBs and PDFs were checked
-// for DRM: a DRM-protected EPUB and PDF were imported, and every EPUB and
-// PDF main File awaits the check, as the migration leaves them.
+// upgradedLibrary is a library scanned before EPUBs were checked for DRM:
+// a DRM-protected EPUB was imported, and every EPUB main File awaits the
+// check, as the migration leaves them.
 type upgradedLibrary struct {
-	lockedEPUB, lockedPDF, open string
-	openDir                     string
-	lockedCover, lockedSidecar  string
+	locked, open               string
+	openDir                    string
+	lockedCover, lockedSidecar string
 }
 
 func setUpUpgradedLibrary(tc *testContext) upgradedLibrary {
@@ -89,31 +89,27 @@ func setUpUpgradedLibrary(tc *testContext) upgradedLibrary {
 	t.Helper()
 	libraryPath := testgen.TempLibraryDir(t)
 	tc.createLibrary([]string{libraryPath})
-	lockedDir := testgen.CreateSubDir(t, libraryPath, "Locked EPUB")
-	lockedPDFDir := testgen.CreateSubDir(t, libraryPath, "Locked PDF")
+	lockedDir := testgen.CreateSubDir(t, libraryPath, "Locked")
 	openDir := testgen.CreateSubDir(t, libraryPath, "Open")
 	lib := upgradedLibrary{
-		openDir:    openDir,
-		lockedEPUB: testgen.GenerateEPUB(t, lockedDir, "book.epub", testgen.EPUBOptions{Title: "Locked EPUB", HasCover: true}),
-		lockedPDF:  testgen.GeneratePDF(t, lockedPDFDir, "book.pdf", testgen.PDFOptions{}),
-		open:       testgen.GenerateEPUB(t, openDir, "book.epub", testgen.EPUBOptions{Title: "Open"}),
+		openDir: openDir,
+		locked:  testgen.GenerateEPUB(t, lockedDir, "book.epub", testgen.EPUBOptions{Title: "Locked", HasCover: true}),
+		open:    testgen.GenerateEPUB(t, openDir, "book.epub", testgen.EPUBOptions{Title: "Open"}),
 	}
 	require.NoError(t, tc.runScan())
-	require.Len(t, tc.listBooks(), 3)
-	lib.lockedCover = covers.FileCoverPath(tc.fileByPath(lib.lockedEPUB))
+	require.Len(t, tc.listBooks(), 2)
+	lib.lockedCover = covers.FileCoverPath(tc.fileByPath(lib.locked))
 	require.FileExists(t, lib.lockedCover)
-	lib.lockedSidecar = sidecar.FileSidecarPath(lib.lockedEPUB)
+	lib.lockedSidecar = sidecar.FileSidecarPath(lib.locked)
 	require.FileExists(t, lib.lockedSidecar)
 
-	// Earlier versions imported these as they are.
-	testgen.GenerateEPUB(t, lockedDir, "book.epub", testgen.EPUBOptions{Title: "Locked EPUB", HasCover: true, ExtraEntries: adobeDRM})
-	testgen.GeneratePDF(t, lockedPDFDir, "book.pdf", testgen.PDFOptions{SecurityHandler: storeHandler})
-	tc.markUnchanged(lib.lockedEPUB)
-	tc.markUnchanged(lib.lockedPDF)
+	// Earlier versions imported it as it is.
+	testgen.GenerateEPUB(t, lockedDir, "book.epub", testgen.EPUBOptions{Title: "Locked", HasCover: true, ExtraEntries: adobeDRM})
+	tc.markUnchanged(lib.locked)
 
 	_, err := tc.db.NewUpdate().Table("files").Set("drm_check_pending = TRUE").
 		Where("file_role = ?", models.FileRoleMain).
-		Where("file_type IN (?, ?)", models.FileTypeEPUB, models.FileTypePDF).
+		Where("file_type = ?", models.FileTypeEPUB).
 		Exec(tc.ctx)
 	require.NoError(t, err)
 	return lib
@@ -133,7 +129,7 @@ func (tc *testContext) markUnchanged(path string) {
 	require.NoError(tc.t, err)
 }
 
-func TestProcessScanJob_DRMFilesImportedBeforeTheCheckAreRemoved(t *testing.T) {
+func TestProcessScanJob_DRMProtectedEPUBImportedBeforeTheCheckIsRemoved(t *testing.T) {
 	t.Parallel()
 	tc := newTestContext(t)
 	lib := setUpUpgradedLibrary(tc)
@@ -147,14 +143,12 @@ func TestProcessScanJob_DRMFilesImportedBeforeTheCheckAreRemoved(t *testing.T) {
 
 	logs := tc.runScanWithJob()
 
-	for _, path := range []string{lib.lockedEPUB, lib.lockedPDF} {
-		warnings := warningsFor(logs, path)
-		require.NotEmpty(t, warnings, path)
-		assert.Equal(t, "skipped DRM-protected file", warnings[0].Message)
-		assert.FileExists(t, path, "the DRM-protected file itself is left alone")
-	}
+	warnings := warningsFor(logs, lib.locked)
+	require.NotEmpty(t, warnings)
+	assert.Equal(t, "skipped DRM-protected file", warnings[0].Message)
+	assert.FileExists(t, lib.locked, "the DRM-protected file itself is left alone")
 	books := tc.listBooks()
-	require.Len(t, books, 1, "the DRM-protected Files' Books are gone")
+	require.Len(t, books, 1, "the DRM-protected File's Book is gone")
 	assert.Equal(t, "Edited", books[0].Title, "the DRM-free File is not read again")
 	assert.NoFileExists(t, lib.lockedCover)
 	assert.NoFileExists(t, lib.lockedSidecar)
@@ -188,17 +182,85 @@ func TestProcessScanJob_ScanAfterTheDRMCheckSkipsUnchangedFiles(t *testing.T) {
 	assert.Empty(t, warningsFor(logs, lib.open))
 }
 
+// A File the check can't read is named and checked again by the next scan,
+// and its Book stays.
+func TestProcessScanJob_DRMCheckThatFailsIsTriedAgain(t *testing.T) {
+	t.Parallel()
+	tc := newTestContext(t)
+	lib := setUpUpgradedLibrary(tc)
+	require.NoError(t, os.WriteFile(lib.open, []byte("not a zip"), 0o600))
+	tc.markUnchanged(lib.open)
+
+	for range 2 {
+		logs := tc.runScanWithJob()
+		warnings := warningsFor(logs, lib.open)
+		require.Len(t, warnings, 1)
+		assert.Equal(t, "could not check file for DRM", warnings[0].Message)
+		assert.True(t, tc.fileByPath(lib.open).DRMCheckPending)
+	}
+	assert.Len(t, tc.listBooks(), 1, "only the DRM-protected EPUB's Book is gone")
+}
+
 // A rescan of one path outside a full scan, as the monitor runs, checks a
 // File that awaits the check too.
 func TestScanFileByPath_UnchangedDRMFileAwaitingTheCheckIsRemoved(t *testing.T) {
 	t.Parallel()
 	tc := newTestContext(t)
 	lib := setUpUpgradedLibrary(tc)
-	lockedPDF := tc.fileByPath(lib.lockedPDF)
+	locked := tc.fileByPath(lib.locked)
 
-	result, err := tc.worker.scanInternal(tc.ctx, ScanOptions{FilePath: lib.lockedPDF, LibraryID: lockedPDF.LibraryID}, nil)
+	result, err := tc.worker.scanInternal(tc.ctx, ScanOptions{FilePath: lib.locked, LibraryID: locked.LibraryID}, nil)
 	require.NoError(t, err)
 	assert.True(t, result.FileDeleted)
 	assert.True(t, result.BookDeleted)
-	assert.Len(t, tc.listFiles(), 2)
+	assert.Len(t, tc.listFiles(), 1)
+}
+
+// A parse that finds a File DRM-free checks it, so a File awaiting the
+// check that changed on disk isn't checked again.
+func TestProcessScanJob_ParsedFileNoLongerAwaitsTheDRMCheck(t *testing.T) {
+	t.Parallel()
+	tc := newTestContext(t)
+	lib := setUpUpgradedLibrary(tc)
+	testgen.GenerateEPUB(t, lib.openDir, "book.epub", testgen.EPUBOptions{Title: "Open", HasCover: true})
+	later := time.Now().Add(time.Hour)
+	require.NoError(t, os.Chtimes(lib.open, later, later))
+
+	tc.runScanWithJob()
+
+	assert.False(t, tc.fileByPath(lib.open).DRMCheckPending)
+}
+
+// A PDF with a store's security handler never parsed before, so one in a
+// library replaced an imported PDF, and its record kept a scan error and
+// the old size and mtime. The first scan parses it again and removes it.
+func TestProcessScanJob_PDFReplacedByDRMCopyIsRemoved(t *testing.T) {
+	t.Parallel()
+	tc := newTestContext(t)
+
+	libraryPath := testgen.TempLibraryDir(t)
+	tc.createLibrary([]string{libraryPath})
+	dir := testgen.CreateSubDir(t, libraryPath, "Locked PDF")
+	path := testgen.GeneratePDF(t, dir, "book.pdf", testgen.PDFOptions{})
+	require.NoError(t, tc.runScan())
+	file := tc.fileByPath(path)
+	sidecarPath := sidecar.FileSidecarPath(path)
+	require.FileExists(t, sidecarPath)
+
+	testgen.GeneratePDF(t, dir, "book.pdf", testgen.PDFOptions{SecurityHandler: storeHandler})
+	later := time.Now().Add(time.Hour)
+	require.NoError(t, os.Chtimes(path, later, later))
+	_, err := tc.db.NewUpdate().Table("files").
+		Set("scan_error = 'failed to read PDF: unsupported encryption feature: filter EBX_HANDLER'").
+		Where("id = ?", file.ID).Exec(tc.ctx)
+	require.NoError(t, err)
+
+	logs := tc.runScanWithJob()
+
+	assert.Empty(t, tc.listFiles())
+	assert.Empty(t, tc.listBooks())
+	assert.NoFileExists(t, sidecarPath)
+	warnings := warningsFor(logs, path)
+	require.NotEmpty(t, warnings)
+	assert.Equal(t, "skipped DRM-protected file", warnings[0].Message)
 }

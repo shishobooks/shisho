@@ -19,7 +19,8 @@ type PDFOptions struct {
 	// this password to open.
 	UserPassword string
 	// SecurityHandler, when set, adds an /Encrypt dictionary naming this
-	// security handler, as a store's DRM does (see pdftest.Doc).
+	// security handler, as a store's DRM does (see pdftest.Doc). It can't be
+	// combined with UserPassword.
 	SecurityHandler string
 }
 
@@ -35,6 +36,9 @@ func GeneratePDF(t TB, dir, filename string, opts PDFOptions) string {
 
 	path := filepath.Join(dir, filename)
 	if opts.SecurityHandler != "" {
+		if opts.UserPassword != "" {
+			t.Fatalf("a PDF can't have both a security handler and a user password")
+		}
 		doc := pdftest.Doc{Pages: make([]pdftest.Page, pageCount), SecurityHandler: opts.SecurityHandler}
 		if err := os.WriteFile(path, pdftest.Bytes(doc), 0o600); err != nil {
 			t.Fatalf("failed to generate pdf %s: %v", path, err)

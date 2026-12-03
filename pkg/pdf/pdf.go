@@ -49,19 +49,14 @@ func EnsurePdfcpuInit() {
 
 // Parse reads metadata from a PDF file and returns it in the
 // mediafile.ParsedMetadata format for compatibility with the existing scanner.
-// It returns mediafile.ErrDRMProtected for a DRM-protected PDF (see CheckDRM).
+// It returns mediafile.ErrDRMProtected for a DRM-protected PDF (see
+// namesNonStandardSecurityHandler).
 func Parse(path string) (*mediafile.ParsedMetadata, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}
 	defer f.Close()
-
-	// pdfcpu turns down a PDF with a security handler it lacks as one it
-	// can't read, so DRM is checked first.
-	if err := CheckDRM(path); err != nil {
-		return nil, err
-	}
 
 	// Ensure pdfcpu global state is initialized before creating a configuration.
 	// This avoids data races when Parse is called concurrently.
@@ -71,6 +66,9 @@ func Parse(path string) (*mediafile.ParsedMetadata, error) {
 	conf.ValidationMode = model.ValidationRelaxed
 
 	ctx, err := api.ReadAndValidate(context.Background(), f, conf)
+	if namesNonStandardSecurityHandler(err) {
+		return nil, errors.WithStack(mediafile.ErrDRMProtected)
+	}
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to read PDF")
 	}

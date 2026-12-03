@@ -524,7 +524,7 @@ func (w *Worker) scanFileByID(ctx context.Context, opts ScanOptions, cache *Scan
 			// cover and sidecar go too: a DRM-free copy put in its place
 			// would otherwise adopt the old cover instead of its own.
 			logDRMSkip(file.Filepath, logWarn)
-			logInfo("file was replaced by a DRM-protected copy, deleting record", logger.Data{"file_id": file.ID, "path": file.Filepath})
+			logInfo("file is DRM-protected, deleting record", logger.Data{"file_id": file.ID, "path": file.Filepath})
 			if file.CoverImageFilename != nil && *file.CoverImageFilename != "" {
 				if err := os.Remove(covers.FileCoverPath(file)); err != nil && !os.IsNotExist(err) {
 					logWarn("failed to delete cover of DRM-protected file", logger.Data{"path": file.Filepath, "error": err.Error()})
@@ -549,8 +549,12 @@ func (w *Worker) scanFileByID(ctx context.Context, opts ScanOptions, cache *Scan
 		removeFileSidecar(file.Filepath, logWarn)
 	}
 
-	// The file parsed, so any error recorded by an earlier scan is stale.
+	// The file parsed, so any error recorded by an earlier scan is stale,
+	// and the parse checked it for DRM.
 	w.clearFileScanError(ctx, file, logWarn)
+	if file.DRMCheckPending && file.FileRole == models.FileRoleMain {
+		w.markDRMChecked(ctx, file.ID, logWarn)
+	}
 
 	// A Book's Files rescan one at a time, so each one loads what the one
 	// before it stored and compares its sidecars with that (dropSidecarCopies)

@@ -6,14 +6,13 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/uptrace/bun"
 )
 
 const addFileDRMCheckPendingMigrationName = "20261203200550"
 
-// Earlier versions imported DRM-protected EPUBs and PDFs, and a scan skips
-// an unchanged File, so every EPUB and PDF main File already in a library
-// awaits one check. New Files are checked as they're parsed.
+// Earlier versions imported DRM-protected EPUBs, and a scan skips an
+// unchanged File, so every EPUB main File already in a library awaits one
+// check. New Files are checked as they're parsed.
 func TestAddFileDRMCheckPending(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -34,15 +33,17 @@ func TestAddFileDRMCheckPending(t *testing.T) {
 		_, err := db.ExecContext(ctx, query)
 		require.NoError(t, err, query)
 	}
-	before := lastChange(ctx, t, db)
+	var before, after int
+	require.NoError(t, db.NewRaw("SELECT COALESCE(MAX(seq), 0) FROM change_log_entries").Scan(ctx, &before))
 
 	_, err := migrator.Migrate(ctx)
 	require.NoError(t, err)
 
 	var pending []int
 	require.NoError(t, db.NewRaw("SELECT id FROM files WHERE drm_check_pending ORDER BY id").Scan(ctx, &pending))
-	assert.Equal(t, []int{1, 2}, pending)
-	assert.Equal(t, before, lastChange(ctx, t, db), "awaiting the check is no change the Shisho app sees")
+	assert.Equal(t, []int{1}, pending)
+	require.NoError(t, db.NewRaw("SELECT COALESCE(MAX(seq), 0) FROM change_log_entries").Scan(ctx, &after))
+	assert.Equal(t, before, after, "awaiting the check is no change the Shisho app sees")
 
 	_, err = db.ExecContext(ctx, `INSERT INTO files (id, library_id, book_id, filepath, file_type, file_role)
 		VALUES (6, 1, 1, '/one/book/f.epub', 'epub', 'main')`)
@@ -56,10 +57,20 @@ func TestAddFileDRMCheckPending(t *testing.T) {
 	assert.NotContains(t, columnNames(ctx, t, db, "files"), "drm_check_pending")
 }
 
-// lastChange is the change log's last sequence number.
-func lastChange(ctx context.Context, t *testing.T, db *bun.DB) int {
-	t.Helper()
-	var seq int
-	require.NoError(t, db.NewRaw("SELECT COALESCE(MAX(seq), 0) FROM change_log_entries").Scan(ctx, &seq))
-	return seq
+// Bun records a rollback after it runs, so one interrupted before the
+// record runs again on a table without the column.
+func TestAddFileDRMCheckPending_RollsBackAgainAfterAnInterruptedRecord(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	db := openMigrationTestDB(t)
+	migrator := migrateToBefore(ctx, t, db, addFileDRMCheckPendingMigrationName)
+	_, err := migrator.Migrate(ctx)
+	require.NoError(t, err)
+	_, err = migrator.Rollback(ctx)
+	require.NoError(t, err)
+
+	_, err = db.ExecContext(ctx, "INSERT INTO bun_migrations (name, group_id, migrated_at) VALUES (?, 1, CURRENT_TIMESTAMP)", addFileDRMCheckPendingMigrationName)
+	require.NoError(t, err)
+	_, err = migrator.Rollback(ctx)
+	require.NoError(t, err)
 }
