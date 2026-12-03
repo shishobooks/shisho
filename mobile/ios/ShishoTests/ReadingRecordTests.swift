@@ -129,6 +129,61 @@ final class ReadingRecordTests: XCTestCase {
         XCTAssertEqual(try store.pool.read { try CatalogStore.lists($0) }.map(\.id), [40])
     }
 
+    /// The feed bringing the server's List 40 for the one made here as localID, holding books.
+    private func feedBringsList(_ localID: String, books: [Int], since began: Date) throws {
+        let entries = books.enumerated().map { place, book in
+            #"{"book_id":\#(book),"sort_order":\#(place + 1),"added_at":"2027-01-01T00:00:00Z"}"#
+        }.joined(separator: ",")
+        try store.apply(page("""
+        {"entries":[{"kind":"list","id":40,"list":{"id":40,"name":"Trip","is_ordered":true,"default_sort":"manual","owner":{"id":1,"username":"me"},
+          "permission":"owner","books":[\(entries)],"shares":[],"local_id":"\(localID)"}}],"cursor":3}
+        """))
+        try store.feedCaughtUp(since: began.addingTimeInterval(1))
+    }
+
+    func testAListOpenedByItsLocalIDIsFoundAfterTheFeedReplacesIt() throws {
+        let localID = UUID().uuidString.lowercased()
+        let id = try XCTUnwrap(try store.record(.createList(name: "Trip", description: nil, ordered: true, localID: localID), at: now))
+        try store.record(.addToList(id: id, book: 1), at: now)
+        // The row that opens the List, and the Book's related Lists, know the
+        // local id it was made under, so the page needn't look it up.
+        XCTAssertEqual(try store.pool.read { try CatalogStore.lists($0) }.map(\.localID), [localID])
+        let related = try XCTUnwrap(store.pool.read { try CatalogStore.related($0, bookID: 1) })
+        XCTAssertEqual(related.lists.map(\.link), [.list(id: id, name: "Trip", localID: localID)])
+
+        let began = Date()
+        try answer(.accepted)
+        try feedBringsList(localID, books: [1], since: began)
+        // A page opened by the negative id only now couldn't look the local id up.
+        XCTAssertNil(try store.pool.read { try CatalogStore.listLocalID($0, listID: id) })
+        XCTAssertEqual(try store.pool.read { try CatalogStore.currentListID($0, listID: id, localID: localID) }, 40)
+        XCTAssertEqual(try store.pool.read { try CatalogStore.list($0, id: 40) }?.name, "Trip")
+    }
+
+    func testAListChangeMadeAsTheFeedReplacesItsIDGoesToTheServersList() throws {
+        let localID = UUID().uuidString.lowercased()
+        let id = try XCTUnwrap(try store.record(.createList(name: "Trip", description: nil, ordered: true, localID: localID), at: now))
+        try store.record(.addToList(id: id, book: 1), at: now)
+        try store.record(.addToList(id: id, book: 2), at: now)
+        let began = Date()
+        try answer(.accepted)
+        try feedBringsList(localID, books: [1, 2], since: began)
+
+        // The page still holds the negative id the List had when it opened.
+        try store.record(.moveInList(id: id, book: 2, after: nil, madeAs: localID), at: now)
+        try store.record(.removeFromList(id: id, book: 1, madeAs: localID), at: now)
+        try store.record(.addToList(id: id, book: 3, madeAs: localID), at: now)
+        try store.record(.renameList(id: id, name: "Holiday", madeAs: localID), at: now)
+        try store.record(.deleteList(id: id, madeAs: localID), at: now)
+        let refs = try store.pool.read { db in
+            try Row.fetchAll(db, sql: """
+                SELECT json_extract(CAST(payload AS TEXT), '$.list_id') AS list_id, json_extract(CAST(payload AS TEXT), '$.local_id') AS local_id
+                FROM journal ORDER BY seq
+                """).map { "\(($0["list_id"] as Int?).map(String.init) ?? "nil") \(($0["local_id"] as String?) ?? "nil")" }
+        }
+        XCTAssertEqual(refs, Array(repeating: "40 nil", count: 5))
+    }
+
     func testListeningOfflineStartsAndFinishesTheBook() throws {
         let (sitting, _) = ListeningRules.play(nil, fileID: 10, at: now, percentage: 0)
         try store.recordPosition(fileID: 10, seconds: 3, percentage: 0.005, at: now.addingTimeInterval(3), atEnd: false, sitting: sitting)

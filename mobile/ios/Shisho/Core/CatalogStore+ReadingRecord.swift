@@ -21,13 +21,18 @@ enum ReadingChange: Equatable, Sendable {
     case addToRead(book: Int)
     case removeFromToRead(book: Int)
     case moveToRead(book: Int, after: Int?)
-    /// Returns the List's id here, through recordList.
-    case createList(name: String, description: String?, ordered: Bool)
-    case renameList(id: Int, name: String)
-    case deleteList(id: Int)
-    case addToList(id: Int, book: Int)
-    case removeFromList(id: Int, book: Int)
-    case moveInList(id: Int, book: Int, after: Int?)
+    /// Returns the List's id here, through recordList. localID names it
+    /// until the feed brings the server's.
+    case createList(name: String, description: String?, ordered: Bool, localID: String = UUID().uuidString.lowercased())
+    // A change to a List names it by its id here. A page opened on a List
+    // made on this device also passes madeAs, the local id it was made
+    // under, since the feed can replace the id between the page reading it
+    // and the change being recorded: record looks the List up by it then.
+    case renameList(id: Int, name: String, madeAs: String? = nil)
+    case deleteList(id: Int, madeAs: String? = nil)
+    case addToList(id: Int, book: Int, madeAs: String? = nil)
+    case removeFromList(id: Int, book: Int, madeAs: String? = nil)
+    case moveInList(id: Int, book: Int, after: Int?, madeAs: String? = nil)
     case clearPosition(file: Int)
 }
 
@@ -284,25 +289,24 @@ extension CatalogStore {
             (type, payload, bookID) = (.toReadRemove, try book(id), id)
         case .moveToRead(let id, let after):
             (type, payload, bookID) = (.toReadMove, try encoder.encode(Shishoapp.JournalToReadMovePayload(bookId: id, afterBookId: after)), id)
-        case .createList(let name, let description, let ordered):
-            let localID = UUID().uuidString.lowercased()
+        case .createList(let name, let description, let ordered, let localID):
             type = .listCreate
             payload = try encoder.encode(Shishoapp.JournalListCreatePayload(localId: localID, name: name, description: description,
                                                                            isOrdered: ordered))
-        case .renameList(let id, let name):
-            let ref = try listRef(id, in: db)
+        case .renameList(let id, let name, let madeAs):
+            let ref = try listRef(id, madeAs: madeAs, in: db)
             type = .listRename
             payload = try encoder.encode(Shishoapp.JournalListRenamePayload(listId: ref.listId, localId: ref.localId, name: name))
-        case .deleteList(let id):
+        case .deleteList(let id, let madeAs):
             type = .listDelete
-            payload = try encoder.encode(try listRef(id, in: db))
-        case .addToList(let id, let book), .removeFromList(let id, let book):
-            let ref = try listRef(id, in: db)
+            payload = try encoder.encode(try listRef(id, madeAs: madeAs, in: db))
+        case .addToList(let id, let book, let madeAs), .removeFromList(let id, let book, let madeAs):
+            let ref = try listRef(id, madeAs: madeAs, in: db)
             bookID = book
             if case .addToList = change { type = .listAdd } else { type = .listRemove }
             payload = try encoder.encode(Shishoapp.JournalListBookPayload(listId: ref.listId, localId: ref.localId, bookId: book))
-        case .moveInList(let id, let book, let after):
-            let ref = try listRef(id, in: db)
+        case .moveInList(let id, let book, let after, let madeAs):
+            let ref = try listRef(id, madeAs: madeAs, in: db)
             bookID = book
             type = .listMove
             payload = try encoder.encode(Shishoapp.JournalListMovePayload(listId: ref.listId, localId: ref.localId, bookId: book,
@@ -326,11 +330,15 @@ extension CatalogStore {
     }
 
     /// How the journal names List id: by the server's id, or by the local
-    /// id a List made here is known by until the feed brings it.
-    private static func listRef(_ id: Int, in db: Database) throws -> Shishoapp.JournalListRef {
-        if id > 0 { return Shishoapp.JournalListRef(listId: id) }
-        let localID = try String.fetchOne(db, sql: "SELECT local_id FROM lists WHERE id = ?", arguments: [id])
-        return Shishoapp.JournalListRef(localId: localID ?? "")
+    /// id a List made here is known by until the feed brings it. madeAs,
+    /// that local id when the page knows it, finds the List as it is now, in
+    /// the same write as the change, so the feed replacing its id can't come
+    /// between them.
+    private static func listRef(_ id: Int, madeAs: String?, in db: Database) throws -> Shishoapp.JournalListRef {
+        let current = try currentListID(db, listID: id, localID: madeAs) ?? id
+        if current > 0 { return Shishoapp.JournalListRef(listId: current) }
+        let localID = try String.fetchOne(db, sql: "SELECT local_id FROM lists WHERE id = ?", arguments: [current])
+        return Shishoapp.JournalListRef(localId: localID ?? madeAs ?? "")
     }
 
     // MARK: - Laying changes over the record

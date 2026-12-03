@@ -109,6 +109,8 @@ struct ResourceFile: Identifiable, Hashable, Sendable {
 /// A List as the Lists tab shows it.
 struct ListSummary: Identifiable, Hashable, Sendable {
     let id: Int
+    /// The id this installation made it under, for one made here.
+    var localID: String?
     let name: String
     let description: String?
     /// "owner", or what the List Share allows.
@@ -1017,14 +1019,14 @@ extension CatalogStore {
 
     static func lists(_ db: Database) throws -> [ListSummary] {
         try Row.fetchAll(db, sql: """
-            SELECT l.id, l.name, l.description, l.permission, l.owner_name, l.shares,
+            SELECT l.id, l.local_id, l.name, l.description, l.permission, l.owner_name, l.shares,
                 (SELECT COUNT(*) FROM list_books lb JOIN books b ON b.id = lb.book_id WHERE lb.list_id = l.id) AS book_count
             FROM lists l ORDER BY l.permission != 'owner', l.name COLLATE NOCASE, l.id
             """).map { row in
             let id: Int = row["id"]
             let shares = ((row["shares"] as String?)?.data(using: .utf8))
                 .flatMap { try? JSONDecoder().decode([ListShare].self, from: $0) } ?? []
-            return ListSummary(id: id, name: row["name"], description: row["description"], permission: row["permission"],
+            return ListSummary(id: id, localID: row["local_id"], name: row["name"], description: row["description"], permission: row["permission"],
                                ownerName: row["owner_name"], bookCount: row["book_count"], shares: shares)
         }
     }
@@ -1257,7 +1259,8 @@ struct BookRelated: Equatable, Sendable {
     enum Link: Equatable, Sendable {
         case series(id: Int, name: String)
         case person(id: Int, name: String)
-        case list(id: Int, name: String)
+        /// localID is the one a List made here was made under, for its page.
+        case list(id: Int, name: String, localID: String?)
         case none
 
         /// Names the link in a group's id. Spelled out rather than
@@ -1267,7 +1270,7 @@ struct BookRelated: Equatable, Sendable {
             switch self {
             case .series(let id, _): "series:\(id)"
             case .person(let id, _): "person:\(id)"
-            case .list(let id, _): "list:\(id)"
+            case .list(let id, _, _): "list:\(id)"
             case .none: "none"
             }
         }
@@ -1370,7 +1373,7 @@ extension CatalogStore {
             ))
         }
         for row in try Row.fetchAll(db, sql: """
-            SELECT l.id, l.name, l.is_ordered FROM lists l WHERE l.id IN (SELECT list_id FROM list_books WHERE book_id = ?)
+            SELECT l.id, l.local_id, l.name, l.is_ordered FROM lists l WHERE l.id IN (SELECT list_id FROM list_books WHERE book_id = ?)
             ORDER BY l.name COLLATE NOCASE, l.id
             """, arguments: [bookID]) {
             let listID: Int = row["id"]
@@ -1395,7 +1398,7 @@ extension CatalogStore {
             } else {
                 books = try listBooks(db, listID: listID, limit: limit)
             }
-            related.lists.append(BookRelated.Group(title: row["name"], link: .list(id: listID, name: row["name"]), total: total,
+            related.lists.append(BookRelated.Group(title: row["name"], link: .list(id: listID, name: row["name"], localID: row["local_id"]), total: total,
                                                    lines: books.map { BookRelated.Line(book: $0, meta: places[$0.id]) }))
         }
         return related

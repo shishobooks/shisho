@@ -36,7 +36,7 @@ struct ListsView: View {
                         }
                         LazyVStack(spacing: 8) {
                             ForEach(lists) { list in
-                                NavigationLink(value: Route.list(id: list.id, name: list.name)) {
+                                NavigationLink(value: Route.list(id: list.id, name: list.name, localID: list.localID)) {
                                     ListRow(list: list)
                                 }
                                 .buttonStyle(PressableStyle())
@@ -80,8 +80,9 @@ struct ListsView: View {
             .routeDestinations()
             .sheet(isPresented: $making) {
                 ListFormSheet(title: String(localized: "New List")) { name, ordered in
-                    if let id = model.change(.createList(name: name, description: nil, ordered: ordered)) {
-                        model.push(.list(id: id, name: name))
+                    let localID = UUID().uuidString.lowercased()
+                    if let id = model.change(.createList(name: name, description: nil, ordered: ordered, localID: localID)) {
+                        model.push(.list(id: id, name: name, localID: localID))
                     }
                 }
             }
@@ -134,21 +135,27 @@ private struct ListRow: View {
     }
 }
 
-/// A List's Books, in the order the List's people chose for it.
+/// A List's Books, in the order the List's people chose for it. A List
+/// made here and not synced yet has a negative id until the feed brings the
+/// server's, and the page follows it there by madeAs, the local id it was
+/// made under, which the route carries from where it was opened, so the
+/// feed can't take it away before the page looks.
 struct ListDetailView: View {
     @Environment(AppModel.self) private var model
     let listID: Int
     let initialName: String
+    let madeAs: String?
 
     @State private var list: ListSummary??
     @State private var books: [BookSummary]?
     @State private var downloadable: DownloadAllButton.Files?
     @State private var abilities: ListAbilities?
-    /// The List's id now: a List made here and not synced yet has a
-    /// temporary one until the feed brings the server's, found by the id
-    /// this installation made it under.
+    /// The List's id now, found by the local id it was made under
+    /// (CatalogStore.currentListID).
     @State private var resolvedID: Int?
-    @State private var localID: String?
+    /// Should the route not carry it, the page looks it up.
+    @State private var lookedUp: String?
+    private var localID: String? { madeAs ?? lookedUp }
     private var shownID: Int { resolvedID ?? listID }
     @State private var editing = false
     @State private var renaming = false
@@ -243,38 +250,30 @@ struct ListDetailView: View {
             }
         }
         .sheet(isPresented: $editing) {
-            ListEditSheet(listID: shownID, ordered: abilities?.ordered ?? false)
+            ListEditSheet(listID: shownID, madeAs: localID, ordered: abilities?.ordered ?? false)
         }
         .sheet(isPresented: $renaming) {
             ListFormSheet(title: String(localized: "Rename List"), name: (list ?? nil)?.name ?? initialName, asksOrdered: false) { name, _ in
-                model.change(.renameList(id: shownID, name: name))
+                model.change(.renameList(id: shownID, name: name, madeAs: localID))
             }
         }
         .alert(String(localized: "Delete this List?"), isPresented: $confirmingDelete) {
             Button(String(localized: "Delete"), role: .destructive) {
-                model.change(.deleteList(id: shownID))
-                model.popToRoot(.lists)
+                model.change(.deleteList(id: shownID, madeAs: localID))
+                model.leaveDeletedList()
             }
             Button(String(localized: "Cancel"), role: .cancel) {}
         } message: {
             Text("The List goes for everyone it's shared with. The Books in it stay in your Libraries.")
         }
         .task(id: listID) {
-            guard listID < 0 else { return }
-            // From the List, or from the change that made it, should the feed
-            // have brought the server's already.
-            localID = try? await model.session?.store.pool.read { [listID] db in
-                try String.fetchOne(db, sql: "SELECT local_id FROM lists WHERE id = ?", arguments: [listID])
-                    ?? String.fetchOne(db, sql: """
-                        SELECT json_extract(CAST(payload AS TEXT), '$.local_id') FROM journal WHERE seq = ? AND type = 'list_create'
-                        UNION ALL
-                        SELECT json_extract(CAST(payload AS TEXT), '$.local_id') FROM journal_applied WHERE seq = ? AND type = 'list_create'
-                        """, arguments: [-listID, -listID])
+            guard listID < 0, madeAs == nil else { return }
+            lookedUp = try? await model.session?.store.pool.read { [listID] db in
+                try CatalogStore.listLocalID(db, listID: listID)
             }
         }
         .observing(model.session?.store, id: localID ?? "", into: $resolvedID) { [localID, listID] db in
-            guard let localID else { return listID }
-            return try Int.fetchOne(db, sql: "SELECT id FROM lists WHERE local_id = ? ORDER BY id DESC LIMIT 1", arguments: [localID]) ?? listID
+            try CatalogStore.currentListID(db, listID: listID, localID: localID) ?? listID
         }
         .observing(model.session?.store, id: shownID, into: $abilities) { [shownID] db in
             try CatalogStore.listAbilities(db, listID: shownID).map { ListAbilities(ordered: $0.ordered, permission: $0.permission) }
@@ -316,10 +315,13 @@ enum SharePermission {
 
 /// A List's Books to remove, and in an ordered List, to drag into a new
 /// order, offline or not. The latest move of each Book wins when it syncs.
+/// Each change names the List by madeAs too, the local id of a List made on
+/// this device, should the feed replace listID as it's recorded.
 private struct ListEditSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     let listID: Int
+    let madeAs: String?
     let ordered: Bool
 
     @State private var books: [BookSummary]?
@@ -337,7 +339,7 @@ private struct ListEditSheet: View {
                             if ordered, index < (books?.count ?? 0) - 1 {
                                 Button(String(localized: "Move down")) { move(from: index, to: index + 1) }
                             }
-                            Button(String(localized: "Remove from List")) { model.change(.removeFromList(id: listID, book: book.id)) }
+                            Button(String(localized: "Remove from List")) { model.change(.removeFromList(id: listID, book: book.id, madeAs: madeAs)) }
                         }
                 }
                 .onMove(perform: ordered ? { source, destination in
@@ -346,7 +348,7 @@ private struct ListEditSheet: View {
                 } : nil)
                 .onDelete { offsets in
                     for index in offsets {
-                        if let book = books?[index] { model.change(.removeFromList(id: listID, book: book.id)) }
+                        if let book = books?[index] { model.change(.removeFromList(id: listID, book: book.id, madeAs: madeAs)) }
                     }
                 }
             }
@@ -371,6 +373,6 @@ private struct ListEditSheet: View {
 
     private func move(from: Int, to: Int) {
         guard let move = ReadingLayer.move(in: books?.map(\.id) ?? [], from: from, to: to) else { return }
-        model.change(.moveInList(id: listID, book: move.book, after: move.after))
+        model.change(.moveInList(id: listID, book: move.book, after: move.after, madeAs: madeAs))
     }
 }

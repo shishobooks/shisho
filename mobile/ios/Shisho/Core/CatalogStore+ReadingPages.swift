@@ -192,6 +192,34 @@ extension CatalogStore {
             """, arguments: [listID])
     }
 
+    /// The id a List goes by here now. A List made on this device is known
+    /// by a negative id until the feed brings the server's, so a screen
+    /// showing it follows it by the local id it was made under (listLocalID)
+    /// to the new id; nil once it's gone, as when the server refused it.
+    static func currentListID(_ db: Database, listID: Int, localID: String?) throws -> Int? {
+        if let localID, !localID.isEmpty,
+           let id = try Int.fetchOne(db, sql: "SELECT id FROM lists WHERE local_id = ? ORDER BY id DESC LIMIT 1", arguments: [localID]) {
+            return id
+        }
+        return try Int.fetchOne(db, sql: "SELECT id FROM lists WHERE id = ?", arguments: [listID])
+    }
+
+    /// The local id a List made on this device was made under, for
+    /// currentListID: from the List, or from the change that made it, should
+    /// the feed have brought the server's already. Nil for a List made
+    /// elsewhere.
+    static func listLocalID(_ db: Database, listID: Int) throws -> String? {
+        if let localID = try String.fetchOne(db, sql: "SELECT local_id FROM lists WHERE id = ?", arguments: [listID]) {
+            return localID
+        }
+        guard listID < 0 else { return nil }
+        return try String.fetchOne(db, sql: """
+            SELECT json_extract(CAST(payload AS TEXT), '$.local_id') FROM journal WHERE seq = ? AND type = 'list_create'
+            UNION ALL
+            SELECT json_extract(CAST(payload AS TEXT), '$.local_id') FROM journal_applied WHERE seq = ? AND type = 'list_create'
+            """, arguments: [-listID, -listID])
+    }
+
     /// Whether the List is ordered, and what the user may do with it.
     static func listAbilities(_ db: Database, listID: Int) throws -> (ordered: Bool, permission: String)? {
         try Row.fetchOne(db, sql: "SELECT is_ordered, permission FROM lists WHERE id = ?", arguments: [listID])

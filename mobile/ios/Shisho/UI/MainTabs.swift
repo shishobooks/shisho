@@ -364,8 +364,8 @@ private struct RouteDestination: View {
             ResourceListView(kind: kind)
         case .resource(let kind, let id, let name):
             ResourceView(kind: kind, id: id, initialName: name)
-        case .list(let id, let name):
-            ListDetailView(listID: id, initialName: name)
+        case .list(let id, let name, let localID):
+            ListDetailView(listID: id, initialName: name, madeAs: localID)
         case .file(let bookID, let fileID):
             FileView(bookID: bookID, fileID: fileID)
         case .search:
