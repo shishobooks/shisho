@@ -608,6 +608,9 @@ func (m *Monitor) processPendingEvents() {
 	// so a second batch could fire while the first is still scanning. If that
 	// happens, the new events stay in m.pending for the next cycle.
 	if !m.processing.TryLock() {
+		// The running batch doesn't drain events that arrived after it
+		// started, so wait for another turn.
+		m.rearm()
 		return
 	}
 	defer m.processing.Unlock()
@@ -702,6 +705,10 @@ func (m *Monitor) processPendingEvents() {
 		}
 	}
 
+	// convertCandidates holds, per library, the files that appeared or
+	// changed in this batch, for the input converters.
+	convertCandidates := make(map[int][]string)
+
 	// ── Step 1: process CREATE events first ──────────────────────────────────
 	// Processing creates before removes ensures the original file row still
 	// exists in the DB when tryDetectMove performs its fingerprint lookup.
@@ -715,6 +722,7 @@ func (m *Monitor) processPendingEvents() {
 			}
 			continue
 		}
+		convertCandidates[event.LibraryID] = append(convertCandidates[event.LibraryID], path)
 
 		if needsSyncHash && m.worker.fingerprintService != nil {
 			// Try to detect a move before falling through to the normal create path.
@@ -747,6 +755,30 @@ func (m *Monitor) processPendingEvents() {
 		applyResult(result)
 		if result != nil && result.FileCreated {
 			librariesWithNewFiles[event.LibraryID] = struct{}{}
+		}
+	}
+
+	// ── Step 1b: run input converters on the new files ──────────────────────
+	// As a full scan does: remembered conversions are skipped, outputs are
+	// chained, and every file produced is scanned as a new file without the
+	// content check, which the full scan doesn't apply to them either. The
+	// outputs are ignored before they're moved in, so they don't come back
+	// as events.
+	log := conversionLog{
+		info: func(msg string, data logger.Data) { m.log.Info(msg, data) },
+		warn: func(msg string, data logger.Data) { m.log.Warn(msg, data) },
+	}
+	for libraryID, paths := range convertCandidates {
+		for _, path := range m.worker.runInputConverters(ctx, libraryID, paths, log, m.IgnorePath) {
+			result, err := m.worker.scanInternal(ctx, ScanOptions{FilePath: path, LibraryID: libraryID}, nil)
+			if err != nil {
+				m.log.Err(err).Warn("failed to scan converted file", logger.Data{"path": path})
+				continue
+			}
+			applyResult(result)
+			if result != nil && result.FileCreated {
+				librariesWithNewFiles[libraryID] = struct{}{}
+			}
 		}
 	}
 
@@ -1028,6 +1060,22 @@ func (m *Monitor) processDirectoryEventSkipping(ctx context.Context, path string
 
 // requeue puts events back into m.pending (merging with any new arrivals)
 // and restarts the debounce timer.
+// rearm starts the debounce timer again, replacing a pending one, unless
+// the monitor is shutting down.
+func (m *Monitor) rearm() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	select {
+	case <-m.shutdown:
+		return
+	default:
+	}
+	if m.timer != nil {
+		m.timer.Stop()
+	}
+	m.timer = time.AfterFunc(m.delay, m.processPendingEvents)
+}
+
 func (m *Monitor) requeue(events map[string]pendingEvent) {
 	m.mu.Lock()
 	for path, ev := range events {
@@ -1129,6 +1177,11 @@ func (m *Monitor) processEvent(ctx context.Context, path string, event pendingEv
 		// detect the change and flag the file if it is now unreadable.
 		log.Info("tracked file replaced, rescanning")
 	} else {
+		// A new file only input converters read can't be imported; it's
+		// left to the converters.
+		if _, ok := m.worker.converterOnlyExtensions()[fileExtension(path)]; ok {
+			return nil
+		}
 		// New file (Create or Write for a file not yet in DB). Apply the same
 		// content check as the library scan walker so both entry points agree
 		// on what gets imported.

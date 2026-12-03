@@ -1,0 +1,15 @@
+{
+  "manifestVersion": 1,
+  "id": "qa-normalize",
+  "name": "QA Normalize",
+  "version": "1.0.0",
+  "overview": "Test plugin: copies an EPUB to a normalized EPUB",
+  "description": "A plugin for testing chained input converters that keep the File Type. It copies an EPUB to <name> (normalized).epub, and declines an EPUB whose name already ends in (normalized).",
+  "capabilities": {
+    "inputConverter": {
+      "description": "Copies an EPUB to a normalized EPUB",
+      "sourceTypes": ["epub"],
+      "targetTypes": ["epub"]
+    }
+  }
+}

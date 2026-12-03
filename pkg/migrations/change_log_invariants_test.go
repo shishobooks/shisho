@@ -286,6 +286,7 @@ var tablesNotInFeed = map[string]string{
 	"file_fingerprints":             reasonServer,
 	"plugins":                       reasonPlugins,
 	"plugin_configs":                reasonPlugins,
+	"plugin_conversions":            reasonServer,
 	"plugin_field_settings":         reasonPlugins,
 	"plugin_hook_configs":           reasonPlugins,
 	"plugin_identifier_types":       reasonPlugins,

@@ -458,7 +458,7 @@ func (m *Manager) RegisteredConverterExtensions() map[string]struct{} {
 			continue
 		}
 		for _, t := range rt.manifest.Capabilities.InputConverter.SourceTypes {
-			result[t] = struct{}{}
+			result[NormalizeExtension(t)] = struct{}{}
 		}
 	}
 	return result
@@ -466,7 +466,8 @@ func (m *Manager) RegisteredConverterExtensions() map[string]struct{} {
 
 // ConverterTargetTypes returns each file extension RegisteredConverterExtensions
 // lists with the file type its converter turns it into, so callers can tell
-// what kind of book a converted file becomes.
+// what kind of book a converted file becomes. A converter that declares
+// several target types is represented by the first.
 func (m *Manager) ConverterTargetTypes() map[string]string {
 	result := make(map[string]string)
 
@@ -478,8 +479,12 @@ func (m *Manager) ConverterTargetTypes() map[string]string {
 		if converter == nil {
 			continue
 		}
+		targets := converter.Targets()
+		if len(targets) == 0 {
+			continue
+		}
 		for _, t := range converter.SourceTypes {
-			result[t] = converter.TargetType
+			result[NormalizeExtension(t)] = NormalizeExtension(targets[0])
 		}
 	}
 	return result

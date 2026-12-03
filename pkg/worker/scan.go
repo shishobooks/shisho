@@ -561,7 +561,7 @@ libraries:
 
 		// Run input converters on discovered files
 		if w.pluginManager != nil {
-			convertedFiles := w.runInputConverters(ctx, filesToScan, jobLog, library.ID)
+			convertedFiles := w.runInputConverters(ctx, library.ID, filesToScan, jobConversionLog(jobLog), w.ignoreMonitorPath)
 			filesToScan = append(filesToScan, convertedFiles...)
 			progress.setFilesFound(len(filesToScan))
 		}
@@ -602,6 +602,7 @@ libraries:
 
 		fileChan := make(chan string, len(filesToScan))
 		resultChan := make(chan scanResult, len(filesToScan))
+		converterOnly := w.converterOnlyExtensions()
 
 		// Start workers. Each worker checks ctx.Err() at the top of its
 		// loop so that once the worker is shutting down, queued paths
@@ -613,6 +614,12 @@ libraries:
 				defer wg.Done()
 				for path := range fileChan {
 					if ctx.Err() != nil {
+						continue
+					}
+					// A file only converters read was handled above; scanning
+					// a new one could only fail.
+					if _, ok := converterOnly[fileExtension(path)]; ok && cache.GetKnownFile(path) == nil {
+						resultChan <- scanResult{Path: path}
 						continue
 					}
 					result, err := w.scanInternal(ctx, ScanOptions{
@@ -692,13 +699,14 @@ libraries:
 		// Cleanup orphaned files (in DB but not on disk) using batch operations.
 		// Uses the pre-loaded files from before the scan to avoid a second DB query.
 		// The cache is passed so that files already reconciled as moves are skipped.
+		scannedPaths := make(map[string]struct{}, len(filesToScan))
+		for _, path := range filesToScan {
+			scannedPaths[path] = struct{}{}
+		}
 		if existingFiles != nil {
-			scannedPaths := make(map[string]struct{}, len(filesToScan))
-			for _, path := range filesToScan {
-				scannedPaths[path] = struct{}{}
-			}
 			w.cleanupOrphanedFiles(ctx, existingFiles, scannedPaths, library, jobLog, cache)
 		}
+		w.cleanupConversionRecords(ctx, library, scannedPaths, jobConversionLog(jobLog))
 
 		// Organize files after all scanning is complete
 		if library.OrganizeFileStructure && len(booksToOrganize) > 0 {
@@ -795,115 +803,15 @@ func (w *Worker) logSkippedFileParsers(jobLog *joblogs.JobLogger) {
 	}
 }
 
-// runInputConverters runs input converter plugins on discovered files.
-// It returns a list of newly converted files that should also be scanned.
-func (w *Worker) runInputConverters(ctx context.Context, filesToScan []string, jobLog *joblogs.JobLogger, libraryID int) []string {
-	runtimes, err := w.pluginManager.GetOrderedRuntimes(ctx, models.PluginHookInputConverter, libraryID)
-	if err != nil || len(runtimes) == 0 {
-		return nil
+// jobConversionLog sends the conversion step's log lines to a scan's job log.
+func jobConversionLog(jobLog *joblogs.JobLogger) conversionLog {
+	return conversionLog{info: jobLog.Info, warn: jobLog.Warn}
+}
+
+// ignoreMonitorPath stops the library monitor, when it runs, from taking a
+// file the worker is about to write for a new one.
+func (w *Worker) ignoreMonitorPath(path string) {
+	if w.monitor != nil {
+		w.monitor.IgnorePath(path)
 	}
-
-	var convertedFiles []string
-	// Track which source+target pairs have been processed to avoid duplicate conversions
-	processedPairs := make(map[string]struct{})
-
-	for _, path := range filesToScan {
-		ext := strings.TrimPrefix(filepath.Ext(path), ".")
-
-		for _, rt := range runtimes {
-			converterCap := rt.Manifest().Capabilities.InputConverter
-			if converterCap == nil {
-				continue
-			}
-
-			// Check if this converter handles this extension
-			handles := false
-			for _, srcType := range converterCap.SourceTypes {
-				if srcType == ext {
-					handles = true
-					break
-				}
-			}
-			if !handles {
-				continue
-			}
-
-			// Check for duplicate source+target pair
-			pairKey := path + "\x00" + converterCap.TargetType
-			if _, done := processedPairs[pairKey]; done {
-				continue
-			}
-			processedPairs[pairKey] = struct{}{}
-
-			// MIME validation if mimeTypes declared
-			if len(converterCap.MIMETypes) > 0 {
-				mtype, mErr := mimetype.DetectFile(path)
-				if mErr != nil {
-					jobLog.Warn("converter: failed to detect MIME type", logger.Data{"path": path, "error": mErr.Error()})
-					continue
-				}
-				mimeMatch := false
-				for _, allowed := range converterCap.MIMETypes {
-					if mtype.Is(allowed) {
-						mimeMatch = true
-						break
-					}
-				}
-				if !mimeMatch {
-					continue
-				}
-			}
-
-			// Create temp dir for conversion output
-			targetDir, tErr := os.MkdirTemp("", "shisho-convert-*")
-			if tErr != nil {
-				jobLog.Warn("converter: failed to create temp dir", logger.Data{"error": tErr.Error()})
-				continue
-			}
-
-			result, cErr := w.pluginManager.RunInputConverter(ctx, rt, path, targetDir)
-			if cErr != nil {
-				jobLog.Warn("converter failed", logger.Data{
-					"plugin": rt.Manifest().ID,
-					"path":   path,
-					"error":  cErr.Error(),
-				})
-				os.RemoveAll(targetDir)
-				continue
-			}
-
-			if !result.Success || result.TargetPath == "" {
-				os.RemoveAll(targetDir)
-				continue
-			}
-
-			// Move converted file to library alongside source
-			sourceDir := filepath.Dir(path)
-			destFilename := filepath.Base(result.TargetPath)
-			destPath := filepath.Join(sourceDir, destFilename)
-
-			if _, sErr := os.Stat(destPath); sErr == nil {
-				// Destination already exists, skip
-				jobLog.Info("converter output already exists, skipping", logger.Data{"dest": destPath})
-				os.RemoveAll(targetDir)
-				continue
-			}
-
-			if mErr := fileutils.MoveFile(result.TargetPath, destPath); mErr != nil {
-				jobLog.Warn("converter: failed to move output", logger.Data{
-					"source": result.TargetPath,
-					"dest":   destPath,
-					"error":  mErr.Error(),
-				})
-				os.RemoveAll(targetDir)
-				continue
-			}
-
-			os.RemoveAll(targetDir)
-			convertedFiles = append(convertedFiles, destPath)
-			jobLog.Info("converter produced file", logger.Data{"source": path, "dest": destPath})
-		}
-	}
-
-	return convertedFiles
 }

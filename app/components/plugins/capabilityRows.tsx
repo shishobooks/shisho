@@ -35,10 +35,17 @@ export const CAPABILITY_DEFS: CapabilityDef[] = [
     icon: ArrowRightLeft,
     label: "Format Conversion",
     description: "Converts files between formats",
-    detail: (cap) =>
-      cap.inputConverter?.sourceTypes?.length && cap.inputConverter?.targetType
-        ? `${cap.inputConverter.sourceTypes.join(", ")} \u2192 ${cap.inputConverter.targetType}`
-        : undefined,
+    detail: (cap) => {
+      const converter = cap.inputConverter;
+      const targets = converter?.targetTypes?.length
+        ? converter.targetTypes
+        : converter?.targetType
+          ? [converter.targetType]
+          : [];
+      return converter?.sourceTypes?.length && targets.length
+        ? `${converter.sourceTypes.join(", ")} \u2192 ${targets.join(", ")}`
+        : undefined;
+    },
   },
   {
     key: "fileParser",
