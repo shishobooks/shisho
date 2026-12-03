@@ -158,4 +158,24 @@ object CarCatalog {
         val only = libraries.singleOrNull() ?: return libraries.map(CarRow::Library)
         return audiobooks(db, only.id, sort(only.id)).map(CarRow::Audiobook)
     }
+
+    /**
+     * The audiobook a spoken title names, as "play Hyperion" by voice in the
+     * car: the first Book search finds with an audiobook, and of its
+     * audiobooks the one its Listen button plays. Null for none.
+     */
+    fun spoken(db: Db, query: String): CarAudiobook? {
+        for (book in search(db, query).books) {
+            val found = db.first(
+                """
+                WITH $LISTENED
+                SELECT l.*, b.title, b.authors FROM listened l JOIN books b ON b.id = l.book_id
+                WHERE l.book_id = ? ORDER BY l.touched DESC, l.position LIMIT 1
+                """,
+                book.id,
+            ) { audiobook(it, it.string("title"), it.string("authors"), null) }
+            if (found != null) return found
+        }
+        return null
+    }
 }

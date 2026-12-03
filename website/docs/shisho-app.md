@@ -6,7 +6,7 @@ The Shisho app is under development and isn't available to install yet. This pag
 
 The Shisho app is Shisho's own app for iPhone, iPad, and Android 10 or newer. It keeps a copy of every library you can access on the device, so browsing works without a connection, and it syncs with your server whenever it can reach it.
 
-On Android, you can sign in, browse and search offline, switch between accounts, listen to audiobooks, and download and share files. It shows reading statuses, ratings, and lists without changing them. It has no **Home** tab or reading, and its player plays at 1x with 30-second skips, without a sleep timer, chapter list, or bookmarks, and **Rewind After a Pause** is always on. What this page says about those, CarPlay, switching the position bar to the whole book, the **Downloaded** filter, **Clear saved position**, pressing and holding a cover or file, and a book's download mark is for iPhone and iPad.
+On Android, you can sign in, browse and search offline, switch between accounts, listen to audiobooks, and download and share files. It shows reading statuses, ratings, and lists without changing them. It has no **Home** tab or reading. What this page says about those, the **Downloaded** filter, **Clear saved position**, pressing and holding a cover or file, and a book's download mark is for iPhone and iPad.
 
 ## Server Requirements
 
@@ -111,11 +111,11 @@ If the server turns down a change the app made offline, for example listening to
 
 **Bookmark** under the player adds a [bookmark](./reading-and-playback.md#bookmarks) at the current moment, and the **Bookmarks** tab beside **Chapters** lists them. Bookmarks work offline and sync with your account, so ones you add on the web show in the app after it syncs, and ones you add in the app show on the web. If a note was edited in two places, the later edit wins, and a deleted bookmark stays deleted.
 
-### CarPlay
+### CarPlay and Android Auto
 
-In a car with CarPlay, Shisho has three tabs: **Recent**, the audiobooks you're partway through, **Downloads**, the audiobooks on the phone, and **Library**, your libraries' audiobooks. **Recent** leaves out books whose [status](./reading-tracking.md#reading-status) is Read, Paused, or Did Not Finish. Now Playing and the car's own skip buttons use your skip lengths.
+In a car with CarPlay or Android Auto, Shisho has three tabs: **Recent**, the audiobooks you're partway through, **Downloads**, the audiobooks on the phone, and **Library**, your libraries' audiobooks. **Recent** leaves out books whose [status](./reading-tracking.md#reading-status) is Read, Paused, or Did Not Finish. Now Playing and the car's own skip buttons use your skip lengths. With Android Auto, you can also say "play" and a book's title, then "on Shisho".
 
-CarPlay doesn't need the app open on the phone, and it works offline for downloaded audiobooks; others need a connection to your server, as on the phone. Listening in the car saves your place and counts in your reading history and stats, as on the phone.
+The car doesn't need the app open on the phone, and it works offline for downloaded audiobooks; others need a connection to your server, as on the phone. Listening in the car saves your place and counts in your reading history and stats, as on the phone.
 
 ## Reading
 

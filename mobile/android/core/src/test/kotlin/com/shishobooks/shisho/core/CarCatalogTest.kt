@@ -191,4 +191,18 @@ class CarCatalogTest {
         assertEquals(listOf("Dune", "Foundation", "Hyperion", "Hyperion"), store.read { CarCatalog.audiobooks(it, 1, "title:asc") }.map { it.title })
         assertEquals(emptyList(), store.read { CarCatalog.audiobooks(it, 2) })
     }
+
+    /** "Play Hyperion on Shisho": the audiobook a spoken title names, the one its Book's Listen button plays. */
+    @Test
+    fun aSpokenTitlePicksItsAudiobook() = runTest {
+        val store = store()
+        suspend fun spoken(query: String) = store.read { CarCatalog.spoken(it, query) }?.fileId
+        assertEquals(10L, spoken("dune"))
+        assertEquals(20L, spoken("Hyperion"), "its first audiobook, with neither listened to")
+        store.listen(21, 0.4, 1_800_000_100.0)
+        assertEquals(21L, spoken("hyperion"), "the one listened to last")
+        assertNull(spoken("Saga"), "a Book with no audiobook")
+        assertNull(spoken("Neuromancer"), "a supplement alone isn't its Book's audiobook")
+        assertNull(spoken("  "))
+    }
 }

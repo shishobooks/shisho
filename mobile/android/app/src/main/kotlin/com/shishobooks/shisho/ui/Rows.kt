@@ -236,7 +236,12 @@ class LinkedText(private val color: Color, private val mutedColor: Color, privat
         builder.withLink(LinkAnnotation.Clickable(route.toString(), styles) { open(route) }) { append(text) }
     }
 
-    fun links(items: List<Pair<Route, String>>, open: (Route) -> Unit = this.open) = items.forEachIndexed { index, (route, name) ->
+    /** A link that acts on the page rather than opening one, in color, as "+2 more" does. */
+    fun action(text: String, color: Color, act: () -> Unit) {
+        builder.withLink(LinkAnnotation.Clickable(text, TextLinkStyles(SpanStyle(color))) { act() }) { append(text) }
+    }
+
+        fun links(items: List<Pair<Route, String>>, open: (Route) -> Unit = this.open) = items.forEachIndexed { index, (route, name) ->
         if (index > 0) muted(", ")
         link(name, route, open)
     }

@@ -34,6 +34,7 @@ import com.shishobooks.shisho.core.Installation
 import com.shishobooks.shisho.core.LibraryChoice
 import com.shishobooks.shisho.core.LibraryFilter
 import com.shishobooks.shisho.core.OpenBookSyncRules
+import com.shishobooks.shisho.core.PlayerSettings
 import com.shishobooks.shisho.core.Route
 import com.shishobooks.shisho.core.ServerAddress
 import com.shishobooks.shisho.core.SyncRunner
@@ -122,7 +123,7 @@ class AppModel(private val context: Context) {
     // Listening and Downloads
 
     /** The app's one player, which the account showing plays through. */
-    val playback = Playback(context)
+    val playback = Playback(context, PlayerSettings(settings))
 
     /** The Download settings, for every account on this device. */
     val downloadSettings = DownloadSettings(settings)
@@ -134,6 +135,18 @@ class AppModel(private val context: Context) {
         logPlayer = { log(Diagnostics.Category.Player, it) },
         logDownloads = { log(Diagnostics.Category.Downloads, it) },
     )
+
+    /** A chapter's name: its own, or "Chapter N" for one with none. */
+    fun chapterName(index: Int, title: String?): String = shared.chapterName(index, title)
+
+    /** Now Playing's bar spans the whole book instead of the chapter; tapping the time left switches it. */
+    var scrubsWholeBook by mutableStateOf(settings.string(SCRUBS_WHOLE_BOOK_KEY) == "true")
+        private set
+
+    fun toggleScrubsWholeBook() {
+        scrubsWholeBook = !scrubsWholeBook
+        settings.set(SCRUBS_WHOLE_BOOK_KEY, scrubsWholeBook.toString())
+    }
 
     /** Now Playing is open over the tabs. */
     var showingPlayer by mutableStateOf(false)
@@ -479,7 +492,8 @@ class AppModel(private val context: Context) {
         if (now.available && now != before) checkServer()
     }
 
-    private fun checkServer() {
+    /** Asks the server whether it can be reached, as a car's pick that needs it does: it may be back. */
+    fun checkServer() {
         val session = session ?: return
         scope.launch { session.client.checkServer() }
     }
@@ -1070,6 +1084,7 @@ class AppModel(private val context: Context) {
 
     private companion object {
         const val PREFETCH_COVERS = "prefetchCovers"
+        const val SCRUBS_WHOLE_BOOK_KEY = "player.scrubsWholeBook"
 
         /** A cover's width in a tablet's grid, the widest the grid shows. */
         const val GRID_COVER_DP = 140
