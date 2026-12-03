@@ -204,12 +204,6 @@ internal sealed interface HeatmapState {
 /** The calendar's cards, as the web's Reading Stats cards. */
 internal val CalendarCardShape = RoundedCornerShape(10.dp)
 
-/** Reading Stats' reading and listening colors, the web's chart series. */
-internal object CalendarColors {
-    val reading: Color @Composable @ReadOnlyComposable get() = if (isSystemInDarkTheme()) Color(0xFF7474EF) else Color(0xFF4F42C9)
-    val listening: Color @Composable @ReadOnlyComposable get() = if (isSystemInDarkTheme()) Color(0xFFE652A3) else Color(0xFFD446A1)
-}
-
 /**
  * The heatmap for shown, or, unless state is Shown, a card in its place, with
  * the picker beside it offering years.
@@ -336,15 +330,9 @@ private fun MonthButton(icon: Lucide, label: String, tag: String, enabled: Boole
 @Composable
 internal fun DeviceOnlyNote() {
     Row(Modifier.testTag("calendar.deviceOnly").semantics(mergeDescendants = true) {}, Arrangement.spacedBy(6.dp)) {
-        CalendarPendingMark(Modifier.padding(top = 1.dp))
+        PendingMark(Modifier.padding(top = 1.dp))
         Text(text(R.string.calendar_device_only), color = Theme.mutedForeground, style = Type.caption)
     }
-}
-
-/** Marks what this device has that the server doesn't yet. */
-@Composable
-internal fun CalendarPendingMark(modifier: Modifier = Modifier) {
-    Icon(Lucide.CloudUpload, 13.dp, modifier, Theme.mutedForeground)
 }
 
 /** A wait for part of a card. */

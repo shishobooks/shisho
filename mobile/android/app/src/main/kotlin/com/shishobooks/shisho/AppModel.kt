@@ -460,6 +460,11 @@ class AppModel(private val context: Context) {
         navigation = if (navigation.path(navigation.tab).isEmpty()) navigation.select(AppTab.Home) else navigation.pop()
     }
 
+    /** Back to tab's first screen, as after deleting the List a page showed. */
+    fun popToRoot(tab: AppTab) {
+        navigation = navigation.popToRoot(tab)
+    }
+
     /** Opens a Book from one of its own pages, such as a File's. */
     fun returnTo(route: Route) {
         navigation = navigation.returnTo(route)

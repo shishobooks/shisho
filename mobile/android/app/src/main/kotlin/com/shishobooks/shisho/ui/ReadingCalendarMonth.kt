@@ -101,7 +101,7 @@ internal fun MonthGrid(
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(text(R.string.calendar_own_color), color = Theme.mutedForeground, style = Type.caption)
             Row(Modifier.semantics(mergeDescendants = true) {}, Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
-                FinishMarker(CalendarColors.reading, Color.White, 14.dp)
+                FinishMarker(StatsColors.reading, Color.White, 14.dp)
                 Text(text(R.string.calendar_finish_marker), color = Theme.mutedForeground, style = Type.caption)
             }
         }

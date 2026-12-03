@@ -77,6 +77,7 @@ import com.shishobooks.shisho.core.Format
 import com.shishobooks.shisho.core.ListChoice
 import com.shishobooks.shisho.core.ListNames
 import com.shishobooks.shisho.core.RatingRules
+import com.shishobooks.shisho.core.Route
 import com.shishobooks.shisho.core.ReadingChange
 import com.shishobooks.shisho.core.ReadingControlsState
 import com.shishobooks.shisho.core.ReadingTransitions
@@ -133,7 +134,13 @@ fun BookReadingControls(bookId: Long, title: String, modifier: Modifier = Modifi
         FlowRow(horizontalArrangement = Arrangement.spacedBy(14.dp), itemVerticalAlignment = Alignment.CenterVertically) {
             state.toReadPlace?.let { place ->
                 Text(
-                    text(R.string.to_read_place, place), Modifier.testTag("book.detail.toReadPlace").heightIn(min = 44.dp).padding(vertical = 12.dp),
+                    text(R.string.to_read_place, place),
+                    Modifier
+                        .testTag("book.detail.toReadPlace")
+                        .clip(Theme.shape)
+                        .clickable(role = Role.Button) { model.push(Route.ToRead) }
+                        .heightIn(min = 44.dp)
+                        .padding(vertical = 12.dp),
                     Theme.mutedForeground, style = Type.footnote,
                 )
             }

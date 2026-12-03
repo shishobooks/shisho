@@ -86,21 +86,11 @@ fun StatsFinishedScreen(filter: StatsFinishedFilter, year: Int?) {
     }
 }
 
-/**
- * A Read-through as Reading History lists it: its cover, title, and authors,
- * how it went and when, and a mark while it isn't synced. Read as one, with
- * onClick its action when it has one.
- */
-@OptIn(ExperimentalLayoutApi::class)
+/** A finished Read-through, as Reading History shows it, that opens its Book when it has one. */
 @Composable
 private fun FinishedRow(entry: HistoryEntry, modifier: Modifier, onClick: (() -> Unit)?) {
-    val resources = resources()
-    val title = entry.title ?: text(R.string.unknown_book)
-    val outcome = resources.outcome(entry)
-    val days = resources.days(HistoryRules.days(entry))
-    val spoken = listOf(title, entry.authors, outcome, days, if (entry.pending) text(R.string.not_synced_yet) else "")
-        .filter(String::isNotEmpty).joinToString(", ")
-    Row(
+    val spoken = historySpoken(entry)
+    Box(
         modifier
             .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
             .clearAndSetSemantics {
@@ -113,27 +103,8 @@ private fun FinishedRow(entry: HistoryEntry, modifier: Modifier, onClick: (() ->
                     }
                 }
             }
-            .fillMaxWidth()
-            .heightIn(min = 70.dp)
             .padding(vertical = 8.dp),
-        Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
-    ) {
-        val book = entry.book
-        if (book != null) {
-            Cover(book, 44.dp)
-        } else {
-            Box(Modifier.size(44.dp, 66.dp).background(Theme.muted, RoundedCornerShape(4.dp)))
-        }
-        Column(Modifier.weight(1f), Arrangement.spacedBy(3.dp)) {
-            Text(title, style = Type.subheadline.semibold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (entry.authors.isNotEmpty()) OneLine(entry.authors, color = Theme.mutedForeground, style = Type.footnote)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp), itemVerticalAlignment = Alignment.CenterVertically) {
-                Text(outcome, color = statusColor(HistoryRules.status(entry)), style = Type.caption.semibold)
-                Text(days, color = Theme.mutedForeground, style = Type.caption)
-                if (entry.pending) Icon(Lucide.CloudUpload, 13.dp, tint = Theme.mutedForeground)
-            }
-        }
-    }
+    ) { HistoryRow(entry) }
 }
 
 // Words
@@ -156,24 +127,3 @@ private fun Resources.finishedCount(count: StatsFinishedCount): String {
     return "$books · ${getQuantityString(R.plurals.stats_finishes, finishes, grouped(finishes.toLong()))}"
 }
 
-/** How a Read-through went, as the web's `readThroughOutcomeLabel`. */
-private fun Resources.outcome(entry: HistoryEntry): String = getString(
-    when (entry.outcome) {
-        "underway" -> if (entry.paused) R.string.status_paused else R.string.history_reading
-        "finished" -> R.string.finished
-        else -> R.string.status_did_not_finish
-    },
-)
-
-/** A Read-through's days, as the web's `readThroughDatesLabel`. */
-private fun Resources.days(days: HistoryDays): String = when (days) {
-    is HistoryDays.Started -> getString(R.string.history_started, day(days.begin))
-    HistoryDays.StartUnknown -> getString(R.string.history_start_unknown)
-    is HistoryDays.Between -> getString(R.string.history_between, day(days.begin), day(days.end))
-    is HistoryDays.Ended -> getString(R.string.history_ended_start_unknown, day(days.end))
-    is HistoryDays.StartedEndUnknown -> getString(R.string.history_started_end_unknown, day(days.begin))
-    HistoryDays.Unknown -> getString(R.string.history_dates_unknown)
-}
-
-/** A day as the web formats it, such as "Mar 1, 2026". */
-private fun day(day: LocalDate): String = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).format(day)

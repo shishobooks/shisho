@@ -24,8 +24,6 @@ var waitingOnAndroid = map[string]string{
 	"reader_footnote.yaml":           "the ebook reader",
 	"reader_rapid_turns.yaml":        "the ebook reader",
 	"reader_settings.yaml":           "the ebook reader",
-	"reading_record_offline.yaml":    "changing the reading record",
-	"reading_stats_offline.yaml":     "the Reading Stats page",
 }
 
 // runAndroid runs the flows against the Android app on an emulator of the

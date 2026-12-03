@@ -4,7 +4,7 @@ The Shisho app is Shisho's own app for iPhone, iPad, and Android 10 or newer. It
 
 Install it on iPhone or iPad from the [App Store](https://apps.apple.com/app/id6840226801). The Android app isn't available to install yet.
 
-On Android, you can sign in, browse and search offline, switch between accounts, listen to audiobooks, and download and share files. It shows reading statuses, ratings, and lists without changing them. It has no **Home** tab or reading. What this page says about those, the **Downloaded** filter, **Clear saved position**, pressing and holding a cover or file, and a book's download mark is for iPhone and iPad.
+On Android, you can sign in, browse and search offline, switch between accounts, manage your reading record, listen to audiobooks, and download and share files. It can't open ebooks, comics, or PDFs yet. What this page says about those and the **Downloaded** filter is for iPhone and iPad.
 
 ## Server Requirements
 
@@ -70,13 +70,13 @@ The **Home** tab, where the app opens, has a row for each of these, which you sw
 
 - **Currently Reading**, the books you're reading. As on the web, a paused book waits until you resume it.
 - **Recent Reference**, the [Reference](./reading-tracking.md#reference-books) books you've opened on this phone lately. Nothing records that you're reading a Reference book, so this is kept on the phone only.
-- **To Read**, in your order. **Edit** reorders it.
+- **To Read**, in your order. **Edit** reorders it. On Android, drag a book by its handle, or press and hold it to move it to the top or bottom.
 
 A book in **Currently Reading** or **Recent Reference** has a **Listen** or **Read** button that goes straight back to the player or reader where you left off, in the file you used last.
 
 Below the rows are:
 
-- **Reading History**, every Read-through, as on the web's [Reading History page](./reading-tracking.md#reading-history-page). Swipe one to delete it.
+- **Reading History**, every Read-through, as on the web's [Reading History page](./reading-tracking.md#reading-history-page). Swipe one to delete it, or on Android, press and hold it.
 - **Reading Stats**, as on the web's [Reading Stats](./reading-stats.md), from the copy the app last fetched from your server, so it opens offline. Reading time and the Finished, Did Not Finish, and reread counts include what you've done on the phone since it last synced. The breakdowns by genre, author, and tag, pace, words read, and the average rating catch up at the next sync. Reading sessions can be deleted only on the web.
 
 Something you did on the phone that your server hasn't confirmed yet, such as a book you started or finished offline, or reading time not sent yet, has a small cloud mark in Reading History and beside the status. It goes once the app syncs.

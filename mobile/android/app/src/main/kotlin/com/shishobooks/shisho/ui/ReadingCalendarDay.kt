@@ -89,7 +89,7 @@ internal fun DayDetail(
                                         Theme.mutedForeground, style = Type.caption,
                                     )
                                     BookName(ref, colors, books, words, Modifier.weight(1f, fill = false))
-                                    if (pending) CalendarPendingMark()
+                                    if (pending) PendingMark()
                                 }
                             }
                         }
@@ -153,7 +153,7 @@ private fun SessionRow(session: StatsDaySession, day: String, zone: ZoneId, pend
         Arrangement.spacedBy(6.dp),
     ) {
         Text(shown, Modifier.weight(1f), Theme.mutedForeground, style = Type.caption)
-        if (pending) CalendarPendingMark(Modifier.padding(top = 1.dp))
+        if (pending) PendingMark(Modifier.padding(top = 1.dp))
     }
 }
 

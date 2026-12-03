@@ -236,7 +236,7 @@ fun ListScreen(id: Long, name: String) {
         ) {
             deleting = false
             scope.record(model, ReadingChange.DeleteList(shownId))
-            model.back()
+            model.popToRoot(AppTab.Lists)
         }
     }
 }

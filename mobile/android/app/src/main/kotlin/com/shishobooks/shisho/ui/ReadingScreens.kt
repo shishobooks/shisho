@@ -6,6 +6,8 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -400,7 +402,12 @@ private fun HistoryListRow(entry: HistoryEntry, delete: () -> Unit) {
     }
 }
 
-/** A Read-through as Reading History lists it: its Book's cover and names, its outcome, its days, and whether it's synced. */
+/**
+ * A Read-through as Reading History lists it: its Book's cover and names, its
+ * outcome, its days, and whether it's synced. Drawn only: what it sits in
+ * says [historySpoken] to TalkBack.
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HistoryRow(entry: HistoryEntry) {
     val status = HistoryRules.status(entry)
@@ -414,10 +421,11 @@ fun HistoryRow(entry: HistoryEntry) {
         Column(Modifier.weight(1f), Arrangement.spacedBy(3.dp)) {
             Text(entry.title ?: text(R.string.unknown_book), style = Type.subheadline.semibold, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (entry.authors.isNotEmpty()) OneLine(entry.authors, color = Theme.mutedForeground, style = Type.footnote)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(historyOutcome(status), color = statusColor(status), style = Type.caption.semibold, maxLines = 1)
-                Text(historyDays(entry), Modifier.weight(1f, fill = false), Theme.mutedForeground, style = Type.caption)
-                if (entry.pending) Icon(Lucide.CloudUpload, 13.dp, tint = Theme.mutedForeground)
+            // Wraps rather than squeezing the days at large text.
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+                Text(historyOutcome(status), color = statusColor(status), style = Type.caption.semibold)
+                Text(historyDays(entry), color = Theme.mutedForeground, style = Type.caption)
+                if (entry.pending) PendingMark()
             }
         }
     }
@@ -425,7 +433,7 @@ fun HistoryRow(entry: HistoryEntry) {
 
 /** What TalkBack says of a Read-through, the pending mark in words. */
 @Composable
-private fun historySpoken(entry: HistoryEntry): String = listOfNotNull(
+fun historySpoken(entry: HistoryEntry): String = listOfNotNull(
     entry.title ?: text(R.string.unknown_book),
     entry.authors.takeIf(String::isNotEmpty),
     historyOutcome(HistoryRules.status(entry)),

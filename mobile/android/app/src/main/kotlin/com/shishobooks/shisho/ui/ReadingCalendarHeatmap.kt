@@ -124,7 +124,7 @@ internal fun Heatmap(shown: StatsHeatmapResponse, heatmapYear: Int?, selectedDay
         }
     }
 
-    val reading = CalendarColors.reading
+    val reading = StatsColors.reading
     val shades = listOf(Theme.secondary, reading.copy(alpha = 0.25f), reading.copy(alpha = 0.5f), reading.copy(alpha = 0.75f), reading)
     val outline = Theme.foreground
 
@@ -339,8 +339,8 @@ private fun HeatmapTooltip(day: String, future: Boolean, time: CalendarRules.Day
             Text(words.longDay(day), color = Theme.mutedForeground, style = Type.caption)
             if (time.reading > 0 && time.listening > 0) {
                 Column(Modifier.padding(top = 4.dp), Arrangement.spacedBy(2.dp)) {
-                    TooltipSeries(CalendarColors.reading, text(R.string.calendar_reading), time.reading)
-                    TooltipSeries(CalendarColors.listening, text(R.string.listening), time.listening)
+                    TooltipSeries(StatsColors.reading, text(R.string.calendar_reading), time.reading)
+                    TooltipSeries(StatsColors.listening, text(R.string.listening), time.listening)
                 }
             }
         }
