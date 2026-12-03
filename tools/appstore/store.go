@@ -149,6 +149,7 @@ func (s *store) uploadText(ctx context.Context, versionID string, l listing, not
 	attrs := map[string]any{
 		"description": l.description, "keywords": l.keywords,
 		"promotionalText": l.promotionalText, "supportUrl": l.supportURL,
+		"marketingUrl": l.marketingURL,
 	}
 	if notes != "" {
 		attrs["whatsNew"] = notes

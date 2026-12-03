@@ -270,10 +270,11 @@ func TestUploadText(t *testing.T) {
 		}
 	})
 	ctx := context.Background()
-	local, err := s.uploadText(ctx, "version", listing{description: "About", subtitle: "Books"}, "")
+	local, err := s.uploadText(ctx, "version", listing{description: "About", subtitle: "Books", marketingURL: "https://example.com"}, "")
 	require.NoError(t, err)
 	assert.Equal(t, "version-en", local)
 	assert.Equal(t, "About", sent["/v1/texts/version-en"].Attributes["description"])
+	assert.Equal(t, "https://example.com", sent["/v1/texts/version-en"].Attributes["marketingUrl"], "the listing's Developer Website link")
 	assert.NotContains(t, sent["/v1/texts/version-en"].Attributes, "whatsNew", "the first version takes none")
 	assert.Equal(t, "Books", sent["/v1/texts/next-en"].Attributes["subtitle"], "the listing that takes changes, not the one in the store")
 
@@ -425,11 +426,9 @@ func TestCheckNotes(t *testing.T) {
 func TestCommittedListingFits(t *testing.T) {
 	t.Parallel()
 	r := repo{filepath.Join("..", "..")}
-	server, err := r.minimumServer()
+	_, err := r.version()
 	require.NoError(t, err)
-	_, err = r.version()
-	require.NoError(t, err)
-	_, err = r.listing(server)
+	_, err = r.listing()
 	require.NoError(t, err)
 }
 

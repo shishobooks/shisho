@@ -19,7 +19,8 @@ The app has versions of its own, apart from the server's. `MARKETING_VERSION` in
 3. `mise ios:publish`, once Apple approves the version. It releases the version, tags the commit its build came from, such as `ios-v0.1.0`, and moves `MARKETING_VERSION` on.
 
 - **Publish soon after approval.** App Store Connect refuses builds under an approved version, so TestFlight's uploads fail until `MARKETING_VERSION` moves on.
-- **What's New names the minimum server version**, which is `minimumServerVersion` in `Installation.swift`. App Store Connect has no What's New for an app's first version, so the description names it too.
+- **What's New names the minimum server version**, which is `minimumServerVersion` in `Installation.swift`. The description doesn't, since it would go stale between releases; the app itself says when a server is too old for it.
+- **The description is plain text**: App Store Connect shows links in it as text. The listing's only tappable links are its URLs, such as `marketing_url.txt`, the Developer Website link.
 - **App Privacy, the category, age rating, price, availability, copyright, and review notes are set in App Store Connect**, not by these tasks. The reviewer's password is never committed.
 - **Server tooling only looks at `v` tags.** Anything new that reads tags has to, too, or an app release passes for a server's.
 

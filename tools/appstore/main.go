@@ -84,7 +84,7 @@ func release(ctx context.Context, s *store, r repo, args []string) error {
 	if err != nil {
 		return err
 	}
-	text, err := r.listing(server)
+	text, err := r.listing()
 	if err != nil {
 		return err
 	}

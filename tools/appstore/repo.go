@@ -211,9 +211,12 @@ func checkNotes(notes, server string) error {
 // listing is the store's text, one file per field.
 type listing struct {
 	subtitle, description, keywords, promotionalText, supportURL, privacyURL string
+	// marketingURL is the listing's Developer Website link: the description
+	// is plain text, so it's the one place shishobooks.com can be tapped.
+	marketingURL string
 }
 
-func (r repo) listing(server string) (listing, error) {
+func (r repo) listing() (listing, error) {
 	var l listing
 	for _, f := range []struct {
 		name  string
@@ -226,6 +229,7 @@ func (r repo) listing(server string) (listing, error) {
 		{"promotional_text", 170, &l.promotionalText},
 		{"support_url", 255, &l.supportURL},
 		{"privacy_url", 255, &l.privacyURL},
+		{"marketing_url", 255, &l.marketingURL},
 	} {
 		file := filepath.Join(listingDir, f.name+".txt")
 		data, err := os.ReadFile(r.path(file))
@@ -237,9 +241,6 @@ func (r repo) listing(server string) (listing, error) {
 			return l, errors.Errorf("%s has %d characters; App Store Connect takes 1 to %d", file, n, f.limit)
 		}
 		*f.into = text
-	}
-	if !strings.Contains(l.description, "Shisho "+server) {
-		return l, errors.Errorf("%s/description.txt has to name the minimum server version, Shisho %s", listingDir, server)
 	}
 	return l, nil
 }

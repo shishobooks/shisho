@@ -1,1 +1,1 @@
-Read and listen to the books on your own Shisho server, online or off, on iPhone, iPad, and in the car.
+Requires a Shisho server, the free, open-source book server you run yourself. Read and listen to ebooks, audiobooks, and comics with or without an Internet connection.
