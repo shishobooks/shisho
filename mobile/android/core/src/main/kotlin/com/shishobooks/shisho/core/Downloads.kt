@@ -157,8 +157,12 @@ data class BookDownloads(val bookId: Long, val files: List<File>) {
         /** Nothing downloaded or on its way: Download, with how many Files and bytes. */
         data class NotDownloaded(val files: Int, val bytes: Long) : Phase
 
-        /** Something on its way, with how far all of it has got from 0 to 1, or null before anything is known. */
-        data class Downloading(val fraction: Double?) : Phase
+        /**
+         * Something on its way, with how far all of it has got from 0 to 1,
+         * or null before anything is known, and why it isn't moving, as when
+         * it waits for Wi-Fi, or null while it may.
+         */
+        data class Downloading(val fraction: Double?, val waiting: DownloadRules.Wait? = null) : Phase
 
         /** Some downloaded and the rest not: Download the rest. */
         data class PartlyDownloaded(val files: Int, val bytes: Long) : Phase
@@ -182,8 +186,9 @@ data class BookDownloads(val bookId: Long, val files: List<File>) {
     /** Every File with a Download of any kind, for removing them all. */
     val removable: List<Long> get() = files.filter { it.state != null }.map { it.fileId }
 
-    fun phase(progress: Map<Long, Double>): Phase {
-        if (isDownloading) return Phase.Downloading(fraction(progress))
+    /** Where the Book's Downloads stand, given how far each has got and why queued Downloads wait (`DownloadManager.wait`). */
+    fun phase(progress: Map<Long, Double>, wait: DownloadRules.Wait? = null): Phase {
+        if (isDownloading) return Phase.Downloading(fraction(progress), wait)
         val missing = missing
         if (missing.isEmpty()) {
             val onDevice = files.filter { it.state == DownloadState.Done }

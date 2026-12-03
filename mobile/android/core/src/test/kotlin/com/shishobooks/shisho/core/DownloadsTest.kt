@@ -234,6 +234,22 @@ class BookDownloadsTest {
     }
 
     @Test
+    fun aBookOnItsWaySaysWhyItWaits() {
+        val downloading = book(file(10, 300, DownloadState.Done), file(11, 100, DownloadState.Queued))
+        assertEquals(
+            BookDownloads.Phase.Downloading(350.0 / 400, waiting = DownloadRules.Wait.Wifi),
+            downloading.phase(mapOf(11L to 0.5), DownloadRules.Wait.Wifi),
+            "a Book held for Wi-Fi says so, not how far it got",
+        )
+        assertEquals(BookDownloads.Phase.Downloading(350.0 / 400), downloading.phase(mapOf(11L to 0.5), null))
+        assertEquals(
+            BookDownloads.Phase.Downloaded(1, 300),
+            book(file(10, 300, DownloadState.Done)).phase(emptyMap(), DownloadRules.Wait.Connection),
+            "only a Book with something on its way waits",
+        )
+    }
+
+    @Test
     fun cancellingKeepsAReplacedFilesOldCopy() {
         val downloads = book(file(10, 300, DownloadState.Queued, replacing = true), file(11, 100, DownloadState.Queued))
         assertEquals(listOf(11L), downloads.cancellable)

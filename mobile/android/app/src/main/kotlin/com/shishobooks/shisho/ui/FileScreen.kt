@@ -127,7 +127,7 @@ private fun FileHero(book: BookDetail, file: BookDetail.File, onTint: (Color) ->
             file.bitrate?.takeIf { it > 0 }?.let(Format::bitrate),
             fileSize(file.sizeBytes),
         ).joinToString(" · ")
-        Box(Modifier.padding(top = 10.dp).semantics(mergeDescendants = true) {}) { Facts(file, facts) }
+        Box(Modifier.padding(top = 10.dp).semantics(mergeDescendants = true) {}) { Facts(file, facts, centered = true) }
         file.progress?.let { FileProgressLine(file, it, Modifier.padding(top = 10.dp)) }
     }
 }

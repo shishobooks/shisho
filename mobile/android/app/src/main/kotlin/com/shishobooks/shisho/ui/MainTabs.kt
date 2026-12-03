@@ -145,7 +145,7 @@ private fun TabBar() {
             AppTab.entries.forEach { tab ->
                 ShortNavigationBarItem(
                     selected = model.navigation.tab == tab, onClick = { model.choose(tab) }, modifier = Modifier.testTag(tab.tag).tabBadge(tab, downloading),
-                    icon = { TabIcon(tab, downloading) }, label = { Text(text(tab.title), style = Type.caption.medium) },
+                    icon = { TabIcon(tab, downloading) }, label = { Text(text(tab.title), style = tabLabel(), maxLines = 1) },
                     colors = ShortNavigationBarItemDefaults.colors(
                         selectedIconColor = Theme.primary, selectedTextColorTopIconPosition = Theme.primary, selectedIndicatorColor = Theme.primary.copy(alpha = 0.14f),
                         unselectedIconColor = Theme.mutedForeground, unselectedTextColor = Theme.mutedForeground,
@@ -156,6 +156,15 @@ private fun TabBar() {
     }
 }
 
+/**
+ * A tab's label, which grows with the device's text size only so far, as the
+ * iOS app's tab bar does, so the three tabs still fit a phone's width.
+ */
+@Composable
+private fun tabLabel() = Type.caption.medium.copy(fontSize = fixed(12.dp * LocalDensity.current.fontScale.coerceAtMost(MAX_TAB_LABEL_SCALE)))
+
+private const val MAX_TAB_LABEL_SCALE = 1.3f
+
 @Composable
 private fun TabRail() {
     val model = LocalModel.current
@@ -164,7 +173,7 @@ private fun TabRail() {
         AppTab.entries.forEach { tab ->
             NavigationRailItem(
                 selected = model.navigation.tab == tab, onClick = { model.choose(tab) }, modifier = Modifier.testTag(tab.tag).tabBadge(tab, downloading),
-                icon = { TabIcon(tab, downloading) }, label = { Text(text(tab.title), style = Type.caption.medium) },
+                icon = { TabIcon(tab, downloading) }, label = { Text(text(tab.title), style = tabLabel(), maxLines = 1) },
                 colors = NavigationRailItemDefaults.colors(
                     selectedIconColor = Theme.primary, selectedTextColor = Theme.primary, indicatorColor = Theme.primary.copy(alpha = 0.14f),
                     unselectedIconColor = Theme.mutedForeground, unselectedTextColor = Theme.mutedForeground,

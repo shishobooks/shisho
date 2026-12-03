@@ -52,6 +52,17 @@ final class BookDownloadsTests: XCTestCase {
         XCTAssertEqual(downloads.cancellable, [11])
     }
 
+    func testABookOnItsWaySaysWhyItWaits() {
+        let downloads = book([File(fileID: 10, sizeBytes: 300, state: .done, supplement: false),
+                              File(fileID: 11, sizeBytes: 100, state: .queued, supplement: false)])
+        XCTAssertEqual(downloads.phase(progress: [11: 0.5], wait: .wifi), .downloading(350.0 / 400, waiting: .wifi),
+                       "a Book held for Wi-Fi says so, not how far it got")
+        XCTAssertEqual(downloads.phase(progress: [11: 0.5], wait: nil), .downloading(350.0 / 400))
+        let done = book([File(fileID: 10, sizeBytes: 300, state: .done, supplement: false)])
+        XCTAssertEqual(done.phase(progress: [:], wait: .connection), .downloaded(files: 1, bytes: 300),
+                       "only a Book with something on its way waits")
+    }
+
     func testABookWithNothingItCanDownload() {
         XCTAssertEqual(BookDownloads.empty(1).phase(progress: [:]), .unavailable)
     }

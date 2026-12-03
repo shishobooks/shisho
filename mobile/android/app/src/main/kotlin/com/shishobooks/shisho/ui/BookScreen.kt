@@ -393,11 +393,15 @@ fun Narrators(file: BookDetail.File, modifier: Modifier, style: TextStyle, align
 
 /** A File's format beside its facts, or over them at large text sizes, so they keep the row's width. */
 @Composable
-fun Facts(file: BookDetail.File, facts: String) {
+fun Facts(file: BookDetail.File, facts: String, centered: Boolean = false) {
     if (Theme.largeText) {
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        // Stacked at large sizes, lined up as the page around it is.
+        Column(
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalAlignment = if (centered) Alignment.CenterHorizontally else Alignment.Start,
+        ) {
             FileTypeChip(file.fileType, outlined = true)
-            Text(facts, color = Theme.mutedForeground, style = Type.footnote.tabular)
+            Text(facts, color = Theme.mutedForeground, style = Type.footnote.tabular, textAlign = if (centered) TextAlign.Center else null)
         }
     } else {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {

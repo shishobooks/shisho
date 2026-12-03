@@ -306,7 +306,7 @@ fun BookDownloadButton(bookId: Long, modifier: Modifier = Modifier) {
     val downloads = model.session?.downloads
     val book by observed("bookDownloads", bookId) { readBookDownloads(it, bookId) }
     val current = book ?: return
-    val phase = current.phase(if (current.isDownloading) downloads?.progress.orEmpty() else emptyMap())
+    val phase = current.phase(if (current.isDownloading) downloads?.progress.orEmpty() else emptyMap(), downloads?.wait)
     var confirmingStop by rememberSaveable { mutableStateOf(false) }
     var confirmingRemove by rememberSaveable { mutableStateOf(false) }
     when (phase) {
@@ -325,7 +325,9 @@ fun BookDownloadButton(bookId: Long, modifier: Modifier = Modifier) {
             }
         }
         is BookDownloads.Phase.Downloading -> {
-            val words = phase.fraction?.let { text(R.string.downloading_percent, Format.percent(it)) } ?: text(R.string.downloading)
+            // Held, as for Wi-Fi, it says why rather than a percentage that isn't moving.
+            val words = phase.waiting?.let { downloadWords(DownloadStatus.Waiting(it)) }
+                ?: phase.fraction?.let { text(R.string.downloading_percent, Format.percent(it)) } ?: text(R.string.downloading)
             val stoppable = current.cancellable.isNotEmpty()
             BookDownloadRow(
                 "book.download", if (stoppable) "${text(R.string.stop_downloading_book)}, $words" else words, { confirmingStop = true }, modifier, stoppable,
@@ -344,7 +346,9 @@ fun BookDownloadButton(bookId: Long, modifier: Modifier = Modifier) {
     }
     if (confirmingStop) {
         ConfirmDialog(
-            text(R.string.stop_downloading_book_title), text(R.string.stop_download), "book.download.stop", { confirmingStop = false }, text(R.string.stop_downloading_book_message),
+            text(R.string.stop_downloading_book_title), text(R.string.stop_download), "book.download.stop", { confirmingStop = false },
+            // Stopping deletes what's partway, so only Files already here stay: a Book with none says nothing about it.
+            text(R.string.stop_downloading_book_message).takeIf { current.hasDownloaded },
         ) {
             confirmingStop = false
             downloads?.cancelBook(bookId)
