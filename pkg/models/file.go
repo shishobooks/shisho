@@ -197,6 +197,7 @@ type File struct {
 	AudiobookDurationSeconds *float64          `json:"audiobook_duration_seconds"`
 	WordCount                *int              `json:"word_count"`       // Words in a reflowable ebook's text (EPUB, KePub, MOBI, AZW3), NULL until counted and for other file types
 	WordCountFailed          bool              `bun:",notnull" json:"-"` // The file's current content couldn't be counted, so scans don't try again until it changes
+	DRMCheckPending          bool              `bun:",notnull" json:"-"` // A scan checks the file for DRM even while it's unchanged: it was imported before every EPUB and PDF was checked (ADR 0031)
 	AudiobookBitrateBps      *int              `json:"audiobook_bitrate_bps"`
 	AudiobookCodec           *string           `json:"audiobook_codec"`
 	Narrators                []*Narrator       `bun:"rel:has-many,join:id=file_id" json:"narrators,omitempty" tstype:"Narrator[]"`

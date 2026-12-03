@@ -13,6 +13,8 @@ import (
 	"github.com/pkg/errors"
 	"github.com/shishobooks/shisho/pkg/mediafile"
 	"github.com/shishobooks/shisho/pkg/wordcount"
+	"golang.org/x/text/encoding/unicode"
+	"golang.org/x/text/transform"
 )
 
 // ParseKePub reads a KePub's metadata the way Parse reads an EPUB's, and
@@ -125,13 +127,17 @@ func spineDocuments(zr *zip.Reader, result *ParseOPFResult) []spineDocument {
 }
 
 // encryptsContent reports whether an encryption.xml encrypts anything with
-// an algorithm other than font obfuscation.
+// an algorithm other than font obfuscation. It may be UTF-8 or UTF-16, as
+// the EPUB spec allows for its XML.
 func encryptsContent(f *zip.File) (bool, error) {
 	r, err := f.Open()
 	if err != nil {
 		return false, errors.WithStack(err)
 	}
 	defer r.Close()
+	decoder := xml.NewDecoder(transform.NewReader(r, unicode.BOMOverride(unicode.UTF8.NewDecoder())))
+	// The text is UTF-8 by now, whatever encoding its declaration names.
+	decoder.CharsetReader = func(_ string, input io.Reader) (io.Reader, error) { return input, nil }
 	var doc struct {
 		Data []struct {
 			Method struct {
@@ -139,7 +145,7 @@ func encryptsContent(f *zip.File) (bool, error) {
 			} `xml:"EncryptionMethod"`
 		} `xml:"EncryptedData"`
 	}
-	if err := xml.NewDecoder(r).Decode(&doc); err != nil {
+	if err := decoder.Decode(&doc); err != nil {
 		// An encryption.xml Shisho cannot read says nothing it can trust,
 		// so the content documents decide.
 		return false, nil //nolint:nilerr // see above

@@ -119,10 +119,11 @@ func TestScan_LeavesFilesItCannotCountWithoutACount(t *testing.T) {
 
 	libraryPath := testgen.TempLibraryDir(t)
 	tc.createLibrary([]string{libraryPath})
-	// An EPUB with Adobe DRM is imported, but its text can't be read.
+	// An EPUB whose content is encrypted with no record in the book is
+	// imported, but its text can't be read.
 	locked := testgen.GenerateEPUB(t, testgen.CreateSubDir(t, libraryPath, "Locked"), "locked.epub", testgen.EPUBOptions{
-		Title:        "Locked",
-		ExtraEntries: map[string]string{"META-INF/rights.xml": "<rights/>"},
+		Title:   "Locked",
+		KoboDRM: true,
 	})
 	open := testgen.GenerateEPUB(t, testgen.CreateSubDir(t, libraryPath, "Open"), "open.epub", testgen.EPUBOptions{Title: "Open"})
 	require.NoError(t, tc.runScan())
@@ -169,8 +170,8 @@ func TestScan_DropsTheCountOfAReplacementItCannotCount(t *testing.T) {
 	require.NotNil(t, tc.fileByPath(path).WordCount)
 
 	testgen.GenerateEPUB(t, bookDir, "prose.epub", testgen.EPUBOptions{
-		Title:        "Prose",
-		ExtraEntries: map[string]string{"META-INF/rights.xml": "<rights/>"},
+		Title:   "Prose",
+		KoboDRM: true,
 	})
 	later := time.Now().Add(time.Hour)
 	require.NoError(t, os.Chtimes(path, later, later))

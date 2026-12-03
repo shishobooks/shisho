@@ -9,6 +9,7 @@ import (
 	"github.com/pdfcpu/pdfcpu/pkg/api"
 	"github.com/pdfcpu/pdfcpu/pkg/pdfcpu/model"
 	"github.com/shishobooks/shisho/pkg/pdf"
+	"github.com/shishobooks/shisho/pkg/pdf/pdftest"
 )
 
 // PDFOptions configures the generated PDF file.
@@ -17,6 +18,13 @@ type PDFOptions struct {
 	// UserPassword, when set, encrypts the PDF with AES-256 so it needs
 	// this password to open.
 	UserPassword string
+	// OwnerPassword, when set without UserPassword, encrypts the PDF with
+	// AES-256 so it opens without a password but restricts permissions.
+	OwnerPassword string
+	// SecurityHandler, when set, adds an /Encrypt dictionary naming this
+	// security handler, as a store's DRM does (see pdftest.Doc). It can't be
+	// combined with a password.
+	SecurityHandler string
 }
 
 // GeneratePDF writes a minimal valid PDF with the given page count to the
@@ -30,16 +38,30 @@ func GeneratePDF(t TB, dir, filename string, opts PDFOptions) string {
 	}
 
 	path := filepath.Join(dir, filename)
+	if opts.SecurityHandler != "" {
+		if opts.UserPassword != "" || opts.OwnerPassword != "" {
+			t.Fatalf("a PDF can't have both a security handler and a password")
+		}
+		doc := pdftest.Doc{Pages: make([]pdftest.Page, pageCount), SecurityHandler: opts.SecurityHandler}
+		if err := os.WriteFile(path, pdftest.Bytes(doc), 0o600); err != nil {
+			t.Fatalf("failed to generate pdf %s: %v", path, err)
+		}
+		return path
+	}
 	if err := writeMinimalPDF(path, pageCount); err != nil {
 		t.Fatalf("failed to generate pdf %s: %v", path, err)
 	}
-	if opts.UserPassword != "" {
+	if opts.UserPassword != "" || opts.OwnerPassword != "" {
+		owner := opts.OwnerPassword
+		if owner == "" {
+			owner = "owner"
+		}
 		pdf.EnsurePdfcpuInit()
 		plain := path + ".plain"
 		if err := os.Rename(path, plain); err != nil {
 			t.Fatalf("failed to move pdf %s: %v", path, err)
 		}
-		conf := model.NewAESConfiguration(opts.UserPassword, "owner", 256)
+		conf := model.NewAESConfiguration(opts.UserPassword, owner, 256)
 		if err := api.EncryptFile(t.Context(), plain, path, conf); err != nil {
 			t.Fatalf("failed to encrypt pdf %s: %v", path, err)
 		}

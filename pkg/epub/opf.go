@@ -118,6 +118,8 @@ type Package struct {
 	} `xml:"guide"`
 }
 
+// Parse reads an EPUB's metadata. It returns mediafile.ErrDRMProtected for
+// an EPUB that declares encrypted content (see CheckDRM).
 func Parse(path string) (*mediafile.ParsedMetadata, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -135,6 +137,9 @@ func Parse(path string) (*mediafile.ParsedMetadata, error) {
 	zipReader, err := zip.NewReader(f, size)
 	if err != nil {
 		return nil, errors.WithStack(err)
+	}
+	if err := checkDeclaredDRM(zipReader); err != nil {
+		return nil, err
 	}
 	metadata, result, err := parseArchive(zipReader)
 	if err != nil {

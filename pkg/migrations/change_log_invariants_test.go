@@ -122,6 +122,7 @@ var columnsNotCompared = map[string]string{
 	"files.reviewed":                 "the review workflow, which only the web app shows",
 	"files.scan_error":               "a server-side scan problem",
 	"files.word_count_failed":        "a server-side scan problem",
+	"files.drm_check_pending":        "server-side scan bookkeeping",
 	"files.reading_direction_source": reasonSource,
 
 	"authors.id":     reasonPrimaryKey,
