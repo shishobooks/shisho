@@ -141,6 +141,7 @@ class ChapterPlayer(private val player: Player) : ForwardingSimpleBasePlayer(pla
 
     override fun handleStop(): ListenableFuture<*> {
         val controls = controls ?: return super.handleStop()
+        asks++
         // A controller's Stop pauses, so the place is saved and the player
         // stays ready to go on.
         controls.pause()
@@ -170,8 +171,12 @@ class ChapterPlayer(private val player: Player) : ForwardingSimpleBasePlayer(pla
 
     private val main = Handler(Looper.getMainLooper())
 
+    /** Counts a controller's asks, so a play waiting for the foreground gives way to a pause or stop after it. */
+    private var asks = 0
+
     override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
         val controls = controls ?: return super.handleSetPlayWhenReady(playWhenReady)
+        val ask = ++asks
         if (!playWhenReady) {
             controls.pause()
             return Futures.immediateVoidFuture()
@@ -184,7 +189,7 @@ class ChapterPlayer(private val player: Player) : ForwardingSimpleBasePlayer(pla
         val played = SettableFuture.create<Unit>()
         // It plays whether or not the service made it to the foreground.
         ready.addListener({
-            controls.play()
+            if (ask == asks) controls.play()
             played.set(Unit)
         }, { main.post(it) })
         return played
@@ -194,7 +199,10 @@ class ChapterPlayer(private val player: Player) : ForwardingSimpleBasePlayer(pla
         // Only a File the account's player opens itself, as resuming from the
         // system sets: nothing else reaches ExoPlayer.
         val fileId = mediaItems.getOrNull(maxOf(0, startIndex))?.mediaId?.toLongOrNull()
-        if (fileId != null) controls?.open(fileId)
+        if (fileId != null) {
+            asks++
+            controls?.open(fileId)
+        }
         return Futures.immediateVoidFuture()
     }
 

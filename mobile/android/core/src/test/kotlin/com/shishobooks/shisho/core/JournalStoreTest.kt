@@ -88,7 +88,6 @@ class JournalStoreTest {
         assertFalse(assertNotNull(store.read { listenProgress(it, 1, ownDeviceId = "me") }).underway)
     }
 
-    /** Only an audiobook is listened to, even when its File is named. */
     /**
      * Starting over from the server's first page drops a place the server
      * reset meanwhile, unless this device still has moves to send.
@@ -127,6 +126,7 @@ class JournalStoreTest {
         assertEquals(0, store.read(::sendableCount))
     }
 
+    /** Only an audiobook is listened to, even when its File is named. */
     @Test
     fun anEbookIsntListenedTo() = runTest {
         val store = harbor()

@@ -13,6 +13,7 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.OutOfQuotaPolicy
 import androidx.work.WorkManager
 import androidx.work.workDataOf
+import com.shishobooks.shisho.core.AccountData
 import com.shishobooks.shisho.core.ApiClient
 import com.shishobooks.shisho.core.ApiError
 import com.shishobooks.shisho.core.CatalogStore
@@ -35,6 +36,7 @@ import com.shishobooks.shisho.core.pendingAccess
 import com.shishobooks.shisho.core.queueDownloads
 import com.shishobooks.shisho.core.requeueDownloads
 import com.shishobooks.shisho.core.requeueReplaced
+import com.shishobooks.shisho.core.syncState
 import com.shishobooks.shisho.core.toReadDownloadables
 import com.shishobooks.shisho.player.PlayerDownloads
 import com.shishobooks.shisho.ui.message
@@ -47,7 +49,6 @@ import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
@@ -149,6 +150,13 @@ class DownloadManager(
     /** The transfers running, by File, so removing a File stops its transfer. */
     private val transfers = ConcurrentHashMap<Long, Job>()
 
+    /**
+     * Files whose removal is under way: queued again meanwhile, each waits
+     * until its old files are gone, so a new transfer never writes where the
+     * removal deletes.
+     */
+    private val removing: MutableSet<Long> = ConcurrentHashMap.newKeySet()
+
     /** Wakes a worker waiting on its transfers to start what's newly queued. */
     private val wake = Channel<Unit>(Channel.CONFLATED)
 
@@ -167,7 +175,6 @@ class DownloadManager(
     /** Finds the Downloads on the device and carries on with any on their way, once the account shows. */
     fun start() {
         folder.mkdirs()
-        watchToRead()
         scope.launch {
             // One whose file is gone downloads again. A read that fails
             // leaves everything as it is: an empty list would sweep every
@@ -178,12 +185,16 @@ class DownloadManager(
                 throw error
             } catch (error: Exception) {
                 log("couldn't read the Downloads: ${describe(error)}")
+                watchToRead()
                 return@launch
             }
             val missing = rows.filter { it.state == DownloadState.Done && !location(it.fileId, it.fileType).exists() }
             store.requeueDownloads(missing.map { it.fileId })
             withContext(Dispatchers.IO) { sweep(rows) }
             if (rows.any { it.state == DownloadState.Queued } || missing.isNotEmpty()) pump()
+            // After the sweep, so it doesn't take the part of a Book it
+            // queues for one left over.
+            watchToRead()
         }
         scope.launch {
             store.observe(::downloads).collect { rows ->
@@ -196,12 +207,14 @@ class DownloadManager(
 
     /** Deletes files in the folder no row accounts for, as one whose removal was cut short. */
     private fun sweep(rows: List<DownloadRow>) {
-        val kept = rows.flatMap { row ->
+        // A transfer a worker started since the read keeps its part too.
+        val writing = transfers.keys.flatMap { fileId -> File(folder, DownloadRules.partialName(fileId)).let { listOf(it.name, ApiClient.validatorFile(it).name) } }
+        val kept = writing.toSet() + rows.flatMap { row ->
             val partial = File(folder, DownloadRules.partialName(row.fileId))
             listOf(DownloadRules.fileName(row.fileId, row.fileType)) +
                 // A failed one's part stays, so trying again carries on from it.
                 if (row.state != DownloadState.Done) listOf(partial.name, ApiClient.validatorFile(partial).name) else emptyList()
-        }.toSet()
+        }
         folder.listFiles()?.filter { it.name !in kept }?.forEach { it.delete() }
     }
 
@@ -242,30 +255,41 @@ class DownloadManager(
     fun remove(fileIds: List<Long>) {
         if (fileIds.isEmpty()) return
         scope.launch {
-            val rows = try {
-                store.read(::downloads).also { store.deleteDownloads(fileIds) }
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                log("couldn't remove ${files(fileIds)}: ${describe(error)}")
-                return@launch
+            removing += fileIds
+            try {
+                removeNow(fileIds)
+            } finally {
+                removing -= fileIds.toSet()
+                // One queued again meanwhile starts now.
+                wake.trySend(Unit)
             }
-            for (fileId in fileIds) {
-                // Its transfer has stopped writing before its files go.
-                transfers[fileId]?.cancelAndJoin()
-                progress.remove(fileId)
-                failures.remove(fileId)
-                val row = rows.firstOrNull { it.fileId == fileId }
-                withContext(Dispatchers.IO) {
-                    row?.let { location(fileId, it.fileType).delete() }
-                    val partial = File(folder, DownloadRules.partialName(fileId))
-                    partial.delete()
-                    ApiClient.validatorFile(partial).delete()
-                }
-                onChange?.invoke(fileId)
-            }
-            log("removed ${files(fileIds)}")
         }
+    }
+
+    private suspend fun removeNow(fileIds: List<Long>) {
+        val rows = try {
+            store.read(::downloads).also { store.deleteDownloads(fileIds) }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            log("couldn't remove ${files(fileIds)}: ${describe(error)}")
+            return
+        }
+        for (fileId in fileIds) {
+            // Its transfer has stopped writing before its files go.
+            transfers[fileId]?.cancelAndJoin()
+            progress.remove(fileId)
+            failures.remove(fileId)
+            val row = rows.firstOrNull { it.fileId == fileId }
+            withContext(Dispatchers.IO) {
+                row?.let { location(fileId, it.fileType).delete() }
+                val partial = File(folder, DownloadRules.partialName(fileId))
+                partial.delete()
+                ApiClient.validatorFile(partial).delete()
+            }
+            onChange?.invoke(fileId)
+        }
+        log("removed ${files(fileIds)}")
     }
 
     fun removeAll() {
@@ -297,12 +321,17 @@ class DownloadManager(
         toReadWatch?.cancel()
         toReadWatch = null
         if (settings.toReadCount <= 0) {
-            // Turned on again, it downloads the top as it is then.
-            kept.remove(toReadKey)
+            // Turned on again, it downloads the top as it is then, for
+            // every account, since the setting is every account's.
+            kept.keys.filter { it.startsWith(AccountData.TO_READ_DOWNLOADS_PREFIX) }.forEach(kept::remove)
             return
         }
         toReadWatch = scope.launch {
-            store.observe(::toReadDownloadables).distinctUntilChanged().collect { downloadTopOfToRead(it) }
+            // Not while the catalog is copied from the start: its pages
+            // bring To Read a part at a time, so the top isn't known yet.
+            store.observe { db -> if (syncState(db).startingOver) null else toReadDownloadables(db) }
+                .distinctUntilChanged()
+                .collect { entries -> if (entries != null) downloadTopOfToRead(entries) }
         }
     }
 
@@ -430,7 +459,7 @@ class DownloadManager(
         while (left == null) {
             val askedBefore = asked
             val queued = store.read(::downloads).filter { it.state == DownloadState.Queued }
-            val starts = DownloadRules.starts(queued.map { it.fileId }, jobs.keys, later)
+            val starts = DownloadRules.starts(queued.map { it.fileId }, jobs.keys, later + removing)
             // What's left once the transfers running end, when no more may start.
             var halted: Boolean? = null
             if (starts.isNotEmpty()) {
@@ -449,20 +478,32 @@ class DownloadManager(
                 } else {
                     foreground(queued.size)
                     for (row in queued.filter { it.fileId in starts }) {
+                        var stopped = false
                         val job = launch {
-                            var stopped = false
-                            try {
-                                stopped = transfer(row)
-                            } finally {
-                                withContext(NonCancellable + Dispatchers.Main) {
-                                    running = running - row.fileId
-                                    progress.remove(row.fileId)
-                                }
-                                ended.trySend(row.fileId to stopped)
+                            // A store that can't record how it went, as with
+                            // a full disk, ends this transfer only, not the
+                            // one beside it, and it's tried again later.
+                            stopped = try {
+                                transfer(row)
+                            } catch (error: CancellationException) {
+                                throw error
+                            } catch (error: Exception) {
+                                log("file ${row.fileId}: couldn't record how it went: ${describe(error)}")
+                                true
                             }
                         }
                         jobs[row.fileId] = job
                         transfers[row.fileId] = job
+                        // On completion rather than in the transfer, so one
+                        // stopped before it began still frees its place.
+                        job.invokeOnCompletion {
+                            transfers.remove(row.fileId, job)
+                            scope.launch {
+                                running = running - row.fileId
+                                progress.remove(row.fileId)
+                            }
+                            ended.trySend(row.fileId to stopped)
+                        }
                     }
                     continue
                 }
@@ -477,7 +518,6 @@ class DownloadManager(
             select {
                 ended.onReceive { (fileId, stopped) ->
                     jobs.remove(fileId)
-                    transfers.remove(fileId)
                     if (stopped) later += fileId
                 }
                 wake.onReceive {}

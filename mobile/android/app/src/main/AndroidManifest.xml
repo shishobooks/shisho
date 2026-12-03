@@ -52,7 +52,7 @@
         <!-- A headphone's play button with the app not running starts the
              service, which resumes the last File (onPlaybackResumption). -->
         <receiver
-            android:name="androidx.media3.session.MediaButtonReceiver"
+            android:name=".player.MediaButtons"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MEDIA_BUTTON" />

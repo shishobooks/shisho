@@ -535,20 +535,26 @@ final class DownloadManager {
         toReadWatch?.cancel()
         toReadWatch = nil
         guard !stopped else { return }
-        let key = AccountData(accountID: accountID).toReadDownloadsKey
         guard toReadCount > 0 else {
-            // Turned on again, it downloads the top as it is then.
-            UserDefaults.standard.removeObject(forKey: key)
+            // Turned on again, it downloads the top as it is then, in every
+            // account, since the count is the same for all of them.
+            let defaults = UserDefaults.standard
+            for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(AccountData.toReadDownloadsPrefix) {
+                defaults.removeObject(forKey: key)
+            }
             return
         }
         let pool = store.pool
         toReadWatch = Task { [weak self] in
-            let toRead = ValueObservation.tracking { db in
-                try CatalogStore.toReadDownloadables(db).map { ToReadEntry(bookID: $0.bookID, files: $0.files) }
+            // Not while the catalog is being copied, when To Read holds only
+            // the Books copied so far and its top isn't yet the real one.
+            let toRead = ValueObservation.tracking { db -> [ToReadEntry]? in
+                guard try !CatalogStore.syncState(db).startingOver else { return nil }
+                return try CatalogStore.toReadDownloadables(db).map { ToReadEntry(bookID: $0.bookID, files: $0.files) }
             }.removeDuplicates()
             do {
                 for try await entries in toRead.values(in: pool) {
-                    self?.downloadTopOfToRead(entries)
+                    if let entries { self?.downloadTopOfToRead(entries) }
                 }
             } catch {}
         }

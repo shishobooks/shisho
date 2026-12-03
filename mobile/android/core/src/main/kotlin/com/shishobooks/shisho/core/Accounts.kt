@@ -112,7 +112,7 @@ class AccountData(private val root: File, val accountId: String) {
     val lastFileKey: String get() = "player.lastFile.$accountId"
 
     /** The Books from the top of To Read downloaded since they came into it (`ToReadDownloads`). */
-    val toReadDownloadsKey: String get() = "downloads.toRead.$accountId"
+    val toReadDownloadsKey: String get() = "$TO_READ_DOWNLOADS_PREFIX$accountId"
 
     /** Deletes the account's folder, its credential, and its settings. */
     fun remove(credentials: Credentials, settings: Settings) {
@@ -127,9 +127,15 @@ class AccountData(private val root: File, val accountId: String) {
 
     fun removeCredentialAndSettings(credentials: Credentials, settings: Settings) {
         credentials.remove(accountId)
+        val exact = setOf(libraryKey, lookKey, lastFileKey, toReadDownloadsKey)
         for (key in settings.keys) {
-            if (key in setOf(libraryKey, lookKey, lastFileKey, toReadDownloadsKey) || key.startsWith(sortKeyPrefix)) settings.remove(key)
+            if (key in exact || key.startsWith(sortKeyPrefix)) settings.remove(key)
         }
+    }
+
+    companion object {
+        /** What each account's [toReadDownloadsKey] starts with. */
+        const val TO_READ_DOWNLOADS_PREFIX = "downloads.toRead."
     }
 }
 

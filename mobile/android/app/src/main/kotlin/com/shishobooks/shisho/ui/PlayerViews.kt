@@ -203,14 +203,14 @@ private fun MiniPlayerBar(player: AudioPlayer, file: ListeningFile) {
             .offset { IntOffset(0, drag.roundToInt()) }
             .alpha(1f - (drag / 300f).coerceIn(0f, 1f) * 0.6f)
             .draggable(
-                rememberDraggableState { delta -> drag = (drag + if (player.isPlaying) delta * 0.2f else delta).coerceAtLeast(0f) },
+                rememberDraggableState { delta -> drag = (drag + if (player.showsPlaying) delta * 0.2f else delta).coerceAtLeast(0f) },
                 Orientation.Vertical,
                 onDragStopped = { velocity ->
-                    if (!player.isPlaying && (drag > 120f || velocity > 1200f)) player.dismiss()
+                    if (!player.showsPlaying && (drag > 120f || velocity > 1200f)) player.dismiss()
                     drag = 0f
                 },
             )
-            .semantics { customActions = listOf(CustomAccessibilityAction(dismissLabel) { if (!player.isPlaying) player.dismiss(); true }) }
+            .semantics { customActions = listOf(CustomAccessibilityAction(dismissLabel) { if (!player.showsPlaying) player.dismiss(); true }) }
             .shadow(10.dp, Theme.cardShape)
             .clip(Theme.cardShape)
             .background(Theme.card)

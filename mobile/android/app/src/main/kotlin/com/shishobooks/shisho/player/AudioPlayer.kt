@@ -54,6 +54,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** Why the player stopped, for Now Playing to say. */
 sealed interface PlayerProblem {
@@ -305,6 +306,9 @@ class AudioPlayer(
     /** Loads the last launch's File, which resuming from the system waits for. */
     private var restoring: Job? = null
 
+    /** A File was open at the last launch, which the system's media controls can resume. */
+    val canResume: Boolean get() = file != null || settings.long(lastFileKey) != null
+
     override fun resumable(done: (MediaItem?, Long) -> Unit) {
         scope.launch {
             restoring?.join()
@@ -313,10 +317,14 @@ class AudioPlayer(
                 done(null, 0)
                 return@launch
             }
-            // The system's card shows the cover, which may not have loaded yet.
+            // The system's card shows the cover, which may not have loaded
+            // yet. Only briefly: a play from headphones started the service,
+            // which Android ends with the app unless it plays in time.
             val cover = artwork ?: file.coverVersion.takeIf { it.isNotEmpty() }?.let { version ->
                 try {
-                    covers.bytes(CoverKey(CoverOwner.File(file.fileId), version), CoverFiles.sizeFor(ARTWORK_SIZE))
+                    withTimeoutOrNull(RESUME_COVER_WAIT_MS) {
+                        covers.bytes(CoverKey(CoverOwner.File(file.fileId), version), CoverFiles.sizeFor(ARTWORK_SIZE))
+                    }
                 } catch (error: CancellationException) {
                     throw error
                 } catch (_: Exception) {
@@ -355,47 +363,45 @@ class AudioPlayer(
     }
 
     private suspend fun load(fileId: Long, autoplay: Boolean, attempt: Int) {
-        run {
-            // The File is found before the one playing is touched, so a File
-            // that's gone leaves it playing.
-            val found = try {
-                store.read { db -> listeningFile(db, fileId)?.let { Triple(it, localPlace(db, fileId), serverPlace(db, fileId)) } }
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                log("file $fileId: couldn't open it: ${describe(error)}")
-                null
-            }
-            if (attempt != opening) return
-            if (found == null) {
-                if (file == null) settings.remove(lastFileKey)
-                return
-            }
-            val (opened, local, server) = found
-            if (file != null) {
-                pause()
-                teardownItem()
-            }
-            val choice = PlaceRules.open(local, server, accountDeviceId)
-            file = opened
-            problem = null
-            waitingForConnection = false
-            offer = choice.offer
-            dismissedOffer = null
-            knownServerAt = server?.occurredAt
-            artwork = null
-            placeAt(minOf(choice.start, maxOf(0.0, opened.duration)))
-            // Opening at this device's own place picks up after a pause as
-            // long as the time since it was saved.
-            pausedAt = local?.takeIf { abs(it.seconds - exactPosition) < 1 }?.updatedAt
-            nowPlayingChapter = null
-            settings.set(lastFileKey, fileId.toString())
-            watchCatalog(fileId)
-            loadArtwork(opened)
-            startTicker()
-            updateNowPlaying()
-            if (autoplay) play()
+        // The File is found before the one playing is touched, so a File
+        // that's gone leaves it playing.
+        val found = try {
+            store.read { db -> listeningFile(db, fileId)?.let { Triple(it, localPlace(db, fileId), serverPlace(db, fileId)) } }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            log("file $fileId: couldn't open it: ${describe(error)}")
+            null
         }
+        if (attempt != opening) return
+        if (found == null) {
+            if (file == null) settings.remove(lastFileKey)
+            return
+        }
+        val (opened, local, server) = found
+        if (file != null) {
+            pause()
+            teardownItem()
+        }
+        val choice = PlaceRules.open(local, server, accountDeviceId)
+        file = opened
+        problem = null
+        waitingForConnection = false
+        offer = choice.offer
+        dismissedOffer = null
+        knownServerAt = server?.occurredAt
+        artwork = null
+        placeAt(minOf(choice.start, maxOf(0.0, opened.duration)))
+        // Opening at this device's own place picks up after a pause as
+        // long as the time since it was saved.
+        pausedAt = local?.takeIf { abs(it.seconds - exactPosition) < 1 }?.updatedAt
+        nowPlayingChapter = null
+        settings.set(lastFileKey, fileId.toString())
+        watchCatalog(fileId)
+        loadArtwork(opened)
+        startTicker()
+        updateNowPlaying()
+        if (autoplay) play()
     }
 
     /** Loads the open File into ExoPlayer: its Download when there is one, or else streamed. */
@@ -578,9 +584,14 @@ class AudioPlayer(
         write("resolve the offer") { store.resolveOffer(fileId) }
     }
 
-    /** Puts a paused File away, as swiping the mini player down does: its place is kept, and it isn't opened at the next launch. */
+    /**
+     * Puts a paused File away, as swiping the mini player down does: its
+     * place is kept, and it isn't opened at the next launch. One held for a
+     * call shows paused, so it goes too.
+     */
     fun dismiss() {
-        if (isPlaying || file == null) return
+        if (showsPlaying || file == null) return
+        if (isPlaying) pause()
         close()
     }
 
@@ -627,6 +638,10 @@ class AudioPlayer(
     private fun refreshBuffering() {
         val buffering = isPlaying && owns && !exo.isPlaying && exo.playbackState != Player.STATE_ENDED && !suppressed()
         if (buffering != isBuffering) isBuffering = buffering
+        refreshHeld()
+    }
+
+    private fun refreshHeld() {
         val held = isPlaying && suppressed()
         if (held != isHeld) isHeld = held
     }
@@ -656,8 +671,7 @@ class AudioPlayer(
             // buffering.
             val buffering = !owns || !exo.isPlaying
             val loading = buffering && !suppressed()
-            val held = owns && suppressed()
-            if (held != isHeld) isHeld = held
+            refreshHeld()
             noteWaiting(loading, now)
             if (loading != isBuffering) {
                 isBuffering = loading
@@ -971,5 +985,8 @@ class AudioPlayer(
 
         /** How many times a stream's request is tried again, a second more apart each time up to five: about 25 seconds in all. */
         const val STREAM_RETRIES = 8
+
+        /** How long resuming from headphones waits for a cover that isn't loaded. */
+        const val RESUME_COVER_WAIT_MS = 1_000L
     }
 }
