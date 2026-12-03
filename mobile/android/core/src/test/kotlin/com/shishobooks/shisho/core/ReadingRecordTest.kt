@@ -193,6 +193,42 @@ class ReadingRecordTest {
     }
 
     @Test
+    fun aListChangeMadeAsTheFeedReplacesItsIdGoesToTheServersList() = runTest {
+        val store = store()
+        val create = ReadingChange.CreateList("Trip", null, ordered = true)
+        val id = assertNotNull(store.record(create, now))
+        store.record(ReadingChange.AddToList(id, 1), now)
+        store.record(ReadingChange.AddToList(id, 2), now)
+        val began = nowSeconds()
+        store.answer(JournalResultKind.Accepted)
+        store.apply(
+            CatalogFixture.page(
+                listOf(
+                    """
+                    {"kind":"list","id":40,"list":{"id":40,"name":"Trip","is_ordered":true,"default_sort":"manual","owner":{"id":1,"username":"me"},
+                      "permission":"owner","books":[{"book_id":1,"sort_order":1,"added_at":"2027-01-01T00:00:00Z"},
+                      {"book_id":2,"sort_order":2,"added_at":"2027-01-01T00:00:00Z"}],"shares":[],"local_id":"${create.localId}"}}
+                    """,
+                ),
+                cursor = 3,
+            ),
+        )
+        store.feedCaughtUp(began + 1)
+
+        // The page still holds the negative id the List had when it opened.
+        store.record(ReadingChange.MoveInList(id, 2, null, madeAs = create.localId), now)
+        store.record(ReadingChange.RemoveFromList(id, 1, madeAs = create.localId), now)
+        store.record(ReadingChange.RenameList(id, "Holiday", madeAs = create.localId), now)
+        store.record(ReadingChange.DeleteList(id, madeAs = create.localId), now)
+        val refs = store.read { db ->
+            db.query("SELECT json_extract(payload, '$.list_id'), json_extract(payload, '$.local_id') FROM journal ORDER BY seq") {
+                it.longOrNull(0) to it.stringOrNull(1)
+            }
+        }
+        assertEquals(List(4) { 40L to null }, refs)
+    }
+
+    @Test
     fun listeningOfflineStartsAndFinishesTheBook() = runTest {
         val store = store()
         val (sitting, _) = ListeningRules.play(null, 10, now, 0.0)

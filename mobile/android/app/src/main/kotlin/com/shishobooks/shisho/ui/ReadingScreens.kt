@@ -75,16 +75,15 @@ fun ToReadScreen() {
     val books by observed("books") { toReadBooks(it) }
     val list = rememberLazyListState()
     val change: (ReadingChange) -> Unit = { scope.record(model, it) }
-    val order = rememberDragOrder(list, books?.map(BookSummary::id)) { change(ReadingChange.MoveToRead(it.book, it.after)) }
+    val order = rememberDragOrder(list, books, BookSummary::id) { change(ReadingChange.MoveToRead(it.book, it.after)) }
     PushedPage(text(R.string.to_read)) {
         val shown = books ?: return@PushedPage
-        val byId = remember(shown) { shown.associateBy(BookSummary::id) }
         LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(bottom = 32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             if (shown.isEmpty()) {
                 // In the list, so it can still be pulled to refresh.
                 item("empty") { EmptyNotice(text(R.string.to_read_empty), Lucide.Clock, message = text(R.string.to_read_empty_hint)) }
             }
-            itemsIndexed(order.order.shown.mapNotNull(byId::get), key = { _, book -> book.id }) { index, book ->
+            itemsIndexed(order.rows, key = { _, book -> book.id }) { index, book ->
                 ToReadRow(book, index + 1, order, { change(ReadingChange.RemoveFromToRead(book.id)) }, Modifier.dragPlace(this, order, book.id))
             }
         }
@@ -99,7 +98,7 @@ fun ToReadScreen() {
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ToReadRow(book: BookSummary, place: Int, order: DragOrder, remove: () -> Unit, modifier: Modifier) {
+private fun ToReadRow(book: BookSummary, place: Int, order: DragOrder<*>, remove: () -> Unit, modifier: Modifier) {
     val model = LocalModel.current
     var menu by remember { mutableStateOf(false) }
     val reorder = order.order

@@ -76,8 +76,11 @@ fun ReadingCalendarView() {
     // at, so a year shown from this device's reading alone still offers
     // every year before it. Both outlast the screen being made again, as
     // when the phone turns: the last heatmap is kept by its key and read
-    // again from its copy on the device.
+    // again from its copy on the device. The heatmap itself is kept too,
+    // for while the screen lasts, since one made from this device's reading
+    // alone has no copy, and goes once a sync counts that reading.
     var lastShown by rememberSaveable { mutableStateOf<String?>(null) }
+    var lastHeatmap by remember { mutableStateOf<StatsHeatmapResponse?>(null) }
     var firstDayKnown by rememberSaveable { mutableStateOf<String?>(null) }
     // Copies being fetched, each by the fetch's own token, and ones a fetch
     // was tried for, so a copy that can't come says so rather than spinning.
@@ -111,6 +114,7 @@ fun ReadingCalendarView() {
     LaunchedEffect(heatmap) {
         val shown = heatmap ?: return@LaunchedEffect
         lastShown = heatmapKey.raw
+        lastHeatmap = shown.value
         val first = shown.value.firstDay
         if (!shown.deviceOnly && first != null && firstDayKnown.let { it == null || first < it }) firstDayKnown = first
     }
@@ -177,7 +181,7 @@ fun ReadingCalendarView() {
     }
 
     Column(Modifier.fillMaxWidth()) {
-        val last = lastRead?.value
+        val last = lastRead?.value ?: lastHeatmap
         when {
             heatmap != null -> sections(heatmap.value, HeatmapState.Shown(heatmap.deviceOnly))
             last != null -> sections(last, if (heatmapRead != null && !waiting(heatmapKey)) HeatmapState.Unavailable else HeatmapState.Waiting)

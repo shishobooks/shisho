@@ -219,10 +219,10 @@ fun ListScreen(id: Long, name: String, madeAs: String?) {
             }
         }
     }
-    if (editing) ListEditSheet(shownId, ordered = can?.ordered == true) { editing = false }
+    if (editing) ListEditSheet(shownId, localId, ordered = can?.ordered == true) { editing = false }
     if (renaming) {
         ListFormSheet(text(R.string.rename_list), list?.name ?: name, asksOrdered = false, close = { renaming = false }) { renamed, _ ->
-            scope.record(model, ReadingChange.RenameList(shownId, renamed))
+            scope.record(model, ReadingChange.RenameList(shownId, renamed, madeAs = localId))
         }
     }
     if (deleting) {
@@ -231,7 +231,7 @@ fun ListScreen(id: Long, name: String, madeAs: String?) {
             text(R.string.delete_list_message),
         ) {
             deleting = false
-            scope.record(model, ReadingChange.DeleteList(shownId))
+            scope.record(model, ReadingChange.DeleteList(shownId, madeAs = localId))
             model.leaveDeletedList()
         }
     }
@@ -270,9 +270,11 @@ private fun ListMenu(can: ListAbilities, hasBooks: Boolean, edit: () -> Unit, re
  * A List's Books to remove, and in an ordered List, to drag into a new
  * order by their handles, offline or not. The latest move of each Book wins
  * when it syncs. TalkBack moves and removes them through each row's actions.
+ * Each change names the List by madeAs too, the local id of a List made on
+ * this device, should the feed replace listId as it's recorded.
  */
 @Composable
-private fun ListEditSheet(listId: Long, ordered: Boolean, close: () -> Unit) {
+private fun ListEditSheet(listId: Long, madeAs: String?, ordered: Boolean, close: () -> Unit) {
     val model = LocalModel.current
     val scope = rememberCoroutineScope()
     // The manual order, which this sheet changes.
@@ -281,16 +283,15 @@ private fun ListEditSheet(listId: Long, ordered: Boolean, close: () -> Unit) {
         listOrder(db, listId).mapNotNull(byId::get)
     }
     val list = rememberLazyListState()
-    val order = rememberDragOrder(list, found?.map(BookSummary::id)) { scope.record(model, ReadingChange.MoveInList(listId, it.book, it.after)) }
+    val order = rememberDragOrder(list, found, BookSummary::id) { scope.record(model, ReadingChange.MoveInList(listId, it.book, it.after, madeAs)) }
     Sheet(close) { hide ->
         SheetHeading(text(if (ordered) R.string.reorder_or_remove else R.string.remove_books)) {
             SmallPrimaryButton(text(R.string.done), hide, Modifier.testTag("list.edit.done"))
         }
-        val byId = remember(found) { found.orEmpty().associateBy(BookSummary::id) }
         LazyColumn(Modifier.sheetEnd(), list, PaddingValues(bottom = 24.dp)) {
-            itemsIndexed(order.order.shown.mapNotNull(byId::get), key = { _, book -> book.id }) { index, book ->
+            itemsIndexed(order.rows, key = { _, book -> book.id }) { index, book ->
                 ListEditRow(
-                    book, if (ordered) index + 1 else null, order, { scope.record(model, ReadingChange.RemoveFromList(listId, book.id)) },
+                    book, if (ordered) index + 1 else null, order, { scope.record(model, ReadingChange.RemoveFromList(listId, book.id, madeAs)) },
                     Modifier.dragPlace(this, order, book.id),
                 )
             }
@@ -304,7 +305,7 @@ private fun ListEditSheet(listId: Long, ordered: Boolean, close: () -> Unit) {
  * id, whatever order shows.
  */
 @Composable
-private fun ListEditRow(book: BookSummary, place: Int?, order: DragOrder, remove: () -> Unit, modifier: Modifier) {
+private fun ListEditRow(book: BookSummary, place: Int?, order: DragOrder<*>, remove: () -> Unit, modifier: Modifier) {
     val reorder = order.order
     val spoken = listOfNotNull(place?.toString(), book.title).joinToString(". ")
     val up = text(R.string.move_up)

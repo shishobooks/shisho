@@ -48,11 +48,16 @@ sealed interface ReadingChange {
     data class CreateList(
         val name: String, val description: String?, val ordered: Boolean, val localId: String = UUID.randomUUID().toString().lowercase(),
     ) : ReadingChange
-    data class RenameList(val id: Long, val name: String) : ReadingChange
-    data class DeleteList(val id: Long) : ReadingChange
-    data class AddToList(val id: Long, val book: Long) : ReadingChange
-    data class RemoveFromList(val id: Long, val book: Long) : ReadingChange
-    data class MoveInList(val id: Long, val book: Long, val after: Long?) : ReadingChange
+
+    // A change to a List names it by its id here. A page opened on a List
+    // made on this device also passes madeAs, the local id it was made under,
+    // since the feed can replace the id between the page reading it and the
+    // change being recorded: record looks the List up by it then.
+    data class RenameList(val id: Long, val name: String, val madeAs: String? = null) : ReadingChange
+    data class DeleteList(val id: Long, val madeAs: String? = null) : ReadingChange
+    data class AddToList(val id: Long, val book: Long, val madeAs: String? = null) : ReadingChange
+    data class RemoveFromList(val id: Long, val book: Long, val madeAs: String? = null) : ReadingChange
+    data class MoveInList(val id: Long, val book: Long, val after: Long?, val madeAs: String? = null) : ReadingChange
     data class ClearPosition(val file: Long) : ReadingChange
 }
 
@@ -182,27 +187,27 @@ internal fun record(db: Db, change: ReadingChange, at: Double, zone: ZoneId = Zo
             )
         }
         is ReadingChange.RenameList -> {
-            val ref = listRef(db, change.id)
+            val ref = listRef(db, change.id, change.madeAs)
             type = JournalEventType.ListRename
             payload = encode(JournalListRenamePayload.serializer(), JournalListRenamePayload(listId = ref.listId, localId = ref.localId, name = change.name))
         }
         is ReadingChange.DeleteList -> {
             type = JournalEventType.ListDelete
-            payload = encode(JournalListRef.serializer(), listRef(db, change.id))
+            payload = encode(JournalListRef.serializer(), listRef(db, change.id, change.madeAs))
         }
         is ReadingChange.AddToList, is ReadingChange.RemoveFromList -> {
-            val (id, book) = when (change) {
-                is ReadingChange.AddToList -> change.id to change.book
-                is ReadingChange.RemoveFromList -> change.id to change.book
+            val (id, book, madeAs) = when (change) {
+                is ReadingChange.AddToList -> Triple(change.id, change.book, change.madeAs)
+                is ReadingChange.RemoveFromList -> Triple(change.id, change.book, change.madeAs)
                 else -> error("unreachable")
             }
-            val ref = listRef(db, id)
+            val ref = listRef(db, id, madeAs)
             bookId = book
             type = if (change is ReadingChange.AddToList) JournalEventType.ListAdd else JournalEventType.ListRemove
             payload = encode(JournalListBookPayload.serializer(), JournalListBookPayload(listId = ref.listId, localId = ref.localId, bookId = book))
         }
         is ReadingChange.MoveInList -> {
-            val ref = listRef(db, change.id)
+            val ref = listRef(db, change.id, change.madeAs)
             bookId = change.book
             type = JournalEventType.ListMove
             payload = encode(
@@ -228,12 +233,15 @@ internal fun record(db: Db, change: ReadingChange, at: Double, zone: ZoneId = Zo
 
 /**
  * How the journal names List id: by the server's id, or by the local id a
- * List made here is known by until the feed brings it.
+ * List made here is known by until the feed brings it. madeAs, that local
+ * id when the page knows it, finds the List as it is now, in the same write
+ * as the change, so the feed replacing its id can't come between them.
  */
-private fun listRef(db: Db, id: Long): JournalListRef {
-    if (id > 0) return JournalListRef(listId = id)
-    val localId = db.first("SELECT local_id FROM lists WHERE id = ?", id) { it.stringOrNull(0) }
-    return JournalListRef(localId = localId ?: "")
+private fun listRef(db: Db, id: Long, madeAs: String?): JournalListRef {
+    val current = currentListId(db, id, madeAs) ?: id
+    if (current > 0) return JournalListRef(listId = current)
+    val localId = db.first("SELECT local_id FROM lists WHERE id = ?", current) { it.stringOrNull(0) }
+    return JournalListRef(localId = localId ?: madeAs ?: "")
 }
 
 // Laying changes over the record

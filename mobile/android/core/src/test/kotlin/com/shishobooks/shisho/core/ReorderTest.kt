@@ -3,6 +3,7 @@ package com.shishobooks.shisho.core
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -40,6 +41,29 @@ class ReorderTest {
         order = first.update(listOf(2L, 1L, 3L))
         val (_, again) = order.start(1).over(3).drop()
         assertEquals(ReadingLayer.Move(1, 3), again)
+    }
+
+    @Test
+    fun aSecondDragBeforeTheDeviceCatchesUpWorksFromTheFirstDrop() {
+        // A is dragged below B, then back to the top, before the device's
+        // copy brings the first move back.
+        val (first, move) = Reorder(listOf(1L, 2L, 3L)).start(1).over(2).drop()
+        assertEquals(ReadingLayer.Move(1, 2), move)
+        val (second, again) = first.start(1).over(2).drop()
+        assertEquals(ReadingLayer.Move(1, null), again)
+        assertEquals(listOf(1L, 2L, 3L), second.shown)
+        // The first move's order arriving late shows until the second's does.
+        val caught = second.update(listOf(2L, 1L, 3L)).update(listOf(1L, 2L, 3L))
+        assertEquals(listOf(1L, 2L, 3L), caught.shown)
+    }
+
+    @Test
+    fun aRowActionShowsAtOnceAndTheNextOneWorksFromIt() {
+        val order = Reorder(listOf(1L, 2L, 3L))
+        val move = assertNotNull(order.toBottom(1))
+        val moved = order.moved(move)
+        assertEquals(listOf(2L, 3L, 1L), moved.shown)
+        assertEquals(ReadingLayer.Move(1, 2), moved.up(1), "a second action before the device catches up")
     }
 
     @Test

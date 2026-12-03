@@ -6,7 +6,8 @@ package com.shishobooks.shisho.core
  * the order shown, which differs while a row is dragged, and the moves a drop
  * and each row's actions record. Moves are worked out against the device's
  * latest order, never the one a drag started from, so a sync landing mid-drag
- * can't make a drop or a row action move the wrong Book.
+ * can't make a drop or a row action move the wrong Book. Each move recorded
+ * counts as the latest order until the device's copy next changes.
  */
 data class Reorder(
     /** The order the device's copy holds now. */
@@ -36,7 +37,9 @@ data class Reorder(
      * Ends the drag: the order to show from now on, and the move to record,
      * as the Book and the one it now follows, or null for the top. The move
      * is null when the Book wasn't moved, or when the device's latest order
-     * already has it there or no longer has it.
+     * already has it there or no longer has it. A move is taken as the
+     * latest order at once, so a second drag before the device's copy brings
+     * it back works from it; the device's copy replaces it when it comes.
      */
     fun drop(): Pair<Reorder, ReadingLayer.Move?> {
         val id = dragged ?: return this to null
@@ -48,7 +51,17 @@ data class Reorder(
         val order = latest.toMutableList()
         ReadingLayer.move(id, after, order)
         if (order == latest) return settled to null
-        return Reorder(latest, order) to ReadingLayer.Move(id, after)
+        return Reorder(order) to ReadingLayer.Move(id, after)
+    }
+
+    /**
+     * A move a row's action records, shown at once and taken as the latest
+     * order, as a drop's is, so the next action works from it.
+     */
+    fun moved(move: ReadingLayer.Move): Reorder {
+        val order = latest.toMutableList()
+        ReadingLayer.move(move.book, move.after, order)
+        return if (dragged == null) Reorder(order) else copy(latest = order)
     }
 
     /** The Book's place in the latest order, from 1. */
