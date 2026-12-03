@@ -4,3 +4,5 @@ build/
 local.properties
 # Written by `mise tygo` from the Go API types.
 api/src/main/kotlin/generated/
+# Links to ffmpeg/build.sh's build in the user's cache folder.
+ffmpeg/prebuilt

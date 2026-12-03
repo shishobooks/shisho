@@ -1,7 +1,7 @@
 name: Set up the Shisho app's Android checks
 description: >-
-  Restore Go's caches and Gradle's, which the Android jobs would otherwise
-  fill on every run. Only master saves Go's, as in ci.yml; Gradle's is saved by
+  Restore Go's caches, Gradle's, and the app's FFmpeg build, which the Android
+  jobs would otherwise fill on every run. Only master saves Go's, as in ci.yml; Gradle's is saved by
   the run that misses it, from any branch, and pull requests then find
   master's.
 
@@ -44,3 +44,18 @@ runs:
           ~/.gradle/wrapper
           ~/.gradle/caches/modules-2
         key: gradle-android-${{ github.job }}-${{ hashFiles('mobile/android/gradle/**', 'mobile/android/**/*.gradle.kts') }}
+    # FFmpeg's ALAC decoder and Media3's FFmpeg extension, which
+    # mobile/android/ffmpeg/build.sh builds when the Android tasks find no
+    # build for its key, a hash of the script, which pins every version. Saved
+    # by the run that misses it, from any branch, as Gradle's is.
+    - name: Name FFmpeg's build
+      id: ffmpeg
+      shell: bash
+      run: |
+        echo "key=$(mobile/android/ffmpeg/build.sh --key)" >> "$GITHUB_OUTPUT"
+        echo "dir=$(mobile/android/ffmpeg/build.sh --dir)" >> "$GITHUB_OUTPUT"
+    - name: Cache FFmpeg's build
+      uses: actions/cache@v6
+      with:
+        path: ${{ steps.ffmpeg.outputs.dir }}
+        key: android-ffmpeg-${{ steps.ffmpeg.outputs.key }}

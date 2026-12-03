@@ -16,6 +16,7 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
@@ -65,7 +66,12 @@ interface PlayerControls {
  */
 @OptIn(UnstableApi::class)
 class Playback(context: Context, private val settings: PlayerSettings) {
-    val exo: ExoPlayer = ExoPlayer.Builder(context)
+    val exo: ExoPlayer = ExoPlayer.Builder(
+        context,
+        // FFmpeg's decoders (:ffmpeg) after the phone's own, for ALAC, which
+        // few phones can decode.
+        DefaultRenderersFactory(context).setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON),
+    )
         // Spoken audio: other apps' sounds pause it rather than duck it, and
         // unplugging headphones pauses it.
         .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_SPEECH).build(), true)

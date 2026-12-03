@@ -119,6 +119,7 @@ androidComponents {
 
 dependencies {
     implementation(project(":core"))
+    implementation(project(":ffmpeg"))
     implementation(platform(libs.compose.bom))
     implementation(libs.activity.compose)
     implementation(libs.compose.foundation)
