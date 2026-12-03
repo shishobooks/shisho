@@ -49,14 +49,29 @@ func EnsurePdfcpuInit() {
 
 // Parse reads metadata from a PDF file and returns it in the
 // mediafile.ParsedMetadata format for compatibility with the existing scanner.
-// It returns mediafile.ErrDRMProtected for a DRM-protected PDF (see
-// namesNonStandardSecurityHandler).
+// It returns mediafile.ErrDRMProtected for a DRM-protected PDF (see CheckDRM).
 func Parse(path string) (*mediafile.ParsedMetadata, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}
 	defer f.Close()
+
+	// Parse has no context to take a logger from, so it builds its own for
+	// the best-effort warnings below.
+	log := logger.New()
+
+	// pdfcpu would turn a DRM-protected PDF down as one it can't read, or
+	// read one whose trailer holds its encryption dictionary as unencrypted.
+	// Without PDFium the check is best-effort, as the cover and outline are.
+	if err := CheckDRM(path); errors.Is(err, mediafile.ErrDRMProtected) {
+		return nil, err
+	} else if err != nil {
+		log.Warn("failed to check PDF for DRM, continuing without the check", logger.Data{
+			"path":  path,
+			"error": err.Error(),
+		})
+	}
 
 	// Ensure pdfcpu global state is initialized before creating a configuration.
 	// This avoids data races when Parse is called concurrently.
@@ -66,18 +81,11 @@ func Parse(path string) (*mediafile.ParsedMetadata, error) {
 	conf.ValidationMode = model.ValidationRelaxed
 
 	ctx, err := api.ReadAndValidate(context.Background(), f, conf)
-	if namesNonStandardSecurityHandler(err) {
-		return nil, errors.WithStack(mediafile.ErrDRMProtected)
-	}
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to read PDF")
 	}
 
 	xrt := ctx.XRefTable
-
-	// Parse has no context to take a logger from, so it builds its own for
-	// the best-effort warnings below.
-	log := logger.New()
 
 	// Extract title
 	title := strings.TrimSpace(xrt.Title)

@@ -8,11 +8,12 @@ import (
 	"github.com/shishobooks/shisho/pkg/epub"
 	"github.com/shishobooks/shisho/pkg/mediafile"
 	"github.com/shishobooks/shisho/pkg/models"
+	"github.com/shishobooks/shisho/pkg/pdf"
 )
 
 // checkUnchangedFileDRM checks an unchanged main File that awaits the DRM
-// check, which EPUBs imported before every File Type was checked get once
-// (ADR 0031). A DRM-protected one goes through scanFileByID, whose parse
+// check, which EPUBs and PDFs imported before every File Type was checked
+// get once (ADR 0031). A DRM-protected one goes through scanFileByID, whose parse
 // turns it down and removes it as it would a File replaced by a
 // DRM-protected copy, with the same warning. Any other is only marked
 // checked: nothing else about it is read or written, so a scan still skips
@@ -22,7 +23,7 @@ import (
 // file may be the scan cache's copy, which other workers read, so it is
 // never changed here.
 func (w *Worker) checkUnchangedFileDRM(ctx context.Context, file *models.File, opts ScanOptions, cache *ScanCache) (*ScanResult, error) {
-	if !file.DRMCheckPending || file.FileRole != models.FileRoleMain || file.FileType != models.FileTypeEPUB {
+	if !file.DRMCheckPending || file.FileRole != models.FileRoleMain {
 		return nil, nil
 	}
 	logWarn := func(msg string, data logger.Data) {
@@ -31,7 +32,7 @@ func (w *Worker) checkUnchangedFileDRM(ctx context.Context, file *models.File, o
 			opts.JobLog.Warn(msg, data)
 		}
 	}
-	err := epub.CheckDRM(file.Filepath)
+	err := checkDRM(file.Filepath, file.FileType)
 	if errors.Is(err, mediafile.ErrDRMProtected) {
 		return w.scanFileByID(ctx, ScanOptions{FileID: file.ID, JobLog: opts.JobLog}, cache)
 	}
@@ -55,4 +56,17 @@ func (w *Worker) markDRMChecked(ctx context.Context, fileID int, logWarn func(st
 		Exec(ctx); err != nil {
 		logWarn("could not record file's DRM check", logger.Data{"file_id": fileID, "error": err.Error()})
 	}
+}
+
+// checkDRM returns mediafile.ErrDRMProtected for a DRM-protected File, as
+// its parser would, reading only what that takes. Only EPUBs and PDFs await
+// the check.
+func checkDRM(path, fileType string) error {
+	switch fileType {
+	case models.FileTypeEPUB:
+		return epub.CheckDRM(path)
+	case models.FileTypePDF:
+		return pdf.CheckDRM(path)
+	}
+	return nil
 }

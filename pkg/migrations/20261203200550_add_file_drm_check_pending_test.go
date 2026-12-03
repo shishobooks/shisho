@@ -10,9 +10,9 @@ import (
 
 const addFileDRMCheckPendingMigrationName = "20261203200550"
 
-// Earlier versions imported DRM-protected EPUBs, and a scan skips an
-// unchanged File, so every EPUB main File already in a library awaits one
-// check. New Files are checked as they're parsed.
+// Earlier versions imported DRM-protected EPUBs and PDFs, and a scan skips
+// an unchanged File, so every EPUB and PDF main File already in a library
+// awaits one check. New Files are checked as they're parsed.
 func TestAddFileDRMCheckPending(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -41,7 +41,7 @@ func TestAddFileDRMCheckPending(t *testing.T) {
 
 	var pending []int
 	require.NoError(t, db.NewRaw("SELECT id FROM files WHERE drm_check_pending ORDER BY id").Scan(ctx, &pending))
-	assert.Equal(t, []int{1}, pending)
+	assert.Equal(t, []int{1, 2}, pending)
 	require.NoError(t, db.NewRaw("SELECT COALESCE(MAX(seq), 0) FROM change_log_entries").Scan(ctx, &after))
 	assert.Equal(t, before, after, "awaiting the check is no change the Shisho app sees")
 

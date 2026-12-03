@@ -42,7 +42,7 @@ Before enabling file organization, back up the library and test the setting on a
 
 ## A DRM-Protected File Never Appears
 
-**Symptom:** A file is in a library folder, but no book appears for it after a scan. If the file had been imported before, its book or file disappears after the file is replaced, or on the first scan after upgrading from a version that imported DRM-protected EPUBs.
+**Symptom:** A file is in a library folder, but no book appears for it after a scan. If the file had been imported before, its book or file disappears after the file is replaced, or on the first scan after upgrading from a version that imported it.
 
 **Likely cause:** The file is DRM-protected. Shisho never imports DRM-protected files of any format and cannot read them. When an imported file is replaced on disk by a DRM-protected copy, the next scan removes it as if the file had been deleted.
 

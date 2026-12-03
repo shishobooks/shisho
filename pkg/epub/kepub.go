@@ -132,8 +132,7 @@ func spineDocuments(zr *zip.Reader, result *ParseOPFResult) []spineDocument {
 func encryptsContent(f *zip.File) (bool, error) {
 	r, err := f.Open()
 	if err != nil {
-		// One Shisho cannot open says no more than one it cannot read.
-		return false, nil //nolint:nilerr // see above
+		return false, errors.WithStack(err)
 	}
 	defer r.Close()
 	decoder := xml.NewDecoder(transform.NewReader(r, unicode.BOMOverride(unicode.UTF8.NewDecoder())))

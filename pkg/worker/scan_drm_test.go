@@ -264,3 +264,68 @@ func TestProcessScanJob_PDFReplacedByDRMCopyIsRemoved(t *testing.T) {
 	require.NotEmpty(t, warnings)
 	assert.Equal(t, "skipped DRM-protected file", warnings[0].Message)
 }
+
+// markDRMCheckPending leaves path's File awaiting the DRM check, as the
+// migration does.
+func (tc *testContext) markDRMCheckPending(path string) {
+	tc.t.Helper()
+	_, err := tc.db.NewUpdate().Table("files").Set("drm_check_pending = TRUE").Where("filepath = ?", path).Exec(tc.ctx)
+	require.NoError(tc.t, err)
+}
+
+// An earlier version could leave a DRM-protected PDF in a library unparsed,
+// as a supplement it later promoted. The first scan removes it.
+func TestProcessScanJob_DRMProtectedPDFImportedBeforeTheCheckIsRemoved(t *testing.T) {
+	t.Parallel()
+	tc := newTestContext(t)
+
+	libraryPath := testgen.TempLibraryDir(t)
+	tc.createLibrary([]string{libraryPath})
+	dir := testgen.CreateSubDir(t, libraryPath, "Locked PDF")
+	path := testgen.GeneratePDF(t, dir, "book.pdf", testgen.PDFOptions{})
+	require.NoError(t, tc.runScan())
+	sidecarPath := sidecar.FileSidecarPath(path)
+	require.FileExists(t, sidecarPath)
+	testgen.GeneratePDF(t, dir, "book.pdf", testgen.PDFOptions{SecurityHandler: storeHandler})
+	tc.markUnchanged(path)
+	tc.markDRMCheckPending(path)
+
+	logs := tc.runScanWithJob()
+
+	assert.Empty(t, tc.listFiles())
+	assert.Empty(t, tc.listBooks())
+	assert.NoFileExists(t, sidecarPath)
+	warnings := warningsFor(logs, path)
+	require.NotEmpty(t, warnings)
+	assert.Equal(t, "skipped DRM-protected file", warnings[0].Message)
+}
+
+// A PDF the standard handler encrypts to restrict permissions is not
+// DRM-protected: the check leaves it as it was.
+func TestProcessScanJob_PermissionRestrictedPDFPassesTheDRMCheck(t *testing.T) {
+	t.Parallel()
+	tc := newTestContext(t)
+
+	libraryPath := testgen.TempLibraryDir(t)
+	tc.createLibrary([]string{libraryPath})
+	path := testgen.GeneratePDF(t, testgen.CreateSubDir(t, libraryPath, "Restricted"), "book.pdf", testgen.PDFOptions{OwnerPassword: "owner"})
+	require.NoError(t, tc.runScan())
+	before := tc.fileByPath(path)
+	require.NoError(t, tc.fingerprintService.Insert(tc.ctx, before.ID, models.FingerprintAlgorithmSHA256, "hash"))
+	_, err := tc.db.NewUpdate().Table("books").Set("title = 'Edited'").Where("id = ?", before.BookID).Exec(tc.ctx)
+	require.NoError(t, err)
+	tc.markDRMCheckPending(path)
+
+	logs := tc.runScanWithJob()
+
+	assert.Empty(t, warningsFor(logs, path))
+	books := tc.listBooks()
+	require.Len(t, books, 1)
+	assert.Equal(t, "Edited", books[0].Title, "the File is not read again")
+	after := tc.fileByPath(path)
+	assert.Equal(t, before.UpdatedAt, after.UpdatedAt)
+	assert.False(t, after.DRMCheckPending)
+	count, err := tc.fingerprintService.CountForFile(tc.ctx, after.ID)
+	require.NoError(t, err)
+	assert.Equal(t, 1, count)
+}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"regexp"
 	"testing"
 
 	"github.com/pdfcpu/pdfcpu/pkg/api"
@@ -56,10 +57,32 @@ func TestParse_NonStandardSecurityHandlerIsDRM(t *testing.T) {
 				XRefStream:      tt.xrefStream,
 			})
 			_, err := Parse(path)
-			assert.ErrorIs(t, err, mediafile.ErrDRMProtected)
+			require.ErrorIs(t, err, mediafile.ErrDRMProtected)
+			assert.ErrorIs(t, CheckDRM(path), mediafile.ErrDRMProtected)
 		})
 	}
 }
+
+// pdfcpu reads only an /Encrypt that refers to an object, and would read a
+// PDF whose trailer holds the dictionary itself as unencrypted.
+func TestParse_DirectEncryptDictionaryIsDRM(t *testing.T) {
+	t.Parallel()
+
+	doc := string(pdftest.Bytes(pdftest.Doc{Pages: []pdftest.Page{{{Text: "Hello"}}}, SecurityHandler: storeHandlerName}))
+	ref := regexp.MustCompile(`/Encrypt \d+ 0 R`)
+	require.True(t, ref.MatchString(doc))
+	// The trailer follows the cross-reference table, so no offset moves.
+	doc = ref.ReplaceAllString(doc, "/Encrypt << /Filter /"+storeHandlerName+" /V 2 /Length 128 >>")
+	path := filepath.Join(t.TempDir(), "book.pdf")
+	require.NoError(t, os.WriteFile(path, []byte(doc), 0o600))
+
+	_, err := Parse(path)
+	require.ErrorIs(t, err, mediafile.ErrDRMProtected)
+	assert.ErrorIs(t, CheckDRM(path), mediafile.ErrDRMProtected)
+}
+
+// storeHandlerName is a security handler a store's DRM names.
+const storeHandlerName = "EBX_HANDLER"
 
 // A PDF with no /Encrypt reads as before, whatever form its cross-reference
 // section takes.
@@ -78,7 +101,9 @@ func TestParse_UnencryptedXRefStream(t *testing.T) {
 func TestParse_StandardUserPasswordIsNotDRM(t *testing.T) {
 	t.Parallel()
 
-	_, err := Parse(writeStandardEncrypted(t, "secret"))
+	path := writeStandardEncrypted(t, "secret")
+	require.NoError(t, CheckDRM(path))
+	_, err := Parse(path)
 	require.Error(t, err)
 	require.NotErrorIs(t, err, mediafile.ErrDRMProtected)
 	assert.Contains(t, err.Error(), "failed to read PDF")
@@ -89,7 +114,9 @@ func TestParse_StandardUserPasswordIsNotDRM(t *testing.T) {
 func TestParse_StandardOwnerPasswordOnlyIsNotDRM(t *testing.T) {
 	t.Parallel()
 
-	meta, err := Parse(writeStandardEncrypted(t, ""))
+	path := writeStandardEncrypted(t, "")
+	require.NoError(t, CheckDRM(path))
+	meta, err := Parse(path)
 	require.NoError(t, err)
 	require.NotNil(t, meta.PageCount)
 	assert.Equal(t, 1, *meta.PageCount)
