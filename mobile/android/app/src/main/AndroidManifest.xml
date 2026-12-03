@@ -49,6 +49,16 @@
             </intent-filter>
         </service>
 
+        <!-- A headphone's play button with the app not running starts the
+             service, which resumes the last File (onPlaybackResumption). -->
+        <receiver
+            android:name="androidx.media3.session.MediaButtonReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MEDIA_BUTTON" />
+            </intent-filter>
+        </receiver>
+
         <!-- WorkManager's own service, which DownloadWorker runs in the
              foreground of while it transfers. -->
         <service

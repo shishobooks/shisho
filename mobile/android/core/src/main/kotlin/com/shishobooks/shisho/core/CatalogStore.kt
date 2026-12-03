@@ -114,6 +114,15 @@ class CatalogStore(path: String, eraseOnSchemaChange: Boolean = false) {
         for (table in listOf("books", "libraries", "reading_positions", "read_throughs", "lists", "user_books") + ResourceKind.entries.map { it.table }) {
             db.execute("DELETE FROM $table WHERE generation < ?", generation)
         }
+        // A place the server reset while its deletion expired goes too,
+        // unless this device has moves still to send.
+        db.execute(
+            """
+            DELETE FROM local_positions
+            WHERE file_id NOT IN (SELECT file_id FROM reading_positions)
+                AND file_id NOT IN (SELECT file_id FROM journal WHERE type = 'reading_position' AND held_for IS NULL AND file_id IS NOT NULL)
+            """,
+        )
         db.execute("UPDATE sync_state SET starting_over = 0, first_copy_finished = first_copy WHERE id = 1")
         // Each page indexed what it brought, so only what went needs pruning.
         for ((index, table) in listOf("books_fts" to "books") + ResourceKind.entries.map { it.index to it.table }) {

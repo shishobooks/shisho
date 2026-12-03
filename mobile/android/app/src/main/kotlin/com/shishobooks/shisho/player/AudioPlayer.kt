@@ -269,7 +269,7 @@ class AudioPlayer(
         exo.clearMediaItems()
         exo.addListener(listener)
         playback.session.controls = this
-        scope.launch {
+        restoring = scope.launch {
             try {
                 val left = store.read(::openSitting)
                 if (left != null) {
@@ -282,8 +282,43 @@ class AudioPlayer(
             } catch (error: Exception) {
                 log("couldn't recover the last sitting: ${describe(error)}")
             }
-            settings.long(lastFileKey)?.let { open(it, autoplay = false) }
+            settings.long(lastFileKey)?.let { load(it, autoplay = false, ++opening) }
         }
+    }
+
+    /** Loads the last launch's File, which resuming from the system waits for. */
+    private var restoring: Job? = null
+
+    override fun resumable(done: (MediaItem?, Long) -> Unit) {
+        scope.launch {
+            restoring?.join()
+            val file = file
+            if (file == null) {
+                done(null, 0)
+                return@launch
+            }
+            // The system's card shows the cover, which may not have loaded yet.
+            val cover = artwork ?: file.coverVersion.takeIf { it.isNotEmpty() }?.let { version ->
+                try {
+                    covers.bytes(CoverKey(CoverOwner.File(file.fileId), version), CoverFiles.sizeFor(ARTWORK_SIZE))
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    null
+                }
+            }
+            val item = MediaItem.Builder().setMediaId(file.fileId.toString()).setMediaMetadata(nowPlayingMetadata(file, cover)).build()
+            done(item, (exactPosition * 1000).toLong())
+        }
+    }
+
+    override fun open(fileId: Long) {
+        open(fileId, autoplay = false)
+        // Resuming plays next, and Media3 starts the service in the
+        // foreground first only when the session shows something. Without
+        // that, Android refuses the background app audio focus and the play
+        // is lost. The File resumed is already loaded (resumable waits).
+        if (file?.fileId == fileId && owns) prepareItem()
     }
 
     // Loading
@@ -300,7 +335,11 @@ class AudioPlayer(
             return
         }
         val attempt = ++opening
-        scope.launch {
+        scope.launch { load(fileId, autoplay, attempt) }
+    }
+
+    private suspend fun load(fileId: Long, autoplay: Boolean, attempt: Int) {
+        run {
             // The File is found before the one playing is touched, so a File
             // that's gone leaves it playing.
             val found = try {
@@ -311,10 +350,10 @@ class AudioPlayer(
                 log("file $fileId: couldn't open it: ${describe(error)}")
                 null
             }
-            if (attempt != opening) return@launch
+            if (attempt != opening) return
             if (found == null) {
                 if (file == null) settings.remove(lastFileKey)
-                return@launch
+                return
             }
             val (opened, local, server) = found
             if (file != null) {
@@ -869,16 +908,25 @@ class AudioPlayer(
             playback.session.show(null)
             return
         }
-        val metadata = MediaMetadata.Builder()
+        // The chapter, its real length, and where in it, as the iOS app's lock screen shows.
+        val bounds = chapterBounds
+        playback.session.show(nowPlayingMetadata(file, artwork), (bounds.first * 1000).toLong() to (bounds.second * 1000).toLong())
+    }
+
+    /** What the notification and the system's controls show for file: the chapter playing, its length, and the cover. */
+    private fun nowPlayingMetadata(file: ListeningFile, cover: ByteArray?): MediaMetadata {
+        val bounds = chapterBounds
+        return MediaMetadata.Builder()
             .setTitle(chapterTitle ?: file.book.title)
             .setDisplayTitle(chapterTitle ?: file.book.title)
             .setAlbumTitle(file.book.title)
             .setArtist(file.book.authors)
             .setSubtitle(file.book.title)
-            .setDurationMs((file.duration * 1000).toLong())
-            .apply { artwork?.let { setArtworkData(it, MediaMetadata.PICTURE_TYPE_FRONT_COVER) } }
+            .setDurationMs(((bounds.second - bounds.first) * 1000).toLong())
+            .setIsPlayable(true)
+            .setIsBrowsable(false)
+            .apply { cover?.let { setArtworkData(it, MediaMetadata.PICTURE_TYPE_FRONT_COVER) } }
             .build()
-        playback.session.show(metadata)
     }
 
     /** The notification's artwork: the File's own cover, the audiobook's, never its Book's, which can be an ebook's. */

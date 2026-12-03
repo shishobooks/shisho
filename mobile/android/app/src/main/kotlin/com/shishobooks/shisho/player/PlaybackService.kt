@@ -14,6 +14,7 @@ import androidx.media3.session.SessionError
 import androidx.media3.session.SessionResult
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import com.google.common.util.concurrent.SettableFuture
 import com.shishobooks.shisho.MainActivity
 import com.shishobooks.shisho.R
 import com.shishobooks.shisho.ShishoApp
@@ -66,12 +67,32 @@ class PlaybackService : MediaLibraryService() {
 
     private inner class Callback : MediaLibrarySession.Callback {
         override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult =
-            MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+            MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller)
                 .setAvailableSessionCommands(
                     MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon().add(PREVIOUS_CHAPTER).add(NEXT_CHAPTER).build(),
                 )
                 .setAvailablePlayerCommands(ChapterPlayer.COMMANDS)
                 .build()
+
+        /**
+         * The system's media controls resume the last File after the app or
+         * the phone restarted: its card shows it, and play plays it.
+         */
+        override fun onPlaybackResumption(
+            session: MediaSession, controller: MediaSession.ControllerInfo, isForPlayback: Boolean,
+        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+            val controls = (application as ShishoApp).model.playback.session.controls
+                ?: return Futures.immediateFailedFuture(UnsupportedOperationException("no account"))
+            val result = SettableFuture.create<MediaSession.MediaItemsWithStartPosition>()
+            controls.resumable { item, positionMs ->
+                if (item == null) {
+                    result.setException(UnsupportedOperationException("nothing to resume"))
+                } else {
+                    result.set(MediaSession.MediaItemsWithStartPosition(listOf(item), 0, positionMs))
+                }
+            }
+            return result
+        }
 
         override fun onCustomCommand(
             session: MediaSession, controller: MediaSession.ControllerInfo, customCommand: SessionCommand, args: Bundle,

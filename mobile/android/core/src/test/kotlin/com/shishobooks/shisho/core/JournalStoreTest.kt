@@ -26,7 +26,10 @@ class JournalStoreTest {
 
     private suspend fun harbor(): CatalogStore = CatalogFixture.store().apply {
         startOverIfNeeded()
-        apply(
+        apply(harborPage())
+    }
+
+    private fun harborPage() =
             CatalogFixture.page(
                 """
                 {"entries":[{"kind":"library","id":1,"library_id":1,"library":{"id":1,"name":"Audio","cover_aspect_ratio":"audiobook"}},
@@ -37,9 +40,7 @@ class JournalStoreTest {
                   {"id":12,"parent_id":11,"title":"Two, part one","start_timestamp_ms":300000},{"id":11,"title":"Two","start_timestamp_ms":300000}]}]}}],
                  "cursor":2}
                 """,
-            ),
-        )
-    }
+            )
 
     private fun position(seconds: Int, at: String, source: String = "web_reader", device: String = "null", name: String = "null", cursor: Int) =
         CatalogFixture.page(
@@ -88,6 +89,29 @@ class JournalStoreTest {
     }
 
     /** Only an audiobook is listened to, even when its File is named. */
+    /**
+     * Starting over from the server's first page drops a place the server
+     * reset meanwhile, unless this device still has moves to send.
+     */
+    @Test
+    fun startingOverDropsAPlaceTheServerReset() = runTest {
+        val store = harbor()
+        store.recordPosition(5, 30.0, 0.05, now, atEnd = false, sitting = null)
+        store.acceptAll()
+        val places = suspend { store.read { db -> db.longs("SELECT file_id FROM local_positions") } }
+        assertEquals(listOf(5L), places())
+
+        store.startOverIfNeeded(serverSaidSo = true, at = 2)
+        store.recordPosition(5, 40.0, 0.06, now + 1, atEnd = false, sitting = null)
+        store.apply(harborPage())
+        assertEquals(listOf(5L), places(), "a move still to send keeps it")
+
+        store.acceptAll()
+        store.startOverIfNeeded(serverSaidSo = true, at = 2)
+        store.apply(harborPage())
+        assertEquals(emptyList(), places())
+    }
+
     /**
      * An event the server didn't understand waits for its capabilities to
      * change, so trying again in the background has nothing to send.

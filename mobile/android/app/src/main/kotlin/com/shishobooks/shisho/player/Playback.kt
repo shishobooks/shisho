@@ -5,6 +5,7 @@ import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.ForwardingSimpleBasePlayer
+import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -28,6 +29,16 @@ interface PlayerControls {
 
     /** Moves to seconds into the File, as the notification's bar does. */
     fun seek(seconds: Double)
+
+    /** Opens a File, paused and ready to play, as resuming from the system does. */
+    fun open(fileId: Long)
+
+    /**
+     * Calls done with the File to resume from the system's media controls,
+     * and where in it in milliseconds, once the last launch's File is
+     * loaded, or with null when there's none.
+     */
+    fun resumable(done: (MediaItem?, Long) -> Unit)
 }
 
 /**
@@ -82,9 +93,16 @@ class ChapterPlayer(private val player: Player) : ForwardingSimpleBasePlayer(pla
 
     private var metadata: MediaMetadata? = null
 
-    /** Shows metadata for what's playing, or what ExoPlayer has with null. */
-    fun show(metadata: MediaMetadata?) {
+    /** Where the chapter playing starts and ends in the File, in milliseconds. */
+    private var chapter: Pair<Long, Long>? = null
+
+    /**
+     * Shows metadata for what's playing, or what ExoPlayer has with null,
+     * and its timeline as the chapter's, as the iOS app's lock screen does.
+     */
+    fun show(metadata: MediaMetadata?, chapter: Pair<Long, Long>? = null) {
         this.metadata = metadata
+        this.chapter = chapter?.takeIf { it.second > it.first }
         invalidateState()
     }
 
@@ -95,8 +113,22 @@ class ChapterPlayer(private val player: Player) : ForwardingSimpleBasePlayer(pla
         val restricted = state.buildUpon().setAvailableCommands(COMMANDS)
         if (state.playlist.isEmpty() || controls == null) return restricted.build()
         val shown = metadata
-        val playlist = if (shown == null) state.playlist else state.playlist.map { it.buildUpon().setMediaMetadata(shown).build() }
-        return restricted.setPlaylist(playlist).build()
+        val bounds = chapter
+        val playlist = state.playlist.map { item ->
+            item.buildUpon().apply {
+                if (shown != null) setMediaMetadata(shown)
+                if (bounds != null) setDurationUs((bounds.second - bounds.first) * 1000)
+            }.build()
+        }
+        restricted.setPlaylist(playlist)
+        if (bounds != null) {
+            val length = bounds.second - bounds.first
+            val position = state.contentPositionMsSupplier
+            val buffered = state.contentBufferedPositionMsSupplier
+            restricted.setContentPositionMs { (position.get() - bounds.first).coerceIn(0, length) }
+            restricted.setContentBufferedPositionMs { (buffered.get() - bounds.first).coerceIn(0, length) }
+        }
+        return restricted.build()
     }
 
     override fun handleStop(): ListenableFuture<*> {
@@ -111,7 +143,7 @@ class ChapterPlayer(private val player: Player) : ForwardingSimpleBasePlayer(pla
         private val ALLOWED = intArrayOf(
             Player.COMMAND_PLAY_PAUSE, Player.COMMAND_PREPARE, Player.COMMAND_STOP,
             Player.COMMAND_SEEK_BACK, Player.COMMAND_SEEK_FORWARD, Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_PREVIOUS,
-            Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM,
+            Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM, Player.COMMAND_SET_MEDIA_ITEM,
             Player.COMMAND_GET_CURRENT_MEDIA_ITEM, Player.COMMAND_GET_TIMELINE, Player.COMMAND_GET_METADATA, Player.COMMAND_GET_AUDIO_ATTRIBUTES,
         )
 
@@ -122,6 +154,14 @@ class ChapterPlayer(private val player: Player) : ForwardingSimpleBasePlayer(pla
     override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
         val controls = controls ?: return super.handleSetPlayWhenReady(playWhenReady)
         if (playWhenReady) controls.play() else controls.pause()
+        return Futures.immediateVoidFuture()
+    }
+
+    override fun handleSetMediaItems(mediaItems: MutableList<MediaItem>, startIndex: Int, startPositionMs: Long): ListenableFuture<*> {
+        // Only a File the account's player opens itself, as resuming from the
+        // system sets: nothing else reaches ExoPlayer.
+        val fileId = mediaItems.getOrNull(maxOf(0, startIndex))?.mediaId?.toLongOrNull()
+        if (fileId != null) controls?.open(fileId)
         return Futures.immediateVoidFuture()
     }
 
@@ -136,7 +176,8 @@ class ChapterPlayer(private val player: Player) : ForwardingSimpleBasePlayer(pla
         when (seekCommand) {
             Player.COMMAND_SEEK_BACK, Player.COMMAND_SEEK_TO_PREVIOUS, Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM -> controls.skipBack()
             Player.COMMAND_SEEK_FORWARD, Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM -> controls.skipForward()
-            else -> if (positionMs != C.TIME_UNSET) controls.seek(positionMs / 1000.0)
+            // The bar is the chapter's, so its place is into the chapter.
+            else -> if (positionMs != C.TIME_UNSET) controls.seek(((chapter?.first ?: 0L) + positionMs) / 1000.0)
         }
         return Futures.immediateVoidFuture()
     }
