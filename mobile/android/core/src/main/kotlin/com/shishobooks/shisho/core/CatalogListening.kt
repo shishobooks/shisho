@@ -432,7 +432,7 @@ internal fun append(
     val seq = db.first("SELECT last_insert_rowid()") { it.long(0) } ?: 0
     if (type.raw !in layerTypes) return seq
     if (type == JournalEventType.ReadingPosition || type == JournalEventType.ReadingSession) {
-        if (book != null) rebuildLayer(db, books = setOf(book))
+        if (book != null) rebuildLayer(db, LayerScope(books = mutableSetOf(book)))
     } else {
         rebuildLayer(db)
     }
@@ -509,7 +509,7 @@ suspend fun CatalogStore.applyJournalResults(results: List<JournalResult>, sent:
         if (results.any { it.result == JournalResultKind.Refused && types[it.id] in layerTypes }) {
             rebuildLayer(db)
         } else if (replaced.isNotEmpty()) {
-            rebuildLayer(db, books = replaced)
+            rebuildLayer(db, LayerScope(books = replaced))
         }
     }
 

@@ -459,7 +459,7 @@ extension CatalogStore {
         let seq = Int(db.lastInsertedRowID)
         guard layerTypes.contains(type.rawValue) else { return seq }
         if type == .readingPosition || type == .readingSession {
-            if let book { try rebuildLayer(db, books: [book]) }
+            if let book { try rebuildLayer(db, scope: LayerScope(books: [book])) }
         } else {
             try rebuildLayer(db)
         }
@@ -542,7 +542,7 @@ extension CatalogStore {
             if results.contains(where: { $0.result == .refused && CatalogStore.layerTypes.contains(types[$0.id] ?? "") }) {
                 try CatalogStore.rebuildLayer(db)
             } else if !replaced.isEmpty {
-                try CatalogStore.rebuildLayer(db, books: replaced)
+                try CatalogStore.rebuildLayer(db, scope: LayerScope(books: replaced))
             }
         }
     }

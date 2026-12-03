@@ -91,7 +91,7 @@ class CatalogStore(path: String, eraseOnSchemaChange: Boolean = false) {
         for (entry in page.entries) applyEntry(db, entry, state.generation, touched, ownDeviceId)
         dropOutdatedProgress(db, ownDeviceId)
         reindex(db, touched)
-        if (touched.reading) rebuildLayer(db)
+        rebuildLayer(db, touched)
         db.execute(
             "UPDATE sync_state SET cursor = ?, expired_through = ?, last_synced_at = ? WHERE id = 1",
             page.cursor, page.expiredThrough, System.currentTimeMillis(),

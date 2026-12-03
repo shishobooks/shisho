@@ -294,9 +294,7 @@ final class CatalogStore: Sendable {
             }
             try CatalogStore.dropOutdatedProgress(ownDeviceID: ownDeviceID, in: db)
             try CatalogStore.reindex(touched, in: db)
-            if touched.reading {
-                try CatalogStore.rebuildLayer(db)
-            }
+            try CatalogStore.rebuildLayer(db, touched: touched)
             try db.execute(sql: "UPDATE sync_state SET cursor = ?, expired_through = ?, last_synced_at = ?, default_library_id = ? WHERE id = 1",
                            arguments: [page.cursor, page.expiredThrough, Date(), page.defaultLibraryId])
             if !page.hasMore {
@@ -389,8 +387,14 @@ final class CatalogStore: Sendable {
                 try CatalogStore.keepOffer(position, ownDeviceID: ownDeviceID, in: db)
             }
         case .readThrough:
-            touched.reading = true
+            // The Read-through, and its Book before and after: a Book deleted
+            // leaves its Read-throughs with none, and a deletion names none.
+            touched.reading.readThroughs.insert(entry.id)
+            if let before = try Int.fetchOne(db, sql: "SELECT book_id FROM synced_read_throughs WHERE id = ?", arguments: [entry.id]) {
+                touched.reading.books.insert(before)
+            }
             if let bookID = entry.readThrough?.bookId {
+                touched.reading.books.insert(bookID)
                 try CatalogStore.confirmApplied(book: bookID, types: readThroughTypes, in: db)
             }
             if entry.deleted {

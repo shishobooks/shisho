@@ -1,0 +1,233 @@
+import GRDB
+import ShishoAPI
+import XCTest
+@testable import Shisho
+
+/// A feed page rebuilds only the part of the reading layer it names, and
+/// leaves exactly what rebuilding everything would.
+final class ReadingLayerScopeTests: XCTestCase {
+    private var store: CatalogStore!
+    private let now = Date(timeIntervalSince1970: 1_800_000_000)
+    private var cursor = 1
+
+    private func audiobook(_ id: Int, role: String = "main") -> String {
+        """
+        {"kind":"book","id":\(id),"library_id":1,"book":{"id":\(id),"library_id":1,"title":"Book \(id)","sort_title":"Book \(id)",
+         "created_at":"2026-01-01T00:00:00Z","cover_version":"","files":[{"id":\(id * 10),"file_type":"m4b","file_role":"\(role)",
+         "size_bytes":10,"audiobook_duration_seconds":600}]}}
+        """
+    }
+
+    private func json(_ value: Int?) -> String { value.map(String.init) ?? "null" }
+
+    private func json(_ value: String?) -> String { value.map { "\"\($0)\"" } ?? "null" }
+
+    private func userBook(_ id: Int, rating: Int? = nil, toRead: Int? = nil, reference: Bool = false) -> String {
+        """
+        {"kind":"user_book","id":\(id),"user_book":{"book_id":\(id),"rating":\(json(rating)),"to_read_position":\(json(toRead)),"reference":\(reference)}}
+        """
+    }
+
+    private func readThrough(_ id: Int, book: Int?, outcome: String, begin: String? = "2026-05-01", end: String? = nil) -> String {
+        """
+        {"kind":"read_through","id":\(id),"read_through":{"id":\(id),"book_id":\(json(book)),"begin_day":\(json(begin)),
+         "end_day":\(json(end)),"outcome":"\(outcome)","paused":false,"book_title":"Book","book_authors":[]}}
+        """
+    }
+
+    private func list(_ id: Int, name: String, ordered: Bool, books: [Int], localID: String? = nil) -> String {
+        let members = books.enumerated().map { index, book in
+            """
+            {"book_id":\(book),"sort_order":\(ordered ? String(index + 1) : "null"),"added_at":"2026-0\(index % 9 + 1)-01T00:00:00Z"}
+            """
+        }.joined(separator: ",")
+        return """
+        {"kind":"list","id":\(id),"list":{"id":\(id),"name":"\(name)","is_ordered":\(ordered),"default_sort":"\(ordered ? "manual" : "added_at_desc")",
+         "owner":{"id":1,"username":"me"},"permission":"owner","books":[\(members)],"shares":[]\(localID.map { ",\"local_id\":\"\($0)\"" } ?? "")}}
+        """
+    }
+
+    private func page(_ entries: String...) throws {
+        cursor += 1
+        let json = "{\"entries\":[\(entries.joined(separator: ","))],\"cursor\":\(cursor)}"
+        try store.apply(makeShishoDecoder().decode(Shishoapp.FeedResponse.self, from: Data(json.utf8)))
+    }
+
+    override func setUpWithError() throws {
+        store = try CatalogStore(path: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".sqlite").path)
+        try store.startOverIfNeeded()
+        let books = (1...14).map { audiobook($0) }.joined(separator: ",")
+        try page(
+            #"{"kind":"library","id":1,"library_id":1,"library":{"id":1,"name":"Audio","cover_aspect_ratio":"audiobook"}}"#, books,
+            userBook(1, rating: 12, toRead: 1), userBook(2, toRead: 2), userBook(3, toRead: 3), userBook(4, rating: 20), userBook(6, rating: 8),
+            readThrough(70, book: 4, outcome: "finished", end: "2026-05-09"), readThrough(71, book: 5, outcome: "underway"),
+            readThrough(72, book: nil, outcome: "finished", end: "2026-01-02"),
+            list(40, name: "Favorites", ordered: true, books: [1, 2, 3, 4]), list(41, name: "Someday", ordered: false, books: [5, 6])
+        )
+    }
+
+    /// What screens read of the reading record, row by row.
+    private func layer() throws -> [[String]] {
+        try store.pool.read { db in
+            try [
+                "SELECT book_id, rating, to_read_position, reference, page_flow FROM user_books ORDER BY book_id",
+                """
+                SELECT id, book_id, begin_day, end_day, outcome, paused, last_read_at, book_title, book_authors, pending, ended_here
+                FROM read_throughs ORDER BY id
+                """,
+                "SELECT id, local_id, name, description, is_ordered, default_sort, owner_id, owner_name, permission, shares, pending FROM lists ORDER BY id",
+                "SELECT list_id, position, book_id, sort_order, added_at FROM list_books ORDER BY list_id, position",
+            ].map { sql in
+                try Row.fetchAll(db, sql: sql).map { row in
+                    row.databaseValues.map { $0.isNull ? "∅" : $0.description }.joined(separator: "|")
+                }
+            }
+        }
+    }
+
+    /// The layer matches what rebuilding everything leaves.
+    private func assertWhole(_ step: String, line: UInt = #line) throws {
+        let partial = try layer()
+        try store.pool.write { try CatalogStore.rebuildLayer($0) }
+        XCTAssertEqual(try layer(), partial, "after \(step)", line: line)
+    }
+
+    private func acceptAll() throws {
+        let rows = try store.pendingJournal(capabilities: "", limit: 500)
+        try store.applyJournalResults(rows.map { Shishoapp.JournalResult(id: $0.eventID, result: .accepted, reason: "") },
+                                      sent: rows, capabilities: "")
+    }
+
+    private func localID(_ list: Int) throws -> String {
+        try XCTUnwrap(store.pool.read { try String.fetchOne($0, sql: "SELECT local_id FROM lists WHERE id = ?", arguments: [list]) })
+    }
+
+    func testAFeedPageRebuildsOnlyWhatItNames() throws {
+        // Rows the page has no business with, left stale on purpose.
+        try store.pool.write { db in
+            try db.execute(sql: "UPDATE lists SET name = 'Stale' WHERE id = 41")
+            try db.execute(sql: "UPDATE list_books SET added_at = 1 WHERE list_id = 41")
+            try db.execute(sql: "UPDATE user_books SET rating = 1 WHERE book_id = 6")
+            try db.execute(sql: "UPDATE read_throughs SET outcome = 'abandoned' WHERE id = 70")
+        }
+        try page(userBook(5, rating: 5), readThrough(73, book: 5, outcome: "finished", end: "2026-06-01"),
+                 list(40, name: "Best", ordered: true, books: [1]))
+
+        XCTAssertEqual(try store.pool.read { try CatalogStore.standing($0, bookID: 5) }.rating, 5)
+        XCTAssertEqual(try store.pool.read { try CatalogStore.list($0, id: 40) }?.name, "Best")
+        XCTAssertEqual(try store.pool.read { try Int.fetchAll($0, sql: "SELECT id FROM read_throughs WHERE book_id = 5 ORDER BY id") }, [71, 73])
+        XCTAssertEqual(try store.pool.read { try CatalogStore.list($0, id: 41) }?.name, "Stale", "a List the page doesn't name")
+        XCTAssertEqual(try store.pool.read { try Double.fetchAll($0, sql: "SELECT added_at FROM list_books WHERE list_id = 41") }, [1, 1])
+        XCTAssertEqual(try store.pool.read { try CatalogStore.standing($0, bookID: 6) }.rating, 1, "a Book the page doesn't name")
+        XCTAssertEqual(try store.pool.read { try String.fetchOne($0, sql: "SELECT outcome FROM read_throughs WHERE id = 70") }, "abandoned")
+    }
+
+    func testADeleteGivenItsIDOnCatchingUpLeavesWhatRebuildingEverythingWould() throws {
+        // A listen made offline and finished by its places, then deleted:
+        // the delete waits for the id of the Read-through they make.
+        let (sitting, _) = ListeningRules.play(nil, fileID: 10, at: now, percentage: 0)
+        try store.recordPosition(fileID: 10, seconds: 12, percentage: 0.02, at: now.addingTimeInterval(12), atEnd: false, sitting: sitting)
+        try store.recordPosition(fileID: 10, seconds: 590, percentage: 0.98, at: now.addingTimeInterval(20), atEnd: true, sitting: sitting)
+        let pass = try XCTUnwrap(store.pool.read { try Int.fetchOne($0, sql: "SELECT id FROM read_throughs WHERE book_id = 1") })
+        try store.record(.deleteReadThrough(id: pass), at: now.addingTimeInterval(30))
+        try assertWhole("the delete")
+        let began = Date()
+        try acceptAll()
+        try assertWhole("its places taken in")
+        let today = CatalogStore.day(now)
+        try page(readThrough(400, book: 1, outcome: "finished", begin: today, end: today))
+        try assertWhole("the feed bringing it")
+
+        try store.feedCaughtUp(since: began.addingTimeInterval(1))
+        try assertWhole("catching up")
+        XCTAssertEqual(try store.pool.read { try Int.fetchAll($0, sql: "SELECT id FROM read_throughs WHERE book_id = 1") }, [],
+                       "the delete hides it")
+    }
+
+    func testEachPageLeavesWhatRebuildingEverythingWould() throws {
+        try assertWhole("the first page")
+
+        // Changes the server took in, waiting for the feed to bring them back.
+        try store.record(.rating(book: 7, units: 10), at: now)
+        try store.record(.addToRead(book: 8), at: now)
+        try store.record(.start(book: 9), at: now)
+        let trip = try XCTUnwrap(store.record(.createList(name: "Trip", description: nil, ordered: true), at: now))
+        let tripLocalID = try localID(trip)
+        try store.record(.addToList(id: trip, book: 1), at: now)
+        try store.record(.addToList(id: trip, book: 2), at: now)
+        try store.record(.finish(book: 13), at: now)
+        // Taken in, though the feed never brings them back.
+        try store.record(.rating(book: 3, units: 6), at: now)
+        try store.record(.renameList(id: 40, name: "Taken in"), at: now)
+        let began = Date()
+        try acceptAll()
+
+        // Changes not sent yet, of every kind.
+        try store.record(.moveToRead(book: 8, after: nil), at: now)
+        try store.record(.moveToRead(book: 1, after: 3), at: now)
+        try store.record(.removeFromToRead(book: 3), at: now)
+        try store.record(.finish(book: 5), at: now)
+        try store.record(.pause(book: 9), at: now)
+        try store.record(.markReference(book: 6), at: now)
+        try store.record(.removeReference(book: 6), at: now.addingTimeInterval(1))
+        try store.record(.markReference(book: 14), at: now)
+        try store.record(.rating(book: 1, units: nil), at: now)
+        try store.record(.abandon(book: 9), at: now.addingTimeInterval(2))
+        try store.record(.deleteReadThrough(id: 70), at: now)
+        try store.record(.renameList(id: 40, name: "Renamed"), at: now)
+        try store.record(.addToList(id: 40, book: 7), at: now)
+        try store.record(.removeFromList(id: 40, book: 2), at: now)
+        try store.record(.moveInList(id: 40, book: 4, after: nil), at: now)
+        try store.record(.addToList(id: 41, book: 8), at: now)
+        try store.record(.deleteList(id: 41), at: now)
+        try store.record(.moveInList(id: trip, book: 2, after: nil), at: now)
+        let offline = try XCTUnwrap(store.record(.createList(name: "Offline", description: "Made here", ordered: false), at: now))
+        try store.record(.addToList(id: offline, book: 3), at: now)
+        try store.record(.addToRead(book: 11), at: now)
+        try store.record(.deleteReadThrough(id: 72), at: now)
+        // A List the server made from its create, whose answer never came.
+        let unanswered = try XCTUnwrap(store.record(.createList(name: "Unanswered", description: nil, ordered: true), at: now))
+        let unansweredLocalID = try localID(unanswered)
+        try store.record(.addToList(id: unanswered, book: 5), at: now)
+        // Places that start a pass, and finish one.
+        let (sitting, _) = ListeningRules.play(nil, fileID: 100, at: now, percentage: 0)
+        try store.recordPosition(fileID: 100, seconds: 12, percentage: 0.02, at: now.addingTimeInterval(12), atEnd: false, sitting: sitting)
+        let (again, _) = ListeningRules.play(nil, fileID: 110, at: now, percentage: 0)
+        try store.recordPosition(fileID: 110, seconds: 12, percentage: 0.02, at: now.addingTimeInterval(12), atEnd: false, sitting: again)
+        try store.recordPosition(fileID: 110, seconds: 590, percentage: 0.98, at: now.addingTimeInterval(30), atEnd: true, sitting: again)
+        try assertWhole("the changes")
+
+        // The server takes a Book off To Read, moving its neighbors up, and
+        // brings a rating taken in.
+        try page(userBook(2), userBook(7, rating: 10))
+        try assertWhole("To Read losing a Book")
+        // It brings the Read-through a start began, changes one whose Book is
+        // gone, and moves another off its Book.
+        try page(
+            readThrough(300, book: 9, outcome: "underway", begin: "2026-06-01"),
+            readThrough(72, book: nil, outcome: "finished", end: "2026-01-03"),
+            readThrough(70, book: nil, outcome: "finished", end: "2026-05-09"),
+            readThrough(301, book: 12, outcome: "finished", end: "2026-06-02")
+        )
+        try assertWhole("Read-throughs")
+        // The List made offline arrives under the server's id.
+        try page(list(50, name: "Trip", ordered: true, books: [1, 2], localID: tripLocalID))
+        try assertWhole("the List made offline")
+        // The server changes a List with changes laid over it, and deletes one.
+        try page(list(40, name: "Favorites", ordered: true, books: [1, 2, 3, 4, 5]), #"{"kind":"list","id":41,"deleted":true}"#)
+        try assertWhole("the Lists")
+        try page(list(60, name: "Unanswered", ordered: true, books: [5], localID: unansweredLocalID))
+        try assertWhole("the List whose create had no answer")
+        try page(#"{"kind":"list","id":60,"deleted":true}"#)
+        try assertWhole("that List deleted")
+        // To Read gains the Book added here, and the finish taken in arrives.
+        try page(userBook(8, toRead: 4), readThrough(302, book: 13, outcome: "finished", begin: nil, end: "2027-01-15"), userBook(13))
+        try assertWhole("To Read gaining a Book")
+        // A Book's own entry, whose File no longer starts it, and nothing else.
+        try page(audiobook(10, role: "supplement"))
+        try assertWhole("a Book")
+
+        try store.feedCaughtUp(since: began.addingTimeInterval(1))
+        try assertWhole("catching up")
+    }
+}

@@ -247,22 +247,111 @@ private fun listRef(db: Db, id: Long, madeAs: String?): JournalListRef {
 // Laying changes over the record
 
 /**
- * Rebuilds what screens read from the synced copy and the changes not yet
- * confirmed: everything, or only books' Read-throughs and records, as a
- * place or session saved while reading needs. Only rows that differ are
- * written, so screens observing them redraw only when the record really
- * changed.
+ * Part of the layer to rebuild: some Books' records and Read-throughs,
+ * Read-throughs by id (one whose Book is gone names none), and Lists by id
+ * or by the local id one made here has until the feed brings it. A feed page
+ * fills one with what its entries name, so it rebuilds only that.
  */
-internal fun rebuildLayer(db: Db, books: Set<Long>? = null) {
-    val record = syncedRecord(db, books)
-    val events = layerEvents(db, books)
-    ReadingLayer.apply(events, record, layerFiles(db, events))
-    write(db, record, books)
+internal class LayerScope(
+    val books: MutableSet<Long> = mutableSetOf(),
+    val readThroughs: MutableSet<Long> = mutableSetOf(),
+    val lists: MutableSet<Long> = mutableSetOf(),
+    val localLists: MutableSet<String> = mutableSetOf(),
+) {
+    fun isEmpty() = books.isEmpty() && readThroughs.isEmpty() && lists.isEmpty() && localLists.isEmpty()
+
+    /** Adds what change touches; book is the Book its journal row names, through its File for a place. */
+    fun add(change: LayerEvent.Change, book: Long?) {
+        when (change) {
+            is LayerEvent.Change.ListCreate -> localLists += change.localId
+            is LayerEvent.Change.ListRename -> add(change.list)
+            is LayerEvent.Change.ListDelete -> add(change.list)
+            is LayerEvent.Change.ListAdd -> add(change.list)
+            is LayerEvent.Change.ListRemove -> add(change.list)
+            is LayerEvent.Change.ListMove -> add(change.list)
+            is LayerEvent.Change.DeleteReadThrough -> {
+                change.id?.let { readThroughs += it }
+                (book ?: change.book)?.let { books += it }
+            }
+            else -> book?.let { books += it }
+        }
+    }
+
+    private fun add(list: ListRef) {
+        when (list) {
+            is ListRef.Id -> lists += list.id
+            is ListRef.Local -> localLists += list.localId
+        }
+    }
 }
 
-private fun syncedRecord(db: Db, books: Set<Long>?): ReadingRecord {
+/**
+ * A scope widened to what rebuilding it depends on. To Read's order spans
+ * Books, as a move names the Book it follows, so a rebuild of a Book on To
+ * Read, or added to it, takes in every Book on To Read or added to it. A List
+ * takes in both its ids.
+ */
+private class LayerPart(val books: Set<Long>, val readThroughs: Set<Long>, val lists: Set<Long>, val localLists: Set<String>) {
+    val bookFilter get() = " WHERE book_id IN (${idList(books)})"
+    val readThroughFilter get() = " WHERE book_id IN (${idList(books)}) OR id IN (${idList(readThroughs)})"
+
+    fun has(list: ListRef) = when (list) {
+        is ListRef.Id -> list.id in lists
+        is ListRef.Local -> list.localId in localLists
+    }
+}
+
+private fun widen(db: Db, scope: LayerScope): LayerPart {
+    val books = scope.books.toMutableSet()
+    if (books.isNotEmpty()) {
+        val add = JournalEventType.ToReadAdd.raw
+        val toRead = db.longs(
+            """
+            SELECT book_id FROM synced_user_books WHERE to_read_position IS NOT NULL
+            UNION SELECT book_id FROM user_books WHERE to_read_position IS NOT NULL
+            UNION SELECT book_id FROM journal_applied WHERE type = ? AND book_id IS NOT NULL
+            UNION SELECT book_id FROM journal WHERE type = ? AND book_id IS NOT NULL
+            """,
+            add, add,
+        ).toSet()
+        // Books never on To Read can't move the others there.
+        if (books.any { it in toRead }) books += toRead
+    }
+    val localLists = scope.localLists.toMutableSet()
+    if (scope.lists.isNotEmpty()) {
+        val ids = idList(scope.lists)
+        localLists += db.query(
+            "SELECT local_id FROM synced_lists WHERE id IN ($ids) AND local_id IS NOT NULL UNION SELECT local_id FROM lists WHERE id IN ($ids) AND local_id IS NOT NULL",
+        ) { it.string(0) }
+    }
+    val lists = scope.lists.toMutableSet()
+    if (localLists.isNotEmpty()) {
+        val marks = localLists.joinToString(",") { "?" }
+        lists += db.longs(
+            "SELECT id FROM synced_lists WHERE local_id IN ($marks) UNION SELECT id FROM lists WHERE local_id IN ($marks)",
+            *(localLists.toList() + localLists.toList()).toTypedArray(),
+        )
+    }
+    return LayerPart(books, scope.readThroughs.toSet(), lists, localLists)
+}
+
+/**
+ * Rebuilds what screens read from the synced copy and the changes not yet
+ * confirmed: everything, or only the part scope names, which leaves exactly
+ * what rebuilding everything would. Only rows that differ are written, so
+ * screens observing them redraw only when the record really changed.
+ */
+internal fun rebuildLayer(db: Db, scope: LayerScope? = null) {
+    val part = scope?.let { widen(db, it) }
+    val record = syncedRecord(db, part)
+    val events = layerEvents(db, part)
+    ReadingLayer.apply(events, record, layerFiles(db, events))
+    write(db, record, part)
+}
+
+private fun syncedRecord(db: Db, part: LayerPart?): ReadingRecord {
     val record = ReadingRecord()
-    val only = books?.let { " WHERE book_id IN (${idList(it)})" } ?: ""
+    val only = part?.bookFilter ?: ""
     db.query("SELECT book_id, rating, to_read_position, reference, page_flow FROM synced_user_books$only") {
         record.userBooks[it.long("book_id")] = ReadingRecord.UserBook(it.longOrNull("rating"), it.boolean("reference"), it.stringOrNull("page_flow"))
     }
@@ -272,24 +361,27 @@ private fun syncedRecord(db: Db, books: Set<Long>?): ReadingRecord {
     db.query(
         """
         SELECT id, book_id, begin_day, end_day, outcome, paused, last_read_at, book_title, book_authors, 0 AS pending, 0 AS ended_here
-        FROM synced_read_throughs$only
+        FROM synced_read_throughs${part?.readThroughFilter ?: ""}
         """,
     ) { readThrough(it).let { rt -> record.readThroughs[rt.id] = rt } }
-    if (books != null) return record
-    val listBooks = listBooks(db, "synced_list_books")
+    if (part != null && part.lists.isEmpty()) return record
+    val onlyLists = part?.let { " WHERE id IN (${idList(it.lists)})" } ?: ""
+    val listBooks = listBooks(db, "synced_list_books", part?.lists)
     db.query(
         """
         SELECT id, local_id, name, description, is_ordered, default_sort, owner_id, owner_name, permission, shares, 0 AS pending
-        FROM synced_lists ORDER BY id
+        FROM synced_lists$onlyLists ORDER BY id
         """,
     ) { list(it, listBooks).let { list -> record.lists[list.id] = list } }
     return record
 }
 
-private fun listBooks(db: Db, table: String): Map<Long, List<ReadingRecord.ListBook>> =
-    db.query("SELECT list_id, book_id, sort_order, added_at FROM $table ORDER BY list_id, position") {
+private fun listBooks(db: Db, table: String, lists: Set<Long>?): Map<Long, List<ReadingRecord.ListBook>> {
+    val only = lists?.let { " WHERE list_id IN (${idList(it)})" } ?: ""
+    return db.query("SELECT list_id, book_id, sort_order, added_at FROM $table$only ORDER BY list_id, position") {
         it.long("list_id") to ReadingRecord.ListBook(it.long("book_id"), it.longOrNull("sort_order"), it.double("added_at"))
     }.groupBy({ it.first }, { it.second })
+}
 
 private fun readThrough(row: Row) = ReadingRecord.ReadThrough(
     id = row.long("id"), bookId = row.longOrNull("book_id"), beginDay = row.stringOrNull("begin_day"), endDay = row.stringOrNull("end_day"),
@@ -312,20 +404,42 @@ private fun list(row: Row, books: Map<Long, List<ReadingRecord.ListBook>>): Read
  * The changes the server hasn't confirmed, oldest first: those it took in
  * that the feed hasn't brought back yet, then those not yet sent.
  */
-internal fun layerEvents(db: Db, books: Set<Long>? = null): List<LayerEvent> {
+private fun layerEvents(db: Db, part: LayerPart?): List<LayerEvent> {
     val types = layerTypes.joinToString(",") { "'$it'" }
-    val book = "COALESCE(book_id, (SELECT f.book_id FROM book_files f WHERE f.id = file_id))"
-    val only = books?.let { " AND $book IN (${idList(it)})" } ?: ""
+    // The part's Books' changes; with Lists, every List's, and with
+    // Read-throughs by id, every one by id alone. Those outside the part are
+    // left out below.
+    val only = part?.let {
+        val any = mutableListOf("($BOOK_OF IN (${idList(it.books)}) AND type NOT LIKE 'list_%')")
+        if (it.lists.isNotEmpty() || it.localLists.isNotEmpty()) any += "type LIKE 'list_%'"
+        if (it.readThroughs.isNotEmpty()) any += "(type = '${JournalEventType.ReadThroughDelete.raw}' AND $BOOK_OF IS NULL)"
+        " AND (${any.joinToString(" OR ")})"
+    } ?: ""
     return db.query(
         """
-        SELECT seq, type, at, payload, 1 AS accepted FROM journal_applied WHERE type IN ($types)$only
+        SELECT seq, type, at, payload, 1 AS accepted, $BOOK_OF AS book FROM journal_applied WHERE type IN ($types)$only
         UNION ALL
-        SELECT seq, type, at, payload, 0 AS accepted FROM journal WHERE type IN ($types)$only
+        SELECT seq, type, at, payload, 0 AS accepted, $BOOK_OF AS book FROM journal WHERE type IN ($types)$only
         ORDER BY seq
         """,
     ) { row ->
-        layerEvent(row.long("seq"), row.string("type"), row.double("at"), row.string("payload"))?.copy(accepted = row.boolean("accepted"))
+        val event = layerEvent(row.long("seq"), row.string("type"), row.double("at"), row.string("payload"))?.copy(accepted = row.boolean("accepted"))
+        event?.takeIf { part == null || part.covers(it.change, row.longOrNull("book")) }
     }.filterNotNull()
+}
+
+/** The Book a journal row names, through its File for a place or session. */
+private const val BOOK_OF = "COALESCE(book_id, (SELECT f.book_id FROM book_files f WHERE f.id = file_id))"
+
+private fun LayerPart.covers(change: LayerEvent.Change, book: Long?): Boolean = when (change) {
+    is LayerEvent.Change.ListCreate -> change.localId in localLists
+    is LayerEvent.Change.ListRename -> has(change.list)
+    is LayerEvent.Change.ListDelete -> has(change.list)
+    is LayerEvent.Change.ListAdd -> has(change.list)
+    is LayerEvent.Change.ListRemove -> has(change.list)
+    is LayerEvent.Change.ListMove -> has(change.list)
+    is LayerEvent.Change.DeleteReadThrough -> book != null || change.id in readThroughs
+    else -> true
 }
 
 internal fun layerEvent(seq: Long, type: String, at: Double, payload: String): LayerEvent? {
@@ -401,26 +515,16 @@ private fun layerFiles(db: Db, events: List<LayerEvent>): Map<Long, LayerFile> {
 }
 
 /**
- * Writes record over what screens read, changing only rows that differ.
- * With books, only those Books' records are written, and a Book on To Read
- * keeps its place there.
+ * Writes record over what screens read, changing only rows that differ:
+ * everything, or only the part's Books, Read-throughs, and Lists. To Read is
+ * numbered whole either way: a part with a Book on To Read holds every Book
+ * on it.
  */
-private fun write(db: Db, record: ReadingRecord, books: Set<Long>?) {
-    val only = books?.let { " WHERE book_id IN (${idList(it)})" } ?: ""
+private fun write(db: Db, record: ReadingRecord, part: LayerPart?) {
+    val only = part?.bookFilter ?: ""
 
     // The user's record of each Book.
-    val places = mutableMapOf<Long, Long>()
-    if (books == null) {
-        record.toRead.forEachIndexed { index, id -> places[id] = (index + 1).toLong() }
-    } else {
-        val current = db.query("SELECT book_id, to_read_position FROM user_books$only") {
-            it.longOrNull("to_read_position")?.let { place -> it.long("book_id") to place }
-        }.filterNotNull().toMap()
-        var next = (db.first("SELECT MAX(to_read_position) FROM user_books") { it.longOrNull(0) } ?: 0) + 1
-        for (id in record.toRead) {
-            places[id] = current[id] ?: next++
-        }
-    }
+    val places = record.toRead.withIndex().associate { (index, id) -> id to (index + 1).toLong() }
     data class Have(val rating: Long?, val place: Long?, val reference: Boolean, val pageFlow: String?)
     val have = db.query("SELECT book_id, rating, to_read_position, reference, page_flow FROM user_books$only") {
         it.long("book_id") to Have(it.longOrNull("rating"), it.longOrNull("to_read_position"), it.boolean("reference"), it.stringOrNull("page_flow"))
@@ -445,7 +549,7 @@ private fun write(db: Db, record: ReadingRecord, books: Set<Long>?) {
     val haveReadThroughs = db.query(
         """
         SELECT id, book_id, begin_day, end_day, outcome, paused, last_read_at, book_title, book_authors, pending, ended_here
-        FROM read_throughs$only
+        FROM read_throughs${part?.readThroughFilter ?: ""}
         """,
     ) { readThrough(it) }.associateBy { it.id }
     for (id in haveReadThroughs.keys - record.readThroughs.keys) db.execute("DELETE FROM read_throughs WHERE id = ?", id)
@@ -465,11 +569,12 @@ private fun write(db: Db, record: ReadingRecord, books: Set<Long>?) {
         )
     }
 
-    // Lists, only when everything is rebuilt.
-    if (books != null) return
-    val haveBooks = listBooks(db, "list_books")
+    // Lists.
+    if (part != null && part.lists.isEmpty()) return
+    val haveBooks = listBooks(db, "list_books", part?.lists)
     val haveLists = db.query(
-        "SELECT id, local_id, name, description, is_ordered, default_sort, owner_id, owner_name, permission, shares, pending FROM lists",
+        "SELECT id, local_id, name, description, is_ordered, default_sort, owner_id, owner_name, permission, shares, pending FROM lists" +
+            (part?.let { " WHERE id IN (${idList(it.lists)})" } ?: ""),
     ) { list(it, haveBooks) }.associateBy { it.id }
     for (id in haveLists.keys - record.lists.keys) db.execute("DELETE FROM lists WHERE id = ?", id)
     for ((id, list) in record.lists) {
@@ -557,14 +662,30 @@ internal fun confirmApplied(db: Db, list: Long, localId: String?) {
 
 /**
  * The feed caught up after since: what the server took in before then is in
- * the synced copy now. It returns whether a Read-through delete got the id it
- * waited for, so it and the changes behind it can go.
+ * the synced copy now, so what those changes touched is rebuilt, with any
+ * Read-through delete that got the id it waited for, or went. It returns
+ * whether one got its id, so it and the changes behind it can go.
  */
 suspend fun CatalogStore.feedCaughtUp(since: Double): Boolean = write { db ->
+    val scope = LayerScope()
+    db.query("SELECT seq, type, at, payload, $BOOK_OF AS book FROM journal_applied WHERE accepted_at < ?", since) { row ->
+        layerEvent(row.long("seq"), row.string("type"), row.double("at"), row.string("payload"))?.let { scope.add(it.change, row.longOrNull("book")) }
+    }
     db.execute("DELETE FROM journal_applied WHERE accepted_at < ?", since)
-    val named = settlePendingDeletes(db)
-    rebuildLayer(db)
+    val named = settlePendingDeletes(db, scope)
+    if (!scope.isEmpty()) rebuildLayer(db, scope)
     named
+}
+
+/**
+ * The page's Books with places or sessions laid over them: what a place does
+ * depends on its File, which the Book's entry brings.
+ */
+internal fun booksWithPlaces(db: Db, books: Set<Long>): Set<Long> {
+    if (books.isEmpty()) return emptySet()
+    val types = listOf(JournalEventType.ReadingPosition, JournalEventType.ReadingSession).joinToString(",") { "'${it.raw}'" }
+    val only = "type IN ($types) AND $BOOK_OF IN (${idList(books)})"
+    return db.longs("SELECT $BOOK_OF FROM journal_applied WHERE $only UNION SELECT $BOOK_OF FROM journal WHERE $only").toSet()
 }
 
 // Deleting a Read-through before the feed brings it
@@ -616,10 +737,11 @@ internal fun deleteOnceKnown(db: Db, id: Long, book: Long, at: Double, day: Stri
  * be is in the synced copy. A delete whose events the server took none of,
  * or whose Read-through the feed never brought, as in a Book marked Reference
  * elsewhere first, goes, as does one that can't tell which it is
- * ([PendingDelete.match]), leaving what the feed brought for the user. It
- * returns whether any got its id.
+ * ([PendingDelete.match]), leaving what the feed brought for the user. What
+ * each changes goes in scope, for the layer to be rebuilt. It returns whether
+ * any got its id.
  */
-internal fun settlePendingDeletes(db: Db): Boolean {
+internal fun settlePendingDeletes(db: Db, scope: LayerScope): Boolean {
     val names = readThroughTypes.joinToString(",") { "'${it.raw}'" }
     val bookOf = "COALESCE(book_id, (SELECT f.book_id FROM book_files f WHERE f.id = file_id))"
     var named = false
@@ -640,6 +762,7 @@ internal fun settlePendingDeletes(db: Db): Boolean {
             row.book, row.seq, row.book, row.seq,
         ) { it.long(0) != 0L } ?: false
         if (waiting) continue
+        scope.books += row.book
         val known = row.knownIds.removeSurrounding("[", "]").split(",").mapNotNull { it.trim().toLongOrNull() }.toSet()
         val claimed = db.longs("SELECT read_through_id FROM pending_read_through_deletes WHERE read_through_id IS NOT NULL").toSet()
         val candidates = db.query("SELECT id, begin_day, end_day FROM synced_read_throughs WHERE book_id = ? ORDER BY id", row.book) {
@@ -655,6 +778,7 @@ internal fun settlePendingDeletes(db: Db): Boolean {
             )
             db.execute("UPDATE journal SET payload = ? WHERE seq = ?", payload, row.seq)
             db.execute("UPDATE pending_read_through_deletes SET read_through_id = ? WHERE seq = ?", match, row.seq)
+            scope.readThroughs += match
             named = true
         } else {
             db.execute("DELETE FROM journal WHERE seq = ?", row.seq)

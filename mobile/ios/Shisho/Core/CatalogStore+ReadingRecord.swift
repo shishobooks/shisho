@@ -36,6 +36,77 @@ enum ReadingChange: Equatable, Sendable {
     case clearPosition(file: Int)
 }
 
+/// Part of the layer to rebuild: some Books' records and Read-throughs,
+/// Read-throughs by id (one whose Book is gone names none), and Lists by id
+/// or by the local id one made here has until the feed brings it. A feed
+/// page fills one with what its entries name, so it rebuilds only that.
+struct LayerScope: Equatable, Sendable {
+    var books = Set<Int>()
+    var readThroughs = Set<Int>()
+    var lists = Set<Int>()
+    var localLists = Set<String>()
+
+    var isEmpty: Bool { books.isEmpty && readThroughs.isEmpty && lists.isEmpty && localLists.isEmpty }
+
+    /// Adds what change touches; book is the Book its journal row names,
+    /// through its File for a place.
+    mutating func add(_ change: LayerEvent.Change, book: Int?) {
+        switch change {
+        case .listCreate(let localID, _, _, _):
+            localLists.insert(localID)
+        case .listRename(let list, _), .listDelete(let list), .listAdd(let list, _), .listRemove(let list, _), .listMove(let list, _, _):
+            add(list)
+        case .deleteReadThrough(let id, let named):
+            if let id { readThroughs.insert(id) }
+            if let book = book ?? named { books.insert(book) }
+        default:
+            if let book { books.insert(book) }
+        }
+    }
+
+    private mutating func add(_ list: ListRef) {
+        switch list {
+        case .id(let id): lists.insert(id)
+        case .local(let localID): localLists.insert(localID)
+        }
+    }
+}
+
+/// A scope widened to what rebuilding it depends on. To Read's order spans
+/// Books, as a move names the Book it follows, so a rebuild of a Book on To
+/// Read, or added to it, takes in every Book on To Read or added to it. A
+/// List takes in both its ids.
+private struct LayerPart {
+    let books: Set<Int>
+    let readThroughs: Set<Int>
+    let lists: Set<Int>
+    let localLists: Set<String>
+
+    var bookFilter: String { " WHERE book_id IN (\(CatalogStore.idList(books)))" }
+    var readThroughFilter: String { " WHERE book_id IN (\(CatalogStore.idList(books))) OR id IN (\(CatalogStore.idList(readThroughs)))" }
+
+    func has(_ list: ListRef) -> Bool {
+        switch list {
+        case .id(let id): lists.contains(id)
+        case .local(let localID): localLists.contains(localID)
+        }
+    }
+
+    /// Whether the part takes in change, from a journal row naming book.
+    func covers(_ change: LayerEvent.Change, book: Int?) -> Bool {
+        switch change {
+        case .listCreate(let localID, _, _, _):
+            localLists.contains(localID)
+        case .listRename(let list, _), .listDelete(let list), .listAdd(let list, _), .listRemove(let list, _), .listMove(let list, _, _):
+            has(list)
+        case .deleteReadThrough(let id, _):
+            book != nil || id.map(readThroughs.contains) == true
+        default:
+            true
+        }
+    }
+}
+
 extension CatalogStore {
     // MARK: - Schema
 
@@ -374,25 +445,72 @@ extension CatalogStore {
     // MARK: - Laying changes over the record
 
     /// Rebuilds what screens read from the synced copy and the changes not
-    /// yet confirmed: everything, or only books' Read-throughs and records,
-    /// as a place or session saved while reading needs. Only rows that
-    /// differ are written, so screens observing them redraw only when the
-    /// record really changed.
-    static func rebuildLayer(_ db: Database, books: Set<Int>? = nil) throws {
-        var record = try syncedRecord(db, books: books)
-        let events = try layerEvents(db, books: books)
+    /// yet confirmed: everything, or only the part scope names, which leaves
+    /// exactly what rebuilding everything would. Only rows that differ are
+    /// written, so screens observing them redraw only when the record
+    /// really changed.
+    static func rebuildLayer(_ db: Database, scope: LayerScope? = nil) throws {
+        let part = try scope.map { try widen($0, in: db) }
+        var record = try syncedRecord(db, part: part)
+        let events = try layerEvents(db, part: part)
         let files = try layerFiles(db, events: events)
         ReadingLayer.apply(events, to: &record, files: files)
-        try write(record, books: books, in: db)
+        try write(record, part: part, in: db)
     }
 
-    private static func idList(_ ids: Set<Int>) -> String {
+    /// Rebuilds the part of the layer a feed page touched, if any.
+    static func rebuildLayer(_ db: Database, touched: Touched) throws {
+        var scope = touched.reading
+        scope.books.formUnion(try booksWithPlaces(among: touched.books, in: db))
+        if !scope.isEmpty {
+            try rebuildLayer(db, scope: scope)
+        }
+    }
+
+    fileprivate static func idList(_ ids: Set<Int>) -> String {
         ids.isEmpty ? "NULL" : ids.map(String.init).joined(separator: ",")
     }
 
-    private static func syncedRecord(_ db: Database, books: Set<Int>?) throws -> ReadingRecord {
+    /// The Book a journal row names, through its File for a place or session.
+    private static let bookOf = "COALESCE(book_id, (SELECT f.book_id FROM book_files f WHERE f.id = file_id))"
+
+    private static func widen(_ scope: LayerScope, in db: Database) throws -> LayerPart {
+        var books = scope.books
+        if !books.isEmpty {
+            let add = Shishoapp.JournalEventType.toReadAdd.rawValue
+            let toRead = Set(try Int.fetchAll(db, sql: """
+                SELECT book_id FROM synced_user_books WHERE to_read_position IS NOT NULL
+                UNION SELECT book_id FROM user_books WHERE to_read_position IS NOT NULL
+                UNION SELECT book_id FROM journal_applied WHERE type = ? AND book_id IS NOT NULL
+                UNION SELECT book_id FROM journal WHERE type = ? AND book_id IS NOT NULL
+                """, arguments: [add, add]))
+            // Books never on To Read can't move the others there.
+            if !books.isDisjoint(with: toRead) {
+                books.formUnion(toRead)
+            }
+        }
+        var localLists = scope.localLists
+        if !scope.lists.isEmpty {
+            let ids = idList(scope.lists)
+            try localLists.formUnion(String.fetchAll(db, sql: """
+                SELECT local_id FROM synced_lists WHERE id IN (\(ids)) AND local_id IS NOT NULL
+                UNION SELECT local_id FROM lists WHERE id IN (\(ids)) AND local_id IS NOT NULL
+                """))
+        }
+        var lists = scope.lists
+        if !localLists.isEmpty {
+            let marks = Array(repeating: "?", count: localLists.count).joined(separator: ",")
+            let named = Array(localLists)
+            try lists.formUnion(Int.fetchAll(db, sql: """
+                SELECT id FROM synced_lists WHERE local_id IN (\(marks)) UNION SELECT id FROM lists WHERE local_id IN (\(marks))
+                """, arguments: StatementArguments(named + named)))
+        }
+        return LayerPart(books: books, readThroughs: scope.readThroughs, lists: lists, localLists: localLists)
+    }
+
+    private static func syncedRecord(_ db: Database, part: LayerPart?) throws -> ReadingRecord {
         var record = ReadingRecord()
-        let only = books.map { " WHERE book_id IN (\(idList($0)))" } ?? ""
+        let only = part?.bookFilter ?? ""
         for row in try Row.fetchAll(db, sql: "SELECT book_id, rating, to_read_position, reference, page_flow FROM synced_user_books\(only)") {
             record.userBooks[row["book_id"]] = .init(rating: row["rating"], reference: row["reference"], pageFlow: row["page_flow"])
         }
@@ -402,24 +520,30 @@ extension CatalogStore {
             """)
         for row in try Row.fetchAll(db, sql: """
             SELECT id, book_id, begin_day, end_day, outcome, paused, last_read_at, book_title, book_authors,
-                0 AS pending, 0 AS ended_here FROM synced_read_throughs\(only)
+                0 AS pending, 0 AS ended_here FROM synced_read_throughs\(part?.readThroughFilter ?? "")
             """) {
             let rt = readThrough(row)
             record.readThroughs[rt.id] = rt
         }
-        guard books == nil else { return record }
-        var listBooks: [Int: [ReadingRecord.ListBook]] = [:]
-        for row in try Row.fetchAll(db, sql: "SELECT list_id, book_id, sort_order, added_at FROM synced_list_books ORDER BY list_id, position") {
-            listBooks[row["list_id"], default: []].append(.init(bookID: row["book_id"], sortOrder: row["sort_order"], addedAt: row["added_at"]))
-        }
+        if let part, part.lists.isEmpty { return record }
+        let listBooks = try listBooks(db, table: "synced_list_books", lists: part?.lists)
         for row in try Row.fetchAll(db, sql: """
             SELECT id, local_id, name, description, is_ordered, default_sort, owner_id, owner_name, permission, shares,
-                0 AS pending FROM synced_lists
+                0 AS pending FROM synced_lists\(part.map { " WHERE id IN (\(idList($0.lists)))" } ?? "")
             """) {
             let list = list(row, books: listBooks)
             record.lists[list.id] = list
         }
         return record
+    }
+
+    private static func listBooks(_ db: Database, table: String, lists: Set<Int>?) throws -> [Int: [ReadingRecord.ListBook]] {
+        let only = lists.map { " WHERE list_id IN (\(idList($0)))" } ?? ""
+        var books: [Int: [ReadingRecord.ListBook]] = [:]
+        for row in try Row.fetchAll(db, sql: "SELECT list_id, book_id, sort_order, added_at FROM \(table)\(only) ORDER BY list_id, position") {
+            books[row["list_id"], default: []].append(.init(bookID: row["book_id"], sortOrder: row["sort_order"], addedAt: row["added_at"]))
+        }
+        return books
     }
 
     private static func readThrough(_ row: Row) -> ReadingRecord.ReadThrough {
@@ -456,19 +580,31 @@ extension CatalogStore {
 
     /// The changes the server hasn't confirmed, oldest first: those it took
     /// in that the feed hasn't brought back yet, then those not yet sent.
-    static func layerEvents(_ db: Database, books: Set<Int>? = nil) throws -> [LayerEvent] {
+    private static func layerEvents(_ db: Database, part: LayerPart?) throws -> [LayerEvent] {
         let types = layerTypes.map { "'\($0)'" }.joined(separator: ",")
-        let book = "COALESCE(book_id, (SELECT f.book_id FROM book_files f WHERE f.id = file_id))"
-        let only = books.map { " AND \(book) IN (\(idList($0)))" } ?? ""
+        // The part's Books' changes; with Lists, every List's, and with
+        // Read-throughs by id, every one by id alone. Those outside the part
+        // are left out below.
+        let only = part.map { part in
+            var any = ["(\(bookOf) IN (\(idList(part.books))) AND type NOT LIKE 'list_%')"]
+            if !part.lists.isEmpty || !part.localLists.isEmpty {
+                any.append("type LIKE 'list_%'")
+            }
+            if !part.readThroughs.isEmpty {
+                any.append("(type = '\(Shishoapp.JournalEventType.readThroughDelete.rawValue)' AND \(bookOf) IS NULL)")
+            }
+            return " AND (\(any.joined(separator: " OR ")))"
+        } ?? ""
         let rows = try Row.fetchAll(db, sql: """
-            SELECT seq, type, at, payload, 1 AS accepted FROM journal_applied WHERE type IN (\(types))\(only)
+            SELECT seq, type, at, payload, 1 AS accepted, \(bookOf) AS book FROM journal_applied WHERE type IN (\(types))\(only)
             UNION ALL
-            SELECT seq, type, at, payload, 0 AS accepted FROM journal WHERE type IN (\(types))\(only)
+            SELECT seq, type, at, payload, 0 AS accepted, \(bookOf) AS book FROM journal WHERE type IN (\(types))\(only)
             ORDER BY seq
             """)
         return rows.compactMap { row in
-            var event = layerEvent(seq: row["seq"], type: row["type"], at: row["at"], payload: row["payload"])
-            event?.accepted = row["accepted"]
+            guard var event = layerEvent(seq: row["seq"], type: row["type"], at: row["at"], payload: row["payload"]) else { return nil }
+            event.accepted = row["accepted"]
+            if let part, !part.covers(event.change, book: row["book"]) { return nil }
             return event
         }
     }
@@ -568,29 +704,15 @@ extension CatalogStore {
     }
 
     /// Writes record over what screens read, changing only rows that
-    /// differ. With books, only those Books' records are written, and a Book
-    /// on To Read keeps its place there.
-    private static func write(_ record: ReadingRecord, books: Set<Int>?, in db: Database) throws {
-        let only = books.map { " WHERE book_id IN (\(idList($0)))" } ?? ""
+    /// differ: everything, or only the part's Books, Read-throughs, and
+    /// Lists. To Read is numbered whole either way: a part with a Book on To
+    /// Read holds every Book on it.
+    private static func write(_ record: ReadingRecord, part: LayerPart?, in db: Database) throws {
+        let only = part?.bookFilter ?? ""
 
         // The user's record of each Book.
         var places: [Int: Int] = [:]
-        if books == nil {
-            for (index, id) in record.toRead.enumerated() { places[id] = index + 1 }
-        } else {
-            let current = Dictionary(try Row.fetchAll(db, sql: "SELECT book_id, to_read_position FROM user_books\(only)").compactMap { row in
-                (row["to_read_position"] as Int?).map { (row["book_id"] as Int, $0) }
-            }, uniquingKeysWith: { first, _ in first })
-            var next = (try Int.fetchOne(db, sql: "SELECT MAX(to_read_position) FROM user_books") ?? 0) + 1
-            for id in record.toRead {
-                if let place = current[id] {
-                    places[id] = place
-                } else {
-                    places[id] = next
-                    next += 1
-                }
-            }
-        }
+        for (index, id) in record.toRead.enumerated() { places[id] = index + 1 }
         let bookIDs = Set(record.userBooks.keys).union(record.toRead)
         var have: [Int: Row] = [:]
         for row in try Row.fetchAll(db, sql: "SELECT book_id, rating, to_read_position, reference, page_flow FROM user_books\(only)") {
@@ -617,7 +739,7 @@ extension CatalogStore {
         var haveRTs: [Int: ReadingRecord.ReadThrough] = [:]
         for row in try Row.fetchAll(db, sql: """
             SELECT id, book_id, begin_day, end_day, outcome, paused, last_read_at, book_title, book_authors, pending, ended_here
-            FROM read_throughs\(only)
+            FROM read_throughs\(part?.readThroughFilter ?? "")
             """) {
             let rt = readThrough(row)
             haveRTs[rt.id] = rt
@@ -638,15 +760,13 @@ extension CatalogStore {
                                  rt.bookAuthors, rt.pending, rt.endedHere])
         }
 
-        // Lists, only when everything is rebuilt.
-        guard books == nil else { return }
+        // Lists.
+        if let part, part.lists.isEmpty { return }
         var haveLists: [Int: ReadingRecord.List] = [:]
-        var haveBooks: [Int: [ReadingRecord.ListBook]] = [:]
-        for row in try Row.fetchAll(db, sql: "SELECT list_id, book_id, sort_order, added_at FROM list_books ORDER BY list_id, position") {
-            haveBooks[row["list_id"], default: []].append(.init(bookID: row["book_id"], sortOrder: row["sort_order"], addedAt: row["added_at"]))
-        }
+        let haveBooks = try listBooks(db, table: "list_books", lists: part?.lists)
         for row in try Row.fetchAll(db, sql: """
-            SELECT id, local_id, name, description, is_ordered, default_sort, owner_id, owner_name, permission, shares, pending FROM lists
+            SELECT id, local_id, name, description, is_ordered, default_sort, owner_id, owner_name, permission, shares, pending FROM lists\(
+                part.map { " WHERE id IN (\(idList($0.lists)))" } ?? "")
             """) {
             let list = list(row, books: haveBooks)
             haveLists[list.id] = list
@@ -732,16 +852,37 @@ extension CatalogStore {
     }
 
     /// The feed caught up after since: what the server took in before then
-    /// is in the synced copy now. It returns whether a Read-through delete
-    /// got the id it waited for, so it and the changes behind it can go.
+    /// is in the synced copy now, so what those changes touched is rebuilt,
+    /// with any Read-through delete that got the id it waited for, or went.
+    /// It returns whether one got its id, so it and the changes behind it
+    /// can go.
     @discardableResult
     func feedCaughtUp(since: Date) throws -> Bool {
         try pool.write { db in
+            var scope = LayerScope()
+            for row in try Row.fetchAll(db, sql: """
+                SELECT seq, type, at, payload, \(CatalogStore.bookOf) AS book FROM journal_applied WHERE accepted_at < ?
+                """, arguments: [since.timeIntervalSince1970]) {
+                if let event = CatalogStore.layerEvent(seq: row["seq"], type: row["type"], at: row["at"], payload: row["payload"]) {
+                    scope.add(event.change, book: row["book"])
+                }
+            }
             try db.execute(sql: "DELETE FROM journal_applied WHERE accepted_at < ?", arguments: [since.timeIntervalSince1970])
-            let named = try CatalogStore.settlePendingDeletes(db)
-            try CatalogStore.rebuildLayer(db)
+            let named = try CatalogStore.settlePendingDeletes(db, scope: &scope)
+            if !scope.isEmpty {
+                try CatalogStore.rebuildLayer(db, scope: scope)
+            }
             return named
         }
+    }
+
+    /// Of books, those with places or sessions laid over them: what a place
+    /// does depends on its File, which the Book's entry brings.
+    static func booksWithPlaces(among books: Set<Int>, in db: Database) throws -> Set<Int> {
+        guard !books.isEmpty else { return [] }
+        let types = [Shishoapp.JournalEventType.readingPosition, .readingSession].map { "'\($0.rawValue)'" }.joined(separator: ",")
+        let only = "type IN (\(types)) AND \(bookOf) IN (\(idList(books)))"
+        return Set(try Int.fetchAll(db, sql: "SELECT \(bookOf) FROM journal_applied WHERE \(only) UNION SELECT \(bookOf) FROM journal WHERE \(only)"))
     }
 
     // MARK: - Deleting a Read-through before the feed brings it
@@ -782,8 +923,9 @@ extension CatalogStore {
     /// the server took none of, or whose Read-through the feed never
     /// brought, as in a Book marked Reference elsewhere first, goes, as does
     /// one that can't tell which it is (PendingDelete.match), leaving what
-    /// the feed brought for the user. It returns whether any got its id.
-    static func settlePendingDeletes(_ db: Database) throws -> Bool {
+    /// the feed brought for the user. What each changes goes in scope, for
+    /// the layer to be rebuilt. It returns whether any got its id.
+    static func settlePendingDeletes(_ db: Database, scope: inout LayerScope) throws -> Bool {
         let names = readThroughTypes.map { "'\($0.rawValue)'" }.joined(separator: ",")
         let bookOf = "COALESCE(book_id, (SELECT f.book_id FROM book_files f WHERE f.id = file_id))"
         var named = false
@@ -798,6 +940,7 @@ extension CatalogStore {
                     OR EXISTS (SELECT 1 FROM journal_applied WHERE \(bookOf) = ? AND seq < ? AND type IN (\(names)))
                 """, arguments: [book, seq, book, seq]) ?? false
             guard !waiting else { continue }
+            scope.books.insert(book)
             let known = Set((try? JSONDecoder().decode([Int].self, from: Data((row["known_ids"] as String).utf8))) ?? [])
             let claimed = Set(try Int.fetchAll(db, sql: "SELECT read_through_id FROM pending_read_through_deletes WHERE read_through_id IS NOT NULL"))
             let candidates = try Row.fetchAll(db, sql: "SELECT id, begin_day, end_day FROM synced_read_throughs WHERE book_id = ? ORDER BY id",
@@ -815,6 +958,7 @@ extension CatalogStore {
                 let payload = try JSONEncoder().encode(Shishoapp.JournalReadThroughDeletePayload(readThroughId: match, day: day))
                 try db.execute(sql: "UPDATE journal SET payload = ? WHERE seq = ?", arguments: [payload, seq])
                 try db.execute(sql: "UPDATE pending_read_through_deletes SET read_through_id = ? WHERE seq = ?", arguments: [match, seq])
+                scope.readThroughs.insert(match)
                 named = true
             } else {
                 try db.execute(sql: "DELETE FROM journal WHERE seq = ?", arguments: [seq])

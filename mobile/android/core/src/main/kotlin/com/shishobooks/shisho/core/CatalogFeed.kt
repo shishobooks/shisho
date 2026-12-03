@@ -18,8 +18,8 @@ internal class Touched {
     val tags = mutableSetOf<Long>()
     val publishers = mutableSetOf<Long>()
 
-    /** The reading record's synced copy changed, so the layer over it is rebuilt. */
-    var reading = false
+    /** What of the reading record's synced copy changed, so the layer over it is rebuilt. */
+    val reading = LayerScope()
 }
 
 // Applying
@@ -122,9 +122,15 @@ internal fun applyEntry(db: Db, entry: FeedEntry, generation: Long, touched: Tou
             }
         }
         FeedKind.ReadThrough -> {
-            touched.reading = true
             val readThrough = entry.readThrough
-            readThrough?.bookId?.let { confirmApplied(db, book = it, types = readThroughTypes) }
+            // The Read-through, and its Book before and after: a Book deleted
+            // leaves its Read-throughs with none, and a deletion names none.
+            touched.reading.readThroughs += entry.id
+            db.first("SELECT book_id FROM synced_read_throughs WHERE id = ?", entry.id) { it.longOrNull(0) }?.let { touched.reading.books += it }
+            readThrough?.bookId?.let {
+                touched.reading.books += it
+                confirmApplied(db, book = it, types = readThroughTypes)
+            }
             if (entry.deleted) {
                 db.execute("DELETE FROM synced_read_throughs WHERE id = ?", entry.id)
             } else if (readThrough != null) {
@@ -144,7 +150,7 @@ internal fun applyEntry(db: Db, entry: FeedEntry, generation: Long, touched: Tou
             }
         }
         FeedKind.UserBook -> {
-            touched.reading = true
+            touched.reading.books += entry.id
             confirmApplied(db, book = entry.id, types = userBookTypes)
             val record = entry.userBook
             if (entry.deleted) {
@@ -162,8 +168,9 @@ internal fun applyEntry(db: Db, entry: FeedEntry, generation: Long, touched: Tou
             }
         }
         FeedKind.List -> {
-            touched.reading = true
             val list = entry.list
+            touched.reading.lists += entry.id
+            list?.localId?.let { touched.reading.localLists += it }
             confirmApplied(db, list = entry.id, localId = list?.localId)
             if (entry.deleted) dropList(db, entry.id) else if (list != null) upsertList(db, list, generation)
         }
@@ -464,12 +471,18 @@ suspend fun CatalogStore.applyScoped(
     val touched = Touched()
     for (entry in page.entries) if (!entry.deleted) applyEntry(db, entry, generation, touched, ownDeviceId)
     reindex(db, touched)
-    if (touched.reading) rebuildLayer(db)
+    rebuildLayer(db, touched)
     if (libraryId != null) {
         db.execute("UPDATE library_access SET cursor = ?, complete = ? WHERE library_id = ?", page.cursor, !page.hasMore, libraryId)
     }
     if (listId != null) db.execute("UPDATE list_access SET complete = ? WHERE list_id = ?", !page.hasMore, listId)
     if (access != null) reconcileAccess(db, access)
+}
+
+/** Rebuilds the part of the reading layer a page touched, if any. */
+internal fun rebuildLayer(db: Db, touched: Touched) {
+    touched.reading.books += booksWithPlaces(db, touched.books)
+    if (!touched.reading.isEmpty()) rebuildLayer(db, touched.reading)
 }
 
 /** Forgets a Library the user can't access anymore and everything in it. */

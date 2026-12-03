@@ -158,9 +158,9 @@ struct Touched {
     var genres = Set<Int>()
     var tags = Set<Int>()
     var publishers = Set<Int>()
-    /// The user's reading record changed, so what screens read of it is
-    /// rebuilt.
-    var reading = false
+    /// What of the user's reading record changed, so what screens read of
+    /// it is rebuilt.
+    var reading = LayerScope()
 }
 
 extension CatalogStore {
@@ -429,7 +429,7 @@ extension CatalogStore {
                 """, arguments: [entry.id, entry.libraryId]))
             try db.execute(sql: "DELETE FROM books WHERE id = ? AND library_id = ?", arguments: [entry.id, entry.libraryId])
         case .userBook:
-            touched.reading = true
+            touched.reading.books.insert(entry.id)
             try confirmApplied(book: entry.id, types: userBookTypes, in: db)
             if entry.deleted {
                 try db.execute(sql: "DELETE FROM synced_user_books WHERE book_id = ?", arguments: [entry.id])
@@ -445,7 +445,10 @@ extension CatalogStore {
                 try db.execute(sql: "DELETE FROM chosen_page_flows WHERE book_id = ? AND accepted", arguments: [record.bookId])
             }
         case .list:
-            touched.reading = true
+            touched.reading.lists.insert(entry.id)
+            if let localID = entry.list?.localId {
+                touched.reading.localLists.insert(localID)
+            }
             try confirmApplied(list: entry.id, localID: entry.list?.localId, in: db)
             if entry.deleted {
                 try dropList(entry.id, in: db)
@@ -717,9 +720,7 @@ extension CatalogStore {
                 try CatalogStore.applyEntry(entry, generation: generation, ownDeviceID: ownDeviceID, touched: &touched, in: db)
             }
             try CatalogStore.reindex(touched, in: db)
-            if touched.reading {
-                try CatalogStore.rebuildLayer(db)
-            }
+            try CatalogStore.rebuildLayer(db, touched: touched)
             if let libraryID {
                 try db.execute(sql: "UPDATE library_access SET cursor = ?, complete = ? WHERE library_id = ?",
                                arguments: [page.cursor, !page.hasMore, libraryID])
