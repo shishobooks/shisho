@@ -2,9 +2,9 @@ package com.shishobooks.shisho.core
 
 import kotlinx.serialization.Serializable
 
-/** The app's tabs. */
+/** The app's tabs, Home first: signing in lands on it. */
 @Serializable
-enum class AppTab { Library, Lists, Downloads }
+enum class AppTab { Home, Library, Lists, Downloads }
 
 /** A screen on a tab: its first one, or a page pushed on it. */
 @Serializable
@@ -40,6 +40,26 @@ sealed interface Route {
     @Serializable
     data object DownloadSettings : Route
 
+    /** Every Book being read, from Home's shelf. */
+    @Serializable
+    data object CurrentlyReading : Route
+
+    /** The Reference Books opened on this device lately, from Home's shelf. */
+    @Serializable
+    data object RecentReference : Route
+
+    /** To Read, in the user's order, from Home's shelf. */
+    @Serializable
+    data object ToRead : Route
+
+    /** Every Read-through, from Home. */
+    @Serializable
+    data object ReadingHistory : Route
+
+    /** Reading Stats, from Home. */
+    @Serializable
+    data object ReadingStats : Route
+
     /**
      * Whether two routes open the same page: the same Book or resource by id,
      * though the name a route holds may have changed since.
@@ -57,7 +77,7 @@ sealed interface Route {
  * between tabs.
  */
 @Serializable
-data class TabNavigation(val tab: AppTab = AppTab.Library, private val paths: Map<AppTab, List<Entry>> = emptyMap(), private val pushed: Int = 0) {
+data class TabNavigation(val tab: AppTab = AppTab.Home, private val paths: Map<AppTab, List<Entry>> = emptyMap(), private val pushed: Int = 0) {
     /**
      * A page on a tab. Its key sets it apart from the same page pushed again
      * further up, so each keeps its own scroll.

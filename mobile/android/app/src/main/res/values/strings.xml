@@ -274,6 +274,57 @@
     <string name="no_books">No Books</string>
     <string name="no_books_hint">Books added to this List appear here.</string>
 
+    <!-- Home -->
+    <string name="home">Home</string>
+    <string name="nothing_to_pick_up">Nothing to pick up yet</string>
+    <string name="nothing_to_pick_up_hint">Books you\'re reading and Books on To Read appear here.</string>
+    <string name="currently_reading">Currently Reading</string>
+    <string name="recent_reference">Recent Reference</string>
+    <string name="to_read">To Read</string>
+    <string name="reading_stats">Reading Stats</string>
+    <string name="reading_history">Reading History</string>
+    <string name="shelf_heading_spoken">%1$s, %2$d</string>
+    <string name="opens_every_one">Opens every one</string>
+    <string name="read_action">Read</string>
+    <string name="read_named">Read %1$s</string>
+    <string name="book_page">Book Page</string>
+    <string name="open_book_page">Open Book Page</string>
+    <string name="remove_from_recent">Remove from Recent</string>
+    <string name="cancel_download">Cancel Download</string>
+    <string name="downloading_short">Downloading %1$s</string>
+    <string name="downloading_spoken">Downloading, %1$s</string>
+    <string name="needs_connection">Needs a connection to your server</string>
+    <string name="no_recent_reference">No Reference Books opened lately</string>
+    <string name="no_recent_reference_hint">Reference Books you open in the reader or player appear here, so you can jump back in.</string>
+    <string name="clear">Clear</string>
+    <string name="clear_recent_reference">Clear Recent Reference?</string>
+    <string name="clear_recent_reference_message">The Books stay Reference. Opening one again brings it back here.</string>
+    <string name="nothing_underway">Nothing underway</string>
+    <string name="nothing_underway_hint">Books you start appear here.</string>
+    <string name="to_read_empty">To Read is empty</string>
+    <string name="to_read_empty_hint">Books you add to To Read appear here, in the order you choose.</string>
+    <string name="to_read_row_spoken">%1$d, %2$s</string>
+    <string name="move_to_top">Move to Top</string>
+    <string name="move_to_bottom">Move to Bottom</string>
+    <string name="remove_from_to_read">Remove from To Read</string>
+    <string name="no_history">No reading history yet</string>
+    <string name="no_history_hint">Books you start, finish, or stop reading appear here.</string>
+    <string name="unknown_book">Unknown Book</string>
+    <string name="not_synced_yet">Not synced yet</string>
+    <string name="history_reading">Reading</string>
+    <string name="history_started">Started %1$s</string>
+    <string name="history_start_unknown">Start date unknown</string>
+    <string name="history_between">%1$s to %2$s</string>
+    <string name="history_ended">Ended %1$s, start date unknown</string>
+    <string name="history_started_end_unknown">Started %1$s, end date unknown</string>
+    <string name="history_dates_unknown">Dates unknown</string>
+    <string name="delete">Delete</string>
+    <string name="delete_read_through">Delete Read-through</string>
+    <string name="delete_read_through_title">Delete this Read-through?</string>
+    <string name="delete_read_through_detached">It won\'t count in your reading history anymore. The reading time recorded during it is deleted too.</string>
+    <string name="delete_read_through_underway">It won\'t count toward this book\'s history or its Reading Status. The reading time recorded during it is deleted too. Every file opens at the start again, and if starting it took the book off To Read, it goes back to its place there.</string>
+    <string name="delete_read_through_ended">It won\'t count toward this book\'s history or its Reading Status. The reading time recorded during it is deleted too.</string>
+
     <!-- Search -->
     <string name="search_prompt">Books, series, people</string>
     <string name="clear_search">Clear</string>

@@ -290,6 +290,20 @@ class BookDownloadsTest {
         assertEquals(BookDownloads.Phase.Unavailable, BookDownloads(1, emptyList()).phase(emptyMap()))
     }
 
+    /**
+     * A press-and-hold menu offers Download for a Book with a File not on
+     * the device, or with no Downloads at all (booksDownloads leaves those
+     * out), one with a File of a type this version knows.
+     */
+    @Test
+    fun aBooksMenuOffersDownloadWhileSomethingIsMissing() {
+        assertTrue(BookDownloads.canDownload(book(file(10, 300, DownloadState.Done), file(11, 100, null)), listOf("epub")))
+        assertFalse(BookDownloads.canDownload(book(file(10, 300, DownloadState.Done)), listOf("epub")))
+        assertTrue(BookDownloads.canDownload(null, listOf("pdf", "m4b")))
+        assertFalse(BookDownloads.canDownload(null, listOf("djvu")))
+        assertFalse(BookDownloads.canDownload(null, emptyList()))
+    }
+
     @Test
     fun aBookOnItsWaySaysWhyItWaits() {
         val downloading = book(file(10, 300, DownloadState.Done), file(11, 100, DownloadState.Queued))

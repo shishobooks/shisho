@@ -345,14 +345,28 @@ class ReadingRecordTest {
         assertEquals(listOf(20L), store.read { recentReferenceItems(it) }.map { it.fileId })
     }
 
+    /**
+     * Every Book being read has a card, one the app can't open yet included,
+     * which shows its progress but can't go on in it. A Book with a File the
+     * app opens goes on in that one.
+     */
     @Test
-    fun continueCardsLeaveOutBooksWithNothingTheAppOpens() = runTest {
+    fun continueCardsKeepBooksTheAppCantOpenYet() = runTest {
         val store = store()
-        store.apply(CatalogFixture.page(listOf(CatalogFixture.bookWithFiles(4, """{"id":40,"file_type":"epub","file_role":"main","size_bytes":10}""")), cursor = 3))
+        val epub = """{"id":40,"file_type":"epub","file_role":"main","size_bytes":10}"""
+        val both = """{"id":50,"file_type":"epub","file_role":"main","size_bytes":10},{"id":51,"file_type":"m4b","file_role":"main","size_bytes":10}"""
+        store.apply(CatalogFixture.page(listOf(CatalogFixture.bookWithFiles(4, epub), CatalogFixture.bookWithFiles(5, both)), cursor = 3))
         store.record(ReadingChange.Start(4), now)
+        store.record(ReadingChange.Start(5), now)
         store.record(ReadingChange.Start(1), now)
-        assertEquals(listOf(1L, 4L).sorted(), store.read(::currentlyReading).map { it.id }.sorted())
-        assertEquals(listOf(1L), store.read(::continueItems).map { it.book.id })
+        val items = store.read(::continueItems).associateBy { it.book.id }
+        assertEquals(setOf(1L, 4L, 5L), items.keys)
+        assertEquals(40L, items.getValue(4).fileId)
+        assertEquals(false, items.getValue(4).opens, "no reader yet")
+        assertEquals(false, items.getValue(4).listens)
+        assertEquals(51L, items.getValue(5).fileId, "the audiobook it can open, though the ebook comes first")
+        assertEquals(true, items.getValue(5).opens)
+        assertEquals(true, items.getValue(1).opens)
     }
 
     // Reading Stats

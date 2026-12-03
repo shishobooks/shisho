@@ -56,7 +56,8 @@ data class ReadingStats(
 )
 
 /**
- * A Book Home opens straight into the player, with the File it goes on in:
+ * A Book Home opens straight into the player, or shows the progress of when
+ * the app can't open it yet, with the File it goes on in:
  * the one read or listened to last, on any device, and how far through that
  * File the user is.
  */
@@ -65,10 +66,20 @@ data class ContinueItem(
     val fileId: Long,
     val listens: Boolean,
     val progress: Double?,
+    /** The app can go on in the File: false for a Book with nothing it opens yet, as an ebook until it has a reader. */
+    val opens: Boolean,
     /** The File's type and cover version, so a card shows the cover of the File it opens, square for an audiobook. */
     val fileType: String = "",
     val coverVersion: String = "",
-)
+) {
+    /**
+     * How far through, for its card: the Read-through's progress, or for a
+     * Reference Book, which never has one underway, its place in the File.
+     * Null under half a percent, so a Book just started doesn't say "0%"
+     * beside its Download's percent.
+     */
+    val shownProgress: Double? get() = (book.progress ?: progress)?.takeIf { it >= 0.005 }
+}
 
 // Currently Reading and To Read
 
@@ -117,31 +128,41 @@ fun toReadPlace(db: Db, bookId: Long): Int? {
 
 // Home
 
-/** Home's Continue cards: the Books being read, each with the File it goes on in. */
+/**
+ * Home's Continue cards: every Book being read, each with the File it goes
+ * on in. One with nothing this version opens still has its card, for its
+ * progress (ContinueItem.opens).
+ */
 fun continueItems(db: Db): List<ContinueItem> = resumeItems(db, currentlyReading(db))
 
 /** The Recent Reference Books, each with the File it opens in. */
 fun recentReferenceItems(db: Db, limit: Int? = null): List<ContinueItem> = resumeItems(db, recentReference(db, limit))
 
-/** books with the File each goes on in, leaving out a Book with none the app can open (FileTypes.openable). */
+/**
+ * books with the File each goes on in: the main File used last among those
+ * the app opens (FileTypes.openable), or when it opens none, among the
+ * others. A Book with no main File is left out.
+ */
 fun resumeItems(db: Db, books: List<BookSummary>): List<ContinueItem> {
     val types = FileTypes.openable.sorted().joinToString(",") { "'$it'" }
     return books.mapNotNull { book ->
         db.first(
             """
-            SELECT f.id, f.file_type, f.cover_version, COALESCE(lp.percentage, p.percentage) AS percentage FROM book_files f
+            SELECT f.id, f.file_type, f.cover_version, COALESCE(lp.percentage, p.percentage) AS percentage, f.file_type IN ($types) AS opens
+            FROM book_files f
             LEFT JOIN local_positions l ON l.file_id = f.id
             LEFT JOIN local_progress lp ON lp.file_id = f.id
             LEFT JOIN reading_positions p ON p.file_id = f.id
-            WHERE f.book_id = ? AND f.file_role = 'main' AND f.file_type IN ($types)
-            ORDER BY MAX(COALESCE(l.updated_at, 0), COALESCE(p.occurred_at, 0)) DESC, f.position
+            WHERE f.book_id = ? AND f.file_role = 'main'
+            ORDER BY opens DESC, MAX(COALESCE(l.updated_at, 0), COALESCE(p.occurred_at, 0)) DESC, f.position
             LIMIT 1
             """,
             book.id,
         ) {
             ContinueItem(
                 book = book, fileId = it.long("id"), listens = FileTypes.isAudiobook(it.string("file_type")),
-                progress = it.doubleOrNull("percentage"), fileType = it.string("file_type"), coverVersion = it.stringOrNull("cover_version") ?: "",
+                progress = it.doubleOrNull("percentage"), opens = it.boolean("opens"), fileType = it.string("file_type"),
+                coverVersion = it.stringOrNull("cover_version") ?: "",
             )
         }
     }

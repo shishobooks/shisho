@@ -21,6 +21,7 @@ import com.shishobooks.shisho.R
  */
 enum class Lucide(@DrawableRes val drawable: Int) {
     ArrowDown(R.drawable.lucide_arrow_down),
+    ArrowDownToLine(R.drawable.lucide_arrow_down_to_line),
     ArrowDownUp(R.drawable.lucide_arrow_down_up),
     ArrowUp(R.drawable.lucide_arrow_up),
     ArrowUpRight(R.drawable.lucide_arrow_up_right),
@@ -32,6 +33,7 @@ enum class Lucide(@DrawableRes val drawable: Int) {
     Briefcase(R.drawable.lucide_briefcase),
     Building2(R.drawable.lucide_building_2),
     Cat(R.drawable.lucide_cat),
+    ChartColumn(R.drawable.lucide_chart_column),
     Check(R.drawable.lucide_check),
     ChevronDown(R.drawable.lucide_chevron_down),
     ChevronLeft(R.drawable.lucide_chevron_left),
@@ -41,6 +43,7 @@ enum class Lucide(@DrawableRes val drawable: Int) {
     CircleAlert(R.drawable.lucide_circle_alert),
     Clock(R.drawable.lucide_clock),
     ClockArrowUp(R.drawable.lucide_clock_arrow_up),
+    CloudUpload(R.drawable.lucide_cloud_upload),
     Coffee(R.drawable.lucide_coffee),
     Dog(R.drawable.lucide_dog),
     Download(R.drawable.lucide_download),
@@ -54,6 +57,7 @@ enum class Lucide(@DrawableRes val drawable: Int) {
     GripVertical(R.drawable.lucide_grip_vertical),
     Headphones(R.drawable.lucide_headphones),
     Heart(R.drawable.lucide_heart),
+    History(R.drawable.lucide_history),
     House(R.drawable.lucide_house),
     Languages(R.drawable.lucide_languages),
     Layers(R.drawable.lucide_layers),

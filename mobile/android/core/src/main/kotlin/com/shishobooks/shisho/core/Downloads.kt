@@ -196,6 +196,16 @@ data class BookDownloads(val bookId: Long, val files: List<File>) {
     /** Every File with a Download of any kind, for removing them all. */
     val removable: List<Long> get() = files.filter { it.state != null }.map { it.fileId }
 
+    companion object {
+        /**
+         * Whether Download can start for a Book from its menu: downloads is
+         * null for a Book with no Downloads (booksDownloads), whose
+         * fileTypes say whether it has anything to download.
+         */
+        fun canDownload(downloads: BookDownloads?, fileTypes: List<String>): Boolean =
+            downloads?.missing?.isNotEmpty() ?: fileTypes.any(FileTypes::isKnown)
+    }
+
     /** Where the Book's Downloads stand, given how far each has got and why queued Downloads wait (`DownloadManager.wait`). */
     fun phase(progress: Map<Long, Double>, wait: DownloadRules.Wait? = null): Phase {
         if (isDownloading) return Phase.Downloading(fraction(progress), wait)

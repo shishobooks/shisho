@@ -130,7 +130,7 @@ fun LazyGridScope.books(books: List<BookSummary>, layout: GridLayout, numbers: M
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun BookCell(book: BookSummary, width: Dp, seriesNumber: String?, open: () -> Unit) {
+fun BookCell(book: BookSummary, width: Dp, seriesNumber: String?, open: () -> Unit) {
     val spoken = spokenBook(book, seriesNumber)
     Column(
         Modifier.testTag("book.cell").pressable(scale = 0.96f, onClick = open).semantics { contentDescription = spoken },

@@ -401,7 +401,8 @@ class AppModel(private val context: Context) {
      */
     val downloadProgress: FeedProgress? get() = if (syncRunning) feedProgress else null
 
-    private fun show(opened: AccountSession?) {
+    /** Shows opened's tabs, on tab: the one showing, so switching accounts keeps it. */
+    private fun show(opened: AccountSession?, tab: AppTab = navigation.tab) {
         val old = session
         session = opened
         showPlayer(false)
@@ -410,14 +411,14 @@ class AppModel(private val context: Context) {
         old?.let { scope.launch { it.close() } }
         opened?.downloads?.networkChanged(downloadNetwork(network))
         opened?.start()
-        sessionChanged()
+        sessionChanged(tab)
         // It was about the sign-in screen this takes the place of.
         signInProblem = null
     }
 
-    private fun sessionChanged() {
+    private fun sessionChanged(tab: AppTab) {
         val session = session
-        navigation = TabNavigation()
+        navigation = TabNavigation(tab)
         showingAccount = false
         stopPrefetching()
         stopChecking()
@@ -454,9 +455,9 @@ class AppModel(private val context: Context) {
         navigation = navigation.push(route)
     }
 
-    /** Back from the page showing, or from another tab's first screen, to the Library. */
+    /** Back from the page showing, or from another tab's first screen, to Home. */
     fun back() {
-        navigation = if (navigation.path(navigation.tab).isEmpty()) navigation.select(AppTab.Library) else navigation.pop()
+        navigation = if (navigation.path(navigation.tab).isEmpty()) navigation.select(AppTab.Home) else navigation.pop()
     }
 
     /** Opens a Book from one of its own pages, such as a File's. */
@@ -810,7 +811,8 @@ class AppModel(private val context: Context) {
         // Signed in again, or in its place on a server set up again.
         if (endedSignIn?.id == account.id || (replaced != null && endedSignIn?.id == replaced.id)) endedSignIn = null
         addingAccount = false
-        show(opened)
+        // Signing in always lands on Home.
+        show(opened, AppTab.Home)
         // Changes that couldn't be counted are said too. Without a
         // replacement, a notice from an earlier sign-in stays until it's
         // dismissed, shown only on its own account.
@@ -1236,7 +1238,7 @@ class AppModel(private val context: Context) {
                 credentials[current.id]?.let { credential -> session = openSessionOrNull(current, credential)?.also { opened -> opened.start() } }
             }
         }
-        sessionChanged()
+        sessionChanged(AppTab.Home)
         session?.downloads?.networkChanged(downloadNetwork(network))
         log(Diagnostics.Category.App, "launched ${installation.appVersion} on ${installation.deviceName}, Android ${Build.VERSION.RELEASE}")
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
