@@ -15,6 +15,9 @@ type BookDevice struct {
 	DeviceID   string `json:"device_id"`
 	DeviceName string `json:"device_name"`
 	DeviceType string `json:"device_type" tstype:"DeviceType"`
+	// AppPlatform is a Shisho app Device's platform, once the app has
+	// reported it.
+	AppPlatform *string `json:"app_platform,omitempty" tstype:"AppPlatform"`
 	// Deliveries are the book's Files the Device gets, each with the File
 	// Type it gets it as. Empty when it gets none, and NotDeliveredReason
 	// says why.

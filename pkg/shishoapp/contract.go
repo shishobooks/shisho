@@ -19,9 +19,11 @@ import (
 const (
 	// HeaderAppProtocol carries the app's protocol on every app request,
 	// including its /api requests. HeaderAppVersion carries the app's
-	// version, which its Device records.
+	// version and HeaderAppPlatform its platform ("ios" or "android"),
+	// which its Device records.
 	HeaderAppProtocol = "X-Shisho-App-Protocol"
 	HeaderAppVersion  = "X-Shisho-App-Version"
+	HeaderAppPlatform = "X-Shisho-App-Platform"
 
 	// HeaderCapabilities lists, comma-separated, the capabilities the
 	// server offers to the protocol a request names. Every /mobile and /api

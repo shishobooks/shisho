@@ -101,6 +101,9 @@ type AppDeviceOptions struct {
 	// and back in.
 	InstallationID string
 	AppVersion     string
+	// AppPlatform is AppPlatformIOS or AppPlatformAndroid, or empty when
+	// the app doesn't say.
+	AppPlatform string
 }
 
 // CreateAppDevice adds a Shisho app Device for userID, made when an
@@ -118,6 +121,7 @@ func (s *Service) CreateAppDevice(ctx context.Context, userID int, opts AppDevic
 		DeliveryRulesMode: startingRulesMode(DeviceTypeShishoApp),
 		InstallationID:    &opts.InstallationID,
 		AppVersion:        &opts.AppVersion,
+		AppPlatform:       nilIfEmpty(opts.AppPlatform),
 		CreatedAt:         now,
 		UpdatedAt:         now,
 	}
@@ -143,6 +147,31 @@ func (s *Service) RecordAppVersion(ctx context.Context, device *Device, version 
 	}
 	device.AppVersion = &version
 	return nil
+}
+
+// RecordAppPlatform stores the platform a Shisho app Device reports, when
+// it differs from the one stored. An empty platform changes nothing.
+func (s *Service) RecordAppPlatform(ctx context.Context, device *Device, platform string) error {
+	if platform == "" || (device.AppPlatform != nil && *device.AppPlatform == platform) {
+		return nil
+	}
+	_, err := s.db.NewUpdate().
+		Model((*Device)(nil)).
+		Set("app_platform = ?", platform).
+		Where("id = ?", device.ID).
+		Exec(ctx)
+	if err != nil {
+		return errors.WithStack(err)
+	}
+	device.AppPlatform = &platform
+	return nil
+}
+
+func nilIfEmpty(value string) *string {
+	if value == "" {
+		return nil
+	}
+	return &value
 }
 
 func (s *Service) selectDevices(model any) *bun.SelectQuery {

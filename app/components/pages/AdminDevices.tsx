@@ -15,7 +15,7 @@ import { isDemoModeError, toastRequestError } from "@/libraries/api";
 import type { AdminDeviceResponse } from "@/types/generated/devices";
 import {
   CONNECTION_LABELS,
-  DEVICE_TYPE_LABELS,
+  deviceTypeLabel,
   isShishoApp,
 } from "@/utils/devices";
 import { formatDateTime } from "@/utils/format";
@@ -76,9 +76,7 @@ const AdminDevices = () => {
                   >
                     {device.name}
                   </span>
-                  <Badge variant="secondary">
-                    {DEVICE_TYPE_LABELS[device.device_type]}
-                  </Badge>
+                  <Badge variant="secondary">{deviceTypeLabel(device)}</Badge>
                 </div>
                 <p className="mt-1 text-xs text-muted-foreground md:text-sm">
                   {device.owner.username}

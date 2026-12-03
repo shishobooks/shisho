@@ -43,6 +43,7 @@ class ApiClientTest {
         val request = server.takeRequest()
         assertEquals("1", request.headers["X-Shisho-App-Protocol"])
         assertEquals("0.1.0 (1)", request.headers["X-Shisho-App-Version"])
+        assertEquals("android", request.headers["X-Shisho-App-Platform"])
         assertEquals("Bearer c", request.headers["Authorization"])
         assertEquals("one", request.headers["X-Shisho-Instance"])
         assertEquals("/mobile/changes?cursor=4&expired_through=2&limit=500", request.target)

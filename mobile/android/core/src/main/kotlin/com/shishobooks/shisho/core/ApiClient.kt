@@ -174,6 +174,8 @@ class ApiClient(
             .header("X-Shisho-App-Protocol", Installation.APP_PROTOCOL.toString())
             // For the server's access log.
             .header("X-Shisho-App-Version", installation.appVersion)
+            // For the Device list, which names the app's platform.
+            .header("X-Shisho-App-Platform", Installation.PLATFORM)
         credential?.let { request.header("Authorization", "Bearer $it") }
         val instance = synchronized(lock) { instance }
         if (instance.isNotEmpty()) request.header("X-Shisho-Instance", instance)

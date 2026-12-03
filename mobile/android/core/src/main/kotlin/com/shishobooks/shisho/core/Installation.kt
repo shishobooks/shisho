@@ -6,12 +6,30 @@ data class Installation(
     val id: String,
     /** The app's version and build, such as "0.1.0 (1)". */
     val appVersion: String,
-    /** The hardware's name for the Device list, such as "Pixel 10 Pro". */
+    /** The device's name for the Device list, such as "Galaxy S23+". */
     val deviceName: String,
 ) {
     companion object {
         /** The Device surface protocol this app speaks (ADR 0020). */
         const val APP_PROTOCOL = 1
+
+        /** The platform the Device list names the app by. */
+        const val PLATFORM = "android"
+
+        /** The longest Device name a server takes. */
+        private const val MAX_DEVICE_NAME = 100
+
+        /**
+         * The device's name as its owner sees it in Settings, such as
+         * "Galaxy S23+", or without one, its maker and model, since a model
+         * such as Samsung's "SM-S916U" says nothing without the maker.
+         */
+        fun deviceName(given: String?, manufacturer: String, model: String): String {
+            val named = given?.trim().orEmpty().ifEmpty {
+                if (model.startsWith(manufacturer, ignoreCase = true)) model else "${manufacturer.replaceFirstChar(Char::uppercase)} $model"
+            }
+            return named.take(MAX_DEVICE_NAME)
+        }
 
         /**
          * The first Shisho release whose Device surface speaks

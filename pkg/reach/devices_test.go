@@ -87,6 +87,25 @@ func TestBookDevices_LinePerDevice(t *testing.T) {
 	assert.Equal(t, NotDeliveredOutsideScope, lineFor(t, lines, elsewhere.ID).NotDeliveredReason)
 }
 
+// A Shisho app Device's line names the app's platform, as the Device list
+// does.
+func TestBookDevices_AppDeviceNamesItsPlatform(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	ctx := context.Background()
+	b := f.book(f.library("Novels"), "Novel", models.FileTypeEPUB, "", "")
+	app, err := f.svc.deviceService.CreateAppDevice(ctx, f.user.ID, devices.AppDeviceOptions{
+		Name: "Galaxy S23+", InstallationID: "install-1", AppVersion: "0.1.0 (1)", AppPlatform: devices.AppPlatformAndroid,
+	})
+	require.NoError(t, err)
+
+	lines, err := f.svc.BookDevices(ctx, f.user, f.loadBook(b))
+	require.NoError(t, err)
+	line := lineFor(t, lines, app.ID)
+	require.NotNil(t, line.AppPlatform)
+	assert.Equal(t, devices.AppPlatformAndroid, *line.AppPlatform)
+}
+
 // Files tied on the winning rule each get their own delivery.
 func TestBookDevices_TiedFilesEachDeliver(t *testing.T) {
 	t.Parallel()

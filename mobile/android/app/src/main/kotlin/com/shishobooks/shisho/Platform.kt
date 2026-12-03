@@ -113,10 +113,9 @@ class PreferenceSettings(private val preferences: SharedPreferences) : Settings 
 /** What this installation is, with an id made the first time it's asked. */
 fun installation(context: Context, settings: Settings): Installation {
     val id = settings.string("installation") ?: UUID.randomUUID().toString().also { settings.set("installation", it) }
-    val model = Build.MODEL
-    // Samsung's model is "SM-S938B", which says nothing without the maker;
-    // Google's is "Pixel 10 Pro".
-    val name = if (model.startsWith(Build.MANUFACTURER, ignoreCase = true)) model else "${Build.MANUFACTURER.replaceFirstChar(Char::uppercase)} $model"
+    // The name in Settings' About phone, which any app may read.
+    val given = android.provider.Settings.Global.getString(context.contentResolver, android.provider.Settings.Global.DEVICE_NAME)
+    val name = Installation.deviceName(given, Build.MANUFACTURER, Build.MODEL)
     return Installation(id, "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", name)
 }
 

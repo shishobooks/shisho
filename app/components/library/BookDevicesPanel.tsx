@@ -14,7 +14,7 @@ import {
   type BookDevice,
   type File,
 } from "@/types";
-import { DEVICE_TYPE_LABELS } from "@/utils/devices";
+import { deviceTypeLabel } from "@/utils/devices";
 import { fileLabel, fileTypeLabel, getFilename } from "@/utils/format";
 
 interface BookDevicesPanelProps {
@@ -144,7 +144,7 @@ const BookDevicesPanel = ({ book }: BookDevicesPanelProps) => {
                   {line.device_name}
                 </Link>
                 <span className="shrink-0 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground/70">
-                  {DEVICE_TYPE_LABELS[line.device_type]}
+                  {deviceTypeLabel(line)}
                 </span>
               </div>
               <div className="mt-1 space-y-1">

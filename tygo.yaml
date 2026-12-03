@@ -150,7 +150,7 @@ packages:
     output_path: "app/types/generated/reach.ts"
     frontmatter: |
       import { DeliveredFileType, FileType } from "@/types";
-      import { DeliveryRulesMode, DeviceType } from "@/types/generated/devices";
+      import { AppPlatform, DeliveryRulesMode, DeviceType } from "@/types/generated/devices";
     include_files:
       - types.go
   - path: "github.com/shishobooks/shisho/pkg/delivery"

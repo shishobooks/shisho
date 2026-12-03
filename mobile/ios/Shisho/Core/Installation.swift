@@ -6,6 +6,9 @@ enum Installation {
     /// The Device surface protocol this app speaks (ADR 0020).
     static let appProtocol = 1
 
+    /// The platform the Device list names the app by, on iPad too.
+    static let platform = "ios"
+
     /// The first Shisho release whose Device surface speaks `appProtocol`,
     /// named when a server is too old.
     static let minimumServerVersion = "0.10.0"

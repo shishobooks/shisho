@@ -278,6 +278,14 @@ describe("Devices", () => {
     expect(link).not.toHaveTextContent("All books");
   });
 
+  it("names a Shisho app Device's platform when the app reports it", async () => {
+    stubAPI(shishoApp({ name: "Galaxy S23+", app_platform: "android" }));
+    renderAt("/user/devices");
+
+    const link = await screen.findByRole("link", { name: /Galaxy S23\+/ });
+    expect(link).toHaveTextContent("Shisho Android app");
+  });
+
   it("says nothing of books to link when none are waiting", async () => {
     stubAPI(koreader());
     renderAt("/user/devices");
