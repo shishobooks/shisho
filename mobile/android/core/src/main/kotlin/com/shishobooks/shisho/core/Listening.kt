@@ -333,6 +333,11 @@ class PlayerSettings(private val settings: Settings) {
         get() = settings.string(SMART_REWIND_KEY) != "false"
         set(value) = settings.set(SMART_REWIND_KEY, value.toString())
 
+    /** Now Playing's bar spans the whole File rather than the chapter. */
+    var scrubsWholeBook: Boolean
+        get() = settings.string(SCRUBS_WHOLE_BOOK_KEY) == "true"
+        set(value) = settings.set(SCRUBS_WHOLE_BOOK_KEY, value.toString())
+
     /** The File's own speed on this installation; a new File starts at 1x. */
     fun rate(account: AccountData, fileId: Long): Double =
         settings.string(account.speedKey(fileId))?.toDoubleOrNull()?.takeIf { it > 0 }?.let(PlaybackSpeed::clamp) ?: 1.0
@@ -346,6 +351,7 @@ class PlayerSettings(private val settings: Settings) {
         private const val SKIP_BACK_KEY = "player.skipBack"
         private const val SKIP_FORWARD_KEY = "player.skipForward"
         private const val SMART_REWIND_KEY = "player.smartRewind"
+        private const val SCRUBS_WHOLE_BOOK_KEY = "player.scrubsWholeBook"
 
         /** A length offered, or the default for anything else. */
         fun skip(seconds: Double): Double = if (seconds in skipLengths) seconds else DEFAULT_SKIP

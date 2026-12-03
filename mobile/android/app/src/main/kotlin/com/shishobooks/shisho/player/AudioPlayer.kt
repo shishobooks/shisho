@@ -123,9 +123,18 @@ class AudioPlayer(
     var file: ListeningFile? by mutableStateOf(null)
         private set
 
-    /** Playback is wanted: playing, or about to once loaded. */
-    var isPlaying by mutableStateOf(false)
-        private set
+    private var playWanted by mutableStateOf(false)
+
+    /**
+     * Playback is wanted: playing, or about to once loaded. A shake extends
+     * the sleep timer only while it is, however it stopped.
+     */
+    var isPlaying: Boolean
+        get() = playWanted
+        private set(value) {
+            playWanted = value
+            watchForShakes()
+        }
 
     /** Waiting for the stream before it can play. */
     var isBuffering by mutableStateOf(false)
@@ -155,6 +164,9 @@ class AudioPlayer(
     /** The open File's speed, which it keeps on this device. */
     var rate by mutableDoubleStateOf(1.0)
         private set
+
+    /** The speed fileId plays at: the open File's, or the one another keeps for when it opens. */
+    fun rate(fileId: Long): Double = if (file?.fileId == fileId) rate else playback.rate(account, fileId)
 
     var sleepTimer: SleepTimer by mutableStateOf(SleepTimer.Off)
         private set
@@ -311,6 +323,9 @@ class AudioPlayer(
         exo.clearMediaItems()
         exo.addListener(listener)
         playback.session.controls = this
+        // Claimed now, so a File opened while the sitting is recovered, as a
+        // car's pick, takes the place of the last launch's.
+        val attempt = ++opening
         restoring = scope.launch {
             try {
                 val left = store.read(::openSitting)
@@ -324,7 +339,7 @@ class AudioPlayer(
             } catch (error: Exception) {
                 log("couldn't recover the last sitting: ${describe(error)}")
             }
-            settings.long(lastFileKey)?.let { load(it, autoplay = false, ++opening) }
+            settings.long(lastFileKey)?.let { load(it, autoplay = false, attempt) }
         }
     }
 
@@ -335,7 +350,7 @@ class AudioPlayer(
     val canResume: Boolean get() = file != null || settings.long(lastFileKey) != null
 
     override fun resumable(done: (MediaItem?, Long) -> Unit) {
-        scope.launch {
+        answer(done) {
             restoring?.join()
             controllerItem(done)
         }
@@ -343,10 +358,19 @@ class AudioPlayer(
 
     override fun opened(fileId: Long, done: (MediaItem?, Long) -> Unit) {
         open(fileId, autoplay = false)
-        scope.launch {
+        answer(done) {
             loading?.join()
             if (file?.fileId == fileId) controllerItem(done) else done(null, 0)
         }
+    }
+
+    /**
+     * Runs block, which answers a controller through done, and answers with
+     * nothing if the player stops first, as when another account takes
+     * over, so the controller isn't left waiting.
+     */
+    private fun answer(done: (MediaItem?, Long) -> Unit, block: suspend () -> Unit) {
+        scope.launch { block() }.invokeOnCompletion { if (it != null) done(null, 0) }
     }
 
     /** Calls done with the open File as a controller's item, and where in it in milliseconds, or with null when none is open. */
@@ -566,7 +590,6 @@ class AudioPlayer(
         exo.volume = SleepTimerRules.volume(sleepTimer)
         exo.play()
         refreshBuffering()
-        watchForShakes()
         startTicker()
         val (next, ended) = ListeningRules.play(sitting, file.fileId, now, percentage)
         sitting = next
@@ -580,7 +603,6 @@ class AudioPlayer(
         val wasPlaying = isPlaying
         isPlaying = false
         isBuffering = false
-        watchForShakes()
         noteWaiting(false, nowSeconds())
         refreshPosition()
         updateNowPlaying()
@@ -666,9 +688,9 @@ class AudioPlayer(
         if (sleepTimer is SleepTimer.Counting && isPlaying && owns) playback.shake.start(::extendSleepTimer) else playback.shake.stop()
     }
 
-    /** A shake starts the timer's length over, as long as it's counting. */
+    /** A shake starts the timer's length over, as long as it's counting and playing. */
     fun extendSleepTimer() {
-        if (sleepTimer !is SleepTimer.Counting) return
+        if (sleepTimer !is SleepTimer.Counting || !isPlaying || !owns) return
         sleepTimer = SleepTimerRules.extended(sleepTimer)
         if (owns) exo.volume = SleepTimerRules.volume(sleepTimer)
         playback.shake.confirm()
@@ -799,8 +821,6 @@ class AudioPlayer(
                 playback.session.show(null)
                 playback.session.controls = null
             }
-            // A replaced account's sign-in stops it before the session closes.
-            started = false
         }
         writes.close()
         writer.join()
@@ -981,7 +1001,6 @@ class AudioPlayer(
         if (owns) exo.pause()
         isPlaying = false
         isBuffering = false
-        watchForShakes()
         pausedAt = null
         if (sleepTimer != SleepTimer.Off) chooseSleepTimer(SleepTimer.Off)
         placeAt(file.duration)

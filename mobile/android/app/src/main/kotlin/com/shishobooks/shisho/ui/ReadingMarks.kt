@@ -113,7 +113,7 @@ fun FileProgressLine(file: BookDetail.File, listen: ListenProgress?, modifier: M
     val place = loaded?.let { PlayerPlace(it.fileId, player.position, it.duration) }
     val progress = FileProgress.shown(file.id, audiobook, file.progress, listen, place) ?: return
     // At the speed it plays at, so the time left matches the Listen card's.
-    val length = file.durationSeconds?.let { if (loaded != null) it / maxOf(player.rate, 0.1) else it }
+    val length = file.durationSeconds?.let { seconds -> player?.let { seconds / maxOf(it.rate(file.id), 0.1) } ?: seconds }
     val percent = Format.percent(progress)
     val left = ProgressLeft.of(progress, length, file.pageCount, file.wordCount)?.let { resources().progressLeft(it) }
     val spoken = if (left == null) percent else text(R.string.progress_left, percent, left)

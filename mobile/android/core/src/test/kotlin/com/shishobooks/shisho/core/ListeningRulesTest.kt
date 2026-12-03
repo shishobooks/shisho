@@ -249,12 +249,15 @@ class PlayerRulesTest {
         assertEquals(30.0, player.skipBack)
         assertEquals(30.0, player.skipForward)
         assertTrue(player.smartRewind)
+        assertFalse(player.scrubsWholeBook, "the bar spans the chapter")
         player.skipBack = 15.0
         player.skipForward = 17.0
         player.smartRewind = false
+        player.scrubsWholeBook = true
         assertEquals(15.0, PlayerSettings(settings).skipBack)
         assertEquals(30.0, PlayerSettings(settings).skipForward, "a length not offered is the default")
         assertFalse(PlayerSettings(settings).smartRewind)
+        assertTrue(PlayerSettings(settings).scrubsWholeBook)
 
         val account = AccountData(java.io.File("unused"), "a")
         assertEquals(1.0, player.rate(account, 5))

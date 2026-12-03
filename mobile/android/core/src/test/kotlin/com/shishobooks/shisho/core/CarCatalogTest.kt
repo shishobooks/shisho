@@ -205,4 +205,28 @@ class CarCatalogTest {
         assertNull(spoken("Neuromancer"), "a supplement alone isn't its Book's audiobook")
         assertNull(spoken("  "))
     }
+
+    /** A row the car was given can be asked for again, wherever it was listed. */
+    @Test
+    fun anAudiobookIsFoundByItsFile() = runTest {
+        val store = store()
+        suspend fun audiobook(fileId: Long) = store.read { CarCatalog.audiobook(it, fileId) }
+        assertEquals(
+            CarAudiobook(fileId = 21, bookId = 2, title = "Hyperion", authors = "Author 2", label = "File 21", coverVersion = "f21", progress = null),
+            audiobook(21), "never listened to, nor downloaded",
+        )
+        store.listen(21, 0.4, 1_800_000_100.0)
+        assertEquals(0.4, audiobook(21)?.progress)
+        assertEquals("File 41", audiobook(41)?.label, "a supplement")
+        assertNull(audiobook(11), "an ebook")
+        assertNull(audiobook(99), "gone")
+    }
+
+    @Test
+    fun aLibraryIsFoundByItsId() = runTest {
+        val store = store()
+        assertEquals(LibrarySummary(1, "Fiction"), store.read { CarCatalog.library(it, 1) })
+        assertNull(store.read { CarCatalog.library(it, 2) }, "no audiobooks")
+        assertNull(store.read { CarCatalog.library(it, 9) })
+    }
 }

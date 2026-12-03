@@ -354,4 +354,25 @@ class JournalStoreTest {
         })
         assertEquals("2027-01-15T08:00:00.250Z", JournalTime.string(java.time.Instant.parse("2027-01-15T08:00:00Z").epochSecond + 0.25))
     }
+
+    @Test
+    fun aListeningFileNamesItsPersons() = runTest {
+        val store = harbor()
+        store.apply(
+            CatalogFixture.page(
+                """
+                {"entries":[{"kind":"book","id":1,"library_id":1,"book":{"id":1,"library_id":1,"title":"Harbor Lights","sort_title":"Harbor Lights",
+                  "created_at":"2026-01-01T00:00:00Z","cover_version":"1-1","authors":[{"person_id":7,"name":"Ann Author","sort_name":"Author, Ann"}],
+                  "series":[],"genres":[],"tags":[],
+                  "files":[{"id":5,"file_type":"m4b","file_role":"main","size_bytes":10,"audiobook_duration_seconds":600,"chapters":[],
+                  "narrators":[{"person_id":8,"name":"Ned Narrator","sort_name":"Narrator, Ned"},{"person_id":9,"name":"Nia Voice","sort_name":"Voice, Nia"}]}]}}],
+                 "cursor":3}
+                """,
+            ),
+        )
+        val file = assertNotNull(store.read { listeningFile(it, 5) })
+        assertEquals(listOf(7L), file.authors.map { it.personId })
+        assertEquals(listOf("Ned Narrator", "Nia Voice"), file.narrators)
+        assertEquals(listOf(8L, 9L), file.narratorIds)
+    }
 }

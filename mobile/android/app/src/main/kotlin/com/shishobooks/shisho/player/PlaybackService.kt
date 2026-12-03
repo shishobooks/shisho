@@ -18,8 +18,8 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.CommandButton
-import androidx.media3.session.LibraryResult
 import androidx.media3.session.DefaultMediaNotificationProvider
+import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
 import androidx.media3.session.SessionCommand
@@ -33,6 +33,8 @@ import com.shishobooks.shisho.MainActivity
 import com.shishobooks.shisho.R
 import com.shishobooks.shisho.ShishoApp
 import com.shishobooks.shisho.core.Connection
+import com.shishobooks.shisho.core.describe
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
@@ -81,10 +83,10 @@ class PlaybackService : MediaLibraryService() {
                 .setDisplayName(resources.getQuantityString(R.plurals.back_seconds, back, back)).setSlots(CommandButton.SLOT_BACK).build(),
             CommandButton.Builder(forwardIcon(forward)).setPlayerCommand(Player.COMMAND_SEEK_FORWARD)
                 .setDisplayName(resources.getQuantityString(R.plurals.forward_seconds, forward, forward)).setSlots(CommandButton.SLOT_FORWARD).build(),
-        CommandButton.Builder(CommandButton.ICON_PREVIOUS).setSessionCommand(PREVIOUS_CHAPTER)
-            .setDisplayName(getString(R.string.previous_chapter)).setSlots(CommandButton.SLOT_OVERFLOW).build(),
-        CommandButton.Builder(CommandButton.ICON_NEXT).setSessionCommand(NEXT_CHAPTER)
-            .setDisplayName(getString(R.string.next_chapter)).setSlots(CommandButton.SLOT_OVERFLOW).build(),
+            CommandButton.Builder(CommandButton.ICON_PREVIOUS).setSessionCommand(PREVIOUS_CHAPTER)
+                .setDisplayName(getString(R.string.previous_chapter)).setSlots(CommandButton.SLOT_OVERFLOW).build(),
+            CommandButton.Builder(CommandButton.ICON_NEXT).setSessionCommand(NEXT_CHAPTER)
+                .setDisplayName(getString(R.string.next_chapter)).setSlots(CommandButton.SLOT_OVERFLOW).build(),
         )
     }
 
@@ -152,13 +154,26 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private inner class Callback : MediaLibrarySession.Callback {
-        override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult =
-            MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller)
-                .setAvailableSessionCommands(
+        /**
+         * The system, this app, and the car and assistant apps browse the
+         * account's audiobooks and control what plays. Any other app on the
+         * phone only sees what's playing, as the system's controls show it.
+         */
+        override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
+            val trusted = controller.isTrusted || controller.packageName == packageName ||
+                (controller.isPackageNameVerified && controller.packageName in CAR_APPS)
+            val result = MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller)
+            if (trusted) {
+                result.setAvailableSessionCommands(
                     MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon().add(PREVIOUS_CHAPTER).add(NEXT_CHAPTER).build(),
-                )
-                .setAvailablePlayerCommands(ChapterPlayer.COMMANDS)
-                .build()
+                ).setAvailablePlayerCommands(ChapterPlayer.COMMANDS)
+            } else {
+                log("${controller.packageName} only sees what's playing")
+                result.setAvailableSessionCommands(MediaSession.ConnectionResult.DEFAULT_UNTRUSTED_SESSION_COMMANDS)
+                    .setAvailablePlayerCommands(MediaSession.ConnectionResult.DEFAULT_UNTRUSTED_PLAYER_COMMANDS)
+            }
+            return result.build()
+        }
 
         /**
          * The system's media controls resume the last File after the app or
@@ -200,25 +215,30 @@ class PlaybackService : MediaLibraryService() {
             session: MediaLibrarySession, browser: MediaSession.ControllerInfo, parentId: String, page: Int, pageSize: Int, params: LibraryParams?,
         ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> = answer {
             val children = try {
-                car.children(parentId, browser.packageName)
+                car.children(parentId, browser.packageName, page, pageSize)
+            } catch (error: CancellationException) {
+                throw error
             } catch (error: Exception) {
-                log("Android Auto couldn't list $parentId: ${error.message}")
+                log("Android Auto couldn't list $parentId: ${describe(error)}")
                 null
             } ?: return@answer LibraryResult.ofError(SessionError.ERROR_BAD_VALUE)
-            val from = (page * pageSize).coerceIn(0, children.size)
-            LibraryResult.ofItemList(children.subList(from, (from + pageSize).coerceAtMost(children.size)), params)
+            LibraryResult.ofItemList(children, params)
         }
 
         override fun onSubscribe(
             session: MediaLibrarySession, browser: MediaSession.ControllerInfo, parentId: String, params: LibraryParams?,
         ): ListenableFuture<LibraryResult<Void>> {
-            car.subscribe(parentId)
+            car.subscribe(parentId, browser)
             return Futures.immediateFuture(LibraryResult.ofVoid())
         }
 
         override fun onUnsubscribe(session: MediaLibrarySession, browser: MediaSession.ControllerInfo, parentId: String): ListenableFuture<LibraryResult<Void>> {
-            car.unsubscribe(parentId)
+            car.unsubscribe(parentId, browser)
             return Futures.immediateFuture(LibraryResult.ofVoid())
+        }
+
+        override fun onDisconnected(session: MediaSession, controller: MediaSession.ControllerInfo) {
+            car.disconnected(controller)
         }
 
         override fun onGetItem(
@@ -226,7 +246,10 @@ class PlaybackService : MediaLibraryService() {
         ): ListenableFuture<LibraryResult<MediaItem>> = answer {
             val item = try {
                 car.item(mediaId, browser.packageName)
+            } catch (error: CancellationException) {
+                throw error
             } catch (error: Exception) {
+                log("Android Auto couldn't find $mediaId: ${describe(error)}")
                 null
             }
             item?.let { LibraryResult.ofItem(it, null) } ?: LibraryResult.ofError(SessionError.ERROR_BAD_VALUE)
@@ -245,14 +268,17 @@ class PlaybackService : MediaLibraryService() {
             val item = mediaItems.getOrNull(maxOf(0, startIndex))
             val picked = item?.mediaId ?: ""
             val query = item?.requestMetadata?.searchQuery?.trim().orEmpty()
-            CarBrowser.fileId(picked)?.let { return open(session, controller, it) }
+            car.fileId(picked)?.let { return open(session, controller, it) }
             if (picked.isNotEmpty()) return super.onSetMediaItems(session, controller, mediaItems, startIndex, startPositionMs)
             if (query.isEmpty()) return onPlaybackResumption(session, controller, false)
             val result = SettableFuture.create<MediaSession.MediaItemsWithStartPosition>()
             scope.launch {
                 val fileId = try {
                     car.spoken(query)
+                } catch (error: CancellationException) {
+                    throw error
                 } catch (error: Exception) {
+                    log("voice search for an audiobook failed: ${describe(error)}")
                     null
                 }
                 log("voice search for an audiobook ${if (fileId == null) "found none" else "found file $fileId"}")
@@ -333,7 +359,7 @@ class PlaybackService : MediaLibraryService() {
                 result.set(block())
             } catch (error: Throwable) {
                 result.setException(error)
-                if (error is kotlinx.coroutines.CancellationException) throw error
+                if (error is CancellationException) throw error
             }
         }
         return result
@@ -356,6 +382,12 @@ class PlaybackService : MediaLibraryService() {
     private companion object {
         val PREVIOUS_CHAPTER = SessionCommand("shisho.previousChapter", Bundle.EMPTY)
         val NEXT_CHAPTER = SessionCommand("shisho.nextChapter", Bundle.EMPTY)
+
+        /**
+         * Android Auto and the Google Assistant, which voice requests come
+         * from; Android Automotive's media app is part of the system.
+         */
+        val CAR_APPS = setOf("com.google.android.projection.gearhead", "com.google.android.googlequicksearchbox", "com.google.android.carassistant")
 
         /** Shown for the moment the service takes to stop with nothing to play (stopSafely). */
         const val STOPPING_NOTIFICATION = DefaultMediaNotificationProvider.DEFAULT_NOTIFICATION_ID + 1

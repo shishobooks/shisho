@@ -7,10 +7,10 @@ import android.media.MediaRouter2
 import android.os.Build
 import android.provider.Settings
 import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -28,8 +28,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -53,6 +53,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -100,8 +101,6 @@ import com.shishobooks.shisho.core.SleepTimer
 import com.shishobooks.shisho.core.SleepTimerRules
 import com.shishobooks.shisho.core.bookmarks
 import com.shishobooks.shisho.player.AudioPlayer
-import java.text.DateFormat
-import java.util.Date
 import kotlinx.coroutines.launch
 
 // The header
@@ -319,6 +318,12 @@ private fun Scrubber(
 ) {
     var dragging by remember { mutableStateOf<Double?>(null) }
     val density = LocalDensity.current
+    // A drag outlasts the values it began with, which change as it moves
+    // and as the File plays, so its handler reads the latest.
+    val latestCurrent by rememberUpdatedState(current)
+    val latestLength by rememberUpdatedState(length)
+    val latestDrag by rememberUpdatedState(onDrag)
+    val latestCommit by rememberUpdatedState(onCommit)
     BoxWithConstraints(
         modifier
             .fillMaxWidth()
@@ -337,6 +342,7 @@ private fun Scrubber(
     ) {
         val width = with(density) { maxWidth.toPx() }
         val travel = maxOf(1f, width - with(density) { THUMB.toPx() })
+        val latestTravel by rememberUpdatedState(travel)
         val shown = dragging ?: current
         val fraction = if (length > 0) (shown / length).toFloat().coerceIn(0f, 1f) else 0f
         val x = with(density) { (travel * fraction).toDp() }
@@ -346,32 +352,32 @@ private fun Scrubber(
             Modifier
                 .offset(x = x - (TARGET - THUMB) / 2)
                 .size(TARGET)
-                .pointerInput(length, travel, current) {
+                .pointerInput(Unit) {
                     var start = 0.0
                     var moved = 0f
                     detectHorizontalDragGestures(
                         onDragStart = {
-                            start = current
+                            start = latestCurrent
                             moved = 0f
                             dragging = start
-                            onDrag(start)
+                            latestDrag(start)
                         },
                         onDragEnd = {
                             val place = dragging ?: start
                             dragging = null
-                            onDrag(null)
-                            onCommit(place)
+                            latestDrag(null)
+                            latestCommit(place)
                         },
                         onDragCancel = {
                             dragging = null
-                            onDrag(null)
+                            latestDrag(null)
                         },
                     ) { change, amount ->
                         change.consume()
                         moved += amount
-                        val place = (start + moved / travel * length).coerceIn(0.0, length)
+                        val place = (start + moved / latestTravel * latestLength).coerceIn(0.0, latestLength)
                         dragging = place
-                        onDrag(place)
+                        latestDrag(place)
                     }
                 },
             Alignment.Center,
@@ -749,7 +755,7 @@ private fun BookmarkList(player: AudioPlayer, bookmarks: List<Bookmark>?, edit: 
         }
         items(bookmarks.orEmpty(), key = { it.id }) { bookmark ->
             val time = Format.clock(bookmark.seconds)
-            val made = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date((bookmark.createdAt * 1000).toLong()))
+            val made = moment(bookmark.createdAt)
             val detail = AudioChapters.index(bookmark.seconds, chapters)?.let { "${model.chapterName(it, AudioChapters.title(it, chapters))} · $made" } ?: made
             Row(Modifier.fillMaxWidth().border(1.dp, Theme.border, RoundedCornerShape(6.dp)).padding(8.dp), Arrangement.spacedBy(4.dp), Alignment.Top) {
                 Control(

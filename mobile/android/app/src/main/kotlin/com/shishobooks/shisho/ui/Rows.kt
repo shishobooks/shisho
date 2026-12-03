@@ -241,7 +241,7 @@ class LinkedText(private val color: Color, private val mutedColor: Color, privat
         builder.withLink(LinkAnnotation.Clickable(text, TextLinkStyles(SpanStyle(color))) { act() }) { append(text) }
     }
 
-        fun links(items: List<Pair<Route, String>>, open: (Route) -> Unit = this.open) = items.forEachIndexed { index, (route, name) ->
+    fun links(items: List<Pair<Route, String>>, open: (Route) -> Unit = this.open) = items.forEachIndexed { index, (route, name) ->
         if (index > 0) muted(", ")
         link(name, route, open)
     }

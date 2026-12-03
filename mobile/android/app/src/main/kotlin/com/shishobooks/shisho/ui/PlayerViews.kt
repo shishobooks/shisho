@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -50,11 +51,13 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,6 +68,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
@@ -79,6 +85,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -86,11 +93,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.shishobooks.shisho.R
 import com.shishobooks.shisho.core.AudioChapters
+import com.shishobooks.shisho.core.Bookmark
 import com.shishobooks.shisho.core.Connection
 import com.shishobooks.shisho.core.Format
 import com.shishobooks.shisho.core.ListenProgress
 import com.shishobooks.shisho.core.ListeningFile
 import com.shishobooks.shisho.core.PlaybackSpeed
+import com.shishobooks.shisho.core.PlayerPeople
 import com.shishobooks.shisho.core.ResourceKind
 import com.shishobooks.shisho.core.Route
 import com.shishobooks.shisho.core.ServerPlace
@@ -99,17 +108,8 @@ import com.shishobooks.shisho.player.PlayerProblem
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.sin
-import kotlinx.coroutines.launch
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.platform.LocalResources
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.text.style.TextDecoration
-import com.shishobooks.shisho.core.Bookmark
-import com.shishobooks.shisho.core.PlayerPeople
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 // Pieces
 
@@ -313,17 +313,27 @@ private fun NowPlaying(player: AudioPlayer, file: ListeningFile, close: () -> Un
     Box(Modifier.fillMaxSize()) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val space = maxHeight
-            val artwork = minOf(336.dp, maxWidth - 44.dp, space * (if (Theme.largeText) 0.28f else 0.38f)).coerceAtLeast(120.dp)
-            Column(
-                Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
-                    .padding(horizontal = 22.dp)
-                    .padding(bottom = 8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Column(Modifier.widthIn(max = if (Theme.tablet) 640.dp else 560.dp).fillMaxWidth()) {
+            val column = if (Theme.tablet) 640.dp else 560.dp
+            // A tablet's artwork is as wide as the column, or half the
+            // sheet's height; a phone's leaves room for the controls.
+            val artwork = if (Theme.tablet) {
+                minOf(minOf(maxWidth, column) - 44.dp, space * (if (Theme.largeText) 0.28f else 0.5f))
+            } else {
+                minOf(336.dp, maxWidth - 44.dp, space * (if (Theme.largeText) 0.28f else 0.38f))
+            }.coerceAtLeast(120.dp)
+            // When it all fits, the page fills the sheet, so the controls
+            // center in the room left and the tools sit at the bottom; it
+            // scrolls only when it doesn't, as at large text sizes.
+            Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), Alignment.TopCenter) {
+                Column(
+                    Modifier
+                        .widthIn(max = column)
+                        .fillMaxWidth()
+                        .heightIn(min = space)
+                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
+                        .padding(horizontal = 22.dp)
+                        .padding(bottom = 8.dp),
+                ) {
                     Header(player, file, close, showBookmarks = { list = PlayerListTab.Bookmarks }) { route -> model.showFromPlayer(route) }
                     player.offer?.let { offer ->
                         PlaceOfferBanner(offer, player::acceptOffer, player::dismissOffer, Modifier.padding(top = 12.dp))
@@ -336,7 +346,11 @@ private fun NowPlaying(player: AudioPlayer, file: ListeningFile, close: () -> Un
                     }
                     Titles(file) { route -> model.showFromPlayer(route) }
                     NowPlayingPosition(player, file) { list = PlayerListTab.Chapters }
-                    Transport(player, Modifier.padding(top = 12.dp))
+                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.weight(1f))
+                    Transport(player)
+                    Spacer(Modifier.height(16.dp))
+                    Spacer(Modifier.weight(1f))
                     PlayerToolbar(
                         player,
                         addBookmark = {
@@ -348,7 +362,6 @@ private fun NowPlaying(player: AudioPlayer, file: ListeningFile, close: () -> Un
                             }
                         },
                         showChapters = { list = PlayerListTab.Chapters },
-                        modifier = Modifier.padding(top = 16.dp),
                     )
                 }
             }
@@ -551,7 +564,7 @@ fun ListenCard(progress: ListenProgress, modifier: Modifier = Modifier, enabled:
     val isThisFile = player?.file?.fileId == progress.fileId
     val playing = isThisFile && player?.showsPlaying == true
     val seconds = if (isThisFile) player.position else progress.seconds
-    val rate = if (isThisFile) player.rate else 1.0
+    val rate = player?.rate(progress.fileId) ?: 1.0
     val fraction = if (progress.duration > 0) (seconds / progress.duration).coerceIn(0.0, 1.0) else 0.0
     val finished = progress.duration > 0 && seconds >= progress.duration - 1
     val title = text(

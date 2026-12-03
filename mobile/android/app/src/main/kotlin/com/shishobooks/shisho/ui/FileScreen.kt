@@ -279,4 +279,5 @@ private fun day(date: String): String = try {
     date
 }
 
-private fun moment(seconds: Double): String = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date((seconds * 1000).toLong()))
+/** A moment as the File page and Bookmarks show it: the date, and the time to the minute. */
+internal fun moment(seconds: Double): String = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date((seconds * 1000).toLong()))

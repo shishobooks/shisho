@@ -12,6 +12,7 @@ import com.shishobooks.shisho.core.CoverKey
 import com.shishobooks.shisho.core.CoverOwner
 import java.io.FileNotFoundException
 import kotlin.concurrent.thread
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -26,16 +27,24 @@ class CarCovers : ContentProvider() {
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
         val (accountId, fileId, version) = parse(uri) ?: throw FileNotFoundException(uri.toString())
         val app = context?.applicationContext as? ShishoApp ?: throw FileNotFoundException(uri.toString())
-        val session = app.model.session?.takeIf { it.account.id == accountId } ?: throw FileNotFoundException(uri.toString())
-        // Called off the main thread; a cover not kept yet is fetched.
-        val bytes = runBlocking {
-            withTimeoutOrNull(FETCH_WAIT_MS) {
-                runCatching { session.covers.files.bytes(CoverKey(CoverOwner.File(fileId), version), CoverFiles.sizeFor(SIZE)) }.getOrNull()
-            }
-        } ?: throw FileNotFoundException(uri.toString())
+        // Asked before the app's media service started, as after the
+        // process was ended, it serves nothing until the car connects.
+        val session = app.madeModel?.session?.takeIf { it.account.id == accountId } ?: throw FileNotFoundException(uri.toString())
+        // A cover not kept yet is fetched, which can take a while on a
+        // car's connection, so the car waits on the pipe, not on this
+        // call's thread, which its other calls need.
         val (read, write) = ParcelFileDescriptor.createPipe()
         thread(name = "car cover") {
-            ParcelFileDescriptor.AutoCloseOutputStream(write).use { output -> runCatching { output.write(bytes) } }
+            val bytes = runBlocking {
+                try {
+                    withTimeoutOrNull(FETCH_WAIT_MS) { session.covers.files.bytes(CoverKey(CoverOwner.File(fileId), version), CoverFiles.sizeFor(SIZE)) }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    null
+                }
+            }
+            ParcelFileDescriptor.AutoCloseOutputStream(write).use { output -> if (bytes != null) runCatching { output.write(bytes) } }
         }
         return read
     }

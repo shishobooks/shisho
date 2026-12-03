@@ -159,6 +159,22 @@ object CarCatalog {
         return audiobooks(db, only.id, sort(only.id)).map(CarRow::Audiobook)
     }
 
+    /** The audiobook File fileId, supplements too, as its rows list it; null for one that isn't an audiobook here. */
+    fun audiobook(db: Db, fileId: Long): CarAudiobook? = db.first(
+        """
+        SELECT f.id AS file_id, f.book_id, f.cover_version, f.display_name, f.file_role, b.title, b.authors,
+            (SELECT COUNT(*) FROM book_files g
+             WHERE g.book_id = f.book_id AND g.file_type = 'm4b' AND g.file_role != 'supplement') AS audiobooks,
+            ${progressSql("f.id")}
+        FROM book_files f JOIN books b ON b.id = f.book_id
+        WHERE f.id = ? AND f.file_type = 'm4b'
+        """,
+        fileId,
+    ) { audiobook(it, it.string("title"), it.string("authors"), it.doubleOrNull("progress")) }
+
+    /** The Library libraryId, when it has an audiobook. */
+    fun library(db: Db, libraryId: Long): LibrarySummary? = audiobookLibraries(db).firstOrNull { it.id == libraryId }
+
     /**
      * The audiobook a spoken title names, as "play Hyperion" by voice in the
      * car: the first Book search finds with an audiobook, and of its

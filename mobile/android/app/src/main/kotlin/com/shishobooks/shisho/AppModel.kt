@@ -47,8 +47,8 @@ import com.shishobooks.shisho.core.dismissJournalNotes
 import com.shishobooks.shisho.core.downloadingFirstCopy
 import com.shishobooks.shisho.core.nowSeconds
 import com.shishobooks.shisho.core.pendingCount
-import com.shishobooks.shisho.core.sendableCount
 import com.shishobooks.shisho.core.reconcileAccess
+import com.shishobooks.shisho.core.sendableCount
 import com.shishobooks.shisho.core.titles
 import com.shishobooks.shisho.player.Playback
 import com.shishobooks.shisho.player.PlaybackService
@@ -60,6 +60,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -125,7 +128,8 @@ class AppModel(private val context: Context) {
     // Listening and Downloads
 
     /** The app's one player, which the account showing plays through. */
-    val playback = Playback(context, PlayerSettings(settings))
+    private val playerSettings = PlayerSettings(settings)
+    val playback = Playback(context, playerSettings)
 
     /** The Download settings, for every account on this device. */
     val downloadSettings = DownloadSettings(settings)
@@ -142,12 +146,12 @@ class AppModel(private val context: Context) {
     fun chapterName(index: Int, title: String?): String = shared.chapterName(index, title)
 
     /** Now Playing's bar spans the whole book instead of the chapter; tapping the time left switches it. */
-    var scrubsWholeBook by mutableStateOf(settings.string(SCRUBS_WHOLE_BOOK_KEY) == "true")
+    var scrubsWholeBook by mutableStateOf(playerSettings.scrubsWholeBook)
         private set
 
     fun toggleScrubsWholeBook() {
         scrubsWholeBook = !scrubsWholeBook
-        settings.set(SCRUBS_WHOLE_BOOK_KEY, scrubsWholeBook.toString())
+        playerSettings.scrubsWholeBook = scrubsWholeBook
     }
 
     /** Now Playing is open over the tabs. */
@@ -271,6 +275,15 @@ class AppModel(private val context: Context) {
     var session: AccountSession? by mutableStateOf(null)
         private set
 
+    private val currentSession = MutableStateFlow<AccountSession?>(null)
+
+    /**
+     * The account showing, for what follows it outside the screens, such as
+     * Android Auto's lists: Compose state changes aren't sent until a screen
+     * has shown, and a car can start the app without one.
+     */
+    val sessions: StateFlow<AccountSession?> = currentSession.asStateFlow()
+
     var syncStatus: SyncStatus by mutableStateOf(SyncStatus.Idle)
         private set
 
@@ -351,6 +364,7 @@ class AppModel(private val context: Context) {
     private fun show(opened: AccountSession?) {
         val old = session
         session = opened
+        currentSession.value = opened
         showPlayer(false)
         // Its screens are gone and its sync stopped, so nothing reads it. Its
         // player lets go of ExoPlayer first, keeping what was listened.
@@ -728,8 +742,8 @@ class AppModel(private val context: Context) {
         }
         // The replaced account's data goes once this one is saved, and its
         // unsent changes with it; the user is told how many. If it's still
-        // open, what its player holds is recorded, and its sync stopped,
-        // before they're counted.
+        // open, nothing of it is stopped yet, since this sign-in can still
+        // fail and leave it showing.
         val removedChanges = replaced?.let { unsentChanges(it) } ?: 0
         if (canceled()) throw closeAndGiveUp(SignInProblem.Canceled())
         // From here on nothing waits, so the credential, the account, and
@@ -771,8 +785,6 @@ class AppModel(private val context: Context) {
     private suspend fun unsentChanges(account: Account): Int? = try {
         val open = session?.takeIf { it.account.id == account.id }
         if (open != null) {
-            syncs.stop()
-            open.player.stop()
             open.store.read(::pendingCount)
         } else {
             val catalog = accounts.data(account.id).catalog
@@ -1136,8 +1148,6 @@ class AppModel(private val context: Context) {
 
     private companion object {
         const val PREFETCH_COVERS = "prefetchCovers"
-        const val SCRUBS_WHOLE_BOOK_KEY = "player.scrubsWholeBook"
-
         /** A cover's width in a tablet's grid, the widest the grid shows. */
         const val GRID_COVER_DP = 140
 

@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import androidx.annotation.OptIn
-import androidx.compose.runtime.snapshotFlow
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.util.UnstableApi
@@ -48,17 +47,26 @@ class CarBrowser(private val context: Context, private val model: AppModel) {
         folder(LIBRARY, context.getString(R.string.library)),
     )
 
-    /** What's under parentId, for the car whose package is browser, or null for something that isn't there. */
-    suspend fun children(parentId: String, browser: String): List<MediaItem>? {
-        if (parentId == ROOT) return tabs
+    /**
+     * A page of what's under parentId, for the car whose package is browser,
+     * or null for something that isn't there. Only the page's covers are let
+     * in to the car.
+     */
+    suspend fun children(parentId: String, browser: String, page: Int, pageSize: Int): List<MediaItem>? {
+        if (parentId == ROOT) return tabs.page(page, pageSize)
         val session = model.session ?: return emptyList()
         val rows = session.store.read { db -> rows(db, parentId, session) } ?: return null
-        return rows.map { row ->
+        return rows.page(page, pageSize).map { row ->
             when (row) {
                 is CarRow.Audiobook -> audiobook(row.audiobook, session, browser)
                 is CarRow.Library -> library(row.library)
             }
         }
+    }
+
+    private fun <T> List<T>.page(page: Int, pageSize: Int): List<T> {
+        val from = (page.toLong() * pageSize).coerceIn(0, size.toLong()).toInt()
+        return subList(from, (from.toLong() + pageSize).coerceAtMost(size.toLong()).toInt())
     }
 
     /** The rows listed under parentId, or null for something that isn't there. */
@@ -72,20 +80,39 @@ class CarBrowser(private val context: Context, private val model: AppModel) {
         else -> null
     }
 
-    /** The lists a car shows, and how many cars show each, which are the ones followed. */
-    private val subscribed = MutableStateFlow<Map<String, Int>>(emptyMap())
+    /** The lists cars show, and the cars showing each, which are the ones followed. */
+    private val subscribed = MutableStateFlow<Map<String, Set<Any>>>(emptyMap())
 
-    fun subscribe(parentId: String) = subscribed.update { it + (parentId to (it[parentId] ?: 0) + 1) }
+    fun subscribe(parentId: String, car: Any) = subscribed.update { it + (parentId to it[parentId].orEmpty() + car) }
 
-    fun unsubscribe(parentId: String) = subscribed.update { lists ->
-        val left = (lists[parentId] ?: 0) - 1
-        if (left > 0) lists + (parentId to left) else lists - parentId
+    fun unsubscribe(parentId: String, car: Any) = subscribed.update { lists ->
+        val left = lists[parentId].orEmpty() - car
+        if (left.isNotEmpty()) lists + (parentId to left) else lists - parentId
     }
 
-    /** The File a spoken title names, as "play Hyperion" by voice, or null for none. */
+    /** A car went, as when the phone is unplugged from it, which Media3 doesn't unsubscribe it for. */
+    fun disconnected(car: Any) = subscribed.update { lists ->
+        lists.mapValues { it.value - car }.filterValues { it.isNotEmpty() }
+    }
+
+    /**
+     * The File a spoken title names, as "play Hyperion" by voice, or null
+     * for none, or when another account took over while it was looked for.
+     */
     suspend fun spoken(query: String): Long? {
         val session = model.session ?: return null
-        return session.store.read { CarCatalog.spoken(it, query) }?.fileId
+        val fileId = session.store.read { CarCatalog.spoken(it, query) }?.fileId
+        return fileId?.takeIf { model.session === session }
+    }
+
+    /**
+     * The File a car's item is, or null for anything else, or for a File of
+     * an account other than the one signed in: the car may still show an
+     * earlier account's list, whose File ids mean other Files here.
+     */
+    fun fileId(mediaId: String): Long? {
+        val (accountId, fileId) = mediaId.takeIf { it.startsWith(FILE_PREFIX) }?.removePrefix(FILE_PREFIX)?.split("/")?.takeIf { it.size == 2 } ?: return null
+        return fileId.toLongOrNull()?.takeIf { accountId == model.session?.account?.id }
     }
 
     /** What the car says with no account signed in. */
@@ -95,10 +122,12 @@ class CarBrowser(private val context: Context, private val model: AppModel) {
     suspend fun item(mediaId: String, browser: String): MediaItem? {
         if (mediaId == ROOT) return root()
         tabs.firstOrNull { it.mediaId == mediaId }?.let { return it }
-        val fileId = fileId(mediaId) ?: return null
         val session = model.session ?: return null
-        val listed = session.store.read { db -> CarCatalog.downloadedAudiobooks(db) + CarCatalog.continueListening(db, RECENT_LIMIT, session.account.deviceId) }
-        return listed.firstOrNull { it.fileId == fileId }?.let { audiobook(it, session, browser) }
+        mediaId.takeIf { it.startsWith(LIBRARY_PREFIX) }?.removePrefix(LIBRARY_PREFIX)?.toLongOrNull()?.let { id ->
+            return session.store.read { CarCatalog.library(it, id) }?.let(::library)
+        }
+        val fileId = fileId(mediaId) ?: return null
+        return session.store.read { CarCatalog.audiobook(it, fileId) }?.let { audiobook(it, session, browser) }
     }
 
     /**
@@ -108,7 +137,7 @@ class CarBrowser(private val context: Context, private val model: AppModel) {
      */
     fun watch(scope: CoroutineScope, changed: (parentId: String) -> Unit) {
         scope.launch {
-            snapshotFlow { model.session }.distinctUntilChanged().collectLatest { session ->
+            model.sessions.collectLatest { session ->
                 (listOf(ROOT) + subscribed.value.keys).distinct().forEach(changed)
                 if (session == null) return@collectLatest
                 subscribed.map { it.keys }.distinctUntilChanged().collectLatest { lists ->
@@ -158,7 +187,7 @@ class CarBrowser(private val context: Context, private val model: AppModel) {
             context.grantUriPermission(browser, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             metadata.setArtworkUri(uri)
         }
-        return MediaItem.Builder().setMediaId("$FILE_PREFIX${book.fileId}").setMediaMetadata(metadata.build()).build()
+        return MediaItem.Builder().setMediaId("$FILE_PREFIX${session.account.id}/${book.fileId}").setMediaMetadata(metadata.build()).build()
     }
 
     companion object {
@@ -171,8 +200,5 @@ class CarBrowser(private val context: Context, private val model: AppModel) {
 
         /** The most audiobooks Recent lists, as CarPlay's does. */
         private const val RECENT_LIMIT = 100
-
-        /** The File a playable item is, or null for anything else. */
-        fun fileId(mediaId: String): Long? = mediaId.takeIf { it.startsWith(FILE_PREFIX) }?.removePrefix(FILE_PREFIX)?.toLongOrNull()
     }
 }
