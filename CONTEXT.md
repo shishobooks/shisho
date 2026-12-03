@@ -119,8 +119,12 @@ Delivering a **File** as a File Type other than its own, done at delivery time a
 _Avoid_: transcoding, export
 
 **Input Conversion**:
-A plugin turning a file into a new **File** of another File Type during a **Scan**. Unlike a **Conversion**, its result is stored in the library.
+A plugin turning a file into a new **File** during a **Scan**, of another File Type or the same one. Unlike a **Conversion**, its result is stored in the library, beside the file it came from.
 _Avoid_: conversion (alone)
+
+**DRM-protected file**:
+A file whose content a store or lender encrypted so that only apps it authorizes can open it. Shisho never imports one as a **File**, whatever its File Type, and never removes its DRM.
+_Avoid_: locked file, encrypted file (a PDF protected only by a standard password is not DRM-protected)
 
 ### Workflows
 
