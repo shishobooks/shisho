@@ -127,6 +127,43 @@ class ReadingLayerScopeTest {
     }
 
     @Test
+    fun aPageTakingOffAMovesAnchorLeavesWhatRebuildingEverythingWould() = runTest {
+        val store = store()
+        // To Read is 1, 2, 3. Book 1 moves after 3, then 3 starts, which
+        // takes it off To Read here: 2, 1.
+        store.record(ReadingChange.MoveToRead(1, 3), now)
+        store.record(ReadingChange.Start(3), now)
+        store.assertWhole("the changes")
+        // The server takes 3 off To Read, so the move has no anchor.
+        store.page(userBook(3))
+        store.assertWhole("the anchor leaving To Read")
+    }
+
+    @Test
+    fun aFileMovedToAnotherBookLeavesWhatRebuildingEverythingWould() = runTest {
+        fun book(id: Int, files: List<Int>): String {
+            val list = files.joinToString(",") { """{"id":$it,"file_type":"m4b","file_role":"main","size_bytes":10,"audiobook_duration_seconds":600}""" }
+            return """
+                {"kind":"book","id":$id,"library_id":1,"book":{"id":$id,"library_id":1,"title":"Book $id","sort_title":"Book $id",
+                 "created_at":"2026-01-01T00:00:00Z","cover_version":"","files":[$list]}}
+            """
+        }
+        val store = store()
+        store.page(book(11, listOf(110, 111)))
+        // Listened to offline in Book 11's second File, which starts it.
+        val (sitting, _) = ListeningRules.play(null, 111, now, 0.0)
+        store.recordPosition(111, 12.0, 0.02, now + 12, false, sitting)
+        store.assertWhole("the place")
+        // On the web the File moves to Book 12; each Book comes on a page of
+        // its own.
+        store.page(book(11, listOf(110)))
+        store.assertWhole("the File leaving its Book")
+        store.page(book(12, listOf(120, 111)))
+        store.assertWhole("the File reaching another Book")
+        assertEquals(listOf(12L), store.read { db -> db.longs("SELECT book_id FROM read_throughs WHERE id < 0") }, "the place starts the Book its File is in now")
+    }
+
+    @Test
     fun eachPageLeavesWhatRebuildingEverythingWould() = runTest {
         val store = store()
         store.assertWhole("the first page")

@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -214,6 +215,13 @@ fun ReadingHistoryScreen() {
     val scope = rememberCoroutineScope()
     val entries by observed("entries") { readHistory(it) }
     var deleting by remember { mutableStateOf<HistoryEntry?>(null) }
+    // The feed can replace a Read-through made here with the server's while
+    // its confirmation is open, which would then delete nothing: it closes,
+    // and the row is there under its new id to delete again.
+    LaunchedEffect(entries) {
+        val shown = entries ?: return@LaunchedEffect
+        if (deleting?.let { entry -> shown.none { it.id == entry.id } } == true) deleting = null
+    }
     PushedPage(text(R.string.reading_history)) {
         val shown = entries ?: return@PushedPage
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp), horizontalAlignment = Alignment.CenterHorizontally) {

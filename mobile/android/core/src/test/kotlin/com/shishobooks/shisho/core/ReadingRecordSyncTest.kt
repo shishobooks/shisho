@@ -279,6 +279,111 @@ class ReadingRecordSyncTest {
     }
 
     @Test
+    fun theOnlyReadThroughTheFeedBringsIsDeletedOnlyOnTheDeletedOnesDays() = runTest {
+        setUp()
+        listen()
+        store.record(ReadingChange.DeleteReadThrough(history().first().id), now + 30)
+        sync()
+        bring(listOf(readThrough(11, today, "2027-03-02", "finished")))
+        caughtUp()
+        assertEquals(listOf(11L), history().map { it.id }, "it ended on another day, so it may not be the one deleted")
+        assertEquals(emptyList(), journalTypes())
+    }
+
+    @Test
+    fun aWebFinishBeforeTheListenIsTakenInIsntDeleted() = runTest {
+        setUp()
+        // The web marks the Book read before the phone syncs, so the server
+        // takes the places in without making a Read-through of them.
+        listen()
+        store.record(ReadingChange.DeleteReadThrough(history().first().id), now + 30)
+        sync()
+        bring(listOf(readThrough(30, null, today, "finished")))
+        caughtUp()
+        assertEquals(listOf(30L), history().map { it.id }, "the web's finish stays")
+        assertEquals(emptyList(), journalTypes())
+        assertEquals(0, count("pending_read_through_deletes"))
+    }
+
+    @Test
+    fun aWebStartTheFeedBroughtBeforeTheListenIsTakenInIsntDeleted() = runTest {
+        setUp()
+        // The web starts the Book the same day; the sync pulls it before it
+        // sends the places, which carry on the web's Read-through.
+        listen(finish = false)
+        store.record(ReadingChange.DeleteReadThrough(history().first().id), now + 30)
+        bring(listOf(readThrough(30, today, outcome = "underway")))
+        sync()
+        caughtUp()
+        assertEquals(listOf(30L), history().map { it.id }, "the web's start stays")
+        assertEquals(emptyList(), journalTypes())
+    }
+
+    @Test
+    fun aWebStartAfterTheListenIsTakenInLeavesTheListenToDelete() = runTest {
+        setUp()
+        listen()
+        store.record(ReadingChange.DeleteReadThrough(history().first().id), now + 30)
+        sync()
+        // The web starts the Book again the same day once the places made
+        // their Read-through.
+        bring(listOf(readThrough(11, today, today, "finished"), readThrough(30, today, outcome = "underway")))
+        caughtUp()
+        assertEquals(listOf(30L), history().map { it.id })
+        assertEquals(listOf<Long?>(11), deletes().map { it.readThroughId })
+    }
+
+    // A Read-through a status choice not sent yet made, which reading carried on
+
+    @Test
+    fun deletingAPassAnUnsentStartBeganAndListeningFinishedStaysDeleted() = runTest {
+        setUp()
+        store.record(ReadingChange.Start(1), now)
+        listen(start = now + 5)
+        val entry = history().first()
+        assertEquals("finished", entry.outcome)
+        store.record(ReadingChange.DeleteReadThrough(entry.id), now + 60)
+        assertTrue(history().isEmpty(), "its places don't start it again")
+        assertNull(status(1))
+        assertEquals(
+            listOf("read_through_start", "reading_position", "reading_position", "read_through_delete"), journalTypes(),
+            "the start goes, so the server makes the pass the delete then names",
+        )
+
+        val sent = sync()
+        assertEquals(listOf("read_through_start", "reading_position", "reading_position"), sent.map { it.type })
+        bring(listOf(readThrough(11, today, today, "finished")))
+        caughtUp()
+        assertTrue(history().isEmpty())
+        assertEquals(listOf<Long?>(11), deletes().map { it.readThroughId })
+    }
+
+    @Test
+    fun deletingAnUnsentMarkAsReadListenedToAfterStaysDeleted() = runTest {
+        setUp()
+        store.record(ReadingChange.Finish(1), now)
+        listen(start = now + 5)
+        store.record(ReadingChange.DeleteReadThrough(history().first().id), now + 60)
+        assertTrue(history().isEmpty(), "its places don't start a pass of their own")
+        assertEquals(listOf("read_through_finish", "reading_position", "reading_position", "read_through_delete"), journalTypes())
+
+        sync()
+        bring(listOf(readThrough(9, null, today, "finished")))
+        caughtUp()
+        assertTrue(history().isEmpty())
+        assertEquals(listOf<Long?>(9), deletes().map { it.readThroughId })
+    }
+
+    @Test
+    fun deletingAnUnsentStartsPassBeforeListeningStillDropsIt() = runTest {
+        setUp()
+        store.record(ReadingChange.Start(1), now)
+        store.record(ReadingChange.DeleteReadThrough(history().first().id), now + 1)
+        assertTrue(history().isEmpty())
+        assertEquals(emptyList(), journalTypes(), "never sent, so nothing to delete")
+    }
+
+    @Test
     fun readingAgainAfterDeletingAListenUnderwayIsAReadThroughOfItsOwn() = runTest {
         setUp()
         listen(finish = false)

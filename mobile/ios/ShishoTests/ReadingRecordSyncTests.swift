@@ -354,6 +354,124 @@ final class ReadingRecordSyncTests: XCTestCase {
         XCTAssertEqual(try journalTypes(), [])
     }
 
+    func testTheOnlyReadThroughTheFeedBringsIsDeletedOnlyOnTheDeletedOnesDays() throws {
+        try listen()
+        let entry = try XCTUnwrap(history().first)
+        try store.record(.deleteReadThrough(id: entry.id), at: now.addingTimeInterval(30))
+        try sync()
+        try bring(readThrough(11, begin: today, end: "2027-03-02", outcome: "finished"))
+        try caughtUp()
+        XCTAssertEqual(try history().map(\.id), [11], "it ended on another day, so it may not be the one deleted")
+        XCTAssertEqual(try journalTypes(), [])
+    }
+
+    func testAWebFinishBeforeTheListenIsTakenInIsntDeleted() throws {
+        // The web marks the Book read before the phone syncs, so the
+        // server takes the places in without making a Read-through of them.
+        try listen()
+        let entry = try XCTUnwrap(history().first)
+        try store.record(.deleteReadThrough(id: entry.id), at: now.addingTimeInterval(30))
+        try sync()
+        try bring(readThrough(30, begin: nil, end: today, outcome: "finished"))
+        try caughtUp()
+        XCTAssertEqual(try history().map(\.id), [30], "the web's finish stays")
+        XCTAssertEqual(try journalTypes(), [])
+        XCTAssertEqual(try store.pool.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM pending_read_through_deletes") }, 0)
+    }
+
+    func testAWebStartTheFeedBroughtBeforeTheListenIsTakenInIsntDeleted() throws {
+        // The web starts the Book the same day; the sync pulls it before it
+        // sends the places, which carry on the web's Read-through.
+        try listen(finish: false)
+        let entry = try XCTUnwrap(history().first)
+        try store.record(.deleteReadThrough(id: entry.id), at: now.addingTimeInterval(30))
+        try bring(readThrough(30, begin: today, outcome: "underway"))
+        try sync()
+        try caughtUp()
+        XCTAssertEqual(try history().map(\.id), [30], "the web's start stays")
+        XCTAssertEqual(try journalTypes(), [])
+    }
+
+    func testAWebStartAfterTheListenIsTakenInLeavesTheListenToDelete() throws {
+        try listen()
+        let entry = try XCTUnwrap(history().first)
+        try store.record(.deleteReadThrough(id: entry.id), at: now.addingTimeInterval(30))
+        try sync()
+        // The web starts the Book again the same day once the places made
+        // their Read-through.
+        try bring(readThrough(11, begin: today, end: today, outcome: "finished") + "," + readThrough(30, begin: today, outcome: "underway"))
+        try caughtUp()
+        XCTAssertEqual(try history().map(\.id), [30])
+        XCTAssertEqual(try deletes().map(\.readThroughId), [11])
+    }
+
+    // MARK: - A Read-through a status choice not sent yet made, which reading carried on
+
+    func testDeletingAPassAnUnsentStartBeganAndListeningFinishedStaysDeleted() throws {
+        try store.record(.start(book: 1), at: now)
+        try listen(from: now.addingTimeInterval(5))
+        let entry = try XCTUnwrap(history().first)
+        XCTAssertEqual(entry.outcome, "finished")
+        try store.record(.deleteReadThrough(id: entry.id), at: now.addingTimeInterval(60))
+        XCTAssertTrue(try history().isEmpty, "its places don't start it again")
+        XCTAssertNil(try status(1))
+        XCTAssertEqual(try journalTypes(), ["read_through_start", "reading_position", "reading_position", "read_through_delete"],
+                       "the start goes, so the server makes the pass the delete then names")
+
+        let sent = try sync()
+        XCTAssertEqual(sent.map(\.type), ["read_through_start", "reading_position", "reading_position"])
+        try bring(readThrough(11, begin: today, end: today, outcome: "finished"))
+        try caughtUp()
+        XCTAssertTrue(try history().isEmpty)
+        XCTAssertEqual(try deletes().map(\.readThroughId), [11])
+    }
+
+    func testDeletingAnUnsentMarkAsReadListenedToAfterStaysDeleted() throws {
+        try store.record(.finish(book: 1), at: now)
+        try listen(from: now.addingTimeInterval(5))
+        let entry = try XCTUnwrap(history().first)
+        try store.record(.deleteReadThrough(id: entry.id), at: now.addingTimeInterval(60))
+        XCTAssertTrue(try history().isEmpty, "its places don't start a pass of their own")
+        XCTAssertEqual(try journalTypes(), ["read_through_finish", "reading_position", "reading_position", "read_through_delete"])
+
+        try sync()
+        try bring(readThrough(9, begin: nil, end: today, outcome: "finished"))
+        try caughtUp()
+        XCTAssertTrue(try history().isEmpty)
+        XCTAssertEqual(try deletes().map(\.readThroughId), [9])
+    }
+
+    func testDeletingAnUnsentStartsPassBeforeListeningStillDropsIt() throws {
+        try store.record(.start(book: 1), at: now)
+        let entry = try XCTUnwrap(history().first)
+        try store.record(.deleteReadThrough(id: entry.id), at: now.addingTimeInterval(1))
+        XCTAssertTrue(try history().isEmpty)
+        XCTAssertEqual(try journalTypes(), [], "never sent, so nothing to delete")
+    }
+
+    // MARK: - Upgrading
+
+    /// A Start sent before the update whose answer never came may have made
+    /// its Read-through on the server, so deleting it waits for the feed.
+    func testAnUpdateTreatsTheJournalAsSent() throws {
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".sqlite").path
+        let queue = try DatabaseQueue(path: path)
+        try CatalogStore.migrator.migrate(queue, upTo: "v3")
+        try queue.write { db in
+            try db.execute(sql: """
+                INSERT INTO journal (event_id, type, at, payload, book_id) VALUES ('sent-before', 'read_through_start', ?, ?, 1)
+                """, arguments: [now.timeIntervalSince1970, Data("{\"book_id\":1,\"day\":\"\(today)\"}".utf8)])
+        }
+        try queue.close()
+
+        store = try CatalogStore(path: path)
+        try store.pool.write { try CatalogStore.rebuildLayer($0) }
+        let entry = try XCTUnwrap(history().first)
+        try store.record(.deleteReadThrough(id: entry.id), at: now)
+        XCTAssertTrue(try history().isEmpty)
+        XCTAssertEqual(try journalTypes(), ["read_through_start", "read_through_delete"])
+    }
+
     func testReadingAgainAfterDeletingAListenUnderwayIsAReadThroughOfItsOwn() throws {
         try listen(finish: false)
         let entry = try XCTUnwrap(history().first)

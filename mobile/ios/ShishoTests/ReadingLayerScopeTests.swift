@@ -144,6 +144,44 @@ final class ReadingLayerScopeTests: XCTestCase {
                        "the delete hides it")
     }
 
+    func testAPageTakingOffAMovesAnchorLeavesWhatRebuildingEverythingWould() throws {
+        // To Read is 1, 2, 3. Book 1 moves after 3, then 3 starts, which
+        // takes it off To Read here: 2, 1.
+        try store.record(.moveToRead(book: 1, after: 3), at: now)
+        try store.record(.start(book: 3), at: now)
+        try assertWhole("the changes")
+        // The server takes 3 off To Read, so the move has no anchor.
+        try page(userBook(3))
+        try assertWhole("the anchor leaving To Read")
+    }
+
+    func testAFileMovedToAnotherBookLeavesWhatRebuildingEverythingWould() throws {
+        func book(_ id: Int, files: [Int]) -> String {
+            let files = files.map { file in
+                """
+                {"id":\(file),"file_type":"m4b","file_role":"main","size_bytes":10,"audiobook_duration_seconds":600}
+                """
+            }.joined(separator: ",")
+            return """
+            {"kind":"book","id":\(id),"library_id":1,"book":{"id":\(id),"library_id":1,"title":"Book \(id)","sort_title":"Book \(id)",
+             "created_at":"2026-01-01T00:00:00Z","cover_version":"","files":[\(files)]}}
+            """
+        }
+        try page(book(11, files: [110, 111]))
+        // Listened to offline in Book 11's second File, which starts it.
+        let (sitting, _) = ListeningRules.play(nil, fileID: 111, at: now, percentage: 0)
+        try store.recordPosition(fileID: 111, seconds: 12, percentage: 0.02, at: now.addingTimeInterval(12), atEnd: false, sitting: sitting)
+        try assertWhole("the place")
+        // On the web the File moves to Book 12; each Book comes on a page of
+        // its own.
+        try page(book(11, files: [110]))
+        try assertWhole("the File leaving its Book")
+        try page(book(12, files: [120, 111]))
+        try assertWhole("the File reaching another Book")
+        XCTAssertEqual(try store.pool.read { try Int.fetchAll($0, sql: "SELECT book_id FROM read_throughs WHERE id < 0") }, [12],
+                       "the place starts the Book its File is in now")
+    }
+
     func testEachPageLeavesWhatRebuildingEverythingWould() throws {
         try assertWhole("the first page")
 

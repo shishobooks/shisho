@@ -73,9 +73,11 @@ struct LayerScope: Equatable, Sendable {
 }
 
 /// A scope widened to what rebuilding it depends on. To Read's order spans
-/// Books, as a move names the Book it follows, so a rebuild of a Book on To
-/// Read, or added to it, takes in every Book on To Read or added to it. A
-/// List takes in both its ids.
+/// Books, as a move names the Book it follows, so a rebuild of a Book whose
+/// To Read state can move the others takes in every such Book
+/// (toReadMovers). A place's Book takes in the Book its File is in now, and
+/// the reverse, since the layer goes by the File. A List takes in both its
+/// ids.
 private struct LayerPart {
     let books: Set<Int>
     let readThroughs: Set<Int>
@@ -260,11 +262,16 @@ extension CatalogStore {
         try db.alter(table: "journal") { t in
             t.add(column: "sent_at", .double)
         }
+        // Earlier versions didn't say, so what's already here may have been
+        // sent: a start whose answer never came may have made its
+        // Read-through on the server, and deleting it has to wait for that.
+        try db.execute(sql: "UPDATE journal SET sent_at = ?", arguments: [Date().timeIntervalSince1970])
         // seq and event_id are the delete's in the journal, which names
         // the Read-through by its id here until the feed brings the server's.
         // The deleted Read-through's days and the ids of the Book's
-        // Read-throughs the feed had brought then pick out the one its
-        // events made. taken_in says the server took in one of them.
+        // Read-throughs the feed had brought then, or by when the server
+        // took in the first of its events, pick out the one its events made.
+        // taken_in says the server took in one of them.
         // Kept once it has the id until Reading Stats count the delete, so
         // the Read-through's sessions stay out of them meanwhile.
         try db.create(table: "pending_read_through_deletes") { t in
@@ -355,10 +362,15 @@ extension CatalogStore {
                 let made = [Shishoapp.JournalEventType.readThroughStart, .readThroughFinish].map(\.rawValue)
                 let maker = try String.fetchOne(db, sql: "SELECT type FROM journal WHERE seq = ? AND held_for IS NULL AND sent_at IS NULL",
                                                 arguments: [-id])
-                if let maker, made.contains(maker) {
-                    // Up to the next pass, which a later start begins.
-                    let next = try Int.fetchOne(db, sql: "SELECT MIN(seq) FROM journal WHERE seq > ? AND book_id = ? AND type = ?",
-                                                arguments: [-id, bookID, Shishoapp.JournalEventType.readThroughStart.rawValue]) ?? Int.max
+                // Up to the next pass, which a later start begins.
+                let next = try Int.fetchOne(db, sql: "SELECT MIN(seq) FROM journal WHERE seq > ? AND book_id = ? AND type = ?",
+                                            arguments: [-id, bookID, Shishoapp.JournalEventType.readThroughStart.rawValue]) ?? Int.max
+                // A place in the pass stays, and without its maker it would
+                // start or finish a pass of its own.
+                let read = try Bool.fetchOne(db, sql: """
+                    SELECT EXISTS (SELECT 1 FROM journal WHERE seq > ? AND seq < ? AND type = ? AND \(placeOf([bookID])))
+                    """, arguments: [-id, next, Shishoapp.JournalEventType.readingPosition.rawValue]) ?? false
+                if let maker, made.contains(maker), !read {
                     let later = [Shishoapp.JournalEventType.readThroughStart, .readThroughFinish, .readThroughAbandon,
                                  .readThroughPause, .readThroughResume].map { "'\($0.rawValue)'" }.joined(separator: ",")
                     try db.execute(sql: """
@@ -369,7 +381,9 @@ extension CatalogStore {
                     return nil
                 }
                 // Otherwise the server has, or may have, what made it, or
-                // reading made it, whose places can't be dropped.
+                // reading made or carried it on, whose places can't be
+                // dropped: its maker goes, so the server makes the pass the
+                // delete then names.
                 try deleteOnceKnown(id, book: bookID, at: date, day: day, in: db)
                 return nil
             }
@@ -474,19 +488,40 @@ extension CatalogStore {
     /// The Book a journal row names, through its File for a place or session.
     private static let bookOf = "COALESCE(book_id, (SELECT f.book_id FROM book_files f WHERE f.id = file_id))"
 
+    /// Whether a journal row is about one of books: by the Book it names,
+    /// or for a place or session, also by the Book its File is in now,
+    /// which the layer goes by, since a File can move to another Book.
+    private static func placeOf(_ books: Set<Int>) -> String {
+        let ids = idList(books)
+        return "(\(bookOf) IN (\(ids)) OR file_id IN (SELECT id FROM book_files WHERE book_id IN (\(ids))))"
+    }
+
+    private static let placeTypes = [Shishoapp.JournalEventType.readingPosition, .readingSession].map { "'\($0.rawValue)'" }
+        .joined(separator: ",")
+
     private static func widen(_ scope: LayerScope, in db: Database) throws -> LayerPart {
         var books = scope.books
         if !books.isEmpty {
-            let add = Shishoapp.JournalEventType.toReadAdd.rawValue
-            let toRead = Set(try Int.fetchAll(db, sql: """
-                SELECT book_id FROM synced_user_books WHERE to_read_position IS NOT NULL
-                UNION SELECT book_id FROM user_books WHERE to_read_position IS NOT NULL
-                UNION SELECT book_id FROM journal_applied WHERE type = ? AND book_id IS NOT NULL
-                UNION SELECT book_id FROM journal WHERE type = ? AND book_id IS NOT NULL
-                """, arguments: [add, add]))
-            // Books never on To Read can't move the others there.
-            if !books.isDisjoint(with: toRead) {
-                books.formUnion(toRead)
+            let toRead = try toReadMovers(db)
+            var tookToRead = false
+            while true {
+                let had = books.count
+                // A place's Book and its File's Book now, which the layer
+                // moves it to.
+                for table in ["journal", "journal_applied"] {
+                    let ids = idList(books)
+                    try books.formUnion(Int.fetchAll(db, sql: """
+                        SELECT book_id FROM book_files WHERE id IN (SELECT file_id FROM \(table) WHERE type IN (\(placeTypes)) AND book_id IN (\(ids)))
+                        UNION SELECT book_id FROM \(table) WHERE type IN (\(placeTypes)) AND book_id IS NOT NULL
+                            AND file_id IN (SELECT id FROM book_files WHERE book_id IN (\(ids)))
+                        """))
+                }
+                // Books never on To Read can't move the others there.
+                if !tookToRead, !books.isDisjoint(with: toRead) {
+                    books.formUnion(toRead)
+                    tookToRead = true
+                }
+                if books.count == had { break }
             }
         }
         var localLists = scope.localLists
@@ -506,6 +541,24 @@ extension CatalogStore {
                 """, arguments: StatementArguments(named + named)))
         }
         return LayerPart(books: books, readThroughs: scope.readThroughs, lists: lists, localLists: localLists)
+    }
+
+    /// Every Book whose To Read state can move the others: those on To
+    /// Read in the synced copy or the layer, and those a To Read change not
+    /// yet confirmed names, moved, added, or removed, or as the Book a move
+    /// follows. A page can take one off To Read in both copies, as when it
+    /// started here, while a move still follows it.
+    private static func toReadMovers(_ db: Database) throws -> Set<Int> {
+        let types = [Shishoapp.JournalEventType.toReadAdd, .toReadRemove, .toReadMove].map { "'\($0.rawValue)'" }.joined(separator: ",")
+        let move = Shishoapp.JournalEventType.toReadMove.rawValue
+        return Set(try Int?.fetchAll(db, sql: """
+            SELECT book_id FROM synced_user_books WHERE to_read_position IS NOT NULL
+            UNION SELECT book_id FROM user_books WHERE to_read_position IS NOT NULL
+            UNION SELECT book_id FROM journal_applied WHERE type IN (\(types)) AND book_id IS NOT NULL
+            UNION SELECT book_id FROM journal WHERE type IN (\(types)) AND book_id IS NOT NULL
+            UNION SELECT json_extract(CAST(payload AS TEXT), '$.after_book_id') FROM journal_applied WHERE type = ?
+            UNION SELECT json_extract(CAST(payload AS TEXT), '$.after_book_id') FROM journal WHERE type = ?
+            """, arguments: [move, move]).compactMap { $0 })
     }
 
     private static func syncedRecord(_ db: Database, part: LayerPart?) throws -> ReadingRecord {
@@ -814,9 +867,22 @@ extension CatalogStore {
                            arguments: [row.eventID, row.payload, now])
         }
         if let book = row.bookID, readThroughTypes.map(\.rawValue).contains(row.type) {
-            try db.execute(sql: """
-                UPDATE pending_read_through_deletes SET taken_in = TRUE WHERE book_id = ? AND seq > ? AND read_through_id IS NULL
+            // The first of a delete's making events the server takes in: the
+            // Read-throughs the feed brought by now were there before them,
+            // so they can't be the one those events make. Later ones can't
+            // say so: the feed may have brought what earlier ones made.
+            let untaken = try Row.fetchAll(db, sql: """
+                SELECT seq, known_ids FROM pending_read_through_deletes WHERE book_id = ? AND seq > ? AND read_through_id IS NULL
+                    AND NOT taken_in
                 """, arguments: [book, row.seq])
+            let synced = untaken.isEmpty ? [] : try Int.fetchAll(db, sql: "SELECT id FROM synced_read_throughs WHERE book_id = ?",
+                                                                 arguments: [book])
+            for pending in untaken {
+                let known = Set((try? JSONDecoder().decode([Int].self, from: Data((pending["known_ids"] as String).utf8))) ?? [])
+                    .union(synced).sorted()
+                try db.execute(sql: "UPDATE pending_read_through_deletes SET taken_in = TRUE, known_ids = ? WHERE seq = ?",
+                               arguments: [String(decoding: try JSONEncoder().encode(known), as: UTF8.self), pending["seq"] as Int])
+            }
         }
         try db.execute(sql: "UPDATE pending_read_through_deletes SET accepted_at = ? WHERE event_id = ?", arguments: [now, row.eventID])
     }
@@ -876,13 +942,18 @@ extension CatalogStore {
         }
     }
 
-    /// Of books, those with places or sessions laid over them: what a place
+    /// Of books, those with places or sessions laid over them, by the Book
+    /// their journal rows name or the one their File is in now: what a place
     /// does depends on its File, which the Book's entry brings.
     static func booksWithPlaces(among books: Set<Int>, in db: Database) throws -> Set<Int> {
         guard !books.isEmpty else { return [] }
-        let types = [Shishoapp.JournalEventType.readingPosition, .readingSession].map { "'\($0.rawValue)'" }.joined(separator: ",")
-        let only = "type IN (\(types)) AND \(bookOf) IN (\(idList(books)))"
-        return Set(try Int.fetchAll(db, sql: "SELECT \(bookOf) FROM journal_applied WHERE \(only) UNION SELECT \(bookOf) FROM journal WHERE \(only)"))
+        let sql = ["journal", "journal_applied"].map { table in
+            """
+            SELECT \(bookOf) FROM \(table) WHERE type IN (\(placeTypes))
+            UNION SELECT book_id FROM book_files WHERE id IN (SELECT file_id FROM \(table) WHERE type IN (\(placeTypes)))
+            """
+        }.joined(separator: " UNION ")
+        return books.intersection(try Int.fetchAll(db, sql: sql))
     }
 
     // MARK: - Deleting a Read-through before the feed brings it
@@ -978,14 +1049,16 @@ enum PendingDelete {
     }
 
     /// Of the Read-throughs of the Book the feed brought since the delete,
-    /// the one its making events made: the only one, or else the only one
-    /// that began and ended on the days the deleted one did, as when the
-    /// user read the Book again after it, or another device made one
-    /// meanwhile. Nil when there's none, or when more than one could be it,
-    /// since deleting the wrong one loses another pass; the user can delete
-    /// the right one by its id then.
+    /// the one its making events made: the only one that began and ended on
+    /// the days the deleted one did, even when it's the only one, since
+    /// another device can make one meanwhile, as when the web marks the Book
+    /// read and the server takes the places in without making one of them.
+    /// Nil when there's none, or when more than one could be it, since
+    /// deleting the wrong one loses another pass; the user can delete the
+    /// right one by its id then. The server's days are in the user's time
+    /// zone setting, so on a phone set to another zone the days can differ
+    /// and the deleted pass comes back for the user to delete again.
     static func match(_ candidates: [Candidate], beginDay: String?, endDay: String?) -> Int? {
-        if candidates.count == 1 { return candidates[0].id }
         let same = candidates.filter { $0.beginDay == beginDay && $0.endDay == endDay }
         return same.count == 1 ? same[0].id : nil
     }

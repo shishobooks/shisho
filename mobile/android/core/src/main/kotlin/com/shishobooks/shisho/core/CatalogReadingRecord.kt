@@ -133,12 +133,18 @@ internal fun record(db: Db, change: ReadingChange, at: Double, zone: ZoneId = Zo
                 if (bookId == null) return null
                 val makers = setOf(JournalEventType.ReadThroughStart.raw, JournalEventType.ReadThroughFinish.raw)
                 val maker = db.first("SELECT type FROM journal WHERE seq = ? AND held_for IS NULL AND sent_at IS NULL", -id) { it.string(0) }
-                if (maker != null && maker in makers) {
-                    // Up to the next pass, which a later start begins.
-                    val next = db.first(
-                        "SELECT MIN(seq) FROM journal WHERE seq > ? AND book_id = ? AND type = ?",
-                        -id, bookId, JournalEventType.ReadThroughStart.raw,
-                    ) { it.longOrNull(0) } ?: Long.MAX_VALUE
+                // Up to the next pass, which a later start begins.
+                val next = db.first(
+                    "SELECT MIN(seq) FROM journal WHERE seq > ? AND book_id = ? AND type = ?",
+                    -id, bookId, JournalEventType.ReadThroughStart.raw,
+                ) { it.longOrNull(0) } ?: Long.MAX_VALUE
+                // A place in the pass stays, and without its maker it would
+                // start or finish a pass of its own.
+                val read = db.first(
+                    "SELECT EXISTS (SELECT 1 FROM journal WHERE seq > ? AND seq < ? AND type = ? AND ${placeOf(setOf(bookId))})",
+                    -id, next, JournalEventType.ReadingPosition.raw,
+                ) { it.long(0) != 0L } ?: false
+                if (maker != null && maker in makers && !read) {
                     val later = listOf(
                         JournalEventType.ReadThroughStart, JournalEventType.ReadThroughFinish, JournalEventType.ReadThroughAbandon,
                         JournalEventType.ReadThroughPause, JournalEventType.ReadThroughResume,
@@ -151,7 +157,9 @@ internal fun record(db: Db, change: ReadingChange, at: Double, zone: ZoneId = Zo
                     return null
                 }
                 // Otherwise the server has, or may have, what made it, or
-                // reading made it, whose places can't be dropped.
+                // reading made or carried it on, whose places can't be
+                // dropped: its maker goes, so the server makes the pass the
+                // delete then names.
                 deleteOnceKnown(db, id, bookId, at, day)
                 return null
             }
@@ -287,9 +295,10 @@ internal class LayerScope(
 
 /**
  * A scope widened to what rebuilding it depends on. To Read's order spans
- * Books, as a move names the Book it follows, so a rebuild of a Book on To
- * Read, or added to it, takes in every Book on To Read or added to it. A List
- * takes in both its ids.
+ * Books, as a move names the Book it follows, so a rebuild of a Book whose To
+ * Read state can move the others takes in every such Book ([toReadMovers]). A
+ * place's Book takes in the Book its File is in now, and the reverse, since
+ * the layer goes by the File. A List takes in both its ids.
  */
 private class LayerPart(val books: Set<Long>, val readThroughs: Set<Long>, val lists: Set<Long>, val localLists: Set<String>) {
     val bookFilter get() = " WHERE book_id IN (${idList(books)})"
@@ -304,18 +313,29 @@ private class LayerPart(val books: Set<Long>, val readThroughs: Set<Long>, val l
 private fun widen(db: Db, scope: LayerScope): LayerPart {
     val books = scope.books.toMutableSet()
     if (books.isNotEmpty()) {
-        val add = JournalEventType.ToReadAdd.raw
-        val toRead = db.longs(
-            """
-            SELECT book_id FROM synced_user_books WHERE to_read_position IS NOT NULL
-            UNION SELECT book_id FROM user_books WHERE to_read_position IS NOT NULL
-            UNION SELECT book_id FROM journal_applied WHERE type = ? AND book_id IS NOT NULL
-            UNION SELECT book_id FROM journal WHERE type = ? AND book_id IS NOT NULL
-            """,
-            add, add,
-        ).toSet()
-        // Books never on To Read can't move the others there.
-        if (books.any { it in toRead }) books += toRead
+        val toRead = toReadMovers(db)
+        var tookToRead = false
+        while (true) {
+            val had = books.size
+            // A place's Book and its File's Book now, which the layer moves
+            // it to.
+            for (table in listOf("journal", "journal_applied")) {
+                val ids = idList(books)
+                books += db.longs(
+                    """
+                    SELECT book_id FROM book_files WHERE id IN (SELECT file_id FROM $table WHERE type IN ($PLACE_TYPES) AND book_id IN ($ids))
+                    UNION SELECT book_id FROM $table WHERE type IN ($PLACE_TYPES) AND book_id IS NOT NULL
+                        AND file_id IN (SELECT id FROM book_files WHERE book_id IN ($ids))
+                    """,
+                )
+            }
+            // Books never on To Read can't move the others there.
+            if (!tookToRead && books.any { it in toRead }) {
+                books += toRead
+                tookToRead = true
+            }
+            if (books.size == had) break
+        }
     }
     val localLists = scope.localLists.toMutableSet()
     if (scope.lists.isNotEmpty()) {
@@ -333,6 +353,29 @@ private fun widen(db: Db, scope: LayerScope): LayerPart {
         )
     }
     return LayerPart(books, scope.readThroughs.toSet(), lists, localLists)
+}
+
+/**
+ * Every Book whose To Read state can move the others: those on To Read in the
+ * synced copy or the layer, and those a To Read change not yet confirmed
+ * names, moved, added, or removed, or as the Book a move follows. A page can
+ * take one off To Read in both copies, as when it started here, while a move
+ * still follows it.
+ */
+private fun toReadMovers(db: Db): Set<Long> {
+    val types = listOf(JournalEventType.ToReadAdd, JournalEventType.ToReadRemove, JournalEventType.ToReadMove).joinToString(",") { "'${it.raw}'" }
+    val move = JournalEventType.ToReadMove.raw
+    return db.query(
+        """
+        SELECT book_id FROM synced_user_books WHERE to_read_position IS NOT NULL
+        UNION SELECT book_id FROM user_books WHERE to_read_position IS NOT NULL
+        UNION SELECT book_id FROM journal_applied WHERE type IN ($types) AND book_id IS NOT NULL
+        UNION SELECT book_id FROM journal WHERE type IN ($types) AND book_id IS NOT NULL
+        UNION SELECT json_extract(payload, '$.after_book_id') FROM journal_applied WHERE type = ?
+        UNION SELECT json_extract(payload, '$.after_book_id') FROM journal WHERE type = ?
+        """,
+        move, move,
+    ) { it.longOrNull(0) }.filterNotNull().toSet()
 }
 
 /**
@@ -430,6 +473,18 @@ private fun layerEvents(db: Db, part: LayerPart?): List<LayerEvent> {
 
 /** The Book a journal row names, through its File for a place or session. */
 private const val BOOK_OF = "COALESCE(book_id, (SELECT f.book_id FROM book_files f WHERE f.id = file_id))"
+
+/**
+ * Whether a journal row is about one of books: by the Book it names, or for
+ * a place or session, also by the Book its File is in now, which the layer
+ * goes by, since a File can move to another Book.
+ */
+private fun placeOf(books: Set<Long>): String {
+    val ids = idList(books)
+    return "($BOOK_OF IN ($ids) OR file_id IN (SELECT id FROM book_files WHERE book_id IN ($ids)))"
+}
+
+private val PLACE_TYPES = listOf(JournalEventType.ReadingPosition, JournalEventType.ReadingSession).joinToString(",") { "'${it.raw}'" }
 
 private fun LayerPart.covers(change: LayerEvent.Change, book: Long?): Boolean = when (change) {
     is LayerEvent.Change.ListCreate -> change.localId in localLists
@@ -627,10 +682,21 @@ internal fun keepAccepted(db: Db, row: JournalRow, now: Double = nowSeconds()) {
     val pending = db.first("SELECT EXISTS (SELECT 1 FROM pending_read_through_deletes)") { it.long(0) != 0L } ?: false
     if (!pending) return
     if (book != null && readThroughTypes.any { it.raw == row.type }) {
-        db.execute(
-            "UPDATE pending_read_through_deletes SET taken_in = 1 WHERE book_id = ? AND seq > ? AND read_through_id IS NULL",
+        // The first of a delete's making events the server takes in: the
+        // Read-throughs the feed brought by now were there before them, so
+        // they can't be the one those events make. Later ones can't say so:
+        // the feed may have brought what earlier ones made.
+        val untaken = db.query(
+            "SELECT seq, known_ids FROM pending_read_through_deletes WHERE book_id = ? AND seq > ? AND read_through_id IS NULL AND NOT taken_in",
             book, row.seq,
-        )
+        ) { it.long("seq") to knownIds(it.string("known_ids")) }
+        val synced = if (untaken.isEmpty()) emptyList() else db.longs("SELECT id FROM synced_read_throughs WHERE book_id = ?", book)
+        for ((seq, known) in untaken) {
+            db.execute(
+                "UPDATE pending_read_through_deletes SET taken_in = 1, known_ids = ? WHERE seq = ?",
+                (known + synced).sorted().joinToString(",", "[", "]"), seq,
+            )
+        }
     }
     db.execute("UPDATE pending_read_through_deletes SET accepted_at = ? WHERE event_id = ?", now, row.eventId)
 }
@@ -678,14 +744,19 @@ suspend fun CatalogStore.feedCaughtUp(since: Double): Boolean = write { db ->
 }
 
 /**
- * The page's Books with places or sessions laid over them: what a place does
+ * The page's Books with places or sessions laid over them, by the Book their
+ * journal rows name or the one their File is in now: what a place does
  * depends on its File, which the Book's entry brings.
  */
 internal fun booksWithPlaces(db: Db, books: Set<Long>): Set<Long> {
     if (books.isEmpty()) return emptySet()
-    val types = listOf(JournalEventType.ReadingPosition, JournalEventType.ReadingSession).joinToString(",") { "'${it.raw}'" }
-    val only = "type IN ($types) AND $BOOK_OF IN (${idList(books)})"
-    return db.longs("SELECT $BOOK_OF FROM journal_applied WHERE $only UNION SELECT $BOOK_OF FROM journal WHERE $only").toSet()
+    val sql = listOf("journal", "journal_applied").joinToString(" UNION ") { table ->
+        """
+        SELECT $BOOK_OF FROM $table WHERE type IN ($PLACE_TYPES)
+        UNION SELECT book_id FROM book_files WHERE id IN (SELECT file_id FROM $table WHERE type IN ($PLACE_TYPES))
+        """
+    }
+    return books intersect db.longs(sql).toSet()
 }
 
 // Deleting a Read-through before the feed brings it
@@ -763,7 +834,7 @@ internal fun settlePendingDeletes(db: Db, scope: LayerScope): Boolean {
         ) { it.long(0) != 0L } ?: false
         if (waiting) continue
         scope.books += row.book
-        val known = row.knownIds.removeSurrounding("[", "]").split(",").mapNotNull { it.trim().toLongOrNull() }.toSet()
+        val known = knownIds(row.knownIds)
         val claimed = db.longs("SELECT read_through_id FROM pending_read_through_deletes WHERE read_through_id IS NOT NULL").toSet()
         val candidates = db.query("SELECT id, begin_day, end_day FROM synced_read_throughs WHERE book_id = ? ORDER BY id", row.book) {
             PendingDelete.Candidate(it.long("id"), it.stringOrNull("begin_day"), it.stringOrNull("end_day"))
@@ -788,6 +859,9 @@ internal fun settlePendingDeletes(db: Db, scope: LayerScope): Boolean {
     return named
 }
 
+/** A pending delete's known_ids, a JSON array of ids. */
+private fun knownIds(json: String): Set<Long> = json.removeSurrounding("[", "]").split(",").mapNotNull { it.trim().toLongOrNull() }.toSet()
+
 private data class PendingRow(
     val seq: Long, val book: Long, val beginDay: String?, val endDay: String?, val knownIds: String, val takenIn: Boolean,
 )
@@ -798,15 +872,17 @@ object PendingDelete {
 
     /**
      * Of the Read-throughs of the Book the feed brought since the delete, the
-     * one its making events made: the only one, or else the only one that
-     * began and ended on the days the deleted one did, as when the user read
-     * the Book again after it, or another device made one meanwhile. Null
-     * when there's none, or when more than one could be it, since deleting
-     * the wrong one loses another pass; the user can delete the right one by
-     * its id then.
+     * one its making events made: the only one that began and ended on the
+     * days the deleted one did, even when it's the only one, since another
+     * device can make one meanwhile, as when the web marks the Book read and
+     * the server takes the places in without making one of them. Null when
+     * there's none, or when more than one could be it, since deleting the
+     * wrong one loses another pass; the user can delete the right one by its
+     * id then. The server's days are in the user's time zone setting, so on
+     * a phone set to another zone the days can differ and the deleted pass
+     * comes back for the user to delete again.
      */
     fun match(candidates: List<Candidate>, beginDay: String?, endDay: String?): Long? {
-        if (candidates.size == 1) return candidates[0].id
         val same = candidates.filter { it.beginDay == beginDay && it.endDay == endDay }
         return same.singleOrNull()?.id
     }
