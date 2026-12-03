@@ -1,0 +1,19 @@
+# Steps one of the reader's number settings, in the open reader settings,
+# until it shows VALUE. DIRECTION is increase or decrease.
+appId: ${APP_ID}
+---
+- scrollUntilVisible:
+    element:
+      id: reader.${SETTING}.${DIRECTION}
+    direction: DOWN
+    centerElement: true
+    timeout: 30000
+- repeat:
+    while:
+      notVisible:
+        id: reader.${SETTING}.value
+        text: ${VALUE}
+    times: 40
+    commands:
+      - tapOn:
+          id: reader.${SETTING}.${DIRECTION}

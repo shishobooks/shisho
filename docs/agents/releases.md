@@ -14,7 +14,7 @@ Pull requests squash-merge with the PR body as the commit message, so these bull
 
 The app has versions of its own, apart from the server's. `MARKETING_VERSION` in `mobile/ios/Config/Shisho.xcconfig` is the version in development; TestFlight's builds carry it. The listing's text and the screenshots' captions are in `mobile/store/ios`; the API key's variables are the ones `mise ios:upload` takes. `tools/appstore` is the procedure:
 
-1. If a screen in the screenshots changed, `mise ios:screenshots`, with `DEMO_CORPUS_DIR` naming a demo-corpus clone. Look at every image in `tmp/app-store/framed`.
+1. If a screen in the screenshots changed, `mise ios:screenshots`, with `DEMO_CORPUS_DIR` naming a demo-corpus clone. It captures each device in dark and light, a run apiece; `-- -device ipad -appearance light` takes one again, and `mise ios:screenshots:frame` lays them out again without capturing. Look at every image in `tmp/app-store/framed`: the pieces lifted off the screens are boxes measured on the captures (`mobile/store/ios/screenshots.mjs`), so a screen whose layout moved needs its boxes measured again.
 2. `mise ios:release`, on a clean master, once TestFlight's workflow has uploaded its newest app change. It drafts What's New for the maintainer to edit, and asks before it sends anything to Apple. Add `-- -screenshots tmp/app-store/framed` after step 1. After a rejection, run it again once the fix is merged and uploaded.
 3. `mise ios:publish`, once Apple approves the version. It releases the version, tags the commit its build came from, such as `ios-v0.1.0`, and moves `MARKETING_VERSION` on.
 

@@ -1,0 +1,31 @@
+# Picks a reader theme in the open reader settings, and goes back to the page
+# with its controls hidden.
+appId: ${APP_ID}
+---
+- scrollUntilVisible:
+    element:
+      id: reader.theme.${THEME}
+    direction: DOWN
+    timeout: 30000
+- repeat:
+    while:
+      notVisible:
+        id: reader.theme.${THEME}
+        selected: true
+    times: 3
+    commands:
+      - tapOn:
+          id: reader.theme.${THEME}
+- runFlow:
+    file: ../flows/subflows/tap_until.yaml
+    env:
+      TAP_ID: reader.settings.done
+      UNTIL_ID: reader.settings.done
+      UNTIL_GONE: "true"
+- runFlow:
+    file: ../flows/subflows/tap_until.yaml
+    env:
+      TAP_POINT: "50%,50%"
+      UNTIL_ID: reader.close
+      UNTIL_GONE: "true"
+- waitForAnimationToEnd

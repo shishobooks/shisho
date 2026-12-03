@@ -23,7 +23,7 @@ import (
 // folder because it isn't a test: no run but this one takes it.
 const screenshotsFlow = "mobile/harness/screenshots/capture.yaml"
 
-// screenshotsDir gets a folder of screenshots per device.
+// screenshotsDir gets a folder of screenshots per appearance and device.
 const screenshotsDir = "tmp/app-store/raw"
 
 // corpusMedia is where the Demo Corpus's prepared database has its library.
@@ -36,8 +36,8 @@ const corpusUsername = "demo"
 // Its size has to be one of the sizes it accepts:
 // https://developer.apple.com/help/app-store-connect/reference/app-information/screenshot-specifications
 type screenshotDevice struct {
-	// folder is the device's folder under screenshotsDir, which
-	// mobile/store/ios/frame.mjs reads.
+	// folder is the device's folder under screenshotsDir and an appearance,
+	// which mobile/store/ios/frame.mjs reads.
 	folder, deviceType string
 }
 
@@ -45,6 +45,9 @@ var screenshotDevices = []screenshotDevice{
 	{folder: "iphone", deviceType: "iPhone 17 Pro Max"},
 	{folder: "ipad", deviceType: "iPad Pro 13-inch (M5)"},
 }
+
+// screenshotAppearances are the system's, which the app follows.
+var screenshotAppearances = []string{"dark", "light"}
 
 // runScreenshots takes the App Store screenshots: on a simulator of each
 // device, made for the run and deleted after it, against a server on a copy
@@ -54,6 +57,7 @@ func runScreenshots(ctx context.Context, args []string) error {
 	app := flags.String("app", defaultAppPath, "the app built for the simulator")
 	corpus := flags.String("corpus", os.Getenv("DEMO_CORPUS_DIR"), "a clone of shishobooks/demo-corpus")
 	only := flags.String("device", "", "take only this device's: iphone or ipad")
+	onlyIn := flags.String("appearance", "", "take them only in this appearance: dark or light")
 	keep := flags.Bool("keep", false, "keep the run's folder (server log, database, Maestro output) for debugging")
 	if err := flags.Parse(args); err != nil {
 		return err
@@ -78,21 +82,27 @@ func runScreenshots(ctx context.Context, args []string) error {
 		if *only != "" && *only != device.folder {
 			continue
 		}
-		matched = true
-		if err := takeScreenshots(ctx, root, *corpus, appPath, appID, filepath.Join(root, screenshotsDir, device.folder), device, *keep); err != nil {
-			return errors.Wrap(err, device.deviceType)
+		for _, appearance := range screenshotAppearances {
+			if *onlyIn != "" && *onlyIn != appearance {
+				continue
+			}
+			matched = true
+			out := filepath.Join(root, screenshotsDir, appearance, device.folder)
+			if err := takeScreenshots(ctx, root, *corpus, appPath, appID, out, appearance, device, *keep); err != nil {
+				return errors.Wrapf(err, "%s in %s", device.deviceType, appearance)
+			}
 		}
 	}
 	if !matched {
-		return errors.Errorf("-device %q: want iphone or ipad", *only)
+		return errors.Errorf("-device %q -appearance %q: want iphone or ipad, and dark or light", *only, *onlyIn)
 	}
 	fmt.Println("Screenshots in", screenshotsDir)
 	return nil
 }
 
-// takeScreenshots takes one device's, against a server of its own, so what
-// the flow reads and downloads on one device doesn't show on the next.
-func takeScreenshots(ctx context.Context, root, corpus, appPath, appID, out string, device screenshotDevice, keep bool) error {
+// takeScreenshots takes one device's in one appearance, against a server of its own, so what
+// the flow reads and downloads in one run doesn't show in the next.
+func takeScreenshots(ctx context.Context, root, corpus, appPath, appID, out, appearance string, device screenshotDevice, keep bool) error {
 	run, err := makeRunDir(os.TempDir(), flowsRunPrefix, keep)
 	if err != nil {
 		return err
@@ -107,7 +117,7 @@ func takeScreenshots(ctx context.Context, root, corpus, appPath, appID, out stri
 	}
 	defer srv.Stop()
 
-	udid, err := makeScreenshotSimulator(ctx, device.deviceType)
+	udid, err := makeScreenshotSimulator(ctx, device.deviceType, appearance)
 	if err != nil {
 		return err
 	}
@@ -316,7 +326,7 @@ func moveCorpusMedia(ctx context.Context, db *sql.DB, library string) error {
 
 // makeScreenshotSimulator makes and boots a simulator for the run, with the
 // status bar App Store screenshots use.
-func makeScreenshotSimulator(ctx context.Context, name string) (string, error) {
+func makeScreenshotSimulator(ctx context.Context, name, appearance string) (string, error) {
 	listing, err := simctl(ctx, "list", "runtimes", "-j")
 	if err != nil {
 		return "", err
@@ -329,14 +339,14 @@ func makeScreenshotSimulator(ctx context.Context, name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := bootForScreenshots(ctx, udid); err != nil {
+	if err := bootForScreenshots(ctx, udid, appearance); err != nil {
 		removeSimulator(udid)
 		return "", err
 	}
 	return udid, nil
 }
 
-func bootForScreenshots(ctx context.Context, udid string) error {
+func bootForScreenshots(ctx context.Context, udid, appearance string) error {
 	// Full Screen Apps, in Settings: with Windowed Apps, the iPad's default,
 	// the status bar shows the debug build's name and the corner a resize
 	// handle. Read at the next boot.
@@ -357,7 +367,7 @@ func bootForScreenshots(ctx context.Context, udid string) error {
 	if err := waitForQuietBoot(ctx, udid); err != nil {
 		return err
 	}
-	if _, err := simctl(ctx, "ui", udid, "appearance", "dark"); err != nil {
+	if _, err := simctl(ctx, "ui", udid, "appearance", appearance); err != nil {
 		return err
 	}
 	_, err := simctl(ctx, strings.Fields("status_bar "+udid+" override --time 9:41 --dataNetwork wifi --wifiMode active --wifiBars 3 --cellularMode active --cellularBars 4 --batteryState discharging --batteryLevel 100")...)
