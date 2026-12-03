@@ -523,3 +523,27 @@ func TestCommitOfRun(t *testing.T) {
 	_, err = commitOfRun(listing, "2")
 	require.Error(t, err)
 }
+
+func TestOpenStoreTakesTheExactBundleID(t *testing.T) {
+	t.Parallel()
+	s, _ := fakeStore(t, func(w http.ResponseWriter, _ *http.Request) {
+		reply(w, map[string]any{"data": []resource{
+			{ID: "dev", Attributes: map[string]any{"bundleId": bundleID + ".dev"}},
+			{ID: "app", Attributes: map[string]any{"bundleId": bundleID}},
+		}})
+	})
+	opened, err := openStore(context.Background(), s.client)
+	require.NoError(t, err)
+	assert.Equal(t, "app", opened.appID)
+}
+
+func TestConfirmStopsOnInterrupt(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(context.Background())
+	in, out := io.Pipe()
+	defer out.Close()
+	cancel()
+	assert.False(t, confirmFrom(ctx, in, "Submit?"), "Ctrl-C answers no without waiting for Enter")
+	assert.True(t, confirmFrom(context.Background(), strings.NewReader("y\n"), "Submit?"))
+	assert.False(t, confirmFrom(context.Background(), strings.NewReader("\n"), "Submit?"))
+}

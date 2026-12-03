@@ -52,9 +52,16 @@ type store struct {
 }
 
 func openStore(ctx context.Context, c *client) (*store, error) {
-	apps, err := c.list(ctx, "/v1/apps?filter[bundleId]="+bundleID)
+	found, err := c.list(ctx, "/v1/apps?filter[bundleId]="+bundleID)
 	if err != nil {
 		return nil, err
+	}
+	// The filter can match more than the one id, such as a debug app's.
+	var apps []resource
+	for _, app := range found {
+		if app.attr("bundleId") == bundleID {
+			apps = append(apps, app)
+		}
 	}
 	if len(apps) != 1 {
 		return nil, errors.Errorf("found %d apps with the bundle id %s", len(apps), bundleID)

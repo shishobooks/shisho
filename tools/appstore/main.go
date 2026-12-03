@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -138,7 +139,7 @@ func release(ctx context.Context, s *store, r repo, args []string) error {
 	}
 	if resuming {
 		fmt.Println("It's in a submission that wasn't sent, and goes as it is" + takeOut(resuming))
-		if !confirm(fmt.Sprintf("Submit %s to App Review?", version)) {
+		if !confirm(ctx, fmt.Sprintf("Submit %s to App Review?", version)) {
 			return errors.New("stopped; nothing was sent to App Store Connect")
 		}
 		return sendForReview(ctx, s, existing.ID, version)
@@ -150,7 +151,7 @@ func release(ctx context.Context, s *store, r repo, args []string) error {
 		}
 		fmt.Printf("\nWhat's New:\n\n%s\n\n", notes)
 	}
-	if !confirm(fmt.Sprintf("Submit %s to App Review?", version)) {
+	if !confirm(ctx, fmt.Sprintf("Submit %s to App Review?", version)) {
 		return errors.New("stopped; nothing was sent to App Store Connect")
 	}
 
@@ -244,7 +245,7 @@ func publish(ctx context.Context, s *store, r repo, args []string) error {
 	if err := r.checkTag(ctx, tag, commit); err != nil {
 		return err
 	}
-	if !confirm(fmt.Sprintf("Release %s (build %s) to the App Store, tag %.9s as %s, and move on to %s?", version, build.attr("version"), commit, tag, *next)) {
+	if !confirm(ctx, fmt.Sprintf("Release %s (build %s) to the App Store, tag %.9s as %s, and move on to %s?", version, build.attr("version"), commit, tag, *next)) {
 		return errors.New("stopped; nothing changed")
 	}
 	if !released {
@@ -383,10 +384,26 @@ func commitOfRun(listing []byte, number string) (string, error) {
 	return "", errors.Errorf("no TestFlight run %s, so its build's commit is unknown", number)
 }
 
-func confirm(question string) bool {
+func confirm(ctx context.Context, question string) bool {
+	return confirmFrom(ctx, os.Stdin, question)
+}
+
+// confirmFrom asks a yes or no question, taking Ctrl-C, which main turns
+// into ctx's end, as no.
+func confirmFrom(ctx context.Context, in io.Reader, question string) bool {
 	fmt.Print(question, " [y/N] ")
-	line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
-	return strings.EqualFold(strings.TrimSpace(line), "y")
+	answer := make(chan string, 1)
+	go func() {
+		line, _ := bufio.NewReader(in).ReadString('\n')
+		answer <- line
+	}()
+	select {
+	case line := <-answer:
+		return strings.EqualFold(strings.TrimSpace(line), "y")
+	case <-ctx.Done():
+		fmt.Println()
+		return false
+	}
 }
 
 func orNone(s string) string {
