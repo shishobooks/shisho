@@ -4,6 +4,10 @@
     <string name="app_name_spoken" translatable="false">Shisho</string>
 
     <!-- Counts -->
+    <plurals name="to_read_count">
+        <item quantity="one">%d Book</item>
+        <item quantity="other">%d Books</item>
+    </plurals>
     <plurals name="books">
         <item quantity="one">%d book</item>
         <item quantity="other">%d books</item>
@@ -488,6 +492,9 @@
     <string name="wifi_only_hint">Keeps Downloads off mobile data.</string>
     <string name="remove_when_finished">Remove when finished</string>
     <string name="remove_when_finished_hint">A Download is removed once you listen to or read it to the end.</string>
+    <string name="to_read_downloads">Download the top of To Read</string>
+    <string name="to_read_downloads_hint">The first Books on To Read download by themselves, with all their Files, so what\'s next is ready offline.</string>
+    <string name="to_read_count_label">Books to download from To Read</string>
     <string name="prefetch_covers">Download all covers on Wi-Fi</string>
     <string name="prefetch_covers_hint">Every cover in your Libraries shows offline. Otherwise covers download as you browse.</string>
     <string name="preparing">Preparing…</string>

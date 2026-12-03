@@ -62,6 +62,7 @@ enum class Lucide(@DrawableRes val drawable: Int) {
     Lock(R.drawable.lucide_lock),
     LogOut(R.drawable.lucide_log_out),
     MessageCircleWarning(R.drawable.lucide_message_circle_warning),
+    Minus(R.drawable.lucide_minus),
     Moon(R.drawable.lucide_moon),
     Mountain(R.drawable.lucide_mountain),
     Music(R.drawable.lucide_music),

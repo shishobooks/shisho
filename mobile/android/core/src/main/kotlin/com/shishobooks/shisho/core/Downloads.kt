@@ -296,6 +296,60 @@ fun storedDownloads(db: Db): List<StoredDownload> {
 fun totalSize(downloads: List<StoredDownload>): Long = downloads.filter { it.state == DownloadState.Done }.sumOf { it.sizeBytes }
 
 /**
+ * To Read's Books in the user's order, each with how many of its Files a
+ * Download can be made of, so one whose Files haven't synced yet isn't
+ * taken as having nothing to download.
+ */
+fun toReadDownloadables(db: Db): List<Pair<Long, Int>> = db.query(
+    """
+    SELECT ub.book_id,
+        (SELECT COUNT(*) FROM book_files f WHERE f.book_id = ub.book_id AND f.file_type IN ($downloadableTypes)) AS files
+    FROM user_books ub JOIN books b ON b.id = ub.book_id
+    WHERE ub.to_read_position IS NOT NULL
+    ORDER BY ub.to_read_position, b.id
+    """,
+) { it.long("book_id") to it.long("files").toInt() }
+
+/**
+ * Downloading the top of To Read: the first few Books on it download, so
+ * what's next is on the device before it's needed. A Book downloads each
+ * time it comes into the top: one whose Download the user removed isn't
+ * downloaded again while it stays there, and nothing is removed when a
+ * Book moves down or the count goes down.
+ */
+object ToReadDownloads {
+    /** The fewest and most Books the setting downloads. */
+    val COUNTS = 1..20
+
+    /** The count the setting starts at when it's turned on. */
+    const val DEFAULT_COUNT = 3
+
+    /**
+     * The Books to download now, in their order on To Read, and those in
+     * the top now, downloaded since they came into it, to remember for next
+     * time.
+     */
+    data class Plan(val download: List<Long>, val handled: Set<Long>)
+
+    /** What to download with the top count Books wanted, given the Books handled before. A count of 0 is off. */
+    fun plan(toRead: List<Long>, count: Int, handled: Set<Long>): Plan {
+        if (count <= 0) return Plan(emptyList(), emptySet())
+        val top = toRead.take(count)
+        // A Book that left the top is forgotten, so it downloads again when
+        // it comes back.
+        return Plan(top.filter { it !in handled }, top.toSet())
+    }
+
+    /**
+     * The Books to remember after a plan's downloads were queued, or
+     * couldn't be: then only those remembered before and still in the top,
+     * so the rest are tried again.
+     */
+    fun remembered(previous: Set<Long>, plan: Plan, queued: Boolean): Set<Long> =
+        if (queued) plan.handled else previous intersect plan.handled
+}
+
+/**
  * Every File of a Series' Books, or a List's, that a Download can be made
  * of, for downloading them all at once: supplements too, each Book's main
  * Files first.

@@ -80,6 +80,7 @@ class AccountStoreTest {
         settings.set(data.libraryKey, "3")
         settings.set(data.sortKey(3), "title:asc")
         settings.set(data.lookKey, "look")
+        settings.set(data.toReadDownloadsKey, "5")
     }
 
     @Test
@@ -110,7 +111,7 @@ class AccountStoreTest {
         assertEquals(listOf("other", "new"), store.accounts.map { it.id })
         assertEquals("new", store.current?.id)
         assertNull(credentials["old"])
-        assertEquals(store.data("other").let { setOf(it.libraryKey, it.sortKey(3), it.lookKey) }, settings.keys)
+        assertEquals(store.data("other").let { setOf(it.libraryKey, it.sortKey(3), it.lookKey, it.toReadDownloadsKey) }, settings.keys)
         background.forEach { it() }
         assertFalse(store.data("old").folder.exists())
         assertTrue(store.data("other").catalog.exists())

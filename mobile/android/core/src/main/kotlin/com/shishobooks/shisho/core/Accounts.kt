@@ -111,6 +111,9 @@ class AccountData(private val root: File, val accountId: String) {
     /** The audiobook File last open in the player, opened again, paused, at launch. */
     val lastFileKey: String get() = "player.lastFile.$accountId"
 
+    /** The Books from the top of To Read downloaded since they came into it (`ToReadDownloads`). */
+    val toReadDownloadsKey: String get() = "downloads.toRead.$accountId"
+
     /** Deletes the account's folder, its credential, and its settings. */
     fun remove(credentials: Credentials, settings: Settings) {
         removeFolder()
@@ -125,7 +128,7 @@ class AccountData(private val root: File, val accountId: String) {
     fun removeCredentialAndSettings(credentials: Credentials, settings: Settings) {
         credentials.remove(accountId)
         for (key in settings.keys) {
-            if (key == libraryKey || key == lookKey || key == lastFileKey || key.startsWith(sortKeyPrefix)) settings.remove(key)
+            if (key in setOf(libraryKey, lookKey, lastFileKey, toReadDownloadsKey) || key.startsWith(sortKeyPrefix)) settings.remove(key)
         }
     }
 }

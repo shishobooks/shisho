@@ -167,6 +167,18 @@ class DownloadStoreTest {
     }
 
     @Test
+    fun theTopOfToReadIsInItsOrderWithItsFiles() = runTest {
+        val store = store()
+        fun toRead(bookId: Int, position: Int) =
+            """{"kind":"user_book","id":$bookId,"user_book":{"book_id":$bookId,"to_read_position":$position,"reference":false}}"""
+        // Book 9's own record hasn't synced, and book 4's File is of a type
+        // this version can't download.
+        store.apply(CatalogFixture.page(listOf(book(4, listOf(Triple(40, "cbr", "main")))), 4))
+        store.apply(CatalogFixture.page(listOf(toRead(3, 1), toRead(1, 2), toRead(9, 3), toRead(4, 4)), 5))
+        assertEquals(listOf(3L to 1, 1L to 3, 4L to 0), store.read(::toReadDownloadables))
+    }
+
+    @Test
     fun aBooksDownloadsAreTheFilesItKnows() = runTest {
         val store = store()
         assertEquals(listOf(10L, 11L, 12L), store.read { bookDownloads(it, 1) }.files.map { it.fileId }, "the supplement comes with it")
@@ -431,5 +443,75 @@ class FileTransferTest {
         assertEquals("Dune.epub", ApiClient.filename("attachment; filename=Dune.epub"))
         assertNull(ApiClient.filename("attachment"))
         assertNull(ApiClient.filename(null))
+    }
+}
+
+/** Downloading the top of To Read: which Books download, and which are remembered so a Download the user removed stays removed. */
+class ToReadDownloadsTest {
+    @Test
+    fun downloadsTheTopBooksInOrder() {
+        val plan = ToReadDownloads.plan(listOf(5, 3, 9, 1), count = 2, handled = emptySet())
+        assertEquals(listOf(5L, 3L), plan.download)
+        assertEquals(setOf(5L, 3L), plan.handled)
+    }
+
+    @Test
+    fun offDownloadsNothingAndForgetsEverything() {
+        val plan = ToReadDownloads.plan(listOf(5, 3), count = 0, handled = setOf(5))
+        assertEquals(emptyList(), plan.download)
+        // Turning it on again downloads the top as it is then.
+        assertEquals(emptySet(), plan.handled)
+    }
+
+    @Test
+    fun aRemovedDownloadStaysRemovedWhileTheBookStaysInTheTop() {
+        // The user removed 5's Download.
+        assertEquals(emptyList(), ToReadDownloads.plan(listOf(5, 3, 9), count = 2, handled = setOf(5, 3)).download)
+    }
+
+    @Test
+    fun aBookComingBackIntoTheTopDownloadsAgain() {
+        // 3 moved down out of the top, and its Download was removed there.
+        val down = ToReadDownloads.plan(listOf(5, 9, 3), count = 2, handled = setOf(5, 3))
+        assertEquals(listOf(9L), down.download)
+        assertEquals(setOf(5L, 9L), down.handled)
+        assertEquals(listOf(3L), ToReadDownloads.plan(listOf(3, 5, 9), count = 2, handled = down.handled).download)
+    }
+
+    @Test
+    fun aBookMovingIntoTheTopDownloads() {
+        val plan = ToReadDownloads.plan(listOf(9, 5, 3), count = 2, handled = setOf(5, 3))
+        assertEquals(listOf(9L), plan.download)
+        assertEquals(setOf(9L, 5L), plan.handled)
+    }
+
+    @Test
+    fun aBookLeavingToReadIsForgotten() {
+        // Starting 5 took it off To Read; 9 moves up into the top two.
+        val plan = ToReadDownloads.plan(listOf(3, 9), count = 2, handled = setOf(5, 3))
+        assertEquals(listOf(9L), plan.download)
+        assertEquals(setOf(3L, 9L), plan.handled)
+    }
+
+    @Test
+    fun raisingTheCountDownloadsTheNextBooks() {
+        assertEquals(listOf(9L), ToReadDownloads.plan(listOf(5, 3, 9, 1), count = 3, handled = setOf(5, 3)).download)
+    }
+
+    @Test
+    fun loweringTheCountKeepsWhatsDownloaded() {
+        // Nothing is removed: the plan only ever downloads.
+        val plan = ToReadDownloads.plan(listOf(5, 3, 9), count = 1, handled = setOf(5, 3))
+        assertEquals(emptyList(), plan.download)
+        assertEquals(setOf(5L), plan.handled)
+    }
+
+    @Test
+    fun booksAreRememberedOnlyOnceQueued() {
+        val plan = ToReadDownloads.plan(listOf(9, 5, 3), count = 2, handled = setOf(5, 3))
+        assertEquals(setOf(9L, 5L), ToReadDownloads.remembered(setOf(5, 3), plan, queued = true))
+        // The queue write failed: 9 isn't remembered, so it's tried again,
+        // and 3, out of the top now, is still forgotten.
+        assertEquals(setOf(5L), ToReadDownloads.remembered(setOf(5, 3), plan, queued = false))
     }
 }

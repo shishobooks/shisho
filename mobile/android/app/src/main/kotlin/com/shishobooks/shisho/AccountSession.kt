@@ -64,7 +64,9 @@ class AccountSession(
 
     val covers = CoverCache(CoverFiles(client, data.covers, account.thumbnailRenderKey))
 
-    val downloads = DownloadManager(shared.context, account.id, client, store, data.downloads, shared.downloadSettings, shared.logDownloads)
+    val downloads = DownloadManager(
+        shared.context, account.id, client, store, data.downloads, shared.downloadSettings, shared.settings, data.toReadDownloadsKey, shared.logDownloads,
+    )
 
     val player = AudioPlayer(
         account.deviceId, client, store, covers.files, downloads, shared.playback, shared.settings, data.lastFileKey,

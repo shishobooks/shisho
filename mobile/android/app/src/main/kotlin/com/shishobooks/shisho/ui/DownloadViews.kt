@@ -14,6 +14,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -54,10 +55,14 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -75,6 +80,7 @@ import com.shishobooks.shisho.core.FileTypes
 import com.shishobooks.shisho.core.Format
 import com.shishobooks.shisho.core.Route
 import com.shishobooks.shisho.core.StoredDownload
+import com.shishobooks.shisho.core.ToReadDownloads
 import com.shishobooks.shisho.core.bookDownloads as readBookDownloads
 import com.shishobooks.shisho.core.describe
 import com.shishobooks.shisho.core.downloadableFiles
@@ -84,6 +90,7 @@ import com.shishobooks.shisho.core.totalSize
 import java.io.File
 import java.io.IOException
 import java.util.UUID
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -624,6 +631,45 @@ private fun DownloadRowView(item: StoredDownload) {
     }
 }
 
+/**
+ * How many Books from the top of To Read download, under the setting that
+ * turns it on. TalkBack adjusts it as one control, as a slider.
+ */
+@Composable
+private fun ToReadCountStepper(count: Int, onChange: (Int) -> Unit) {
+    val range = ToReadDownloads.COUNTS
+    val label = text(R.string.to_read_count_label)
+    Row(
+        Modifier
+            .testTag("downloads.toReadCount")
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 8.dp, bottom = 6.dp)
+            .heightIn(min = 44.dp)
+            .clearAndSetSemantics {
+                contentDescription = label
+                stateDescription = "$count"
+                progressBarRangeInfo = ProgressBarRangeInfo(count.toFloat(), range.first.toFloat()..range.last.toFloat(), range.last - range.first - 1)
+                setProgress { value ->
+                    onChange(value.roundToInt().coerceIn(range))
+                    true
+                }
+            },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(countOf(R.plurals.to_read_count, count), Modifier.weight(1f), style = Type.subheadline.tabular)
+        StepButton(Lucide.Minus, count > range.first) { onChange(count - 1) }
+        StepButton(Lucide.Plus, count < range.last) { onChange(count + 1) }
+    }
+}
+
+/** One of a stepper's two buttons, which its row speaks for. */
+@Composable
+private fun StepButton(icon: Lucide, enabled: Boolean, onClick: () -> Unit) {
+    Box(Modifier.size(44.dp).clickable(enabled = enabled, onClick = onClick), Alignment.Center) {
+        ControlSquare(tinted = enabled) { Box(Modifier.fillMaxSize(), Alignment.Center) { FixedIcon(icon, 18.dp, tint = if (enabled) Theme.primary else Theme.mutedForeground) } }
+    }
+}
+
 /** The Download settings, on a page of their own behind the Downloads tab's gear, since they're set once and rarely changed. */
 @Composable
 fun DownloadSettingsScreen() {
@@ -646,6 +692,21 @@ fun DownloadSettingsScreen() {
                     text(R.string.remove_when_finished), text(R.string.remove_when_finished_hint), settings.removeWhenFinished,
                     { settings.removeWhenFinished = it }, "downloads.removeWhenFinished",
                 )
+                Hairline()
+                SettingToggle(
+                    text(R.string.to_read_downloads), text(R.string.to_read_downloads_hint), settings.toReadCount > 0,
+                    {
+                        settings.toReadCount = if (it) ToReadDownloads.DEFAULT_COUNT else 0
+                        model.session?.downloads?.toReadCountChanged()
+                    },
+                    "downloads.toRead",
+                )
+                if (settings.toReadCount > 0) {
+                    ToReadCountStepper(settings.toReadCount) {
+                        settings.toReadCount = it
+                        model.session?.downloads?.toReadCountChanged()
+                    }
+                }
                 Hairline()
                 SettingToggle(
                     text(R.string.prefetch_covers), text(R.string.prefetch_covers_hint), model.prefetchesCovers,
