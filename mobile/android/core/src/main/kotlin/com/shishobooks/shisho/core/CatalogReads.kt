@@ -28,13 +28,19 @@ fun statusExpression(bookColumn: String): String = """
  * The columns a [BookSummary] reads, for `books b`, its own reading included:
  * the Reading Status as the server derives it, the Rating, and how far through
  * the Book a Read-through underway is, the furthest place in its main Files.
+ * This device's place comes from local_progress, not local_positions: the
+ * player saves its place every few seconds, and lists run again only when the
+ * percent they show changes. It isn't this device's while another device's
+ * newer place is where the File opens (dropOutdatedProgress).
  */
-private val summarySql = """
+internal val summarySql = """
     SELECT b.id, b.library_id, b.title, b.authors, b.cover_version, COALESCE(l.cover_aspect_ratio, 'book') AS aspect,
         ${statusExpression("b.id")} AS status,
         (SELECT rating FROM user_books WHERE book_id = b.id) AS rating,
         CASE WHEN EXISTS (SELECT 1 FROM read_throughs WHERE book_id = b.id AND outcome = 'underway') THEN (
-            SELECT MAX(rp.percentage) FROM book_files f JOIN reading_positions rp ON rp.file_id = f.id
+            SELECT MAX(COALESCE(lp.percentage, rp.percentage)) FROM book_files f
+            LEFT JOIN local_progress lp ON lp.file_id = f.id
+            LEFT JOIN reading_positions rp ON rp.file_id = f.id
             WHERE f.book_id = b.id AND f.file_role = 'main'
         ) END AS progress
     FROM books b
@@ -48,7 +54,7 @@ private fun summary(row: Row) = BookSummary(
 )
 
 /** The Books a query built on [summarySql] finds. */
-private fun summaries(db: Db, suffix: String, vararg arguments: Any?): List<BookSummary> {
+internal fun summaries(db: Db, suffix: String, vararg arguments: Any?): List<BookSummary> {
     val books = db.query(summarySql + suffix, *arguments) { summary(it) }
     if (books.isEmpty()) return books
     val types = fileTypes(db, "WHERE f.book_id IN (${idList(books.map { it.id })})")
@@ -228,7 +234,14 @@ fun book(db: Db, id: Long): BookDetail? {
     }.groupBy({ it.first }, { it.second })
     val files = db.query(
         """
-        SELECT f.*, (SELECT percentage FROM reading_positions WHERE file_id = f.id) AS progress
+        SELECT f.*,
+            -- This device's place while it's where the File opens, as the
+            -- covers show it (dropOutdatedProgress), but exactly, not to the
+            -- whole percent.
+            COALESCE(
+                (SELECT l.percentage FROM local_positions l JOIN local_progress lp ON lp.file_id = l.file_id WHERE l.file_id = f.id),
+                (SELECT percentage FROM reading_positions WHERE file_id = f.id)
+            ) AS progress
         FROM book_files f WHERE f.book_id = ? ORDER BY f.position
         """,
         id,

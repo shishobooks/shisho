@@ -27,6 +27,25 @@ object Format {
         return if (hours > 0) "${hours}h ${minutes}m" else "${minutes}m"
     }
 
+    /** A share of a whole, as "26%", or "<1%" for a sliver, as the web's. */
+    fun share(fraction: Double): String {
+        val percent = fraction * 100
+        return if (percent > 0 && percent < 1) "<1%" else "${Math.round(percent)}%"
+    }
+
+    /**
+     * A headline total of time, in days once it reaches one, as the web's
+     * `formatTotalDuration`: "6d 2h 20m". A day here is 24 hours spent, so
+     * totalHours gives the hours to show beside it.
+     */
+    fun totalDuration(seconds: Long): String {
+        if (seconds < 86400) return duration(seconds.toDouble())
+        return "${seconds / 86400}d ${seconds % 86400 / 3600}h ${seconds % 3600 / 60}m"
+    }
+
+    /** A total of a day or more in hours, "146h 20m", or null under a day. */
+    fun totalHours(seconds: Long): String? = if (seconds >= 86400) duration(seconds.toDouble()) else null
+
     /** A length as a clock: "1:02:03", or "2:03" under an hour. */
     fun clock(seconds: Double): String {
         val whole = maxOf(0L, seconds.toLong())

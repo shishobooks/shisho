@@ -1,5 +1,8 @@
 package com.shishobooks.shisho.core
 
+import com.shishobooks.shisho.api.shishoapp.StatsCalendarResponse
+import com.shishobooks.shisho.api.shishoapp.StatsDayResponse
+import com.shishobooks.shisho.api.shishoapp.StatsHeatmapResponse
 import kotlinx.coroutines.test.runTest
 import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
@@ -17,11 +20,20 @@ class SyncEngineTest {
     private val server = MockWebServer()
     private val asked = mutableListOf<String>()
     private var answer: (RecordedRequest) -> MockResponse = { page() }
+    private val statsAsked = mutableListOf<String>()
+    private var statsAnswer: (RecordedRequest) -> MockResponse = { json("{}", 404) }
 
     @BeforeTest
     fun start() {
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
+                // The feed's and the journal's requests; Reading Stats, which
+                // each sync fetches at its end, are tested apart.
+                val path = request.url.encodedPath
+                if ("/mobile/stats" in path) {
+                    synchronized(statsAsked) { statsAsked += request.target }
+                    return statsAnswer(request)
+                }
                 synchronized(asked) { asked += request.target }
                 return answer(request)
             }
@@ -202,5 +214,71 @@ class SyncEngineTest {
         SyncEngine(client, store).sendJournalCheckingFirst()
         assertEquals(1, asked.size)
         assertEquals(0, store.read(::pendingCount))
+    }
+
+    // Reading Stats and the Calendar
+
+    private fun stats(year: String = "null") = json(
+        """{"year":$year,"years":[],"time_zone":"UTC","totals":{"finished":0,"rereads":0,"did_not_finish":0,"reading_seconds":0,""" +
+            """"listening_seconds":0,"words_read":0,"average_rating":null},"pace":{},"periods":[],"genres":[],"tags":[],"authors":[],""" +
+            """"kinds":[],"ratings":[],"places":[]}""",
+    )
+
+    private val RecordedRequest.year get() = url.queryParameter("year")
+
+    /** Every sync fetches all time and this year, and a year a screen asked for once. */
+    @Test
+    fun eachSyncFetchesReadingStats() = runTest {
+        val store = CatalogFixture.dune()
+        statsAnswer = { stats(it.year ?: "null") }
+        val sync = SyncEngine(client, store, thisYear = { 2026 })
+        sync.want(2024)
+        sync.run()
+        assertEquals(listOf("/mobile/stats", "/mobile/stats?year=2024", "/mobile/stats?year=2026"), statsAsked.map { "/mobile" + it.substringAfter("/mobile") })
+        assertEquals(listOf(null, 2024L, 2026L), store.statsRanges().sortedBy { it ?: 0 })
+
+        // The year asked for is kept now, so it's fetched as a range kept.
+        statsAsked.clear()
+        SyncEngine(client, store, thisYear = { 2026 }).run()
+        assertEquals(3, statsAsked.size)
+    }
+
+    /** Stats that fail to come leave the sync standing. */
+    @Test
+    fun statsThatFailDontFailTheSync() = runTest {
+        val store = CatalogFixture.dune()
+        statsAnswer = { json("""{"error":{"code":"internal","message":"boom"}}""", 500) }
+        SyncEngine(client, store).run()
+        assertEquals(emptyList(), store.statsRanges())
+    }
+
+    /**
+     * Once the journal sent something that can change the calendar, every
+     * copy is fetched again; one the server refuses for good goes, and one
+     * that can't come now stays, still stale.
+     */
+    @Test
+    fun aSentChangeFetchesTheCalendarsCopiesAgain() = runTest {
+        val store = CatalogFixture.dune()
+        answer = acceptingJournal()
+        statsAnswer = { stats(it.year ?: "null") }
+        // Copies saved in the zone Reading Stats are in.
+        SyncEngine(client, store).run()
+        store.saveCalendar(StatsDayResponse(day = "2026-01-01", timeZone = "UTC"), CalendarCacheKey.Day("2026-01-01"), 1.0)
+        store.saveCalendar(StatsCalendarResponse(year = 2026, month = 1), CalendarCacheKey.Month(2026, 1), 1.0)
+        store.saveCalendar(StatsHeatmapResponse(), CalendarCacheKey.Heatmap(null), 1.0)
+        store.recordPosition(10, 30.0, 0.99, 1_800_000_000.0, atEnd = true, sitting = null)
+        statsAnswer = {
+            when {
+                it.url.encodedPath.endsWith("/day") -> json("""{"error":{"code":"not_found","message":"gone"}}""", 404)
+                it.url.encodedPath.endsWith("/calendar") -> json("""{"error":{"code":"internal","message":"boom"}}""", 503)
+                it.url.encodedPath.endsWith("/heatmap") -> json("""{"today":"2026-01-02","from":"2025-01-03","to":"2026-01-02","days":[]}""")
+                else -> stats(it.year ?: "null")
+            }
+        }
+        SyncEngine(client, store).run()
+        val keys = store.read { db -> db.query("SELECT cache_key FROM calendar_cache ORDER BY cache_key") { it.string(0) } }
+        assertEquals(listOf("calendar:2026-01", "heatmap:last"), keys)
+        assertEquals(listOf(CalendarCacheKey.Month(2026, 1)), store.calendarCopiesToRefresh().filterIsInstance<CalendarCacheKey.Month>())
     }
 }

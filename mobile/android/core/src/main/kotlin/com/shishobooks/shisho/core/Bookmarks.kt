@@ -101,7 +101,7 @@ suspend fun CatalogStore.addBookmark(fileId: Long, seconds: Double, note: String
             "INSERT INTO bookmarks (id, local_id, file_id, seconds, note, created_at, generation) VALUES (?, ?, ?, ?, ?, ?, ?)",
             id, id, fileId, seconds, trimmed, at, generation,
         )
-        append(db, JournalEventType.BookmarkCreate, at, payload, fileId, null, id)
+        append(db, JournalEventType.BookmarkCreate, at, payload, fileId, null, bookmarkId = id)
         Bookmark(id, null, id, fileId, seconds, trimmed, at)
     }
 }
@@ -117,7 +117,7 @@ suspend fun CatalogStore.editBookmarkNote(id: String, note: String, at: Double) 
     db.execute("UPDATE bookmarks SET local_note = ? WHERE id = ?", trimmed, id)
     val key = "bookmark-note:$id"
     db.execute("DELETE FROM journal WHERE coalesce_key = ? AND held_for IS NULL", key)
-    append(db, JournalEventType.BookmarkNote, at, payload, bookmark.fileId, key, id)
+    append(db, JournalEventType.BookmarkNote, at, payload, bookmark.fileId, key, bookmarkId = id)
 }
 
 /**
@@ -133,7 +133,7 @@ suspend fun CatalogStore.deleteBookmark(id: String, at: Double) = write { db ->
     val (serverId, localId) = reference(bookmark)
     val payload = journalJson.encodeToString(JournalBookmarkRef.serializer(), JournalBookmarkRef(bookmarkId = serverId, localId = localId))
     db.execute("UPDATE bookmarks SET deleted = 1 WHERE id = ?", id)
-    append(db, JournalEventType.BookmarkDelete, at, payload, bookmark.fileId, null, id)
+    append(db, JournalEventType.BookmarkDelete, at, payload, bookmark.fileId, null, bookmarkId = id)
 }
 
 // The feed and the journal

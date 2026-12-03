@@ -1158,6 +1158,16 @@ class AudioPlayer(
         updateNowPlaying()
     }
 
+    /**
+     * The user cleared the File's saved place: a paused File goes back to
+     * its start, which isn't saved as a place until it plays. One playing
+     * keeps going from where it is.
+     */
+    fun positionCleared(fileId: Long) {
+        if (file?.fileId != fileId || isPlaying) return
+        move(0.0)
+    }
+
     /** Moves the playhead without saving a place. */
     private fun move(seconds: Double) {
         val file = file ?: return

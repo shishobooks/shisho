@@ -1,0 +1,481 @@
+package com.shishobooks.shisho.core
+
+import com.shishobooks.shisho.api.ShishoJson
+import com.shishobooks.shisho.api.shishoapp.JournalListBookPayload
+import com.shishobooks.shisho.api.shishoapp.JournalResult
+import com.shishobooks.shisho.api.shishoapp.JournalResultKind
+import com.shishobooks.shisho.api.shishoapp.StatsResponse
+import kotlinx.coroutines.test.runTest
+import java.time.Instant
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * The reading record offline (#925): changes made on the device show at once
+ * over the feed's copy, until the server confirms or refuses them, and
+ * Reading Stats count reading not yet synced exactly once.
+ */
+class ReadingRecordTest {
+    private val now = 1_800_000_000.0
+
+    private suspend fun store(): CatalogStore = CatalogFixture.store().apply {
+        startOverIfNeeded()
+        val books = (1..3).map { id ->
+            """
+            {"kind":"book","id":$id,"library_id":1,"book":{"id":$id,"library_id":1,"title":"Book $id","sort_title":"Book $id",
+             "created_at":"2026-01-01T00:00:00Z","cover_version":"","files":[{"id":${id * 10},"file_type":"m4b","file_role":"main",
+             "size_bytes":10,"audiobook_duration_seconds":600}]}}
+            """
+        }
+        apply(
+            CatalogFixture.page(
+                listOf("""{"kind":"library","id":1,"library_id":1,"library":{"id":1,"name":"Audio","cover_aspect_ratio":"audiobook"}}""") + books,
+                cursor = 2,
+            ),
+        )
+    }
+
+    private suspend fun CatalogStore.status(book: Long) = read { standing(it, book) }.status
+
+    private suspend fun CatalogStore.journalTypes() = read { db -> db.query("SELECT type FROM journal ORDER BY seq") { it.string(0) } }
+
+    private suspend fun CatalogStore.history() = read(::history)
+
+    /** The server's answer to everything in the journal. */
+    private suspend fun CatalogStore.answer(result: JournalResultKind, reason: String = "") {
+        val rows = pendingJournal("", 500)
+        applyJournalResults(rows.map { JournalResult(id = it.eventId, result = result, reason = reason) }, rows, "")
+    }
+
+    @Test
+    fun aStartShowsAtOnceAndGivesWayToTheServersReadThrough() = runTest {
+        val store = store()
+        store.record(ReadingChange.Start(1), now)
+        assertEquals("currently_reading", store.status(1))
+        assertEquals(listOf("read_through_start"), store.journalTypes())
+        val entry = store.history().first()
+        assertTrue(entry.pending)
+        assertTrue(entry.id < 0)
+
+        // Taken in: it shows until the feed brings the server's Read-through,
+        // which it doesn't start a second one beside.
+        val began = nowSeconds()
+        store.answer(JournalResultKind.Accepted)
+        assertEquals("currently_reading", store.status(1))
+        store.apply(
+            CatalogFixture.page(
+                listOf("""{"kind":"read_through","id":7,"read_through":{"id":7,"book_id":1,"begin_day":"2027-01-15","outcome":"underway","paused":false}}"""),
+                cursor = 3,
+            ),
+        )
+        assertEquals(1, store.history().size)
+        store.feedCaughtUp(began + 1)
+        val confirmed = store.history()
+        assertEquals(listOf(7L), confirmed.map { it.id })
+        assertFalse(confirmed[0].pending)
+    }
+
+    @Test
+    fun deletingAReadThroughNotYetSentDropsItsChoice() = runTest {
+        val store = store()
+        store.record(ReadingChange.Finish(1), now)
+        val id = store.history().first().id
+        store.record(ReadingChange.DeleteReadThrough(id), now)
+        assertTrue(store.history().isEmpty())
+        assertEquals(emptyList(), store.journalTypes())
+    }
+
+    @Test
+    fun aRefusedChangeFallsAway() = runTest {
+        val store = store()
+        store.record(ReadingChange.Rating(2, 18), now)
+        assertEquals(18, store.read { standing(it, 2) }.rating)
+        store.answer(JournalResultKind.Refused, "The Book doesn't exist, or you can no longer reach it.")
+        assertNull(store.read { standing(it, 2) }.rating)
+        assertEquals(1, store.read(::journalNotes).size)
+    }
+
+    @Test
+    fun theTopOfToReadDownloadsInItsOrderWithItsFiles() = runTest {
+        val store = store()
+        for (id in listOf(1L, 2L)) store.record(ReadingChange.AddToRead(id), now)
+        store.record(ReadingChange.MoveToRead(2, null), now)
+        val entries = store.read(::toReadDownloadables)
+        assertEquals(listOf(2L, 1L), entries.map { it.first })
+        assertEquals(listOf(1, 1), entries.map { it.second }, "each Book's audiobook can be downloaded")
+    }
+
+    @Test
+    fun toReadOrderFollowsMovesMadeOffline() = runTest {
+        val store = store()
+        for (id in listOf(1L, 2L, 3L)) store.record(ReadingChange.AddToRead(id), now)
+        store.record(ReadingChange.MoveToRead(3, null), now)
+        store.record(ReadingChange.MoveToRead(1, 2), now)
+        assertEquals(listOf(3L, 2L, 1L), store.read(::toReadBooks).map { it.id })
+        assertEquals("to_read", store.status(1))
+
+        // Starting a Book takes it off To Read.
+        store.record(ReadingChange.Start(2), now)
+        assertEquals(listOf(3L, 1L), store.read(::toReadBooks).map { it.id })
+    }
+
+    @Test
+    fun aListMadeOfflineIsNamedByItsLocalIdUntilTheFeedBringsIt() = runTest {
+        val store = store()
+        val id = assertNotNull(store.record(ReadingChange.CreateList("Trip", null, ordered = true), now))
+        assertTrue(id < 0)
+        store.record(ReadingChange.AddToList(id, 2), now)
+        store.record(ReadingChange.AddToList(id, 1), now)
+        store.record(ReadingChange.MoveInList(id, 1, null), now)
+        assertEquals(listOf(1L, 2L), store.read { listOrder(it, id) })
+        val payloads = store.read { db -> db.query("SELECT payload FROM journal WHERE type = 'list_add'") { it.string(0) } }
+        val ref = ShishoJson.decodeFromString(JournalListBookPayload.serializer(), payloads[0])
+        assertNull(ref.listId)
+        val localId = assertNotNull(ref.localId)
+        assertEquals(localId, store.read { listLocalId(it, id) })
+
+        val began = nowSeconds()
+        store.answer(JournalResultKind.Accepted)
+        store.apply(
+            CatalogFixture.page(
+                listOf(
+                    """
+                    {"kind":"list","id":40,"list":{"id":40,"name":"Trip","is_ordered":true,"default_sort":"manual","owner":{"id":1,"username":"me"},
+                      "permission":"owner","books":[{"book_id":1,"sort_order":1,"added_at":"2027-01-01T00:00:00Z"},
+                      {"book_id":2,"sort_order":2,"added_at":"2027-01-01T00:00:00Z"}],"shares":[],"local_id":"$localId"}}
+                    """,
+                ),
+                cursor = 3,
+            ),
+        )
+        assertEquals(40L, store.read { currentListId(it, id, localId) })
+        store.feedCaughtUp(began + 1)
+        assertEquals(listOf(40L), store.read(::lists).map { it.id })
+        // A screen still showing the List by its local id follows it.
+        assertEquals(40L, store.read { currentListId(it, id, localId) })
+    }
+
+    @Test
+    fun listeningOfflineStartsAndFinishesTheBook() = runTest {
+        val store = store()
+        val (sitting, _) = ListeningRules.play(null, 10, now, 0.0)
+        store.recordPosition(10, 3.0, 0.005, now + 3, false, sitting)
+        assertNull(store.status(1), "a few seconds don't start a Book")
+        store.recordPosition(10, 12.0, 0.02, now + 12, false, sitting)
+        assertEquals("currently_reading", store.status(1))
+        store.recordPosition(10, 560.0, 0.93, now + 20, false, sitting)
+        assertEquals("read", store.status(1), "the last minute is the end")
+
+        // A Reference Book never starts.
+        store.record(ReadingChange.MarkReference(2), now)
+        val (other, _) = ListeningRules.play(null, 20, now, 0.0)
+        store.recordPosition(20, 30.0, 0.05, now + 30, false, other)
+        assertEquals("reference", store.status(2))
+    }
+
+    @Test
+    fun aStatusChangeThatDeletesTheReadThroughStillShowsItsNotSynced() = runTest {
+        val store = store()
+        suspend fun pending(book: Long) = store.read { ReadingControlsState.pendingStatus(it, book) }
+        assertFalse(pending(2))
+        store.record(ReadingChange.MarkReference(2), now)
+        assertTrue(pending(2), "Mark as Reference, with no Read-through left to mark")
+        store.answer(JournalResultKind.Accepted)
+        assertTrue(pending(2), "until the feed brings it back")
+
+        assertFalse(pending(3))
+        store.record(ReadingChange.AddToRead(3), now)
+        assertTrue(pending(3), "To Read is a status too")
+    }
+
+    @Test
+    fun aReadThroughStartedByReadingKeepsItsIdSaveToSave() = runTest {
+        val store = store()
+        val (sitting, _) = ListeningRules.play(null, 10, now, 0.0)
+        store.recordPosition(10, 12.0, 0.02, now + 12, false, sitting)
+        val first = store.history().first().id
+        store.recordPosition(10, 20.0, 0.03, now + 20, false, sitting)
+        assertEquals(listOf(first), store.history().map { it.id })
+    }
+
+    @Test
+    fun anOfflineRereadIsAPassOfItsOwn() = runTest {
+        val store = store()
+        val (sitting, _) = ListeningRules.play(null, 10, now, 0.0)
+        store.recordPosition(10, 12.0, 0.02, now + 12, false, sitting)
+        store.recordPosition(10, 590.0, 0.98, now + 20, true, sitting)
+        store.record(ReadingChange.AddToRead(1), now + 30)
+        val (again, _) = ListeningRules.play(null, 10, now + 40, 0.0)
+        store.recordPosition(10, 12.0, 0.02, now + 52, false, again)
+        assertEquals(listOf("underway", "finished"), store.history().map { it.outcome })
+    }
+
+    @Test
+    fun deletingAnOfflinePassLeavesTheNextOne() = runTest {
+        val store = store()
+        store.record(ReadingChange.Start(1), now)
+        store.record(ReadingChange.Finish(1), now)
+        store.record(ReadingChange.Start(1), now)
+        val first = store.history().first { it.outcome == "finished" }.id
+        store.record(ReadingChange.DeleteReadThrough(first), now)
+        assertEquals(listOf("underway"), store.history().map { it.outcome })
+        assertEquals(listOf("read_through_start"), store.journalTypes())
+    }
+
+    @Test
+    fun clearingAPlaceKeepsTheMovesNotSent() = runTest {
+        val store = store()
+        val (sitting, _) = ListeningRules.play(null, 10, now, 0.0)
+        store.recordPosition(10, 12.0, 0.02, now + 12, false, sitting)
+        store.record(ReadingChange.ClearPosition(10), now + 30)
+        assertEquals(listOf("reading_position", "position_clear"), store.journalTypes())
+        assertEquals("currently_reading", store.status(1))
+        assertNull(store.read { localPlace(it, 10) })
+        assertEquals(emptyList(), store.read { db -> db.longs("SELECT file_id FROM local_progress") }, "covers stop showing it")
+    }
+
+    @Test
+    fun deletingAReadThroughMadeOfflineDropsEveryChoiceAboutIt() = runTest {
+        val store = store()
+        store.record(ReadingChange.Start(1), now)
+        store.record(ReadingChange.Finish(1), now)
+        val id = store.history().first().id
+        store.record(ReadingChange.DeleteReadThrough(id), now)
+        assertTrue(store.history().isEmpty())
+        assertEquals(emptyList(), store.journalTypes())
+    }
+
+    @Test
+    fun aChangeIsConfirmedWhenTheFeedBringsItsBook() = runTest {
+        val store = store()
+        store.record(ReadingChange.Finish(1), now)
+        store.answer(JournalResultKind.Accepted)
+        // The server's day differs from the phone's, as with a time zone set.
+        store.apply(
+            CatalogFixture.page(
+                listOf("""{"kind":"read_through","id":9,"read_through":{"id":9,"book_id":1,"end_day":"2000-01-02","outcome":"finished","paused":false}}"""),
+                cursor = 3,
+            ),
+        )
+        assertEquals(listOf(9L), store.history().map { it.id })
+        assertEquals(0, store.read { db -> db.first("SELECT COUNT(*) FROM journal_applied") { it.int(0) } })
+    }
+
+    @Test
+    fun aFinishTheFeedBroughtBackIsntShownTwice() = runTest {
+        val store = store()
+        store.record(ReadingChange.Finish(1), now)
+        val day = day(now)
+        store.answer(JournalResultKind.Accepted)
+        store.apply(
+            CatalogFixture.page(
+                listOf("""{"kind":"read_through","id":9,"read_through":{"id":9,"book_id":1,"end_day":"$day","outcome":"finished","paused":false}}"""),
+                cursor = 3,
+            ),
+        )
+        assertEquals(listOf(9L), store.history().map { it.id })
+    }
+
+    @Test
+    fun markingReferenceDissolvesTheReadThroughUnderway() = runTest {
+        val store = store()
+        store.record(ReadingChange.Start(1), now)
+        store.record(ReadingChange.MarkReference(1), now)
+        assertEquals("reference", store.status(1))
+        assertTrue(store.history().isEmpty())
+        store.record(ReadingChange.Finish(1), now)
+        assertEquals("read", store.status(1))
+    }
+
+    @Test
+    fun aRefusedListChangeFallsAwayAndTheOthersStay() = runTest {
+        val store = store()
+        store.record(ReadingChange.AddToRead(1), now)
+        store.record(ReadingChange.Rating(2, 12), now)
+        val rows = store.pendingJournal("", 10)
+        store.applyJournalResults(
+            listOf(
+                JournalResult(id = rows[0].eventId, result = JournalResultKind.Accepted),
+                JournalResult(id = rows[1].eventId, result = JournalResultKind.Refused, reason = "No"),
+            ),
+            rows, "",
+        )
+        assertEquals("to_read", store.status(1), "taken in, it shows until the feed brings it")
+        assertNull(store.read { standing(it, 2) }.rating)
+    }
+
+    // Home
+
+    @Test
+    fun recentReferenceListsReferenceBooksOpenedHereLatestFirst() = runTest {
+        val store = store()
+        store.record(ReadingChange.MarkReference(1), now)
+        store.record(ReadingChange.MarkReference(2), now)
+        store.noteOpened(10, now)
+        store.noteOpened(20, now + 60)
+        store.noteOpened(30, now + 120)
+        assertEquals(listOf(2L, 1L), store.read { recentReference(it) }.map { it.id }, "only Reference Books")
+
+        store.noteOpened(10, now + 180)
+        assertEquals(listOf(1L, 2L), store.read { recentReference(it) }.map { it.id })
+        store.clearRecent(listOf(1L))
+        assertEquals(listOf(2L), store.read { recentReference(it) }.map { it.id })
+        store.record(ReadingChange.RemoveReference(2), now)
+        assertTrue(store.read { recentReference(it) }.isEmpty(), "no longer Reference")
+        store.record(ReadingChange.MarkReference(2), now)
+        store.clearRecent(null)
+        assertTrue(store.read { recentReference(it) }.isEmpty())
+    }
+
+    @Test
+    fun continueCardsGoBackToTheFileUsedLast() = runTest {
+        val store = store()
+        store.record(ReadingChange.Start(1), now)
+        val items = store.read(::continueItems)
+        assertEquals(listOf(1L), items.map { it.book.id })
+        assertEquals(10L, items.first().fileId)
+        assertEquals(true, items.first().listens)
+
+        store.record(ReadingChange.MarkReference(2), now)
+        store.noteOpened(20, now)
+        assertEquals(listOf(20L), store.read { recentReferenceItems(it) }.map { it.fileId })
+    }
+
+    @Test
+    fun continueCardsLeaveOutBooksWithNothingTheAppOpens() = runTest {
+        val store = store()
+        store.apply(CatalogFixture.page(listOf(CatalogFixture.bookWithFiles(4, """{"id":40,"file_type":"epub","file_role":"main","size_bytes":10}""")), cursor = 3))
+        store.record(ReadingChange.Start(4), now)
+        store.record(ReadingChange.Start(1), now)
+        assertEquals(listOf(1L, 4L).sorted(), store.read(::currentlyReading).map { it.id }.sorted())
+        assertEquals(listOf(1L), store.read(::continueItems).map { it.book.id })
+    }
+
+    // Reading Stats
+
+    private suspend fun CatalogStore.cache(json: String, fetchedAt: Double) =
+        saveStats(ShishoJson.decodeFromString(StatsResponse.serializer(), json), null, fetchedAt)
+
+    private suspend fun CatalogStore.allTime(): ReadingStats = assertNotNull(read { stats(it, null, "me") })
+
+    @Test
+    fun readingStatsCountUnsyncedReadingOnce() = runTest {
+        val store = store()
+        store.cache(
+            """
+            {"year":null,"years":[2027],"time_zone":"UTC","totals":{"finished":1,"rereads":0,"did_not_finish":0,"reading_seconds":0,
+              "listening_seconds":600,"words_read":0,"average_rating":null},"pace":{},"periods":[{"year":2027,"month":null,"finished":1,
+              "reading_seconds":0,"listening_seconds":600}],"genres":[],"tags":[],"authors":[],"kinds":[],"ratings":[],
+              "places":[{"source":"shisho_app","device_id":"me","device_name":"iPhone","reading_seconds":0,"listening_seconds":600}]}
+            """,
+            now,
+        )
+
+        // Ten minutes listened offline, sent in two snapshots of one sitting.
+        val start = 1_800_000_000.0
+        store.saveSitting(null, FinishedSession("sit-1", 10, start, start + 300, 0.0, 0.5, 300))
+        assertEquals(900, store.allTime().stats.totals.listeningSeconds)
+        assertEquals(900, store.allTime().stats.places.first().listeningSeconds)
+
+        // The first snapshot is taken in and Reading Stats fetched again,
+        // counting it; the second adds only what's new.
+        store.answer(JournalResultKind.Accepted)
+        // A second on, as a fetch after the journal's answer always is.
+        val refetched = nowSeconds() + 1
+        store.cache(
+            """
+            {"year":null,"years":[2027],"time_zone":"UTC","totals":{"finished":1,"rereads":0,"did_not_finish":0,"reading_seconds":0,
+              "listening_seconds":900,"words_read":0,"average_rating":null},"pace":{},"periods":[],"genres":[],"tags":[],"authors":[],
+              "kinds":[],"ratings":[],"places":[]}
+            """,
+            refetched,
+        )
+        assertEquals(900, store.allTime().stats.totals.listeningSeconds, "not counted twice once the copy has it")
+        store.statsCaughtUp()
+        store.saveSitting(null, FinishedSession("sit-1", 10, start, start + 600, 0.0, 1.0, 600))
+        assertEquals(1200, store.allTime().stats.totals.listeningSeconds)
+        assertEquals(300, store.allTime().unsyncedSeconds)
+    }
+
+    @Test
+    fun readingStatsSplitUnsyncedReadingAtMidnightAsTheServerDoes() = runTest {
+        val store = store()
+        store.cache(
+            """
+            {"year":null,"years":[],"time_zone":"UTC","totals":{"finished":0,"rereads":0,"did_not_finish":0,"reading_seconds":0,
+              "listening_seconds":0,"words_read":0,"average_rating":null},"pace":{},"periods":[],"genres":[],"tags":[],"authors":[],
+              "kinds":[],"ratings":[],"places":[]}
+            """,
+            now,
+        )
+        // An hour listened from 11:30pm on New Year's Eve, half in each year.
+        val start = Instant.parse("2026-12-31T23:30:00Z").epochSecond.toDouble()
+        store.saveSitting(null, FinishedSession("nye", 10, start, start + 3600, 0.0, 0.5, 3600))
+        val stats = store.allTime().stats
+        assertEquals(3600, stats.totals.listeningSeconds)
+        assertEquals(1800, stats.periods.first { it.year == 2026L }.listeningSeconds)
+        assertEquals(1800, stats.periods.first { it.year == 2027L }.listeningSeconds)
+        assertEquals(listOf(2027L, 2026L), stats.years)
+        assertEquals(3600, store.allTime().unsyncedSeconds)
+    }
+
+    @Test
+    fun readingStatsCountFinishesMadeOffline() = runTest {
+        val store = store()
+        store.cache(
+            """
+            {"year":null,"years":[],"time_zone":"UTC","totals":{"finished":0,"rereads":0,"did_not_finish":0,"reading_seconds":0,
+              "listening_seconds":0,"words_read":0,"average_rating":null},"pace":{},"periods":[],"genres":[],"tags":[],"authors":[],
+              "kinds":[],"ratings":[],"places":[]}
+            """,
+            now,
+        )
+        store.record(ReadingChange.Finish(1), now)
+        store.record(ReadingChange.Start(2), now)
+        store.record(ReadingChange.Abandon(2), now)
+        val totals = store.allTime().stats.totals
+        assertEquals(1, totals.finished)
+        assertEquals(1, totals.didNotFinish)
+    }
+
+    // Local progress
+
+    private suspend fun CatalogStore.localProgress() =
+        read { db -> db.query("SELECT file_id, percentage FROM local_progress ORDER BY file_id") { it.long(0) to it.double(1) } }
+
+    @Test
+    fun localProgressKeepsThisDevicesPlaceToTheWholePercent() = runTest {
+        val store = store()
+        val (sitting, _) = ListeningRules.play(null, 10, now, 0.0)
+        store.recordPosition(10, 12.0, 0.1234, now + 12, false, sitting)
+        assertEquals(listOf(10L to 0.12), store.localProgress())
+        // The Book's cover shows it once a Read-through is underway.
+        assertEquals(0.12, store.read { bookSummaries(it, listOf(1L)) }[1]?.progress)
+        store.recordPosition(10, 60.0, 0.1, now + 60, false, sitting)
+        assertEquals(listOf(10L to 0.1), store.localProgress())
+    }
+
+    @Test
+    fun anotherDevicesNewerPlaceTakesOverTheCoverUntilTheUserStaysHere() = runTest {
+        val store = store()
+        store.recordPosition(10, 12.0, 0.02, now, false, null)
+        store.answer(JournalResultKind.Accepted)
+        store.apply(
+            CatalogFixture.page(
+                listOf(
+                    """{"kind":"reading_position","id":10,"reading_position":{"file_id":10,"seconds":300,"percentage":0.5,
+                      "occurred_at":"2027-01-16T00:00:00Z","source":"kobo","device_id":"kobo","device_name":"Kobo"}}""",
+                ),
+                cursor = 3,
+            ),
+            ownDeviceId = "me",
+        )
+        assertEquals(emptyList(), store.localProgress(), "the server's newer place shows")
+        store.resolveOffer(10)
+        assertEquals(listOf(10L to 0.02), store.localProgress(), "staying here shows this device's again")
+    }
+}

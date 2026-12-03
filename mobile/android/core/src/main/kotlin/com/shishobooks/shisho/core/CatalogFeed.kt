@@ -17,6 +17,9 @@ internal class Touched {
     val genres = mutableSetOf<Long>()
     val tags = mutableSetOf<Long>()
     val publishers = mutableSetOf<Long>()
+
+    /** The reading record's synced copy changed, so the layer over it is rebuilt. */
+    var reading = false
 }
 
 // Applying
@@ -102,6 +105,7 @@ internal fun applyEntry(db: Db, entry: FeedEntry, generation: Long, touched: Tou
                     """,
                     entry.id, entry.id,
                 )
+                dropLocalProgressWithoutPlace(db, entry.id)
                 // An offer kept from the server's place is gone with it.
                 resolveOffer(db, entry.id)
             } else if (position != null) {
@@ -118,30 +122,49 @@ internal fun applyEntry(db: Db, entry: FeedEntry, generation: Long, touched: Tou
             }
         }
         FeedKind.ReadThrough -> {
+            touched.reading = true
             val readThrough = entry.readThrough
+            readThrough?.bookId?.let { confirmApplied(db, book = it, types = readThroughTypes) }
             if (entry.deleted) {
-                db.execute("DELETE FROM read_throughs WHERE id = ?", entry.id)
+                db.execute("DELETE FROM synced_read_throughs WHERE id = ?", entry.id)
             } else if (readThrough != null) {
                 db.execute(
-                    "INSERT OR REPLACE INTO read_throughs (id, book_id, end_day, outcome, paused, last_read_at, generation) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                    readThrough.id, readThrough.bookId, readThrough.endDay, readThrough.outcome.raw, readThrough.paused,
-                    timestamp(readThrough.lastReadAt), generation,
+                    """
+                    INSERT INTO synced_read_throughs (id, book_id, begin_day, end_day, outcome, paused, last_read_at, book_title,
+                        book_authors, generation)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT (id) DO UPDATE SET book_id = excluded.book_id, begin_day = excluded.begin_day, end_day = excluded.end_day,
+                        outcome = excluded.outcome, paused = excluded.paused, last_read_at = excluded.last_read_at,
+                        book_title = excluded.book_title, book_authors = excluded.book_authors, generation = excluded.generation
+                    """,
+                    readThrough.id, readThrough.bookId, readThrough.beginDay, readThrough.endDay, readThrough.outcome.raw, readThrough.paused,
+                    timestamp(readThrough.lastReadAt), readThrough.bookTitle,
+                    readThrough.bookAuthors.takeIf { it.isNotEmpty() }?.let(::namesJson), generation,
                 )
             }
         }
         FeedKind.UserBook -> {
+            touched.reading = true
+            confirmApplied(db, book = entry.id, types = userBookTypes)
             val record = entry.userBook
             if (entry.deleted) {
-                db.execute("DELETE FROM user_books WHERE book_id = ?", entry.id)
+                db.execute("DELETE FROM synced_user_books WHERE book_id = ?", entry.id)
             } else if (record != null) {
                 db.execute(
-                    "INSERT OR REPLACE INTO user_books (book_id, rating, to_read_position, reference, generation) VALUES (?, ?, ?, ?, ?)",
-                    record.bookId, record.rating, record.toReadPosition, record.reference, generation,
+                    """
+                    INSERT INTO synced_user_books (book_id, rating, to_read_position, reference, page_flow, generation)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    ON CONFLICT (book_id) DO UPDATE SET rating = excluded.rating, to_read_position = excluded.to_read_position,
+                        reference = excluded.reference, page_flow = excluded.page_flow, generation = excluded.generation
+                    """,
+                    record.bookId, record.rating, record.toReadPosition, record.reference, record.pageFlow?.raw, generation,
                 )
             }
         }
         FeedKind.List -> {
+            touched.reading = true
             val list = entry.list
+            confirmApplied(db, list = entry.id, localId = list?.localId)
             if (entry.deleted) dropList(db, entry.id) else if (list != null) upsertList(db, list, generation)
         }
         FeedKind.Bookmark -> {
@@ -176,19 +199,20 @@ private fun upsertList(db: Db, list: FeedList, generation: Long) {
     val shares = list.shares.map { ListShare(it.user.id, it.user.username, it.permission.raw) }
     db.execute(
         """
-        INSERT INTO lists (id, name, description, is_ordered, default_sort, owner_name, permission, shares, generation)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT (id) DO UPDATE SET name = excluded.name, description = excluded.description, is_ordered = excluded.is_ordered,
-            default_sort = excluded.default_sort, owner_name = excluded.owner_name, permission = excluded.permission,
-            shares = excluded.shares, generation = excluded.generation
+        INSERT INTO synced_lists (id, local_id, name, description, is_ordered, default_sort, owner_id, owner_name, permission, shares,
+            generation)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (id) DO UPDATE SET local_id = excluded.local_id, name = excluded.name, description = excluded.description,
+            is_ordered = excluded.is_ordered, default_sort = excluded.default_sort, owner_id = excluded.owner_id,
+            owner_name = excluded.owner_name, permission = excluded.permission, shares = excluded.shares, generation = excluded.generation
         """,
-        list.id, list.name, list.description, list.isOrdered, list.defaultSort.raw, list.owner.username, list.permission.raw,
-        ShishoJson.encodeToString(ListSerializer(ListShare.serializer()), shares), generation,
+        list.id, list.localId, list.name, list.description, list.isOrdered, list.defaultSort.raw, list.owner.id, list.owner.username,
+        list.permission.raw, ShishoJson.encodeToString(ListSerializer(ListShare.serializer()), shares), generation,
     )
-    db.execute("DELETE FROM list_books WHERE list_id = ?", list.id)
+    db.execute("DELETE FROM synced_list_books WHERE list_id = ?", list.id)
     list.books.forEachIndexed { position, book ->
         db.execute(
-            "INSERT INTO list_books (list_id, position, book_id, sort_order, added_at) VALUES (?, ?, ?, ?, ?)",
+            "INSERT INTO synced_list_books (list_id, position, book_id, sort_order, added_at) VALUES (?, ?, ?, ?, ?)",
             list.id, position, book.bookId, book.sortOrder, timestamp(book.addedAt) ?: 0.0,
         )
     }
@@ -379,6 +403,7 @@ internal fun reconcileAccess(db: Db, access: FeedAccess, fromFeed: Boolean = fal
     val recorded = db.longs("SELECT library_id FROM library_access").toSet()
     val lost = recorded + db.longs("SELECT id FROM libraries") - libraries
     for (id in lost) dropLibrary(db, id)
+    var dropped = lost.isNotEmpty()
     val gained = libraries - recorded
     val behind = access.behindLibraryIds.toSet()
     for (id in gained) {
@@ -386,9 +411,13 @@ internal fun reconcileAccess(db: Db, access: FeedAccess, fromFeed: Boolean = fal
     }
     val lists = access.listIds.toSet()
     val recordedLists = db.longs("SELECT list_id FROM list_access").toSet()
-    for (id in recordedLists + db.longs("SELECT id FROM lists") - lists) dropList(db, id)
+    for (id in recordedLists + db.longs("SELECT id FROM synced_lists") - lists) {
+        dropList(db, id)
+        dropped = true
+    }
     if (gained.isNotEmpty() || lost.isNotEmpty()) db.execute("UPDATE list_access SET complete = 0")
     for (id in lists - recordedLists) db.execute("INSERT OR REPLACE INTO list_access (list_id, complete) VALUES (?, 0)", id)
+    if (dropped) rebuildLayer(db)
 }
 
 /**
@@ -404,7 +433,8 @@ internal fun setAccess(db: Db, access: FeedAccess) {
     for (id in access.listIds) db.execute("INSERT INTO list_access (list_id, complete) VALUES (?, 1)", id)
     // What the copy holds that the user can't access goes now.
     for (id in db.longs("SELECT id FROM libraries UNION SELECT library_id FROM books") - access.libraryIds.toSet()) dropLibrary(db, id)
-    for (id in db.longs("SELECT id FROM lists") - access.listIds.toSet()) dropList(db, id)
+    for (id in db.longs("SELECT id FROM synced_lists") - access.listIds.toSet()) dropList(db, id)
+    rebuildLayer(db)
     db.execute("UPDATE sync_state SET access_known = 1 WHERE id = 1")
 }
 
@@ -434,6 +464,7 @@ suspend fun CatalogStore.applyScoped(
     val touched = Touched()
     for (entry in page.entries) if (!entry.deleted) applyEntry(db, entry, generation, touched, ownDeviceId)
     reindex(db, touched)
+    if (touched.reading) rebuildLayer(db)
     if (libraryId != null) {
         db.execute("UPDATE library_access SET cursor = ?, complete = ? WHERE library_id = ?", page.cursor, !page.hasMore, libraryId)
     }
@@ -454,21 +485,23 @@ internal fun dropLibrary(db: Db, id: Long) {
 }
 
 /**
- * Forgets the whole catalog, for when the user can't read Books at all. It
- * downloads from the start once they can: what the user recorded for Books
- * isn't in a Library's whole fetch.
+ * Forgets the whole catalog, keeping the journal and this device's own
+ * places, for when the user can't read Books at all. It downloads from the
+ * start once they can: what the user recorded for Books isn't in a Library's
+ * whole fetch.
  */
 private fun dropCatalog(db: Db) {
-    for (table in listOf("books", "libraries", "lists", "user_books", "library_access", "list_access", "books_fts") +
+    for (table in listOf("books", "libraries", "synced_lists", "synced_user_books", "library_access", "list_access", "books_fts") +
         ResourceKind.entries.flatMap { listOf(it.table, it.index) }) {
         db.execute("DELETE FROM $table")
     }
+    rebuildLayer(db)
     val state = syncState(db)
     if (!state.startingOver || state.cursor != 0L) startOver(db)
 }
 
 /** Forgets a List deleted, or no longer shared with the user. */
 internal fun dropList(db: Db, id: Long) {
-    db.execute("DELETE FROM lists WHERE id = ?", id)
+    db.execute("DELETE FROM synced_lists WHERE id = ?", id)
     db.execute("DELETE FROM list_access WHERE list_id = ?", id)
 }

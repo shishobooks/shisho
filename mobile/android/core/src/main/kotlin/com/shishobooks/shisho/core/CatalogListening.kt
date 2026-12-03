@@ -296,15 +296,19 @@ internal fun keepOffer(db: Db, position: FeedReadingPosition, ownDeviceId: Strin
  */
 suspend fun CatalogStore.resolveOffer(fileId: Long) = write { db -> resolveOffer(db, fileId) }
 
-internal fun resolveOffer(db: Db, fileId: Long) = db.execute(
-    """
-    UPDATE local_positions SET offer_seconds = NULL, offer_cfi = NULL, offer_page = NULL, offer_percentage = NULL,
-        offer_occurred_at = NULL, offer_source = NULL, offer_device_id = NULL, offer_device_name = NULL,
-        base_occurred_at = MAX(COALESCE(base_occurred_at, 0), COALESCE((SELECT occurred_at FROM reading_positions WHERE file_id = ?), 0))
-    WHERE file_id = ?
-    """,
-    fileId, fileId,
-)
+internal fun resolveOffer(db: Db, fileId: Long) {
+    db.execute(
+        """
+        UPDATE local_positions SET offer_seconds = NULL, offer_cfi = NULL, offer_page = NULL, offer_percentage = NULL,
+            offer_occurred_at = NULL, offer_source = NULL, offer_device_id = NULL, offer_device_name = NULL,
+            base_occurred_at = MAX(COALESCE(base_occurred_at, 0), COALESCE((SELECT occurred_at FROM reading_positions WHERE file_id = ?), 0))
+        WHERE file_id = ?
+        """,
+        fileId, fileId,
+    )
+    // This device's place is the one shown again (dropOutdatedProgress).
+    restoreLocalProgress(db, fileId)
+}
 
 private fun positionPayload(fileId: Long, seconds: Double, percentage: Double, at: Double, atEnd: Boolean, sitting: ListeningSitting?): String {
     val listening = sitting?.takeIf { it.fileId == fileId }
@@ -359,6 +363,7 @@ private fun writePosition(db: Db, fileId: Long, seconds: Double, percentage: Dou
         """,
         fileId, seconds, percentage, at, serverAt, pending,
     )
+    keepLocalProgress(db, fileId)
     if (coalesceKey != null) db.execute("DELETE FROM journal WHERE coalesce_key = ? AND held_for IS NULL", coalesceKey)
     append(db, JournalEventType.ReadingPosition, at, payload, fileId, coalesceKey)
 }
@@ -397,13 +402,29 @@ private fun appendSession(db: Db, session: FinishedSession) {
     append(db, JournalEventType.ReadingSession, session.endedAt, payload, session.fileId, key)
 }
 
-/** Queues an event, in the caller's transaction. */
-internal fun append(db: Db, type: JournalEventType, at: Double, payload: String, fileId: Long?, coalesceKey: String?, bookmarkId: String? = null) {
-    val book = fileId?.let { db.first("SELECT book_id FROM book_files WHERE id = ?", it) { row -> row.long(0) } }
+/**
+ * Queues an event, in the caller's transaction, and lays a change to the
+ * reading record over what screens show: a place or a session only its
+ * Book's, since those come many times a minute while reading. It returns the
+ * event's place in the journal.
+ */
+internal fun append(
+    db: Db, type: JournalEventType, at: Double, payload: String, fileId: Long?, coalesceKey: String?, bookId: Long? = null,
+    bookmarkId: String? = null,
+): Long {
+    val book = bookId ?: fileId?.let { db.first("SELECT book_id FROM book_files WHERE id = ?", it) { row -> row.long(0) } }
     db.execute(
         "INSERT INTO journal (event_id, type, at, payload, file_id, coalesce_key, book_id, bookmark_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         UUID.randomUUID().toString(), type.raw, at, payload, fileId, coalesceKey, book, bookmarkId,
     )
+    val seq = db.first("SELECT last_insert_rowid()") { it.long(0) } ?: 0
+    if (type.raw !in layerTypes) return seq
+    if (type == JournalEventType.ReadingPosition || type == JournalEventType.ReadingSession) {
+        if (book != null) rebuildLayer(db, books = setOf(book))
+    } else {
+        rebuildLayer(db)
+    }
+    return seq
 }
 
 // The journal
@@ -432,6 +453,7 @@ suspend fun CatalogStore.applyJournalResults(results: List<JournalResult>, sent:
             when (result.result) {
                 JournalResultKind.Accepted, JournalResultKind.Duplicate -> {
                     finishBookmarkChange(db, result.id, duplicate = result.result == JournalResultKind.Duplicate)
+                    keepAccepted(db, result.id, now)
                     db.execute("DELETE FROM journal WHERE event_id = ?", result.id)
                 }
                 JournalResultKind.Refused -> {
@@ -444,6 +466,8 @@ suspend fun CatalogStore.applyJournalResults(results: List<JournalResult>, sent:
                 )
             }
         }
+        // A refused change falls away from what screens show.
+        if (results.any { it.result == JournalResultKind.Refused && types[it.id] in layerTypes }) rebuildLayer(db)
     }
 
 suspend fun CatalogStore.dismissJournalNotes() = write { db -> db.execute("DELETE FROM journal_notes") }

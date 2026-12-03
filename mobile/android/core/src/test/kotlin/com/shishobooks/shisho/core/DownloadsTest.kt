@@ -186,6 +186,41 @@ class DownloadStoreTest {
         assertTrue(store.read { isSupplement(it, 12) })
         assertFalse(store.read { isSupplement(it, 10) })
     }
+
+    @Test
+    fun aDownloadedSupplementIsCounted() = runTest {
+        val store = store()
+        store.queueDownloads(listOf(12))
+        store.markDownloaded(12, 1150)
+        val book = store.read { bookDownloads(it, 1) }
+        assertEquals(listOf(10L, 11L, 12L), book.files.map { it.fileId })
+        assertEquals(1150L, book.files.last().sizeBytes, "the bytes on the device once it's here")
+        assertEquals(BookDownloads.Phase.PartlyDownloaded(2, 2100), book.phase(emptyMap()), "the main Files are left")
+    }
+
+    /** The grid reads every Book's Downloads at once, only of Books with one. */
+    @Test
+    fun theGridReadsOnlyBooksWithDownloads() = runTest {
+        val store = store()
+        assertEquals(emptyMap(), store.read(::booksDownloads))
+        store.queueDownloads(listOf(10, 30))
+        store.markDownloaded(30, 3000)
+        val books = store.read(::booksDownloads)
+        assertEquals(setOf(1L, 3L), books.keys)
+        assertEquals(listOf(DownloadState.Queued, null, null), books[1]?.files?.map { it.state }, "its supplement too")
+        assertEquals(true, books[1]?.isDownloading)
+        assertEquals(BookDownloads.Phase.Downloaded(1, 3000), books[3]?.phase(emptyMap()))
+        assertEquals(store.read { bookDownloads(it, 1) }, books[1], "as the Book's own page reads it")
+    }
+
+    @Test
+    fun theGridLeavesOutFileTypesItDoesntKnow() = runTest {
+        val store = store()
+        store.queueDownloads(listOf(20))
+        val books = store.read(::booksDownloads)
+        assertEquals(listOf(20L), books[2]?.files?.map { it.fileId }, "the File of a type this version doesn't know isn't counted")
+        assertEquals(BookDownloads.Phase.Downloading(null, null), books[2]?.phase(emptyMap()))
+    }
 }
 
 class DownloadRulesTest {

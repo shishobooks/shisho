@@ -7,6 +7,13 @@ import com.shishobooks.shisho.api.shishoapp.JournalPayload
 import com.shishobooks.shisho.api.shishoapp.JournalResponse
 import com.shishobooks.shisho.api.shishoapp.SignInPayload
 import com.shishobooks.shisho.api.shishoapp.SignInResponse
+import com.shishobooks.shisho.api.shishoapp.StatsBookRef
+import com.shishobooks.shisho.api.shishoapp.StatsCalendarResponse
+import com.shishobooks.shisho.api.shishoapp.StatsDay
+import com.shishobooks.shisho.api.shishoapp.StatsDayResponse
+import com.shishobooks.shisho.api.shishoapp.StatsDaySession
+import com.shishobooks.shisho.api.shishoapp.StatsHeatmapResponse
+import com.shishobooks.shisho.api.shishoapp.StatsResponse
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -178,6 +185,28 @@ class ApiClient(
         val body = ShishoJson.encodeToString(JournalPayload.serializer(), JournalPayload(clock = JournalTime.string(clock), events = events))
         return journalResponse(data("mobile/journal", method = "POST", body = body), rows.size)
     }
+
+    /**
+     * The user's Reading Stats for year, or all time with null. A response
+     * without its time zone and totals, from something other than Shisho, is
+     * an error, so the copy on the device stays.
+     */
+    suspend fun stats(year: Long?): StatsResponse =
+        statsResponse(data("mobile/stats", query = listOfNotNull(year?.let { "year" to it.toString() })))
+
+    /**
+     * The user's reading a day at a time for year, or the last 12 months
+     * with null, for Reading Stats' Calendar.
+     */
+    suspend fun statsHeatmap(year: Int?): StatsHeatmapResponse =
+        statsHeatmapResponse(data("mobile/stats/heatmap", query = listOfNotNull(year?.let { "year" to it.toString() })))
+
+    /** One month, 1 to 12, of the user's Reading Stats calendar. */
+    suspend fun statsCalendar(year: Int, month: Int): StatsCalendarResponse =
+        statsCalendarResponse(data("mobile/stats/calendar", query = listOf("year" to year.toString(), "month" to month.toString())))
+
+    /** One day's Reading Sessions and finishes, day as YYYY-MM-DD. */
+    suspend fun statsDay(day: String): StatsDayResponse = statsDayResponse(data("mobile/stats/day", query = listOf("day" to day)))
 
     /** A File fetched to the device: how many bytes it has, and the name the server gave it. */
     data class Fetched(val bytes: Long, val filename: String?)
@@ -464,6 +493,18 @@ class ApiClient(
     }
 
     @Serializable
+    private data class StatsShape(@SerialName("time_zone") val timeZone: String, val totals: Map<String, Double?>)
+
+    @Serializable
+    private data class HeatmapShape(val today: String, val from: String, val to: String, val days: List<StatsDay>)
+
+    @Serializable
+    private data class CalendarShape(val year: Long, val month: Long, val books: List<StatsBookRef>)
+
+    @Serializable
+    private data class DayShape(val day: String, @SerialName("time_zone") val timeZone: String, val sessions: List<StatsDaySession>)
+
+    @Serializable
     private data class JournalShape(val results: List<Result>) {
         @Serializable
         data class Result(val id: String, val result: String)
@@ -551,6 +592,26 @@ class ApiClient(
             parse { strict.decodeFromString(JournalShape.serializer(), text) }?.takeIf { it.results.size == sent }
                 ?: throw ApiError.ServerPredatesApp
             return parse { ShishoJson.decodeFromString(JournalResponse.serializer(), text) } ?: throw ApiError.ServerPredatesApp
+        }
+
+        /** Reading Stats, which always have their time zone and totals. */
+        fun statsResponse(body: ByteArray): StatsResponse = shaped(body, StatsShape.serializer(), StatsResponse.serializer())
+
+        /** A heatmap, which always has its window and days. */
+        fun statsHeatmapResponse(body: ByteArray): StatsHeatmapResponse = shaped(body, HeatmapShape.serializer(), StatsHeatmapResponse.serializer())
+
+        /** A month of the calendar, which always names itself and its Books. */
+        fun statsCalendarResponse(body: ByteArray): StatsCalendarResponse =
+            shaped(body, CalendarShape.serializer(), StatsCalendarResponse.serializer())
+
+        /** A day's detail, which always has its day, time zone, and Sessions. */
+        fun statsDayResponse(body: ByteArray): StatsDayResponse = shaped(body, DayShape.serializer(), StatsDayResponse.serializer())
+
+        /** body as T, once it has shape's fields, which only Shisho sends. */
+        private fun <S, T> shaped(body: ByteArray, shape: kotlinx.serialization.KSerializer<S>, type: kotlinx.serialization.KSerializer<T>): T {
+            val text = body.decodeToString()
+            parse { strict.decodeFromString(shape, text) } ?: throw ApiError.ServerPredatesApp
+            return parse { ShishoJson.decodeFromString(type, text) } ?: throw ApiError.ServerPredatesApp
         }
 
         /** A sign-in, which always names its credential, Device, and user. */
