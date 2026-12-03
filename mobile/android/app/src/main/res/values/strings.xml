@@ -648,4 +648,49 @@
         <item quantity="one">%d file</item>
         <item quantity="other">%d files</item>
     </plurals>
+
+    <!-- Reading Stats' Calendar -->
+    <string name="calendar_needs_connection">The calendar needs a connection</string>
+    <string name="calendar_needs_connection_hint">It shows here once the app has reached your server, and works offline after.</string>
+    <string name="calendar_heatmap_year">Heatmap year</string>
+    <string name="calendar_last_12_months">Last 12 months</string>
+    <string name="calendar_the_last_12_months">the last 12 months</string>
+    <string name="calendar_reading_by_day">Reading by day</string>
+    <string name="calendar_heatmap_unavailable">This heatmap shows once the app can reach your server.</string>
+    <string name="calendar_month_unavailable">This month shows once the app can reach your server.</string>
+    <string name="calendar_day_unavailable">This day shows once the app can reach your server.</string>
+    <string name="calendar_previous_month">Previous month</string>
+    <string name="calendar_next_month">Next month</string>
+    <string name="calendar_total_in">%1$s in %2$s</string>
+    <string name="calendar_none_in">No reading in %1$s</string>
+    <string name="calendar_summary">%1$s in %2$s. The most was %3$s on %4$s.</string>
+    <string name="calendar_less">Less</string>
+    <string name="calendar_more">More</string>
+    <string name="calendar_no_reading">No reading</string>
+    <string name="calendar_reading">Reading</string>
+    <string name="calendar_day_before">Day before</string>
+    <string name="calendar_day_after">Day after</string>
+    <string name="calendar_week_before">Week before</string>
+    <string name="calendar_week_after">Week after</string>
+    <string name="calendar_open_day">Open day</string>
+    <string name="calendar_own_color">Each book keeps its own color.</string>
+    <string name="calendar_finish_marker">marks the day you finished one.</string>
+    <string name="calendar_day_no_reading">%1$s. No reading</string>
+    <string name="calendar_book_finished">%1$s, finished</string>
+    <string name="calendar_day_total">Total %1$s</string>
+    <string name="calendar_close_day">Close day</string>
+    <string name="calendar_nothing_on_day">No reading on this day.</string>
+    <string name="calendar_not_synced">Not synced yet</string>
+    <string name="calendar_device_only">Only this device\'s reading sessions show here until the app syncs.</string>
+    <string name="calendar_span">%1$s to %2$s</string>
+    <string name="calendar_at">at %1$s</string>
+    <string name="calendar_day_and_time">%1$s, %2$s</string>
+    <string name="calendar_web_player">Shisho web player</string>
+    <string name="calendar_web_reader">Shisho web reader</string>
+    <string name="calendar_app_player">Shisho app player</string>
+    <string name="calendar_app_reader">Shisho app reader</string>
+    <string name="calendar_estimated">%1$s (estimated)</string>
+    <string name="calendar_unknown_book">Unknown Book</string>
+    <string name="calendar_removed">Removed from library</string>
+    <string name="calendar_no_access">No access to this library</string>
 </resources>
