@@ -144,6 +144,10 @@ internal fun applyEntry(db: Db, entry: FeedEntry, generation: Long, touched: Tou
             val list = entry.list
             if (entry.deleted) dropList(db, entry.id) else if (list != null) upsertList(db, list, generation)
         }
+        FeedKind.Bookmark -> {
+            val bookmark = entry.bookmark
+            if (entry.deleted) db.execute("DELETE FROM bookmarks WHERE server_id = ?", entry.id) else if (bookmark != null) upsertBookmark(db, bookmark, generation)
+        }
         else -> {}
     }
 }

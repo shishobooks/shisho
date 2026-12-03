@@ -22,6 +22,8 @@ data class ListeningFile(
     /** The File's label among its Book's Files. */
     val displayName: String,
     val narrators: List<String>,
+    /** The narrators' Persons, in the same order, so each name links to its page. */
+    val narratorIds: List<Long>,
     val authors: List<BookDetail.Author>,
     /** The Book's first Series and its place in it, which Now Playing's header names. */
     val series: BookDetail.Series?,
@@ -90,7 +92,7 @@ object JournalTime {
  * Payloads as the journal sends them: every field, so a zero is said rather
  * than left to the server's default, and no nulls.
  */
-private val journalJson = Json(ShishoJson) {
+internal val journalJson = Json(ShishoJson) {
     encodeDefaults = true
     explicitNulls = false
 }
@@ -125,7 +127,7 @@ fun listeningFile(db: Db, fileId: Long): ListeningFile? {
     val file = book.files.firstOrNull { it.id == fileId }
     return ListeningFile(
         fileId = fileId, book = book.summary, coverVersion = row.third.first, displayName = row.third.second,
-        narrators = file?.narrators.orEmpty().map { it.name }, authors = book.authors, series = book.series.firstOrNull(),
+        narrators = file?.narrators.orEmpty().map { it.name }, narratorIds = file?.narrators.orEmpty().map { it.personId }, authors = book.authors, series = book.series.firstOrNull(),
         duration = row.second, chapters = audioChapters(db, fileId),
     )
 }
@@ -396,11 +398,11 @@ private fun appendSession(db: Db, session: FinishedSession) {
 }
 
 /** Queues an event, in the caller's transaction. */
-private fun append(db: Db, type: JournalEventType, at: Double, payload: String, fileId: Long?, coalesceKey: String?) {
+internal fun append(db: Db, type: JournalEventType, at: Double, payload: String, fileId: Long?, coalesceKey: String?, bookmarkId: String? = null) {
     val book = fileId?.let { db.first("SELECT book_id FROM book_files WHERE id = ?", it) { row -> row.long(0) } }
     db.execute(
-        "INSERT INTO journal (event_id, type, at, payload, file_id, coalesce_key, book_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
-        UUID.randomUUID().toString(), type.raw, at, payload, fileId, coalesceKey, book,
+        "INSERT INTO journal (event_id, type, at, payload, file_id, coalesce_key, book_id, bookmark_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        UUID.randomUUID().toString(), type.raw, at, payload, fileId, coalesceKey, book, bookmarkId,
     )
 }
 
@@ -428,8 +430,12 @@ suspend fun CatalogStore.applyJournalResults(results: List<JournalResult>, sent:
         for (result in results) {
             val type = types[result.id] ?: continue
             when (result.result) {
-                JournalResultKind.Accepted, JournalResultKind.Duplicate -> db.execute("DELETE FROM journal WHERE event_id = ?", result.id)
+                JournalResultKind.Accepted, JournalResultKind.Duplicate -> {
+                    finishBookmarkChange(db, result.id, duplicate = result.result == JournalResultKind.Duplicate)
+                    db.execute("DELETE FROM journal WHERE event_id = ?", result.id)
+                }
                 JournalResultKind.Refused -> {
+                    undoRefusedBookmarkChange(db, result.id)
                     db.execute("DELETE FROM journal WHERE event_id = ?", result.id)
                     db.execute("INSERT INTO journal_notes (at, event_type, reason) VALUES (?, ?, ?)", now, type, result.reason)
                 }

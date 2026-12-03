@@ -111,6 +111,10 @@ class AccountData(private val root: File, val accountId: String) {
     /** The audiobook File last open in the player, opened again, paused, at launch. */
     val lastFileKey: String get() = "player.lastFile.$accountId"
 
+    /** A File's own speed on this device (`PlayerSettings.rate`). */
+    fun speedKey(fileId: Long): String = "$speedKeyPrefix$fileId"
+    private val speedKeyPrefix get() = "player.speed.$accountId.file."
+
     /** The Books from the top of To Read downloaded since they came into it (`ToReadDownloads`). */
     val toReadDownloadsKey: String get() = "$TO_READ_DOWNLOADS_PREFIX$accountId"
 
@@ -129,7 +133,7 @@ class AccountData(private val root: File, val accountId: String) {
         credentials.remove(accountId)
         val exact = setOf(libraryKey, lookKey, lastFileKey, toReadDownloadsKey)
         for (key in settings.keys) {
-            if (key in exact || key.startsWith(sortKeyPrefix)) settings.remove(key)
+            if (key in exact || key.startsWith(sortKeyPrefix) || key.startsWith(speedKeyPrefix)) settings.remove(key)
         }
     }
 
