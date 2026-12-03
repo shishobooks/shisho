@@ -1,0 +1,477 @@
+import GRDB
+import os
+import ShishoAPI
+import XCTest
+@testable import Shisho
+
+/// A server that takes in every journal event, and whose feed brings the
+/// Read-through 11 of Book 1 once places of it arrive, and its deletion once
+/// that does. It keeps the types of each batch sent.
+private final class StubReadThroughServer: URLProtocol {
+    private struct State {
+        var batches: [[String]] = []
+        var made = false
+        var deleted = false
+        var cursor = 10
+    }
+
+    private static let state = OSAllocatedUnfairLock(initialState: State())
+
+    static func reset() { state.withLock { $0 = State() } }
+    static var batches: [[String]] { state.withLock { $0.batches } }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let url = request.url!
+        let (status, body): (Int, String)
+        switch url.path {
+        case "/mobile/journal":
+            let sent = Self.body(of: request)
+            let events = (try? JSONSerialization.jsonObject(with: sent) as? [String: Any])?["events"] as? [[String: Any]] ?? []
+            let types = events.compactMap { $0["type"] as? String }
+            let ids = events.compactMap { $0["id"] as? String }
+            Self.state.withLock { state in
+                state.batches.append(types)
+                if types.contains("reading_position") { state.made = true }
+                if types.contains("read_through_delete") { state.deleted = true }
+            }
+            let results = ids.map { "{\"id\":\"\($0)\",\"result\":\"accepted\"}" }.joined(separator: ",")
+            (status, body) = (200, "{\"results\":[\(results)],\"clock_offset_seconds\":0}")
+        case "/mobile/changes":
+            let entries: String = Self.state.withLock { state in
+                state.cursor += 1
+                if state.deleted { return #"{"kind":"read_through","id":11,"deleted":true}"# }
+                guard state.made else { return "" }
+                let day = CatalogStore.day(Date(timeIntervalSince1970: 1_800_000_000))
+                return """
+                {"kind":"read_through","id":11,"read_through":{"id":11,"book_id":1,"begin_day":"\(day)","end_day":"\(day)",
+                 "outcome":"finished","paused":false}}
+                """
+            }
+            let cursor = Self.state.withLock { $0.cursor }
+            (status, body) = (200, "{\"entries\":[\(entries)],\"cursor\":\(cursor),\"has_more\":false,\"start_over\":false}")
+        default:
+            (status, body) = (404, #"{"error":{"code":"not_found","message":"no"}}"#)
+        }
+        let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1",
+                                       headerFields: ["Content-Type": "application/json"])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
+
+    /// A request's body, which reaches a URLProtocol as a stream.
+    private static func body(of request: URLRequest) -> Data {
+        if let body = request.httpBody { return body }
+        guard let stream = request.httpBodyStream else { return Data() }
+        stream.open()
+        defer { stream.close() }
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while stream.hasBytesAvailable {
+            let read = stream.read(&buffer, maxLength: buffer.count)
+            guard read > 0 else { break }
+            data.append(buffer, count: read)
+        }
+        return data
+    }
+}
+
+/// The reading record while the journal is being sent: deleting a
+/// Read-through the server hasn't confirmed, whose making events were sent,
+/// are being sent, or came from reading, and events the server takes in
+/// whose journal row a later one replaced meanwhile.
+final class ReadingRecordSyncTests: XCTestCase {
+    private var path = ""
+    private var store: CatalogStore!
+    private let now = Date(timeIntervalSince1970: 1_800_000_000)
+    private var cursor = 2
+
+    override func setUpWithError() throws {
+        path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".sqlite").path
+        store = try CatalogStore(path: path)
+        try store.startOverIfNeeded()
+        let books = (1...3).map { id in
+            """
+            {"kind":"book","id":\(id),"library_id":1,"book":{"id":\(id),"library_id":1,"title":"Book \(id)","sort_title":"Book \(id)",
+             "created_at":"2026-01-01T00:00:00Z","cover_version":"","files":[{"id":\(id * 10),"file_type":"m4b","file_role":"main",
+             "size_bytes":10,"audiobook_duration_seconds":600}]}}
+            """
+        }.joined(separator: ",")
+        try bring("""
+        {"kind":"library","id":1,"library_id":1,"library":{"id":1,"name":"Audio","cover_aspect_ratio":"audiobook"}},\(books)
+        """)
+    }
+
+    /// Opens the account's database again, as a relaunch does.
+    private func relaunch() throws {
+        store = try CatalogStore(path: path)
+    }
+
+    /// A feed page with entries.
+    private func bring(_ entries: String) throws {
+        cursor += 1
+        let json = "{\"entries\":[\(entries)],\"cursor\":\(cursor)}"
+        _ = try store.apply(makeShishoDecoder().decode(Shishoapp.FeedResponse.self, from: Data(json.utf8)))
+    }
+
+    private func readThrough(_ id: Int, book: Int = 1, begin: String?, end: String? = nil, outcome: String) -> String {
+        let begin = begin.map { "\"begin_day\":\"\($0)\"," } ?? ""
+        let end = end.map { "\"end_day\":\"\($0)\"," } ?? ""
+        return """
+        {"kind":"read_through","id":\(id),"read_through":{"id":\(id),"book_id":\(book),\(begin)\(end)"outcome":"\(outcome)","paused":false}}
+        """
+    }
+
+    private func deleted(_ id: Int) -> String {
+        "{\"kind\":\"read_through\",\"id\":\(id),\"deleted\":true}"
+    }
+
+    /// The server's answer to the batch sent.
+    private func answer(_ sent: [JournalRow], _ result: Shishoapp.JournalResultKind) throws {
+        try store.applyJournalResults(sent.map { Shishoapp.JournalResult(id: $0.eventID, result: result, reason: "") }, sent: sent,
+                                      capabilities: "")
+    }
+
+    /// Sends what the journal would send now, and the server takes it in.
+    @discardableResult
+    private func sync(_ result: Shishoapp.JournalResultKind = .accepted) throws -> [JournalRow] {
+        let sent = try store.pendingJournal(capabilities: "", limit: 500)
+        try answer(sent, result)
+        return sent
+    }
+
+    /// The feed caught up after everything taken in so far.
+    private func caughtUp() throws {
+        try store.feedCaughtUp(since: Date().addingTimeInterval(1))
+    }
+
+    private func history() throws -> [HistoryEntry] {
+        try store.pool.read { try CatalogStore.history($0) }
+    }
+
+    private func journalTypes() throws -> [String] {
+        try store.pool.read { try String.fetchAll($0, sql: "SELECT type FROM journal ORDER BY seq") }
+    }
+
+    /// The Read-through deletes waiting in the journal, by what they name.
+    private func deletes() throws -> [Shishoapp.JournalReadThroughDeletePayload] {
+        try store.pool.read { db in
+            try Data.fetchAll(db, sql: "SELECT payload FROM journal WHERE type = 'read_through_delete' ORDER BY seq").map {
+                try makeShishoDecoder().decode(Shishoapp.JournalReadThroughDeletePayload.self, from: $0)
+            }
+        }
+    }
+
+    private func status(_ book: Int) throws -> String? {
+        try store.pool.read { try CatalogStore.standing($0, bookID: book) }.status
+    }
+
+    /// Listens to Book 1 offline from its start: past the few seconds that
+    /// start it, and on to its end, which finishes it, unless finish is
+    /// false.
+    private func listen(finish: Bool = true, from start: Date? = nil) throws {
+        let start = start ?? now
+        let (sitting, _) = ListeningRules.play(nil, fileID: 10, at: start, percentage: 0)
+        try store.recordPosition(fileID: 10, seconds: 12, percentage: 0.02, at: start.addingTimeInterval(12), atEnd: false,
+                                 sitting: sitting)
+        if finish {
+            try store.recordPosition(fileID: 10, seconds: 590, percentage: 0.98, at: start.addingTimeInterval(20), atEnd: true,
+                                     sitting: sitting)
+        }
+    }
+
+    private var today: String { CatalogStore.day(now) }
+
+    // MARK: - A Read-through whose start is being sent
+
+    func testDeletingAReadThroughWhileItsStartIsSentDeletesItOnceTheFeedBringsIt() throws {
+        try store.record(.start(book: 1), at: now)
+        let sent = try store.pendingJournal(capabilities: "", limit: 500)
+        let id = try XCTUnwrap(history().first?.id)
+        try store.record(.deleteReadThrough(id: id), at: now)
+        XCTAssertTrue(try history().isEmpty, "gone at once")
+        XCTAssertNil(try status(1))
+
+        try relaunch()
+        try answer(sent, .accepted)
+        XCTAssertTrue(try history().isEmpty)
+        try bring(readThrough(7, begin: today, outcome: "underway"))
+        try caughtUp()
+        XCTAssertTrue(try history().isEmpty, "the server's Read-through doesn't come back")
+        XCTAssertEqual(try deletes().map(\.readThroughId), [7], "deleted by the id the feed brought")
+        XCTAssertEqual(try deletes().map(\.bookId), [nil])
+
+        try sync()
+        try bring(deleted(7))
+        try caughtUp()
+        XCTAssertTrue(try history().isEmpty)
+        XCTAssertEqual(try journalTypes(), [])
+    }
+
+    func testDeletingAnOfflineMarkAsReadWhileItsSentDeletesItOnceTheFeedBringsIt() throws {
+        try store.record(.finish(book: 1), at: now)
+        let sent = try store.pendingJournal(capabilities: "", limit: 500)
+        let id = try XCTUnwrap(history().first?.id)
+        try store.record(.deleteReadThrough(id: id), at: now)
+        XCTAssertTrue(try history().isEmpty)
+
+        try answer(sent, .accepted)
+        try relaunch()
+        try bring(readThrough(9, begin: nil, end: today, outcome: "finished"))
+        try caughtUp()
+        XCTAssertTrue(try history().isEmpty)
+        XCTAssertEqual(try deletes().map(\.readThroughId), [9])
+    }
+
+    func testAStartRefusedAfterItsReadThroughWasDeletedLeavesNothing() throws {
+        try store.record(.start(book: 1), at: now)
+        let sent = try store.pendingJournal(capabilities: "", limit: 500)
+        let id = try XCTUnwrap(history().first?.id)
+        try store.record(.deleteReadThrough(id: id), at: now)
+        try answer(sent, .refused)
+        try caughtUp()
+        XCTAssertTrue(try history().isEmpty)
+        XCTAssertEqual(try journalTypes(), [], "nothing left to delete")
+        XCTAssertEqual(try store.pool.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM pending_read_through_deletes") }, 0)
+    }
+
+    func testDeletingAReadThroughWhoseStartWasTakenInDeletesItOnceTheFeedBringsIt() throws {
+        try store.record(.start(book: 1), at: now)
+        try sync()
+        let id = try XCTUnwrap(history().first?.id)
+        XCTAssertLessThan(id, 0, "the feed hasn't brought it yet")
+        try store.record(.deleteReadThrough(id: id), at: now)
+        XCTAssertTrue(try history().isEmpty)
+        XCTAssertEqual(try deletes().map(\.bookId), [nil], "never by its Book")
+
+        try bring(readThrough(7, begin: today, outcome: "underway"))
+        try caughtUp()
+        XCTAssertTrue(try history().isEmpty)
+        XCTAssertEqual(try deletes().map(\.readThroughId), [7])
+    }
+
+    // MARK: - A Read-through reading made
+
+    func testDeletingAnOfflineListenFinishedByItsPositionsDeletesItOnceTheFeedBringsIt() throws {
+        try listen()
+        let entry = try XCTUnwrap(history().first)
+        XCTAssertEqual(entry.outcome, "finished")
+        try store.record(.deleteReadThrough(id: entry.id), at: now.addingTimeInterval(30))
+        XCTAssertTrue(try history().isEmpty, "gone at once")
+        XCTAssertNil(try status(1))
+
+        try relaunch()
+        XCTAssertTrue(try history().isEmpty, "and after a relaunch")
+        // The places are sent; the delete waits for the id.
+        let sent = try sync()
+        XCTAssertEqual(sent.map(\.type), ["reading_position", "reading_position"])
+        XCTAssertEqual(try journalTypes(), ["read_through_delete"])
+        XCTAssertTrue(try history().isEmpty)
+
+        try relaunch()
+        try bring(readThrough(11, begin: today, end: today, outcome: "finished"))
+        try caughtUp()
+        XCTAssertTrue(try history().isEmpty)
+        XCTAssertEqual(try deletes().map(\.readThroughId), [11])
+
+        try sync()
+        try bring(deleted(11))
+        try caughtUp()
+        XCTAssertTrue(try history().isEmpty)
+        XCTAssertEqual(try journalTypes(), [])
+        XCTAssertEqual(try store.pool.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM journal_applied") }, 0)
+    }
+
+    func testDeletingAListenUnderwayDeletesItOnceTheFeedBringsIt() throws {
+        try listen(finish: false)
+        let entry = try XCTUnwrap(history().first)
+        XCTAssertEqual(entry.outcome, "underway")
+        try store.record(.deleteReadThrough(id: entry.id), at: now.addingTimeInterval(30))
+        XCTAssertTrue(try history().isEmpty)
+        XCTAssertNil(try status(1), "not underway any more")
+        XCTAssertEqual(try deletes().map(\.bookId), [nil], "never by its Book")
+
+        try sync()
+        try bring(readThrough(12, begin: today, outcome: "underway"))
+        try caughtUp()
+        XCTAssertTrue(try history().isEmpty)
+        XCTAssertEqual(try deletes().map(\.readThroughId), [12])
+    }
+
+    func testDeletingAListenWhosePositionsWereTakenInDeletesItOnceTheFeedBringsIt() throws {
+        try listen()
+        try sync()
+        let entry = try XCTUnwrap(history().first)
+        XCTAssertLessThan(entry.id, 0, "the feed hasn't brought it yet")
+        try store.record(.deleteReadThrough(id: entry.id), at: now.addingTimeInterval(30))
+        XCTAssertTrue(try history().isEmpty)
+
+        try relaunch()
+        try bring(readThrough(11, begin: today, end: today, outcome: "finished"))
+        try caughtUp()
+        XCTAssertTrue(try history().isEmpty)
+        XCTAssertEqual(try deletes().map(\.readThroughId), [11])
+    }
+
+    func testADeleteWhoseEventsMadeNoReadThroughIsDropped() throws {
+        // As when the Book was marked Reference on the web first, where
+        // reading starts and finishes nothing (ADR 0028).
+        try listen()
+        let entry = try XCTUnwrap(history().first)
+        try store.record(.deleteReadThrough(id: entry.id), at: now.addingTimeInterval(30))
+        try sync()
+        try caughtUp()
+        XCTAssertTrue(try history().isEmpty)
+        XCTAssertEqual(try journalTypes(), [], "nothing to delete")
+        XCTAssertEqual(try store.pool.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM pending_read_through_deletes") }, 0)
+    }
+
+    func testAnotherDevicesReadThroughOfTheBookIsntTheOneDeleted() throws {
+        try listen()
+        let entry = try XCTUnwrap(history().first)
+        try store.record(.deleteReadThrough(id: entry.id), at: now.addingTimeInterval(30))
+        try sync()
+        // The web started the Book on another day meanwhile.
+        try bring(readThrough(30, begin: "2027-03-01", outcome: "underway") + "," + readThrough(11, begin: today, end: today, outcome: "finished"))
+        try caughtUp()
+        XCTAssertEqual(try history().map(\.id), [30])
+        XCTAssertEqual(try deletes().map(\.readThroughId), [11])
+    }
+
+    func testTwoReadThroughsThatBothMatchAreLeftForTheUser() throws {
+        try listen()
+        let entry = try XCTUnwrap(history().first)
+        try store.record(.deleteReadThrough(id: entry.id), at: now.addingTimeInterval(30))
+        try sync()
+        try bring(readThrough(30, begin: today, end: today, outcome: "finished") + "," + readThrough(11, begin: today, end: today, outcome: "finished"))
+        try caughtUp()
+        XCTAssertEqual(Set(try history().map(\.id)), [11, 30], "neither is surely the one deleted")
+        XCTAssertEqual(try journalTypes(), [])
+    }
+
+    func testReadingAgainAfterDeletingAListenUnderwayIsAReadThroughOfItsOwn() throws {
+        try listen(finish: false)
+        let entry = try XCTUnwrap(history().first)
+        try store.record(.deleteReadThrough(id: entry.id), at: now.addingTimeInterval(30))
+        try store.record(.start(book: 1), at: now.addingTimeInterval(40))
+        XCTAssertEqual(try history().map(\.outcome), ["underway"])
+        XCTAssertEqual(try status(1), "currently_reading")
+
+        // Only the place goes first: the start waits behind the delete, so
+        // the server doesn't take it for the pass it already has underway.
+        let sent = try sync()
+        XCTAssertEqual(sent.map(\.type), ["reading_position"])
+        XCTAssertEqual(try journalTypes(), ["read_through_delete", "read_through_start"])
+        try relaunch()
+        try bring(readThrough(12, begin: today, outcome: "underway"))
+        try caughtUp()
+        XCTAssertEqual(try history().map(\.outcome), ["underway"])
+        XCTAssertEqual(try deletes().map(\.readThroughId), [12])
+
+        let next = try sync()
+        XCTAssertEqual(next.map(\.type), ["read_through_delete", "read_through_start"])
+        try bring(deleted(12) + "," + readThrough(13, begin: today, outcome: "underway"))
+        try caughtUp()
+        XCTAssertEqual(try history().map(\.id), [13])
+        XCTAssertEqual(try journalTypes(), [])
+    }
+
+    func testReadingAgainAfterDeletingAFinishedListenKeepsTheNewPass() throws {
+        try listen()
+        let entry = try XCTUnwrap(history().first)
+        try store.record(.deleteReadThrough(id: entry.id), at: now.addingTimeInterval(30))
+        try store.record(.start(book: 1), at: now.addingTimeInterval(40))
+        XCTAssertEqual(try history().map(\.outcome), ["underway"])
+        try sync()
+        try bring(readThrough(11, begin: today, end: today, outcome: "finished"))
+        try caughtUp()
+        try sync()
+        try bring(deleted(11) + "," + readThrough(12, begin: today, outcome: "underway"))
+        try caughtUp()
+        XCTAssertEqual(try history().map(\.id), [12])
+    }
+
+    func testADeletedListensReadingLeavesReadingStatsAndTheCalendar() throws {
+        try store.saveStats(makeShishoDecoder().decode(Shishoapp.StatsResponse.self, from: Data("""
+        {"year":null,"years":[],"time_zone":"UTC","totals":{"finished":0,"rereads":0,"did_not_finish":0,"reading_seconds":0,
+          "listening_seconds":0,"words_read":0,"average_rating":null},"pace":{},"periods":[],"genres":[],"tags":[],"authors":[],
+          "kinds":[],"ratings":[],"places":[]}
+        """.utf8)), year: nil, fetchedAt: Date().addingTimeInterval(-60))
+        try listen()
+        try store.saveSitting(nil, recording: FinishedSession(sittingID: "sit-1", fileID: 10, startedAt: now, endedAt: now.addingTimeInterval(20),
+                                                              startPercentage: 0, endPercentage: 0.98, duration: 20))
+        func stats() throws -> Shishoapp.StatsResponse {
+            try XCTUnwrap(store.pool.read { try CatalogStore.stats($0, year: nil, ownDeviceID: "me") }).stats
+        }
+        XCTAssertEqual(try stats().totals.listeningSeconds, 20)
+        XCTAssertEqual(try stats().totals.finished, 1)
+
+        let entry = try XCTUnwrap(history().first)
+        try store.record(.deleteReadThrough(id: entry.id), at: now.addingTimeInterval(30))
+        XCTAssertEqual(try stats().totals.listeningSeconds, 0, "the server deletes its sessions with it")
+        XCTAssertEqual(try stats().totals.finished, 0)
+        XCTAssertTrue(try store.pool.read { try CatalogStore.unsyncedCalendarSessions($0, fetchedAt: nil) }.isEmpty)
+
+        // Still hidden once the session is taken in and the delete has its id.
+        try relaunch()
+        try sync()
+        try bring(readThrough(11, begin: today, end: today, outcome: "finished"))
+        try caughtUp()
+        XCTAssertEqual(try stats().totals.listeningSeconds, 0)
+        XCTAssertTrue(try store.pool.read { try CatalogStore.unsyncedCalendarSessions($0, fetchedAt: nil) }.isEmpty)
+    }
+
+    func testOneSyncSendsTheDeleteOnceTheFeedBringsItsID() async throws {
+        try listen()
+        try store.record(.deleteReadThrough(id: XCTUnwrap(history().first).id), at: now.addingTimeInterval(30))
+        StubReadThroughServer.reset()
+        let client = APIClient(baseURL: URL(string: "https://shisho.test")!, credential: "c", protocolClasses: [StubReadThroughServer.self])
+        try await SyncEngine(client: client, store: store).run()
+        XCTAssertEqual(StubReadThroughServer.batches, [["reading_position", "reading_position"], ["read_through_delete"]])
+        XCTAssertTrue(try history().isEmpty)
+        XCTAssertEqual(try journalTypes(), [])
+    }
+
+    // MARK: - Events taken in after a later one replaced their row
+
+    func testASessionTakenInWhileALaterSnapshotReplacedItStaysCounted() throws {
+        func snapshot(_ seconds: Int) throws {
+            try store.saveSitting(nil, recording: FinishedSession(sittingID: "sit-1", fileID: 10, startedAt: now,
+                                                                  endedAt: now.addingTimeInterval(TimeInterval(seconds)),
+                                                                  startPercentage: 0, endPercentage: 0.1, duration: seconds))
+        }
+        try snapshot(60)
+        let sent = try store.pendingJournal(capabilities: "", limit: 500)
+        // Paused again before the server answered.
+        try snapshot(90)
+        try answer(sent, .accepted)
+
+        // A copy fetched now counts the 60 seconds the server took in.
+        let fetchedAt = Date().addingTimeInterval(1).timeIntervalSince1970
+        let uncounted = try store.pool.read {
+            UnsyncedReading.uncounted(try CatalogStore.sessionSnapshots($0), counted: try CatalogStore.countedSessions($0), fetchedAt: fetchedAt)
+        }
+        XCTAssertEqual(uncounted.map { $0.seconds - $0.counted }, [30])
+
+        // The next batch fails; the 90 seconds wait to be sent again.
+        try relaunch()
+        let again = try store.pendingJournal(capabilities: "", limit: 500)
+        XCTAssertEqual(again.count, 1)
+    }
+
+    func testAPlaceTakenInWhileALaterOneReplacedItIsKeptUntilTheFeedBringsIt() throws {
+        let (sitting, _) = ListeningRules.play(nil, fileID: 10, at: now, percentage: 0)
+        try store.recordPosition(fileID: 10, seconds: 12, percentage: 0.02, at: now.addingTimeInterval(12), atEnd: false, sitting: sitting)
+        let sent = try store.pendingJournal(capabilities: "", limit: 500)
+        try store.recordPosition(fileID: 10, seconds: 20, percentage: 0.03, at: now.addingTimeInterval(20), atEnd: false, sitting: sitting)
+        try answer(sent, .accepted)
+        let kept = try store.pool.read { try Int.fetchAll($0, sql: "SELECT seq FROM journal_applied WHERE type = 'reading_position'") }
+        XCTAssertEqual(kept, sent.map(\.seq))
+        XCTAssertEqual(try journalTypes(), ["reading_position"])
+    }
+}

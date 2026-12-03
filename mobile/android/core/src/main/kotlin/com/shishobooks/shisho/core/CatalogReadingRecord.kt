@@ -130,9 +130,10 @@ internal fun record(db: Db, change: ReadingChange, at: Double, zone: ZoneId = Zo
                 // Made here and not confirmed. One a status choice made that
                 // hasn't been sent goes with it, as if never chosen, and so do
                 // the later choices about it not sent either.
+                if (bookId == null) return null
                 val makers = setOf(JournalEventType.ReadThroughStart.raw, JournalEventType.ReadThroughFinish.raw)
-                val maker = db.first("SELECT type FROM journal WHERE seq = ? AND held_for IS NULL", -id) { it.string(0) }
-                if (maker != null && maker in makers && bookId != null) {
+                val maker = db.first("SELECT type FROM journal WHERE seq = ? AND held_for IS NULL AND sent_at IS NULL", -id) { it.string(0) }
+                if (maker != null && maker in makers) {
                     // Up to the next pass, which a later start begins.
                     val next = db.first(
                         "SELECT MIN(seq) FROM journal WHERE seq > ? AND book_id = ? AND type = ?",
@@ -143,17 +144,16 @@ internal fun record(db: Db, change: ReadingChange, at: Double, zone: ZoneId = Zo
                         JournalEventType.ReadThroughPause, JournalEventType.ReadThroughResume,
                     ).joinToString(",") { "'${it.raw}'" }
                     db.execute(
-                        "DELETE FROM journal WHERE seq >= ? AND seq < ? AND book_id = ? AND type IN ($later) AND held_for IS NULL",
+                        "DELETE FROM journal WHERE seq >= ? AND seq < ? AND book_id = ? AND type IN ($later) AND held_for IS NULL AND sent_at IS NULL",
                         -id, next, bookId,
                     )
                     rebuildLayer(db)
                     return null
                 }
-                // Otherwise only the one underway can be named before the feed
-                // brings its id.
-                val underway = db.first("SELECT outcome = 'underway' FROM read_throughs WHERE id = ?", id) { it.long(0) != 0L } ?: false
-                if (!underway || bookId == null) return null
-                payload = encode(JournalReadThroughDeletePayload.serializer(), JournalReadThroughDeletePayload(bookId = bookId, day = day))
+                // Otherwise the server has, or may have, what made it, or
+                // reading made it, whose places can't be dropped.
+                deleteOnceKnown(db, id, bookId, at, day)
+                return null
             }
         }
         is ReadingChange.MarkReference -> { type = JournalEventType.ReferenceMark; payload = book(change.book); bookId = change.book }
@@ -505,24 +505,29 @@ private fun write(db: Db, record: ReadingRecord, books: Set<Long>?) {
  * Keeps a reading change the server took in until the feed brings the
  * record back, and a Reading Session until Reading Stats count it.
  */
-internal fun keepAccepted(db: Db, eventId: String, now: Double = nowSeconds()) {
-    val types = layerTypes.joinToString(",") { "'$it'" }
-    val kept = db.first("SELECT type FROM journal WHERE event_id = ?", eventId) { it.string(0) } ?: return
-    if (kept in layerTypes) {
+internal fun keepAccepted(db: Db, row: JournalRow, now: Double = nowSeconds()) {
+    if (row.type in layerTypes) {
         db.execute(
             """
             INSERT OR REPLACE INTO journal_applied (seq, event_id, type, at, payload, file_id, book_id, accepted_at)
-            SELECT seq, event_id, type, at, payload, file_id, book_id, ? FROM journal WHERE event_id = ? AND type IN ($types)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            now, eventId,
+            row.seq, row.eventId, row.type, row.at, row.payload, row.fileId, row.bookId, now,
         )
     }
-    if (kept == JournalEventType.ReadingSession.raw) {
+    if (row.type == JournalEventType.ReadingSession.raw) {
+        db.execute("INSERT OR REPLACE INTO unstated_sessions (event_id, payload, accepted_at) VALUES (?, ?, ?)", row.eventId, row.payload, now)
+    }
+    val book = row.bookId
+    val pending = db.first("SELECT EXISTS (SELECT 1 FROM pending_read_through_deletes)") { it.long(0) != 0L } ?: false
+    if (!pending) return
+    if (book != null && readThroughTypes.any { it.raw == row.type }) {
         db.execute(
-            "INSERT OR REPLACE INTO unstated_sessions (event_id, payload, accepted_at) SELECT event_id, payload, ? FROM journal WHERE event_id = ?",
-            now, eventId,
+            "UPDATE pending_read_through_deletes SET taken_in = 1 WHERE book_id = ? AND seq > ? AND read_through_id IS NULL",
+            book, row.seq,
         )
     }
+    db.execute("UPDATE pending_read_through_deletes SET accepted_at = ? WHERE event_id = ?", now, row.eventId)
 }
 
 /**
@@ -550,8 +555,149 @@ internal fun confirmApplied(db: Db, list: Long, localId: String?) {
     if (any) db.execute("DELETE FROM journal_applied WHERE $match", list, localId ?: "")
 }
 
-/** The feed caught up after since: what the server took in before then is in the synced copy now. */
-suspend fun CatalogStore.feedCaughtUp(since: Double) = write { db ->
+/**
+ * The feed caught up after since: what the server took in before then is in
+ * the synced copy now. It returns whether a Read-through delete got the id it
+ * waited for, so it and the changes behind it can go.
+ */
+suspend fun CatalogStore.feedCaughtUp(since: Double): Boolean = write { db ->
     db.execute("DELETE FROM journal_applied WHERE accepted_at < ?", since)
+    val named = settlePendingDeletes(db)
     rebuildLayer(db)
+    named
+}
+
+// Deleting a Read-through before the feed brings it
+
+/**
+ * Deletes a Read-through made here that the server has, or may have, made
+ * too: its making events were sent or are being sent, or reading made it,
+ * whose places can't be dropped. The server deletes a finished Read-through
+ * only by its id, so the delete waits in the journal, naming it by its id
+ * here, which hides it at once, until the feed brings the one those events
+ * made ([settlePendingDeletes]). The Book's later changes wait behind it, so
+ * the server takes them after the delete, as they were made: a start isn't
+ * lost to the pass still underway there, and a place after it doesn't carry
+ * that pass on.
+ */
+internal fun deleteOnceKnown(db: Db, id: Long, book: Long, at: Double, day: String) {
+    val (beginDay, endDay) = db.first("SELECT begin_day, end_day FROM read_throughs WHERE id = ?", id) {
+        it.stringOrNull("begin_day") to it.stringOrNull("end_day")
+    } ?: return
+    val known = db.longs("SELECT id FROM synced_read_throughs WHERE book_id = ? ORDER BY id", book)
+    val names = readThroughTypes.joinToString(",") { "'${it.raw}'" }
+    val takenIn = db.first(
+        """
+        SELECT EXISTS (SELECT 1 FROM journal_applied
+            WHERE COALESCE(book_id, (SELECT f.book_id FROM book_files f WHERE f.id = file_id)) = ? AND type IN ($names))
+        """,
+        book,
+    ) { it.long(0) != 0L } ?: false
+    // What made it goes as it is: a later place or snapshot of the same
+    // sitting doesn't replace it from behind the delete.
+    db.execute("UPDATE journal SET coalesce_key = NULL WHERE book_id = ? AND coalesce_key IS NOT NULL", book)
+    val payload = journalJson.encodeToString(
+        JournalReadThroughDeletePayload.serializer(), JournalReadThroughDeletePayload(readThroughId = id, day = day),
+    )
+    val seq = append(db, JournalEventType.ReadThroughDelete, at, payload, fileId = null, coalesceKey = null, bookId = book)
+    db.execute(
+        """
+        INSERT INTO pending_read_through_deletes (seq, event_id, book_id, begin_day, end_day, known_ids, taken_in, deleted_at)
+        SELECT seq, event_id, ?, ?, ?, ?, ?, ? FROM journal WHERE seq = ?
+        """,
+        book, beginDay, endDay, known.joinToString(",", "[", "]"), takenIn, at, seq,
+    )
+}
+
+/**
+ * Gives each Read-through delete waiting for its id the id of the one its
+ * making events made, once nothing of the Book's before it waits to be sent
+ * or for the feed, and the feed has caught up, so every Read-through it could
+ * be is in the synced copy. A delete whose events the server took none of,
+ * or whose Read-through the feed never brought, as in a Book marked Reference
+ * elsewhere first, goes, as does one that can't tell which it is
+ * ([PendingDelete.match]), leaving what the feed brought for the user. It
+ * returns whether any got its id.
+ */
+internal fun settlePendingDeletes(db: Db): Boolean {
+    val names = readThroughTypes.joinToString(",") { "'${it.raw}'" }
+    val bookOf = "COALESCE(book_id, (SELECT f.book_id FROM book_files f WHERE f.id = file_id))"
+    var named = false
+    val pending = db.query(
+        "SELECT seq, book_id, begin_day, end_day, known_ids, taken_in FROM pending_read_through_deletes WHERE read_through_id IS NULL ORDER BY seq",
+    ) { row ->
+        PendingRow(
+            row.long("seq"), row.long("book_id"), row.stringOrNull("begin_day"), row.stringOrNull("end_day"), row.string("known_ids"),
+            row.boolean("taken_in"),
+        )
+    }
+    for (row in pending) {
+        val waiting = db.first(
+            """
+            SELECT EXISTS (SELECT 1 FROM journal WHERE book_id = ? AND seq < ? AND type IN ($names) AND held_for IS NULL)
+                OR EXISTS (SELECT 1 FROM journal_applied WHERE $bookOf = ? AND seq < ? AND type IN ($names))
+            """,
+            row.book, row.seq, row.book, row.seq,
+        ) { it.long(0) != 0L } ?: false
+        if (waiting) continue
+        val known = row.knownIds.removeSurrounding("[", "]").split(",").mapNotNull { it.trim().toLongOrNull() }.toSet()
+        val claimed = db.longs("SELECT read_through_id FROM pending_read_through_deletes WHERE read_through_id IS NOT NULL").toSet()
+        val candidates = db.query("SELECT id, begin_day, end_day FROM synced_read_throughs WHERE book_id = ? ORDER BY id", row.book) {
+            PendingDelete.Candidate(it.long("id"), it.stringOrNull("begin_day"), it.stringOrNull("end_day"))
+        }.filter { it.id !in known && it.id !in claimed }
+        val match = if (row.takenIn) PendingDelete.match(candidates, row.beginDay, row.endDay) else null
+        if (match != null) {
+            val day = db.first("SELECT payload FROM journal WHERE seq = ?", row.seq) { it.string(0) }?.let {
+                runCatching { journalJson.decodeFromString(JournalReadThroughDeletePayload.serializer(), it).day }.getOrNull()
+            } ?: ""
+            val payload = journalJson.encodeToString(
+                JournalReadThroughDeletePayload.serializer(), JournalReadThroughDeletePayload(readThroughId = match, day = day),
+            )
+            db.execute("UPDATE journal SET payload = ? WHERE seq = ?", payload, row.seq)
+            db.execute("UPDATE pending_read_through_deletes SET read_through_id = ? WHERE seq = ?", match, row.seq)
+            named = true
+        } else {
+            db.execute("DELETE FROM journal WHERE seq = ?", row.seq)
+            db.execute("DELETE FROM pending_read_through_deletes WHERE seq = ?", row.seq)
+        }
+    }
+    return named
+}
+
+private data class PendingRow(
+    val seq: Long, val book: Long, val beginDay: String?, val endDay: String?, val knownIds: String, val takenIn: Boolean,
+)
+
+/** Which Read-through a delete waiting for its id deletes. */
+object PendingDelete {
+    data class Candidate(val id: Long, val beginDay: String?, val endDay: String?)
+
+    /**
+     * Of the Read-throughs of the Book the feed brought since the delete, the
+     * one its making events made: the only one, or else the only one that
+     * began and ended on the days the deleted one did, as when the user read
+     * the Book again after it, or another device made one meanwhile. Null
+     * when there's none, or when more than one could be it, since deleting
+     * the wrong one loses another pass; the user can delete the right one by
+     * its id then.
+     */
+    fun match(candidates: List<Candidate>, beginDay: String?, endDay: String?): Long? {
+        if (candidates.size == 1) return candidates[0].id
+        val same = candidates.filter { it.beginDay == beginDay && it.endDay == endDay }
+        return same.singleOrNull()?.id
+    }
+
+    /** A Read-through deleted before the feed brought it, whose sessions the server deletes with it. */
+    data class Pass(val bookId: Long, val beginDay: String?, val endDay: String?, val deletedAt: Double) {
+        /**
+         * Whether a session of book that started at startedAt, on the
+         * device's day, is the pass's, as the server places sessions: in a
+         * Read-through from the day it began to the day it ended, and before
+         * it was deleted. One with no begin day takes none.
+         */
+        fun holds(book: Long, startedAt: Double, day: String): Boolean {
+            if (book != bookId || beginDay == null || startedAt >= deletedAt || day < beginDay) return false
+            return endDay == null || day <= endDay
+        }
+    }
 }

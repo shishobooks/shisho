@@ -300,6 +300,8 @@ extension CatalogStore {
                     """, arguments: [session.sessionId, CatalogStore.seconds(session), cutoff])
             }
             try db.execute(sql: "DELETE FROM unstated_sessions WHERE accepted_at < ?", arguments: [cutoff])
+            // Every copy has the Read-through deleted, with its sessions.
+            try db.execute(sql: "DELETE FROM pending_read_through_deletes WHERE accepted_at < ?", arguments: [cutoff])
             // A sitting lasts at most a day, so an older one never sends
             // another snapshot.
             try db.execute(sql: "DELETE FROM counted_sessions WHERE counted_at < ?", arguments: [cutoff - 3 * 86400])

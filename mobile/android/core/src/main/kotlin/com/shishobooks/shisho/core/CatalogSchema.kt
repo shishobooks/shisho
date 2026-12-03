@@ -415,6 +415,30 @@ private fun createReadingRecord(db: Db) {
     // sitting's later snapshot adds only what's new.
     db.run("CREATE TABLE unstated_sessions (event_id TEXT PRIMARY KEY, payload TEXT NOT NULL, accepted_at REAL NOT NULL)")
     db.run("CREATE TABLE counted_sessions (session_id TEXT PRIMARY KEY, seconds REAL NOT NULL, counted_at REAL NOT NULL)")
+    // Read-through deletes waiting for the id the feed brings
+    // (deleteOnceKnown). seq and event_id are the delete's in the journal,
+    // which names the Read-through by its id here until then. The deleted
+    // Read-through's days and the ids of the Book's Read-throughs the feed
+    // had brought then pick out the one its events made; taken_in says the
+    // server took in one of them. Kept once it has the id until Reading
+    // Stats count the delete, so the Read-through's sessions stay out of
+    // them meanwhile.
+    db.run(
+        """
+        CREATE TABLE pending_read_through_deletes (
+            seq INTEGER PRIMARY KEY,
+            event_id TEXT NOT NULL,
+            book_id INTEGER NOT NULL,
+            begin_day TEXT,
+            end_day TEXT,
+            known_ids TEXT NOT NULL,
+            taken_in INTEGER NOT NULL,
+            deleted_at REAL NOT NULL,
+            read_through_id INTEGER,
+            accepted_at REAL
+        )
+        """,
+    )
     // When each Book was last opened on this device, for Home's Recent
     // Reference. It's this device's own and never synced; clearing a Book
     // takes it off until it's opened again.
@@ -501,7 +525,10 @@ private fun createJournal(db: Db) {
             -- drops its other events.
             bookmark_id TEXT,
             held_for TEXT,
-            held_reason TEXT
+            held_reason TEXT,
+            -- When a batch holding it was sent: from then on the server may
+            -- have it, even when its answer never came.
+            sent_at REAL
         )
         """,
     )

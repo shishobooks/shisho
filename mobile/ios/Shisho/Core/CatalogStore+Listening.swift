@@ -68,6 +68,8 @@ struct JournalRow: Equatable, Sendable {
     let type: String
     let at: Date
     let payload: Data
+    var fileID: Int?
+    var bookID: Int?
 }
 
 extension CatalogStore {
@@ -476,17 +478,28 @@ extension CatalogStore {
     // MARK: - The journal
 
     /// The oldest events to send, leaving out those a server didn't
-    /// understand while it listed capabilities, until the list changes.
+    /// understand while it listed capabilities, until the list changes, and
+    /// a Book's from a Read-through delete still waiting for its id on
+    /// (deleteOnceKnown). Each is marked sent: from now on the server may
+    /// have it, even when its answer never comes.
     func pendingJournal(capabilities: String, limit: Int) throws -> [JournalRow] {
-        try pool.read { db in
-            try Row.fetchAll(db, sql: """
-                SELECT seq, event_id, type, at, payload FROM journal
-                WHERE held_for IS NULL OR held_for != ?
+        try pool.write { db in
+            let rows = try Row.fetchAll(db, sql: """
+                SELECT seq, event_id, type, at, payload, file_id, book_id FROM journal j
+                WHERE (held_for IS NULL OR held_for != ?)
+                    AND NOT EXISTS (SELECT 1 FROM pending_read_through_deletes p
+                        WHERE p.read_through_id IS NULL AND p.book_id = j.book_id AND p.seq <= j.seq)
                 ORDER BY seq LIMIT ?
                 """, arguments: [capabilities, limit]).map {
                 JournalRow(seq: $0["seq"], eventID: $0["event_id"], type: $0["type"],
-                           at: Date(timeIntervalSince1970: $0["at"]), payload: $0["payload"])
+                           at: Date(timeIntervalSince1970: $0["at"]), payload: $0["payload"], fileID: $0["file_id"],
+                           bookID: $0["book_id"])
             }
+            if !rows.isEmpty {
+                try db.execute(sql: "UPDATE journal SET sent_at = ? WHERE seq IN (\(rows.map { String($0.seq) }.joined(separator: ",")))",
+                               arguments: [Date().timeIntervalSince1970])
+            }
+            return rows
         }
     }
 
@@ -494,20 +507,29 @@ extension CatalogStore {
     /// are done, not-understood ones wait for the capability list to change,
     /// and refused ones are dropped with a note for the user.
     func applyJournalResults(_ results: [Shishoapp.JournalResult], sent: [JournalRow], capabilities: String) throws {
-        let types = Dictionary(sent.map { ($0.eventID, $0.type) }, uniquingKeysWith: { first, _ in first })
+        let rows = Dictionary(sent.map { ($0.eventID, $0) }, uniquingKeysWith: { first, _ in first })
+        let types = rows.mapValues(\.type)
         try pool.write { db in
-            for result in results where types[result.id] != nil {
+            // Books whose event a later one replaced while it was sent: the
+            // one taken in joins what's laid over the record.
+            var replaced = Set<Int>()
+            for result in results {
+                guard let row = rows[result.id] else { continue }
                 switch result.result {
                 case .accepted, .duplicate:
-                    try CatalogStore.keepAccepted(eventID: result.id, in: db)
+                    try CatalogStore.keepAccepted(row, in: db)
                     try CatalogStore.finishBookmarkChange(eventID: result.id, duplicate: result.result == .duplicate, in: db)
                     // Kept until the feed brings the Book's flow as the
                     // server kept it.
                     try db.execute(sql: "UPDATE chosen_page_flows SET accepted = TRUE WHERE event_id = ?", arguments: [result.id])
                     try db.execute(sql: "DELETE FROM journal WHERE event_id = ?", arguments: [result.id])
+                    if db.changesCount == 0, CatalogStore.layerTypes.contains(row.type), let book = row.bookID {
+                        replaced.insert(book)
+                    }
                 case .refused:
                     try CatalogStore.undoRefusedBookmarkChange(eventID: result.id, in: db)
                     try db.execute(sql: "DELETE FROM chosen_page_flows WHERE event_id = ?", arguments: [result.id])
+                    try db.execute(sql: "DELETE FROM pending_read_through_deletes WHERE event_id = ?", arguments: [result.id])
                     try db.execute(sql: "DELETE FROM journal WHERE event_id = ?", arguments: [result.id])
                     try db.execute(sql: "INSERT INTO journal_notes (at, event_type, reason) VALUES (?, ?, ?)",
                                    arguments: [Date().timeIntervalSince1970, types[result.id] ?? "", result.reason])
@@ -519,6 +541,8 @@ extension CatalogStore {
             // A refused change falls away from what screens show.
             if results.contains(where: { $0.result == .refused && CatalogStore.layerTypes.contains(types[$0.id] ?? "") }) {
                 try CatalogStore.rebuildLayer(db)
+            } else if !replaced.isEmpty {
+                try CatalogStore.rebuildLayer(db, books: replaced)
             }
         }
     }

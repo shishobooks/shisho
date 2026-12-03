@@ -84,7 +84,10 @@ object FileProgress {
 data class JournalNote(val id: Long, val at: Double, val eventType: String, val reason: String)
 
 /** A journal event waiting to be sent. */
-data class JournalRow(val seq: Long, val eventId: String, val type: String, val at: Double, val payload: String)
+data class JournalRow(
+    val seq: Long, val eventId: String, val type: String, val at: Double, val payload: String,
+    val fileId: Long? = null, val bookId: Long? = null,
+)
 
 /** Times as the journal sends them: RFC 3339 with milliseconds. */
 object JournalTime {
@@ -440,13 +443,29 @@ internal fun append(
 
 /**
  * The oldest events to send, leaving out those a server didn't understand
- * while it listed capabilities, until the list changes.
+ * while it listed capabilities, until the list changes, and a Book's from a
+ * Read-through delete still waiting for its id on ([deleteOnceKnown]). Each
+ * is marked sent: from now on the server may have it, even when its answer
+ * never comes.
  */
-suspend fun CatalogStore.pendingJournal(capabilities: String, limit: Int): List<JournalRow> = read { db ->
-    db.query(
-        "SELECT seq, event_id, type, at, payload FROM journal WHERE held_for IS NULL OR held_for != ? ORDER BY seq LIMIT ?",
+suspend fun CatalogStore.pendingJournal(capabilities: String, limit: Int, now: Double = nowSeconds()): List<JournalRow> = write { db ->
+    val rows = db.query(
+        """
+        SELECT seq, event_id, type, at, payload, file_id, book_id FROM journal j
+        WHERE (held_for IS NULL OR held_for != ?)
+            AND NOT EXISTS (SELECT 1 FROM pending_read_through_deletes p
+                WHERE p.read_through_id IS NULL AND p.book_id = j.book_id AND p.seq <= j.seq)
+        ORDER BY seq LIMIT ?
+        """,
         capabilities, limit,
-    ) { JournalRow(it.long("seq"), it.string("event_id"), it.string("type"), it.double("at"), it.string("payload")) }
+    ) {
+        JournalRow(
+            it.long("seq"), it.string("event_id"), it.string("type"), it.double("at"), it.string("payload"), it.longOrNull("file_id"),
+            it.longOrNull("book_id"),
+        )
+    }
+    if (rows.isNotEmpty()) db.execute("UPDATE journal SET sent_at = ? WHERE seq IN (${idList(rows.map { it.seq })})", now)
+    rows
 }
 
 /**
@@ -456,17 +475,28 @@ suspend fun CatalogStore.pendingJournal(capabilities: String, limit: Int): List<
  */
 suspend fun CatalogStore.applyJournalResults(results: List<JournalResult>, sent: List<JournalRow>, capabilities: String, now: Double = nowSeconds()) =
     write { db ->
-        val types = sent.associate { it.eventId to it.type }
+        val rows = sent.associateBy { it.eventId }
+        val types = rows.mapValues { it.value.type }
+        // Books whose event a later one replaced while it was sent: the one
+        // taken in joins what's laid over the record.
+        val replaced = mutableSetOf<Long>()
         for (result in results) {
-            val type = types[result.id] ?: continue
+            val row = rows[result.id] ?: continue
+            val type = row.type
             when (result.result) {
                 JournalResultKind.Accepted, JournalResultKind.Duplicate -> {
                     finishBookmarkChange(db, result.id, duplicate = result.result == JournalResultKind.Duplicate)
-                    keepAccepted(db, result.id, now)
-                    db.execute("DELETE FROM journal WHERE event_id = ?", result.id)
+                    keepAccepted(db, row, now)
+                    val there = db.first("SELECT EXISTS (SELECT 1 FROM journal WHERE event_id = ?)", result.id) { it.long(0) != 0L } ?: false
+                    if (there) {
+                        db.execute("DELETE FROM journal WHERE event_id = ?", result.id)
+                    } else if (type in layerTypes) {
+                        row.bookId?.let { replaced += it }
+                    }
                 }
                 JournalResultKind.Refused -> {
                     undoRefusedBookmarkChange(db, result.id)
+                    db.execute("DELETE FROM pending_read_through_deletes WHERE event_id = ?", result.id)
                     db.execute("DELETE FROM journal WHERE event_id = ?", result.id)
                     db.execute("INSERT INTO journal_notes (at, event_type, reason) VALUES (?, ?, ?)", now, type, result.reason)
                 }
@@ -476,7 +506,11 @@ suspend fun CatalogStore.applyJournalResults(results: List<JournalResult>, sent:
             }
         }
         // A refused change falls away from what screens show.
-        if (results.any { it.result == JournalResultKind.Refused && types[it.id] in layerTypes }) rebuildLayer(db)
+        if (results.any { it.result == JournalResultKind.Refused && types[it.id] in layerTypes }) {
+            rebuildLayer(db)
+        } else if (replaced.isNotEmpty()) {
+            rebuildLayer(db, books = replaced)
+        }
     }
 
 suspend fun CatalogStore.dismissJournalNotes() = write { db -> db.execute("DELETE FROM journal_notes") }

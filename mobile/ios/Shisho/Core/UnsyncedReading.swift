@@ -106,15 +106,31 @@ enum UnsyncedReading {
 extension CatalogStore {
     /// Every snapshot of this device's Reading Sessions the stats may not
     /// count yet: those waiting in the journal, and those the server took in
-    /// that some copy may not count.
+    /// that some copy may not count. A Read-through deleted before the feed
+    /// brought it takes its sessions with it, as the server's delete does
+    /// (PendingDelete.Pass).
     static func sessionSnapshots(_ db: Database) throws -> [SessionSnapshot] {
         let decoder = makeShishoDecoder()
-        return try Row.fetchAll(db, sql: """
+        let snapshots = try Row.fetchAll(db, sql: """
             SELECT event_id, payload, NULL AS accepted_at FROM journal WHERE type = 'reading_session'
             UNION ALL SELECT event_id, payload, accepted_at FROM unstated_sessions
-            """).compactMap { row in
+            """).compactMap { row -> SessionSnapshot? in
             guard let payload = try? decoder.decode(Shishoapp.JournalSessionPayload.self, from: row["payload"] as Data) else { return nil }
             return SessionSnapshot(eventID: row["event_id"], payload: payload, acceptedAt: row["accepted_at"])
+        }
+        let deleted = try Row.fetchAll(db, sql: "SELECT book_id, begin_day, end_day, deleted_at FROM pending_read_through_deletes").map {
+            PendingDelete.Pass(bookID: $0["book_id"], beginDay: $0["begin_day"], endDay: $0["end_day"], deletedAt: $0["deleted_at"])
+        }
+        guard !deleted.isEmpty, !snapshots.isEmpty else { return snapshots }
+        let files = Set(snapshots.map(\.payload.fileId))
+        var books: [Int: Int] = [:]
+        for row in try Row.fetchAll(db, sql: "SELECT id, book_id FROM book_files WHERE id IN (\(files.map(String.init).joined(separator: ",")))") {
+            books[row["id"]] = row["book_id"]
+        }
+        return snapshots.filter { snapshot in
+            guard let book = books[snapshot.payload.fileId], let started = timestamp(snapshot.payload.startedAt) else { return true }
+            let day = CatalogStore.day(Date(timeIntervalSince1970: started))
+            return !deleted.contains { $0.holds(book: book, startedAt: started, day: day) }
         }
     }
 

@@ -106,15 +106,31 @@ object UnsyncedReading {
 /**
  * Every snapshot of this device's Reading Sessions the stats may not count
  * yet: those waiting in the journal, and those the server took in that some
- * copy may not count.
+ * copy may not count. A Read-through deleted before the feed brought it takes
+ * its sessions with it, as the server's delete does ([PendingDelete.Pass]).
  */
-internal fun sessionSnapshots(db: Db): List<SessionSnapshot> = db.query(
-    """
-    SELECT event_id, payload, NULL AS accepted_at FROM journal WHERE type = 'reading_session'
-    UNION ALL SELECT event_id, payload, accepted_at FROM unstated_sessions
-    """,
-) { row -> sessionPayload(row.string("payload"))?.let { SessionSnapshot(row.string("event_id"), it, row.doubleOrNull("accepted_at")) } }
-    .filterNotNull()
+internal fun sessionSnapshots(db: Db): List<SessionSnapshot> {
+    val snapshots = db.query(
+        """
+        SELECT event_id, payload, NULL AS accepted_at FROM journal WHERE type = 'reading_session'
+        UNION ALL SELECT event_id, payload, accepted_at FROM unstated_sessions
+        """,
+    ) { row -> sessionPayload(row.string("payload"))?.let { SessionSnapshot(row.string("event_id"), it, row.doubleOrNull("accepted_at")) } }
+        .filterNotNull()
+    val deleted = db.query("SELECT book_id, begin_day, end_day, deleted_at FROM pending_read_through_deletes") {
+        PendingDelete.Pass(it.long("book_id"), it.stringOrNull("begin_day"), it.stringOrNull("end_day"), it.double("deleted_at"))
+    }
+    if (deleted.isEmpty() || snapshots.isEmpty()) return snapshots
+    val files = snapshots.map { it.payload.fileId }.toSet()
+    val books = db.query("SELECT id, book_id FROM book_files WHERE id IN (${idList(files)})") { it.long("id") to it.long("book_id") }.toMap()
+    return snapshots.filter { snapshot ->
+        val book = books[snapshot.payload.fileId]
+        val started = timestamp(snapshot.payload.startedAt)
+        if (book == null || started == null) return@filter true
+        val day = day(started)
+        deleted.none { it.holds(book, started, day) }
+    }
+}
 
 /** The seconds of each sitting every copy counts, by its id. */
 internal fun countedSessions(db: Db): Map<String, Double> =

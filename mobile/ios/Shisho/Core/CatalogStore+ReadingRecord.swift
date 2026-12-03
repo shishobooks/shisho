@@ -181,6 +181,35 @@ extension CatalogStore {
         }
     }
 
+    /// When each journal event was sent, and the Read-through deletes
+    /// waiting for the id the feed brings (deleteOnceKnown).
+    static func createPendingDeletes(_ db: Database) throws {
+        // From then on the server may have the event, even when its answer
+        // never came.
+        try db.alter(table: "journal") { t in
+            t.add(column: "sent_at", .double)
+        }
+        // seq and event_id are the delete's in the journal, which names
+        // the Read-through by its id here until the feed brings the server's.
+        // The deleted Read-through's days and the ids of the Book's
+        // Read-throughs the feed had brought then pick out the one its
+        // events made. taken_in says the server took in one of them.
+        // Kept once it has the id until Reading Stats count the delete, so
+        // the Read-through's sessions stay out of them meanwhile.
+        try db.create(table: "pending_read_through_deletes") { t in
+            t.primaryKey("seq", .integer)
+            t.column("event_id", .text).notNull()
+            t.column("book_id", .integer).notNull()
+            t.column("begin_day", .text)
+            t.column("end_day", .text)
+            t.column("known_ids", .text).notNull()
+            t.column("taken_in", .boolean).notNull()
+            t.column("deleted_at", .double).notNull()
+            t.column("read_through_id", .integer)
+            t.column("accepted_at", .double)
+        }
+    }
+
     // MARK: - Recording
 
     /// The event types the reading record lays over the synced copy.
@@ -251,9 +280,11 @@ extension CatalogStore {
                 // Made here and not confirmed. One a status choice made that
                 // hasn't been sent goes with it, as if never chosen, and so
                 // do the later choices about it not sent either.
+                guard let bookID else { return nil }
                 let made = [Shishoapp.JournalEventType.readThroughStart, .readThroughFinish].map(\.rawValue)
-                let maker = try String.fetchOne(db, sql: "SELECT type FROM journal WHERE seq = ? AND held_for IS NULL", arguments: [-id])
-                if let maker, made.contains(maker), let bookID {
+                let maker = try String.fetchOne(db, sql: "SELECT type FROM journal WHERE seq = ? AND held_for IS NULL AND sent_at IS NULL",
+                                                arguments: [-id])
+                if let maker, made.contains(maker) {
                     // Up to the next pass, which a later start begins.
                     let next = try Int.fetchOne(db, sql: "SELECT MIN(seq) FROM journal WHERE seq > ? AND book_id = ? AND type = ?",
                                                 arguments: [-id, bookID, Shishoapp.JournalEventType.readThroughStart.rawValue]) ?? Int.max
@@ -261,16 +292,15 @@ extension CatalogStore {
                                  .readThroughPause, .readThroughResume].map { "'\($0.rawValue)'" }.joined(separator: ",")
                     try db.execute(sql: """
                         DELETE FROM journal WHERE seq >= ? AND seq < ? AND book_id = ? AND type IN (\(later)) AND held_for IS NULL
+                            AND sent_at IS NULL
                         """, arguments: [-id, next, bookID])
                     try rebuildLayer(db)
                     return nil
                 }
-                // Otherwise only the one underway can be named before the
-                // feed brings its id.
-                let underway = try Bool.fetchOne(db, sql: "SELECT outcome = 'underway' FROM read_throughs WHERE id = ?",
-                                                 arguments: [id]) ?? false
-                guard underway, let bookID else { return nil }
-                payload = try encoder.encode(Shishoapp.JournalReadThroughDeletePayload(bookId: bookID, day: day))
+                // Otherwise the server has, or may have, what made it, or
+                // reading made it, whose places can't be dropped.
+                try deleteOnceKnown(id, book: bookID, at: date, day: day, in: db)
+                return nil
             }
         case .markReference(let id):
             (type, payload, bookID) = (.referenceMark, try book(id), id)
@@ -648,18 +678,27 @@ extension CatalogStore {
     // MARK: - Confirming
 
     /// Keeps a reading change the server took in until the feed brings the
-    /// record back, and a Reading Session until Reading Stats count it.
-    static func keepAccepted(eventID: String, in db: Database) throws {
-        let types = layerTypes.map { "'\($0)'" }.joined(separator: ",")
+    /// record back, and a Reading Session until Reading Stats count it. It's
+    /// kept as it was sent: a later place or snapshot can have replaced its
+    /// row in the journal while it was on its way.
+    static func keepAccepted(_ row: JournalRow, in db: Database) throws {
         let now = Date().timeIntervalSince1970
-        try db.execute(sql: """
-            INSERT OR REPLACE INTO journal_applied (seq, event_id, type, at, payload, file_id, book_id, accepted_at)
-            SELECT seq, event_id, type, at, payload, file_id, book_id, ? FROM journal WHERE event_id = ? AND type IN (\(types))
-            """, arguments: [now, eventID])
-        try db.execute(sql: """
-            INSERT OR REPLACE INTO unstated_sessions (event_id, payload, accepted_at)
-            SELECT event_id, payload, ? FROM journal WHERE event_id = ? AND type = ?
-            """, arguments: [now, eventID, Shishoapp.JournalEventType.readingSession.rawValue])
+        if layerTypes.contains(row.type) {
+            try db.execute(sql: """
+                INSERT OR REPLACE INTO journal_applied (seq, event_id, type, at, payload, file_id, book_id, accepted_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """, arguments: [row.seq, row.eventID, row.type, row.at.timeIntervalSince1970, row.payload, row.fileID, row.bookID, now])
+        }
+        if row.type == Shishoapp.JournalEventType.readingSession.rawValue {
+            try db.execute(sql: "INSERT OR REPLACE INTO unstated_sessions (event_id, payload, accepted_at) VALUES (?, ?, ?)",
+                           arguments: [row.eventID, row.payload, now])
+        }
+        if let book = row.bookID, readThroughTypes.map(\.rawValue).contains(row.type) {
+            try db.execute(sql: """
+                UPDATE pending_read_through_deletes SET taken_in = TRUE WHERE book_id = ? AND seq > ? AND read_through_id IS NULL
+                """, arguments: [book, row.seq])
+        }
+        try db.execute(sql: "UPDATE pending_read_through_deletes SET accepted_at = ? WHERE event_id = ?", arguments: [now, row.eventID])
     }
 
     /// The changes to a Book's Read-throughs, and to its own record,
@@ -693,11 +732,135 @@ extension CatalogStore {
     }
 
     /// The feed caught up after since: what the server took in before then
-    /// is in the synced copy now.
-    func feedCaughtUp(since: Date) throws {
+    /// is in the synced copy now. It returns whether a Read-through delete
+    /// got the id it waited for, so it and the changes behind it can go.
+    @discardableResult
+    func feedCaughtUp(since: Date) throws -> Bool {
         try pool.write { db in
             try db.execute(sql: "DELETE FROM journal_applied WHERE accepted_at < ?", arguments: [since.timeIntervalSince1970])
+            let named = try CatalogStore.settlePendingDeletes(db)
             try CatalogStore.rebuildLayer(db)
+            return named
+        }
+    }
+
+    // MARK: - Deleting a Read-through before the feed brings it
+
+    /// Deletes a Read-through made here that the server has, or may have,
+    /// made too: its making events were sent or are being sent, or reading
+    /// made it, whose places can't be dropped. The server deletes a finished
+    /// Read-through only by its id, so the delete waits in the journal,
+    /// naming it by its id here, which hides it at once, until the feed
+    /// brings the one those events made (settlePendingDeletes). The Book's
+    /// later changes wait behind it, so the server takes them after the
+    /// delete, as they were made: a start isn't lost to the pass still
+    /// underway there, and a place after it doesn't carry that pass on.
+    static func deleteOnceKnown(_ id: Int, book: Int, at date: Date, day: String, in db: Database) throws {
+        guard let row = try Row.fetchOne(db, sql: "SELECT begin_day, end_day FROM read_throughs WHERE id = ?", arguments: [id]) else { return }
+        let known = try Int.fetchAll(db, sql: "SELECT id FROM synced_read_throughs WHERE book_id = ? ORDER BY id", arguments: [book])
+        let names = readThroughTypes.map { "'\($0.rawValue)'" }.joined(separator: ",")
+        let takenIn = try Bool.fetchOne(db, sql: """
+            SELECT EXISTS (SELECT 1 FROM journal_applied
+                WHERE COALESCE(book_id, (SELECT f.book_id FROM book_files f WHERE f.id = file_id)) = ? AND type IN (\(names)))
+            """, arguments: [book]) ?? false
+        // What made it goes as it is: a later place or snapshot of the same
+        // sitting doesn't replace it from behind the delete.
+        try db.execute(sql: "UPDATE journal SET coalesce_key = NULL WHERE book_id = ? AND coalesce_key IS NOT NULL", arguments: [book])
+        let payload = try JSONEncoder().encode(Shishoapp.JournalReadThroughDeletePayload(readThroughId: id, day: day))
+        let seq = try append(db, type: .readThroughDelete, at: date, payload: payload, fileID: nil, coalesceKey: nil, bookID: book)
+        try db.execute(sql: """
+            INSERT INTO pending_read_through_deletes (seq, event_id, book_id, begin_day, end_day, known_ids, taken_in, deleted_at)
+            SELECT seq, event_id, ?, ?, ?, ?, ?, ? FROM journal WHERE seq = ?
+            """, arguments: [book, row["begin_day"] as String?, row["end_day"] as String?,
+                             String(decoding: try JSONEncoder().encode(known), as: UTF8.self), takenIn, date.timeIntervalSince1970, seq])
+    }
+
+    /// Gives each Read-through delete waiting for its id the id of the one
+    /// its making events made, once nothing of the Book's before it waits to
+    /// be sent or for the feed, and the feed has caught up, so every
+    /// Read-through it could be is in the synced copy. A delete whose events
+    /// the server took none of, or whose Read-through the feed never
+    /// brought, as in a Book marked Reference elsewhere first, goes, as does
+    /// one that can't tell which it is (PendingDelete.match), leaving what
+    /// the feed brought for the user. It returns whether any got its id.
+    static func settlePendingDeletes(_ db: Database) throws -> Bool {
+        let names = readThroughTypes.map { "'\($0.rawValue)'" }.joined(separator: ",")
+        let bookOf = "COALESCE(book_id, (SELECT f.book_id FROM book_files f WHERE f.id = file_id))"
+        var named = false
+        for row in try Row.fetchAll(db, sql: """
+            SELECT seq, book_id, begin_day, end_day, known_ids, taken_in FROM pending_read_through_deletes
+            WHERE read_through_id IS NULL ORDER BY seq
+            """) {
+            let seq: Int = row["seq"]
+            let book: Int = row["book_id"]
+            let waiting = try Bool.fetchOne(db, sql: """
+                SELECT EXISTS (SELECT 1 FROM journal WHERE book_id = ? AND seq < ? AND type IN (\(names)) AND held_for IS NULL)
+                    OR EXISTS (SELECT 1 FROM journal_applied WHERE \(bookOf) = ? AND seq < ? AND type IN (\(names)))
+                """, arguments: [book, seq, book, seq]) ?? false
+            guard !waiting else { continue }
+            let known = Set((try? JSONDecoder().decode([Int].self, from: Data((row["known_ids"] as String).utf8))) ?? [])
+            let claimed = Set(try Int.fetchAll(db, sql: "SELECT read_through_id FROM pending_read_through_deletes WHERE read_through_id IS NOT NULL"))
+            let candidates = try Row.fetchAll(db, sql: "SELECT id, begin_day, end_day FROM synced_read_throughs WHERE book_id = ? ORDER BY id",
+                                              arguments: [book]).compactMap { candidate -> PendingDelete.Candidate? in
+                let id: Int = candidate["id"]
+                guard !known.contains(id), !claimed.contains(id) else { return nil }
+                return PendingDelete.Candidate(id: id, beginDay: candidate["begin_day"], endDay: candidate["end_day"])
+            }
+            let match = (row["taken_in"] as Bool)
+                ? PendingDelete.match(candidates, beginDay: row["begin_day"], endDay: row["end_day"]) : nil
+            if let match {
+                let day = try Data.fetchOne(db, sql: "SELECT payload FROM journal WHERE seq = ?", arguments: [seq]).flatMap {
+                    try? makeShishoDecoder().decode(Shishoapp.JournalReadThroughDeletePayload.self, from: $0).day
+                } ?? ""
+                let payload = try JSONEncoder().encode(Shishoapp.JournalReadThroughDeletePayload(readThroughId: match, day: day))
+                try db.execute(sql: "UPDATE journal SET payload = ? WHERE seq = ?", arguments: [payload, seq])
+                try db.execute(sql: "UPDATE pending_read_through_deletes SET read_through_id = ? WHERE seq = ?", arguments: [match, seq])
+                named = true
+            } else {
+                try db.execute(sql: "DELETE FROM journal WHERE seq = ?", arguments: [seq])
+                try db.execute(sql: "DELETE FROM pending_read_through_deletes WHERE seq = ?", arguments: [seq])
+            }
+        }
+        return named
+    }
+}
+
+/// Which Read-through a delete waiting for its id deletes.
+enum PendingDelete {
+    struct Candidate: Equatable, Sendable {
+        let id: Int
+        var beginDay: String?
+        var endDay: String?
+    }
+
+    /// Of the Read-throughs of the Book the feed brought since the delete,
+    /// the one its making events made: the only one, or else the only one
+    /// that began and ended on the days the deleted one did, as when the
+    /// user read the Book again after it, or another device made one
+    /// meanwhile. Nil when there's none, or when more than one could be it,
+    /// since deleting the wrong one loses another pass; the user can delete
+    /// the right one by its id then.
+    static func match(_ candidates: [Candidate], beginDay: String?, endDay: String?) -> Int? {
+        if candidates.count == 1 { return candidates[0].id }
+        let same = candidates.filter { $0.beginDay == beginDay && $0.endDay == endDay }
+        return same.count == 1 ? same[0].id : nil
+    }
+
+    /// A Read-through deleted before the feed brought it, whose sessions the
+    /// server deletes with it.
+    struct Pass: Equatable, Sendable {
+        let bookID: Int
+        var beginDay: String?
+        var endDay: String?
+        let deletedAt: Double
+
+        /// Whether a session of bookID that started at startedAt, on the
+        /// device's day, is the pass's, as the server places sessions: in a
+        /// Read-through from the day it began to the day it ended, and before
+        /// it was deleted. One with no begin day takes none.
+        func holds(book: Int, startedAt: Double, day: String) -> Bool {
+            guard book == bookID, let beginDay, startedAt < deletedAt, day >= beginDay else { return false }
+            return endDay.map { day <= $0 } ?? true
         }
     }
 }

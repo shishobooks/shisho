@@ -338,6 +338,10 @@ suspend fun CatalogStore.statsCaughtUp() = write { db ->
         )
     }
     if (payloads.isNotEmpty()) db.execute("DELETE FROM unstated_sessions WHERE accepted_at < ?", cutoff)
+    // Every copy has the Read-through deleted, with its sessions.
+    if (db.first("SELECT EXISTS (SELECT 1 FROM pending_read_through_deletes WHERE accepted_at < ?)", cutoff) { it.long(0) != 0L } == true) {
+        db.execute("DELETE FROM pending_read_through_deletes WHERE accepted_at < ?", cutoff)
+    }
     // A sitting lasts at most a day, so an older one never sends another
     // snapshot.
     val old = cutoff - 3 * 86400

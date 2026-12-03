@@ -58,7 +58,12 @@ class SyncEngine(
         val pending = store.read(::pendingCount)
         sendJournal()
         feedError?.let { throw it }
-        if (pending > 0) pullFeedAndConfirm()
+        // A Read-through delete that got its id from that pull goes now,
+        // with the changes waiting behind it, rather than next sync.
+        if (pending > 0 && pullFeedAndConfirm()) {
+            sendJournal()
+            pullFeedAndConfirm()
+        }
         // Stats that fail to come keep the copy, which still counts this
         // device's reading on top; the rest of the sync stands.
         try {
@@ -82,12 +87,13 @@ class SyncEngine(
 
     /**
      * Pulls the feed, then stops laying the changes the server took in before
-     * it began over the synced copy, which now holds them.
+     * it began over the synced copy, which now holds them. It returns whether
+     * a Read-through delete got the id it waited for ([settlePendingDeletes]).
      */
-    private suspend fun pullFeedAndConfirm() {
+    private suspend fun pullFeedAndConfirm(): Boolean {
         val began = nowSeconds()
         // A pull another sync overtook leaves confirming to that one.
-        if (pullFeed()) store.feedCaughtUp(began)
+        return pullFeed() && store.feedCaughtUp(began)
     }
 
     /**

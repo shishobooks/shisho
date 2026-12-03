@@ -165,6 +165,9 @@ final class CatalogStore: Sendable {
         migrator.registerMigration("v3") { db in
             try CatalogStore.createPublisherSearch(db)
         }
+        migrator.registerMigration("v4") { db in
+            try CatalogStore.createPendingDeletes(db)
+        }
         return migrator
     }
 

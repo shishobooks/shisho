@@ -176,6 +176,58 @@ class SyncEngineTest {
         assertTrue("\"seconds\":30.0" in body)
     }
 
+    /**
+     * A Read-through deleted before the feed brought it: its places go, the
+     * feed brings the Read-through they made, and the delete, which waited
+     * for its id, goes in the same sync.
+     */
+    @Test
+    fun oneSyncSendsTheDeleteOnceTheFeedBringsItsId() = runTest {
+        val store = CatalogFixture.store().apply {
+            startOverIfNeeded()
+            apply(
+                CatalogFixture.page(
+                    listOf(
+                        """{"kind":"library","id":1,"library_id":1,"library":{"id":1,"name":"Audio","cover_aspect_ratio":"audiobook"}}""",
+                        """
+                        {"kind":"book","id":1,"library_id":1,"book":{"id":1,"library_id":1,"title":"Book 1","sort_title":"Book 1",
+                         "created_at":"2026-01-01T00:00:00Z","cover_version":"","files":[{"id":10,"file_type":"m4b","file_role":"main",
+                         "size_bytes":10,"audiobook_duration_seconds":600}]}}
+                        """,
+                    ),
+                    cursor = 3,
+                ),
+            )
+        }
+        val now = 1_800_000_000.0
+        val (sitting, _) = ListeningRules.play(null, 10, now, 0.0)
+        store.recordPosition(10, 12.0, 0.02, now + 12, false, sitting)
+        store.recordPosition(10, 590.0, 0.98, now + 20, true, sitting)
+        store.record(ReadingChange.DeleteReadThrough(store.read(::history).first().id), now + 30)
+
+        val day = day(now)
+        var cursor = 10L
+        answer = acceptingJournal {
+            cursor += 1
+            val bodies = synchronized(journalBodies) { journalBodies.toList() }
+            when {
+                bodies.any { "read_through_delete" in it } -> page(listOf("""{"kind":"read_through","id":11,"deleted":true}"""), cursor)
+                bodies.any { "reading_position" in it } -> page(
+                    listOf(
+                        """{"kind":"read_through","id":11,"read_through":{"id":11,"book_id":1,"begin_day":"$day","end_day":"$day","outcome":"finished","paused":false}}""",
+                    ),
+                    cursor,
+                )
+                else -> page(cursor = cursor)
+            }
+        }
+        SyncEngine(client, store).run()
+        val batches = journalBodies.map { body -> Regex("\"type\":\"([a-z_]+)\"").findAll(body).map { it.groupValues[1] }.toList() }
+        assertEquals(listOf(listOf("reading_position", "reading_position"), listOf("read_through_delete")), batches)
+        assertTrue(store.read(::history).isEmpty())
+        assertEquals(0, store.read(::pendingCount))
+    }
+
     @Test
     fun nothingToSendSkipsTheJournal() = runTest {
         answer = acceptingJournal()
