@@ -150,6 +150,8 @@ final class ReadingRecordTests: XCTestCase {
         XCTAssertEqual(try store.pool.read { try CatalogStore.lists($0) }.map(\.localID), [localID])
         let related = try XCTUnwrap(store.pool.read { try CatalogStore.related($0, bookID: 1) })
         XCTAssertEqual(related.lists.map(\.link), [.list(id: id, name: "Trip", localID: localID)])
+        // So does the Book page's Add to List sheet, which changes it by that id.
+        XCTAssertEqual(try store.pool.read { try CatalogStore.listChoices($0, bookID: 1) }.map(\.localID), [localID])
 
         let began = Date()
         try answer(.accepted)

@@ -462,7 +462,14 @@ private fun AddToListSheet(bookId: Long, close: () -> Unit) {
                     shown.forEachIndexed { index, choice ->
                         if (index > 0) Hairline(Modifier.padding(start = 16.dp))
                         ListChoiceRow(choice) {
-                            scope.record(model, if (choice.contains) ReadingChange.RemoveFromList(choice.id, bookId) else ReadingChange.AddToList(choice.id, bookId))
+                            scope.record(
+                                model,
+                                if (choice.contains) {
+                                    ReadingChange.RemoveFromList(choice.id, bookId, choice.localId)
+                                } else {
+                                    ReadingChange.AddToList(choice.id, bookId, choice.localId)
+                                },
+                            )
                         }
                     }
                 }
@@ -471,7 +478,8 @@ private fun AddToListSheet(bookId: Long, close: () -> Unit) {
     }
     if (making) {
         ListFormSheet(text(R.string.new_list), close = { making = false }) { name, ordered ->
-            scope.record(model, ReadingChange.CreateList(name, null, ordered)) { id -> if (id != null) model.change(ReadingChange.AddToList(id, bookId)) }
+            val create = ReadingChange.CreateList(name, null, ordered)
+            scope.record(model, create) { id -> if (id != null) model.change(ReadingChange.AddToList(id, bookId, create.localId)) }
         }
     }
 }

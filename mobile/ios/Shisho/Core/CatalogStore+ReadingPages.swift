@@ -23,6 +23,9 @@ struct ListChoice: Identifiable, Hashable, Sendable {
     let id: Int
     let name: String
     let contains: Bool
+    /// The local id the List was made under on this device, for changing it
+    /// by as the feed replaces its id.
+    let localID: String?
 }
 
 /// Reading Stats as the server last sent them for one range, with this
@@ -178,10 +181,10 @@ extension CatalogStore {
     /// The Lists the user can put Books in, with whether each holds the Book.
     static func listChoices(_ db: Database, bookID: Int) throws -> [ListChoice] {
         try Row.fetchAll(db, sql: """
-            SELECT l.id, l.name, EXISTS (SELECT 1 FROM list_books lb WHERE lb.list_id = l.id AND lb.book_id = ?) AS contains
+            SELECT l.id, l.name, l.local_id, EXISTS (SELECT 1 FROM list_books lb WHERE lb.list_id = l.id AND lb.book_id = ?) AS contains
             FROM lists l WHERE l.permission IN ('owner', 'editor', 'manager')
             ORDER BY l.name COLLATE NOCASE, l.id
-            """, arguments: [bookID]).map { ListChoice(id: $0["id"], name: $0["name"], contains: $0["contains"]) }
+            """, arguments: [bookID]).map { ListChoice(id: $0["id"], name: $0["name"], contains: $0["contains"], localID: $0["local_id"]) }
     }
 
     /// The ids of a List's Books in its manual order, for reordering.

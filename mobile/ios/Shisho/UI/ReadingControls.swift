@@ -479,7 +479,9 @@ struct AddToListSheet: View {
                 Section {
                     ForEach(choices ?? []) { choice in
                         Button {
-                            model.change(choice.contains ? .removeFromList(id: choice.id, book: bookID) : .addToList(id: choice.id, book: bookID))
+                            model.change(choice.contains
+                                ? .removeFromList(id: choice.id, book: bookID, madeAs: choice.localID)
+                                : .addToList(id: choice.id, book: bookID, madeAs: choice.localID))
                         } label: {
                             HStack {
                                 Text(choice.name)
@@ -514,8 +516,9 @@ struct AddToListSheet: View {
             }
             .sheet(isPresented: $making) {
                 ListFormSheet(title: String(localized: "New List")) { name, ordered in
-                    if let id = model.change(.createList(name: name, description: nil, ordered: ordered)) {
-                        model.change(.addToList(id: id, book: bookID))
+                    let localID = UUID().uuidString.lowercased()
+                    if let id = model.change(.createList(name: name, description: nil, ordered: ordered, localID: localID)) {
+                        model.change(.addToList(id: id, book: bookID, madeAs: localID))
                     }
                 }
             }

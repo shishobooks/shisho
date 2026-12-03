@@ -27,8 +27,11 @@ data class HistoryEntry(
     val pending: Boolean,
 )
 
-/** A List as the Add to List sheet offers it for one Book. */
-data class ListChoice(val id: Long, val name: String, val contains: Boolean)
+/**
+ * A List as the Add to List sheet offers it for one Book. localId is the id it
+ * was made under on this device, for changing it by as the feed replaces its id.
+ */
+data class ListChoice(val id: Long, val name: String, val contains: Boolean, val localId: String? = null)
 
 /** Whether a List is ordered, and what the user may do with it: "owner", "manager", "editor", or "viewer". */
 data class ListAbilities(val ordered: Boolean, val permission: String) {
@@ -206,12 +209,12 @@ suspend fun CatalogStore.clearRecent(bookIds: Collection<Long>?) = write { db ->
 /** The Lists the user can put Books in, with whether each holds the Book. */
 fun listChoices(db: Db, bookId: Long): List<ListChoice> = db.query(
     """
-    SELECT l.id, l.name, EXISTS (SELECT 1 FROM list_books lb WHERE lb.list_id = l.id AND lb.book_id = ?) AS contains
+    SELECT l.id, l.name, l.local_id, EXISTS (SELECT 1 FROM list_books lb WHERE lb.list_id = l.id AND lb.book_id = ?) AS contains
     FROM lists l WHERE l.permission IN ('owner', 'editor', 'manager')
     ORDER BY l.name COLLATE NOCASE, l.id
     """,
     bookId,
-) { ListChoice(it.long("id"), it.string("name"), it.boolean("contains")) }
+) { ListChoice(it.long("id"), it.string("name"), it.boolean("contains"), it.stringOrNull("local_id")) }
 
 /** The ids of a List's Books in its manual order, for reordering. */
 fun listOrder(db: Db, listId: Long): List<Long> = db.longs(

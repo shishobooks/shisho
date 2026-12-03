@@ -170,6 +170,8 @@ class ReadingRecordTest {
         assertEquals(create.localId, store.read(::lists).single().localId)
         val related = assertNotNull(store.read { related(it, 1) }).lists.map { it.source }.filterIsInstance<BookRelated.Source.List>().single()
         assertEquals(create.localId, related.localId)
+        // So does the Book page's Add to List sheet, which changes it by that id.
+        assertEquals(listOf(create.localId), store.read { listChoices(it, 1) }.map { it.localId })
 
         val began = nowSeconds()
         store.answer(JournalResultKind.Accepted)
