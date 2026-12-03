@@ -49,6 +49,9 @@ type flowRun struct {
 	everyFlow                            bool
 	// waiting names the flows the platform's app can't run yet, and why.
 	waiting map[string]string
+	// platform is the app's, ios or android, which runs only the flows for
+	// both and its own.
+	platform string
 	// out, when set, is the run's folder, kept; keep keeps a temporary one.
 	out            string
 	keep           bool
@@ -60,7 +63,7 @@ type flowRun struct {
 
 func runFlows(ctx context.Context, r flowRun) error {
 	ctx = withLog(ctx, r.stderr)
-	flowPaths, held, err := selectFlows(r.flows, flowSelection{shard: r.shard, releaseTag: r.releaseTag, everyFlow: r.everyFlow, waiting: r.waiting})
+	flowPaths, held, err := selectFlows(r.flows, flowSelection{shard: r.shard, releaseTag: r.releaseTag, everyFlow: r.everyFlow, waiting: r.waiting, platform: r.platform})
 	if err != nil {
 		return err
 	}
@@ -76,7 +79,11 @@ func runFlows(ctx context.Context, r flowRun) error {
 	if r.shard != "" || r.releaseTag != "" {
 		fmt.Fprintf(r.stderr, "appharness: %s runs %d flows\n", cmp.Or(r.shard, "the release check"), len(flowPaths))
 	}
-	if r.shard != "" || r.releaseTag != "" || len(r.waiting) > 0 {
+	all, err := topLevelFlowPaths(r.flows)
+	if err != nil {
+		return err
+	}
+	if len(flowPaths) != len(all) {
 		flowArgs = flowPaths
 	}
 	if len(flowPaths) == 0 {

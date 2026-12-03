@@ -129,7 +129,11 @@ dependencies {
     implementation(libs.coroutines.android)
     implementation(libs.lifecycle.process)
     implementation(libs.lifecycle.runtime.compose)
+    implementation(libs.media3.exoplayer)
+    implementation(libs.media3.okhttp)
+    implementation(libs.media3.session)
     implementation(libs.navigation3.runtime)
     implementation(libs.navigation3.ui)
     implementation(libs.serialization.json)
+    implementation(libs.work.runtime)
 }

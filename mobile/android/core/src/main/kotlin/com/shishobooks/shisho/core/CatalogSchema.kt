@@ -7,7 +7,14 @@ package com.shishobooks.shisho.core
  * shipped it's never edited again; every change after is a new migration
  * appended after it.
  */
-internal val catalogMigrations = listOf(Migration("v1") { db -> createCatalog(db); createReadingRecord(db) })
+internal val catalogMigrations = listOf(
+    Migration("v1") { db ->
+        createCatalog(db)
+        createReadingRecord(db)
+        createJournal(db)
+        createDownloads(db)
+    },
+)
 
 /**
  * The catalog as the feed sends it: where the sync is, Libraries, Books and
@@ -253,7 +260,27 @@ private fun createReadingRecord(db: Db) {
         """,
     )
     db.run("CREATE INDEX read_throughs_by_book ON read_throughs (book_id)")
-    db.run("CREATE TABLE reading_positions (file_id INTEGER PRIMARY KEY, percentage REAL NOT NULL, generation INTEGER NOT NULL)")
+    // The server's place in each File, in the one form its source reads:
+    // seconds in an audiobook, a CFI in an ebook, a 0-based page in a
+    // Page-based File.
+    db.run(
+        """
+        CREATE TABLE reading_positions (
+            file_id INTEGER PRIMARY KEY,
+            seconds REAL,
+            cfi TEXT,
+            page INTEGER,
+            percentage REAL NOT NULL,
+            occurred_at REAL NOT NULL,
+            device_id TEXT,
+            -- The Device's name as its user sees it, or none for the web and
+            -- for a Device deleted since.
+            device_name TEXT,
+            source TEXT NOT NULL,
+            generation INTEGER NOT NULL
+        )
+        """,
+    )
     db.run(
         """
         CREATE TABLE lists (
@@ -284,4 +311,99 @@ private fun createReadingRecord(db: Db) {
         """,
     )
     db.run("CREATE INDEX list_books_by_book ON list_books (book_id)")
+}
+
+/**
+ * This installation's own place in each File, and the journal of changes
+ * made on the device (ADR 0024), which can't be downloaded again.
+ */
+private fun createJournal(db: Db) {
+    // This installation's own place in each File it played: an audiobook's
+    // in seconds.
+    db.run(
+        """
+        CREATE TABLE local_positions (
+            file_id INTEGER PRIMARY KEY,
+            seconds REAL NOT NULL,
+            cfi TEXT,
+            page INTEGER,
+            percentage REAL NOT NULL,
+            updated_at REAL NOT NULL,
+            -- When the server's place was from when this device first moved
+            -- since its last sync.
+            base_occurred_at REAL,
+            -- Another device's place that arrived while this one had moves of
+            -- its own to send, offered until the user picks, with the name of
+            -- the Device it's from.
+            offer_seconds REAL,
+            offer_cfi TEXT,
+            offer_page INTEGER,
+            offer_percentage REAL,
+            offer_occurred_at REAL,
+            offer_source TEXT,
+            offer_device_id TEXT,
+            offer_device_name TEXT
+        )
+        """,
+    )
+    // Changes made on the device, oldest first, until the server takes them
+    // in. held_for is the capability list a server that didn't understand
+    // one listed then: it waits until that changes.
+    db.run(
+        """
+        CREATE TABLE journal (
+            seq INTEGER PRIMARY KEY AUTOINCREMENT,
+            event_id TEXT NOT NULL UNIQUE,
+            type TEXT NOT NULL,
+            at REAL NOT NULL,
+            payload TEXT NOT NULL,
+            file_id INTEGER,
+            -- The Book an event is about, so a Book's changes are found
+            -- without reading every payload.
+            book_id INTEGER,
+            -- Position events of one sitting replace each other until sent;
+            -- the end of a File never is replaced.
+            coalesce_key TEXT,
+            held_for TEXT,
+            held_reason TEXT
+        )
+        """,
+    )
+    db.run("CREATE INDEX journal_by_book ON journal (book_id)")
+    db.run("CREATE INDEX journal_by_coalesce_key ON journal (coalesce_key)")
+    // The sitting being timed, at most one, as JSON.
+    db.run("CREATE TABLE open_sitting (id INTEGER PRIMARY KEY CHECK (id = 1), sitting TEXT NOT NULL)")
+    // Changes the server refused, for the user to read.
+    db.run("CREATE TABLE journal_notes (id INTEGER PRIMARY KEY AUTOINCREMENT, at REAL NOT NULL, event_type TEXT NOT NULL, reason TEXT NOT NULL)")
+}
+
+/**
+ * One row per File the user downloaded or asked to (ADR 0022). It has no
+ * foreign key to book_files, whose rows a Book's update deletes and inserts
+ * again; a row whose File left the catalog is found by [orphanedDownloads]
+ * and removed with its file.
+ */
+private fun createDownloads(db: Db) {
+    db.run(
+        """
+        CREATE TABLE downloads (
+            file_id INTEGER PRIMARY KEY,
+            file_type TEXT NOT NULL,
+            -- queued, done, or failed (DownloadState).
+            state TEXT NOT NULL,
+            -- The File's size in the catalog while queued, and the bytes on
+            -- the device once done.
+            size_bytes INTEGER NOT NULL,
+            -- The File's size in the catalog when it was queued. A File
+            -- replaced on the server shows as a new size there, and downloads
+            -- again. Kept apart from size_bytes, so a catalog size that never
+            -- matched the bytes doesn't download it over and over.
+            catalog_size INTEGER NOT NULL DEFAULT 0,
+            error TEXT,
+            -- Queued again for a replaced File, its old copy still here.
+            replacing INTEGER NOT NULL DEFAULT 0,
+            requested_at REAL NOT NULL
+        )
+        """,
+    )
 }

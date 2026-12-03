@@ -4,7 +4,7 @@ import kotlinx.serialization.Serializable
 
 /** The app's tabs. */
 @Serializable
-enum class AppTab { Library, Lists }
+enum class AppTab { Library, Lists, Downloads }
 
 /** A screen on a tab: its first one, or a page pushed on it. */
 @Serializable
@@ -35,6 +35,10 @@ sealed interface Route {
     /** Search over the device's copy. */
     @Serializable
     data object Search : Route
+
+    /** The Download settings, behind the Downloads tab's gear. */
+    @Serializable
+    data object DownloadSettings : Route
 
     /**
      * Whether two routes open the same page: the same Book or resource by id,

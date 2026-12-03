@@ -324,6 +324,7 @@ class Row internal constructor(private val statement: SQLiteStatement) {
     fun int(index: Int): Int = statement.getLong(index).toInt()
     fun string(index: Int): String = statement.getText(index)
     fun stringOrNull(index: Int): String? = if (statement.isNull(index)) null else statement.getText(index)
+    fun double(index: Int): Double = statement.getDouble(index)
 
     fun long(name: String): Long = statement.getLong(at(name))
     fun int(name: String): Int = long(name).toInt()

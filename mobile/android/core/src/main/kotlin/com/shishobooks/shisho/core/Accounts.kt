@@ -90,6 +90,12 @@ class AccountData(private val root: File, val accountId: String) {
     /** The account's covers. */
     val covers: File get() = File(folder, "covers")
 
+    /**
+     * The account's Downloads, and what an interrupted transfer carries on
+     * from. In the app's own files, which the system never clears.
+     */
+    val downloads: File get() = File(folder, "downloads")
+
     // The account's settings on this device, by key.
 
     /** The Library picked. */
@@ -101,6 +107,9 @@ class AccountData(private val root: File, val accountId: String) {
 
     /** The account's color and icon. */
     val lookKey: String get() = "look.$accountId"
+
+    /** The audiobook File last open in the player, opened again, paused, at launch. */
+    val lastFileKey: String get() = "player.lastFile.$accountId"
 
     /** Deletes the account's folder, its credential, and its settings. */
     fun remove(credentials: Credentials, settings: Settings) {
@@ -116,7 +125,7 @@ class AccountData(private val root: File, val accountId: String) {
     fun removeCredentialAndSettings(credentials: Credentials, settings: Settings) {
         credentials.remove(accountId)
         for (key in settings.keys) {
-            if (key == libraryKey || key == lookKey || key.startsWith(sortKeyPrefix)) settings.remove(key)
+            if (key == libraryKey || key == lookKey || key == lastFileKey || key.startsWith(sortKeyPrefix)) settings.remove(key)
         }
     }
 }

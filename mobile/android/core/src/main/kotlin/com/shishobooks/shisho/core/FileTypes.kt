@@ -20,6 +20,9 @@ object FileTypes {
 
     fun isKnown(fileType: String): Boolean = fileType in known
 
+    /** Every File Type this version knows, which a Download can be made of. */
+    val all: Set<String> get() = known.keys
+
     fun isAudiobook(fileType: String): Boolean = fileType == "m4b"
 }
 

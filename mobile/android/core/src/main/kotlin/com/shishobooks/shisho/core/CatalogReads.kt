@@ -58,6 +58,9 @@ private fun summaries(db: Db, suffix: String, vararg arguments: Any?): List<Book
 private fun summariesById(db: Db, ids: Collection<Long>): Map<Long, BookSummary> =
     if (ids.isEmpty()) emptyMap() else summaries(db, " WHERE b.id IN (${idList(ids)})").associateBy { it.id }
 
+/** Books by id, as a grid shows them. */
+fun bookSummaries(db: Db, ids: Collection<Long>): Map<Long, BookSummary> = summariesById(db, ids)
+
 /** The main File Types of Books, in order, each once. */
 private fun fileTypes(db: Db, suffix: String, vararg arguments: Any?): Map<Long, List<String>> =
     db.query("SELECT f.book_id, f.file_type FROM book_files f $suffix AND f.file_role != 'supplement' ORDER BY f.book_id, f.position", *arguments) {

@@ -1,0 +1,459 @@
+package com.shishobooks.shisho
+
+import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.work.BackoffPolicy
+import androidx.work.Constraints
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.OutOfQuotaPolicy
+import androidx.work.WorkManager
+import androidx.work.workDataOf
+import com.shishobooks.shisho.core.ApiClient
+import com.shishobooks.shisho.core.ApiError
+import com.shishobooks.shisho.core.CatalogStore
+import com.shishobooks.shisho.core.DownloadNetwork
+import com.shishobooks.shisho.core.DownloadRow
+import com.shishobooks.shisho.core.DownloadRules
+import com.shishobooks.shisho.core.DownloadState
+import com.shishobooks.shisho.core.DownloadStatus
+import com.shishobooks.shisho.core.Settings
+import com.shishobooks.shisho.core.bookDownloads
+import com.shishobooks.shisho.core.deleteDownloads
+import com.shishobooks.shisho.core.describe
+import com.shishobooks.shisho.core.downloads
+import com.shishobooks.shisho.core.isSupplement
+import com.shishobooks.shisho.core.markDownloadFailed
+import com.shishobooks.shisho.core.markDownloaded
+import com.shishobooks.shisho.core.orphanedDownloads
+import com.shishobooks.shisho.core.pendingAccess
+import com.shishobooks.shisho.core.queueDownloads
+import com.shishobooks.shisho.core.requeueDownloads
+import com.shishobooks.shisho.core.requeueReplaced
+import com.shishobooks.shisho.player.PlayerDownloads
+import com.shishobooks.shisho.ui.message
+import java.io.File
+import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+/**
+ * The Download settings, for every account on the device: Wi-Fi only and
+ * Remove when finished, each off until the user turns it on, as on iOS.
+ */
+class DownloadSettings(private val settings: Settings) {
+    private val wifiOnlyState = mutableStateOf(settings.string(WIFI_ONLY) == "true")
+    private val removeWhenFinishedState = mutableStateOf(settings.string(REMOVE_WHEN_FINISHED) == "true")
+
+    var wifiOnly: Boolean
+        get() = wifiOnlyState.value
+        set(value) {
+            wifiOnlyState.value = value
+            settings.set(WIFI_ONLY, value.toString())
+        }
+
+    var removeWhenFinished: Boolean
+        get() = removeWhenFinishedState.value
+        set(value) {
+            removeWhenFinishedState.value = value
+            settings.set(REMOVE_WHEN_FINISHED, value.toString())
+        }
+
+    private companion object {
+        const val WIFI_ONLY = "downloads.wifiOnly"
+        const val REMOVE_WHEN_FINISHED = "downloads.removeWhenFinished"
+    }
+}
+
+/**
+ * One account's Downloads: what's on the device, what's on its way, and the
+ * transfers. Transfers run in a WorkManager worker (DownloadWorker), in the
+ * foreground with a notification, so they go on with the app in the
+ * background and start again where they stopped after the process is ended.
+ * Its state is the main thread's.
+ */
+class DownloadManager(
+    private val context: Context,
+    private val accountId: String,
+    private val client: ApiClient,
+    private val store: CatalogStore,
+    /** The account's Downloads folder (`AccountData.downloads`). */
+    private val folder: File,
+    val settings: DownloadSettings,
+    private val log: (String) -> Unit,
+) : PlayerDownloads {
+    // A store that fails, as with a full disk, is logged rather than
+    // bringing the app down.
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler { _, error -> log("couldn't change Downloads: ${describe(error)}") },
+    )
+
+    /** How far each running transfer has got, from 0 to 1, by File. */
+    val progress = mutableStateMapOf<Long, Double>()
+
+    /** The File transferring now, if any. */
+    var running: Long? by mutableStateOf(null)
+        private set
+
+    var network: DownloadNetwork by mutableStateOf(DownloadNetwork.Wifi)
+        private set
+
+    /** Why queued Downloads aren't transferring, or null when they may. */
+    val wait: DownloadRules.Wait? get() = DownloadRules.wait(settings.wifiOnly, network)
+
+    /** Told when a File's Download arrives or goes, so the player can switch to it or back to streaming. */
+    var onChange: ((Long) -> Unit)? = null
+
+    /** The Downloads finished, by File and type, kept current from the store, for [localFile]. */
+    @Volatile
+    private var done: Map<Long, String> = emptyMap()
+
+    /** The transfer running, so removing its File stops it. */
+    @Volatile
+    private var transfer: Pair<Long, Job>? = null
+
+    /** Transfers that failed in a row without finishing, by File, so one that keeps failing stops being tried. */
+    private val failures = ConcurrentHashMap<Long, Int>()
+
+    private val work = WorkManager.getInstance(context)
+
+    /** Counts asks to transfer, so a worker finishing as one comes reads the queue again. */
+    @Volatile
+    private var asked = 0
+
+    /** Finds the Downloads on the device and carries on with any on their way, once the account shows. */
+    fun start() {
+        folder.mkdirs()
+        scope.launch {
+            // One whose file is gone downloads again. A read that fails
+            // leaves everything as it is: an empty list would sweep every
+            // file away.
+            val rows = try {
+                store.read(::downloads)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                log("couldn't read the Downloads: ${describe(error)}")
+                return@launch
+            }
+            val missing = rows.filter { it.state == DownloadState.Done && !location(it.fileId, it.fileType).exists() }
+            store.requeueDownloads(missing.map { it.fileId })
+            withContext(Dispatchers.IO) { sweep(rows) }
+            if (rows.any { it.state == DownloadState.Queued } || missing.isNotEmpty()) pump()
+        }
+        scope.launch {
+            store.observe(::downloads).collect { rows ->
+                val before = done
+                done = rows.filter { it.state == DownloadState.Done || it.replacing }.associate { it.fileId to it.fileType }
+                (before.keys + done.keys).filter { before[it] != done[it] }.forEach { onChange?.invoke(it) }
+            }
+        }
+    }
+
+    /** Deletes files in the folder no row accounts for, as one whose removal was cut short. */
+    private fun sweep(rows: List<DownloadRow>) {
+        val kept = rows.flatMap { row ->
+            val partial = File(folder, DownloadRules.partialName(row.fileId))
+            listOf(DownloadRules.fileName(row.fileId, row.fileType)) +
+                // A failed one's part stays, so trying again carries on from it.
+                if (row.state != DownloadState.Done) listOf(partial.name, ApiClient.validatorFile(partial).name) else emptyList()
+        }.toSet()
+        folder.listFiles()?.filter { it.name !in kept }?.forEach { it.delete() }
+    }
+
+    // Where Files are
+
+    private fun location(fileId: Long, fileType: String) = File(folder, DownloadRules.fileName(fileId, fileType))
+
+    override fun localFile(fileId: Long): File? = done[fileId]?.let { location(fileId, it) }?.takeIf(File::exists)
+
+    fun status(row: DownloadRow?): DownloadStatus = DownloadRules.status(row, row?.fileId == running, row?.let { progress[it.fileId] }, wait)
+
+    // Asking for Downloads
+
+    /** Queues Downloads of fileIds that aren't downloaded or on their way, and starts them. */
+    fun download(fileIds: List<Long>) {
+        if (fileIds.isEmpty()) return
+        scope.launch {
+            val queued = try {
+                store.queueDownloads(fileIds)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                log("couldn't queue ${files(fileIds)}: ${describe(error)}")
+                return@launch
+            }
+            if (queued.isEmpty()) return@launch
+            queued.forEach { failures.remove(it) }
+            log("queued ${files(queued)}")
+            pump()
+        }
+    }
+
+    /** Stops transfers and removes Downloads, freeing their space. */
+    fun remove(fileIds: List<Long>) {
+        if (fileIds.isEmpty()) return
+        scope.launch {
+            val rows = try {
+                store.read(::downloads).also { store.deleteDownloads(fileIds) }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                log("couldn't remove ${files(fileIds)}: ${describe(error)}")
+                return@launch
+            }
+            for (fileId in fileIds) {
+                // Its transfer has stopped writing before its files go.
+                transfer?.takeIf { it.first == fileId }?.second?.cancelAndJoin()
+                progress.remove(fileId)
+                failures.remove(fileId)
+                val row = rows.firstOrNull { it.fileId == fileId }
+                withContext(Dispatchers.IO) {
+                    row?.let { location(fileId, it.fileType).delete() }
+                    val partial = File(folder, DownloadRules.partialName(fileId))
+                    partial.delete()
+                    ApiClient.validatorFile(partial).delete()
+                }
+                onChange?.invoke(fileId)
+            }
+            log("removed ${files(fileIds)}")
+        }
+    }
+
+    fun removeAll() {
+        scope.launch { remove(store.read(::downloads).map { it.fileId }) }
+    }
+
+    /** Downloads a Book's Files, supplements included, that aren't downloaded or on their way. */
+    fun downloadBook(bookId: Long) {
+        scope.launch { download(store.read { bookDownloads(it, bookId) }.missing.map { it.fileId }) }
+    }
+
+    /** Stops what a Book has on its way, keeping what's downloaded. */
+    fun cancelBook(bookId: Long) {
+        scope.launch { remove(store.read { bookDownloads(it, bookId) }.cancellable) }
+    }
+
+    /** Removes every Download of a Book's Files. */
+    fun removeBook(bookId: Long) {
+        scope.launch { remove(store.read { bookDownloads(it, bookId) }.removable) }
+    }
+
+    /** A File was listened to or read to its end: its Download goes when the user asked for that. */
+    override fun finished(fileId: Long) {
+        if (!settings.removeWhenFinished || localFile(fileId) == null) return
+        scope.launch {
+            if (store.read { isSupplement(it, fileId) }) return@launch
+            log("file $fileId: finished, so its Download is removed")
+            remove(listOf(fileId))
+        }
+    }
+
+    /**
+     * Removes Downloads whose File left the catalog copy: deleted on the
+     * server, or in a Library the user can't access anymore. It runs once a
+     * sync has caught up.
+     */
+    suspend fun dropOrphans() {
+        // A Library or List gained and not fetched yet may hold a File that moved.
+        val pending = store.pendingAccess()
+        if (pending.libraries.isNotEmpty() || pending.lists.isNotEmpty()) return
+        val gone = store.read(::orphanedDownloads)
+        if (gone.isEmpty()) return
+        log("${files(gone)} left the library")
+        remove(gone)
+    }
+
+    /** Downloads a File again once the server's copy was replaced, which the catalog shows as a new size. */
+    suspend fun refreshReplaced() {
+        val replaced = store.requeueReplaced()
+        if (replaced.isEmpty()) return
+        log("${files(replaced)} changed on the server, so it downloads again")
+        replaced.forEach {
+            failures.remove(it)
+            onChange?.invoke(it)
+        }
+        pump()
+    }
+
+    // Network
+
+    fun networkChanged(now: DownloadNetwork) {
+        if (now == network) return
+        network = now
+        // A new network is a fresh start for transfers that kept stopping on the last one.
+        failures.clear()
+        pump()
+    }
+
+    /** Wi-Fi only changed: the worker starts again under the new rule. */
+    fun wifiOnlyChanged() = pump(replace = true)
+
+    /**
+     * Starts the worker, which transfers what's queued one File at a time,
+     * when the network allows. One running already picks up what's newly
+     * queued.
+     */
+    fun pump(replace: Boolean = false) {
+        // A worker running already finds what's newly queued, as it reads
+        // the queue again when asked meanwhile (runTransfers). One that has
+        // just finished reading it may miss it, so a new one follows it,
+        // and finds nothing left when it did.
+        val constraints = Constraints.Builder()
+            .setRequiredNetworkType(if (settings.wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED)
+            .build()
+        val request = OneTimeWorkRequestBuilder<DownloadWorker>()
+            .setConstraints(constraints)
+            .setInputData(workDataOf(DownloadWorker.ACCOUNT to accountId))
+            .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+            .build()
+        asked++
+        work.enqueueUniqueWork(workName(accountId), if (replace) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.APPEND_OR_REPLACE, request)
+    }
+
+    // Transfers
+
+    /**
+     * Transfers what's queued, in the order asked for, until nothing is
+     * left or the worker stops. Returns whether something is left to try
+     * again later, as a File whose server didn't answer.
+     */
+    suspend fun runTransfers(foreground: suspend (Int) -> Unit): Boolean = transferring.withLock { transferAll(foreground) }
+
+    /**
+     * Held while a worker transfers: one replacing a stopped one waits for
+     * it to stop writing, so two never write the same File.
+     */
+    private val transferring = Mutex()
+
+    private suspend fun transferAll(foreground: suspend (Int) -> Unit): Boolean = coroutineScope {
+        // Files that stopped for a reason that may pass, tried again only
+        // once the rest have had their turn.
+        val later = mutableSetOf<Long>()
+        var left: Boolean? = null
+        while (left == null) {
+            val askedBefore = asked
+            val queued = store.read(::downloads).filter { it.state == DownloadState.Queued }
+            val next = queued.firstOrNull { it.fileId !in later }
+            if (next == null) {
+                // Something queued after the read would wait for the next
+                // worker, which the one running keeps from starting.
+                if (asked == askedBefore) left = queued.isNotEmpty()
+                continue
+            }
+            // WorkManager's unmetered constraint lets an unmetered cellular
+            // plan by, which Wi-Fi only doesn't: the worker ends, and the
+            // network changing to Wi-Fi starts another (networkChanged).
+            if (wait == DownloadRules.Wait.Wifi) {
+                left = false
+                continue
+            }
+            // The app may have last heard nothing from the server; asked
+            // again, a server that's back is found, and one still away isn't
+            // held against the Files, which wait for the next try.
+            if (!client.reachability.allowsRequests && !client.checkServer()) {
+                left = true
+                continue
+            }
+            foreground(queued.size)
+            var stopped = false
+            val job = launch { stopped = transfer(next) }
+            transfer = next.fileId to job
+            job.join()
+            transfer = null
+            withContext(Dispatchers.Main) {
+                if (running == next.fileId) running = null
+                progress.remove(next.fileId)
+            }
+            if (stopped) later += next.fileId
+        }
+        left
+    }
+
+    /** Transfers one File. Returns true when it stopped for a reason that may pass, to try again later. */
+    private suspend fun transfer(row: DownloadRow): Boolean {
+        val partial = File(folder, DownloadRules.partialName(row.fileId))
+        withContext(Dispatchers.Main) {
+            running = row.fileId
+            progress.remove(row.fileId)
+        }
+        try {
+            val fetched = client.download(row.fileId, partial) { fraction ->
+                if (fraction != null) scope.launch { if (running == row.fileId) progress[row.fileId] = fraction }
+            }
+            val kept = store.markDownloaded(row.fileId, fetched.bytes) {
+                // In the transaction that records it, so a Download is never
+                // marked done without its file.
+                if (!partial.renameTo(location(row.fileId, row.fileType))) throw IOException("couldn't keep file ${row.fileId}")
+            }
+            if (!kept) partial.delete()
+            failures.remove(row.fileId)
+            log("file ${row.fileId}: downloaded, ${fetched.bytes} bytes")
+            return false
+        } catch (error: CancellationException) {
+            // Stopped, as by the network or removing it: what's there carries on later.
+            throw error
+        } catch (error: ApiError) {
+            if (DownloadRules.retries(error)) {
+                val failed = (failures[row.fileId] ?: 0) + 1
+                failures[row.fileId] = failed
+                log("file ${row.fileId}: stopped after $failed tries: ${describe(error)}")
+                if (failed < MAX_FAILURES) return true
+                // What's there stays, so trying again carries on from it.
+                store.markDownloadFailed(row.fileId, context.getString(R.string.download_kept_stopping))
+                return false
+            }
+            log("file ${row.fileId}: failed: ${describe(error)}")
+            partial.delete()
+            store.markDownloadFailed(row.fileId, refusal(error))
+            return false
+        } catch (error: Exception) {
+            log("file ${row.fileId}: failed: ${describe(error)}")
+            partial.delete()
+            store.markDownloadFailed(row.fileId, context.resources.message(error))
+            return false
+        }
+    }
+
+    /** Why the server turned a Download down, as its File says. */
+    private fun refusal(error: ApiError): String = when {
+        error is ApiError.Server && error.status == 404 -> context.getString(R.string.download_gone)
+        error is ApiError.Redirected || (error is ApiError.Server && error.status in 300..399) -> context.getString(R.string.download_redirected)
+        else -> context.resources.message(error)
+    }
+
+    /** Stops the transfers for another account, keeping what they've done for later. */
+    fun stop() {
+        work.cancelUniqueWork(workName(accountId))
+        transfer?.second?.cancel()
+        scope.cancel()
+    }
+
+    private fun files(ids: List<Long>) = ids.joinToString(", ") { "file $it" }
+
+    companion object {
+        /** Tries before a Download that keeps stopping is marked failed, as on iOS. */
+        const val MAX_FAILURES = 5
+
+        fun workName(accountId: String) = "downloads.$accountId"
+
+    }
+}

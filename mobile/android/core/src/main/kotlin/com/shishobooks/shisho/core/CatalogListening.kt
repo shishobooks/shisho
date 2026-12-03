@@ -1,0 +1,428 @@
+package com.shishobooks.shisho.core
+
+import com.shishobooks.shisho.api.ShishoJson
+import com.shishobooks.shisho.api.shishoapp.FeedReadingPosition
+import com.shishobooks.shisho.api.shishoapp.JournalEventType
+import com.shishobooks.shisho.api.shishoapp.JournalPositionPayload
+import com.shishobooks.shisho.api.shishoapp.JournalResult
+import com.shishobooks.shisho.api.shishoapp.JournalResultKind
+import com.shishobooks.shisho.api.shishoapp.JournalSessionPayload
+import kotlinx.serialization.json.Json
+import java.time.Instant
+import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
+import java.util.UUID
+
+/** An audiobook File as the player needs it, from the device's copy of the catalog. */
+data class ListeningFile(
+    val fileId: Long,
+    val book: BookSummary,
+    /** Keys the File's own cover, which can differ from its Book's; empty when it has none. */
+    val coverVersion: String,
+    /** The File's label among its Book's Files. */
+    val displayName: String,
+    val narrators: List<String>,
+    val authors: List<BookDetail.Author>,
+    /** The Book's first Series and its place in it, which Now Playing's header names. */
+    val series: BookDetail.Series?,
+    /** The real length, which speed doesn't change. */
+    val duration: Double,
+    /** Shisho's chapters, top level only, in order (ADR 0022). */
+    val chapters: List<AudioChapter>,
+)
+
+/** How far through a Book's audiobook the user is, for its Book page. */
+data class ListenProgress(
+    val fileId: Long,
+    val seconds: Double,
+    val duration: Double,
+    /** A Read-through of the Book is underway. */
+    val underway: Boolean,
+    /** The File's label, which says which one plays when the Book has more than one audiobook. */
+    val fileName: String,
+    val audiobookCount: Int,
+    /** How big the File is, said before it's been listened to. */
+    val sizeBytes: Long,
+    /** Who narrates it, which also says which one plays. */
+    val narrators: List<String> = emptyList(),
+    /** Its chapters, to name the one the user is in. */
+    val chapters: List<AudioChapter> = emptyList(),
+) {
+    val fraction: Double get() = if (duration > 0) (seconds / duration).coerceIn(0.0, 1.0) else 0.0
+}
+
+/** A change the server refused, for the user to read. */
+data class JournalNote(val id: Long, val at: Double, val eventType: String, val reason: String)
+
+/** A journal event waiting to be sent. */
+data class JournalRow(val seq: Long, val eventId: String, val type: String, val at: Double, val payload: String)
+
+/** Times as the journal sends them: RFC 3339 with milliseconds. */
+object JournalTime {
+    private val format = DateTimeFormatter.ISO_INSTANT
+
+    fun string(seconds: Double): String =
+        format.format(Instant.ofEpochMilli(Math.round(seconds * 1000)).truncatedTo(ChronoUnit.MILLIS)).let { text ->
+            // ISO_INSTANT leaves out a zero fraction; the journal always has one.
+            if (text.contains('.')) text else text.removeSuffix("Z") + ".000Z"
+        }
+}
+
+/**
+ * Payloads as the journal sends them: every field, so a zero is said rather
+ * than left to the server's default, and no nulls.
+ */
+private val journalJson = Json(ShishoJson) {
+    encodeDefaults = true
+    explicitNulls = false
+}
+
+private const val POSITION = "reading_position"
+
+// Reading
+
+/**
+ * The audiobook File of bookId the Listen button plays: the one listened to
+ * most recently on any device, or else the first, or null when the Book has
+ * none.
+ */
+fun audiobookFileId(db: Db, bookId: Long): Long? = db.first(
+    """
+    SELECT f.id FROM book_files f
+    LEFT JOIN local_positions l ON l.file_id = f.id
+    LEFT JOIN reading_positions p ON p.file_id = f.id
+    WHERE f.book_id = ? AND f.file_type = 'm4b' AND f.file_role != 'supplement'
+    ORDER BY MAX(COALESCE(l.updated_at, 0), COALESCE(p.occurred_at, 0)) DESC, f.position
+    LIMIT 1
+    """,
+    bookId,
+) { it.long(0) }
+
+fun listeningFile(db: Db, fileId: Long): ListeningFile? {
+    // Only an audiobook is listened to, whichever File was asked for.
+    val row = db.first("SELECT book_id, duration_seconds, cover_version, display_name, file_type FROM book_files WHERE id = ?", fileId) {
+        Triple(it.long("book_id"), it.doubleOrNull("duration_seconds") ?: 0.0, it.string("cover_version") to it.string("display_name")) to it.string("file_type")
+    }?.takeIf { FileTypes.isAudiobook(it.second) }?.first ?: return null
+    val book = book(db, row.first) ?: return null
+    val file = book.files.firstOrNull { it.id == fileId }
+    return ListeningFile(
+        fileId = fileId, book = book.summary, coverVersion = row.third.first, displayName = row.third.second,
+        narrators = file?.narrators.orEmpty().map { it.name }, authors = book.authors, series = book.series.firstOrNull(),
+        duration = row.second, chapters = audioChapters(db, fileId),
+    )
+}
+
+/** The File's top-level chapters with a start time. */
+fun audioChapters(db: Db, fileId: Long): List<AudioChapter> = db.query(
+    "SELECT title, start_ms FROM book_file_chapters WHERE file_id = ? AND parent_id IS NULL AND start_ms IS NOT NULL ORDER BY position",
+    fileId,
+) { AudioChapter(it.string("title"), it.long("start_ms") / 1000.0) }
+
+/**
+ * The server's place in a File, in seconds. A place another reader left
+ * only as a percentage is placed by the File's length.
+ */
+fun serverPlace(db: Db, fileId: Long): ServerPlace? = db.first(
+    """
+    SELECT p.seconds, p.cfi, p.page, p.percentage, p.occurred_at, p.device_id, p.device_name, p.source, f.duration_seconds
+    FROM reading_positions p LEFT JOIN book_files f ON f.id = p.file_id
+    WHERE p.file_id = ?
+    """,
+    fileId,
+) {
+    val percentage = it.double("percentage")
+    ServerPlace(
+        seconds = it.doubleOrNull("seconds") ?: (percentage * (it.doubleOrNull("duration_seconds") ?: 0.0)),
+        occurredAt = it.double("occurred_at"), deviceId = it.stringOrNull("device_id"), source = it.string("source"),
+        cfi = it.stringOrNull("cfi"), percentage = percentage, page = it.longOrNull("page"), deviceName = it.stringOrNull("device_name"),
+    )
+}
+
+fun localPlace(db: Db, fileId: Long): LocalPlace? {
+    val pending = hasPendingMoves(db, fileId)
+    return db.first(
+        """
+        SELECT seconds, cfi, page, percentage, updated_at, base_occurred_at, offer_seconds, offer_cfi, offer_page, offer_percentage,
+            offer_occurred_at, offer_source, offer_device_id, offer_device_name
+        FROM local_positions WHERE file_id = ?
+        """,
+        fileId,
+    ) {
+        val offerSeconds = it.doubleOrNull("offer_seconds")
+        val offerAt = it.doubleOrNull("offer_occurred_at")
+        val offer = if (offerSeconds != null && offerAt != null) {
+            ServerPlace(
+                seconds = offerSeconds, occurredAt = offerAt, deviceId = it.stringOrNull("offer_device_id"),
+                source = it.stringOrNull("offer_source") ?: "", cfi = it.stringOrNull("offer_cfi"),
+                percentage = it.doubleOrNull("offer_percentage") ?: 0.0, page = it.longOrNull("offer_page"),
+                deviceName = it.stringOrNull("offer_device_name"),
+            )
+        } else {
+            null
+        }
+        LocalPlace(
+            seconds = it.double("seconds"), updatedAt = it.double("updated_at"), pending = pending,
+            base = it.doubleOrNull("base_occurred_at"), offer = offer, cfi = it.stringOrNull("cfi"), percentage = it.double("percentage"),
+            page = it.longOrNull("page"),
+        )
+    }
+}
+
+fun hasPendingMoves(db: Db, fileId: Long): Boolean =
+    db.first("SELECT EXISTS (SELECT 1 FROM journal WHERE type = ? AND file_id = ? AND held_for IS NULL)", POSITION, fileId) {
+        it.long(0) != 0L
+    } ?: false
+
+/**
+ * The Book's audiobook progress, or null when it has no audiobook. With
+ * fileId, the progress of that audiobook File, for its own page, which
+ * needn't say which File it is.
+ */
+fun listenProgress(db: Db, bookId: Long, fileId: Long? = null, ownDeviceId: String): ListenProgress? {
+    val id = fileId ?: audiobookFileId(db, bookId) ?: return null
+    val file = listeningFile(db, id) ?: return null
+    val choice = PlaceRules.open(localPlace(db, id), serverPlace(db, id), ownDeviceId)
+    val underway = db.first("SELECT EXISTS (SELECT 1 FROM read_throughs WHERE book_id = ? AND outcome = 'underway')", bookId) {
+        it.long(0) != 0L
+    } ?: false
+    val audiobooks = db.first(
+        "SELECT COUNT(*) FROM book_files WHERE book_id = ? AND file_type = 'm4b' AND file_role != 'supplement'", bookId,
+    ) { it.int(0) } ?: 1
+    val size = db.first("SELECT size_bytes FROM book_files WHERE id = ?", id) { it.long(0) } ?: 0
+    return ListenProgress(
+        fileId = id, seconds = choice.start, duration = file.duration, underway = underway, fileName = file.displayName,
+        audiobookCount = if (fileId == null) audiobooks else 1, sizeBytes = size, narrators = file.narrators, chapters = file.chapters,
+    )
+}
+
+fun journalNotes(db: Db): List<JournalNote> = db.query("SELECT id, at, event_type, reason FROM journal_notes ORDER BY id") {
+    JournalNote(it.long("id"), it.double("at"), it.string("event_type"), it.string("reason"))
+}
+
+/** How many changes wait to be sent. */
+fun pendingCount(db: Db): Int = db.first("SELECT COUNT(*) FROM journal") { it.int(0) } ?: 0
+
+/**
+ * How many changes a sync would send now: those the server didn't
+ * understand wait for its capabilities to change, which a sync finds.
+ */
+fun sendableCount(db: Db): Int = db.first("SELECT COUNT(*) FROM journal WHERE held_for IS NULL") { it.int(0) } ?: 0
+
+/** The sitting being timed, kept across launches. */
+fun openSitting(db: Db): ListeningSitting? = db.first("SELECT sitting FROM open_sitting WHERE id = 1") { it.string(0) }?.let {
+    try {
+        ShishoJson.decodeFromString(ListeningSitting.serializer(), it)
+    } catch (_: IllegalArgumentException) {
+        null
+    }
+}
+
+/**
+ * The File most recently listened to on this device, for the mini player to
+ * show paused when the app starts.
+ */
+fun lastListenedFile(db: Db): Long? = db.first(
+    """
+    SELECT l.file_id FROM local_positions l JOIN book_files f ON f.id = l.file_id
+    WHERE f.file_type = 'm4b' ORDER BY l.updated_at DESC LIMIT 1
+    """,
+) { it.long(0) }
+
+// Recording
+
+/**
+ * Keeps another device's place as an offer when it arrives while this
+ * device has moves of its own to send, since sending them may replace it on
+ * the server. A newer one replaces an offer kept already, and the same move
+ * sent again, as when its Device is renamed or deleted, brings the Device's
+ * name up to date, and a CFI the server gives a KOReader or Kobo place it
+ * once sent without one.
+ */
+internal fun keepOffer(db: Db, position: FeedReadingPosition, ownDeviceId: String) {
+    if (ownDeviceId.isEmpty() || position.deviceId == ownDeviceId) return
+    val occurredAt = timestamp(position.occurredAt) ?: return
+    val place = serverPlace(db, position.fileId) ?: return
+    val offered = db.first("SELECT offer_seconds IS NOT NULL FROM local_positions WHERE file_id = ?", position.fileId) {
+        it.long(0) != 0L
+    } ?: false
+    if (!offered && !hasPendingMoves(db, position.fileId)) return
+    val source = position.source.raw
+    db.execute(
+        """
+        UPDATE local_positions SET offer_seconds = ?, offer_cfi = ?, offer_page = ?, offer_percentage = ?, offer_occurred_at = ?,
+            offer_source = ?, offer_device_id = ?, offer_device_name = ?
+        WHERE file_id = ? AND ? > COALESCE(base_occurred_at, 0) AND ? > COALESCE(offer_occurred_at, 0)
+        """,
+        place.seconds, place.cfi, place.page, place.percentage, occurredAt, source, position.deviceId, position.deviceName,
+        position.fileId, occurredAt, occurredAt,
+    )
+    // The same move by ServerPlace.isSameMove: another Device's move at the
+    // same moment is a different one.
+    db.execute(
+        """
+        UPDATE local_positions SET offer_device_id = ?, offer_device_name = ?, offer_cfi = COALESCE(offer_cfi, ?)
+        WHERE file_id = ? AND offer_occurred_at = ? AND offer_source = ? AND offer_seconds = ?
+            AND (offer_cfi IS ? OR offer_cfi IS NULL) AND offer_page IS ? AND offer_percentage = ?
+        """,
+        position.deviceId, position.deviceName, place.cfi, position.fileId, occurredAt, source, place.seconds, place.cfi, place.page,
+        place.percentage,
+    )
+}
+
+/**
+ * The user went to the offered place, or chose to stay. Either way the
+ * server's place now is one they've seen, so it isn't offered or gone to
+ * again until another device moves.
+ */
+suspend fun CatalogStore.resolveOffer(fileId: Long) = write { db -> resolveOffer(db, fileId) }
+
+internal fun resolveOffer(db: Db, fileId: Long) = db.execute(
+    """
+    UPDATE local_positions SET offer_seconds = NULL, offer_cfi = NULL, offer_page = NULL, offer_percentage = NULL,
+        offer_occurred_at = NULL, offer_source = NULL, offer_device_id = NULL, offer_device_name = NULL,
+        base_occurred_at = MAX(COALESCE(base_occurred_at, 0), COALESCE((SELECT occurred_at FROM reading_positions WHERE file_id = ?), 0))
+    WHERE file_id = ?
+    """,
+    fileId, fileId,
+)
+
+private fun positionPayload(fileId: Long, seconds: Double, percentage: Double, at: Double, atEnd: Boolean, sitting: ListeningSitting?): String {
+    val listening = sitting?.takeIf { it.fileId == fileId }
+    return journalJson.encodeToString(
+        JournalPositionPayload.serializer(),
+        JournalPositionPayload(
+            fileId = fileId, seconds = seconds, percentage = percentage.coerceIn(0.0, 1.0), atEnd = atEnd,
+            listenedSeconds = listening?.played(at), listeningSince = listening?.let { JournalTime.string(it.startedAt) },
+        ),
+    )
+}
+
+private fun positionKey(fileId: Long, sitting: ListeningSitting?) = "position:$fileId:${sitting?.startedAt ?: "idle"}"
+
+/**
+ * The periodic save while playing: the place, and the sitting being timed,
+ * in one write. Moves of one sitting replace each other until sent.
+ */
+suspend fun CatalogStore.recordListening(fileId: Long, seconds: Double, percentage: Double, at: Double, sitting: ListeningSitting) = write { db ->
+    writePosition(db, fileId, seconds, percentage, at, positionPayload(fileId, seconds, percentage, at, false, sitting), positionKey(fileId, sitting))
+    keepSitting(db, sitting)
+}
+
+/**
+ * Saves the user's place in fileId locally and queues it for the server, in
+ * one transaction. Moves of one sitting replace each other until sent, but
+ * reaching the end is always sent.
+ */
+suspend fun CatalogStore.recordPosition(
+    fileId: Long, seconds: Double, percentage: Double, at: Double, atEnd: Boolean, sitting: ListeningSitting?,
+) = write { db ->
+    writePosition(
+        db, fileId, seconds, percentage, at, positionPayload(fileId, seconds, percentage, at, atEnd, sitting),
+        if (atEnd) null else positionKey(fileId, sitting),
+    )
+}
+
+/**
+ * Saves a place locally and queues its event, in the caller's transaction.
+ * coalesceKey names moves that replace each other until sent; null is
+ * always sent.
+ */
+private fun writePosition(db: Db, fileId: Long, seconds: Double, percentage: Double, at: Double, payload: String, coalesceKey: String?) {
+    val pending = hasPendingMoves(db, fileId)
+    val serverAt = db.first("SELECT occurred_at FROM reading_positions WHERE file_id = ?", fileId) { it.double(0) }
+    db.execute(
+        """
+        INSERT INTO local_positions (file_id, seconds, percentage, updated_at, base_occurred_at) VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT (file_id) DO UPDATE SET seconds = excluded.seconds, cfi = NULL, page = NULL, percentage = excluded.percentage,
+            updated_at = excluded.updated_at,
+            base_occurred_at = CASE WHEN ? THEN local_positions.base_occurred_at ELSE excluded.base_occurred_at END
+        """,
+        fileId, seconds, percentage, at, serverAt, pending,
+    )
+    if (coalesceKey != null) db.execute("DELETE FROM journal WHERE coalesce_key = ? AND held_for IS NULL", coalesceKey)
+    append(db, JournalEventType.ReadingPosition, at, payload, fileId, coalesceKey)
+}
+
+/**
+ * Keeps the sitting being timed, or forgets it with null, and queues a
+ * snapshot of a sitting's Reading Session, in one transaction: a kill in
+ * between can't lose the session or record it apart from its sitting.
+ */
+suspend fun CatalogStore.saveSitting(sitting: ListeningSitting?, recording: FinishedSession? = null) = write { db ->
+    recording?.let { appendSession(db, it) }
+    if (sitting != null) keepSitting(db, sitting) else db.execute("DELETE FROM open_sitting")
+}
+
+private fun keepSitting(db: Db, sitting: ListeningSitting) = db.execute(
+    "INSERT INTO open_sitting (id, sitting) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET sitting = excluded.sitting",
+    ShishoJson.encodeToString(ListeningSitting.serializer(), sitting),
+)
+
+/**
+ * Queues a snapshot of a Reading Session, in the caller's transaction. A
+ * later snapshot of a session replaces one not yet sent; the server keeps
+ * the latest anyway.
+ */
+private fun appendSession(db: Db, session: FinishedSession) {
+    val payload = journalJson.encodeToString(
+        JournalSessionPayload.serializer(),
+        JournalSessionPayload(
+            sessionId = session.sittingId, fileId = session.fileId, startedAt = JournalTime.string(session.startedAt),
+            endedAt = JournalTime.string(session.endedAt), startPercentage = session.startPercentage.coerceIn(0.0, 1.0),
+            endPercentage = session.endPercentage.coerceIn(0.0, 1.0), duration = session.duration,
+        ),
+    )
+    val key = "session:${session.sittingId}"
+    db.execute("DELETE FROM journal WHERE coalesce_key = ? AND held_for IS NULL", key)
+    append(db, JournalEventType.ReadingSession, session.endedAt, payload, session.fileId, key)
+}
+
+/** Queues an event, in the caller's transaction. */
+private fun append(db: Db, type: JournalEventType, at: Double, payload: String, fileId: Long?, coalesceKey: String?) {
+    val book = fileId?.let { db.first("SELECT book_id FROM book_files WHERE id = ?", it) { row -> row.long(0) } }
+    db.execute(
+        "INSERT INTO journal (event_id, type, at, payload, file_id, coalesce_key, book_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        UUID.randomUUID().toString(), type.raw, at, payload, fileId, coalesceKey, book,
+    )
+}
+
+// The journal
+
+/**
+ * The oldest events to send, leaving out those a server didn't understand
+ * while it listed capabilities, until the list changes.
+ */
+suspend fun CatalogStore.pendingJournal(capabilities: String, limit: Int): List<JournalRow> = read { db ->
+    db.query(
+        "SELECT seq, event_id, type, at, payload FROM journal WHERE held_for IS NULL OR held_for != ? ORDER BY seq LIMIT ?",
+        capabilities, limit,
+    ) { JournalRow(it.long("seq"), it.string("event_id"), it.string("type"), it.double("at"), it.string("payload")) }
+}
+
+/**
+ * Applies the server's answer to a batch: taken-in and duplicate events are
+ * done, not-understood ones wait for the capability list to change, and
+ * refused ones are dropped with a note for the user.
+ */
+suspend fun CatalogStore.applyJournalResults(results: List<JournalResult>, sent: List<JournalRow>, capabilities: String, now: Double = nowSeconds()) =
+    write { db ->
+        val types = sent.associate { it.eventId to it.type }
+        for (result in results) {
+            val type = types[result.id] ?: continue
+            when (result.result) {
+                JournalResultKind.Accepted, JournalResultKind.Duplicate -> db.execute("DELETE FROM journal WHERE event_id = ?", result.id)
+                JournalResultKind.Refused -> {
+                    db.execute("DELETE FROM journal WHERE event_id = ?", result.id)
+                    db.execute("INSERT INTO journal_notes (at, event_type, reason) VALUES (?, ?, ?)", now, type, result.reason)
+                }
+                else -> db.execute(
+                    "UPDATE journal SET held_for = ?, held_reason = ? WHERE event_id = ?", capabilities, result.reason, result.id,
+                )
+            }
+        }
+    }
+
+suspend fun CatalogStore.dismissJournalNotes() = write { db -> db.execute("DELETE FROM journal_notes") }
+
+/** Now, in seconds since 1970. */
+fun nowSeconds(): Double = System.currentTimeMillis() / 1000.0

@@ -1,5 +1,6 @@
 package com.shishobooks.shisho
 
+import android.content.ComponentName
 import android.content.Context
 import android.os.Build
 import androidx.compose.runtime.getValue
@@ -10,6 +11,8 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
 import com.shishobooks.shisho.api.shishoapp.FeedAccess
 import com.shishobooks.shisho.api.shishoapp.SignInResponse
 import com.shishobooks.shisho.core.Account
@@ -20,14 +23,17 @@ import com.shishobooks.shisho.core.ApiClient
 import com.shishobooks.shisho.core.ApiError
 import com.shishobooks.shisho.core.AppTab
 import com.shishobooks.shisho.core.Connection
+import com.shishobooks.shisho.core.ConnectionRules
 import com.shishobooks.shisho.core.CoverFiles
 import com.shishobooks.shisho.core.CoverOwner
 import com.shishobooks.shisho.core.CredentialNotKept
 import com.shishobooks.shisho.core.Diagnostics
+import com.shishobooks.shisho.core.DownloadNetwork
 import com.shishobooks.shisho.core.FeedProgress
 import com.shishobooks.shisho.core.Installation
 import com.shishobooks.shisho.core.LibraryChoice
 import com.shishobooks.shisho.core.LibraryFilter
+import com.shishobooks.shisho.core.OpenBookSyncRules
 import com.shishobooks.shisho.core.Route
 import com.shishobooks.shisho.core.ServerAddress
 import com.shishobooks.shisho.core.SyncRunner
@@ -35,9 +41,14 @@ import com.shishobooks.shisho.core.TabNavigation
 import com.shishobooks.shisho.core.coverKeys
 import com.shishobooks.shisho.core.defaultLibrary
 import com.shishobooks.shisho.core.describe
+import com.shishobooks.shisho.core.dismissJournalNotes
 import com.shishobooks.shisho.core.downloadingFirstCopy
+import com.shishobooks.shisho.core.nowSeconds
+import com.shishobooks.shisho.core.sendableCount
 import com.shishobooks.shisho.core.reconcileAccess
 import com.shishobooks.shisho.core.titles
+import com.shishobooks.shisho.player.Playback
+import com.shishobooks.shisho.player.PlaybackService
 import java.util.UUID
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
@@ -103,6 +114,138 @@ class AppModel(private val context: Context) {
 
     private fun log(category: Diagnostics.Category, message: String) {
         scope.launch(Dispatchers.IO) { diagnostics.log(category, message) }
+    }
+
+    // Listening and Downloads
+
+    /** The app's one player, which the account showing plays through. */
+    val playback = Playback(context)
+
+    /** The Download settings, for every account on this device. */
+    val downloadSettings = DownloadSettings(settings)
+
+    private val shared = SessionContext(
+        context, installation, playback, settings, downloadSettings,
+        chapterName = { index, title -> title ?: context.getString(R.string.chapter_n, index + 1) },
+        logSync = { log(Diagnostics.Category.Sync, it) },
+        logPlayer = { log(Diagnostics.Category.Player, it) },
+        logDownloads = { log(Diagnostics.Category.Downloads, it) },
+    )
+
+    /** Now Playing is open over the tabs. */
+    var showingPlayer by mutableStateOf(false)
+        private set
+
+    /** Opens or closes Now Playing. */
+    fun showPlayer(shown: Boolean) {
+        if (shown == showingPlayer) return
+        showingPlayer = shown
+        playerOnScreenChanged()
+    }
+
+    /** When Now Playing opened, or the app came back in front with it open: the syncs on OpenBookSyncRules' schedule count from it. */
+    private var playerOpenedAt: Double? = null
+    private var openPlayerSyncs: Job? = null
+
+    /** Audio was playing as the app went to the background, so coming back opens Now Playing. */
+    private var playingInBackground = false
+
+    /**
+     * Tells the player whether Now Playing is on screen, where its offers
+     * show, and while it is, syncs on OpenBookSyncRules' schedule, so a
+     * place another device sends arrives as its offer without leaving it.
+     */
+    private fun playerOnScreenChanged() {
+        val shown = showingPlayer && foreground
+        session?.player?.onScreen = shown
+        openPlayerSyncs?.cancel()
+        openPlayerSyncs = null
+        playerOpenedAt = if (shown) nowSeconds() else null
+        if (!shown) return
+        openPlayerSyncs = scope.launch {
+            while (true) {
+                val next = OpenBookSyncRules.nextSync(playerOpenedAt, foreground && showingPlayer, nowSeconds()) ?: break
+                delay(((next - nowSeconds()) * 1000).toLong().coerceAtLeast(0))
+                if (OpenBookSyncRules.nextSync(playerOpenedAt, foreground && showingPlayer, nowSeconds()) == null) break
+                syncNow()
+            }
+        }
+    }
+
+    /** Starts listening to an audiobook File, and opens Now Playing. */
+    fun listen(fileId: Long) {
+        val session = session ?: return
+        session.player.open(fileId, autoplay = true)
+        showPlayer(true)
+    }
+
+    /** Clears the notes about changes the server refused, once read. */
+    fun dismissJournalNotes() {
+        val session = session ?: return
+        scope.launch {
+            try {
+                session.store.dismissJournalNotes()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                log(Diagnostics.Category.Sync, "couldn't clear the notes: ${describe(error)}")
+            }
+        }
+    }
+
+    /** Whether a File can be opened now: online, downloaded, or already playing. */
+    fun canOpen(fileId: Long): Boolean {
+        val session = session ?: return false
+        return ConnectionRules.canOpen(
+            connection, downloaded = connection != Connection.Online && session.downloads.localFile(fileId) != null,
+            playing = session.player.file?.fileId == fileId && session.player.isPlaying,
+        )
+    }
+
+    /** Opens a page from Now Playing, which closes to show it. */
+    fun showFromPlayer(route: Route) {
+        showPlayer(false)
+        push(route)
+    }
+
+    /**
+     * Keeps the media session's service bound while the app runs, so the
+     * notification and headphones reach the player from the first play.
+     */
+    private val mediaController = MediaController.Builder(context, SessionToken(context, ComponentName(context, PlaybackService::class.java))).buildAsync()
+
+    /**
+     * A change was made to send, as the player's: a sync sends it now, or
+     * once there's a network.
+     */
+    private fun requestSync() {
+        val session = session ?: return
+        if (!network.available) return SyncWorker.schedule(context)
+        scope.launch {
+            syncNow()
+            // A server that didn't answer is tried again in the background,
+            // so a pause or a session's end reaches it without the app open.
+            if (session.store.read(::sendableCount) > 0) SyncWorker.schedule(context)
+        }
+    }
+
+    /**
+     * The background sync's turn (SyncWorker): sends what the journal holds.
+     * Returns false to try again later.
+     */
+    suspend fun syncInBackground(): Boolean {
+        val session = session ?: return true
+        if (session.store.read(::sendableCount) == 0) return true
+        syncNow()
+        return session.store.read(::sendableCount) == 0
+    }
+
+    private fun downloadNetwork(network: DeviceNetwork) = when {
+        !network.available -> DownloadNetwork.Offline
+        // Wi-Fi or Ethernet that isn't metered: an unmetered cellular plan
+        // isn't Wi-Fi, though WorkManager's constraint lets it by.
+        network.unmetered -> DownloadNetwork.Wifi
+        else -> DownloadNetwork.Metered
     }
 
     // The account showing
@@ -190,9 +333,13 @@ class AppModel(private val context: Context) {
     private fun show(opened: AccountSession?) {
         val old = session
         session = opened
+        showPlayer(false)
+        // Its screens are gone and its sync stopped, so nothing reads it. Its
+        // player lets go of ExoPlayer first, keeping what was listened.
+        old?.let { scope.launch { it.close() } }
+        opened?.downloads?.networkChanged(downloadNetwork(network))
+        opened?.start()
         sessionChanged()
-        // Its screens are gone and its sync stopped, so nothing reads it.
-        old?.let { scope.launch { it.store.close() } }
         // It was about the sign-in screen this takes the place of.
         signInProblem = null
     }
@@ -290,6 +437,7 @@ class AppModel(private val context: Context) {
     private fun connectionChanged(now: Connection) {
         val before = connection
         connection = now
+        session?.player?.connectionChanged(now)
         when (now) {
             Connection.Online -> {
                 stopChecking()
@@ -313,6 +461,7 @@ class AppModel(private val context: Context) {
     private fun networkChanged(now: DeviceNetwork) {
         val before = network
         network = now
+        session?.downloads?.networkChanged(downloadNetwork(now))
         if (!now.unmetered) {
             stopPrefetching()
         } else if (!before.unmetered) {
@@ -540,7 +689,7 @@ class AppModel(private val context: Context) {
             throw giveUp(SignInProblem.Storage(error))
         }
         fun closeAndGiveUp(problem: SignInProblem): SignInProblem {
-            scope.launch { opened.store.close() }
+            scope.launch { opened.close() }
             return giveUp(problem)
         }
         // A copy kept from an earlier sign-in may be from a server since
@@ -609,6 +758,20 @@ class AppModel(private val context: Context) {
                 // A sign-in that opened the same account again meanwhile isn't
                 // what was signed out of.
                 if (session !== requested) return@launch
+                syncs.stop()
+                // What the app hasn't sent goes first, with the player
+                // stopped so what was listened is in the journal. A server
+                // that can't be reached doesn't hold signing out up: the
+                // changes stay for signing in again.
+                requested.player.stop()
+                try {
+                    requested.sync.sendJournalCheckingFirst()
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    log(Diagnostics.Category.Sync, "signing out kept the changes not sent: ${describe(error)}")
+                }
+                if (session !== requested) return@launch
                 credentials.remove(requested.account.id)
                 // The account stays in the list, with its data, marked signed out.
                 accounts[requested.account.id]?.let { accounts.save(it.copy(signedOut = true), makeCurrent = false) }
@@ -658,11 +821,11 @@ class AppModel(private val context: Context) {
 
     /** The account's session, whose responses keep its capabilities current. */
     private fun openSession(account: Account, credential: String) = AccountSession(
-        account, accounts.data(account.id), credential, installation,
+        account, accounts.data(account.id), credential, shared,
         onCapabilities = { listed -> scope.launch { updateAccount(account.id) { it.copy(capabilities = listed) } } },
         onInstance = { instance -> scope.launch { updateAccount(account.id) { it.copy(instanceId = instance) } } },
         onFeedProgress = { progress -> withContext(Dispatchers.Main) { if (session?.account?.id == account.id) feedProgress = progress } },
-        log = { log(Diagnostics.Category.Sync, it) },
+        requestSync = { scope.launch { if (session?.account?.id == account.id) requestSync() } },
     )
 
     /**
@@ -720,6 +883,10 @@ class AppModel(private val context: Context) {
             syncStatus = SyncStatus.Idle
             pickLibraryIfUnpicked(session, isCurrent)
             prefetchCoversIfWanted(session)
+            // Once the copy has caught up, never between its pages, where a
+            // File moving between Books can be out of both for a moment.
+            session.downloads.dropOrphans()
+            session.downloads.refreshReplaced()
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
@@ -862,14 +1029,21 @@ class AppModel(private val context: Context) {
             if (current.signedOut) {
                 signedOutAccount = current
             } else {
-                credentials[current.id]?.let { credential -> session = openSessionOrNull(current, credential) }
+                credentials[current.id]?.let { credential -> session = openSessionOrNull(current, credential)?.also { opened -> opened.start() } }
             }
         }
         sessionChanged()
+        session?.downloads?.networkChanged(downloadNetwork(network))
         log(Diagnostics.Category.App, "launched ${installation.appVersion} on ${installation.deviceName}, Android ${Build.VERSION.RELEASE}")
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onStart(owner: LifecycleOwner) {
                 foreground = true
+                val player = session?.player
+                if (playingInBackground && player?.isPlaying == true && player.file != null) showingPlayer = true
+                playingInBackground = false
+                // Counted again from now: a place sent as the app came back
+                // may still be on its way.
+                playerOnScreenChanged()
                 // The network may have changed while the app was away.
                 if (connection != Connection.Online) {
                     checkServer()
@@ -880,7 +1054,13 @@ class AppModel(private val context: Context) {
 
             override fun onStop(owner: LifecycleOwner) {
                 foreground = false
+                playingInBackground = session?.player?.isPlaying == true
+                playerOnScreenChanged()
                 stopChecking()
+                // Changes not sent yet go once there's a network, though the
+                // app is in the background by then.
+                val session = session ?: return
+                scope.launch { if (session.store.read(::sendableCount) > 0) SyncWorker.schedule(context) }
             }
         })
     }

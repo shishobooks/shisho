@@ -40,8 +40,10 @@ import com.shishobooks.shisho.core.Format
 import com.shishobooks.shisho.core.ResourceKind
 import com.shishobooks.shisho.core.Route
 import com.shishobooks.shisho.core.book as readBook
+import com.shishobooks.shisho.core.download as readDownload
 import com.shishobooks.shisho.core.fileChapters
 import com.shishobooks.shisho.core.languageName
+import com.shishobooks.shisho.core.listenProgress
 import java.text.DateFormat
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
@@ -59,6 +61,9 @@ import java.util.Date
 fun FileScreen(bookId: Long, fileId: Long) {
     val found by observed("book", bookId) { Read(readBook(it, bookId)) }
     val chapters by observed("chapters", fileId) { fileChapters(it, fileId) }
+    val download by observed("download", fileId) { readDownload(it, fileId) }
+    val deviceId = LocalModel.current.session?.account?.deviceId.orEmpty()
+    val listen by observed("listen", bookId, fileId, deviceId) { Read(listenProgress(it, bookId, fileId, ownDeviceId = deviceId)) }
     val book = found?.value
     val file = book?.files?.firstOrNull { it.id == fileId }
     var tint by remember { mutableStateOf<Color?>(null) }
@@ -67,6 +72,8 @@ fun FileScreen(bookId: Long, fileId: Long) {
         when {
             file != null -> {
                 FileHero(book, file) { tint = it }
+                FileActions(file.id, file.label, FileTypes.isKnown(file.fileType), download, Modifier.padding(top = 20.dp))
+                listen?.value?.let { ListenCard(it, Modifier.padding(top = 22.dp), LocalModel.current.canOpen(it.fileId)) }
                 val edition = editionRows(file)
                 if (edition.isNotEmpty()) Rows(edition, Modifier.padding(top = 24.dp))
                 Chapters(file, chapters.orEmpty())

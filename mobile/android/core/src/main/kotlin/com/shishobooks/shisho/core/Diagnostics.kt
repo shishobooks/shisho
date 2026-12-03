@@ -15,7 +15,7 @@ import java.time.temporal.ChronoUnit
  * into an export only when the user includes them.
  */
 class Diagnostics(folder: File) {
-    enum class Category { App, Sync }
+    enum class Category { App, Sync, Player, Downloads }
 
     private val file = File(folder, "log.txt")
     private val lock = Any()

@@ -15,6 +15,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,6 +33,9 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.NavigationRail
@@ -61,6 +65,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.navigation3.runtime.NavEntry
@@ -71,17 +76,20 @@ import com.shishobooks.shisho.R
 import com.shishobooks.shisho.core.AppTab
 import com.shishobooks.shisho.core.Connection
 import com.shishobooks.shisho.core.Route
+import com.shishobooks.shisho.core.downloadingCount
 
 private val AppTab.icon: Lucide
     get() = when (this) {
         AppTab.Library -> Lucide.Library
         AppTab.Lists -> Lucide.List
+        AppTab.Downloads -> Lucide.Download
     }
 
 private val AppTab.title: Int
     get() = when (this) {
         AppTab.Library -> R.string.library
         AppTab.Lists -> R.string.lists
+        AppTab.Downloads -> R.string.downloads
     }
 
 /** The test tag, shared with the iOS app. */
@@ -116,23 +124,28 @@ fun MainTabs() {
             ) { Pages() }
         }
         Column(Modifier.onSizeChanged { below = it.height }) {
+            // What's playing sits above the tabs on every page, as the
+            // prototype's mini player does.
+            MiniPlayer()
             ConnectionStrip(model.connection)
             if (!rail) TabBar()
         }
     }
     if (model.showingAccount) AccountSheet()
+    if (model.showingPlayer) NowPlayingSheet()
 }
 
 @Composable
 private fun TabBar() {
     val model = LocalModel.current
+    val downloading = downloadsOnTheirWay()
     Column {
         Hairline()
         ShortNavigationBar(containerColor = Theme.background) {
             AppTab.entries.forEach { tab ->
                 ShortNavigationBarItem(
-                    selected = model.navigation.tab == tab, onClick = { model.choose(tab) }, modifier = Modifier.testTag(tab.tag),
-                    icon = { FixedIcon(tab.icon, 24.dp) }, label = { Text(text(tab.title), style = Type.caption.medium) },
+                    selected = model.navigation.tab == tab, onClick = { model.choose(tab) }, modifier = Modifier.testTag(tab.tag).tabBadge(tab, downloading),
+                    icon = { TabIcon(tab, downloading) }, label = { Text(text(tab.title), style = Type.caption.medium) },
                     colors = ShortNavigationBarItemDefaults.colors(
                         selectedIconColor = Theme.primary, selectedTextColorTopIconPosition = Theme.primary, selectedIndicatorColor = Theme.primary.copy(alpha = 0.14f),
                         unselectedIconColor = Theme.mutedForeground, unselectedTextColor = Theme.mutedForeground,
@@ -146,11 +159,12 @@ private fun TabBar() {
 @Composable
 private fun TabRail() {
     val model = LocalModel.current
+    val downloading = downloadsOnTheirWay()
     NavigationRail(containerColor = Theme.background) {
         AppTab.entries.forEach { tab ->
             NavigationRailItem(
-                selected = model.navigation.tab == tab, onClick = { model.choose(tab) }, modifier = Modifier.testTag(tab.tag),
-                icon = { FixedIcon(tab.icon, 24.dp) }, label = { Text(text(tab.title), style = Type.caption.medium) },
+                selected = model.navigation.tab == tab, onClick = { model.choose(tab) }, modifier = Modifier.testTag(tab.tag).tabBadge(tab, downloading),
+                icon = { TabIcon(tab, downloading) }, label = { Text(text(tab.title), style = Type.caption.medium) },
                 colors = NavigationRailItemDefaults.colors(
                     selectedIconColor = Theme.primary, selectedTextColor = Theme.primary, indicatorColor = Theme.primary.copy(alpha = 0.14f),
                     unselectedIconColor = Theme.mutedForeground, unselectedTextColor = Theme.mutedForeground,
@@ -158,6 +172,38 @@ private fun TabRail() {
             )
         }
     }
+}
+
+/** How many Downloads are on their way, for the count on the Downloads tab. */
+@Composable
+private fun downloadsOnTheirWay(): Int = observed("downloading") { downloadingCount(it) }.value ?: 0
+
+/**
+ * A tab's icon, with the count of Downloads on their way on the Downloads
+ * tab, in the primary color, as the web app's badges are.
+ */
+@Composable
+private fun TabIcon(tab: AppTab, downloading: Int) {
+    if (tab != AppTab.Downloads || downloading == 0) {
+        FixedIcon(tab.icon, 24.dp)
+        return
+    }
+    BadgedBox(
+        badge = {
+            Badge(
+                Modifier.border(1.5.dp, Theme.background, CircleShape).clearAndSetSemantics {},
+                containerColor = Theme.primary, contentColor = Theme.primaryForeground,
+            ) { Text(if (downloading > 99) "99+" else downloading.toString(), style = Type.caption.semibold.tabular, maxLines = 1) }
+        },
+    ) { FixedIcon(tab.icon, 24.dp) }
+}
+
+/** Says how many are downloading on the Downloads tab, which its count shows. */
+@Composable
+private fun Modifier.tabBadge(tab: AppTab, downloading: Int): Modifier {
+    if (tab != AppTab.Downloads || downloading == 0) return this
+    val words = countOf(R.plurals.downloading_count, downloading)
+    return semantics { stateDescription = words }
 }
 
 /**
@@ -233,6 +279,7 @@ private fun Page(route: Route) {
         is Route.Root -> when (route.tab) {
             AppTab.Library -> LibraryScreen()
             AppTab.Lists -> ListsScreen()
+            AppTab.Downloads -> DownloadsScreen()
         }
         is Route.Book -> BookScreen(route.id, route.relatedTab)
         is Route.File -> FileScreen(route.bookId, route.fileId)
@@ -240,6 +287,7 @@ private fun Page(route: Route) {
         is Route.Resource -> ResourceScreen(route.kind, route.id, route.name)
         is Route.List -> ListScreen(route.id, route.name)
         Route.Search -> SearchScreen()
+        Route.DownloadSettings -> DownloadSettingsScreen()
     }
 }
 
@@ -250,7 +298,7 @@ private fun Page(route: Route) {
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun RootTopBar(title: String, showsTitle: Boolean) {
+fun RootTopBar(title: String, showsTitle: Boolean, actions: @Composable () -> Unit = {}) {
     val model = LocalModel.current
     // A narrow screen, or a large display size, has no room for the full logo.
     val narrow = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() } < 360.dp
@@ -271,6 +319,7 @@ fun RootTopBar(title: String, showsTitle: Boolean) {
                 }
             },
             actions = {
+                actions()
                 BarButton(Lucide.Search, text(R.string.search), { model.push(Route.Search) }, Modifier.testTag("search.button"))
                 val account = model.session?.account
                 if (account != null) {

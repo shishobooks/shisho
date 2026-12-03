@@ -6,7 +6,7 @@ The Shisho app is under development and isn't available to install yet. This pag
 
 The Shisho app is Shisho's own app for iPhone, iPad, and Android 10 or newer. It keeps a copy of every library you can access on the device, so browsing works without a connection, and it syncs with your server whenever it can reach it.
 
-On Android, you can sign in, browse and search offline, and switch between accounts. It shows reading statuses, ratings, and lists without changing them, and has no **Home** or **Downloads** tab, listening, or reading; what this page says about those is for iPhone and iPad.
+On Android, you can sign in, browse and search offline, switch between accounts, listen to audiobooks, and download and share files. It shows reading statuses, ratings, and lists without changing them. It has no **Home** tab or reading, and its player plays at 1x with 30-second skips, without a sleep timer, chapter list, or bookmarks, and **Rewind After a Pause** is always on. What this page says about those, CarPlay, switching the position bar to the whole book, **Download the top of To Read**, the **Downloaded** filter, **Clear saved position**, pressing and holding a cover or file, and a book's download mark is for iPhone and iPad.
 
 ## Server Requirements
 
@@ -93,7 +93,7 @@ Tap the avatar under **Account** to give an account a color and an icon, so acco
 
 ## Listening
 
-Books with an M4B audiobook have a **Listen** button that streams it from your server, or plays it from the phone once it's [downloaded](#downloads). A book with more than one audiobook, such as an abridged and an unabridged edition, has a listen button on each in its list of files, and **Listen** plays the one you listened to last. Playback goes on with the phone locked, with controls on the lock screen, in Control Center, on headphones, and in the car.
+Books with an M4B audiobook have a **Listen** button that streams it from your server, or plays it from the phone once it's [downloaded](#downloads). A book with more than one audiobook, such as an abridged and an unabridged edition, has a listen button on each in its list of files, and **Listen** plays the one you listened to last. Playback goes on with the phone locked, with controls on the lock screen, in Control Center or the notification, on headphones, and in the car.
 
 The chapters are the ones Shisho has for the file, so [editing them](./metadata.md#chapters) changes them in the app too. Tap the time left under the position bar to switch the bar between the chapter and the whole book.
 
@@ -164,7 +164,7 @@ The **Downloads** tab lists what's downloaded and what's on its way, with the sp
 
 These settings in **Download Settings**, the gear at the top of the **Downloads** tab, apply to every account on the phone, and each starts off:
 
-- **Download on Wi-Fi only**: downloads wait while the phone is on cellular or a network iOS treats as limited, such as a personal hotspot, and carry on once it's on Wi-Fi. A book you open in the reader still downloads on any network, since the reader needs the whole book to show a page, just as an audiobook streams on any network.
+- **Download on Wi-Fi only**: downloads wait while the phone is on cellular or a network the phone treats as limited or metered, such as a personal hotspot, and carry on once it's on Wi-Fi. A book you open in the reader still downloads on any network, since the reader needs the whole book to show a page, just as an audiobook streams on any network.
 - **Remove when finished**: a download is removed once you listen to or read it to the end. A book in the reader is removed when you close it, unless you went back from the end. Supplements are never removed this way.
 - **Download the top of To Read**: the first books on your [To Read](#your-reading-record) list, from 1 to 20, download by themselves with all of their files, so the next ones are ready offline. **Download on Wi-Fi only** still applies. Nothing is removed when a book moves down the list, and a book whose download you removed isn't downloaded again while it stays near the top.
 

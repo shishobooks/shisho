@@ -235,6 +235,43 @@ func TestSelectFlows_TakesTheReleaseCheckAgainstTheRelease(t *testing.T) {
 	assert.Equal(t, []string{later}, held)
 }
 
+// A flow tagged with a platform, such as one driving Android's media
+// notification, runs only on that platform's app.
+func TestSelectFlows_PlatformOnlyFlows(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	write := func(name, header string) string {
+		path := filepath.Join(dir, name)
+		require.NoError(t, os.WriteFile(path, []byte("appId: x\n"+header+"---\n- launchApp\n"), 0o600))
+		return path
+	}
+	both := write("a_both.yaml", "")
+	android := write("b_android.yaml", "tags:\n  - platform:android\n")
+
+	paths, _, err := selectFlows(dir, flowSelection{platform: "android"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{both, android}, paths)
+
+	paths, _, err = selectFlows(dir, flowSelection{platform: "ios"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{both}, paths)
+
+	paths, _, err = selectFlows(dir, flowSelection{platform: "ios", releaseTag: "v0.10.0", everyFlow: true})
+	require.NoError(t, err)
+	assert.Equal(t, []string{both}, paths, "a release run keeps to its platform too")
+}
+
+// A platform tag names ios or android, so a misspelled one fails the run
+// rather than leaving the flow out of both.
+func TestReadFlowHeader_RefusesAnUnknownPlatform(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "flow.yaml")
+	require.NoError(t, os.WriteFile(path, []byte("appId: x\ntags:\n  - platform:windows\n---\n- launchApp\n"), 0o600))
+	_, err := readFlowHeader(path)
+	require.ErrorContains(t, err, "platform:windows")
+}
+
 // Shards split the flows the run takes, so the release check's few flows
 // spread across them rather than following the whole suite's split.
 func TestSelectFlows_ShardsTheFlowsTheRunTakes(t *testing.T) {

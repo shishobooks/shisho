@@ -160,14 +160,17 @@ func kotlinEnum(b *strings.Builder, e *Enum) {
 	b.WriteString("        override fun hashCode(): kotlin.Int = raw.hashCode()\n")
 	b.WriteString("        override fun toString(): kotlin.String = \"Unknown($raw)\"\n    }\n\n")
 	b.WriteString("    public companion object {\n")
-	fmt.Fprintf(b, "        public val entries: kotlin.collections.List<%s> = kotlin.collections.listOf(", e.Name)
+	// Lazy, since the sealed class's own initializer runs when a value's
+	// class is the first to load, and a list made then would hold that
+	// value as null.
+	fmt.Fprintf(b, "        public val entries: kotlin.collections.List<%s> by kotlin.lazy { kotlin.collections.listOf(", e.Name)
 	for i, name := range names {
 		if i > 0 {
 			b.WriteString(", ")
 		}
 		b.WriteString(kotlinIdent(pascal(name)))
 	}
-	b.WriteString(")\n\n")
+	b.WriteString(") }\n\n")
 	fmt.Fprintf(b, "        public fun of(raw: kotlin.String): %s = entries.firstOrNull { value -> value.raw == raw } ?: Unknown(raw)\n    }\n\n", e.Name)
 	fmt.Fprintf(b, "    public object Serializer : KSerializer<%s> {\n", e.Name)
 	fmt.Fprintf(b, "        override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor(%q, PrimitiveKind.STRING)\n", kotlinPackage+"."+e.Name)
