@@ -1,19 +1,27 @@
 package com.shishobooks.shisho.core
 
 import kotlin.math.roundToLong
+import kotlinx.serialization.Serializable
 
 /**
  * A row of a Reading Stats breakdown, whose finished Books the Finished page
  * lists, as the web's Finished section filters them. Kind isn't one: the
  * server works a Read-through's kind out from its Sessions, which the device
- * doesn't keep.
+ * doesn't keep. Serializable, since the page's route carries it.
  */
+@Serializable
 sealed interface StatsFinishedFilter {
+    @Serializable
     data class Genre(val name: String) : StatsFinishedFilter
+
+    @Serializable
     data class Tag(val name: String) : StatsFinishedFilter
+
+    @Serializable
     data class Author(val name: String) : StatsFinishedFilter
 
     /** A Rating in stars, as the breakdown counts it. */
+    @Serializable
     data class Rating(val stars: Double) : StatsFinishedFilter
 }
 

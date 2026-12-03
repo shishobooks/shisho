@@ -693,4 +693,117 @@
     <string name="calendar_unknown_book">Unknown Book</string>
     <string name="calendar_removed">Removed from library</string>
     <string name="calendar_no_access">No access to this library</string>
+    <!-- Reading Stats -->
+    <string name="stats_view">View</string>
+    <string name="stats_overview">Overview</string>
+    <string name="stats_calendar">Calendar</string>
+    <string name="stats_intro">Your reading for %1$s. Only you can see this.</string>
+    <string name="stats_intro_calendar">Your reading, day by day. Only you can see this.</string>
+    <string name="stats_all_time_in_sentence">all time</string>
+    <string name="stats_all_time">All time</string>
+    <string name="stats_range">Range</string>
+    <string name="stats_empty_in">No reading in %1$s yet</string>
+    <string name="stats_empty">No stats yet</string>
+    <string name="stats_empty_message">Reading Stats chart the books you finish and the time you spend reading, in Shisho\'s readers and on your synced devices. They fill in as you read.</string>
+    <string name="stats_unavailable">Reading Stats need a connection</string>
+    <string name="stats_unavailable_message">They show here once the app has synced with your server, and work offline after.</string>
+    <string name="stats_unsynced">Includes %1$s on this device not synced yet</string>
+    <string name="stats_updated">Updated %1$s</string>
+    <string name="stats_books_finished">Books finished</string>
+    <string name="stats_reading_time">Reading time</string>
+    <string name="stats_listening_time">Listening time</string>
+    <string name="stats_words_read">Words read</string>
+    <string name="stats_average_rating">Average Rating</string>
+    <string name="stats_none">None</string>
+    <string name="stats_rated">Rated %1$s</string>
+    <plurals name="stats_rereads">
+        <item quantity="one">%1$s reread</item>
+        <item quantity="other">%1$s rereads</item>
+    </plurals>
+    <string name="stats_pace">Pace</string>
+    <string name="stats_where_you_read">Where you read</string>
+    <string name="stats_genres">Genres</string>
+    <string name="stats_tags">Tags</string>
+    <string name="stats_authors">Authors</string>
+    <string name="stats_kind">Kind</string>
+    <string name="stats_ratings">Ratings</string>
+    <string name="stats_finished_by_year">Books finished by year</string>
+    <string name="stats_finished_by_month">Books finished by month</string>
+    <string name="stats_time_by_year">Reading and listening by year</string>
+    <string name="stats_time_by_month">Reading and listening by month</string>
+    <string name="stats_no_genres">No finished books with genres.</string>
+    <string name="stats_no_tags">No finished books with tags.</string>
+    <string name="stats_no_authors">No finished books with authors.</string>
+    <string name="stats_no_finished">No finished books.</string>
+    <string name="stats_no_ratings">No finished books are rated.</string>
+    <string name="stats_no_pace">Not enough timed reading yet.</string>
+    <string name="stats_no_places">No reading time recorded.</string>
+    <string name="stats_pace_note">From timed reading, leaving out skips ahead and time with a book left open, judged against your own usual pace.</string>
+    <string name="stats_ebooks">Ebooks</string>
+    <string name="stats_comics">Comics</string>
+    <string name="stats_pdfs">PDFs</string>
+    <string name="stats_audiobooks">Audiobooks</string>
+    <string name="stats_words_per_minute">%1$s words per minute</string>
+    <string name="stats_pages_per_hour">%1$s pages per hour</string>
+    <string name="stats_real_time">%1$s× real time</string>
+    <string name="stats_reading">Reading</string>
+    <string name="stats_this_device_named">%1$s (this device)</string>
+    <string name="stats_this_device">This device</string>
+    <string name="stats_web_reader">Shisho web reader</string>
+    <string name="stats_web_player">Shisho web player</string>
+    <string name="stats_app_reader">Shisho app reader</string>
+    <string name="stats_app_player">Shisho app player</string>
+    <string name="stats_kobo" translatable="false">Kobo</string>
+    <string name="stats_koreader" translatable="false">KOReader</string>
+    <string name="stats_place_reading">%1$s reading</string>
+    <string name="stats_place_listening">%1$s listening</string>
+    <string name="stats_hint_month">Press and hold the chart to see each month.</string>
+    <string name="stats_hint_year">Press and hold the chart to see each year.</string>
+    <string name="stats_time_chart_spoken">Reading and listening time</string>
+    <string name="stats_period_value">%1$s: %2$s</string>
+    <string name="stats_period_time">%1$s: %2$s reading, %3$s listening</string>
+    <string name="stats_next_month">Show the next month</string>
+    <string name="stats_previous_month">Show the previous month</string>
+    <string name="stats_next_year">Show the next year</string>
+    <string name="stats_previous_year">Show the previous year</string>
+    <string name="stats_show_all">Show all %1$s</string>
+    <string name="stats_no_match">No %1$s match.</string>
+    <string name="stats_noun_genres">genres</string>
+    <string name="stats_noun_tags">tags</string>
+    <string name="stats_noun_authors">authors</string>
+    <string name="stats_noun_kinds">kinds</string>
+    <string name="stats_noun_ratings">ratings</string>
+    <plurals name="stats_genres_count">
+        <item quantity="one">%1$s genre</item>
+        <item quantity="other">%1$s genres</item>
+    </plurals>
+    <plurals name="stats_tags_count">
+        <item quantity="one">%1$s tag</item>
+        <item quantity="other">%1$s tags</item>
+    </plurals>
+    <plurals name="stats_authors_count">
+        <item quantity="one">%1$s author</item>
+        <item quantity="other">%1$s authors</item>
+    </plurals>
+    <plurals name="stats_kinds_count">
+        <item quantity="one">%1$s kind</item>
+        <item quantity="other">%1$s kinds</item>
+    </plurals>
+    <plurals name="stats_ratings_count">
+        <item quantity="one">%1$s rating</item>
+        <item quantity="other">%1$s ratings</item>
+    </plurals>
+
+    <!-- Reading Stats' Finished page -->
+    <string name="stats_finished_none">No finished books</string>
+    <string name="stats_finished_none_message">Finished books show here once they\'re on this device.</string>
+    <string name="stats_finished_all_time">Books you finished, all time</string>
+    <string name="stats_finished_in">Books you finished in %1$s</string>
+    <plurals name="stats_finishes">
+        <item quantity="one">%1$s finish</item>
+        <item quantity="other">%1$s finishes</item>
+    </plurals>
+
+    <!-- A Read-through's row, as Reading History lists it -->
+    <string name="history_ended_start_unknown">Ended %1$s, start date unknown</string>
 </resources>

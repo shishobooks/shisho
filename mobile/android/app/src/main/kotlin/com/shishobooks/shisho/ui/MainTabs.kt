@@ -311,6 +311,7 @@ private fun Page(route: Route) {
         Route.ToRead -> ToReadScreen()
         Route.ReadingHistory -> ReadingHistoryScreen()
         Route.ReadingStats -> ReadingStatsScreen()
+        is Route.StatsFinished -> StatsFinishedScreen(route.filter, route.year)
     }
 }
 

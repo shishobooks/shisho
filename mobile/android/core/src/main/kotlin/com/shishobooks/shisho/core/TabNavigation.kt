@@ -56,9 +56,13 @@ sealed interface Route {
     @Serializable
     data object ReadingHistory : Route
 
-    /** Reading Stats, from Home. */
+    /** Reading Stats, with its Overview and Calendar. */
     @Serializable
     data object ReadingStats : Route
+
+    /** The finished Books a Reading Stats breakdown row counts, in year, or all time with null. */
+    @Serializable
+    data class StatsFinished(val filter: StatsFinishedFilter, val year: Int?) : Route
 
     /**
      * Whether two routes open the same page: the same Book or resource by id,

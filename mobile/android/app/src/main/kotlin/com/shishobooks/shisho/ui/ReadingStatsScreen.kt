@@ -1,12 +1,668 @@
 package com.shishobooks.shisho.ui
 
+import android.content.res.Resources
+import android.icu.text.RelativeDateTimeFormatter
+import android.text.format.DateUtils
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import com.shishobooks.shisho.R
+import com.shishobooks.shisho.api.models.ReadingSource
+import com.shishobooks.shisho.api.shishoapp.StatsResponse
+import com.shishobooks.shisho.api.shishoapp.StatsTotals
+import com.shishobooks.shisho.core.BreakdownTotal
+import com.shishobooks.shisho.core.Connection
+import com.shishobooks.shisho.core.Format
+import com.shishobooks.shisho.core.PaceRow
+import com.shishobooks.shisho.core.Place
+import com.shishobooks.shisho.core.PlaceName
+import com.shishobooks.shisho.core.ReadingStats
+import com.shishobooks.shisho.core.Route
+import com.shishobooks.shisho.core.StatsFinishedFilter
+import com.shishobooks.shisho.core.StatsLayout
+import com.shishobooks.shisho.core.StatsRules
+import com.shishobooks.shisho.core.stats
+import java.text.NumberFormat
+import java.time.LocalDate
+import kotlinx.coroutines.launch
 
-/** Reading Stats, from Home. A placeholder: the Reading Stats screen takes this file's place. */
+// The web draws these sections too, in
+// app/components/pages/ReadingStatsPage.tsx and
+// app/components/library/ReadingStatsSections.tsx, and the iOS app in
+// ReadingStatsView.swift, with the same titles, notes, and colors. A change
+// to what a section shows or says changes all three;
+// app/utils/appParity.test.ts fails until it does.
+
+/** Reading Stats' two views. */
+private enum class StatsView { Overview, Calendar }
+
+/**
+ * Reading Stats as the web shows them, for this year at first, another
+ * year, or all time: from the copy last fetched, with reading on this device
+ * the server hasn't counted yet laid over it, so an hour read on a plane
+ * counts at once. Breakdowns by Book, pace, and words read catch up at the
+ * next sync. The Calendar shows the same reading day by day.
+ */
 @Composable
 fun ReadingStatsScreen() {
-    PushedPage(text(R.string.reading_stats)) {
-        EmptyNotice(text(R.string.reading_stats), Lucide.ChartColumn)
+    val model = LocalModel.current
+    val thisYear = remember { LocalDate.now().year }
+    // The year shown, or null for all time. This year at first, as on the web.
+    var year by rememberSaveable { mutableStateOf<Int?>(thisYear) }
+    var view by rememberSaveable { mutableStateOf(StatsView.Overview) }
+    val deviceId = model.session?.account?.deviceId.orEmpty()
+    val found by observed("stats", year, deviceId) { Read(stats(it, year?.toLong(), deviceId)) }
+    var loading by remember { mutableStateOf(false) }
+    val connection = model.connection
+    // A range never fetched is fetched now, when it can be, and again when
+    // the connection comes back.
+    LaunchedEffect(year, connection) {
+        val store = model.session?.store ?: return@LaunchedEffect
+        if (store.read { stats(it, year?.toLong(), deviceId) } != null) return@LaunchedEffect
+        loading = connection == Connection.Online
+        try {
+            model.loadStats(year?.toLong())
+        } finally {
+            loading = false
+        }
     }
+    val shown = found?.value
+    PushedPage(
+        text(R.string.reading_stats),
+        // The range is the Overview's; the Calendar has its own pickers.
+        actions = { if (view == StatsView.Overview) RangePicker(year, StatsLayout.years(shown?.stats?.years.orEmpty(), thisYear, year)) { year = it } },
+    ) {
+        BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+            val columns = if (maxWidth >= 600.dp) 3 else 2
+            LazyColumn(
+                Modifier.widthIn(max = 900.dp).fillMaxSize(),
+                contentPadding = PaddingValues(start = PageMargin, end = PageMargin, bottom = 32.dp),
+            ) {
+                item("views") { ViewPicker(view) { view = it } }
+                item("intro") {
+                    val range = year?.toString() ?: text(R.string.stats_all_time_in_sentence)
+                    Text(
+                        if (view == StatsView.Calendar) text(R.string.stats_intro_calendar) else text(R.string.stats_intro, range),
+                        Modifier.padding(top = 4.dp), Theme.mutedForeground, style = Type.subheadline,
+                    )
+                }
+                if (view == StatsView.Calendar) {
+                    item("calendar") { ReadingCalendarView() }
+                } else {
+                    overview(found, loading, year, columns)
+                }
+            }
+        }
+    }
+}
+
+private fun LazyListScope.overview(found: Read<ReadingStats>?, loading: Boolean, year: Int?, columns: Int) {
+    // Nothing until the device's copy is first read.
+    found ?: return
+    val shown = found.value
+    when {
+        shown == null && loading -> item("loading") {
+            Box(Modifier.fillMaxWidth().padding(top = 80.dp), Alignment.Center) { CircularProgressIndicator(color = Theme.primary) }
+        }
+        shown == null -> item("unavailable") {
+            EmptyNotice(text(R.string.stats_unavailable), Lucide.ChartColumn, Modifier.testTag("stats.unavailable"), text(R.string.stats_unavailable_message))
+        }
+        !StatsRules.hasActivity(shown.stats) -> item("empty") {
+            val title = year?.let { text(R.string.stats_empty_in, it.toString()) } ?: text(R.string.stats_empty)
+            EmptyNotice(title, Lucide.ChartColumn, Modifier.testTag("stats.empty"), text(R.string.stats_empty_message))
+        }
+        else -> content(shown, year, columns)
+    }
+}
+
+private fun LazyListScope.content(shown: ReadingStats, year: Int?, columns: Int) {
+    val stats = shown.stats
+    if (shown.unsyncedSeconds > 0) {
+        item("unsynced") {
+            Row(
+                Modifier.testTag("stats.unsynced").padding(top = 8.dp).semantics(mergeDescendants = true) {},
+                Arrangement.spacedBy(6.dp), Alignment.CenterVertically,
+            ) {
+                Icon(Lucide.CloudUpload, 14.dp, tint = Theme.mutedForeground)
+                Text(text(R.string.stats_unsynced, Format.duration(shown.unsyncedSeconds.toDouble())), color = Theme.mutedForeground, style = Type.footnote)
+            }
+        }
+    }
+    item("tiles") { StatTiles(stats.totals, columns, Modifier.padding(top = 16.dp)) }
+    if (stats.periods.isNotEmpty()) {
+        item("finishedChart") {
+            StatsCard(text(if (year == null) R.string.stats_finished_by_year else R.string.stats_finished_by_month), Modifier.testTag("stats.finishedChart")) {
+                FinishedChart(stats.periods)
+            }
+        }
+        item("timeChart") {
+            StatsCard(text(if (year == null) R.string.stats_time_by_year else R.string.stats_time_by_month), Modifier.testTag("stats.timeChart")) {
+                TimeChart(stats.periods)
+            }
+        }
+    }
+    item("pace") { StatsCard(text(R.string.stats_pace)) { PaceList(StatsRules.pace(stats.pace)) } }
+    item("places") {
+        val deviceId = LocalModel.current.session?.account?.deviceId.orEmpty()
+        StatsCard(text(R.string.stats_where_you_read), Modifier.testTag("stats.places")) { PlaceList(StatsRules.places(stats.places, deviceId)) }
+    }
+    breakdowns(stats, year)
+    item("updated") {
+        Text(text(R.string.stats_updated, ago(shown.fetchedAt)), Modifier.padding(top = 20.dp), Theme.mutedForeground, style = Type.caption)
+    }
+}
+
+private fun LazyListScope.breakdowns(stats: StatsResponse, year: Int?) {
+    val finished = stats.totals.finishedBooks
+    item("genres") {
+        StatsCard(text(R.string.stats_genres)) {
+            CountList(
+                finished, stats.genres.map { CountRow(it.name, it.books, Route.StatsFinished(StatsFinishedFilter.Genre(it.name), year)) },
+                Noun(R.string.stats_noun_genres, R.plurals.stats_genres_count), text(R.string.stats_genres), emptyMessage = text(R.string.stats_no_genres), tag = "stats.genres",
+            )
+        }
+    }
+    item("tags") {
+        StatsCard(text(R.string.stats_tags)) {
+            CountList(
+                finished, stats.tags.map { CountRow(it.name, it.books, Route.StatsFinished(StatsFinishedFilter.Tag(it.name), year)) },
+                Noun(R.string.stats_noun_tags, R.plurals.stats_tags_count), text(R.string.stats_tags), emptyMessage = text(R.string.stats_no_tags), tag = "stats.tags",
+            )
+        }
+    }
+    item("authors") {
+        StatsCard(text(R.string.stats_authors)) {
+            CountList(
+                finished, stats.authors.map { CountRow(it.name, it.books, Route.StatsFinished(StatsFinishedFilter.Author(it.name), year)) },
+                Noun(R.string.stats_noun_authors, R.plurals.stats_authors_count), text(R.string.stats_authors), emptyMessage = text(R.string.stats_no_authors), tag = "stats.authors",
+            )
+        }
+    }
+    item("kinds") {
+        // Kind opens nothing: the device can't tell which kind a finish was read as.
+        val resources = resources()
+        StatsCard(text(R.string.stats_kind)) {
+            CountList(
+                finished, stats.kinds.map { CountRow(resources.kindName(it.kind), it.books, null) },
+                Noun(R.string.stats_noun_kinds, R.plurals.stats_kinds_count), text(R.string.stats_kind), emptyMessage = text(R.string.stats_no_finished), tag = "stats.kinds",
+            )
+        }
+    }
+    item("ratings") {
+        val resources = resources()
+        StatsCard(text(R.string.stats_ratings)) {
+            CountList(
+                finished,
+                StatsLayout.ratings(stats.ratings).map {
+                    CountRow(resources.stars(it.rating), it.books, Route.StatsFinished(StatsFinishedFilter.Rating(it.rating), year))
+                },
+                Noun(R.string.stats_noun_ratings, R.plurals.stats_ratings_count), text(R.string.stats_ratings), emptyMessage = text(R.string.stats_no_ratings), tag = "stats.ratings",
+            )
+        }
+    }
+}
+
+// Controls
+
+/** Overview or Calendar, as iOS's segmented control picks them. */
+@Composable
+private fun ViewPicker(view: StatsView, pick: (StatsView) -> Unit) {
+    val spoken = text(R.string.stats_view)
+    SingleChoiceSegmentedButtonRow(
+        Modifier.testTag("stats.tabs").fillMaxWidth().padding(top = 8.dp, bottom = 12.dp).semantics { contentDescription = spoken },
+    ) {
+        StatsView.entries.forEachIndexed { index, option ->
+            SegmentedButton(
+                view == option, { pick(option) }, SegmentedButtonDefaults.itemShape(index, StatsView.entries.size),
+                colors = SegmentedButtonDefaults.colors(
+                    activeContainerColor = Theme.primary.copy(alpha = 0.14f), activeContentColor = Theme.primary, activeBorderColor = Theme.border,
+                    inactiveContainerColor = Theme.background, inactiveContentColor = Theme.foreground, inactiveBorderColor = Theme.border,
+                ),
+            ) {
+                Text(text(if (option == StatsView.Overview) R.string.stats_overview else R.string.stats_calendar), style = Type.subheadline.medium, maxLines = 1)
+            }
+        }
+    }
+}
+
+/**
+ * The years, newest first, then all time, as the web's range picker lists
+ * them, in the top bar.
+ */
+@Composable
+private fun RangePicker(year: Int?, years: List<Int>, pick: (Int?) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val label = year?.toString() ?: text(R.string.stats_all_time)
+    val spoken = text(R.string.stats_range)
+    Box {
+        Row(
+            Modifier
+                .testTag("stats.range")
+                .clickableIn(Theme.shape, remember { MutableInteractionSource() }, null) { open = true }
+                .clearAndSetSemantics {
+                    contentDescription = spoken
+                    stateDescription = label
+                    role = Role.DropdownList
+                    onClick {
+                        open = true
+                        true
+                    }
+                }
+                .heightIn(min = 48.dp)
+                .padding(horizontal = 12.dp),
+            Arrangement.spacedBy(4.dp), Alignment.CenterVertically,
+        ) {
+            Text(label, color = Theme.foreground, style = Type.subheadline.medium)
+            Icon(Lucide.ChevronDown, 12.dp, tint = Theme.foreground)
+        }
+        DropdownMenu(open, { open = false }, Modifier.testIds(), containerColor = Theme.card) {
+            (years.map<Int, Int?> { it } + null).forEach { option ->
+                DropdownMenuItem(
+                    text = { Text(option?.toString() ?: text(R.string.stats_all_time), style = Type.subheadline) },
+                    onClick = {
+                        open = false
+                        pick(option)
+                    },
+                    trailingIcon = if (option == year) ({ Icon(Lucide.Check, 16.dp, tint = Theme.primary) }) else null,
+                )
+            }
+        }
+    }
+}
+
+// Cards
+
+/** A titled card, as the web's `StatsCard`. */
+@Composable
+private fun StatsCard(title: String, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    Card(modifier.padding(top = 16.dp).fillMaxWidth(), Theme.rowShape) {
+        Column(Modifier.padding(14.dp), Arrangement.spacedBy(12.dp)) {
+            Text(title, Modifier.semantics { heading() }, style = Type.subheadline.semibold)
+            content()
+        }
+    }
+}
+
+@Composable
+private fun EmptyNote(text: String) {
+    Text(text, color = Theme.mutedForeground, style = Type.subheadline)
+}
+
+/** A track under a figure, filled by each segment's share of it, 0 to 1, in its color. */
+@Composable
+private fun ShareBar(vararg segments: Pair<Double, Color>) {
+    val track = Theme.secondary
+    Canvas(Modifier.fillMaxWidth().height(6.dp).clip(CircleShape)) {
+        drawRect(track)
+        var x = 0f
+        segments.forEach { (share, color) ->
+            val width = size.width * share.coerceIn(0.0, 1.0).toFloat()
+            drawRect(color, Offset(x, 0f), Size(width, size.height))
+            x += width
+        }
+    }
+}
+
+// Tiles
+
+/** The range's summary figures, as the web's tiles show them. */
+@Composable
+private fun StatTiles(totals: StatsTotals, columns: Int, modifier: Modifier = Modifier) {
+    val resources = resources()
+    val tiles: List<@Composable (Modifier) -> Unit> = listOf(
+        { StatTile(text(R.string.stats_books_finished), grouped(totals.finished), "stats.finished", it, totals.rereads.takeIf { n -> n > 0 }?.let(resources::rereads)) },
+        { StatTile(text(R.string.status_did_not_finish), grouped(totals.didNotFinish), "stats.dnf", it) },
+        { StatTile(text(R.string.stats_reading_time), Format.totalDuration(totals.readingSeconds), "stats.reading", it, Format.totalHours(totals.readingSeconds)) },
+        { StatTile(text(R.string.stats_listening_time), Format.totalDuration(totals.listeningSeconds), "stats.listening", it, Format.totalHours(totals.listeningSeconds)) },
+        {
+            val note = if (StatsLayout.wordsShortened(totals.wordsRead)) resources.getQuantityString(R.plurals.words, 1000, grouped(totals.wordsRead)) else null
+            StatTile(text(R.string.stats_words_read), Format.compact(totals.wordsRead), "stats.words", it, note)
+        },
+        { AverageRatingTile(totals.averageRating, it) },
+    )
+    Column(modifier, Arrangement.spacedBy(10.dp)) {
+        tiles.chunked(columns).forEach { row ->
+            Row(Modifier.height(IntrinsicSize.Min), Arrangement.spacedBy(10.dp)) {
+                row.forEach { tile -> tile(Modifier.weight(1f).fillMaxHeight()) }
+                repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatTile(label: String, value: String, tag: String, modifier: Modifier, note: String? = null) {
+    StatTileFrame(label, note, value, tag, modifier) { TileValue(value) }
+}
+
+@Composable
+private fun AverageRatingTile(stars: Double?, modifier: Modifier) {
+    val resources = resources()
+    val spoken = stars?.let { resources.getString(R.string.stats_rated, resources.stars(it)) } ?: text(R.string.stats_none)
+    StatTileFrame(text(R.string.stats_average_rating), null, spoken, "stats.rating", modifier) {
+        if (stars == null) {
+            TileValue(text(R.string.stats_none))
+        } else {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                TileValue(Format.number(stars))
+                Icon(Lucide.StarFill, 18.dp, tint = Theme.rating)
+            }
+        }
+    }
+}
+
+/**
+ * A tile's figure, shrinking to fit a narrow tile, and on a second line at
+ * the largest text sizes, where "4d 11h 40m" doesn't fit even shrunk.
+ */
+@Composable
+private fun TileValue(value: String) {
+    val style = Type.title2.semibold.tabular
+    BasicText(
+        value, style = style.copy(color = Theme.foreground), maxLines = if (Theme.largeText) 2 else 1,
+        autoSize = TextAutoSize.StepBased(minFontSize = style.fontSize * 0.7f, maxFontSize = style.fontSize),
+    )
+}
+
+/** A tile, read as one: "Listening time, 1d 2h 20m, 26h 20m". */
+@Composable
+private fun StatTileFrame(label: String, note: String?, spokenValue: String, tag: String, modifier: Modifier, value: @Composable () -> Unit) {
+    val spoken = listOfNotNull(label, spokenValue, note).joinToString(", ")
+    Card(modifier.testTag(tag).clearAndSetSemantics { contentDescription = spoken }, Theme.rowShape) {
+        Column(Modifier.heightIn(min = 64.dp).padding(12.dp), Arrangement.spacedBy(4.dp)) {
+            Text(label, color = Theme.mutedForeground, style = Type.caption)
+            value()
+            if (note != null) Text(note, color = Theme.mutedForeground, style = Type.caption)
+        }
+    }
+}
+
+// Lists
+
+@Composable
+private fun PaceList(rows: List<PaceRow>) {
+    if (rows.isEmpty()) {
+        EmptyNote(text(R.string.stats_no_pace))
+        return
+    }
+    val resources = resources()
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        rows.forEach { row ->
+            val (kind, value) = resources.pace(row)
+            Row(Modifier.semantics(mergeDescendants = true) {}, Arrangement.spacedBy(12.dp)) {
+                Text(kind, Modifier.weight(1f), style = Type.subheadline)
+                Text(value, style = Type.subheadline.tabular, textAlign = TextAlign.End)
+            }
+        }
+        Text(text(R.string.stats_pace_note), Modifier.padding(top = 4.dp), Theme.mutedForeground, style = Type.caption)
+    }
+}
+
+/**
+ * Where the time went: each place with a bar of its reading and listening as
+ * its share of all the time, so the bars add up to a whole, as the web's.
+ */
+@Composable
+private fun PlaceList(places: List<Place>) {
+    if (places.isEmpty()) {
+        EmptyNote(text(R.string.stats_no_places))
+        return
+    }
+    val resources = resources()
+    val total = maxOf(1L, places.sumOf { it.seconds }).toDouble()
+    val reading = StatsColors.reading
+    val listening = StatsColors.listening
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        // Drawn only: each row says its own time.
+        Row(Modifier.clearAndSetSemantics {}, Arrangement.spacedBy(12.dp)) {
+            listOf(reading to text(R.string.stats_reading), listening to text(R.string.listening)).forEach { (color, label) ->
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Swatch(color)
+                    Text(label, color = Theme.mutedForeground, style = Type.caption)
+                }
+            }
+        }
+        places.forEach { place ->
+            val figures = "${resources.placeTime(place)} · ${Format.share(place.seconds / total)}"
+            Column(Modifier.semantics(mergeDescendants = true) {}, Arrangement.spacedBy(5.dp)) {
+                LabelAndFigures(resources.placeName(place.name), figures)
+                ShareBar(place.readingSeconds / total to reading, place.listeningSeconds / total to listening)
+            }
+        }
+    }
+}
+
+/** A row's name beside its figures, or over them at large text sizes, where they'd squeeze it. */
+@Composable
+private fun LabelAndFigures(label: String, figures: String, trailing: @Composable () -> Unit = {}) {
+    if (Theme.largeText) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(label, Modifier.weight(1f), style = Type.subheadline, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                trailing()
+            }
+            Text(figures, color = Theme.mutedForeground, style = Type.caption.tabular)
+        }
+    } else {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            OneLine(label, Modifier.weight(1f), style = Type.subheadline)
+            Text(figures, color = Theme.mutedForeground, style = Type.caption.tabular, maxLines = 1)
+            trailing()
+        }
+    }
+}
+
+/** A row of a breakdown, which opens the finished Books it counts. */
+private class CountRow(val label: String, val books: Long, val opens: Route?)
+
+/** A breakdown's noun, as "Search genres" and "Show all 12 genres" say it. */
+private class Noun(val many: Int, val count: Int)
+
+/**
+ * A breakdown of finished books, most first: the first few, and all of them
+ * in a sheet with a search, so hundreds of tags stay usable, as the web's.
+ * Each row's bar is its share of the finished books, so 2 mysteries of 3
+ * books fill two thirds; a book can count under several rows, so the shares
+ * needn't add up to a whole. A row that opens a page lists the finished
+ * books it counts, as the web's rows filter its Finished section.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CountList(books: Long?, rows: List<CountRow>, noun: Noun, title: String, emptyMessage: String, tag: String) {
+    if (rows.isEmpty()) {
+        EmptyNote(emptyMessage)
+        return
+    }
+    val model = LocalModel.current
+    val resources = resources()
+    // Never less than a row's own count, so no bar overflows.
+    val total = BreakdownTotal(books, rows.maxOf { it.books })
+    var showingAll by rememberSaveable { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        rows.take(StatsLayout.BREAKDOWN_ROWS).forEach { row -> CountRowView(row, total, tag) { model.push(it) } }
+        if (StatsLayout.showsAll(rows.size)) {
+            TextLink(
+                text(R.string.stats_show_all, resources.getQuantityString(noun.count, rows.size, grouped(rows.size.toLong()))),
+                { showingAll = true }, Modifier.testTag("$tag.toggle"), Type.footnote.medium,
+            )
+        }
+    }
+    if (!showingAll) return
+    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
+    var search by rememberSaveable { mutableStateOf("") }
+    val close = { scope.launch { sheet.hide() }.invokeOnCompletion { showingAll = false } }
+    ModalBottomSheet({ showingAll = false }, Modifier.testIds(), sheet, containerColor = Theme.background) {
+        // A fixed height, so the sheet doesn't jump as the search narrows it.
+        Column(Modifier.fillMaxWidth().fillMaxHeight(0.8f).padding(horizontal = PageMargin), Arrangement.spacedBy(12.dp)) {
+            Text(title, Modifier.semantics { heading() }, style = Type.headline.semibold)
+            SearchField(search, { search = it }, text(R.string.search_named, text(noun.many)), tag = "$tag.search")
+            val matching = StatsLayout.matching(rows, search) { it.label }
+            LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                items(matching) { row ->
+                    CountRowView(row, total, tag) {
+                        close()
+                        model.push(it)
+                    }
+                }
+                if (matching.isEmpty()) item("none") { EmptyNote(text(R.string.stats_no_match, text(noun.many))) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CountRowView(row: CountRow, total: BreakdownTotal, tag: String, open: (Route) -> Unit) {
+    val count = resources().books(row.books)
+    val share = total.share(row.books)
+    val figures = if (total.showsShare) "$count · ${Format.share(share)}" else count
+    // Every row the height of a tap target, whether it opens a page or not,
+    // so a breakdown's rows are evenly spaced.
+    val content = @Composable {
+        Column(Modifier.heightIn(min = 44.dp), Arrangement.spacedBy(5.dp, Alignment.CenterVertically)) {
+            LabelAndFigures(row.label, figures) {
+                if (row.opens != null) Icon(Lucide.ChevronRight, 13.dp, Modifier.padding(start = 2.dp), Theme.mutedForeground)
+            }
+            ShareBar(share to StatsColors.reading)
+        }
+    }
+    val route = row.opens
+    if (route == null) {
+        Box(Modifier.semantics(mergeDescendants = true) {}) { content() }
+        return
+    }
+    // "Mystery, 2 books, 67%", on the one node that holds the row's id.
+    val spoken = listOfNotNull(row.label, count, Format.share(share).takeIf { total.showsShare }).joinToString(", ")
+    Box(
+        Modifier
+            .testTag("$tag.row")
+            .clickableIn(Theme.shape, remember { MutableInteractionSource() }, null) { open(route) }
+            .clearAndSetSemantics {
+                contentDescription = spoken
+                role = Role.Button
+                onClick {
+                    open(route)
+                    true
+                }
+            }
+            .fillMaxWidth(),
+        Alignment.CenterStart,
+    ) { content() }
+}
+
+// Words
+
+/** Rereads among the finished, as "2 rereads". */
+private fun Resources.rereads(count: Long): String = getQuantityString(R.plurals.stats_rereads, count.toInt(), grouped(count))
+
+/** A Rating in stars, as "4.5 stars" or "1 star". */
+fun Resources.stars(stars: Double): String = getQuantityString(R.plurals.stars, if (stars == 1.0) 1 else 2, Format.number(stars))
+
+private fun Resources.kindName(kind: String): String = getString(
+    when (kind) {
+        "ebook" -> R.string.stats_ebooks
+        "comic" -> R.string.stats_comics
+        "audiobook" -> R.string.stats_audiobooks
+        else -> R.string.unknown
+    },
+)
+
+/** A pace row's kind and its pace, as "Ebooks" and "250 words per minute". */
+private fun Resources.pace(row: PaceRow): Pair<String, String> = when (row) {
+    is PaceRow.WordsPerMinute -> getString(R.string.stats_ebooks) to getString(R.string.stats_words_per_minute, grouped(row.words))
+    is PaceRow.ComicPagesPerHour -> getString(R.string.stats_comics) to getString(R.string.stats_pages_per_hour, grouped(row.pages))
+    is PaceRow.PdfPagesPerHour -> getString(R.string.stats_pdfs) to getString(R.string.stats_pages_per_hour, grouped(row.pages))
+    is PaceRow.ListeningSpeed -> getString(R.string.stats_audiobooks) to getString(
+        R.string.stats_real_time,
+        NumberFormat.getNumberInstance().apply { maximumFractionDigits = 1 }.format(row.speed),
+    )
+}
+
+private fun Resources.placeName(name: PlaceName): String = when (name) {
+    is PlaceName.Device -> if (name.thisDevice) getString(R.string.stats_this_device_named, name.name) else name.name
+    PlaceName.ThisDevice -> getString(R.string.stats_this_device)
+    is PlaceName.Reader -> when (name.source) {
+        ReadingSource.WebReader -> getString(R.string.stats_web_reader)
+        ReadingSource.ShishoApp -> getString(R.string.stats_app_reader)
+        ReadingSource.Kobo -> getString(R.string.stats_kobo)
+        ReadingSource.Koreader -> getString(R.string.stats_koreader)
+        is ReadingSource.Unknown -> name.source.raw
+    }
+    is PlaceName.Player -> when (name.source) {
+        ReadingSource.WebReader -> getString(R.string.stats_web_player)
+        ReadingSource.ShishoApp -> getString(R.string.stats_app_player)
+        else -> name.source.raw
+    }
+}
+
+/** A place's time, as "2h 5m reading, 40m listening". */
+private fun Resources.placeTime(place: Place): String = listOfNotNull(
+    getString(R.string.stats_place_reading, Format.duration(place.readingSeconds.toDouble())).takeIf { place.readingSeconds > 0 },
+    getString(R.string.stats_place_listening, Format.duration(place.listeningSeconds.toDouble())).takeIf { place.listeningSeconds > 0 },
+).joinToString(", ").ifEmpty { Format.duration(0.0) }
+
+/** When the copy was fetched, as "5 minutes ago", or "now" within the minute. */
+private fun ago(fetchedAt: Double): String {
+    val at = (fetchedAt * 1000).toLong()
+    val now = System.currentTimeMillis()
+    if (now - at < DateUtils.MINUTE_IN_MILLIS) {
+        return RelativeDateTimeFormatter.getInstance().format(RelativeDateTimeFormatter.Direction.PLAIN, RelativeDateTimeFormatter.AbsoluteUnit.NOW)
+    }
+    return DateUtils.getRelativeTimeSpanString(at, now, DateUtils.MINUTE_IN_MILLIS).toString()
 }
