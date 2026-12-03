@@ -525,6 +525,87 @@ class ReadingRecordTest {
         assertEquals(1, totals.didNotFinish)
     }
 
+    /** Reading Stats for year, or all time, fetched with finished Books finished and rereads of them. */
+    private suspend fun CatalogStore.cacheStats(year: Long?, finished: Long = 0, rereads: Long = 0) = saveStats(
+        ShishoJson.decodeFromString(
+            StatsResponse.serializer(),
+            """
+            {"year":${year ?: "null"},"years":[],"time_zone":"UTC","totals":{"finished":$finished,"rereads":$rereads,
+              "did_not_finish":0,"reading_seconds":0,"listening_seconds":0,"words_read":0,"average_rating":null},"pace":{},"periods":[],
+              "genres":[],"tags":[],"authors":[],"kinds":[],"ratings":[],"places":[]}
+            """,
+        ),
+        year, now,
+    )
+
+    private suspend fun CatalogStore.totals(year: Long?) = assertNotNull(read { stats(it, year, "me") }).stats.totals
+
+    @Test
+    fun readingStatsCountARereadMadeEntirelyOffline() = runTest {
+        val store = store()
+        store.cacheStats(null)
+        store.record(ReadingChange.Finish(1), now)
+        store.record(ReadingChange.Start(1), now)
+        store.record(ReadingChange.Finish(1), now)
+        assertEquals(2, store.totals(null).finished)
+        assertEquals(1, store.totals(null).rereads)
+    }
+
+    @Test
+    fun readingStatsCountAnOfflineRereadOfAFinishSynced() = runTest {
+        val store = store()
+        // Finished in June, as the copy counts.
+        store.apply(
+            CatalogFixture.page(
+                listOf(
+                    """{"kind":"read_through","id":9,"read_through":{"id":9,"book_id":1,"begin_day":"2026-06-01","end_day":"2026-06-10",
+                      "outcome":"finished","paused":false}}""",
+                ),
+                cursor = 3,
+            ),
+        )
+        store.cacheStats(null, finished = 1)
+        store.record(ReadingChange.Start(1), now)
+        store.record(ReadingChange.Finish(1), now)
+        assertEquals(2, store.totals(null).finished)
+        assertEquals(1, store.totals(null).rereads)
+    }
+
+    @Test
+    fun aFinishSyncedAfterAnOfflineOneIsTheReread() = runTest {
+        val store = store()
+        // Another device finished Book 1 on a later day than this one, as the
+        // feed brings it; once both reach the server, its is the reread.
+        store.record(ReadingChange.Finish(1), now)
+        store.apply(
+            CatalogFixture.page(
+                listOf(
+                    """{"kind":"read_through","id":9,"read_through":{"id":9,"book_id":1,"begin_day":"2027-02-01","end_day":"2027-02-02",
+                      "outcome":"finished","paused":false}}""",
+                ),
+                cursor = 3,
+            ),
+        )
+        store.cacheStats(null, finished = 1)
+        assertEquals(2, store.totals(null).finished)
+        assertEquals(1, store.totals(null).rereads)
+    }
+
+    @Test
+    fun aYearOnlyCountsTheRereadsFinishedInIt() = runTest {
+        val store = store()
+        store.cacheStats(2026)
+        store.cacheStats(2027)
+        val december = assertNotNull(timestamp("2026-12-20T18:00:00Z"))
+        store.record(ReadingChange.Finish(1), december)
+        store.record(ReadingChange.Start(1), now)
+        store.record(ReadingChange.Finish(1), now)
+        assertEquals(1, store.totals(2026).finished)
+        assertEquals(0, store.totals(2026).rereads)
+        assertEquals(1, store.totals(2027).finished)
+        assertEquals(1, store.totals(2027).rereads)
+    }
+
     /** A place is at the end of its File where the server's locatorAtEnd says so. */
     @Test
     fun aPlaceIsAtTheEndByTheServersRule() {

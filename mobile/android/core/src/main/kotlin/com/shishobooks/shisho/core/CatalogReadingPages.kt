@@ -443,19 +443,25 @@ fun stats(db: Db, year: Long?, ownDeviceId: String): ReadingStats? {
     }
     places.sortByDescending { it.readingSeconds + it.listeningSeconds }
 
-    // Read-throughs ended here and not yet confirmed.
+    // Read-throughs ended here and not yet confirmed, and finishes the copy
+    // counts that one of them makes rereads, by coming first.
+    val rereads = rereadIds(db, "read_throughs")
+    val syncedRereads = rereadIds(db, "synced_read_throughs")
+    class Ended(val id: Long, val outcome: String, val endDay: String, val endedHere: Boolean)
     db.query(
         """
-        SELECT rt.outcome, rt.end_day, EXISTS (
-            SELECT 1 FROM synced_read_throughs o WHERE o.book_id = rt.book_id AND o.outcome = 'finished' AND o.id != rt.id
-                AND (o.end_day IS NULL OR rt.end_day IS NULL OR o.end_day <= rt.end_day)) AS reread
-        FROM read_throughs rt WHERE rt.ended_here AND rt.end_day IS NOT NULL
+        SELECT id, outcome, end_day, ended_here FROM read_throughs
+        WHERE end_day IS NOT NULL AND (ended_here OR outcome = 'finished')
         """,
-    ) { Triple(it.string("outcome"), it.string("end_day"), it.boolean("reread")) }.forEach { (outcome, endDay, reread) ->
-        val parts = endDay.split("-").mapNotNull { it.toLongOrNull() }
+    ) { Ended(it.long("id"), it.string("outcome"), it.string("end_day"), it.boolean("ended_here")) }.forEach { rt ->
+        val parts = rt.endDay.split("-").mapNotNull { it.toLongOrNull() }
         if (parts.size != 3 || (year != null && year != parts[0])) return@forEach
-        if (outcome == "finished") {
-            totals = totals.copy(finished = totals.finished + 1, rereads = totals.rereads + if (reread) 1 else 0)
+        if (!rt.endedHere) {
+            if (rt.id in rereads && rt.id !in syncedRereads) totals = totals.copy(rereads = totals.rereads + 1)
+            return@forEach
+        }
+        if (rt.outcome == "finished") {
+            totals = totals.copy(finished = totals.finished + 1, rereads = totals.rereads + if (rt.id in rereads) 1 else 0)
             addToPeriod(parts[0], if (year == null) null else parts[1]) { it.copy(finished = it.finished + 1) }
         } else {
             totals = totals.copy(didNotFinish = totals.didNotFinish + 1)
@@ -466,6 +472,26 @@ fun stats(db: Db, year: Long?, ownDeviceId: String): ReadingStats? {
         stats = cached.copy(totals = totals, periods = periods, places = places, years = years), fetchedAt = fetchedAt, unsyncedSeconds = unsynced,
     )
 }
+
+/**
+ * The finished Read-throughs in table, read_throughs or synced_read_throughs,
+ * that are rereads as the server counts them (rereadIDs in
+ * pkg/reading/stats.go): each Book's finishes after its first, ordered by end
+ * day, else begin day, then id. A Read-through with neither day was recorded
+ * before any made here, and one made here gets its server id after every
+ * synced one, so its negative id comes after theirs. Two made here on the same
+ * day count one reread whichever comes first. One whose Book was deleted is
+ * never a reread.
+ */
+internal fun rereadIds(db: Db, table: String): Set<Long> = db.query(
+    """
+    SELECT id FROM (
+        SELECT id, ROW_NUMBER() OVER (
+            PARTITION BY book_id ORDER BY COALESCE(end_day, begin_day, ''), id < 0, abs(id)) AS place
+        FROM $table WHERE book_id IS NOT NULL AND outcome = 'finished')
+    WHERE place > 1
+    """,
+) { it.long(0) }.toSet()
 
 /** The zone a server named, or null when this device doesn't know it. */
 internal fun zoneOrNull(id: String?): ZoneId? = try {

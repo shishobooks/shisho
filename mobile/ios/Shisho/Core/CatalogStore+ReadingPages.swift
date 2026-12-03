@@ -343,19 +343,25 @@ extension CatalogStore {
         }
         stats.places.sort { ($0.readingSeconds + $0.listeningSeconds) > ($1.readingSeconds + $1.listeningSeconds) }
 
-        // Read-throughs ended here and not yet confirmed.
+        // Read-throughs ended here and not yet confirmed, and finishes the
+        // copy counts that one of them makes rereads, by coming first.
+        let rereads = try rereadIDs(db, table: "read_throughs")
+        let syncedRereads = try rereadIDs(db, table: "synced_read_throughs")
         for row in try Row.fetchAll(db, sql: """
-            SELECT rt.outcome, rt.end_day, EXISTS (
-                SELECT 1 FROM synced_read_throughs o WHERE o.book_id = rt.book_id AND o.outcome = 'finished' AND o.id != rt.id
-                    AND (o.end_day IS NULL OR rt.end_day IS NULL OR o.end_day <= rt.end_day)) AS reread
-            FROM read_throughs rt WHERE rt.ended_here AND rt.end_day IS NOT NULL
+            SELECT id, outcome, end_day, ended_here FROM read_throughs
+            WHERE end_day IS NOT NULL AND (ended_here OR outcome = 'finished')
             """) {
             let endDay: String = row["end_day"]
             let parts = endDay.split(separator: "-").compactMap { Int($0) }
             guard parts.count == 3, year == nil || year == parts[0] else { continue }
+            let id: Int = row["id"]
+            guard row["ended_here"] as Bool else {
+                if rereads.contains(id), !syncedRereads.contains(id) { stats.totals.rereads += 1 }
+                continue
+            }
             if (row["outcome"] as String) == "finished" {
                 stats.totals.finished += 1
-                if row["reread"] as Bool { stats.totals.rereads += 1 }
+                if rereads.contains(id) { stats.totals.rereads += 1 }
                 addToPeriod(&stats, year: parts[0], month: year == nil ? nil : parts[1]) { $0.finished += 1 }
             } else {
                 stats.totals.didNotFinish += 1
@@ -367,6 +373,24 @@ extension CatalogStore {
         }
         result.stats = stats
         return result
+    }
+
+    /// The finished Read-throughs in table, read_throughs or
+    /// synced_read_throughs, that are rereads as the server counts them
+    /// (rereadIDs in pkg/reading/stats.go): each Book's finishes after its
+    /// first, ordered by end day, else begin day, then id. A Read-through
+    /// with neither day was recorded before any made here, and one made here
+    /// gets its server id after every synced one, so its negative id comes
+    /// after theirs. Two made here on the same day count one reread
+    /// whichever comes first. One whose Book was deleted is never a reread.
+    static func rereadIDs(_ db: Database, table: String) throws -> Set<Int> {
+        Set(try Int.fetchAll(db, sql: """
+            SELECT id FROM (
+                SELECT id, ROW_NUMBER() OVER (
+                    PARTITION BY book_id ORDER BY COALESCE(end_day, begin_day, ''), id < 0, abs(id)) AS place
+                FROM \(table) WHERE book_id IS NOT NULL AND outcome = 'finished')
+            WHERE place > 1
+            """))
     }
 
     /// Adds to the period for year and month (nil for the whole year),

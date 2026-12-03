@@ -362,6 +362,69 @@ final class ReadingRecordTests: XCTestCase {
         XCTAssertEqual(totals.finished, 1)
         XCTAssertEqual(totals.didNotFinish, 1)
     }
+
+    /// Reading Stats for year, or all time, fetched with finished Books
+    /// finished and rereads of them.
+    private func cacheStats(year: Int?, finished: Int = 0, rereads: Int = 0) throws {
+        let stats = try makeShishoDecoder().decode(Shishoapp.StatsResponse.self, from: Data("""
+        {"year":\(year.map(String.init) ?? "null"),"years":[],"time_zone":"UTC","totals":{"finished":\(finished),"rereads":\(rereads),
+          "did_not_finish":0,"reading_seconds":0,"listening_seconds":0,"words_read":0,"average_rating":null},"pace":{},"periods":[],
+          "genres":[],"tags":[],"authors":[],"kinds":[],"ratings":[],"places":[]}
+        """.utf8))
+        try store.saveStats(stats, year: year, fetchedAt: now)
+    }
+
+    private func totals(_ year: Int?) throws -> Shishoapp.StatsTotals {
+        try XCTUnwrap(store.pool.read { try CatalogStore.stats($0, year: year, ownDeviceID: "me") }).stats.totals
+    }
+
+    func testReadingStatsCountARereadMadeEntirelyOffline() throws {
+        try cacheStats(year: nil)
+        try store.record(.finish(book: 1), at: now)
+        try store.record(.start(book: 1), at: now)
+        try store.record(.finish(book: 1), at: now)
+        XCTAssertEqual(try totals(nil).finished, 2)
+        XCTAssertEqual(try totals(nil).rereads, 1)
+    }
+
+    func testReadingStatsCountAnOfflineRereadOfAFinishSynced() throws {
+        // Finished in June, as the copy counts.
+        try store.apply(page("""
+        {"entries":[{"kind":"read_through","id":9,"read_through":{"id":9,"book_id":1,"begin_day":"2026-06-01","end_day":"2026-06-10",
+          "outcome":"finished","paused":false}}],"cursor":3}
+        """))
+        try cacheStats(year: nil, finished: 1)
+        try store.record(.start(book: 1), at: now)
+        try store.record(.finish(book: 1), at: now)
+        XCTAssertEqual(try totals(nil).finished, 2)
+        XCTAssertEqual(try totals(nil).rereads, 1)
+    }
+
+    func testAFinishSyncedAfterAnOfflineOneIsTheReread() throws {
+        // Another device finished Book 1 on a later day than this one, as
+        // the feed brings it; once both reach the server, its is the reread.
+        try store.record(.finish(book: 1), at: now)
+        try store.apply(page("""
+        {"entries":[{"kind":"read_through","id":9,"read_through":{"id":9,"book_id":1,"begin_day":"2027-02-01","end_day":"2027-02-02",
+          "outcome":"finished","paused":false}}],"cursor":3}
+        """))
+        try cacheStats(year: nil, finished: 1)
+        XCTAssertEqual(try totals(nil).finished, 2)
+        XCTAssertEqual(try totals(nil).rereads, 1)
+    }
+
+    func testAYearOnlyCountsTheRereadsFinishedInIt() throws {
+        try cacheStats(year: 2026)
+        try cacheStats(year: 2027)
+        let december = Date(timeIntervalSince1970: try XCTUnwrap(CatalogStore.timestamp("2026-12-20T18:00:00Z")))
+        try store.record(.finish(book: 1), at: december)
+        try store.record(.start(book: 1), at: now)
+        try store.record(.finish(book: 1), at: now)
+        XCTAssertEqual(try totals(2026).finished, 1)
+        XCTAssertEqual(try totals(2026).rereads, 0)
+        XCTAssertEqual(try totals(2027).finished, 1)
+        XCTAssertEqual(try totals(2027).rereads, 1)
+    }
 }
 
 /// The status menu and Reading History word things as the web does.
