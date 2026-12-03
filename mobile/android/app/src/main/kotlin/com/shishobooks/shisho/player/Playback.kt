@@ -66,6 +66,10 @@ class Playback(context: Context) {
             DefaultLoadControl.Builder()
                 .setBufferDurationsMs(MIN_BUFFER_MS, MAX_BUFFER_MS, 2_500, 5_000)
                 .setPrioritizeTimeOverSizeThresholds(true)
+                // The last two minutes stay too, so skipping back plays from
+                // memory rather than asking the server again, which fails in
+                // a moment without a network, as when the phone locks.
+                .setBackBuffer(BACK_BUFFER_MS, true)
                 .build(),
         )
         .build()
@@ -78,6 +82,7 @@ class Playback(context: Context) {
         const val SKIP_MS = 30_000L
         private const val MIN_BUFFER_MS = 60_000
         private const val MAX_BUFFER_MS = 10 * 60_000
+        private const val BACK_BUFFER_MS = 2 * 60_000
     }
 }
 

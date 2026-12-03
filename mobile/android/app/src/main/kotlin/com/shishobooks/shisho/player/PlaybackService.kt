@@ -3,7 +3,9 @@ package com.shishobooks.shisho.player
 import android.app.PendingIntent
 import android.content.Intent
 import android.os.Bundle
+import android.view.KeyEvent
 import androidx.annotation.OptIn
+import androidx.core.os.BundleCompat
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.CommandButton
@@ -96,9 +98,21 @@ class PlaybackService : MediaLibraryService() {
             return result
         }
 
+        override fun onPlayerCommandRequest(session: MediaSession, controller: MediaSession.ControllerInfo, playerCommand: Int): Int {
+            commandName(playerCommand)?.let { note(session, controller, it) }
+            return super.onPlayerCommandRequest(session, controller, playerCommand)
+        }
+
+        override fun onMediaButtonEvent(session: MediaSession, controllerInfo: MediaSession.ControllerInfo, intent: Intent): Boolean {
+            val key = intent.extras?.let { BundleCompat.getParcelable(it, Intent.EXTRA_KEY_EVENT, KeyEvent::class.java) }
+            if (key?.action == KeyEvent.ACTION_DOWN) note(session, controllerInfo, KeyEvent.keyCodeToString(key.keyCode))
+            return super.onMediaButtonEvent(session, controllerInfo, intent)
+        }
+
         override fun onCustomCommand(
             session: MediaSession, controller: MediaSession.ControllerInfo, customCommand: SessionCommand, args: Bundle,
         ): ListenableFuture<SessionResult> {
+            note(session, controller, customCommand.customAction)
             val controls = (application as ShishoApp).model.playback.session.controls
             when (customCommand.customAction) {
                 PREVIOUS_CHAPTER.customAction -> controls?.previousChapter()
@@ -107,6 +121,28 @@ class PlaybackService : MediaLibraryService() {
             }
             return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
         }
+    }
+
+    /**
+     * Notes in the diagnostics which control sent what, as the iOS app
+     * does: a lock screen, a car, or headphones can send a command other
+     * than the button they show.
+     */
+    private fun note(session: MediaSession, controller: MediaSession.ControllerInfo, what: String) {
+        val from = if (session.isMediaNotificationController(controller)) "the notification" else controller.packageName
+        (application as ShishoApp).model.logControl("control from $from: $what")
+    }
+
+    private fun commandName(command: Int): String? = when (command) {
+        Player.COMMAND_PLAY_PAUSE -> "play/pause"
+        Player.COMMAND_STOP -> "stop"
+        Player.COMMAND_SEEK_BACK -> "skip back"
+        Player.COMMAND_SEEK_FORWARD -> "skip forward"
+        Player.COMMAND_SEEK_TO_PREVIOUS, Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM -> "previous track"
+        Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM -> "next track"
+        Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM -> "seek bar"
+        Player.COMMAND_SET_MEDIA_ITEM -> "resume"
+        else -> null
     }
 
     private companion object {

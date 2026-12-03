@@ -116,6 +116,9 @@ class AppModel(private val context: Context) {
         scope.launch(Dispatchers.IO) { diagnostics.log(category, message) }
     }
 
+    /** Notes which control sent the player what, as lock screens, cars, and headphones differ. */
+    fun logControl(message: String) = log(Diagnostics.Category.Player, message)
+
     // Listening and Downloads
 
     /** The app's one player, which the account showing plays through. */

@@ -15,6 +15,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.FileDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import com.shishobooks.shisho.core.ApiClient
 import com.shishobooks.shisho.core.AudioChapters
 import com.shishobooks.shisho.core.CatalogStore
@@ -410,6 +411,9 @@ class AudioPlayer(
             // connections, with the headers that say who's asking.
             val factory = OkHttpDataSource.Factory(client.callFactory).setDefaultRequestProperties(client.identity())
             ProgressiveMediaSource.Factory(factory)
+                // A network gone for a few seconds, as when the phone locks,
+                // is waited out rather than shown as a failed stream.
+                .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(STREAM_RETRIES))
                 .createMediaSource(MediaItem.Builder().setMediaId(file.fileId.toString()).setUri(client.fileUrl(file.fileId, "stream").toUri()).build())
         }
         playingDownload = local != null
@@ -964,5 +968,8 @@ class AudioPlayer(
 
     private companion object {
         const val ARTWORK_SIZE = 512
+
+        /** How many times a stream's request is tried again, a second more apart each time up to five: about 25 seconds in all. */
+        const val STREAM_RETRIES = 8
     }
 }
