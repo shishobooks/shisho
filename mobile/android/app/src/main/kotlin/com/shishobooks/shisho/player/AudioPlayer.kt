@@ -799,6 +799,8 @@ class AudioPlayer(
                 playback.session.show(null)
                 playback.session.controls = null
             }
+            // A replaced account's sign-in stops it before the session closes.
+            started = false
         }
         writes.close()
         writer.join()

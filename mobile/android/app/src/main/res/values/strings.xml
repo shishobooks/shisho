@@ -543,6 +543,7 @@
     <string name="remove_download_named">Remove the Download of %1$s</string>
     <string name="remove_download_of">Remove the Download of %1$s, %2$s</string>
     <string name="stop_downloading_of">Stop downloading %1$s, %2$s</string>
+    <string name="replaced_account_uncounted">This server was set up again since you last signed in, so this is a new account. Changes made on the earlier server that weren\'t sent were removed.</string>
     <string name="journal_note">A change made on this device couldn\'t be saved on the server: %1$s</string>
     <string name="download_settings">Download Settings</string>
     <string name="wifi_only">Download on Wi-Fi only</string>
@@ -579,6 +580,10 @@
     <plurals name="journal_notes">
         <item quantity="one">%1$d change made on this device couldn\'t be saved on the server. The last: %2$s</item>
         <item quantity="other">%1$d changes made on this device couldn\'t be saved on the server. The last: %2$s</item>
+    </plurals>
+    <plurals name="replaced_account">
+        <item quantity="one">This server was set up again since you last signed in, so this is a new account. A change made on the earlier server wasn\'t sent and was removed.</item>
+        <item quantity="other">This server was set up again since you last signed in, so this is a new account. %d changes made on the earlier server weren\'t sent and were removed.</item>
     </plurals>
     <plurals name="files_missing">
         <item quantity="one">%d file</item>

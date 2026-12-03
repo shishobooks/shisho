@@ -22,6 +22,7 @@ import com.shishobooks.shisho.core.AccountSwitching
 import com.shishobooks.shisho.core.ApiClient
 import com.shishobooks.shisho.core.ApiError
 import com.shishobooks.shisho.core.AppTab
+import com.shishobooks.shisho.core.CatalogStore
 import com.shishobooks.shisho.core.Connection
 import com.shishobooks.shisho.core.ConnectionRules
 import com.shishobooks.shisho.core.CoverFiles
@@ -45,6 +46,7 @@ import com.shishobooks.shisho.core.describe
 import com.shishobooks.shisho.core.dismissJournalNotes
 import com.shishobooks.shisho.core.downloadingFirstCopy
 import com.shishobooks.shisho.core.nowSeconds
+import com.shishobooks.shisho.core.pendingCount
 import com.shishobooks.shisho.core.sendableCount
 import com.shishobooks.shisho.core.reconcileAccess
 import com.shishobooks.shisho.core.titles
@@ -724,6 +726,12 @@ class AppModel(private val context: Context) {
             // Add Server may have closed meanwhile.
             if (canceled()) throw closeAndGiveUp(SignInProblem.Canceled())
         }
+        // The replaced account's data goes once this one is saved, and its
+        // unsent changes with it; the user is told how many. If it's still
+        // open, what its player holds is recorded, and its sync stopped,
+        // before they're counted.
+        val removedChanges = replaced?.let { unsentChanges(it) } ?: 0
+        if (canceled()) throw closeAndGiveUp(SignInProblem.Canceled())
         // From here on nothing waits, so the credential, the account, and
         // what shows change together.
         val before = credentials[account.id]
@@ -750,7 +758,51 @@ class AppModel(private val context: Context) {
         if (endedSignIn?.id == account.id || (replaced != null && endedSignIn?.id == replaced.id)) endedSignIn = null
         addingAccount = false
         show(opened)
-        if (replaced != null) log(Diagnostics.Category.App, "removed an account whose server was set up again")
+        // Changes that couldn't be counted are said too. Without a
+        // replacement, a notice from an earlier sign-in stays until it's
+        // dismissed, shown only on its own account.
+        if (replaced != null && removedChanges != 0) replacedAccountNotice = ReplacedAccountNotice(account.id, removedChanges)
+        if (replaced != null) {
+            log(Diagnostics.Category.App, "removed an account whose server was set up again, with ${removedChanges ?: "an unknown number of"} unsent changes")
+        }
+    }
+
+    /** How many changes account hasn't sent, or null when they couldn't be counted. */
+    private suspend fun unsentChanges(account: Account): Int? = try {
+        val open = session?.takeIf { it.account.id == account.id }
+        if (open != null) {
+            syncs.stop()
+            open.player.stop()
+            open.store.read(::pendingCount)
+        } else {
+            val catalog = accounts.data(account.id).catalog
+            if (!catalog.exists()) {
+                0
+            } else {
+                val store = CatalogStore(catalog.path)
+                try {
+                    store.read(::pendingCount)
+                } finally {
+                    store.close()
+                }
+            }
+        }
+    } catch (error: CancellationException) {
+        throw error
+    } catch (error: Exception) {
+        log(Diagnostics.Category.App, "couldn't count a replaced account's unsent changes: ${describe(error)}")
+        null
+    }
+
+    /**
+     * Said after signing in to a server set up again from scratch, when the
+     * account it replaced had changes it never sent.
+     */
+    var replacedAccountNotice: ReplacedAccountNotice? by mutableStateOf(null)
+        private set
+
+    fun dismissReplacedAccountNotice() {
+        replacedAccountNotice = null
     }
 
     /** The account a debug build's launch names, when there's none yet. */
@@ -1092,3 +1144,14 @@ class AppModel(private val context: Context) {
         val json = Json { ignoreUnknownKeys = true }
     }
 }
+
+/**
+ * An account removed at sign-in because its server was set up again from
+ * scratch, and how many of its changes were never sent.
+ */
+data class ReplacedAccountNotice(
+    /** The new account, which the notice shows on. */
+    val accountId: String,
+    /** Null when the replaced account's journal couldn't be read. */
+    val removedChanges: Int?,
+)
