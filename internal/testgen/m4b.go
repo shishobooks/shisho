@@ -144,11 +144,15 @@ func GenerateM4B(t TB, dir, filename string, opts M4BOptions) string {
 		}
 	}
 
-	// Output settings for M4B (AAC audio in MP4 container)
-	args = append(args,
-		"-c:a", "aac",
-		"-b:a", "64k",
-	)
+	// Output settings for M4B (AAC audio in MP4 container, or ALAC)
+	if opts.ALAC {
+		args = append(args, "-c:a", "alac")
+	} else {
+		args = append(args,
+			"-c:a", "aac",
+			"-b:a", "64k",
+		)
+	}
 
 	// Faststart moves moov ahead of mdat. This is the layout that exposes the
 	// chunk-offset rewrite bug: growing moov shifts mdat, so stco/co64 offsets

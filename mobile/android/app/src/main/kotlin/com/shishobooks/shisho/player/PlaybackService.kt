@@ -10,6 +10,7 @@ import android.content.pm.ServiceInfo
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.service.media.MediaBrowserService
 import android.view.KeyEvent
 import androidx.annotation.OptIn
 import androidx.core.app.NotificationCompat
@@ -31,6 +32,7 @@ import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
+import com.shishobooks.shisho.BuildConfig
 import com.shishobooks.shisho.MainActivity
 import com.shishobooks.shisho.R
 import com.shishobooks.shisho.ShishoApp
@@ -112,6 +114,20 @@ class PlaybackService : MediaLibraryService() {
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? = session
 
     /**
+     * A car that browses the older way, as Android Auto does, goes without
+     * Media3 saying so. Android unbinds the service once the last such car
+     * has gone, and the lists those cars showed stop being followed. While
+     * another such car stays, the lists of one that left stay followed too.
+     * True asks Android to unbind again after the next car comes and goes:
+     * with false, it never calls this again while the service lives.
+     */
+    override fun onUnbind(intent: Intent?): Boolean {
+        if (intent?.action != MediaBrowserService.SERVICE_INTERFACE) return super.onUnbind(intent)
+        car.subscriptions.disconnected { it.controllerVersion == MediaSession.ControllerInfo.LEGACY_CONTROLLER_VERSION }
+        return true
+    }
+
+    /**
      * Resuming found nothing to play. A media button may have started the
      * service, which Android ends the app for unless it shows a
      * notification in time, and Media3 shows none for an empty player, so
@@ -167,7 +183,8 @@ class PlaybackService : MediaLibraryService() {
             val system = isSystemApp(controller.packageName)
             val result = MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller)
             when {
-                own || (system && controller.isPackageNameVerified) -> result
+                // A debug build lets in test apps, such as Google's media controller test.
+                own || (system && controller.isPackageNameVerified) || BuildConfig.DEBUG -> result
                     .setAvailableSessionCommands(MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon().add(PREVIOUS_CHAPTER).add(NEXT_CHAPTER).build())
                     .setAvailablePlayerCommands(ChapterPlayer.COMMANDS)
                 // Before Android 13 a car's controls connect apart from its
@@ -243,17 +260,17 @@ class PlaybackService : MediaLibraryService() {
         override fun onSubscribe(
             session: MediaLibrarySession, browser: MediaSession.ControllerInfo, parentId: String, params: LibraryParams?,
         ): ListenableFuture<LibraryResult<Void>> {
-            car.subscribe(parentId, browser)
+            car.subscriptions.subscribe(parentId, browser)
             return Futures.immediateFuture(LibraryResult.ofVoid())
         }
 
         override fun onUnsubscribe(session: MediaLibrarySession, browser: MediaSession.ControllerInfo, parentId: String): ListenableFuture<LibraryResult<Void>> {
-            car.unsubscribe(parentId, browser)
+            car.subscriptions.unsubscribe(parentId, browser)
             return Futures.immediateFuture(LibraryResult.ofVoid())
         }
 
         override fun onDisconnected(session: MediaSession, controller: MediaSession.ControllerInfo) {
-            car.disconnected(controller)
+            car.subscriptions.disconnected { it == controller }
         }
 
         override fun onGetItem(

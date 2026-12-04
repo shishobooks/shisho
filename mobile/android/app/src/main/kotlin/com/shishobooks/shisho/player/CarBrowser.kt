@@ -8,22 +8,22 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaConstants
+import androidx.media3.session.MediaSession
 import com.shishobooks.shisho.AccountSession
 import com.shishobooks.shisho.AppModel
 import com.shishobooks.shisho.R
 import com.shishobooks.shisho.core.CarAudiobook
 import com.shishobooks.shisho.core.CarCatalog
 import com.shishobooks.shisho.core.CarRow
+import com.shishobooks.shisho.core.CarSubscriptions
 import com.shishobooks.shisho.core.Db
 import com.shishobooks.shisho.core.LibrarySummary
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
@@ -83,19 +83,7 @@ class CarBrowser(private val context: Context, private val model: AppModel) {
     }
 
     /** The lists cars show, and the cars showing each, which are the ones followed. */
-    private val subscribed = MutableStateFlow<Map<String, Set<Any>>>(emptyMap())
-
-    fun subscribe(parentId: String, car: Any) = subscribed.update { it + (parentId to it[parentId].orEmpty() + car) }
-
-    fun unsubscribe(parentId: String, car: Any) = subscribed.update { lists ->
-        val left = lists[parentId].orEmpty() - car
-        if (left.isNotEmpty()) lists + (parentId to left) else lists - parentId
-    }
-
-    /** A car went, as when the phone is unplugged from it, which Media3 doesn't unsubscribe it for. */
-    fun disconnected(car: Any) = subscribed.update { lists ->
-        lists.mapValues { it.value - car }.filterValues { it.isNotEmpty() }
-    }
+    val subscriptions = CarSubscriptions<MediaSession.ControllerInfo>()
 
     /** The File a spoken title names, as "play Hyperion" by voice, or null for none. */
     suspend fun spoken(query: String): Long? {
@@ -136,9 +124,9 @@ class CarBrowser(private val context: Context, private val model: AppModel) {
     fun watch(scope: CoroutineScope, changed: (parentId: String) -> Unit) {
         scope.launch {
             model.sessions.collectLatest { session ->
-                (listOf(ROOT) + subscribed.value.keys).distinct().forEach(changed)
+                (listOf(ROOT) + subscriptions.lists.value).distinct().forEach(changed)
                 if (session == null) return@collectLatest
-                subscribed.map { it.keys }.distinctUntilChanged().collectLatest { lists ->
+                subscriptions.lists.collectLatest { lists ->
                     val followed = lists.filter { it != ROOT }.map { parentId ->
                         session.store.observe { rows(it, parentId, session) }.distinctUntilChanged().drop(1).map { parentId }
                     }

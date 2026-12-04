@@ -174,6 +174,7 @@ fun SkipIcon(forward: Boolean, seconds: Double, size: Dp) {
 private fun problemText(problem: PlayerProblem): String = when (problem) {
     is PlayerProblem.NeedsConnection -> text(if (problem.connection == Connection.Offline) R.string.audiobook_offline else R.string.audiobook_unreachable)
     PlayerProblem.CouldNotPlay -> text(R.string.audiobook_failed)
+    PlayerProblem.UnsupportedAudio -> text(R.string.audiobook_unsupported)
 }
 
 /** The tint of what's playing, from its cover, for the mini player and Now Playing. */

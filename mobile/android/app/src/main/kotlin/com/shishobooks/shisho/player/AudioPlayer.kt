@@ -7,10 +7,12 @@ import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.net.toUri
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.FileDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
@@ -52,6 +54,7 @@ import com.shishobooks.shisho.core.serverPlace
 import kotlin.math.abs
 import kotlin.math.floor
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -71,6 +74,9 @@ sealed interface PlayerProblem {
 
     /** The stream failed; playing again tries it again. */
     data object CouldNotPlay : PlayerProblem
+
+    /** The File's audio is in a format no decoder in the app handles. */
+    data object UnsupportedAudio : PlayerProblem
 }
 
 /** What the player needs of the account's Downloads. */
@@ -296,6 +302,17 @@ class AudioPlayer(
             }
         }
 
+        // ExoPlayer plays audio it has no decoder for as silence, with the
+        // place moving on, so that's said instead. A decoder that rates the
+        // audio beyond what it declares still gets to try, as ExoPlayer
+        // picks it anyway, and a failure there is a playback error.
+        override fun onTracksChanged(tracks: Tracks) {
+            val decodable = tracks.isTypeSupported(C.TRACK_TYPE_AUDIO, /* allowExceedsCapabilities = */ true)
+            if (!loaded || !owns || !tracks.containsType(C.TRACK_TYPE_AUDIO) || decodable) return
+            val format = tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_AUDIO }?.getTrackFormat(0)
+            stopPlaying(PlayerProblem.UnsupportedAudio, "no decoder for ${format?.sampleMimeType ?: "its audio"}")
+        }
+
         override fun onPlayerError(error: PlaybackException) {
             if (!loaded || !owns) return
             val described = "${error.errorCodeName}: ${error.message}"
@@ -326,7 +343,10 @@ class AudioPlayer(
         // Claimed now, so a File opened while the sitting is recovered, as a
         // car's pick, takes the place of the last launch's.
         val attempt = ++opening
-        restoring = scope.launch {
+        // The first write, so a sitting begun meanwhile, as when a car plays
+        // a File right away, is saved after it and never cleared by it.
+        val recovered = CompletableDeferred<Unit>()
+        write("recover the last sitting") {
             try {
                 val left = store.read(::openSitting)
                 if (left != null) {
@@ -334,11 +354,12 @@ class AudioPlayer(
                     store.saveSitting(null, finished)
                     if (finished != null) log("file ${left.fileId}: sitting from an earlier launch recorded, ${finished.duration} s")
                 }
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                log("couldn't recover the last sitting: ${describe(error)}")
+            } finally {
+                recovered.complete(Unit)
             }
+        }
+        restoring = scope.launch {
+            recovered.await()
             settings.long(lastFileKey)?.let { load(it, autoplay = false, attempt) }
         }
     }
@@ -526,11 +547,13 @@ class AudioPlayer(
     }
 
     /** Shows that the stream failed. Playing again loads it again from where it was. */
-    private fun couldNotPlay(failure: String) {
+    private fun couldNotPlay(failure: String) = stopPlaying(PlayerProblem.CouldNotPlay, failure)
+
+    private fun stopPlaying(why: PlayerProblem, failure: String) {
         if (owns) exo.pause()
         isPlaying = false
         isBuffering = false
-        problem = PlayerProblem.CouldNotPlay
+        problem = why
         log("file ${file?.fileId ?: 0}: couldn't play: $failure")
         stopSitting(nowSeconds())
         updateNowPlaying()

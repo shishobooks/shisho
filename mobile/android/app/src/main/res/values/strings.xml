@@ -435,6 +435,7 @@
     <string name="go_there">Go There</string>
     <string name="stay_here">Stay Here</string>
     <string name="left_in_book">%1$s left in the book at %2$s</string>
+    <string name="audiobook_unsupported">This audiobook\'s audio is in a format this app can\'t play.</string>
     <string name="book_remaining">Book remaining %1$s</string>
     <string name="position_in_chapter">Position in chapter</string>
     <string name="position_in_book">Position in book</string>

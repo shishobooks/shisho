@@ -93,6 +93,8 @@ type M4BOptions struct {
 	// box before mdat. This mirrors the layout Audible/Apple Books exports use
 	// and is required to exercise the chunk-offset rewrite path in mp4.Write.
 	Faststart bool
+	// ALAC encodes the audio as Apple Lossless rather than AAC.
+	ALAC bool
 }
 
 // MOBIOptions configures a generated MOBI file; see mobigen.Options.
