@@ -8,8 +8,9 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 
 /**
- * A feed page rebuilds only the part of the reading layer it names, and
- * leaves exactly what rebuilding everything would.
+ * A feed page, and a change recorded here, rebuilds only the part of the
+ * reading layer it names, and leaves exactly what rebuilding everything
+ * would.
  */
 class ReadingLayerScopeTest {
     private val now = 1_800_000_000.0
@@ -77,6 +78,16 @@ class ReadingLayerScopeTest {
         assertEquals(layer(), partial, "after $step")
     }
 
+    /** Records change and checks the layer against rebuilding everything. */
+    private suspend fun CatalogStore.recordWhole(change: ReadingChange, at: Double = now): Long? {
+        val made = record(change, at)
+        assertWhole("recording $change")
+        return made
+    }
+
+    private suspend fun CatalogStore.localPass(book: Long): Long =
+        assertNotNull(read { db -> db.first("SELECT id FROM read_throughs WHERE book_id = ? AND id < 0", book) { it.long(0) } })
+
     private suspend fun CatalogStore.acceptAll() {
         val rows = pendingJournal("", 500)
         applyJournalResults(rows.map { JournalResult(id = it.eventId, result = JournalResultKind.Accepted, reason = "") }, rows, "")
@@ -101,6 +112,49 @@ class ReadingLayerScopeTest {
         assertEquals(listOf(1.0, 1.0), store.read { db -> db.query("SELECT added_at FROM list_books WHERE list_id = 41") { it.double(0) } })
         assertEquals(1, store.read { standing(it, 6) }.rating, "a Book the page doesn't name")
         assertEquals("abandoned", store.read { db -> db.first("SELECT outcome FROM read_throughs WHERE id = 70") { it.string(0) } })
+    }
+
+    @Test
+    fun aRecordedChangeRebuildsOnlyWhatItTouches() = runTest {
+        val store = store()
+        store.write { db ->
+            db.execute("UPDATE lists SET name = 'Stale' WHERE id = 41")
+            db.execute("UPDATE user_books SET rating = 1 WHERE book_id = 6")
+            db.execute("UPDATE read_throughs SET outcome = 'abandoned' WHERE id = 70")
+        }
+        store.record(ReadingChange.Rating(7, 10), now)
+        store.record(ReadingChange.RenameList(40, "Best"), now)
+
+        assertEquals(10, store.read { standing(it, 7) }.rating)
+        assertEquals("Best", store.read { list(it, 40) }?.name)
+        assertEquals("Stale", store.read { list(it, 41) }?.name, "a List the changes don't name")
+        assertEquals(1, store.read { standing(it, 6) }.rating, "a Book the changes don't name")
+        assertEquals("abandoned", store.read { db -> db.first("SELECT outcome FROM read_throughs WHERE id = 70") { it.string(0) } })
+    }
+
+    @Test
+    fun aRefusedChangeLeavesWhatRebuildingEverythingWould() = runTest {
+        val store = store()
+        store.record(ReadingChange.MoveToRead(1, 3), now)
+        store.record(ReadingChange.Start(2), now)
+        store.record(ReadingChange.Rating(7, 10), now)
+        store.record(ReadingChange.AddToList(41, 8), now)
+        val refusedList = ReadingChange.CreateList("Refused", null, ordered = true)
+        val made = assertNotNull(store.record(refusedList, now))
+        store.record(ReadingChange.AddToList(made, 3, madeAs = refusedList.localId), now)
+        store.record(ReadingChange.DeleteReadThrough(70), now)
+        store.assertWhole("the changes")
+        val rows = store.pendingJournal("", 500)
+        val refused = setOf("to_read_move", "read_through_start", "list_add", "list_create", "read_through_delete")
+        store.applyJournalResults(
+            rows.map { JournalResult(id = it.eventId, result = if (it.type in refused) JournalResultKind.Refused else JournalResultKind.Accepted, reason = "") },
+            rows, "",
+        )
+        store.assertWhole("the refusals")
+        assertEquals(
+            listOf(1L, 2L, 3L),
+            store.read { db -> db.longs("SELECT book_id FROM user_books WHERE to_read_position IS NOT NULL ORDER BY to_read_position") },
+        )
     }
 
     @Test
@@ -173,54 +227,66 @@ class ReadingLayerScopeTest {
         store.assertWhole("the first page")
 
         // Changes the server took in, waiting for the feed to bring them back.
-        store.record(ReadingChange.Rating(7, 10), now)
-        store.record(ReadingChange.AddToRead(8), now)
-        store.record(ReadingChange.Start(9), now)
+        store.recordWhole(ReadingChange.Rating(7, 10), now)
+        store.recordWhole(ReadingChange.AddToRead(8), now)
+        store.recordWhole(ReadingChange.Start(9), now)
         val trip = ReadingChange.CreateList("Trip", null, ordered = true)
-        val tripId = assertNotNull(store.record(trip, now))
-        store.record(ReadingChange.AddToList(tripId, 1), now)
-        store.record(ReadingChange.AddToList(tripId, 2), now)
-        store.record(ReadingChange.Finish(13), now)
+        val tripId = assertNotNull(store.recordWhole(trip, now))
+        store.recordWhole(ReadingChange.AddToList(tripId, 1), now)
+        store.recordWhole(ReadingChange.AddToList(tripId, 2), now)
+        store.recordWhole(ReadingChange.Finish(13), now)
         // Taken in, though the feed never brings them back.
-        store.record(ReadingChange.Rating(3, 6), now)
-        store.record(ReadingChange.RenameList(40, "Taken in"), now)
+        store.recordWhole(ReadingChange.Rating(3, 6), now)
+        store.recordWhole(ReadingChange.RenameList(40, "Taken in"), now)
         val began = nowSeconds()
         store.acceptAll()
 
         // Changes not sent yet, of every kind.
-        store.record(ReadingChange.MoveToRead(8, null), now)
-        store.record(ReadingChange.MoveToRead(1, 3), now)
-        store.record(ReadingChange.RemoveFromToRead(3), now)
-        store.record(ReadingChange.Finish(5), now)
-        store.record(ReadingChange.Pause(9), now)
-        store.record(ReadingChange.MarkReference(6), now)
-        store.record(ReadingChange.RemoveReference(6), now + 1)
-        store.record(ReadingChange.MarkReference(14), now)
-        store.record(ReadingChange.Rating(1, null), now)
-        store.record(ReadingChange.Abandon(9), now + 2)
-        store.record(ReadingChange.DeleteReadThrough(70), now)
-        store.record(ReadingChange.RenameList(40, "Renamed"), now)
-        store.record(ReadingChange.AddToList(40, 7), now)
-        store.record(ReadingChange.RemoveFromList(40, 2), now)
-        store.record(ReadingChange.MoveInList(40, 4, null), now)
-        store.record(ReadingChange.AddToList(41, 8), now)
-        store.record(ReadingChange.DeleteList(41), now)
-        store.record(ReadingChange.MoveInList(tripId, 2, null, madeAs = trip.localId), now)
+        store.recordWhole(ReadingChange.MoveToRead(8, null), now)
+        store.recordWhole(ReadingChange.MoveToRead(1, 3), now)
+        store.recordWhole(ReadingChange.RemoveFromToRead(3), now)
+        store.recordWhole(ReadingChange.Finish(5), now)
+        store.recordWhole(ReadingChange.Pause(9), now)
+        store.recordWhole(ReadingChange.Resume(9), now)
+        store.recordWhole(ReadingChange.Pause(9), now)
+        store.recordWhole(ReadingChange.MarkReference(6), now)
+        store.recordWhole(ReadingChange.RemoveReference(6), now + 1)
+        store.recordWhole(ReadingChange.MarkReference(14), now)
+        store.recordWhole(ReadingChange.Rating(1, null), now)
+        store.recordWhole(ReadingChange.Abandon(9), now + 2)
+        store.recordWhole(ReadingChange.DeleteReadThrough(70), now)
+        store.recordWhole(ReadingChange.RenameList(40, "Renamed"), now)
+        store.recordWhole(ReadingChange.AddToList(40, 7), now)
+        store.recordWhole(ReadingChange.RemoveFromList(40, 2), now)
+        store.recordWhole(ReadingChange.MoveInList(40, 4, null), now)
+        store.recordWhole(ReadingChange.AddToList(41, 8), now)
+        store.recordWhole(ReadingChange.DeleteList(41), now)
+        store.recordWhole(ReadingChange.MoveInList(tripId, 2, null, madeAs = trip.localId), now)
         val offline = ReadingChange.CreateList("Offline", "Made here", ordered = false)
-        val offlineId = assertNotNull(store.record(offline, now))
-        store.record(ReadingChange.AddToList(offlineId, 3, madeAs = offline.localId), now)
-        store.record(ReadingChange.AddToRead(11), now)
-        store.record(ReadingChange.DeleteReadThrough(72), now)
+        val offlineId = assertNotNull(store.recordWhole(offline, now))
+        store.recordWhole(ReadingChange.AddToList(offlineId, 3, madeAs = offline.localId), now)
+        store.recordWhole(ReadingChange.AddToRead(11), now)
+        store.recordWhole(ReadingChange.DeleteReadThrough(72), now)
+        // A start not sent yet, deleted with its pass, puts Book 2 back on To
+        // Read; another taken back with Mark as not started.
+        store.recordWhole(ReadingChange.Start(2), now)
+        store.recordWhole(ReadingChange.DeleteReadThrough(store.localPass(2)), now)
+        store.recordWhole(ReadingChange.Start(12), now)
+        store.recordWhole(ReadingChange.NotStarted(12), now)
+        store.recordWhole(ReadingChange.ClearPosition(40), now)
         // A List the server made from its create, whose answer never came.
         val unanswered = ReadingChange.CreateList("Unanswered", null, ordered = true)
-        val unansweredId = assertNotNull(store.record(unanswered, now))
-        store.record(ReadingChange.AddToList(unansweredId, 5, madeAs = unanswered.localId), now)
+        val unansweredId = assertNotNull(store.recordWhole(unanswered, now))
+        store.recordWhole(ReadingChange.AddToList(unansweredId, 5, madeAs = unanswered.localId), now)
         // Places that start a pass, and finish one.
         val (sitting, _) = ListeningRules.play(null, 100, now, 0.0)
         store.recordPosition(100, 12.0, 0.02, now + 12, false, sitting)
         val (again, _) = ListeningRules.play(null, 110, now, 0.0)
         store.recordPosition(110, 12.0, 0.02, now + 12, false, again)
         store.recordPosition(110, 590.0, 0.98, now + 30, true, again)
+        store.assertWhole("the places")
+        // The listen's pass, deleted: the delete waits for its id.
+        store.recordWhole(ReadingChange.DeleteReadThrough(store.localPass(11)), now + 40)
         store.assertWhole("the changes")
 
         // The server takes a Book off To Read, moving its neighbors up, and

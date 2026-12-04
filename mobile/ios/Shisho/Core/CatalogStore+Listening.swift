@@ -445,9 +445,10 @@ extension CatalogStore {
     }
 
     /// Queues an event, in the caller's transaction, and lays a change to
-    /// the reading record over what screens show: a place or a session only
-    /// its Book's, since those come many times a minute while reading.
-    /// It returns the event's place in the journal.
+    /// the reading record over what screens show, rebuilding only what it
+    /// touches (LayerScope): places and sessions come many times a minute
+    /// while reading, and a whole rebuild of a large library takes a
+    /// noticeable moment. It returns the event's place in the journal.
     @discardableResult
     static func append(_ db: Database, type: Shishoapp.JournalEventType, at: Date, payload: Data, fileID: Int?,
                        coalesceKey: String?, bookmarkID: String? = nil, bookID: Int? = nil) throws -> Int {
@@ -458,10 +459,15 @@ extension CatalogStore {
                              bookmarkID, book])
         let seq = Int(db.lastInsertedRowID)
         guard layerTypes.contains(type.rawValue) else { return seq }
-        if type == .readingPosition || type == .readingSession {
-            if let book { try rebuildLayer(db, scope: LayerScope(books: [book])) }
-        } else {
+        guard let event = layerEvent(seq: seq, type: type.rawValue, at: at.timeIntervalSince1970, payload: payload) else {
             try rebuildLayer(db)
+            return seq
+        }
+        var scope = LayerScope()
+        scope.add(event.change, book: book)
+        // A place in a File not in the catalog does nothing.
+        if !scope.isEmpty {
+            try rebuildLayer(db, scope: scope)
         }
         return seq
     }
@@ -510,9 +516,11 @@ extension CatalogStore {
         let rows = Dictionary(sent.map { ($0.eventID, $0) }, uniquingKeysWith: { first, _ in first })
         let types = rows.mapValues(\.type)
         try pool.write { db in
-            // Books whose event a later one replaced while it was sent: the
-            // one taken in joins what's laid over the record.
-            var replaced = Set<Int>()
+            // Books whose event a later one replaced while it was sent, as
+            // the one taken in joins what's laid over the record, and what
+            // refused changes touched, as they fall away from it.
+            var scope = LayerScope()
+            var whole = false
             for result in results {
                 guard let row = rows[result.id] else { continue }
                 switch result.result {
@@ -524,7 +532,7 @@ extension CatalogStore {
                     try db.execute(sql: "UPDATE chosen_page_flows SET accepted = TRUE WHERE event_id = ?", arguments: [result.id])
                     try db.execute(sql: "DELETE FROM journal WHERE event_id = ?", arguments: [result.id])
                     if db.changesCount == 0, CatalogStore.layerTypes.contains(row.type), let book = row.bookID {
-                        replaced.insert(book)
+                        scope.books.insert(book)
                     }
                 case .refused:
                     try CatalogStore.undoRefusedBookmarkChange(eventID: result.id, in: db)
@@ -533,16 +541,23 @@ extension CatalogStore {
                     try db.execute(sql: "DELETE FROM journal WHERE event_id = ?", arguments: [result.id])
                     try db.execute(sql: "INSERT INTO journal_notes (at, event_type, reason) VALUES (?, ?, ?)",
                                    arguments: [Date().timeIntervalSince1970, types[result.id] ?? "", result.reason])
+                    if CatalogStore.layerTypes.contains(row.type) {
+                        if let event = CatalogStore.layerEvent(seq: row.seq, type: row.type, at: row.at.timeIntervalSince1970,
+                                                               payload: row.payload) {
+                            scope.add(event.change, book: row.bookID)
+                        } else {
+                            whole = true
+                        }
+                    }
                 case .notUnderstood, .unknown:
                     try db.execute(sql: "UPDATE journal SET held_for = ?, held_reason = ? WHERE event_id = ?",
                                    arguments: [capabilities, result.reason, result.id])
                 }
             }
-            // A refused change falls away from what screens show.
-            if results.contains(where: { $0.result == .refused && CatalogStore.layerTypes.contains(types[$0.id] ?? "") }) {
+            if whole {
                 try CatalogStore.rebuildLayer(db)
-            } else if !replaced.isEmpty {
-                try CatalogStore.rebuildLayer(db, scope: LayerScope(books: replaced))
+            } else if !scope.isEmpty {
+                try CatalogStore.rebuildLayer(db, scope: scope)
             }
         }
     }

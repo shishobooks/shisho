@@ -157,7 +157,7 @@ internal fun record(db: Db, change: ReadingChange, at: Double, zone: ZoneId = Zo
                         "DELETE FROM journal WHERE seq >= ? AND seq < ? AND book_id = ? AND type IN ($later) AND held_for IS NULL AND sent_at IS NULL",
                         -id, next, bookId,
                     )
-                    rebuildLayer(db)
+                    rebuildLayer(db, LayerScope(books = mutableSetOf(bookId)))
                     return null
                 }
                 // Otherwise the server has, or may have, what made it, or
@@ -263,7 +263,8 @@ private fun listRef(db: Db, id: Long, madeAs: String?): JournalListRef {
  * Part of the layer to rebuild: some Books' records and Read-throughs,
  * Read-throughs by id (one whose Book is gone names none), and Lists by id
  * or by the local id one made here has until the feed brings it. A feed page
- * fills one with what its entries name, so it rebuilds only that.
+ * fills one with what its entries name, and a change recorded here with what
+ * it names, so each rebuilds only that.
  */
 internal class LayerScope(
     val books: MutableSet<Long> = mutableSetOf(),
@@ -413,7 +414,8 @@ private fun syncedRecord(db: Db, part: LayerPart?): ReadingRecord {
         FROM synced_read_throughs${part?.readThroughFilter ?: ""}
         """,
     ) { readThrough(it).let { rt -> record.readThroughs[rt.id] = rt } }
-    if (part != null && part.lists.isEmpty()) return record
+    // A List made here has no id until its create is laid over.
+    if (part != null && part.lists.isEmpty() && part.localLists.isEmpty()) return record
     val onlyLists = part?.let { " WHERE id IN (${idList(it.lists)})" } ?: ""
     val listBooks = listBooks(db, "synced_list_books", part?.lists)
     db.query(
@@ -631,7 +633,7 @@ private fun write(db: Db, record: ReadingRecord, part: LayerPart?) {
     }
 
     // Lists.
-    if (part != null && part.lists.isEmpty()) return
+    if (part != null && part.lists.isEmpty() && part.localLists.isEmpty()) return
     val haveBooks = listBooks(db, "list_books", part?.lists)
     val haveLists = db.query(
         "SELECT id, local_id, name, description, is_ordered, default_sort, owner_id, owner_name, permission, shares, pending FROM lists" +

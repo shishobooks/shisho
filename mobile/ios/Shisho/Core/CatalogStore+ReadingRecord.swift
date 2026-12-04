@@ -39,7 +39,8 @@ enum ReadingChange: Equatable, Sendable {
 /// Part of the layer to rebuild: some Books' records and Read-throughs,
 /// Read-throughs by id (one whose Book is gone names none), and Lists by id
 /// or by the local id one made here has until the feed brings it. A feed
-/// page fills one with what its entries name, so it rebuilds only that.
+/// page fills one with what its entries name, and a change recorded here
+/// with what it names, so each rebuilds only that.
 struct LayerScope: Equatable, Sendable {
     var books = Set<Int>()
     var readThroughs = Set<Int>()
@@ -383,7 +384,7 @@ extension CatalogStore {
                         DELETE FROM journal WHERE seq >= ? AND seq < ? AND book_id = ? AND type IN (\(later)) AND held_for IS NULL
                             AND sent_at IS NULL
                         """, arguments: [-id, next, bookID])
-                    try rebuildLayer(db)
+                    try rebuildLayer(db, scope: LayerScope(books: [bookID]))
                     return nil
                 }
                 // Otherwise the server has, or may have, what made it, or
@@ -588,7 +589,8 @@ extension CatalogStore {
             let rt = readThrough(row)
             record.readThroughs[rt.id] = rt
         }
-        if let part, part.lists.isEmpty { return record }
+        // A List made here has no id until its create is laid over.
+        if let part, part.lists.isEmpty, part.localLists.isEmpty { return record }
         let listBooks = try listBooks(db, table: "synced_list_books", lists: part?.lists)
         for row in try Row.fetchAll(db, sql: """
             SELECT id, local_id, name, description, is_ordered, default_sort, owner_id, owner_name, permission, shares,
@@ -824,7 +826,7 @@ extension CatalogStore {
         }
 
         // Lists.
-        if let part, part.lists.isEmpty { return }
+        if let part, part.lists.isEmpty, part.localLists.isEmpty { return }
         var haveLists: [Int: ReadingRecord.List] = [:]
         let haveBooks = try listBooks(db, table: "list_books", lists: part?.lists)
         for row in try Row.fetchAll(db, sql: """

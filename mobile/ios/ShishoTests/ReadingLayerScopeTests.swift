@@ -3,8 +3,9 @@ import ShishoAPI
 import XCTest
 @testable import Shisho
 
-/// A feed page rebuilds only the part of the reading layer it names, and
-/// leaves exactly what rebuilding everything would.
+/// A feed page, and a change recorded here, rebuilds only the part of the
+/// reading layer it names, and leaves exactly what rebuilding everything
+/// would.
 final class ReadingLayerScopeTests: XCTestCase {
     private var store: CatalogStore!
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
@@ -92,6 +93,18 @@ final class ReadingLayerScopeTests: XCTestCase {
         XCTAssertEqual(try layer(), partial, "after \(step)", line: line)
     }
 
+    /// Records change and checks the layer against rebuilding everything.
+    @discardableResult
+    private func record(_ change: ReadingChange, at date: Date? = nil, line: UInt = #line) throws -> Int? {
+        let made = try store.record(change, at: date ?? now)
+        try assertWhole("recording \(change)", line: line)
+        return made
+    }
+
+    private func localPass(_ book: Int) throws -> Int {
+        try XCTUnwrap(store.pool.read { try Int.fetchOne($0, sql: "SELECT id FROM read_throughs WHERE book_id = ? AND id < 0", arguments: [book]) })
+    }
+
     private func acceptAll() throws {
         let rows = try store.pendingJournal(capabilities: "", limit: 500)
         try store.applyJournalResults(rows.map { Shishoapp.JournalResult(id: $0.eventID, result: .accepted, reason: "") },
@@ -120,6 +133,41 @@ final class ReadingLayerScopeTests: XCTestCase {
         XCTAssertEqual(try store.pool.read { try Double.fetchAll($0, sql: "SELECT added_at FROM list_books WHERE list_id = 41") }, [1, 1])
         XCTAssertEqual(try store.pool.read { try CatalogStore.standing($0, bookID: 6) }.rating, 1, "a Book the page doesn't name")
         XCTAssertEqual(try store.pool.read { try String.fetchOne($0, sql: "SELECT outcome FROM read_throughs WHERE id = 70") }, "abandoned")
+    }
+
+    func testARecordedChangeRebuildsOnlyWhatItTouches() throws {
+        try store.pool.write { db in
+            try db.execute(sql: "UPDATE lists SET name = 'Stale' WHERE id = 41")
+            try db.execute(sql: "UPDATE user_books SET rating = 1 WHERE book_id = 6")
+            try db.execute(sql: "UPDATE read_throughs SET outcome = 'abandoned' WHERE id = 70")
+        }
+        try store.record(.rating(book: 7, units: 10), at: now)
+        try store.record(.renameList(id: 40, name: "Best"), at: now)
+
+        XCTAssertEqual(try store.pool.read { try CatalogStore.standing($0, bookID: 7) }.rating, 10)
+        XCTAssertEqual(try store.pool.read { try CatalogStore.list($0, id: 40) }?.name, "Best")
+        XCTAssertEqual(try store.pool.read { try CatalogStore.list($0, id: 41) }?.name, "Stale", "a List the changes don't name")
+        XCTAssertEqual(try store.pool.read { try CatalogStore.standing($0, bookID: 6) }.rating, 1, "a Book the changes don't name")
+        XCTAssertEqual(try store.pool.read { try String.fetchOne($0, sql: "SELECT outcome FROM read_throughs WHERE id = 70") }, "abandoned")
+    }
+
+    func testARefusedChangeLeavesWhatRebuildingEverythingWould() throws {
+        try store.record(.moveToRead(book: 1, after: 3), at: now)
+        try store.record(.start(book: 2), at: now)
+        try store.record(.rating(book: 7, units: 10), at: now)
+        try store.record(.addToList(id: 41, book: 8), at: now)
+        let made = try XCTUnwrap(store.record(.createList(name: "Refused", description: nil, ordered: true), at: now))
+        try store.record(.addToList(id: made, book: 3), at: now)
+        try store.record(.deleteReadThrough(id: 70), at: now)
+        try assertWhole("the changes")
+        let rows = try store.pendingJournal(capabilities: "", limit: 500)
+        let refused: Set<String> = ["to_read_move", "read_through_start", "list_add", "list_create", "read_through_delete"]
+        try store.applyJournalResults(rows.map {
+            Shishoapp.JournalResult(id: $0.eventID, result: refused.contains($0.type) ? .refused : .accepted, reason: "")
+        }, sent: rows, capabilities: "")
+        try assertWhole("the refusals")
+        XCTAssertEqual(try store.pool.read { try Int.fetchAll($0, sql: "SELECT book_id FROM user_books WHERE to_read_position IS NOT NULL ORDER BY to_read_position") },
+                       [1, 2, 3])
     }
 
     func testADeleteGivenItsIDOnCatchingUpLeavesWhatRebuildingEverythingWould() throws {
@@ -191,53 +239,65 @@ final class ReadingLayerScopeTests: XCTestCase {
         try assertWhole("the first page")
 
         // Changes the server took in, waiting for the feed to bring them back.
-        try store.record(.rating(book: 7, units: 10), at: now)
-        try store.record(.addToRead(book: 8), at: now)
-        try store.record(.start(book: 9), at: now)
-        let trip = try XCTUnwrap(store.record(.createList(name: "Trip", description: nil, ordered: true), at: now))
+        try record(.rating(book: 7, units: 10), at: now)
+        try record(.addToRead(book: 8), at: now)
+        try record(.start(book: 9), at: now)
+        let trip = try XCTUnwrap(record(.createList(name: "Trip", description: nil, ordered: true), at: now))
         let tripLocalID = try localID(trip)
-        try store.record(.addToList(id: trip, book: 1), at: now)
-        try store.record(.addToList(id: trip, book: 2), at: now)
-        try store.record(.finish(book: 13), at: now)
+        try record(.addToList(id: trip, book: 1), at: now)
+        try record(.addToList(id: trip, book: 2), at: now)
+        try record(.finish(book: 13), at: now)
         // Taken in, though the feed never brings them back.
-        try store.record(.rating(book: 3, units: 6), at: now)
-        try store.record(.renameList(id: 40, name: "Taken in"), at: now)
+        try record(.rating(book: 3, units: 6), at: now)
+        try record(.renameList(id: 40, name: "Taken in"), at: now)
         let began = Date()
         try acceptAll()
 
         // Changes not sent yet, of every kind.
-        try store.record(.moveToRead(book: 8, after: nil), at: now)
-        try store.record(.moveToRead(book: 1, after: 3), at: now)
-        try store.record(.removeFromToRead(book: 3), at: now)
-        try store.record(.finish(book: 5), at: now)
-        try store.record(.pause(book: 9), at: now)
-        try store.record(.markReference(book: 6), at: now)
-        try store.record(.removeReference(book: 6), at: now.addingTimeInterval(1))
-        try store.record(.markReference(book: 14), at: now)
-        try store.record(.rating(book: 1, units: nil), at: now)
-        try store.record(.abandon(book: 9), at: now.addingTimeInterval(2))
-        try store.record(.deleteReadThrough(id: 70), at: now)
-        try store.record(.renameList(id: 40, name: "Renamed"), at: now)
-        try store.record(.addToList(id: 40, book: 7), at: now)
-        try store.record(.removeFromList(id: 40, book: 2), at: now)
-        try store.record(.moveInList(id: 40, book: 4, after: nil), at: now)
-        try store.record(.addToList(id: 41, book: 8), at: now)
-        try store.record(.deleteList(id: 41), at: now)
-        try store.record(.moveInList(id: trip, book: 2, after: nil), at: now)
-        let offline = try XCTUnwrap(store.record(.createList(name: "Offline", description: "Made here", ordered: false), at: now))
-        try store.record(.addToList(id: offline, book: 3), at: now)
-        try store.record(.addToRead(book: 11), at: now)
-        try store.record(.deleteReadThrough(id: 72), at: now)
+        try record(.moveToRead(book: 8, after: nil), at: now)
+        try record(.moveToRead(book: 1, after: 3), at: now)
+        try record(.removeFromToRead(book: 3), at: now)
+        try record(.finish(book: 5), at: now)
+        try record(.pause(book: 9), at: now)
+        try record(.resume(book: 9), at: now)
+        try record(.pause(book: 9), at: now)
+        try record(.markReference(book: 6), at: now)
+        try record(.removeReference(book: 6), at: now.addingTimeInterval(1))
+        try record(.markReference(book: 14), at: now)
+        try record(.rating(book: 1, units: nil), at: now)
+        try record(.abandon(book: 9), at: now.addingTimeInterval(2))
+        try record(.deleteReadThrough(id: 70), at: now)
+        try record(.renameList(id: 40, name: "Renamed"), at: now)
+        try record(.addToList(id: 40, book: 7), at: now)
+        try record(.removeFromList(id: 40, book: 2), at: now)
+        try record(.moveInList(id: 40, book: 4, after: nil), at: now)
+        try record(.addToList(id: 41, book: 8), at: now)
+        try record(.deleteList(id: 41), at: now)
+        try record(.moveInList(id: trip, book: 2, after: nil), at: now)
+        let offline = try XCTUnwrap(record(.createList(name: "Offline", description: "Made here", ordered: false), at: now))
+        try record(.addToList(id: offline, book: 3), at: now)
+        try record(.addToRead(book: 11), at: now)
+        try record(.deleteReadThrough(id: 72), at: now)
+        // A start not sent yet, deleted with its pass, puts Book 2 back on To
+        // Read; another taken back with Mark as not started.
+        try record(.start(book: 2), at: now)
+        try record(.deleteReadThrough(id: localPass(2)), at: now)
+        try record(.start(book: 12), at: now)
+        try record(.notStarted(book: 12), at: now)
+        try record(.clearPosition(file: 40), at: now)
         // A List the server made from its create, whose answer never came.
-        let unanswered = try XCTUnwrap(store.record(.createList(name: "Unanswered", description: nil, ordered: true), at: now))
+        let unanswered = try XCTUnwrap(record(.createList(name: "Unanswered", description: nil, ordered: true), at: now))
         let unansweredLocalID = try localID(unanswered)
-        try store.record(.addToList(id: unanswered, book: 5), at: now)
+        try record(.addToList(id: unanswered, book: 5), at: now)
         // Places that start a pass, and finish one.
         let (sitting, _) = ListeningRules.play(nil, fileID: 100, at: now, percentage: 0)
         try store.recordPosition(fileID: 100, seconds: 12, percentage: 0.02, at: now.addingTimeInterval(12), atEnd: false, sitting: sitting)
         let (again, _) = ListeningRules.play(nil, fileID: 110, at: now, percentage: 0)
         try store.recordPosition(fileID: 110, seconds: 12, percentage: 0.02, at: now.addingTimeInterval(12), atEnd: false, sitting: again)
         try store.recordPosition(fileID: 110, seconds: 590, percentage: 0.98, at: now.addingTimeInterval(30), atEnd: true, sitting: again)
+        try assertWhole("the places")
+        // The listen's pass, deleted: the delete waits for its id.
+        try record(.deleteReadThrough(id: localPass(11)), at: now.addingTimeInterval(40))
         try assertWhole("the changes")
 
         // The server takes a Book off To Read, moving its neighbors up, and

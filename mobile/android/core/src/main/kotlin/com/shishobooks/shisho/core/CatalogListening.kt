@@ -416,9 +416,10 @@ private fun appendSession(db: Db, session: FinishedSession) {
 
 /**
  * Queues an event, in the caller's transaction, and lays a change to the
- * reading record over what screens show: a place or a session only its
- * Book's, since those come many times a minute while reading. It returns the
- * event's place in the journal.
+ * reading record over what screens show, rebuilding only what it touches
+ * ([LayerScope]): places and sessions come many times a minute while reading,
+ * and a whole rebuild of a large library takes a noticeable moment. It
+ * returns the event's place in the journal.
  */
 internal fun append(
     db: Db, type: JournalEventType, at: Double, payload: String, fileId: Long?, coalesceKey: String?, bookId: Long? = null,
@@ -431,11 +432,14 @@ internal fun append(
     )
     val seq = db.first("SELECT last_insert_rowid()") { it.long(0) } ?: 0
     if (type.raw !in layerTypes) return seq
-    if (type == JournalEventType.ReadingPosition || type == JournalEventType.ReadingSession) {
-        if (book != null) rebuildLayer(db, LayerScope(books = mutableSetOf(book)))
-    } else {
+    val event = layerEvent(seq, type.raw, at, payload)
+    if (event == null) {
         rebuildLayer(db)
+        return seq
     }
+    val scope = LayerScope().apply { add(event.change, book) }
+    // A place in a File not in the catalog does nothing.
+    if (!scope.isEmpty()) rebuildLayer(db, scope)
     return seq
 }
 
@@ -476,10 +480,11 @@ suspend fun CatalogStore.pendingJournal(capabilities: String, limit: Int, now: D
 suspend fun CatalogStore.applyJournalResults(results: List<JournalResult>, sent: List<JournalRow>, capabilities: String, now: Double = nowSeconds()) =
     write { db ->
         val rows = sent.associateBy { it.eventId }
-        val types = rows.mapValues { it.value.type }
-        // Books whose event a later one replaced while it was sent: the one
-        // taken in joins what's laid over the record.
-        val replaced = mutableSetOf<Long>()
+        // Books whose event a later one replaced while it was sent, as the one
+        // taken in joins what's laid over the record, and what refused
+        // changes touched, as they fall away from it.
+        val scope = LayerScope()
+        var whole = false
         for (result in results) {
             val row = rows[result.id] ?: continue
             val type = row.type
@@ -491,7 +496,7 @@ suspend fun CatalogStore.applyJournalResults(results: List<JournalResult>, sent:
                     if (there) {
                         db.execute("DELETE FROM journal WHERE event_id = ?", result.id)
                     } else if (type in layerTypes) {
-                        row.bookId?.let { replaced += it }
+                        row.bookId?.let { scope.books += it }
                     }
                 }
                 JournalResultKind.Refused -> {
@@ -499,17 +504,20 @@ suspend fun CatalogStore.applyJournalResults(results: List<JournalResult>, sent:
                     db.execute("DELETE FROM pending_read_through_deletes WHERE event_id = ?", result.id)
                     db.execute("DELETE FROM journal WHERE event_id = ?", result.id)
                     db.execute("INSERT INTO journal_notes (at, event_type, reason) VALUES (?, ?, ?)", now, type, result.reason)
+                    if (type in layerTypes) {
+                        val event = layerEvent(row.seq, type, row.at, row.payload)
+                        if (event != null) scope.add(event.change, row.bookId) else whole = true
+                    }
                 }
                 else -> db.execute(
                     "UPDATE journal SET held_for = ?, held_reason = ? WHERE event_id = ?", capabilities, result.reason, result.id,
                 )
             }
         }
-        // A refused change falls away from what screens show.
-        if (results.any { it.result == JournalResultKind.Refused && types[it.id] in layerTypes }) {
+        if (whole) {
             rebuildLayer(db)
-        } else if (replaced.isNotEmpty()) {
-            rebuildLayer(db, LayerScope(books = replaced))
+        } else if (!scope.isEmpty()) {
+            rebuildLayer(db, scope)
         }
     }
 
