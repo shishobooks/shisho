@@ -106,9 +106,9 @@ enum UnsyncedReading {
 extension CatalogStore {
     /// Every snapshot of this device's Reading Sessions the stats may not
     /// count yet: those waiting in the journal, and those the server took in
-    /// that some copy may not count. A Read-through deleted before the feed
-    /// brought it takes its sessions with it, as the server's delete does
-    /// (PendingDelete.Pass).
+    /// that some copy may not count. A Read-through deleted here takes its
+    /// sessions with it, as the server's delete does, until the copies count
+    /// the delete (PendingDelete.Pass).
     static func sessionSnapshots(_ db: Database) throws -> [SessionSnapshot] {
         let decoder = makeShishoDecoder()
         let snapshots = try Row.fetchAll(db, sql: """

@@ -101,6 +101,8 @@ internal fun record(db: Db, change: ReadingChange, at: Double, zone: ZoneId = Zo
     fun book(id: Long) = encode(JournalBookPayload.serializer(), JournalBookPayload(bookId = id, day = day))
     var bookId: Long? = null
     var fileId: Long? = null
+    // A synced Read-through the change deletes by its id.
+    var deleting: Long? = null
     val type: JournalEventType
     val payload: String
     when (change) {
@@ -115,6 +117,7 @@ internal fun record(db: Db, change: ReadingChange, at: Double, zone: ZoneId = Zo
             // One started here and not sent yet goes with its start.
             val underway = db.first("SELECT id FROM read_throughs WHERE book_id = ? AND outcome = 'underway'", change.book) { it.long(0) }
             payload = if (underway != null && underway > 0) {
+                deleting = underway
                 encode(JournalReadThroughDeletePayload.serializer(), JournalReadThroughDeletePayload(readThroughId = underway, day = day))
             } else {
                 encode(JournalReadThroughDeletePayload.serializer(), JournalReadThroughDeletePayload(bookId = change.book, day = day))
@@ -125,6 +128,7 @@ internal fun record(db: Db, change: ReadingChange, at: Double, zone: ZoneId = Zo
             bookId = db.first("SELECT book_id FROM read_throughs WHERE id = ?", id) { it.longOrNull(0) }
             type = JournalEventType.ReadThroughDelete
             if (id > 0) {
+                deleting = id
                 payload = encode(JournalReadThroughDeletePayload.serializer(), JournalReadThroughDeletePayload(readThroughId = id, day = day))
             } else {
                 // Made here and not confirmed. One a status choice made that
@@ -236,6 +240,7 @@ internal fun record(db: Db, change: ReadingChange, at: Double, zone: ZoneId = Zo
         }
     }
     val seq = append(db, type, at, payload, fileId, coalesceKey = null, bookId = bookId)
+    deleting?.let { keepDeletedPass(db, it, seq, at) }
     return if (change is ReadingChange.CreateList) ReadingLayer.localId(seq) else null
 }
 
@@ -861,6 +866,25 @@ private data class PendingRow(val seq: Long, val waiting: PendingDelete.Waiting)
     val book get() = waiting.bookId
 }
 
+/**
+ * Keeps the pass the journal's delete seq deletes by the server's id, as the
+ * synced copy has it, until Reading Stats count the delete, as one waiting for
+ * its id is kept: the server deletes the pass's sessions with it, so those
+ * not sent yet, or not counted yet, stay out of Reading Stats and the Calendar
+ * ([sessionSnapshots]). Once the feed brings the delete, the synced copy can't
+ * say what the pass was.
+ */
+internal fun keepDeletedPass(db: Db, id: Long, seq: Long, at: Double) {
+    db.execute(
+        """
+        INSERT INTO pending_read_through_deletes (seq, event_id, book_id, begin_day, end_day, known_ids, taken_in, deleted_at, read_through_id)
+        SELECT j.seq, j.event_id, rt.book_id, rt.begin_day, rt.end_day, '[]', 0, ?, rt.id
+        FROM journal j JOIN synced_read_throughs rt ON rt.id = ? AND rt.book_id IS NOT NULL WHERE j.seq = ?
+        """,
+        at, id, seq,
+    )
+}
+
 /** A row of pending_read_through_deletes as the delete waiting for its id. */
 private fun waitingDelete(row: Row) = PendingDelete.Waiting(
     row.long("book_id"), row.stringOrNull("begin_day"), row.stringOrNull("end_day"), knownIds(row.string("known_ids")), row.boolean("taken_in"),
@@ -922,7 +946,7 @@ object PendingDelete {
         fun match(synced: List<Candidate>, claimed: Set<Long>): Long? = possible(synced, claimed).singleOrNull()?.id
     }
 
-    /** A Read-through deleted before the feed brought it, whose sessions the server deletes with it. */
+    /** A Read-through deleted here, whose sessions the server deletes with it. */
     data class Pass(val bookId: Long, val beginDay: String?, val endDay: String?, val deletedAt: Double) {
         /**
          * Whether a session of book that started at startedAt, on the

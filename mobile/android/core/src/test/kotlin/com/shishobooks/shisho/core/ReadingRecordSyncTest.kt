@@ -461,23 +461,31 @@ class ReadingRecordSyncTest {
         assertEquals(listOf(12L), history().map { it.id })
     }
 
+    /** A copy of Reading Stats with nothing in it, fetched a minute ago. */
+    private suspend fun saveEmptyStats() = store.saveStats(
+        ShishoJson.decodeFromString(
+            StatsResponse.serializer(),
+            """
+            {"year":null,"years":[],"time_zone":"UTC","totals":{"finished":0,"rereads":0,"did_not_finish":0,"reading_seconds":0,
+              "listening_seconds":0,"words_read":0,"average_rating":null},"pace":{},"periods":[],"genres":[],"tags":[],"authors":[],
+              "kinds":[],"ratings":[],"places":[]}
+            """,
+        ),
+        null, nowSeconds() - 60,
+    )
+
+    private suspend fun stats() = store.read { stats(it, null, "me") }!!.stats
+
+    /** The seconds of each unsynced Calendar session, by Book. */
+    private suspend fun calendarSeconds() = store.read { unsyncedCalendarSessions(it, null) }
+        .groupBy { it.book.bookId ?: 0 }.mapValues { (_, sessions) -> sessions.sumOf { it.seconds } }
+
     @Test
     fun aDeletedListensReadingLeavesReadingStatsAndTheCalendar() = runTest {
         setUp()
-        store.saveStats(
-            ShishoJson.decodeFromString(
-                StatsResponse.serializer(),
-                """
-                {"year":null,"years":[],"time_zone":"UTC","totals":{"finished":0,"rereads":0,"did_not_finish":0,"reading_seconds":0,
-                  "listening_seconds":0,"words_read":0,"average_rating":null},"pace":{},"periods":[],"genres":[],"tags":[],"authors":[],
-                  "kinds":[],"ratings":[],"places":[]}
-                """,
-            ),
-            null, nowSeconds() - 60,
-        )
+        saveEmptyStats()
         listen()
         store.saveSitting(null, FinishedSession("sit-1", 10, now, now + 20, 0.0, 0.98, 20))
-        suspend fun stats() = store.read { stats(it, null, "me") }!!.stats
         assertEquals(20, stats().totals.listeningSeconds)
         assertEquals(1, stats().totals.finished)
 
@@ -493,6 +501,50 @@ class ReadingRecordSyncTest {
         caughtUp()
         assertEquals(0, stats().totals.listeningSeconds)
         assertTrue(store.read { unsyncedCalendarSessions(it, null) }.isEmpty())
+    }
+
+    @Test
+    fun deletingASyncedReadThroughLeavesItsUnsentListeningOutOfReadingStatsAndTheCalendar() = runTest {
+        setUp()
+        saveEmptyStats()
+        bring(listOf(readThrough(11, today, outcome = "underway")))
+        store.saveSitting(null, FinishedSession("sit-1", 10, now, now + 20, 0.0, 0.1, 20))
+        store.saveSitting(null, FinishedSession("sit-2", 20, now, now + 15, 0.0, 0.1, 15))
+        assertEquals(35, stats().totals.listeningSeconds)
+        assertEquals(mapOf(1L to 20.0, 2L to 15.0), calendarSeconds())
+
+        store.record(ReadingChange.DeleteReadThrough(11), now + 30)
+        assertEquals(15, stats().totals.listeningSeconds, "the server deletes its sessions with it")
+        assertEquals(mapOf(2L to 15.0), calendarSeconds())
+
+        relaunch()
+        sync()
+        assertEquals(15, stats().totals.listeningSeconds, "taken in")
+        assertEquals(mapOf(2L to 15.0), calendarSeconds())
+        bring(listOf(deleted(11)))
+        caughtUp()
+        assertEquals(15, stats().totals.listeningSeconds, "and once the feed confirms it")
+        assertEquals(mapOf(2L to 15.0), calendarSeconds())
+    }
+
+    @Test
+    fun aRefusedDeleteOfASyncedReadThroughLeavesItsListeningCounted() = runTest {
+        setUp()
+        saveEmptyStats()
+        bring(listOf(readThrough(11, today, outcome = "underway")))
+        store.saveSitting(null, FinishedSession("sit-1", 10, now, now + 20, 0.0, 0.1, 20))
+        store.record(ReadingChange.DeleteReadThrough(11), now + 30)
+        assertEquals(0, stats().totals.listeningSeconds)
+
+        val sent = store.pendingJournal("", 500)
+        store.applyJournalResults(
+            sent.map {
+                JournalResult(id = it.eventId, result = if (it.type == "read_through_delete") JournalResultKind.Refused else JournalResultKind.Accepted, reason = "")
+            },
+            sent, "",
+        )
+        assertEquals(20, stats().totals.listeningSeconds)
+        assertEquals(mapOf(1L to 20.0), calendarSeconds())
     }
 
     // Events taken in after a later one replaced their row

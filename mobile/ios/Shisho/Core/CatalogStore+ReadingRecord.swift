@@ -273,7 +273,9 @@ extension CatalogStore {
         // took in the first of its events, pick out the one its events made.
         // taken_in says the server took in one of them.
         // Kept once it has the id until Reading Stats count the delete, so
-        // the Read-through's sessions stay out of them meanwhile.
+        // the Read-through's sessions stay out of them meanwhile. A delete
+        // by the server's id has it from the start (keepDeletedPass), and
+        // its days are the synced copy's.
         try db.create(table: "pending_read_through_deletes") { t in
             t.primaryKey("seq", .integer)
             t.column("event_id", .text).notNull()
@@ -324,6 +326,8 @@ extension CatalogStore {
         }
         var made: Int?
         var bookID: Int?
+        // A synced Read-through the change deletes by its id.
+        var deleting: Int?
         var fileID: Int?
         let type: Shishoapp.JournalEventType
         let payload: Data
@@ -345,6 +349,7 @@ extension CatalogStore {
             let underway = try Int.fetchOne(db, sql: "SELECT id FROM read_throughs WHERE book_id = ? AND outcome = 'underway'",
                                             arguments: [id])
             if let underway, underway > 0 {
+                deleting = underway
                 payload = try encoder.encode(Shishoapp.JournalReadThroughDeletePayload(readThroughId: underway, day: day))
             } else {
                 payload = try encoder.encode(Shishoapp.JournalReadThroughDeletePayload(bookId: id, day: day))
@@ -353,6 +358,7 @@ extension CatalogStore {
             bookID = try Int.fetchOne(db, sql: "SELECT book_id FROM read_throughs WHERE id = ?", arguments: [id])
             type = .readThroughDelete
             if id > 0 {
+                deleting = id
                 payload = try encoder.encode(Shishoapp.JournalReadThroughDeletePayload(readThroughId: id, day: day))
             } else {
                 // Made here and not confirmed. One a status choice made that
@@ -438,6 +444,9 @@ extension CatalogStore {
             try db.execute(sql: "DELETE FROM reading_positions WHERE file_id = ?", arguments: [file])
         }
         let seq = try append(db, type: type, at: date, payload: payload, fileID: fileID, coalesceKey: nil, bookID: bookID)
+        if let deleting {
+            try keepDeletedPass(deleting, seq: seq, at: date, in: db)
+        }
         if case .createList = change {
             made = ReadingLayer.localID(seq)
         }
@@ -957,6 +966,21 @@ extension CatalogStore {
         return books.intersection(try Int.fetchAll(db, sql: sql))
     }
 
+    /// Keeps the pass the journal's delete seq deletes by the server's id,
+    /// as the synced copy has it, until Reading Stats count the delete, as
+    /// one waiting for its id is kept: the server deletes the pass's
+    /// sessions with it, so those not sent yet, or not counted yet, stay
+    /// out of Reading Stats and the Calendar (sessionSnapshots). Once the
+    /// feed brings the delete, the synced copy can't say what the pass was.
+    static func keepDeletedPass(_ id: Int, seq: Int, at date: Date, in db: Database) throws {
+        try db.execute(sql: """
+            INSERT INTO pending_read_through_deletes (seq, event_id, book_id, begin_day, end_day, known_ids, taken_in, deleted_at,
+                read_through_id)
+            SELECT j.seq, j.event_id, rt.book_id, rt.begin_day, rt.end_day, '[]', FALSE, ?, rt.id
+            FROM journal j JOIN synced_read_throughs rt ON rt.id = ? AND rt.book_id IS NOT NULL WHERE j.seq = ?
+            """, arguments: [date.timeIntervalSince1970, id, seq])
+    }
+
     /// A row of pending_read_through_deletes as the delete waiting for its id.
     private static func waitingDelete(_ row: Row) -> PendingDelete.Waiting {
         let known = (try? JSONDecoder().decode([Int].self, from: Data((row["known_ids"] as String).utf8))) ?? []
@@ -1108,8 +1132,8 @@ enum PendingDelete {
         }
     }
 
-    /// A Read-through deleted before the feed brought it, whose sessions the
-    /// server deletes with it.
+    /// A Read-through deleted here, whose sessions the server deletes with
+    /// it.
     struct Pass: Equatable, Sendable {
         let bookID: Int
         var beginDay: String?

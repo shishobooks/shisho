@@ -546,18 +546,33 @@ final class ReadingRecordSyncTests: XCTestCase {
         XCTAssertEqual(try history().map(\.id), [12])
     }
 
-    func testADeletedListensReadingLeavesReadingStatsAndTheCalendar() throws {
+    /// A copy of Reading Stats with nothing in it, fetched a minute ago.
+    private func saveEmptyStats() throws {
         try store.saveStats(makeShishoDecoder().decode(Shishoapp.StatsResponse.self, from: Data("""
         {"year":null,"years":[],"time_zone":"UTC","totals":{"finished":0,"rereads":0,"did_not_finish":0,"reading_seconds":0,
           "listening_seconds":0,"words_read":0,"average_rating":null},"pace":{},"periods":[],"genres":[],"tags":[],"authors":[],
           "kinds":[],"ratings":[],"places":[]}
         """.utf8)), year: nil, fetchedAt: Date().addingTimeInterval(-60))
+    }
+
+    private func stats() throws -> Shishoapp.StatsResponse {
+        try XCTUnwrap(store.pool.read { try CatalogStore.stats($0, year: nil, ownDeviceID: "me") }).stats
+    }
+
+    /// The seconds of each unsynced Calendar session, by Book.
+    private func calendarSeconds() throws -> [Int: Double] {
+        var seconds: [Int: Double] = [:]
+        for session in try store.pool.read({ try CatalogStore.unsyncedCalendarSessions($0, fetchedAt: nil) }) {
+            seconds[session.book.bookId ?? 0, default: 0] += session.seconds
+        }
+        return seconds
+    }
+
+    func testADeletedListensReadingLeavesReadingStatsAndTheCalendar() throws {
+        try saveEmptyStats()
         try listen()
         try store.saveSitting(nil, recording: FinishedSession(sittingID: "sit-1", fileID: 10, startedAt: now, endedAt: now.addingTimeInterval(20),
                                                               startPercentage: 0, endPercentage: 0.98, duration: 20))
-        func stats() throws -> Shishoapp.StatsResponse {
-            try XCTUnwrap(store.pool.read { try CatalogStore.stats($0, year: nil, ownDeviceID: "me") }).stats
-        }
         XCTAssertEqual(try stats().totals.listeningSeconds, 20)
         XCTAssertEqual(try stats().totals.finished, 1)
 
@@ -574,6 +589,46 @@ final class ReadingRecordSyncTests: XCTestCase {
         try caughtUp()
         XCTAssertEqual(try stats().totals.listeningSeconds, 0)
         XCTAssertTrue(try store.pool.read { try CatalogStore.unsyncedCalendarSessions($0, fetchedAt: nil) }.isEmpty)
+    }
+
+    func testDeletingASyncedReadThroughLeavesItsUnsentListeningOutOfReadingStatsAndTheCalendar() throws {
+        try saveEmptyStats()
+        try bring(readThrough(11, begin: today, outcome: "underway"))
+        try store.saveSitting(nil, recording: FinishedSession(sittingID: "sit-1", fileID: 10, startedAt: now, endedAt: now.addingTimeInterval(20),
+                                                              startPercentage: 0, endPercentage: 0.1, duration: 20))
+        try store.saveSitting(nil, recording: FinishedSession(sittingID: "sit-2", fileID: 20, startedAt: now, endedAt: now.addingTimeInterval(15),
+                                                              startPercentage: 0, endPercentage: 0.1, duration: 15))
+        XCTAssertEqual(try stats().totals.listeningSeconds, 35)
+        XCTAssertEqual(try calendarSeconds(), [1: 20, 2: 15])
+
+        try store.record(.deleteReadThrough(id: 11), at: now.addingTimeInterval(30))
+        XCTAssertEqual(try stats().totals.listeningSeconds, 15, "the server deletes its sessions with it")
+        XCTAssertEqual(try calendarSeconds(), [2: 15])
+
+        try relaunch()
+        try sync()
+        XCTAssertEqual(try stats().totals.listeningSeconds, 15, "taken in")
+        XCTAssertEqual(try calendarSeconds(), [2: 15])
+        try bring(deleted(11))
+        try caughtUp()
+        XCTAssertEqual(try stats().totals.listeningSeconds, 15, "and once the feed confirms it")
+        XCTAssertEqual(try calendarSeconds(), [2: 15])
+    }
+
+    func testARefusedDeleteOfASyncedReadThroughLeavesItsListeningCounted() throws {
+        try saveEmptyStats()
+        try bring(readThrough(11, begin: today, outcome: "underway"))
+        try store.saveSitting(nil, recording: FinishedSession(sittingID: "sit-1", fileID: 10, startedAt: now, endedAt: now.addingTimeInterval(20),
+                                                              startPercentage: 0, endPercentage: 0.1, duration: 20))
+        try store.record(.deleteReadThrough(id: 11), at: now.addingTimeInterval(30))
+        XCTAssertEqual(try stats().totals.listeningSeconds, 0)
+
+        let sent = try store.pendingJournal(capabilities: "", limit: 500)
+        try store.applyJournalResults(sent.map {
+            Shishoapp.JournalResult(id: $0.eventID, result: $0.type == "read_through_delete" ? .refused : .accepted, reason: "")
+        }, sent: sent, capabilities: "")
+        XCTAssertEqual(try stats().totals.listeningSeconds, 20)
+        XCTAssertEqual(try calendarSeconds(), [1: 20])
     }
 
     func testOneSyncSendsTheDeleteOnceTheFeedBringsItsID() async throws {

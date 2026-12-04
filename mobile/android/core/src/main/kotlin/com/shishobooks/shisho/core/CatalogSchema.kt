@@ -422,7 +422,8 @@ private fun createReadingRecord(db: Db) {
     // had brought then pick out the one its events made; taken_in says the
     // server took in one of them. Kept once it has the id until Reading
     // Stats count the delete, so the Read-through's sessions stay out of
-    // them meanwhile.
+    // them meanwhile. A delete by the server's id has it from the start
+    // (keepDeletedPass), and its days are the synced copy's.
     db.run(
         """
         CREATE TABLE pending_read_through_deletes (
