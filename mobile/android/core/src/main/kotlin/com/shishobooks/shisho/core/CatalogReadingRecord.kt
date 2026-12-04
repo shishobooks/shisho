@@ -1000,14 +1000,16 @@ private data class PendingRow(val seq: Long, val waiting: PendingDelete.Waiting)
  * synced copy has it, until Reading Stats count the delete, as one waiting for
  * its id is kept: the server deletes the pass's sessions with it, so those
  * not sent yet, or not counted yet, stay out of Reading Stats and the Calendar
- * ([sessionSnapshots]). Once the feed brings the delete, the synced copy can't
- * say what the pass was.
+ * ([sessionSnapshots]), and so does its finish, or its Did Not Finish, which
+ * the copies count ([deletedEnds]). Once the feed brings the delete, the
+ * synced copy can't say what the pass was.
  */
 internal fun keepDeletedPass(db: Db, id: Long, seq: Long, at: Double) {
     db.execute(
         """
-        INSERT INTO pending_read_through_deletes (seq, event_id, book_id, begin_day, end_day, known_ids, taken_in, deleted_at, read_through_id)
-        SELECT j.seq, j.event_id, rt.book_id, rt.begin_day, rt.end_day, '[]', 0, ?, rt.id
+        INSERT INTO pending_read_through_deletes (seq, event_id, book_id, begin_day, end_day, known_ids, taken_in, deleted_at, read_through_id,
+            outcome)
+        SELECT j.seq, j.event_id, rt.book_id, rt.begin_day, rt.end_day, '[]', 0, ?, rt.id, rt.outcome
         FROM journal j JOIN synced_read_throughs rt ON rt.id = ? AND rt.book_id IS NOT NULL WHERE j.seq = ?
         """,
         at, id, seq,

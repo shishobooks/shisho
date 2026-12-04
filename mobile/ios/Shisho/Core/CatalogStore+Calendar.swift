@@ -313,6 +313,19 @@ extension CatalogStore {
         }
     }
 
+    /// The finishes a calendar copy fetched at fetchedAt shows that were
+    /// deleted here (deletedEnds), each on the day the server ended it,
+    /// unless the Book still has a finish on that day.
+    static func deletedFinishes(_ db: Database, fetchedAt: Date?) throws -> [UnsyncedFinish] {
+        guard let fetchedAt else { return [] }
+        return try deletedEnds(db, fetchedAt: fetchedAt.timeIntervalSince1970).filter { ended in
+            guard ended.outcome == "finished" else { return false }
+            return try !(Bool.fetchOne(db, sql: """
+                SELECT EXISTS (SELECT 1 FROM read_throughs WHERE book_id = ? AND outcome = 'finished' AND end_day = ?)
+                """, arguments: [ended.bookID, ended.endDay]) ?? false)
+        }.map { UnsyncedFinish(book: Shishoapp.StatsBookRef(key: "book-\($0.bookID)", bookId: $0.bookID), day: $0.endDay) }
+    }
+
     /// The heatmap for year, or the last 12 months, as Reading Stats'
     /// Calendar shows it: the copy with this device's reading not synced
     /// yet laid over it, or that reading alone before any copy.
@@ -331,7 +344,9 @@ extension CatalogStore {
         let copy = try calendarCopy(db, key: .month(year: year, month: month), as: Shishoapp.StatsCalendarResponse.self)
         guard let shown = CalendarLayering.month(copy?.value, year: year, month: month,
                                                  sessions: try unsyncedCalendarSessions(db, fetchedAt: copy?.fetchedAt),
-                                                 finishes: try unsyncedFinishes(db), zone: try copy?.zone ?? calendarZone(db))
+                                                 finishes: try unsyncedFinishes(db),
+                                                 deleted: try deletedFinishes(db, fetchedAt: copy?.fetchedAt),
+                                                 zone: try copy?.zone ?? calendarZone(db))
         else { return nil }
         return CalendarShown(value: shown, deviceOnly: copy == nil)
     }
@@ -344,8 +359,9 @@ extension CatalogStore {
         let copy = try calendarCopy(db, key: .day(day), as: Shishoapp.StatsDayResponse.self)
         guard let shown = CalendarLayering.day(copy?.value, day: day,
                                                sessions: try unsyncedCalendarSessions(db, fetchedAt: copy?.fetchedAt),
-                                               finishes: try unsyncedFinishes(db), zone: try copy?.zone ?? calendarZone(db),
-                                               deviceID: ownDeviceID,
+                                               finishes: try unsyncedFinishes(db),
+                                               deleted: try deletedFinishes(db, fetchedAt: copy?.fetchedAt),
+                                               zone: try copy?.zone ?? calendarZone(db), deviceID: ownDeviceID,
                                                deviceName: try ownDeviceName(db, deviceID: ownDeviceID) ?? deviceName)
         else { return nil }
         return CalendarShown(value: shown, deviceOnly: copy == nil)

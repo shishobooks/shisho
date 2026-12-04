@@ -377,9 +377,11 @@ extension CatalogStore {
         stats.places.sort { ($0.readingSeconds + $0.listeningSeconds) > ($1.readingSeconds + $1.listeningSeconds) }
 
         // Read-throughs ended here and not yet confirmed, and finishes the
-        // copy counts that one of them makes rereads, by coming first.
+        // copy counts that are rereads now and weren't, or the other way
+        // round, as one ended here comes first or one deleted here goes.
+        let fetchedAt: Double = row["fetched_at"]
         let rereads = try rereadIDs(db, table: "read_throughs")
-        let syncedRereads = try rereadIDs(db, table: "synced_read_throughs")
+        let copiedRereads = try copiedRereadIDs(db, fetchedAt: fetchedAt)
         for row in try Row.fetchAll(db, sql: """
             SELECT id, outcome, end_day, ended_here FROM read_throughs
             WHERE end_day IS NOT NULL AND (ended_here OR outcome = 'finished')
@@ -389,7 +391,7 @@ extension CatalogStore {
             guard parts.count == 3, year == nil || year == parts[0] else { continue }
             let id: Int = row["id"]
             guard row["ended_here"] as Bool else {
-                if rereads.contains(id), !syncedRereads.contains(id) { stats.totals.rereads += 1 }
+                if rereads.contains(id) != copiedRereads.contains(id) { stats.totals.rereads += rereads.contains(id) ? 1 : -1 }
                 continue
             }
             if (row["outcome"] as String) == "finished" {
@@ -404,8 +406,63 @@ extension CatalogStore {
                 stats.years.sort(by: >)
             }
         }
+        // Read-throughs deleted here that the copy still counts.
+        for ended in try deletedEnds(db, fetchedAt: fetchedAt) {
+            let parts = ended.endDay.split(separator: "-").compactMap { Int($0) }
+            guard parts.count == 3, year == nil || year == parts[0] else { continue }
+            if ended.outcome == "finished" {
+                stats.totals.finished = max(0, stats.totals.finished - 1)
+                if copiedRereads.contains(ended.id) { stats.totals.rereads = max(0, stats.totals.rereads - 1) }
+                let month = year == nil ? nil : parts[1]
+                if let index = stats.periods.firstIndex(where: { $0.year == parts[0] && $0.month == month }) {
+                    stats.periods[index].finished = max(0, stats.periods[index].finished - 1)
+                }
+            } else {
+                stats.totals.didNotFinish = max(0, stats.totals.didNotFinish - 1)
+            }
+        }
         result.stats = stats
         return result
+    }
+
+    /// A Read-through the synced copy had ended when it was deleted here,
+    /// with its days and outcome as the server has them.
+    struct DeletedEnd: Equatable, Sendable {
+        let id: Int
+        let bookID: Int
+        let endDay: String
+        let outcome: String
+    }
+
+    /// The Read-throughs deleted here that a copy of Reading Stats or the
+    /// Calendar fetched at fetchedAt still counts as finished or not
+    /// finished: deleted by the server's id once the synced copy had ended
+    /// them (keepDeletedPass), whose delete the server hadn't taken in
+    /// before the copy was fetched. The rows go once every copy counts the
+    /// delete (statsCaughtUp).
+    static func deletedEnds(_ db: Database, fetchedAt: Double) throws -> [DeletedEnd] {
+        try Row.fetchAll(db, sql: """
+            SELECT read_through_id, book_id, end_day, outcome FROM pending_read_through_deletes
+            WHERE read_through_id IS NOT NULL AND end_day IS NOT NULL AND outcome IN ('finished', 'abandoned')
+                AND (accepted_at IS NULL OR accepted_at >= ?)
+            ORDER BY seq
+            """, arguments: [fetchedAt]).map {
+            DeletedEnd(id: $0["read_through_id"], bookID: $0["book_id"], endDay: $0["end_day"], outcome: $0["outcome"])
+        }
+    }
+
+    /// The rereads a copy fetched at fetchedAt counts (rereadIDs): among the
+    /// synced Read-throughs, less those whose delete it counts, and with
+    /// those deleted here it still counts once the feed has taken them away.
+    static func copiedRereadIDs(_ db: Database, fetchedAt: Double) throws -> Set<Int> {
+        try rereadIDs(db, from: """
+            SELECT id, book_id, begin_day, end_day, outcome FROM synced_read_throughs WHERE id NOT IN (
+                SELECT read_through_id FROM pending_read_through_deletes WHERE read_through_id IS NOT NULL AND accepted_at < ?)
+            UNION ALL
+            SELECT read_through_id, book_id, begin_day, end_day, outcome FROM pending_read_through_deletes p
+            WHERE read_through_id IS NOT NULL AND outcome IS NOT NULL AND (accepted_at IS NULL OR accepted_at >= ?)
+                AND NOT EXISTS (SELECT 1 FROM synced_read_throughs s WHERE s.id = p.read_through_id)
+            """, arguments: [fetchedAt, fetchedAt])
     }
 
     /// The finished Read-throughs in table, read_throughs or
@@ -417,13 +474,19 @@ extension CatalogStore {
     /// after theirs. Two made here on the same day count one reread
     /// whichever comes first. One whose Book was deleted is never a reread.
     static func rereadIDs(_ db: Database, table: String) throws -> Set<Int> {
+        try rereadIDs(db, from: "SELECT id, book_id, begin_day, end_day, outcome FROM \(table)")
+    }
+
+    /// rereadIDs among the Read-throughs a query selects, with their id,
+    /// book_id, begin_day, end_day, and outcome.
+    private static func rereadIDs(_ db: Database, from source: String, arguments: StatementArguments = []) throws -> Set<Int> {
         Set(try Int.fetchAll(db, sql: """
             SELECT id FROM (
                 SELECT id, ROW_NUMBER() OVER (
                     PARTITION BY book_id ORDER BY COALESCE(end_day, begin_day, ''), id < 0, abs(id)) AS place
-                FROM \(table) WHERE book_id IS NOT NULL AND outcome = 'finished')
+                FROM (\(source)) WHERE book_id IS NOT NULL AND outcome = 'finished')
             WHERE place > 1
-            """))
+            """, arguments: arguments))
     }
 
     /// Adds to the period for year and month (nil for the whole year),

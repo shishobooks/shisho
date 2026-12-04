@@ -720,6 +720,134 @@ final class ReadingRecordSyncTests: XCTestCase {
         XCTAssertEqual(try calendarSeconds(), [1: 20])
     }
 
+    // MARK: - A synced pass deleted here, in the counts the copies made
+
+    /// A copy of Reading Stats for year, or all time, in UTC, with these
+    /// counts and each period's finishes, fetched at fetchedAt, a minute ago
+    /// unless given.
+    private func saveStats(year: Int? = nil, finished: Int, rereads: Int = 0, didNotFinish: Int = 0,
+                           periods: [(year: Int, month: Int?, finished: Int)], fetchedAt: Date? = nil) throws {
+        let rows = periods.map {
+            "{\"year\":\($0.year),\"month\":\($0.month.map(String.init) ?? "null"),\"finished\":\($0.finished),\"reading_seconds\":0,\"listening_seconds\":0}"
+        }.joined(separator: ",")
+        try store.saveStats(makeShishoDecoder().decode(Shishoapp.StatsResponse.self, from: Data("""
+        {"year":\(year.map(String.init) ?? "null"),"years":[],"time_zone":"UTC","totals":{"finished":\(finished),"rereads":\(rereads),
+          "did_not_finish":\(didNotFinish),"reading_seconds":0,"listening_seconds":0,"words_read":0,"average_rating":null},"pace":{},
+          "periods":[\(rows)],"genres":[],"tags":[],"authors":[],"kinds":[],"ratings":[],"places":[]}
+        """.utf8)), year: year, fetchedAt: fetchedAt ?? Date().addingTimeInterval(-60))
+    }
+
+    private func stats(year: Int?) throws -> Shishoapp.StatsResponse {
+        try XCTUnwrap(store.pool.read { try CatalogStore.stats($0, year: year, ownDeviceID: "me") }).stats
+    }
+
+    /// Copies of the Calendar's January 2027 and its 10th, with finished's
+    /// Books finished on the 10th, fetched at fetchedAt, a minute ago unless
+    /// given.
+    private func saveCalendar(finished: [Int], fetchedAt: Date? = nil) throws {
+        let at = fetchedAt ?? Date().addingTimeInterval(-60)
+        let refs = finished.map { "{\"key\":\"book-\($0)\",\"title\":\"Book \($0)\",\"removed\":false,\"book_id\":\($0)}" }
+            .joined(separator: ",")
+        let books = finished.map { "{\"key\":\"book-\($0)\",\"seconds\":0,\"finished\":true}" }.joined(separator: ",")
+        let days = finished.isEmpty ? "" : "{\"day\":\"2027-01-10\",\"books\":[\(books)]}"
+        try store.saveCalendar(makeShishoDecoder().decode(Shishoapp.StatsCalendarResponse.self, from: Data("""
+        {"year":2027,"month":1,"books":[\(refs)],"days":[\(days)]}
+        """.utf8)), key: .month(year: 2027, month: 1), fetchedAt: at, zone: "UTC")
+        try store.saveCalendar(makeShishoDecoder().decode(Shishoapp.StatsDayResponse.self, from: Data("""
+        {"day":"2027-01-10","time_zone":"UTC","sessions":[],"finished":[\(refs)]}
+        """.utf8)), key: .day("2027-01-10"), fetchedAt: at, zone: "UTC")
+    }
+
+    /// The Books the Calendar shows finished on January 10, 2027: in the
+    /// month, the Books the month names, and in the day's detail.
+    private func calendarFinished() throws -> (month: [String], books: [String], day: [String]) {
+        try store.pool.read { db in
+            let month = try XCTUnwrap(CatalogStore.calendarMonth(db, year: 2027, month: 1)).value
+            let day = try XCTUnwrap(CatalogStore.calendarDay(db, day: "2027-01-10", ownDeviceID: "me", deviceName: nil)).value
+            return (month.days.filter { $0.day == "2027-01-10" }.flatMap(\.books).filter(\.finished).map(\.key),
+                    month.books.map(\.key), day.response.finished.map(\.key))
+        }
+    }
+
+    func testDeletingASyncedFinishTakesItOutOfReadingStatsAndTheCalendarAtOnce() throws {
+        // Marked read on the web, and counted by every copy.
+        try bring(readThrough(11, book: 2, begin: nil, end: "2027-01-10", outcome: "finished"))
+        try saveStats(finished: 6, periods: [(2026, nil, 5), (2027, nil, 1)])
+        try saveStats(year: 2027, finished: 1, periods: [(2027, 1, 1)])
+        try saveCalendar(finished: [2])
+        func check(_ moment: String) throws {
+            XCTAssertEqual(try stats().totals.finished, 5, moment)
+            XCTAssertEqual(try stats().periods.map(\.finished), [5, 0], moment)
+            XCTAssertEqual(try stats(year: 2027).totals.finished, 0, moment)
+            XCTAssertEqual(try stats(year: 2027).periods.map(\.finished), [0], moment)
+            let calendar = try calendarFinished()
+            XCTAssertEqual(calendar.month, [], moment)
+            XCTAssertEqual(calendar.books, [], moment)
+            XCTAssertEqual(calendar.day, [], moment)
+        }
+
+        try store.record(.deleteReadThrough(id: 11), at: now)
+        try check("at once")
+
+        try relaunch()
+        try sync()
+        try check("taken in")
+        try bring(deleted(11))
+        try caughtUp()
+        try check("once the feed brings the delete")
+
+        // Fetched again, the copies leave it out themselves.
+        let fetched = Date().addingTimeInterval(1)
+        try saveStats(finished: 5, periods: [(2026, nil, 5), (2027, nil, 0)], fetchedAt: fetched)
+        try saveStats(year: 2027, finished: 0, periods: [(2027, 1, 0)], fetchedAt: fetched)
+        try saveCalendar(finished: [], fetchedAt: fetched)
+        try check("fetched again")
+        try store.statsCaughtUp()
+        try check("caught up")
+    }
+
+    func testDeletingASyncedFinishOutsideTheRangeChangesNothing() throws {
+        try bring(readThrough(11, book: 2, begin: nil, end: "2026-06-10", outcome: "finished") + "," +
+                  readThrough(12, book: 3, begin: nil, end: "2027-01-10", outcome: "finished"))
+        try saveStats(year: 2027, finished: 1, periods: [(2027, 1, 1)])
+        try saveCalendar(finished: [3])
+
+        try store.record(.deleteReadThrough(id: 11), at: now)
+        XCTAssertEqual(try stats(year: 2027).totals.finished, 1)
+        XCTAssertEqual(try stats(year: 2027).periods.map(\.finished), [1])
+        XCTAssertEqual(try calendarFinished().month, ["book-3"])
+        XCTAssertEqual(try calendarFinished().day, ["book-3"])
+    }
+
+    func testDeletingTheFirstOfTwoFinishesLeavesTheSecondNoReread() throws {
+        try bring(readThrough(11, book: 2, begin: nil, end: "2026-06-10", outcome: "finished") + "," +
+                  readThrough(12, book: 2, begin: nil, end: "2027-01-10", outcome: "finished"))
+        try saveStats(finished: 2, rereads: 1, periods: [(2026, nil, 1), (2027, nil, 1)])
+        try saveStats(year: 2027, finished: 1, rereads: 1, periods: [(2027, 1, 1)])
+        func check(_ moment: String) throws {
+            XCTAssertEqual(try stats().totals.finished, 1, moment)
+            XCTAssertEqual(try stats().totals.rereads, 0, moment)
+            XCTAssertEqual(try stats().periods.map(\.finished), [0, 1], moment)
+            XCTAssertEqual(try stats(year: 2027).totals.finished, 1, "the finish deleted is outside 2027: " + moment)
+            XCTAssertEqual(try stats(year: 2027).totals.rereads, 0, "but 2027's is no longer a reread: " + moment)
+        }
+
+        try store.record(.deleteReadThrough(id: 11), at: now)
+        try check("at once")
+        try relaunch()
+        try sync()
+        try bring(deleted(11))
+        try caughtUp()
+        try check("once the feed brings the delete")
+    }
+
+    func testDeletingASyncedAbandonedPassTakesItOutOfDidNotFinish() throws {
+        try bring(readThrough(11, book: 2, begin: "2027-01-02", end: "2027-01-10", outcome: "abandoned"))
+        try saveStats(finished: 0, didNotFinish: 1, periods: [])
+        try store.record(.deleteReadThrough(id: 11), at: now)
+        XCTAssertEqual(try stats().totals.didNotFinish, 0)
+    }
+
     // MARK: - Which pass a deleted pass's sessions are, by the server's rule
 
     /// Listening in Book 1 today, not sent yet.

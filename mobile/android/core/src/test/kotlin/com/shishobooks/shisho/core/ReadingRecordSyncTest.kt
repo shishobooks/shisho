@@ -4,6 +4,8 @@ import com.shishobooks.shisho.api.ShishoJson
 import com.shishobooks.shisho.api.shishoapp.JournalReadThroughDeletePayload
 import com.shishobooks.shisho.api.shishoapp.JournalResult
 import com.shishobooks.shisho.api.shishoapp.JournalResultKind
+import com.shishobooks.shisho.api.shishoapp.StatsCalendarResponse
+import com.shishobooks.shisho.api.shishoapp.StatsDayResponse
 import com.shishobooks.shisho.api.shishoapp.StatsResponse
 import kotlinx.coroutines.test.runTest
 import java.nio.file.Files
@@ -616,6 +618,152 @@ class ReadingRecordSyncTest {
         )
         assertEquals(20, stats().totals.listeningSeconds)
         assertEquals(mapOf(1L to 20.0), calendarSeconds())
+    }
+
+    // A synced pass deleted here, in the counts the copies made
+
+    /** A period of a copy of Reading Stats, with its finishes. */
+    private data class Period(val year: Int, val month: Int?, val finished: Int)
+
+    /**
+     * A copy of Reading Stats for year, or all time, in UTC, with these counts
+     * and each period's finishes, fetched at fetchedAt, a minute ago unless
+     * given.
+     */
+    private suspend fun saveStats(
+        year: Long? = null, finished: Int, rereads: Int = 0, didNotFinish: Int = 0, periods: List<Period>, fetchedAt: Double = nowSeconds() - 60,
+    ) {
+        val rows = periods.joinToString(",") {
+            """{"year":${it.year},"month":${it.month ?: "null"},"finished":${it.finished},"reading_seconds":0,"listening_seconds":0}"""
+        }
+        store.saveStats(
+            ShishoJson.decodeFromString(
+                StatsResponse.serializer(),
+                """
+                {"year":${year ?: "null"},"years":[],"time_zone":"UTC","totals":{"finished":$finished,"rereads":$rereads,
+                  "did_not_finish":$didNotFinish,"reading_seconds":0,"listening_seconds":0,"words_read":0,"average_rating":null},"pace":{},
+                  "periods":[$rows],"genres":[],"tags":[],"authors":[],"kinds":[],"ratings":[],"places":[]}
+                """,
+            ),
+            year, fetchedAt,
+        )
+    }
+
+    private suspend fun stats(year: Long?) = store.read { stats(it, year, "me") }!!.stats
+
+    /**
+     * Copies of the Calendar's January 2027 and its 10th, with finished's
+     * Books finished on the 10th, fetched at fetchedAt, a minute ago unless
+     * given.
+     */
+    private suspend fun saveCalendar(finished: List<Int>, fetchedAt: Double = nowSeconds() - 60) {
+        val refs = finished.joinToString(",") { """{"key":"book-$it","title":"Book $it","removed":false,"book_id":$it}""" }
+        val books = finished.joinToString(",") { """{"key":"book-$it","seconds":0,"finished":true}""" }
+        val days = if (finished.isEmpty()) "" else """{"day":"2027-01-10","books":[$books]}"""
+        store.saveCalendar(
+            ShishoJson.decodeFromString(StatsCalendarResponse.serializer(), """{"year":2027,"month":1,"books":[$refs],"days":[$days]}"""),
+            CalendarCacheKey.Month(2027, 1), fetchedAt, "UTC",
+        )
+        store.saveCalendar(
+            ShishoJson.decodeFromString(
+                StatsDayResponse.serializer(), """{"day":"2027-01-10","time_zone":"UTC","sessions":[],"finished":[$refs]}""",
+            ),
+            CalendarCacheKey.Day("2027-01-10"), fetchedAt, "UTC",
+        )
+    }
+
+    /** The Books the Calendar shows finished on January 10, 2027, in the month, the Books the month names, and in the day's detail. */
+    private data class CalendarFinished(val month: List<String>, val books: List<String>, val day: List<String>)
+
+    private suspend fun calendarFinished() = store.read { db ->
+        val month = calendarMonth(db, 2027, 1)!!.value
+        val day = calendarDay(db, "2027-01-10", "me", null)!!.value
+        CalendarFinished(
+            month.days.filter { it.day == "2027-01-10" }.flatMap { it.books }.filter { it.finished }.map { it.key },
+            month.books.map { it.key }, day.response.finished.map { it.key },
+        )
+    }
+
+    @Test
+    fun deletingASyncedFinishTakesItOutOfReadingStatsAndTheCalendarAtOnce() = runTest {
+        setUp()
+        // Marked read on the web, and counted by every copy.
+        bring(listOf(readThrough(11, null, "2027-01-10", "finished", book = 2)))
+        saveStats(finished = 6, periods = listOf(Period(2026, null, 5), Period(2027, null, 1)))
+        saveStats(2027, finished = 1, periods = listOf(Period(2027, 1, 1)))
+        saveCalendar(listOf(2))
+        suspend fun check(moment: String) {
+            assertEquals(5, stats().totals.finished, moment)
+            assertEquals(listOf(5L, 0L), stats().periods.map { it.finished }, moment)
+            assertEquals(0, stats(2027).totals.finished, moment)
+            assertEquals(listOf(0L), stats(2027).periods.map { it.finished }, moment)
+            assertEquals(CalendarFinished(emptyList(), emptyList(), emptyList()), calendarFinished(), moment)
+        }
+
+        store.record(ReadingChange.DeleteReadThrough(11), now)
+        check("at once")
+
+        relaunch()
+        sync()
+        check("taken in")
+        bring(listOf(deleted(11)))
+        caughtUp()
+        check("once the feed brings the delete")
+
+        // Fetched again, the copies leave it out themselves.
+        val fetched = nowSeconds() + 1
+        saveStats(finished = 5, periods = listOf(Period(2026, null, 5), Period(2027, null, 0)), fetchedAt = fetched)
+        saveStats(2027, finished = 0, periods = listOf(Period(2027, 1, 0)), fetchedAt = fetched)
+        saveCalendar(emptyList(), fetched)
+        check("fetched again")
+        store.statsCaughtUp()
+        check("caught up")
+    }
+
+    @Test
+    fun deletingASyncedFinishOutsideTheRangeChangesNothing() = runTest {
+        setUp()
+        bring(listOf(readThrough(11, null, "2026-06-10", "finished", book = 2), readThrough(12, null, "2027-01-10", "finished", book = 3)))
+        saveStats(2027, finished = 1, periods = listOf(Period(2027, 1, 1)))
+        saveCalendar(listOf(3))
+
+        store.record(ReadingChange.DeleteReadThrough(11), now)
+        assertEquals(1, stats(2027).totals.finished)
+        assertEquals(listOf(1L), stats(2027).periods.map { it.finished })
+        assertEquals(listOf("book-3"), calendarFinished().month)
+        assertEquals(listOf("book-3"), calendarFinished().day)
+    }
+
+    @Test
+    fun deletingTheFirstOfTwoFinishesLeavesTheSecondNoReread() = runTest {
+        setUp()
+        bring(listOf(readThrough(11, null, "2026-06-10", "finished", book = 2), readThrough(12, null, "2027-01-10", "finished", book = 2)))
+        saveStats(finished = 2, rereads = 1, periods = listOf(Period(2026, null, 1), Period(2027, null, 1)))
+        saveStats(2027, finished = 1, rereads = 1, periods = listOf(Period(2027, 1, 1)))
+        suspend fun check(moment: String) {
+            assertEquals(1, stats().totals.finished, moment)
+            assertEquals(0, stats().totals.rereads, moment)
+            assertEquals(listOf(0L, 1L), stats().periods.map { it.finished }, moment)
+            assertEquals(1, stats(2027).totals.finished, "the finish deleted is outside 2027: $moment")
+            assertEquals(0, stats(2027).totals.rereads, "but 2027's is no longer a reread: $moment")
+        }
+
+        store.record(ReadingChange.DeleteReadThrough(11), now)
+        check("at once")
+        relaunch()
+        sync()
+        bring(listOf(deleted(11)))
+        caughtUp()
+        check("once the feed brings the delete")
+    }
+
+    @Test
+    fun deletingASyncedAbandonedPassTakesItOutOfDidNotFinish() = runTest {
+        setUp()
+        bring(listOf(readThrough(11, "2027-01-02", "2027-01-10", "abandoned", book = 2)))
+        saveStats(finished = 0, didNotFinish = 1, periods = emptyList())
+        store.record(ReadingChange.DeleteReadThrough(11), now)
+        assertEquals(0, stats().totals.didNotFinish)
     }
 
     // Which pass a deleted pass's sessions are, by the server's rule

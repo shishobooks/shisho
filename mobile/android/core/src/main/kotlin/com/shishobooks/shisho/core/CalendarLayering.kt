@@ -150,12 +150,13 @@ object CalendarLayering {
 
     /**
      * The month's calendar with sessions laid over copy: each Book's time on
-     * each day it fell on, and finishes on their days. Without a copy, the
-     * month holds them alone, or is null when none falls in it.
+     * each day it fell on, and finishes on their days, less the copy's
+     * finishes deleted here. Without a copy, the month holds them alone, or
+     * is null when none falls in it.
      */
     fun month(
         copy: StatsCalendarResponse?, year: Int, month: Int, sessions: List<UnsyncedCalendarSession>, finishes: List<UnsyncedFinish>,
-        zone: ZoneId,
+        zone: ZoneId, deleted: List<UnsyncedFinish> = emptyList(),
     ): StatsCalendarResponse? {
         val prefix = "%04d-%02d-".format(Locale.ROOT, year, month)
         val added = linkedMapOf<String, LinkedHashMap<String, Double>>()
@@ -175,6 +176,18 @@ object CalendarLayering {
         for (ref in shown.books) refs[ref.key] = ref
         val byDay = shown.days.associateBy { it.day }.toMutableMap()
         val books = shown.books.toMutableList()
+        // A finish deleted here leaves its day, and the Book goes from a day,
+        // and the month, with nothing else on them.
+        for (gone in deleted) {
+            if (!gone.day.startsWith(prefix)) continue
+            val row = byDay[gone.day] ?: continue
+            val index = row.books.indexOfFirst { it.key == gone.book.key && it.finished }
+            if (index < 0) continue
+            val left = row.books.toMutableList()
+            if (left[index].seconds <= 0) left.removeAt(index) else left[index] = left[index].copy(finished = false)
+            if (left.isEmpty()) byDay.remove(gone.day) else byDay[gone.day] = row.copy(books = left)
+            if (byDay.values.none { day -> day.books.any { it.key == gone.book.key } }) books.removeAll { it.key == gone.book.key }
+        }
         val shownKeys = books.map { it.key }.toMutableSet()
         fun change(day: String, key: String, update: (StatsCalendarDayBook) -> StatsCalendarDayBook) {
             val row = byDay[day] ?: StatsCalendarDay(day = day)
@@ -224,15 +237,18 @@ object CalendarLayering {
     /**
      * The day's detail with sessions laid over copy, each listed with its
      * time on the day as this device's (deviceId, deviceName), and finishes
-     * the copy doesn't list. A copy's own time zone places them; zone does
-     * without one. Null without a copy when nothing unsynced falls on the day.
+     * the copy doesn't list, less the copy's finishes deleted here. A copy's
+     * own time zone places them; zone does without one. Null without a copy
+     * when nothing unsynced falls on the day.
      */
     fun day(
         copy: StatsDayResponse?, day: String, sessions: List<UnsyncedCalendarSession>, finishes: List<UnsyncedFinish>, zone: ZoneId,
-        deviceId: String, deviceName: String?,
+        deviceId: String, deviceName: String?, deleted: List<UnsyncedFinish> = emptyList(),
     ): CalendarDayDetail? {
         val placeIn = zoneOrNull(copy?.timeZone) ?: zone
         var response = copy ?: StatsDayResponse(day = day, timeZone = placeIn.id)
+        val gone = deleted.filter { it.day == day }.map { it.book.key }.toSet()
+        if (gone.isNotEmpty()) response = response.copy(finished = response.finished.filter { it.key !in gone })
         val pendingSessions = mutableSetOf<Long>()
         val pendingFinished = mutableSetOf<String>()
         for (session in sessions) {

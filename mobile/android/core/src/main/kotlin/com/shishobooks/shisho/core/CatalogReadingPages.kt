@@ -451,9 +451,10 @@ fun stats(db: Db, year: Long?, ownDeviceId: String): ReadingStats? {
     places.sortByDescending { it.readingSeconds + it.listeningSeconds }
 
     // Read-throughs ended here and not yet confirmed, and finishes the copy
-    // counts that one of them makes rereads, by coming first.
+    // counts that are rereads now and weren't, or the other way round, as one
+    // ended here comes first or one deleted here goes.
     val rereads = rereadIds(db, "read_throughs")
-    val syncedRereads = rereadIds(db, "synced_read_throughs")
+    val copiedRereads = copiedRereadIds(db, fetchedAt)
     class Ended(val id: Long, val outcome: String, val endDay: String, val endedHere: Boolean)
     db.query(
         """
@@ -464,7 +465,8 @@ fun stats(db: Db, year: Long?, ownDeviceId: String): ReadingStats? {
         val parts = rt.endDay.split("-").mapNotNull { it.toLongOrNull() }
         if (parts.size != 3 || (year != null && year != parts[0])) return@forEach
         if (!rt.endedHere) {
-            if (rt.id in rereads && rt.id !in syncedRereads) totals = totals.copy(rereads = totals.rereads + 1)
+            val reread = rt.id in rereads
+            if (reread != rt.id in copiedRereads) totals = totals.copy(rereads = totals.rereads + if (reread) 1 else -1)
             return@forEach
         }
         if (rt.outcome == "finished") {
@@ -474,6 +476,22 @@ fun stats(db: Db, year: Long?, ownDeviceId: String): ReadingStats? {
             totals = totals.copy(didNotFinish = totals.didNotFinish + 1)
         }
         addYear(parts[0])
+    }
+    // Read-throughs deleted here that the copy still counts.
+    for (ended in deletedEnds(db, fetchedAt)) {
+        val parts = ended.endDay.split("-").mapNotNull { it.toLongOrNull() }
+        if (parts.size != 3 || (year != null && year != parts[0])) continue
+        if (ended.outcome == "finished") {
+            totals = totals.copy(
+                finished = maxOf(0, totals.finished - 1),
+                rereads = if (ended.id in copiedRereads) maxOf(0, totals.rereads - 1) else totals.rereads,
+            )
+            val month = if (year == null) null else parts[1]
+            val index = periods.indexOfFirst { it.year == parts[0] && it.month == month }
+            if (index >= 0) periods[index] = periods[index].let { it.copy(finished = maxOf(0, it.finished - 1)) }
+        } else {
+            totals = totals.copy(didNotFinish = maxOf(0, totals.didNotFinish - 1))
+        }
     }
     return ReadingStats(
         stats = cached.copy(totals = totals, periods = periods, places = places, years = years), fetchedAt = fetchedAt, unsyncedSeconds = unsynced,
@@ -490,15 +508,57 @@ fun stats(db: Db, year: Long?, ownDeviceId: String): ReadingStats? {
  * day count one reread whichever comes first. One whose Book was deleted is
  * never a reread.
  */
-internal fun rereadIds(db: Db, table: String): Set<Long> = db.query(
+internal fun rereadIds(db: Db, table: String): Set<Long> = rereadIdsAmong(db, "SELECT id, book_id, begin_day, end_day, outcome FROM $table")
+
+/** [rereadIds] among the Read-throughs a query selects, with their id, book_id, begin_day, end_day, and outcome. */
+private fun rereadIdsAmong(db: Db, source: String, vararg arguments: Any?): Set<Long> = db.query(
     """
     SELECT id FROM (
         SELECT id, ROW_NUMBER() OVER (
             PARTITION BY book_id ORDER BY COALESCE(end_day, begin_day, ''), id < 0, abs(id)) AS place
-        FROM $table WHERE book_id IS NOT NULL AND outcome = 'finished')
+        FROM ($source) WHERE book_id IS NOT NULL AND outcome = 'finished')
     WHERE place > 1
     """,
+    *arguments,
 ) { it.long(0) }.toSet()
+
+/** A Read-through the synced copy had ended when it was deleted here, with its days and outcome as the server has them. */
+data class DeletedEnd(val id: Long, val bookId: Long, val endDay: String, val outcome: String)
+
+/**
+ * The Read-throughs deleted here that a copy of Reading Stats or the Calendar
+ * fetched at fetchedAt still counts as finished or not finished: deleted by
+ * the server's id once the synced copy had ended them ([keepDeletedPass]),
+ * whose delete the server hadn't taken in before the copy was fetched. The
+ * rows go once every copy counts the delete ([statsCaughtUp]).
+ */
+internal fun deletedEnds(db: Db, fetchedAt: Double): List<DeletedEnd> = db.query(
+    """
+    SELECT read_through_id, book_id, end_day, outcome FROM pending_read_through_deletes
+    WHERE read_through_id IS NOT NULL AND end_day IS NOT NULL AND outcome IN ('finished', 'abandoned')
+        AND (accepted_at IS NULL OR accepted_at >= ?)
+    ORDER BY seq
+    """,
+    fetchedAt,
+) { DeletedEnd(it.long("read_through_id"), it.long("book_id"), it.string("end_day"), it.string("outcome")) }
+
+/**
+ * The rereads a copy fetched at fetchedAt counts ([rereadIds]): among the
+ * synced Read-throughs, less those whose delete it counts, and with those
+ * deleted here it still counts once the feed has taken them away.
+ */
+internal fun copiedRereadIds(db: Db, fetchedAt: Double): Set<Long> = rereadIdsAmong(
+    db,
+    """
+    SELECT id, book_id, begin_day, end_day, outcome FROM synced_read_throughs WHERE id NOT IN (
+        SELECT read_through_id FROM pending_read_through_deletes WHERE read_through_id IS NOT NULL AND accepted_at < ?)
+    UNION ALL
+    SELECT read_through_id, book_id, begin_day, end_day, outcome FROM pending_read_through_deletes p
+    WHERE read_through_id IS NOT NULL AND outcome IS NOT NULL AND (accepted_at IS NULL OR accepted_at >= ?)
+        AND NOT EXISTS (SELECT 1 FROM synced_read_throughs s WHERE s.id = p.read_through_id)
+    """,
+    fetchedAt, fetchedAt,
+)
 
 /** The zone a server named, or null when this device doesn't know it. */
 internal fun zoneOrNull(id: String?): ZoneId? = try {

@@ -304,6 +304,20 @@ internal fun unsyncedFinishes(db: Db): List<UnsyncedFinish> = db.query(
 }
 
 /**
+ * The finishes a calendar copy fetched at fetchedAt shows that were deleted
+ * here ([deletedEnds]), each on the day the server ended it, unless the Book
+ * still has a finish on that day.
+ */
+internal fun deletedFinishes(db: Db, fetchedAt: Double?): List<UnsyncedFinish> {
+    if (fetchedAt == null) return emptyList()
+    return deletedEnds(db, fetchedAt).filter { ended ->
+        ended.outcome == "finished" && db.first(
+            "SELECT EXISTS (SELECT 1 FROM read_throughs WHERE book_id = ? AND outcome = 'finished' AND end_day = ?)", ended.bookId, ended.endDay,
+        ) { it.long(0) != 0L } != true
+    }.map { UnsyncedFinish(StatsBookRef(key = "book-${it.bookId}", bookId = it.bookId), it.endDay) }
+}
+
+/**
  * The heatmap for year, or the last 12 months, as Reading Stats' Calendar
  * shows it: the copy with this device's reading not synced yet laid over it,
  * or that reading alone before any copy.
@@ -322,6 +336,7 @@ fun calendarMonth(db: Db, year: Int, month: Int): CalendarShown<StatsCalendarRes
     val copy = calendarCopy(db, CalendarCacheKey.Month(year, month), StatsCalendarResponse.serializer())
     val shown = CalendarLayering.month(
         copy?.value, year, month, unsyncedCalendarSessions(db, copy?.fetchedAt), unsyncedFinishes(db), copy?.zone ?: calendarZone(db),
+        deletedFinishes(db, copy?.fetchedAt),
     ) ?: return null
     return CalendarShown(shown, deviceOnly = copy == null)
 }
@@ -335,7 +350,7 @@ fun calendarDay(db: Db, day: String, ownDeviceId: String, deviceName: String?): 
     val copy = calendarCopy(db, CalendarCacheKey.Day(day), StatsDayResponse.serializer())
     val shown = CalendarLayering.day(
         copy?.value, day, unsyncedCalendarSessions(db, copy?.fetchedAt), unsyncedFinishes(db), copy?.zone ?: calendarZone(db), ownDeviceId,
-        ownDeviceName(db, ownDeviceId) ?: deviceName,
+        ownDeviceName(db, ownDeviceId) ?: deviceName, deletedFinishes(db, copy?.fetchedAt),
     ) ?: return null
     return CalendarShown(shown, deviceOnly = copy == null)
 }
