@@ -1,5 +1,5 @@
 [tools]
-go = "1.26.8"
+go = "1.26.11"
 node = "24.21.0"
 "npm:pnpm" = "10.33.0"
 "github:air-verse/air" = "1.64.2"
