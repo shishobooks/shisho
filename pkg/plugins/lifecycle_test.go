@@ -622,7 +622,7 @@ func TestManager_LoadAllSweepsLeftovers(t *testing.T) {
 }
 
 // The local scan skips a directory whose manifest names a different id, so
-// no row points at a directory that does not exist.
+// no row points at a directory that does not exist, and says why.
 func TestScan_SkipsManifestIDMismatch(t *testing.T) {
 	t.Parallel()
 	e := newLifecycleEnv(t)
@@ -634,10 +634,52 @@ func TestScan_SkipsManifestIDMismatch(t *testing.T) {
 
 	c, rec := pluginRequestContext("", "", "")
 	require.NoError(t, e.h.scan(c))
-	assert.JSONEq(t, `[]`, rec.Body.String())
+	assert.JSONEq(t, `{"discovered": [], "skipped": [{"directory": "folder", "reason": "manifest id \"different\" does not match the directory name"}]}`, rec.Body.String())
 	plugins, err := e.svc.ListPlugins(context.Background())
 	require.NoError(t, err)
 	assert.Empty(t, plugins)
+}
+
+// The local scan reports every directory it could not add and why, instead
+// of skipping it silently, and still adds the valid ones.
+func TestScan_ReportsSkippedDirectories(t *testing.T) {
+	t.Parallel()
+	e := newLifecycleEnv(t)
+	local := filepath.Join(e.pluginDir, "local")
+	good := filepath.Join(local, "good")
+	require.NoError(t, os.MkdirAll(good, 0o755))
+	for name, content := range (lifecycleSpec{id: "good", version: "1.0.0", enricher: true}).files() {
+		require.NoError(t, os.WriteFile(filepath.Join(good, name), []byte(content), 0o644))
+	}
+	require.NoError(t, os.MkdirAll(filepath.Join(local, "empty"), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(local, "both"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(local, "both", "manifest.json"), []byte(`{
+  "manifestVersion": 1, "id": "both", "name": "Both", "version": "1.0.0",
+  "capabilities": {"inputConverter": {"sourceTypes": ["x"], "targetType": "epub", "targetTypes": ["epub"]}}
+}`), 0o644))
+	require.NoError(t, os.MkdirAll(filepath.Join(local, ".hidden"), 0o755))
+
+	c, rec := pluginRequestContext("", "", "")
+	require.NoError(t, e.h.scan(c))
+
+	var body ScanLocalPluginsResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	require.Len(t, body.Discovered, 1)
+	assert.Equal(t, "good", body.Discovered[0].ID)
+	reasons := map[string]string{}
+	for _, s := range body.Skipped {
+		reasons[s.Directory] = s.Reason
+	}
+	assert.Len(t, reasons, 2, "hidden directories are not reported")
+	assert.Equal(t, "no manifest.json", reasons["empty"])
+	assert.Contains(t, reasons["both"], "declares both targetType and targetTypes")
+
+	// An already installed plugin is not reported as skipped.
+	c, rec = pluginRequestContext("", "", "")
+	require.NoError(t, e.h.scan(c))
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	assert.Empty(t, body.Discovered)
+	assert.Len(t, body.Skipped, 2)
 }
 
 // A manifest id must be a single safe directory name, since the plugin is

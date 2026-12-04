@@ -104,6 +104,67 @@ describe("scanning for local plugins", () => {
   });
 });
 
+describe("scan results", () => {
+  it("says which local plugin directories were skipped and why", async () => {
+    const { client, view } = renderWithScanResponse(() =>
+      Response.json({
+        discovered: [],
+        skipped: [
+          {
+            directory: "both",
+            reason:
+              "inputConverter declares both targetType and targetTypes; use one",
+          },
+          { directory: "empty", reason: "no manifest.json" },
+        ],
+      }),
+    );
+    try {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      await user.click(
+        await screen.findByRole("button", { name: "Scan for Local Plugins" }),
+      );
+      expect(
+        await screen.findByText("Couldn't add 2 local plugins"),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText(
+          "both: inputConverter declares both targetType and targetTypes; use one",
+        ),
+      ).toBeInTheDocument();
+      expect(screen.getByText("empty: no manifest.json")).toBeInTheDocument();
+      expect(
+        screen.queryByText("No new local plugins found."),
+      ).not.toBeInTheDocument();
+    } finally {
+      view.unmount();
+      client.clear();
+    }
+  });
+
+  it("reports discovered plugins", async () => {
+    const { client, view } = renderWithScanResponse(() =>
+      Response.json({
+        discovered: [{ scope: "local", id: "good", name: "Good" }],
+        skipped: [],
+      }),
+    );
+    try {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      await user.click(
+        await screen.findByRole("button", { name: "Scan for Local Plugins" }),
+      );
+      expect(
+        await screen.findByText("Discovered 1 new local plugin."),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/Couldn't add/)).not.toBeInTheDocument();
+    } finally {
+      view.unmount();
+      client.clear();
+    }
+  });
+});
+
 describe("loading the installed plugins", () => {
   it("shows the fallback for a server fault and retries on request", async () => {
     vi.stubGlobal("__APP_VERSION__", "test");

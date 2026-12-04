@@ -3,6 +3,7 @@ package plugins
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -201,20 +202,29 @@ func (h *handler) uninstall(c echo.Context) error {
 
 func (h *handler) scan(c echo.Context) error {
 	ctx := c.Request().Context()
+	log := logger.FromContext(ctx)
 
 	// Walk the plugin directory for scope "local"
 	localDir := filepath.Join(h.installer.PluginDir(), "local")
+	resp := ScanLocalPluginsResponse{
+		Discovered: []*models.Plugin{},
+		Skipped:    []ScanSkippedPlugin{},
+	}
 
-	// Check if local directory exists
 	entries, err := os.ReadDir(localDir)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return c.JSON(http.StatusOK, []*models.Plugin{})
+			return c.JSON(http.StatusOK, resp)
 		}
 		return errors.WithStack(err)
 	}
 
-	var discovered []*models.Plugin
+	// A directory that can't be added is reported with its reason, so a
+	// plugin author sees why their plugin didn't appear.
+	skip := func(dir, reason string) {
+		log.Warn("skipped local plugin directory", logger.Data{"directory": dir, "reason": reason})
+		resp.Skipped = append(resp.Skipped, ScanSkippedPlugin{Directory: dir, Reason: reason})
+	}
 	for _, entry := range entries {
 		if !entry.IsDir() {
 			continue
@@ -225,19 +235,25 @@ func (h *handler) scan(c echo.Context) error {
 			continue // Skip hidden directories
 		}
 
-		// Try to read manifest.json
 		manifestPath := filepath.Join(localDir, pluginID, "manifest.json")
 		manifestData, err := os.ReadFile(manifestPath)
+		if os.IsNotExist(err) {
+			skip(pluginID, "no manifest.json")
+			continue
+		}
 		if err != nil {
-			continue // Skip dirs without manifest
+			skip(pluginID, "manifest.json can't be read: "+err.Error())
+			continue
 		}
 
 		manifest, err := ParseManifest(manifestData)
 		if err != nil {
-			continue // Skip invalid manifests
+			skip(pluginID, err.Error())
+			continue
 		}
 		if manifest.ID != pluginID {
-			continue // The directory must be named after the manifest id
+			skip(pluginID, fmt.Sprintf("manifest id %q does not match the directory name", manifest.ID))
+			continue
 		}
 
 		// Insert as disabled
@@ -253,27 +269,30 @@ func (h *handler) scan(c echo.Context) error {
 			plugin.Description = &manifest.Description
 		}
 
-		if h.addScannedPlugin(ctx, plugin) {
-			discovered = append(discovered, plugin)
+		added, err := h.addScannedPlugin(ctx, plugin)
+		switch {
+		case err != nil:
+			skip(pluginID, "the plugin couldn't be saved")
+			log.Error("failed to save scanned local plugin", logger.Data{"directory": pluginID, "error": err.Error()})
+		case added:
+			resp.Discovered = append(resp.Discovered, plugin)
 		}
 	}
 
-	if discovered == nil {
-		discovered = make([]*models.Plugin, 0)
-	}
-
-	return c.JSON(http.StatusOK, discovered)
+	return c.JSON(http.StatusOK, resp)
 }
 
 // addScannedPlugin inserts a plugin the local scan found, under the plugin's
 // lock so it cannot race an install of the same id. It reports whether the
-// plugin was added; one that is already installed, or cannot be inserted, is
-// skipped.
-func (h *handler) addScannedPlugin(ctx context.Context, plugin *models.Plugin) bool {
+// plugin was added; one that is already installed is skipped.
+func (h *handler) addScannedPlugin(ctx context.Context, plugin *models.Plugin) (bool, error) {
 	unlock := h.manager.lockPlugin(plugin.Scope, plugin.ID)
 	defer unlock()
 	if _, err := h.service.RetrievePlugin(ctx, plugin.Scope, plugin.ID); err == nil {
-		return false
+		return false, nil
 	}
-	return h.service.InstallPlugin(ctx, plugin) == nil
+	if err := h.service.InstallPlugin(ctx, plugin); err != nil {
+		return false, err
+	}
+	return true, nil
 }

@@ -30,6 +30,7 @@ import type {
   PluginRepository,
   PluginSearchPayload,
   PluginSearchResponse,
+  ScanLocalPluginsResponse,
   SetLibraryPluginOrderPayload,
   SetPluginFieldSettingsPayload,
   SetPluginOrderPayload,
@@ -65,6 +66,7 @@ export type {
   PluginRepository,
   PluginSearchError,
   PluginSearchResponse,
+  ScanLocalPluginsResponse,
   PluginSearchResult,
   PluginSearchSkipped,
   PluginStatus,
@@ -507,9 +509,9 @@ export const useSavePluginFieldSettings = () => {
 
 export const useScanPlugins = () => {
   const queryClient = useQueryClient();
-  return useMutation<Plugin[], ShishoAPIError>({
+  return useMutation<ScanLocalPluginsResponse, ShishoAPIError>({
     mutationFn: () => {
-      return API.request<Plugin[]>("POST", "/plugins/scan");
+      return API.request<ScanLocalPluginsResponse>("POST", "/plugins/scan");
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: [QueryKey.PluginsInstalled] });
