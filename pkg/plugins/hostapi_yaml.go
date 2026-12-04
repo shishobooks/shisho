@@ -23,13 +23,13 @@ func injectYAMLNamespace(vm *goja.Runtime, shishoObj *goja.Object) error {
 
 	yamlObj.Set("parse", func(call goja.FunctionCall) goja.Value { //nolint:errcheck
 		if len(call.Arguments) < 1 {
-			panic(vm.ToValue("shisho.yaml.parse: content argument is required"))
+			throwError(vm, "shisho.yaml.parse: content argument is required")
 		}
 		content := call.Argument(0).String()
 
 		var parsed interface{}
 		if err := yaml.Unmarshal([]byte(content), &parsed); err != nil {
-			panic(vm.ToValue("shisho.yaml.parse: " + err.Error()))
+			throwError(vm, "shisho.yaml.parse: "+err.Error())
 		}
 
 		return vm.ToValue(normalizeYAMLValue(parsed))
@@ -37,13 +37,13 @@ func injectYAMLNamespace(vm *goja.Runtime, shishoObj *goja.Object) error {
 
 	yamlObj.Set("stringify", func(call goja.FunctionCall) goja.Value { //nolint:errcheck
 		if len(call.Arguments) < 1 {
-			panic(vm.ToValue("shisho.yaml.stringify: value argument is required"))
+			throwError(vm, "shisho.yaml.stringify: value argument is required")
 		}
 		val := call.Argument(0).Export()
 
 		out, err := yaml.Marshal(val)
 		if err != nil {
-			panic(vm.ToValue("shisho.yaml.stringify: " + err.Error()))
+			throwError(vm, "shisho.yaml.stringify: "+err.Error())
 		}
 		return vm.ToValue(string(out))
 	})

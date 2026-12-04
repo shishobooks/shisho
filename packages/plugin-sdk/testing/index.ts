@@ -418,12 +418,9 @@ function nodeZlib(): typeof NodeZlib {
   return nodeBuiltin<typeof NodeZlib>("node:zlib");
 }
 
-/**
- * Throws a host API error the way Shisho does: the message as a string, not
- * an Error, so a plugin that reads `e.message` fails here as it would there.
- */
+/** Throws a host API error the way Shisho does. */
 function fail(api: string, message: string): never {
-  throw `${api}: ${message}`;
+  throw new Error(`${api}: ${message}`);
 }
 
 const arrayBufferByteLength = Object.getOwnPropertyDescriptor(

@@ -222,20 +222,20 @@ func injectFSNamespace(vm *goja.Runtime, shishoObj *goja.Object, rt *Runtime) er
 	fsObj.Set("readFile", func(call goja.FunctionCall) goja.Value { //nolint:errcheck
 		ctx := rt.fsCtx
 		if ctx == nil {
-			panic(vm.ToValue("shisho.fs.readFile: no filesystem context available"))
+			throwError(vm, "shisho.fs.readFile: no filesystem context available")
 		}
 		if len(call.Arguments) < 1 {
-			panic(vm.ToValue("shisho.fs.readFile: path argument is required"))
+			throwError(vm, "shisho.fs.readFile: path argument is required")
 		}
 		path := call.Argument(0).String()
 
 		if !ctx.isReadAllowed(path) {
-			panic(vm.ToValue("shisho.fs.readFile: access denied for path: " + path))
+			throwError(vm, "shisho.fs.readFile: access denied for path: "+path)
 		}
 
 		data, err := os.ReadFile(path)
 		if err != nil {
-			panic(vm.ToValue("shisho.fs.readFile: " + err.Error()))
+			throwError(vm, "shisho.fs.readFile: "+err.Error())
 		}
 
 		// Return as ArrayBuffer
@@ -245,20 +245,20 @@ func injectFSNamespace(vm *goja.Runtime, shishoObj *goja.Object, rt *Runtime) er
 	fsObj.Set("readTextFile", func(call goja.FunctionCall) goja.Value { //nolint:errcheck
 		ctx := rt.fsCtx
 		if ctx == nil {
-			panic(vm.ToValue("shisho.fs.readTextFile: no filesystem context available"))
+			throwError(vm, "shisho.fs.readTextFile: no filesystem context available")
 		}
 		if len(call.Arguments) < 1 {
-			panic(vm.ToValue("shisho.fs.readTextFile: path argument is required"))
+			throwError(vm, "shisho.fs.readTextFile: path argument is required")
 		}
 		path := call.Argument(0).String()
 
 		if !ctx.isReadAllowed(path) {
-			panic(vm.ToValue("shisho.fs.readTextFile: access denied for path: " + path))
+			throwError(vm, "shisho.fs.readTextFile: access denied for path: "+path)
 		}
 
 		data, err := os.ReadFile(path)
 		if err != nil {
-			panic(vm.ToValue("shisho.fs.readTextFile: " + err.Error()))
+			throwError(vm, "shisho.fs.readTextFile: "+err.Error())
 		}
 
 		return vm.ToValue(string(data))
@@ -267,27 +267,27 @@ func injectFSNamespace(vm *goja.Runtime, shishoObj *goja.Object, rt *Runtime) er
 	fsObj.Set("writeFile", func(call goja.FunctionCall) goja.Value { //nolint:errcheck
 		ctx := rt.fsCtx
 		if ctx == nil {
-			panic(vm.ToValue("shisho.fs.writeFile: no filesystem context available"))
+			throwError(vm, "shisho.fs.writeFile: no filesystem context available")
 		}
 		if len(call.Arguments) < 2 {
-			panic(vm.ToValue("shisho.fs.writeFile: path and data arguments are required"))
+			throwError(vm, "shisho.fs.writeFile: path and data arguments are required")
 		}
 		path := call.Argument(0).String()
 
 		if !ctx.isWriteAllowed(path) {
-			panic(vm.ToValue("shisho.fs.writeFile: access denied for path: " + path))
+			throwError(vm, "shisho.fs.writeFile: access denied for path: "+path)
 		}
 
 		// Extract data from ArrayBuffer
 		dataArg := call.Argument(1)
 		ab, ok := dataArg.Export().(goja.ArrayBuffer)
 		if !ok {
-			panic(vm.ToValue("shisho.fs.writeFile: data must be an ArrayBuffer"))
+			throwError(vm, "shisho.fs.writeFile: data must be an ArrayBuffer")
 		}
 
 		err := os.WriteFile(path, ab.Bytes(), ctx.writeMode(path))
 		if err != nil {
-			panic(vm.ToValue("shisho.fs.writeFile: " + err.Error()))
+			throwError(vm, "shisho.fs.writeFile: "+err.Error())
 		}
 
 		return goja.Undefined()
@@ -296,21 +296,21 @@ func injectFSNamespace(vm *goja.Runtime, shishoObj *goja.Object, rt *Runtime) er
 	fsObj.Set("writeTextFile", func(call goja.FunctionCall) goja.Value { //nolint:errcheck
 		ctx := rt.fsCtx
 		if ctx == nil {
-			panic(vm.ToValue("shisho.fs.writeTextFile: no filesystem context available"))
+			throwError(vm, "shisho.fs.writeTextFile: no filesystem context available")
 		}
 		if len(call.Arguments) < 2 {
-			panic(vm.ToValue("shisho.fs.writeTextFile: path and content arguments are required"))
+			throwError(vm, "shisho.fs.writeTextFile: path and content arguments are required")
 		}
 		path := call.Argument(0).String()
 		content := call.Argument(1).String()
 
 		if !ctx.isWriteAllowed(path) {
-			panic(vm.ToValue("shisho.fs.writeTextFile: access denied for path: " + path))
+			throwError(vm, "shisho.fs.writeTextFile: access denied for path: "+path)
 		}
 
 		err := os.WriteFile(path, []byte(content), ctx.writeMode(path))
 		if err != nil {
-			panic(vm.ToValue("shisho.fs.writeTextFile: " + err.Error()))
+			throwError(vm, "shisho.fs.writeTextFile: "+err.Error())
 		}
 
 		return goja.Undefined()
@@ -319,15 +319,15 @@ func injectFSNamespace(vm *goja.Runtime, shishoObj *goja.Object, rt *Runtime) er
 	fsObj.Set("exists", func(call goja.FunctionCall) goja.Value { //nolint:errcheck
 		ctx := rt.fsCtx
 		if ctx == nil {
-			panic(vm.ToValue("shisho.fs.exists: no filesystem context available"))
+			throwError(vm, "shisho.fs.exists: no filesystem context available")
 		}
 		if len(call.Arguments) < 1 {
-			panic(vm.ToValue("shisho.fs.exists: path argument is required"))
+			throwError(vm, "shisho.fs.exists: path argument is required")
 		}
 		path := call.Argument(0).String()
 
 		if !ctx.isReadAllowed(path) {
-			panic(vm.ToValue("shisho.fs.exists: access denied for path: " + path))
+			throwError(vm, "shisho.fs.exists: access denied for path: "+path)
 		}
 
 		_, err := os.Stat(path)
@@ -337,20 +337,20 @@ func injectFSNamespace(vm *goja.Runtime, shishoObj *goja.Object, rt *Runtime) er
 	fsObj.Set("mkdir", func(call goja.FunctionCall) goja.Value { //nolint:errcheck
 		ctx := rt.fsCtx
 		if ctx == nil {
-			panic(vm.ToValue("shisho.fs.mkdir: no filesystem context available"))
+			throwError(vm, "shisho.fs.mkdir: no filesystem context available")
 		}
 		if len(call.Arguments) < 1 {
-			panic(vm.ToValue("shisho.fs.mkdir: path argument is required"))
+			throwError(vm, "shisho.fs.mkdir: path argument is required")
 		}
 		path := call.Argument(0).String()
 
 		if !ctx.isWriteAllowed(path) {
-			panic(vm.ToValue("shisho.fs.mkdir: access denied for path: " + path))
+			throwError(vm, "shisho.fs.mkdir: access denied for path: "+path)
 		}
 
 		err := os.MkdirAll(path, 0755)
 		if err != nil {
-			panic(vm.ToValue("shisho.fs.mkdir: " + err.Error()))
+			throwError(vm, "shisho.fs.mkdir: "+err.Error())
 		}
 
 		return goja.Undefined()
@@ -359,20 +359,20 @@ func injectFSNamespace(vm *goja.Runtime, shishoObj *goja.Object, rt *Runtime) er
 	fsObj.Set("listDir", func(call goja.FunctionCall) goja.Value { //nolint:errcheck
 		ctx := rt.fsCtx
 		if ctx == nil {
-			panic(vm.ToValue("shisho.fs.listDir: no filesystem context available"))
+			throwError(vm, "shisho.fs.listDir: no filesystem context available")
 		}
 		if len(call.Arguments) < 1 {
-			panic(vm.ToValue("shisho.fs.listDir: path argument is required"))
+			throwError(vm, "shisho.fs.listDir: path argument is required")
 		}
 		path := call.Argument(0).String()
 
 		if !ctx.isReadAllowed(path) {
-			panic(vm.ToValue("shisho.fs.listDir: access denied for path: " + path))
+			throwError(vm, "shisho.fs.listDir: access denied for path: "+path)
 		}
 
 		entries, err := os.ReadDir(path)
 		if err != nil {
-			panic(vm.ToValue("shisho.fs.listDir: " + err.Error()))
+			throwError(vm, "shisho.fs.listDir: "+err.Error())
 		}
 
 		names := make([]interface{}, len(entries))
@@ -386,12 +386,12 @@ func injectFSNamespace(vm *goja.Runtime, shishoObj *goja.Object, rt *Runtime) er
 	fsObj.Set("tempDir", func(_ goja.FunctionCall) goja.Value { //nolint:errcheck
 		ctx := rt.fsCtx
 		if ctx == nil {
-			panic(vm.ToValue("shisho.fs.tempDir: no filesystem context available"))
+			throwError(vm, "shisho.fs.tempDir: no filesystem context available")
 		}
 
 		dir, err := ctx.getOrCreateTempDir()
 		if err != nil {
-			panic(vm.ToValue("shisho.fs.tempDir: " + err.Error()))
+			throwError(vm, "shisho.fs.tempDir: "+err.Error())
 		}
 
 		return vm.ToValue(dir)

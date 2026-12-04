@@ -889,23 +889,23 @@ describe("createMockShisho decompression errors", () => {
 });
 
 describe("createMockShisho thrown values", () => {
-  // Shisho throws a host API's error as a string, not an Error, so plugin
-  // code that reads e.message fails in both.
+  // Shisho throws a host API's error as an Error whose message starts with
+  // the API's name.
   it.each([
     ["crypto", () => shisho.crypto.hash("sha3" as never, utf8("abc"))],
     ["compress", () => shisho.compress.inflateRaw(new ArrayBuffer(0))],
     ["encoding", () => shisho.encoding.hexDecode("zz")],
     ["yaml", () => shisho.yaml.parse("a: [")],
     ["sleep", () => shisho.sleep(-1)],
-  ])("throws %s errors as strings, as Shisho does", (_name, run) => {
+  ])("throws %s errors as Errors, as Shisho does", (_name, run) => {
     let thrown: unknown;
     try {
       run();
     } catch (err) {
       thrown = err;
     }
-    expect(typeof thrown).toBe("string");
-    expect(thrown).toMatch(/^shisho\./);
+    expect(thrown).toBeInstanceOf(Error);
+    expect((thrown as Error).message).toMatch(/^shisho\./);
   });
 
   it("accepts an ArrayBuffer from another realm and refuses a look-alike", () => {

@@ -292,3 +292,32 @@ func runHex(t *testing.T, vm *goja.Runtime, script string) string {
 	t.Helper()
 	return hex.EncodeToString(runBytes(t, vm, script))
 }
+
+// Host APIs throw Error objects, so a plugin can test instanceof Error and
+// read e.message, as it would for any JavaScript error.
+func TestHostAPIs_ThrowErrors(t *testing.T) {
+	t.Parallel()
+	for name, script := range map[string]string{
+		"crypto":   `shisho.crypto.hash("sha3", new ArrayBuffer(1))`,
+		"compress": `shisho.compress.inflateRaw(new ArrayBuffer(0))`,
+		"encoding": `shisho.encoding.hexDecode("zz")`,
+		"yaml":     `shisho.yaml.parse("a: [")`,
+		"xml":      `shisho.xml.parse("<a")`,
+		"url":      `shisho.url.parse("http://[::1")`,
+		"sleep":    `shisho.sleep(-1)`,
+		"fs":       `shisho.fs.readTextFile("/nowhere")`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			vm := newHostAPIVM(t)
+			v, err := vm.RunString(`(function () {
+				try { ` + script + ` } catch (e) {
+					return (e instanceof Error) + " " + e.message;
+				}
+				return "no throw";
+			})()`)
+			require.NoError(t, err)
+			assert.Regexp(t, `^true shisho\.`+name+`\.?\w*: `, v.String())
+		})
+	}
+}

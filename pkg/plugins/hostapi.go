@@ -123,7 +123,7 @@ func injectDataDirProperty(vm *goja.Runtime, shishoObj *goja.Object, rt *Runtime
 	// Define a getter that lazily creates the directory
 	getter := vm.ToValue(func(_ goja.FunctionCall) goja.Value {
 		if err := os.MkdirAll(rt.dataDir, 0755); err != nil {
-			panic(vm.ToValue(fmt.Sprintf("shisho.dataDir: failed to create data directory: %v", err)))
+			throwError(vm, fmt.Sprintf("shisho.dataDir: failed to create data directory: %v", err))
 		}
 		return vm.ToValue(rt.dataDir)
 	})
@@ -166,11 +166,11 @@ func validateSleepMs(ms float64) error {
 func injectSleepFunction(vm *goja.Runtime, shishoObj *goja.Object, rt *Runtime) error {
 	sleepFn := func(call goja.FunctionCall) goja.Value {
 		if len(call.Arguments) < 1 {
-			panic(vm.ToValue("shisho.sleep: ms argument is required"))
+			throwError(vm, "shisho.sleep: ms argument is required")
 		}
 		ms := call.Argument(0).ToFloat()
 		if err := validateSleepMs(ms); err != nil {
-			panic(vm.ToValue(err.Error()))
+			throwError(vm, err.Error())
 		}
 		duration := time.Duration(ms * float64(time.Millisecond))
 		ctx := rt.hookCtx
@@ -248,7 +248,7 @@ func injectConfigNamespace(vm *goja.Runtime, shishoObj *goja.Object, scope, plug
 		ctx := context.Background()
 		val, err := configGetter.GetConfigRaw(ctx, scope, pluginID, key)
 		if err != nil {
-			panic(vm.ToValue(fmt.Sprintf("shisho.config.get failed: %v", err)))
+			throwError(vm, fmt.Sprintf("shisho.config.get failed: %v", err))
 		}
 		if val == nil {
 			return goja.Undefined()
@@ -260,7 +260,7 @@ func injectConfigNamespace(vm *goja.Runtime, shishoObj *goja.Object, scope, plug
 		ctx := context.Background()
 		all, err := configGetter.GetAllConfigRaw(ctx, scope, pluginID)
 		if err != nil {
-			panic(vm.ToValue(fmt.Sprintf("shisho.config.getAll failed: %v", err)))
+			throwError(vm, fmt.Sprintf("shisho.config.getAll failed: %v", err))
 		}
 		result := vm.NewObject()
 		for k, v := range all {
@@ -277,7 +277,21 @@ func injectConfigNamespace(vm *goja.Runtime, shishoObj *goja.Object, scope, plug
 // throwf throws a JavaScript error whose message starts with the host API's
 // name, such as "shisho.crypto.hash: unknown algorithm".
 func throwf(vm *goja.Runtime, api, format string, args ...any) {
-	panic(vm.ToValue(api + ": " + fmt.Sprintf(format, args...)))
+	throwError(vm, api+": "+fmt.Sprintf(format, args...))
+}
+
+// throwError throws an Error whose message is msg into plugin code, so a
+// plugin can test instanceof Error and read e.message as it would for any
+// JavaScript error.
+func throwError(vm *goja.Runtime, msg string) {
+	if ctor, ok := goja.AssertConstructor(vm.Get("Error")); ok {
+		if obj, err := ctor(nil, vm.ToValue(msg)); err == nil {
+			panic(obj)
+		}
+	}
+	// A plugin replaced the global Error with something that isn't a
+	// constructor; the message still reaches it.
+	panic(vm.ToValue(msg))
 }
 
 // bytesArg returns argument i, which must be an ArrayBuffer, as its bytes. The

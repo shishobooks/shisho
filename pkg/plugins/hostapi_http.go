@@ -32,7 +32,7 @@ func injectHTTPNamespace(vm *goja.Runtime, shishoObj *goja.Object, rt *Runtime) 
 	httpObj.Set("fetch", func(call goja.FunctionCall) goja.Value { //nolint:errcheck
 		// Parse arguments
 		if len(call.Arguments) < 1 {
-			panic(vm.ToValue("shisho.http.fetch: url argument is required"))
+			throwError(vm, "shisho.http.fetch: url argument is required")
 		}
 		rawURL := call.Argument(0).String()
 
@@ -63,21 +63,21 @@ func injectHTTPNamespace(vm *goja.Runtime, shishoObj *goja.Object, rt *Runtime) 
 		// Parse and validate the URL
 		parsedURL, err := url.Parse(rawURL)
 		if err != nil {
-			panic(vm.ToValue(fmt.Sprintf("shisho.http.fetch: invalid URL: %v", err)))
+			throwError(vm, fmt.Sprintf("shisho.http.fetch: invalid URL: %v", err))
 		}
 		if parsedURL.Scheme != "http" && parsedURL.Scheme != "https" {
-			panic(vm.ToValue("shisho.http.fetch: only http and https schemes are supported"))
+			throwError(vm, "shisho.http.fetch: only http and https schemes are supported")
 		}
 
 		// Check httpAccess capability
 		if rt.manifest.Capabilities.HTTPAccess == nil {
-			panic(vm.ToValue("shisho.http.fetch: plugin does not declare httpAccess capability"))
+			throwError(vm, "shisho.http.fetch: plugin does not declare httpAccess capability")
 		}
 		allowedDomains := rt.manifest.Capabilities.HTTPAccess.Domains
 
 		// Validate the request domain
 		if err := validateDomain(parsedURL.Host, allowedDomains); err != nil {
-			panic(vm.ToValue(fmt.Sprintf("shisho.http.fetch: %v", err)))
+			throwError(vm, fmt.Sprintf("shisho.http.fetch: %v", err))
 		}
 
 		// Build the request. Thread the hook ctx in so cancellation cancels
@@ -93,7 +93,7 @@ func injectHTTPNamespace(vm *goja.Runtime, shishoObj *goja.Object, rt *Runtime) 
 		}
 		req, err := http.NewRequestWithContext(reqCtx, method, rawURL, bodyReader)
 		if err != nil {
-			panic(vm.ToValue(fmt.Sprintf("shisho.http.fetch: failed to create request: %v", err)))
+			throwError(vm, fmt.Sprintf("shisho.http.fetch: failed to create request: %v", err))
 		}
 		for k, v := range headers {
 			req.Header.Set(k, v)
@@ -104,14 +104,14 @@ func injectHTTPNamespace(vm *goja.Runtime, shishoObj *goja.Object, rt *Runtime) 
 		// Execute request
 		resp, err := client.Do(req)
 		if err != nil {
-			panic(vm.ToValue(fmt.Sprintf("shisho.http.fetch: request failed: %v", err)))
+			throwError(vm, fmt.Sprintf("shisho.http.fetch: request failed: %v", err))
 		}
 		defer resp.Body.Close()
 
 		// Buffer the body
 		bodyBytes, err := io.ReadAll(resp.Body)
 		if err != nil {
-			panic(vm.ToValue(fmt.Sprintf("shisho.http.fetch: failed to read response body: %v", err)))
+			throwError(vm, fmt.Sprintf("shisho.http.fetch: failed to read response body: %v", err))
 		}
 
 		// Build response headers as a plain object
@@ -135,7 +135,7 @@ func injectHTTPNamespace(vm *goja.Runtime, shishoObj *goja.Object, rt *Runtime) 
 		responseObj.Set("json", func(_ goja.FunctionCall) goja.Value { //nolint:errcheck
 			var result interface{}
 			if err := json.Unmarshal(bodyBytes, &result); err != nil {
-				panic(vm.ToValue(fmt.Sprintf("response.json(): failed to parse JSON: %v", err)))
+				throwError(vm, fmt.Sprintf("response.json(): failed to parse JSON: %v", err))
 			}
 			return vm.ToValue(result)
 		})

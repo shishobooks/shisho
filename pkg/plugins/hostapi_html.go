@@ -30,13 +30,13 @@ func injectHTMLNamespace(vm *goja.Runtime, shishoObj *goja.Object) error {
 
 	htmlObj.Set("parse", func(call goja.FunctionCall) goja.Value { //nolint:errcheck
 		if len(call.Arguments) < 1 {
-			panic(vm.ToValue("shisho.html.parse: html argument is required"))
+			throwError(vm, "shisho.html.parse: html argument is required")
 		}
 		htmlStr := call.Argument(0).String()
 
 		doc, err := html.Parse(strings.NewReader(htmlStr))
 		if err != nil {
-			panic(vm.ToValue(fmt.Sprintf("shisho.html.parse: HTML parse error: %s", err)))
+			throwError(vm, fmt.Sprintf("shisho.html.parse: HTML parse error: %s", err))
 		}
 
 		elem := nodeToHTMLElement(doc)
@@ -45,7 +45,7 @@ func injectHTMLNamespace(vm *goja.Runtime, shishoObj *goja.Object) error {
 
 	htmlObj.Set("querySelector", func(call goja.FunctionCall) goja.Value { //nolint:errcheck
 		if len(call.Arguments) < 2 {
-			panic(vm.ToValue("shisho.html.querySelector: doc and selector arguments are required"))
+			throwError(vm, "shisho.html.querySelector: doc and selector arguments are required")
 		}
 
 		node := extractHTMLNode(vm, call.Argument(0))
@@ -53,7 +53,7 @@ func injectHTMLNamespace(vm *goja.Runtime, shishoObj *goja.Object) error {
 
 		sel, err := cascadia.Parse(selectorStr)
 		if err != nil {
-			panic(vm.ToValue(fmt.Sprintf("shisho.html.querySelector: invalid selector: %s", err)))
+			throwError(vm, fmt.Sprintf("shisho.html.querySelector: invalid selector: %s", err))
 		}
 
 		match := cascadia.Query(node, sel)
@@ -67,7 +67,7 @@ func injectHTMLNamespace(vm *goja.Runtime, shishoObj *goja.Object) error {
 
 	htmlObj.Set("querySelectorAll", func(call goja.FunctionCall) goja.Value { //nolint:errcheck
 		if len(call.Arguments) < 2 {
-			panic(vm.ToValue("shisho.html.querySelectorAll: doc and selector arguments are required"))
+			throwError(vm, "shisho.html.querySelectorAll: doc and selector arguments are required")
 		}
 
 		node := extractHTMLNode(vm, call.Argument(0))
@@ -75,7 +75,7 @@ func injectHTMLNamespace(vm *goja.Runtime, shishoObj *goja.Object) error {
 
 		sel, err := cascadia.Parse(selectorStr)
 		if err != nil {
-			panic(vm.ToValue(fmt.Sprintf("shisho.html.querySelectorAll: invalid selector: %s", err)))
+			throwError(vm, fmt.Sprintf("shisho.html.querySelectorAll: invalid selector: %s", err))
 		}
 
 		matches := cascadia.QueryAll(node, sel)
@@ -94,18 +94,18 @@ func injectHTMLNamespace(vm *goja.Runtime, shishoObj *goja.Object) error {
 // Panics with a descriptive error if the object doesn't contain a valid node.
 func extractHTMLNode(vm *goja.Runtime, val goja.Value) *html.Node {
 	if val == nil || goja.IsUndefined(val) || goja.IsNull(val) {
-		panic(vm.ToValue("shisho.html: invalid document — use shisho.html.parse() first"))
+		throwError(vm, "shisho.html: invalid document; use shisho.html.parse() first")
 	}
 
 	obj := val.ToObject(vm)
 	nodeVal := obj.Get("__node")
 	if nodeVal == nil || goja.IsUndefined(nodeVal) {
-		panic(vm.ToValue("shisho.html: invalid document — use shisho.html.parse() first"))
+		throwError(vm, "shisho.html: invalid document; use shisho.html.parse() first")
 	}
 
 	node, ok := nodeVal.Export().(*html.Node)
 	if !ok {
-		panic(vm.ToValue("shisho.html: invalid document — use shisho.html.parse() first"))
+		throwError(vm, "shisho.html: invalid document; use shisho.html.parse() first")
 	}
 	return node
 }

@@ -28,12 +28,12 @@ func injectShellNamespace(vm *goja.Runtime, shishoObj *goja.Object, rt *Runtime)
 	shellObj.Set("exec", func(call goja.FunctionCall) goja.Value { //nolint:errcheck
 		// Check capability
 		if rt.manifest.Capabilities.ShellAccess == nil {
-			panic(vm.ToValue("shisho.shell.exec: plugin does not declare shellAccess capability"))
+			throwError(vm, "shisho.shell.exec: plugin does not declare shellAccess capability")
 		}
 
 		// Get command argument
 		if len(call.Arguments) < 2 {
-			panic(vm.ToValue("shisho.shell.exec: command and args arguments are required"))
+			throwError(vm, "shisho.shell.exec: command and args arguments are required")
 		}
 
 		command := call.Argument(0).String()
@@ -47,7 +47,7 @@ func injectShellNamespace(vm *goja.Runtime, shishoObj *goja.Object, rt *Runtime)
 			}
 		}
 		if !allowed {
-			panic(vm.ToValue(fmt.Sprintf("shisho.shell.exec: command %q is not in allowed list", command)))
+			throwError(vm, fmt.Sprintf("shisho.shell.exec: command %q is not in allowed list", command))
 		}
 
 		// Get args array
@@ -86,7 +86,7 @@ func injectShellNamespace(vm *goja.Runtime, shishoObj *goja.Object, rt *Runtime)
 				exitCode = exitErr.ExitCode()
 			} else {
 				// Command failed to start or was killed
-				panic(vm.ToValue(fmt.Sprintf("shisho.shell.exec: failed to execute: %v", err)))
+				throwError(vm, fmt.Sprintf("shisho.shell.exec: failed to execute: %v", err))
 			}
 		}
 

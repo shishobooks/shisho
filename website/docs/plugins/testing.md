@@ -51,8 +51,6 @@ The three main fixture maps are:
 
 An unmatched HTTP URL or missing filesystem path throws a descriptive error that lists configured routes or paths.
 
-Where a host API fails, Shisho throws its message as a string, not an `Error`, and the mock does the same. Code that reads `e.message` gets `undefined` in both; use `String(e)` instead.
-
 ## Implemented Mock APIs
 
 | API | Mock Behavior |
