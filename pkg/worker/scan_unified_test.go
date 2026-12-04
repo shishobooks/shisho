@@ -5831,7 +5831,14 @@ func TestScanFileByID_UnparseableCBZRecoversItsPickedCoverPage(t *testing.T) {
 	writeCBZWithColoredPagesAndEntries(t, cbzPath, pages, map[string]string{"ComicInfo.xml": "<ComicInfo><Title>"})
 
 	_, err := tc.worker.scanInternal(tc.ctx, ScanOptions{FileID: file.ID}, nil)
-	require.Error(t, err, "precondition: the CBZ no longer parses")
+	require.ErrorIs(t, err, books.ErrFileUnreadable, "precondition: the CBZ no longer parses")
 
-	assert.NotEmpty(t, fileutils.CoverExistsWithBaseName(bookDir, "comic.cbz.cover"))
+	recovered := fileutils.CoverExistsWithBaseName(bookDir, "comic.cbz.cover")
+	require.NotEmpty(t, recovered)
+	data, err := os.ReadFile(recovered)
+	require.NoError(t, err)
+	img, _, err := image.Decode(bytes.NewReader(data))
+	require.NoError(t, err)
+	r, g, b, _ := img.At(10, 10).RGBA()
+	assert.Equal(t, [3]uint32{0, 0, 255}, [3]uint32{r >> 8, g >> 8, b >> 8}, "the cover is the picked page, which is blue")
 }
