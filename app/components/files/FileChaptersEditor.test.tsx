@@ -12,6 +12,7 @@ import {
 } from "@/hooks/queries/chapters";
 import { API, ShishoAPIError } from "@/libraries/api";
 import { ALL_PERMISSIONS, setAuth } from "@/testing/auth";
+import { holdDialogExitAnimation } from "@/testing/dialogExitAnimation";
 import {
   DataSourceManual,
   FileTypeAZW3,
@@ -1609,6 +1610,157 @@ describe("FileChaptersEditor - fetching from Audible from view mode", () => {
   });
 });
 
+describe("FileChaptersEditor - the Fetch from Audible dialog", () => {
+  const audiobook: File = {
+    id: 1,
+    created_at: "2024-01-01T00:00:00Z",
+    updated_at: "2024-01-01T00:00:00Z",
+    book_id: 1,
+    library_id: 1,
+    file_type: FileTypeM4B,
+    file_role: "main",
+    filepath: "/test/book.m4b",
+    display_name: "book.m4b",
+    filesize_bytes: 1000000,
+    audiobook_duration_seconds: 3600,
+    is_preferred_cover: false,
+    reachable_file_types: [],
+    identifiers: [
+      {
+        id: 1,
+        created_at: "2024-01-01T00:00:00Z",
+        updated_at: "2024-01-01T00:00:00Z",
+        file_id: 1,
+        type: IdentifierTypeASIN,
+        value: "B0AAAATEST",
+        source: DataSourceManual,
+      },
+    ],
+  };
+  const chapters: Chapter[] = [
+    {
+      id: 1,
+      created_at: "2024-01-01T00:00:00Z",
+      updated_at: "2024-01-01T00:00:00Z",
+      file_id: 1,
+      title: "One",
+      sort_order: 0,
+      start_timestamp_ms: 0,
+      children: [],
+    },
+  ];
+  const audnexus = {
+    asin: "B0AAAATEST",
+    is_accurate: true,
+    runtime_length_ms: 3600000,
+    brand_intro_duration_ms: 0,
+    brand_outro_duration_ms: 0,
+    chapters: [{ title: "Opening", start_offset_ms: 0, length_ms: 3600000 }],
+  };
+  const loaded = () =>
+    mockUseFileChapters.mockReturnValue({
+      data: chapters,
+      isLoading: false,
+      isError: false,
+      error: null,
+    } as ReturnType<typeof useFileChapters>);
+
+  // Applying before the chapters load would be overwritten when they arrive.
+  it("waits for the chapters to load before opening", () => {
+    mockUseFileChapters.mockReturnValue({
+      data: undefined,
+      isLoading: true,
+      isError: false,
+      error: null,
+    } as unknown as ReturnType<typeof useFileChapters>);
+    const ref = createRef<FileChaptersEditorHandle>();
+    renderWithProviders(
+      <FileChaptersEditor
+        canEdit
+        file={audiobook}
+        isEditing={true}
+        onEditingChange={vi.fn()}
+        ref={ref}
+      />,
+    );
+
+    act(() => ref.current!.fetchFromAudible());
+
+    expect(
+      screen.queryByText("Fetch chapters from Audible"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("looks the ASIN up again when reopened after a failed lookup", async () => {
+    loaded();
+    const request = vi
+      .spyOn(API, "request")
+      .mockRejectedValueOnce(
+        new ShishoAPIError("server error", "server_error", 500),
+      )
+      .mockResolvedValue(audnexus);
+    const ref = createRef<FileChaptersEditorHandle>();
+    renderWithProviders(
+      <FileChaptersEditor
+        canEdit
+        file={audiobook}
+        isEditing={true}
+        onEditingChange={vi.fn()}
+        ref={ref}
+      />,
+    );
+
+    act(() => ref.current!.fetchFromAudible());
+    expect(await screen.findByText("Lookup failed")).toBeInTheDocument();
+    await createUser().keyboard("{Escape}");
+    await waitFor(() =>
+      expect(
+        screen.queryByText("Fetch chapters from Audible"),
+      ).not.toBeInTheDocument(),
+    );
+
+    act(() => ref.current!.fetchFromAudible());
+
+    expect(
+      await screen.findByRole("button", { name: /apply titles only/i }),
+    ).toBeInTheDocument();
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
+  it("lets Save through once Apply replaces a row with a typed error", async () => {
+    loaded();
+    vi.spyOn(API, "request").mockResolvedValue(audnexus);
+    const ref = createRef<FileChaptersEditorHandle>();
+    const states: { canSave: boolean }[] = [];
+    renderWithProviders(
+      <FileChaptersEditor
+        canEdit
+        file={audiobook}
+        isEditing={true}
+        onActionStateChange={(state) => states.push(state)}
+        onEditingChange={vi.fn()}
+        ref={ref}
+      />,
+    );
+    const user = createUser();
+    const time = await screen.findByRole("textbox", { name: "Start time" });
+    await user.clear(time);
+    await user.type(time, "abc");
+    await user.tab();
+    expect(states[states.length - 1]).toMatchObject({ canSave: false });
+
+    act(() => ref.current!.fetchFromAudible());
+    await user.click(
+      await screen.findByRole("button", {
+        name: /apply titles \+ timestamps/i,
+      }),
+    );
+
+    expect(await screen.findByDisplayValue("Opening")).toBeInTheDocument();
+    expect(states[states.length - 1]).toMatchObject({ canSave: true });
+  });
+});
+
 describe("FileChaptersEditor - fetching from Audible with no chapters", () => {
   const audiobook: File = {
     id: 1,
@@ -1656,38 +1808,27 @@ describe("FileChaptersEditor - fetching from Audible with no chapters", () => {
         { title: "The Harbor", start_offset_ms: 60000, length_ms: 3540000 },
       ],
     });
-    // Hold the dialog through its exit animation, as a browser does; jsdom
-    // otherwise unmounts it at once.
-    const style = document.createElement("style");
-    style.textContent =
-      '[role="dialog"][data-state="closed"] { animation-name: exit; }';
-    document.head.append(style);
+    holdDialogExitAnimation();
     const ref = createRef<FileChaptersEditorHandle>();
 
-    try {
-      // The file page's chapter bar enters edit mode, then opens the dialog.
-      renderWithProviders(
-        <FileChaptersEditor
-          canEdit
-          file={audiobook}
-          isEditing={true}
-          onEditingChange={vi.fn()}
-          ref={ref}
-        />,
-      );
-      act(() => ref.current!.fetchFromAudible());
-      await user.click(
-        await screen.findByRole("button", {
-          name: /apply titles \+ timestamps/i,
-        }),
-      );
+    // The file page's chapter bar enters edit mode, then opens the dialog.
+    renderWithProviders(
+      <FileChaptersEditor
+        canEdit
+        file={audiobook}
+        isEditing={true}
+        onEditingChange={vi.fn()}
+        ref={ref}
+      />,
+    );
+    act(() => ref.current!.fetchFromAudible());
+    await user.click(
+      await screen.findByRole("button", {
+        name: /apply titles \+ timestamps/i,
+      }),
+    );
 
-      expect(await screen.findByDisplayValue("The Harbor")).toBeInTheDocument();
-      expect(
-        screen.getByText("Fetch chapters from Audible"),
-      ).toBeInTheDocument();
-    } finally {
-      style.remove();
-    }
+    expect(await screen.findByDisplayValue("The Harbor")).toBeInTheDocument();
+    expect(screen.getByText("Fetch chapters from Audible")).toBeInTheDocument();
   });
 });

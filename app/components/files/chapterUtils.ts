@@ -31,7 +31,9 @@ export const parseTimestampMs = (str: string): number | null => {
   }
 
   // Pattern for HH:MM:SS.mmm or HH:MM:SS
-  const fullPattern = /^(\d{1,2}):(\d{1,2}):(\d{1,2})(?:\.(\d{1,3}))?$/;
+  // Hours have no upper bound: formatTimestamp writes "100:00:00.000" for a
+  // long audiobook.
+  const fullPattern = /^(\d+):(\d{1,2}):(\d{1,2})(?:\.(\d{1,3}))?$/;
   // Pattern for MM:SS.mmm or MM:SS (no hours)
   const shortPattern = /^(\d{1,2}):(\d{1,2})(?:\.(\d{1,3}))?$/;
 

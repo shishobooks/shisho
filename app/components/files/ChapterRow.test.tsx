@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
@@ -774,6 +774,30 @@ describe("ChapterRow - validation errors", () => {
       expect(screen.queryByRole("alert")).not.toBeInTheDocument();
       expect(input).toHaveAccessibleDescription(
         "Starts after the file ends at 00:00:09.000",
+      );
+    });
+
+    it("closes its tooltip after a typed error is fixed and the field is left", async () => {
+      const user = createUser();
+      const { input } = renderPastEnd();
+
+      // Keyboard focus opens the tooltip; a typed error then holds it open.
+      act(() => input.focus());
+      await user.clear(input);
+      await user.type(input, "abc");
+      await user.tab();
+      expect(screen.getByRole("tooltip")).toHaveTextContent(
+        "Enter a time as HH:MM:SS.mmm",
+      );
+
+      // Putting the original time back and leaving clears the error.
+      act(() => input.focus());
+      await user.clear(input);
+      await user.type(input, "00:00:20.000");
+      await user.tab();
+
+      await waitFor(() =>
+        expect(screen.queryByRole("tooltip")).not.toBeInTheDocument(),
       );
     });
 

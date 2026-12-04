@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -213,6 +214,12 @@ func TestValidateChapters(t *testing.T) {
 			file:     pdf,
 			chapters: []ChapterInput{{Title: "One", StartPage: intPtr(10)}},
 			wantErr:  `"One" starts on page 11, but the file ends on page 10.`,
+		},
+		{
+			name:     "the largest start_page still gets a positive page number",
+			file:     pdf,
+			chapters: []ChapterInput{{Title: "One", StartPage: intPtr(math.MaxInt)}},
+			wantErr:  `"One" starts on page 9223372036854775808, but the file ends on page 10.`,
 		},
 		{
 			name:     "a chapter at the end of the audio is valid",

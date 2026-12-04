@@ -121,10 +121,12 @@ func validateChapters(file *models.File, chapters []ChapterInput) error {
 		}
 		if ch.StartPage != nil && file.PageCount != nil {
 			if *ch.StartPage >= *file.PageCount {
-				// Pages are 0-indexed here and 1-indexed on screen.
+				// Pages are 0-indexed here and 1-indexed on screen. As a
+				// uint64, adding one can't overflow.
+				page := uint64(*ch.StartPage) + 1 //nolint:gosec // at least page_count here, so never negative
 				return errcodes.ValidationError(fmt.Sprintf(
 					"%s starts on page %d, but the file ends on page %d.",
-					chapterName(ch), *ch.StartPage+1, *file.PageCount,
+					chapterName(ch), page, *file.PageCount,
 				))
 			}
 		}

@@ -151,8 +151,13 @@ const FileChaptersEditor = forwardRef<
   );
   const playbackTimeoutRef = useRef<number | null>(null);
 
-  // Whether the Fetch from Audible dialog is open
+  const isM4b = file.file_type === FileTypeM4B;
+
+  // Whether the Fetch from Audible dialog is open, and its key, which each
+  // open changes so the dialog starts fresh and looks its ASIN up again
+  // rather than showing the last lookup, a failed one included.
   const [isFetchDialogOpen, setIsFetchDialogOpen] = useState(false);
+  const [fetchDialogKey, setFetchDialogKey] = useState(0);
 
   const chapters = useMemo(
     () => chaptersQuery.data ?? [],
@@ -397,6 +402,8 @@ const FileChaptersEditor = forwardRef<
     (chapters: ChapterInput[]) => {
       const newEdited = toEditedChapters(chapters);
       setEditedChapters(newEdited);
+      // Every row is replaced, so errors typed into the old rows go too.
+      setValidationErrors(new Map());
       if (!isEditing) {
         setInitialChapters(
           toEditedChapters(chaptersToInputArray(chaptersQuery.data ?? [])),
@@ -470,10 +477,13 @@ const FileChaptersEditor = forwardRef<
     () => ({
       save: handleSave,
       cancel: handleCancel,
-      fetchFromAudible: () => setIsFetchDialogOpen(true),
+      fetchFromAudible: () => {
+        setFetchDialogKey((key) => key + 1);
+        setIsFetchDialogOpen(true);
+      },
       addChapter: () => {
         if (!canAddChapters(file.file_type)) return;
-        if (file.file_type === FileTypeM4B) handleAddChapterM4B();
+        if (isM4b) handleAddChapterM4B();
         else handleAddChapter();
       },
       applyChapters: handleApplyChapters,
@@ -729,7 +739,6 @@ const FileChaptersEditor = forwardRef<
     const isReflowable = isReflowableFileType(file.file_type);
     const isPageBased =
       file.file_type === FileTypeCBZ || file.file_type === FileTypePDF;
-    const isM4b = file.file_type === FileTypeM4B;
     // The edited list is sorted by start page only on blur, so its first
     // chapter is the one with the lowest start page.
     const editedFirstStartPage = Math.min(
@@ -843,8 +852,9 @@ const FileChaptersEditor = forwardRef<
 
   // The Fetch from Audible dialog (M4B only) sits beside whichever view
   // renders, so it stays mounted through its exit animation when applying
-  // swaps the empty state for the edited rows.
-  const fetchDialog = file.file_type === FileTypeM4B && (
+  // swaps the empty state for the edited rows. It waits for the chapters to
+  // load: rows applied before they arrive would be replaced by them.
+  const fetchDialog = isM4b && canEdit && chaptersQuery.data && (
     <FetchChaptersDialog
       editedChapters={
         isEditing
@@ -854,6 +864,7 @@ const FileChaptersEditor = forwardRef<
       fileDurationMs={(file.audiobook_duration_seconds ?? 0) * 1000}
       hasChanges={hasChanges}
       initialAsin={audibleAsin}
+      key={fetchDialogKey}
       onApply={handleApplyChapters}
       onOpenChange={setIsFetchDialogOpen}
       open={isFetchDialogOpen}
@@ -908,13 +919,11 @@ const FileChaptersEditor = forwardRef<
       return renderEditedChapters();
     }
 
-    const isM4bFile = file.file_type === FileTypeM4B;
-
     // Chapter list (view mode)
     return (
       <div>
         {/* Hidden audio element for M4B playback */}
-        {isM4bFile && <audio ref={audioRef} src={fileStreamUrl(file.id)} />}
+        {isM4b && <audio ref={audioRef} src={fileStreamUrl(file.id)} />}
 
         {hasUncoveredPages &&
           renderUncoveredPages(
@@ -926,16 +935,16 @@ const FileChaptersEditor = forwardRef<
           <ChapterRow
             bookId={file.book_id}
             chapter={chapter}
-            chapterIndex={isM4bFile ? index : undefined}
+            chapterIndex={isM4b ? index : undefined}
             depth={0}
             file={file}
             fileType={file.file_type}
             isEditing={false}
             key={chapter.id}
             libraryId={file.library_id}
-            onPlay={isM4bFile ? handleChapterPlay : undefined}
-            onStop={isM4bFile ? handleAudioStop : undefined}
-            playingChapterIndex={isM4bFile ? playingChapterIndex : undefined}
+            onPlay={isM4b ? handleChapterPlay : undefined}
+            onStop={isM4b ? handleAudioStop : undefined}
+            playingChapterIndex={isM4b ? playingChapterIndex : undefined}
           />
         ))}
       </div>

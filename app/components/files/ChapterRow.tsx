@@ -249,6 +249,7 @@ const ChapterRow = (props: ChapterRowProps) => {
   const headingErrorId = useId();
   const timestampErrorId = useId();
   const pastEndId = useId();
+  const [pastEndTipOpen, setPastEndTipOpen] = useState(false);
 
   // Sync local page value when chapter.start_page changes (e.g., from parent state)
   // Display is 1-indexed
@@ -676,9 +677,12 @@ const ChapterRow = (props: ChapterRowProps) => {
             <Minus className="h-4 w-4" />
           </Button>
           {/* A typed error holds the tooltip open; a start past the end
-              shows it only on hover. */}
+              shows it only on hover or focus. It stays controlled
+              throughout, so Radix never keeps a stale open state of its
+              own. */}
           <Tooltip
-            open={hasTimestampError ? true : startsPastEnd ? undefined : false}
+            onOpenChange={setPastEndTipOpen}
+            open={hasTimestampError || (startsPastEnd && pastEndTipOpen)}
           >
             <TooltipTrigger asChild>
               <Input

@@ -89,6 +89,12 @@ describe("parseTimestampMs", () => {
     expect(parseTimestampMs("")).toBe(null);
   });
 
+  it("parses what formatTimestamp writes for 100 hours or more", () => {
+    const ms = 100 * 3600000 + 1500;
+    expect(formatTimestamp(ms)).toBe("100:00:01.500");
+    expect(parseTimestampMs(formatTimestamp(ms))).toBe(ms);
+  });
+
   it('parses "00:00:00.000" to 0', () => {
     expect(parseTimestampMs("00:00:00.000")).toBe(0);
   });
