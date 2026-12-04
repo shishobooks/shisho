@@ -1666,6 +1666,89 @@ describe("FileChaptersEditor - the Fetch from Audible dialog", () => {
     } as ReturnType<typeof useFileChapters>);
 
   // Applying before the chapters load would be overwritten when they arrive.
+  it("doesn't open after Cancel once the chapters load", () => {
+    const loading = {
+      data: undefined,
+      isLoading: true,
+      isError: false,
+      error: null,
+    } as unknown as ReturnType<typeof useFileChapters>;
+    mockUseFileChapters.mockReturnValue(loading);
+    const ref = createRef<FileChaptersEditorHandle>();
+    const ui = (editing: boolean) => (
+      <FileChaptersEditor
+        canEdit
+        file={audiobook}
+        isEditing={editing}
+        onEditingChange={vi.fn()}
+        ref={ref}
+      />
+    );
+    const { rerender } = render(
+      <QueryClientProvider client={createQueryClient()}>
+        <MemoryRouter>{ui(true)}</MemoryRouter>
+      </QueryClientProvider>,
+    );
+    const client = createQueryClient();
+    act(() => ref.current!.fetchFromAudible());
+    act(() => ref.current!.cancel());
+
+    loaded();
+    rerender(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>{ui(false)}</MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(
+      screen.queryByText("Fetch chapters from Audible"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("keeps applied chapters when the list loads again after starting empty", async () => {
+    mockUseFileChapters.mockReturnValue({
+      data: [],
+      isLoading: false,
+      isError: false,
+      error: null,
+    } as unknown as ReturnType<typeof useFileChapters>);
+    const ref = createRef<FileChaptersEditorHandle>();
+    const { rerender } = renderWithProviders(
+      <FileChaptersEditor
+        canEdit
+        file={audiobook}
+        isEditing={true}
+        onEditingChange={vi.fn()}
+        ref={ref}
+      />,
+    );
+    act(() =>
+      ref.current!.applyChapters([
+        { title: "Opening", start_timestamp_ms: 0, children: [] },
+      ]),
+    );
+    expect(await screen.findByDisplayValue("Opening")).toBeInTheDocument();
+
+    // A scan elsewhere refetches the list while the draft is open.
+    loaded();
+    rerender(
+      <QueryClientProvider client={createQueryClient()}>
+        <MemoryRouter>
+          <FileChaptersEditor
+            canEdit
+            file={audiobook}
+            isEditing={true}
+            onEditingChange={vi.fn()}
+            ref={ref}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(screen.getByDisplayValue("Opening")).toBeInTheDocument();
+    expect(screen.queryByDisplayValue("One")).not.toBeInTheDocument();
+  });
+
   it("waits for the chapters to load before opening", () => {
     mockUseFileChapters.mockReturnValue({
       data: undefined,

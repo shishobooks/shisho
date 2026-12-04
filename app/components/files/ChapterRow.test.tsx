@@ -1,5 +1,6 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { ComponentProps } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 
@@ -799,6 +800,39 @@ describe("ChapterRow - validation errors", () => {
       await waitFor(() =>
         expect(screen.queryByRole("tooltip")).not.toBeInTheDocument(),
       );
+    });
+
+    it("doesn't open its tooltip later from a visit while the time was inside the file", async () => {
+      const props: Omit<ComponentProps<typeof ChapterRow>, "maxDurationMs"> = {
+        chapter: { ...chapter, start_timestamp_ms: 5000 },
+        chapterIndex: 0,
+        depth: 0,
+        fileType: FileTypeM4B,
+        isEditing: true,
+        onDelete: vi.fn(),
+        onPlay: vi.fn(),
+        onStartTimestampChange: vi.fn(),
+        onStop: vi.fn(),
+        onTitleChange: vi.fn(),
+        onValidationChange: vi.fn(),
+        playingChapterIndex: null,
+      };
+      const { rerender } = renderWithRouter(
+        <ChapterRow {...props} maxDurationMs={9000} />,
+      );
+      const input = screen.getByRole("textbox", { name: "Start time" });
+      act(() => input.focus());
+      act(() => input.blur());
+
+      // The file turns out shorter, so the time is now past its end.
+      rerender(
+        <MemoryRouter>
+          <ChapterRow {...props} maxDurationMs={3000} />
+        </MemoryRouter>,
+      );
+
+      expect(input).toHaveAttribute("aria-invalid", "true");
+      expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
     });
 
     it("clears once moved inside the file", async () => {

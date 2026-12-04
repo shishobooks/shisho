@@ -95,6 +95,11 @@ describe("parseTimestampMs", () => {
     expect(parseTimestampMs(formatTimestamp(ms))).toBe(ms);
   });
 
+  it("rejects hours too large to count in whole milliseconds", () => {
+    expect(parseTimestampMs(`${"9".repeat(310)}:00:00.000`)).toBe(null);
+    expect(parseTimestampMs("9999999999:00:00.001")).toBe(null);
+  });
+
   it('parses "00:00:00.000" to 0', () => {
     expect(parseTimestampMs("00:00:00.000")).toBe(0);
   });

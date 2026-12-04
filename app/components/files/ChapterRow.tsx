@@ -679,9 +679,10 @@ const ChapterRow = (props: ChapterRowProps) => {
           {/* A typed error holds the tooltip open; a start past the end
               shows it only on hover or focus. It stays controlled
               throughout, so Radix never keeps a stale open state of its
-              own. */}
+              own, and a hover or focus is only kept while the time is past
+              the end, so one from before can't open it later. */}
           <Tooltip
-            onOpenChange={setPastEndTipOpen}
+            onOpenChange={(next) => setPastEndTipOpen(next && startsPastEnd)}
             open={hasTimestampError || (startsPastEnd && pastEndTipOpen)}
           >
             <TooltipTrigger asChild>

@@ -404,11 +404,14 @@ const FileChaptersEditor = forwardRef<
       setEditedChapters(newEdited);
       // Every row is replaced, so errors typed into the old rows go too.
       setValidationErrors(new Map());
+      // The applied rows are the draft now, so a refetch of the list (which
+      // starts edit mode over only when it isn't marked as started) can't
+      // replace them, even when the list was empty.
+      editInitializedRef.current = true;
       if (!isEditing) {
         setInitialChapters(
           toEditedChapters(chaptersToInputArray(chaptersQuery.data ?? [])),
         );
-        editInitializedRef.current = true;
         onEditingChange(true);
       }
     },
@@ -466,6 +469,9 @@ const FileChaptersEditor = forwardRef<
    * Handles canceling edit mode.
    */
   const handleCancel = () => {
+    // A Fetch from Audible still waiting for the chapters to load is
+    // canceled too, so it doesn't open once they arrive.
+    setIsFetchDialogOpen(false);
     setEditedChapters([]);
     editInitializedRef.current = false;
     onEditingChange(false);
