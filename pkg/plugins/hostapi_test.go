@@ -2,6 +2,7 @@ package plugins
 
 import (
 	"context"
+	"encoding/hex"
 	"fmt"
 	"math"
 	"testing"
@@ -245,4 +246,49 @@ func TestInjectHostAPIs_ConfigGetAll_Empty(t *testing.T) {
 	val, err := rt.vm.RunString(`JSON.stringify(shisho.config.getAll())`)
 	require.NoError(t, err)
 	assert.Equal(t, "{}", val.String())
+}
+
+// newHostAPIRuntime returns a runtime with every host API injected, for tests
+// of the capability-free APIs (crypto, compress, encoding).
+func newHostAPIRuntime(t *testing.T) *Runtime {
+	t.Helper()
+	rt := newTestRuntime("shisho", "hostapi-test")
+	require.NoError(t, InjectHostAPIs(rt, &mockConfigGetter{configs: map[string]*string{}}))
+	return rt
+}
+
+// newHostAPIVM is newHostAPIRuntime's VM.
+func newHostAPIVM(t *testing.T) *goja.Runtime {
+	t.Helper()
+	return newHostAPIRuntime(t).vm
+}
+
+// setBytes exposes data to JavaScript as an ArrayBuffer global named name.
+func setBytes(t *testing.T, vm *goja.Runtime, name string, data []byte) {
+	t.Helper()
+	require.NoError(t, vm.Set(name, vm.NewArrayBuffer(data)))
+}
+
+// setHex exposes hex-encoded data to JavaScript as an ArrayBuffer global.
+func setHex(t *testing.T, vm *goja.Runtime, name, hexData string) {
+	t.Helper()
+	data, err := hex.DecodeString(hexData)
+	require.NoError(t, err)
+	setBytes(t, vm, name, data)
+}
+
+// runBytes runs script and returns the ArrayBuffer it evaluates to.
+func runBytes(t *testing.T, vm *goja.Runtime, script string) []byte {
+	t.Helper()
+	val, err := vm.RunString(script)
+	require.NoError(t, err)
+	ab, ok := val.Export().(goja.ArrayBuffer)
+	require.True(t, ok, "script must return an ArrayBuffer, got %T", val.Export())
+	return ab.Bytes()
+}
+
+// runHex runs script and returns the ArrayBuffer it evaluates to as hex.
+func runHex(t *testing.T, vm *goja.Runtime, script string) string {
+	t.Helper()
+	return hex.EncodeToString(runBytes(t, vm, script))
 }

@@ -70,36 +70,39 @@ func interfaceMembers(body string) []string {
 }
 
 // sdkHostAPIs lists the members of ShishoHostAPI, expanding each member typed
-// as another Shisho* interface into "namespace.method" entries.
+// as another Shisho* interface into "namespace.method" entries, recursively
+// for nested namespaces such as "crypto.aes.encrypt".
 func sdkHostAPIs(t *testing.T, interfaces map[string]string) []string {
 	t.Helper()
 	root, ok := interfaces["ShishoHostAPI"]
 	require.True(t, ok, "host-api.d.ts must declare ShishoHostAPI")
 
-	namespaceTypes := map[string]string{}
-	for _, m := range tsMemberType.FindAllStringSubmatch(root, -1) {
-		namespaceTypes[m[1]] = m[2]
-	}
-
 	var names []string
-	for _, member := range interfaceMembers(root) {
-		typ := namespaceTypes[member]
-		body, isNamespace := interfaces[typ]
-		if !isNamespace || !strings.HasPrefix(typ, "Shisho") {
-			names = append(names, member)
-			continue
+	var walk func(prefix, body string)
+	walk = func(prefix, body string) {
+		memberTypes := map[string]string{}
+		for _, m := range tsMemberType.FindAllStringSubmatch(body, -1) {
+			memberTypes[m[1]] = m[2]
 		}
-		for _, method := range interfaceMembers(body) {
-			names = append(names, member+"."+method)
+		for _, member := range interfaceMembers(body) {
+			typ := memberTypes[member]
+			nested, isNamespace := interfaces[typ]
+			if !isNamespace || !strings.HasPrefix(typ, "Shisho") {
+				names = append(names, prefix+member)
+				continue
+			}
+			walk(prefix+member+".", nested)
 		}
 	}
+	walk("", root)
 	sort.Strings(names)
 	return names
 }
 
 // goHostAPIs injects the host APIs into a fresh runtime and walks the global
 // shisho object: functions and plain values are listed by name, and each
-// namespace object is listed as "namespace.method".
+// namespace object is listed as "namespace.method", recursively for nested
+// namespaces.
 func goHostAPIs(t *testing.T) []string {
 	t.Helper()
 	rt := newTestRuntime("shisho", "sdk-sync")
@@ -107,23 +110,24 @@ func goHostAPIs(t *testing.T) []string {
 	rt.dataDir = t.TempDir()
 	require.NoError(t, InjectHostAPIs(rt, &mockConfigGetter{configs: map[string]*string{}}))
 
-	shisho := rt.vm.Get("shisho").ToObject(rt.vm)
 	var names []string
-	for _, key := range shisho.Keys() {
-		val := shisho.Get(key)
-		if _, isFunc := goja.AssertFunction(val); isFunc {
-			names = append(names, key)
-			continue
-		}
-		obj, isObj := val.(*goja.Object)
-		if !isObj {
-			names = append(names, key)
-			continue
-		}
-		for _, method := range obj.Keys() {
-			names = append(names, key+"."+method)
+	var walk func(prefix string, obj *goja.Object)
+	walk = func(prefix string, obj *goja.Object) {
+		for _, key := range obj.Keys() {
+			val := obj.Get(key)
+			if _, isFunc := goja.AssertFunction(val); isFunc {
+				names = append(names, prefix+key)
+				continue
+			}
+			nested, isObj := val.(*goja.Object)
+			if !isObj {
+				names = append(names, prefix+key)
+				continue
+			}
+			walk(prefix+key+".", nested)
 		}
 	}
+	walk("", rt.vm.Get("shisho").ToObject(rt.vm))
 	sort.Strings(names)
 	return names
 }
@@ -303,19 +307,29 @@ export interface Nested {
   };
 }
 
+export interface ShishoCipher {
+  encrypt(data: ArrayBuffer): ArrayBuffer;
+}
+
+export interface ShishoCrypto {
+  hash(data: ArrayBuffer): ArrayBuffer;
+  aes: ShishoCipher;
+}
+
 export interface ShishoHostAPI {
   readonly dataDir: string;
   sleep(ms: number): void;
   log: ShishoLog;
+  crypto: ShishoCrypto;
 }
 `
 	interfaces := parseSDKInterfaces(src)
 	assert.Equal(t, []string{"outer"}, interfaceMembers(interfaces["Nested"]))
 
 	sdkNames := sdkHostAPIs(t, interfaces)
-	assert.Equal(t, []string{"dataDir", "log.debug", "log.warn", "sleep"}, sdkNames)
+	assert.Equal(t, []string{"crypto.aes.encrypt", "crypto.hash", "dataDir", "log.debug", "log.warn", "sleep"}, sdkNames)
 
-	goNames := []string{"dataDir", "log.debug", "log.info", "log.warn", "sleep"}
+	goNames := []string{"crypto.aes.encrypt", "crypto.hash", "dataDir", "log.debug", "log.info", "log.warn", "sleep"}
 	assert.Equal(t, []string{"log.info"}, missingFrom(goNames, sdkNames, nil))
 	assert.Empty(t, missingFrom(goNames, sdkNames, map[string]string{"log.info": "test"}))
 }

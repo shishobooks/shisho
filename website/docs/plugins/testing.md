@@ -66,6 +66,7 @@ An unmatched HTTP URL or missing filesystem path throws a descriptive error that
 | `xml` | Working in-memory parse and namespace-aware tag query implementation. |
 | `html` | Working parse and CSS selector query implementation. |
 | `yaml` | Working parse and stringify implementation. |
+| `encoding` | Working base64, hex, and UTF-8 implementation. |
 
 URL, XML, HTML, and YAML mocks use JavaScript libraries and aim to match Shisho's public shapes. Parser edge cases can still differ, so confirm subtle behavior in Shisho.
 
@@ -88,8 +89,9 @@ The SDK mock deliberately throws a not-implemented error for:
 - every `archive` method
 - `ffmpeg.transcode`, `ffmpeg.probe`, and `ffmpeg.version`
 - `shell.exec`
+- every `crypto` and `compress` method
 
-Provide a purpose-built replacement in the test when your plugin uses one of these APIs. Keep its return shape aligned with the [Host API Reference](./host-api-reference.md). Regardless of the unit mock, exercise that path in Shisho with the required manifest capability and actual external tool.
+Provide a purpose-built replacement in the test when your plugin uses one of these APIs, such as Node's `crypto` and `zlib` modules for `crypto` and `compress`. Keep its return shape aligned with the [Host API Reference](./host-api-reference.md). Regardless of the unit mock, exercise that path in Shisho with any required manifest capability and actual external tool.
 
 ## Test Hook Logic
 
