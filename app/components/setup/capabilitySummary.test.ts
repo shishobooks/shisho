@@ -27,8 +27,11 @@ describe("summarizeCapabilities", () => {
   it('says "any website" for "*"', () => {
     expect(summarizeCapabilities(http(["*"]))).toBe("Connects to any website");
     expect(summarizeCapabilities(http(["forge.example.lan", "*"]))).toBe(
-      "Connects to forge.example.lan and any website",
+      "Connects to any website and forge.example.lan",
     );
+    expect(
+      summarizeCapabilities(http(["a.example", "b.example", "c.example", "*"])),
+    ).toBe("Connects to any website, a.example, and 2 more sites");
   });
 
   it("adds file, FFmpeg, and shell access", () => {

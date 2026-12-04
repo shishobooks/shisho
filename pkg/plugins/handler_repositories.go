@@ -38,7 +38,7 @@ func (h *handler) addRepository(c echo.Context) error {
 	if validateRepositoryURL(payload.URL) != nil {
 		return &errcodes.Error{
 			HTTPCode: http.StatusUnprocessableEntity,
-			Message:  "Invalid repository URL. Enter an https:// URL; the repository can be on any host.",
+			Message:  "Invalid repository URL. Enter an https:// URL, without a username or password; the repository can be on any host.",
 			Code:     "invalid_repo_url",
 		}
 	}

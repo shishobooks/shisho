@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strconv"
 	"testing"
 	"time"
@@ -179,4 +180,117 @@ func TestValidateDomain_AnyHost(t *testing.T) {
 		require.NoError(t, validateDomain(host, []string{"*"}), host)
 	}
 	assert.Error(t, validateDomain("example.com", []string{"other.example.com"}))
+}
+
+// recordingTransport records the host of each request it carries, under its
+// name, then sends it directly.
+type recordingTransport struct {
+	name string
+	log  *[]string
+	next http.RoundTripper
+}
+
+func (r recordingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	*r.log = append(*r.log, r.name+" "+req.URL.Hostname())
+	return r.next.RoundTrip(req)
+}
+
+// newRecordingPluginClient returns a plugin client whose two transports
+// record which hops they carry, with proxy deciding which requests an
+// environment proxy would take.
+func newRecordingPluginClient(domains []string, proxy func(*http.Request) (*url.URL, error)) (*http.Client, *[]string) {
+	log := &[]string{}
+	direct := &http.Transport{Proxy: nil}
+	client := newPluginHTTPClient(domains, 5*time.Second)
+	client.Transport = pluginRoundTripper{
+		allowedDomains: domains,
+		named:          recordingTransport{name: "named", log: log, next: direct},
+		public:         recordingTransport{name: "public", log: log, next: direct},
+		proxy:          proxy,
+	}
+	return client, log
+}
+
+// Each hop takes the public-only policy once the chain has passed through a
+// host only "*" matches, so a public site can't redirect a plugin onto a
+// named host on the server's own network. A chain of named hosts keeps the
+// named policy, and a request "*" admits succeeds through the public one.
+func TestPluginRoundTripper_RedirectChainPolicy(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, port, _ := net.SplitHostPort(r.Host)
+		switch r.URL.Path {
+		case "/to-named":
+			http.Redirect(w, r, "http://127.0.0.1:"+port+"/ok", http.StatusFound)
+		case "/to-any":
+			http.Redirect(w, r, "http://localhost:"+port+"/ok", http.StatusFound)
+		default:
+			w.WriteHeader(http.StatusOK)
+		}
+	}))
+	defer srv.Close()
+	_, port, err := net.SplitHostPort(srv.Listener.Addr().String())
+	require.NoError(t, err)
+	domains := []string{"*", "127.0.0.1:" + port}
+
+	get := func(rawURL string) []string {
+		client, log := newRecordingPluginClient(domains, nil)
+		req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, rawURL, nil)
+		require.NoError(t, err)
+		resp, err := client.Do(req)
+		require.NoError(t, err)
+		resp.Body.Close()
+		assert.Equal(t, http.StatusOK, resp.StatusCode)
+		return *log
+	}
+
+	assert.Equal(t, []string{"public localhost", "public 127.0.0.1"}, get("http://localhost:"+port+"/to-named"))
+	assert.Equal(t, []string{"named 127.0.0.1", "named 127.0.0.1"}, get("http://127.0.0.1:"+port+"/to-named"))
+	assert.Equal(t, []string{"named 127.0.0.1", "public localhost"}, get("http://127.0.0.1:"+port+"/to-any"))
+}
+
+// A request an environment proxy takes goes through the named transport,
+// which keeps the proxy, so "*" works behind a proxy on the server's own
+// network and the proxy applies its own policy. Requests it doesn't take
+// keep the public-only policy.
+func TestPluginRoundTripper_ProxiedAnyHostUsesProxy(t *testing.T) {
+	t.Parallel()
+	ok := roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+	})
+	log := &[]string{}
+	client := &http.Client{Transport: pluginRoundTripper{
+		allowedDomains: []string{"*"},
+		named:          recordingTransport{name: "named", log: log, next: ok},
+		public:         recordingTransport{name: "public", log: log, next: ok},
+		proxy: func(req *http.Request) (*url.URL, error) {
+			if req.URL.Hostname() == "proxied.example" {
+				return url.Parse("http://proxy.example.lan:3128")
+			}
+			return nil, nil
+		},
+	}}
+
+	for _, rawURL := range []string{"http://proxied.example/x", "http://direct.example/x"} {
+		req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, rawURL, nil)
+		require.NoError(t, err)
+		resp, err := client.Do(req)
+		require.NoError(t, err)
+		resp.Body.Close()
+	}
+	assert.Equal(t, []string{"named proxied.example", "public direct.example"}, *log)
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+// Hosts compare in the ASCII form the dial uses, so a Unicode name that
+// lowercases to a named host but dials a different one doesn't match it.
+func TestMatchesNamedDomain_ComparesIDNAForm(t *testing.T) {
+	t.Parallel()
+	assert.False(t, matchesNamedDomain("İ.example.com", []string{"i.example.com"}))
+	assert.True(t, matchesNamedDomain("bücher.example", []string{"xn--bcher-kva.example"}))
+	assert.True(t, matchesNamedDomain("xn--bcher-kva.example", []string{"Bücher.example"}))
+	assert.True(t, matchesNamedDomain("api.bücher.example", []string{"*.bücher.example"}))
 }

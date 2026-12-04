@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -56,12 +57,13 @@ func trustRepositoryServers(t *testing.T, dialAs map[string]string, certs ...*x5
 	})
 }
 
-// forge is a TLS server standing in for a self-hosted forge: it serves a
-// repository index at any path ending in /repository.json, listing the versions set on it, and
-// any other path from files.
+// forge is a TLS server standing in for a self-hosted forge. It serves a
+// repository index, listing the versions set on it, at any path ending in
+// /repository.json, and any other path from files.
 type forge struct {
 	*httptest.Server
 	mu       sync.Mutex
+	imageURL string
 	versions []PluginVersion
 	files    map[string][]byte
 	redirect map[string]string
@@ -85,7 +87,7 @@ func (f *forge) serve(w http.ResponseWriter, r *http.Request) {
 	if strings.HasSuffix(r.URL.Path, "/repository.json") {
 		_ = json.NewEncoder(w).Encode(RepositoryManifest{
 			RepositoryVersion: 1, Scope: "test", Name: "Forge",
-			Plugins: []AvailablePlugin{{ID: "forged", Name: "Forged", Versions: f.versions}},
+			Plugins: []AvailablePlugin{{ID: "forged", Name: "Forged", ImageURL: f.imageURL, Versions: f.versions}},
 		})
 		return
 	}
@@ -306,6 +308,7 @@ func TestRepositoryHostRules(t *testing.T) {
 		"http://forge.example.lan/repository.json",
 		"ftp://forge.example.lan/repository.json",
 		"https:///repository.json",
+		"https://admin:hunter2@forge.example.lan/repository.json",
 		"forge.example.lan/repository.json",
 		"",
 	} {
@@ -327,6 +330,8 @@ func TestRepositoryHostRules(t *testing.T) {
 		{"https://raw.githubusercontent.com/o/r/main/r.json", "https://raw.githubusercontent.com/o/r/main/p.zip", true},
 		{"https://github.com/o/r/raw/main/r.json", "https://raw.githubusercontent.com/o/r/main/p.zip", false},
 		{"https://raw.githubusercontent.com/o/r/main/r.json", "https://objects.githubusercontent.com/p.zip", false},
+		{"https://bücher.example/r.json", "https://xn--bcher-kva.example/p.zip", true},
+		{"https://i.example.com/r.json", "https://İ.example.com/p.zip", false},
 	}
 	for _, tt := range tests {
 		err := validateRepositoryDownloadURL(tt.index, tt.zip)
@@ -336,4 +341,45 @@ func TestRepositoryHostRules(t *testing.T) {
 			assert.ErrorIs(t, err, ErrInvalidDownloadURL, "%s -> %s", tt.index, tt.zip)
 		}
 	}
+}
+
+// An icon the index lists installs with the package when it's on the
+// index's host, and is left out when it's on another host.
+// Sets the repository transport.
+func TestRepository_IconFollowsTheHostRule(t *testing.T) {
+	f := newForge(t)
+	other := newForge(t)
+	trustRepositoryServers(t, nil, f.Certificate(), other.Certificate())
+	f.files["/icon.png"] = []byte("forge icon")
+	other.files["/icon.png"] = []byte("other icon")
+	f.release("1.0.0", "/forged.zip", f.URL+"/forged.zip", forgedPackage(t, "1.0.0"))
+
+	for _, tt := range []struct {
+		imageURL string
+		want     bool
+	}{{f.URL + "/icon.png", true}, {other.URL + "/icon.png", false}} {
+		f.mu.Lock()
+		f.imageURL = tt.imageURL
+		f.mu.Unlock()
+		e := newLifecycleEnv(t)
+		require.NoError(t, addRepositoryVia(e, f.URL+"/repository.json"))
+		require.NoError(t, installFromRepository(e))
+		icon := filepath.Join(e.pluginDir, "test", "forged", "icon.png")
+		if tt.want {
+			data, err := os.ReadFile(icon)
+			require.NoError(t, err, tt.imageURL)
+			assert.Equal(t, "forge icon", string(data))
+		} else {
+			assert.NoFileExists(t, icon, tt.imageURL)
+		}
+	}
+}
+
+// Repository fetches go through the safe transport, which refuses
+// link-local addresses such as the cloud metadata endpoint.
+func TestFetchRepository_RefusesLinkLocal(t *testing.T) {
+	t.Parallel()
+	skipIfProxied(t, "https://169.254.169.254/")
+	_, err := FetchRepository("https://169.254.169.254/repository.json")
+	require.ErrorIs(t, err, safehttp.ErrBlockedAddress)
 }

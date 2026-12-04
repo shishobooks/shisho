@@ -6,8 +6,13 @@ import { formatCount } from "@/utils/format";
 const NAMED_SITES = 2;
 
 const sites = (domains: string[]): string => {
+  // "Any website" leads, so the count of the rest never hides it.
+  const ordered = [
+    ...domains.filter((d) => d === "*"),
+    ...domains.filter((d) => d !== "*"),
+  ];
   const names = [
-    ...new Set(domains.map((d) => domainLabel(d.replace(/^\*\./, "")))),
+    ...new Set(ordered.map((d) => domainLabel(d.replace(/^\*\./, "")))),
   ];
   if (names.length === 1) return names[0];
   if (names.length === 2) return `${names[0]} and ${names[1]}`;

@@ -86,7 +86,7 @@ Enter both:
 
 The entered scope must match the `scope` in the repository index. A scope identifies both the repository and its plugins, so it must not collide with another configured repository.
 
-Adding a repository trusts its host: Shisho installs the plugin ZIPs its index lists from that same host. A repository on `raw.githubusercontent.com` may also list ZIPs on `github.com`. Every ZIP must match the SHA256 in the index.
+Adding a repository trusts its host, because Shisho installs the plugins its index lists from that host. A forge whose certificate comes from a private certificate authority works only when the Shisho server trusts that authority, for example by adding it to the container's system certificate store. Publishers can find the host rules in [Publishing Plugins](./publishing.md#host-the-repository-index).
 
 ### Sync and Discover
 
@@ -99,7 +99,7 @@ For repository authors, see [Publishing Plugins](./publishing.md).
 ## Troubleshooting
 
 - **Nothing appears in Discover:** Check the repository URL, scope, and **Sync error** in **Advanced plugin settings > Repositories**.
-- **Install fails:** Confirm the version is compatible. A ZIP URL on a different host than the repository index, a URL that isn't `https://`, or a SHA256 mismatch is a problem in the publisher's release, not your server; the error names the hosts involved. Installing also refuses a scope and ID whose directory already exists under `plugin_dir`, such as a local plugin you have not scanned yet.
+- **Install fails:** Confirm the version is compatible. A ZIP URL on a different host than the repository index, a URL that isn't `https://`, or a SHA256 mismatch is a problem in the publisher's release, not your server. Installing also refuses a scope and ID whose directory already exists under `plugin_dir`, such as a local plugin you have not scanned yet.
 - **Plugin shows Error:** Open the plugin and read **Plugin failed to load**. Common causes are invalid `manifest.json`, missing `main.js`, invalid JavaScript, an undeclared hook capability, or an invalid enricher field.
 - **Plugin does not run:** Check the global **Enabled** switch, the hook's mode and order, any library-specific order customization, the enricher's global **Metadata Fields**, and required plugin configuration.
 - **Local changes do not appear:** Local reload is available only for active plugins with scope `local`. See [Developing Plugins](./development.md#test-in-shisho).

@@ -7,12 +7,15 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/dop251/goja"
 	"github.com/pkg/errors"
 	"github.com/shishobooks/shisho/pkg/safehttp"
+	"golang.org/x/net/idna"
 )
 
 // errDomainNotAllowed is returned when a request targets a domain not in the allowed list.
@@ -155,36 +158,56 @@ const anyHostDomain = "*"
 //   - Wildcard match: "*.example.com" allows "example.com", "api.example.com", "a.b.example.com"
 //   - Only standard ports (80 for http, 443 for https) are allowed unless the
 //     domain is listed with an explicit port (e.g., example.com:8080)
-//   - "*" allows any host on any port; pluginRoundTripper holds a host only
-//     it matches to public addresses
-//   - Host comparison is case-insensitive
+//   - "*" allows any host on any port, and pluginRoundTripper reaches a host
+//     that only "*" matches at public addresses only
+//   - Hosts compare in the lowercase ASCII form the dial uses
 func validateDomain(host string, allowedDomains []string) error {
-	if matchesNamedDomain(host, allowedDomains) {
+	if slices.Contains(allowedDomains, anyHostDomain) || matchesNamedDomain(host, allowedDomains) {
 		return nil
 	}
-	for _, allowed := range allowedDomains {
-		if allowed == anyHostDomain {
-			return nil
+	return errors.Wrapf(errDomainNotAllowed, "domain %q", strings.ToLower(host))
+}
+
+// normalizeHostname returns hostname in the lowercase ASCII form net/http
+// dials, converting a Unicode name with IDNA as net/http does. Comparing
+// lowercased Unicode instead would let two names that dial different hosts
+// compare equal ("İ" lowercases to "i", while IDNA keeps its dot). It
+// reports false for a name IDNA rejects.
+func normalizeHostname(hostname string) (string, bool) {
+	for i := 0; i < len(hostname); i++ {
+		if hostname[i] >= utf8.RuneSelf {
+			ascii, err := idna.Lookup.ToASCII(hostname)
+			if err != nil {
+				return "", false
+			}
+			return strings.ToLower(ascii), true
 		}
 	}
-	return errors.Wrapf(errDomainNotAllowed, "domain %q", strings.ToLower(host))
+	return strings.ToLower(hostname), true
 }
 
 // matchesNamedDomain reports whether host matches an entry of allowedDomains
 // other than "*". See validateDomain for the rules.
 func matchesNamedDomain(host string, allowedDomains []string) bool {
-	// Normalize host to lowercase
-	host = strings.ToLower(host)
-
-	// Split host into hostname and port
 	hostname, port := splitHostPort(host)
+	hostname, ok := normalizeHostname(hostname)
+	if !ok {
+		return false
+	}
 
 	for _, allowed := range allowedDomains {
 		if allowed == anyHostDomain {
 			continue
 		}
-		allowed = strings.ToLower(allowed)
 		allowedHostname, allowedPort := splitHostPort(allowed)
+		wildcard := strings.HasPrefix(allowedHostname, "*.")
+		allowedHostname, ok = normalizeHostname(strings.TrimPrefix(allowedHostname, "*."))
+		if !ok {
+			continue
+		}
+		if wildcard {
+			allowedHostname = "*." + allowedHostname
+		}
 
 		if !matchDomainPattern(hostname, allowedHostname) {
 			continue
@@ -268,21 +291,29 @@ var pluginTransport = safehttp.NewTransport(safehttp.IsPublicOrLocal)
 // pluginPublicTransport carries plugin requests to hosts that only "*"
 // matches. Its dial reaches public addresses only, so a host taken from a
 // plugin's data, or a name that resolves onto the operator's network, can't
-// reach a service there.
-var pluginPublicTransport = safehttp.NewTransport(safehttp.IsPublic)
+// reach a service there. It never uses a proxy: requests an environment
+// proxy takes go through pluginTransport, so the proxy's own address isn't
+// held to the public-only policy, and the proxy applies its own policy.
+var pluginPublicTransport = func() *http.Transport {
+	transport := safehttp.NewTransport(safehttp.IsPublic)
+	transport.Proxy = nil
+	return transport
+}()
 
 // pluginRoundTripper sends each request, every redirect hop included,
 // through the transport whose address policy fits how the manifest allows
-// its host: pluginTransport for a named entry, pluginPublicTransport for a
-// host only "*" matches.
+// its host: named for a host a named entry matches, public for one only "*"
+// matches. Once a redirect chain has passed through a host only "*"
+// matches, every later hop is public too, so a public site can't redirect a
+// plugin onto a named host on the server's own network. A request the proxy
+// func sends through a proxy goes through named, which keeps the proxy.
 type pluginRoundTripper struct {
 	allowedDomains []string
+	named, public  http.RoundTripper
+	proxy          func(*http.Request) (*url.URL, error)
 }
 
 func (p pluginRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
-	if matchesNamedDomain(req.URL.Host, p.allowedDomains) {
-		return pluginTransport.RoundTrip(req)
-	}
 	if err := validateDomain(req.URL.Host, p.allowedDomains); err != nil {
 		// RoundTrip must close the body on every path.
 		if req.Body != nil {
@@ -290,12 +321,33 @@ func (p pluginRoundTripper) RoundTrip(req *http.Request) (*http.Response, error)
 		}
 		return nil, err
 	}
-	return pluginPublicTransport.RoundTrip(req)
+	if p.proxy != nil {
+		// A proxy error goes to the transport that would use the proxy, so
+		// it surfaces as the request's error.
+		if proxyURL, err := p.proxy(req); err != nil || proxyURL != nil {
+			return p.named.RoundTrip(req)
+		}
+	}
+	if matchesNamedDomain(req.URL.Host, p.allowedDomains) && !p.passedAnyHost(req) {
+		return p.named.RoundTrip(req)
+	}
+	return p.public.RoundTrip(req)
 }
 
-// maxPluginRedirects matches the limit http.Client applies when it has no
-// CheckRedirect of its own.
-const maxPluginRedirects = 10
+// passedAnyHost reports whether an earlier hop of req's redirect chain went
+// to a host only "*" matches.
+func (p pluginRoundTripper) passedAnyHost(req *http.Request) bool {
+	for resp := req.Response; resp != nil && resp.Request != nil; resp = resp.Request.Response {
+		if !matchesNamedDomain(resp.Request.URL.Host, p.allowedDomains) {
+			return true
+		}
+	}
+	return false
+}
+
+// maxRedirects matches the limit http.Client applies when it has no
+// CheckRedirect of its own. Plugin and repository requests both use it.
+const maxRedirects = 10
 
 // newPluginHTTPClient returns the client for a plugin's requests: through
 // pluginRoundTripper, with every redirect hop held to the manifest's domains.
@@ -303,11 +355,16 @@ const maxPluginRedirects = 10
 // does with the hook's.
 func newPluginHTTPClient(allowedDomains []string, timeout time.Duration) *http.Client {
 	return &http.Client{
-		Transport: pluginRoundTripper{allowedDomains: allowedDomains},
-		Timeout:   timeout,
+		Transport: pluginRoundTripper{
+			allowedDomains: allowedDomains,
+			named:          pluginTransport,
+			public:         pluginPublicTransport,
+			proxy:          pluginTransport.Proxy,
+		},
+		Timeout: timeout,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= maxPluginRedirects {
-				return errors.Errorf("stopped after %d redirects", maxPluginRedirects)
+			if len(via) >= maxRedirects {
+				return errors.Errorf("stopped after %d redirects", maxRedirects)
 			}
 			if err := validateDomain(req.URL.Host, allowedDomains); err != nil {
 				return fmt.Errorf("redirect blocked: %w", err)

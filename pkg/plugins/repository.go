@@ -8,7 +8,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"strings"
 	"time"
 
 	"github.com/pkg/errors"
@@ -25,10 +24,6 @@ import (
 // for one that trusts their TLS servers.
 var repositoryTransport http.RoundTripper = safehttp.NewTransport(safehttp.IsPublicOrLocal)
 
-// maxRepositoryRedirects matches the limit http.Client applies when it has
-// no CheckRedirect of its own.
-const maxRepositoryRedirects = 10
-
 // newRepositoryClient returns a client for repository fetches that follows
 // redirects only to https:// URLs, so a download can't leave TLS on the way.
 // Every hop dials through repositoryTransport's policy.
@@ -37,8 +32,8 @@ func newRepositoryClient(timeout time.Duration) *http.Client {
 		Transport: repositoryTransport,
 		Timeout:   timeout,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= maxRepositoryRedirects {
-				return errors.Errorf("stopped after %d redirects", maxRepositoryRedirects)
+			if len(via) >= maxRedirects {
+				return errors.Errorf("stopped after %d redirects", maxRedirects)
 			}
 			if req.URL.Scheme != "https" {
 				return errors.Errorf("refused a redirect to %s://%s: only https:// is allowed", req.URL.Scheme, req.URL.Host)
@@ -57,11 +52,15 @@ const (
 )
 
 // validateRepositoryURL checks a repository index URL: any https:// URL
-// with a host.
+// with a host. A URL with credentials is refused, since the stored URL is
+// shown to every user who can read the plugin settings, and logged.
 func validateRepositoryURL(rawURL string) error {
 	u, err := url.Parse(rawURL)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" {
-		return errors.Errorf("invalid repository URL %q: it must be an https:// URL", rawURL)
+		return errors.New("invalid repository URL: it must be an https:// URL")
+	}
+	if u.User != nil {
+		return errors.New("invalid repository URL: it must not include a username or password")
 	}
 	return nil
 }
@@ -80,7 +79,11 @@ func validateRepositoryDownloadURL(indexURL, downloadURL string) error {
 	if err != nil || download.Scheme != "https" || download.Hostname() == "" {
 		return errors.WithStack(fmt.Errorf("%w: %q is not an https:// URL", ErrInvalidDownloadURL, downloadURL))
 	}
-	indexHost, downloadHost := repositoryHost(index), repositoryHost(download)
+	indexHost, indexOK := repositoryHost(index)
+	downloadHost, downloadOK := repositoryHost(download)
+	if !indexOK || !downloadOK {
+		return errors.WithStack(fmt.Errorf("%w: %q has a host name that isn't valid", ErrInvalidDownloadURL, downloadURL))
+	}
 	if downloadHost == indexHost || (indexHost == githubRawHost && downloadHost == githubReleaseHost) {
 		return nil
 	}
@@ -88,15 +91,19 @@ func validateRepositoryDownloadURL(indexURL, downloadURL string) error {
 		ErrInvalidDownloadURL, downloadHost, indexHost))
 }
 
-// repositoryHost is u's host for the same-host rule: lowercase, with the
-// port kept unless it is https's default.
-func repositoryHost(u *url.URL) string {
-	host := strings.ToLower(u.Hostname())
+// repositoryHost is u's host for the same-host rule: the lowercase ASCII
+// form the dial uses (normalizeHostname), with the port kept unless it is
+// https's default. It reports false for a name IDNA rejects.
+func repositoryHost(u *url.URL) (string, bool) {
+	host, ok := normalizeHostname(u.Hostname())
+	if !ok {
+		return "", false
+	}
 	port := u.Port()
 	if port == "" || port == "443" {
-		return host
+		return host, true
 	}
-	return net.JoinHostPort(host, port)
+	return net.JoinHostPort(host, port), true
 }
 
 // validateReleaseDate returns nil for an empty string, RFC3339, or date-only

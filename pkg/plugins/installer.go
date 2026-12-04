@@ -127,22 +127,21 @@ type packageSource struct {
 // it does not declare. Nothing outside the staging directory is touched;
 // the caller installs the package with swapIn or removes it.
 func (inst *Installer) stagePackage(ctx context.Context, scope, pluginID string, src packageSource) (*stagedPackage, error) {
-	downloadURL, expectedSHA256 := src.downloadURL, src.sha256
 	if src.indexURL != "" {
-		if err := validateRepositoryDownloadURL(src.indexURL, downloadURL); err != nil {
+		if err := validateRepositoryDownloadURL(src.indexURL, src.downloadURL); err != nil {
 			return nil, err
 		}
-	} else if !isAllowedDownloadURL(downloadURL) {
+	} else if !isAllowedDownloadURL(src.downloadURL) {
 		return nil, invalidDownloadURL()
 	}
 
-	tmpFile, err := inst.downloadToTemp(ctx, downloadURL)
+	tmpFile, err := inst.downloadToTemp(ctx, src.downloadURL)
 	if err != nil {
 		return nil, err
 	}
 	defer os.Remove(tmpFile)
 
-	if err := inst.verifySHA256(tmpFile, expectedSHA256); err != nil {
+	if err := inst.verifySHA256(tmpFile, src.sha256); err != nil {
 		return nil, err
 	}
 

@@ -238,5 +238,5 @@ func TestAddRepository_InvalidURLIsValidationError(t *testing.T) {
 	h := &handler{}
 	c := newErrorTestContext(`{"url":"http://example.com/repo.json","scope":"community"}`)
 	assertErrcode(t, h.addRepository(c), http.StatusUnprocessableEntity, "invalid_repo_url",
-		"Invalid repository URL. Enter an https:// URL; the repository can be on any host.")
+		"Invalid repository URL. Enter an https:// URL, without a username or password; the repository can be on any host.")
 }
