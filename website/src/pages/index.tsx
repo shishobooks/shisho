@@ -1,4 +1,5 @@
 import Link from "@docusaurus/Link";
+import useBaseUrl from "@docusaurus/useBaseUrl";
 import useDocusaurusContext from "@docusaurus/useDocusaurusContext";
 import Layout from "@theme/Layout";
 import {
@@ -28,7 +29,7 @@ const workflowSteps = [
   {
     icon: MonitorSmartphone,
     title: "Read, listen, or download",
-    desc: "Use the browser, Kobo sync, OPDS, or direct downloads from devices that can reach your Shisho server.",
+    desc: "Use the Shisho app on iPhone and iPad, the browser, Kobo sync, OPDS, or direct downloads from devices that can reach your Shisho server.",
   },
 ];
 
@@ -88,6 +89,7 @@ const features = [
 
 export default function Home(): ReactNode {
   const { siteConfig } = useDocusaurusContext();
+  const appStoreBadge = useBaseUrl("/img/app-store-badge.svg");
 
   return (
     <Layout
@@ -119,6 +121,25 @@ export default function Home(): ReactNode {
               >
                 Try the Demo
               </Link>
+            </div>
+            <div className="docs-home__app">
+              {/* Store badges sit side by side in this row. Each store's
+                  artwork stays unmodified, as its guidelines require, and the
+                  footer carries the trademark lines. */}
+              <div className="docs-home__app-badges">
+                <a
+                  className="docs-home__app-badge"
+                  href="https://apps.apple.com/app/id6840226801"
+                  rel="noopener noreferrer"
+                  target="_blank"
+                >
+                  <img alt="Download on the App Store" src={appStoreBadge} />
+                </a>
+              </div>
+              <p className="docs-home__app-text">
+                The <Link to="/docs/shisho-app">Shisho app</Link> for iPhone and
+                iPad connects to your Shisho server.
+              </p>
             </div>
           </div>
         </section>

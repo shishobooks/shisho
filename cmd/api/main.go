@@ -52,6 +52,10 @@ const serverShutdownTimeout = 3 * time.Second
 const downloadCacheCloseTimeout = time.Second
 
 func main() {
+	// Plugins decode PKCS#12 bundles in a child process of this binary, so
+	// when started as that helper, do only that.
+	plugins.RunInternalHelper()
+
 	ctx := context.Background()
 
 	broker := events.NewBroker()

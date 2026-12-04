@@ -16,7 +16,7 @@ CODE_SIGN_STYLE = Automatic
 SHISHO_ENTITLEMENTS = Shisho/Shisho.entitlements
 
 // The app's version, which its Device in Shisho shows.
-MARKETING_VERSION = 0.1.0
+MARKETING_VERSION = 0.2.0
 CURRENT_PROJECT_VERSION = 1
 
 #include? "Signing.local.xcconfig"

@@ -66,6 +66,7 @@ An unmatched HTTP URL or missing filesystem path throws a descriptive error that
 | `xml` | Working in-memory parse and namespace-aware tag query implementation. |
 | `html` | Working parse and CSS selector query implementation. |
 | `yaml` | Working parse and stringify implementation. |
+| `encoding` | Working base64, hex, and UTF-8 implementation. |
 
 URL, XML, HTML, and YAML mocks use JavaScript libraries and aim to match Shisho's public shapes. Parser edge cases can still differ, so confirm subtle behavior in Shisho.
 
@@ -88,8 +89,9 @@ The SDK mock deliberately throws a not-implemented error for:
 - every `archive` method
 - `ffmpeg.transcode`, `ffmpeg.probe`, and `ffmpeg.version`
 - `shell.exec`
+- every `crypto` and `compress` method
 
-Provide a purpose-built replacement in the test when your plugin uses one of these APIs. Keep its return shape aligned with the [Host API Reference](./host-api-reference.md). Regardless of the unit mock, exercise that path in Shisho with the required manifest capability and actual external tool.
+Provide a purpose-built replacement in the test when your plugin uses one of these APIs, such as Node's `crypto` and `zlib` modules for `crypto` and `compress`. Keep its return shape aligned with the [Host API Reference](./host-api-reference.md). Regardless of the unit mock, exercise that path in Shisho with any required manifest capability and actual external tool.
 
 ## Test Hook Logic
 
@@ -182,7 +184,7 @@ Copy the built artifact to:
 5. Exercise every implemented hook with a small test library.
 6. Verify output metadata or files and review job and application logs.
 
-The local scan adds only previously unknown directories under the `local` scope. It does not reload an existing plugin. The directory name must equal the manifest `id`; a directory whose manifest names a different ID is skipped.
+The local scan adds only previously unknown directories under the `local` scope. It does not reload an existing plugin. The directory name must equal the manifest `id`. A directory it can't add, such as one with no `manifest.json`, an invalid manifest, or a manifest that names a different ID, is skipped, and the scan shows each skipped directory with the reason. Symlinked folders aren't followed, so copy the plugin folder instead of linking it.
 
 After changing an already discovered plugin, rebuild and recopy it, then, with Config Write, select **Reload plugin from disk** on the `local` plugin's detail page. Reload works only on an active plugin, one with no [status](./overview.md#understand-statuses) badge; turn on **Enabled** to load a disabled one. Reload picks up the new manifest name, version, and description and any hooks the build adds or removes. If loading fails, the error is shown and the previously loaded build keeps running.
 

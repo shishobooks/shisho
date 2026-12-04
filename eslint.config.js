@@ -223,6 +223,7 @@ export default tseslint.config(
       "test-results",
       "coverage",
       "pkg/plugins/testdata/*",
+      "pkg/worker/testdata/plugins/*",
       "packages/plugin-sdk/testing/index.js",
       "packages/plugin-sdk/testing/index.d.ts",
       "tmp",
@@ -451,6 +452,7 @@ export default tseslint.config(
       "mobile/ios/scripts/*.mjs",
       "mobile/android/scripts/*.mjs",
       "mobile/scripts/*.mjs",
+      "mobile/store/ios/*.mjs",
     ],
     ignores: ["app/**", "website/**"],
     languageOptions: {

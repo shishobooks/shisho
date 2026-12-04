@@ -43,11 +43,13 @@ func TestParse_WordCount(t *testing.T) {
 		assert.Equal(t, generatedChapterWords, *metadata.WordCount)
 	})
 
-	t.Run("a book with encrypted content has no count", func(t *testing.T) {
+	// An EPUB that declares encrypted content isn't read at all, but one
+	// encrypted with no record in the book is, and its noise isn't words.
+	t.Run("a book with undeclared encrypted content has no count", func(t *testing.T) {
 		t.Parallel()
 		path := testgen.GenerateEPUB(t, t.TempDir(), "book.epub", testgen.EPUBOptions{
-			Title:        "Book",
-			ExtraEntries: map[string]string{"META-INF/rights.xml": "<rights/>"},
+			Title:   "Book",
+			KoboDRM: true,
 		})
 		metadata, err := Parse(path)
 		require.NoError(t, err)

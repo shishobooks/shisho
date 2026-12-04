@@ -5,8 +5,17 @@ export interface InputConverterCap {
   sourceTypes: string[];
   /** MIME types this converter accepts. */
   mimeTypes?: string[];
-  /** Target file type to convert to (e.g., "epub"). */
-  targetType: string;
+  /**
+   * Target file type to convert to (e.g., "epub"). Declare exactly one of
+   * `targetType` and `targetTypes`.
+   */
+  targetType?: string;
+  /**
+   * File types the converter can produce (e.g., ["epub", "pdf"]). An output
+   * with another extension is not imported. Declare exactly one of
+   * `targetType` and `targetTypes`. Needs Shisho 0.13.0 or later.
+   */
+  targetTypes?: string[];
 }
 
 /** File parser capability declaration. */
@@ -71,7 +80,12 @@ export interface IdentifierTypeCap {
 /** HTTP access capability declaration. */
 export interface HTTPAccessCap {
   description?: string;
-  /** Allowed domains for HTTP requests. */
+  /**
+   * Allowed domains for HTTP requests: exact hosts ("api.example.com"),
+   * wildcards ("*.example.com"), or "*" for any host at a public address.
+   * A host that only "*" matches can't reach the server's own network;
+   * name such a host to reach it. "*" needs Shisho 0.13.0 or later.
+   */
   domains: string[];
 }
 

@@ -1,0 +1,1 @@
+ebook,audiobook,comic,reader,epub,m4b,cbz,pdf,mobi,manga,self hosted,server,offline,carplay,webtoon

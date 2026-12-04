@@ -109,7 +109,7 @@ func TestParse_LogsCoverAndOutlineFailures(t *testing.T) {
 
 	start := time.Now()
 	meta, err := Parse(path)
-	require.NoError(t, err, "cover and outline extraction are best-effort")
+	require.NoError(t, err, "the DRM check and cover and outline extraction are best-effort")
 	assert.Less(t, time.Since(start), fixedTimeoutBound,
 		"Parse should give up after scanPdfiumTimeout, not a fixed wait")
 
@@ -126,6 +126,7 @@ func TestParse_LogsCoverAndOutlineFailures(t *testing.T) {
 		assert.NotEmpty(t, w.Data["error"], "warning %q should carry the error", w.Message)
 	}
 	assert.ElementsMatch(t, []string{
+		"failed to check PDF for DRM, continuing without the check",
 		"failed to extract PDF cover, continuing without it",
 		"failed to extract PDF outline, continuing without chapters",
 	}, messages)

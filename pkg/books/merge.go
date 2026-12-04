@@ -285,6 +285,9 @@ func (svc *Service) MoveFilesToBook(ctx context.Context, opts MoveFilesOptions) 
 				Column(columns...).
 				WherePK().
 				Exec(ctx)
+			if err == nil && move.fileMoved {
+				err = moveConversionPaths(ctx, tx, move.oldPath, move.newPath)
+			}
 			if err != nil {
 				var allFailures []rollbackFailure
 				// Rollback physical file move for this file

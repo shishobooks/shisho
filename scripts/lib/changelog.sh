@@ -2,7 +2,7 @@
 # Changelog generation shared by scripts/release.sh, scripts/release-notes-header.sh
 # and scripts/changelog_test.sh.
 #
-# Source this file, then call:
+# Source this file, then call previous_release_tag for where the range starts, and:
 #   generate_changelog_section <version> <commit-range>
 # It prints the Markdown section for CHANGELOG.md built from the commits in the
 # range. Commit subjects follow the "[Category] Description" convention from
@@ -16,6 +16,14 @@
 # its category list below.
 #
 # Bash 3 compatible (macOS ships 3.2): no associative arrays, no mapfile.
+
+# previous_release_tag [commit]
+# Prints the newest server release tag reachable from the commit, HEAD by
+# default, or nothing when there is none. Only v tags: the Shisho app's
+# releases have tags of their own, such as ios-v0.1.0.
+previous_release_tag() {
+    git describe --tags --abbrev=0 --match 'v[0-9]*' "${1:-HEAD}" 2>/dev/null || true
+}
 
 # breaking_section_from_body <sha>
 # Prints the content under a "## BREAKING CHANGES" heading in the commit body
@@ -199,6 +207,8 @@ generate_changelog_section() {
     while IFS= read -r sha; do
         [[ -z "$sha" ]] && continue
         subject=$(git show -s --format=%s "$sha")
+        # A Shisho app release is the app's own, with notes of its own.
+        [[ "$subject" =~ ^\[Release\].*ios-v ]] && continue
         marker=""
 
         # Extract category from "[Category]" or "[Category]!" format. The

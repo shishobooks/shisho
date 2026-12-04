@@ -40,6 +40,31 @@ type PluginConfigResponse struct {
 type SyncRepositoryResponse struct {
 	models.PluginRepository `tstype:",extends"`
 	UpdateRefreshError      *string `json:"update_refresh_error,omitempty"`
+	// SkippedVersions lists the versions left out of the repository because
+	// installs would refuse their download URL, and why.
+	SkippedVersions []RepositorySkippedVersion `json:"skipped_versions,omitempty"`
+}
+
+// RepositorySkippedVersion is a version Shisho leaves out of a repository's
+// index because installs would refuse its download URL.
+type RepositorySkippedVersion struct {
+	PluginID string `json:"plugin_id"`
+	Version  string `json:"version"`
+	Reason   string `json:"reason"`
+}
+
+// ScanLocalPluginsResponse is the body of POST /plugins/scan: the local
+// plugins it added, and the directories under the local scope it could not
+// add, with the reason for each.
+type ScanLocalPluginsResponse struct {
+	Discovered []*models.Plugin    `json:"discovered" tstype:"Plugin[]"`
+	Skipped    []ScanSkippedPlugin `json:"skipped"`
+}
+
+// ScanSkippedPlugin is a local plugin directory the scan could not add.
+type ScanSkippedPlugin struct {
+	Directory string `json:"directory"`
+	Reason    string `json:"reason"`
 }
 
 // LibraryPluginOrderResponse is the body of

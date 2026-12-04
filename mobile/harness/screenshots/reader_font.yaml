@@ -1,0 +1,19 @@
+# Picks a reader font in the open reader settings and closes them. The font
+# list keeps the settings open behind it, and its Done closes both.
+appId: ${APP_ID}
+---
+- tapOn:
+    id: reader.font
+- scrollUntilVisible:
+    element:
+      id: reader.font.${FONT}
+    direction: DOWN
+    timeout: 30000
+- tapOn:
+    id: reader.font.${FONT}
+- runFlow:
+    file: ../flows/subflows/tap_until.yaml
+    env:
+      TAP_ID: reader.settings.done
+      UNTIL_ID: reader.settings.done
+      UNTIL_GONE: "true"

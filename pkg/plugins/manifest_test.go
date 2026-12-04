@@ -314,3 +314,93 @@ func TestMetadataEnricherCap_HandlesFileType(t *testing.T) {
 	assert.True(t, kepubOnly.HandlesFileType("kepub"))
 	assert.False(t, kepubOnly.HandlesFileType("epub"))
 }
+
+func converterManifest(t *testing.T, converter map[string]interface{}) []byte {
+	t.Helper()
+	data, err := json.Marshal(map[string]interface{}{
+		"manifestVersion": 1,
+		"id":              "converter",
+		"name":            "Converter",
+		"version":         "1.0.0",
+		"capabilities":    map[string]interface{}{"inputConverter": converter},
+	})
+	require.NoError(t, err)
+	return data
+}
+
+func TestParseManifest_InputConverterTargetTypeAlone(t *testing.T) {
+	t.Parallel()
+	m, err := ParseManifest(converterManifest(t, map[string]interface{}{
+		"sourceTypes": []string{"mobi"},
+		"targetType":  "epub",
+	}))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"epub"}, m.Capabilities.InputConverter.Targets())
+}
+
+func TestParseManifest_InputConverterTargetTypesAlone(t *testing.T) {
+	t.Parallel()
+	m, err := ParseManifest(converterManifest(t, map[string]interface{}{
+		"sourceTypes": []string{"epub", "pdf"},
+		"targetTypes": []string{"epub", "pdf"},
+	}))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"epub", "pdf"}, m.Capabilities.InputConverter.TargetTypes)
+	assert.Equal(t, []string{"epub", "pdf"}, m.Capabilities.InputConverter.Targets())
+}
+
+func TestParseManifest_InputConverterTargetTypeAndTargetTypes(t *testing.T) {
+	t.Parallel()
+	for name, targetTypes := range map[string][]string{
+		"listed": {"epub"},
+		"empty":  {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, err := ParseManifest(converterManifest(t, map[string]interface{}{
+				"sourceTypes": []string{"mobi"},
+				"targetType":  "epub",
+				"targetTypes": targetTypes,
+			}))
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "both targetType and targetTypes")
+		})
+	}
+}
+
+func TestParseManifest_InputConverterNoTargetType(t *testing.T) {
+	t.Parallel()
+	for name, converter := range map[string]map[string]interface{}{
+		"neither":           {"sourceTypes": []string{"mobi"}},
+		"empty targetTypes": {"sourceTypes": []string{"mobi"}, "targetTypes": []string{}},
+		"empty entry":       {"sourceTypes": []string{"mobi"}, "targetTypes": []string{"epub", ""}},
+		"dot":               {"sourceTypes": []string{"mobi"}, "targetType": "."},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, err := ParseManifest(converterManifest(t, converter))
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "targetType")
+		})
+	}
+}
+
+// "*" in httpAccess.domains loads alone and beside named entries.
+func TestParseManifest_HTTPAccessAnyHost(t *testing.T) {
+	t.Parallel()
+	for _, domains := range [][]string{{"*"}, {"*", "forge.example.lan", "*.example.com"}} {
+		data, err := json.Marshal(map[string]interface{}{
+			"manifestVersion": 1,
+			"id":              "any-host",
+			"name":            "Any Host",
+			"version":         "1.0.0",
+			"capabilities": map[string]interface{}{
+				"httpAccess": map[string]interface{}{"domains": domains},
+			},
+		})
+		require.NoError(t, err)
+		m, err := ParseManifest(data)
+		require.NoError(t, err, "domains %v", domains)
+		assert.Equal(t, domains, m.Capabilities.HTTPAccess.Domains)
+	}
+}

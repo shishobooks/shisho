@@ -25,6 +25,7 @@ import {
   resolveInstalledPluginCapabilities,
 } from "./pluginCapabilities";
 import { PluginRow } from "./PluginRow";
+import { toastSkippedList } from "./skippedToast";
 
 export const InstalledTab = () => {
   const canWrite = useCan("config:write");
@@ -44,13 +45,23 @@ export const InstalledTab = () => {
       onError: (err) => {
         toastRequestError(err, "Failed to scan for local plugins");
       },
-      onSuccess: (discovered) => {
-        if (discovered.length === 0) {
-          toast.info("No new local plugins found.");
-        } else {
+      onSuccess: ({ discovered, skipped }) => {
+        if (discovered.length > 0) {
           toast.success(
             `Discovered ${formatCount(discovered.length, "new local plugin")}.`,
           );
+        }
+        if (skipped.length > 0) {
+          toastSkippedList(
+            `Couldn't add ${formatCount(skipped.length, "local plugin")}.`,
+            skipped.map((s) => ({
+              key: s.directory,
+              text: `${s.directory}: ${s.reason}`,
+            })),
+          );
+        }
+        if (discovered.length === 0 && skipped.length === 0) {
+          toast.info("No new local plugins found.");
         }
       },
     });

@@ -10,11 +10,12 @@ enum Installation {
     static let platform = "ios"
 
     /// The first Shisho release whose Device surface speaks `appProtocol`,
-    /// named when a server is too old.
+    /// named when a server is too old. `tools/appstore` reads it from here
+    /// for each App Store release's What's New.
     static let minimumServerVersion = "0.10.0"
 
-    /// Where to update the app. A placeholder until the app is in the store.
-    static let updateURL = URL(string: "https://www.shishobooks.com/docs/shisho-app")!
+    /// Where to update the app: its App Store page.
+    static let updateURL = URL(string: "https://apps.apple.com/app/id6840226801")!
 
     private static let installationIDKey = "installationID"
 

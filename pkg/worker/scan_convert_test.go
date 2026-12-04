@@ -1,0 +1,756 @@
+package worker
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/fsnotify/fsnotify"
+	"github.com/shishobooks/shisho/internal/testgen"
+	"github.com/shishobooks/shisho/pkg/models"
+	"github.com/shishobooks/shisho/pkg/plugins"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// These tests drive input converters the way an admin does: real plugins in
+// a plugin directory, scanned through the worker. The qa-wrap and
+// qa-normalize plugins in testdata/plugins are the ones the manual QA steps
+// copy into {plugin_dir}/local/. Each plugin writes a line per call to
+// calls.log in its data directory, which is how the tests count calls.
+
+const convertTestScope = "local"
+
+type convertEnv struct {
+	*testContext
+	pluginDir string
+	dataDir   string
+	library   string
+}
+
+func newConvertEnv(t *testing.T) *convertEnv {
+	t.Helper()
+	tc := newTestContext(t)
+	pluginDir := t.TempDir()
+	dataDir := t.TempDir()
+	pluginService := plugins.NewService(tc.db)
+	tc.worker.pluginService = pluginService
+	tc.worker.pluginManager = plugins.NewManager(pluginService, pluginDir, dataDir)
+
+	library := testgen.TempLibraryDir(t)
+	tc.createLibrary([]string{library})
+	return &convertEnv{testContext: tc, pluginDir: pluginDir, dataDir: dataDir, library: library}
+}
+
+// installQAPlugin copies a plugin from testdata/plugins into the local scope,
+// as the manual QA steps do, and enables it.
+func (e *convertEnv) installQAPlugin(id string) {
+	e.t.Helper()
+	src := filepath.Join("testdata", "plugins", id)
+	manifest, err := os.ReadFile(filepath.Join(src, "manifest.json"))
+	require.NoError(e.t, err)
+	mainJS, err := os.ReadFile(filepath.Join(src, "main.js"))
+	require.NoError(e.t, err)
+	e.installPlugin(id, string(manifest), string(mainJS))
+}
+
+// installPlugin writes a plugin into the local scope, registers it, puts it
+// at the end of the input converter order, and loads it.
+func (e *convertEnv) installPlugin(id, manifest, mainJS string) {
+	e.t.Helper()
+	dir := filepath.Join(e.pluginDir, convertTestScope, id)
+	require.NoError(e.t, os.MkdirAll(dir, 0755))
+	require.NoError(e.t, os.WriteFile(filepath.Join(dir, "manifest.json"), []byte(manifest), 0644))
+	require.NoError(e.t, os.WriteFile(filepath.Join(dir, "main.js"), []byte(mainJS), 0644))
+
+	ctx := context.Background()
+	svc := e.worker.pluginService
+	require.NoError(e.t, svc.InstallPlugin(ctx, &models.Plugin{
+		Scope:       convertTestScope,
+		ID:          id,
+		Name:        id,
+		Version:     "1.0.0",
+		Status:      models.PluginStatusActive,
+		InstalledAt: time.Now(),
+	}))
+	require.NoError(e.t, svc.AppendToOrder(ctx, models.PluginHookInputConverter, convertTestScope, id))
+	require.NoError(e.t, e.worker.pluginManager.LoadPlugin(ctx, convertTestScope, id))
+}
+
+// uninstallPlugin removes a plugin as an uninstall does: its row and its
+// runtime.
+func (e *convertEnv) uninstallPlugin(id string) {
+	e.t.Helper()
+	e.worker.pluginManager.UnloadPlugin(convertTestScope, id)
+	require.NoError(e.t, e.worker.pluginService.UninstallPlugin(context.Background(), convertTestScope, id))
+}
+
+// installChainPlugin installs a converter from one extension to another that
+// keeps the source's base name, for chains of made-up types.
+func (e *convertEnv) installChainPlugin(id, from, to string) {
+	e.t.Helper()
+	manifest := fmt.Sprintf(`{
+  "manifestVersion": 1,
+  "id": %q,
+  "name": %q,
+  "version": "1.0.0",
+  "capabilities": {
+    "inputConverter": {"sourceTypes": [%q], "targetTypes": [%q]}
+  }
+}`, id, id, from, to)
+	e.installPlugin(id, manifest, countingConverterJS(fmt.Sprintf(`baseName(ctx.sourcePath) + ".%s"`, to)))
+}
+
+// countingConverterJS returns a converter that logs each call to calls.log
+// and copies the source to the name outName evaluates to.
+func countingConverterJS(outName string) string {
+	return `var plugin = (function() {
+  function baseName(path) {
+    var name = path.substring(path.lastIndexOf("/") + 1);
+    var dot = name.lastIndexOf(".");
+    return dot > 0 ? name.substring(0, dot) : name;
+  }
+  return {
+    inputConverter: {
+      convert: function(ctx) {
+        var logPath = shisho.dataDir + "/calls.log";
+        var previous = shisho.fs.exists(logPath) ? shisho.fs.readTextFile(logPath) : "";
+        shisho.fs.writeTextFile(logPath, previous + ctx.sourcePath + "\n");
+        var targetPath = ctx.targetDir + "/" + ` + outName + `;
+        shisho.fs.writeFile(targetPath, shisho.fs.readFile(ctx.sourcePath));
+        return { success: true, targetPath: targetPath };
+      }
+    }
+  };
+})();`
+}
+
+// calls returns the source paths a plugin was called with, in order.
+func (e *convertEnv) calls(id string) []string {
+	e.t.Helper()
+	data, err := os.ReadFile(filepath.Join(e.dataDir, convertTestScope, id, "calls.log"))
+	if os.IsNotExist(err) {
+		return nil
+	}
+	require.NoError(e.t, err)
+	return strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+}
+
+// callCount returns how many times a plugin was called with path.
+func (e *convertEnv) callCount(id, path string) int {
+	e.t.Helper()
+	count := 0
+	for _, c := range e.calls(id) {
+		if c == path {
+			count++
+		}
+	}
+	return count
+}
+
+func (e *convertEnv) writeFile(name, content string) string {
+	e.t.Helper()
+	path := filepath.Join(e.library, name)
+	require.NoError(e.t, os.MkdirAll(filepath.Dir(path), 0755))
+	require.NoError(e.t, os.WriteFile(path, []byte(content), 0644))
+	return path
+}
+
+// importedPaths returns the paths of the main files in the library. A
+// converter's source beside its output is kept as a supplement.
+func (e *convertEnv) importedPaths() []string {
+	e.t.Helper()
+	var paths []string
+	for _, f := range e.listFiles() {
+		if f.FileRole == models.FileRoleMain {
+			paths = append(paths, f.Filepath)
+		}
+	}
+	return paths
+}
+
+func (e *convertEnv) conversionCount() int {
+	e.t.Helper()
+	count, err := e.db.NewSelect().Model((*models.PluginConversion)(nil)).Count(e.ctx)
+	require.NoError(e.t, err)
+	return int(count)
+}
+
+// logsWith returns the job log entries at level ("" for any) from plugin
+// ("" for any) whose message contains msg and whose data contains every one
+// of the given strings.
+func logsWith(logs []*models.JobLog, level, plugin, msg string, data ...string) []*models.JobLog {
+	var result []*models.JobLog
+	for _, l := range logs {
+		if (level != "" && l.Level != level) || !strings.Contains(l.Message, msg) {
+			continue
+		}
+		if plugin != "" && (l.Plugin == nil || *l.Plugin != plugin) {
+			continue
+		}
+		matches := true
+		for _, d := range data {
+			if l.Data == nil || !strings.Contains(*l.Data, d) {
+				matches = false
+				break
+			}
+		}
+		if matches {
+			result = append(result, l)
+		}
+	}
+	return result
+}
+
+func assertExists(t *testing.T, path string) {
+	t.Helper()
+	_, err := os.Stat(path)
+	assert.NoError(t, err, "%s should exist", path)
+}
+
+func assertNotExists(t *testing.T, path string) {
+	t.Helper()
+	_, err := os.Stat(path)
+	assert.True(t, os.IsNotExist(err), "%s should not exist", path)
+}
+
+func TestScanConvert_ConvertsOnceAcrossScans(t *testing.T) {
+	t.Parallel()
+	e := newConvertEnv(t)
+	e.installQAPlugin("qa-wrap")
+	source := e.writeFile("Book/book.qaw", "some text")
+	output := filepath.Join(e.library, "Book", "book.epub")
+
+	logs := e.runScanWithJob()
+	assertExists(t, output)
+	assert.Contains(t, e.importedPaths(), output)
+	assert.Len(t, logsWith(logs, models.LogLevelInfo, "qa-wrap", "converter produced file", source, output), 1)
+
+	logs = e.runScanWithJob()
+	assert.Equal(t, 1, e.callCount("qa-wrap", source))
+	assert.Empty(t, logsWith(logs, "", "", "", source), "a remembered source adds no job log lines")
+}
+
+func TestScanConvert_DeclinedSourceAddsNoJobLogLines(t *testing.T) {
+	t.Parallel()
+	e := newConvertEnv(t)
+	e.installQAPlugin("qa-wrap")
+	skip := e.writeFile("Skip/skip.qaw", "skip this one")
+
+	require.NoError(t, e.runScan())
+	logs := e.runScanWithJob()
+	assert.Equal(t, 1, e.callCount("qa-wrap", skip))
+	assert.Empty(t, logsWith(logs, "", "", "", skip), "a remembered source adds no job log lines")
+}
+
+func TestScanConvert_ChangedSourceRunsAgain(t *testing.T) {
+	t.Parallel()
+	e := newConvertEnv(t)
+	e.installQAPlugin("qa-wrap")
+	source := e.writeFile("Book/book.qaw", "some text")
+	output := filepath.Join(e.library, "Book", "book.epub")
+
+	require.NoError(t, e.runScan())
+	later := time.Now().Add(time.Hour)
+	require.NoError(t, os.Chtimes(source, later, later))
+
+	logs := e.runScanWithJob()
+	assert.Equal(t, 2, e.callCount("qa-wrap", source))
+	assert.Len(t, logsWith(logs, models.LogLevelInfo, "qa-wrap", "converter output already exists, skipping", output), 1)
+
+	// The existing output is recorded as the conversion's output.
+	require.NoError(t, e.runScan())
+	assert.Equal(t, 2, e.callCount("qa-wrap", source))
+}
+
+func TestScanConvert_DeclinedRunsAgainAfterSettingsChange(t *testing.T) {
+	t.Parallel()
+	e := newConvertEnv(t)
+	e.installQAPlugin("qa-wrap")
+	skip := e.writeFile("Skip/skip.qaw", "skip this one")
+	book := e.writeFile("Book/book.qaw", "some text")
+
+	require.NoError(t, e.runScan())
+	require.NoError(t, e.runScan())
+	assert.Equal(t, 1, e.callCount("qa-wrap", skip))
+	assert.Equal(t, 1, e.callCount("qa-wrap", book))
+
+	require.NoError(t, e.worker.pluginService.SetConfig(e.ctx, convertTestScope, "qa-wrap", "note", "changed"))
+	require.NoError(t, e.runScan())
+	assert.Equal(t, 2, e.callCount("qa-wrap", skip), "a declined file runs again after a settings change")
+	assert.Equal(t, 1, e.callCount("qa-wrap", book), "a converted file doesn't")
+
+	require.NoError(t, e.runScan())
+	assert.Equal(t, 2, e.callCount("qa-wrap", skip))
+}
+
+func TestScanConvert_DeclinedRunsAgainAfterPluginUpdate(t *testing.T) {
+	t.Parallel()
+	e := newConvertEnv(t)
+	e.installQAPlugin("qa-wrap")
+	skip := e.writeFile("Skip/skip.qaw", "skip this one")
+	book := e.writeFile("Book/book.qaw", "some text")
+
+	require.NoError(t, e.runScan())
+
+	manifestPath := filepath.Join(e.pluginDir, convertTestScope, "qa-wrap", "manifest.json")
+	manifest, err := os.ReadFile(manifestPath)
+	require.NoError(t, err)
+	updated := strings.Replace(string(manifest), `"version": "1.0.0"`, `"version": "1.0.1"`, 1)
+	require.NotEqual(t, string(manifest), updated)
+	require.NoError(t, os.WriteFile(manifestPath, []byte(updated), 0644))
+	require.NoError(t, e.worker.pluginManager.ReloadPlugin(e.ctx, convertTestScope, "qa-wrap"))
+
+	require.NoError(t, e.runScan())
+	assert.Equal(t, 2, e.callCount("qa-wrap", skip), "a declined file runs again after a plugin update")
+	assert.Equal(t, 1, e.callCount("qa-wrap", book), "a converted file doesn't")
+}
+
+func TestScanConvert_ErrorIsRetried(t *testing.T) {
+	t.Parallel()
+	e := newConvertEnv(t)
+	e.installQAPlugin("qa-wrap")
+	fail := e.writeFile("Fail/fail.qaw", "fail this one")
+
+	logs := e.runScanWithJob()
+	assert.Len(t, logsWith(logs, models.LogLevelWarn, "qa-wrap", "converter failed", fail), 1)
+	logs = e.runScanWithJob()
+	assert.Len(t, logsWith(logs, models.LogLevelWarn, "qa-wrap", "converter failed", fail), 1)
+	assert.Equal(t, 2, e.callCount("qa-wrap", fail))
+}
+
+func TestScanConvert_DeletedOutputStaysDeleted(t *testing.T) {
+	t.Parallel()
+	e := newConvertEnv(t)
+	e.installQAPlugin("qa-wrap")
+	source := e.writeFile("Book/book.qaw", "some text")
+	output := filepath.Join(e.library, "Book", "book.epub")
+
+	require.NoError(t, e.runScan())
+	require.NoError(t, os.Remove(output))
+	require.NoError(t, e.runScan())
+
+	assertNotExists(t, output)
+	assert.Equal(t, 1, e.callCount("qa-wrap", source))
+}
+
+func TestScanConvert_MovedSourceIsConvertedAgain(t *testing.T) {
+	t.Parallel()
+	e := newConvertEnv(t)
+	e.installQAPlugin("qa-wrap")
+	source := e.writeFile("Book/book.qaw", "some text")
+
+	require.NoError(t, e.runScan())
+	moved := filepath.Join(e.library, "Moved", "book.qaw")
+	require.NoError(t, os.MkdirAll(filepath.Dir(moved), 0755))
+	require.NoError(t, os.Rename(source, moved))
+	require.NoError(t, e.runScan())
+
+	assert.Equal(t, 1, e.callCount("qa-wrap", moved))
+	assertExists(t, filepath.Join(e.library, "Moved", "book.epub"))
+}
+
+func TestScanConvert_RecordsRemovedWhenSourceGoes(t *testing.T) {
+	t.Parallel()
+	e := newConvertEnv(t)
+	e.installQAPlugin("qa-wrap")
+	source := e.writeFile("Book/book.qaw", "some text")
+	skip := e.writeFile("Skip/skip.qaw", "skip this one")
+
+	require.NoError(t, e.runScan())
+	assert.Equal(t, 2, e.conversionCount())
+
+	// The record stays while its output is there.
+	require.NoError(t, os.Remove(source))
+	require.NoError(t, e.runScan())
+	assert.Equal(t, 2, e.conversionCount())
+
+	require.NoError(t, os.Remove(filepath.Join(e.library, "Book", "book.epub")))
+	require.NoError(t, e.runScan())
+	assert.Equal(t, 1, e.conversionCount(), "only the record for the remaining source is kept")
+
+	require.NoError(t, os.Remove(skip))
+	require.NoError(t, e.runScan())
+	assert.Equal(t, 0, e.conversionCount())
+}
+
+func TestScanConvert_RecordsRemovedWithPlugin(t *testing.T) {
+	t.Parallel()
+	e := newConvertEnv(t)
+	e.installQAPlugin("qa-wrap")
+	skip := e.writeFile("Skip/skip.qaw", "skip this one")
+
+	require.NoError(t, e.runScan())
+	require.Equal(t, 1, e.conversionCount())
+
+	e.uninstallPlugin("qa-wrap")
+	assert.Equal(t, 0, e.conversionCount())
+
+	e.installQAPlugin("qa-wrap")
+	require.NoError(t, e.runScan())
+	assert.Equal(t, 2, e.callCount("qa-wrap", skip), "a reinstalled plugin starts fresh")
+}
+
+func TestScanConvert_ChainFinishesInOneScan(t *testing.T) {
+	t.Parallel()
+	e := newConvertEnv(t)
+	e.installQAPlugin("qa-wrap")
+	e.installQAPlugin("qa-normalize")
+	source := e.writeFile("Book/book.qaw", "some text")
+	wrapped := filepath.Join(e.library, "Book", "book.epub")
+	normalized := filepath.Join(e.library, "Book", "book (normalized).epub")
+
+	logs := e.runScanWithJob()
+	assert.ElementsMatch(t, []string{wrapped, normalized}, e.importedPaths())
+	assert.Len(t, logsWith(logs, models.LogLevelInfo, "qa-wrap", "converter produced file", source, wrapped), 1)
+	assert.Len(t, logsWith(logs, models.LogLevelInfo, "qa-normalize", "converter produced file", wrapped, normalized), 1)
+
+	require.NoError(t, e.runScan())
+	require.NoError(t, e.runScan())
+	assert.Equal(t, 1, e.callCount("qa-wrap", source))
+	assert.Equal(t, 1, e.callCount("qa-normalize", wrapped))
+	assert.Zero(t, e.callCount("qa-normalize", normalized), "qa-normalize is never offered its own output")
+	assertNotExists(t, filepath.Join(e.library, "Book", "book (normalized) (normalized).epub"))
+}
+
+func TestScanConvert_ChainStopsAfterThreeMoreRounds(t *testing.T) {
+	t.Parallel()
+	e := newConvertEnv(t)
+	for i := 1; i <= 5; i++ {
+		e.installChainPlugin(fmt.Sprintf("step%d", i), fmt.Sprintf("qx%d", i-1), fmt.Sprintf("qx%d", i))
+	}
+	e.writeFile("Chain/f.qx0", "content")
+	path := func(i int) string { return filepath.Join(e.library, "Chain", fmt.Sprintf("f.qx%d", i)) }
+
+	require.NoError(t, e.runScan())
+	for i := 1; i <= 4; i++ {
+		assertExists(t, path(i))
+	}
+	assertNotExists(t, path(5))
+
+	// The next scan picks up where the cap stopped, without redoing the
+	// steps already remembered.
+	require.NoError(t, e.runScan())
+	assertExists(t, path(5))
+	for i := 1; i <= 5; i++ {
+		assert.Equal(t, 1, e.callCount(fmt.Sprintf("step%d", i), path(i-1)))
+	}
+}
+
+func TestScanConvert_KeepTypeConverterNeverGetsItsOwnOutput(t *testing.T) {
+	t.Parallel()
+	e := newConvertEnv(t)
+	e.installPlugin("copier", `{
+  "manifestVersion": 1,
+  "id": "copier",
+  "name": "copier",
+  "version": "1.0.0",
+  "capabilities": {"inputConverter": {"sourceTypes": ["epub"], "targetType": "epub"}}
+}`, countingConverterJS(`baseName(ctx.sourcePath) + "-copy.epub"`))
+	bookDir := testgen.CreateSubDir(t, e.library, "Book")
+	source := testgen.GenerateEPUB(t, bookDir, "book.epub", testgen.EPUBOptions{Title: "Book"})
+
+	for range 3 {
+		require.NoError(t, e.runScan())
+	}
+	assertExists(t, filepath.Join(bookDir, "book-copy.epub"))
+	assertNotExists(t, filepath.Join(bookDir, "book-copy-copy.epub"))
+	assert.Equal(t, []string{source}, e.calls("copier"))
+}
+
+func TestScanConvert_PluginsAreNotOfferedFilesTheyProducedUpTheChain(t *testing.T) {
+	t.Parallel()
+	e := newConvertEnv(t)
+	for _, id := range []string{"copy-a", "copy-b"} {
+		e.installPlugin(id, fmt.Sprintf(`{
+  "manifestVersion": 1,
+  "id": %q,
+  "name": %q,
+  "version": "1.0.0",
+  "capabilities": {"inputConverter": {"sourceTypes": ["epub"], "targetTypes": ["epub"]}}
+}`, id, id), countingConverterJS(fmt.Sprintf(`baseName(ctx.sourcePath) + "-%s.epub"`, id[len(id)-1:])))
+	}
+	bookDir := testgen.CreateSubDir(t, e.library, "Book")
+	testgen.GenerateEPUB(t, bookDir, "book.epub", testgen.EPUBOptions{Title: "Book"})
+
+	for range 3 {
+		require.NoError(t, e.runScan())
+	}
+	entries, err := os.ReadDir(bookDir)
+	require.NoError(t, err)
+	var names []string
+	for _, entry := range entries {
+		if strings.HasSuffix(entry.Name(), ".epub") {
+			names = append(names, entry.Name())
+		}
+	}
+	// copy-b isn't offered book.epub once copy-a has converted it to the
+	// same type, so it gets copy-a's output instead, and neither is offered
+	// book-a-b.epub, which they both produced a step of.
+	assert.ElementsMatch(t, []string{"book.epub", "book-a.epub", "book-a-b.epub"}, names)
+}
+
+func TestScanConvert_UndeclaredOutputExtensionIsDropped(t *testing.T) {
+	t.Parallel()
+	e := newConvertEnv(t)
+	e.installQAPlugin("qa-wrap")
+	require.NoError(t, e.worker.pluginService.SetConfig(e.ctx, convertTestScope, "qa-wrap", "outputExtension", "pdf"))
+	e.writeFile("Other/other.qaw", "some text")
+
+	logs := e.runScanWithJob()
+	assertNotExists(t, filepath.Join(e.library, "Other", "other.pdf"))
+	assert.Len(t, logsWith(logs, models.LogLevelWarn, "qa-wrap", "", "pdf"), 1)
+	assert.Empty(t, e.importedPaths())
+
+	// It's remembered like a declined file: not tried again until the
+	// plugin or its settings change.
+	logs = e.runScanWithJob()
+	assert.Empty(t, logsWith(logs, models.LogLevelWarn, "qa-wrap", "", "pdf"))
+	require.NoError(t, e.worker.pluginService.SetConfig(e.ctx, convertTestScope, "qa-wrap", "outputExtension", "epub"))
+	require.NoError(t, e.runScan())
+	assertExists(t, filepath.Join(e.library, "Other", "other.epub"))
+}
+
+func TestScanConvert_ExistingOutputNameIsSkipped(t *testing.T) {
+	t.Parallel()
+	e := newConvertEnv(t)
+	e.installQAPlugin("qa-wrap")
+	bookDir := testgen.CreateSubDir(t, e.library, "Book")
+	existing := testgen.GenerateEPUB(t, bookDir, "book.epub", testgen.EPUBOptions{Title: "Already Here"})
+	before, err := os.ReadFile(existing)
+	require.NoError(t, err)
+	source := e.writeFile("Book/book.qaw", "some text")
+
+	logs := e.runScanWithJob()
+	assert.Len(t, logsWith(logs, models.LogLevelInfo, "qa-wrap", "converter output already exists, skipping", existing), 1)
+	after, err := os.ReadFile(existing)
+	require.NoError(t, err)
+	assert.Equal(t, before, after)
+
+	require.NoError(t, e.runScan())
+	assert.Equal(t, 1, e.callCount("qa-wrap", source))
+}
+
+func TestMonitor_ConvertsNewFileWithoutAScan(t *testing.T) {
+	t.Parallel()
+	e := newConvertEnv(t)
+	e.installQAPlugin("qa-wrap")
+	e.installQAPlugin("qa-normalize")
+	libraryID := e.listLibraryIDs()[0]
+
+	m := newMonitor(e.worker)
+	m.pathToLibrary[e.library] = libraryID
+	source := e.writeFile("watched.qaw", "some text")
+	wrapped := filepath.Join(e.library, "watched.epub")
+	normalized := filepath.Join(e.library, "watched (normalized).epub")
+
+	m.pending[source] = pendingEvent{Op: fsnotify.Create, LibraryID: libraryID}
+	m.processPendingEvents()
+
+	assert.ElementsMatch(t, []string{wrapped, normalized}, e.importedPaths())
+	assert.True(t, m.isIgnored(wrapped), "the converter's output landing doesn't set off another event")
+	assert.True(t, m.isIgnored(normalized))
+
+	// A touch that changes nothing is remembered.
+	m.pending[source] = pendingEvent{Op: fsnotify.Write, LibraryID: libraryID}
+	m.processPendingEvents()
+	assert.Equal(t, 1, e.callCount("qa-wrap", source))
+	assert.Equal(t, 1, e.callCount("qa-normalize", wrapped))
+	assert.Zero(t, e.callCount("qa-normalize", normalized))
+}
+
+// installTextConverter installs a converter that keeps the type of a made-up
+// text format, copying name.qt to name-c.qt and declining a file whose text
+// starts with skip.
+func (e *convertEnv) installTextConverter(id string) {
+	e.t.Helper()
+	e.installPlugin(id, fmt.Sprintf(`{
+  "manifestVersion": 1,
+  "id": %q,
+  "name": %q,
+  "version": "1.0.0",
+  "capabilities": {"inputConverter": {"sourceTypes": ["qt"], "targetTypes": ["qt"]}}
+}`, id, id), `var plugin = (function() {
+  return {
+    inputConverter: {
+      convert: function(ctx) {
+        var logPath = shisho.dataDir + "/calls.log";
+        var previous = shisho.fs.exists(logPath) ? shisho.fs.readTextFile(logPath) : "";
+        shisho.fs.writeTextFile(logPath, previous + ctx.sourcePath + "\n");
+        var text = shisho.fs.readTextFile(ctx.sourcePath);
+        if (text.indexOf("skip") === 0) {
+          return { success: false };
+        }
+        var name = ctx.sourcePath.substring(ctx.sourcePath.lastIndexOf("/") + 1).replace(/\.qt$/, "");
+        var targetPath = ctx.targetDir + "/" + name + "-c.qt";
+        shisho.fs.writeTextFile(targetPath, text);
+        return { success: true, targetPath: targetPath };
+      }
+    }
+  };
+})();`)
+}
+
+func TestScanConvert_OutputKeepsItsProducerAfterTheSourceIsDeleted(t *testing.T) {
+	t.Parallel()
+	e := newConvertEnv(t)
+	e.installTextConverter("text-copier")
+	source := e.writeFile("Book/a.qt", "hello")
+	output := filepath.Join(e.library, "Book", "a-c.qt")
+
+	require.NoError(t, e.runScan())
+	assertExists(t, output)
+	require.NoError(t, os.Remove(source))
+	require.NoError(t, e.runScan())
+	require.NoError(t, e.runScan())
+
+	assert.Zero(t, e.callCount("text-copier", output), "the output is never offered to the plugin that made it")
+	assertNotExists(t, filepath.Join(e.library, "Book", "a-c-c.qt"))
+
+	// Once the output is gone too, nothing is left to remember.
+	require.NoError(t, os.Remove(output))
+	require.NoError(t, e.runScan())
+	assert.Equal(t, 0, e.conversionCount())
+}
+
+func TestScanConvert_OutputKeepsItsProducerAfterTheSourceIsDeclined(t *testing.T) {
+	t.Parallel()
+	e := newConvertEnv(t)
+	e.installTextConverter("text-copier")
+	source := e.writeFile("Book/a.qt", "hello")
+	output := filepath.Join(e.library, "Book", "a-c.qt")
+
+	require.NoError(t, e.runScan())
+	require.NoError(t, os.WriteFile(source, []byte("skip it now"), 0644))
+	later := time.Now().Add(time.Hour)
+	require.NoError(t, os.Chtimes(source, later, later))
+	require.NoError(t, e.runScan())
+	require.NoError(t, e.runScan())
+
+	assert.Equal(t, 2, e.callCount("text-copier", source))
+	assert.Zero(t, e.callCount("text-copier", output))
+}
+
+func TestScanConvert_OrganizedLibraryDoesNotConvertAgain(t *testing.T) {
+	t.Parallel()
+	tc := newTestContext(t)
+	pluginDir := t.TempDir()
+	dataDir := t.TempDir()
+	pluginService := plugins.NewService(tc.db)
+	tc.worker.pluginService = pluginService
+	tc.worker.pluginManager = plugins.NewManager(pluginService, pluginDir, dataDir)
+	library := testgen.TempLibraryDir(t)
+	tc.createLibraryWithOptions([]string{library}, true)
+	e := &convertEnv{testContext: tc, pluginDir: pluginDir, dataDir: dataDir, library: library}
+
+	e.installPlugin("copier", `{
+  "manifestVersion": 1,
+  "id": "copier",
+  "name": "copier",
+  "version": "1.0.0",
+  "capabilities": {"inputConverter": {"sourceTypes": ["epub"], "targetTypes": ["epub"]}}
+}`, countingConverterJS(`baseName(ctx.sourcePath) + "-copy.epub"`))
+	e.installQAPlugin("qa-wrap")
+	bookDir := testgen.CreateSubDir(t, library, "Loose")
+	testgen.GenerateEPUB(t, bookDir, "book.epub", testgen.EPUBOptions{Title: "Organized Title", Authors: []string{"Some Author"}})
+	e.writeFile("Loose/wrapped.qaw", "some text")
+
+	for range 4 {
+		require.NoError(t, e.runScan())
+	}
+
+	var epubs []string
+	require.NoError(t, filepath.WalkDir(library, func(path string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && strings.HasSuffix(path, ".epub") {
+			epubs = append(epubs, path)
+		}
+		return err
+	}))
+	// book.epub and its copy, wrapped.epub and its copy.
+	assert.Len(t, epubs, 4, "files: %v", epubs)
+	assert.Len(t, e.calls("copier"), 2)
+	assert.Len(t, e.calls("qa-wrap"), 1)
+}
+
+func TestScanConvert_OutputOutsideTargetDirIsRefused(t *testing.T) {
+	t.Parallel()
+	e := newConvertEnv(t)
+	outside := filepath.Join(t.TempDir(), "elsewhere.epub")
+	require.NoError(t, os.WriteFile(outside, []byte("not the plugin's"), 0644))
+	e.installPlugin("stray", `{
+  "manifestVersion": 1,
+  "id": "stray",
+  "name": "stray",
+  "version": "1.0.0",
+  "capabilities": {"inputConverter": {"sourceTypes": ["qt"], "targetType": "epub"}}
+}`, fmt.Sprintf(`var plugin = { inputConverter: { convert: function(ctx) { return { success: true, targetPath: %q }; } } };`, outside))
+	e.writeFile("Book/a.qt", "hello")
+
+	logs := e.runScanWithJob()
+	assertExists(t, outside)
+	assertNotExists(t, filepath.Join(e.library, "Book", "elsewhere.epub"))
+	assert.Len(t, logsWith(logs, models.LogLevelWarn, "stray", "", outside), 1)
+}
+
+func TestScanConvert_KePubTargetTypeAcceptsKePubOutput(t *testing.T) {
+	t.Parallel()
+	e := newConvertEnv(t)
+	e.installPlugin("kepubber", `{
+  "manifestVersion": 1,
+  "id": "kepubber",
+  "name": "kepubber",
+  "version": "1.0.0",
+  "capabilities": {"inputConverter": {"sourceTypes": ["qt"], "targetType": "kepub"}}
+}`, countingConverterJS(`baseName(ctx.sourcePath) + ".kepub.epub"`))
+	e.writeFile("Book/a.qt", "hello")
+
+	require.NoError(t, e.runScan())
+	assertExists(t, filepath.Join(e.library, "Book", "a.kepub.epub"))
+}
+
+func TestMonitor_BusyBatchRearmsTheTimer(t *testing.T) {
+	t.Parallel()
+	m := newTestMonitor(t)
+	m.processing.Lock()
+	m.pending["/library/books/a.epub"] = pendingEvent{Op: fsnotify.Create, LibraryID: 1}
+
+	m.processPendingEvents()
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	assert.Len(t, m.pending, 1)
+	require.NotNil(t, m.timer, "events left by a busy batch are drained by another timer")
+	m.timer.Stop()
+	m.processing.Unlock()
+}
+
+func TestScanConvert_SurvivingOutputKeepsItsWholeChain(t *testing.T) {
+	t.Parallel()
+	e := newConvertEnv(t)
+	// first makes x.qx1 from x.qx0, and would make x.qx3 from x.qx2.
+	e.installPlugin("first", `{
+  "manifestVersion": 1,
+  "id": "first",
+  "name": "first",
+  "version": "1.0.0",
+  "capabilities": {"inputConverter": {"sourceTypes": ["qx0", "qx2"], "targetTypes": ["qx1", "qx3"]}}
+}`, countingConverterJS(`baseName(ctx.sourcePath) + (ctx.sourcePath.slice(-4) === ".qx0" ? ".qx1" : ".qx3")`))
+	e.installChainPlugin("second", "qx1", "qx2")
+	start := e.writeFile("Chain/x.qx0", "content")
+	middle := filepath.Join(e.library, "Chain", "x.qx1")
+	end := filepath.Join(e.library, "Chain", "x.qx2")
+
+	require.NoError(t, e.runScan())
+	assertExists(t, end)
+	require.NoError(t, os.Remove(start))
+	require.NoError(t, os.Remove(middle))
+	require.NoError(t, e.runScan())
+	require.NoError(t, e.runScan())
+
+	assert.Zero(t, e.callCount("first", end), "first made the file x.qx2 came from")
+	assertNotExists(t, filepath.Join(e.library, "Chain", "x.qx3"))
+}

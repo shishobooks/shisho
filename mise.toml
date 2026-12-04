@@ -1,5 +1,5 @@
 [tools]
-go = "1.26.8"
+go = "1.26.11"
 node = "24.21.0"
 "npm:pnpm" = "10.33.0"
 "github:air-verse/air" = "1.64.2"
@@ -20,7 +20,7 @@ pnpm build
 # Keep the tracked placeholder, but remove assets from previous builds.
 find pkg/frontend/dist -mindepth 1 -maxdepth 1 ! -name placeholder.html -exec rm -rf {} +
 cp -R build/app/. pkg/frontend/dist/
-VERSION=$(git describe --tags --always --dirty 2>/dev/null || echo "dev")
+VERSION=$(git describe --tags --match 'v[0-9]*' --always --dirty 2>/dev/null || echo "dev")
 CGO_ENABLED=0 go build -o ./build/api/api -installsuffix cgo \
   -ldflags "-w -s -X github.com/shishobooks/shisho/pkg/version.Version=$VERSION" \
   ./cmd/api
@@ -30,7 +30,7 @@ CGO_ENABLED=0 go build -o ./build/api/api -installsuffix cgo \
 description = "Build development API binary (used by air)"
 # The KOReader plugin it serves carries the latest release tag, with -dev.
 run = """
-RELEASE=$(git describe --tags --abbrev=0 2>/dev/null || true)
+RELEASE=$(git describe --tags --match 'v[0-9]*' --abbrev=0 2>/dev/null || true)
 go build -ldflags "-X github.com/shishobooks/shisho/pkg/koreaderplugin.devRelease=$RELEASE" -o ./build/api/api-air ./cmd/api
 """
 
@@ -452,6 +452,29 @@ description = "Run the Maestro flows against the iOS app on this worktree's simu
 depends = ["ios:build", "ios:simulator"]
 tools = { maestro = "cli-2.12.1", java = "temurin-21.0.13+9.0.LTS" }
 run = "go run ./tools/appharness ios"
+
+[tasks."ios:screenshots"]
+description = "Take the App Store screenshots on simulators made for the run, against a server on a copy of the Demo Corpus (DEMO_CORPUS_DIR), into tmp/app-store"
+depends = ["ios:build"]
+tools = { maestro = "cli-2.12.1", java = "temurin-21.0.13+9.0.LTS" }
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+go run ./tools/appharness screenshots "$@"
+node mobile/store/ios/frame.mjs
+'''
+
+[tasks."ios:screenshots:frame"]
+description = "Frame and caption the App Store screenshots in tmp/app-store/raw, into tmp/app-store/framed"
+run = "node mobile/store/ios/frame.mjs"
+
+[tasks."ios:release"]
+description = "Submit the iOS app's marketing version to App Review, with the listing in mobile/store/ios (-- -check only checks, -- -screenshots DIR uploads new ones)"
+run = "go run ./tools/appstore release"
+
+[tasks."ios:publish"]
+description = "Release the approved iOS app version to the App Store, tag it, and move the marketing version on"
+run = "go run ./tools/appstore publish"
 
 # No depends: the signoff checks the commit before building it, and a
 # commit that already passed here posts without building.

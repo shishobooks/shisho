@@ -343,6 +343,9 @@ func (w *Worker) scanFileByPath(ctx context.Context, opts ScanOptions, cache *Sc
 						JobLog:        opts.JobLog,
 					}, cache)
 				}
+				if result, err := w.checkUnchangedFileDRM(ctx, existingFile, opts, cache); result != nil || err != nil {
+					return result, err
+				}
 				w.countUnchangedFileWords(ctx, existingFile, opts)
 				return &ScanResult{File: existingFile, Book: existingFile.Book}, nil
 			}
@@ -376,6 +379,9 @@ func (w *Worker) scanFileByPath(ctx context.Context, opts ScanOptions, cache *Sc
 			// unchanged and we must not invalidate its fingerprint.
 			changed, changedErr := fileContentChanged(opts.FilePath, existingFile, opts.ForceRefresh)
 			if changedErr == nil && !changed {
+				if result, err := w.checkUnchangedFileDRM(ctx, existingFile, opts, cache); result != nil || err != nil {
+					return result, err
+				}
 				w.countUnchangedFileWords(ctx, existingFile, opts)
 				return &ScanResult{File: existingFile, Book: existingFile.Book}, nil
 			}
@@ -466,8 +472,14 @@ func (w *Worker) scanFileByID(ctx context.Context, opts ScanOptions, cache *Scan
 		w.invalidatePageCaches(file.ID, logWarn)
 	}
 
-	// Check and recover missing cover if needed
-	if err := w.recoverMissingCover(ctx, file, opts.JobLog); err != nil {
+	// Recover a missing cover before parsing, from what needs no parse: a
+	// cover file the database doesn't know about yet, or the page the user
+	// picked. Registering a cover on disk first lets the DRM and reset paths
+	// below delete it, and a picked page comes back even when the parse
+	// fails. A cover only the parser can supply is extracted after the parse
+	// below, from its result, so the file is parsed once.
+	coverNeedsParse, err := w.recoverMissingCover(ctx, file, opts.JobLog)
+	if err != nil {
 		logWarn("failed to recover missing cover", logger.Data{"file_id": file.ID, "error": err.Error()})
 	}
 
@@ -501,6 +513,9 @@ func (w *Worker) scanFileByID(ctx context.Context, opts ScanOptions, cache *Scan
 	// File exists on disk - parse metadata
 	// For supplements (PDF, txt, etc.), derive minimal metadata from filename since they don't have embedded metadata
 	var metadata *mediafile.ParsedMetadata
+	// What the file's parser returned, for cover recovery below. Supplements
+	// skip the parser here, so recovery parses them itself.
+	var parsed *mediafile.ParsedMetadata
 	if file.FileRole == models.FileRoleSupplement {
 		// Supplements get their name from the filename (without extension)
 		filename := filepath.Base(file.Filepath)
@@ -518,7 +533,7 @@ func (w *Worker) scanFileByID(ctx context.Context, opts ScanOptions, cache *Scan
 			// cover and sidecar go too: a DRM-free copy put in its place
 			// would otherwise adopt the old cover instead of its own.
 			logDRMSkip(file.Filepath, logWarn)
-			logInfo("file was replaced by a DRM-protected copy, deleting record", logger.Data{"file_id": file.ID, "path": file.Filepath})
+			logInfo("file is DRM-protected, deleting record", logger.Data{"file_id": file.ID, "path": file.Filepath})
 			if file.CoverImageFilename != nil && *file.CoverImageFilename != "" {
 				if err := os.Remove(covers.FileCoverPath(file)); err != nil && !os.IsNotExist(err) {
 					logWarn("failed to delete cover of DRM-protected file", logger.Data{"path": file.Filepath, "error": err.Error()})
@@ -537,14 +552,26 @@ func (w *Worker) scanFileByID(ctx context.Context, opts ScanOptions, cache *Scan
 			}
 			return nil, errors.Wrap(err, "failed to parse file metadata")
 		}
+		parsed = metadata
 	}
 
 	if discardSidecar {
 		removeFileSidecar(file.Filepath, logWarn)
 	}
 
-	// The file parsed, so any error recorded by an earlier scan is stale.
+	// The file parsed, so any error recorded by an earlier scan is stale,
+	// and the parse checked it for DRM.
 	w.clearFileScanError(ctx, file, logWarn)
+	if file.DRMCheckPending && file.FileRole == models.FileRoleMain {
+		w.markDRMChecked(ctx, file.ID, logWarn)
+	}
+
+	// Reset mode deletes the cover and extracts it again below.
+	if coverNeedsParse && !opts.Reset {
+		if err := w.saveParsedCover(ctx, file, parsed, opts.JobLog); err != nil {
+			logWarn("failed to recover missing cover", logger.Data{"file_id": file.ID, "error": err.Error()})
+		}
+	}
 
 	// A Book's Files rescan one at a time, so each one loads what the one
 	// before it stored and compares its sidecars with that (dropSidecarCopies)
@@ -595,8 +622,6 @@ func (w *Worker) scanFileByID(ctx context.Context, opts ScanOptions, cache *Scan
 
 		// Re-extract cover from the already-parsed metadata (resetBookFileState
 		// deleted the cover file from disk and cleared the DB columns).
-		// We use extractAndSaveCover instead of recoverMissingCover to avoid
-		// re-parsing the file — metadata.CoverData is already populated.
 		coverFilename, coverMime, _, coverErr := w.extractAndSaveCover(ctx, file.Filepath, metadata, opts.JobLog)
 		if coverErr != nil {
 			logWarn("failed to extract cover after reset", logger.Data{"error": coverErr.Error()})
@@ -4142,9 +4167,13 @@ func (w *Worker) Scan(ctx context.Context, opts books.ScanOptions) (*books.ScanR
 }
 
 // recoverMissingCover checks if the file's cover image is missing from disk
-// and re-extracts it from the media file if needed. This also handles the case
-// where a file never had a cover extracted (e.g., a promoted supplement).
-func (w *Worker) recoverMissingCover(ctx context.Context, file *models.File, jobLog *joblogs.JobLogger) error {
+// and recovers what it can without parsing the file: a cover file the
+// database doesn't name yet, or the page the user picked. This also handles
+// the case where a file never had a cover extracted (e.g., a promoted
+// supplement). It reports whether the cover is still missing and must come
+// from the parser, which saveParsedCover does with the parse the scan makes
+// anyway.
+func (w *Worker) recoverMissingCover(ctx context.Context, file *models.File, jobLog *joblogs.JobLogger) (needsParse bool, err error) {
 	log := logger.FromContext(ctx).Data(logger.Data{"file_id": file.ID, "filepath": file.Filepath})
 
 	logInfo := func(msg string, data logger.Data) {
@@ -4177,11 +4206,11 @@ func (w *Worker) recoverMissingCover(ctx context.Context, file *models.File, job
 			if err := w.bookService.UpdateFile(ctx, file, books.UpdateFileOptions{
 				Columns: []string{"cover_image_filename", "cover_mime_type", "cover_source"},
 			}); err != nil {
-				return errors.WithStack(err)
+				return false, errors.WithStack(err)
 			}
 			logInfo("updated database with existing cover", logger.Data{"cover_path": existingCoverPath})
 		}
-		return nil
+		return false, nil
 	}
 
 	logWarn := func(msg string, data logger.Data) {
@@ -4220,10 +4249,10 @@ func (w *Worker) recoverMissingCover(ctx context.Context, file *models.File, job
 		}
 		if err != nil {
 			logWarn("failed to extract cover from selected page", logger.Data{"page": pageNum, "error": err.Error()})
-			return nil
+			return false, nil
 		}
 		if coverFilename == "" {
-			return nil
+			return false, nil
 		}
 		logInfo("recovered cover from selected page", logger.Data{"page": pageNum})
 		file.CoverImageFilename = &coverFilename
@@ -4232,20 +4261,39 @@ func (w *Worker) recoverMissingCover(ctx context.Context, file *models.File, job
 		if err := w.bookService.UpdateFile(ctx, file, books.UpdateFileOptions{
 			Columns: []string{"cover_image_filename", "cover_mime_type"},
 		}); err != nil {
-			return errors.WithStack(err)
+			return false, errors.WithStack(err)
 		}
 		books.RemoveStaleCovers(staleCovers, log)
-		return nil
+		return false, nil
 	}
 
-	// Delegate parsing to parseFileMetadata so plugin-registered file parsers
-	// are also consulted (previously a hard-coded switch left plugin types
-	// stuck with no cover after deletion). Unsupported file types return an
-	// error we treat as "nothing to recover".
-	metadata, parseErr := w.parseFileMetadata(ctx, file.Filepath, file.FileType)
-	if parseErr != nil {
-		logInfo("cannot parse file for cover recovery", logger.Data{"error": parseErr.Error()})
-		return nil
+	return true, nil
+}
+
+// saveParsedCover saves the cover in metadata, what the file's parser
+// returned, as the file's missing cover. When metadata is nil, the file is
+// parsed here.
+func (w *Worker) saveParsedCover(ctx context.Context, file *models.File, metadata *mediafile.ParsedMetadata, jobLog *joblogs.JobLogger) error {
+	log := logger.FromContext(ctx).Data(logger.Data{"file_id": file.ID, "filepath": file.Filepath})
+	logInfo := func(msg string, data logger.Data) {
+		log.Info(msg, data)
+		if jobLog != nil {
+			jobLog.Info(msg, data)
+		}
+	}
+	coverDir := filepath.Dir(file.Filepath)
+	coverBaseName := filepath.Base(file.Filepath) + ".cover"
+
+	// Parse through parseFileMetadata so plugin-registered file parsers are
+	// also consulted. Unsupported file types return an error we treat as
+	// "nothing to recover".
+	if metadata == nil {
+		var parseErr error
+		metadata, parseErr = w.parseFileMetadata(ctx, file.Filepath, file.FileType)
+		if parseErr != nil {
+			logInfo("cannot parse file for cover recovery", logger.Data{"error": parseErr.Error()})
+			return nil
+		}
 	}
 
 	if metadata == nil || len(metadata.CoverData) == 0 {

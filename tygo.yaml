@@ -242,7 +242,7 @@ packages:
   - path: "github.com/shishobooks/shisho/pkg/plugins"
     output_path: "app/types/generated/plugins.ts"
     frontmatter: |
-      import { Book, ParsedIdentifier, ParsedMetadata, PluginMode, PluginRepository } from "@/types";
+      import { Book, ParsedIdentifier, ParsedMetadata, Plugin, PluginMode, PluginRepository } from "@/types";
     include_files:
       - types.go
       - manifest.go

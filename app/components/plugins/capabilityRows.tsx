@@ -11,6 +11,10 @@ import {
 
 import type { PluginCapabilities } from "@/hooks/queries/plugins";
 
+/** How an httpAccess domain reads to an admin: "*" allows any public site. */
+export const domainLabel = (domain: string): string =>
+  domain === "*" ? "any website" : domain;
+
 export interface CapabilityDef {
   key: keyof PluginCapabilities;
   icon: LucideIcon;
@@ -35,10 +39,17 @@ export const CAPABILITY_DEFS: CapabilityDef[] = [
     icon: ArrowRightLeft,
     label: "Format Conversion",
     description: "Converts files between formats",
-    detail: (cap) =>
-      cap.inputConverter?.sourceTypes?.length && cap.inputConverter?.targetType
-        ? `${cap.inputConverter.sourceTypes.join(", ")} \u2192 ${cap.inputConverter.targetType}`
-        : undefined,
+    detail: (cap) => {
+      const converter = cap.inputConverter;
+      const targets = converter?.targetTypes?.length
+        ? converter.targetTypes
+        : converter?.targetType
+          ? [converter.targetType]
+          : [];
+      return converter?.sourceTypes?.length && targets.length
+        ? `${converter.sourceTypes.join(", ")} \u2192 ${targets.join(", ")}`
+        : undefined;
+    },
   },
   {
     key: "fileParser",
@@ -57,7 +68,7 @@ export const CAPABILITY_DEFS: CapabilityDef[] = [
     description: "May make network requests to external services",
     detail: (cap) =>
       cap.httpAccess?.domains?.length
-        ? cap.httpAccess.domains.join(", ")
+        ? cap.httpAccess.domains.map(domainLabel).join(", ")
         : undefined,
   },
   {

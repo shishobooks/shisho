@@ -15,6 +15,8 @@ changelog:
       - "^ci:"
       - "^chore:"
       - typo
+      # The Shisho app's releases.
+      - '^\[Release\].*ios-v'
       - merge conflict
   groups:
     # Breaking changes are not a group here on purpose. GoReleaser only sees

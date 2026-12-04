@@ -1,0 +1,22 @@
+{
+  "manifestVersion": 1,
+  "id": "qa-crypto",
+  "name": "QA Crypto",
+  "version": "1.0.0",
+  "minShishoVersion": "0.13.0",
+  "overview": "Test plugin: runs the crypto, compress, and encoding host API checks",
+  "description": "A plugin for manual QA of shisho.crypto, shisho.compress, and shisho.encoding. Scanning any .qacrypto file runs the checks, logs each result, and titles the book with the totals. It reads cert.der and bundle.p12 from the folder set in its settings.",
+  "capabilities": {
+    "fileParser": {
+      "description": "Runs the QA checks for .qacrypto files",
+      "types": ["qacrypto"]
+    }
+  },
+  "configSchema": {
+    "assetsDir": {
+      "type": "string",
+      "label": "Assets folder",
+      "description": "Absolute path of this plugin's own folder, which holds cert.der and bundle.p12 (made with password qa). Plugins can always read their own folder."
+    }
+  }
+}

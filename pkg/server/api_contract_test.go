@@ -853,6 +853,20 @@ func TestAPIContract_StatusCodes(t *testing.T) {
 			status: http.StatusUnprocessableEntity, code: "validation_error", message: "Invalid scope or plugin ID",
 		},
 		{
+			name:   "plugin repository over plain http",
+			method: http.MethodPost, path: "/api/plugins/repositories",
+			body:   `{"url":"http://forge.example.lan/repository.json","scope":"forge"}`,
+			status: http.StatusUnprocessableEntity, code: "invalid_repo_url",
+			message: "Invalid repository URL. Enter an https:// URL, without a username or password; the repository can be on any host.",
+		},
+		{
+			name:   "plugin repository with credentials in its URL",
+			method: http.MethodPost, path: "/api/plugins/repositories",
+			body:   `{"url":"https://admin:hunter2@forge.example.lan/repository.json","scope":"forge"}`,
+			status: http.StatusUnprocessableEntity, code: "invalid_repo_url",
+			message: "Invalid repository URL. Enter an https:// URL, without a username or password; the repository can be on any host.",
+		},
+		{
 			name:   "plugin uninstall with an unsafe scope",
 			method: http.MethodDelete, path: "/api/plugins/installed/.hidden/installed",
 			status: http.StatusUnprocessableEntity, code: "validation_error", message: "Invalid scope or plugin ID",

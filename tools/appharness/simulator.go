@@ -44,14 +44,16 @@ const oldBaseSimulatorPrefix = "Shisho Harness Base"
 var iPhoneType = regexp.MustCompile(`^iPhone \d+$`)
 
 type simctlRuntime struct {
-	Identifier           string `json:"identifier"`
-	Platform             string `json:"platform"`
-	Version              string `json:"version"`
-	IsAvailable          bool   `json:"isAvailable"`
-	SupportedDeviceTypes []struct {
-		Name       string `json:"name"`
-		Identifier string `json:"identifier"`
-	} `json:"supportedDeviceTypes"`
+	Identifier           string             `json:"identifier"`
+	Platform             string             `json:"platform"`
+	Version              string             `json:"version"`
+	IsAvailable          bool               `json:"isAvailable"`
+	SupportedDeviceTypes []simctlDeviceType `json:"supportedDeviceTypes"`
+}
+
+type simctlDeviceType struct {
+	Name       string `json:"name"`
+	Identifier string `json:"identifier"`
 }
 
 type simctlDevice struct {
@@ -264,35 +266,45 @@ func findOrMakeBase(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	var runtimes struct {
+	dt, rt, err := newestRuntime([]byte(out), iPhoneType)
+	if err != nil {
+		return "", err
+	}
+	fmt.Fprintf(os.Stderr, "appharness: making the base simulator, an %s on iOS %s, and booting it once\n", dt.Name, rt.Version)
+	udid, err := simctl(ctx, "create", baseSimulatorName, dt.Identifier, rt.Identifier)
+	if err != nil {
+		return "", err
+	}
+	if err := setUp(ctx, udid, nil); err != nil {
+		_, _ = simctl(ctx, "delete", udid)
+		return "", err
+	}
+	return udid, nil
+}
+
+// newestRuntime returns the newest installed iOS runtime with a device type
+// whose name matches, and that device type, from `simctl list runtimes -j`.
+func newestRuntime(listing []byte, name *regexp.Regexp) (simctlDeviceType, simctlRuntime, error) {
+	var parsed struct {
 		Runtimes []simctlRuntime `json:"runtimes"`
 	}
-	if err := json.Unmarshal([]byte(out), &runtimes); err != nil {
-		return "", errors.WithStack(err)
+	if err := json.Unmarshal(listing, &parsed); err != nil {
+		return simctlDeviceType{}, simctlRuntime{}, errors.WithStack(err)
 	}
-	sort.Slice(runtimes.Runtimes, func(i, j int) bool {
-		return versionLess(runtimes.Runtimes[j].Version, runtimes.Runtimes[i].Version)
+	sort.Slice(parsed.Runtimes, func(i, j int) bool {
+		return versionLess(parsed.Runtimes[j].Version, parsed.Runtimes[i].Version)
 	})
-	for _, rt := range runtimes.Runtimes {
+	for _, rt := range parsed.Runtimes {
 		if rt.Platform != "iOS" || !rt.IsAvailable {
 			continue
 		}
 		for _, dt := range rt.SupportedDeviceTypes {
-			if iPhoneType.MatchString(dt.Name) {
-				fmt.Fprintf(os.Stderr, "appharness: making the base simulator, an %s on iOS %s, and booting it once\n", dt.Name, rt.Version)
-				udid, err := simctl(ctx, "create", baseSimulatorName, dt.Identifier, rt.Identifier)
-				if err != nil {
-					return "", err
-				}
-				if err := setUp(ctx, udid); err != nil {
-					_, _ = simctl(ctx, "delete", udid)
-					return "", err
-				}
-				return udid, nil
+			if name.MatchString(dt.Name) {
+				return dt, rt, nil
 			}
 		}
 	}
-	return "", errors.New("no iOS simulator runtime with an iPhone is installed; install one in Xcode's Components settings")
+	return simctlDeviceType{}, simctlRuntime{}, errors.Errorf("no installed iOS simulator runtime has a device named %s; install one in Xcode's Components settings", name)
 }
 
 // unusedBases returns the UDIDs of the bases among devices, other than
@@ -322,8 +334,8 @@ func isBaseName(name string) bool {
 // setUp boots a new simulator until iOS finishes its first-boot setup, shuts
 // it down, and disallows password AutoFill. It's quieted first, so the base
 // carries no half-downloaded assets for its clones to throw away and fetch
-// again.
-func setUp(ctx context.Context, udid string) error {
+// again. whileBooted, if any, runs before the shutdown.
+func setUp(ctx context.Context, udid string, whileBooted func() error) error {
 	if _, err := simctl(ctx, "boot", udid); err != nil {
 		return err
 	}
@@ -333,6 +345,11 @@ func setUp(ctx context.Context, udid string) error {
 	home, err := simctl(ctx, "getenv", udid, "HOME")
 	if err != nil {
 		return err
+	}
+	if whileBooted != nil {
+		if err := whileBooted(); err != nil {
+			return err
+		}
 	}
 	if _, err := simctl(ctx, "shutdown", udid); err != nil {
 		return err

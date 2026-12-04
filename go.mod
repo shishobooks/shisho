@@ -1,6 +1,6 @@
 module github.com/shishobooks/shisho
 
-go 1.26.8
+go 1.26.11
 
 require (
 	github.com/abema/go-mp4 v1.7.4
@@ -43,6 +43,7 @@ require (
 	golang.org/x/tools v0.53.0
 	gopkg.in/yaml.v3 v3.0.1
 	modernc.org/sqlite v1.63.0
+	software.sslmate.com/src/go-pkcs12 v0.7.4
 )
 
 require (

@@ -3,9 +3,12 @@ package plugins
 import (
 	"context"
 	"database/sql"
+	"fmt"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/labstack/echo/v4"
@@ -47,7 +50,7 @@ func (h *handler) install(c echo.Context) error {
 	var pkg *stagedPackage
 	if payload.DownloadURL != "" && payload.SHA256 != "" {
 		// Install from provided download URL
-		staged, err := h.installer.stagePackage(ctx, payload.Scope, payload.ID, payload.DownloadURL, payload.SHA256)
+		staged, err := h.installer.stagePackage(ctx, payload.Scope, payload.ID, packageSource{downloadURL: payload.DownloadURL, sha256: payload.SHA256})
 		if err != nil {
 			logger.FromContext(ctx).Warn("plugin install failed", logger.Data{"url": payload.DownloadURL, "error": err.Error()})
 			return installerError(err)
@@ -60,7 +63,7 @@ func (h *handler) install(c echo.Context) error {
 			return errors.WithStack(err)
 		}
 
-		staged, err := h.installer.stagePackage(ctx, payload.Scope, payload.ID, downloadURL, sha256Hash)
+		staged, err := h.installer.stagePackage(ctx, payload.Scope, payload.ID, packageSource{indexURL: repoURL, downloadURL: downloadURL, sha256: sha256Hash})
 		if err != nil {
 			logger.FromContext(ctx).Warn("plugin install failed", logger.Data{"url": downloadURL, "error": err.Error()})
 			return installerError(err)
@@ -69,7 +72,7 @@ func (h *handler) install(c echo.Context) error {
 
 		// Download plugin icon into the package (non-fatal)
 		if imageURL != "" {
-			_ = h.installer.DownloadPluginImage(ctx, pkg.dir, imageURL)
+			_ = h.installer.DownloadPluginImage(ctx, pkg.dir, repoURL, imageURL)
 		}
 
 		plugin.RepositoryScope = &payload.Scope
@@ -173,6 +176,13 @@ func (h *handler) findPluginInRepos(c echo.Context, scope, pluginID, version str
 				return v.DownloadURL, v.SHA256, repo.URL, p.ImageURL, nil
 			}
 		}
+
+		// A version hidden for its download URL explains itself when asked for
+		// by name and the index lists no installable copy of it, such as an
+		// update recorded before the index moved it.
+		if skipped, ok := manifest.skippedVersion(pluginID, version); ok && version != "" {
+			return "", "", "", "", errcodes.ValidationError(fmt.Sprintf("%s %s can't be installed: %s", pluginID, version, skipped.Reason))
+		}
 	}
 
 	if !answered && fetchErr != nil {
@@ -201,79 +211,131 @@ func (h *handler) uninstall(c echo.Context) error {
 
 func (h *handler) scan(c echo.Context) error {
 	ctx := c.Request().Context()
+	log := logger.FromContext(ctx)
 
 	// Walk the plugin directory for scope "local"
 	localDir := filepath.Join(h.installer.PluginDir(), "local")
+	resp := ScanLocalPluginsResponse{
+		Discovered: []*models.Plugin{},
+		Skipped:    []ScanSkippedPlugin{},
+	}
 
-	// Check if local directory exists
 	entries, err := os.ReadDir(localDir)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return c.JSON(http.StatusOK, []*models.Plugin{})
+			return c.JSON(http.StatusOK, resp)
 		}
 		return errors.WithStack(err)
 	}
 
-	var discovered []*models.Plugin
+	// A directory that can't be added is reported with its reason, so a
+	// plugin author sees why their plugin didn't appear.
+	skip := func(dir, reason string, data logger.Data) {
+		if data == nil {
+			data = logger.Data{}
+		}
+		data["directory"] = dir
+		data["reason"] = reason
+		log.Warn("skipped local plugin directory", data)
+		resp.Skipped = append(resp.Skipped, ScanSkippedPlugin{Directory: dir, Reason: reason})
+	}
 	for _, entry := range entries {
-		if !entry.IsDir() {
+		name := entry.Name()
+		symlink := entry.Type()&fs.ModeSymlink != 0
+		switch {
+		case strings.HasPrefix(name, "."):
+			continue // Hidden directories, including staging and trash
+		case !entry.IsDir() && !symlink:
+			continue // Plain files, such as a plugin's zip
+		case !validPathSegment(name):
+			skip(name, "the folder name isn't a valid plugin id", nil)
+			continue
+		case symlink:
+			skip(name, "symlinks aren't followed; copy the plugin folder here instead", nil)
 			continue
 		}
 
-		pluginID := entry.Name()
-		if !validPathSegment(pluginID) {
-			continue // Skip hidden directories
-		}
-
-		// Try to read manifest.json
-		manifestPath := filepath.Join(localDir, pluginID, "manifest.json")
-		manifestData, err := os.ReadFile(manifestPath)
+		plugin, skipped, err := h.addLocalPlugin(ctx, localDir, name)
 		if err != nil {
-			continue // Skip dirs without manifest
+			return err
 		}
-
-		manifest, err := ParseManifest(manifestData)
-		if err != nil {
-			continue // Skip invalid manifests
-		}
-		if manifest.ID != pluginID {
-			continue // The directory must be named after the manifest id
-		}
-
-		// Insert as disabled
-		plugin := &models.Plugin{
-			Scope:       "local",
-			ID:          manifest.ID,
-			Name:        manifest.Name,
-			Version:     manifest.Version,
-			Status:      models.PluginStatusDisabled,
-			InstalledAt: time.Now(),
-		}
-		if manifest.Description != "" {
-			plugin.Description = &manifest.Description
-		}
-
-		if h.addScannedPlugin(ctx, plugin) {
-			discovered = append(discovered, plugin)
+		if skipped != nil {
+			skip(name, skipped.reason, skipped.data)
+		} else if plugin != nil {
+			resp.Discovered = append(resp.Discovered, plugin)
 		}
 	}
 
-	if discovered == nil {
-		discovered = make([]*models.Plugin, 0)
-	}
-
-	return c.JSON(http.StatusOK, discovered)
+	return c.JSON(http.StatusOK, resp)
 }
 
-// addScannedPlugin inserts a plugin the local scan found, under the plugin's
-// lock so it cannot race an install of the same id. It reports whether the
-// plugin was added; one that is already installed, or cannot be inserted, is
-// skipped.
-func (h *handler) addScannedPlugin(ctx context.Context, plugin *models.Plugin) bool {
-	unlock := h.manager.lockPlugin(plugin.Scope, plugin.ID)
+// scanSkip is why the local scan couldn't add a directory, with log-only
+// detail kept out of the response.
+type scanSkip struct {
+	reason string
+	data   logger.Data
+}
+
+// addLocalPlugin adds the local plugin in dir as a disabled plugin. It holds
+// the plugin's lock from the installed check through the insert, so it can't
+// race an install or update of the same id that is swapping the directory.
+// It returns nil for a plugin that is already installed: the scan only adds
+// unknown directories, so one whose manifest broke later isn't reported.
+func (h *handler) addLocalPlugin(ctx context.Context, localDir, dir string) (*models.Plugin, *scanSkip, error) {
+	unlock := h.manager.lockPlugin("local", dir)
 	defer unlock()
-	if _, err := h.service.RetrievePlugin(ctx, plugin.Scope, plugin.ID); err == nil {
-		return false
+	installed, err := h.pluginInstalled(ctx, "local", dir)
+	if err != nil || installed {
+		return nil, nil, err
 	}
-	return h.service.InstallPlugin(ctx, plugin) == nil
+
+	manifestData, err := os.ReadFile(filepath.Join(localDir, dir, "manifest.json"))
+	if os.IsNotExist(err) {
+		// An uninstall that held the lock may have removed the folder since
+		// the scan listed it.
+		if _, statErr := os.Stat(filepath.Join(localDir, dir)); os.IsNotExist(statErr) {
+			return nil, nil, nil
+		}
+		return nil, &scanSkip{reason: "no manifest.json"}, nil
+	}
+	if err != nil {
+		// The error names the server's path, so it stays in the log.
+		return nil, &scanSkip{reason: "manifest.json can't be read", data: logger.Data{"error": err.Error()}}, nil
+	}
+	manifest, err := ParseManifest(manifestData)
+	if err != nil {
+		return nil, &scanSkip{reason: err.Error()}, nil
+	}
+	if manifest.ID != dir {
+		return nil, &scanSkip{reason: fmt.Sprintf("manifest id %q does not match the directory name", manifest.ID)}, nil
+	}
+
+	plugin := &models.Plugin{
+		Scope:       "local",
+		ID:          manifest.ID,
+		Name:        manifest.Name,
+		Version:     manifest.Version,
+		Status:      models.PluginStatusDisabled,
+		InstalledAt: time.Now(),
+	}
+	if manifest.Description != "" {
+		plugin.Description = &manifest.Description
+	}
+	if err := h.service.InstallPlugin(ctx, plugin); err != nil {
+		return nil, nil, errors.WithStack(err)
+	}
+	return plugin, nil, nil
+}
+
+// pluginInstalled reports whether a plugin row exists. A failed lookup is an
+// error, not a missing plugin.
+func (h *handler) pluginInstalled(ctx context.Context, scope, id string) (bool, error) {
+	_, err := h.service.RetrievePlugin(ctx, scope, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, errors.WithStack(err)
+	}
+	return true, nil
 }

@@ -2,6 +2,7 @@ package plugins
 
 import (
 	"encoding/json"
+	"strings"
 
 	"github.com/pkg/errors"
 	"github.com/shishobooks/shisho/pkg/models"
@@ -35,11 +36,27 @@ type Capabilities struct {
 	ShellAccess      *ShellAccessCap      `json:"shellAccess"`
 }
 
+// InputConverterCap declares an input converter. A manifest names the File
+// Types it produces with exactly one of TargetType and TargetTypes;
+// ParseManifest rejects both or neither. Read them through Targets.
 type InputConverterCap struct {
 	Description string   `json:"description"`
 	SourceTypes []string `json:"sourceTypes"`
 	MIMETypes   []string `json:"mimeTypes"`
 	TargetType  string   `json:"targetType"`
+	TargetTypes []string `json:"targetTypes,omitempty"`
+}
+
+// Targets returns the extensions the converter may produce: TargetTypes, or
+// TargetType as a one-item list.
+func (c *InputConverterCap) Targets() []string {
+	if len(c.TargetTypes) > 0 {
+		return c.TargetTypes
+	}
+	if c.TargetType == "" {
+		return nil
+	}
+	return []string{c.TargetType}
 }
 
 type FileParserCap struct {
@@ -176,6 +193,12 @@ func ParseManifest(data []byte) (*Manifest, error) {
 		return nil, errors.New("manifest: version is required")
 	}
 
+	if c := m.Capabilities.InputConverter; c != nil {
+		if err := validateConverterTargets(data, c); err != nil {
+			return nil, err
+		}
+	}
+
 	// Each identifier type needs a unique id. A repeated one would otherwise
 	// fail the identifier type insert, a database error that hides the
 	// plugin's own mistake.
@@ -191,4 +214,43 @@ func ParseManifest(data []byte) (*Manifest, error) {
 	}
 
 	return &m, nil
+}
+
+// NormalizeExtension lowercases an extension a manifest declares and drops a
+// leading dot, so ".EPUB" and "epub" name the same files.
+func NormalizeExtension(ext string) string {
+	return strings.ToLower(strings.TrimPrefix(strings.TrimSpace(ext), "."))
+}
+
+// validateConverterTargets checks that an input converter declares exactly
+// one of targetType and targetTypes, by key, and that every type it names is
+// an extension.
+func validateConverterTargets(data []byte, c *InputConverterCap) error {
+	var raw struct {
+		Capabilities struct {
+			InputConverter map[string]json.RawMessage `json:"inputConverter"`
+		} `json:"capabilities"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return errors.Wrap(err, "failed to parse manifest JSON")
+	}
+	_, hasOne := raw.Capabilities.InputConverter["targetType"]
+	_, hasMany := raw.Capabilities.InputConverter["targetTypes"]
+	switch {
+	case hasOne && hasMany:
+		return errors.New("manifest: inputConverter declares both targetType and targetTypes; declare only one")
+	case !hasOne && !hasMany:
+		return errors.New("manifest: inputConverter needs a targetType or a targetTypes")
+	case hasMany && len(c.TargetTypes) == 0:
+		return errors.New("manifest: inputConverter targetTypes must list at least one type")
+	}
+	if hasOne && NormalizeExtension(c.TargetType) == "" {
+		return errors.Errorf("manifest: inputConverter targetType %q is not an extension", c.TargetType)
+	}
+	for _, t := range c.TargetTypes {
+		if NormalizeExtension(t) == "" {
+			return errors.Errorf("manifest: inputConverter targetTypes entry %q is not an extension", t)
+		}
+	}
+	return nil
 }
