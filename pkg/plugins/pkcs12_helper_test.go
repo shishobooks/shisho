@@ -7,6 +7,7 @@ import (
 	"encoding/asn1"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"runtime"
@@ -94,6 +95,8 @@ func TestPKCS12Helper_ExitsWhenItsParentDoes(t *testing.T) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, exe)
 	cmd.Env = helperEnviron(os.Environ())
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
 	stdin, err := cmd.StdinPipe()
 	require.NoError(t, err)
 	require.NoError(t, cmd.Start())
@@ -107,10 +110,25 @@ func TestPKCS12Helper_ExitsWhenItsParentDoes(t *testing.T) {
 	exited := make(chan error, 1)
 	go func() { exited <- cmd.Wait() }()
 	select {
-	case <-exited:
+	case err := <-exited:
+		var exitErr *exec.ExitError
+		require.ErrorAs(t, err, &exitErr)
+		assert.Contains(t, stderr.String(), "the server went away", "it should exit because its stdin closed")
 	case <-time.After(3 * time.Second):
 		t.Fatal("the helper kept decoding after its parent went away")
 	}
+}
+
+// os/exec copies a helper's output with io.Copy, which uses a writer's
+// ReadFrom when it has one, so the cap must hold there too.
+func TestCappedBuffer_CapsThroughIOCopy(t *testing.T) {
+	t.Parallel()
+	buf := &cappedBuffer{limit: 4}
+	n, err := io.Copy(buf, strings.NewReader("0123456789"))
+	require.NoError(t, err)
+	assert.Equal(t, int64(10), n, "it takes everything, so the writer never blocks")
+	assert.Equal(t, "0123", buf.String())
+	assert.True(t, buf.overflowed)
 }
 
 // Code outside a hook, such as onUninstalling, has no deadline, so decoding
@@ -152,15 +170,29 @@ func TestCryptoDecodePKCS12_RefusesOversizedInput(t *testing.T) {
 	assert.Contains(t, err.Error(), "shisho.crypto.decodePKCS12: data is larger than 1 MiB")
 
 	setBytes(t, vm, "small", []byte("anything"))
-	require.NoError(t, vm.Set("longPassword", strings.Repeat("x", maxPKCS12PasswordLength+1)))
-	_, err = vm.RunString(`shisho.crypto.decodePKCS12(small, longPassword)`)
+	for name, password := range map[string]string{
+		"ASCII":           strings.Repeat("x", maxPKCS12PasswordLength+1),
+		"outside the BMP": strings.Repeat("😀", maxPKCS12PasswordLength+1),
+		"huge":            strings.Repeat("é", 1<<20),
+	} {
+		require.NoError(t, vm.Set("longPassword", password))
+		_, err = vm.RunString(`shisho.crypto.decodePKCS12(small, longPassword)`)
+		require.Error(t, err, name)
+		assert.Contains(t, err.Error(), "shisho.crypto.decodePKCS12: password is longer than 1024 characters", name)
+	}
+	// 1024 characters outside the BMP are 2048 UTF-16 units, and allowed.
+	require.NoError(t, vm.Set("longest", strings.Repeat("😀", maxPKCS12PasswordLength)))
+	_, err = vm.RunString(`shisho.crypto.decodePKCS12(small, longest)`)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "shisho.crypto.decodePKCS12: password is longer than 1024 characters")
+	assert.NotContains(t, err.Error(), "password is longer")
 }
 
 func TestHelperEnviron_PassesOnlyGoRuntimeSettings(t *testing.T) {
 	t.Parallel()
-	env := helperEnviron([]string{"GODEBUG=fips140=only", "GOMAXPROCS=2", "JWT_SECRET=hunter2", "DATABASE_FILE_PATH=/data/shisho.db"})
+	env := helperEnviron([]string{
+		"GODEBUG=fips140=only", "GOMAXPROCS=2",
+		"JWT_SECRET=hunter2", "DATABASE_FILE_PATH=/data/shisho.db", "GOOGLE_API_KEY=secret",
+	})
 	assert.ElementsMatch(t, []string{"GODEBUG=fips140=only", "GOMAXPROCS=2", helperEnv + "=" + pkcs12DecodeHelper}, env)
 }
 

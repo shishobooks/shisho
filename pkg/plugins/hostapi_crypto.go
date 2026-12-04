@@ -112,7 +112,14 @@ func injectCryptoNamespace(vm *goja.Runtime, shishoObj *goja.Object, rt *Runtime
 		}
 		password := ""
 		if !isAbsent(call.Argument(1)) {
-			password = call.Argument(1).String()
+			// Check the length in UTF-16 units before converting, so a huge
+			// string is refused without copying it. A character takes at
+			// most two.
+			str := call.Argument(1).ToString()
+			if s, ok := str.(goja.String); ok && s.Length() > 2*maxPKCS12PasswordLength {
+				throwf(vm, api, "password is longer than %d characters", maxPKCS12PasswordLength)
+			}
+			password = str.String()
 		}
 		if utf8.RuneCountInString(password) > maxPKCS12PasswordLength {
 			throwf(vm, api, "password is longer than %d characters", maxPKCS12PasswordLength)

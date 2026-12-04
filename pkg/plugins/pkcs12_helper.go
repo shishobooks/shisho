@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -168,7 +169,11 @@ func decodePKCS12InHelper(ctx context.Context, data []byte, password string) (pk
 	cmd.Stderr = stderr
 	cmd.WaitDelay = time.Second
 	if err := cmd.Start(); err != nil {
-		return pkcs12Response{}, errors.WithStack(err)
+		if ctx.Err() != nil {
+			return pkcs12Response{}, errPKCS12Deadline
+		}
+		logger.New().Warn("PKCS#12 decode helper didn't start", logger.Data{"error": err.Error()})
+		return pkcs12Response{}, errors.New("the decoder failed")
 	}
 	if pkcs12HelperStarted != nil {
 		pkcs12HelperStarted(cmd.Process.Pid)
@@ -205,13 +210,18 @@ func helperExecutable() (string, error) {
 	return exe, errors.WithStack(err)
 }
 
+// helperRuntimeEnv lists the Go runtime's settings the helper keeps, such as
+// GODEBUG's FIPS mode, so it decodes as the server would. GOCOVERDIR and
+// GORACE serve tests run with coverage or the race detector.
+var helperRuntimeEnv = []string{"GODEBUG", "GOMAXPROCS", "GOMEMLIMIT", "GOGC", "GOTRACEBACK", "GOCOVERDIR", "GORACE"}
+
 // helperEnviron is the helper's environment: the variable naming it, and the
-// Go runtime's settings, such as GODEBUG's FIPS mode, so it decodes as the
-// server would. The server's own settings and secrets stay out.
+// Go runtime's settings. The server's own settings and secrets stay out.
 func helperEnviron(environ []string) []string {
 	env := []string{helperEnv + "=" + pkcs12DecodeHelper}
 	for _, kv := range environ {
-		if strings.HasPrefix(kv, "GO") && !strings.HasPrefix(kv, helperEnv+"=") {
+		name, _, _ := strings.Cut(kv, "=")
+		if slices.Contains(helperRuntimeEnv, name) {
 			env = append(env, kv)
 		}
 	}
@@ -219,19 +229,24 @@ func helperEnviron(environ []string) []string {
 }
 
 // cappedBuffer keeps the first limit bytes written to it and drops the rest.
+// The buffer is a named field, not embedded, so io.Copy can't reach its
+// ReadFrom and bypass the cap.
 type cappedBuffer struct {
-	bytes.Buffer
+	buf        bytes.Buffer
 	limit      int
 	overflowed bool
 }
 
 func (b *cappedBuffer) Write(p []byte) (int, error) {
-	if room := b.limit - b.Len(); len(p) > room {
+	if room := b.limit - b.buf.Len(); len(p) > room {
 		b.overflowed = true
 		if room > 0 {
-			b.Buffer.Write(p[:room])
+			b.buf.Write(p[:room])
 		}
 		return len(p), nil
 	}
-	return b.Buffer.Write(p)
+	return b.buf.Write(p)
 }
+
+func (b *cappedBuffer) Bytes() []byte  { return b.buf.Bytes() }
+func (b *cappedBuffer) String() string { return b.buf.String() }
