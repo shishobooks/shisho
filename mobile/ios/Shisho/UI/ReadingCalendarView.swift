@@ -7,8 +7,9 @@ import SwiftUI
 /// shows the copy last fetched, fetched again whenever the server can be
 /// reached, so the tab works offline once seen, with this device's reading
 /// not synced yet laid over it as the Overview lays it (CalendarLayering). A
-/// part never fetched shows that reading alone. It sits in the Reading Stats
-/// page's scroll view.
+/// part never fetched shows that reading alone, and a Calendar never fetched
+/// with none of it shows empty. It sits in the Reading Stats page's scroll
+/// view.
 struct ReadingCalendarView: View {
     @Environment(AppModel.self) private var model
     /// The heatmap's year, or nil for the last 12 months.
@@ -16,11 +17,11 @@ struct ReadingCalendarView: View {
     /// The month shown, or nil for this one.
     @State private var month: YearMonth?
     @State private var selectedDay: String?
-    @State private var heatmap: CalendarShown<Shishoapp.StatsHeatmapResponse>??
-    /// The last heatmap shown, so a year picked with no copy, offline, still
-    /// offers the picker back and the month calendar, which has copies of
-    /// its own.
-    @State private var lastHeatmap: Shishoapp.StatsHeatmapResponse?
+    @State private var heatmap: CalendarShown<Shishoapp.StatsHeatmapResponse>?
+    /// The last heatmap shown with anything on it, so a year picked with no
+    /// copy, while its copy is fetched, still offers the picker back and the
+    /// month calendar, which has copies of its own.
+    @State private var lastHeatmap: CalendarShown<Shishoapp.StatsHeatmapResponse>?
     /// The earliest day a heatmap the server sent starts its years at, so a
     /// year with no copy, shown from this device's reading alone, still
     /// offers every year before it.
@@ -37,7 +38,7 @@ struct ReadingCalendarView: View {
 
     /// Today as the server last said, or the device's.
     private var today: String {
-        (heatmap ?? nil)?.value.today ?? CalendarLayout.format(Self.localToday())
+        heatmap?.value.today ?? CalendarLayout.format(Self.localToday())
     }
 
     private var shownMonth: YearMonth {
@@ -50,23 +51,20 @@ struct ReadingCalendarView: View {
         let deviceID = model.session?.account.deviceID ?? ""
         let deviceName = Installation.deviceName
         VStack(alignment: .leading, spacing: 0) {
-            if case .some(.some(let shown)) = heatmap {
-                heatmapSection(shown.value, state: .shown(deviceOnly: shown.deviceOnly))
-                monthSection(shown.value)
-            } else if let lastHeatmap {
-                let unavailable = heatmap != nil && !waiting(for: heatmapKey)
-                heatmapSection(lastHeatmap, state: unavailable ? .unavailable : .waiting)
-                monthSection(lastHeatmap)
-            } else if case .some(.none) = heatmap {
-                if waiting(for: heatmapKey) {
-                    ProgressView()
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 80)
+            if let shown = heatmap {
+                // Nothing to show yet while the copy is fetched.
+                if shown.empty, waiting(for: heatmapKey) {
+                    if let lastHeatmap {
+                        heatmapSection(lastHeatmap.value, state: .waiting)
+                        monthSection(lastHeatmap.value, deviceOnly: lastHeatmap.deviceOnly)
+                    } else {
+                        ProgressView()
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, 80)
+                    }
                 } else {
-                    EmptyNotice(title: String(localized: "The calendar needs a connection"),
-                                message: String(localized: "It shows here once the app has reached your server, and works offline after."),
-                                icon: .chartColumn)
-                        .accessibilityIdentifier("calendar.unavailable")
+                    heatmapSection(shown.value, state: .shown(deviceOnly: shown.deviceOnly))
+                    monthSection(shown.value, deviceOnly: shown.deviceOnly)
                 }
             }
         }
@@ -74,8 +72,8 @@ struct ReadingCalendarView: View {
             try CatalogStore.calendarHeatmap(db, year: heatmapYear)
         }
         .onChange(of: heatmap) { _, shown in
-            guard case .some(.some(let shown)) = shown else { return }
-            lastHeatmap = shown.value
+            guard let shown, !shown.empty else { return }
+            lastHeatmap = shown
             if !shown.deviceOnly, let first = shown.value.firstDay, firstDayKnown.map({ first < $0 }) ?? true {
                 firstDayKnown = first
             }
@@ -222,12 +220,12 @@ struct ReadingCalendarView: View {
         .accessibilityIdentifier("calendar.heatmapYear")
     }
 
-    /// What the heatmap's card holds: the heatmap, or, for a year with no
-    /// copy, a wait or a note under the picker, which stays to pick another.
+    /// What the heatmap's card holds: the heatmap, or, for a year whose copy
+    /// is being fetched, a wait under the picker, which stays to pick
+    /// another.
     private enum HeatmapState {
         case shown(deviceOnly: Bool)
         case waiting
-        case unavailable
     }
 
     /// The heatmap for shown, or, unless state is shown, a card in its place
@@ -254,15 +252,6 @@ struct ReadingCalendarView: View {
                 ProgressView()
                     .frame(maxWidth: .infinity, minHeight: 120)
                     .cardStyle(radius: Theme.radius + 2)
-            case .unavailable:
-                Text("This heatmap shows once the app can reach your server.")
-                    .font(.geist(.subheadline))
-                    .foregroundStyle(Theme.mutedForeground)
-                    .multilineTextAlignment(.center)
-                    .padding(14)
-                    .frame(maxWidth: .infinity, minHeight: 120)
-                    .cardStyle(radius: Theme.radius + 2)
-                    .accessibilityIdentifier("calendar.heatmapUnavailable")
             }
         }
         .padding(.top, 16)
@@ -270,14 +259,21 @@ struct ReadingCalendarView: View {
 
     // MARK: - The month
 
-    private func monthSection(_ shown: Shishoapp.StatsHeatmapResponse) -> some View {
+    /// The month calendar under shown. deviceOnly says shown is this
+    /// device's reading alone, never fetched, when a month never fetched
+    /// with none of it shows empty.
+    private func monthSection(_ shown: Shishoapp.StatsHeatmapResponse, deviceOnly: Bool) -> some View {
         let last = CalendarLayout.yearMonth(shown.today)
         // Back to the first month with any reading, and at least as far as
         // the heatmap shows, so every square it shows opens its day.
         var first = min(last, CalendarLayout.yearMonth(shown.from))
         if let firstDay = shown.firstDay { first = min(first, CalendarLayout.yearMonth(firstDay)) }
         let current = min(max(shownMonth, first), last)
-        let shownCalendar = calendar ?? nil
+        var shownCalendar = calendar ?? nil
+        if shownCalendar == nil, deviceOnly, !waiting(for: monthKey) {
+            shownCalendar = CalendarShown(value: Shishoapp.StatsCalendarResponse(year: current.year, month: current.month, books: [], days: []),
+                                          deviceOnly: true)
+        }
         let copy = shownCalendar?.value
         let colors = CalendarLayout.assignBookColors(copy?.books.map(\.key) ?? [])
         return VStack(alignment: .leading, spacing: 12) {

@@ -37,11 +37,11 @@ final class ReadingCalendarLayeringTests: XCTestCase {
 
     func testASessionAddsItsTimeToItsDay() throws {
         let copy = heatmap(days: [Shishoapp.StatsDay(day: "2026-11-20", readingSeconds: 600, listeningSeconds: 0)])
-        let shown = try XCTUnwrap(CalendarLayering.heatmap(
+        let shown = CalendarLayering.heatmap(
             copy, year: nil, today: "2026-11-20",
             sessions: [session(1, "2026-11-20T10:00:00Z", "2026-11-20T10:30:00Z"),
                        session(2, "2026-11-19T08:00:00Z", "2026-11-19T08:10:00Z", seconds: 500, listening: true)],
-            finishes: [], zone: utc))
+            finishes: [], zone: utc)
         XCTAssertEqual(shown.days, [Shishoapp.StatsDay(day: "2026-11-19", readingSeconds: 0, listeningSeconds: 500),
                                     Shishoapp.StatsDay(day: "2026-11-20", readingSeconds: 2400, listeningSeconds: 0)])
         XCTAssertEqual(shown.firstDay, "2026-01-02")
@@ -56,8 +56,8 @@ final class ReadingCalendarLayeringTests: XCTestCase {
         XCTAssertEqual(parts[0].seconds, 600, accuracy: 0.001)
         XCTAssertEqual(parts[1].seconds, 600, accuracy: 0.001)
 
-        let shown = try XCTUnwrap(CalendarLayering.heatmap(heatmap(days: []), year: nil, today: "2026-11-20", sessions: [late],
-                                                           finishes: [], zone: chicago))
+        let shown = CalendarLayering.heatmap(heatmap(days: []), year: nil, today: "2026-11-20", sessions: [late],
+                                             finishes: [], zone: chicago)
         XCTAssertEqual(shown.days.map(\.day), ["2026-11-10", "2026-11-11"])
         XCTAssertEqual(shown.days.map(\.listeningSeconds), [600, 600])
 
@@ -69,9 +69,9 @@ final class ReadingCalendarLayeringTests: XCTestCase {
         let copy = heatmap(days: [Shishoapp.StatsDay(day: "2025-11-20", readingSeconds: 60, listeningSeconds: 0),
                                   Shishoapp.StatsDay(day: "2026-11-01", readingSeconds: 60, listeningSeconds: 0)],
                            today: "2026-11-19")
-        let shown = try XCTUnwrap(CalendarLayering.heatmap(
+        let shown = CalendarLayering.heatmap(
             copy, year: nil, today: "2026-11-21", sessions: [session(1, "2026-11-21T10:00:00Z", "2026-11-21T10:10:00Z")],
-            finishes: [], zone: utc))
+            finishes: [], zone: utc)
         XCTAssertEqual(shown.today, "2026-11-21")
         XCTAssertEqual(shown.from, "2025-11-22")
         XCTAssertEqual(shown.to, "2026-11-21")
@@ -120,9 +120,9 @@ final class ReadingCalendarLayeringTests: XCTestCase {
         // read, from 10:30 on.
         let late = session(1, "2026-11-20T10:00:00Z", "2026-11-20T11:00:00Z", counted: 1800)
         XCTAssertEqual(late.uncountedStart, instant("2026-11-20T10:30:00Z"))
-        let shown = try XCTUnwrap(CalendarLayering.heatmap(
+        let shown = CalendarLayering.heatmap(
             heatmap(days: [Shishoapp.StatsDay(day: "2026-11-20", readingSeconds: 1800, listeningSeconds: 0)]),
-            year: nil, today: "2026-11-20", sessions: [late], finishes: [], zone: utc))
+            year: nil, today: "2026-11-20", sessions: [late], finishes: [], zone: utc)
         XCTAssertEqual(shown.days.first?.readingSeconds, 3600)
 
         let day = try XCTUnwrap(CalendarLayering.day(nil, day: "2026-11-20", sessions: [late], finishes: [], zone: utc,
@@ -237,14 +237,12 @@ final class ReadingCalendarLayeringTests: XCTestCase {
 
     func testAPartNeverFetchedShowsThisDevicesReadingAlone() throws {
         let reading = [session(1, "2026-11-20T10:00:00Z", "2026-11-20T10:30:00Z")]
-        let shown = try XCTUnwrap(CalendarLayering.heatmap(nil, year: nil, today: "2026-11-20", sessions: reading,
-                                                           finishes: [], zone: utc))
+        let shown = CalendarLayering.heatmap(nil, year: nil, today: "2026-11-20", sessions: reading, finishes: [], zone: utc)
         XCTAssertEqual(shown.from, "2025-11-21")
         XCTAssertEqual(shown.to, "2026-11-20")
         XCTAssertEqual(shown.firstDay, "2026-11-20")
         XCTAssertEqual(shown.days, [Shishoapp.StatsDay(day: "2026-11-20", readingSeconds: 1800, listeningSeconds: 0)])
-        let year = try XCTUnwrap(CalendarLayering.heatmap(nil, year: 2025, today: "2026-11-20", sessions: reading,
-                                                          finishes: [], zone: utc))
+        let year = CalendarLayering.heatmap(nil, year: 2025, today: "2026-11-20", sessions: reading, finishes: [], zone: utc)
         XCTAssertEqual(year.from, "2025-01-01")
         XCTAssertTrue(year.days.isEmpty, "the year shows, empty, so the calendar can reach the reading")
 
@@ -256,8 +254,14 @@ final class ReadingCalendarLayeringTests: XCTestCase {
         XCTAssertEqual(day.response.timeZone, utc.identifier)
         XCTAssertEqual(day.pendingSessions, [-1])
 
-        // With nothing unsynced, a part never fetched has nothing to show.
-        XCTAssertNil(CalendarLayering.heatmap(nil, year: nil, today: "2026-11-20", sessions: [], finishes: [], zone: utc))
+        // With nothing unsynced, a heatmap never fetched shows empty, so the
+        // Calendar opens on a phone that never reached it; a month or a day
+        // never fetched has nothing to show.
+        let empty = CalendarLayering.heatmap(nil, year: nil, today: "2026-11-20", sessions: [], finishes: [], zone: utc)
+        XCTAssertEqual(empty.from, "2025-11-21")
+        XCTAssertEqual(empty.to, "2026-11-20")
+        XCTAssertNil(empty.firstDay)
+        XCTAssertTrue(empty.days.isEmpty)
         XCTAssertNil(CalendarLayering.month(nil, year: 2026, month: 10, sessions: reading, finishes: [], zone: utc))
         XCTAssertNil(CalendarLayering.day(nil, day: "2026-11-19", sessions: reading, finishes: [], zone: utc, deviceID: "me",
                                           deviceName: nil))
@@ -305,8 +309,16 @@ final class ReadingCalendarStoreTests: XCTestCase {
                                                               endPercentage: 0.5, duration: seconds))
     }
 
-    private func heatmap(now: Date) throws -> CalendarShown<Shishoapp.StatsHeatmapResponse>? {
+    private func heatmap(now: Date) throws -> CalendarShown<Shishoapp.StatsHeatmapResponse> {
         try store.pool.read { try CatalogStore.calendarHeatmap($0, year: nil, now: now) }
+    }
+
+    func testACalendarNeverFetchedWithNothingUnsyncedIsAnEmptyOneOfThisDevicesOwn() throws {
+        let shown = try heatmap(now: start)
+        XCTAssertTrue(shown.deviceOnly)
+        XCTAssertTrue(shown.empty)
+        XCTAssertEqual(shown.value.today, "2027-01-15")
+        XCTAssertTrue(shown.value.days.isEmpty)
     }
 
     func testTheCalendarCountsASessionOnceTheCopyHasIt() throws {
@@ -314,7 +326,7 @@ final class ReadingCalendarStoreTests: XCTestCase {
                                                   days: [Shishoapp.StatsDay(day: "2027-01-15", readingSeconds: 0, listeningSeconds: 600)])
         try store.saveCalendar(copy, key: .heatmap(year: nil), fetchedAt: start)
         try listen("sit-1", seconds: 300, from: start)
-        var shown = try XCTUnwrap(heatmap(now: start))
+        var shown = try heatmap(now: start)
         XCTAssertFalse(shown.deviceOnly)
         XCTAssertEqual(shown.value.days.first?.listeningSeconds, 900)
 
@@ -324,7 +336,7 @@ final class ReadingCalendarStoreTests: XCTestCase {
         var counted = copy
         counted.days[0].listeningSeconds = 900
         try store.saveCalendar(counted, key: .heatmap(year: nil), fetchedAt: refetched)
-        shown = try XCTUnwrap(heatmap(now: start))
+        shown = try heatmap(now: start)
         XCTAssertEqual(shown.value.days.first?.listeningSeconds, 900, "not counted twice once the copy has it")
     }
 
@@ -365,7 +377,7 @@ final class ReadingCalendarStoreTests: XCTestCase {
         try store.record(.finish(book: 2), at: start)
         let endDay = try XCTUnwrap(store.pool.read { try String.fetchOne($0, sql: "SELECT end_day FROM read_throughs WHERE book_id = 2") })
 
-        let shown = try XCTUnwrap(heatmap(now: start))
+        let shown = try heatmap(now: start)
         XCTAssertTrue(shown.deviceOnly)
         XCTAssertEqual(shown.value.days, [Shishoapp.StatsDay(day: "2027-01-15", readingSeconds: 0, listeningSeconds: 600)])
 

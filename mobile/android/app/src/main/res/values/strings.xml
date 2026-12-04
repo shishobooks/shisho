@@ -648,13 +648,10 @@
     </plurals>
 
     <!-- Reading Stats' Calendar -->
-    <string name="calendar_needs_connection">The calendar needs a connection</string>
-    <string name="calendar_needs_connection_hint">It shows here once the app has reached your server, and works offline after.</string>
     <string name="calendar_heatmap_year">Heatmap year</string>
     <string name="calendar_last_12_months">Last 12 months</string>
     <string name="calendar_the_last_12_months">the last 12 months</string>
     <string name="calendar_reading_by_day">Reading by day</string>
-    <string name="calendar_heatmap_unavailable">This heatmap shows once the app can reach your server.</string>
     <string name="calendar_month_unavailable">This month shows once the app can reach your server.</string>
     <string name="calendar_day_unavailable">This day shows once the app can reach your server.</string>
     <string name="calendar_previous_month">Previous month</string>

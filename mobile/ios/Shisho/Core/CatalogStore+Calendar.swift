@@ -328,14 +328,13 @@ extension CatalogStore {
 
     /// The heatmap for year, or the last 12 months, as Reading Stats'
     /// Calendar shows it: the copy with this device's reading not synced
-    /// yet laid over it, or that reading alone before any copy.
-    static func calendarHeatmap(_ db: Database, year: Int?, now: Date = Date()) throws -> CalendarShown<Shishoapp.StatsHeatmapResponse>? {
+    /// yet laid over it, or that reading alone, maybe none, before any copy.
+    static func calendarHeatmap(_ db: Database, year: Int?, now: Date = Date()) throws -> CalendarShown<Shishoapp.StatsHeatmapResponse> {
         let copy = try calendarCopy(db, key: .heatmap(year: year), as: Shishoapp.StatsHeatmapResponse.self)
         let zone = try copy?.zone ?? calendarZone(db)
-        guard let shown = CalendarLayering.heatmap(copy?.value, year: year, today: UnsyncedReading.day(now, zone: zone),
-                                                   sessions: try unsyncedCalendarSessions(db, fetchedAt: copy?.fetchedAt),
-                                                   finishes: try unsyncedFinishes(db), zone: zone)
-        else { return nil }
+        let shown = CalendarLayering.heatmap(copy?.value, year: year, today: UnsyncedReading.day(now, zone: zone),
+                                             sessions: try unsyncedCalendarSessions(db, fetchedAt: copy?.fetchedAt),
+                                             finishes: try unsyncedFinishes(db), zone: zone)
         return CalendarShown(value: shown, deviceOnly: copy == nil)
     }
 

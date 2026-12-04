@@ -59,6 +59,13 @@ struct CalendarShown<Value: Sendable & Equatable>: Sendable, Equatable {
     let deviceOnly: Bool
 }
 
+extension CalendarShown where Value == Shishoapp.StatsHeatmapResponse {
+    /// A heatmap never fetched with nothing of this device's to show, as on
+    /// a phone that never reached the server: the Calendar shows it empty
+    /// once no fetch is under way.
+    var empty: Bool { deviceOnly && value.days.isEmpty && value.firstDay == nil }
+}
+
 /// Lays this device's reading the server hasn't counted over the copies of
 /// Reading Stats' Calendar, as the Overview lays it over Reading Stats:
 /// Session time on the days of zone it fell on, split at midnight as the
@@ -92,12 +99,11 @@ enum CalendarLayering {
     /// over copy, reading and listening apart. today is the day it is now in
     /// zone: a copy fetched on an earlier day moves on to it, the last 12
     /// months sliding with it. Without a copy, the heatmap holds sessions
-    /// alone, or is nil when there's nothing unsynced to show.
+    /// alone, and is empty when there's nothing unsynced to show.
     static func heatmap(_ copy: Shishoapp.StatsHeatmapResponse?, year: Int?, today: String,
                         sessions: [UnsyncedCalendarSession], finishes: [UnsyncedFinish],
-                        zone: TimeZone) -> Shishoapp.StatsHeatmapResponse? {
+                        zone: TimeZone) -> Shishoapp.StatsHeatmapResponse {
         let placed = sessions.map { days($0, zone: zone) }
-        let anything = placed.contains { !$0.isEmpty } || !finishes.isEmpty
         var shown: Shishoapp.StatsHeatmapResponse
         if let copy {
             shown = copy
@@ -109,7 +115,6 @@ enum CalendarLayering {
                 }
             }
         } else {
-            guard anything else { return nil }
             let (from, to) = window(year: year, today: today)
             shown = Shishoapp.StatsHeatmapResponse(today: today, from: from, to: to, firstDay: nil, days: [])
         }

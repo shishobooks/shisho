@@ -49,6 +49,7 @@ import com.shishobooks.shisho.core.calendarBooks
 import com.shishobooks.shisho.core.calendarDay
 import com.shishobooks.shisho.core.calendarHeatmap
 import com.shishobooks.shisho.core.calendarMonth
+import com.shishobooks.shisho.core.empty
 import java.time.LocalDate
 
 /**
@@ -58,7 +59,8 @@ import java.time.LocalDate
  * shows the copy last fetched, fetched again whenever the server can be
  * reached, so the tab works offline once seen, with this device's reading
  * not synced yet laid over it (CalendarLayering). A part never fetched shows
- * that reading alone. It sits in the Reading Stats page's scrolling column.
+ * that reading alone, and a Calendar never fetched with none of it shows
+ * empty. It sits in the Reading Stats page's scrolling column.
  */
 @Composable
 fun ReadingCalendarView() {
@@ -80,7 +82,7 @@ fun ReadingCalendarView() {
     // for while the screen lasts, since one made from this device's reading
     // alone has no copy, and goes once a sync counts that reading.
     var lastShown by rememberSaveable { mutableStateOf<String?>(null) }
-    var lastHeatmap by remember { mutableStateOf<StatsHeatmapResponse?>(null) }
+    var lastHeatmap by remember { mutableStateOf<CalendarShown<StatsHeatmapResponse>?>(null) }
     var firstDayKnown by rememberSaveable { mutableStateOf<String?>(null) }
     // Copies being fetched, each by the fetch's own token, and ones a fetch
     // was tried for, so a copy that can't come says so rather than spinning.
@@ -90,7 +92,7 @@ fun ReadingCalendarView() {
     val heatmapRead by observed("calendar.heatmap", heatmapYear) { Read(calendarHeatmap(it, heatmapYear)) }
     val heatmap = heatmapRead?.value
     val lastRead by observed("calendar.lastHeatmap", lastShown) { db ->
-        Read((lastShown?.let(CalendarCacheKey::of) as? CalendarCacheKey.Heatmap)?.let { calendarHeatmap(db, it.year)?.value })
+        Read((lastShown?.let(CalendarCacheKey::of) as? CalendarCacheKey.Heatmap)?.let { calendarHeatmap(db, it.year) })
     }
     // Today as the server last said, or the device's.
     val today = heatmap?.value?.today?.ifEmpty { null } ?: LocalDate.now().toString()
@@ -112,9 +114,9 @@ fun ReadingCalendarView() {
     val books by observed("calendar.books", bookIds) { calendarBooks(it, bookIds) }
 
     LaunchedEffect(heatmap) {
-        val shown = heatmap ?: return@LaunchedEffect
+        val shown = heatmap?.takeUnless { it.empty } ?: return@LaunchedEffect
         lastShown = heatmapKey.raw
-        lastHeatmap = shown.value
+        lastHeatmap = shown
         val first = shown.value.firstDay
         if (!shown.deviceOnly && first != null && firstDayKnown.let { it == null || first < it }) firstDayKnown = first
     }
@@ -155,16 +157,23 @@ fun ReadingCalendarView() {
         if (pick.heatmapYear != null) heatmapYear = pick.heatmapYear
     }
 
+    // deviceOnly says shown is this device's reading alone, never fetched,
+    // when a month never fetched with none of it shows empty.
     @Composable
-    fun sections(shown: StatsHeatmapResponse, state: HeatmapState) {
+    fun sections(shown: StatsHeatmapResponse, state: HeatmapState, deviceOnly: Boolean) {
         HeatmapSection(
             shown, state, heatmapYear, CalendarRules.years(shown.today, listOf(shown.firstDay, firstDayKnown), heatmapYear),
             onYear = { heatmapYear = it }, selectedDay = selectedDay, onSelect = { select(it, shown) },
         )
         val months = CalendarRules.months(shown.today, shown.from, shown.firstDay)
         val current = months.clamp(shownMonth)
+        val month = calendar ?: if (deviceOnly && !waiting(monthKey)) {
+            CalendarShown(StatsCalendarResponse(year = current.year.toLong(), month = current.month.toLong()), deviceOnly = true)
+        } else {
+            null
+        }
         MonthSection(
-            current, months, shown.today, calendar, waiting(monthKey),
+            current, months, shown.today, month, waiting(monthKey),
             onMove = { by ->
                 monthIndex = CalendarRules.move(current, by, months.last)?.index
                 selectedDay = null
@@ -174,37 +183,34 @@ fun ReadingCalendarView() {
             val day = selectedDay ?: return@MonthSection
             // The month's note covers a day it shows alone too.
             DayDetail(
-                day, detail?.value, waiting(CalendarCacheKey.Day(day)), deviceOnly = detail?.deviceOnly == true && calendar?.deviceOnly != true,
+                day, detail?.value, waiting(CalendarCacheKey.Day(day)), deviceOnly = detail?.deviceOnly == true && month?.deviceOnly != true,
                 colors = colors, books = books.orEmpty(), onClose = { selectedDay = null },
             )
         }
     }
 
     Column(Modifier.fillMaxWidth()) {
-        val last = lastRead?.value ?: lastHeatmap
+        val last = lastRead?.value?.takeUnless { it.empty } ?: lastHeatmap
         when {
-            heatmap != null -> sections(heatmap.value, HeatmapState.Shown(heatmap.deviceOnly))
-            last != null -> sections(last, if (heatmapRead != null && !waiting(heatmapKey)) HeatmapState.Unavailable else HeatmapState.Waiting)
-            heatmapRead != null -> if (waiting(heatmapKey)) {
-                Box(Modifier.fillMaxWidth().padding(top = 80.dp), Alignment.Center) { CircularProgressIndicator(color = Theme.primary) }
+            heatmap == null -> {}
+            // Nothing to show yet while the copy is fetched.
+            heatmap.empty && waiting(heatmapKey) -> if (last != null) {
+                sections(last.value, HeatmapState.Waiting, last.deviceOnly)
             } else {
-                EmptyNotice(
-                    text(R.string.calendar_needs_connection), Lucide.ChartColumn, Modifier.testTag("calendar.unavailable"),
-                    text(R.string.calendar_needs_connection_hint),
-                )
+                Box(Modifier.fillMaxWidth().padding(top = 80.dp), Alignment.Center) { CircularProgressIndicator(color = Theme.primary) }
             }
+            else -> sections(heatmap.value, HeatmapState.Shown(heatmap.deviceOnly), heatmap.deviceOnly)
         }
     }
 }
 
 /**
- * What the heatmap's card holds: the heatmap, or, for a year with no copy, a
- * wait or a note under the picker, which stays to pick another.
+ * What the heatmap's card holds: the heatmap, or, for a year whose copy is
+ * being fetched, a wait under the picker, which stays to pick another.
  */
 internal sealed interface HeatmapState {
     data class Shown(val deviceOnly: Boolean) : HeatmapState
     data object Waiting : HeatmapState
-    data object Unavailable : HeatmapState
 }
 
 /** The calendar's cards, as the web's Reading Stats cards. */
@@ -232,11 +238,6 @@ private fun HeatmapSection(
                 if (state.deviceOnly) DeviceOnlyNote()
             }
             HeatmapState.Waiting -> Card(Modifier.fillMaxWidth(), CalendarCardShape) { CalendarSpinner(120.dp) }
-            HeatmapState.Unavailable -> Card(Modifier.fillMaxWidth().testTag("calendar.heatmapUnavailable"), CalendarCardShape) {
-                Box(Modifier.fillMaxWidth().heightIn(min = 120.dp).padding(14.dp), Alignment.Center) {
-                    Text(text(R.string.calendar_heatmap_unavailable), color = Theme.mutedForeground, style = Type.subheadline, textAlign = TextAlign.Center)
-                }
-            }
         }
     }
 }

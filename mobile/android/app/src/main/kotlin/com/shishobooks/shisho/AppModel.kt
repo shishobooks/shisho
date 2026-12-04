@@ -95,7 +95,7 @@ enum class CalendarFetch {
     /** The copy is saved, and the screen's observation shows it. */
     Fetched,
 
-    /** The server can't be reached: the screen shows the copy kept, or says the calendar needs a connection. */
+    /** The server can't be reached: the screen shows the copy kept, or this device's reading alone. */
     Offline,
 
     /** A sync is running; ask again once it ends. */

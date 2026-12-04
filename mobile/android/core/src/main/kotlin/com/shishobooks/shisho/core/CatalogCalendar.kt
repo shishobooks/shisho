@@ -320,14 +320,14 @@ internal fun deletedFinishes(db: Db, fetchedAt: Double?): List<UnsyncedFinish> {
 /**
  * The heatmap for year, or the last 12 months, as Reading Stats' Calendar
  * shows it: the copy with this device's reading not synced yet laid over it,
- * or that reading alone before any copy.
+ * or that reading alone, maybe none, before any copy.
  */
-fun calendarHeatmap(db: Db, year: Int?, now: Double = nowSeconds()): CalendarShown<StatsHeatmapResponse>? {
+fun calendarHeatmap(db: Db, year: Int?, now: Double = nowSeconds()): CalendarShown<StatsHeatmapResponse> {
     val copy = calendarCopy(db, CalendarCacheKey.Heatmap(year), StatsHeatmapResponse.serializer())
     val zone = copy?.zone ?: calendarZone(db)
     val shown = CalendarLayering.heatmap(
         copy?.value, year, UnsyncedReading.day(now, zone), unsyncedCalendarSessions(db, copy?.fetchedAt), unsyncedFinishes(db), zone,
-    ) ?: return null
+    )
     return CalendarShown(shown, deviceOnly = copy == null)
 }
 

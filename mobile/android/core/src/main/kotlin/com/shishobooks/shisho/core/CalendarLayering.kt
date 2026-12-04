@@ -67,6 +67,13 @@ data class CalendarDayDetail(
 data class CalendarShown<T>(val value: T, val deviceOnly: Boolean)
 
 /**
+ * A heatmap never fetched with nothing of this device's to show, as on a phone
+ * that never reached the server: the Calendar shows it empty once no fetch is
+ * under way.
+ */
+val CalendarShown<StatsHeatmapResponse>.empty: Boolean get() = deviceOnly && value.days.isEmpty() && value.firstDay == null
+
+/**
  * Lays this device's reading the server hasn't counted over the copies of
  * Reading Stats' Calendar, as the Overview lays it over Reading Stats:
  * Session time on the days of zone it fell on, split at midnight as the
@@ -98,14 +105,13 @@ object CalendarLayering {
      * over copy, reading and listening apart. today is the day it is now in
      * zone: a copy fetched on an earlier day moves on to it, the last 12
      * months sliding with it. Without a copy, the heatmap holds sessions
-     * alone, or is null when there's nothing unsynced to show.
+     * alone, and is empty when there's nothing unsynced to show.
      */
     fun heatmap(
         copy: StatsHeatmapResponse?, year: Int?, today: String, sessions: List<UnsyncedCalendarSession>, finishes: List<UnsyncedFinish>,
         zone: ZoneId,
-    ): StatsHeatmapResponse? {
+    ): StatsHeatmapResponse {
         val placed = sessions.map { days(it, zone) }
-        val anything = placed.any { it.isNotEmpty() } || finishes.isNotEmpty()
         var shown: StatsHeatmapResponse
         if (copy != null) {
             shown = copy
@@ -117,7 +123,6 @@ object CalendarLayering {
                 }
             }
         } else {
-            if (!anything) return null
             val (from, to) = window(year, today)
             shown = StatsHeatmapResponse(today = today, from = from, to = to, firstDay = null, days = emptyList())
         }

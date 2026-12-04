@@ -1033,9 +1033,6 @@
     "It kept stopping. Check your connection and try again." : {
 
     },
-    "It shows here once the app has reached your server, and works offline after." : {
-
-    },
     "It stays in your library, and you can download it again later." : {
 
     },
@@ -2097,9 +2094,6 @@
     "The app couldn't save your sign-in on this device. Try again." : {
 
     },
-    "The calendar needs a connection" : {
-
-    },
     "The first Books on To Read download by themselves, with all their Files, so what's next is ready offline." : {
 
     },
@@ -2200,9 +2194,6 @@
 
     },
     "This device was signed out of your account. Sign in again." : {
-
-    },
-    "This heatmap shows once the app can reach your server." : {
 
     },
     "This is a Shisho demo server. The Shisho app doesn't connect to demo servers; sign in to your own Shisho server instead." : {
