@@ -68,8 +68,9 @@ data class RecordedChange(
     val made: Long? = null,
     /**
      * The Files whose place it took back to the start: a File cleared, or the
-     * Book's main Files when the Read-through underway is deleted
-     * ([resetPlaces]). The player goes back with them.
+     * Book's main Files when the Read-through underway is deleted, one is
+     * started, or the Book joins To Read ([resetPlaces]). The player goes
+     * back with them.
      */
     val resetFiles: Set<Long> = emptySet(),
 )
@@ -120,14 +121,21 @@ internal fun record(db: Db, change: ReadingChange, at: Double, zone: ZoneId = Zo
     var fileId: Long? = null
     // A synced Read-through the change deletes by its id.
     var deleting: Long? = null
-    // The Book whose places the server resets when it applies the delete,
-    // as it does for the Read-through underway.
+    // The Book whose places the server resets when it applies the change
+    // (resetPositions in pkg/reading): deleting the Read-through underway,
+    // starting one, or adding the Book to To Read.
     var resetting: Long? = null
     var resetFiles = emptySet<Long>()
     val type: JournalEventType
     val payload: String
     when (change) {
-        is ReadingChange.Start -> { type = JournalEventType.ReadThroughStart; payload = book(change.book); bookId = change.book }
+        is ReadingChange.Start -> {
+            type = JournalEventType.ReadThroughStart
+            payload = book(change.book)
+            bookId = change.book
+            // The server starts none while one is underway.
+            if (!underway(db, change.book)) resetting = change.book
+        }
         is ReadingChange.Finish -> { type = JournalEventType.ReadThroughFinish; payload = book(change.book); bookId = change.book }
         is ReadingChange.Abandon -> { type = JournalEventType.ReadThroughAbandon; payload = book(change.book); bookId = change.book }
         is ReadingChange.Pause -> { type = JournalEventType.ReadThroughPause; payload = book(change.book); bookId = change.book }
@@ -206,7 +214,14 @@ internal fun record(db: Db, change: ReadingChange, at: Double, zone: ZoneId = Zo
                 payload = book(change.book)
             }
         }
-        is ReadingChange.AddToRead -> { type = JournalEventType.ToReadAdd; payload = book(change.book); bookId = change.book }
+        is ReadingChange.AddToRead -> {
+            type = JournalEventType.ToReadAdd
+            payload = book(change.book)
+            bookId = change.book
+            // The server adds no Book already on To Read or underway.
+            val queued = db.first("SELECT 1 FROM user_books WHERE book_id = ? AND to_read_position IS NOT NULL", change.book) { true } ?: false
+            if (!queued && !underway(db, change.book)) resetting = change.book
+        }
         is ReadingChange.RemoveFromToRead -> { type = JournalEventType.ToReadRemove; payload = book(change.book); bookId = change.book }
         is ReadingChange.MoveToRead -> {
             type = JournalEventType.ToReadMove
@@ -271,15 +286,20 @@ internal fun record(db: Db, change: ReadingChange, at: Double, zone: ZoneId = Zo
     return RecordedChange(if (change is ReadingChange.CreateList) ReadingLayer.localId(seq) else null, resetFiles)
 }
 
+/** Whether the Book has a Read-through underway, as the screens show it. */
+private fun underway(db: Db, book: Long): Boolean =
+    db.first("SELECT 1 FROM read_throughs WHERE book_id = ? AND outcome = 'underway'", book) { true } ?: false
+
 /**
  * Takes the Book's places back to the start, as the server does once it
- * deletes the Read-through underway (resetPositions in pkg/reading): each
- * main File's place reached by at, this device's own and the synced copy, so
- * the Book opens at the start at once rather than once a sync brings the
- * server's reset. A supplement's place stays, as does one reached after at,
- * as by reading again since. Moves not sent yet stay in the journal, as Clear
- * position leaves them: the server takes them in before the delete, which
- * resets them too. It returns the Files whose place went.
+ * applies a change that resets them (resetPositions in pkg/reading): deleting
+ * the Read-through underway, starting one, or adding the Book to To Read.
+ * Each main File's place reached by at goes, this device's own and the synced
+ * copy, so the Book opens at the start at once rather than once a sync brings
+ * the server's reset. A supplement's place stays, as does one reached after
+ * at, as by reading again since. Moves not sent yet stay in the journal, as
+ * Clear position leaves them: the server takes them in before the change,
+ * which resets them too. It returns the Files whose place went.
  */
 internal fun resetPlaces(db: Db, book: Long, at: Double): Set<Long> {
     val files = "SELECT id FROM book_files WHERE book_id = $book AND file_role = 'main'"

@@ -41,8 +41,9 @@ struct RecordedChange: Equatable, Sendable {
     /// The List a create made, by its id here.
     var made: Int?
     /// The Files whose place it took back to the start: a File cleared, or
-    /// the Book's main Files when the Read-through underway is deleted
-    /// (resetPlaces). The player goes back with them.
+    /// the Book's main Files when the Read-through underway is deleted, one
+    /// is started, or the Book joins To Read (resetPlaces). The player goes
+    /// back with them.
     var resetFiles = Set<Int>()
 }
 
@@ -354,7 +355,8 @@ extension CatalogStore {
         // A synced Read-through the change deletes by its id.
         var deleting: Int?
         // The Book whose places the server resets when it applies the
-        // delete, as it does for the Read-through underway.
+        // change (resetPositions in pkg/reading): deleting the Read-through
+        // underway, starting one, or adding the Book to To Read.
         var resetting: Int?
         var fileID: Int?
         let type: Shishoapp.JournalEventType
@@ -362,6 +364,8 @@ extension CatalogStore {
         switch change {
         case .start(let id):
             (type, payload, bookID) = (.readThroughStart, try book(id), id)
+            // The server starts none while one is underway.
+            if try !underway(id, in: db) { resetting = id }
         case .finish(let id):
             (type, payload, bookID) = (.readThroughFinish, try book(id), id)
         case .abandon(let id):
@@ -441,6 +445,11 @@ extension CatalogStore {
             }
         case .addToRead(let id):
             (type, payload, bookID) = (.toReadAdd, try book(id), id)
+            // The server adds no Book already on To Read or underway.
+            let queued = try Bool.fetchOne(db, sql: """
+                SELECT EXISTS (SELECT 1 FROM user_books WHERE book_id = ? AND to_read_position IS NOT NULL)
+                """, arguments: [id]) ?? false
+            if try !queued && !underway(id, in: db) { resetting = id }
         case .removeFromToRead(let id):
             (type, payload, bookID) = (.toReadRemove, try book(id), id)
         case .moveToRead(let id, let after):
@@ -492,15 +501,22 @@ extension CatalogStore {
         return recorded
     }
 
+    /// Whether the Book has a Read-through underway, as the screens show it.
+    private static func underway(_ book: Int, in db: Database) throws -> Bool {
+        try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM read_throughs WHERE book_id = ? AND outcome = 'underway')",
+                          arguments: [book]) ?? false
+    }
+
     /// Takes the Book's places back to the start, as the server does once
-    /// it deletes the Read-through underway (resetPositions in pkg/reading):
-    /// each main File's place reached by date, this device's own and the
-    /// synced copy, so the Book opens at the start at once rather than once
-    /// a sync brings the server's reset. A supplement's place stays, as
-    /// does one reached after date, as by reading again since. Moves not
-    /// sent yet stay in the journal, as Clear position leaves them: the
-    /// server takes them in before the delete, which resets them too. It
-    /// returns the Files whose place went.
+    /// it applies a change that resets them (resetPositions in pkg/reading):
+    /// deleting the Read-through underway, starting one, or adding the Book
+    /// to To Read. Each main File's place reached by date goes, this
+    /// device's own and the synced copy, so the Book opens at the start at
+    /// once rather than once a sync brings the server's reset. A
+    /// supplement's place stays, as does one reached after date, as by
+    /// reading again since. Moves not sent yet stay in the journal, as Clear
+    /// position leaves them: the server takes them in before the change,
+    /// which resets them too. It returns the Files whose place went.
     static func resetPlaces(book: Int, at date: Date, in db: Database) throws -> Set<Int> {
         let files = "SELECT id FROM book_files WHERE book_id = \(book) AND file_role = 'main'"
         let at = date.timeIntervalSince1970

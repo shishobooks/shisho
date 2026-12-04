@@ -427,6 +427,79 @@ class ReadingRecordTest {
         assertEquals(listOf(40L, 42L), store.placed())
     }
 
+    // The places starting and adding to To Read take back
+
+    @Test
+    fun readingAgainOpensTheBookAtTheStartAtOnce() = runTest {
+        val store = store()
+        store.placesInBook4("finished")
+        val recorded = store.recordChange(ReadingChange.Start(4), now + 30)
+        assertEquals(setOf(40L, 41L), recorded.resetFiles, "the player goes back with them")
+        assertEquals(0.0, store.book4Seconds(), "at once, as the server's start will")
+        assertEquals(listOf(42L), store.placed(), "the ebook's place goes too, and the supplement's stays")
+        assertEquals(listOf("reading_position", "read_through_start"), store.journalTypes(), "the start alone makes the server reset them")
+    }
+
+    @Test
+    fun aPlaceReachedAfterReadingAgainStays() = runTest {
+        val store = store()
+        store.placesInBook4("finished")
+        store.record(ReadingChange.Start(4), now + 30)
+        val (sitting, _) = ListeningRules.play(null, 40, now + 40, 0.0)
+        store.recordPosition(40, 30.0, 0.05, now + 70, false, sitting)
+        assertEquals(30.0, store.book4Seconds())
+        assertEquals(listOf(40L, 42L), store.placed())
+
+        // The server starts the pass, resetting the places reached by then,
+        // and keeps the one reached since.
+        store.answer(JournalResultKind.Accepted)
+        store.apply(
+            CatalogFixture.page(
+                listOf(
+                    """{"kind":"read_through","id":8,"read_through":{"id":8,"book_id":4,"begin_day":"2027-01-15","outcome":"underway","paused":false}}""",
+                    """{"kind":"reading_position","id":41,"deleted":true}""",
+                    """
+                    {"kind":"reading_position","id":40,"reading_position":{"file_id":40,"seconds":30,"percentage":0.05,
+                     "occurred_at":"2027-01-15T08:01:10Z","source":"shisho_app","device_id":"me"}}
+                    """,
+                ),
+                cursor = 4,
+            ),
+        )
+        assertEquals(30.0, store.book4Seconds())
+        assertEquals(listOf(40L, 42L), store.placed())
+    }
+
+    @Test
+    fun addingAReadBookToToReadOpensItAtTheStartAtOnce() = runTest {
+        val store = store()
+        store.placesInBook4("finished")
+        val recorded = store.recordChange(ReadingChange.AddToRead(4), now + 30)
+        assertEquals(setOf(40L, 41L), recorded.resetFiles)
+        assertEquals(0.0, store.book4Seconds(), "joining To Read plans a read from the start")
+        assertEquals(listOf(42L), store.placed())
+    }
+
+    @Test
+    fun addingToToReadWhileUnderwayLeavesThePlaces() = runTest {
+        val store = store()
+        store.placesInBook4("underway")
+        val recorded = store.recordChange(ReadingChange.AddToRead(4), now + 30)
+        assertEquals(emptySet(), recorded.resetFiles, "the server adds no Book with a Read-through underway")
+        assertEquals(72.0, store.book4Seconds())
+        assertEquals(listOf(40L, 41L, 42L), store.placed())
+    }
+
+    @Test
+    fun markingReadLeavesThePlaces() = runTest {
+        val store = store()
+        store.placesInBook4("underway")
+        val recorded = store.recordChange(ReadingChange.Finish(4), now + 30)
+        assertEquals(emptySet(), recorded.resetFiles, "ending a Read-through resets nothing on the server")
+        assertEquals(72.0, store.book4Seconds())
+        assertEquals(listOf(40L, 41L, 42L), store.placed())
+    }
+
     @Test
     fun deletingAReadThroughMadeOfflineDropsEveryChoiceAboutIt() = runTest {
         val store = store()

@@ -1159,10 +1159,10 @@ class AudioPlayer(
     }
 
     /**
-     * The File's saved place went, as when the user clears it or deletes the
-     * Read-through underway: a paused File goes back to its start, which
-     * isn't saved as a place until it plays. One playing keeps going from
-     * where it is.
+     * The File's saved place went, as when the user clears it, deletes the
+     * Read-through underway, reads the Book again, or adds it to To Read: a
+     * paused File goes back to its start, which isn't saved as a place until
+     * it plays. One playing keeps going from where it is.
      */
     fun positionCleared(fileId: Long) {
         if (file?.fileId != fileId || isPlaying) return
