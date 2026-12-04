@@ -18,6 +18,7 @@ private final class StubReadThroughServer: URLProtocol {
         var failing: URLError.Code?
         var journalOnly = false
         var failedBatches: [[String]] = []
+        var underway = false
     }
 
     private static let state = OSAllocatedUnfairLock(initialState: State())
@@ -25,6 +26,9 @@ private final class StubReadThroughServer: URLProtocol {
     static func reset() { state.withLock { $0 = State() } }
     static var batches: [[String]] { state.withLock { $0.batches } }
     static var failedBatches: [[String]] { state.withLock { $0.failedBatches } }
+    /// Its feed brings Read-through 11 underway, as places that don't
+    /// reach the end make it, and its deletion resets the Book's places.
+    static func leaveUnderway() { state.withLock { $0.underway = true } }
     static func fail(_ code: URLError.Code?, journalOnly: Bool = false) {
         state.withLock { ($0.failing, $0.journalOnly) = (code, journalOnly) }
     }
@@ -61,12 +65,16 @@ private final class StubReadThroughServer: URLProtocol {
         case "/mobile/changes":
             let entries: String = Self.state.withLock { state in
                 state.cursor += 1
-                if state.deleted { return #"{"kind":"read_through","id":11,"deleted":true}"# }
+                if state.deleted {
+                    let reset = state.underway ? #",{"kind":"reading_position","id":10,"deleted":true}"# : ""
+                    return #"{"kind":"read_through","id":11,"deleted":true}"# + reset
+                }
                 guard state.made else { return "" }
                 let day = CatalogStore.day(Date(timeIntervalSince1970: 1_800_000_000))
+                let end = state.underway ? "" : "\"end_day\":\"\(day)\","
                 return """
-                {"kind":"read_through","id":11,"read_through":{"id":11,"book_id":1,"begin_day":"\(day)","end_day":"\(day)",
-                 "outcome":"finished","paused":false}}
+                {"kind":"read_through","id":11,"read_through":{"id":11,"book_id":1,"begin_day":"\(day)",\(end)
+                 "outcome":"\(state.underway ? "underway" : "finished")","paused":false}}
                 """
             }
             let cursor = Self.state.withLock { $0.cursor }
@@ -766,6 +774,24 @@ final class ReadingRecordSyncTests: XCTestCase {
         try store.record(.deleteReadThrough(id: XCTUnwrap(history().first).id), at: now.addingTimeInterval(10))
         XCTAssertTrue(try history().isEmpty)
         XCTAssertEqual(try journalTypes(), ["read_through_start", "read_through_delete"], "the delete waits for the id")
+    }
+
+    // MARK: - The place, once a Read-through underway is deleted
+
+    private func listenSeconds() throws -> Double? {
+        try store.pool.read { try CatalogStore.listenProgress($0, bookID: 1, ownDeviceID: "me") }?.seconds
+    }
+
+    func testDeletingAListenUnderwayOpensTheBookAtTheStartOnceSynced() async throws {
+        try listen(finish: false)
+        XCTAssertEqual(try listenSeconds(), 12)
+        try store.record(.deleteReadThrough(id: XCTUnwrap(history().first).id), at: now.addingTimeInterval(30))
+        StubReadThroughServer.reset()
+        StubReadThroughServer.leaveUnderway()
+        try await SyncEngine(client: stubClient(), store: store).run()
+        XCTAssertEqual(StubReadThroughServer.batches, [["reading_position"], ["read_through_delete"]])
+        XCTAssertTrue(try history().isEmpty)
+        XCTAssertEqual(try listenSeconds(), 0, "the server reset the place")
     }
 
     // MARK: - Events taken in after a later one replaced their row
