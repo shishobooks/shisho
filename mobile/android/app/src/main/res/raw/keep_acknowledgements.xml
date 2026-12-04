@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The libraries the AboutLibraries plugin records, for the Acknowledgements
+     screen. Its instructions ask for this keep, as AGP 9's optimized resource
+     shrinking can drop the file. -->
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@raw/aboutlibraries" />

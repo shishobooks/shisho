@@ -1,5 +1,8 @@
 [versions]
 agp = "9.5.3"
+# Only its Gradle plugin, which lists the libraries the app ships and their
+# licenses at build time for the Acknowledgements screen.
+aboutLibraries = "15.3.0"
 kotlin = "2.4.10"
 kotlinAnnotations = "1.9.0"
 activity = "1.13.0"
@@ -48,6 +51,7 @@ work-runtime = { module = "androidx.work:work-runtime-ktx", version.ref = "work"
 sqlite-bundled = { module = "androidx.sqlite:sqlite-bundled", version.ref = "sqlite" }
 
 [plugins]
+aboutlibraries-android = { id = "com.mikepenz.aboutlibraries.plugin.android", version.ref = "aboutLibraries" }
 android-application = { id = "com.android.application", version.ref = "agp" }
 android-library = { id = "com.android.library", version.ref = "agp" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }

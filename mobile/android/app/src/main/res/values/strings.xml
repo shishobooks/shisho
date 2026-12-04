@@ -364,6 +364,13 @@
     <string name="avatar_icon">Icon</string>
     <string name="avatar_initial">Initial</string>
     <string name="diagnostics">Diagnostics</string>
+    <string name="acknowledgements">Acknowledgements</string>
+    <string name="acknowledgements_hint">Shisho is made with these open-source projects. Tap one to read its license.</string>
+    <string name="acknowledgements_audio">Audio</string>
+    <string name="acknowledgements_fonts">Fonts</string>
+    <string name="acknowledgements_icons">Icons</string>
+    <string name="acknowledgements_libraries">Libraries</string>
+    <string name="acknowledgement_detail">%1$s · %2$s</string>
     <string name="include_titles">Include titles</string>
     <string name="include_titles_hint">Server addresses and sign-in details are always removed. Books and Files are named by id unless you include titles.</string>
     <string name="icon_house">House</string>
@@ -428,6 +435,7 @@
     <string name="reading_percent">Reading %1$s</string>
     <string name="audiobook_offline">You\'re offline, and this audiobook isn\'t downloaded. Download it to listen without a connection.</string>
     <string name="audiobook_unreachable">Your server can\'t be reached, and this audiobook isn\'t downloaded. Download it to listen without a connection.</string>
+    <string name="audiobook_unsupported">This audiobook\'s audio is in a format this app can\'t play.</string>
     <string name="audiobook_failed">This audiobook couldn\'t be played. Check your connection to the server and try again.</string>
     <string name="offer_web">You listened up to %1$s on the web.</string>
     <string name="offer_device">You listened up to %1$s on %2$s.</string>
@@ -435,7 +443,6 @@
     <string name="go_there">Go There</string>
     <string name="stay_here">Stay Here</string>
     <string name="left_in_book">%1$s left in the book at %2$s</string>
-    <string name="audiobook_unsupported">This audiobook\'s audio is in a format this app can\'t play.</string>
     <string name="book_remaining">Book remaining %1$s</string>
     <string name="position_in_chapter">Position in chapter</string>
     <string name="position_in_book">Position in book</string>

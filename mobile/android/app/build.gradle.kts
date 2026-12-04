@@ -1,11 +1,13 @@
 import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.provider.MapProperty
+import org.gradle.api.provider.SetProperty
 
 // The app itself: its screens, in Jetpack Compose, and what needs Android.
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
+    alias(libs.plugins.aboutlibraries.android)
 }
 
 android {
@@ -66,6 +68,56 @@ kotlin {
     jvmToolchain(21)
 }
 
+// The libraries the app ships and their licenses, as res/raw/aboutlibraries
+// for the Acknowledgements screen, from what each variant really bundles.
+aboutLibraries {
+    // Builds never reach the network for it, so it records each library's
+    // license by id only; the texts are the app's assets, under licenses.
+    offlineMode = true
+    collect {
+        // BOMs only pin versions: nothing of theirs ships.
+        includePlatform = false
+    }
+    export {
+        excludeFields.addAll("developers", "funding", "organization", "scm", "description")
+    }
+    license {
+        // A library under any other license fails the build, so what it
+        // asks for is looked at before it ships. One allowed here needs its
+        // text in assets/licenses/<id>.txt, which checkLicenseTexts checks.
+        strictMode = com.mikepenz.aboutlibraries.plugin.StrictMode.FAIL
+        allowedLicenses.addAll("Apache-2.0")
+    }
+    library {
+        duplicationMode = com.mikepenz.aboutlibraries.plugin.DuplicateMode.MERGE
+        mergePlatformArtifacts = true
+    }
+}
+
+/** Fails when a license the libraries may have has no text for the Acknowledgements screen to show. */
+abstract class CheckLicenseTexts : DefaultTask() {
+    @get:Input
+    abstract val licenses: SetProperty<String>
+
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val texts: DirectoryProperty
+
+    @TaskAction
+    fun check() {
+        val missing = licenses.get().filterNot { texts.get().file("$it.txt").asFile.let { text -> text.isFile && text.readText().isNotBlank() } }
+        if (missing.isNotEmpty()) {
+            throw GradleException("Add the text of ${missing.joinToString()} to app/src/main/assets/licenses, as <id>.txt.")
+        }
+    }
+}
+
+val checkLicenseTexts = tasks.register<CheckLicenseTexts>("checkLicenseTexts") {
+    licenses.set(aboutLibraries.license.allowedLicenses)
+    texts.set(layout.projectDirectory.dir("src/main/assets/licenses"))
+}
+tasks.named("preBuild") { dependsOn(checkLicenseTexts) }
+
 composeCompiler {
     // Core's models are immutable, which Compose can't see without its
     // compiler running on them.
@@ -73,8 +125,9 @@ composeCompiler {
 }
 
 /**
- * Copies the brand's files the iOS app holds, under the names Android's
- * resources need, so both apps ship the same ones.
+ * Copies files the iOS app holds, the brand's and its fonts' licenses, under
+ * the names Android's resources and assets need, so both apps ship the same
+ * ones.
  */
 abstract class CopyBrandResources : DefaultTask() {
     @get:InputFiles
@@ -114,6 +167,17 @@ androidComponents {
             names.set(files.mapKeys { it.key.substringAfterLast('/') })
         }
         variant.sources.res?.addGeneratedSourceDirectory(copy, CopyBrandResources::into)
+        // Each font's license, beside it in the iOS app as <Font>-OFL.txt,
+        // for the Acknowledgements screen (core's Acknowledgements.FONTS).
+        val licenses = files.keys.filter { it.startsWith("Fonts/") }.associate {
+            val license = it.substringBeforeLast('.').substringBefore('-') + "-OFL.txt"
+            license to "licenses/fonts/${license.substringAfterLast('/')}"
+        }
+        val copyLicenses = tasks.register<CopyBrandResources>("copy${variant.name.replaceFirstChar(Char::uppercase)}FontLicenses") {
+            sources.from(licenses.keys.map { ios.file(it) })
+            names.set(licenses.mapKeys { it.key.substringAfterLast('/') })
+        }
+        variant.sources.assets?.addGeneratedSourceDirectory(copyLicenses, CopyBrandResources::into)
     }
 }
 
