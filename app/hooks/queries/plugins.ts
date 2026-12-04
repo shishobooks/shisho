@@ -66,7 +66,6 @@ export type {
   PluginRepository,
   PluginSearchError,
   PluginSearchResponse,
-  ScanLocalPluginsResponse,
   PluginSearchResult,
   PluginSearchSkipped,
   PluginStatus,

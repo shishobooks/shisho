@@ -125,7 +125,7 @@ describe("scan results", () => {
         await screen.findByRole("button", { name: "Scan for Local Plugins" }),
       );
       expect(
-        await screen.findByText("Couldn't add 2 local plugins"),
+        await screen.findByText("Couldn't add 2 local plugins."),
       ).toBeInTheDocument();
       expect(
         screen.getByText(
@@ -142,11 +142,11 @@ describe("scan results", () => {
     }
   });
 
-  it("reports discovered plugins", async () => {
+  it("reports discovered and skipped plugins together", async () => {
     const { client, view } = renderWithScanResponse(() =>
       Response.json({
         discovered: [{ scope: "local", id: "good", name: "Good" }],
-        skipped: [],
+        skipped: [{ directory: "empty", reason: "no manifest.json" }],
       }),
     );
     try {
@@ -157,7 +157,13 @@ describe("scan results", () => {
       expect(
         await screen.findByText("Discovered 1 new local plugin."),
       ).toBeInTheDocument();
-      expect(screen.queryByText(/Couldn't add/)).not.toBeInTheDocument();
+      expect(
+        await screen.findByText("Couldn't add 1 local plugin."),
+      ).toBeInTheDocument();
+      expect(screen.getByText("empty: no manifest.json")).toBeInTheDocument();
+      expect(
+        screen.queryByText("No new local plugins found."),
+      ).not.toBeInTheDocument();
     } finally {
       view.unmount();
       client.clear();

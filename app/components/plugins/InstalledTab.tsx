@@ -26,6 +26,9 @@ import {
 } from "./pluginCapabilities";
 import { PluginRow } from "./PluginRow";
 
+// Long enough to read a few skip reasons before the toast closes.
+const SKIPPED_TOAST_MS = 15_000;
+
 export const InstalledTab = () => {
   const canWrite = useCan("config:write");
   const pluginsQuery = usePluginsInstalled();
@@ -52,10 +55,10 @@ export const InstalledTab = () => {
         }
         if (skipped.length > 0) {
           toast.warning(
-            `Couldn't add ${formatCount(skipped.length, "local plugin")}`,
+            `Couldn't add ${formatCount(skipped.length, "local plugin")}.`,
             {
               description: (
-                <ul className="mt-1 space-y-1">
+                <ul className="mt-1 max-h-[50vh] space-y-1 overflow-y-auto break-words">
                   {skipped.map((s) => (
                     <li key={s.directory}>
                       {s.directory}: {s.reason}
@@ -63,7 +66,7 @@ export const InstalledTab = () => {
                   ))}
                 </ul>
               ),
-              duration: 15000,
+              duration: SKIPPED_TOAST_MS,
             },
           );
         }

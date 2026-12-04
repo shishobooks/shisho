@@ -4,9 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/labstack/echo/v4"
@@ -221,60 +223,37 @@ func (h *handler) scan(c echo.Context) error {
 
 	// A directory that can't be added is reported with its reason, so a
 	// plugin author sees why their plugin didn't appear.
-	skip := func(dir, reason string) {
-		log.Warn("skipped local plugin directory", logger.Data{"directory": dir, "reason": reason})
+	skip := func(dir, reason string, data logger.Data) {
+		if data == nil {
+			data = logger.Data{}
+		}
+		data["directory"] = dir
+		data["reason"] = reason
+		log.Warn("skipped local plugin directory", data)
 		resp.Skipped = append(resp.Skipped, ScanSkippedPlugin{Directory: dir, Reason: reason})
 	}
 	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
-		}
-
-		pluginID := entry.Name()
-		if !validPathSegment(pluginID) {
-			continue // Skip hidden directories
-		}
-
-		manifestPath := filepath.Join(localDir, pluginID, "manifest.json")
-		manifestData, err := os.ReadFile(manifestPath)
-		if os.IsNotExist(err) {
-			skip(pluginID, "no manifest.json")
-			continue
-		}
-		if err != nil {
-			skip(pluginID, "manifest.json can't be read: "+err.Error())
-			continue
-		}
-
-		manifest, err := ParseManifest(manifestData)
-		if err != nil {
-			skip(pluginID, err.Error())
-			continue
-		}
-		if manifest.ID != pluginID {
-			skip(pluginID, fmt.Sprintf("manifest id %q does not match the directory name", manifest.ID))
-			continue
-		}
-
-		// Insert as disabled
-		plugin := &models.Plugin{
-			Scope:       "local",
-			ID:          manifest.ID,
-			Name:        manifest.Name,
-			Version:     manifest.Version,
-			Status:      models.PluginStatusDisabled,
-			InstalledAt: time.Now(),
-		}
-		if manifest.Description != "" {
-			plugin.Description = &manifest.Description
-		}
-
-		added, err := h.addScannedPlugin(ctx, plugin)
+		name := entry.Name()
 		switch {
-		case err != nil:
-			skip(pluginID, "the plugin couldn't be saved")
-			log.Error("failed to save scanned local plugin", logger.Data{"directory": pluginID, "error": err.Error()})
-		case added:
+		case strings.HasPrefix(name, "."):
+			continue // Hidden directories, including staging and trash
+		case !validPathSegment(name):
+			skip(name, "the folder name isn't a valid plugin id", nil)
+			continue
+		case entry.Type()&fs.ModeSymlink != 0:
+			skip(name, "symlinks aren't followed; copy the plugin folder here instead", nil)
+			continue
+		case !entry.IsDir():
+			continue
+		}
+
+		plugin, skipped, err := h.addLocalPlugin(ctx, localDir, name)
+		if err != nil {
+			return err
+		}
+		if skipped != nil {
+			skip(name, skipped.reason, skipped.data)
+		} else if plugin != nil {
 			resp.Discovered = append(resp.Discovered, plugin)
 		}
 	}
@@ -282,17 +261,68 @@ func (h *handler) scan(c echo.Context) error {
 	return c.JSON(http.StatusOK, resp)
 }
 
-// addScannedPlugin inserts a plugin the local scan found, under the plugin's
-// lock so it cannot race an install of the same id. It reports whether the
-// plugin was added; one that is already installed is skipped.
-func (h *handler) addScannedPlugin(ctx context.Context, plugin *models.Plugin) (bool, error) {
-	unlock := h.manager.lockPlugin(plugin.Scope, plugin.ID)
+// scanSkip is why the local scan couldn't add a directory, with log-only
+// detail kept out of the response.
+type scanSkip struct {
+	reason string
+	data   logger.Data
+}
+
+// addLocalPlugin adds the local plugin in dir as a disabled plugin. It holds
+// the plugin's lock from the installed check through the insert, so it can't
+// race an install or update of the same id that is swapping the directory.
+// It returns nil for a plugin that is already installed: the scan only adds
+// unknown directories, so one whose manifest broke later isn't reported.
+func (h *handler) addLocalPlugin(ctx context.Context, localDir, dir string) (*models.Plugin, *scanSkip, error) {
+	unlock := h.manager.lockPlugin("local", dir)
 	defer unlock()
-	if _, err := h.service.RetrievePlugin(ctx, plugin.Scope, plugin.ID); err == nil {
-		return false, nil
+	installed, err := h.pluginInstalled(ctx, "local", dir)
+	if err != nil || installed {
+		return nil, nil, err
+	}
+
+	manifestData, err := os.ReadFile(filepath.Join(localDir, dir, "manifest.json"))
+	if os.IsNotExist(err) {
+		return nil, &scanSkip{reason: "no manifest.json"}, nil
+	}
+	if err != nil {
+		// The error names the server's path, so it stays in the log.
+		return nil, &scanSkip{reason: "manifest.json can't be read", data: logger.Data{"error": err.Error()}}, nil
+	}
+	manifest, err := ParseManifest(manifestData)
+	if err != nil {
+		return nil, &scanSkip{reason: err.Error()}, nil
+	}
+	if manifest.ID != dir {
+		return nil, &scanSkip{reason: fmt.Sprintf("manifest id %q does not match the directory name", manifest.ID)}, nil
+	}
+
+	plugin := &models.Plugin{
+		Scope:       "local",
+		ID:          manifest.ID,
+		Name:        manifest.Name,
+		Version:     manifest.Version,
+		Status:      models.PluginStatusDisabled,
+		InstalledAt: time.Now(),
+	}
+	if manifest.Description != "" {
+		plugin.Description = &manifest.Description
 	}
 	if err := h.service.InstallPlugin(ctx, plugin); err != nil {
-		return false, err
+		return nil, nil, errors.WithStack(err)
+	}
+	return plugin, nil, nil
+}
+
+// pluginInstalled reports whether a plugin row exists. A failed lookup is an
+// error, not a missing plugin.
+func (h *handler) pluginInstalled(ctx context.Context, scope, id string) (bool, error) {
+	_, err := h.service.RetrievePlugin(ctx, scope, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, errors.WithStack(err)
 	}
 	return true, nil
 }
