@@ -31,7 +31,9 @@ export const parseTimestampMs = (str: string): number | null => {
   }
 
   // Pattern for HH:MM:SS.mmm or HH:MM:SS
-  const fullPattern = /^(\d{1,2}):(\d{1,2}):(\d{1,2})(?:\.(\d{1,3}))?$/;
+  // Hours have no upper bound: formatTimestamp writes "100:00:00.000" for a
+  // long audiobook.
+  const fullPattern = /^(\d+):(\d{1,2}):(\d{1,2})(?:\.(\d{1,3}))?$/;
   // Pattern for MM:SS.mmm or MM:SS (no hours)
   const shortPattern = /^(\d{1,2}):(\d{1,2})(?:\.(\d{1,3}))?$/;
 
@@ -65,8 +67,10 @@ export const parseTimestampMs = (str: string): number | null => {
 
   const totalMs = hours * 3600000 + minutes * 60000 + seconds * 1000 + millis;
 
-  // Handle negative input (shouldn't happen with our pattern, but just in case)
-  if (totalMs < 0) {
+  // Handle negative input (shouldn't happen with our pattern, but just in case).
+  // Hours have no digit limit, so a huge value can also overflow to Infinity
+  // or lose its milliseconds.
+  if (totalMs < 0 || !Number.isSafeInteger(totalMs)) {
     return null;
   }
 

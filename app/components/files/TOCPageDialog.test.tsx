@@ -18,6 +18,7 @@ import FileChaptersSection from "@/components/files/FileChaptersSection";
 import { API } from "@/libraries/api";
 import type { RecognitionStatus } from "@/libraries/textRecognition";
 import { ALL_PERMISSIONS, setAuth } from "@/testing/auth";
+import { holdDialogExitAnimation } from "@/testing/dialogExitAnimation";
 import type {
   ChapterInput,
   File,
@@ -685,6 +686,72 @@ describe("TOCPageDialog", () => {
 
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     expect(await screen.findByText("Old")).toBeInTheDocument();
+  });
+
+  it("doesn't warn about the chapters it applies while it closes", async () => {
+    const user = createUser();
+    recognizeAtOnce();
+    holdDialogExitAnimation();
+    renderWithClient(
+      <MemoryRouter>
+        <FileChaptersSection
+          canEdit
+          file={cbz()}
+          onActionStateChange={vi.fn()}
+        />
+      </MemoryRouter>,
+    );
+
+    await user.click(
+      await screen.findByRole("button", {
+        name: "Use table of contents page",
+      }),
+    );
+    await readPageThree(user);
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+
+    // The page behind stays hidden from roles until the dialog unmounts.
+    expect(await screen.findByText("Editing chapters")).toBeInTheDocument();
+    expect(
+      screen.getByText("Chapters from a table of contents page"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("Unsaved changes will be overwritten"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("warns about the unsaved chapters from an earlier Apply when reopened", async () => {
+    const user = createUser();
+    recognizeAtOnce();
+    renderWithClient(
+      <MemoryRouter>
+        <FileChaptersSection
+          canEdit
+          file={cbz()}
+          onActionStateChange={vi.fn()}
+        />
+      </MemoryRouter>,
+    );
+    const openDialog = async () => {
+      await user.click(
+        await screen.findByRole("button", {
+          name: "Use table of contents page",
+        }),
+      );
+      await readPageThree(user);
+    };
+
+    await openDialog();
+    expect(
+      screen.queryByText("Unsaved changes will be overwritten"),
+    ).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+    await screen.findByRole("heading", { name: "Editing chapters" });
+
+    await openDialog();
+    expect(
+      screen.getByText("Unsaved changes will be overwritten"),
+    ).toBeInTheDocument();
   });
 
   it("shows Demo Mode's refusal once, as the toast", async () => {

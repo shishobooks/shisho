@@ -22,6 +22,7 @@ import {
   useAudnexusChapters,
   type AudnexusChaptersResponse,
 } from "@/hooks/queries/audnexus";
+import { useValueWhileOpen } from "@/hooks/useValueWhileOpen";
 import type { ChapterInput } from "@/types";
 import { formatCount } from "@/utils/format";
 
@@ -389,6 +390,11 @@ const FetchChaptersDialog = ({
     initialAsin ? normalizeAsin(initialAsin) : "",
   );
   const [submittedAsin, setSubmittedAsin] = useState<string | null>(null);
+  // Applying changes the chapter editor while this dialog is still closing,
+  // so the warning and the count comparison keep the editor as it was
+  // before Apply.
+  const shownHasChanges = useValueWhileOpen(open, hasChanges);
+  const shownChapters = useValueWhileOpen(open, editedChapters);
 
   // With a known ASIN the lookup starts as the dialog opens, so Fetch from
   // Audible is one click; "Use a different ASIN" goes back to the entry.
@@ -469,9 +475,9 @@ const FetchChaptersDialog = ({
           {stage === "result" && query.data && (
             <ResultStage
               data={query.data}
-              editedChapters={editedChapters}
+              editedChapters={shownChapters}
               fileDurationMs={fileDurationMs}
-              hasChanges={hasChanges}
+              hasChanges={shownHasChanges}
               onApply={onApply}
               onClose={handleClose}
             />

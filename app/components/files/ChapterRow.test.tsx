@@ -1,5 +1,6 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { ComponentProps } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 
@@ -709,5 +710,141 @@ describe("ChapterRow - validation errors", () => {
     expect(input).toHaveAccessibleDescription(
       "Timestamp exceeds audiobook duration",
     );
+  });
+
+  // A chapter can arrive past the end, from Fetch from Audible on a file of
+  // another edition. The reader may be about to fix it, so the row marks it
+  // quietly, keeps its size, and leaves Save to the server's check.
+  describe("a start past the end that arrived with the chapter", () => {
+    const renderPastEnd = () => {
+      const onValidationChange = vi.fn();
+      renderWithRouter(
+        <ChapterRow
+          chapter={{ ...chapter, start_timestamp_ms: 20000 }}
+          chapterIndex={0}
+          depth={0}
+          fileType={FileTypeM4B}
+          isEditing={true}
+          maxDurationMs={9000}
+          onDelete={vi.fn()}
+          onPlay={vi.fn()}
+          onStartTimestampChange={vi.fn()}
+          onStop={vi.fn()}
+          onTitleChange={vi.fn()}
+          onValidationChange={onValidationChange}
+          playingChapterIndex={null}
+        />,
+      );
+      return {
+        input: screen.getByRole("textbox", { name: "Start time" }),
+        onValidationChange,
+      };
+    };
+
+    it("marks it without an alert, a tooltip, or blocking Save", () => {
+      const { input, onValidationChange } = renderPastEnd();
+
+      expect(input).toHaveAttribute("aria-invalid", "true");
+      expect(input).toHaveAccessibleDescription(
+        "Starts after the file ends at 00:00:09.000",
+      );
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+      expect(onValidationChange).not.toHaveBeenCalledWith(1, true);
+    });
+
+    it("says why on hover", async () => {
+      const user = createUser();
+      const { input } = renderPastEnd();
+
+      await user.hover(input);
+
+      expect(await screen.findByRole("tooltip")).toHaveTextContent(
+        "Starts after the file ends at 00:00:09.000",
+      );
+    });
+
+    it("stays quiet when the field is visited and left unchanged", async () => {
+      const user = createUser();
+      const { input, onValidationChange } = renderPastEnd();
+
+      await user.click(input);
+      await user.tab();
+
+      expect(onValidationChange).not.toHaveBeenCalledWith(1, true);
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(input).toHaveAccessibleDescription(
+        "Starts after the file ends at 00:00:09.000",
+      );
+    });
+
+    it("closes its tooltip after a typed error is fixed and the field is left", async () => {
+      const user = createUser();
+      const { input } = renderPastEnd();
+
+      // Keyboard focus opens the tooltip; a typed error then holds it open.
+      act(() => input.focus());
+      await user.clear(input);
+      await user.type(input, "abc");
+      await user.tab();
+      expect(screen.getByRole("tooltip")).toHaveTextContent(
+        "Enter a time as HH:MM:SS.mmm",
+      );
+
+      // Putting the original time back and leaving clears the error.
+      act(() => input.focus());
+      await user.clear(input);
+      await user.type(input, "00:00:20.000");
+      await user.tab();
+
+      await waitFor(() =>
+        expect(screen.queryByRole("tooltip")).not.toBeInTheDocument(),
+      );
+    });
+
+    it("doesn't open its tooltip later from a visit while the time was inside the file", async () => {
+      const props: Omit<ComponentProps<typeof ChapterRow>, "maxDurationMs"> = {
+        chapter: { ...chapter, start_timestamp_ms: 5000 },
+        chapterIndex: 0,
+        depth: 0,
+        fileType: FileTypeM4B,
+        isEditing: true,
+        onDelete: vi.fn(),
+        onPlay: vi.fn(),
+        onStartTimestampChange: vi.fn(),
+        onStop: vi.fn(),
+        onTitleChange: vi.fn(),
+        onValidationChange: vi.fn(),
+        playingChapterIndex: null,
+      };
+      const { rerender } = renderWithRouter(
+        <ChapterRow {...props} maxDurationMs={9000} />,
+      );
+      const input = screen.getByRole("textbox", { name: "Start time" });
+      act(() => input.focus());
+      act(() => input.blur());
+
+      // The file turns out shorter, so the time is now past its end.
+      rerender(
+        <MemoryRouter>
+          <ChapterRow {...props} maxDurationMs={3000} />
+        </MemoryRouter>,
+      );
+
+      expect(input).toHaveAttribute("aria-invalid", "true");
+      expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+    });
+
+    it("clears once moved inside the file", async () => {
+      const user = createUser();
+      const { input } = renderPastEnd();
+
+      await user.clear(input);
+      await user.type(input, "00:00:05");
+      await user.tab();
+
+      expect(input).not.toHaveAttribute("aria-invalid");
+      expect(input).toHaveAccessibleDescription("");
+    });
   });
 });
