@@ -333,6 +333,40 @@ class ReadingRecordSyncTest {
         assertEquals(listOf<Long?>(11), deletes().map { it.readThroughId })
     }
 
+    @Test
+    fun aReadThroughTheFeedBringsWhileItsDeleteWaitsForItsIdStaysHidden() = runTest {
+        setUp()
+        listen()
+        store.record(ReadingChange.DeleteReadThrough(history().first().id), now + 30)
+        sync()
+        // The sync's pull brings the pass, a page before the one that ends it.
+        bring(listOf(readThrough(11, today, today, "finished")))
+        assertTrue(history().isEmpty(), "hidden while the sync runs")
+        assertNull(status(1))
+        bring(listOf(readThrough(30, "2027-03-01", outcome = "underway")))
+        assertEquals(listOf(30L), history().map { it.id }, "one on other days can't be the one deleted")
+        assertEquals("currently_reading", status(1))
+
+        caughtUp()
+        assertEquals(listOf(30L), history().map { it.id })
+        assertEquals(listOf<Long?>(11), deletes().map { it.readThroughId })
+    }
+
+    @Test
+    fun readThroughsHiddenForADeleteShowAgainWhenItsDropped() = runTest {
+        setUp()
+        listen()
+        store.record(ReadingChange.DeleteReadThrough(history().first().id), now + 30)
+        sync()
+        bring(listOf(readThrough(30, today, today, "finished")))
+        bring(listOf(readThrough(11, today, today, "finished")))
+        assertTrue(history().isEmpty(), "either could be the one deleted")
+
+        caughtUp()
+        assertEquals(setOf(11L, 30L), history().map { it.id }.toSet(), "neither is surely the one deleted")
+        assertEquals(emptyList(), journalTypes())
+    }
+
     // A Read-through a status choice not sent yet made, which reading carried on
 
     @Test

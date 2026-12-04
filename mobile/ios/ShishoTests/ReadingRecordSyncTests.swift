@@ -405,6 +405,38 @@ final class ReadingRecordSyncTests: XCTestCase {
         XCTAssertEqual(try deletes().map(\.readThroughId), [11])
     }
 
+    func testAReadThroughTheFeedBringsWhileItsDeleteWaitsForItsIDStaysHidden() throws {
+        try listen()
+        let entry = try XCTUnwrap(history().first)
+        try store.record(.deleteReadThrough(id: entry.id), at: now.addingTimeInterval(30))
+        try sync()
+        // The sync's pull brings the pass, a page before the one that ends it.
+        try bring(readThrough(11, begin: today, end: today, outcome: "finished"))
+        XCTAssertTrue(try history().isEmpty, "hidden while the sync runs")
+        XCTAssertNil(try status(1))
+        try bring(readThrough(30, begin: "2027-03-01", outcome: "underway"))
+        XCTAssertEqual(try history().map(\.id), [30], "one on other days can't be the one deleted")
+        XCTAssertEqual(try status(1), "currently_reading")
+
+        try caughtUp()
+        XCTAssertEqual(try history().map(\.id), [30])
+        XCTAssertEqual(try deletes().map(\.readThroughId), [11])
+    }
+
+    func testReadThroughsHiddenForADeleteShowAgainWhenItsDropped() throws {
+        try listen()
+        let entry = try XCTUnwrap(history().first)
+        try store.record(.deleteReadThrough(id: entry.id), at: now.addingTimeInterval(30))
+        try sync()
+        try bring(readThrough(30, begin: today, end: today, outcome: "finished"))
+        try bring(readThrough(11, begin: today, end: today, outcome: "finished"))
+        XCTAssertTrue(try history().isEmpty, "either could be the one deleted")
+
+        try caughtUp()
+        XCTAssertEqual(Set(try history().map(\.id)), [11, 30], "neither is surely the one deleted")
+        XCTAssertEqual(try journalTypes(), [])
+    }
+
     // MARK: - A Read-through a status choice not sent yet made, which reading carried on
 
     func testDeletingAPassAnUnsentStartBeganAndListeningFinishedStaysDeleted() throws {

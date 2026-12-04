@@ -466,6 +466,7 @@ extension CatalogStore {
     static func rebuildLayer(_ db: Database, scope: LayerScope? = nil) throws {
         let part = try scope.map { try widen($0, in: db) }
         var record = try syncedRecord(db, part: part)
+        try hideAwaited(&record, in: db)
         let events = try layerEvents(db, part: part)
         let files = try layerFiles(db, events: events)
         ReadingLayer.apply(events, to: &record, files: files)
@@ -956,6 +957,36 @@ extension CatalogStore {
         return books.intersection(try Int.fetchAll(db, sql: sql))
     }
 
+    /// A row of pending_read_through_deletes as the delete waiting for its id.
+    private static func waitingDelete(_ row: Row) -> PendingDelete.Waiting {
+        let known = (try? JSONDecoder().decode([Int].self, from: Data((row["known_ids"] as String).utf8))) ?? []
+        return PendingDelete.Waiting(bookID: row["book_id"], beginDay: row["begin_day"], endDay: row["end_day"], known: Set(known),
+                                     takenIn: row["taken_in"])
+    }
+
+    /// Takes out of record the synced Read-throughs a delete waiting for its
+    /// id could be deleting, so the pass it deleted stays hidden while the
+    /// sync that brings it runs, until the feed has caught up and the delete
+    /// gets its id (settlePendingDeletes). If the delete goes instead, they
+    /// show again. It goes by each Read-through's own Book, so a rebuild of
+    /// part of the layer hides what rebuilding everything would.
+    private static func hideAwaited(_ record: inout ReadingRecord, in db: Database) throws {
+        let waiting = try Row.fetchAll(db, sql: """
+            SELECT book_id, begin_day, end_day, known_ids, taken_in FROM pending_read_through_deletes
+            WHERE read_through_id IS NULL AND taken_in
+            """).map(waitingDelete)
+        guard !waiting.isEmpty else { return }
+        let claimed = Set(try Int.fetchAll(db, sql: "SELECT read_through_id FROM pending_read_through_deletes WHERE read_through_id IS NOT NULL"))
+        for delete in waiting {
+            let synced = record.readThroughs.values.filter { $0.bookID == delete.bookID }.map {
+                PendingDelete.Candidate(id: $0.id, beginDay: $0.beginDay, endDay: $0.endDay)
+            }
+            for rt in delete.possible(synced, claimed: claimed) {
+                record.readThroughs[rt.id] = nil
+            }
+        }
+    }
+
     // MARK: - Deleting a Read-through before the feed brings it
 
     /// Deletes a Read-through made here that the server has, or may have,
@@ -993,7 +1024,7 @@ extension CatalogStore {
     /// Read-through it could be is in the synced copy. A delete whose events
     /// the server took none of, or whose Read-through the feed never
     /// brought, as in a Book marked Reference elsewhere first, goes, as does
-    /// one that can't tell which it is (PendingDelete.match), leaving what
+    /// one that can't tell which it is (PendingDelete.Waiting.match), leaving what
     /// the feed brought for the user. What each changes goes in scope, for
     /// the layer to be rebuilt. It returns whether any got its id.
     static func settlePendingDeletes(_ db: Database, scope: inout LayerScope) throws -> Bool {
@@ -1006,22 +1037,16 @@ extension CatalogStore {
             """) {
             let seq: Int = row["seq"]
             let book: Int = row["book_id"]
-            let waiting = try Bool.fetchOne(db, sql: """
+            let behind = try Bool.fetchOne(db, sql: """
                 SELECT EXISTS (SELECT 1 FROM journal WHERE book_id = ? AND seq < ? AND type IN (\(names)) AND held_for IS NULL)
                     OR EXISTS (SELECT 1 FROM journal_applied WHERE \(bookOf) = ? AND seq < ? AND type IN (\(names)))
                 """, arguments: [book, seq, book, seq]) ?? false
-            guard !waiting else { continue }
+            guard !behind else { continue }
             scope.books.insert(book)
-            let known = Set((try? JSONDecoder().decode([Int].self, from: Data((row["known_ids"] as String).utf8))) ?? [])
             let claimed = Set(try Int.fetchAll(db, sql: "SELECT read_through_id FROM pending_read_through_deletes WHERE read_through_id IS NOT NULL"))
-            let candidates = try Row.fetchAll(db, sql: "SELECT id, begin_day, end_day FROM synced_read_throughs WHERE book_id = ? ORDER BY id",
-                                              arguments: [book]).compactMap { candidate -> PendingDelete.Candidate? in
-                let id: Int = candidate["id"]
-                guard !known.contains(id), !claimed.contains(id) else { return nil }
-                return PendingDelete.Candidate(id: id, beginDay: candidate["begin_day"], endDay: candidate["end_day"])
-            }
-            let match = (row["taken_in"] as Bool)
-                ? PendingDelete.match(candidates, beginDay: row["begin_day"], endDay: row["end_day"]) : nil
+            let synced = try Row.fetchAll(db, sql: "SELECT id, begin_day, end_day FROM synced_read_throughs WHERE book_id = ? ORDER BY id",
+                                          arguments: [book]).map { PendingDelete.Candidate(id: $0["id"], beginDay: $0["begin_day"], endDay: $0["end_day"]) }
+            let match = waitingDelete(row).match(synced, claimed: claimed)
             if let match {
                 let day = try Data.fetchOne(db, sql: "SELECT payload FROM journal WHERE seq = ?", arguments: [seq]).flatMap {
                     try? makeShishoDecoder().decode(Shishoapp.JournalReadThroughDeletePayload.self, from: $0).day
@@ -1048,19 +1073,39 @@ enum PendingDelete {
         var endDay: String?
     }
 
-    /// Of the Read-throughs of the Book the feed brought since the delete,
-    /// the one its making events made: the only one that began and ended on
-    /// the days the deleted one did, even when it's the only one, since
-    /// another device can make one meanwhile, as when the web marks the Book
-    /// read and the server takes the places in without making one of them.
-    /// Nil when there's none, or when more than one could be it, since
-    /// deleting the wrong one loses another pass; the user can delete the
-    /// right one by its id then. The server's days are in the user's time
-    /// zone setting, so on a phone set to another zone the days can differ
-    /// and the deleted pass comes back for the user to delete again.
-    static func match(_ candidates: [Candidate], beginDay: String?, endDay: String?) -> Int? {
-        let same = candidates.filter { $0.beginDay == beginDay && $0.endDay == endDay }
-        return same.count == 1 ? same[0].id : nil
+    /// A delete waiting for its id: the deleted Read-through's Book and
+    /// days, the ids of the Book's Read-throughs the feed had brought before
+    /// the server took in the first of its making events, and whether it
+    /// took one in.
+    struct Waiting: Equatable, Sendable {
+        let bookID: Int
+        var beginDay: String?
+        var endDay: String?
+        let known: Set<Int>
+        let takenIn: Bool
+
+        /// Of the Book's Read-throughs the feed brought, those its making
+        /// events could have made: brought since, claimed by no other delete,
+        /// and begun and ended on the days the deleted one did, since another
+        /// device can make one meanwhile, as when the web marks the Book read
+        /// and the server takes the places in without making one of them.
+        /// None until the server takes one in: the feed brought every one
+        /// there before that.
+        func possible(_ synced: [Candidate], claimed: Set<Int>) -> [Candidate] {
+            guard takenIn else { return [] }
+            return synced.filter { !known.contains($0.id) && !claimed.contains($0.id) && $0.beginDay == beginDay && $0.endDay == endDay }
+        }
+
+        /// The one its making events made: the only possible one. Nil when
+        /// there's none, or when more than one could be it, since deleting
+        /// the wrong one loses another pass; the user can delete the right one
+        /// by its id then. The server's days are in the user's time zone
+        /// setting, so on a phone set to another zone the days can differ and
+        /// the deleted pass comes back for the user to delete again.
+        func match(_ synced: [Candidate], claimed: Set<Int>) -> Int? {
+            let possible = possible(synced, claimed: claimed)
+            return possible.count == 1 ? possible[0].id : nil
+        }
     }
 
     /// A Read-through deleted before the feed brought it, whose sessions the

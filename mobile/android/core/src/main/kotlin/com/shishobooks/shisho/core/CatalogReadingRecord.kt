@@ -387,6 +387,7 @@ private fun toReadMovers(db: Db): Set<Long> {
 internal fun rebuildLayer(db: Db, scope: LayerScope? = null) {
     val part = scope?.let { widen(db, it) }
     val record = syncedRecord(db, part)
+    hideAwaited(db, record)
     val events = layerEvents(db, part)
     ReadingLayer.apply(events, record, layerFiles(db, events))
     write(db, record, part)
@@ -808,7 +809,7 @@ internal fun deleteOnceKnown(db: Db, id: Long, book: Long, at: Double, day: Stri
  * be is in the synced copy. A delete whose events the server took none of,
  * or whose Read-through the feed never brought, as in a Book marked Reference
  * elsewhere first, goes, as does one that can't tell which it is
- * ([PendingDelete.match]), leaving what the feed brought for the user. What
+ * ([PendingDelete.Waiting.match]), leaving what the feed brought for the user. What
  * each changes goes in scope, for the layer to be rebuilt. It returns whether
  * any got its id.
  */
@@ -818,28 +819,22 @@ internal fun settlePendingDeletes(db: Db, scope: LayerScope): Boolean {
     var named = false
     val pending = db.query(
         "SELECT seq, book_id, begin_day, end_day, known_ids, taken_in FROM pending_read_through_deletes WHERE read_through_id IS NULL ORDER BY seq",
-    ) { row ->
-        PendingRow(
-            row.long("seq"), row.long("book_id"), row.stringOrNull("begin_day"), row.stringOrNull("end_day"), row.string("known_ids"),
-            row.boolean("taken_in"),
-        )
-    }
+    ) { PendingRow(it.long("seq"), waitingDelete(it)) }
     for (row in pending) {
-        val waiting = db.first(
+        val behind = db.first(
             """
             SELECT EXISTS (SELECT 1 FROM journal WHERE book_id = ? AND seq < ? AND type IN ($names) AND held_for IS NULL)
                 OR EXISTS (SELECT 1 FROM journal_applied WHERE $bookOf = ? AND seq < ? AND type IN ($names))
             """,
             row.book, row.seq, row.book, row.seq,
         ) { it.long(0) != 0L } ?: false
-        if (waiting) continue
+        if (behind) continue
         scope.books += row.book
-        val known = knownIds(row.knownIds)
         val claimed = db.longs("SELECT read_through_id FROM pending_read_through_deletes WHERE read_through_id IS NOT NULL").toSet()
-        val candidates = db.query("SELECT id, begin_day, end_day FROM synced_read_throughs WHERE book_id = ? ORDER BY id", row.book) {
+        val synced = db.query("SELECT id, begin_day, end_day FROM synced_read_throughs WHERE book_id = ? ORDER BY id", row.book) {
             PendingDelete.Candidate(it.long("id"), it.stringOrNull("begin_day"), it.stringOrNull("end_day"))
-        }.filter { it.id !in known && it.id !in claimed }
-        val match = if (row.takenIn) PendingDelete.match(candidates, row.beginDay, row.endDay) else null
+        }
+        val match = row.waiting.match(synced, claimed)
         if (match != null) {
             val day = db.first("SELECT payload FROM journal WHERE seq = ?", row.seq) { it.string(0) }?.let {
                 runCatching { journalJson.decodeFromString(JournalReadThroughDeletePayload.serializer(), it).day }.getOrNull()
@@ -862,29 +857,69 @@ internal fun settlePendingDeletes(db: Db, scope: LayerScope): Boolean {
 /** A pending delete's known_ids, a JSON array of ids. */
 private fun knownIds(json: String): Set<Long> = json.removeSurrounding("[", "]").split(",").mapNotNull { it.trim().toLongOrNull() }.toSet()
 
-private data class PendingRow(
-    val seq: Long, val book: Long, val beginDay: String?, val endDay: String?, val knownIds: String, val takenIn: Boolean,
+private data class PendingRow(val seq: Long, val waiting: PendingDelete.Waiting) {
+    val book get() = waiting.bookId
+}
+
+/** A row of pending_read_through_deletes as the delete waiting for its id. */
+private fun waitingDelete(row: Row) = PendingDelete.Waiting(
+    row.long("book_id"), row.stringOrNull("begin_day"), row.stringOrNull("end_day"), knownIds(row.string("known_ids")), row.boolean("taken_in"),
 )
+
+/**
+ * Takes out of record the synced Read-throughs a delete waiting for its id
+ * could be deleting, so the pass it deleted stays hidden while the sync that
+ * brings it runs, until the feed has caught up and the delete gets its id
+ * ([settlePendingDeletes]). If the delete goes instead, they show again. It
+ * goes by each Read-through's own Book, so a rebuild of part of the layer
+ * hides what rebuilding everything would.
+ */
+private fun hideAwaited(db: Db, record: ReadingRecord) {
+    val waiting = db.query(
+        "SELECT book_id, begin_day, end_day, known_ids, taken_in FROM pending_read_through_deletes WHERE read_through_id IS NULL AND taken_in",
+    ) { waitingDelete(it) }
+    if (waiting.isEmpty()) return
+    val claimed = db.longs("SELECT read_through_id FROM pending_read_through_deletes WHERE read_through_id IS NOT NULL").toSet()
+    for (delete in waiting) {
+        val synced = record.readThroughs.values.filter { it.bookId == delete.bookId }.map { PendingDelete.Candidate(it.id, it.beginDay, it.endDay) }
+        for (rt in delete.possible(synced, claimed)) record.readThroughs.remove(rt.id)
+    }
+}
 
 /** Which Read-through a delete waiting for its id deletes. */
 object PendingDelete {
     data class Candidate(val id: Long, val beginDay: String?, val endDay: String?)
 
     /**
-     * Of the Read-throughs of the Book the feed brought since the delete, the
-     * one its making events made: the only one that began and ended on the
-     * days the deleted one did, even when it's the only one, since another
-     * device can make one meanwhile, as when the web marks the Book read and
-     * the server takes the places in without making one of them. Null when
-     * there's none, or when more than one could be it, since deleting the
-     * wrong one loses another pass; the user can delete the right one by its
-     * id then. The server's days are in the user's time zone setting, so on
-     * a phone set to another zone the days can differ and the deleted pass
-     * comes back for the user to delete again.
+     * A delete waiting for its id: the deleted Read-through's Book and days,
+     * the ids of the Book's Read-throughs the feed had brought before the
+     * server took in the first of its making events, and whether it took one
+     * in.
      */
-    fun match(candidates: List<Candidate>, beginDay: String?, endDay: String?): Long? {
-        val same = candidates.filter { it.beginDay == beginDay && it.endDay == endDay }
-        return same.singleOrNull()?.id
+    data class Waiting(val bookId: Long, val beginDay: String?, val endDay: String?, val known: Set<Long>, val takenIn: Boolean) {
+        /**
+         * Of the Book's Read-throughs the feed brought, those its making events
+         * could have made: brought since, claimed by no other delete, and begun
+         * and ended on the days the deleted one did, since another device can
+         * make one meanwhile, as when the web marks the Book read and the
+         * server takes the places in without making one of them. None until
+         * the server takes one in: the feed brought every one there before
+         * that.
+         */
+        fun possible(synced: List<Candidate>, claimed: Set<Long>): List<Candidate> {
+            if (!takenIn) return emptyList()
+            return synced.filter { it.id !in known && it.id !in claimed && it.beginDay == beginDay && it.endDay == endDay }
+        }
+
+        /**
+         * The one its making events made: the only possible one. Null when
+         * there's none, or when more than one could be it, since deleting the
+         * wrong one loses another pass; the user can delete the right one by
+         * its id then. The server's days are in the user's time zone setting,
+         * so on a phone set to another zone the days can differ and the
+         * deleted pass comes back for the user to delete again.
+         */
+        fun match(synced: List<Candidate>, claimed: Set<Long>): Long? = possible(synced, claimed).singleOrNull()?.id
     }
 
     /** A Read-through deleted before the feed brought it, whose sessions the server deletes with it. */

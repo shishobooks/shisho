@@ -137,10 +137,15 @@ final class ReadingLayerScopeTests: XCTestCase {
         let today = CatalogStore.day(now)
         try page(readThrough(400, book: 1, outcome: "finished", begin: today, end: today))
         try assertWhole("the feed bringing it")
+        XCTAssertEqual(try store.pool.read { try Int.fetchAll($0, sql: "SELECT id FROM read_throughs WHERE book_id = 1") }, [],
+                       "hidden while the delete waits for its id")
+        try page(readThrough(401, book: 1, outcome: "abandoned", begin: "2026-05-01", end: "2026-05-02"))
+        try assertWhole("the feed bringing another")
+        XCTAssertEqual(try store.pool.read { try Int.fetchAll($0, sql: "SELECT id FROM read_throughs WHERE book_id = 1") }, [401])
 
         try store.feedCaughtUp(since: began.addingTimeInterval(1))
         try assertWhole("catching up")
-        XCTAssertEqual(try store.pool.read { try Int.fetchAll($0, sql: "SELECT id FROM read_throughs WHERE book_id = 1") }, [],
+        XCTAssertEqual(try store.pool.read { try Int.fetchAll($0, sql: "SELECT id FROM read_throughs WHERE book_id = 1") }, [401],
                        "the delete hides it")
     }
 

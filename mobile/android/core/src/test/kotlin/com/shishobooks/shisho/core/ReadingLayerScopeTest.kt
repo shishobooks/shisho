@@ -120,10 +120,14 @@ class ReadingLayerScopeTest {
         val today = day(now)
         store.page(readThrough(400, 1, "finished", begin = today, end = today))
         store.assertWhole("the feed bringing it")
+        assertEquals(emptyList(), store.read { db -> db.longs("SELECT id FROM read_throughs WHERE book_id = 1") }, "hidden while the delete waits for its id")
+        store.page(readThrough(401, 1, "abandoned", begin = "2026-05-01", end = "2026-05-02"))
+        store.assertWhole("the feed bringing another")
+        assertEquals(listOf(401L), store.read { db -> db.longs("SELECT id FROM read_throughs WHERE book_id = 1") })
 
         store.feedCaughtUp(began + 1)
         store.assertWhole("catching up")
-        assertEquals(emptyList(), store.read { db -> db.longs("SELECT id FROM read_throughs WHERE book_id = 1") }, "the delete hides it")
+        assertEquals(listOf(401L), store.read { db -> db.longs("SELECT id FROM read_throughs WHERE book_id = 1") }, "the delete hides it")
     }
 
     @Test
