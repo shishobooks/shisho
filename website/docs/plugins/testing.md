@@ -67,6 +67,8 @@ An unmatched HTTP URL or missing filesystem path throws a descriptive error that
 | `html` | Working parse and CSS selector query implementation. |
 | `yaml` | Working parse and stringify implementation. |
 | `encoding` | Working base64, hex, and UTF-8 implementation. |
+| `crypto` | Working hashes, HMAC, random bytes, AES, RC4, RSA, and certificate public keys, backed by Node's `crypto` module, with the server's options, defaults, and errors. `decodePKCS12` throws; see below. |
+| `compress` | Working raw deflate and zlib, backed by Node's `zlib` module, including the `maxOutputSize` limit. |
 
 URL, XML, HTML, and YAML mocks use JavaScript libraries and aim to match Shisho's public shapes. Parser edge cases can still differ, so confirm subtle behavior in Shisho.
 
@@ -89,9 +91,18 @@ The SDK mock deliberately throws a not-implemented error for:
 - every `archive` method
 - `ffmpeg.transcode`, `ffmpeg.probe`, and `ffmpeg.version`
 - `shell.exec`
-- every `crypto` and `compress` method
 
-Provide a purpose-built replacement in the test when your plugin uses one of these APIs, such as Node's `crypto` and `zlib` modules for `crypto` and `compress`. Keep its return shape aligned with the [Host API Reference](./host-api-reference.md). Regardless of the unit mock, exercise that path in Shisho with any required manifest capability and actual external tool.
+`crypto.decodePKCS12` also throws in the mock, because Node can't open PKCS#12 bundles. Replace it with a stub that returns your fixture's keys:
+
+```typescript
+globalThis.shisho.crypto.decodePKCS12 = () => ({
+  privateKey: fixturePrivateKey,
+  certificate: fixtureCertificate,
+  caCertificates: [],
+});
+```
+
+Provide a purpose-built replacement in the test when your plugin uses one of these APIs. Keep its return shape aligned with the [Host API Reference](./host-api-reference.md). Regardless of the unit mock, exercise that path in Shisho with any required manifest capability and actual external tool.
 
 ## Test Hook Logic
 

@@ -9,7 +9,8 @@
     "app/testing",
     "app/**/*.d.ts",
     "app/vite-env.d.ts",
-    "vitest.setup.ts"
+    "vitest.setup.ts",
+    "packages/plugin-sdk/test/*.test.ts"
   ],
   "exclude": []
 }
