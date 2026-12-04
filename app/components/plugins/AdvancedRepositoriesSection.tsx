@@ -17,6 +17,12 @@ import {
 } from "@/hooks/queries/plugins";
 import { useCan } from "@/hooks/useCan";
 import { toastRequestError } from "@/libraries/api";
+import { formatCount } from "@/utils/format";
+
+// The skipped-versions warning stays up long enough to read, and lists only
+// the first few; the server log has the rest.
+const SKIPPED_TOAST_MS = 15_000;
+const SKIPPED_TOAST_LIMIT = 5;
 
 export const AdvancedRepositoriesSection = () => {
   const canWrite = useCan("config:write");
@@ -114,6 +120,33 @@ export const AdvancedRepositoriesSection = () => {
                                 "Failed to sync repository",
                               ),
                             onSuccess: (res) => {
+                              const skipped = res.skipped_versions ?? [];
+                              if (skipped.length > 0) {
+                                toast.warning(
+                                  `Synced ${res.name ?? res.scope}, but skipped ${formatCount(skipped.length, "version")} it can't install.`,
+                                  {
+                                    description: (
+                                      <ul className="mt-1 space-y-1 break-words">
+                                        {skipped
+                                          .slice(0, SKIPPED_TOAST_LIMIT)
+                                          .map((s) => (
+                                            <li key={s}>{s}</li>
+                                          ))}
+                                        {skipped.length >
+                                          SKIPPED_TOAST_LIMIT && (
+                                          <li>
+                                            And{" "}
+                                            {skipped.length -
+                                              SKIPPED_TOAST_LIMIT}{" "}
+                                            more, listed in the server log.
+                                          </li>
+                                        )}
+                                      </ul>
+                                    ),
+                                    duration: SKIPPED_TOAST_MS,
+                                  },
+                                );
+                              }
                               if (res.update_refresh_error) {
                                 toast.warning(
                                   `Synced ${res.name ?? res.scope}, but update indicators may be stale: ${res.update_refresh_error}`,

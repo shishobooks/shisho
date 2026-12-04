@@ -151,26 +151,47 @@ func TestRepository_AnyHTTPSHost_AddsInstallsAndUpdates(t *testing.T) {
 	assert.Equal(t, "2.0.0", e.row(t, "forged").Version)
 }
 
-// A ZIP on another host than the index is refused, and the error names both
-// hosts. Two loopback servers differ by port, which the rule compares.
+// A version whose ZIP is on another host than the index is left out of the
+// index as Shisho reads it, so Discover, installs, and the update check never
+// offer it, and Sync names both hosts. Two loopback servers differ by port,
+// which the rule compares.
 // Sets the repository transport.
-func TestRepository_ZipOnAnotherHostRefused(t *testing.T) {
+func TestRepository_ZipOnAnotherHostIsSkipped(t *testing.T) {
 	index := newForge(t)
 	other := newForge(t)
 	trustRepositoryServers(t, nil, index.Certificate(), other.Certificate())
-	pkg := forgedPackage(t, "1.0.0")
-	other.files["/forged.zip"] = pkg
-	index.release("1.0.0", "/unused.zip", other.URL+"/forged.zip", pkg)
+	index.release("1.0.0", "/forged-1.0.0.zip", index.URL+"/forged-1.0.0.zip", forgedPackage(t, "1.0.0"))
+	off := forgedPackage(t, "2.0.0")
+	other.files["/forged-2.0.0.zip"] = off
+	index.release("2.0.0", "/unused.zip", other.URL+"/forged-2.0.0.zip", off)
 	e := newLifecycleEnv(t)
 	require.NoError(t, addRepositoryVia(e, index.URL+"/repository.json"))
 
-	err := installFromRepository(e)
-	assertErrcodeFields(t, err, http.StatusUnprocessableEntity, "validation_error")
-	indexHost := hostOf(t, index.URL)
-	otherHost := hostOf(t, other.URL)
-	assert.Contains(t, err.Error(), indexHost)
-	assert.Contains(t, err.Error(), otherHost)
-	assert.NoDirExists(t, filepath.Join(e.pluginDir, "test", "forged"))
+	manifest, err := FetchRepository(index.URL + "/repository.json")
+	require.NoError(t, err)
+	require.Len(t, manifest.Plugins, 1)
+	require.Len(t, manifest.Plugins[0].Versions, 1)
+	assert.Equal(t, "1.0.0", manifest.Plugins[0].Versions[0].Version)
+
+	// The skipped version can't be installed by name, and installing takes
+	// the newest version the index really offers.
+	c, _ := pluginRequestContext(`{"scope":"test","id":"forged","version":"2.0.0"}`, "", "")
+	assertErrcodeFields(t, e.h.install(c), http.StatusNotFound, "not_found")
+	require.NoError(t, installFromRepository(e))
+	assert.Equal(t, "1.0.0", liveManifestVersion(t, e.pluginDir, "forged"))
+
+	// Sync offers no update and says which version it skipped and why.
+	c, rec := pluginRequestContext("", "", "")
+	c.SetParamNames("scope")
+	c.SetParamValues("test")
+	require.NoError(t, e.h.syncRepository(c))
+	var resp SyncRepositoryResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	require.Len(t, resp.SkippedVersions, 1)
+	assert.Contains(t, resp.SkippedVersions[0], "forged 2.0.0")
+	assert.Contains(t, resp.SkippedVersions[0], hostOf(t, index.URL))
+	assert.Contains(t, resp.SkippedVersions[0], hostOf(t, other.URL))
+	assert.Nil(t, e.row(t, "forged").UpdateAvailableVersion)
 }
 
 func hostOf(t *testing.T, raw string) string {
@@ -180,8 +201,8 @@ func hostOf(t *testing.T, raw string) string {
 	return u.Host
 }
 
-// An http:// repository can't be added or fetched, and an http:// ZIP in an
-// HTTPS index is refused.
+// An http:// repository can't be added or fetched, and a version with an
+// http:// ZIP in an HTTPS index is skipped.
 // Sets the repository transport.
 func TestRepository_PlainHTTPRefused(t *testing.T) {
 	f := newForge(t)
@@ -198,10 +219,11 @@ func TestRepository_PlainHTTPRefused(t *testing.T) {
 	_, err = FetchRepository(plain.URL + "/repository.json")
 	require.Error(t, err)
 
-	require.NoError(t, addRepositoryVia(e, f.URL+"/repository.json"))
-	err = installFromRepository(e)
-	assertErrcodeFields(t, err, http.StatusUnprocessableEntity, "validation_error")
-	assert.Contains(t, err.Error(), "https://")
+	manifest, err := FetchRepository(f.URL + "/repository.json")
+	require.NoError(t, err)
+	assert.Empty(t, manifest.Plugins[0].Versions)
+	require.Len(t, manifest.SkippedVersions, 1)
+	assert.Contains(t, manifest.SkippedVersions[0], "https://")
 }
 
 // A ZIP whose bytes don't match the index's SHA256 is refused.

@@ -50,18 +50,13 @@ func TestSyncRepository_RefreshesUpdateAvailableVersion(t *testing.T) {
 			ID:   "my-plugin",
 			Name: "My Plugin",
 			Versions: []PluginVersion{
-				{Version: "2.0.0", ManifestVersion: 1},
-				{Version: "1.0.0", ManifestVersion: 1},
-				{Version: "0.1.0", ManifestVersion: 1},
+				{Version: "2.0.0", ManifestVersion: 1, DownloadURL: "/2.0.0.zip"},
+				{Version: "1.0.0", ManifestVersion: 1, DownloadURL: "/1.0.0.zip"},
+				{Version: "0.1.0", ManifestVersion: 1, DownloadURL: "/0.1.0.zip"},
 			},
 		}},
 	}
-	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(manifest)
-	}))
-	defer server.Close()
-
+	server := serveIndexWithDownloads(t, manifest)
 	trustRepositoryServers(t, nil, server.Certificate())
 
 	require.NoError(t, service.AddRepository(ctx, &models.PluginRepository{

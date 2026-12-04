@@ -33,7 +33,7 @@ Each `downloadUrl` must be an `https://` URL on the same host as your repository
 https://github.com/example/shisho-example-metadata/releases/download/v1.2.0/example-metadata-1.2.0.zip
 ```
 
-A ZIP on any other host is rejected at install. Make the asset stable: replacing bytes at the same URL without changing the version and checksum can leave repository users with inconsistent release information.
+Shisho skips a version whose ZIP is on any other host: it doesn't appear in Discover or as an update and can't be installed, and syncing the repository names it. Make the asset stable: replacing bytes at the same URL without changing the version and checksum can leave repository users with inconsistent release information.
 
 ## Calculate SHA256
 

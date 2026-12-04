@@ -123,5 +123,6 @@ func (h *handler) syncRepository(c echo.Context) error {
 	return errors.WithStack(c.JSON(http.StatusOK, SyncRepositoryResponse{
 		PluginRepository:   *repo,
 		UpdateRefreshError: updateRefreshError,
+		SkippedVersions:    manifest.SkippedVersions,
 	}))
 }

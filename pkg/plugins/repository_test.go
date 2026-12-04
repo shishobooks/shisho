@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/shishobooks/shisho/pkg/version"
@@ -29,7 +31,7 @@ func TestFetchRepository_Success(t *testing.T) {
 						ManifestVersion:  1,
 						ReleaseDate:      "2025-01-15",
 						Changelog:        "Added series detection",
-						DownloadURL:      "https://github.com/shishobooks/plugins/releases/download/goodreads-1.2.0/goodreads-metadata.zip",
+						DownloadURL:      "/releases/goodreads-1.2.0/goodreads-metadata.zip",
 						SHA256:           "abc123",
 					},
 				},
@@ -37,11 +39,7 @@ func TestFetchRepository_Success(t *testing.T) {
 		},
 	}
 
-	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(manifest)
-	}))
-	defer server.Close()
+	server := serveIndexWithDownloads(t, manifest)
 
 	trustRepositoryServers(t, nil, server.Certificate())
 
@@ -254,7 +252,7 @@ func TestFetchRepository_WithCapabilities(t *testing.T) {
 					{
 						Version:         "1.0.0",
 						ManifestVersion: 1,
-						DownloadURL:     "https://github.com/test/releases/download/v1.0.0/plugin.zip",
+						DownloadURL:     "/releases/v1.0.0/plugin.zip",
 						SHA256:          "abc123",
 						Capabilities: &Capabilities{
 							MetadataEnricher: &MetadataEnricherCap{
@@ -271,11 +269,7 @@ func TestFetchRepository_WithCapabilities(t *testing.T) {
 		},
 	}
 
-	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(manifest)
-	}))
-	defer server.Close()
+	server := serveIndexWithDownloads(t, manifest)
 
 	trustRepositoryServers(t, nil, server.Certificate())
 
@@ -293,4 +287,27 @@ func TestFetchRepository_WithCapabilities(t *testing.T) {
 	assert.Equal(t, []string{"*.example.com"}, caps.HTTPAccess.Domains)
 	assert.Nil(t, caps.FFmpegAccess)
 	assert.Nil(t, caps.ShellAccess)
+}
+
+// serveIndexWithDownloads serves manifest from a TLS server, with each version's DownloadURL that starts with "/" put
+// on the server's own host, as the same-host rule requires.
+func serveIndexWithDownloads(t *testing.T, manifest RepositoryManifest) *httptest.Server {
+	t.Helper()
+	var server *httptest.Server
+	server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		m := manifest
+		m.Plugins = slices.Clone(manifest.Plugins)
+		for i := range m.Plugins {
+			m.Plugins[i].Versions = slices.Clone(m.Plugins[i].Versions)
+			for j, v := range m.Plugins[i].Versions {
+				if strings.HasPrefix(v.DownloadURL, "/") {
+					m.Plugins[i].Versions[j].DownloadURL = server.URL + v.DownloadURL
+				}
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(m)
+	}))
+	t.Cleanup(server.Close)
+	return server
 }

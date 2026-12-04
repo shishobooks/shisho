@@ -147,12 +147,41 @@ func filterInvalidReleaseDates(manifest *RepositoryManifest) {
 	}
 }
 
+// filterOffHostDownloads drops versions whose ZIP is on another host than the
+// index, which installs refuse, so Discover and the update check never offer
+// them. Each one is logged and named in manifest.SkippedVersions for Sync to
+// report. It mutates manifest in place.
+func filterOffHostDownloads(indexURL string, manifest *RepositoryManifest) {
+	log := logger.New()
+	for i := range manifest.Plugins {
+		p := &manifest.Plugins[i]
+		filtered := p.Versions[:0]
+		for _, v := range p.Versions {
+			if err := validateRepositoryDownloadURL(indexURL, v.DownloadURL); err != nil {
+				log.Warn("skipping plugin version whose download is on another host", logger.Data{
+					"scope":   manifest.Scope,
+					"plugin":  p.ID,
+					"version": v.Version,
+					"error":   err.Error(),
+				})
+				manifest.SkippedVersions = append(manifest.SkippedVersions, fmt.Sprintf("%s %s: %s", p.ID, v.Version, err.Error()))
+				continue
+			}
+			filtered = append(filtered, v)
+		}
+		p.Versions = filtered
+	}
+}
+
 // RepositoryManifest is the parsed JSON from a repository URL.
 type RepositoryManifest struct {
 	RepositoryVersion int               `json:"repositoryVersion"`
 	Scope             string            `json:"scope"`
 	Name              string            `json:"name"`
 	Plugins           []AvailablePlugin `json:"plugins"`
+	// SkippedVersions names the versions filterOffHostDownloads dropped, for
+	// Sync to report. It is never part of the index.
+	SkippedVersions []string `json:"-"`
 }
 
 // AvailablePlugin describes a plugin available for installation from a
@@ -227,6 +256,7 @@ func FetchRepository(rawURL string) (*RepositoryManifest, error) {
 	}
 
 	filterInvalidReleaseDates(&manifest)
+	filterOffHostDownloads(rawURL, &manifest)
 
 	return &manifest, nil
 }

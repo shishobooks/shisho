@@ -40,6 +40,9 @@ type PluginConfigResponse struct {
 type SyncRepositoryResponse struct {
 	models.PluginRepository `tstype:",extends"`
 	UpdateRefreshError      *string `json:"update_refresh_error,omitempty"`
+	// SkippedVersions names the versions left out because their ZIP is on
+	// another host than the index, and why.
+	SkippedVersions []string `json:"skipped_versions,omitempty"`
 }
 
 // ScanLocalPluginsResponse is the body of POST /plugins/scan: the local
