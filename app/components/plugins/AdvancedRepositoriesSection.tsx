@@ -19,10 +19,7 @@ import { useCan } from "@/hooks/useCan";
 import { toastRequestError } from "@/libraries/api";
 import { formatCount } from "@/utils/format";
 
-// The skipped-versions warning stays up long enough to read, and lists only
-// the first few; the server log has the rest.
-const SKIPPED_TOAST_MS = 15_000;
-const SKIPPED_TOAST_LIMIT = 5;
+import { toastSkippedList } from "./skippedToast";
 
 export const AdvancedRepositoriesSection = () => {
   const canWrite = useCan("config:write");
@@ -42,6 +39,33 @@ export const AdvancedRepositoriesSection = () => {
       <QueryError fallback="Failed to load repositories" query={reposQuery} />
     );
   }
+
+  const handleSync = (scope: string) => {
+    syncRepository.mutate(
+      { scope },
+      {
+        onError: (err) => toastRequestError(err, "Failed to sync repository"),
+        onSuccess: (res) => {
+          const name = res.name ?? res.scope;
+          const skipped = res.skipped_versions ?? [];
+          if (skipped.length > 0) {
+            toastSkippedList(
+              `Synced ${name}, but skipped ${formatCount(skipped.length, "version")} it can't install.`,
+              skipped.map((s, i) => ({
+                key: `${i}-${s.plugin_id}-${s.version}`,
+                text: `${s.plugin_id} ${s.version}: ${s.reason}`,
+              })),
+            );
+          }
+          if (res.update_refresh_error) {
+            toast.warning(
+              `Synced ${name}, but update indicators may be stale: ${res.update_refresh_error}`,
+            );
+          }
+        },
+      },
+    );
+  };
 
   const handleAdd = (e: React.FormEvent) => {
     e.preventDefault();
@@ -110,52 +134,7 @@ export const AdvancedRepositoriesSection = () => {
                     <Button
                       aria-label="Sync repository"
                       disabled={syncRepository.isPending}
-                      onClick={() =>
-                        syncRepository.mutate(
-                          { scope: repo.scope },
-                          {
-                            onError: (err) =>
-                              toastRequestError(
-                                err,
-                                "Failed to sync repository",
-                              ),
-                            onSuccess: (res) => {
-                              const skipped = res.skipped_versions ?? [];
-                              if (skipped.length > 0) {
-                                toast.warning(
-                                  `Synced ${res.name ?? res.scope}, but skipped ${formatCount(skipped.length, "version")} it can't install.`,
-                                  {
-                                    description: (
-                                      <ul className="mt-1 space-y-1 break-words">
-                                        {skipped
-                                          .slice(0, SKIPPED_TOAST_LIMIT)
-                                          .map((s) => (
-                                            <li key={s}>{s}</li>
-                                          ))}
-                                        {skipped.length >
-                                          SKIPPED_TOAST_LIMIT && (
-                                          <li>
-                                            And{" "}
-                                            {skipped.length -
-                                              SKIPPED_TOAST_LIMIT}{" "}
-                                            more, listed in the server log.
-                                          </li>
-                                        )}
-                                      </ul>
-                                    ),
-                                    duration: SKIPPED_TOAST_MS,
-                                  },
-                                );
-                              }
-                              if (res.update_refresh_error) {
-                                toast.warning(
-                                  `Synced ${res.name ?? res.scope}, but update indicators may be stale: ${res.update_refresh_error}`,
-                                );
-                              }
-                            },
-                          },
-                        )
-                      }
+                      onClick={() => handleSync(repo.scope)}
                       size="sm"
                       variant="outline"
                     >

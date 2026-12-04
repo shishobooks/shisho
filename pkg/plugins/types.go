@@ -40,9 +40,17 @@ type PluginConfigResponse struct {
 type SyncRepositoryResponse struct {
 	models.PluginRepository `tstype:",extends"`
 	UpdateRefreshError      *string `json:"update_refresh_error,omitempty"`
-	// SkippedVersions names the versions left out because their ZIP is on
-	// another host than the index, and why.
-	SkippedVersions []string `json:"skipped_versions,omitempty"`
+	// SkippedVersions lists the versions left out of the repository because
+	// installs would refuse their download URL, and why.
+	SkippedVersions []RepositorySkippedVersion `json:"skipped_versions,omitempty"`
+}
+
+// RepositorySkippedVersion is a version Shisho leaves out of a repository's
+// index because installs would refuse its download URL.
+type RepositorySkippedVersion struct {
+	PluginID string `json:"plugin_id"`
+	Version  string `json:"version"`
+	Reason   string `json:"reason"`
 }
 
 // ScanLocalPluginsResponse is the body of POST /plugins/scan: the local

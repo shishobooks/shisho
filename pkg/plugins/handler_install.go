@@ -153,6 +153,12 @@ func (h *handler) findPluginInRepos(c echo.Context, scope, pluginID, version str
 		}
 		answered = true
 
+		// A version hidden for its download URL explains itself when asked for
+		// by name, such as an update recorded before the index moved it.
+		if skipped, ok := manifest.skippedVersion(pluginID, version); ok && version != "" {
+			return "", "", "", "", errcodes.ValidationError(fmt.Sprintf("%s %s can't be installed: %s", pluginID, version, skipped.Reason))
+		}
+
 		for _, p := range manifest.Plugins {
 			if p.ID != pluginID {
 				continue

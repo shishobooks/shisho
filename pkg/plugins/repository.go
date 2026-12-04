@@ -75,16 +75,16 @@ func validateRepositoryURL(rawURL string) error {
 func validateRepositoryDownloadURL(indexURL, downloadURL string) error {
 	index, err := url.Parse(indexURL)
 	if err != nil || index.Scheme != "https" || index.Hostname() == "" {
-		return errors.WithStack(fmt.Errorf("%w: the repository URL %q is not an https:// URL", ErrInvalidDownloadURL, indexURL))
+		return errors.WithStack(fmt.Errorf("%w: the repository URL is not an https:// URL", ErrInvalidDownloadURL))
 	}
 	download, err := url.Parse(downloadURL)
 	if err != nil || download.Scheme != "https" || download.Hostname() == "" {
-		return errors.WithStack(fmt.Errorf("%w: %q is not an https:// URL", ErrInvalidDownloadURL, downloadURL))
+		return errors.WithStack(fmt.Errorf("%w: the download URL is not an https:// URL", ErrInvalidDownloadURL))
 	}
 	indexHost, indexOK := repositoryHost(index)
 	downloadHost, downloadOK := repositoryHost(download)
 	if !indexOK || !downloadOK {
-		return errors.WithStack(fmt.Errorf("%w: %q has a host name that isn't valid", ErrInvalidDownloadURL, downloadURL))
+		return errors.WithStack(fmt.Errorf("%w: the download URL has a host name that isn't valid", ErrInvalidDownloadURL))
 	}
 	if downloadHost == indexHost || (indexHost == githubRawHost && downloadHost == githubReleaseHost) {
 		return nil
@@ -147,30 +147,46 @@ func filterInvalidReleaseDates(manifest *RepositoryManifest) {
 	}
 }
 
-// filterOffHostDownloads drops versions whose ZIP is on another host than the
-// index, which installs refuse, so Discover and the update check never offer
-// them. Each one is logged and named in manifest.SkippedVersions for Sync to
-// report. It mutates manifest in place.
-func filterOffHostDownloads(indexURL string, manifest *RepositoryManifest) {
-	log := logger.New()
+// filterUninstallableDownloads drops versions whose download URL installs
+// would refuse (not https, or on another host than the index), so Discover
+// and the update check never offer them. They are logged in one line and
+// listed in manifest.SkippedVersions for Sync to report and for an install
+// of that exact version to explain. It mutates manifest in place.
+func filterUninstallableDownloads(indexURL string, manifest *RepositoryManifest) {
 	for i := range manifest.Plugins {
 		p := &manifest.Plugins[i]
 		filtered := p.Versions[:0]
 		for _, v := range p.Versions {
 			if err := validateRepositoryDownloadURL(indexURL, v.DownloadURL); err != nil {
-				log.Warn("skipping plugin version whose download is on another host", logger.Data{
-					"scope":   manifest.Scope,
-					"plugin":  p.ID,
-					"version": v.Version,
-					"error":   err.Error(),
+				manifest.SkippedVersions = append(manifest.SkippedVersions, RepositorySkippedVersion{
+					PluginID: p.ID,
+					Version:  v.Version,
+					Reason:   err.Error(),
 				})
-				manifest.SkippedVersions = append(manifest.SkippedVersions, fmt.Sprintf("%s %s: %s", p.ID, v.Version, err.Error()))
 				continue
 			}
 			filtered = append(filtered, v)
 		}
 		p.Versions = filtered
 	}
+	if len(manifest.SkippedVersions) > 0 {
+		logger.New().Warn("skipping plugin versions whose download URL can't be installed", logger.Data{
+			"scope":   manifest.Scope,
+			"count":   len(manifest.SkippedVersions),
+			"skipped": manifest.SkippedVersions,
+		})
+	}
+}
+
+// skippedVersion returns the entry SkippedVersions holds for pluginID at
+// version, if Shisho skipped it.
+func (m *RepositoryManifest) skippedVersion(pluginID, version string) (RepositorySkippedVersion, bool) {
+	for _, s := range m.SkippedVersions {
+		if s.PluginID == pluginID && s.Version == version {
+			return s, true
+		}
+	}
+	return RepositorySkippedVersion{}, false
 }
 
 // RepositoryManifest is the parsed JSON from a repository URL.
@@ -179,9 +195,9 @@ type RepositoryManifest struct {
 	Scope             string            `json:"scope"`
 	Name              string            `json:"name"`
 	Plugins           []AvailablePlugin `json:"plugins"`
-	// SkippedVersions names the versions filterOffHostDownloads dropped, for
-	// Sync to report. It is never part of the index.
-	SkippedVersions []string `json:"-"`
+	// SkippedVersions lists the versions filterUninstallableDownloads
+	// dropped. It is never part of the index.
+	SkippedVersions []RepositorySkippedVersion `json:"-"`
 }
 
 // AvailablePlugin describes a plugin available for installation from a
@@ -256,7 +272,7 @@ func FetchRepository(rawURL string) (*RepositoryManifest, error) {
 	}
 
 	filterInvalidReleaseDates(&manifest)
-	filterOffHostDownloads(rawURL, &manifest)
+	filterUninstallableDownloads(rawURL, &manifest)
 
 	return &manifest, nil
 }

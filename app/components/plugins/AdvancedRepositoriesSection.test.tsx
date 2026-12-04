@@ -32,6 +32,7 @@ vi.mock("@/hooks/queries/plugins", () => ({
 
 beforeEach(() => {
   repos.data = [];
+  sync.mutate = () => {};
   setAuth({ permissions: ["config:read", "config:write"] });
 });
 
@@ -69,7 +70,7 @@ describe("AdvancedRepositoriesSection", () => {
   it("toasts when adding a repository fails", async () => {
     const error = vi.spyOn(toast, "error");
     add.mutate = rejectingMutate();
-    const user = userEvent.setup();
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     render(<AdvancedRepositoriesSection />);
 
     await user.type(
@@ -92,16 +93,20 @@ describe("AdvancedRepositoriesSection", () => {
       enabled: true,
     };
     repos.data = [forge];
-    const skipped =
-      "forged 2.0.0: invalid download URL: the download is on cdn.example.com, but the repository index is on forge.example.com, and a repository's downloads must be on its index's host";
+    const reason =
+      "invalid download URL: the download is on cdn.example.com, but the repository index is on forge.example.com, and a repository's downloads must be on its index's host";
     sync.mutate = vi.fn(
       (
         _vars: { scope: string },
         opts: { onSuccess: (res: SyncRepositoryResponse) => void },
-      ) => opts.onSuccess({ ...forge, skipped_versions: [skipped] }),
+      ) =>
+        opts.onSuccess({
+          ...forge,
+          skipped_versions: [{ plugin_id: "forged", version: "2.0.0", reason }],
+        }),
     ) as never;
     const warning = vi.spyOn(toast, "warning");
-    const user = userEvent.setup();
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     render(<AdvancedRepositoriesSection />);
 
     await user.click(screen.getByRole("button", { name: "Sync repository" }));
@@ -110,6 +115,6 @@ describe("AdvancedRepositoriesSection", () => {
     const [title, options] = warning.mock.calls[0];
     expect(title).toBe("Synced Forge, but skipped 1 version it can't install.");
     render(<>{(options as { description: React.ReactNode }).description}</>);
-    expect(screen.getByText(skipped)).toBeInTheDocument();
+    expect(screen.getByText(`forged 2.0.0: ${reason}`)).toBeInTheDocument();
   });
 });

@@ -173,24 +173,41 @@ func TestRepository_ZipOnAnotherHostIsSkipped(t *testing.T) {
 	require.Len(t, manifest.Plugins[0].Versions, 1)
 	assert.Equal(t, "1.0.0", manifest.Plugins[0].Versions[0].Version)
 
-	// The skipped version can't be installed by name, and installing takes
-	// the newest version the index really offers.
-	c, _ := pluginRequestContext(`{"scope":"test","id":"forged","version":"2.0.0"}`, "", "")
-	assertErrcodeFields(t, e.h.install(c), http.StatusNotFound, "not_found")
+	// Discover doesn't list it. The official repository is turned off so the
+	// listing doesn't reach the network.
+	_, err = e.db.Exec("UPDATE plugin_repositories SET enabled = false WHERE scope = 'shisho'")
+	require.NoError(t, err)
+	c, rec := pluginRequestContext("", "", "")
+	require.NoError(t, e.h.listAvailable(c))
+	var available []AvailablePluginResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &available))
+	require.Len(t, available, 1)
+	require.Len(t, available[0].Versions, 1)
+	assert.Equal(t, "1.0.0", available[0].Versions[0].Version)
+
+	// Asking for the skipped version by name says why it can't be installed,
+	// and installing takes the newest version the index really offers.
+	c, _ = pluginRequestContext(`{"scope":"test","id":"forged","version":"2.0.0"}`, "", "")
+	err = e.h.install(c)
+	assertErrcodeFields(t, err, http.StatusUnprocessableEntity, "validation_error")
+	assert.Contains(t, err.Error(), hostOf(t, index.URL))
+	assert.Contains(t, err.Error(), hostOf(t, other.URL))
 	require.NoError(t, installFromRepository(e))
 	assert.Equal(t, "1.0.0", liveManifestVersion(t, e.pluginDir, "forged"))
 
 	// Sync offers no update and says which version it skipped and why.
-	c, rec := pluginRequestContext("", "", "")
+	c, rec = pluginRequestContext("", "", "")
 	c.SetParamNames("scope")
 	c.SetParamValues("test")
 	require.NoError(t, e.h.syncRepository(c))
 	var resp SyncRepositoryResponse
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
 	require.Len(t, resp.SkippedVersions, 1)
-	assert.Contains(t, resp.SkippedVersions[0], "forged 2.0.0")
-	assert.Contains(t, resp.SkippedVersions[0], hostOf(t, index.URL))
-	assert.Contains(t, resp.SkippedVersions[0], hostOf(t, other.URL))
+	skipped := resp.SkippedVersions[0]
+	assert.Equal(t, "forged", skipped.PluginID)
+	assert.Equal(t, "2.0.0", skipped.Version)
+	assert.Contains(t, skipped.Reason, hostOf(t, index.URL))
+	assert.Contains(t, skipped.Reason, hostOf(t, other.URL))
 	assert.Nil(t, e.row(t, "forged").UpdateAvailableVersion)
 }
 
@@ -223,7 +240,26 @@ func TestRepository_PlainHTTPRefused(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, manifest.Plugins[0].Versions)
 	require.Len(t, manifest.SkippedVersions, 1)
-	assert.Contains(t, manifest.SkippedVersions[0], "https://")
+	assert.Contains(t, manifest.SkippedVersions[0].Reason, "https://")
+	assert.NotContains(t, manifest.SkippedVersions[0].Reason, plain.URL)
+}
+
+// A rejected download URL can carry a signed token, and the reason reaches
+// logs and the browser without any install, so it names hosts only.
+func TestValidateRepositoryDownloadURL_DoesNotEchoTheURL(t *testing.T) {
+	t.Parallel()
+	index := "https://forge.example.com/robin/plugins/raw/branch/master/repository.json"
+	for _, download := range []string{
+		"http://forge.example.com/x.zip?token=s3cret",
+		"https://cdn.example.com/x.zip?token=s3cret",
+		"https://bad\\x00host/x.zip?token=s3cret",
+		"https://xn--/x.zip?token=s3cret",
+		"",
+	} {
+		err := validateRepositoryDownloadURL(index, download)
+		require.ErrorIs(t, err, ErrInvalidDownloadURL, download)
+		assert.NotContains(t, err.Error(), "s3cret", download)
+	}
 }
 
 // A ZIP whose bytes don't match the index's SHA256 is refused.
