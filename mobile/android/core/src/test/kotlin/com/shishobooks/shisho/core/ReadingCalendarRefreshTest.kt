@@ -219,7 +219,7 @@ class ReadingCalendarRefreshStoreTest {
         // which Reading Stats still say.
         store.saveCalendar(StatsDayResponse(day = "2027-01-14", timeZone = "America/Chicago"), CalendarCacheKey.Day("2027-01-14"), start)
         store.listen("sit-1", 600, assertNotNull(timestamp("2027-01-15T05:40:00Z")))
-        val shown = assertNotNull(store.read { calendarDay(it, "2027-01-14", "me", "Pixel") })
+        val shown = store.read { calendarDay(it, "2027-01-14", "me", "Pixel") }
         assertEquals(1, shown.value.response.sessions.size)
     }
 

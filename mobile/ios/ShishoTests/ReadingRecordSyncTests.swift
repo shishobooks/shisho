@@ -763,7 +763,7 @@ final class ReadingRecordSyncTests: XCTestCase {
     private func calendarFinished() throws -> (month: [String], books: [String], day: [String]) {
         try store.pool.read { db in
             let month = try XCTUnwrap(CatalogStore.calendarMonth(db, year: 2027, month: 1)).value
-            let day = try XCTUnwrap(CatalogStore.calendarDay(db, day: "2027-01-10", ownDeviceID: "me", deviceName: nil)).value
+            let day = try CatalogStore.calendarDay(db, day: "2027-01-10", ownDeviceID: "me", deviceName: nil).value
             return (month.days.filter { $0.day == "2027-01-10" }.flatMap(\.books).filter(\.finished).map(\.key),
                     month.books.map(\.key), day.response.finished.map(\.key))
         }

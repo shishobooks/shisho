@@ -125,8 +125,8 @@ final class ReadingCalendarLayeringTests: XCTestCase {
             year: nil, today: "2026-11-20", sessions: [late], finishes: [], zone: utc)
         XCTAssertEqual(shown.days.first?.readingSeconds, 3600)
 
-        let day = try XCTUnwrap(CalendarLayering.day(nil, day: "2026-11-20", sessions: [late], finishes: [], zone: utc,
-                                                     deviceID: "me", deviceName: "iPhone"))
+        let day = CalendarLayering.day(nil, day: "2026-11-20", sessions: [late], finishes: [], zone: utc,
+                                       deviceID: "me", deviceName: "iPhone")
         XCTAssertEqual(day.response.sessions.first?.startedAt, "2026-11-20T10:30:00Z")
         XCTAssertEqual(day.response.sessions.first?.seconds, 1800)
         XCTAssertEqual(day.response.sessions.first?.startPercentage, 0.375,
@@ -177,9 +177,9 @@ final class ReadingCalendarLayeringTests: XCTestCase {
 
         let copy = Shishoapp.StatsDayResponse(day: "2026-11-21", timeZone: "UTC",
                                               finished: [Shishoapp.StatsBookRef(key: "book-9", title: "Synced", bookId: 9)])
-        let day = try XCTUnwrap(CalendarLayering.day(copy, day: "2026-11-21", sessions: [],
-                                                     finishes: [finish(4, "2026-11-21"), finish(9, "2026-11-21")],
-                                                     zone: utc, deviceID: "me", deviceName: nil))
+        let day = CalendarLayering.day(copy, day: "2026-11-21", sessions: [],
+                                       finishes: [finish(4, "2026-11-21"), finish(9, "2026-11-21")],
+                                       zone: utc, deviceID: "me", deviceName: nil)
         XCTAssertEqual(day.response.finished.map(\.key), ["book-9", "book-4"], "a finish the copy lists isn't listed twice")
         XCTAssertEqual(day.pendingFinished, ["book-4"])
     }
@@ -190,12 +190,12 @@ final class ReadingCalendarLayeringTests: XCTestCase {
                                       startedAt: "2026-11-20T20:00:00Z", endedAt: "2026-11-20T20:30:00Z", seconds: 1800,
                                       kind: .reading, source: .webReader, measured: true),
         ])
-        let detail = try XCTUnwrap(CalendarLayering.day(
+        let detail = CalendarLayering.day(
             copy, day: "2026-11-20",
             sessions: [session(1, "2026-11-20T14:00:00Z", "2026-11-20T14:30:00Z", seconds: 1500, listening: true),
                        // The next day in Chicago.
                        session(1, "2026-11-21T07:00:00Z", "2026-11-21T07:30:00Z")],
-            finishes: [], zone: utc, deviceID: "me", deviceName: "Robin's iPhone"))
+            finishes: [], zone: utc, deviceID: "me", deviceName: "Robin's iPhone")
         XCTAssertEqual(detail.response.sessions.map(\.id), [-1, 7], "in the order they started")
         XCTAssertEqual(detail.pendingSessions, [-1])
         let added = detail.response.sessions[0]
@@ -248,23 +248,29 @@ final class ReadingCalendarLayeringTests: XCTestCase {
 
         let month = try XCTUnwrap(CalendarLayering.month(nil, year: 2026, month: 11, sessions: reading, finishes: [], zone: utc))
         XCTAssertEqual(month.books.map(\.title), ["Book 1"])
-        let day = try XCTUnwrap(CalendarLayering.day(nil, day: "2026-11-20", sessions: reading, finishes: [], zone: utc,
-                                                     deviceID: "me", deviceName: "iPhone"))
+        let day = CalendarLayering.day(nil, day: "2026-11-20", sessions: reading, finishes: [], zone: utc,
+                                       deviceID: "me", deviceName: "iPhone")
         // The zone's own name for itself, which iOS gives UTC as "GMT".
         XCTAssertEqual(day.response.timeZone, utc.identifier)
         XCTAssertEqual(day.pendingSessions, [-1])
 
-        // With nothing unsynced, a heatmap never fetched shows empty, so the
-        // Calendar opens on a phone that never reached it; a month or a day
-        // never fetched has nothing to show.
+        // With nothing unsynced, a heatmap or a day never fetched shows
+        // empty, so the Calendar opens on a phone that never reached it; a
+        // month never fetched has nothing to show.
         let empty = CalendarLayering.heatmap(nil, year: nil, today: "2026-11-20", sessions: [], finishes: [], zone: utc)
         XCTAssertEqual(empty.from, "2025-11-21")
         XCTAssertEqual(empty.to, "2026-11-20")
         XCTAssertNil(empty.firstDay)
         XCTAssertTrue(empty.days.isEmpty)
         XCTAssertNil(CalendarLayering.month(nil, year: 2026, month: 10, sessions: reading, finishes: [], zone: utc))
-        XCTAssertNil(CalendarLayering.day(nil, day: "2026-11-19", sessions: reading, finishes: [], zone: utc, deviceID: "me",
-                                          deviceName: nil))
+        let emptyDay = CalendarLayering.day(nil, day: "2026-11-19", sessions: reading, finishes: [], zone: utc,
+                                            deviceID: "me", deviceName: nil)
+        XCTAssertEqual(emptyDay.response.day, "2026-11-19")
+        XCTAssertEqual(emptyDay.response.timeZone, utc.identifier)
+        XCTAssertTrue(emptyDay.response.sessions.isEmpty)
+        XCTAssertTrue(emptyDay.response.finished.isEmpty)
+        XCTAssertTrue(emptyDay.pendingSessions.isEmpty)
+        XCTAssertTrue(emptyDay.pendingFinished.isEmpty)
     }
 }
 
@@ -319,6 +325,17 @@ final class ReadingCalendarStoreTests: XCTestCase {
         XCTAssertTrue(shown.empty)
         XCTAssertEqual(shown.value.today, "2027-01-15")
         XCTAssertTrue(shown.value.days.isEmpty)
+    }
+
+    func testADayNeverFetchedWithNothingUnsyncedIsAnEmptyOneOfThisDevicesOwn() throws {
+        let day = try store.pool.read {
+            try CatalogStore.calendarDay($0, day: "2027-01-15", ownDeviceID: "me", deviceName: "iPhone")
+        }
+        XCTAssertTrue(day.deviceOnly)
+        XCTAssertTrue(day.empty)
+        XCTAssertEqual(day.value.response.day, "2027-01-15")
+        XCTAssertTrue(day.value.response.sessions.isEmpty)
+        XCTAssertTrue(day.value.response.finished.isEmpty)
     }
 
     func testTheCalendarCountsASessionOnceTheCopyHasIt() throws {
@@ -381,17 +398,18 @@ final class ReadingCalendarStoreTests: XCTestCase {
         XCTAssertTrue(shown.deviceOnly)
         XCTAssertEqual(shown.value.days, [Shishoapp.StatsDay(day: "2027-01-15", readingSeconds: 0, listeningSeconds: 600)])
 
-        let day = try XCTUnwrap(store.pool.read {
+        let day = try store.pool.read {
             try CatalogStore.calendarDay($0, day: "2027-01-15", ownDeviceID: "me", deviceName: "iPhone")
-        })
+        }
         XCTAssertTrue(day.deviceOnly)
+        XCTAssertFalse(day.empty)
         XCTAssertEqual(day.value.response.sessions.map(\.book.title), ["Book 1"])
         XCTAssertEqual(day.value.response.sessions.first?.deviceName, "Kitchen iPad", "the server's name for this Device")
         XCTAssertEqual(day.value.response.sessions.first?.kind, .listening)
 
-        let finishDay = try XCTUnwrap(store.pool.read {
+        let finishDay = try store.pool.read {
             try CatalogStore.calendarDay($0, day: endDay, ownDeviceID: "me", deviceName: "iPhone")
-        })
+        }
         XCTAssertEqual(finishDay.value.pendingFinished, ["book-2"])
     }
 }

@@ -193,9 +193,9 @@ final class ReadingCalendarRefreshStoreTests: XCTestCase {
         try store.saveCalendar(Shishoapp.StatsDayResponse(day: "2027-01-14", timeZone: "America/Chicago"), key: .day("2027-01-14"),
                                fetchedAt: start, zone: "America/Chicago")
         try listen("sit-1", seconds: 600, from: Date(timeIntervalSince1970: try XCTUnwrap(CatalogStore.timestamp("2027-01-15T05:40:00Z"))))
-        let shown = try XCTUnwrap(store.pool.read {
+        let shown = try store.pool.read {
             try CatalogStore.calendarDay($0, day: "2027-01-14", ownDeviceID: "me", deviceName: "iPhone")
-        })
+        }
         XCTAssertEqual(shown.value.response.sessions.count, 1)
     }
 

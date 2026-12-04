@@ -677,7 +677,7 @@ class ReadingRecordSyncTest {
 
     private suspend fun calendarFinished() = store.read { db ->
         val month = calendarMonth(db, 2027, 1)!!.value
-        val day = calendarDay(db, "2027-01-10", "me", null)!!.value
+        val day = calendarDay(db, "2027-01-10", "me", null).value
         CalendarFinished(
             month.days.filter { it.day == "2027-01-10" }.flatMap { it.books }.filter { it.finished }.map { it.key },
             month.books.map { it.key }, day.response.finished.map { it.key },

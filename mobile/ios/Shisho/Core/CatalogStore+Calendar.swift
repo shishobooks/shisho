@@ -354,15 +354,14 @@ extension CatalogStore {
     /// synced yet named for this device: by the server's name for it, or
     /// deviceName before the server has said.
     static func calendarDay(_ db: Database, day: String, ownDeviceID: String,
-                            deviceName: String?) throws -> CalendarShown<CalendarDayDetail>? {
+                            deviceName: String?) throws -> CalendarShown<CalendarDayDetail> {
         let copy = try calendarCopy(db, key: .day(day), as: Shishoapp.StatsDayResponse.self)
-        guard let shown = CalendarLayering.day(copy?.value, day: day,
-                                               sessions: try unsyncedCalendarSessions(db, fetchedAt: copy?.fetchedAt),
-                                               finishes: try unsyncedFinishes(db),
-                                               deleted: try deletedFinishes(db, fetchedAt: copy?.fetchedAt),
-                                               zone: try copy?.zone ?? calendarZone(db), deviceID: ownDeviceID,
-                                               deviceName: try ownDeviceName(db, deviceID: ownDeviceID) ?? deviceName)
-        else { return nil }
+        let shown = CalendarLayering.day(copy?.value, day: day,
+                                         sessions: try unsyncedCalendarSessions(db, fetchedAt: copy?.fetchedAt),
+                                         finishes: try unsyncedFinishes(db),
+                                         deleted: try deletedFinishes(db, fetchedAt: copy?.fetchedAt),
+                                         zone: try copy?.zone ?? calendarZone(db), deviceID: ownDeviceID,
+                                         deviceName: try ownDeviceName(db, deviceID: ownDeviceID) ?? deviceName)
         return CalendarShown(value: shown, deviceOnly: copy == nil)
     }
 }

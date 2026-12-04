@@ -153,7 +153,7 @@ class ReadingCalendarLayeringTest {
         val shown = CalendarLayering.heatmap(heatmap(listOf(StatsDay("2026-11-20", 1800, 0))), null, "2026-11-20", listOf(late), emptyList(), utc)
         assertEquals(3600L, shown.days.first().readingSeconds)
 
-        val day = assertNotNull(CalendarLayering.day(null, "2026-11-20", listOf(late), emptyList(), utc, "me", "Pixel"))
+        val day = CalendarLayering.day(null, "2026-11-20", listOf(late), emptyList(), utc, "me", "Pixel")
         assertEquals("2026-11-20T10:30:00Z", day.response.sessions.first().startedAt)
         assertEquals(1800L, day.response.sessions.first().seconds)
         assertEquals(
@@ -231,9 +231,7 @@ class ReadingCalendarLayeringTest {
         assertEquals(listOf(5), layout.items.firstOrNull { it.key == "book-1" }?.finishes)
 
         val copy = StatsDayResponse(day = "2026-11-21", timeZone = "UTC", finished = listOf(ref(9, "Synced")))
-        val day = assertNotNull(
-            CalendarLayering.day(copy, "2026-11-21", emptyList(), listOf(finish(4, "2026-11-21"), finish(9, "2026-11-21")), utc, "me", null),
-        )
+        val day = CalendarLayering.day(copy, "2026-11-21", emptyList(), listOf(finish(4, "2026-11-21"), finish(9, "2026-11-21")), utc, "me", null)
         assertEquals(listOf("book-9", "book-4"), day.response.finished.map { it.key }, "a finish the copy lists isn't listed twice")
         assertEquals(setOf("book-4"), day.pendingFinished)
     }
@@ -249,16 +247,14 @@ class ReadingCalendarLayeringTest {
                 ),
             ),
         )
-        val detail = assertNotNull(
-            CalendarLayering.day(
-                copy, "2026-11-20",
-                listOf(
-                    session(1, "2026-11-20T14:00:00Z", "2026-11-20T14:30:00Z", seconds = 1500.0, listening = true),
-                    // The next day in Chicago.
-                    session(1, "2026-11-21T07:00:00Z", "2026-11-21T07:30:00Z"),
-                ),
-                emptyList(), utc, "me", "Robin's Pixel",
+        val detail = CalendarLayering.day(
+            copy, "2026-11-20",
+            listOf(
+                session(1, "2026-11-20T14:00:00Z", "2026-11-20T14:30:00Z", seconds = 1500.0, listening = true),
+                // The next day in Chicago.
+                session(1, "2026-11-21T07:00:00Z", "2026-11-21T07:30:00Z"),
             ),
+            emptyList(), utc, "me", "Robin's Pixel",
         )
         assertEquals(listOf(-1L, 7L), detail.response.sessions.map { it.id }, "in the order they started")
         assertEquals(setOf(-1L), detail.pendingSessions)
@@ -312,20 +308,26 @@ class ReadingCalendarLayeringTest {
 
         val month = assertNotNull(CalendarLayering.month(null, 2026, 11, reading, emptyList(), utc))
         assertEquals(listOf("Book 1"), month.books.map { it.title })
-        val day = assertNotNull(CalendarLayering.day(null, "2026-11-20", reading, emptyList(), utc, "me", "Pixel"))
+        val day = CalendarLayering.day(null, "2026-11-20", reading, emptyList(), utc, "me", "Pixel")
         assertEquals("UTC", day.response.timeZone)
         assertEquals(setOf(-1L), day.pendingSessions)
 
-        // With nothing unsynced, a heatmap never fetched shows empty, so the
-        // Calendar opens on a phone that never reached it; a month or a day
-        // never fetched has nothing to show.
+        // With nothing unsynced, a heatmap or a day never fetched shows
+        // empty, so the Calendar opens on a phone that never reached it; a
+        // month never fetched has nothing to show.
         val empty = CalendarLayering.heatmap(null, null, "2026-11-20", emptyList(), emptyList(), utc)
         assertEquals("2025-11-21", empty.from)
         assertEquals("2026-11-20", empty.to)
         assertNull(empty.firstDay)
         assertTrue(empty.days.isEmpty())
         assertNull(CalendarLayering.month(null, 2026, 10, reading, emptyList(), utc))
-        assertNull(CalendarLayering.day(null, "2026-11-19", reading, emptyList(), utc, "me", null))
+        val emptyDay = CalendarLayering.day(null, "2026-11-19", reading, emptyList(), utc, "me", null)
+        assertEquals("2026-11-19", emptyDay.response.day)
+        assertEquals("UTC", emptyDay.response.timeZone)
+        assertTrue(emptyDay.response.sessions.isEmpty())
+        assertTrue(emptyDay.response.finished.isEmpty())
+        assertTrue(emptyDay.pendingSessions.isEmpty())
+        assertTrue(emptyDay.pendingFinished.isEmpty())
     }
 }
 
@@ -380,6 +382,16 @@ class ReadingCalendarStoreTest {
         assertTrue(shown.empty)
         assertEquals("2027-01-15", shown.value.today)
         assertTrue(shown.value.days.isEmpty())
+    }
+
+    @Test
+    fun aDayNeverFetchedWithNothingUnsyncedIsAnEmptyOneOfThisDevicesOwn() = runTest {
+        val day = store().read { calendarDay(it, "2027-01-15", "me", "Pixel") }
+        assertTrue(day.deviceOnly)
+        assertTrue(day.empty)
+        assertEquals("2027-01-15", day.value.response.day)
+        assertTrue(day.value.response.sessions.isEmpty())
+        assertTrue(day.value.response.finished.isEmpty())
     }
 
     @Test
@@ -445,13 +457,14 @@ class ReadingCalendarStoreTest {
         assertTrue(shown.deviceOnly)
         assertEquals(listOf(StatsDay("2027-01-15", 0, 600)), shown.value.days)
 
-        val day = assertNotNull(store.read { calendarDay(it, "2027-01-15", "me", "Pixel") })
+        val day = store.read { calendarDay(it, "2027-01-15", "me", "Pixel") }
         assertTrue(day.deviceOnly)
+        assertFalse(day.empty)
         assertEquals(listOf("Book 1"), day.value.response.sessions.map { it.book.title })
         assertEquals("Kitchen Tablet", day.value.response.sessions.first().deviceName, "the server's name for this Device")
         assertEquals(ReadingKind.Listening, day.value.response.sessions.first().kind)
 
-        val finishDay = assertNotNull(store.read { calendarDay(it, endDay, "me", "Pixel") })
+        val finishDay = store.read { calendarDay(it, endDay, "me", "Pixel") }
         assertEquals(setOf("book-2"), finishDay.value.pendingFinished)
     }
 }

@@ -307,9 +307,15 @@ struct ReadingCalendarView: View {
             }
             if let selectedDay {
                 Divider().overlay(Theme.border)
-                let shownDay = detail ?? nil
+                let dayWaiting = waiting(for: .day(selectedDay))
+                // A day never fetched with nothing of this device's on it
+                // shows empty under a month of this device's own, as the
+                // month shows it, once no fetch is under way.
+                let shownDay = (detail ?? nil).flatMap { day in
+                    day.empty && (dayWaiting || shownCalendar?.deviceOnly != true) ? nil : day
+                }
                 // The month's note covers a day it shows alone too.
-                DayDetail(day: selectedDay, detail: shownDay?.value, waiting: waiting(for: .day(selectedDay)),
+                DayDetail(day: selectedDay, detail: shownDay?.value, waiting: dayWaiting,
                           deviceOnly: shownDay?.deviceOnly == true && shownCalendar?.deviceOnly != true,
                           colors: colors, books: books ?? [:]) {
                     self.selectedDay = nil

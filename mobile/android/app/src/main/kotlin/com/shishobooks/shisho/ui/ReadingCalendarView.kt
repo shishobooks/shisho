@@ -181,9 +181,14 @@ fun ReadingCalendarView() {
             selectedDay = selectedDay, onSelect = { day -> select(if (selectedDay == day) null else day, shown) },
         ) { colors ->
             val day = selectedDay ?: return@MonthSection
+            val dayKey = CalendarCacheKey.Day(day)
+            // A day never fetched with nothing of this device's on it shows
+            // empty under a month of this device's own, as the month shows
+            // it, once no fetch is under way.
+            val shownDay = detail?.takeUnless { it.empty && (waiting(dayKey) || month?.deviceOnly != true) }
             // The month's note covers a day it shows alone too.
             DayDetail(
-                day, detail?.value, waiting(CalendarCacheKey.Day(day)), deviceOnly = detail?.deviceOnly == true && month?.deviceOnly != true,
+                day, shownDay?.value, waiting(dayKey), deviceOnly = shownDay?.deviceOnly == true && month?.deviceOnly != true,
                 colors = colors, books = books.orEmpty(), onClose = { selectedDay = null },
             )
         }

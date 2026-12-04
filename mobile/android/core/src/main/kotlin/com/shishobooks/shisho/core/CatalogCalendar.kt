@@ -346,11 +346,11 @@ fun calendarMonth(db: Db, year: Int, month: Int): CalendarShown<StatsCalendarRes
  * named for this device: by the server's name for it, or deviceName before
  * the server has said.
  */
-fun calendarDay(db: Db, day: String, ownDeviceId: String, deviceName: String?): CalendarShown<CalendarDayDetail>? {
+fun calendarDay(db: Db, day: String, ownDeviceId: String, deviceName: String?): CalendarShown<CalendarDayDetail> {
     val copy = calendarCopy(db, CalendarCacheKey.Day(day), StatsDayResponse.serializer())
     val shown = CalendarLayering.day(
         copy?.value, day, unsyncedCalendarSessions(db, copy?.fetchedAt), unsyncedFinishes(db), copy?.zone ?: calendarZone(db), ownDeviceId,
         ownDeviceName(db, ownDeviceId) ?: deviceName, deletedFinishes(db, copy?.fetchedAt),
-    ) ?: return null
+    )
     return CalendarShown(shown, deviceOnly = copy == null)
 }

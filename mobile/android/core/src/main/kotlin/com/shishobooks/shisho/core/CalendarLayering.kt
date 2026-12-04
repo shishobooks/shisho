@@ -74,6 +74,15 @@ data class CalendarShown<T>(val value: T, val deviceOnly: Boolean)
 val CalendarShown<StatsHeatmapResponse>.empty: Boolean get() = deviceOnly && value.days.isEmpty() && value.firstDay == null
 
 /**
+ * A day never fetched with nothing of this device's on it: the Calendar shows
+ * it empty under a month of this device's own, as on a phone that never
+ * reached the server, once no fetch is under way.
+ */
+@get:JvmName("dayEmpty")
+val CalendarShown<CalendarDayDetail>.empty: Boolean
+    get() = deviceOnly && value.response.sessions.isEmpty() && value.response.finished.isEmpty()
+
+/**
  * Lays this device's reading the server hasn't counted over the copies of
  * Reading Stats' Calendar, as the Overview lays it over Reading Stats:
  * Session time on the days of zone it fell on, split at midnight as the
@@ -243,13 +252,13 @@ object CalendarLayering {
      * The day's detail with sessions laid over copy, each listed with its
      * time on the day as this device's (deviceId, deviceName), and finishes
      * the copy doesn't list, less the copy's finishes deleted here. A copy's
-     * own time zone places them; zone does without one. Null without a copy
-     * when nothing unsynced falls on the day.
+     * own time zone places them; zone does without one. Without a copy, the
+     * day holds them alone, and is empty when nothing unsynced falls on it.
      */
     fun day(
         copy: StatsDayResponse?, day: String, sessions: List<UnsyncedCalendarSession>, finishes: List<UnsyncedFinish>, zone: ZoneId,
         deviceId: String, deviceName: String?, deleted: List<UnsyncedFinish> = emptyList(),
-    ): CalendarDayDetail? {
+    ): CalendarDayDetail {
         val placeIn = zoneOrNull(copy?.timeZone) ?: zone
         var response = copy ?: StatsDayResponse(day = day, timeZone = placeIn.id)
         val gone = deleted.filter { it.day == day }.map { it.book.key }.toSet()
@@ -275,7 +284,6 @@ object CalendarLayering {
             response = response.copy(finished = response.finished + finish.book)
             pendingFinished += finish.book.key
         }
-        if (copy == null && pendingSessions.isEmpty() && pendingFinished.isEmpty()) return null
         if (pendingSessions.isNotEmpty()) {
             response = response.copy(sessions = response.sessions.sortedBy { CalendarLayout.instant(it.startedAt) ?: Double.NEGATIVE_INFINITY })
         }

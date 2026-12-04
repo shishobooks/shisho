@@ -66,6 +66,13 @@ extension CalendarShown where Value == Shishoapp.StatsHeatmapResponse {
     var empty: Bool { deviceOnly && value.days.isEmpty && value.firstDay == nil }
 }
 
+extension CalendarShown where Value == CalendarDayDetail {
+    /// A day never fetched with nothing of this device's on it: the
+    /// Calendar shows it empty under a month of this device's own, as on a
+    /// phone that never reached the server, once no fetch is under way.
+    var empty: Bool { deviceOnly && value.response.sessions.isEmpty && value.response.finished.isEmpty }
+}
+
 /// Lays this device's reading the server hasn't counted over the copies of
 /// Reading Stats' Calendar, as the Overview lays it over Reading Stats:
 /// Session time on the days of zone it fell on, split at midnight as the
@@ -226,11 +233,12 @@ enum CalendarLayering {
     /// The day's detail with sessions laid over copy, each listed with its
     /// time on the day as this device's (deviceID, deviceName), and
     /// finishes the copy doesn't list, less the copy's finishes deleted
-    /// here. A copy's own time zone places them; zone does without one. Nil
-    /// without a copy when nothing unsynced falls on the day.
+    /// here. A copy's own time zone places them; zone does without one.
+    /// Without a copy, the day holds them alone, and is empty when nothing
+    /// unsynced falls on it.
     static func day(_ copy: Shishoapp.StatsDayResponse?, day: String, sessions: [UnsyncedCalendarSession],
                     finishes: [UnsyncedFinish], deleted: [UnsyncedFinish] = [], zone: TimeZone, deviceID: String,
-                    deviceName: String?) -> CalendarDayDetail? {
+                    deviceName: String?) -> CalendarDayDetail {
         let zone = copy.flatMap { TimeZone(identifier: $0.timeZone) } ?? zone
         var detail = CalendarDayDetail(response: copy ?? Shishoapp.StatsDayResponse(day: day, timeZone: zone.identifier))
         let gone = Set(deleted.filter { $0.day == day }.map(\.book.key))
@@ -252,7 +260,6 @@ enum CalendarLayering {
             detail.response.finished.append(finish.book)
             detail.pendingFinished.insert(finish.book.key)
         }
-        guard copy != nil || !detail.pendingSessions.isEmpty || !detail.pendingFinished.isEmpty else { return nil }
         if !detail.pendingSessions.isEmpty {
             detail.response.sessions = detail.response.sessions.enumerated().sorted { a, b in
                 let at = CalendarLayout.instant(a.element.startedAt) ?? .distantPast
