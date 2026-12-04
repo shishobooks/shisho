@@ -379,12 +379,19 @@ func intValue(val goja.Value, lowest, highest int) (int, bool) {
 // timeout. When the deadline wins, the VM is interrupted, the work finishes
 // in the background, and its result is dropped. Until it does, further calls
 // throw, so a plugin can't pile up background work. work runs on another
-// goroutine, so it must not touch the VM; a panic in it is raised again here,
-// on the VM's goroutine, where the hook runner recovers it.
+// goroutine, so it must not touch the VM; a panic in it is thrown here, on
+// the VM's goroutine, as a JS error, which goja unwinds as it does any other.
+// A raw Go panic would skip goja's cleanup of its pending jobs.
 func runInterruptible[T any](rt *Runtime, api string, work func() T) (T, bool) {
 	var zero T
+	const busy = "an earlier call that ran past the hook timeout is still finishing; try again later"
 	ctx := rt.hookCtx
 	if ctx == nil {
+		// Code outside a hook, such as onUninstalling, has no deadline, so
+		// the work runs here, but not alongside abandoned work.
+		if rt.backgroundWork.Load() {
+			throwf(rt.vm, api, busy)
+		}
 		return work(), true
 	}
 	if err := ctx.Err(); err != nil {
@@ -392,7 +399,7 @@ func runInterruptible[T any](rt *Runtime, api string, work func() T) (T, bool) {
 		return zero, false
 	}
 	if !rt.backgroundWork.CompareAndSwap(false, true) {
-		throwf(rt.vm, api, "an earlier call that ran past the hook timeout is still finishing; try again later")
+		throwf(rt.vm, api, busy)
 	}
 
 	type outcome struct {
@@ -414,7 +421,7 @@ func runInterruptible[T any](rt *Runtime, api string, work func() T) (T, bool) {
 	select {
 	case result := <-done:
 		if result.panicked != nil {
-			panic(result.panicked)
+			throwf(rt.vm, api, "%v", result.panicked)
 		}
 		return result.value, true
 	case <-ctx.Done():
