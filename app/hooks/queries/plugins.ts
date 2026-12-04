@@ -512,7 +512,8 @@ export const useScanPlugins = () => {
     mutationFn: () => {
       return API.request<ScanLocalPluginsResponse>("POST", "/plugins/scan");
     },
-    onSuccess: () => {
+    // A scan that fails partway may already have added some plugins.
+    onSettled: () => {
       queryClient.invalidateQueries({ queryKey: [QueryKey.PluginsInstalled] });
     },
   });

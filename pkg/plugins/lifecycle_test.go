@@ -660,6 +660,7 @@ func TestScan_ReportsSkippedDirectories(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Join(local, ".hidden"), 0o755))
 	long := strings.Repeat("a", maxPathSegmentLen+1)
 	require.NoError(t, os.MkdirAll(filepath.Join(local, long), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(local, strings.Repeat("b", maxPathSegmentLen+1)+".zip"), nil, 0o644))
 
 	c, rec := pluginRequestContext("", "", "")
 	require.NoError(t, e.h.scan(c))
@@ -672,7 +673,7 @@ func TestScan_ReportsSkippedDirectories(t *testing.T) {
 	for _, s := range body.Skipped {
 		reasons[s.Directory] = s.Reason
 	}
-	assert.Len(t, reasons, 3, "hidden directories are not reported")
+	assert.Len(t, reasons, 3, "hidden directories and plain files are not reported")
 	assert.Equal(t, "no manifest.json", reasons["empty"])
 	assert.Equal(t, "the folder name isn't a valid plugin id", reasons[long])
 	assert.Contains(t, reasons["both"], "declares both targetType and targetTypes")

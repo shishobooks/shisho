@@ -234,16 +234,17 @@ func (h *handler) scan(c echo.Context) error {
 	}
 	for _, entry := range entries {
 		name := entry.Name()
+		symlink := entry.Type()&fs.ModeSymlink != 0
 		switch {
 		case strings.HasPrefix(name, "."):
 			continue // Hidden directories, including staging and trash
+		case !entry.IsDir() && !symlink:
+			continue // Plain files, such as a plugin's zip
 		case !validPathSegment(name):
 			skip(name, "the folder name isn't a valid plugin id", nil)
 			continue
-		case entry.Type()&fs.ModeSymlink != 0:
+		case symlink:
 			skip(name, "symlinks aren't followed; copy the plugin folder here instead", nil)
-			continue
-		case !entry.IsDir():
 			continue
 		}
 
@@ -283,6 +284,11 @@ func (h *handler) addLocalPlugin(ctx context.Context, localDir, dir string) (*mo
 
 	manifestData, err := os.ReadFile(filepath.Join(localDir, dir, "manifest.json"))
 	if os.IsNotExist(err) {
+		// An uninstall that held the lock may have removed the folder since
+		// the scan listed it.
+		if _, statErr := os.Stat(filepath.Join(localDir, dir)); os.IsNotExist(statErr) {
+			return nil, nil, nil
+		}
 		return nil, &scanSkip{reason: "no manifest.json"}, nil
 	}
 	if err != nil {
