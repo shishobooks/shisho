@@ -2456,3 +2456,63 @@ func TestScanWithEnricher_CoverPageOutOfBounds(t *testing.T) {
 	assert.Less(t, int(g>>8), 80, "green channel should be low (page 0 is red)")
 	assert.Less(t, int(b>>8), 80, "blue channel should be low (page 0 is red)")
 }
+
+// TestScanFileByID_PluginFileParserRunsOncePerResync verifies that resyncing
+// a file without a cover runs its parser once. Looking for a cover to recover
+// must reuse the parse the resync does anyway, not parse the file again.
+func TestScanFileByID_PluginFileParserRunsOncePerResync(t *testing.T) {
+	t.Parallel()
+	tc := newTestContext(t)
+	pluginDir := t.TempDir()
+	dataDir := t.TempDir()
+	pluginService := plugins.NewService(tc.db)
+	tc.worker.pluginService = pluginService
+	tc.worker.pluginManager = plugins.NewManager(pluginService, pluginDir, dataDir)
+
+	manifest := `{
+  "manifestVersion": 1,
+  "id": "counting-parser",
+  "name": "Counting Parser",
+  "version": "1.0.0",
+  "capabilities": {
+    "fileParser": {"types": ["docx"]}
+  }
+}`
+	mainJS := `var plugin = (function() {
+  return {
+    fileParser: {
+      parse: function(ctx) {
+        var logPath = shisho.dataDir + "/calls.log";
+        var previous = shisho.fs.exists(logPath) ? shisho.fs.readTextFile(logPath) : "";
+        shisho.fs.writeTextFile(logPath, previous + ctx.filePath + "\n");
+        return { title: "Counted" };
+      }
+    }
+  };
+})();`
+	installTestPlugin(t, tc, pluginDir, "counting-parser", manifest, mainJS)
+	require.NoError(t, tc.worker.pluginManager.LoadAll(context.Background()))
+
+	libraryPath := t.TempDir()
+	tc.createLibrary([]string{libraryPath})
+	bookDir := filepath.Join(libraryPath, "Test Book")
+	require.NoError(t, os.MkdirAll(bookDir, 0755))
+	require.NoError(t, os.WriteFile(filepath.Join(bookDir, "test.docx"), []byte("fake docx content"), 0644))
+
+	require.NoError(t, tc.runScan())
+	files := tc.listFiles()
+	require.Len(t, files, 1)
+
+	callsPath := filepath.Join(dataDir, "test", "counting-parser", "calls.log")
+	countCalls := func() int {
+		data, err := os.ReadFile(callsPath)
+		require.NoError(t, err)
+		return bytes.Count(data, []byte("\n"))
+	}
+	before := countCalls()
+
+	_, err := tc.worker.scanInternal(tc.ctx, ScanOptions{FileID: files[0].ID}, nil)
+	require.NoError(t, err)
+
+	assert.Equal(t, 1, countCalls()-before, "a resync should parse the file once")
+}

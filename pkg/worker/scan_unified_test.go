@@ -27,6 +27,13 @@ import (
 // page_001.png, ... so the page index matches the colors slice index.
 func writeCBZWithColoredPages(t *testing.T, path string, colors []color.RGBA) {
 	t.Helper()
+	writeCBZWithColoredPagesAndEntries(t, path, colors, nil)
+}
+
+// writeCBZWithColoredPagesAndEntries is writeCBZWithColoredPages with extra
+// entries, such as a ComicInfo.xml, written before the pages.
+func writeCBZWithColoredPagesAndEntries(t *testing.T, path string, colors []color.RGBA, extra map[string]string) {
+	t.Helper()
 	f, err := os.Create(path)
 	require.NoError(t, err)
 	defer f.Close()
@@ -35,6 +42,13 @@ func writeCBZWithColoredPages(t *testing.T, path string, colors []color.RGBA) {
 	defer func() {
 		require.NoError(t, zw.Close())
 	}()
+
+	for name, content := range extra {
+		w, err := zw.Create(name)
+		require.NoError(t, err)
+		_, err = w.Write([]byte(content))
+		require.NoError(t, err)
+	}
 
 	for i, c := range colors {
 		img := image.NewRGBA(image.Rect(0, 0, 20, 20))
@@ -2971,14 +2985,11 @@ func TestRecoverMissingCover_RespectsCoverPage(t *testing.T) {
 	assert.Equal(t, 2, *refreshed.CoverPage)
 }
 
-// TestRecoverMissingCover_UnsupportedFileTypeDoesNotError verifies that
-// recoverMissingCover gracefully returns nil (not an error) for a file type
-// that isn't a built-in format and has no plugin parser registered — rather
-// than silently falling through and losing the chance to extract a cover.
-// Previously the function had a hard-coded switch over EPUB/CBZ/M4B/PDF with
-// `default: return nil`; it now delegates to parseFileMetadata, so the fix
-// is to make sure the "unsupported file type" error path is swallowed.
-func TestRecoverMissingCover_UnsupportedFileTypeDoesNotError(t *testing.T) {
+// TestSaveParsedCover_UnsupportedFileTypeDoesNotError verifies that
+// saveParsedCover, left to parse the file itself, gracefully returns nil
+// (not an error) for a file type that isn't a built-in format and has no
+// plugin parser registered.
+func TestSaveParsedCover_UnsupportedFileTypeDoesNotError(t *testing.T) {
 	t.Parallel()
 	tc := newTestContext(t)
 
@@ -3011,8 +3022,8 @@ func TestRecoverMissingCover_UnsupportedFileTypeDoesNotError(t *testing.T) {
 	}
 	require.NoError(t, tc.bookService.CreateFile(tc.ctx, file))
 
-	err := tc.worker.recoverMissingCover(tc.ctx, file, nil)
-	assert.NoError(t, err, "recoverMissingCover should swallow unsupported-file-type errors")
+	err := tc.worker.saveParsedCover(tc.ctx, file, nil, nil)
+	assert.NoError(t, err, "saveParsedCover should swallow unsupported-file-type errors")
 }
 
 // TestScanFileCreateNew_ExistingCoverOnDisk verifies that when an EPUB has
@@ -5740,4 +5751,94 @@ func TestScanFileCore_Description_StripsHTMLFromMetadata(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, reloaded.Description)
 	assert.Equal(t, "Hello world", *reloaded.Description, "description HTML must be stripped from scan metadata")
+}
+
+// A cover dropped next to a coverless file is the File's cover once a resync
+// registers it, so a reset to file metadata removes it, leaving the File
+// with the cover its parser finds, here none.
+func TestScanFileByID_ResetRemovesACoverDroppedNextToTheFile(t *testing.T) {
+	t.Parallel()
+	tc := newTestContext(t)
+	libraryPath := testgen.TempLibraryDir(t)
+	tc.createLibrary([]string{libraryPath})
+	bookDir := testgen.CreateSubDir(t, libraryPath, "No Cover")
+	testgen.GenerateEPUB(t, bookDir, "book.epub", testgen.EPUBOptions{Title: "No Cover"})
+	require.NoError(t, tc.runScan())
+	files := tc.listFiles()
+	require.Len(t, files, 1)
+	require.Nil(t, files[0].CoverImageFilename, "precondition: the EPUB has no cover")
+
+	dropped := filepath.Join(bookDir, "book.epub.cover.jpg")
+	require.NoError(t, os.WriteFile(dropped, []byte("dropped cover"), 0o600))
+
+	_, err := tc.worker.scanInternal(tc.ctx, ScanOptions{FileID: files[0].ID, ForceRefresh: true, Reset: true}, nil)
+	require.NoError(t, err)
+
+	assert.NoFileExists(t, dropped)
+	file, err := tc.bookService.RetrieveFileWithRelations(tc.ctx, files[0].ID)
+	require.NoError(t, err)
+	assert.Nil(t, file.CoverImageFilename)
+}
+
+// A DRM-protected copy's cover goes with its record even when only the disk
+// knew about it, so a DRM-free copy put in its place uses its own.
+func TestScanFileByID_DRMRemovalDeletesACoverDroppedNextToTheFile(t *testing.T) {
+	t.Parallel()
+	tc := newTestContext(t)
+	libraryPath := testgen.TempLibraryDir(t)
+	tc.createLibrary([]string{libraryPath})
+	bookDir := testgen.CreateSubDir(t, libraryPath, "No Cover")
+	path := testgen.GenerateEPUB(t, bookDir, "book.epub", testgen.EPUBOptions{Title: "No Cover"})
+	require.NoError(t, tc.runScan())
+	files := tc.listFiles()
+	require.Len(t, files, 1)
+
+	dropped := filepath.Join(bookDir, "book.epub.cover.jpg")
+	require.NoError(t, os.WriteFile(dropped, []byte("dropped cover"), 0o600))
+	testgen.GenerateEPUB(t, bookDir, "book.epub", testgen.EPUBOptions{Title: "No Cover", ExtraEntries: adobeDRM})
+	later := time.Now().Add(time.Hour)
+	require.NoError(t, os.Chtimes(path, later, later))
+
+	result, err := tc.worker.scanInternal(tc.ctx, ScanOptions{FileID: files[0].ID}, nil)
+	require.NoError(t, err)
+	require.True(t, result.FileDeleted)
+
+	assert.NoFileExists(t, dropped)
+}
+
+// A CBZ whose ComicInfo.xml no longer parses still gets back the cover page
+// the user picked, which comes from its images alone.
+func TestScanFileByID_UnparseableCBZRecoversItsPickedCoverPage(t *testing.T) {
+	t.Parallel()
+	tc := newTestContext(t)
+	libraryPath := testgen.TempLibraryDir(t)
+	tc.createLibrary([]string{libraryPath})
+	bookDir := testgen.CreateSubDir(t, libraryPath, "Comic")
+	cbzPath := filepath.Join(bookDir, "comic.cbz")
+	pages := []color.RGBA{{R: 255, A: 255}, {G: 255, A: 255}, {B: 255, A: 255}}
+	writeCBZWithColoredPages(t, cbzPath, pages)
+	require.NoError(t, tc.runScan())
+	files := tc.listFiles()
+	require.Len(t, files, 1)
+	file := files[0]
+
+	coverPage := 2
+	file.CoverPage = &coverPage
+	require.NoError(t, tc.bookService.UpdateFile(tc.ctx, file, books.UpdateFileOptions{Columns: []string{"cover_page"}}))
+	existing := fileutils.CoverExistsWithBaseName(bookDir, "comic.cbz.cover")
+	require.NotEmpty(t, existing)
+	require.NoError(t, os.Remove(existing))
+	writeCBZWithColoredPagesAndEntries(t, cbzPath, pages, map[string]string{"ComicInfo.xml": "<ComicInfo><Title>"})
+
+	_, err := tc.worker.scanInternal(tc.ctx, ScanOptions{FileID: file.ID}, nil)
+	require.ErrorIs(t, err, books.ErrFileUnreadable, "precondition: the CBZ no longer parses")
+
+	recovered := fileutils.CoverExistsWithBaseName(bookDir, "comic.cbz.cover")
+	require.NotEmpty(t, recovered)
+	data, err := os.ReadFile(recovered)
+	require.NoError(t, err)
+	img, _, err := image.Decode(bytes.NewReader(data))
+	require.NoError(t, err)
+	r, g, b, _ := img.At(10, 10).RGBA()
+	assert.Equal(t, [3]uint32{0, 0, 255}, [3]uint32{r >> 8, g >> 8, b >> 8}, "the cover is the picked page, which is blue")
 }
