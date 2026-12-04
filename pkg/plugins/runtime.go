@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"sort"
 	"sync"
+	"sync/atomic"
 
 	"github.com/dop251/goja"
 	"github.com/pkg/errors"
@@ -52,6 +53,10 @@ type Runtime struct {
 	// statements, not inside time.Sleep / http.Client.Do / exec.Cmd.Run.
 	// Set by invokeHook before calling JS, cleared after.
 	hookCtx context.Context //nolint:containedctx // see comment above
+
+	// backgroundWork is true while work started by runInterruptible runs,
+	// including work it stopped waiting for at the hook deadline.
+	backgroundWork atomic.Bool
 
 	// loadWarning holds a non-fatal warning from plugin load (e.g., missing fields declaration).
 	// The Manager can check this after successful load and store it in Plugin.LoadError.

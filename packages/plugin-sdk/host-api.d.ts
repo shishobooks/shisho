@@ -583,7 +583,9 @@ export interface ShishoCrypto {
   publicKeyFromCertificate(certificate: ArrayBuffer): ArrayBuffer;
   /**
    * Open a PKCS#12 (.p12 or .pfx) bundle. Throws on a wrong password, or when
-   * no certificate matches the private key.
+   * no certificate matches the private key. A bundle sets its own key
+   * derivation cost; one that runs past the hook timeout ends the hook, and
+   * later calls throw until it finishes in the background.
    */
   decodePKCS12(data: ArrayBuffer, password: string): PKCS12Bundle;
 }

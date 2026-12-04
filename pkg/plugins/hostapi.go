@@ -377,23 +377,46 @@ func intValue(val goja.Value, lowest, highest int) (int, bool) {
 // so the hook deadline can end the call. vm.Interrupt only fires between
 // statements, so without this the work would hold Runtime.mu past the
 // timeout. When the deadline wins, the VM is interrupted, the work finishes
-// in the background, and its result is dropped. work runs on another
-// goroutine, so it must not touch the VM or panic.
-func runInterruptible[T any](rt *Runtime, work func() T) (T, bool) {
+// in the background, and its result is dropped. Until it does, further calls
+// throw, so a plugin can't pile up background work. work runs on another
+// goroutine, so it must not touch the VM; a panic in it is raised again here,
+// on the VM's goroutine, where the hook runner recovers it.
+func runInterruptible[T any](rt *Runtime, api string, work func() T) (T, bool) {
+	var zero T
 	ctx := rt.hookCtx
 	if ctx == nil {
 		return work(), true
 	}
-	var zero T
 	if err := ctx.Err(); err != nil {
 		rt.vm.Interrupt(err)
 		return zero, false
 	}
-	done := make(chan T, 1)
-	go func() { done <- work() }()
+	if !rt.backgroundWork.CompareAndSwap(false, true) {
+		throwf(rt.vm, api, "an earlier call that ran past the hook timeout is still finishing; try again later")
+	}
+
+	type outcome struct {
+		value    T
+		panicked any
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		var result outcome
+		func() {
+			defer func() { result.panicked = recover() }()
+			result.value = work()
+		}()
+		// Clear the flag before sending, so a caller that got the result
+		// can call again at once.
+		rt.backgroundWork.Store(false)
+		done <- result
+	}()
 	select {
 	case result := <-done:
-		return result, true
+		if result.panicked != nil {
+			panic(result.panicked)
+		}
+		return result.value, true
 	case <-ctx.Done():
 		rt.vm.Interrupt(ctx.Err())
 		return zero, false

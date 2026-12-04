@@ -292,3 +292,69 @@ func runHex(t *testing.T, vm *goja.Runtime, script string) string {
 	t.Helper()
 	return hex.EncodeToString(runBytes(t, vm, script))
 }
+
+func TestRunInterruptible_PanicReachesTheCaller(t *testing.T) {
+	t.Parallel()
+	rt := newHostAPIRuntime(t)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	rt.hookCtx = ctx
+
+	// The work runs on another goroutine, where a panic would end the
+	// process. It must come back to the VM's goroutine, which recovers it.
+	recovered := func() (p any) {
+		defer func() { p = recover() }()
+		runInterruptible(rt, "shisho.test", func() int { panic("boom") })
+		return nil
+	}()
+	assert.Equal(t, "boom", recovered)
+}
+
+func TestRunInterruptible_RefusesWhileAbandonedWorkRuns(t *testing.T) {
+	t.Parallel()
+	rt := newHostAPIRuntime(t)
+	release := make(chan struct{})
+	ctx, cancel := context.WithCancel(context.Background())
+	rt.hookCtx = ctx
+	cancel()
+	// Canceled before the call: the work never starts.
+	_, finished := runInterruptible(rt, "shisho.test", func() int { return 1 })
+	assert.False(t, finished)
+
+	ctx, cancel = context.WithTimeout(context.Background(), 10*time.Millisecond)
+	defer cancel()
+	rt.hookCtx = ctx
+	_, finished = runInterruptible(rt, "shisho.test", func() int { <-release; return 1 })
+	assert.False(t, finished, "the deadline ends the call")
+
+	// While that work still runs, another call throws instead of piling
+	// up more background work.
+	rt.hookCtx = context.Background()
+	thrown := func() (p any) {
+		defer func() { p = recover() }()
+		runInterruptible(rt, "shisho.test", func() int { return 1 })
+		return nil
+	}()
+	require.NotNil(t, thrown)
+	assert.Contains(t, fmt.Sprint(thrown), "shisho.test: an earlier call that ran past the hook timeout is still finishing")
+
+	// Once it finishes, calls work again.
+	close(release)
+	require.Eventually(t, func() bool { return !rt.backgroundWork.Load() }, 5*time.Second, time.Millisecond)
+	got, finished := runInterruptible(rt, "shisho.test", func() int { return 2 })
+	assert.True(t, finished)
+	assert.Equal(t, 2, got)
+}
+
+func TestRunInterruptible_CallsBackToBack(t *testing.T) {
+	t.Parallel()
+	rt := newHostAPIRuntime(t)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	rt.hookCtx = ctx
+	for i := range 1000 {
+		got, finished := runInterruptible(rt, "shisho.test", func() int { return i })
+		require.True(t, finished)
+		require.Equal(t, i, got)
+	}
+}

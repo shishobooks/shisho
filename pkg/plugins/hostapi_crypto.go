@@ -114,7 +114,7 @@ func injectCryptoNamespace(vm *goja.Runtime, shishoObj *goja.Object, rt *Runtime
 		if !isAbsent(call.Argument(1)) {
 			password = call.Argument(1).String()
 		}
-		decoded, finished := runInterruptible(rt, func() pkcs12Result {
+		decoded, finished := runInterruptible(rt, api, func() pkcs12Result {
 			var r pkcs12Result
 			r.key, r.cert, r.caCerts, r.err = pkcs12.DecodeChain(data, password)
 			return r
