@@ -62,6 +62,18 @@ sealed interface ReadingChange {
     data class ClearPosition(val file: Long) : ReadingChange
 }
 
+/** What recording a change did besides showing it. */
+data class RecordedChange(
+    /** The List a create made, by its id here. */
+    val made: Long? = null,
+    /**
+     * The Files whose place it took back to the start: a File cleared, or the
+     * Book's main Files when the Read-through underway is deleted
+     * ([resetPlaces]). The player goes back with them.
+     */
+    val resetFiles: Set<Long> = emptySet(),
+)
+
 /** The event types the reading record lays over the synced copy. */
 internal val layerTypes: Set<String> = listOf(
     JournalEventType.ReadThroughStart, JournalEventType.ReadThroughFinish, JournalEventType.ReadThroughAbandon,
@@ -94,9 +106,13 @@ fun day(at: Double, zone: ZoneId = ZoneId.systemDefault()): String =
 
 /** Records change in the journal and shows it at once. A List it makes returns its id here. */
 suspend fun CatalogStore.record(change: ReadingChange, at: Double = nowSeconds(), zone: ZoneId = ZoneId.systemDefault()): Long? =
+    recordChange(change, at, zone).made
+
+/** Records change as [record] does, and says what else it did. */
+suspend fun CatalogStore.recordChange(change: ReadingChange, at: Double = nowSeconds(), zone: ZoneId = ZoneId.systemDefault()): RecordedChange =
     write { db -> record(db, change, at, zone) }
 
-internal fun record(db: Db, change: ReadingChange, at: Double, zone: ZoneId = ZoneId.systemDefault()): Long? {
+internal fun record(db: Db, change: ReadingChange, at: Double, zone: ZoneId = ZoneId.systemDefault()): RecordedChange {
     val day = day(at, zone)
     fun <T> encode(serializer: KSerializer<T>, value: T) = journalJson.encodeToString(serializer, value)
     fun book(id: Long) = encode(JournalBookPayload.serializer(), JournalBookPayload(bookId = id, day = day))
@@ -104,6 +120,10 @@ internal fun record(db: Db, change: ReadingChange, at: Double, zone: ZoneId = Zo
     var fileId: Long? = null
     // A synced Read-through the change deletes by its id.
     var deleting: Long? = null
+    // The Book whose places the server resets when it applies the delete,
+    // as it does for the Read-through underway.
+    var resetting: Long? = null
+    var resetFiles = emptySet<Long>()
     val type: JournalEventType
     val payload: String
     when (change) {
@@ -117,6 +137,7 @@ internal fun record(db: Db, change: ReadingChange, at: Double, zone: ZoneId = Zo
             type = JournalEventType.ReadThroughDelete
             // One started here and not sent yet goes with its start.
             val underway = db.first("SELECT id FROM read_throughs WHERE book_id = ? AND outcome = 'underway'", change.book) { it.long(0) }
+            if (underway != null) resetting = change.book
             payload = if (underway != null && underway > 0) {
                 deleting = underway
                 encode(JournalReadThroughDeletePayload.serializer(), JournalReadThroughDeletePayload(readThroughId = underway, day = day))
@@ -126,7 +147,9 @@ internal fun record(db: Db, change: ReadingChange, at: Double, zone: ZoneId = Zo
         }
         is ReadingChange.DeleteReadThrough -> {
             val id = change.id
-            bookId = db.first("SELECT book_id FROM read_throughs WHERE id = ?", id) { it.longOrNull(0) }
+            val row = db.first("SELECT book_id, outcome FROM read_throughs WHERE id = ?", id) { it.longOrNull(0) to it.string(1) }
+            bookId = row?.first
+            if (row?.second == "underway") resetting = bookId
             type = JournalEventType.ReadThroughDelete
             if (id > 0) {
                 deleting = id
@@ -135,7 +158,7 @@ internal fun record(db: Db, change: ReadingChange, at: Double, zone: ZoneId = Zo
                 // Made here and not confirmed. One a status choice made that
                 // hasn't been sent goes with it, as if never chosen, and so do
                 // the later choices about it not sent either.
-                if (bookId == null) return null
+                if (bookId == null) return RecordedChange()
                 val makers = setOf(JournalEventType.ReadThroughStart.raw, JournalEventType.ReadThroughFinish.raw)
                 val maker = db.first("SELECT type FROM journal WHERE seq = ? AND held_for IS NULL AND sent_at IS NULL", -id) { it.string(0) }
                 // Up to the next pass, which a later start begins.
@@ -158,15 +181,16 @@ internal fun record(db: Db, change: ReadingChange, at: Double, zone: ZoneId = Zo
                         "DELETE FROM journal WHERE seq >= ? AND seq < ? AND book_id = ? AND type IN ($later) AND held_for IS NULL AND sent_at IS NULL",
                         -id, next, bookId,
                     )
+                    // Nothing goes to the server, whose places stay.
                     rebuildLayer(db, LayerScope(books = mutableSetOf(bookId)))
-                    return null
+                    return RecordedChange()
                 }
                 // Otherwise the server has, or may have, what made it, or
                 // reading made or carried it on, whose places can't be
                 // dropped: its maker goes, so the server makes the pass the
                 // delete then names.
                 deleteOnceKnown(db, id, bookId, at, day)
-                return null
+                return RecordedChange(resetFiles = resetting?.let { resetPlaces(db, it, at) } ?: emptySet())
             }
         }
         is ReadingChange.MarkReference -> { type = JournalEventType.ReferenceMark; payload = book(change.book); bookId = change.book }
@@ -238,11 +262,34 @@ internal fun record(db: Db, change: ReadingChange, at: Double, zone: ZoneId = Zo
             db.execute("DELETE FROM local_positions WHERE file_id = ?", change.file)
             dropLocalProgressWithoutPlace(db, change.file)
             db.execute("DELETE FROM reading_positions WHERE file_id = ?", change.file)
+            resetFiles = setOf(change.file)
         }
     }
     val seq = append(db, type, at, payload, fileId, coalesceKey = null, bookId = bookId)
     deleting?.let { keepDeletedPass(db, it, seq, at) }
-    return if (change is ReadingChange.CreateList) ReadingLayer.localId(seq) else null
+    resetting?.let { resetFiles = resetPlaces(db, it, at) }
+    return RecordedChange(if (change is ReadingChange.CreateList) ReadingLayer.localId(seq) else null, resetFiles)
+}
+
+/**
+ * Takes the Book's places back to the start, as the server does once it
+ * deletes the Read-through underway (resetPositions in pkg/reading): each
+ * main File's place reached by at, this device's own and the synced copy, so
+ * the Book opens at the start at once rather than once a sync brings the
+ * server's reset. A supplement's place stays, as does one reached after at,
+ * as by reading again since. Moves not sent yet stay in the journal, as Clear
+ * position leaves them: the server takes them in before the delete, which
+ * resets them too. It returns the Files whose place went.
+ */
+internal fun resetPlaces(db: Db, book: Long, at: Double): Set<Long> {
+    val files = "SELECT id FROM book_files WHERE book_id = $book AND file_role = 'main'"
+    val local = db.longs("SELECT file_id FROM local_positions WHERE file_id IN ($files) AND updated_at <= ?", at)
+    val synced = db.longs("SELECT file_id FROM reading_positions WHERE file_id IN ($files) AND occurred_at <= ?", at)
+    if (local.isEmpty() && synced.isEmpty()) return emptySet()
+    db.execute("DELETE FROM local_positions WHERE file_id IN (${idList(local)})")
+    local.forEach { dropLocalProgressWithoutPlace(db, it) }
+    db.execute("DELETE FROM reading_positions WHERE file_id IN (${idList(synced)})")
+    return (local + synced).toSet()
 }
 
 /**

@@ -284,11 +284,11 @@ class SyncEngineTest {
 
     /**
      * A Read-through underway that listening made, deleted before the feed
-     * brought it: once the delete gets its id and goes, the server resets the
-     * Book's places, and the Book opens at the start.
+     * brought it: the Book opens at the start at once, and still once the
+     * delete gets its id and goes and the server resets the Book's places.
      */
     @Test
-    fun deletingAListenUnderwayOpensTheBookAtTheStartOnceSynced() = runTest {
+    fun deletingAListenUnderwayOpensTheBookAtTheStartAtOnceAndOnceSynced() = runTest {
         val store = CatalogFixture.store().apply {
             startOverIfNeeded()
             apply(
@@ -311,6 +311,7 @@ class SyncEngineTest {
         suspend fun seconds() = store.read { listenProgress(it, 1, ownDeviceId = "me") }?.seconds
         assertEquals(12.0, seconds())
         store.record(ReadingChange.DeleteReadThrough(store.read(::history).first().id), now + 30)
+        assertEquals(0.0, seconds(), "at once, though the delete waits for the id")
 
         val day = day(now)
         var cursor = 10L

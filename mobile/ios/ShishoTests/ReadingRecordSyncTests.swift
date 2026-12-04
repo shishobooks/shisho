@@ -776,16 +776,17 @@ final class ReadingRecordSyncTests: XCTestCase {
         XCTAssertEqual(try journalTypes(), ["read_through_start", "read_through_delete"], "the delete waits for the id")
     }
 
-    // MARK: - The place, once a Read-through underway is deleted
+    // MARK: - The place, when a Read-through underway is deleted
 
     private func listenSeconds() throws -> Double? {
         try store.pool.read { try CatalogStore.listenProgress($0, bookID: 1, ownDeviceID: "me") }?.seconds
     }
 
-    func testDeletingAListenUnderwayOpensTheBookAtTheStartOnceSynced() async throws {
+    func testDeletingAListenUnderwayOpensTheBookAtTheStartAtOnceAndOnceSynced() async throws {
         try listen(finish: false)
         XCTAssertEqual(try listenSeconds(), 12)
         try store.record(.deleteReadThrough(id: XCTUnwrap(history().first).id), at: now.addingTimeInterval(30))
+        XCTAssertEqual(try listenSeconds(), 0, "at once, though the delete waits for the id")
         StubReadThroughServer.reset()
         StubReadThroughServer.leaveUnderway()
         try await SyncEngine(client: stubClient(), store: store).run()

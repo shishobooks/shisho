@@ -268,6 +268,103 @@ final class ReadingRecordTests: XCTestCase {
         XCTAssertNil(try store.pool.read { try CatalogStore.localPlace($0, fileID: 10) })
     }
 
+    // MARK: - The places deleting the Read-through underway takes back
+
+    /// Book 4, with an audiobook and an EPUB to read and a supplement, and
+    /// its Read-through 7 with outcome, as the feed brings them with the
+    /// server's place in each File from before now; then this device
+    /// listens to the audiobook.
+    private func placesInBook4(outcome: String) throws {
+        let end = outcome == "underway" ? "" : #""end_day":"2027-01-15","#
+        let place = { (file: Int, cfi: String) in
+            """
+            {"kind":"reading_position","id":\(file),"reading_position":{"file_id":\(file),\(cfi)"seconds":60,"percentage":0.1,
+             "occurred_at":"2027-01-15T07:00:00Z","source":"web_reader"}}
+            """
+        }
+        try store.apply(page("""
+        {"entries":[{"kind":"book","id":4,"library_id":1,"book":{"id":4,"library_id":1,"title":"Book 4","sort_title":"Book 4",
+         "created_at":"2026-01-01T00:00:00Z","cover_version":"","files":[
+          {"id":40,"file_type":"m4b","file_role":"main","size_bytes":10,"audiobook_duration_seconds":600},
+          {"id":41,"file_type":"epub","file_role":"main","size_bytes":10},
+          {"id":42,"file_type":"m4b","file_role":"supplement","size_bytes":10,"audiobook_duration_seconds":600}]}},
+         {"kind":"read_through","id":7,"read_through":{"id":7,"book_id":4,"begin_day":"2027-01-14",\(end)"outcome":"\(outcome)",
+          "paused":false}},
+         \(place(40, "")),\(place(41, #""cfi":"epubcfi(/6/4!/4/2)","#)),\(place(42, ""))],"cursor":3}
+        """))
+        let (sitting, _) = ListeningRules.play(nil, fileID: 40, at: now, percentage: 0.1)
+        try store.recordPosition(fileID: 40, seconds: 72, percentage: 0.12, at: now.addingTimeInterval(12), atEnd: false, sitting: sitting)
+    }
+
+    /// The Files with a place, this device's own or the server's.
+    private func placed() throws -> [Int] {
+        try store.pool.read { db in
+            try Int.fetchAll(db, sql: "SELECT file_id FROM local_positions UNION SELECT file_id FROM reading_positions ORDER BY file_id")
+        }
+    }
+
+    /// Where Book 4's card and the player would start.
+    private func book4Seconds() throws -> Double? {
+        try store.pool.read { try CatalogStore.listenProgress($0, bookID: 4, ownDeviceID: "me") }?.seconds
+    }
+
+    /// The feed after the server took the delete in: the Read-through goes,
+    /// and with it the places in the Book's main Files.
+    private let book4Reset = """
+        {"entries":[{"kind":"read_through","id":7,"deleted":true},{"kind":"reading_position","id":40,"deleted":true},
+         {"kind":"reading_position","id":41,"deleted":true}],"cursor":4}
+        """
+
+    func testDeletingTheReadThroughUnderwayOpensTheBookAtTheStartAtOnce() throws {
+        try placesInBook4(outcome: "underway")
+        XCTAssertEqual(try book4Seconds(), 72)
+        try store.record(.deleteReadThrough(id: 7), at: now.addingTimeInterval(30))
+        XCTAssertEqual(try book4Seconds(), 0, "at once, as the server will")
+        XCTAssertEqual(try placed(), [42], "the ebook's place goes too, and the supplement's stays")
+        XCTAssertEqual(try journalTypes(), ["reading_position", "read_through_delete"], "the delete alone makes the server reset them")
+
+        try answer(.accepted)
+        try store.apply(page(book4Reset))
+        XCTAssertEqual(try book4Seconds(), 0)
+        XCTAssertEqual(try placed(), [42])
+    }
+
+    func testMarkingNotStartedOpensTheBookAtTheStartAtOnce() throws {
+        try placesInBook4(outcome: "underway")
+        try store.record(.notStarted(book: 4), at: now.addingTimeInterval(30))
+        XCTAssertEqual(try book4Seconds(), 0)
+        XCTAssertEqual(try placed(), [42])
+    }
+
+    func testDeletingAFinishedReadThroughLeavesThePlaces() throws {
+        try placesInBook4(outcome: "finished")
+        try store.record(.deleteReadThrough(id: 7), at: now.addingTimeInterval(30))
+        XCTAssertEqual(try book4Seconds(), 72, "the server resets places only for the one underway")
+        XCTAssertEqual(try placed(), [40, 41, 42])
+    }
+
+    func testAPlaceReachedAfterTheDeleteStays() throws {
+        try placesInBook4(outcome: "underway")
+        try store.record(.deleteReadThrough(id: 7), at: now.addingTimeInterval(30))
+        XCTAssertEqual(try book4Seconds(), 0)
+        // Read again, and listen.
+        try store.record(.start(book: 4), at: now.addingTimeInterval(40))
+        let (sitting, _) = ListeningRules.play(nil, fileID: 40, at: now.addingTimeInterval(40), percentage: 0)
+        try store.recordPosition(fileID: 40, seconds: 30, percentage: 0.05, at: now.addingTimeInterval(70), atEnd: false, sitting: sitting)
+        XCTAssertEqual(try book4Seconds(), 30)
+
+        // The server resets the places reached by the delete, and keeps the
+        // one reached since.
+        try answer(.accepted)
+        try store.apply(page("""
+        {"entries":[{"kind":"read_through","id":7,"deleted":true},{"kind":"reading_position","id":41,"deleted":true},
+         {"kind":"reading_position","id":40,"reading_position":{"file_id":40,"seconds":30,"percentage":0.05,
+          "occurred_at":"2027-01-15T08:01:10Z","source":"shisho_app","device_id":"me"}}],"cursor":4}
+        """))
+        XCTAssertEqual(try book4Seconds(), 30)
+        XCTAssertEqual(try placed(), [40, 42])
+    }
+
     func testDeletingAReadThroughMadeOfflineDropsEveryChoiceAboutIt() throws {
         try store.record(.start(book: 1), at: now)
         try store.record(.finish(book: 1), at: now)

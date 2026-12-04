@@ -616,12 +616,12 @@ final class AppModel {
     func change(_ change: ReadingChange) -> Int? {
         guard let session else { return nil }
         do {
-            let made = try session.store.record(change)
-            if case .clearPosition(let fileID) = change {
+            let recorded = try session.store.recordChange(change)
+            for fileID in recorded.resetFiles {
                 player?.positionCleared(fileID: fileID)
             }
             Task { await syncNow() }
-            return made
+            return recorded.made
         } catch {
             Task { await Diagnostics.shared.log(.app, "reading change not saved: \(Diagnostics.describe(error))") }
             return nil

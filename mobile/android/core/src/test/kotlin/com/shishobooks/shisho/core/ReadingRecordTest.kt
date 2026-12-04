@@ -309,6 +309,124 @@ class ReadingRecordTest {
         assertEquals(emptyList(), store.read { db -> db.longs("SELECT file_id FROM local_progress") }, "covers stop showing it")
     }
 
+    // The places deleting the Read-through underway takes back
+
+    /**
+     * Book 4, with an audiobook and an EPUB to read and a supplement, and its
+     * Read-through 7 with outcome, as the feed brings them with the server's
+     * place in each File from before now; then this device listens to the
+     * audiobook.
+     */
+    private suspend fun CatalogStore.placesInBook4(outcome: String) {
+        val end = if (outcome == "underway") "" else """"end_day":"2027-01-15","""
+        fun place(file: Long, cfi: String = "") =
+            """{"kind":"reading_position","id":$file,"reading_position":{"file_id":$file,$cfi"seconds":60,"percentage":0.1,
+              "occurred_at":"2027-01-15T07:00:00Z","source":"web_reader"}}"""
+        apply(
+            CatalogFixture.page(
+                listOf(
+                    """
+                    {"kind":"book","id":4,"library_id":1,"book":{"id":4,"library_id":1,"title":"Book 4","sort_title":"Book 4",
+                     "created_at":"2026-01-01T00:00:00Z","cover_version":"","files":[
+                      {"id":40,"file_type":"m4b","file_role":"main","size_bytes":10,"audiobook_duration_seconds":600},
+                      {"id":41,"file_type":"epub","file_role":"main","size_bytes":10},
+                      {"id":42,"file_type":"m4b","file_role":"supplement","size_bytes":10,"audiobook_duration_seconds":600}]}}
+                    """,
+                    """{"kind":"read_through","id":7,"read_through":{"id":7,"book_id":4,"begin_day":"2027-01-14",$end"outcome":"$outcome","paused":false}}""",
+                    place(40), place(41, """"cfi":"epubcfi(/6/4!/4/2)","""), place(42),
+                ),
+                cursor = 3,
+            ),
+        )
+        val (sitting, _) = ListeningRules.play(null, 40, now, 0.1)
+        recordPosition(40, 72.0, 0.12, now + 12, false, sitting)
+    }
+
+    /** The Files with a place, this device's own or the server's. */
+    private suspend fun CatalogStore.placed() =
+        read { db -> db.longs("SELECT file_id FROM local_positions UNION SELECT file_id FROM reading_positions ORDER BY file_id") }
+
+    /** Where Book 4's card and the player would start. */
+    private suspend fun CatalogStore.book4Seconds() = read { listenProgress(it, 4, ownDeviceId = "me") }?.seconds
+
+    @Test
+    fun deletingTheReadThroughUnderwayOpensTheBookAtTheStartAtOnce() = runTest {
+        val store = store()
+        store.placesInBook4("underway")
+        assertEquals(72.0, store.book4Seconds())
+        store.record(ReadingChange.DeleteReadThrough(7), now + 30)
+        assertEquals(0.0, store.book4Seconds(), "at once, as the server will")
+        assertEquals(listOf(42L), store.placed(), "the ebook's place goes too, and the supplement's stays")
+        assertEquals(listOf("reading_position", "read_through_delete"), store.journalTypes(), "the delete alone makes the server reset them")
+        assertEquals(emptyList(), store.read { db -> db.longs("SELECT file_id FROM local_progress") }, "covers stop showing it")
+
+        // The server takes the delete in: the Read-through goes, and with it
+        // the places in the Book's main Files.
+        store.answer(JournalResultKind.Accepted)
+        store.apply(
+            CatalogFixture.page(
+                listOf(
+                    """{"kind":"read_through","id":7,"deleted":true}""",
+                    """{"kind":"reading_position","id":40,"deleted":true}""",
+                    """{"kind":"reading_position","id":41,"deleted":true}""",
+                ),
+                cursor = 4,
+            ),
+        )
+        assertEquals(0.0, store.book4Seconds())
+        assertEquals(listOf(42L), store.placed())
+    }
+
+    @Test
+    fun markingNotStartedOpensTheBookAtTheStartAtOnce() = runTest {
+        val store = store()
+        store.placesInBook4("underway")
+        store.record(ReadingChange.NotStarted(4), now + 30)
+        assertEquals(0.0, store.book4Seconds())
+        assertEquals(listOf(42L), store.placed())
+    }
+
+    @Test
+    fun deletingAFinishedReadThroughLeavesThePlaces() = runTest {
+        val store = store()
+        store.placesInBook4("finished")
+        store.record(ReadingChange.DeleteReadThrough(7), now + 30)
+        assertEquals(72.0, store.book4Seconds(), "the server resets places only for the one underway")
+        assertEquals(listOf(40L, 41L, 42L), store.placed())
+    }
+
+    @Test
+    fun aPlaceReachedAfterTheDeleteStays() = runTest {
+        val store = store()
+        store.placesInBook4("underway")
+        store.record(ReadingChange.DeleteReadThrough(7), now + 30)
+        assertEquals(0.0, store.book4Seconds())
+        // Read again, and listen.
+        store.record(ReadingChange.Start(4), now + 40)
+        val (sitting, _) = ListeningRules.play(null, 40, now + 40, 0.0)
+        store.recordPosition(40, 30.0, 0.05, now + 70, false, sitting)
+        assertEquals(30.0, store.book4Seconds())
+
+        // The server resets the places reached by the delete, and keeps the
+        // one reached since.
+        store.answer(JournalResultKind.Accepted)
+        store.apply(
+            CatalogFixture.page(
+                listOf(
+                    """{"kind":"read_through","id":7,"deleted":true}""",
+                    """{"kind":"reading_position","id":41,"deleted":true}""",
+                    """
+                    {"kind":"reading_position","id":40,"reading_position":{"file_id":40,"seconds":30,"percentage":0.05,
+                     "occurred_at":"2027-01-15T08:01:10Z","source":"shisho_app","device_id":"me"}}
+                    """,
+                ),
+                cursor = 4,
+            ),
+        )
+        assertEquals(30.0, store.book4Seconds())
+        assertEquals(listOf(40L, 42L), store.placed())
+    }
+
     @Test
     fun deletingAReadThroughMadeOfflineDropsEveryChoiceAboutIt() = runTest {
         val store = store()

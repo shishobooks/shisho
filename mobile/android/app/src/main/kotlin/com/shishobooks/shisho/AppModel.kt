@@ -52,7 +52,7 @@ import com.shishobooks.shisho.core.noteOpened
 import com.shishobooks.shisho.core.nowSeconds
 import com.shishobooks.shisho.core.pendingCount
 import com.shishobooks.shisho.core.reconcileAccess
-import com.shishobooks.shisho.core.record
+import com.shishobooks.shisho.core.recordChange
 import com.shishobooks.shisho.core.saveCalendar
 import com.shishobooks.shisho.core.sendableCount
 import com.shishobooks.shisho.core.titles
@@ -988,17 +988,17 @@ class AppModel(private val context: Context) {
      */
     suspend fun change(change: ReadingChange): Long? {
         val session = session ?: return null
-        val made = try {
-            session.store.record(change)
+        val recorded = try {
+            session.store.recordChange(change)
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
             log(Diagnostics.Category.App, "reading change not saved: ${describe(error)}")
             return null
         }
-        if (change is ReadingChange.ClearPosition) session.player.positionCleared(change.file)
+        recorded.resetFiles.forEach(session.player::positionCleared)
         requestSync()
-        return made
+        return recorded.made
     }
 
     /** Takes Books off Home's Recent Reference, or every Book with null. */

@@ -36,6 +36,16 @@ enum ReadingChange: Equatable, Sendable {
     case clearPosition(file: Int)
 }
 
+/// What recording a change did besides showing it.
+struct RecordedChange: Equatable, Sendable {
+    /// The List a create made, by its id here.
+    var made: Int?
+    /// The Files whose place it took back to the start: a File cleared, or
+    /// the Book's main Files when the Read-through underway is deleted
+    /// (resetPlaces). The player goes back with them.
+    var resetFiles = Set<Int>()
+}
+
 /// Part of the layer to rebuild: some Books' records and Read-throughs,
 /// Read-throughs by id (one whose Book is gone names none), and Lists by id
 /// or by the local id one made here has until the feed brings it. A feed
@@ -323,22 +333,29 @@ extension CatalogStore {
     /// returns its id here.
     @discardableResult
     func record(_ change: ReadingChange, at date: Date = Date()) throws -> Int? {
+        try recordChange(change, at: date).made
+    }
+
+    /// Records change as record does, and says what else it did.
+    func recordChange(_ change: ReadingChange, at date: Date = Date()) throws -> RecordedChange {
         try pool.write { db in
             try CatalogStore.record(change, at: date, in: db)
         }
     }
 
-    @discardableResult
-    static func record(_ change: ReadingChange, at date: Date, in db: Database) throws -> Int? {
+    static func record(_ change: ReadingChange, at date: Date, in db: Database) throws -> RecordedChange {
         let day = day(date)
         let encoder = JSONEncoder()
         func book(_ id: Int) throws -> Data {
             try encoder.encode(Shishoapp.JournalBookPayload(bookId: id, day: day))
         }
-        var made: Int?
+        var recorded = RecordedChange()
         var bookID: Int?
         // A synced Read-through the change deletes by its id.
         var deleting: Int?
+        // The Book whose places the server resets when it applies the
+        // delete, as it does for the Read-through underway.
+        var resetting: Int?
         var fileID: Int?
         let type: Shishoapp.JournalEventType
         let payload: Data
@@ -359,6 +376,7 @@ extension CatalogStore {
             // One started here and not sent yet goes with its start.
             let underway = try Int.fetchOne(db, sql: "SELECT id FROM read_throughs WHERE book_id = ? AND outcome = 'underway'",
                                             arguments: [id])
+            if underway != nil { resetting = id }
             if let underway, underway > 0 {
                 deleting = underway
                 payload = try encoder.encode(Shishoapp.JournalReadThroughDeletePayload(readThroughId: underway, day: day))
@@ -366,7 +384,9 @@ extension CatalogStore {
                 payload = try encoder.encode(Shishoapp.JournalReadThroughDeletePayload(bookId: id, day: day))
             }
         case .deleteReadThrough(let id):
-            bookID = try Int.fetchOne(db, sql: "SELECT book_id FROM read_throughs WHERE id = ?", arguments: [id])
+            let row = try Row.fetchOne(db, sql: "SELECT book_id, outcome FROM read_throughs WHERE id = ?", arguments: [id])
+            bookID = row.flatMap { $0["book_id"] as Int? }
+            if row.flatMap({ $0["outcome"] as String? }) == "underway" { resetting = bookID }
             type = .readThroughDelete
             if id > 0 {
                 deleting = id
@@ -375,7 +395,7 @@ extension CatalogStore {
                 // Made here and not confirmed. One a status choice made that
                 // hasn't been sent goes with it, as if never chosen, and so
                 // do the later choices about it not sent either.
-                guard let bookID else { return nil }
+                guard let bookID else { return recorded }
                 let made = [Shishoapp.JournalEventType.readThroughStart, .readThroughFinish].map(\.rawValue)
                 let maker = try String.fetchOne(db, sql: "SELECT type FROM journal WHERE seq = ? AND held_for IS NULL AND sent_at IS NULL",
                                                 arguments: [-id])
@@ -394,15 +414,19 @@ extension CatalogStore {
                         DELETE FROM journal WHERE seq >= ? AND seq < ? AND book_id = ? AND type IN (\(later)) AND held_for IS NULL
                             AND sent_at IS NULL
                         """, arguments: [-id, next, bookID])
+                    // Nothing goes to the server, whose places stay.
                     try rebuildLayer(db, scope: LayerScope(books: [bookID]))
-                    return nil
+                    return recorded
                 }
                 // Otherwise the server has, or may have, what made it, or
                 // reading made or carried it on, whose places can't be
                 // dropped: its maker goes, so the server makes the pass the
                 // delete then names.
                 try deleteOnceKnown(id, book: bookID, at: date, day: day, in: db)
-                return nil
+                if let resetting {
+                    recorded.resetFiles = try resetPlaces(book: resetting, at: date, in: db)
+                }
+                return recorded
             }
         case .markReference(let id):
             (type, payload, bookID) = (.referenceMark, try book(id), id)
@@ -453,15 +477,46 @@ extension CatalogStore {
             try db.execute(sql: "DELETE FROM local_positions WHERE file_id = ?", arguments: [file])
             try db.execute(sql: "DELETE FROM reader_places WHERE file_id = ?", arguments: [file])
             try db.execute(sql: "DELETE FROM reading_positions WHERE file_id = ?", arguments: [file])
+            recorded.resetFiles = [file]
         }
         let seq = try append(db, type: type, at: date, payload: payload, fileID: fileID, coalesceKey: nil, bookID: bookID)
         if let deleting {
             try keepDeletedPass(deleting, seq: seq, at: date, in: db)
         }
-        if case .createList = change {
-            made = ReadingLayer.localID(seq)
+        if let resetting {
+            recorded.resetFiles = try resetPlaces(book: resetting, at: date, in: db)
         }
-        return made
+        if case .createList = change {
+            recorded.made = ReadingLayer.localID(seq)
+        }
+        return recorded
+    }
+
+    /// Takes the Book's places back to the start, as the server does once
+    /// it deletes the Read-through underway (resetPositions in pkg/reading):
+    /// each main File's place reached by date, this device's own and the
+    /// synced copy, so the Book opens at the start at once rather than once
+    /// a sync brings the server's reset. A supplement's place stays, as
+    /// does one reached after date, as by reading again since. Moves not
+    /// sent yet stay in the journal, as Clear position leaves them: the
+    /// server takes them in before the delete, which resets them too. It
+    /// returns the Files whose place went.
+    static func resetPlaces(book: Int, at date: Date, in db: Database) throws -> Set<Int> {
+        let files = "SELECT id FROM book_files WHERE book_id = \(book) AND file_role = 'main'"
+        let at = date.timeIntervalSince1970
+        let local = try Int.fetchAll(db, sql: "SELECT file_id FROM local_positions WHERE file_id IN (\(files)) AND updated_at <= ?",
+                                     arguments: [at])
+        let synced = try Int.fetchAll(db, sql: "SELECT file_id FROM reading_positions WHERE file_id IN (\(files)) AND occurred_at <= ?",
+                                      arguments: [at])
+        let reset = Set(local).union(synced)
+        guard !reset.isEmpty else { return [] }
+        try db.execute(sql: "DELETE FROM local_positions WHERE file_id IN (\(idList(Set(local))))")
+        try db.execute(sql: "DELETE FROM reading_positions WHERE file_id IN (\(idList(Set(synced))))")
+        // What the reader showed of a place that went.
+        try db.execute(sql: """
+            DELETE FROM reader_places WHERE file_id IN (\(idList(reset))) AND file_id NOT IN (SELECT file_id FROM local_positions)
+            """)
+        return reset
     }
 
     /// How the journal names List id: by the server's id, or by the local
