@@ -458,28 +458,32 @@ private fun Speed(player: AudioPlayer) {
     val border = Theme.foreground.copy(alpha = 0.14f)
     val shape = RoundedCornerShape(8.dp)
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        Row(
-            Modifier.shadow(1.dp, shape).background(Theme.background, shape).background(Theme.background.copy(alpha = 0.5f), shape).border(1.dp, border, shape),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Control("player.speedDown", text(R.string.slower), { player.stepRate(-1) }, Modifier.size(32.dp, 44.dp), enabled = player.rate > PlaybackSpeed.range.start, shape = shape) {
-                FixedIcon(Lucide.Minus, 15.dp)
-            }
-            val label = PlaybackSpeed.label(player.rate)
-            val spoken = text(R.string.speed_value, label)
-            Box(
-                Modifier
-                    .testTag("player.speed")
-                    .clearAndSetSemantics { contentDescription = spoken }
-                    .widthIn(min = 46.dp)
-                    .height(30.dp)
-                    .drawSides(border),
-                Alignment.Center,
-            ) {
-                Text(label, style = Type.geist(fixed(14.dp)).copy(fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.3).sp).tabular)
-            }
-            Control("player.speedUp", text(R.string.faster), { player.stepRate(1) }, Modifier.size(32.dp, 44.dp), enabled = player.rate < PlaybackSpeed.range.endInclusive, shape = shape) {
-                FixedIcon(Lucide.Plus, 15.dp)
+        // As tall as the tools' icons, so the captions line up; Compose
+        // widens a small button's touch target, so its buttons stay easy to
+        // hit. The group's shadow is drawn behind them rather than on a
+        // parent, whose clip would cut those targets back to the group.
+        Box(Modifier.height(30.dp)) {
+            Box(Modifier.matchParentSize().shadow(1.dp, shape).background(Theme.background, shape).background(Theme.background.copy(alpha = 0.5f), shape).border(1.dp, border, shape))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Control("player.speedDown", text(R.string.slower), { player.stepRate(-1) }, Modifier.size(32.dp, 30.dp), enabled = player.rate > PlaybackSpeed.range.start, shape = shape) {
+                    FixedIcon(Lucide.Minus, 15.dp)
+                }
+                val label = PlaybackSpeed.label(player.rate)
+                val spoken = text(R.string.speed_value, label)
+                Box(
+                    Modifier
+                        .testTag("player.speed")
+                        .clearAndSetSemantics { contentDescription = spoken }
+                        .widthIn(min = 46.dp)
+                        .height(30.dp)
+                        .drawSides(border),
+                    Alignment.Center,
+                ) {
+                    Text(label, style = Type.geist(fixed(14.dp)).copy(fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.3).sp).tabular)
+                }
+                Control("player.speedUp", text(R.string.faster), { player.stepRate(1) }, Modifier.size(32.dp, 30.dp), enabled = player.rate < PlaybackSpeed.range.endInclusive, shape = shape) {
+                    FixedIcon(Lucide.Plus, 15.dp)
+                }
             }
         }
         Text(
