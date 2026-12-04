@@ -45,6 +45,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
@@ -278,24 +279,32 @@ fun NowPlayingSheet() {
     val scope = rememberCoroutineScope()
     val close: () -> Unit = { scope.launch { state.hide() }.invokeOnCompletion { model.showPlayer(false) } }
     val (tint, onImage) = rememberTint()
+    // The sheet draws its own handle and top inset on its container, above
+    // the content, so the wash starts at the top only when the content
+    // draws them itself.
     ModalBottomSheet(
-        { model.showPlayer(false) }, Modifier.fillMaxHeight(), state, containerColor = Theme.background, contentColor = Theme.foreground,
-        tonalElevation = 0.dp, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        contentWindowInsets = { WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal) },
+        { model.showPlayer(false) }, Modifier.fillMaxHeight(), state, containerColor = Color.Transparent, contentColor = Theme.foreground,
+        tonalElevation = 0.dp, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp), dragHandle = null,
+        contentWindowInsets = { WindowInsets(0) },
     ) {
         val wash by animateColorAsState(tint ?: Theme.primary, tween(500), label = "wash")
-        Box(
+        Column(
             Modifier
                 .testIds()
                 .fillMaxSize()
-                .background(Brush.verticalGradient(0f to wash.copy(alpha = if (tint == null) 0.12f else 0.55f), 0.55f to wash.copy(alpha = if (tint == null) 0.04f else 0.2f), 1f to Color.Transparent)),
-            Alignment.TopCenter,
+                .background(Theme.background)
+                .background(Brush.verticalGradient(0f to wash.copy(alpha = if (tint == null) 0.12f else 0.55f), 0.55f to wash.copy(alpha = if (tint == null) 0.04f else 0.2f), 1f to Color.Transparent))
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            val file = player?.file
-            if (player == null || file == null) {
-                EmptyNotice(text(R.string.nothing_playing), Lucide.Headphones)
-            } else {
-                NowPlaying(player, file, close, onImage)
+            BottomSheetDefaults.DragHandle()
+            Box(Modifier.weight(1f).fillMaxWidth(), Alignment.TopCenter) {
+                val file = player?.file
+                if (player == null || file == null) {
+                    EmptyNotice(text(R.string.nothing_playing), Lucide.Headphones)
+                } else {
+                    NowPlaying(player, file, close, onImage)
+                }
             }
         }
     }
