@@ -710,4 +710,83 @@ describe("ChapterRow - validation errors", () => {
       "Timestamp exceeds audiobook duration",
     );
   });
+
+  // A chapter can arrive past the end, from Fetch from Audible on a file of
+  // another edition. The reader may be about to fix it, so the row marks it
+  // quietly, keeps its size, and leaves Save to the server's check.
+  describe("a start past the end that arrived with the chapter", () => {
+    const renderPastEnd = () => {
+      const onValidationChange = vi.fn();
+      renderWithRouter(
+        <ChapterRow
+          chapter={{ ...chapter, start_timestamp_ms: 20000 }}
+          chapterIndex={0}
+          depth={0}
+          fileType={FileTypeM4B}
+          isEditing={true}
+          maxDurationMs={9000}
+          onDelete={vi.fn()}
+          onPlay={vi.fn()}
+          onStartTimestampChange={vi.fn()}
+          onStop={vi.fn()}
+          onTitleChange={vi.fn()}
+          onValidationChange={onValidationChange}
+          playingChapterIndex={null}
+        />,
+      );
+      return {
+        input: screen.getByRole("textbox", { name: "Start time" }),
+        onValidationChange,
+      };
+    };
+
+    it("marks it without an alert, a tooltip, or blocking Save", () => {
+      const { input, onValidationChange } = renderPastEnd();
+
+      expect(input).toHaveAttribute("aria-invalid", "true");
+      expect(input).toHaveAccessibleDescription(
+        "Starts after the file ends at 00:00:09.000",
+      );
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+      expect(onValidationChange).not.toHaveBeenCalledWith(1, true);
+    });
+
+    it("says why on hover", async () => {
+      const user = createUser();
+      const { input } = renderPastEnd();
+
+      await user.hover(input);
+
+      expect(await screen.findByRole("tooltip")).toHaveTextContent(
+        "Starts after the file ends at 00:00:09.000",
+      );
+    });
+
+    it("stays quiet when the field is visited and left unchanged", async () => {
+      const user = createUser();
+      const { input, onValidationChange } = renderPastEnd();
+
+      await user.click(input);
+      await user.tab();
+
+      expect(onValidationChange).not.toHaveBeenCalledWith(1, true);
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(input).toHaveAccessibleDescription(
+        "Starts after the file ends at 00:00:09.000",
+      );
+    });
+
+    it("clears once moved inside the file", async () => {
+      const user = createUser();
+      const { input } = renderPastEnd();
+
+      await user.clear(input);
+      await user.type(input, "00:00:05");
+      await user.tab();
+
+      expect(input).not.toHaveAttribute("aria-invalid");
+      expect(input).toHaveAccessibleDescription("");
+    });
+  });
 });

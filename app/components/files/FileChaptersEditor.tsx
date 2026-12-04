@@ -837,111 +837,116 @@ const FileChaptersEditor = forwardRef<
             playingChapterIndex={isM4b ? playingChapterIndex : undefined}
           />
         ))}
-
-        {/* Fetch from Audible dialog (M4B only) */}
-        {isM4b && (
-          <FetchChaptersDialog
-            editedChapters={stripEditKeys(editedChapters)}
-            fileDurationMs={(file.audiobook_duration_seconds ?? 0) * 1000}
-            hasChanges={hasChanges}
-            initialAsin={audibleAsin}
-            onApply={handleApplyChapters}
-            onOpenChange={setIsFetchDialogOpen}
-            open={isFetchDialogOpen}
-          />
-        )}
       </div>
     );
   };
 
-  // Loading state
-  if (chaptersQuery.isLoading) {
-    return (
-      <div className="py-8 flex justify-center">
-        <LoadingSpinner />
-      </div>
-    );
-  }
+  // The Fetch from Audible dialog (M4B only) sits beside whichever view
+  // renders, so it stays mounted through its exit animation when applying
+  // swaps the empty state for the edited rows.
+  const fetchDialog = file.file_type === FileTypeM4B && (
+    <FetchChaptersDialog
+      editedChapters={
+        isEditing
+          ? stripEditKeys(editedChapters)
+          : chaptersToInputArray(chaptersQuery.data ?? [])
+      }
+      fileDurationMs={(file.audiobook_duration_seconds ?? 0) * 1000}
+      hasChanges={hasChanges}
+      initialAsin={audibleAsin}
+      onApply={handleApplyChapters}
+      onOpenChange={setIsFetchDialogOpen}
+      open={isFetchDialogOpen}
+    />
+  );
 
-  // Error state
-  if (chaptersQuery.error && !chaptersQuery.data) {
-    return (
-      <QueryError
-        className="my-4"
-        fallback="Failed to load chapters"
-        query={chaptersQuery}
-      />
-    );
-  }
-
-  // Empty state (or edit mode once a chapter is added or fetched). The
-  // file page's chapter bar holds Add chapter and Fetch from Audible.
-  if (chapters.length === 0) {
-    if (isEditing && editedChapters.length > 0) {
-      return renderEditedChapters();
+  const renderView = () => {
+    // Loading state
+    if (chaptersQuery.isLoading) {
+      return (
+        <div className="py-8 flex justify-center">
+          <LoadingSpinner />
+        </div>
+      );
     }
 
-    return (
-      <>
+    // Error state
+    if (chaptersQuery.error && !chaptersQuery.data) {
+      return (
+        <QueryError
+          className="my-4"
+          fallback="Failed to load chapters"
+          query={chaptersQuery}
+        />
+      );
+    }
+
+    // Empty state (or edit mode once a chapter is added or fetched). The
+    // file page's chapter bar holds Add chapter and Fetch from Audible.
+    if (chapters.length === 0) {
+      if (isEditing && editedChapters.length > 0) {
+        return renderEditedChapters();
+      }
+
+      return (
         <p className="py-8 text-center text-sm text-muted-foreground">
           No chapters
         </p>
-        {file.file_type === FileTypeM4B && (
-          <FetchChaptersDialog
-            editedChapters={chaptersToInputArray(chaptersQuery.data ?? [])}
-            fileDurationMs={(file.audiobook_duration_seconds ?? 0) * 1000}
-            hasChanges={hasChanges}
-            initialAsin={audibleAsin}
-            onApply={handleApplyChapters}
-            onOpenChange={setIsFetchDialogOpen}
-            open={isFetchDialogOpen}
+      );
+    }
+
+    // Check for uncovered pages (first chapter starts after page 0)
+    const isPageBased =
+      file.file_type === FileTypeCBZ || file.file_type === FileTypePDF;
+    const firstChapterStartPage =
+      isPageBased && chapters.length > 0 ? chapters[0].start_page : null;
+    const hasUncoveredPages =
+      firstChapterStartPage != null && firstChapterStartPage > 0;
+
+    // Edit mode rendering
+    if (isEditing) {
+      return renderEditedChapters();
+    }
+
+    const isM4bFile = file.file_type === FileTypeM4B;
+
+    // Chapter list (view mode)
+    return (
+      <div>
+        {/* Hidden audio element for M4B playback */}
+        {isM4bFile && <audio ref={audioRef} src={fileStreamUrl(file.id)} />}
+
+        {hasUncoveredPages &&
+          renderUncoveredPages(
+            firstChapterStartPage,
+            handleAddChapterAtPageZero,
+          )}
+
+        {chapters.map((chapter, index) => (
+          <ChapterRow
+            bookId={file.book_id}
+            chapter={chapter}
+            chapterIndex={isM4bFile ? index : undefined}
+            depth={0}
+            file={file}
+            fileType={file.file_type}
+            isEditing={false}
+            key={chapter.id}
+            libraryId={file.library_id}
+            onPlay={isM4bFile ? handleChapterPlay : undefined}
+            onStop={isM4bFile ? handleAudioStop : undefined}
+            playingChapterIndex={isM4bFile ? playingChapterIndex : undefined}
           />
-        )}
-      </>
+        ))}
+      </div>
     );
-  }
+  };
 
-  // Check for uncovered pages (first chapter starts after page 0)
-  const isPageBased =
-    file.file_type === FileTypeCBZ || file.file_type === FileTypePDF;
-  const firstChapterStartPage =
-    isPageBased && chapters.length > 0 ? chapters[0].start_page : null;
-  const hasUncoveredPages =
-    firstChapterStartPage != null && firstChapterStartPage > 0;
-
-  // Edit mode rendering
-  if (isEditing) {
-    return renderEditedChapters();
-  }
-
-  const isM4bFile = file.file_type === FileTypeM4B;
-
-  // Chapter list (view mode)
   return (
-    <div>
-      {/* Hidden audio element for M4B playback */}
-      {isM4bFile && <audio ref={audioRef} src={fileStreamUrl(file.id)} />}
-
-      {hasUncoveredPages &&
-        renderUncoveredPages(firstChapterStartPage, handleAddChapterAtPageZero)}
-
-      {chapters.map((chapter, index) => (
-        <ChapterRow
-          bookId={file.book_id}
-          chapter={chapter}
-          chapterIndex={isM4bFile ? index : undefined}
-          depth={0}
-          file={file}
-          fileType={file.file_type}
-          isEditing={false}
-          key={chapter.id}
-          libraryId={file.library_id}
-          onPlay={isM4bFile ? handleChapterPlay : undefined}
-          onStop={isM4bFile ? handleAudioStop : undefined}
-          playingChapterIndex={isM4bFile ? playingChapterIndex : undefined}
-        />
-      ))}
-    </div>
+    <>
+      {renderView()}
+      {fetchDialog}
+    </>
   );
 });
 

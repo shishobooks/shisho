@@ -1,7 +1,9 @@
 package chapters
 
 import (
+	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/labstack/echo/v4"
 	"github.com/pkg/errors"
@@ -109,21 +111,30 @@ func (h *handler) replace(c echo.Context) error {
 	return errors.WithStack(c.JSON(http.StatusOK, updatedChapters))
 }
 
-// validateChapters validates chapter data against file constraints.
+// validateChapters validates chapter data against file constraints. Its
+// messages reach the reader as they are, so they name the chapter and show
+// pages and times the way the chapter editor does.
 func validateChapters(file *models.File, chapters []ChapterInput) error {
 	for _, ch := range chapters {
 		if ch.StartPage != nil && *ch.StartPage < 0 {
-			return errcodes.ValidationError("start_page must not be negative")
+			return errcodes.ValidationError(chapterName(ch) + " starts before the first page.")
 		}
 		if ch.StartPage != nil && file.PageCount != nil {
 			if *ch.StartPage >= *file.PageCount {
-				return errcodes.ValidationError("start_page must be less than page_count")
+				// Pages are 0-indexed here and 1-indexed on screen.
+				return errcodes.ValidationError(fmt.Sprintf(
+					"%s starts on page %d, but the file ends on page %d.",
+					chapterName(ch), *ch.StartPage+1, *file.PageCount,
+				))
 			}
 		}
 		if ch.StartTimestampMs != nil && file.AudiobookDurationSeconds != nil {
 			maxMs := int64(*file.AudiobookDurationSeconds * 1000)
 			if *ch.StartTimestampMs > maxMs {
-				return errcodes.ValidationError("start_timestamp_ms exceeds file duration")
+				return errcodes.ValidationError(fmt.Sprintf(
+					"%s starts at %s, but the file ends at %s.",
+					chapterName(ch), formatTimestamp(*ch.StartTimestampMs), formatTimestamp(maxMs),
+				))
 			}
 		}
 
@@ -135,6 +146,21 @@ func validateChapters(file *models.File, chapters []ChapterInput) error {
 		}
 	}
 	return nil
+}
+
+// chapterName is how a validation message names a chapter: its title in
+// quotes, or a description when it has none.
+func chapterName(ch ChapterInput) string {
+	if strings.TrimSpace(ch.Title) == "" {
+		return "A chapter with no title"
+	}
+	return `"` + ch.Title + `"`
+}
+
+// formatTimestamp is the web app's formatTimestamp, which the chapter editor
+// shows: "01:05:42.491".
+func formatTimestamp(ms int64) string {
+	return fmt.Sprintf("%02d:%02d:%02d.%03d", ms/3600000, ms%3600000/60000, ms%60000/1000, ms%1000)
 }
 
 // convertInputToChapters converts ChapterInput slice to ParsedChapter slice.

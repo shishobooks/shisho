@@ -248,6 +248,7 @@ const ChapterRow = (props: ChapterRowProps) => {
   const pageErrorId = useId();
   const headingErrorId = useId();
   const timestampErrorId = useId();
+  const pastEndId = useId();
 
   // Sync local page value when chapter.start_page changes (e.g., from parent state)
   // Display is 1-indexed
@@ -322,6 +323,19 @@ const ChapterRow = (props: ChapterRowProps) => {
     return ms >= 0 && ms <= maxDurationMs;
   };
 
+  // A start past the end can arrive with the chapter, as from Fetch from
+  // Audible on another edition. The reader may be about to fix it, so it is
+  // marked quietly, without changing the row's size or blocking Save; the
+  // server names the chapter if it is saved that way.
+  const typedTimestampMs = parseTimestampMs(localTimestampValue);
+  const startsPastEnd =
+    !hasTimestampError &&
+    typedTimestampMs !== null &&
+    typedTimestampMs > maxDurationMs;
+  const pastEndMessage = startsPastEnd
+    ? `Starts after the file ends at ${formatTimestamp(Math.floor(maxDurationMs))}`
+    : null;
+
   // M4B handler: Timestamp input change
   const handleTimestampInputChange = (
     e: React.ChangeEvent<HTMLInputElement>,
@@ -336,7 +350,10 @@ const ChapterRow = (props: ChapterRowProps) => {
     if (parsedMs === null) {
       setTimestampError("unparseable");
       props.onValidationChange?.(chapter.id, true);
-    } else if (!validateTimestamp(parsedMs)) {
+    } else if (
+      !validateTimestamp(parsedMs) &&
+      parsedMs !== currentTimestampMs
+    ) {
       setTimestampError("out-of-range");
       props.onValidationChange?.(chapter.id, true);
     } else {
@@ -658,18 +675,29 @@ const ChapterRow = (props: ChapterRowProps) => {
           >
             <Minus className="h-4 w-4" />
           </Button>
-          <Tooltip open={hasTimestampError}>
+          {/* A typed error holds the tooltip open; a start past the end
+              shows it only on hover. */}
+          <Tooltip
+            open={hasTimestampError ? true : startsPastEnd ? undefined : false}
+          >
             <TooltipTrigger asChild>
               <Input
                 aria-describedby={
-                  hasTimestampError ? timestampErrorId : undefined
+                  hasTimestampError
+                    ? timestampErrorId
+                    : startsPastEnd
+                      ? pastEndId
+                      : undefined
                 }
-                aria-invalid={hasTimestampError ? true : undefined}
+                aria-invalid={
+                  hasTimestampError || startsPastEnd ? true : undefined
+                }
                 aria-label="Start time"
                 className={cn(
                   "w-36 text-center font-mono",
                   hasTimestampError &&
                     "border-destructive focus-visible:ring-destructive",
+                  startsPastEnd && "text-destructive",
                 )}
                 onBlur={handleTimestampBlur}
                 onChange={handleTimestampInputChange}
@@ -681,9 +709,14 @@ const ChapterRow = (props: ChapterRowProps) => {
                 while open, so the tooltip takes our id rather than adding
                 a second one that would read the message twice. */}
             <TooltipContent id={timestampErrorId} side="bottom">
-              {timestampErrorMessage}
+              {timestampErrorMessage ?? pastEndMessage}
             </TooltipContent>
           </Tooltip>
+          {pastEndMessage && (
+            <span className="sr-only" id={pastEndId}>
+              {pastEndMessage}
+            </span>
+          )}
           {/* Tooltip content is not a live region, so this copy announces
               the error when it appears. */}
           {timestampErrorMessage && (

@@ -35,6 +35,7 @@ import {
 } from "@/components/ui/tooltip";
 import { useParseTOCPages } from "@/hooks/queries/chapters";
 import { useFilePageUrl } from "@/hooks/useFilePageUrl";
+import { useValueWhileOpen } from "@/hooks/useValueWhileOpen";
 import { isDemoModeError, requestErrorMessage } from "@/libraries/api";
 import {
   readsLanguage,
@@ -183,6 +184,9 @@ const TOCPageDialog = ({
 }: TOCPageDialogProps) => {
   const filePageUrl = useFilePageUrl();
   const parse = useParseTOCPages(file.id);
+  // Applying gives the chapter editor unsaved changes while this dialog is
+  // still closing, so the warning keeps the editor as it was before Apply.
+  const shownHasChanges = useValueWhileOpen(open, hasChanges);
   const pageCount = file.page_count ?? 0;
   const english = readsLanguage(file.language);
   const isPDF = file.file_type === FileTypePDF;
@@ -585,7 +589,7 @@ const TOCPageDialog = ({
               </div>
             )}
 
-            {stage === "review" && review && hasChanges && (
+            {stage === "review" && review && shownHasChanges && (
               <div className="mb-4 rounded-md border border-destructive/20 bg-destructive/10 p-3">
                 <p className="text-sm font-medium text-destructive">
                   Unsaved changes will be overwritten

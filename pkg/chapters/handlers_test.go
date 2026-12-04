@@ -155,15 +155,20 @@ func TestReplaceChapters_MarksChaptersManual(t *testing.T) {
 	assert.Equal(t, models.DataSourceManual, *after.ChapterSource)
 }
 
-// TestValidateChapters_StartPage verifies that start_page must fall within
-// [0, page_count) for top-level and child chapters. A negative start_page is
-// rejected even when the file's page count is unknown.
-func TestValidateChapters_StartPage(t *testing.T) {
+// TestValidateChapters verifies that a chapter must start within the file:
+// start_page in [0, page_count) and start_timestamp_ms within the duration,
+// for top-level and child chapters. A negative start_page is rejected even
+// when the file's page count is unknown. The message names the chapter and
+// shows positions as the chapter editor does, so the reader can find it.
+func TestValidateChapters(t *testing.T) {
 	t.Parallel()
 
 	intPtr := func(v int) *int { return &v }
+	int64Ptr := func(v int64) *int64 { return &v }
+	float64Ptr := func(v float64) *float64 { return &v }
 	pdf := &models.File{FileType: models.FileTypePDF, PageCount: intPtr(10)}
 	unknownPageCount := &models.File{FileType: models.FileTypePDF}
+	m4b := &models.File{FileType: models.FileTypeM4B, AudiobookDurationSeconds: float64Ptr(3725.5)}
 
 	tests := []struct {
 		name     string
@@ -185,7 +190,7 @@ func TestValidateChapters_StartPage(t *testing.T) {
 			name:     "negative top-level start_page is rejected",
 			file:     pdf,
 			chapters: []ChapterInput{{Title: "One", StartPage: intPtr(-1)}},
-			wantErr:  "start_page must not be negative",
+			wantErr:  `"One" starts before the first page.`,
 		},
 		{
 			name: "negative child start_page is rejected",
@@ -195,19 +200,39 @@ func TestValidateChapters_StartPage(t *testing.T) {
 				StartPage: intPtr(0),
 				Children:  []ChapterInput{{Title: "Child", StartPage: intPtr(-1)}},
 			}},
-			wantErr: "start_page must not be negative",
+			wantErr: `"Child" starts before the first page.`,
 		},
 		{
 			name:     "negative start_page is rejected without a page count",
 			file:     unknownPageCount,
 			chapters: []ChapterInput{{Title: "One", StartPage: intPtr(-1)}},
-			wantErr:  "start_page must not be negative",
+			wantErr:  `"One" starts before the first page.`,
 		},
 		{
 			name:     "start_page at page_count is rejected",
 			file:     pdf,
 			chapters: []ChapterInput{{Title: "One", StartPage: intPtr(10)}},
-			wantErr:  "start_page must be less than page_count",
+			wantErr:  `"One" starts on page 11, but the file ends on page 10.`,
+		},
+		{
+			name:     "a chapter at the end of the audio is valid",
+			file:     m4b,
+			chapters: []ChapterInput{{Title: "Credits", StartTimestampMs: int64Ptr(3725500)}},
+		},
+		{
+			name: "a chapter past the end of the audio is rejected",
+			file: m4b,
+			chapters: []ChapterInput{
+				{Title: "Opening", StartTimestampMs: int64Ptr(0)},
+				{Title: "Chapter 7", StartTimestampMs: int64Ptr(14484442)},
+			},
+			wantErr: `"Chapter 7" starts at 04:01:24.442, but the file ends at 01:02:05.500.`,
+		},
+		{
+			name:     "a chapter with no title is described as such",
+			file:     m4b,
+			chapters: []ChapterInput{{Title: "  ", StartTimestampMs: int64Ptr(3725501)}},
+			wantErr:  `A chapter with no title starts at 01:02:05.501, but the file ends at 01:02:05.500.`,
 		},
 	}
 
@@ -220,7 +245,10 @@ func TestValidateChapters_StartPage(t *testing.T) {
 				return
 			}
 			require.Error(t, err)
-			assert.Contains(t, err.Error(), tt.wantErr)
+			var codeErr *errcodes.Error
+			require.ErrorAs(t, err, &codeErr)
+			assert.Equal(t, http.StatusUnprocessableEntity, codeErr.HTTPCode)
+			assert.Equal(t, tt.wantErr, codeErr.Message)
 		})
 	}
 }

@@ -1,22 +1,25 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { createRef, useState } from "react";
+import { createRef, useRef, useState } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { Button } from "@/components/ui/button";
 import {
   useFileChapters,
   useUpdateFileChapters,
 } from "@/hooks/queries/chapters";
-import { ShishoAPIError } from "@/libraries/api";
+import { API, ShishoAPIError } from "@/libraries/api";
 import { ALL_PERMISSIONS, setAuth } from "@/testing/auth";
 import {
+  DataSourceManual,
   FileTypeAZW3,
   FileTypeEPUB,
   FileTypeM4B,
   FileTypeMOBI,
   FileTypePDF,
+  IdentifierTypeASIN,
   type Chapter,
   type File,
   type FileType,
@@ -1519,3 +1522,172 @@ describe.each<FileType>([FileTypeMOBI, FileTypeAZW3])(
     });
   },
 );
+
+describe("FileChaptersEditor - fetching from Audible from view mode", () => {
+  const audiobook: File = {
+    id: 1,
+    created_at: "2024-01-01T00:00:00Z",
+    updated_at: "2024-01-01T00:00:00Z",
+    book_id: 1,
+    library_id: 1,
+    file_type: FileTypeM4B,
+    file_role: "main",
+    filepath: "/test/book.m4b",
+    display_name: "book.m4b",
+    filesize_bytes: 1000000,
+    audiobook_duration_seconds: 3600,
+    is_preferred_cover: false,
+    reachable_file_types: [],
+  };
+  const chapter = (id: number, title: string, startMs: number): Chapter => ({
+    id,
+    created_at: "2024-01-01T00:00:00Z",
+    updated_at: "2024-01-01T00:00:00Z",
+    file_id: 1,
+    title,
+    sort_order: id - 1,
+    start_timestamp_ms: startMs,
+    children: [],
+  });
+
+  it("compares Audible's count with the chapters edit mode fills in", async () => {
+    mockUseFileChapters.mockReturnValue({
+      data: [chapter(1, "One", 0), chapter(2, "Two", 60000)],
+      isLoading: false,
+      isError: false,
+      error: null,
+    } as ReturnType<typeof useFileChapters>);
+    vi.spyOn(API, "request").mockResolvedValue({
+      asin: "B0AAAATEST",
+      is_accurate: true,
+      runtime_length_ms: 3600000,
+      brand_intro_duration_ms: 0,
+      brand_outro_duration_ms: 0,
+      chapters: [
+        { title: "Opening", start_offset_ms: 0, length_ms: 60000 },
+        { title: "The Harbor", start_offset_ms: 60000, length_ms: 3540000 },
+      ],
+    });
+    // The file page's chapter bar enters edit mode and opens the dialog in
+    // one click; edit mode fills in the chapters a render later.
+    const Section = () => {
+      const [editing, setEditing] = useState(false);
+      const ref = useRef<FileChaptersEditorHandle>(null);
+      return (
+        <>
+          <Button
+            onClick={() => {
+              setEditing(true);
+              ref.current?.fetchFromAudible();
+            }}
+          >
+            Fetch from Audible
+          </Button>
+          <FileChaptersEditor
+            canEdit
+            file={audiobook}
+            isEditing={editing}
+            onEditingChange={setEditing}
+            ref={ref}
+          />
+        </>
+      );
+    };
+    const user = createUser();
+    renderWithProviders(<Section />);
+    await user.click(
+      screen.getByRole("button", { name: "Fetch from Audible" }),
+    );
+    await screen.findByText("Fetch chapters from Audible");
+    await user.type(screen.getByRole("textbox"), "B0AAAATEST");
+    await user.click(screen.getByRole("button", { name: /fetch chapters/i }));
+
+    expect(
+      await screen.findByRole("button", { name: "Apply titles only" }),
+    ).toBeEnabled();
+    expect(screen.queryByText(/file has/)).not.toBeInTheDocument();
+  });
+});
+
+describe("FileChaptersEditor - fetching from Audible with no chapters", () => {
+  const audiobook: File = {
+    id: 1,
+    created_at: "2024-01-01T00:00:00Z",
+    updated_at: "2024-01-01T00:00:00Z",
+    book_id: 1,
+    library_id: 1,
+    file_type: FileTypeM4B,
+    file_role: "main",
+    filepath: "/test/book.m4b",
+    display_name: "book.m4b",
+    filesize_bytes: 1000000,
+    audiobook_duration_seconds: 3600,
+    is_preferred_cover: false,
+    reachable_file_types: [],
+    identifiers: [
+      {
+        id: 1,
+        created_at: "2024-01-01T00:00:00Z",
+        updated_at: "2024-01-01T00:00:00Z",
+        file_id: 1,
+        type: IdentifierTypeASIN,
+        value: "B0AAAATEST",
+        source: DataSourceManual,
+      },
+    ],
+  };
+
+  it("keeps the dialog through its exit animation once the chapters fill in", async () => {
+    const user = createUser();
+    mockUseFileChapters.mockReturnValue({
+      data: [],
+      isLoading: false,
+      isError: false,
+      error: null,
+    } as unknown as ReturnType<typeof useFileChapters>);
+    vi.spyOn(API, "request").mockResolvedValue({
+      asin: "B0AAAATEST",
+      is_accurate: true,
+      runtime_length_ms: 3600000,
+      brand_intro_duration_ms: 0,
+      brand_outro_duration_ms: 0,
+      chapters: [
+        { title: "Opening", start_offset_ms: 0, length_ms: 60000 },
+        { title: "The Harbor", start_offset_ms: 60000, length_ms: 3540000 },
+      ],
+    });
+    // Hold the dialog through its exit animation, as a browser does; jsdom
+    // otherwise unmounts it at once.
+    const style = document.createElement("style");
+    style.textContent =
+      '[role="dialog"][data-state="closed"] { animation-name: exit; }';
+    document.head.append(style);
+    const ref = createRef<FileChaptersEditorHandle>();
+
+    try {
+      // The file page's chapter bar enters edit mode, then opens the dialog.
+      renderWithProviders(
+        <FileChaptersEditor
+          canEdit
+          file={audiobook}
+          isEditing={true}
+          onEditingChange={vi.fn()}
+          ref={ref}
+        />,
+      );
+      act(() => ref.current!.fetchFromAudible());
+      await user.click(
+        await screen.findByRole("button", {
+          name: /apply titles \+ timestamps/i,
+        }),
+      );
+
+      expect(await screen.findByDisplayValue("The Harbor")).toBeInTheDocument();
+      expect(
+        screen.getByText("Fetch chapters from Audible"),
+      ).toBeInTheDocument();
+    } finally {
+      style.remove();
+    }
+  });
+});

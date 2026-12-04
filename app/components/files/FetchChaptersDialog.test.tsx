@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 
 import { API, ShishoAPIError } from "@/libraries/api";
@@ -341,6 +342,101 @@ describe("FetchChaptersDialog", () => {
           screen.queryByText(/unsaved changes will be overwritten/i),
         ).not.toBeInTheDocument();
       });
+    });
+
+    it("doesn't warn about the chapters it applies while it closes", async () => {
+      const user = createUser();
+      vi.spyOn(API, "request").mockResolvedValue(audnexusResponse);
+      // Hold the dialog through its exit animation, as a browser does; jsdom
+      // otherwise unmounts it at once.
+      const style = document.createElement("style");
+      style.textContent =
+        '[role="dialog"][data-state="closed"] { animation-name: exit; }';
+      document.head.append(style);
+
+      // Applying gives the parent editor unsaved changes, as it does on the
+      // file page.
+      const Parent = () => {
+        const [open, setOpen] = useState(true);
+        const [hasChanges, setHasChanges] = useState(false);
+        return (
+          <FetchChaptersDialog
+            {...defaultProps}
+            hasChanges={hasChanges}
+            initialAsin="B0AAAATEST"
+            onApply={() => setHasChanges(true)}
+            onOpenChange={setOpen}
+            open={open}
+          />
+        );
+      };
+
+      try {
+        renderWithClient(<Parent />);
+        await user.click(
+          await screen.findByRole("button", {
+            name: /apply titles \+ timestamps/i,
+          }),
+        );
+
+        expect(
+          screen.getByText("Fetch chapters from Audible"),
+        ).toBeInTheDocument();
+        expect(
+          screen.queryByText(/unsaved changes will be overwritten/i),
+        ).not.toBeInTheDocument();
+      } finally {
+        style.remove();
+      }
+    });
+
+    it("keeps its buttons while it closes after the counts come to match", async () => {
+      const user = createUser();
+      vi.spyOn(API, "request").mockResolvedValue(audnexusResponse);
+      // Hold the dialog through its exit animation, as a browser does; jsdom
+      // otherwise unmounts it at once.
+      const style = document.createElement("style");
+      style.textContent =
+        '[role="dialog"][data-state="closed"] { animation-name: exit; }';
+      document.head.append(style);
+
+      // The file has one chapter and Audible two; applying puts Audible's
+      // into the parent editor, as it does on the file page.
+      const Parent = () => {
+        const [open, setOpen] = useState(true);
+        const [edited, setEdited] = useState<ChapterInput[]>([
+          { title: "Whole book", start_timestamp_ms: 0, children: [] },
+        ]);
+        return (
+          <FetchChaptersDialog
+            {...defaultProps}
+            editedChapters={edited}
+            initialAsin="B0AAAATEST"
+            onApply={setEdited}
+            onOpenChange={setOpen}
+            open={open}
+          />
+        );
+      };
+
+      try {
+        renderWithClient(<Parent />);
+        await user.click(
+          await screen.findByRole("button", {
+            name: /apply titles \+ timestamps/i,
+          }),
+        );
+
+        expect(
+          screen.getByText("Fetch chapters from Audible"),
+        ).toBeInTheDocument();
+        expect(screen.getByText("(file has 1)")).toBeInTheDocument();
+        expect(
+          screen.getByText("Apply titles only").closest("button"),
+        ).toBeDisabled();
+      } finally {
+        style.remove();
+      }
     });
   });
 
