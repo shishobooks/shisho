@@ -18,15 +18,18 @@ import (
 	"github.com/shishobooks/shisho/pkg/fileutils"
 )
 
-// AllowedDownloadHosts lists the allowed host prefixes for plugin download URLs.
-// Tests can override this to allow test servers.
+// AllowedDownloadHosts lists the allowed host prefixes for a plugin package
+// an install request names directly, rather than one a repository index
+// lists (validateRepositoryDownloadURL). Tests can override this to allow
+// test servers.
 var AllowedDownloadHosts = []string{"https://github.com/"}
 
 // Installer failures a caller must tell apart from server faults. Each wraps
 // the detail, so the error's message keeps it. installerError in
 // handler_install.go renders them.
 var (
-	// ErrInvalidDownloadURL marks a download URL outside AllowedDownloadHosts.
+	// ErrInvalidDownloadURL marks a download URL outside AllowedDownloadHosts,
+	// or one a repository index lists that breaks the repository host rule.
 	ErrInvalidDownloadURL = errors.New("invalid download URL")
 	// ErrChecksumMismatch marks a download whose SHA256 is not the expected one.
 	ErrChecksumMismatch = errors.New("SHA256 mismatch")
@@ -109,13 +112,27 @@ func (p *stagedPackage) remove() {
 	}
 }
 
+// packageSource is where a plugin package comes from.
+type packageSource struct {
+	// indexURL is the repository index that lists the package, or empty for
+	// a package an install request names directly.
+	indexURL    string
+	downloadURL string
+	sha256      string
+}
+
 // stagePackage downloads a plugin ZIP, verifies its SHA256, and extracts it
 // into its own directory under {pluginDir}/{scope}/.staging. It requires a
 // valid manifest whose id is pluginID, so a package never lands under an id
 // it does not declare. Nothing outside the staging directory is touched;
 // the caller installs the package with swapIn or removes it.
-func (inst *Installer) stagePackage(ctx context.Context, scope, pluginID, downloadURL, expectedSHA256 string) (*stagedPackage, error) {
-	if !isAllowedDownloadURL(downloadURL) {
+func (inst *Installer) stagePackage(ctx context.Context, scope, pluginID string, src packageSource) (*stagedPackage, error) {
+	downloadURL, expectedSHA256 := src.downloadURL, src.sha256
+	if src.indexURL != "" {
+		if err := validateRepositoryDownloadURL(src.indexURL, downloadURL); err != nil {
+			return nil, err
+		}
+	} else if !isAllowedDownloadURL(downloadURL) {
 		return nil, invalidDownloadURL()
 	}
 
@@ -303,7 +320,7 @@ func sweepTransitDirs(pluginDir string) {
 
 // downloadToTemp downloads a URL to a temporary file and returns the path.
 func (inst *Installer) downloadToTemp(ctx context.Context, url string) (string, error) {
-	client := &http.Client{Timeout: 120 * time.Second}
+	client := newRepositoryClient(120 * time.Second)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
@@ -442,20 +459,21 @@ func (r *readErrorRecorder) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// DownloadPluginImage downloads an image from the given URL and saves it as
+// DownloadPluginImage downloads an image that the repository index at
+// indexURL lists, under the same host rule as its packages, and saves it as
 // icon.png in dir, a staged package's directory, so the icon is installed
 // with the rest of the package. Errors are non-fatal and logged by the
 // caller.
-func (inst *Installer) DownloadPluginImage(ctx context.Context, dir, imageURL string) error {
+func (inst *Installer) DownloadPluginImage(ctx context.Context, dir, indexURL, imageURL string) error {
 	if imageURL == "" {
 		return nil
 	}
 
-	if !isAllowedDownloadURL(imageURL) {
-		return errors.Errorf("image URL not from allowed host: %s", imageURL)
+	if err := validateRepositoryDownloadURL(indexURL, imageURL); err != nil {
+		return err
 	}
 
-	client := &http.Client{Timeout: 30 * time.Second}
+	client := newRepositoryClient(30 * time.Second)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, imageURL, nil)
 	if err != nil {

@@ -161,41 +161,48 @@ export const AdvancedRepositoriesSection = () => {
 
       {canWrite && (
         <form
-          className="mt-6 flex flex-col gap-3 rounded-md border border-border p-4 sm:flex-row sm:items-end"
+          className="mt-6 space-y-2 rounded-md border border-border p-4"
           onSubmit={handleAdd}
         >
-          <div className="min-w-0 flex-1 space-y-1">
-            <Label className="text-xs" htmlFor="repo-url">
-              Repository URL
-            </Label>
-            <Input
-              id="repo-url"
-              onChange={(e) => setNewUrl(e.target.value)}
-              placeholder="https://example.com/plugins/index.json"
-              value={newUrl}
-            />
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+            <div className="min-w-0 flex-1 space-y-1">
+              <Label className="text-xs" htmlFor="repo-url">
+                Repository URL
+              </Label>
+              <Input
+                aria-describedby="repo-url-help"
+                id="repo-url"
+                onChange={(e) => setNewUrl(e.target.value)}
+                placeholder="https://example.com/plugins/index.json"
+                value={newUrl}
+              />
+            </div>
+            <div className="space-y-1 sm:w-40">
+              <Label className="text-xs" htmlFor="repo-scope">
+                Scope
+              </Label>
+              <Input
+                id="repo-scope"
+                onChange={(e) => setNewScope(e.target.value)}
+                placeholder="my-scope"
+                value={newScope}
+              />
+            </div>
+            <Button
+              disabled={
+                addRepository.isPending || !newUrl.trim() || !newScope.trim()
+              }
+              size="sm"
+              type="submit"
+            >
+              <Plus aria-hidden="true" className="mr-1 h-4 w-4" />
+              Add
+            </Button>
           </div>
-          <div className="space-y-1 sm:w-40">
-            <Label className="text-xs" htmlFor="repo-scope">
-              Scope
-            </Label>
-            <Input
-              id="repo-scope"
-              onChange={(e) => setNewScope(e.target.value)}
-              placeholder="my-scope"
-              value={newScope}
-            />
-          </div>
-          <Button
-            disabled={
-              addRepository.isPending || !newUrl.trim() || !newScope.trim()
-            }
-            size="sm"
-            type="submit"
-          >
-            <Plus aria-hidden="true" className="mr-1 h-4 w-4" />
-            Add
-          </Button>
+          <p className="text-xs text-muted-foreground" id="repo-url-help">
+            Any https:// URL. The plugin downloads it lists must be on the same
+            host.
+          </p>
         </form>
       )}
 

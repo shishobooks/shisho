@@ -161,7 +161,7 @@ abridged
 
 | Capability | Required Members | Effect |
 |------------|------------------|--------|
-| `httpAccess` | `domains: string[]` | Allows synchronous HTTP requests to exact domains or `*.example.com` wildcard patterns. Redirect targets are checked too. |
+| `httpAccess` | `domains: string[]` | Allows synchronous HTTP requests to exact domains or `*.example.com` wildcard patterns, and with `"*"` to any public address (Shisho 0.13.0 or later). Redirect targets are checked too. The install review shows `"*"` as "any website". |
 | `fileAccess` | `level: "read" \| "readwrite"` | Grants broad filesystem reads or reads and writes beyond paths supplied to a hook. |
 | `ffmpegAccess` | None | Allows `shisho.ffmpeg.transcode`, `probe`, and `version`. |
 | `shellAccess` | `commands: string[]` | Allows `shisho.shell.exec` only for listed command names. Arguments do not pass through a shell. |

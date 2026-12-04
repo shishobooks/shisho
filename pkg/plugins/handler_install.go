@@ -50,7 +50,7 @@ func (h *handler) install(c echo.Context) error {
 	var pkg *stagedPackage
 	if payload.DownloadURL != "" && payload.SHA256 != "" {
 		// Install from provided download URL
-		staged, err := h.installer.stagePackage(ctx, payload.Scope, payload.ID, payload.DownloadURL, payload.SHA256)
+		staged, err := h.installer.stagePackage(ctx, payload.Scope, payload.ID, packageSource{downloadURL: payload.DownloadURL, sha256: payload.SHA256})
 		if err != nil {
 			logger.FromContext(ctx).Warn("plugin install failed", logger.Data{"url": payload.DownloadURL, "error": err.Error()})
 			return installerError(err)
@@ -63,7 +63,7 @@ func (h *handler) install(c echo.Context) error {
 			return errors.WithStack(err)
 		}
 
-		staged, err := h.installer.stagePackage(ctx, payload.Scope, payload.ID, downloadURL, sha256Hash)
+		staged, err := h.installer.stagePackage(ctx, payload.Scope, payload.ID, packageSource{indexURL: repoURL, downloadURL: downloadURL, sha256: sha256Hash})
 		if err != nil {
 			logger.FromContext(ctx).Warn("plugin install failed", logger.Data{"url": downloadURL, "error": err.Error()})
 			return installerError(err)
@@ -72,7 +72,7 @@ func (h *handler) install(c echo.Context) error {
 
 		// Download plugin icon into the package (non-fatal)
 		if imageURL != "" {
-			_ = h.installer.DownloadPluginImage(ctx, pkg.dir, imageURL)
+			_ = h.installer.DownloadPluginImage(ctx, pkg.dir, repoURL, imageURL)
 		}
 
 		plugin.RepositoryScope = &payload.Scope

@@ -1,0 +1,339 @@
+package plugins
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/json"
+	"fmt"
+	"math/big"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/shishobooks/shisho/pkg/safehttp"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// trustRepositoryServers points repository fetches at a transport that
+// trusts the given TLS servers' certificates and keeps the production dial
+// policy. dialAs maps a "host:port" a URL names to the address that answers
+// for it, so a test can serve a real-looking host such as github.com. It
+// sets the package's repository transport for the rest of the test, so its
+// callers can't run in parallel.
+func trustRepositoryServers(t *testing.T, dialAs map[string]string, certs ...*x509.Certificate) {
+	t.Helper()
+	pool := x509.NewCertPool()
+	for _, cert := range certs {
+		pool.AddCert(cert)
+	}
+	transport := safehttp.NewTransport(safehttp.IsPublicOrLocal)
+	transport.Proxy = nil
+	transport.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
+	dial := transport.DialContext
+	transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if to, ok := dialAs[addr]; ok {
+			addr = to
+		}
+		return dial(ctx, network, addr)
+	}
+	orig := repositoryTransport
+	repositoryTransport = transport
+	t.Cleanup(func() {
+		transport.CloseIdleConnections()
+		repositoryTransport = orig
+	})
+}
+
+// forge is a TLS server standing in for a self-hosted forge: it serves a
+// repository index at any path ending in /repository.json, listing the versions set on it, and
+// any other path from files.
+type forge struct {
+	*httptest.Server
+	mu       sync.Mutex
+	versions []PluginVersion
+	files    map[string][]byte
+	redirect map[string]string
+}
+
+func newForge(t *testing.T) *forge {
+	t.Helper()
+	f := &forge{files: map[string][]byte{}, redirect: map[string]string{}}
+	f.Server = httptest.NewTLSServer(http.HandlerFunc(f.serve))
+	t.Cleanup(f.Close)
+	return f
+}
+
+func (f *forge) serve(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if to, ok := f.redirect[r.URL.Path]; ok {
+		http.Redirect(w, r, to, http.StatusFound)
+		return
+	}
+	if strings.HasSuffix(r.URL.Path, "/repository.json") {
+		_ = json.NewEncoder(w).Encode(RepositoryManifest{
+			RepositoryVersion: 1, Scope: "test", Name: "Forge",
+			Plugins: []AvailablePlugin{{ID: "forged", Name: "Forged", Versions: f.versions}},
+		})
+		return
+	}
+	data, ok := f.files[r.URL.Path]
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	_, _ = w.Write(data)
+}
+
+// release puts a package for version at path and lists it first in the
+// index, pointing at downloadURL.
+func (f *forge) release(version, path, downloadURL string, pkg []byte) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.files[path] = pkg
+	f.versions = append([]PluginVersion{{Version: version, ManifestVersion: 1, DownloadURL: downloadURL, SHA256: sha256Hex(pkg)}}, f.versions...)
+}
+
+func forgedPackage(t *testing.T, version string) []byte {
+	t.Helper()
+	files := lifecycleSpec{id: "forged", version: version, enricher: true}.files()
+	return pluginZip(t, files)
+}
+
+// addRepositoryVia adds url through the handler, as the add-repository form does.
+func addRepositoryVia(e *lifecycleEnv, url string) error {
+	c, _ := pluginRequestContext(fmt.Sprintf(`{"url":%q,"scope":"test"}`, url), "", "")
+	return e.h.addRepository(c)
+}
+
+func installFromRepository(e *lifecycleEnv) error {
+	c, _ := pluginRequestContext(`{"scope":"test","id":"forged"}`, "", "")
+	return e.h.install(c)
+}
+
+// A repository on any HTTPS host, here a forge on loopback, adds, installs,
+// and updates like a GitHub one.
+// Sets the repository transport.
+func TestRepository_AnyHTTPSHost_AddsInstallsAndUpdates(t *testing.T) {
+	f := newForge(t)
+	trustRepositoryServers(t, nil, f.Certificate())
+	f.release("1.0.0", "/releases/1.0.0/forged.zip", f.URL+"/releases/1.0.0/forged.zip", forgedPackage(t, "1.0.0"))
+	e := newLifecycleEnv(t)
+
+	require.NoError(t, addRepositoryVia(e, f.URL+"/repository.json"))
+	require.NoError(t, installFromRepository(e))
+	assert.Equal(t, "1.0.0", liveManifestVersion(t, e.pluginDir, "forged"))
+
+	f.release("2.0.0", "/releases/2.0.0/forged.zip", f.URL+"/releases/2.0.0/forged.zip", forgedPackage(t, "2.0.0"))
+	c, _ := pluginRequestContext("", "test", "")
+	c.SetParamNames("scope")
+	c.SetParamValues("test")
+	require.NoError(t, e.h.syncRepository(c))
+	require.NotNil(t, e.row(t, "forged").UpdateAvailableVersion)
+
+	c, _ = pluginRequestContext("", "test", "forged")
+	require.NoError(t, e.h.updateVersion(c))
+	assert.Equal(t, "2.0.0", liveManifestVersion(t, e.pluginDir, "forged"))
+	assert.Equal(t, "2.0.0", e.row(t, "forged").Version)
+}
+
+// A ZIP on another host than the index is refused, and the error names both
+// hosts. Two loopback servers differ by port, which the rule compares.
+// Sets the repository transport.
+func TestRepository_ZipOnAnotherHostRefused(t *testing.T) {
+	index := newForge(t)
+	other := newForge(t)
+	trustRepositoryServers(t, nil, index.Certificate(), other.Certificate())
+	pkg := forgedPackage(t, "1.0.0")
+	other.files["/forged.zip"] = pkg
+	index.release("1.0.0", "/unused.zip", other.URL+"/forged.zip", pkg)
+	e := newLifecycleEnv(t)
+	require.NoError(t, addRepositoryVia(e, index.URL+"/repository.json"))
+
+	err := installFromRepository(e)
+	assertErrcodeFields(t, err, http.StatusUnprocessableEntity, "validation_error")
+	indexHost := hostOf(t, index.URL)
+	otherHost := hostOf(t, other.URL)
+	assert.Contains(t, err.Error(), indexHost)
+	assert.Contains(t, err.Error(), otherHost)
+	assert.NoDirExists(t, filepath.Join(e.pluginDir, "test", "forged"))
+}
+
+func hostOf(t *testing.T, raw string) string {
+	t.Helper()
+	u, err := url.Parse(raw)
+	require.NoError(t, err)
+	return u.Host
+}
+
+// An http:// repository can't be added or fetched, and an http:// ZIP in an
+// HTTPS index is refused.
+// Sets the repository transport.
+func TestRepository_PlainHTTPRefused(t *testing.T) {
+	f := newForge(t)
+	trustRepositoryServers(t, nil, f.Certificate())
+	plain := httptest.NewServer(http.HandlerFunc(f.serve))
+	t.Cleanup(plain.Close)
+	pkg := forgedPackage(t, "1.0.0")
+	f.release("1.0.0", "/forged.zip", plain.URL+"/forged.zip", pkg)
+	e := newLifecycleEnv(t)
+
+	err := addRepositoryVia(e, plain.URL+"/repository.json")
+	assertErrcodeFields(t, err, http.StatusUnprocessableEntity, "invalid_repo_url")
+	assert.Contains(t, err.Error(), "https://")
+	_, err = FetchRepository(plain.URL + "/repository.json")
+	require.Error(t, err)
+
+	require.NoError(t, addRepositoryVia(e, f.URL+"/repository.json"))
+	err = installFromRepository(e)
+	assertErrcodeFields(t, err, http.StatusUnprocessableEntity, "validation_error")
+	assert.Contains(t, err.Error(), "https://")
+}
+
+// A ZIP whose bytes don't match the index's SHA256 is refused.
+// Sets the repository transport.
+func TestRepository_SHA256MismatchRefused(t *testing.T) {
+	f := newForge(t)
+	trustRepositoryServers(t, nil, f.Certificate())
+	f.release("1.0.0", "/forged.zip", f.URL+"/forged.zip", forgedPackage(t, "1.0.0"))
+	f.files["/forged.zip"] = forgedPackage(t, "1.0.1")
+	e := newLifecycleEnv(t)
+	require.NoError(t, addRepositoryVia(e, f.URL+"/repository.json"))
+
+	err := installFromRepository(e)
+	assertErrcodeFields(t, err, http.StatusUnprocessableEntity, "validation_error")
+	assert.Contains(t, err.Error(), "SHA256 mismatch")
+}
+
+// The same-host rule applies to the URL in the index, so a ZIP download that
+// redirects to another host, as forge release downloads do, installs. A
+// redirect to http:// does not.
+// Sets the repository transport.
+func TestRepository_ZipRedirectToAnotherHostInstalls(t *testing.T) {
+	f := newForge(t)
+	storage := newForge(t)
+	trustRepositoryServers(t, nil, f.Certificate(), storage.Certificate())
+	pkg := forgedPackage(t, "1.0.0")
+	storage.files["/blob"] = pkg
+	f.release("1.0.0", "/unused.zip", f.URL+"/releases/forged.zip", pkg)
+	f.redirect["/releases/forged.zip"] = storage.URL + "/blob"
+	e := newLifecycleEnv(t)
+	require.NoError(t, addRepositoryVia(e, f.URL+"/repository.json"))
+
+	require.NoError(t, installFromRepository(e))
+	assert.Equal(t, "1.0.0", liveManifestVersion(t, e.pluginDir, "forged"))
+
+	plain := httptest.NewServer(http.HandlerFunc(storage.serve))
+	t.Cleanup(plain.Close)
+	f.redirect["/releases/forged.zip"] = plain.URL + "/blob"
+	e2 := newLifecycleEnv(t)
+	require.NoError(t, addRepositoryVia(e2, f.URL+"/repository.json"))
+	err := installFromRepository(e2)
+	require.Error(t, err)
+	assert.NoDirExists(t, filepath.Join(e2.pluginDir, "test", "forged"))
+}
+
+// githubCert is a self-signed certificate for GitHub's raw and release
+// hosts, so a test server can answer as them.
+func githubCert(t *testing.T) tls.Certificate {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	tmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: "github test"},
+		DNSNames:              []string{"github.com", "raw.githubusercontent.com"},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(time.Hour),
+		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
+		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		BasicConstraintsValid: true,
+		IsCA:                  true,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	require.NoError(t, err)
+	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}
+}
+
+// A GitHub repository keeps its pairing: the index on
+// raw.githubusercontent.com and the ZIPs on github.com.
+// Sets the repository transport.
+func TestRepository_GitHubPairingInstalls(t *testing.T) {
+	cert := githubCert(t)
+	leaf, err := x509.ParseCertificate(cert.Certificate[0])
+	require.NoError(t, err)
+	f := &forge{files: map[string][]byte{}, redirect: map[string]string{}}
+	f.Server = httptest.NewUnstartedServer(http.HandlerFunc(f.serve))
+	f.TLS = &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
+	f.StartTLS()
+	t.Cleanup(f.Close)
+	addr := f.Listener.Addr().String()
+	trustRepositoryServers(t, map[string]string{"github.com:443": addr, "raw.githubusercontent.com:443": addr}, leaf)
+
+	zipURL := "https://github.com/example/plugins/releases/download/v1/forged.zip"
+	f.release("1.0.0", "/example/plugins/releases/download/v1/forged.zip", zipURL, forgedPackage(t, "1.0.0"))
+	e := newLifecycleEnv(t)
+	require.NoError(t, addRepositoryVia(e, "https://raw.githubusercontent.com/example/plugins/main/repository.json"))
+
+	require.NoError(t, installFromRepository(e))
+	assert.Equal(t, "1.0.0", liveManifestVersion(t, e.pluginDir, "forged"))
+}
+
+// The host rules on their own: any https:// index, ZIPs on the index's host
+// compared without case and with the port, and GitHub's pairing.
+func TestRepositoryHostRules(t *testing.T) {
+	t.Parallel()
+	for _, ok := range []string{
+		"https://raw.githubusercontent.com/o/r/main/repository.json",
+		"https://forge.example.lan/o/r/raw/branch/main/repository.json",
+		"https://192.168.1.20:3000/o/r/raw/repository.json",
+	} {
+		require.NoError(t, validateRepositoryURL(ok), ok)
+	}
+	for _, bad := range []string{
+		"http://forge.example.lan/repository.json",
+		"ftp://forge.example.lan/repository.json",
+		"https:///repository.json",
+		"forge.example.lan/repository.json",
+		"",
+	} {
+		require.Error(t, validateRepositoryURL(bad), bad)
+	}
+
+	tests := []struct {
+		index, zip string
+		ok         bool
+	}{
+		{"https://forge.example.lan/r.json", "https://forge.example.lan/o/r/releases/download/v1/p.zip", true},
+		{"https://Forge.Example.LAN/r.json", "https://forge.example.lan/p.zip", true},
+		{"https://forge.example.lan/r.json", "https://forge.example.lan:443/p.zip", true},
+		{"https://forge.example.lan:3000/r.json", "https://forge.example.lan:3000/p.zip", true},
+		{"https://forge.example.lan:3000/r.json", "https://forge.example.lan/p.zip", false},
+		{"https://forge.example.lan/r.json", "https://cdn.example.lan/p.zip", false},
+		{"https://forge.example.lan/r.json", "http://forge.example.lan/p.zip", false},
+		{"https://raw.githubusercontent.com/o/r/main/r.json", "https://github.com/o/r/releases/download/v1/p.zip", true},
+		{"https://raw.githubusercontent.com/o/r/main/r.json", "https://raw.githubusercontent.com/o/r/main/p.zip", true},
+		{"https://github.com/o/r/raw/main/r.json", "https://raw.githubusercontent.com/o/r/main/p.zip", false},
+		{"https://raw.githubusercontent.com/o/r/main/r.json", "https://objects.githubusercontent.com/p.zip", false},
+	}
+	for _, tt := range tests {
+		err := validateRepositoryDownloadURL(tt.index, tt.zip)
+		if tt.ok {
+			assert.NoError(t, err, "%s -> %s", tt.index, tt.zip)
+		} else {
+			assert.ErrorIs(t, err, ErrInvalidDownloadURL, "%s -> %s", tt.index, tt.zip)
+		}
+	}
+}

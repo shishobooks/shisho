@@ -48,6 +48,8 @@ export interface FetchResponse {
  * Domain patterns in manifest httpAccess.domains:
  * - Exact match: "example.com" only allows "example.com"
  * - Wildcard: "*.example.com" allows "example.com", "api.example.com", "a.b.example.com"
+ * - "*": any host on any port, reached only at a public address
+ *   (Shisho 0.13.0 or later)
  */
 export interface ShishoHTTP {
   /**

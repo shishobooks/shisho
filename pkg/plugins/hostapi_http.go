@@ -143,6 +143,10 @@ func injectHTTPNamespace(vm *goja.Runtime, shishoObj *goja.Object, rt *Runtime) 
 	return nil
 }
 
+// anyHostDomain is the httpAccess.domains entry that allows any public
+// address, for plugins whose hosts come from the data they read.
+const anyHostDomain = "*"
+
 // validateDomain checks whether the given host (with optional port) is allowed
 // by the plugin's declared domains list.
 //
@@ -151,8 +155,24 @@ func injectHTTPNamespace(vm *goja.Runtime, shishoObj *goja.Object, rt *Runtime) 
 //   - Wildcard match: "*.example.com" allows "example.com", "api.example.com", "a.b.example.com"
 //   - Only standard ports (80 for http, 443 for https) are allowed unless the
 //     domain is listed with an explicit port (e.g., example.com:8080)
+//   - "*" allows any host on any port; pluginRoundTripper holds a host only
+//     it matches to public addresses
 //   - Host comparison is case-insensitive
 func validateDomain(host string, allowedDomains []string) error {
+	if matchesNamedDomain(host, allowedDomains) {
+		return nil
+	}
+	for _, allowed := range allowedDomains {
+		if allowed == anyHostDomain {
+			return nil
+		}
+	}
+	return errors.Wrapf(errDomainNotAllowed, "domain %q", strings.ToLower(host))
+}
+
+// matchesNamedDomain reports whether host matches an entry of allowedDomains
+// other than "*". See validateDomain for the rules.
+func matchesNamedDomain(host string, allowedDomains []string) bool {
 	// Normalize host to lowercase
 	host = strings.ToLower(host)
 
@@ -160,6 +180,9 @@ func validateDomain(host string, allowedDomains []string) error {
 	hostname, port := splitHostPort(host)
 
 	for _, allowed := range allowedDomains {
+		if allowed == anyHostDomain {
+			continue
+		}
 		allowed = strings.ToLower(allowed)
 		allowedHostname, allowedPort := splitHostPort(allowed)
 
@@ -170,18 +193,18 @@ func validateDomain(host string, allowedDomains []string) error {
 		// If the allowed domain has an explicit port, the request port must match
 		if allowedPort != "" {
 			if port == allowedPort {
-				return nil
+				return true
 			}
 			continue
 		}
 
 		// Allowed domain has no explicit port: only standard ports (or no port) are allowed
 		if port == "" || port == "80" || port == "443" {
-			return nil
+			return true
 		}
 	}
 
-	return errors.Wrapf(errDomainNotAllowed, "domain %q", host)
+	return false
 }
 
 // matchDomainPattern checks if hostname matches the pattern.
@@ -234,25 +257,53 @@ func splitHostPort(host string) (hostname, port string) {
 	return host[:lastColon], host[lastColon+1:]
 }
 
-// pluginTransport carries every plugin request. Its dial refuses addresses
-// no plugin needs (link-local, which includes the cloud metadata endpoint,
-// and other special ranges) after DNS resolution, so a listed domain that
-// resolves there, or a redirect to one, is refused. Hosts on the operator's
-// network stay reachable: a plugin may name one in its manifest, and the
-// admin approves that list when installing it.
+// pluginTransport carries plugin requests to hosts the manifest names. Its
+// dial refuses addresses no plugin needs (link-local, which includes the
+// cloud metadata endpoint, and other special ranges) after DNS resolution,
+// so a listed domain that resolves there, or a redirect to one, is refused.
+// Hosts on the operator's network stay reachable: a plugin may name one in
+// its manifest, and the admin approves that list when installing it.
 var pluginTransport = safehttp.NewTransport(safehttp.IsPublicOrLocal)
+
+// pluginPublicTransport carries plugin requests to hosts that only "*"
+// matches. Its dial reaches public addresses only, so a host taken from a
+// plugin's data, or a name that resolves onto the operator's network, can't
+// reach a service there.
+var pluginPublicTransport = safehttp.NewTransport(safehttp.IsPublic)
+
+// pluginRoundTripper sends each request, every redirect hop included,
+// through the transport whose address policy fits how the manifest allows
+// its host: pluginTransport for a named entry, pluginPublicTransport for a
+// host only "*" matches.
+type pluginRoundTripper struct {
+	allowedDomains []string
+}
+
+func (p pluginRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	if matchesNamedDomain(req.URL.Host, p.allowedDomains) {
+		return pluginTransport.RoundTrip(req)
+	}
+	if err := validateDomain(req.URL.Host, p.allowedDomains); err != nil {
+		// RoundTrip must close the body on every path.
+		if req.Body != nil {
+			req.Body.Close()
+		}
+		return nil, err
+	}
+	return pluginPublicTransport.RoundTrip(req)
+}
 
 // maxPluginRedirects matches the limit http.Client applies when it has no
 // CheckRedirect of its own.
 const maxPluginRedirects = 10
 
 // newPluginHTTPClient returns the client for a plugin's requests: through
-// pluginTransport, with every redirect hop held to the manifest's domains.
+// pluginRoundTripper, with every redirect hop held to the manifest's domains.
 // A zero timeout leaves the request to its context, as shisho.http.fetch
 // does with the hook's.
 func newPluginHTTPClient(allowedDomains []string, timeout time.Duration) *http.Client {
 	return &http.Client{
-		Transport: pluginTransport,
+		Transport: pluginRoundTripper{allowedDomains: allowedDomains},
 		Timeout:   timeout,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= maxPluginRedirects {

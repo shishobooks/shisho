@@ -3,7 +3,6 @@ package plugins
 import (
 	"database/sql"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/labstack/echo/v4"
@@ -12,12 +11,6 @@ import (
 	"github.com/shishobooks/shisho/pkg/errcodes"
 	"github.com/shishobooks/shisho/pkg/models"
 )
-
-const validRepoURLPrefix = "https://raw.githubusercontent.com/"
-
-func isValidRepoURL(url string) bool {
-	return strings.HasPrefix(url, validRepoURLPrefix)
-}
 
 func (h *handler) listRepositories(c echo.Context) error {
 	ctx := c.Request().Context()
@@ -42,10 +35,10 @@ func (h *handler) addRepository(c echo.Context) error {
 		return errcodes.ValidationError("URL and scope are required.")
 	}
 
-	if !isValidRepoURL(payload.URL) {
+	if validateRepositoryURL(payload.URL) != nil {
 		return &errcodes.Error{
 			HTTPCode: http.StatusUnprocessableEntity,
-			Message:  "Invalid repository URL. Only GitHub raw content URLs are allowed (https://raw.githubusercontent.com/...).",
+			Message:  "Invalid repository URL. Enter an https:// URL; the repository can be on any host.",
 			Code:     "invalid_repo_url",
 		}
 	}

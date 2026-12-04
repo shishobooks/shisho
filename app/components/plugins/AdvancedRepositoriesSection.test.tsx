@@ -47,6 +47,13 @@ describe("AdvancedRepositoriesSection", () => {
     expect(addButton).toBeDisabled();
   });
 
+  it("says any https:// host is allowed", () => {
+    render(<AdvancedRepositoriesSection />);
+    expect(screen.getByLabelText("Repository URL")).toHaveAccessibleDescription(
+      "Any https:// URL. The plugin downloads it lists must be on the same host.",
+    );
+  });
+
   it("toasts when adding a repository fails", async () => {
     const error = vi.spyOn(toast, "error");
     add.mutate = rejectingMutate();

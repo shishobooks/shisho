@@ -11,6 +11,10 @@ import {
 
 import type { PluginCapabilities } from "@/hooks/queries/plugins";
 
+/** How an httpAccess domain reads to an admin: "*" allows any public site. */
+export const domainLabel = (domain: string): string =>
+  domain === "*" ? "any website" : domain;
+
 export interface CapabilityDef {
   key: keyof PluginCapabilities;
   icon: LucideIcon;
@@ -64,7 +68,7 @@ export const CAPABILITY_DEFS: CapabilityDef[] = [
     description: "May make network requests to external services",
     detail: (cap) =>
       cap.httpAccess?.domains?.length
-        ? cap.httpAccess.domains.join(", ")
+        ? cap.httpAccess.domains.map(domainLabel).join(", ")
         : undefined,
   },
   {

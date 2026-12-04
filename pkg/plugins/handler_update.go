@@ -166,20 +166,20 @@ func (h *handler) updateVersion(c echo.Context) error {
 	targetVersion := *plugin.UpdateAvailableVersion
 
 	// 3. Find the download URL and SHA256 from repositories
-	downloadURL, sha256Hash, _, imageURL, err := h.findPluginInRepos(c, scope, id, targetVersion)
+	downloadURL, sha256Hash, repoURL, imageURL, err := h.findPluginInRepos(c, scope, id, targetVersion)
 	if err != nil {
 		return errors.WithStack(err)
 	}
 
 	// 4. Download, verify, and extract the package next to the installed one
-	pkg, err := h.installer.stagePackage(ctx, scope, id, downloadURL, sha256Hash)
+	pkg, err := h.installer.stagePackage(ctx, scope, id, packageSource{indexURL: repoURL, downloadURL: downloadURL, sha256: sha256Hash})
 	if err != nil {
 		return installerError(err)
 	}
 
 	// Download the updated plugin icon into the package (non-fatal)
 	if imageURL != "" {
-		_ = h.installer.DownloadPluginImage(ctx, pkg.dir, imageURL)
+		_ = h.installer.DownloadPluginImage(ctx, pkg.dir, repoURL, imageURL)
 	}
 
 	// 5. Load the new version, then swap it in

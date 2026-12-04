@@ -3,19 +3,101 @@ package plugins
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
 	"github.com/pkg/errors"
 	"github.com/robinjoseph08/golib/logger"
+	"github.com/shishobooks/shisho/pkg/safehttp"
 	"github.com/shishobooks/shisho/pkg/version"
 )
 
-// AllowedFetchHosts lists the allowed host prefixes for repository manifest URLs.
-// Tests can override this to allow test servers.
-var AllowedFetchHosts = []string{"https://raw.githubusercontent.com/"}
+// repositoryTransport carries repository index, package, and icon fetches.
+// An admin who adds a repository trusts its host, which may be a forge on
+// the server's own network (ADR 0032), so private and loopback addresses
+// are allowed; link-local addresses, which include cloud metadata
+// endpoints, and other special ranges are refused at the dial. Tests swap it
+// for one that trusts their TLS servers.
+var repositoryTransport http.RoundTripper = safehttp.NewTransport(safehttp.IsPublicOrLocal)
+
+// maxRepositoryRedirects matches the limit http.Client applies when it has
+// no CheckRedirect of its own.
+const maxRepositoryRedirects = 10
+
+// newRepositoryClient returns a client for repository fetches that follows
+// redirects only to https:// URLs, so a download can't leave TLS on the way.
+// Every hop dials through repositoryTransport's policy.
+func newRepositoryClient(timeout time.Duration) *http.Client {
+	return &http.Client{
+		Transport: repositoryTransport,
+		Timeout:   timeout,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= maxRepositoryRedirects {
+				return errors.Errorf("stopped after %d redirects", maxRepositoryRedirects)
+			}
+			if req.URL.Scheme != "https" {
+				return errors.Errorf("refused a redirect to %s://%s: only https:// is allowed", req.URL.Scheme, req.URL.Host)
+			}
+			return nil
+		},
+	}
+}
+
+// GitHub serves a repository's raw files and its release downloads from
+// different hosts, so an index on githubRawHost may list ZIPs on
+// githubReleaseHost.
+const (
+	githubRawHost     = "raw.githubusercontent.com"
+	githubReleaseHost = "github.com"
+)
+
+// validateRepositoryURL checks a repository index URL: any https:// URL
+// with a host.
+func validateRepositoryURL(rawURL string) error {
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" {
+		return errors.Errorf("invalid repository URL %q: it must be an https:// URL", rawURL)
+	}
+	return nil
+}
+
+// validateRepositoryDownloadURL checks a URL a repository index lists for a
+// package or icon: https:// on the index's host, or on github.com for an
+// index on raw.githubusercontent.com (ADR 0032). Hosts compare without case
+// and with their port. The rule covers the URL the index lists, not where
+// it redirects; the SHA256 covers a package's bytes.
+func validateRepositoryDownloadURL(indexURL, downloadURL string) error {
+	index, err := url.Parse(indexURL)
+	if err != nil || index.Scheme != "https" || index.Hostname() == "" {
+		return errors.WithStack(fmt.Errorf("%w: the repository URL %q is not an https:// URL", ErrInvalidDownloadURL, indexURL))
+	}
+	download, err := url.Parse(downloadURL)
+	if err != nil || download.Scheme != "https" || download.Hostname() == "" {
+		return errors.WithStack(fmt.Errorf("%w: %q is not an https:// URL", ErrInvalidDownloadURL, downloadURL))
+	}
+	indexHost, downloadHost := repositoryHost(index), repositoryHost(download)
+	if downloadHost == indexHost || (indexHost == githubRawHost && downloadHost == githubReleaseHost) {
+		return nil
+	}
+	return errors.WithStack(fmt.Errorf("%w: the download is on %s, but the repository index is on %s, and a repository's downloads must be on its index's host",
+		ErrInvalidDownloadURL, downloadHost, indexHost))
+}
+
+// repositoryHost is u's host for the same-host rule: lowercase, with the
+// port kept unless it is https's default.
+func repositoryHost(u *url.URL) string {
+	host := strings.ToLower(u.Hostname())
+	port := u.Port()
+	if port == "" || port == "443" {
+		return host
+	}
+	return net.JoinHostPort(host, port)
+}
 
 // validateReleaseDate returns nil for an empty string, RFC3339, or date-only
 // (YYYY-MM-DD) values. Any other non-empty value returns an error.
@@ -94,14 +176,14 @@ type PluginVersion struct {
 	Capabilities *Capabilities `json:"capabilities,omitempty"`
 }
 
-// FetchRepository downloads and parses a repository manifest from the given URL.
-// Only HTTPS URLs to allowed hosts (raw.githubusercontent.com by default) are permitted.
+// FetchRepository downloads and parses a repository manifest from the given
+// https:// URL.
 func FetchRepository(rawURL string) (*RepositoryManifest, error) {
-	if !isAllowedFetchURL(rawURL) {
-		return nil, errors.Errorf("invalid repository URL: only URLs starting with %v are allowed", AllowedFetchHosts)
+	if err := validateRepositoryURL(rawURL); err != nil {
+		return nil, err
 	}
 
-	client := &http.Client{Timeout: 30 * time.Second}
+	client := newRepositoryClient(30 * time.Second)
 
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, rawURL, nil)
 	if err != nil {
@@ -135,16 +217,6 @@ func FetchRepository(rawURL string) (*RepositoryManifest, error) {
 	filterInvalidReleaseDates(&manifest)
 
 	return &manifest, nil
-}
-
-// isAllowedFetchURL checks whether the URL matches any allowed host prefix.
-func isAllowedFetchURL(url string) bool {
-	for _, prefix := range AllowedFetchHosts {
-		if strings.HasPrefix(url, prefix) {
-			return true
-		}
-	}
-	return false
 }
 
 // FilterCompatibleVersions returns only versions with a manifestVersion

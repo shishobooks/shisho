@@ -37,16 +37,13 @@ func TestFetchRepository_Success(t *testing.T) {
 		},
 	}
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(manifest)
 	}))
 	defer server.Close()
 
-	// Override allowed hosts to allow test server
-	origHosts := AllowedFetchHosts
-	AllowedFetchHosts = []string{server.URL}
-	defer func() { AllowedFetchHosts = origHosts }()
+	trustRepositoryServers(t, nil, server.Certificate())
 
 	result, err := FetchRepository(server.URL + "/plugins.json")
 	require.NoError(t, err)
@@ -62,26 +59,20 @@ func TestFetchRepository_Success(t *testing.T) {
 }
 
 func TestFetchRepository_InvalidURL(t *testing.T) {
-	// Default AllowedFetchHosts only allows raw.githubusercontent.com
-	origHosts := AllowedFetchHosts
-	AllowedFetchHosts = []string{"https://raw.githubusercontent.com/"}
-	defer func() { AllowedFetchHosts = origHosts }()
-
-	_, err := FetchRepository("https://evil.com/plugins.json")
+	t.Parallel()
+	_, err := FetchRepository("http://example.com/plugins.json")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "invalid repository URL")
 }
 
 func TestFetchRepository_ParseError(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Write([]byte("not valid json{{{"))
 	}))
 	defer server.Close()
 
-	origHosts := AllowedFetchHosts
-	AllowedFetchHosts = []string{server.URL}
-	defer func() { AllowedFetchHosts = origHosts }()
+	trustRepositoryServers(t, nil, server.Certificate())
 
 	_, err := FetchRepository(server.URL + "/plugins.json")
 	require.Error(t, err)
@@ -95,15 +86,13 @@ func TestFetchRepository_UnsupportedVersion(t *testing.T) {
 		Name:              "Future Plugins",
 	}
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(manifest)
 	}))
 	defer server.Close()
 
-	origHosts := AllowedFetchHosts
-	AllowedFetchHosts = []string{server.URL}
-	defer func() { AllowedFetchHosts = origHosts }()
+	trustRepositoryServers(t, nil, server.Certificate())
 
 	_, err := FetchRepository(server.URL + "/plugins.json")
 	require.Error(t, err)
@@ -111,14 +100,12 @@ func TestFetchRepository_UnsupportedVersion(t *testing.T) {
 }
 
 func TestFetchRepository_HTTPError(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
 	}))
 	defer server.Close()
 
-	origHosts := AllowedFetchHosts
-	AllowedFetchHosts = []string{server.URL}
-	defer func() { AllowedFetchHosts = origHosts }()
+	trustRepositoryServers(t, nil, server.Certificate())
 
 	_, err := FetchRepository(server.URL + "/plugins.json")
 	require.Error(t, err)
@@ -263,15 +250,13 @@ func TestFetchRepository_WithCapabilities(t *testing.T) {
 		},
 	}
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(manifest)
 	}))
 	defer server.Close()
 
-	origHosts := AllowedFetchHosts
-	AllowedFetchHosts = []string{server.URL}
-	defer func() { AllowedFetchHosts = origHosts }()
+	trustRepositoryServers(t, nil, server.Certificate())
 
 	result, err := FetchRepository(server.URL + "/plugins.json")
 	require.NoError(t, err)

@@ -24,6 +24,13 @@ describe("summarizeCapabilities", () => {
     ).toBe("Connects to api.audible.com, api.audible.de, and 2 more sites");
   });
 
+  it('says "any website" for "*"', () => {
+    expect(summarizeCapabilities(http(["*"]))).toBe("Connects to any website");
+    expect(summarizeCapabilities(http(["forge.example.lan", "*"]))).toBe(
+      "Connects to forge.example.lan and any website",
+    );
+  });
+
   it("adds file, FFmpeg, and shell access", () => {
     expect(
       summarizeCapabilities({

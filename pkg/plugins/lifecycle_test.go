@@ -140,9 +140,9 @@ func (e *lifecycleEnv) count(t *testing.T, table, id string, extra ...string) in
 
 // packageServer serves a repository index for test/id at /repo.json and
 // the package at /pkg.zip. With block set, each download signals hit and
-// waits until release is closed. It points the download and fetch host
-// allowlists at itself for the rest of the test, so its callers cannot run
-// in parallel.
+// waits until release is closed. It serves over TLS, and for the rest of
+// the test the repository transport trusts it and the download allowlist
+// names it, so its callers cannot run in parallel.
 type packageServer struct {
 	*httptest.Server
 	hit         chan struct{}
@@ -153,7 +153,7 @@ type packageServer struct {
 func servePackage(t *testing.T, id, version string, zipData []byte, block bool) *packageServer {
 	t.Helper()
 	ps := &packageServer{hit: make(chan struct{}, 1), release: make(chan struct{})}
-	ps.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	ps.Server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/repo.json":
 			_ = json.NewEncoder(w).Encode(RepositoryManifest{
@@ -176,9 +176,10 @@ func servePackage(t *testing.T, id, version string, zipData []byte, block bool) 
 		ps.releaseNow()
 		ps.Close()
 	})
-	origDownload, origFetch := AllowedDownloadHosts, AllowedFetchHosts
-	AllowedDownloadHosts, AllowedFetchHosts = []string{ps.URL}, []string{ps.URL}
-	t.Cleanup(func() { AllowedDownloadHosts, AllowedFetchHosts = origDownload, origFetch })
+	trustRepositoryServers(t, nil, ps.Certificate())
+	origDownload := AllowedDownloadHosts
+	AllowedDownloadHosts = []string{ps.URL}
+	t.Cleanup(func() { AllowedDownloadHosts = origDownload })
 	return ps
 }
 

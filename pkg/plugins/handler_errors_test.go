@@ -231,12 +231,12 @@ func TestIdentifyHandlers_BookLookupErrors(t *testing.T) {
 	}
 }
 
-// A repository URL outside the allowed host is a rejected payload value, so
-// it is a 422 that keeps its invalid_repo_url code.
+// A repository URL that isn't https:// is a rejected payload value, so it
+// is a 422 that keeps its invalid_repo_url code.
 func TestAddRepository_InvalidURLIsValidationError(t *testing.T) {
 	t.Parallel()
 	h := &handler{}
-	c := newErrorTestContext(`{"url":"https://example.com/repo.json","scope":"community"}`)
+	c := newErrorTestContext(`{"url":"http://example.com/repo.json","scope":"community"}`)
 	assertErrcode(t, h.addRepository(c), http.StatusUnprocessableEntity, "invalid_repo_url",
-		"Invalid repository URL. Only GitHub raw content URLs are allowed (https://raw.githubusercontent.com/...).")
+		"Invalid repository URL. Enter an https:// URL; the repository can be on any host.")
 }
