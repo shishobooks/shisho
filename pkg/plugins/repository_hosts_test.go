@@ -211,6 +211,25 @@ func TestRepository_ZipOnAnotherHostIsSkipped(t *testing.T) {
 	assert.Nil(t, e.row(t, "forged").UpdateAvailableVersion)
 }
 
+// When an index lists one version twice, once with a ZIP on another host and
+// once on its own host, the installable entry wins.
+// Sets the repository transport.
+func TestRepository_DuplicateVersionPrefersTheInstallableEntry(t *testing.T) {
+	index := newForge(t)
+	other := newForge(t)
+	trustRepositoryServers(t, nil, index.Certificate(), other.Certificate())
+	pkg := forgedPackage(t, "1.0.0")
+	other.files["/forged.zip"] = pkg
+	index.release("1.0.0", "/forged.zip", index.URL+"/forged.zip", pkg)
+	index.release("1.0.0", "/unused.zip", other.URL+"/forged.zip", pkg)
+	e := newLifecycleEnv(t)
+	require.NoError(t, addRepositoryVia(e, index.URL+"/repository.json"))
+
+	c, _ := pluginRequestContext(`{"scope":"test","id":"forged","version":"1.0.0"}`, "", "")
+	require.NoError(t, e.h.install(c))
+	assert.Equal(t, "1.0.0", liveManifestVersion(t, e.pluginDir, "forged"))
+}
+
 func hostOf(t *testing.T, raw string) string {
 	t.Helper()
 	u, err := url.Parse(raw)

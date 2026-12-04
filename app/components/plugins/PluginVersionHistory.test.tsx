@@ -120,5 +120,19 @@ describe("PluginVersionHistory", () => {
         screen.getAllByRole("button", { name: "Update now" }),
       ).toHaveLength(1);
     });
+
+    it("doesn't offer an update target this server can't run", () => {
+      const available = makeAvailable([
+        makeVersion("3.0.0", { compatible: false }),
+        makeVersion("1.0.0"),
+      ]);
+      renderWithClient(
+        <PluginVersionHistory
+          available={available}
+          installed={{ ...installed, update_available_version: "3.0.0" }}
+        />,
+      );
+      expect(screen.queryByRole("button", { name: "Update now" })).toBeNull();
+    });
   });
 });

@@ -44,11 +44,11 @@ export const PluginVersionHistory = ({
     );
     if (installedIdx === -1) {
       // The index no longer lists the installed version, so position can't
-      // say which versions are newer. Offer only the server's update target.
-      return [
-        versions.filter((v) => v.version === updateTarget),
-        versions.filter((v) => v.version !== updateTarget),
-      ];
+      // say which versions are newer. Offer only the server's update target,
+      // and only when this server can run it.
+      const isTarget = (v: (typeof versions)[number]) =>
+        v.version === updateTarget && v.compatible !== false;
+      return [versions.filter(isTarget), versions.filter((v) => !isTarget(v))];
     }
     const newer = installedIdx > 0 ? versions.slice(0, installedIdx) : [];
     const rest = versions.slice(installedIdx);
