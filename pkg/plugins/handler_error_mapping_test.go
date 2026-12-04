@@ -189,7 +189,7 @@ func assertErrcodeFields(t *testing.T, err error, status int, code string) {
 
 // Update Version shares install's mapping: a checksum mismatch is a 422 and
 // a download host error is a 502, not the 500 every failure used to be.
-// Mutates global AllowedDownloadHosts and AllowedFetchHosts.
+// Sets the repository transport.
 func TestUpdateVersion_InstallerErrorMapping(t *testing.T) {
 	zipData := pluginZip(t, map[string]string{
 		"manifest.json": fmt.Sprintf(identifierPluginManifest, "upd"),
@@ -197,7 +197,7 @@ func TestUpdateVersion_InstallerErrorMapping(t *testing.T) {
 	})
 	var serverURL string
 	versionURL := map[string]string{}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/manifest.json":
 			manifest := RepositoryManifest{
@@ -215,9 +215,7 @@ func TestUpdateVersion_InstallerErrorMapping(t *testing.T) {
 	}))
 	defer server.Close()
 	serverURL = server.URL
-	origDownload, origFetch := AllowedDownloadHosts, AllowedFetchHosts
-	AllowedDownloadHosts, AllowedFetchHosts = []string{server.URL}, []string{server.URL}
-	defer func() { AllowedDownloadHosts, AllowedFetchHosts = origDownload, origFetch }()
+	trustRepositoryServers(t, nil, server.Certificate())
 
 	tests := []struct {
 		name, path, sha string
@@ -251,9 +249,9 @@ func TestUpdateVersion_InstallerErrorMapping(t *testing.T) {
 // Installing from repositories when no repository answered reports the
 // failed fetch as a 502 instead of claiming the plugin is not listed. A
 // repository that answers without the plugin is still a 404.
-// Mutates global AllowedFetchHosts.
+// Sets the repository transport.
 func TestInstall_RepositoryFetchFailure(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/empty.json" {
 			_ = json.NewEncoder(w).Encode(RepositoryManifest{RepositoryVersion: 1, Scope: "test", Name: "Empty"})
 			return
@@ -261,9 +259,7 @@ func TestInstall_RepositoryFetchFailure(t *testing.T) {
 		http.Error(w, "unavailable", http.StatusServiceUnavailable)
 	}))
 	defer server.Close()
-	origFetch := AllowedFetchHosts
-	AllowedFetchHosts = []string{server.URL}
-	defer func() { AllowedFetchHosts = origFetch }()
+	trustRepositoryServers(t, nil, server.Certificate())
 
 	tests := []struct {
 		name, path string

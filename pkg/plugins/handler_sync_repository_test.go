@@ -18,7 +18,7 @@ import (
 // manual repo sync, CheckForUpdates runs so stale update_available_version
 // values don't linger until the 24h background check.
 //
-// Mutates global AllowedFetchHosts — not safe for t.Parallel().
+// Sets the repository transport, so not safe for t.Parallel().
 func TestSyncRepository_RefreshesUpdateAvailableVersion(t *testing.T) {
 	db := testdb.New(t)
 	service := NewService(db)
@@ -50,21 +50,14 @@ func TestSyncRepository_RefreshesUpdateAvailableVersion(t *testing.T) {
 			ID:   "my-plugin",
 			Name: "My Plugin",
 			Versions: []PluginVersion{
-				{Version: "2.0.0", ManifestVersion: 1},
-				{Version: "1.0.0", ManifestVersion: 1},
-				{Version: "0.1.0", ManifestVersion: 1},
+				{Version: "2.0.0", ManifestVersion: 1, DownloadURL: "/2.0.0.zip"},
+				{Version: "1.0.0", ManifestVersion: 1, DownloadURL: "/1.0.0.zip"},
+				{Version: "0.1.0", ManifestVersion: 1, DownloadURL: "/0.1.0.zip"},
 			},
 		}},
 	}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(manifest)
-	}))
-	defer server.Close()
-
-	origHosts := AllowedFetchHosts
-	AllowedFetchHosts = []string{server.URL}
-	defer func() { AllowedFetchHosts = origHosts }()
+	server := serveIndexWithDownloads(t, manifest)
+	trustRepositoryServers(t, nil, server.Certificate())
 
 	require.NoError(t, service.AddRepository(ctx, &models.PluginRepository{
 		URL:        server.URL + "/manifest.json",
@@ -108,7 +101,7 @@ func TestSyncRepository_RefreshesUpdateAvailableVersion(t *testing.T) {
 // With CheckForUpdatesForRepo it only uses the passed manifest, so the dead
 // repo is never contacted.
 //
-// Mutates global AllowedFetchHosts — not safe for t.Parallel().
+// Sets the repository transport, so not safe for t.Parallel().
 func TestSyncRepository_UsesFetchedManifestForRefresh(t *testing.T) {
 	db := testdb.New(t)
 	service := NewService(db)
@@ -140,16 +133,14 @@ func TestSyncRepository_UsesFetchedManifestForRefresh(t *testing.T) {
 	}
 
 	hits := 0
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		hits++
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(manifest)
 	}))
 	defer server.Close()
 
-	origHosts := AllowedFetchHosts
-	AllowedFetchHosts = []string{server.URL}
-	defer func() { AllowedFetchHosts = origHosts }()
+	trustRepositoryServers(t, nil, server.Certificate())
 
 	require.NoError(t, service.AddRepository(ctx, &models.PluginRepository{
 		URL:        server.URL + "/manifest.json",

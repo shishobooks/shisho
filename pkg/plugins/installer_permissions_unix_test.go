@@ -35,7 +35,7 @@ func stagedPackageDirMode(t *testing.T) os.FileMode {
 	defer func() { AllowedDownloadHosts = origHosts }()
 
 	inst := NewInstaller(t.TempDir())
-	pkg, err := inst.stagePackage(context.Background(), "shisho", "test-plugin", server.URL+"/test-plugin.zip", sha256Hex(zipData))
+	pkg, err := inst.stagePackage(context.Background(), "shisho", "test-plugin", packageSource{downloadURL: server.URL + "/test-plugin.zip", sha256: sha256Hex(zipData)})
 	require.NoError(t, err)
 	defer pkg.remove()
 

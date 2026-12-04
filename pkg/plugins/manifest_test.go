@@ -384,3 +384,23 @@ func TestParseManifest_InputConverterNoTargetType(t *testing.T) {
 		})
 	}
 }
+
+// "*" in httpAccess.domains loads alone and beside named entries.
+func TestParseManifest_HTTPAccessAnyHost(t *testing.T) {
+	t.Parallel()
+	for _, domains := range [][]string{{"*"}, {"*", "forge.example.lan", "*.example.com"}} {
+		data, err := json.Marshal(map[string]interface{}{
+			"manifestVersion": 1,
+			"id":              "any-host",
+			"name":            "Any Host",
+			"version":         "1.0.0",
+			"capabilities": map[string]interface{}{
+				"httpAccess": map[string]interface{}{"domains": domains},
+			},
+		})
+		require.NoError(t, err)
+		m, err := ParseManifest(data)
+		require.NoError(t, err, "domains %v", domains)
+		assert.Equal(t, domains, m.Capabilities.HTTPAccess.Domains)
+	}
+}

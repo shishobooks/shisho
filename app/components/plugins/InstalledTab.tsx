@@ -25,12 +25,7 @@ import {
   resolveInstalledPluginCapabilities,
 } from "./pluginCapabilities";
 import { PluginRow } from "./PluginRow";
-
-// Long enough to read a few skip reasons before the toast closes.
-const SKIPPED_TOAST_MS = 15_000;
-// The toast lists this many skipped directories, so it fits on a phone
-// without a scroll area, which would fight the toast's swipe to dismiss.
-const SKIPPED_TOAST_LIMIT = 5;
+import { toastSkippedList } from "./skippedToast";
 
 export const InstalledTab = () => {
   const canWrite = useCan("config:write");
@@ -57,26 +52,12 @@ export const InstalledTab = () => {
           );
         }
         if (skipped.length > 0) {
-          toast.warning(
+          toastSkippedList(
             `Couldn't add ${formatCount(skipped.length, "local plugin")}.`,
-            {
-              description: (
-                <ul className="mt-1 space-y-1 break-words">
-                  {skipped.slice(0, SKIPPED_TOAST_LIMIT).map((s) => (
-                    <li key={s.directory}>
-                      {s.directory}: {s.reason}
-                    </li>
-                  ))}
-                  {skipped.length > SKIPPED_TOAST_LIMIT && (
-                    <li>
-                      And {skipped.length - SKIPPED_TOAST_LIMIT} more, listed in
-                      the server log.
-                    </li>
-                  )}
-                </ul>
-              ),
-              duration: SKIPPED_TOAST_MS,
-            },
+            skipped.map((s) => ({
+              key: s.directory,
+              text: `${s.directory}: ${s.reason}`,
+            })),
           );
         }
         if (discovered.length === 0 && skipped.length === 0) {

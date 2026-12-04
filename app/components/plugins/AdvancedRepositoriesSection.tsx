@@ -17,6 +17,9 @@ import {
 } from "@/hooks/queries/plugins";
 import { useCan } from "@/hooks/useCan";
 import { toastRequestError } from "@/libraries/api";
+import { formatCount } from "@/utils/format";
+
+import { toastSkippedList } from "./skippedToast";
 
 export const AdvancedRepositoriesSection = () => {
   const canWrite = useCan("config:write");
@@ -36,6 +39,33 @@ export const AdvancedRepositoriesSection = () => {
       <QueryError fallback="Failed to load repositories" query={reposQuery} />
     );
   }
+
+  const handleSync = (scope: string) => {
+    syncRepository.mutate(
+      { scope },
+      {
+        onError: (err) => toastRequestError(err, "Failed to sync repository"),
+        onSuccess: (res) => {
+          const name = res.name ?? res.scope;
+          const skipped = res.skipped_versions ?? [];
+          if (skipped.length > 0) {
+            toastSkippedList(
+              `Synced ${name}, but skipped ${formatCount(skipped.length, "version")} it can't install.`,
+              skipped.map((s, i) => ({
+                key: `${i}-${s.plugin_id}-${s.version}`,
+                text: `${s.plugin_id} ${s.version}: ${s.reason}`,
+              })),
+            );
+          }
+          if (res.update_refresh_error) {
+            toast.warning(
+              `Synced ${name}, but update indicators may be stale: ${res.update_refresh_error}`,
+            );
+          }
+        },
+      },
+    );
+  };
 
   const handleAdd = (e: React.FormEvent) => {
     e.preventDefault();
@@ -104,25 +134,7 @@ export const AdvancedRepositoriesSection = () => {
                     <Button
                       aria-label="Sync repository"
                       disabled={syncRepository.isPending}
-                      onClick={() =>
-                        syncRepository.mutate(
-                          { scope: repo.scope },
-                          {
-                            onError: (err) =>
-                              toastRequestError(
-                                err,
-                                "Failed to sync repository",
-                              ),
-                            onSuccess: (res) => {
-                              if (res.update_refresh_error) {
-                                toast.warning(
-                                  `Synced ${res.name ?? res.scope}, but update indicators may be stale: ${res.update_refresh_error}`,
-                                );
-                              }
-                            },
-                          },
-                        )
-                      }
+                      onClick={() => handleSync(repo.scope)}
                       size="sm"
                       variant="outline"
                     >
@@ -161,41 +173,48 @@ export const AdvancedRepositoriesSection = () => {
 
       {canWrite && (
         <form
-          className="mt-6 flex flex-col gap-3 rounded-md border border-border p-4 sm:flex-row sm:items-end"
+          className="mt-6 space-y-2 rounded-md border border-border p-4"
           onSubmit={handleAdd}
         >
-          <div className="min-w-0 flex-1 space-y-1">
-            <Label className="text-xs" htmlFor="repo-url">
-              Repository URL
-            </Label>
-            <Input
-              id="repo-url"
-              onChange={(e) => setNewUrl(e.target.value)}
-              placeholder="https://example.com/plugins/index.json"
-              value={newUrl}
-            />
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+            <div className="min-w-0 flex-1 space-y-1">
+              <Label className="text-xs" htmlFor="repo-url">
+                Repository URL
+              </Label>
+              <Input
+                aria-describedby="repo-url-help"
+                id="repo-url"
+                onChange={(e) => setNewUrl(e.target.value)}
+                placeholder="https://example.com/plugins/index.json"
+                value={newUrl}
+              />
+            </div>
+            <div className="space-y-1 sm:w-40">
+              <Label className="text-xs" htmlFor="repo-scope">
+                Scope
+              </Label>
+              <Input
+                id="repo-scope"
+                onChange={(e) => setNewScope(e.target.value)}
+                placeholder="my-scope"
+                value={newScope}
+              />
+            </div>
+            <Button
+              disabled={
+                addRepository.isPending || !newUrl.trim() || !newScope.trim()
+              }
+              size="sm"
+              type="submit"
+            >
+              <Plus aria-hidden="true" className="mr-1 h-4 w-4" />
+              Add
+            </Button>
           </div>
-          <div className="space-y-1 sm:w-40">
-            <Label className="text-xs" htmlFor="repo-scope">
-              Scope
-            </Label>
-            <Input
-              id="repo-scope"
-              onChange={(e) => setNewScope(e.target.value)}
-              placeholder="my-scope"
-              value={newScope}
-            />
-          </div>
-          <Button
-            disabled={
-              addRepository.isPending || !newUrl.trim() || !newScope.trim()
-            }
-            size="sm"
-            type="submit"
-          >
-            <Plus aria-hidden="true" className="mr-1 h-4 w-4" />
-            Add
-          </Button>
+          <p className="text-xs text-muted-foreground" id="repo-url-help">
+            Any https:// URL. The plugin downloads it lists must be on the same
+            host.
+          </p>
         </form>
       )}
 

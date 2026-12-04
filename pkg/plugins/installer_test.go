@@ -75,7 +75,7 @@ func TestInstaller_StagePackage_Success(t *testing.T) {
 	pluginDir := t.TempDir()
 	inst := NewInstaller(pluginDir)
 
-	pkg, err := inst.stagePackage(context.Background(), "shisho", "test-plugin", server.URL+"/test-plugin.zip", checksum)
+	pkg, err := inst.stagePackage(context.Background(), "shisho", "test-plugin", packageSource{downloadURL: server.URL + "/test-plugin.zip", sha256: checksum})
 	require.NoError(t, err)
 	assert.Equal(t, "test-plugin", pkg.manifest.ID)
 	assert.Equal(t, "Test Plugin", pkg.manifest.Name)
@@ -115,7 +115,7 @@ func TestInstaller_StagePackage_BadChecksum(t *testing.T) {
 	pluginDir := t.TempDir()
 	inst := NewInstaller(pluginDir)
 
-	_, err := inst.stagePackage(context.Background(), "shisho", "test-plugin", server.URL+"/test-plugin.zip", "wrong-checksum")
+	_, err := inst.stagePackage(context.Background(), "shisho", "test-plugin", packageSource{downloadURL: server.URL + "/test-plugin.zip", sha256: "wrong-checksum"})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "SHA256 mismatch")
 
@@ -133,7 +133,7 @@ func TestInstaller_StagePackage_InvalidURL(t *testing.T) {
 	pluginDir := t.TempDir()
 	inst := NewInstaller(pluginDir)
 
-	_, err := inst.stagePackage(context.Background(), "shisho", "test-plugin", "https://evil.com/plugin.zip", "abc123")
+	_, err := inst.stagePackage(context.Background(), "shisho", "test-plugin", packageSource{downloadURL: "https://evil.com/plugin.zip", sha256: "abc123"})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "invalid download URL")
 }

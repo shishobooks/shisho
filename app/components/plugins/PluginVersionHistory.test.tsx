@@ -3,7 +3,12 @@ import { render, screen } from "@testing-library/react";
 import React from "react";
 import { describe, expect, it } from "vitest";
 
-import type { AvailablePlugin, PluginVersion } from "@/hooks/queries/plugins";
+import {
+  PluginStatusActive,
+  type AvailablePlugin,
+  type PluginVersion,
+} from "@/hooks/queries/plugins";
+import type { Plugin } from "@/types/generated/models";
 
 import { PluginVersionHistory } from "./PluginVersionHistory";
 
@@ -78,5 +83,56 @@ describe("PluginVersionHistory", () => {
     const available = makeAvailable([makeVersion("1.0.0")]);
     renderWithClient(<PluginVersionHistory available={available} />);
     expect(screen.queryByRole("link", { name: /view release/i })).toBeNull();
+  });
+
+  describe("when the installed version isn't in the index", () => {
+    const installed: Plugin = {
+      auto_update: true,
+      id: "p",
+      installed_at: "2026-01-01T00:00:00Z",
+      name: "Plugin",
+      scope: "shisho",
+      status: PluginStatusActive,
+      version: "2.0.0",
+    };
+
+    it("doesn't offer an older version as an update", () => {
+      const available = makeAvailable([makeVersion("1.0.0")]);
+      renderWithClient(
+        <PluginVersionHistory available={available} installed={installed} />,
+      );
+      expect(screen.getByText("v1.0.0")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Update now" })).toBeNull();
+    });
+
+    it("offers the server's update target", () => {
+      const available = makeAvailable([
+        makeVersion("3.0.0"),
+        makeVersion("1.0.0"),
+      ]);
+      renderWithClient(
+        <PluginVersionHistory
+          available={available}
+          installed={{ ...installed, update_available_version: "3.0.0" }}
+        />,
+      );
+      expect(
+        screen.getAllByRole("button", { name: "Update now" }),
+      ).toHaveLength(1);
+    });
+
+    it("doesn't offer an update target this server can't run", () => {
+      const available = makeAvailable([
+        makeVersion("3.0.0", { compatible: false }),
+        makeVersion("1.0.0"),
+      ]);
+      renderWithClient(
+        <PluginVersionHistory
+          available={available}
+          installed={{ ...installed, update_available_version: "3.0.0" }}
+        />,
+      );
+      expect(screen.queryByRole("button", { name: "Update now" })).toBeNull();
+    });
   });
 });

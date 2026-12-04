@@ -1,3 +1,4 @@
+import { domainLabel } from "@/components/plugins/capabilityRows";
 import type { PluginCapabilities } from "@/hooks/queries/plugins";
 import { formatCount } from "@/utils/format";
 
@@ -5,7 +6,14 @@ import { formatCount } from "@/utils/format";
 const NAMED_SITES = 2;
 
 const sites = (domains: string[]): string => {
-  const names = [...new Set(domains.map((d) => d.replace(/^\*\./, "")))];
+  // "Any website" leads, so the count of the rest never hides it.
+  const ordered = [
+    ...domains.filter((d) => d === "*"),
+    ...domains.filter((d) => d !== "*"),
+  ];
+  const names = [
+    ...new Set(ordered.map((d) => domainLabel(d.replace(/^\*\./, "")))),
+  ];
   if (names.length === 1) return names[0];
   if (names.length === 2) return `${names[0]} and ${names[1]}`;
   const named = names.slice(0, NAMED_SITES).join(", ");

@@ -80,7 +80,12 @@ export interface IdentifierTypeCap {
 /** HTTP access capability declaration. */
 export interface HTTPAccessCap {
   description?: string;
-  /** Allowed domains for HTTP requests. */
+  /**
+   * Allowed domains for HTTP requests: exact hosts ("api.example.com"),
+   * wildcards ("*.example.com"), or "*" for any host at a public address.
+   * A host that only "*" matches can't reach the server's own network;
+   * name such a host to reach it. "*" needs Shisho 0.13.0 or later.
+   */
   domains: string[];
 }
 

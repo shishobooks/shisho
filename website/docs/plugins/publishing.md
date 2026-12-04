@@ -1,6 +1,6 @@
 # Publishing Plugins
 
-Shisho discovers third-party plugins through a publisher-maintained `repository.json`. Publishing consists of building a release ZIP, hosting it on GitHub, calculating its checksum, and updating your repository index. Shisho does not provide an automated third-party submission or publishing service.
+Shisho discovers third-party plugins through a publisher-maintained `repository.json`. Publishing consists of building a release ZIP, hosting it on GitHub or another forge, calculating its checksum, and updating your repository index. Shisho does not provide an automated third-party submission or publishing service.
 
 Before publishing, complete the real-runtime checks in [Testing Plugins](./testing.md).
 
@@ -25,21 +25,15 @@ The artifact needs a valid [manifest](./manifest-hooks-reference.md#manifest-fie
 Shisho rejects a package whose manifest `id` differs from the repository entry, but it does not check the manifest `version` against the entry. Verify it yourself: a mismatch installs the plugin with inconsistent version data.
 :::
 
-## Host the ZIP on GitHub
+## Host the ZIP
 
-Each `downloadUrl` must begin with:
-
-```text
-https://github.com/
-```
-
-A GitHub Release asset is the usual choice:
+Each `downloadUrl` must be an `https://` URL on the same host as your repository index (see [Host the Repository Index](#host-the-repository-index)). A release asset on the forge that hosts the index is the usual choice. For an index on GitHub, that is a GitHub Release:
 
 ```text
 https://github.com/example/shisho-example-metadata/releases/download/v1.2.0/example-metadata-1.2.0.zip
 ```
 
-Other download hosts and GitHub API URLs are rejected. Make the asset stable: replacing bytes at the same URL without changing the version and checksum can leave repository users with inconsistent release information.
+Shisho skips a version whose ZIP is on any other host: it doesn't appear in Discover or as an update and can't be installed, and syncing the repository names it. Make the asset stable: replacing bytes at the same URL without changing the version and checksum can leave repository users with inconsistent release information.
 
 ## Calculate SHA256
 
@@ -131,7 +125,7 @@ Changing the scope after users install plugins changes their identity and breaks
 | `overview` | No | Short one-line summary. Use this for quick scanning. |
 | `description` | No | Longer description displayed on plugin pages. |
 | `homepage` | No | Stable plugin landing page or source repository. It is independent of version release links. |
-| `imageUrl` | No | Plugin artwork URL. A GitHub-hosted URL is recommended so installation can retain the icon. |
+| `imageUrl` | No | Plugin artwork URL. Installation keeps the icon only when it follows the same host rule as `downloadUrl`. |
 | `versions` | Yes | Version entries ordered newest first. |
 
 For a multi-plugin repository, point `homepage` at the individual plugin's directory or site rather than only the index repository root.
@@ -145,7 +139,7 @@ For a multi-plugin repository, point `homepage` at the individual plugin's direc
 | `manifestVersion` | Yes | Manifest format used by the artifact. Currently `1`. Unsupported manifest versions are not shown. |
 | `releaseDate` | No | RFC3339 timestamp or `YYYY-MM-DD`. A version with any other non-empty format is skipped. |
 | `changelog` | No | Release notes shown in version history. |
-| `downloadUrl` | Yes | ZIP URL beginning with `https://github.com/`. |
+| `downloadUrl` | Yes | `https://` ZIP URL on the same host as the repository index. An index on `raw.githubusercontent.com` may also use `github.com`. The URL may redirect elsewhere, as release downloads often do. |
 | `releaseUrl` | No | Explicit HTTPS page for this release, used by **View release**. It is not inferred from `homepage`. |
 | `sha256` | Yes | SHA256 digest of the exact ZIP. |
 | `capabilities` | Strongly recommended | Capabilities and permissions for this specific version, shown before installation. |
@@ -162,19 +156,19 @@ Keep the whole `capabilities` object identical in the index and the artifact man
 
 ## Host the Repository Index
 
-Shisho accepts repository URLs only when they begin with:
-
-```text
-https://raw.githubusercontent.com/
-```
-
-For example:
+Host `repository.json` at any `https://` URL that serves the raw file without authentication, and publish the ZIPs on the same host, such as release assets in the same forge. On GitHub, the index's raw URL is on `raw.githubusercontent.com` and release downloads are on `github.com`, which Shisho accepts as a pair:
 
 ```text
 https://raw.githubusercontent.com/example/shisho-plugins/main/repository.json
 ```
 
-Any other URL is rejected, even one that serves the same JSON.
+Other forges, such as GitLab, Codeberg, or a self-hosted Forgejo or Gitea, serve raw files and release downloads from one host, so use the raw file URL from that forge:
+
+```text
+https://forge.example.com/example/shisho-plugins/raw/branch/main/repository.json
+```
+
+A forge reachable only on the Shisho server's own network works too, as long as the repository is public on it. Plain `http://` is rejected for both the index and the ZIPs.
 
 After committing the index, test the exact raw URL without authentication. In Shisho, add that URL and the matching scope under **Administration > Plugins > Advanced plugin settings > Repositories**. **Discover** fetches the live index. **Sync** records fetch status and refreshes installed-plugin update indicators.
 
@@ -195,9 +189,9 @@ After committing the index, test the exact raw URL without authentication. In Sh
 - [ ] Verify each declared hook and enricher field.
 - [ ] Review logs to ensure secrets and book content are not exposed.
 
-### GitHub Release
+### Release
 
-- [ ] Upload the ZIP to a GitHub URL beginning with `https://github.com/`.
+- [ ] Upload the ZIP to an `https://` URL on the index's host, such as a release on the same forge (`github.com` for an index on `raw.githubusercontent.com`).
 - [ ] Calculate SHA256 after creating the final ZIP.
 - [ ] Publish a stable release page and use it as `releaseUrl` when available.
 
@@ -206,6 +200,6 @@ After committing the index, test the exact raw URL without authentication. In Sh
 - [ ] Add the version at the start of the newest-first `versions` array.
 - [ ] Copy version, compatibility, capabilities, and permissions from the artifact manifest.
 - [ ] Add release date and changelog.
-- [ ] Verify the raw index URL begins with `https://raw.githubusercontent.com/`.
+- [ ] Verify the raw index URL is `https://` and loads without signing in.
 - [ ] Add the repository to a test Shisho server with the matching scope.
 - [ ] Review Discover, the install capability dialog, installation, version history, and update detection.
