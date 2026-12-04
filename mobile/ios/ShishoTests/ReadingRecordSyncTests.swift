@@ -720,6 +720,73 @@ final class ReadingRecordSyncTests: XCTestCase {
         XCTAssertEqual(try calendarSeconds(), [1: 20])
     }
 
+    // MARK: - Which pass a deleted pass's sessions are, by the server's rule
+
+    /// Listening in Book 1 today, not sent yet.
+    private func sitting(at start: Date) throws {
+        try store.saveSitting(nil, recording: FinishedSession(sittingID: "sit-1", fileID: 10, startedAt: start,
+                                                              endedAt: start.addingTimeInterval(20), startPercentage: 0,
+                                                              endPercentage: 0.1, duration: 20))
+    }
+
+    func testDeletingAMarkAsReadWithNoBeginDayLeavesThatDaysListeningOut() throws {
+        try saveEmptyStats()
+        // Marked read on the web, with nothing underway.
+        try bring(readThrough(11, begin: nil, end: today, outcome: "finished"))
+        try sitting(at: now)
+        XCTAssertEqual(try stats().totals.listeningSeconds, 20)
+
+        try store.record(.deleteReadThrough(id: 11), at: now.addingTimeInterval(30))
+        XCTAssertEqual(try stats().totals.listeningSeconds, 0, "the server puts the session in it, and deletes it with it")
+        XCTAssertEqual(try calendarSeconds(), [:])
+    }
+
+    func testDeletingAnOlderPassLeavesANewerSameDayPasssListening() throws {
+        try saveEmptyStats()
+        try bring(readThrough(11, begin: today, end: today, outcome: "finished") + "," + readThrough(12, begin: today, outcome: "underway"))
+        try sitting(at: now)
+
+        try store.record(.deleteReadThrough(id: 11), at: now.addingTimeInterval(30))
+        XCTAssertEqual(try stats().totals.listeningSeconds, 20, "the server puts the session in the newer pass")
+        XCTAssertEqual(try calendarSeconds(), [1: 20])
+    }
+
+    func testDeletingThePassBeforeReadingAgainHereLeavesTheNewPasssListening() throws {
+        try saveEmptyStats()
+        try bring(readThrough(11, begin: today, end: today, outcome: "finished"))
+        try store.record(.start(book: 1), at: now.addingTimeInterval(10))
+        try sitting(at: now.addingTimeInterval(20))
+
+        try store.record(.deleteReadThrough(id: 11), at: now.addingTimeInterval(60))
+        XCTAssertEqual(try stats().totals.listeningSeconds, 20)
+        XCTAssertEqual(try calendarSeconds(), [1: 20])
+    }
+
+    func testDeletingAnOfflineListenBeforeReadingAgainLeavesTheNewPasssListening() throws {
+        try saveEmptyStats()
+        try listen()
+        let first = try XCTUnwrap(history().first)
+        try store.record(.start(book: 1), at: now.addingTimeInterval(40))
+        try sitting(at: now.addingTimeInterval(50))
+
+        try store.record(.deleteReadThrough(id: first.id), at: now.addingTimeInterval(100))
+        XCTAssertEqual(try history().map(\.outcome), ["underway"])
+        XCTAssertEqual(try stats().totals.listeningSeconds, 20)
+        XCTAssertEqual(try calendarSeconds(), [1: 20])
+    }
+
+    func testADeletedPassTakesTheListeningOnItsDayInTheUsersTimeZone() throws {
+        // 08:00 UTC is the evening before in Honolulu, the day the server
+        // gives the session.
+        try saveEmptyStats(zone: "Pacific/Honolulu")
+        try bring(readThrough(11, begin: nil, end: "2027-01-14", outcome: "finished"))
+        try sitting(at: now)
+
+        try store.record(.deleteReadThrough(id: 11), at: now.addingTimeInterval(30))
+        XCTAssertEqual(try stats().totals.listeningSeconds, 0)
+        XCTAssertEqual(try calendarSeconds(), [:])
+    }
+
     func testOneSyncSendsTheDeleteOnceTheFeedBringsItsID() async throws {
         try listen()
         try store.record(.deleteReadThrough(id: XCTUnwrap(history().first).id), at: now.addingTimeInterval(30))

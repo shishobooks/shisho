@@ -108,7 +108,8 @@ object UnsyncedReading {
  * yet: those waiting in the journal, and those the server took in that some
  * copy may not count. A Read-through deleted here takes its sessions with it,
  * as the server's delete does, until the copies count the delete
- * ([PendingDelete.Pass]).
+ * ([PendingDelete.deletes]). A session's day is the one the Calendar places
+ * it on, in the user's time zone.
  */
 internal fun sessionSnapshots(db: Db): List<SessionSnapshot> {
     val snapshots = db.query(
@@ -118,18 +119,17 @@ internal fun sessionSnapshots(db: Db): List<SessionSnapshot> {
         """,
     ) { row -> sessionPayload(row.string("payload"))?.let { SessionSnapshot(row.string("event_id"), it, row.doubleOrNull("accepted_at")) } }
         .filterNotNull()
-    val deleted = db.query("SELECT book_id, begin_day, end_day, deleted_at FROM pending_read_through_deletes") {
-        PendingDelete.Pass(it.long("book_id"), it.stringOrNull("begin_day"), it.stringOrNull("end_day"), it.double("deleted_at"))
-    }
-    if (deleted.isEmpty() || snapshots.isEmpty()) return snapshots
+    if (snapshots.isEmpty()) return snapshots
+    val zone = calendarZone(db)
+    val passes = deletedPasses(db, zone)
+    if (passes.isEmpty()) return snapshots
     val files = snapshots.map { it.payload.fileId }.toSet()
     val books = db.query("SELECT id, book_id FROM book_files WHERE id IN (${idList(files)})") { it.long("id") to it.long("book_id") }.toMap()
     return snapshots.filter { snapshot ->
         val book = books[snapshot.payload.fileId]
         val started = timestamp(snapshot.payload.startedAt)
         if (book == null || started == null) return@filter true
-        val day = day(started)
-        deleted.none { it.holds(book, started, day) }
+        !PendingDelete.deletes(passes, book, started, day(started, zone))
     }
 }
 

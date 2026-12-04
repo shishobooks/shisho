@@ -108,7 +108,8 @@ extension CatalogStore {
     /// count yet: those waiting in the journal, and those the server took in
     /// that some copy may not count. A Read-through deleted here takes its
     /// sessions with it, as the server's delete does, until the copies count
-    /// the delete (PendingDelete.Pass).
+    /// the delete (PendingDelete.deletes). A session's day is the one the
+    /// Calendar places it on, in the user's time zone.
     static func sessionSnapshots(_ db: Database) throws -> [SessionSnapshot] {
         let decoder = makeShishoDecoder()
         let snapshots = try Row.fetchAll(db, sql: """
@@ -118,10 +119,10 @@ extension CatalogStore {
             guard let payload = try? decoder.decode(Shishoapp.JournalSessionPayload.self, from: row["payload"] as Data) else { return nil }
             return SessionSnapshot(eventID: row["event_id"], payload: payload, acceptedAt: row["accepted_at"])
         }
-        let deleted = try Row.fetchAll(db, sql: "SELECT book_id, begin_day, end_day, deleted_at FROM pending_read_through_deletes").map {
-            PendingDelete.Pass(bookID: $0["book_id"], beginDay: $0["begin_day"], endDay: $0["end_day"], deletedAt: $0["deleted_at"])
-        }
-        guard !deleted.isEmpty, !snapshots.isEmpty else { return snapshots }
+        guard !snapshots.isEmpty else { return snapshots }
+        let zone = try calendarZone(db)
+        let passes = try deletedPasses(db, zone: zone)
+        guard !passes.isEmpty else { return snapshots }
         let files = Set(snapshots.map(\.payload.fileId))
         var books: [Int: Int] = [:]
         for row in try Row.fetchAll(db, sql: "SELECT id, book_id FROM book_files WHERE id IN (\(files.map(String.init).joined(separator: ",")))") {
@@ -129,8 +130,8 @@ extension CatalogStore {
         }
         return snapshots.filter { snapshot in
             guard let book = books[snapshot.payload.fileId], let started = timestamp(snapshot.payload.startedAt) else { return true }
-            let day = CatalogStore.day(Date(timeIntervalSince1970: started))
-            return !deleted.contains { $0.holds(book: book, startedAt: started, day: day) }
+            let day = CatalogStore.day(Date(timeIntervalSince1970: started), in: zone)
+            return !PendingDelete.deletes(passes, book: book, startedAt: started, day: day)
         }
     }
 

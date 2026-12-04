@@ -618,6 +618,79 @@ class ReadingRecordSyncTest {
         assertEquals(mapOf(1L to 20.0), calendarSeconds())
     }
 
+    // Which pass a deleted pass's sessions are, by the server's rule
+
+    /** Listening in Book 1 today, not sent yet. */
+    private suspend fun sitting(start: Double) = store.saveSitting(null, FinishedSession("sit-1", 10, start, start + 20, 0.0, 0.1, 20))
+
+    @Test
+    fun deletingAMarkAsReadWithNoBeginDayLeavesThatDaysListeningOut() = runTest {
+        setUp()
+        saveEmptyStats()
+        // Marked read on the web, with nothing underway.
+        bring(listOf(readThrough(11, null, today, "finished")))
+        sitting(now)
+        assertEquals(20, stats().totals.listeningSeconds)
+
+        store.record(ReadingChange.DeleteReadThrough(11), now + 30)
+        assertEquals(0, stats().totals.listeningSeconds, "the server puts the session in it, and deletes it with it")
+        assertEquals(emptyMap(), calendarSeconds())
+    }
+
+    @Test
+    fun deletingAnOlderPassLeavesANewerSameDayPasssListening() = runTest {
+        setUp()
+        saveEmptyStats()
+        bring(listOf(readThrough(11, today, today, "finished"), readThrough(12, today, outcome = "underway")))
+        sitting(now)
+
+        store.record(ReadingChange.DeleteReadThrough(11), now + 30)
+        assertEquals(20, stats().totals.listeningSeconds, "the server puts the session in the newer pass")
+        assertEquals(mapOf(1L to 20.0), calendarSeconds())
+    }
+
+    @Test
+    fun deletingThePassBeforeReadingAgainHereLeavesTheNewPasssListening() = runTest {
+        setUp()
+        saveEmptyStats()
+        bring(listOf(readThrough(11, today, today, "finished")))
+        store.record(ReadingChange.Start(1), now + 10)
+        sitting(now + 20)
+
+        store.record(ReadingChange.DeleteReadThrough(11), now + 60)
+        assertEquals(20, stats().totals.listeningSeconds)
+        assertEquals(mapOf(1L to 20.0), calendarSeconds())
+    }
+
+    @Test
+    fun deletingAnOfflineListenBeforeReadingAgainLeavesTheNewPasssListening() = runTest {
+        setUp()
+        saveEmptyStats()
+        listen()
+        val first = history().first()
+        store.record(ReadingChange.Start(1), now + 40)
+        sitting(now + 50)
+
+        store.record(ReadingChange.DeleteReadThrough(first.id), now + 100)
+        assertEquals(listOf("underway"), history().map { it.outcome })
+        assertEquals(20, stats().totals.listeningSeconds)
+        assertEquals(mapOf(1L to 20.0), calendarSeconds())
+    }
+
+    @Test
+    fun aDeletedPassTakesTheListeningOnItsDayInTheUsersTimeZone() = runTest {
+        setUp()
+        // 08:00 UTC is the evening before in Honolulu, the day the server
+        // gives the session.
+        saveEmptyStats("Pacific/Honolulu")
+        bring(listOf(readThrough(11, null, "2027-01-14", "finished")))
+        sitting(now)
+
+        store.record(ReadingChange.DeleteReadThrough(11), now + 30)
+        assertEquals(0, stats().totals.listeningSeconds)
+        assertEquals(emptyMap(), calendarSeconds())
+    }
+
     // Events taken in after a later one replaced their row
 
     @Test

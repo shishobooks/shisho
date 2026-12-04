@@ -963,6 +963,48 @@ internal fun keepDeletedPass(db: Db, id: Long, seq: Long, at: Double) {
     )
 }
 
+/**
+ * The passes deleted here whose sessions the server deletes with them, until
+ * Reading Stats count the delete, with every other Read-through of their
+ * Books shown here, synced or made here ([PendingDelete.deletes]). Each is
+ * dated in zone, the user's: the day the server gives a moment a change not
+ * yet confirmed began or ended one, which can differ from the phone's.
+ */
+internal fun deletedPasses(db: Db, zone: ZoneId): List<PendingDelete.Pass> {
+    fun days(beginDay: String?, endDay: String?, beganAt: Double?, endedAt: Double?): Pair<String?, String?> {
+        val begin = beganAt?.let { day(it, zone) } ?: beginDay
+        val end = endedAt?.let { day(it, zone) } ?: endDay
+        // A pass ends no earlier than it began, as the server dates it.
+        return begin to if (begin != null && end != null && end < begin) begin else end
+    }
+    val deleted = db.query(
+        "SELECT seq, book_id, begin_day, end_day, began_at, ended_at, deleted_at, read_through_id FROM pending_read_through_deletes",
+    ) {
+        val beganAt = it.doubleOrNull("began_at")
+        val endedAt = it.doubleOrNull("ended_at")
+        val (begin, end) = days(it.stringOrNull("begin_day"), it.stringOrNull("end_day"), beganAt, endedAt)
+        // Waiting for its id, it was made here; the delete's seq stands in.
+        // With no end day, it was underway when deleted.
+        PendingDelete.Pass(
+            it.longOrNull("read_through_id") ?: -it.long("seq"), it.long("book_id"), begin, end, underway = end == null,
+            madeAt = beganAt ?: endedAt, deletedAt = it.double("deleted_at"),
+        )
+    }
+    if (deleted.isEmpty()) return deleted
+    val others = db.query(
+        """
+        SELECT id, book_id, begin_day, end_day, began_at, ended_at, outcome FROM read_throughs
+        WHERE book_id IN (${idList(deleted.map { it.bookId }.toSet())}) AND id NOT IN (${idList(deleted.map { it.id }.toSet())})
+        """,
+    ) {
+        val beganAt = it.doubleOrNull("began_at")
+        val endedAt = it.doubleOrNull("ended_at")
+        val (begin, end) = days(it.stringOrNull("begin_day"), it.stringOrNull("end_day"), beganAt, endedAt)
+        PendingDelete.Pass(it.long("id"), it.long("book_id"), begin, end, it.string("outcome") == "underway", beganAt ?: endedAt)
+    }
+    return deleted + others
+}
+
 /** A row of pending_read_through_deletes as the delete waiting for its id. */
 private fun waitingDelete(row: Row) = PendingDelete.Waiting(
     row.long("book_id"), row.stringOrNull("begin_day"), row.stringOrNull("end_day"), row.doubleOrNull("began_at"),
@@ -1060,17 +1102,44 @@ object PendingDelete {
             if (day == null || days == null) day == null && days == null else day in days
     }
 
-    /** A Read-through deleted here, whose sessions the server deletes with it. */
-    data class Pass(val bookId: Long, val beginDay: String?, val endDay: String?, val deletedAt: Double) {
+    /**
+     * One of the Read-throughs of a Book with a pass deleted here, as the
+     * server places Reading Sessions in them (readThroughAt in pkg/reading): its
+     * days, and whether it's underway, which leaves it open after its begin
+     * day. madeAt is when a change not yet confirmed made it, for one made
+     * here, and deletedAt when it was deleted here, for one whose sessions
+     * the server deletes with it.
+     */
+    data class Pass(
+        val id: Long,
+        val bookId: Long,
+        val beginDay: String?,
+        val endDay: String?,
+        val underway: Boolean,
+        val madeAt: Double? = null,
+        val deletedAt: Double? = null,
+    ) {
         /**
-         * Whether a session of book that started at startedAt, on the
-         * device's day, is the pass's, as the server places sessions: in a
-         * Read-through from the day it began to the day it ended, and before
-         * it was deleted. One with no begin day takes none.
+         * Whether it was underway on day: from its begin day, or from before
+         * anything was recorded without one, to its end day, or on with none
+         * while underway. One that ended with no end day covers no day.
          */
-        fun holds(book: Long, startedAt: Double, day: String): Boolean {
-            if (book != bookId || beginDay == null || startedAt >= deletedAt || day < beginDay) return false
-            return endDay == null || day <= endDay
-        }
+        fun covers(day: String): Boolean = (beginDay == null || beginDay <= day) && (underway || endDay != null && endDay >= day)
+    }
+
+    /**
+     * Whether a session of book that started at startedAt, on day in the
+     * user's time zone, is in a pass deleted here, so the server deletes it
+     * with the pass: as the server places sessions, in the newest of the
+     * Book's passes that covers its day, and the deleted pass only when it
+     * was deleted after the session started. Passes made here are newer than
+     * those the feed brought, which the server numbers in the order it made
+     * them, and are in the order they were made.
+     */
+    fun deletes(passes: List<Pass>, book: Long, startedAt: Double, day: String): Boolean {
+        val newest = passes
+            .filter { it.bookId == book && (it.deletedAt == null || startedAt < it.deletedAt) && it.covers(day) }
+            .maxWithOrNull(compareBy<Pass>({ it.id < 0 }, { if (it.id < 0) it.madeAt ?: 0.0 else it.id.toDouble() }))
+        return newest?.deletedAt != null
     }
 }
