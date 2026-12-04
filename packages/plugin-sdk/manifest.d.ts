@@ -5,8 +5,17 @@ export interface InputConverterCap {
   sourceTypes: string[];
   /** MIME types this converter accepts. */
   mimeTypes?: string[];
-  /** Target file type to convert to (e.g., "epub"). */
-  targetType: string;
+  /**
+   * Target file type to convert to (e.g., "epub"). Declare exactly one of
+   * `targetType` and `targetTypes`.
+   */
+  targetType?: string;
+  /**
+   * File types the converter can produce (e.g., ["epub", "pdf"]). An output
+   * with another extension is not imported. Declare exactly one of
+   * `targetType` and `targetTypes`. Needs Shisho 0.13.0 or later.
+   */
+  targetTypes?: string[];
 }
 
 /** File parser capability declaration. */

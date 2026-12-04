@@ -129,6 +129,8 @@ export {
   type PluginSearchPayload,
   type PluginSearchResponse,
   type PluginSearchSkipped,
+  type ScanLocalPluginsResponse,
+  type ScanSkippedPlugin,
   type SetFieldSettingsPayload as SetPluginFieldSettingsPayload,
   type SetLibraryOrderPayload as SetLibraryPluginOrderPayload,
   type SetOrderPayload as SetPluginOrderPayload,

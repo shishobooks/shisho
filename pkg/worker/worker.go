@@ -4,6 +4,7 @@ import (
 	"context"
 	"io/fs"
 	"math/rand"
+	"sync"
 	"time"
 
 	"github.com/shishobooks/shisho/pkg/aliases"
@@ -76,6 +77,11 @@ type Worker struct {
 	pdfPageCache *pdfpages.Cache
 
 	monitor *Monitor
+
+	// conversionMu runs one input conversion pass at a time (see
+	// runInputConverters), so a scan and the monitor never convert the same
+	// source together.
+	conversionMu sync.Mutex
 
 	// statFile is the stat a full scan uses to check whether a supplement is
 	// gone from disk. It is nil in production, which means os.Stat; tests set

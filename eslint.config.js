@@ -223,6 +223,7 @@ export default tseslint.config(
       "test-results",
       "coverage",
       "pkg/plugins/testdata/*",
+      "pkg/worker/testdata/plugins/*",
       "packages/plugin-sdk/testing/index.js",
       "packages/plugin-sdk/testing/index.d.ts",
       "tmp",

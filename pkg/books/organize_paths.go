@@ -106,8 +106,11 @@ func (svc *Service) RecordOrganizedFilepath(ctx context.Context, file *models.Fi
 			return errors.WithStack(err)
 		}
 		n, err := res.RowsAffected()
+		if err != nil {
+			return errors.WithStack(err)
+		}
 		bookFollowed = n > 0
-		return errors.WithStack(err)
+		return moveConversionPaths(ctx, tx, oldPath, newPath)
 	})
 	if err != nil {
 		log := logger.FromContext(ctx)
@@ -145,4 +148,52 @@ func (svc *Service) RecordOrganizedFilepath(ctx context.Context, file *models.Fi
 	file.CoverImageFilename = newCover
 	file.UpdatedAt = now
 	return nil
+}
+
+// moveConversionPaths points the input converter conversion records at a file
+// Shisho moved, as source or output, so a converter doesn't take the moved
+// file for a new one. A record of the same plugin left at newPath by a file
+// that is gone gives way to the one that moved there.
+func moveConversionPaths(ctx context.Context, tx bun.Tx, oldPath, newPath string) error {
+	if _, err := tx.ExecContext(ctx, `
+		DELETE FROM plugin_conversions
+		WHERE source_path = ? AND EXISTS (
+			SELECT 1 FROM plugin_conversions moved
+			WHERE moved.scope = plugin_conversions.scope
+				AND moved.plugin_id = plugin_conversions.plugin_id
+				AND moved.source_path = ?)`, newPath, oldPath); err != nil {
+		return errors.WithStack(err)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE plugin_conversions SET source_path = ? WHERE source_path = ?`, newPath, oldPath); err != nil {
+		return errors.WithStack(err)
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE plugin_conversions SET output_path = ? WHERE output_path = ?`, newPath, oldPath)
+	return errors.WithStack(err)
+}
+
+// moveConversionFolder is moveConversionPaths for every path inside a folder
+// Shisho renamed. The ranges match the paths inside a folder, as
+// underFolder's does.
+func moveConversionFolder(ctx context.Context, tx bun.Tx, oldFolder, newFolder string) error {
+	oldLo, oldHi := oldFolder+string(os.PathSeparator), oldFolder+string(os.PathSeparator+1)
+	newLo, newHi := newFolder+string(os.PathSeparator), newFolder+string(os.PathSeparator+1)
+	if _, err := tx.ExecContext(ctx, `
+		DELETE FROM plugin_conversions
+		WHERE source_path >= ? AND source_path < ? AND EXISTS (
+			SELECT 1 FROM plugin_conversions moved
+			WHERE moved.scope = plugin_conversions.scope
+				AND moved.plugin_id = plugin_conversions.plugin_id
+				AND moved.source_path = ? || substr(plugin_conversions.source_path, length(?) + 1))`,
+		newLo, newHi, oldFolder, newFolder); err != nil {
+		return errors.WithStack(err)
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE plugin_conversions SET source_path = ? || substr(source_path, length(?) + 1) WHERE source_path >= ? AND source_path < ?`,
+		newFolder, oldFolder, oldLo, oldHi); err != nil {
+		return errors.WithStack(err)
+	}
+	_, err := tx.ExecContext(ctx,
+		`UPDATE plugin_conversions SET output_path = ? || substr(output_path, length(?) + 1) WHERE output_path >= ? AND output_path < ?`,
+		newFolder, oldFolder, oldLo, oldHi)
+	return errors.WithStack(err)
 }

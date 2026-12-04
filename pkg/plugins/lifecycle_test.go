@@ -622,7 +622,7 @@ func TestManager_LoadAllSweepsLeftovers(t *testing.T) {
 }
 
 // The local scan skips a directory whose manifest names a different id, so
-// no row points at a directory that does not exist.
+// no row points at a directory that does not exist, and says why.
 func TestScan_SkipsManifestIDMismatch(t *testing.T) {
 	t.Parallel()
 	e := newLifecycleEnv(t)
@@ -634,10 +634,138 @@ func TestScan_SkipsManifestIDMismatch(t *testing.T) {
 
 	c, rec := pluginRequestContext("", "", "")
 	require.NoError(t, e.h.scan(c))
-	assert.JSONEq(t, `[]`, rec.Body.String())
+	assert.JSONEq(t, `{"discovered": [], "skipped": [{"directory": "folder", "reason": "manifest id \"different\" does not match the directory name"}]}`, rec.Body.String())
 	plugins, err := e.svc.ListPlugins(context.Background())
 	require.NoError(t, err)
 	assert.Empty(t, plugins)
+}
+
+// The local scan reports every directory it could not add and why, instead
+// of skipping it silently, and still adds the valid ones.
+func TestScan_ReportsSkippedDirectories(t *testing.T) {
+	t.Parallel()
+	e := newLifecycleEnv(t)
+	local := filepath.Join(e.pluginDir, "local")
+	good := filepath.Join(local, "good")
+	require.NoError(t, os.MkdirAll(good, 0o755))
+	for name, content := range (lifecycleSpec{id: "good", version: "1.0.0", enricher: true}).files() {
+		require.NoError(t, os.WriteFile(filepath.Join(good, name), []byte(content), 0o644))
+	}
+	require.NoError(t, os.MkdirAll(filepath.Join(local, "empty"), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(local, "both"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(local, "both", "manifest.json"), []byte(`{
+  "manifestVersion": 1, "id": "both", "name": "Both", "version": "1.0.0",
+  "capabilities": {"inputConverter": {"sourceTypes": ["x"], "targetType": "epub", "targetTypes": ["epub"]}}
+}`), 0o644))
+	require.NoError(t, os.MkdirAll(filepath.Join(local, ".hidden"), 0o755))
+	long := strings.Repeat("a", maxPathSegmentLen+1)
+	require.NoError(t, os.MkdirAll(filepath.Join(local, long), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(local, strings.Repeat("b", maxPathSegmentLen+1)+".zip"), nil, 0o644))
+
+	c, rec := pluginRequestContext("", "", "")
+	require.NoError(t, e.h.scan(c))
+
+	var body ScanLocalPluginsResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	require.Len(t, body.Discovered, 1)
+	assert.Equal(t, "good", body.Discovered[0].ID)
+	reasons := map[string]string{}
+	for _, s := range body.Skipped {
+		reasons[s.Directory] = s.Reason
+	}
+	assert.Len(t, reasons, 3, "hidden directories and plain files are not reported")
+	assert.Equal(t, "no manifest.json", reasons["empty"])
+	assert.Equal(t, "the folder name isn't a valid plugin id", reasons[long])
+	assert.Contains(t, reasons["both"], "declares both targetType and targetTypes")
+
+	// An already installed plugin is not reported as skipped.
+	c, rec = pluginRequestContext("", "", "")
+	require.NoError(t, e.h.scan(c))
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	assert.Empty(t, body.Discovered)
+	assert.Len(t, body.Skipped, 3)
+}
+
+// writeLocalPlugin writes a valid local plugin into dir under the local scope.
+func writeLocalPlugin(t *testing.T, pluginDir, dir, id string) string {
+	t.Helper()
+	path := filepath.Join(pluginDir, "local", dir)
+	require.NoError(t, os.MkdirAll(path, 0o755))
+	for name, content := range (lifecycleSpec{id: id, version: "1.0.0", enricher: true}).files() {
+		require.NoError(t, os.WriteFile(filepath.Join(path, name), []byte(content), 0o644))
+	}
+	return path
+}
+
+// scanLocal runs the local scan and decodes its response.
+func scanLocal(t *testing.T, h *handler) ScanLocalPluginsResponse {
+	t.Helper()
+	c, rec := pluginRequestContext("", "", "")
+	require.NoError(t, h.scan(c))
+	var body ScanLocalPluginsResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	return body
+}
+
+// An installed plugin is never reported as skipped, even when its manifest
+// broke after it was added: the scan only adds unknown directories.
+func TestScan_InstalledPluginWithBrokenManifestIsNotReported(t *testing.T) {
+	t.Parallel()
+	e := newLifecycleEnv(t)
+	dir := writeLocalPlugin(t, e.pluginDir, "good", "good")
+	require.Len(t, scanLocal(t, e.h).Discovered, 1)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "manifest.json"), []byte("{"), 0o644))
+
+	body := scanLocal(t, e.h)
+	assert.Empty(t, body.Discovered)
+	assert.Empty(t, body.Skipped)
+}
+
+// A manifest that can't be read is reported without the server's path, which
+// stays in the log.
+func TestScan_UnreadableManifestReasonHasNoPath(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("root reads files whatever their mode")
+	}
+	e := newLifecycleEnv(t)
+	manifest := filepath.Join(writeLocalPlugin(t, e.pluginDir, "locked", "locked"), "manifest.json")
+	require.NoError(t, os.Chmod(manifest, 0o000))
+	t.Cleanup(func() { _ = os.Chmod(manifest, 0o644) })
+
+	body := scanLocal(t, e.h)
+	assert.Equal(t, []ScanSkippedPlugin{{Directory: "locked", Reason: "manifest.json can't be read"}}, body.Skipped)
+}
+
+// A symlinked plugin folder isn't followed, and the scan says so instead of
+// skipping it silently.
+func TestScan_ReportsSymlinkedFolder(t *testing.T) {
+	t.Parallel()
+	e := newLifecycleEnv(t)
+	target := filepath.Join(t.TempDir(), "linked")
+	require.NoError(t, os.MkdirAll(target, 0o755))
+	for name, content := range (lifecycleSpec{id: "linked", version: "1.0.0", enricher: true}).files() {
+		require.NoError(t, os.WriteFile(filepath.Join(target, name), []byte(content), 0o644))
+	}
+	require.NoError(t, os.MkdirAll(filepath.Join(e.pluginDir, "local"), 0o755))
+	require.NoError(t, os.Symlink(target, filepath.Join(e.pluginDir, "local", "linked")))
+
+	body := scanLocal(t, e.h)
+	assert.Empty(t, body.Discovered)
+	assert.Equal(t, []ScanSkippedPlugin{{Directory: "linked", Reason: "symlinks aren't followed; copy the plugin folder here instead"}}, body.Skipped)
+}
+
+// A plugin row that can't be saved is a server fault, not a skipped
+// directory.
+func TestScan_InsertFaultIsServerError(t *testing.T) {
+	t.Parallel()
+	e := newLifecycleEnv(t)
+	writeLocalPlugin(t, e.pluginDir, "good", "good")
+	_, err := e.db.Exec(`CREATE TRIGGER fail_plugin_inserts BEFORE INSERT ON plugins BEGIN SELECT RAISE(ABORT, 'injected insert fault'); END`)
+	require.NoError(t, err)
+
+	c, _ := pluginRequestContext("", "", "")
+	assertServerFault(t, e.h.scan(c))
 }
 
 // A manifest id must be a single safe directory name, since the plugin is

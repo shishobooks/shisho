@@ -1,0 +1,32 @@
+{
+  "manifestVersion": 1,
+  "id": "qa-wrap",
+  "name": "QA Wrap",
+  "version": "1.0.0",
+  "overview": "Test plugin: wraps .qaw text files into EPUBs",
+  "description": "A plugin for testing input converters. It wraps a .qaw text file into a minimal EPUB named after it. It declines a file whose text starts with skip, and throws for one whose text starts with fail.",
+  "capabilities": {
+    "inputConverter": {
+      "description": "Wraps .qaw text files into EPUBs",
+      "sourceTypes": ["qaw"],
+      "targetTypes": ["epub"]
+    }
+  },
+  "configSchema": {
+    "outputExtension": {
+      "type": "select",
+      "label": "Output extension",
+      "description": "The extension of the file it writes. pdf isn't in targetTypes, so Shisho drops that output.",
+      "default": "epub",
+      "options": [
+        { "value": "epub", "label": "epub" },
+        { "value": "pdf", "label": "pdf" }
+      ]
+    },
+    "note": {
+      "type": "string",
+      "label": "Note",
+      "description": "Not used. Change it to change the plugin's settings without changing what it does."
+    }
+  }
+}

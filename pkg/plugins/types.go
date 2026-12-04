@@ -42,6 +42,20 @@ type SyncRepositoryResponse struct {
 	UpdateRefreshError      *string `json:"update_refresh_error,omitempty"`
 }
 
+// ScanLocalPluginsResponse is the body of POST /plugins/scan: the local
+// plugins it added, and the directories under the local scope it could not
+// add, with the reason for each.
+type ScanLocalPluginsResponse struct {
+	Discovered []*models.Plugin    `json:"discovered" tstype:"Plugin[]"`
+	Skipped    []ScanSkippedPlugin `json:"skipped"`
+}
+
+// ScanSkippedPlugin is a local plugin directory the scan could not add.
+type ScanSkippedPlugin struct {
+	Directory string `json:"directory"`
+	Reason    string `json:"reason"`
+}
+
 // LibraryPluginOrderResponse is the body of
 // GET /libraries/:id/plugins/order/:hookType.
 type LibraryPluginOrderResponse struct {

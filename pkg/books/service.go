@@ -1372,7 +1372,7 @@ func (svc *Service) recordRenamedBookFolder(ctx context.Context, book *models.Bo
 			Exec(ctx, &fileBookIDs); err != nil {
 			return errors.WithStack(err)
 		}
-		return nil
+		return moveConversionFolder(ctx, tx, oldFolderPath, newFolderPath)
 	})
 	if err != nil {
 		return nil, errors.WithStack(err)

@@ -138,3 +138,33 @@ type LibraryPluginFieldSetting struct {
 	Field     string `bun:",pk" json:"field"`
 	Enabled   bool   `bun:",notnull" json:"enabled"`
 }
+
+// Outcomes of an input converter's attempt on a source file.
+const (
+	// PluginConversionConverted means the converter produced a file, or its
+	// output was already beside the source.
+	PluginConversionConverted = "converted"
+	// PluginConversionDeclined means the converter returned success false
+	// or no output path.
+	PluginConversionDeclined = "declined"
+)
+
+// PluginConversion remembers one input converter's attempt on one source
+// file, so a scan can skip the source until something that could change the
+// result changes. Errors and timeouts are never recorded.
+type PluginConversion struct {
+	bun.BaseModel `bun:"table:plugin_conversions,alias:pcv" tstype:"-"`
+
+	ID               int       `bun:",pk,autoincrement" json:"id"`
+	Scope            string    `bun:",notnull" json:"scope"`
+	PluginID         string    `bun:",notnull" json:"plugin_id"`
+	SourcePath       string    `bun:",notnull" json:"source_path"`
+	SourceSize       int64     `bun:",notnull" json:"source_size"`
+	SourceModifiedAt time.Time `bun:",notnull" json:"source_modified_at"`
+	PluginVersion    string    `bun:",notnull" json:"plugin_version"`
+	SettingsHash     string    `bun:",notnull" json:"settings_hash"`
+	Outcome          string    `bun:",notnull" json:"outcome"`
+	OutputPath       *string   `json:"output_path"`
+	CreatedAt        time.Time `bun:",nullzero,notnull,default:current_timestamp" json:"created_at"`
+	UpdatedAt        time.Time `bun:",nullzero,notnull,default:current_timestamp" json:"updated_at"`
+}
