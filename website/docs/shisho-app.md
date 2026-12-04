@@ -1,10 +1,8 @@
 # Shisho App
 
-:::note[In Development]
-The Shisho app is under development and isn't available to install yet. This page describes what the server supports for it, and grows as the app does.
-:::
-
 The Shisho app is Shisho's own app for iPhone, iPad, and Android 10 or newer. It keeps a copy of every library you can access on the device, so browsing works without a connection, and it syncs with your server whenever it can reach it.
+
+Install it on iPhone or iPad from the [App Store](https://apps.apple.com/app/id6840226801). The Android app isn't available to install yet.
 
 On Android, you can sign in, browse and search offline, switch between accounts, listen to audiobooks, and download and share files. It shows reading statuses, ratings, and lists without changing them. It has no **Home** tab or reading, and its player plays at 1x with 30-second skips, without a sleep timer, chapter list, or bookmarks, and **Rewind After a Pause** is always on. What this page says about those, CarPlay, switching the position bar to the whole book, the **Downloaded** filter, **Clear saved position**, pressing and holding a cover or file, and a book's download mark is for iPhone and iPad.
 

@@ -420,6 +420,38 @@ h3 {
   text-decoration: none;
 }
 
+.docs-home__app {
+  align-items: center;
+  display: flex;
+  flex-direction: column;
+  margin-top: 1.75rem;
+}
+
+.docs-home__app-badges {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+/* Apple's guidelines: at least 40px tall, with clear space of a quarter of
+   the badge's height on every side. */
+.docs-home__app-badge {
+  display: block;
+  line-height: 0;
+  padding: 11px;
+}
+
+.docs-home__app-badge img {
+  height: 44px;
+  width: auto;
+}
+
+.docs-home__app-text {
+  color: var(--muted-foreground);
+  font-size: 0.9375rem;
+  margin: 0;
+}
+
 /* ---- HOMEPAGE: SECTIONS ---- */
 .docs-home__section {
   border-bottom: 1px solid var(--border);
@@ -787,6 +819,12 @@ h3 {
 
 .footer .icon-external-link {
   margin-left: 0.22rem;
+}
+
+/* The trademark line Apple's badge guidelines ask for. */
+.footer .footer__legal {
+  color: var(--muted-foreground);
+  font-size: 0.8125rem;
 }
 
 .navbar-github-icon {
