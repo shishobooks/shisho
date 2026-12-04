@@ -79,6 +79,27 @@ func TestFetchRepository_ParseError(t *testing.T) {
 	assert.Contains(t, err.Error(), "failed to parse repository manifest JSON")
 }
 
+// A forge that requires signing in answers with its login page. The error
+// says the index came back as a web page, which points at the cause, rather
+// than reporting a JSON syntax error.
+// Sets the repository transport.
+func TestFetchRepository_WebPageInsteadOfJSON(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/user/login" {
+			http.Redirect(w, r, "/user/login", http.StatusSeeOther)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte("\n<!DOCTYPE html><html><body>Sign in</body></html>"))
+	}))
+	defer server.Close()
+	trustRepositoryServers(t, nil, server.Certificate())
+
+	_, err := FetchRepository(server.URL + "/robin/plugins/raw/branch/master/repository.json")
+	require.Error(t, err)
+	assert.Equal(t, "the repository index came back as a web page, not JSON; check that the URL is the raw file and that it loads without signing in", err.Error())
+}
+
 func TestFetchRepository_UnsupportedVersion(t *testing.T) {
 	manifest := RepositoryManifest{
 		RepositoryVersion: 99,

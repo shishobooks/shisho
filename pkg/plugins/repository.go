@@ -1,10 +1,12 @@
 package plugins
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"mime"
 	"net"
 	"net/http"
 	"net/url"
@@ -214,6 +216,9 @@ func FetchRepository(rawURL string) (*RepositoryManifest, error) {
 
 	var manifest RepositoryManifest
 	if err := json.Unmarshal(body, &manifest); err != nil {
+		if looksLikeWebPage(resp.Header.Get("Content-Type"), body) {
+			return nil, errors.New("the repository index came back as a web page, not JSON; check that the URL is the raw file and that it loads without signing in")
+		}
 		return nil, errors.Wrap(err, "failed to parse repository manifest JSON")
 	}
 
@@ -224,6 +229,14 @@ func FetchRepository(rawURL string) (*RepositoryManifest, error) {
 	filterInvalidReleaseDates(&manifest)
 
 	return &manifest, nil
+}
+
+// looksLikeWebPage reports whether a response that isn't valid JSON is an
+// HTML page, such as a forge's sign-in page or the page around a file
+// rather than its raw contents.
+func looksLikeWebPage(contentType string, body []byte) bool {
+	mediaType, _, _ := mime.ParseMediaType(contentType)
+	return mediaType == "text/html" || bytes.HasPrefix(bytes.TrimSpace(body), []byte("<"))
 }
 
 // FilterCompatibleVersions returns only versions with a manifestVersion
