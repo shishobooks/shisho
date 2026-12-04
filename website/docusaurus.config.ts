@@ -173,7 +173,7 @@ const config: Config = {
           ],
         },
       ],
-      copyright: `Copyright \u00a9 ${new Date().getFullYear()} Shisho<br /><span class="footer__legal">Apple and the Apple logo are trademarks of Apple Inc., registered in the U.S. and other countries. App Store is a service mark of Apple Inc.</span>`,
+      copyright: `Copyright \u00a9 ${new Date().getFullYear()} Shisho<br /><span class="footer__legal">Apple, the Apple logo, CarPlay, iPad, and iPhone are trademarks of Apple Inc., registered in the U.S. and other countries and regions. App Store is a service mark of Apple Inc.</span>`,
     },
     prism: {
       theme: prismThemes.github,
