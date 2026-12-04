@@ -81,6 +81,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.dismiss
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
@@ -102,7 +103,7 @@ import com.shishobooks.shisho.core.Connection
 import com.shishobooks.shisho.core.Format
 import com.shishobooks.shisho.core.ListenProgress
 import com.shishobooks.shisho.core.ListeningFile
-import com.shishobooks.shisho.core.NowPlayingFit
+import com.shishobooks.shisho.core.NowPlayingLayout
 import com.shishobooks.shisho.core.PlaybackSpeed
 import com.shishobooks.shisho.core.PlayerPeople
 import com.shishobooks.shisho.core.ResourceKind
@@ -303,7 +304,19 @@ fun NowPlayingSheet() {
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            BottomSheetDefaults.DragHandle()
+            // The sheet's own handle closes it on a tap and offers TalkBack
+            // a dismiss action; drawn here, it needs both given back.
+            val closeLabel = text(R.string.close_player)
+            BottomSheetDefaults.DragHandle(
+                Modifier
+                    .clickable(interactionSource = null, indication = null, onClickLabel = closeLabel, onClick = close)
+                    .semantics(mergeDescendants = true) {
+                        dismiss(closeLabel) {
+                            close()
+                            true
+                        }
+                    },
+            )
             Box(Modifier.weight(1f).fillMaxWidth(), Alignment.TopCenter) {
                 val file = player?.file
                 if (player == null || file == null) {
@@ -328,6 +341,8 @@ private fun NowPlaying(player: AudioPlayer, file: ListeningFile, close: () -> Un
     val resources = LocalResources.current
     Box(Modifier.fillMaxSize()) {
         NowPlayingPage(
+            file = file.fileId,
+            notice = player.offer != null || player.problem != null,
             top = {
                 Column {
                     Header(player, file, close, showBookmarks = { list = PlayerListTab.Bookmarks }) { route -> model.showFromPlayer(route) }
@@ -381,17 +396,30 @@ private fun NowPlaying(player: AudioPlayer, file: ListeningFile, close: () -> Un
 
 private enum class PagePart { Top, Artwork, Titles, Position, Transport, Tools }
 
+/** The tallest the position part has been, which the page keeps room for. */
+private class TallestPosition {
+    var width = -1
+    var height = 0
+}
+
 /**
- * Now Playing's page, fitted to the sheet as the iOS app's is: everything
- * but the artwork is measured first, and the artwork takes the room left
- * ([NowPlayingFit]), so the tools stay on screen without scrolling. Room
- * past the artwork's largest spreads above the transport and the tools, and
- * on a tablet around the artwork too. Only when the rest doesn't fit beside
- * the smallest artwork, as at large text sizes, is the page taller than the
- * sheet, and then it scrolls.
+ * Now Playing's page, fitted to the sheet: everything but the artwork is
+ * measured first, and the artwork takes the room left, at the iOS app's
+ * sizes ([NowPlayingLayout]), so the tools stay on screen without
+ * scrolling. Room past the artwork's largest spreads above the transport
+ * and the tools, and on a tablet around the artwork too. Only when the rest
+ * doesn't fit beside the smallest artwork, as at large text sizes, is the
+ * page taller than the sheet, and then it scrolls.
+ *
+ * The position part keeps the room of the tallest it has been for this
+ * [file] at this width: its time left can wrap to a second line partway
+ * through a drag, and the artwork above shrinking then would move the
+ * scrubber under the finger.
  */
 @Composable
 private fun NowPlayingPage(
+    file: Long,
+    notice: Boolean,
     top: @Composable () -> Unit,
     artwork: @Composable (Dp) -> Unit,
     titles: @Composable () -> Unit,
@@ -401,6 +429,7 @@ private fun NowPlayingPage(
 ) {
     val tablet = Theme.tablet
     val largeText = Theme.largeText
+    val tallest = remember(file) { TallestPosition() }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val space = maxHeight
         val column = if (tablet) 640.dp else 560.dp
@@ -416,44 +445,46 @@ private fun NowPlayingPage(
             ) { constraints ->
                 val loose = Constraints(maxWidth = constraints.maxWidth)
                 fun measure(part: PagePart, content: @Composable () -> Unit) = subcompose(part, content).map { it.measure(loose) }
-                val parts = listOf(
-                    measure(PagePart.Top, top),
-                    measure(PagePart.Titles, titles),
-                    measure(PagePart.Position, position),
-                    measure(PagePart.Transport, transport),
-                    measure(PagePart.Tools, tools),
-                )
-                val (above, words, bar, controls, toolbar) = parts
+                val topPart = measure(PagePart.Top, top)
+                val titlesPart = measure(PagePart.Titles, titles)
+                val positionPart = measure(PagePart.Position, position)
+                val transportPart = measure(PagePart.Transport, transport)
+                val toolsPart = measure(PagePart.Tools, tools)
+                if (tallest.width != constraints.maxWidth) {
+                    tallest.width = constraints.maxWidth
+                    tallest.height = 0
+                }
+                tallest.height = max(tallest.height, positionPart.sumOf { it.height })
                 val aboveArtwork = 12.dp.roundToPx()
                 val aboveTransport = 12.dp.roundToPx()
                 val aboveTools = 16.dp.roundToPx()
-                val rest = parts.sumOf { part -> part.sumOf { it.height } } + aboveArtwork + aboveTransport + aboveTools
-                // A tablet's artwork is as wide as the column, or half the
-                // sheet's height; a phone's is at most 336.
-                val largest = if (tablet) min(constraints.maxWidth, (space * 0.5f).roundToPx()) else min(constraints.maxWidth, 336.dp.roundToPx())
-                val scrolling = (space * (if (largeText) 0.28f else if (tablet) 0.5f else 0.38f)).roundToPx()
-                val fit = NowPlayingFit.of(constraints.minHeight, rest, smallest = 120.dp.roundToPx(), largest = largest, scrolling = scrolling)
-                val art = subcompose(PagePart.Artwork) { artwork(fit.artwork.toDp()) }.map { it.measure(loose) }
+                val rest = listOf(topPart, titlesPart, transportPart, toolsPart).sumOf { part -> part.sumOf { it.height } } +
+                    tallest.height + aboveArtwork + aboveTransport + aboveTools
+                val layout = NowPlayingLayout.of(
+                    room = constraints.minHeight.toDp().value, rest = rest.toDp().value, width = constraints.maxWidth.toDp().value,
+                    space = space.value, tablet = tablet, largeText = largeText, notice = notice,
+                )
+                val artworkPart = subcompose(PagePart.Artwork) { artwork(layout.artwork.dp) }.map { it.measure(loose) }
+                val content = rest + artworkPart.sumOf { it.height }
                 // The gaps that share the spare room: around a tablet's artwork, and above the transport and the tools.
-                val gaps = if (tablet) 4 else 2
-                val share = fit.spare / gaps
-                val height = max(constraints.minHeight, rest + art.sumOf { it.height })
-                layout(constraints.maxWidth, height) {
+                val share = if (layout.scrolls) 0 else max(0, constraints.minHeight - content) / (if (tablet) 4 else 2)
+                layout(constraints.maxWidth, max(constraints.minHeight, content)) {
                     var y = 0
                     fun place(placeables: List<Placeable>) = placeables.forEach {
                         it.placeRelative(0, y)
                         y += it.height
                     }
-                    place(above)
+                    place(topPart)
                     y += aboveArtwork + if (tablet) share else 0
-                    place(art)
+                    place(artworkPart)
                     y += if (tablet) share else 0
-                    place(words)
-                    place(bar)
-                    y += aboveTransport + share
-                    place(controls)
+                    place(titlesPart)
+                    val positionTop = y
+                    place(positionPart)
+                    y = positionTop + tallest.height + aboveTransport + share
+                    place(transportPart)
                     y += aboveTools + share
-                    place(toolbar)
+                    place(toolsPart)
                 }
             }
         }

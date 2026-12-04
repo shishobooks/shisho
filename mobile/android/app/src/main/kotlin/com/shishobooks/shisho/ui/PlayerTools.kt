@@ -71,6 +71,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -412,17 +413,32 @@ private val TARGET = 44.dp
 fun PlayerToolbar(player: AudioPlayer, addBookmark: () -> Unit, showChapters: () -> Unit, modifier: Modifier = Modifier) {
     Column(modifier.fillMaxWidth()) {
         Box(Modifier.fillMaxWidth().height(1.dp).background(Theme.foreground.copy(alpha = 0.12f)))
-        BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 12.dp)) {
-            // The speed stepper gets a row of its own where the tools can't fit beside it.
-            if (maxWidth < 330.dp) {
-                Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally) {
-                    Speed(player)
-                    Row(Modifier.fillMaxWidth(), Arrangement.SpaceEvenly, Alignment.Top) { Tools(player, addBookmark, showChapters) }
+        // One row, spread edge to edge, as on iOS; the speed stepper gets a
+        // row of its own only where the tools don't fit beside it.
+        Layout({ Speed(player); Tools(player, addBookmark, showChapters) }, Modifier.fillMaxWidth().padding(top = 12.dp)) { measurables, constraints ->
+            val parts = measurables.map { it.measure(constraints.copy(minWidth = 0, minHeight = 0)) }
+            val width = constraints.maxWidth
+            if (parts.sumOf { it.width } + (parts.size - 1) * 4.dp.roundToPx() <= width) {
+                val between = (width - parts.sumOf { it.width }) / (parts.size - 1)
+                layout(width, parts.maxOf { it.height }) {
+                    var x = 0
+                    parts.forEach {
+                        it.placeRelative(x, 0)
+                        x += it.width + between
+                    }
                 }
             } else {
-                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.Top) {
-                    Speed(player)
-                    Tools(player, addBookmark, showChapters)
+                val speed = parts.first()
+                val tools = parts.drop(1)
+                val below = speed.height + 12.dp.roundToPx()
+                val around = (width - tools.sumOf { it.width }).coerceAtLeast(0) / (tools.size + 1)
+                layout(width, below + tools.maxOf { it.height }) {
+                    speed.placeRelative((width - speed.width) / 2, 0)
+                    var x = around
+                    tools.forEach {
+                        it.placeRelative(x, below)
+                        x += it.width + around
+                    }
                 }
             }
         }
