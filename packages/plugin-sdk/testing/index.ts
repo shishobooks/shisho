@@ -3,10 +3,12 @@ import { parseHTML } from "linkedom";
 import { parse as parseYAML, stringify as stringifyYAML } from "yaml";
 
 import type {
+  Base64Options,
   FetchResponse,
   HtmlElement,
   ParsedURL,
   ShishoConfig,
+  ShishoEncoding,
   ShishoFS,
   ShishoHostAPI,
   ShishoHTML,
@@ -371,6 +373,89 @@ function createYAMLImpl(): ShishoYAML {
 }
 
 // ---------------------------------------------------------------------------
+// Encoding implementation (btoa/atob and TextEncoder/TextDecoder)
+// ---------------------------------------------------------------------------
+
+function bytesOf(api: string, data: ArrayBuffer): Uint8Array {
+  if (!(data instanceof ArrayBuffer)) {
+    throw new Error(`${api}: data must be an ArrayBuffer`);
+  }
+  return new Uint8Array(data);
+}
+
+function bufferOf(bytes: Uint8Array): ArrayBuffer {
+  return bytes.buffer.slice(
+    bytes.byteOffset,
+    bytes.byteOffset + bytes.byteLength,
+  ) as ArrayBuffer;
+}
+
+function createEncodingImpl(): ShishoEncoding {
+  return {
+    base64Encode(data: ArrayBuffer, options?: Base64Options): string {
+      let binary = "";
+      for (const byte of bytesOf("shisho.encoding.base64Encode", data)) {
+        binary += String.fromCharCode(byte);
+      }
+      let encoded = btoa(binary);
+      if (options?.urlSafe) {
+        encoded = encoded.replace(/\+/g, "-").replace(/\//g, "_");
+      }
+      if (options?.padding === false) {
+        encoded = encoded.replace(/=+$/, "");
+      }
+      return encoded;
+    },
+    base64Decode(str: string, options?: Base64Options): ArrayBuffer {
+      // Match the server: line breaks are skipped, and padding is optional
+      // but must be complete when present.
+      const input = str.replace(/[\r\n]/g, "");
+      const alphabet = options?.urlSafe
+        ? /^[A-Za-z0-9_-]*={0,2}$/
+        : /^[A-Za-z0-9+/]*={0,2}$/;
+      const padded = input.endsWith("=");
+      if (
+        !alphabet.test(input) ||
+        (padded && input.length % 4 !== 0) ||
+        (!padded && input.length % 4 === 1)
+      ) {
+        throw new Error("shisho.encoding.base64Decode: illegal base64 data");
+      }
+      let standard = input.replace(/-/g, "+").replace(/_/g, "/");
+      while (standard.length % 4 !== 0) standard += "=";
+      const binary = atob(standard);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+      return bytes.buffer;
+    },
+    hexEncode(data: ArrayBuffer): string {
+      return Array.from(bytesOf("shisho.encoding.hexEncode", data), (byte) =>
+        byte.toString(16).padStart(2, "0"),
+      ).join("");
+    },
+    hexDecode(str: string): ArrayBuffer {
+      if (str.length % 2 !== 0 || !/^[0-9a-fA-F]*$/.test(str)) {
+        throw new Error("shisho.encoding.hexDecode: invalid hex string");
+      }
+      const bytes = new Uint8Array(str.length / 2);
+      for (let i = 0; i < bytes.length; i++) {
+        bytes[i] = parseInt(str.slice(i * 2, i * 2 + 2), 16);
+      }
+      return bytes.buffer;
+    },
+    utf8Encode(str: string): ArrayBuffer {
+      return bufferOf(new TextEncoder().encode(str));
+    },
+    utf8Decode(data: ArrayBuffer): string {
+      // ignoreBOM keeps a leading byte order mark, as the server does.
+      return new TextDecoder("utf-8", { ignoreBOM: true }).decode(
+        bytesOf("shisho.encoding.utf8Decode", data),
+      );
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
 // Main factory
 // ---------------------------------------------------------------------------
 
@@ -378,7 +463,8 @@ function createYAMLImpl(): ShishoYAML {
  * Create a mock `shisho` host API object for testing plugins.
  *
  * Provides mock implementations of log, config, http, url, and fs.
- * Provides real implementations of xml, html, and yaml (backed by fast-xml-parser, linkedom, and the `yaml` package).
+ * Provides real implementations of xml, html, and yaml (backed by fast-xml-parser, linkedom, and the `yaml` package), and of encoding.
+ * Stubs archive, ffmpeg, shell, crypto, and compress, which throw when called.
  *
  * @example
  * ```ts
@@ -648,5 +734,36 @@ export function createMockShisho(
     shell: {
       exec: notImplemented("shell.exec") as never,
     },
+    crypto: {
+      hash: notImplemented("crypto.hash") as never,
+      hmac: notImplemented("crypto.hmac") as never,
+      randomBytes: notImplemented("crypto.randomBytes") as never,
+      aes: {
+        encrypt: notImplemented("crypto.aes.encrypt") as never,
+        decrypt: notImplemented("crypto.aes.decrypt") as never,
+      },
+      rc4: {
+        encrypt: notImplemented("crypto.rc4.encrypt") as never,
+        decrypt: notImplemented("crypto.rc4.decrypt") as never,
+      },
+      rsa: {
+        generateKey: notImplemented("crypto.rsa.generateKey") as never,
+        encrypt: notImplemented("crypto.rsa.encrypt") as never,
+        decrypt: notImplemented("crypto.rsa.decrypt") as never,
+        sign: notImplemented("crypto.rsa.sign") as never,
+        verify: notImplemented("crypto.rsa.verify") as never,
+      },
+      publicKeyFromCertificate: notImplemented(
+        "crypto.publicKeyFromCertificate",
+      ) as never,
+      decodePKCS12: notImplemented("crypto.decodePKCS12") as never,
+    },
+    compress: {
+      deflateRaw: notImplemented("compress.deflateRaw") as never,
+      inflateRaw: notImplemented("compress.inflateRaw") as never,
+      zlibCompress: notImplemented("compress.zlibCompress") as never,
+      zlibDecompress: notImplemented("compress.zlibDecompress") as never,
+    },
+    encoding: createEncodingImpl(),
   };
 }

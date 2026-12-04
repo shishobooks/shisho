@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"reflect"
 	"time"
 
 	"github.com/dop251/goja"
@@ -95,6 +96,17 @@ func InjectHostAPIs(rt *Runtime, configGetter ConfigGetter) error {
 
 	// Set up url namespace
 	if err := injectURLNamespace(vm, shishoObj); err != nil {
+		return err
+	}
+
+	// Set up crypto, compress, and encoding namespaces
+	if err := injectCryptoNamespace(vm, shishoObj, rt); err != nil {
+		return err
+	}
+	if err := injectCompressNamespace(vm, shishoObj); err != nil {
+		return err
+	}
+	if err := injectEncodingNamespace(vm, shishoObj); err != nil {
 		return err
 	}
 
@@ -260,4 +272,130 @@ func injectConfigNamespace(vm *goja.Runtime, shishoObj *goja.Object, scope, plug
 	})
 
 	return nil
+}
+
+// throwf throws a JavaScript error whose message starts with the host API's
+// name, such as "shisho.crypto.hash: unknown algorithm".
+func throwf(vm *goja.Runtime, api, format string, args ...any) {
+	panic(vm.ToValue(api + ": " + fmt.Sprintf(format, args...)))
+}
+
+// bytesArg returns argument i, which must be an ArrayBuffer, as its bytes. The
+// slice is the buffer's own memory, so never write to it.
+func bytesArg(vm *goja.Runtime, call goja.FunctionCall, i int, api, name string) []byte {
+	data, ok := arrayBufferBytes(call.Argument(i))
+	if !ok {
+		throwf(vm, api, "%s must be an ArrayBuffer", name)
+	}
+	return data
+}
+
+// optionalBytesArg is bytesArg for a value that may be null or undefined,
+// which gives nil.
+func optionalBytesArg(vm *goja.Runtime, val goja.Value, api, name string) []byte {
+	if isAbsent(val) {
+		return nil
+	}
+	data, ok := arrayBufferBytes(val)
+	if !ok {
+		throwf(vm, api, "%s must be an ArrayBuffer", name)
+	}
+	return data
+}
+
+var arrayBufferType = reflect.TypeOf(goja.ArrayBuffer{})
+
+// arrayBufferBytes returns an ArrayBuffer's bytes. It checks the export type
+// before exporting, because exporting any other object runs its getters and
+// turns a sparse array into a slice as long as the array claims to be.
+func arrayBufferBytes(val goja.Value) ([]byte, bool) {
+	obj, ok := val.(*goja.Object)
+	if !ok || obj.ExportType() != arrayBufferType {
+		return nil, false
+	}
+	ab, ok := obj.Export().(goja.ArrayBuffer)
+	if !ok {
+		return nil, false
+	}
+	return ab.Bytes(), true
+}
+
+// stringArg returns argument i, which must be a string.
+func stringArg(vm *goja.Runtime, call goja.FunctionCall, i int, api, name string) string {
+	val := call.Argument(i)
+	if !isString(val) {
+		throwf(vm, api, "%s must be a string", name)
+	}
+	return val.String()
+}
+
+func isString(val goja.Value) bool {
+	_, ok := val.Export().(string)
+	return ok && !isAbsent(val)
+}
+
+// isAbsent reports whether a JavaScript value is missing, undefined, or null.
+func isAbsent(val goja.Value) bool {
+	return val == nil || goja.IsUndefined(val) || goja.IsNull(val)
+}
+
+// option returns the named field of an options object passed as argument i,
+// or nil when the argument or the field is absent.
+func option(vm *goja.Runtime, call goja.FunctionCall, i int, name string) goja.Value {
+	opts := call.Argument(i)
+	if isAbsent(opts) {
+		return nil
+	}
+	val := opts.ToObject(vm).Get(name)
+	if isAbsent(val) {
+		return nil
+	}
+	return val
+}
+
+// intValue returns val as an int when it is a number holding an integer from
+// lowest to highest. Other types fail rather than convert, so null doesn't
+// become 0.
+func intValue(val goja.Value, lowest, highest int) (int, bool) {
+	var f float64
+	switch n := val.Export().(type) {
+	case int64:
+		f = float64(n)
+	case float64:
+		f = n
+	default:
+		return 0, false
+	}
+	if math.IsNaN(f) || f != math.Trunc(f) || f < float64(lowest) || f > float64(highest) {
+		return 0, false
+	}
+	return int(f), true
+}
+
+// runInterruptible runs CPU-bound native work whose cost the plugin's input
+// decides, such as a key derivation with an iteration count read from a file,
+// so the hook deadline can end the call. vm.Interrupt only fires between
+// statements, so without this the work would hold Runtime.mu past the
+// timeout. When the deadline wins, the VM is interrupted, the work finishes
+// in the background, and its result is dropped. work runs on another
+// goroutine, so it must not touch the VM or panic.
+func runInterruptible[T any](rt *Runtime, work func() T) (T, bool) {
+	ctx := rt.hookCtx
+	if ctx == nil {
+		return work(), true
+	}
+	var zero T
+	if err := ctx.Err(); err != nil {
+		rt.vm.Interrupt(err)
+		return zero, false
+	}
+	done := make(chan T, 1)
+	go func() { done <- work() }()
+	select {
+	case result := <-done:
+		return result, true
+	case <-ctx.Done():
+		rt.vm.Interrupt(ctx.Err())
+		return zero, false
+	}
 }

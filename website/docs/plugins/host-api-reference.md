@@ -8,7 +8,7 @@ The complete TypeScript contract is in [`host-api.d.ts`](https://github.com/shis
 
 | API | Manifest Capability |
 |-----|---------------------|
-| `dataDir`, `log`, `config`, `sleep`, `url`, `xml`, `html`, `yaml` | None |
+| `dataDir`, `log`, `config`, `sleep`, `url`, `xml`, `html`, `yaml`, `encoding`, `crypto`, `compress` | None |
 | `http` | `httpAccess` with an allowed domain |
 | `fs`, `archive` | Sandboxed paths supplied by the hook; broad access needs `fileAccess` |
 | `ffmpeg` | `ffmpegAccess` |
@@ -314,6 +314,170 @@ No capability is required. Parsing returns plain JavaScript objects, arrays, pri
 var value = shisho.yaml.parse("title: My Book\npages: 100\n");
 var output = shisho.yaml.stringify({ title: value.title, valid: true });
 ```
+
+## Encoding
+
+```typescript
+interface Base64Options {
+  urlSafe?: boolean; // default false
+  padding?: boolean; // default true
+}
+
+shisho.encoding.base64Encode(data: ArrayBuffer, options?: Base64Options): string;
+shisho.encoding.base64Decode(str: string, options?: Base64Options): ArrayBuffer;
+shisho.encoding.hexEncode(data: ArrayBuffer): string;
+shisho.encoding.hexDecode(str: string): ArrayBuffer;
+shisho.encoding.utf8Encode(str: string): ArrayBuffer;
+shisho.encoding.utf8Decode(data: ArrayBuffer): string;
+```
+
+Needs Shisho 0.13.0 or later, so set `minShishoVersion` when you use it. `urlSafe` switches to the `-` and `_` alphabet. `base64Decode` accepts padded and unpadded input and skips line breaks. `hexEncode` writes lowercase. Use `utf8Encode` to turn a string into bytes for `crypto` and `compress`, which only take `ArrayBuffer`.
+
+```javascript
+var bytes = shisho.encoding.utf8Encode("shisho");
+shisho.encoding.base64Encode(bytes); // "c2hpc2hv"
+shisho.encoding.hexEncode(bytes); // "73686973686f"
+```
+
+## Cryptography
+
+Needs Shisho 0.13.0 or later, so set `minShishoVersion` when you use it. Every input and output is an `ArrayBuffer`, and keys and certificates are DER. A typed array's `.buffer` is its whole backing buffer, so for a view into part of one, pass `view.buffer.slice(view.byteOffset, view.byteOffset + view.byteLength)`. Invalid input, such as a wrong key length, bad padding, a failed GCM tag, a malformed key, certificate, or bundle, or a wrong PKCS#12 password, throws an error that says what is wrong.
+
+### Hashes and Random Bytes
+
+```typescript
+shisho.crypto.hash(
+  algorithm: "md5" | "sha1" | "sha256" | "sha512" | "crc32",
+  data: ArrayBuffer,
+): ArrayBuffer;
+shisho.crypto.hmac(
+  algorithm: "md5" | "sha1" | "sha256" | "sha512",
+  key: ArrayBuffer,
+  data: ArrayBuffer,
+): ArrayBuffer;
+shisho.crypto.randomBytes(length: number): ArrayBuffer;
+```
+
+CRC32 is the IEEE polynomial, returned as 4 big-endian bytes. `randomBytes` is cryptographically secure and returns at most 65536 bytes per call.
+
+```javascript
+var signature = shisho.encoding.hexEncode(
+  shisho.crypto.hmac(
+    "sha256",
+    shisho.encoding.utf8Encode(apiSecret),
+    shisho.encoding.utf8Encode(stringToSign),
+  ),
+);
+
+// OAuth PKCE
+var verifier = shisho.encoding.base64Encode(shisho.crypto.randomBytes(32), {
+  urlSafe: true,
+  padding: false,
+});
+var challenge = shisho.encoding.base64Encode(
+  shisho.crypto.hash("sha256", shisho.encoding.utf8Encode(verifier)),
+  { urlSafe: true, padding: false },
+);
+```
+
+### AES and RC4
+
+```typescript
+shisho.crypto.aes.encrypt(
+  mode: "cbc" | "ecb" | "gcm",
+  key: ArrayBuffer,
+  iv: ArrayBuffer | null,
+  data: ArrayBuffer,
+  options?: { padding?: boolean; additionalData?: ArrayBuffer },
+): ArrayBuffer;
+shisho.crypto.aes.decrypt(/* same arguments */): ArrayBuffer;
+
+shisho.crypto.rc4.encrypt(key: ArrayBuffer, data: ArrayBuffer): ArrayBuffer;
+shisho.crypto.rc4.decrypt(key: ArrayBuffer, data: ArrayBuffer): ArrayBuffer;
+```
+
+AES keys are 16, 24, or 32 bytes, and RC4 keys 1 to 256 bytes. CBC takes a 16-byte IV, GCM takes a nonce (12 bytes is standard), and ECB takes `null`. CBC and ECB add and remove PKCS#7 padding unless `padding` is `false`, in which case the data must be a multiple of 16 bytes. GCM output is the ciphertext followed by the 16-byte tag, and decryption expects the same layout; `additionalData` is authenticated but not encrypted.
+
+```javascript
+var key = shisho.crypto.randomBytes(32);
+var nonce = shisho.crypto.randomBytes(12);
+var sealed = shisho.crypto.aes.encrypt("gcm", key, nonce, data);
+var opened = shisho.crypto.aes.decrypt("gcm", key, nonce, sealed);
+```
+
+### RSA
+
+```typescript
+interface RSAEncryptOptions {
+  hash?: "md5" | "sha1" | "sha256" | "sha512"; // OAEP only
+  mgfHash?: "md5" | "sha1" | "sha256" | "sha512"; // OAEP only
+  label?: ArrayBuffer; // OAEP only
+}
+
+shisho.crypto.rsa.generateKey(bits: number): {
+  privateKey: ArrayBuffer; // PKCS#8
+  publicKey: ArrayBuffer; // SPKI
+};
+shisho.crypto.rsa.encrypt(
+  padding: "pkcs1v15" | "oaep",
+  publicKey: ArrayBuffer,
+  data: ArrayBuffer,
+  options?: RSAEncryptOptions,
+): ArrayBuffer;
+shisho.crypto.rsa.decrypt(
+  padding: "pkcs1v15" | "oaep",
+  privateKey: ArrayBuffer,
+  data: ArrayBuffer,
+  options?: RSAEncryptOptions,
+): ArrayBuffer;
+shisho.crypto.rsa.sign(
+  padding: "pkcs1v15" | "pss",
+  hash: "md5" | "sha1" | "sha256" | "sha512",
+  privateKey: ArrayBuffer,
+  data: ArrayBuffer,
+): ArrayBuffer;
+shisho.crypto.rsa.verify(
+  padding: "pkcs1v15" | "pss",
+  hash: "md5" | "sha1" | "sha256" | "sha512",
+  publicKey: ArrayBuffer,
+  data: ArrayBuffer,
+  signature: ArrayBuffer,
+): boolean;
+```
+
+`generateKey` takes 1024 to 4096 bits, and keys shorter than 1024 bits are refused. Private keys may be PKCS#1 or PKCS#8, and public keys SPKI or PKCS#1; a private key also works where a public key is expected. OAEP hashes with SHA-256 unless `options.hash` says otherwise, and uses the same hash for MGF1 unless `options.mgfHash` does; Java's `OAEPWithSHA-256AndMGF1Padding`, for example, needs `{ mgfHash: "sha1" }`. `sign` and `verify` hash the data themselves. PSS signatures use a salt as long as the hash, and `verify` accepts any salt length. `verify` returns `false` for a signature that doesn't match.
+
+### Certificates and PKCS#12
+
+```typescript
+shisho.crypto.publicKeyFromCertificate(certificate: ArrayBuffer): ArrayBuffer;
+shisho.crypto.decodePKCS12(data: ArrayBuffer, password: string): {
+  privateKey: ArrayBuffer; // PKCS#8
+  certificate: ArrayBuffer;
+  caCertificates: ArrayBuffer[];
+};
+```
+
+`publicKeyFromCertificate` returns the certificate's SPKI public key. `decodePKCS12` opens a `.p12` or `.pfx` bundle holding one private key and its certificate, plus any CA certificates. `certificate` is the one whose public key matches the private key, wherever it sits in the bundle.
+
+```javascript
+var bundle = shisho.crypto.decodePKCS12(
+  shisho.fs.readFile(shisho.dataDir + "/client.p12"),
+  shisho.config.get("bundlePassword"),
+);
+var signature = shisho.crypto.rsa.sign("pkcs1v15", "sha256", bundle.privateKey, body);
+```
+
+## Compression
+
+```typescript
+shisho.compress.deflateRaw(data: ArrayBuffer, options?: { level?: number }): ArrayBuffer;
+shisho.compress.inflateRaw(data: ArrayBuffer, options?: { maxOutputSize?: number }): ArrayBuffer;
+shisho.compress.zlibCompress(data: ArrayBuffer, options?: { level?: number }): ArrayBuffer;
+shisho.compress.zlibDecompress(data: ArrayBuffer, options?: { maxOutputSize?: number }): ArrayBuffer;
+```
+
+Needs Shisho 0.13.0 or later, so set `minShishoVersion` when you use it. `deflateRaw` and `inflateRaw` handle raw deflate streams with no header, as found in ZIP entries and many container formats. The `zlib` pair handles streams with a zlib header and checksum. `level` runs from 0 (none) to 9 (smallest), with -1 for the default. Decompression throws once the output passes `maxOutputSize`, 256 MiB by default and at most 1 GiB; raise it only when you expect larger data.
 
 ## FFmpeg
 

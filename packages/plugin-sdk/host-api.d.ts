@@ -434,6 +434,213 @@ export interface ShishoShell {
   exec(command: string, args: string[]): ExecResult;
 }
 
+/** Hash algorithms accepted by shisho.crypto.hash(). */
+export type HashAlgorithm = "md5" | "sha1" | "sha256" | "sha512" | "crc32";
+
+/** Hash algorithms accepted by HMAC and RSA. */
+export type DigestAlgorithm = "md5" | "sha1" | "sha256" | "sha512";
+
+/** AES block cipher modes. */
+export type AESMode = "cbc" | "ecb" | "gcm";
+
+/** Options for shisho.crypto.aes.encrypt() and decrypt(). */
+export interface AESOptions {
+  /**
+   * PKCS#7 padding for CBC and ECB (default: true). With padding off, the
+   * data must be a multiple of 16 bytes. Ignored for GCM.
+   */
+  padding?: boolean;
+  /** Additional authenticated data for GCM. Ignored for CBC and ECB. */
+  additionalData?: ArrayBuffer;
+}
+
+/**
+ * AES in CBC, ECB, or GCM mode. Keys are 16, 24, or 32 bytes (AES-128, 192,
+ * or 256). CBC takes a 16-byte IV, GCM takes a nonce (12 bytes is standard),
+ * and ECB takes `null`. GCM output is the ciphertext followed by the 16-byte
+ * tag, and decryption expects the same layout.
+ */
+export interface ShishoCryptoAES {
+  encrypt(
+    mode: AESMode,
+    key: ArrayBuffer,
+    iv: ArrayBuffer | null,
+    data: ArrayBuffer,
+    options?: AESOptions,
+  ): ArrayBuffer;
+  /** Throws on bad padding or, for GCM, a tag that doesn't match. */
+  decrypt(
+    mode: AESMode,
+    key: ArrayBuffer,
+    iv: ArrayBuffer | null,
+    data: ArrayBuffer,
+    options?: AESOptions,
+  ): ArrayBuffer;
+}
+
+/** RC4 stream cipher, for legacy formats that still use it. Keys are 1 to 256 bytes. */
+export interface ShishoCryptoRC4 {
+  encrypt(key: ArrayBuffer, data: ArrayBuffer): ArrayBuffer;
+  decrypt(key: ArrayBuffer, data: ArrayBuffer): ArrayBuffer;
+}
+
+/** An RSA key pair from shisho.crypto.rsa.generateKey(). */
+export interface RSAKeyPair {
+  /** Private key as PKCS#8 DER. */
+  privateKey: ArrayBuffer;
+  /** Public key as SubjectPublicKeyInfo (SPKI) DER. */
+  publicKey: ArrayBuffer;
+}
+
+/** Options for RSA OAEP encryption and decryption. */
+export interface RSAEncryptOptions {
+  /** OAEP hash (default: "sha256"). Ignored for PKCS#1 v1.5. */
+  hash?: DigestAlgorithm;
+  /**
+   * OAEP MGF1 hash (default: the same as `hash`). Java's
+   * `OAEPWithSHA-256AndMGF1Padding` uses "sha1" here. Ignored for PKCS#1 v1.5.
+   */
+  mgfHash?: DigestAlgorithm;
+  /** OAEP label. Ignored for PKCS#1 v1.5. */
+  label?: ArrayBuffer;
+}
+
+/**
+ * RSA. Keys are DER: private keys in PKCS#1 or PKCS#8, public keys in SPKI or
+ * PKCS#1. A private key also works where a public key is expected. Keys
+ * shorter than 1024 bits are refused.
+ */
+export interface ShishoCryptoRSA {
+  /** Generate a key pair of 1024 to 4096 bits. */
+  generateKey(bits: number): RSAKeyPair;
+  encrypt(
+    padding: "pkcs1v15" | "oaep",
+    publicKey: ArrayBuffer,
+    data: ArrayBuffer,
+    options?: RSAEncryptOptions,
+  ): ArrayBuffer;
+  decrypt(
+    padding: "pkcs1v15" | "oaep",
+    privateKey: ArrayBuffer,
+    data: ArrayBuffer,
+    options?: RSAEncryptOptions,
+  ): ArrayBuffer;
+  /**
+   * Sign data, hashing it with `hash` first. PSS signatures use a salt as
+   * long as the hash.
+   */
+  sign(
+    padding: "pkcs1v15" | "pss",
+    hash: DigestAlgorithm,
+    privateKey: ArrayBuffer,
+    data: ArrayBuffer,
+  ): ArrayBuffer;
+  /**
+   * Check a signature over data. Returns false when it doesn't match, and
+   * throws only for a malformed key or an unknown algorithm. PSS accepts any
+   * salt length.
+   */
+  verify(
+    padding: "pkcs1v15" | "pss",
+    hash: DigestAlgorithm,
+    publicKey: ArrayBuffer,
+    data: ArrayBuffer,
+    signature: ArrayBuffer,
+  ): boolean;
+}
+
+/** The contents of a PKCS#12 bundle from shisho.crypto.decodePKCS12(). */
+export interface PKCS12Bundle {
+  /** Private key as PKCS#8 DER. */
+  privateKey: ArrayBuffer;
+  /** The certificate whose public key matches the private key, as DER. */
+  certificate: ArrayBuffer;
+  /** Any other certificates in the bundle, such as a CA chain, as DER. */
+  caCertificates: ArrayBuffer[];
+}
+
+/**
+ * Hashes, HMAC, secure random bytes, and ciphers, backed by Go's standard
+ * library. No capability required. Binary data goes in and out as
+ * ArrayBuffer; use shisho.encoding to convert strings. A typed array's
+ * `.buffer` is its whole backing buffer, so slice it to the view first.
+ * Invalid input throws. Needs Shisho 0.13.0 or later.
+ */
+export interface ShishoCrypto {
+  /** Hash data. CRC32 (IEEE) returns 4 bytes, big-endian. */
+  hash(algorithm: HashAlgorithm, data: ArrayBuffer): ArrayBuffer;
+  hmac(
+    algorithm: DigestAlgorithm,
+    key: ArrayBuffer,
+    data: ArrayBuffer,
+  ): ArrayBuffer;
+  /** Cryptographically secure random bytes, for keys, nonces, and PKCE verifiers. At most 65536. */
+  randomBytes(length: number): ArrayBuffer;
+  aes: ShishoCryptoAES;
+  rc4: ShishoCryptoRC4;
+  rsa: ShishoCryptoRSA;
+  /** Read the public key from a DER X.509 certificate, as SPKI DER. */
+  publicKeyFromCertificate(certificate: ArrayBuffer): ArrayBuffer;
+  /**
+   * Open a PKCS#12 (.p12 or .pfx) bundle. Throws on a wrong password, or when
+   * no certificate matches the private key.
+   */
+  decodePKCS12(data: ArrayBuffer, password: string): PKCS12Bundle;
+}
+
+/** Options for shisho.compress compression. */
+export interface CompressOptions {
+  /** Compression level from 0 (none) to 9 (smallest), or -1 for the default. */
+  level?: number;
+}
+
+/** Options for shisho.compress decompression. */
+export interface DecompressOptions {
+  /**
+   * The most bytes decompression may produce before it throws (default:
+   * 268435456, 256 MiB; at most 1073741824, 1 GiB), so a small input can't
+   * exhaust memory.
+   */
+  maxOutputSize?: number;
+}
+
+/**
+ * Raw deflate (RFC 1951) and zlib (RFC 1950) compression. No capability
+ * required. Needs Shisho 0.13.0 or later.
+ */
+export interface ShishoCompress {
+  deflateRaw(data: ArrayBuffer, options?: CompressOptions): ArrayBuffer;
+  inflateRaw(data: ArrayBuffer, options?: DecompressOptions): ArrayBuffer;
+  zlibCompress(data: ArrayBuffer, options?: CompressOptions): ArrayBuffer;
+  zlibDecompress(data: ArrayBuffer, options?: DecompressOptions): ArrayBuffer;
+}
+
+/** Options for shisho.encoding.base64Encode() and base64Decode(). */
+export interface Base64Options {
+  /** Use the URL-safe alphabet (`-` and `_`) (default: false). */
+  urlSafe?: boolean;
+  /** Add `=` padding when encoding (default: true). Decoding accepts either. */
+  padding?: boolean;
+}
+
+/**
+ * Base64, hex, and UTF-8 conversions between strings and ArrayBuffer. No
+ * capability required. Needs Shisho 0.13.0 or later.
+ */
+export interface ShishoEncoding {
+  base64Encode(data: ArrayBuffer, options?: Base64Options): string;
+  /** Accepts padded or unpadded input in the chosen alphabet. Line breaks are skipped. */
+  base64Decode(str: string, options?: Base64Options): ArrayBuffer;
+  /** Lowercase hex. */
+  hexEncode(data: ArrayBuffer): string;
+  /** Accepts upper or lowercase hex. */
+  hexDecode(str: string): ArrayBuffer;
+  /** Encode a string as UTF-8 bytes. */
+  utf8Encode(str: string): ArrayBuffer;
+  /** Decode UTF-8 bytes to a string. Invalid sequences become U+FFFD. */
+  utf8Decode(data: ArrayBuffer): string;
+}
+
 /** Top-level host API object available as the global `shisho` variable. */
 export interface ShishoHostAPI {
   /** Persistent data directory for this plugin. Created lazily on first access. */
@@ -471,4 +678,7 @@ export interface ShishoHostAPI {
   yaml: ShishoYAML;
   ffmpeg: ShishoFFmpeg;
   shell: ShishoShell;
+  crypto: ShishoCrypto;
+  compress: ShishoCompress;
+  encoding: ShishoEncoding;
 }
