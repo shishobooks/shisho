@@ -1,6 +1,6 @@
 module github.com/shishobooks/shisho
 
-go 1.26.8
+go 1.26.11
 
 require (
 	github.com/abema/go-mp4 v1.7.4

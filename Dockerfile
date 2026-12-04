@@ -4,7 +4,7 @@
 # =============================================================================
 # Stage 1: Generate TypeScript Types
 # =============================================================================
-FROM --platform=$BUILDPLATFORM golang:1.26.8-alpine AS typegen
+FROM --platform=$BUILDPLATFORM golang:1.26.11-alpine AS typegen
 
 WORKDIR /app
 
@@ -53,7 +53,7 @@ RUN NODE_ENV=production pnpm build
 # =============================================================================
 # Stage 3: Build Backend
 # =============================================================================
-FROM --platform=$BUILDPLATFORM golang:1.26.8-alpine AS backend-builder
+FROM --platform=$BUILDPLATFORM golang:1.26.11-alpine AS backend-builder
 
 WORKDIR /app
 
