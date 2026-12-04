@@ -86,11 +86,15 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.max
 import androidx.compose.ui.unit.sp
 import com.shishobooks.shisho.R
 import com.shishobooks.shisho.core.AudioChapters
@@ -217,7 +221,7 @@ private fun MenuRow(
  * playback is, so the rest doesn't redraw as it plays.
  */
 @Composable
-fun NowPlayingPosition(player: AudioPlayer, file: ListeningFile, showChapters: () -> Unit) {
+fun NowPlayingPosition(player: AudioPlayer, file: ListeningFile, dragging: (Boolean) -> Unit, showChapters: () -> Unit) {
     val model = LocalModel.current
     // Where the scrubber is while it's dragged, in seconds into the File.
     // Another File opening, as from a car, ends the drag.
@@ -239,11 +243,15 @@ fun NowPlayingPosition(player: AudioPlayer, file: ListeningFile, showChapters: (
                 spoken = text(R.string.position_of, Format.clock(elapsed), Format.clock(length)),
                 onDrag = { dragged ->
                     if (dragged != null) {
-                        if (dragBounds == null) dragBounds = bounds
+                        if (dragBounds == null) {
+                            dragBounds = bounds
+                            dragging(true)
+                        }
                         scrubbing = bounds.first + dragged
                     } else {
                         scrubbing = null
                         dragBounds = null
+                        dragging(false)
                     }
                 },
                 // The end of a chapter is just before the next one starts.
@@ -414,11 +422,13 @@ fun PlayerToolbar(player: AudioPlayer, addBookmark: () -> Unit, showChapters: ()
     Column(modifier.fillMaxWidth()) {
         Box(Modifier.fillMaxWidth().height(1.dp).background(Theme.foreground.copy(alpha = 0.12f)))
         // One row, spread edge to edge, as on iOS; the speed stepper gets a
-        // row of its own only where the tools don't fit beside it.
+        // row of its own only where the tools don't fit beside it, and there
+        // each tool keeps to its share of the width.
         Layout({ Speed(player); Tools(player, addBookmark, showChapters) }, Modifier.fillMaxWidth().padding(top = 12.dp)) { measurables, constraints ->
-            val parts = measurables.map { it.measure(constraints.copy(minWidth = 0, minHeight = 0)) }
             val width = constraints.maxWidth
-            if (parts.sumOf { it.width } + (parts.size - 1) * 4.dp.roundToPx() <= width) {
+            val natural = measurables.sumOf { it.maxIntrinsicWidth(Constraints.Infinity) }
+            if (natural + (measurables.size - 1) * 4.dp.roundToPx() <= width) {
+                val parts = measurables.map { it.measure(Constraints()) }
                 val between = (width - parts.sumOf { it.width }) / (parts.size - 1)
                 layout(width, parts.maxOf { it.height }) {
                     var x = 0
@@ -428,8 +438,8 @@ fun PlayerToolbar(player: AudioPlayer, addBookmark: () -> Unit, showChapters: ()
                     }
                 }
             } else {
-                val speed = parts.first()
-                val tools = parts.drop(1)
+                val speed = measurables.first().measure(Constraints(maxWidth = width))
+                val tools = measurables.drop(1).let { rest -> rest.map { it.measure(Constraints(maxWidth = width / rest.size)) } }
                 val below = speed.height + 12.dp.roundToPx()
                 val around = (width - tools.sumOf { it.width }).coerceAtLeast(0) / (tools.size + 1)
                 layout(width, below + tools.maxOf { it.height }) {
@@ -460,13 +470,16 @@ private fun Tools(player: AudioPlayer, addBookmark: () -> Unit, showChapters: ()
 
 /** A tool's icon over its name, in variant E's muted ink, or the brand color while it's on. */
 @Composable
-private fun ToolLabel(icon: Lucide, caption: String, active: Boolean = false) {
+private fun ToolLabel(icon: Lucide, caption: String, active: Boolean = false, minWidth: Dp = 60.dp) {
     val color = if (active) Theme.primary else Theme.foreground.copy(alpha = 0.66f)
-    Column(Modifier.widthIn(min = 60.dp).heightIn(min = 44.dp), Arrangement.spacedBy(5.dp), Alignment.CenterHorizontally) {
+    Column(Modifier.widthIn(min = max(60.dp, minWidth)).heightIn(min = 44.dp), Arrangement.spacedBy(5.dp), Alignment.CenterHorizontally) {
         Box(Modifier.size(36.dp, 30.dp), Alignment.Center) { FixedIcon(icon, 22.dp, tint = color) }
-        Text(caption, color = color, style = Type.geist(fixed(11.dp)).copy(fontWeight = FontWeight.Medium).tabular, maxLines = 1)
+        Text(caption, color = color, style = toolCaption, maxLines = 1)
     }
 }
+
+/** A tool's name under its icon. */
+private val toolCaption: TextStyle @Composable get() = Type.geist(fixed(11.dp)).copy(fontWeight = FontWeight.Medium).tabular
 
 /** Speed in the web player's 0.1 steps, remembered per File, in the web app's button group. */
 @Composable
@@ -532,9 +545,15 @@ private fun SleepMenu(player: AudioPlayer) {
         is SleepTimer.Counting -> text(R.string.sleep_timer_left, Format.clock(timer.left))
         SleepTimer.EndOfChapter -> text(R.string.sleep_timer_chapter)
     }
+    // As wide as its widest caption, so setting or ending the timer doesn't
+    // change whether the tools fit in one row.
+    val measurer = rememberTextMeasurer()
+    val style = toolCaption
+    val captions = listOf(text(R.string.sleep), text(R.string.chapter_end), Format.clock(SleepTimerRules.lengths.max()))
+    val widest = with(LocalDensity.current) { remember(captions, style) { captions.maxOf { measurer.measure(it, style).size.width } }.toDp() }
     Box {
         Control("player.sleep", label, { open = true }, shape = Theme.controlShape) {
-            ToolLabel(if (timer == SleepTimer.Off) Lucide.Moon else Lucide.MoonFill, caption, active = timer != SleepTimer.Off)
+            ToolLabel(if (timer == SleepTimer.Off) Lucide.Moon else Lucide.MoonFill, caption, active = timer != SleepTimer.Off, minWidth = widest)
         }
         ChoiceMenu(open, { open = false }) {
             if (timer != SleepTimer.Off) {

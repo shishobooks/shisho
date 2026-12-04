@@ -8,8 +8,8 @@ import kotlin.test.assertEquals
  * shrinking toward its smallest before the page scrolls.
  */
 class NowPlayingLayoutTest {
-    private fun phone(rest: Float, room: Float = 750f, space: Float = 790f, largeText: Boolean = false, notice: Boolean = false) =
-        NowPlayingLayout.of(room = room, rest = rest, width = 340f, space = space, tablet = false, largeText = largeText, notice = notice)
+    private fun phone(rest: Float, room: Float = 750f, space: Float = 790f, largeText: Boolean = false, notice: Float = 0f) =
+        NowPlayingLayout.of(room = room, rest = rest, width = 340f, space = space, tablet = false, largeText = largeText, noticeHeight = notice)
 
     @Test
     fun aRoomyPhoneGetsTheIOSArtworkAndSpreadsWhatIsLeft() {
@@ -31,8 +31,14 @@ class NowPlayingLayoutTest {
 
     @Test
     fun aNoticeLetsTheArtworkShrinkFurther() {
-        assertEquals(NowPlayingLayout(artwork = 100f, spare = 0f, scrolls = false), phone(rest = 650f, notice = true))
-        assertEquals(NowPlayingLayout(artwork = 72f, spare = 0f, scrolls = true), phone(rest = 700f, notice = true))
+        assertEquals(NowPlayingLayout(artwork = 100f, spare = 0f, scrolls = false), phone(rest = 650f, notice = 60f))
+        assertEquals(NowPlayingLayout(artwork = 72f, spare = 0f, scrolls = true), phone(rest = 700f, notice = 60f))
+    }
+
+    @Test
+    fun aNoticeTakesItsHeightFromAPhonesArtworkSoTheScrubberStaysPut() {
+        // A roomy phone's 300.2, less the notice's 60.
+        assertEquals(NowPlayingLayout(artwork = 240.2f, spare = 99.8f, scrolls = false), phone(rest = 410f, notice = 60f).rounded())
     }
 
     @Test
@@ -42,9 +48,9 @@ class NowPlayingLayoutTest {
 
     @Test
     fun aTabletsArtworkIsAsWideAsTheColumnOrHalfTheSpace() {
-        val tablet = NowPlayingLayout.of(room = 1150f, rest = 400f, width = 596f, space = 1200f, tablet = true, largeText = false, notice = false)
+        val tablet = NowPlayingLayout.of(room = 1150f, rest = 400f, width = 596f, space = 1200f, tablet = true, largeText = false, noticeHeight = 0f)
         assertEquals(NowPlayingLayout(artwork = 596f, spare = 154f, scrolls = false), tablet)
-        val short = NowPlayingLayout.of(room = 750f, rest = 400f, width = 596f, space = 800f, tablet = true, largeText = false, notice = false)
+        val short = NowPlayingLayout.of(room = 750f, rest = 400f, width = 596f, space = 800f, tablet = true, largeText = false, noticeHeight = 0f)
         assertEquals(350f, short.artwork)
     }
 

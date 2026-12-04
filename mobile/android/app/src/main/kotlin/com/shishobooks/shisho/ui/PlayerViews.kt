@@ -309,6 +309,7 @@ fun NowPlayingSheet() {
             val closeLabel = text(R.string.close_player)
             BottomSheetDefaults.DragHandle(
                 Modifier
+                    .testTag("player.handle")
                     .clickable(interactionSource = null, indication = null, onClickLabel = closeLabel, onClick = close)
                     .semantics(mergeDescendants = true) {
                         dismiss(closeLabel) {
@@ -339,13 +340,14 @@ private fun NowPlaying(player: AudioPlayer, file: ListeningFile, close: () -> Un
     var noting by remember { mutableStateOf<Bookmark?>(null) }
     val view = LocalView.current
     val resources = LocalResources.current
+    // A drag of the scrubber is under way, which holds the artwork's size.
+    var dragging by remember(file.fileId) { mutableStateOf(false) }
     Box(Modifier.fillMaxSize()) {
         NowPlayingPage(
-            file = file.fileId,
-            notice = player.offer != null || player.problem != null,
-            top = {
+            dragging = dragging,
+            header = { Header(player, file, close, showBookmarks = { list = PlayerListTab.Bookmarks }) { route -> model.showFromPlayer(route) } },
+            notices = {
                 Column {
-                    Header(player, file, close, showBookmarks = { list = PlayerListTab.Bookmarks }) { route -> model.showFromPlayer(route) }
                     player.offer?.let { offer ->
                         PlaceOfferBanner(offer, player::acceptOffer, player::dismissOffer, Modifier.padding(top = 12.dp))
                     }
@@ -360,7 +362,7 @@ private fun NowPlaying(player: AudioPlayer, file: ListeningFile, close: () -> Un
                 }
             },
             titles = { Titles(file) { route -> model.showFromPlayer(route) } },
-            position = { NowPlayingPosition(player, file) { list = PlayerListTab.Chapters } },
+            position = { NowPlayingPosition(player, file, dragging = { dragging = it }) { list = PlayerListTab.Chapters } },
             transport = { Transport(player) },
             tools = {
                 PlayerToolbar(
@@ -394,12 +396,11 @@ private fun NowPlaying(player: AudioPlayer, file: ListeningFile, close: () -> Un
     }
 }
 
-private enum class PagePart { Top, Artwork, Titles, Position, Transport, Tools }
+private enum class PagePart { Header, Notices, Artwork, Titles, Position, Transport, Tools }
 
-/** The tallest the position part has been, which the page keeps room for. */
-private class TallestPosition {
-    var width = -1
-    var height = 0
+/** The artwork's side when the page last measured, which a drag of the scrubber holds. */
+private class HeldArtwork {
+    var side: Float? = null
 }
 
 /**
@@ -411,16 +412,16 @@ private class TallestPosition {
  * doesn't fit beside the smallest artwork, as at large text sizes, is the
  * page taller than the sheet, and then it scrolls.
  *
- * The position part keeps the room of the tallest it has been for this
- * [file] at this width: its time left can wrap to a second line partway
- * through a drag, and the artwork above shrinking then would move the
- * scrubber under the finger.
+ * While the scrubber is [dragging], the artwork keeps its size: the time
+ * left under the scrubber can wrap to a second line partway through a drag,
+ * and the artwork above shrinking then would move the scrubber under the
+ * finger. The page catches up when the drag ends.
  */
 @Composable
 private fun NowPlayingPage(
-    file: Long,
-    notice: Boolean,
-    top: @Composable () -> Unit,
+    dragging: Boolean,
+    header: @Composable () -> Unit,
+    notices: @Composable () -> Unit,
     artwork: @Composable (Dp) -> Unit,
     titles: @Composable () -> Unit,
     position: @Composable () -> Unit,
@@ -429,7 +430,7 @@ private fun NowPlayingPage(
 ) {
     val tablet = Theme.tablet
     val largeText = Theme.largeText
-    val tallest = remember(file) { TallestPosition() }
+    val held = remember { HeldArtwork() }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val space = maxHeight
         val column = if (tablet) 640.dp else 560.dp
@@ -445,43 +446,41 @@ private fun NowPlayingPage(
             ) { constraints ->
                 val loose = Constraints(maxWidth = constraints.maxWidth)
                 fun measure(part: PagePart, content: @Composable () -> Unit) = subcompose(part, content).map { it.measure(loose) }
-                val topPart = measure(PagePart.Top, top)
+                val headerPart = measure(PagePart.Header, header)
+                val noticesPart = measure(PagePart.Notices, notices)
                 val titlesPart = measure(PagePart.Titles, titles)
                 val positionPart = measure(PagePart.Position, position)
                 val transportPart = measure(PagePart.Transport, transport)
                 val toolsPart = measure(PagePart.Tools, tools)
-                if (tallest.width != constraints.maxWidth) {
-                    tallest.width = constraints.maxWidth
-                    tallest.height = 0
-                }
-                tallest.height = max(tallest.height, positionPart.sumOf { it.height })
                 val aboveArtwork = 12.dp.roundToPx()
                 val aboveTransport = 12.dp.roundToPx()
                 val aboveTools = 16.dp.roundToPx()
-                val rest = listOf(topPart, titlesPart, transportPart, toolsPart).sumOf { part -> part.sumOf { it.height } } +
-                    tallest.height + aboveArtwork + aboveTransport + aboveTools
+                val rest = listOf(headerPart, noticesPart, titlesPart, positionPart, transportPart, toolsPart).sumOf { part -> part.sumOf { it.height } } +
+                    aboveArtwork + aboveTransport + aboveTools
                 val layout = NowPlayingLayout.of(
                     room = constraints.minHeight.toDp().value, rest = rest.toDp().value, width = constraints.maxWidth.toDp().value,
-                    space = space.value, tablet = tablet, largeText = largeText, notice = notice,
+                    space = space.value, tablet = tablet, largeText = largeText, noticeHeight = noticesPart.sumOf { it.height }.toDp().value,
                 )
-                val artworkPart = subcompose(PagePart.Artwork) { artwork(layout.artwork.dp) }.map { it.measure(loose) }
+                val side = held.side?.takeIf { dragging } ?: layout.artwork
+                held.side = side
+                val artworkPart = subcompose(PagePart.Artwork) { artwork(side.dp) }.map { it.measure(loose) }
                 val content = rest + artworkPart.sumOf { it.height }
                 // The gaps that share the spare room: around a tablet's artwork, and above the transport and the tools.
-                val share = if (layout.scrolls) 0 else max(0, constraints.minHeight - content) / (if (tablet) 4 else 2)
+                val share = max(0, constraints.minHeight - content) / (if (tablet) 4 else 2)
                 layout(constraints.maxWidth, max(constraints.minHeight, content)) {
                     var y = 0
                     fun place(placeables: List<Placeable>) = placeables.forEach {
                         it.placeRelative(0, y)
                         y += it.height
                     }
-                    place(topPart)
+                    place(headerPart)
+                    place(noticesPart)
                     y += aboveArtwork + if (tablet) share else 0
                     place(artworkPart)
                     y += if (tablet) share else 0
                     place(titlesPart)
-                    val positionTop = y
                     place(positionPart)
-                    y = positionTop + tallest.height + aboveTransport + share
+                    y += aboveTransport + share
                     place(transportPart)
                     y += aboveTools + share
                     place(toolsPart)
