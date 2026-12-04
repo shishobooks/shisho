@@ -1,6 +1,7 @@
 package plugins
 
 import (
+	"context"
 	"crypto"
 	"crypto/aes"
 	"crypto/cipher"
@@ -19,9 +20,6 @@ import (
 	"hash/crc32"
 
 	"github.com/dop251/goja"
-	// Not golang.org/x/crypto/pkcs12, which is frozen and reads only legacy
-	// 3DES and RC2 bundles. OpenSSL 3 and later write AES (PBES2) ones.
-	pkcs12 "software.sslmate.com/src/go-pkcs12"
 )
 
 const (
@@ -107,43 +105,40 @@ func injectCryptoNamespace(vm *goja.Runtime, shishoObj *goja.Object, rt *Runtime
 
 	cryptoObj.Set("decodePKCS12", func(call goja.FunctionCall) goja.Value { //nolint:errcheck
 		const api = "shisho.crypto.decodePKCS12"
-		// Copy: decoding may outlive the hook (see runInterruptible), and
-		// the plugin's buffer could change under it.
-		data := append([]byte(nil), bytesArg(vm, call, 0, api, "data")...)
+		data := bytesArg(vm, call, 0, api, "data")
 		password := ""
 		if !isAbsent(call.Argument(1)) {
 			password = call.Argument(1).String()
 		}
-		decoded, finished := runInterruptible(rt, api, func() pkcs12Result {
-			var r pkcs12Result
-			r.key, r.cert, r.caCerts, r.err = pkcs12.DecodeChain(data, password)
-			return r
-		})
-		if !finished {
-			return goja.Undefined()
+		ctx := rt.hookCtx
+		inHook := ctx != nil
+		if !inHook {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(context.Background(), pkcs12DecodeTimeout)
+			defer cancel()
 		}
-		if errors.Is(decoded.err, pkcs12.ErrIncorrectPassword) {
-			throwf(vm, api, "wrong password")
+		decoded, err := decodePKCS12InHelper(ctx, data, password)
+		if errors.Is(err, errPKCS12Deadline) {
+			if inHook {
+				rt.vm.Interrupt(ctx.Err())
+				return goja.Undefined()
+			}
+			throwf(vm, api, "decoding took longer than %v", pkcs12DecodeTimeout)
 		}
-		if decoded.err != nil {
-			throwf(vm, api, "not a PKCS#12 bundle with one private key and its certificate (%v)", decoded.err)
-		}
-		keyDER, err := x509.MarshalPKCS8PrivateKey(decoded.key)
 		if err != nil {
-			throwf(vm, api, "unsupported private key (%v)", err)
+			throwf(vm, api, "%v", err)
 		}
-		leaf, others, ok := certificateForKey(decoded.key, append([]*x509.Certificate{decoded.cert}, decoded.caCerts...))
-		if !ok {
-			throwf(vm, api, "no certificate in the bundle matches its private key")
+		if decoded.Error != "" {
+			throwf(vm, api, "%s", decoded.Error)
 		}
-		cas := make([]any, len(others))
-		for i, ca := range others {
-			cas[i] = vm.NewArrayBuffer(ca.Raw)
+		cas := make([]any, len(decoded.CACertificates))
+		for i, ca := range decoded.CACertificates {
+			cas[i] = vm.NewArrayBuffer(ca)
 		}
 		result := vm.NewObject()
-		result.Set("privateKey", vm.NewArrayBuffer(keyDER))    //nolint:errcheck
-		result.Set("certificate", vm.NewArrayBuffer(leaf.Raw)) //nolint:errcheck
-		result.Set("caCertificates", vm.NewArray(cas...))      //nolint:errcheck
+		result.Set("privateKey", vm.NewArrayBuffer(decoded.PrivateKey))   //nolint:errcheck
+		result.Set("certificate", vm.NewArrayBuffer(decoded.Certificate)) //nolint:errcheck
+		result.Set("caCertificates", vm.NewArray(cas...))                 //nolint:errcheck
 		return result
 	})
 
@@ -168,13 +163,6 @@ func injectCryptoNamespace(vm *goja.Runtime, shishoObj *goja.Object, rt *Runtime
 	}
 
 	return nil
-}
-
-type pkcs12Result struct {
-	key     any
-	cert    *x509.Certificate
-	caCerts []*x509.Certificate
-	err     error
 }
 
 // certificateForKey picks the certificate whose public key belongs to key and
