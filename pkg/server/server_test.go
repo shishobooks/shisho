@@ -151,9 +151,9 @@ func TestUpdateCheckConfig_OffInDemoMode(t *testing.T) {
 }
 
 func TestNew_DemoModeRoutes(t *testing.T) {
-	// Test-mode route registration mutates the shared plugin download hosts.
-	originalHosts := plugins.AllowedHTTPDownloadPrefixes
-	t.Cleanup(func() { plugins.AllowedHTTPDownloadPrefixes = originalHosts })
+	// Test-mode route registration sets the shared plugin download policy.
+	originalHTTP := plugins.AllowLoopbackHTTPDownloads
+	t.Cleanup(func() { plugins.AllowLoopbackHTTPDownloads = originalHTTP })
 
 	for _, demo := range []bool{false, true} {
 		name := "normal"

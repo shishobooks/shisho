@@ -398,7 +398,7 @@ shisho.crypto.rc4.encrypt(key: ArrayBuffer, data: ArrayBuffer): ArrayBuffer;
 shisho.crypto.rc4.decrypt(key: ArrayBuffer, data: ArrayBuffer): ArrayBuffer;
 ```
 
-AES keys are 16, 24, or 32 bytes, and RC4 keys 1 to 256 bytes. CBC takes a 16-byte IV, GCM takes a nonce (12 bytes is standard), and ECB takes `null`. CBC and ECB add and remove PKCS#7 padding unless `padding` is `false`, in which case the data must be a multiple of 16 bytes. GCM output is the ciphertext followed by the 16-byte tag, and decryption expects the same layout; `additionalData` is authenticated but not encrypted.
+AES keys are 16, 24, or 32 bytes, and RC4 keys 1 to 256 bytes. CBC takes a 16-byte IV, GCM takes a nonce of 1 to 128 bytes (12 bytes is standard), and ECB takes `null`. CBC and ECB add and remove PKCS#7 padding unless `padding` is `false`, in which case the data must be a multiple of 16 bytes. GCM output is the ciphertext followed by the 16-byte tag, and decryption expects the same layout; `additionalData` is authenticated but not encrypted.
 
 ```javascript
 var key = shisho.crypto.randomBytes(32);

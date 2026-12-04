@@ -17,8 +17,8 @@ import (
 // does, so it covers the key name and not just the Config field. It sets
 // environment variables, so it cannot run in parallel.
 func TestNew_TestModeKey(t *testing.T) {
-	originalHosts := plugins.AllowedHTTPDownloadPrefixes
-	t.Cleanup(func() { plugins.AllowedHTTPDownloadPrefixes = originalHosts })
+	originalHTTP := plugins.AllowLoopbackHTTPDownloads
+	t.Cleanup(func() { plugins.AllowLoopbackHTTPDownloads = originalHTTP })
 
 	hasTestRoutes := func(t *testing.T) bool {
 		t.Helper()

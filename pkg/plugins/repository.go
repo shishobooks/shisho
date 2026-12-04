@@ -27,7 +27,8 @@ import (
 var repositoryTransport http.RoundTripper = safehttp.NewTransport(safehttp.IsPublicOrLocal)
 
 // newRepositoryClient returns a client for repository fetches that follows
-// redirects only to https:// URLs, so a download can't leave TLS on the way.
+// redirects only to https:// URLs without credentials, so a download can't
+// leave TLS on the way or send a username and password a redirect chose.
 // Every hop dials through repositoryTransport's policy.
 func newRepositoryClient(timeout time.Duration) *http.Client {
 	return &http.Client{
@@ -39,6 +40,9 @@ func newRepositoryClient(timeout time.Duration) *http.Client {
 			}
 			if req.URL.Scheme != "https" {
 				return errors.Errorf("refused a redirect to %s://%s: only https:// is allowed", req.URL.Scheme, req.URL.Host)
+			}
+			if req.URL.User != nil {
+				return errors.Errorf("refused a redirect to %s: it must not include a username or password", req.URL.Host)
 			}
 			return nil
 		},

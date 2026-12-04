@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -19,11 +20,12 @@ import (
 	"github.com/shishobooks/shisho/pkg/fileutils"
 )
 
-// AllowedHTTPDownloadPrefixes lists plain http:// URL prefixes that a
-// direct install (validateDirectDownloadURL) accepts. It is empty in
-// production. Test mode adds loopback so E2E tests can install a fixture
-// the server itself serves, and tests add their plain HTTP servers.
-var AllowedHTTPDownloadPrefixes []string
+// AllowLoopbackHTTPDownloads lets a direct install
+// (validateDirectDownloadURL) use a plain http:// URL on a loopback host.
+// It is false in production. Test mode sets it so E2E tests can install a
+// fixture the server itself serves, and tests set it for their plain HTTP
+// servers.
+var AllowLoopbackHTTPDownloads bool
 
 // Installer failures a caller must tell apart from server faults. Each wraps
 // the detail, so the error's message keeps it. installerError in
@@ -46,23 +48,48 @@ var (
 // validateDirectDownloadURL checks the URL of a package an install request
 // names directly, with its SHA256, rather than one a repository index lists
 // (validateRepositoryDownloadURL): any https:// URL with a host, as for a
-// repository URL, and none with credentials, which would be logged. The
-// download dials under the repository transport's policy, and the SHA256
-// covers the bytes.
+// repository URL, and none with credentials. Plain http:// is allowed only
+// to loopback, and only when AllowLoopbackHTTPDownloads is set. The download
+// dials under the repository transport's policy, and the SHA256 covers the
+// bytes.
 func validateDirectDownloadURL(rawURL string) error {
-	for _, prefix := range AllowedHTTPDownloadPrefixes {
-		if strings.HasPrefix(rawURL, prefix) {
-			return nil
-		}
-	}
 	u, err := url.Parse(rawURL)
-	if err != nil || u.Scheme != "https" || u.Hostname() == "" {
+	if err != nil || u.Hostname() == "" {
+		return errors.WithStack(fmt.Errorf("%w: it must be an https:// URL", ErrInvalidDownloadURL))
+	}
+	loopbackHTTP := u.Scheme == "http" && AllowLoopbackHTTPDownloads && isLoopbackHost(u.Hostname())
+	if u.Scheme != "https" && !loopbackHTTP {
 		return errors.WithStack(fmt.Errorf("%w: it must be an https:// URL", ErrInvalidDownloadURL))
 	}
 	if u.User != nil {
 		return errors.WithStack(fmt.Errorf("%w: it must not include a username or password", ErrInvalidDownloadURL))
 	}
 	return nil
+}
+
+// isLoopbackHost reports whether host, as url.URL.Hostname returns it, is
+// localhost or a loopback IP address.
+func isLoopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// redactURL returns rawURL without credentials, query, or fragment, any of
+// which can carry a token, for logging.
+func redactURL(rawURL string) string {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return "(unparseable URL)"
+	}
+	u.User = nil
+	u.RawQuery = ""
+	u.ForceQuery = false
+	u.Fragment = ""
+	u.RawFragment = ""
+	return u.String()
 }
 
 // invalidPackage returns ErrInvalidPackage with detail and the cause.

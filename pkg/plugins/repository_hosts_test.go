@@ -322,6 +322,15 @@ func TestRepository_ZipRedirectToAnotherHostInstalls(t *testing.T) {
 	err := installFromRepository(e2)
 	require.Error(t, err)
 	assert.NoDirExists(t, filepath.Join(e2.pluginDir, "test", "forged"))
+
+	// A redirect may not add credentials, which the client would send.
+	f.redirect["/releases/forged.zip"] = strings.Replace(storage.URL, "https://", "https://user:pass@", 1) + "/blob"
+	e3 := newLifecycleEnv(t)
+	require.NoError(t, addRepositoryVia(e3, f.URL+"/repository.json"))
+	err = installFromRepository(e3)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "username or password")
+	assert.NoDirExists(t, filepath.Join(e3.pluginDir, "test", "forged"))
 }
 
 // githubCert is a self-signed certificate for GitHub's raw and release

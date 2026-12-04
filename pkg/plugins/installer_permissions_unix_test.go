@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// This test changes the process umask and sets AllowedHTTPDownloadPrefixes, so it
+// This test changes the process umask and sets AllowLoopbackHTTPDownloads, so it
 // must not call t.Parallel().
 func TestInstaller_StagePackage_StagingDirModeComesFromCreation(t *testing.T) {
 	for umask, want := range map[int]os.FileMode{0o022: 0o755, 0o077: 0o700} {
@@ -30,9 +30,9 @@ func stagedPackageDirMode(t *testing.T) os.FileMode {
 		w.Write(zipData)
 	}))
 	defer server.Close()
-	origHosts := AllowedHTTPDownloadPrefixes
-	AllowedHTTPDownloadPrefixes = []string{server.URL}
-	defer func() { AllowedHTTPDownloadPrefixes = origHosts }()
+	origHTTP := AllowLoopbackHTTPDownloads
+	AllowLoopbackHTTPDownloads = true
+	defer func() { AllowLoopbackHTTPDownloads = origHTTP }()
 
 	inst := NewInstaller(t.TempDir())
 	pkg, err := inst.stagePackage(context.Background(), "shisho", "test-plugin", packageSource{downloadURL: server.URL + "/test-plugin.zip", sha256: sha256Hex(zipData)})

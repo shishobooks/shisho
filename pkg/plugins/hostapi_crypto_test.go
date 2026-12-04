@@ -204,6 +204,8 @@ func TestCryptoAES_Errors(t *testing.T) {
 		{"gcm additional data mismatch", `var enc = shisho.crypto.aes.encrypt("gcm", key, iv12, block, { additionalData: odd });
 			shisho.crypto.aes.decrypt("gcm", key, iv12, enc)`, "authentication failed"},
 		{"data not an ArrayBuffer", `shisho.crypto.aes.encrypt("cbc", key, iv16, "text")`, "data must be an ArrayBuffer"},
+		{"gcm without a nonce", `shisho.crypto.aes.encrypt("gcm", key, null, block)`, "iv must be a nonce of 1 to 128 bytes for gcm (12 bytes is standard), got 0"},
+		{"gcm nonce too long", `shisho.crypto.aes.encrypt("gcm", key, new ArrayBuffer(129), block)`, "iv must be a nonce of 1 to 128 bytes for gcm (12 bytes is standard), got 129"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -230,6 +232,19 @@ func TestCryptoAES_Errors(t *testing.T) {
 			assert.Contains(t, err.Error(), "shisho.crypto.aes.")
 		})
 	}
+}
+
+// GCM takes nonces up to 128 bytes, the most common crypto libraries
+// accept, so the SDK mock can match it.
+func TestCryptoAES_GCMLongestNonce(t *testing.T) {
+	t.Parallel()
+	vm := newHostAPIVM(t)
+	setBytes(t, vm, "key", bytes.Repeat([]byte{7}, 16))
+	v, err := vm.RunString(`var nonce = new ArrayBuffer(128);
+		var data = shisho.encoding.utf8Encode("hello");
+		shisho.encoding.utf8Decode(shisho.crypto.aes.decrypt("gcm", key, nonce, shisho.crypto.aes.encrypt("gcm", key, nonce, data)))`)
+	require.NoError(t, err)
+	assert.Equal(t, "hello", v.String())
 }
 
 func TestCryptoAES_LargeCBCDecryptIsFast(t *testing.T) {

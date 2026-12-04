@@ -1,4 +1,5 @@
 import nodeCrypto from "node:crypto";
+import { runInNewContext } from "node:vm";
 import zlib from "node:zlib";
 
 import { beforeAll, describe, expect, it } from "vitest";
@@ -283,11 +284,6 @@ describe("createMockShisho crypto.aes", () => {
         "missing iv",
         () => aes.encrypt("cbc", key, null, block),
         "shisho.crypto.aes.encrypt: iv must be 16 bytes for cbc, got 0",
-      ],
-      [
-        "missing gcm nonce",
-        () => aes.encrypt("gcm", key, null, block),
-        "shisho.crypto.aes.encrypt: iv must be a nonce for gcm",
       ],
       [
         "unknown mode",
@@ -620,6 +616,55 @@ describe("createMockShisho crypto.rsa", () => {
       expect(run).toThrow(wantErr);
     });
 
+    it("says when Node can't make a key of the size asked for", () => {
+      // Go makes a 2049-bit key; Node makes a 2048-bit one.
+      expect(() => rsa.generateKey(2049)).toThrow(
+        "shisho.crypto.rsa.generateKey: Node made a 2048-bit key instead of 2049; stub generateKey to test this size",
+      );
+    });
+
+    it("words a hash too long for the key as Go does", () => {
+      expect(() => rsa.sign("pss", "sha512", goKey, message)).toThrow(
+        "shisho.crypto.rsa.sign: crypto/rsa: message too long for RSA key size",
+      );
+    });
+
+    it("refuses trailing bytes after a key where Go does", () => {
+      const trailing = (data: ArrayBuffer) =>
+        bufferOf(Buffer.concat([Buffer.from(data), Buffer.from([0])]));
+      // PKCS#1 private keys, SPKI, and PKCS#1 public keys must be one DER
+      // value; Go's PKCS#8 parser ignores what follows.
+      expect(() => rsa.sign("pss", "sha256", trailing(goKey), message)).toThrow(
+        "shisho.crypto.rsa.sign: privateKey is not an RSA private key in PKCS#1 or PKCS#8 DER",
+      );
+      expect(() =>
+        rsa.encrypt("oaep", trailing(pair.publicKey), message),
+      ).toThrow(
+        "shisho.crypto.rsa.encrypt: publicKey is not an RSA key in SPKI, PKCS#1, or PKCS#8 DER",
+      );
+      const pkcs1Public = nodeCrypto
+        .createPublicKey({
+          key: Buffer.from(goKey),
+          format: "der",
+          type: "pkcs1",
+        })
+        .export({ format: "der", type: "pkcs1" });
+      expect(() =>
+        rsa.encrypt("oaep", trailing(bufferOf(pkcs1Public)), message),
+      ).toThrow(
+        "shisho.crypto.rsa.encrypt: publicKey is not an RSA key in SPKI, PKCS#1, or PKCS#8 DER",
+      );
+      const sig = rsa.sign(
+        "pkcs1v15",
+        "sha256",
+        trailing(pair.privateKey),
+        message,
+      );
+      expect(
+        rsa.verify("pkcs1v15", "sha256", pair.publicKey, message, sig),
+      ).toBe(true);
+    });
+
     it("refuses keys shorter than 1024 bits", () => {
       const { privateKey, publicKey } = nodeCrypto.generateKeyPairSync("rsa", {
         modulusLength: 512,
@@ -671,6 +716,15 @@ describe("createMockShisho crypto certificates and PKCS#12", () => {
     expect(() =>
       shisho.crypto.publicKeyFromCertificate(utf8("not a certificate")),
     ).toThrow(
+      "shisho.crypto.publicKeyFromCertificate: not a DER X.509 certificate",
+    );
+  });
+
+  it("refuses a certificate with trailing bytes, as Go does", () => {
+    const trailing = bufferOf(
+      Buffer.concat([Buffer.from(certificate), Buffer.from([0])]),
+    );
+    expect(() => shisho.crypto.publicKeyFromCertificate(trailing)).toThrow(
       "shisho.crypto.publicKeyFromCertificate: not a DER X.509 certificate",
     );
   });
@@ -794,5 +848,74 @@ describe("createMockShisho compress", () => {
     ])("%s", (_name, run, wantErr) => {
       expect(run).toThrow(wantErr);
     });
+  });
+});
+
+describe("createMockShisho GCM nonces", () => {
+  const key = repeat(7, 16);
+  const data = utf8("hello");
+  it("takes nonces up to 128 bytes, as Shisho does", () => {
+    const nonce = repeat(1, 128);
+    const sealed = shisho.crypto.aes.encrypt("gcm", key, nonce, data);
+    expect(text(shisho.crypto.aes.decrypt("gcm", key, nonce, sealed))).toBe(
+      "hello",
+    );
+  });
+  it.each([
+    [0, null],
+    [129, repeat(1, 129)],
+  ])("refuses a %i-byte nonce", (length, nonce) => {
+    expect(() =>
+      shisho.crypto.aes.encrypt("gcm", key, nonce as never, data),
+    ).toThrow(
+      `shisho.crypto.aes.encrypt: iv must be a nonce of 1 to 128 bytes for gcm (12 bytes is standard), got ${length}`,
+    );
+  });
+});
+
+describe("createMockShisho decompression errors", () => {
+  it.each([
+    ["empty raw deflate", () => shisho.compress.inflateRaw(new ArrayBuffer(0))],
+    [
+      "truncated zlib",
+      () =>
+        shisho.compress.zlibDecompress(
+          shisho.compress.zlibCompress(utf8("hello hello hello")).slice(0, 4),
+        ),
+    ],
+  ])("words %s as Go does", (_name, run) => {
+    expect(run).toThrow(/: unexpected EOF$/);
+  });
+});
+
+describe("createMockShisho thrown values", () => {
+  // Shisho throws a host API's error as a string, not an Error, so plugin
+  // code that reads e.message fails in both.
+  it.each([
+    ["crypto", () => shisho.crypto.hash("sha3" as never, utf8("abc"))],
+    ["compress", () => shisho.compress.inflateRaw(new ArrayBuffer(0))],
+    ["encoding", () => shisho.encoding.hexDecode("zz")],
+    ["yaml", () => shisho.yaml.parse("a: [")],
+    ["sleep", () => shisho.sleep(-1)],
+  ])("throws %s errors as strings, as Shisho does", (_name, run) => {
+    let thrown: unknown;
+    try {
+      run();
+    } catch (err) {
+      thrown = err;
+    }
+    expect(typeof thrown).toBe("string");
+    expect(thrown).toMatch(/^shisho\./);
+  });
+
+  it("accepts an ArrayBuffer from another realm and refuses a look-alike", () => {
+    const foreign = runInNewContext("new Uint8Array([97, 98, 99]).buffer");
+    expect(hex(shisho.crypto.hash("sha256", foreign))).toBe(
+      "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+    );
+    const lookAlike = { [Symbol.toStringTag]: "ArrayBuffer", byteLength: 3 };
+    expect(() => shisho.crypto.hash("sha256", lookAlike as never)).toThrow(
+      "shisho.crypto.hash: data must be an ArrayBuffer",
+    );
   });
 });

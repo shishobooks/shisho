@@ -51,6 +51,8 @@ The three main fixture maps are:
 
 An unmatched HTTP URL or missing filesystem path throws a descriptive error that lists configured routes or paths.
 
+Where a host API fails, Shisho throws its message as a string, not an `Error`, and the mock does the same. Code that reads `e.message` gets `undefined` in both; use `String(e)` instead.
+
 ## Implemented Mock APIs
 
 | API | Mock Behavior |
@@ -67,8 +69,8 @@ An unmatched HTTP URL or missing filesystem path throws a descriptive error that
 | `html` | Working parse and CSS selector query implementation. |
 | `yaml` | Working parse and stringify implementation. |
 | `encoding` | Working base64, hex, and UTF-8 implementation. |
-| `crypto` | Working hashes, HMAC, random bytes, AES, RC4, RSA, and certificate public keys, backed by Node's `crypto` module, with the server's options, defaults, and errors. `decodePKCS12` throws; see below. |
-| `compress` | Working raw deflate and zlib, backed by Node's `zlib` module, including the `maxOutputSize` limit. |
+| `crypto` | Working hashes, HMAC, random bytes, AES, RC4, RSA, and certificate public keys, backed by Node's `crypto` module (Node.js 20.16 or later), with the server's options, defaults, and error messages. `generateKey` throws for the few sizes Node can't make exactly, such as 2049 bits. `decodePKCS12` throws; see below. |
+| `compress` | Working raw deflate and zlib, backed by Node's `zlib` module (Node.js 20.16 or later), including the `maxOutputSize` limit. Compressed bytes can differ from Shisho's, so test round trips rather than exact output. For corrupt input, the error message after the API name can differ too. |
 
 URL, XML, HTML, and YAML mocks use JavaScript libraries and aim to match Shisho's public shapes. Parser edge cases can still differ, so confirm subtle behavior in Shisho.
 

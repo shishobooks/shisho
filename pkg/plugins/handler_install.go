@@ -52,7 +52,7 @@ func (h *handler) install(c echo.Context) error {
 		// Install from provided download URL
 		staged, err := h.installer.stagePackage(ctx, payload.Scope, payload.ID, packageSource{downloadURL: payload.DownloadURL, sha256: payload.SHA256})
 		if err != nil {
-			logger.FromContext(ctx).Warn("plugin install failed", logger.Data{"url": payload.DownloadURL, "error": err.Error()})
+			logger.FromContext(ctx).Warn("plugin install failed", logger.Data{"url": redactURL(payload.DownloadURL), "error": err.Error()})
 			return installerError(err)
 		}
 		pkg = staged
@@ -65,7 +65,7 @@ func (h *handler) install(c echo.Context) error {
 
 		staged, err := h.installer.stagePackage(ctx, payload.Scope, payload.ID, packageSource{indexURL: repoURL, downloadURL: downloadURL, sha256: sha256Hash})
 		if err != nil {
-			logger.FromContext(ctx).Warn("plugin install failed", logger.Data{"url": downloadURL, "error": err.Error()})
+			logger.FromContext(ctx).Warn("plugin install failed", logger.Data{"url": redactURL(downloadURL), "error": err.Error()})
 			return installerError(err)
 		}
 		pkg = staged
