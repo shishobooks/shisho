@@ -216,13 +216,10 @@ private fun upsertList(db: Db, list: FeedList, generation: Long) {
         list.id, list.localId, list.name, list.description, list.isOrdered, list.defaultSort.raw, list.owner.id, list.owner.username,
         list.permission.raw, ShishoJson.encodeToString(ListSerializer(ListShare.serializer()), shares), generation,
     )
-    db.execute("DELETE FROM synced_list_books WHERE list_id = ?", list.id)
-    list.books.forEachIndexed { position, book ->
-        db.execute(
-            "INSERT INTO synced_list_books (list_id, position, book_id, sort_order, added_at) VALUES (?, ?, ?, ?, ?)",
-            list.id, position, book.bookId, book.sortOrder, timestamp(book.addedAt) ?: 0.0,
-        )
-    }
+    // Only the Books that changed, as a long List brought again for one Book
+    // added or moved would otherwise rewrite every row.
+    val books = list.books.map { ReadingRecord.ListBook(it.bookId, it.sortOrder, timestamp(it.addedAt) ?: 0.0) }
+    writeListBooks(db, books, list.id, "synced_list_books", listBookRows(db, "synced_list_books", setOf(list.id))[list.id].orEmpty())
 }
 
 /**

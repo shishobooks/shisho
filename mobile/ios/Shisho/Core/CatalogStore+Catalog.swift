@@ -491,11 +491,11 @@ extension CatalogStore {
                 generation = excluded.generation
             """, arguments: [list.id, list.localId, list.name, list.description, list.isOrdered, list.defaultSort.rawValue, list.owner.id,
                              list.owner.username, list.permission.rawValue, sharesJSON, generation])
-        try db.execute(sql: "DELETE FROM synced_list_books WHERE list_id = ?", arguments: [list.id])
-        for (position, book) in list.books.enumerated() {
-            try db.execute(sql: "INSERT INTO synced_list_books (list_id, position, book_id, sort_order, added_at) VALUES (?, ?, ?, ?, ?)",
-                           arguments: [list.id, position, book.bookId, book.sortOrder, timestamp(book.addedAt) ?? 0])
-        }
+        // Only the Books that changed, as a long List brought again for one
+        // Book added or moved would otherwise rewrite every row.
+        let books = list.books.map { ReadingRecord.ListBook(bookID: $0.bookId, sortOrder: $0.sortOrder, addedAt: timestamp($0.addedAt) ?? 0) }
+        let have = try listBookRows(db, table: "synced_list_books", lists: [list.id])[list.id] ?? [:]
+        try writeListBooks(books, list: list.id, table: "synced_list_books", have: have, in: db)
     }
 
     /// The Book's parts this file adds: its description is set with the
@@ -1042,7 +1042,7 @@ extension CatalogStore {
         let sort = try String.fetchOne(db, sql: "SELECT default_sort FROM lists WHERE id = ?", arguments: [listID]) ?? ""
         let order: String
         switch sort {
-        case "manual": order = "lb.sort_order IS NULL, lb.sort_order, lb.added_at DESC"
+        case "manual": order = listBookOrder("lb")
         case "added_at_asc": order = "lb.added_at ASC"
         case "title_asc": order = "b.sort_title COLLATE NOCASE ASC"
         case "title_desc": order = "b.sort_title COLLATE NOCASE DESC"
@@ -1059,7 +1059,11 @@ extension CatalogStore {
             order = "\(LibrarySort.statusRank("b.id")) \(sort.hasSuffix("asc") ? "ASC" : "DESC")"
         default: order = "lb.added_at DESC"
         }
-        var sql = summarySQL + " JOIN list_books lb ON lb.book_id = b.id AND lb.list_id = ? ORDER BY \(order), lb.position"
+        // Books the sort ties keep the List's order.
+        var sql = summarySQL + " JOIN list_books lb ON lb.book_id = b.id AND lb.list_id = ? ORDER BY \(order)"
+        if sort != "manual" {
+            sql += ", " + listBookOrder("lb")
+        }
         if let limit {
             sql += " LIMIT \(limit)"
         }
@@ -1388,7 +1392,7 @@ extension CatalogStore {
             if ordered {
                 books = try summaries(db, rows: Row.fetchAll(db, sql: summarySQL + """
                      JOIN list_books lb ON lb.book_id = b.id AND lb.list_id = ?
-                     ORDER BY lb.sort_order IS NULL, lb.sort_order, lb.added_at DESC, lb.position
+                     ORDER BY \(listBookOrder("lb"))
                      LIMIT \(limit)
                     """, arguments: [listID]))
                 for place in try Row.fetchAll(db, sql: """

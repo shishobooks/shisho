@@ -220,7 +220,7 @@ fun listChoices(db: Db, bookId: Long): List<ListChoice> = db.query(
 fun listOrder(db: Db, listId: Long): List<Long> = db.longs(
     """
     SELECT lb.book_id FROM list_books lb JOIN books b ON b.id = lb.book_id WHERE lb.list_id = ?
-    ORDER BY lb.sort_order IS NULL, lb.sort_order, lb.added_at DESC, lb.position
+    ORDER BY ${listBookOrder("lb")}
     """,
     listId,
 )

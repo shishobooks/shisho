@@ -491,7 +491,7 @@ fun listBooks(db: Db, listId: Long, limit: Int? = null): List<BookSummary> {
     val sort = db.first("SELECT default_sort FROM lists WHERE id = ?", listId) { it.string(0) } ?: ""
     val direction = if (sort.endsWith("asc")) "ASC" else "DESC"
     val order = when (sort) {
-        "manual" -> "lb.sort_order IS NULL, lb.sort_order, lb.added_at DESC"
+        "manual" -> listBookOrder("lb")
         "added_at_asc" -> "lb.added_at ASC"
         "title_asc", "title_desc" -> "b.sort_title COLLATE NOCASE $direction"
         "author_asc", "author_desc" -> {
@@ -512,9 +512,11 @@ fun listBooks(db: Db, listId: Long, limit: Int? = null): List<BookSummary> {
     return listBooks(db, listId, order, limit)
 }
 
-private fun listBooks(db: Db, listId: Long, order: String, limit: Int?): List<BookSummary> = summaries(
-    db, " JOIN list_books lb ON lb.book_id = b.id AND lb.list_id = ? ORDER BY $order, lb.position" + (limit?.let { " LIMIT $it" } ?: ""), listId,
-)
+/** Books the sort ties keep the List's order. */
+private fun listBooks(db: Db, listId: Long, order: String, limit: Int?): List<BookSummary> {
+    val tied = if (order == listBookOrder("lb")) order else "$order, ${listBookOrder("lb")}"
+    return summaries(db, " JOIN list_books lb ON lb.book_id = b.id AND lb.list_id = ? ORDER BY $tied" + (limit?.let { " LIMIT $it" } ?: ""), listId)
+}
 
 // Related
 
@@ -597,7 +599,7 @@ private fun relatedLists(db: Db, bookId: Long, limit: Int): List<BookRelated.Gro
     return toRead + lists.map { list ->
         // An ordered List reads in its own order and numbers each Book by its
         // place, whatever its default sort, as on the web.
-        val books = if (list.ordered) listBooks(db, list.id, "lb.sort_order IS NULL, lb.sort_order, lb.added_at DESC", limit) else listBooks(db, list.id, limit)
+        val books = if (list.ordered) listBooks(db, list.id, listBookOrder("lb"), limit) else listBooks(db, list.id, limit)
         val places = if (list.ordered) {
             db.query("SELECT book_id, sort_order FROM list_books WHERE list_id = ? AND sort_order IS NOT NULL", list.id) { it.long(0) to it.long(1) }.toMap()
         } else {

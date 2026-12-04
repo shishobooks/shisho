@@ -302,6 +302,26 @@ class CatalogBrowseTest {
         assertEquals(emptyList(), store.read(::lists))
     }
 
+    /** Books a sort can't tell apart keep the List's own order, the server's for Books added at the same moment. */
+    @Test
+    fun booksASortTiesKeepTheListsOrder() = runBlocking {
+        val store = CatalogFixture.dune(access(listOf(1), lists = listOf(8, 9)))
+        val atOnce = """
+            {"kind":"list","id":8,"list":{"id":8,"name":"At once","is_ordered":false,"default_sort":"added_at_desc","owner":{"id":1,"username":"me"},
+             "permission":"owner","books":[{"book_id":2,"sort_order":null,"added_at":"2026-01-01T00:00:00Z"},{"book_id":1,"sort_order":null,"added_at":"2026-01-01T00:00:00Z"}]}}
+        """
+        val unrated = """
+            {"kind":"list","id":9,"list":{"id":9,"name":"Unrated","is_ordered":false,"default_sort":"rating_desc","owner":{"id":1,"username":"me"},
+             "permission":"owner","books":[{"book_id":2,"sort_order":null,"added_at":"2026-01-02T00:00:00Z"},{"book_id":1,"sort_order":null,"added_at":"2026-01-01T00:00:00Z"}]}}
+        """
+        store.apply(page(listOf(atOnce, unrated), 10))
+        assertEquals(listOf(2L, 1L), store.read { listBooks(it, 8) }.map { it.id })
+        assertEquals(listOf(2L, 1L), store.read { listBooks(it, 9) }.map { it.id })
+        store.record(ReadingChange.RemoveFromList(8, 2), nowSeconds())
+        store.record(ReadingChange.AddToList(8, 2), 1_767_225_600.0)
+        assertEquals(listOf(1L, 2L), store.read { listBooks(it, 8) }.map { it.id }, "added back at the same moment, after the Book already there")
+    }
+
     /** Access is answered outside the cursor (ADR 0023): a Library lost goes with everything in it, and one gained waits to be fetched whole. */
     @Test
     fun accessChanges() = runBlocking {

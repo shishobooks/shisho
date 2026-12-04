@@ -324,15 +324,20 @@ private fun createReadingRecord(db: Db) {
         )
         """,
     )
+    // A List's Books are kept by Book rather than by place in the List, so a
+    // Book added, removed, or moved writes only its own row and those of the
+    // Books whose place changes, never every row after it. They're ordered by
+    // listBookOrder; tiebreak orders those with the same sort_order and
+    // added_at as the List has them.
     db.run(
         """
         CREATE TABLE list_books (
             list_id INTEGER NOT NULL REFERENCES lists (id) ON DELETE CASCADE,
-            position INTEGER NOT NULL,
             book_id INTEGER NOT NULL,
             sort_order INTEGER,
             added_at REAL NOT NULL,
-            PRIMARY KEY (list_id, position)
+            tiebreak INTEGER NOT NULL,
+            PRIMARY KEY (list_id, book_id)
         )
         """,
     )
@@ -388,11 +393,11 @@ private fun createReadingRecord(db: Db) {
         """
         CREATE TABLE synced_list_books (
             list_id INTEGER NOT NULL REFERENCES synced_lists (id) ON DELETE CASCADE,
-            position INTEGER NOT NULL,
             book_id INTEGER NOT NULL,
             sort_order INTEGER,
             added_at REAL NOT NULL,
-            PRIMARY KEY (list_id, position)
+            tiebreak INTEGER NOT NULL,
+            PRIMARY KEY (list_id, book_id)
         )
         """,
     )

@@ -191,7 +191,7 @@ extension CatalogStore {
     static func listOrder(_ db: Database, listID: Int) throws -> [Int] {
         try Int.fetchAll(db, sql: """
             SELECT lb.book_id FROM list_books lb JOIN books b ON b.id = lb.book_id WHERE lb.list_id = ?
-            ORDER BY lb.sort_order IS NULL, lb.sort_order, lb.added_at DESC, lb.position
+            ORDER BY \(listBookOrder("lb"))
             """, arguments: [listID])
     }
 

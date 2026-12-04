@@ -312,6 +312,100 @@ extension CatalogStore {
         }
     }
 
+    /// A List's Books kept by Book rather than by place in the List, so a
+    /// Book added, removed, or moved writes only its own row and those of
+    /// the Books whose place changes, never every row after it. Books are
+    /// ordered by listBookOrder; tiebreak orders those with the same
+    /// sort_order and added_at as the List has them. The rows on hand keep
+    /// their order.
+    static func keyListBooksByBook(_ db: Database) throws {
+        for (table, lists) in [("synced_list_books", "synced_lists"), ("list_books", "lists")] {
+            try db.create(table: "keyed_\(table)") { t in
+                t.column("list_id", .integer).notNull().references(lists, onDelete: .cascade)
+                t.column("book_id", .integer).notNull()
+                t.column("sort_order", .integer)
+                t.column("added_at", .double).notNull()
+                t.column("tiebreak", .integer).notNull()
+                t.primaryKey(["list_id", "book_id"])
+            }
+            try db.execute(sql: """
+                INSERT OR IGNORE INTO keyed_\(table) (list_id, book_id, sort_order, added_at, tiebreak)
+                SELECT list_id, book_id, sort_order, added_at,
+                    ROW_NUMBER() OVER (PARTITION BY list_id, sort_order, added_at ORDER BY position) - 1
+                FROM \(table)
+                """)
+            try db.drop(table: table)
+            try db.rename(table: "keyed_\(table)", to: table)
+        }
+        try db.create(index: "list_books_on_book_id", on: "list_books", columns: ["book_id"])
+    }
+
+    /// How a List's Books are ordered, as the server orders them: by place
+    /// in an ordered List, newest first in an unordered one, and those with
+    /// the same sort_order and added_at as the List has them. table is the
+    /// name or alias of list_books or synced_list_books in the query.
+    static func listBookOrder(_ table: String) -> String {
+        "\(table).sort_order IS NULL, \(table).sort_order, \(table).added_at DESC, \(table).tiebreak"
+    }
+
+    /// A List's Book as list_books and synced_list_books hold it.
+    struct ListBookRow: Equatable {
+        let sortOrder: Int?
+        let addedAt: Double
+        let tiebreak: Int
+    }
+
+    /// The rows a List's Books, in its order, are kept as. tiebreak numbers
+    /// each Book among the earlier ones with the same sort_order and
+    /// added_at, rarely more than a few, so a Book added or removed
+    /// rewrites only those Books' rows besides its own.
+    static func listBookRows(_ books: [ReadingRecord.ListBook]) -> [Int: ListBookRow] {
+        struct Tie: Hashable {
+            let sortOrder: Int?
+            let addedAt: Double
+        }
+        var ties: [Tie: Int] = [:]
+        var rows: [Int: ListBookRow] = [:]
+        rows.reserveCapacity(books.count)
+        for book in books {
+            let tie = Tie(sortOrder: book.sortOrder, addedAt: book.addedAt)
+            let tiebreak = ties[tie, default: 0]
+            ties[tie] = tiebreak + 1
+            rows[book.bookID] = ListBookRow(sortOrder: book.sortOrder, addedAt: book.addedAt, tiebreak: tiebreak)
+        }
+        return rows
+    }
+
+    /// The rows table holds for lists, or every List, by List and Book.
+    static func listBookRows(_ db: Database, table: String, lists: Set<Int>?) throws -> [Int: [Int: ListBookRow]] {
+        let only = lists.map { " WHERE list_id IN (\(idList($0)))" } ?? ""
+        var rows: [Int: [Int: ListBookRow]] = [:]
+        let cursor = try Row.fetchCursor(db, sql: "SELECT list_id, book_id, sort_order, added_at, tiebreak FROM \(table)\(only)")
+        while let row = try cursor.next() {
+            rows[row[0], default: [:]][row[1]] = ListBookRow(sortOrder: row[2], addedAt: row[3], tiebreak: row[4])
+        }
+        return rows
+    }
+
+    /// Writes a List's Books, in its order, into table, changing only the
+    /// rows that differ from have.
+    static func writeListBooks(_ books: [ReadingRecord.ListBook], list: Int, table: String, have: [Int: ListBookRow],
+                               in db: Database) throws {
+        let want = listBookRows(books)
+        let delete = try db.cachedStatement(sql: "DELETE FROM \(table) WHERE list_id = ? AND book_id = ?")
+        for book in have.keys where want[book] == nil {
+            try delete.execute(arguments: [list, book])
+        }
+        let upsert = try db.cachedStatement(sql: """
+            INSERT INTO \(table) (list_id, book_id, sort_order, added_at, tiebreak) VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT (list_id, book_id) DO UPDATE SET sort_order = excluded.sort_order, added_at = excluded.added_at,
+                tiebreak = excluded.tiebreak
+            """)
+        for (book, row) in want where have[book] != row {
+            try upsert.execute(arguments: [list, book, row.sortOrder, row.addedAt, row.tiebreak])
+        }
+    }
+
     // MARK: - Recording
 
     /// The event types the reading record lays over the synced copy.
@@ -683,11 +777,15 @@ extension CatalogStore {
         return record
     }
 
+    /// Each List's Books in table, in the List's order.
     private static func listBooks(_ db: Database, table: String, lists: Set<Int>?) throws -> [Int: [ReadingRecord.ListBook]] {
         let only = lists.map { " WHERE list_id IN (\(idList($0)))" } ?? ""
         var books: [Int: [ReadingRecord.ListBook]] = [:]
-        for row in try Row.fetchAll(db, sql: "SELECT list_id, book_id, sort_order, added_at FROM \(table)\(only) ORDER BY list_id, position") {
-            books[row["list_id"], default: []].append(.init(bookID: row["book_id"], sortOrder: row["sort_order"], addedAt: row["added_at"]))
+        let cursor = try Row.fetchCursor(db, sql: """
+            SELECT list_id, book_id, sort_order, added_at FROM \(table)\(only) ORDER BY list_id, \(listBookOrder(table))
+            """)
+        while let row = try cursor.next() {
+            books[row[0], default: []].append(.init(bookID: row[1], sortOrder: row[2], addedAt: row[3]))
         }
         return books
     }
@@ -913,35 +1011,33 @@ extension CatalogStore {
         // Lists.
         if let part, part.lists.isEmpty, part.localLists.isEmpty { return }
         var haveLists: [Int: ReadingRecord.List] = [:]
-        let haveBooks = try listBooks(db, table: "list_books", lists: part?.lists)
         for row in try Row.fetchAll(db, sql: """
             SELECT id, local_id, name, description, is_ordered, default_sort, owner_id, owner_name, permission, shares, pending FROM lists\(
                 part.map { " WHERE id IN (\(idList($0.lists)))" } ?? "")
             """) {
-            let list = list(row, books: haveBooks)
+            let list = list(row, books: [:])
             haveLists[list.id] = list
         }
+        let haveBooks = try listBookRows(db, table: "list_books", lists: part?.lists)
         for id in Set(haveLists.keys).subtracting(record.lists.keys) {
             try db.execute(sql: "DELETE FROM lists WHERE id = ?", arguments: [id])
         }
-        for (id, list) in record.lists where haveLists[id] != list {
-            try db.execute(sql: """
-                INSERT INTO lists (id, local_id, name, description, is_ordered, default_sort, owner_id, owner_name, permission, shares,
-                    pending, generation)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
-                ON CONFLICT (id) DO UPDATE SET local_id = excluded.local_id, name = excluded.name, description = excluded.description,
-                    is_ordered = excluded.is_ordered, default_sort = excluded.default_sort, owner_id = excluded.owner_id,
-                    owner_name = excluded.owner_name, permission = excluded.permission, shares = excluded.shares,
-                    pending = excluded.pending
-                """, arguments: [id, list.localID, list.name, list.description, list.isOrdered, list.defaultSort, list.ownerID,
-                                 list.ownerName, list.permission, list.shares, list.pending])
-            if haveLists[id]?.books != list.books {
-                try db.execute(sql: "DELETE FROM list_books WHERE list_id = ?", arguments: [id])
-                for (position, book) in list.books.enumerated() {
-                    try db.execute(sql: "INSERT INTO list_books (list_id, position, book_id, sort_order, added_at) VALUES (?, ?, ?, ?, ?)",
-                                   arguments: [id, position, book.bookID, book.sortOrder, book.addedAt])
-                }
+        for (id, list) in record.lists {
+            var bare = list
+            bare.books = []
+            if haveLists[id] != bare {
+                try db.execute(sql: """
+                    INSERT INTO lists (id, local_id, name, description, is_ordered, default_sort, owner_id, owner_name, permission, shares,
+                        pending, generation)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+                    ON CONFLICT (id) DO UPDATE SET local_id = excluded.local_id, name = excluded.name, description = excluded.description,
+                        is_ordered = excluded.is_ordered, default_sort = excluded.default_sort, owner_id = excluded.owner_id,
+                        owner_name = excluded.owner_name, permission = excluded.permission, shares = excluded.shares,
+                        pending = excluded.pending
+                    """, arguments: [id, list.localID, list.name, list.description, list.isOrdered, list.defaultSort, list.ownerID,
+                                     list.ownerName, list.permission, list.shares, list.pending])
             }
+            try writeListBooks(list.books, list: id, table: "list_books", have: haveBooks[id] ?? [:], in: db)
         }
     }
 

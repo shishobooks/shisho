@@ -496,11 +496,70 @@ private fun syncedRecord(db: Db, part: LayerPart?): ReadingRecord {
     return record
 }
 
+/** Each List's Books in table, in the List's order. */
 private fun listBooks(db: Db, table: String, lists: Set<Long>?): Map<Long, List<ReadingRecord.ListBook>> {
     val only = lists?.let { " WHERE list_id IN (${idList(it)})" } ?: ""
-    return db.query("SELECT list_id, book_id, sort_order, added_at FROM $table$only ORDER BY list_id, position") {
-        it.long("list_id") to ReadingRecord.ListBook(it.long("book_id"), it.longOrNull("sort_order"), it.double("added_at"))
+    return db.query("SELECT list_id, book_id, sort_order, added_at FROM $table$only ORDER BY list_id, ${listBookOrder(table)}") {
+        it.long(0) to ReadingRecord.ListBook(it.long(1), it.longOrNull(2), it.double(3))
     }.groupBy({ it.first }, { it.second })
+}
+
+/**
+ * How a List's Books are ordered, as the server orders them: by place in an
+ * ordered List, newest first in an unordered one, and those with the same
+ * sort_order and added_at as the List has them. table is the name or alias
+ * of list_books or synced_list_books in the query.
+ */
+internal fun listBookOrder(table: String) = "$table.sort_order IS NULL, $table.sort_order, $table.added_at DESC, $table.tiebreak"
+
+/** A List's Book as list_books and synced_list_books hold it. */
+internal data class ListBookRow(val sortOrder: Long?, val addedAt: Double, val tiebreak: Long)
+
+/**
+ * The rows a List's Books, in its order, are kept as. tiebreak numbers each
+ * Book among the earlier ones with the same sort_order and added_at, rarely
+ * more than a few, so a Book added or removed rewrites only those Books' rows
+ * besides its own.
+ */
+internal fun listBookRows(books: List<ReadingRecord.ListBook>): Map<Long, ListBookRow> {
+    val ties = HashMap<Pair<Long?, Double>, Long>()
+    val rows = HashMap<Long, ListBookRow>(books.size * 2)
+    for (book in books) {
+        val tie = book.sortOrder to book.addedAt
+        val tiebreak = ties[tie] ?: 0L
+        ties[tie] = tiebreak + 1
+        rows[book.bookId] = ListBookRow(book.sortOrder, book.addedAt, tiebreak)
+    }
+    return rows
+}
+
+/** The rows table holds for lists, or every List, by List and Book. */
+internal fun listBookRows(db: Db, table: String, lists: Set<Long>?): Map<Long, Map<Long, ListBookRow>> {
+    val only = lists?.let { " WHERE list_id IN (${idList(it)})" } ?: ""
+    val rows = HashMap<Long, HashMap<Long, ListBookRow>>()
+    db.query("SELECT list_id, book_id, sort_order, added_at, tiebreak FROM $table$only") {
+        rows.getOrPut(it.long(0)) { HashMap() }[it.long(1)] = ListBookRow(it.longOrNull(2), it.double(3), it.long(4))
+    }
+    return rows
+}
+
+/** Writes a List's Books, in its order, into table, changing only the rows that differ from have. */
+internal fun writeListBooks(db: Db, books: List<ReadingRecord.ListBook>, list: Long, table: String, have: Map<Long, ListBookRow>) {
+    val want = listBookRows(books)
+    for (book in have.keys) {
+        if (book !in want) db.execute("DELETE FROM $table WHERE list_id = ? AND book_id = ?", list, book)
+    }
+    for ((book, row) in want) {
+        if (have[book] == row) continue
+        db.execute(
+            """
+            INSERT INTO $table (list_id, book_id, sort_order, added_at, tiebreak) VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT (list_id, book_id) DO UPDATE SET sort_order = excluded.sort_order, added_at = excluded.added_at,
+                tiebreak = excluded.tiebreak
+            """,
+            list, book, row.sortOrder, row.addedAt, row.tiebreak,
+        )
+    }
 }
 
 private fun readThrough(row: Row) = ReadingRecord.ReadThrough(
@@ -706,36 +765,28 @@ private fun write(db: Db, record: ReadingRecord, part: LayerPart?) {
 
     // Lists.
     if (part != null && part.lists.isEmpty() && part.localLists.isEmpty()) return
-    val haveBooks = listBooks(db, "list_books", part?.lists)
     val haveLists = db.query(
         "SELECT id, local_id, name, description, is_ordered, default_sort, owner_id, owner_name, permission, shares, pending FROM lists" +
             (part?.let { " WHERE id IN (${idList(it.lists)})" } ?: ""),
-    ) { list(it, haveBooks) }.associateBy { it.id }
+    ) { list(it, emptyMap()) }.associateBy { it.id }
+    val haveBooks = listBookRows(db, "list_books", part?.lists)
     for (id in haveLists.keys - record.lists.keys) db.execute("DELETE FROM lists WHERE id = ?", id)
     for ((id, list) in record.lists) {
-        val had = haveLists[id]
-        if (had == list) continue
-        db.execute(
-            """
-            INSERT INTO lists (id, local_id, name, description, is_ordered, default_sort, owner_id, owner_name, permission, shares, pending,
-                generation)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
-            ON CONFLICT (id) DO UPDATE SET local_id = excluded.local_id, name = excluded.name, description = excluded.description,
-                is_ordered = excluded.is_ordered, default_sort = excluded.default_sort, owner_id = excluded.owner_id,
-                owner_name = excluded.owner_name, permission = excluded.permission, shares = excluded.shares, pending = excluded.pending
-            """,
-            id, list.localId, list.name, list.description, list.isOrdered, list.defaultSort, list.ownerId, list.ownerName, list.permission,
-            list.shares, list.pending,
-        )
-        if (had?.books != list.books) {
-            db.execute("DELETE FROM list_books WHERE list_id = ?", id)
-            list.books.forEachIndexed { position, book ->
-                db.execute(
-                    "INSERT INTO list_books (list_id, position, book_id, sort_order, added_at) VALUES (?, ?, ?, ?, ?)",
-                    id, position, book.bookId, book.sortOrder, book.addedAt,
-                )
-            }
+        if (haveLists[id] != list.copy(books = emptyList())) {
+            db.execute(
+                """
+                INSERT INTO lists (id, local_id, name, description, is_ordered, default_sort, owner_id, owner_name, permission, shares, pending,
+                    generation)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+                ON CONFLICT (id) DO UPDATE SET local_id = excluded.local_id, name = excluded.name, description = excluded.description,
+                    is_ordered = excluded.is_ordered, default_sort = excluded.default_sort, owner_id = excluded.owner_id,
+                    owner_name = excluded.owner_name, permission = excluded.permission, shares = excluded.shares, pending = excluded.pending
+                """,
+                id, list.localId, list.name, list.description, list.isOrdered, list.defaultSort, list.ownerId, list.ownerName, list.permission,
+                list.shares, list.pending,
+            )
         }
+        writeListBooks(db, list.books, id, "list_books", haveBooks[id].orEmpty())
     }
 }
 

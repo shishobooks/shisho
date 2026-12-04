@@ -332,6 +332,54 @@ final class CatalogBrowseTests: XCTestCase {
         XCTAssertEqual(try store.pool.read(CatalogStore.lists), [])
     }
 
+    /// Books a sort can't tell apart keep the List's own order, the
+    /// server's for Books added at the same moment.
+    func testBooksASortTiesKeepTheListsOrder() throws {
+        try catalog(access: Shishoapp.FeedAccess(libraryIds: [1], listIds: [8, 9]))
+        let lists = """
+        {"kind":"list","id":8,"list":{"id":8,"name":"At once","is_ordered":false,"default_sort":"added_at_desc","owner":{"id":1,"username":"me"},
+         "permission":"owner","books":[{"book_id":2,"sort_order":null,"added_at":"2026-01-01T00:00:00Z"},{"book_id":1,"sort_order":null,"added_at":"2026-01-01T00:00:00Z"}]}},
+        {"kind":"list","id":9,"list":{"id":9,"name":"Unrated","is_ordered":false,"default_sort":"rating_desc","owner":{"id":1,"username":"me"},
+         "permission":"owner","books":[{"book_id":2,"sort_order":null,"added_at":"2026-01-02T00:00:00Z"},{"book_id":1,"sort_order":null,"added_at":"2026-01-01T00:00:00Z"}]}}
+        """
+        try store.apply(page(#"{"entries":[\#(lists)],"cursor":10}"#))
+        XCTAssertEqual(try store.pool.read { try CatalogStore.listBooks($0, listID: 8) }.map(\.id), [2, 1])
+        XCTAssertEqual(try store.pool.read { try CatalogStore.listBooks($0, listID: 9) }.map(\.id), [2, 1])
+        try store.record(.removeFromList(id: 8, book: 2), at: Date())
+        try store.record(.addToList(id: 8, book: 2), at: Date(timeIntervalSince1970: 1_767_225_600))
+        XCTAssertEqual(try store.pool.read { try CatalogStore.listBooks($0, listID: 8) }.map(\.id), [1, 2],
+                       "added back at the same moment, after the Book already there")
+    }
+
+    /// A device that synced Lists before their Books were kept by Book keeps
+    /// each List's order when it updates, without downloading again.
+    func testAnUpdateKeepsTheOrderOfTheListsOnTheDevice() throws {
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".sqlite").path
+        let queue = try DatabaseQueue(path: path)
+        try CatalogStore.migrator.migrate(queue, upTo: "v3")
+        try queue.write { db in
+            for (lists, books) in [("synced_lists", "synced_list_books"), ("lists", "list_books")] {
+                try db.execute(sql: """
+                    INSERT INTO \(lists) (id, name, is_ordered, default_sort, owner_id, owner_name, permission, generation)
+                    VALUES (8, 'At once', 0, 'added_at_desc', 1, 'me', 'owner', 0)
+                    """)
+                try db.execute(sql: """
+                    INSERT INTO \(books) (list_id, position, book_id, sort_order, added_at) VALUES (8, 0, 2, NULL, 100), (8, 1, 1, NULL, 100),
+                        (8, 2, 99, NULL, 50)
+                    """)
+            }
+        }
+        try queue.close()
+
+        store = try CatalogStore(path: path)
+        try catalog(access: Shishoapp.FeedAccess(libraryIds: [1], listIds: [8]))
+        XCTAssertEqual(try store.pool.read { try CatalogStore.listBooks($0, listID: 8) }.map(\.id), [2, 1])
+        let rows = "SELECT book_id || ':' || tiebreak FROM list_books ORDER BY book_id"
+        XCTAssertEqual(try store.pool.read { try String.fetchAll($0, sql: rows) }, ["1:1", "2:0", "99:0"])
+        try store.pool.write { try CatalogStore.rebuildLayer($0) }
+        XCTAssertEqual(try store.pool.read { try String.fetchAll($0, sql: rows) }, ["1:1", "2:0", "99:0"], "as rebuilding leaves it")
+    }
+
     /// Access is answered outside the cursor (ADR 0023): a Library lost goes
     /// with everything in it, and one gained waits to be fetched whole.
     func testAccessChanges() throws {

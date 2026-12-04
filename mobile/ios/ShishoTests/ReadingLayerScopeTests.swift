@@ -48,6 +48,49 @@ final class ReadingLayerScopeTests: XCTestCase {
         """
     }
 
+    /// A List as the server sends it, in its order: each member is a Book
+    /// and the hour after the start of 2026 it was added, given newest first
+    /// for an unordered List, and in place order for an ordered one.
+    private func feedList(_ id: Int, ordered: Bool, _ members: [(book: Int, hour: Int)], localID: String? = nil) -> String {
+        let formatter = ISO8601DateFormatter()
+        let books = members.enumerated().map { index, member -> String in
+            let added = formatter.string(from: Date(timeIntervalSince1970: 1_767_225_600 + Double(member.hour) * 3600))
+            return "{\"book_id\":\(member.book),\"sort_order\":\(ordered ? String(index + 1) : "null"),\"added_at\":\"\(added)\"}"
+        }.joined(separator: ",")
+        return """
+        {"kind":"list","id":\(id),"list":{"id":\(id),"name":"List \(id)","is_ordered":\(ordered),"default_sort":"\(ordered ? "manual" : "added_at_desc")",
+         "owner":{"id":1,"username":"me"},"permission":"owner","books":[\(books)],"shares":[]\(localID.map { ",\"local_id\":\"\($0)\"" } ?? "")}}
+        """
+    }
+
+    /// The hour a Book was added at, as a date to record a change at.
+    private func hour(_ hour: Int) -> Date { Date(timeIntervalSince1970: 1_767_225_600 + Double(hour) * 3600) }
+
+    /// Records every row written to a List's Books from here on, as
+    /// table:book, for written.
+    private func watchListWrites() throws {
+        try store.pool.write { db in
+            try db.execute(sql: "CREATE TABLE written (row TEXT NOT NULL)")
+            for table in ["list_books", "synced_list_books"] {
+                for (event, row) in [("INSERT", "NEW"), ("UPDATE", "NEW"), ("DELETE", "OLD")] {
+                    try db.execute(sql: """
+                        CREATE TRIGGER \(table)_\(event.lowercased()) AFTER \(event) ON \(table)
+                        BEGIN INSERT INTO written VALUES ('\(table):' || \(row).book_id); END
+                        """)
+                }
+            }
+        }
+    }
+
+    /// The rows written since the last call.
+    private func written() throws -> [String] {
+        try store.pool.write { db in
+            let rows = try String.fetchAll(db, sql: "SELECT row FROM written ORDER BY row")
+            try db.execute(sql: "DELETE FROM written")
+            return rows
+        }
+    }
+
     private func page(_ entries: String...) throws {
         cursor += 1
         let json = "{\"entries\":[\(entries.joined(separator: ","))],\"cursor\":\(cursor)}"
@@ -77,7 +120,7 @@ final class ReadingLayerScopeTests: XCTestCase {
                 FROM read_throughs ORDER BY id
                 """,
                 "SELECT id, local_id, name, description, is_ordered, default_sort, owner_id, owner_name, permission, shares, pending FROM lists ORDER BY id",
-                "SELECT list_id, position, book_id, sort_order, added_at FROM list_books ORDER BY list_id, position",
+                "SELECT list_id, book_id, sort_order, added_at, tiebreak FROM list_books ORDER BY list_id, book_id",
             ].map { sql in
                 try Row.fetchAll(db, sql: sql).map { row in
                     row.databaseValues.map { $0.isNull ? "∅" : $0.description }.joined(separator: "|")
@@ -332,5 +375,92 @@ final class ReadingLayerScopeTests: XCTestCase {
 
         try store.feedCaughtUp(since: began.addingTimeInterval(1))
         try assertWhole("catching up")
+    }
+
+    func testAListChangeWritesOnlyTheBooksItMoves() throws {
+        // Newest first, three Books at a time.
+        let members = (101...140).map { (book: $0, hour: (140 - $0) / 3) }
+        try page(feedList(42, ordered: false, members), feedList(43, ordered: true, members))
+        try watchListWrites()
+
+        try record(.addToList(id: 42, book: 7))
+        XCTAssertEqual(try written(), ["list_books:7"], "the newest goes first")
+        try record(.addToList(id: 42, book: 8), at: hour(6))
+        XCTAssertEqual(try written(), ["list_books:8"], "added along with others, it goes after them")
+        try record(.addToList(id: 43, book: 7))
+        XCTAssertEqual(try written(), ["list_books:7"])
+        try record(.moveInList(id: 43, book: 111, after: 112))
+        XCTAssertEqual(try written(), ["list_books:111", "list_books:112"], "only the Books whose place changed")
+        try record(.removeFromList(id: 42, book: 101))
+        XCTAssertEqual(try written(), ["list_books:101"])
+        try record(.removeFromList(id: 43, book: 101))
+        XCTAssertEqual(try written(), ["list_books:101"])
+
+        // The server adds a Book first, one along with others, and one last,
+        // and takes one out.
+        var brought = members.filter { $0.book != 119 }
+        brought.insert((book: 151, hour: 20), at: 0)
+        let along = try XCTUnwrap(brought.lastIndex { $0.hour == 5 })
+        brought.insert((book: 150, hour: 5), at: along + 1)
+        brought.append((book: 152, hour: -1))
+        try page(feedList(42, ordered: false, brought))
+        try assertWhole("the page")
+        XCTAssertEqual(try written(), ["list_books:119", "list_books:150", "list_books:151", "list_books:152",
+                                       "synced_list_books:119", "synced_list_books:150", "synced_list_books:151", "synced_list_books:152"])
+    }
+
+    func testLargeListsLeaveWhatRebuildingEverythingWould() throws {
+        let ordered = (201...500).map { (book: $0, hour: $0 % 7) }
+        let unordered = (501...800).map { (book: $0, hour: (800 - $0) / 3) }
+        try page(feedList(44, ordered: true, ordered), feedList(45, ordered: false, unordered))
+        try assertWhole("the Lists")
+
+        // Unordered: first, among the others, along with others, and last.
+        try record(.addToList(id: 45, book: 1))
+        try record(.addToList(id: 45, book: 2), at: hour(50))
+        try record(.addToList(id: 45, book: 3), at: hour(50))
+        try record(.addToList(id: 45, book: 4), at: hour(-10))
+        try record(.removeFromList(id: 45, book: 501))
+        try record(.removeFromList(id: 45, book: 650))
+        try record(.removeFromList(id: 45, book: 800))
+        // Ordered: last, then moved first, last, and among the others.
+        try record(.addToList(id: 44, book: 1))
+        try record(.moveInList(id: 44, book: 1, after: nil))
+        try record(.moveInList(id: 44, book: 201, after: 1))
+        try record(.moveInList(id: 44, book: 300, after: 500))
+        try record(.moveInList(id: 44, book: 499, after: 350))
+        try record(.removeFromList(id: 44, book: 1))
+        try record(.removeFromList(id: 44, book: 400))
+        try record(.removeFromList(id: 44, book: 500))
+        try record(.addToList(id: 44, book: 2))
+
+        // The server brings both changed: a Book moved and one added.
+        var renumbered = ordered.filter { $0.book != 250 }
+        renumbered.insert((book: 250, hour: 0), at: 0)
+        renumbered.append((book: 5, hour: 9))
+        try page(feedList(44, ordered: true, renumbered))
+        try assertWhole("the ordered List")
+        var newer = unordered.filter { $0.book != 700 }
+        newer.insert((book: 6, hour: 200), at: 0)
+        newer.insert((book: 7, hour: 50), at: try XCTUnwrap(newer.lastIndex { $0.hour == 50 }) + 1)
+        newer.append((book: 8, hour: -20))
+        try page(feedList(45, ordered: false, newer))
+        try assertWhole("the unordered List")
+
+        // A large List made offline, which the feed brings under the
+        // server's id.
+        let made = try XCTUnwrap(record(.createList(name: "Made here", description: nil, ordered: true)))
+        for book in 801...900 { try store.record(.addToList(id: made, book: book), at: now) }
+        try record(.moveInList(id: made, book: 900, after: nil))
+        let localID = try localID(made)
+        try page(feedList(46, ordered: true, (801...900).map { (book: $0, hour: 0) }, localID: localID))
+        try assertWhole("the List made offline")
+
+        // One deleted, and one whose access is lost.
+        try page(#"{"kind":"list","id":44,"deleted":true}"#)
+        try assertWhole("a List deleted")
+        try store.reconcileAccess(Shishoapp.FeedAccess(libraryIds: [1], listIds: [40, 41, 46]), force: true)
+        try assertWhole("a List's access lost")
+        XCTAssertEqual(try store.pool.read { try Int.fetchAll($0, sql: "SELECT DISTINCT list_id FROM list_books ORDER BY list_id") }, [40, 41, 46])
     }
 }

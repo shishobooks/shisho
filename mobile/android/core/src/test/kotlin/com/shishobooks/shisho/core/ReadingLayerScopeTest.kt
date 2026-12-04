@@ -36,6 +36,38 @@ class ReadingLayerScopeTest {
             "owner":{"id":1,"username":"me"},"permission":"owner","books":[$members],"shares":[]${localId?.let { ""","local_id":"$it"""" } ?: ""}}}"""
     }
 
+    /**
+     * A List as the server sends it, in its order: each member is a Book and
+     * the hour after the start of 2026 it was added, given newest first for
+     * an unordered List, and in place order for an ordered one.
+     */
+    private fun feedList(id: Int, ordered: Boolean, members: List<Pair<Int, Int>>, localId: String? = null): String {
+        val books = members.withIndex().joinToString(",") { (index, member) ->
+            val added = java.time.Instant.ofEpochSecond(1_767_225_600L + member.second * 3600L)
+            """{"book_id":${member.first},"sort_order":${if (ordered) index + 1 else "null"},"added_at":"$added"}"""
+        }
+        return """{"kind":"list","id":$id,"list":{"id":$id,"name":"List $id","is_ordered":$ordered,"default_sort":"${if (ordered) "manual" else "added_at_desc"}",
+            "owner":{"id":1,"username":"me"},"permission":"owner","books":[$books],"shares":[]${localId?.let { ""","local_id":"$it"""" } ?: ""}}}"""
+    }
+
+    /** The hour a Book was added at, as a moment to record a change at. */
+    private fun hour(hour: Int) = 1_767_225_600.0 + hour * 3600
+
+    /** Records every row written to a List's Books from here on, as table:book, for written. */
+    private suspend fun CatalogStore.watchListWrites() = write { db ->
+        db.run("CREATE TABLE written (row TEXT NOT NULL)")
+        for (table in listOf("list_books", "synced_list_books")) {
+            for ((event, row) in listOf("INSERT" to "NEW", "UPDATE" to "NEW", "DELETE" to "OLD")) {
+                db.run("CREATE TRIGGER ${table}_${event.lowercase()} AFTER $event ON $table BEGIN INSERT INTO written VALUES ('$table:' || $row.book_id); END")
+            }
+        }
+    }
+
+    /** The rows written since the last call. */
+    private suspend fun CatalogStore.written(): List<String> = write { db ->
+        db.query("SELECT row FROM written ORDER BY row") { it.string(0) }.also { db.execute("DELETE FROM written") }
+    }
+
     private var cursor = 1L
 
     private suspend fun CatalogStore.page(vararg entries: String) = apply(CatalogFixture.page(entries.toList(), cursor = ++cursor))
@@ -65,7 +97,7 @@ class ReadingLayerScopeTest {
             db.query(
                 "SELECT id, local_id, name, description, is_ordered, default_sort, owner_id, owner_name, permission, shares, pending FROM lists ORDER BY id",
             ) { it.columns(11) },
-            db.query("SELECT list_id, position, book_id, sort_order, added_at FROM list_books ORDER BY list_id, position") { it.columns(5) },
+            db.query("SELECT list_id, book_id, sort_order, added_at, tiebreak FROM list_books ORDER BY list_id, book_id") { it.columns(5) },
         )
     }
 
@@ -321,5 +353,100 @@ class ReadingLayerScopeTest {
 
         store.feedCaughtUp(began + 1)
         store.assertWhole("catching up")
+    }
+
+    @Test
+    fun aListChangeWritesOnlyTheBooksItMoves() = runTest {
+        val store = store()
+        // Newest first, three Books at a time.
+        val members = (101..140).map { it to (140 - it) / 3 }
+        store.page(feedList(42, ordered = false, members), feedList(43, ordered = true, members))
+        store.watchListWrites()
+
+        store.recordWhole(ReadingChange.AddToList(42, 7))
+        assertEquals(listOf("list_books:7"), store.written(), "the newest goes first")
+        store.recordWhole(ReadingChange.AddToList(42, 8), hour(6))
+        assertEquals(listOf("list_books:8"), store.written(), "added along with others, it goes after them")
+        store.recordWhole(ReadingChange.AddToList(43, 7))
+        assertEquals(listOf("list_books:7"), store.written())
+        store.recordWhole(ReadingChange.MoveInList(43, 111, 112))
+        assertEquals(listOf("list_books:111", "list_books:112"), store.written(), "only the Books whose place changed")
+        store.recordWhole(ReadingChange.RemoveFromList(42, 101))
+        assertEquals(listOf("list_books:101"), store.written())
+        store.recordWhole(ReadingChange.RemoveFromList(43, 101))
+        assertEquals(listOf("list_books:101"), store.written())
+
+        // The server adds a Book first, one along with others, and one last,
+        // and takes one out.
+        val brought = members.filter { it.first != 119 }.toMutableList()
+        brought.add(0, 151 to 20)
+        brought.add(brought.indexOfLast { it.second == 5 } + 1, 150 to 5)
+        brought.add(152 to -1)
+        store.page(feedList(42, ordered = false, brought))
+        store.assertWhole("the page")
+        assertEquals(
+            listOf(
+                "list_books:119", "list_books:150", "list_books:151", "list_books:152",
+                "synced_list_books:119", "synced_list_books:150", "synced_list_books:151", "synced_list_books:152",
+            ),
+            store.written(),
+        )
+    }
+
+    @Test
+    fun largeListsLeaveWhatRebuildingEverythingWould() = runTest {
+        val store = store()
+        val ordered = (201..500).map { it to it % 7 }
+        val unordered = (501..800).map { it to (800 - it) / 3 }
+        store.page(feedList(44, ordered = true, ordered), feedList(45, ordered = false, unordered))
+        store.assertWhole("the Lists")
+
+        // Unordered: first, among the others, along with others, and last.
+        store.recordWhole(ReadingChange.AddToList(45, 1))
+        store.recordWhole(ReadingChange.AddToList(45, 2), hour(50))
+        store.recordWhole(ReadingChange.AddToList(45, 3), hour(50))
+        store.recordWhole(ReadingChange.AddToList(45, 4), hour(-10))
+        store.recordWhole(ReadingChange.RemoveFromList(45, 501))
+        store.recordWhole(ReadingChange.RemoveFromList(45, 650))
+        store.recordWhole(ReadingChange.RemoveFromList(45, 800))
+        // Ordered: last, then moved first, last, and among the others.
+        store.recordWhole(ReadingChange.AddToList(44, 1))
+        store.recordWhole(ReadingChange.MoveInList(44, 1, null))
+        store.recordWhole(ReadingChange.MoveInList(44, 201, 1))
+        store.recordWhole(ReadingChange.MoveInList(44, 300, 500))
+        store.recordWhole(ReadingChange.MoveInList(44, 499, 350))
+        store.recordWhole(ReadingChange.RemoveFromList(44, 1))
+        store.recordWhole(ReadingChange.RemoveFromList(44, 400))
+        store.recordWhole(ReadingChange.RemoveFromList(44, 500))
+        store.recordWhole(ReadingChange.AddToList(44, 2))
+
+        // The server brings both changed: a Book moved and one added.
+        val renumbered = ordered.filter { it.first != 250 }.toMutableList()
+        renumbered.add(0, 250 to 0)
+        renumbered.add(5 to 9)
+        store.page(feedList(44, ordered = true, renumbered))
+        store.assertWhole("the ordered List")
+        val newer = unordered.filter { it.first != 700 }.toMutableList()
+        newer.add(0, 6 to 200)
+        newer.add(newer.indexOfLast { it.second == 50 } + 1, 7 to 50)
+        newer.add(8 to -20)
+        store.page(feedList(45, ordered = false, newer))
+        store.assertWhole("the unordered List")
+
+        // A large List made offline, which the feed brings under the server's
+        // id.
+        val create = ReadingChange.CreateList("Made here", null, ordered = true)
+        val made = assertNotNull(store.recordWhole(create))
+        for (book in 801L..900L) store.record(ReadingChange.AddToList(made, book), now)
+        store.recordWhole(ReadingChange.MoveInList(made, 900, null))
+        store.page(feedList(46, ordered = true, (801..900).map { it to 0 }, localId = create.localId))
+        store.assertWhole("the List made offline")
+
+        // One deleted, and one whose access is lost.
+        store.page("""{"kind":"list","id":44,"deleted":true}""")
+        store.assertWhole("a List deleted")
+        store.reconcileAccess(CatalogFixture.access(listOf(1), lists = listOf(40, 41, 46)), force = true)
+        store.assertWhole("a List's access lost")
+        assertEquals(listOf(40L, 41L, 46L), store.read { db -> db.longs("SELECT DISTINCT list_id FROM list_books ORDER BY list_id") })
     }
 }
