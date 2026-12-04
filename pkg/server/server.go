@@ -125,10 +125,10 @@ func New(cfg *config.Config, db *bun.DB, w *worker.Worker, pluginService *plugin
 	// Register test-only routes when in test mode
 	// These endpoints allow E2E tests to set up and tear down test data
 	if cfg.IsTestMode() && !cfg.DemoMode {
-		// Allow localhost download URLs so E2E tests can install the fixture
-		// plugin from /test/plugins/fixture.zip. Safe because these hosts are
-		// only added in test mode (SHISHO_TEST_MODE=true).
-		plugins.AllowedDownloadHosts = append(plugins.AllowedDownloadHosts,
+		// Allow plain HTTP localhost download URLs so E2E tests can install
+		// the fixture plugin from /test/plugins/fixture.zip. Safe because
+		// these prefixes are only added in test mode (SHISHO_TEST_MODE=true).
+		plugins.AllowedHTTPDownloadPrefixes = append(plugins.AllowedHTTPDownloadPrefixes,
 			"http://127.0.0.1:",
 			"http://localhost:",
 		)

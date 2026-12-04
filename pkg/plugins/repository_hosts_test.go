@@ -460,3 +460,58 @@ func TestFetchRepository_RefusesLinkLocal(t *testing.T) {
 	_, err := FetchRepository("https://169.254.169.254/repository.json")
 	require.ErrorIs(t, err, safehttp.ErrBlockedAddress)
 }
+
+// installDirectVia installs forged from downloadURL with sha256 and no
+// repository, as a script calling the API does.
+func installDirectVia(e *lifecycleEnv, downloadURL, sha256 string) error {
+	c, _ := pluginRequestContext(fmt.Sprintf(`{"scope":"test","id":"forged","download_url":%q,"sha256":%q}`, downloadURL, sha256), "", "")
+	return e.h.install(c)
+}
+
+// A package an install request names directly, with its SHA256, may be on
+// any HTTPS host, here a forge on loopback, and its SHA256 is still checked.
+// Sets the repository transport.
+func TestInstall_DirectURL_AnyHTTPSHost(t *testing.T) {
+	f := newForge(t)
+	trustRepositoryServers(t, nil, f.Certificate())
+	pkg := forgedPackage(t, "1.0.0")
+	f.release("1.0.0", "/robin/plugins/forged.zip", "", pkg)
+	e := newLifecycleEnv(t)
+
+	err := installDirectVia(e, f.URL+"/robin/plugins/forged.zip", sha256Hex([]byte("other bytes")))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "SHA256 mismatch")
+	assert.NoDirExists(t, filepath.Join(e.pluginDir, "test", "forged"))
+
+	require.NoError(t, installDirectVia(e, f.URL+"/robin/plugins/forged.zip", sha256Hex(pkg)))
+	assert.Equal(t, "1.0.0", liveManifestVersion(t, e.pluginDir, "forged"))
+	plugin, err := e.svc.RetrievePlugin(context.Background(), "test", "forged")
+	require.NoError(t, err)
+	assert.Nil(t, plugin.RepositoryURL, "a direct install belongs to no repository")
+}
+
+// A direct install's URL must be https:// without credentials, and its
+// download dials under the repository policy, which refuses link-local
+// addresses such as cloud metadata endpoints.
+func TestInstall_DirectURL_Refusals(t *testing.T) {
+	pkg := forgedPackage(t, "1.0.0")
+	tests := []struct {
+		name    string
+		url     string
+		wantErr string
+	}{
+		{"plain http", "http://forge.example.com/forged.zip", "invalid download URL: it must be an https:// URL"},
+		{"no host", "https:///forged.zip", "invalid download URL: it must be an https:// URL"},
+		{"not a URL", "forge.example.com/forged.zip", "invalid download URL: it must be an https:// URL"},
+		{"credentials", "https://robin:secret@forge.example.com/forged.zip", "invalid download URL: it must not include a username or password"},
+		{"link-local", "https://169.254.169.254/forged.zip", "failed to download plugin"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newLifecycleEnv(t)
+			err := installDirectVia(e, tt.url, sha256Hex(pkg))
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tt.wantErr)
+		})
+	}
+}

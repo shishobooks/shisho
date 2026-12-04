@@ -67,10 +67,10 @@ func TestInstaller_StagePackage_Success(t *testing.T) {
 	}))
 	defer server.Close()
 
-	// Override allowed hosts to allow test server
-	origHosts := AllowedDownloadHosts
-	AllowedDownloadHosts = []string{server.URL}
-	defer func() { AllowedDownloadHosts = origHosts }()
+	// Allow the plain HTTP test server.
+	origHosts := AllowedHTTPDownloadPrefixes
+	AllowedHTTPDownloadPrefixes = []string{server.URL}
+	defer func() { AllowedHTTPDownloadPrefixes = origHosts }()
 
 	pluginDir := t.TempDir()
 	inst := NewInstaller(pluginDir)
@@ -108,9 +108,9 @@ func TestInstaller_StagePackage_BadChecksum(t *testing.T) {
 	}))
 	defer server.Close()
 
-	origHosts := AllowedDownloadHosts
-	AllowedDownloadHosts = []string{server.URL}
-	defer func() { AllowedDownloadHosts = origHosts }()
+	origHosts := AllowedHTTPDownloadPrefixes
+	AllowedHTTPDownloadPrefixes = []string{server.URL}
+	defer func() { AllowedHTTPDownloadPrefixes = origHosts }()
 
 	pluginDir := t.TempDir()
 	inst := NewInstaller(pluginDir)
@@ -126,14 +126,14 @@ func TestInstaller_StagePackage_BadChecksum(t *testing.T) {
 }
 
 func TestInstaller_StagePackage_InvalidURL(t *testing.T) {
-	origHosts := AllowedDownloadHosts
-	AllowedDownloadHosts = []string{"https://github.com/"}
-	defer func() { AllowedDownloadHosts = origHosts }()
+	origHosts := AllowedHTTPDownloadPrefixes
+	AllowedHTTPDownloadPrefixes = nil
+	defer func() { AllowedHTTPDownloadPrefixes = origHosts }()
 
 	pluginDir := t.TempDir()
 	inst := NewInstaller(pluginDir)
 
-	_, err := inst.stagePackage(context.Background(), "shisho", "test-plugin", packageSource{downloadURL: "https://evil.com/plugin.zip", sha256: "abc123"})
+	_, err := inst.stagePackage(context.Background(), "shisho", "test-plugin", packageSource{downloadURL: "http://evil.com/plugin.zip", sha256: "abc123"})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "invalid download URL")
 }
@@ -187,13 +187,30 @@ func TestSwapIn_Rollback(t *testing.T) {
 	assert.NoDirExists(t, filepath.Join(pluginDir, "shisho", "fresh"))
 }
 
-func TestIsAllowedDownloadURL_AcceptsLocalhostWhenConfigured(t *testing.T) {
-	// Not parallel: mutates package-level AllowedDownloadHosts, which is also
-	// mutated by other tests in this file. Running in parallel would race.
-	orig := AllowedDownloadHosts
-	defer func() { AllowedDownloadHosts = orig }()
-	AllowedDownloadHosts = append(orig, "http://127.0.0.1:")
+func TestValidateDirectDownloadURL(t *testing.T) {
+	// Not parallel: mutates package-level AllowedHTTPDownloadPrefixes, which
+	// other tests in this package also set.
+	orig := AllowedHTTPDownloadPrefixes
+	defer func() { AllowedHTTPDownloadPrefixes = orig }()
+	AllowedHTTPDownloadPrefixes = []string{"http://127.0.0.1:"}
 
-	assert.True(t, isAllowedDownloadURL("http://127.0.0.1:9876/test/plugins/fixture.zip"))
-	assert.False(t, isAllowedDownloadURL("http://evil.example.com/x.zip"))
+	for _, ok := range []string{
+		"https://github.com/example/plugins/releases/download/v1/p.zip",
+		"https://forge.example.com/robin/plugins/releases/download/v1/p.zip",
+		"https://192.168.1.10:3000/p.zip",
+		"http://127.0.0.1:9876/test/plugins/fixture.zip",
+	} {
+		require.NoError(t, validateDirectDownloadURL(ok), ok)
+	}
+	for _, bad := range []string{
+		"http://evil.example.com/x.zip",
+		"http://localhost:9876/x.zip",
+		"ftp://forge.example.com/p.zip",
+		"https:///p.zip",
+		"https://user:pass@forge.example.com/p.zip",
+		"https://token@forge.example.com/p.zip",
+	} {
+		err := validateDirectDownloadURL(bad)
+		assert.ErrorIs(t, err, ErrInvalidDownloadURL, bad)
+	}
 }

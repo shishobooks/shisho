@@ -111,7 +111,7 @@ func alreadyInstalledError() error {
 }
 
 // installerError renders an Installer failure for the install and update
-// version routes. A download URL outside the allowed hosts, a checksum
+// version routes. A download URL the installer refuses, a checksum
 // mismatch, or a package that is not a valid plugin is a 422. A download host
 // that cannot be reached or answers with an error is a 502, because the
 // request was fine and the upstream failed. Anything else, such as a plugin

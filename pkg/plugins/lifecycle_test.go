@@ -177,9 +177,6 @@ func servePackage(t *testing.T, id, version string, zipData []byte, block bool) 
 		ps.Close()
 	})
 	trustRepositoryServers(t, nil, ps.Certificate())
-	origDownload := AllowedDownloadHosts
-	AllowedDownloadHosts = []string{ps.URL}
-	t.Cleanup(func() { AllowedDownloadHosts = origDownload })
 	return ps
 }
 

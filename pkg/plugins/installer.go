@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,18 +19,19 @@ import (
 	"github.com/shishobooks/shisho/pkg/fileutils"
 )
 
-// AllowedDownloadHosts lists the allowed host prefixes for a plugin package
-// an install request names directly, rather than one a repository index
-// lists (validateRepositoryDownloadURL). Tests can override this to allow
-// test servers.
-var AllowedDownloadHosts = []string{"https://github.com/"}
+// AllowedHTTPDownloadPrefixes lists plain http:// URL prefixes that a
+// direct install (validateDirectDownloadURL) accepts. It is empty in
+// production. Test mode adds loopback so E2E tests can install a fixture
+// the server itself serves, and tests add their plain HTTP servers.
+var AllowedHTTPDownloadPrefixes []string
 
 // Installer failures a caller must tell apart from server faults. Each wraps
 // the detail, so the error's message keeps it. installerError in
 // handler_install.go renders them.
 var (
-	// ErrInvalidDownloadURL marks a download URL outside AllowedDownloadHosts,
-	// or one a repository index lists that breaks the repository host rule.
+	// ErrInvalidDownloadURL marks a direct install's download URL that isn't
+	// https://, or one a repository index lists that breaks the repository
+	// host rule.
 	ErrInvalidDownloadURL = errors.New("invalid download URL")
 	// ErrChecksumMismatch marks a download whose SHA256 is not the expected one.
 	ErrChecksumMismatch = errors.New("SHA256 mismatch")
@@ -41,9 +43,26 @@ var (
 	ErrDownloadFailed = errors.New("failed to download plugin")
 )
 
-// invalidDownloadURL returns ErrInvalidDownloadURL naming the allowed hosts.
-func invalidDownloadURL() error {
-	return errors.WithStack(fmt.Errorf("%w: only URLs starting with %v are allowed", ErrInvalidDownloadURL, AllowedDownloadHosts))
+// validateDirectDownloadURL checks the URL of a package an install request
+// names directly, with its SHA256, rather than one a repository index lists
+// (validateRepositoryDownloadURL): any https:// URL with a host, as for a
+// repository URL, and none with credentials, which would be logged. The
+// download dials under the repository transport's policy, and the SHA256
+// covers the bytes.
+func validateDirectDownloadURL(rawURL string) error {
+	for _, prefix := range AllowedHTTPDownloadPrefixes {
+		if strings.HasPrefix(rawURL, prefix) {
+			return nil
+		}
+	}
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" {
+		return errors.WithStack(fmt.Errorf("%w: it must be an https:// URL", ErrInvalidDownloadURL))
+	}
+	if u.User != nil {
+		return errors.WithStack(fmt.Errorf("%w: it must not include a username or password", ErrInvalidDownloadURL))
+	}
+	return nil
 }
 
 // invalidPackage returns ErrInvalidPackage with detail and the cause.
@@ -131,8 +150,8 @@ func (inst *Installer) stagePackage(ctx context.Context, scope, pluginID string,
 		if err := validateRepositoryDownloadURL(src.indexURL, src.downloadURL); err != nil {
 			return nil, err
 		}
-	} else if !isAllowedDownloadURL(src.downloadURL) {
-		return nil, invalidDownloadURL()
+	} else if err := validateDirectDownloadURL(src.downloadURL); err != nil {
+		return nil, err
 	}
 
 	tmpFile, err := inst.downloadToTemp(ctx, src.downloadURL)
@@ -318,10 +337,10 @@ func sweepTransitDirs(pluginDir string) {
 }
 
 // downloadToTemp downloads a URL to a temporary file and returns the path.
-func (inst *Installer) downloadToTemp(ctx context.Context, url string) (string, error) {
+func (inst *Installer) downloadToTemp(ctx context.Context, rawURL string) (string, error) {
 	client := newRepositoryClient(120 * time.Second)
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return "", errors.Wrap(err, "failed to create download request")
 	}
@@ -503,14 +522,4 @@ func (inst *Installer) DownloadPluginImage(ctx context.Context, dir, indexURL, i
 	}
 
 	return nil
-}
-
-// isAllowedDownloadURL checks whether the URL matches any allowed download host prefix.
-func isAllowedDownloadURL(url string) bool {
-	for _, prefix := range AllowedDownloadHosts {
-		if strings.HasPrefix(url, prefix) {
-			return true
-		}
-	}
-	return false
 }

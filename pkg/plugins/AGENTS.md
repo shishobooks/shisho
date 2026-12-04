@@ -32,5 +32,5 @@ Manifest and repository-index passthrough fields in HTTP responses keep camelCas
 
 ## Testing
 
-- **`t.Parallel()`** belongs on pure-function tests and on tests that build their own database, plugin directory, and manager (`newLifecycleEnv`). Leave it off tests that share a manager or runtime, tests that set the package globals `AllowedDownloadHosts` or `repositoryTransport` (every downloading install, update, or repository test, including those using `servePackage` or `trustRepositoryServers`), and tests that call `testumask.Set`.
+- **`t.Parallel()`** belongs on pure-function tests and on tests that build their own database, plugin directory, and manager (`newLifecycleEnv`). Leave it off tests that share a manager or runtime, tests that set the package globals `AllowedHTTPDownloadPrefixes` or `repositoryTransport` (every downloading install, update, or repository test, including those using `servePackage` or `trustRepositoryServers`), and tests that call `testumask.Set`.
 - **Prove lock waits without sleeping.** `Manager.onLockWait`, when set, runs just before `lockPlugin` blocks; `servePackage` can hold a download until `releaseNow`. Use these instead of `time.Sleep` in concurrency tests.
