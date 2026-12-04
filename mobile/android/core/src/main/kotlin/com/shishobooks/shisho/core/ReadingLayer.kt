@@ -19,6 +19,13 @@ class ReadingRecord {
         val bookId: Long? = null,
         val beginDay: String? = null,
         val endDay: String? = null,
+        /**
+         * When a change not yet confirmed began or ended it, for one made or
+         * ended here: the server can date the pass in another time zone than
+         * the phone's ([PendingDelete.Waiting]).
+         */
+        val beganAt: Double? = null,
+        val endedAt: Double? = null,
         val outcome: String,
         val paused: Boolean = false,
         val lastReadAt: Double? = null,
@@ -120,6 +127,7 @@ data class LayerEvent(
             val listened: Double,
             val day: String,
             val sinceDay: String?,
+            val since: Double?,
         ) : Change
 
         /** Reading time in a File, which marks the Read-through underway as holding reading not yet sent. */
@@ -162,11 +170,11 @@ object ReadingLayer {
         when (val change = event.change) {
             is LayerEvent.Change.Start -> {
                 if (underway(change.book, record) != null) return
-                start(change.book, change.day, localId(event.seq), record)
+                start(change.book, change.day, event.at, localId(event.seq), record)
                 record.userBook(change.book) { it.copy(reference = false) }
             }
-            is LayerEvent.Change.Finish -> end(change.book, "finished", change.day, event.seq, event.accepted, record)
-            is LayerEvent.Change.Abandon -> end(change.book, "abandoned", change.day, event.seq, event.accepted, record)
+            is LayerEvent.Change.Finish -> end(change.book, "finished", change.day, event.at, event.seq, event.accepted, record)
+            is LayerEvent.Change.Abandon -> end(change.book, "abandoned", change.day, event.at, event.seq, event.accepted, record)
             is LayerEvent.Change.Pause -> setPaused(change.book, true, record)
             is LayerEvent.Change.Resume -> setPaused(change.book, false, record)
             is LayerEvent.Change.DeleteReadThrough -> {
@@ -236,7 +244,7 @@ object ReadingLayer {
             }
             is LayerEvent.Change.Position -> {
                 val file = files[change.file]?.takeIf { !it.supplement } ?: return
-                position(file, change, event.seq, record)
+                position(file, change, event.at, event.seq, record)
             }
             is LayerEvent.Change.Session -> {
                 val file = files[change.file] ?: return
@@ -251,8 +259,10 @@ object ReadingLayer {
     fun underway(book: Long, record: ReadingRecord): ReadingRecord.ReadThrough? =
         record.readThroughs.values.firstOrNull { it.bookId == book && it.outcome == "underway" }
 
-    private fun start(book: Long, day: String, id: Long, record: ReadingRecord) {
-        record.readThroughs[id] = ReadingRecord.ReadThrough(id = id, bookId = book, beginDay = day, outcome = "underway", pending = true)
+    private fun start(book: Long, day: String, at: Double, id: Long, record: ReadingRecord) {
+        record.readThroughs[id] = ReadingRecord.ReadThrough(
+            id = id, bookId = book, beginDay = day, beganAt = at, outcome = "underway", pending = true,
+        )
         record.toRead.removeAll { it == book }
     }
 
@@ -260,11 +270,11 @@ object ReadingLayer {
      * Ends the Read-through underway, or for a finish with nothing underway,
      * records one with no begin day, as Mark as read does.
      */
-    private fun end(book: Long, outcome: String, day: String, seq: Long, accepted: Boolean, record: ReadingRecord) {
+    private fun end(book: Long, outcome: String, day: String, at: Double, seq: Long, accepted: Boolean, record: ReadingRecord) {
         val rt = underway(book, record)
         if (rt != null) {
             record.readThroughs[rt.id] = rt.copy(
-                outcome = outcome, endDay = maxOf(day, rt.beginDay ?: day), paused = false, pending = true, endedHere = true,
+                outcome = outcome, endDay = maxOf(day, rt.beginDay ?: day), endedAt = at, paused = false, pending = true, endedHere = true,
             )
         } else if (outcome == "finished") {
             // Taken in, and the feed already brought it, while its page still
@@ -274,7 +284,7 @@ object ReadingLayer {
             }
             val id = localId(seq)
             record.readThroughs[id] = ReadingRecord.ReadThrough(
-                id = id, bookId = book, endDay = day, outcome = outcome, pending = true, endedHere = true,
+                id = id, bookId = book, endDay = day, endedAt = at, outcome = outcome, pending = true, endedHere = true,
             )
         } else {
             return
@@ -295,7 +305,7 @@ object ReadingLayer {
      * resumes a paused one; reaching the end finishes it. A Reference Book
      * never starts or finishes.
      */
-    private fun position(file: LayerFile, place: LayerEvent.Change.Position, seq: Long, record: ReadingRecord) {
+    private fun position(file: LayerFile, place: LayerEvent.Change.Position, at: Double, seq: Long, record: ReadingRecord) {
         val book = file.bookId
         if (record.userBooks[book]?.reference == true) return
         var current = underway(book, record)
@@ -310,7 +320,7 @@ object ReadingLayer {
             val readBefore = record.readThroughs.values.any { it.bookId == book }
             if (readBefore && book !in record.toRead) return
             val passes = record.readThroughs.keys.count { it <= readingStartId(book, 0) && it > readingStartId(book, 99) - 1 }
-            start(book, place.sinceDay ?: place.day, readingStartId(book, passes), record)
+            start(book, place.sinceDay ?: place.day, place.since ?: at, readingStartId(book, passes), record)
             current = underway(book, record)
         } else if (current.paused && !atEnd) {
             record.readThroughs[current.id] = current.copy(paused = false, pending = true)
@@ -319,7 +329,7 @@ object ReadingLayer {
             // A place from before the read underway began ends nothing.
             val begin = current.beginDay
             if (begin != null && place.day < begin) return
-            end(book, "finished", place.day, seq, false, record)
+            end(book, "finished", place.day, at, seq, false, record)
         }
     }
 

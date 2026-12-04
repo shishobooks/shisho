@@ -17,6 +17,7 @@ import com.shishobooks.shisho.api.shishoapp.JournalToReadMovePayload
 import kotlinx.serialization.KSerializer
 import java.time.Instant
 import java.time.ZoneId
+import java.time.ZoneOffset
 import java.util.UUID
 
 /** A change to the user's reading record made on the device, sent through the journal (ADR 0024). */
@@ -410,7 +411,8 @@ private fun syncedRecord(db: Db, part: LayerPart?): ReadingRecord {
     )
     db.query(
         """
-        SELECT id, book_id, begin_day, end_day, outcome, paused, last_read_at, book_title, book_authors, 0 AS pending, 0 AS ended_here
+        SELECT id, book_id, begin_day, end_day, NULL AS began_at, NULL AS ended_at, outcome, paused, last_read_at, book_title, book_authors,
+            0 AS pending, 0 AS ended_here
         FROM synced_read_throughs${part?.readThroughFilter ?: ""}
         """,
     ) { readThrough(it).let { rt -> record.readThroughs[rt.id] = rt } }
@@ -436,7 +438,7 @@ private fun listBooks(db: Db, table: String, lists: Set<Long>?): Map<Long, List<
 
 private fun readThrough(row: Row) = ReadingRecord.ReadThrough(
     id = row.long("id"), bookId = row.longOrNull("book_id"), beginDay = row.stringOrNull("begin_day"), endDay = row.stringOrNull("end_day"),
-    outcome = row.string("outcome"), paused = row.boolean("paused"), lastReadAt = row.doubleOrNull("last_read_at"),
+    beganAt = row.doubleOrNull("began_at"), endedAt = row.doubleOrNull("ended_at"), outcome = row.string("outcome"), paused = row.boolean("paused"), lastReadAt = row.doubleOrNull("last_read_at"),
     bookTitle = row.stringOrNull("book_title"), bookAuthors = row.stringOrNull("book_authors"), pending = row.boolean("pending"),
     endedHere = row.boolean("ended_here"),
 )
@@ -552,6 +554,7 @@ internal fun layerEvent(seq: Long, type: String, at: Double, payload: String): L
             LayerEvent.Change.Position(
                 file = p.fileId, seconds = p.seconds, page = p.page, percentage = p.percentage, atEnd = p.atEnd,
                 listened = p.listenedSeconds ?: 0.0, day = day(at), sinceDay = timestamp(p.listeningSince)?.let { day(it) },
+                since = timestamp(p.listeningSince),
             )
         }
         JournalEventType.ReadingSession -> decode(JournalSessionPayload.serializer())?.let { LayerEvent.Change.Session(it.fileId) }
@@ -611,7 +614,8 @@ private fun write(db: Db, record: ReadingRecord, part: LayerPart?) {
     // Read-throughs.
     val haveReadThroughs = db.query(
         """
-        SELECT id, book_id, begin_day, end_day, outcome, paused, last_read_at, book_title, book_authors, pending, ended_here
+        SELECT id, book_id, begin_day, end_day, began_at, ended_at, outcome, paused, last_read_at, book_title, book_authors, pending,
+            ended_here
         FROM read_throughs${part?.readThroughFilter ?: ""}
         """,
     ) { readThrough(it) }.associateBy { it.id }
@@ -620,15 +624,16 @@ private fun write(db: Db, record: ReadingRecord, part: LayerPart?) {
         if (haveReadThroughs[id] == rt) continue
         db.execute(
             """
-            INSERT INTO read_throughs (id, book_id, begin_day, end_day, outcome, paused, last_read_at, book_title, book_authors, pending,
-                ended_here, generation)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+            INSERT INTO read_throughs (id, book_id, begin_day, end_day, began_at, ended_at, outcome, paused, last_read_at, book_title,
+                book_authors, pending, ended_here, generation)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
             ON CONFLICT (id) DO UPDATE SET book_id = excluded.book_id, begin_day = excluded.begin_day, end_day = excluded.end_day,
-                outcome = excluded.outcome, paused = excluded.paused, last_read_at = excluded.last_read_at,
+                began_at = excluded.began_at, ended_at = excluded.ended_at, outcome = excluded.outcome, paused = excluded.paused, last_read_at = excluded.last_read_at,
                 book_title = excluded.book_title, book_authors = excluded.book_authors, pending = excluded.pending,
                 ended_here = excluded.ended_here
             """,
-            id, rt.bookId, rt.beginDay, rt.endDay, rt.outcome, rt.paused, rt.lastReadAt, rt.bookTitle, rt.bookAuthors, rt.pending, rt.endedHere,
+            id, rt.bookId, rt.beginDay, rt.endDay, rt.beganAt, rt.endedAt, rt.outcome, rt.paused, rt.lastReadAt, rt.bookTitle, rt.bookAuthors,
+            rt.pending, rt.endedHere,
         )
     }
 
@@ -781,8 +786,8 @@ internal fun booksWithPlaces(db: Db, books: Set<Long>): Set<Long> {
  * that pass on.
  */
 internal fun deleteOnceKnown(db: Db, id: Long, book: Long, at: Double, day: String) {
-    val (beginDay, endDay) = db.first("SELECT begin_day, end_day FROM read_throughs WHERE id = ?", id) {
-        it.stringOrNull("begin_day") to it.stringOrNull("end_day")
+    val pass = db.first("SELECT begin_day, end_day, began_at, ended_at FROM read_throughs WHERE id = ?", id) {
+        listOf(it.stringOrNull("begin_day"), it.stringOrNull("end_day"), it.doubleOrNull("began_at"), it.doubleOrNull("ended_at"))
     } ?: return
     val known = db.longs("SELECT id FROM synced_read_throughs WHERE book_id = ? ORDER BY id", book)
     val names = readThroughTypes.joinToString(",") { "'${it.raw}'" }
@@ -802,10 +807,11 @@ internal fun deleteOnceKnown(db: Db, id: Long, book: Long, at: Double, day: Stri
     val seq = append(db, JournalEventType.ReadThroughDelete, at, payload, fileId = null, coalesceKey = null, bookId = book)
     db.execute(
         """
-        INSERT INTO pending_read_through_deletes (seq, event_id, book_id, begin_day, end_day, known_ids, taken_in, deleted_at)
-        SELECT seq, event_id, ?, ?, ?, ?, ?, ? FROM journal WHERE seq = ?
+        INSERT INTO pending_read_through_deletes (seq, event_id, book_id, begin_day, end_day, began_at, ended_at, known_ids, taken_in,
+            deleted_at)
+        SELECT seq, event_id, ?, ?, ?, ?, ?, ?, ?, ? FROM journal WHERE seq = ?
         """,
-        book, beginDay, endDay, known.joinToString(",", "[", "]"), takenIn, at, seq,
+        book, pass[0], pass[1], pass[2], pass[3], known.joinToString(",", "[", "]"), takenIn, at, seq,
     )
 }
 
@@ -825,7 +831,10 @@ internal fun settlePendingDeletes(db: Db, scope: LayerScope): Boolean {
     val bookOf = "COALESCE(book_id, (SELECT f.book_id FROM book_files f WHERE f.id = file_id))"
     var named = false
     val pending = db.query(
-        "SELECT seq, book_id, begin_day, end_day, known_ids, taken_in FROM pending_read_through_deletes WHERE read_through_id IS NULL ORDER BY seq",
+        """
+        SELECT seq, book_id, begin_day, end_day, began_at, ended_at, known_ids, taken_in FROM pending_read_through_deletes
+        WHERE read_through_id IS NULL ORDER BY seq
+        """,
     ) { PendingRow(it.long("seq"), waitingDelete(it)) }
     for (row in pending) {
         val behind = db.first(
@@ -841,7 +850,7 @@ internal fun settlePendingDeletes(db: Db, scope: LayerScope): Boolean {
         val synced = db.query("SELECT id, begin_day, end_day FROM synced_read_throughs WHERE book_id = ? ORDER BY id", row.book) {
             PendingDelete.Candidate(it.long("id"), it.stringOrNull("begin_day"), it.stringOrNull("end_day"))
         }
-        val match = row.waiting.match(synced, claimed)
+        val match = row.waiting.match(synced, claimed, serverZones(db))
         if (match != null) {
             val day = db.first("SELECT payload FROM journal WHERE seq = ?", row.seq) { it.string(0) }?.let {
                 runCatching { journalJson.decodeFromString(JournalReadThroughDeletePayload.serializer(), it).day }.getOrNull()
@@ -889,8 +898,16 @@ internal fun keepDeletedPass(db: Db, id: Long, seq: Long, at: Double) {
 
 /** A row of pending_read_through_deletes as the delete waiting for its id. */
 private fun waitingDelete(row: Row) = PendingDelete.Waiting(
-    row.long("book_id"), row.stringOrNull("begin_day"), row.stringOrNull("end_day"), knownIds(row.string("known_ids")), row.boolean("taken_in"),
+    row.long("book_id"), row.stringOrNull("begin_day"), row.stringOrNull("end_day"), row.doubleOrNull("began_at"),
+    row.doubleOrNull("ended_at"), knownIds(row.string("known_ids")), row.boolean("taken_in"),
 )
+
+/**
+ * The time zones the server can have dated a pass made here in: the user's
+ * setting, when Reading Stats said it, or UTC, its default for a user with
+ * none, as well as the phone's own.
+ */
+private fun serverZones(db: Db): List<ZoneId> = listOfNotNull(ZoneId.systemDefault(), zoneOrNull(statsZone(db)), ZoneOffset.UTC)
 
 /**
  * Takes out of record the synced Read-throughs a delete waiting for its id
@@ -902,13 +919,17 @@ private fun waitingDelete(row: Row) = PendingDelete.Waiting(
  */
 private fun hideAwaited(db: Db, record: ReadingRecord) {
     val waiting = db.query(
-        "SELECT book_id, begin_day, end_day, known_ids, taken_in FROM pending_read_through_deletes WHERE read_through_id IS NULL AND taken_in",
+        """
+        SELECT book_id, begin_day, end_day, began_at, ended_at, known_ids, taken_in FROM pending_read_through_deletes
+        WHERE read_through_id IS NULL AND taken_in
+        """,
     ) { waitingDelete(it) }
     if (waiting.isEmpty()) return
+    val zones = serverZones(db)
     val claimed = db.longs("SELECT read_through_id FROM pending_read_through_deletes WHERE read_through_id IS NOT NULL").toSet()
     for (delete in waiting) {
         val synced = record.readThroughs.values.filter { it.bookId == delete.bookId }.map { PendingDelete.Candidate(it.id, it.beginDay, it.endDay) }
-        for (rt in delete.possible(synced, claimed)) record.readThroughs.remove(rt.id)
+        for (rt in delete.possible(synced, claimed, zones)) record.readThroughs.remove(rt.id)
     }
 }
 
@@ -918,34 +939,58 @@ object PendingDelete {
 
     /**
      * A delete waiting for its id: the deleted Read-through's Book and days,
-     * the ids of the Book's Read-throughs the feed had brought before the
-     * server took in the first of its making events, and whether it took one
-     * in.
+     * the moments its making events began and ended it, the ids of the Book's
+     * Read-throughs the feed had brought before the server took in the first
+     * of its making events, and whether it took one in.
      */
-    data class Waiting(val bookId: Long, val beginDay: String?, val endDay: String?, val known: Set<Long>, val takenIn: Boolean) {
+    data class Waiting(
+        val bookId: Long,
+        val beginDay: String?,
+        val endDay: String?,
+        val beganAt: Double?,
+        val endedAt: Double?,
+        val known: Set<Long>,
+        val takenIn: Boolean,
+    ) {
         /**
          * Of the Book's Read-throughs the feed brought, those its making events
          * could have made: brought since, claimed by no other delete, and begun
          * and ended on the days the deleted one did, since another device can
          * make one meanwhile, as when the web marks the Book read and the
-         * server takes the places in without making one of them. None until
-         * the server takes one in: the feed brought every one there before
-         * that.
+         * server takes the places in without making one of them. The server
+         * dates a pass reading made in the user's time zone setting, or UTC
+         * without one, so a day counts in any of zones, the phone's among
+         * them. None until the server takes one in: the feed brought every one
+         * there before that.
          */
-        fun possible(synced: List<Candidate>, claimed: Set<Long>): List<Candidate> {
+        fun possible(synced: List<Candidate>, claimed: Set<Long>, zones: List<ZoneId>): List<Candidate> {
             if (!takenIn) return emptyList()
-            return synced.filter { it.id !in known && it.id !in claimed && it.beginDay == beginDay && it.endDay == endDay }
+            val begins = days(beginDay, beganAt, zones)
+            val ends = days(endDay, endedAt, zones)
+            return synced.filter { it.id !in known && it.id !in claimed && matches(it.beginDay, begins) && matches(it.endDay, ends) }
         }
 
         /**
          * The one its making events made: the only possible one. Null when
          * there's none, or when more than one could be it, since deleting the
          * wrong one loses another pass; the user can delete the right one by
-         * its id then. The server's days are in the user's time zone setting,
-         * so on a phone set to another zone the days can differ and the
-         * deleted pass comes back for the user to delete again.
+         * its id then.
          */
-        fun match(synced: List<Candidate>, claimed: Set<Long>): Long? = possible(synced, claimed).singleOrNull()?.id
+        fun match(synced: List<Candidate>, claimed: Set<Long>, zones: List<ZoneId>): Long? =
+            possible(synced, claimed, zones).singleOrNull()?.id
+
+        /**
+         * The days a pass's begin or end can have, null for one it doesn't
+         * have: the day the phone gave it, and at's day in each of zones.
+         */
+        private fun days(given: String?, at: Double?, zones: List<ZoneId>): Set<String>? {
+            if (given == null && at == null) return null
+            return setOfNotNull(given) + (at?.let { zones.map { zone -> day(it, zone) } } ?: emptyList())
+        }
+
+        /** Whether a Read-through's day is one of days, or neither has one. */
+        private fun matches(day: String?, days: Set<String>?): Boolean =
+            if (day == null || days == null) day == null && days == null else day in days
     }
 
     /** A Read-through deleted here, whose sessions the server deletes with it. */

@@ -256,7 +256,8 @@ extension CatalogStore {
     }
 
     /// When each journal event was sent, and the Read-through deletes
-    /// waiting for the id the feed brings (deleteOnceKnown).
+    /// waiting for the id the feed brings (deleteOnceKnown), with when a
+    /// pass made here began and ended.
     static func createPendingDeletes(_ db: Database) throws {
         // From then on the server may have the event, even when its answer
         // never came.
@@ -267,9 +268,16 @@ extension CatalogStore {
         // sent: a start whose answer never came may have made its
         // Read-through on the server, and deleting it has to wait for that.
         try db.execute(sql: "UPDATE journal SET sent_at = ?", arguments: [Date().timeIntervalSince1970])
+        // The moments a change not yet confirmed began or ended a pass,
+        // which the server dates in the user's time zone, not the phone's.
+        try db.alter(table: "read_throughs") { t in
+            t.add(column: "began_at", .double)
+            t.add(column: "ended_at", .double)
+        }
         // seq and event_id are the delete's in the journal, which names
         // the Read-through by its id here until the feed brings the server's.
-        // The deleted Read-through's days and the ids of the Book's
+        // The deleted Read-through's days, and when it began and ended, and
+        // the ids of the Book's
         // Read-throughs the feed had brought then, or by when the server
         // took in the first of its events, pick out the one its events made.
         // taken_in says the server took in one of them.
@@ -283,6 +291,8 @@ extension CatalogStore {
             t.column("book_id", .integer).notNull()
             t.column("begin_day", .text)
             t.column("end_day", .text)
+            t.column("began_at", .double)
+            t.column("ended_at", .double)
             t.column("known_ids", .text).notNull()
             t.column("taken_in", .boolean).notNull()
             t.column("deleted_at", .double).notNull()
@@ -583,8 +593,8 @@ extension CatalogStore {
             ORDER BY to_read_position, book_id
             """)
         for row in try Row.fetchAll(db, sql: """
-            SELECT id, book_id, begin_day, end_day, outcome, paused, last_read_at, book_title, book_authors,
-                0 AS pending, 0 AS ended_here FROM synced_read_throughs\(part?.readThroughFilter ?? "")
+            SELECT id, book_id, begin_day, end_day, NULL AS began_at, NULL AS ended_at, outcome, paused, last_read_at, book_title,
+                book_authors, 0 AS pending, 0 AS ended_here FROM synced_read_throughs\(part?.readThroughFilter ?? "")
             """) {
             let rt = readThrough(row)
             record.readThroughs[rt.id] = rt
@@ -617,6 +627,8 @@ extension CatalogStore {
         rt.bookID = row["book_id"]
         rt.beginDay = row["begin_day"]
         rt.endDay = row["end_day"]
+        rt.beganAt = row["began_at"]
+        rt.endedAt = row["ended_at"]
         rt.paused = row["paused"]
         rt.lastReadAt = row["last_read_at"]
         rt.bookTitle = row["book_title"]
@@ -735,9 +747,10 @@ extension CatalogStore {
             }
         case .readingPosition:
             change = decode(Shishoapp.JournalPositionPayload.self).map { p in
-                let since = p.listeningSince.flatMap(CatalogStore.timestamp).map { day(Date(timeIntervalSince1970: $0)) }
+                let since = p.listeningSince.flatMap(CatalogStore.timestamp)
                 return .position(file: p.fileId, seconds: p.seconds, page: p.page, percentage: p.percentage, atEnd: p.atEnd,
-                                 listened: p.listenedSeconds ?? 0, day: day(date), sinceDay: since)
+                                 listened: p.listenedSeconds ?? 0, day: day(date),
+                                 sinceDay: since.map { day(Date(timeIntervalSince1970: $0)) }, since: since)
             }
         case .readingSession:
             change = decode(Shishoapp.JournalSessionPayload.self).map { .session(file: $0.fileId) }
@@ -751,7 +764,7 @@ extension CatalogStore {
         var ids = Set<Int>()
         for event in events {
             switch event.change {
-            case .position(let file, _, _, _, _, _, _, _), .session(let file):
+            case .position(let file, _, _, _, _, _, _, _, _), .session(let file):
                 ids.insert(file)
             default:
                 continue
@@ -803,7 +816,8 @@ extension CatalogStore {
         // Read-throughs.
         var haveRTs: [Int: ReadingRecord.ReadThrough] = [:]
         for row in try Row.fetchAll(db, sql: """
-            SELECT id, book_id, begin_day, end_day, outcome, paused, last_read_at, book_title, book_authors, pending, ended_here
+            SELECT id, book_id, begin_day, end_day, began_at, ended_at, outcome, paused, last_read_at, book_title, book_authors,
+                pending, ended_here
             FROM read_throughs\(part?.readThroughFilter ?? "")
             """) {
             let rt = readThrough(row)
@@ -814,15 +828,15 @@ extension CatalogStore {
         }
         for (id, rt) in record.readThroughs where haveRTs[id] != rt {
             try db.execute(sql: """
-                INSERT INTO read_throughs (id, book_id, begin_day, end_day, outcome, paused, last_read_at, book_title, book_authors,
-                    pending, ended_here, generation)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+                INSERT INTO read_throughs (id, book_id, begin_day, end_day, began_at, ended_at, outcome, paused, last_read_at,
+                    book_title, book_authors, pending, ended_here, generation)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
                 ON CONFLICT (id) DO UPDATE SET book_id = excluded.book_id, begin_day = excluded.begin_day, end_day = excluded.end_day,
-                    outcome = excluded.outcome, paused = excluded.paused, last_read_at = excluded.last_read_at,
+                    began_at = excluded.began_at, ended_at = excluded.ended_at, outcome = excluded.outcome, paused = excluded.paused, last_read_at = excluded.last_read_at,
                     book_title = excluded.book_title, book_authors = excluded.book_authors, pending = excluded.pending,
                     ended_here = excluded.ended_here
-                """, arguments: [id, rt.bookID, rt.beginDay, rt.endDay, rt.outcome, rt.paused, rt.lastReadAt, rt.bookTitle,
-                                 rt.bookAuthors, rt.pending, rt.endedHere])
+                """, arguments: [id, rt.bookID, rt.beginDay, rt.endDay, rt.beganAt, rt.endedAt, rt.outcome, rt.paused, rt.lastReadAt,
+                                 rt.bookTitle, rt.bookAuthors, rt.pending, rt.endedHere])
         }
 
         // Lists.
@@ -986,8 +1000,15 @@ extension CatalogStore {
     /// A row of pending_read_through_deletes as the delete waiting for its id.
     private static func waitingDelete(_ row: Row) -> PendingDelete.Waiting {
         let known = (try? JSONDecoder().decode([Int].self, from: Data((row["known_ids"] as String).utf8))) ?? []
-        return PendingDelete.Waiting(bookID: row["book_id"], beginDay: row["begin_day"], endDay: row["end_day"], known: Set(known),
-                                     takenIn: row["taken_in"])
+        return PendingDelete.Waiting(bookID: row["book_id"], beginDay: row["begin_day"], endDay: row["end_day"], beganAt: row["began_at"],
+                                     endedAt: row["ended_at"], known: Set(known), takenIn: row["taken_in"])
+    }
+
+    /// The time zones the server can have dated a pass made here in: the
+    /// user's setting, when Reading Stats said it, or UTC, its default for
+    /// a user with none, as well as the phone's own.
+    private static func serverZones(_ db: Database) throws -> [TimeZone] {
+        [.current, try statsZone(db).flatMap(TimeZone.init(identifier:)), TimeZone(identifier: "UTC")].compactMap { $0 }
     }
 
     /// Takes out of record the synced Read-throughs a delete waiting for its
@@ -998,16 +1019,17 @@ extension CatalogStore {
     /// part of the layer hides what rebuilding everything would.
     private static func hideAwaited(_ record: inout ReadingRecord, in db: Database) throws {
         let waiting = try Row.fetchAll(db, sql: """
-            SELECT book_id, begin_day, end_day, known_ids, taken_in FROM pending_read_through_deletes
+            SELECT book_id, begin_day, end_day, began_at, ended_at, known_ids, taken_in FROM pending_read_through_deletes
             WHERE read_through_id IS NULL AND taken_in
             """).map(waitingDelete)
         guard !waiting.isEmpty else { return }
+        let zones = try serverZones(db)
         let claimed = Set(try Int.fetchAll(db, sql: "SELECT read_through_id FROM pending_read_through_deletes WHERE read_through_id IS NOT NULL"))
         for delete in waiting {
             let synced = record.readThroughs.values.filter { $0.bookID == delete.bookID }.map {
                 PendingDelete.Candidate(id: $0.id, beginDay: $0.beginDay, endDay: $0.endDay)
             }
-            for rt in delete.possible(synced, claimed: claimed) {
+            for rt in delete.possible(synced, claimed: claimed, zones: zones) {
                 record.readThroughs[rt.id] = nil
             }
         }
@@ -1025,7 +1047,8 @@ extension CatalogStore {
     /// delete, as they were made: a start isn't lost to the pass still
     /// underway there, and a place after it doesn't carry that pass on.
     static func deleteOnceKnown(_ id: Int, book: Int, at date: Date, day: String, in db: Database) throws {
-        guard let row = try Row.fetchOne(db, sql: "SELECT begin_day, end_day FROM read_throughs WHERE id = ?", arguments: [id]) else { return }
+        guard let row = try Row.fetchOne(db, sql: "SELECT begin_day, end_day, began_at, ended_at FROM read_throughs WHERE id = ?",
+                                         arguments: [id]) else { return }
         let known = try Int.fetchAll(db, sql: "SELECT id FROM synced_read_throughs WHERE book_id = ? ORDER BY id", arguments: [book])
         let names = readThroughTypes.map { "'\($0.rawValue)'" }.joined(separator: ",")
         let takenIn = try Bool.fetchOne(db, sql: """
@@ -1038,10 +1061,11 @@ extension CatalogStore {
         let payload = try JSONEncoder().encode(Shishoapp.JournalReadThroughDeletePayload(readThroughId: id, day: day))
         let seq = try append(db, type: .readThroughDelete, at: date, payload: payload, fileID: nil, coalesceKey: nil, bookID: book)
         try db.execute(sql: """
-            INSERT INTO pending_read_through_deletes (seq, event_id, book_id, begin_day, end_day, known_ids, taken_in, deleted_at)
-            SELECT seq, event_id, ?, ?, ?, ?, ?, ? FROM journal WHERE seq = ?
-            """, arguments: [book, row["begin_day"] as String?, row["end_day"] as String?,
-                             String(decoding: try JSONEncoder().encode(known), as: UTF8.self), takenIn, date.timeIntervalSince1970, seq])
+            INSERT INTO pending_read_through_deletes (seq, event_id, book_id, begin_day, end_day, began_at, ended_at, known_ids,
+                taken_in, deleted_at)
+            SELECT seq, event_id, ?, ?, ?, ?, ?, ?, ?, ? FROM journal WHERE seq = ?
+            """, arguments: [book, row["begin_day"] as String?, row["end_day"] as String?, row["began_at"] as Double?,
+                             row["ended_at"] as Double?, String(decoding: try JSONEncoder().encode(known), as: UTF8.self), takenIn, date.timeIntervalSince1970, seq])
     }
 
     /// Gives each Read-through delete waiting for its id the id of the one
@@ -1058,7 +1082,7 @@ extension CatalogStore {
         let bookOf = "COALESCE(book_id, (SELECT f.book_id FROM book_files f WHERE f.id = file_id))"
         var named = false
         for row in try Row.fetchAll(db, sql: """
-            SELECT seq, book_id, begin_day, end_day, known_ids, taken_in FROM pending_read_through_deletes
+            SELECT seq, book_id, begin_day, end_day, began_at, ended_at, known_ids, taken_in FROM pending_read_through_deletes
             WHERE read_through_id IS NULL ORDER BY seq
             """) {
             let seq: Int = row["seq"]
@@ -1072,7 +1096,7 @@ extension CatalogStore {
             let claimed = Set(try Int.fetchAll(db, sql: "SELECT read_through_id FROM pending_read_through_deletes WHERE read_through_id IS NOT NULL"))
             let synced = try Row.fetchAll(db, sql: "SELECT id, begin_day, end_day FROM synced_read_throughs WHERE book_id = ? ORDER BY id",
                                           arguments: [book]).map { PendingDelete.Candidate(id: $0["id"], beginDay: $0["begin_day"], endDay: $0["end_day"]) }
-            let match = waitingDelete(row).match(synced, claimed: claimed)
+            let match = waitingDelete(row).match(synced, claimed: claimed, zones: try serverZones(db))
             if let match {
                 let day = try Data.fetchOne(db, sql: "SELECT payload FROM journal WHERE seq = ?", arguments: [seq]).flatMap {
                     try? makeShishoDecoder().decode(Shishoapp.JournalReadThroughDeletePayload.self, from: $0).day
@@ -1100,13 +1124,15 @@ enum PendingDelete {
     }
 
     /// A delete waiting for its id: the deleted Read-through's Book and
-    /// days, the ids of the Book's Read-throughs the feed had brought before
-    /// the server took in the first of its making events, and whether it
-    /// took one in.
+    /// days, the moments its making events began and ended it, the ids of
+    /// the Book's Read-throughs the feed had brought before the server took
+    /// in the first of its making events, and whether it took one in.
     struct Waiting: Equatable, Sendable {
         let bookID: Int
         var beginDay: String?
         var endDay: String?
+        var beganAt: Double?
+        var endedAt: Double?
         let known: Set<Int>
         let takenIn: Bool
 
@@ -1115,22 +1141,43 @@ enum PendingDelete {
         /// and begun and ended on the days the deleted one did, since another
         /// device can make one meanwhile, as when the web marks the Book read
         /// and the server takes the places in without making one of them.
-        /// None until the server takes one in: the feed brought every one
-        /// there before that.
-        func possible(_ synced: [Candidate], claimed: Set<Int>) -> [Candidate] {
+        /// The server dates a pass reading made in the user's time zone
+        /// setting, or UTC without one, so a day counts in any of zones, the
+        /// phone's among them. None until the server takes one in: the feed
+        /// brought every one there before that.
+        func possible(_ synced: [Candidate], claimed: Set<Int>, zones: [TimeZone]) -> [Candidate] {
             guard takenIn else { return [] }
-            return synced.filter { !known.contains($0.id) && !claimed.contains($0.id) && $0.beginDay == beginDay && $0.endDay == endDay }
+            let begins = Self.days(beginDay, at: beganAt, in: zones)
+            let ends = Self.days(endDay, at: endedAt, in: zones)
+            return synced.filter {
+                !known.contains($0.id) && !claimed.contains($0.id) && Self.matches($0.beginDay, begins) && Self.matches($0.endDay, ends)
+            }
         }
 
         /// The one its making events made: the only possible one. Nil when
         /// there's none, or when more than one could be it, since deleting
         /// the wrong one loses another pass; the user can delete the right one
-        /// by its id then. The server's days are in the user's time zone
-        /// setting, so on a phone set to another zone the days can differ and
-        /// the deleted pass comes back for the user to delete again.
-        func match(_ synced: [Candidate], claimed: Set<Int>) -> Int? {
-            let possible = possible(synced, claimed: claimed)
+        /// by its id then.
+        func match(_ synced: [Candidate], claimed: Set<Int>, zones: [TimeZone]) -> Int? {
+            let possible = possible(synced, claimed: claimed, zones: zones)
             return possible.count == 1 ? possible[0].id : nil
+        }
+
+        /// The days a pass's begin or end can have, nil for one it doesn't
+        /// have: the day the phone gave it, and at's day in each of zones.
+        private static func days(_ day: String?, at: Double?, in zones: [TimeZone]) -> Set<String>? {
+            guard day != nil || at != nil else { return nil }
+            var days = Set([day].compactMap { $0 })
+            if let at {
+                days.formUnion(zones.map { CatalogStore.day(Date(timeIntervalSince1970: at), in: $0) })
+            }
+            return days
+        }
+
+        /// Whether a Read-through's day is one of days, or neither has one.
+        private static func matches(_ day: String?, _ days: Set<String>?) -> Bool {
+            guard let day, let days else { return day == nil && days == nil }
+            return days.contains(day)
         }
     }
 

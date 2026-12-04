@@ -7,6 +7,7 @@ import com.shishobooks.shisho.api.shishoapp.JournalResultKind
 import com.shishobooks.shisho.api.shishoapp.StatsResponse
 import kotlinx.coroutines.test.runTest
 import java.nio.file.Files
+import java.util.TimeZone
 import kotlin.io.path.absolutePathString
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -367,6 +368,76 @@ class ReadingRecordSyncTest {
         assertEquals(emptyList(), journalTypes())
     }
 
+    // A phone in another time zone than the server's days
+
+    /** Runs block with the phone set to zone, as its days are worked out. */
+    private inline fun <T> inZone(zone: String, block: () -> T): T {
+        val before = TimeZone.getDefault()
+        TimeZone.setDefault(TimeZone.getTimeZone(zone))
+        try {
+            return block()
+        } finally {
+            TimeZone.setDefault(before)
+        }
+    }
+
+    /** 22:30 on 2027-01-14 in Chicago, which is 2027-01-15 in UTC. */
+    private val chicagoEvening = 1_799_987_400.0
+
+    @Test
+    fun deletingAnEveningListenDeletesTheReadThroughTheServerDatedInUtc() = runTest {
+        setUp()
+        // A user with no time zone set, whose days the server keeps in UTC.
+        inZone("America/Chicago") {
+            assertEquals("2027-01-14", day(chicagoEvening))
+            listen(start = chicagoEvening)
+            val entry = history().first()
+            store.record(ReadingChange.DeleteReadThrough(entry.id), chicagoEvening + 30)
+            sync()
+            bring(listOf(readThrough(11, "2027-01-15", "2027-01-15", "finished")))
+            assertTrue(history().isEmpty(), "hidden while the sync runs")
+            caughtUp()
+            assertTrue(history().isEmpty(), "it doesn't come back")
+            assertEquals(listOf<Long?>(11), deletes().map { it.readThroughId })
+        }
+    }
+
+    @Test
+    fun deletingAListenDeletesTheReadThroughTheServerDatedInTheUsersTimeZone() = runTest {
+        setUp()
+        // The user's setting is Tokyo, where 10:00 in Chicago is the next day.
+        saveEmptyStats("Asia/Tokyo")
+        val morning = 1_800_028_800.0
+        inZone("America/Chicago") {
+            assertEquals("2027-01-15", day(morning))
+            listen(start = morning)
+            val entry = history().first()
+            store.record(ReadingChange.DeleteReadThrough(entry.id), morning + 30)
+            sync()
+            bring(listOf(readThrough(11, "2027-01-16", "2027-01-16", "finished")))
+            assertTrue(history().isEmpty(), "hidden while the sync runs")
+            caughtUp()
+            assertTrue(history().isEmpty(), "it doesn't come back")
+            assertEquals(listOf<Long?>(11), deletes().map { it.readThroughId })
+        }
+    }
+
+    @Test
+    fun aWebFinishOnTheServersDayIsntDeletedForAnEveningListen() = runTest {
+        setUp()
+        inZone("America/Chicago") {
+            listen(start = chicagoEvening)
+            val entry = history().first()
+            store.record(ReadingChange.DeleteReadThrough(entry.id), chicagoEvening + 30)
+            sync()
+            bring(listOf(readThrough(30, null, "2027-01-15", "finished")))
+            assertEquals(listOf(30L), history().map { it.id }, "a finish with no begin day isn't the listen")
+            caughtUp()
+            assertEquals(listOf(30L), history().map { it.id }, "the web's finish stays")
+            assertEquals(emptyList(), journalTypes())
+        }
+    }
+
     // A Read-through a status choice not sent yet made, which reading carried on
 
     @Test
@@ -461,12 +532,12 @@ class ReadingRecordSyncTest {
         assertEquals(listOf(12L), history().map { it.id })
     }
 
-    /** A copy of Reading Stats with nothing in it, fetched a minute ago. */
-    private suspend fun saveEmptyStats() = store.saveStats(
+    /** A copy of Reading Stats with nothing in it, fetched a minute ago, from a server that keeps the user's days in zone. */
+    private suspend fun saveEmptyStats(zone: String = "UTC") = store.saveStats(
         ShishoJson.decodeFromString(
             StatsResponse.serializer(),
             """
-            {"year":null,"years":[],"time_zone":"UTC","totals":{"finished":0,"rereads":0,"did_not_finish":0,"reading_seconds":0,
+            {"year":null,"years":[],"time_zone":"$zone","totals":{"finished":0,"rereads":0,"did_not_finish":0,"reading_seconds":0,
               "listening_seconds":0,"words_read":0,"average_rating":null},"pace":{},"periods":[],"genres":[],"tags":[],"authors":[],
               "kinds":[],"ratings":[],"places":[]}
             """,

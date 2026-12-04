@@ -259,6 +259,11 @@ private fun createReadingRecord(db: Db) {
             book_id INTEGER,
             begin_day TEXT,
             end_day TEXT,
+            -- The moments a change not yet confirmed began or ended it,
+            -- which the server dates in the user's time zone, not the
+            -- phone's.
+            began_at REAL,
+            ended_at REAL,
             outcome TEXT NOT NULL,
             paused INTEGER NOT NULL,
             -- When the Read-through was last read, as the server's Last read
@@ -418,8 +423,9 @@ private fun createReadingRecord(db: Db) {
     // Read-through deletes waiting for the id the feed brings
     // (deleteOnceKnown). seq and event_id are the delete's in the journal,
     // which names the Read-through by its id here until then. The deleted
-    // Read-through's days and the ids of the Book's Read-throughs the feed
-    // had brought then pick out the one its events made; taken_in says the
+    // Read-through's days, and when it began and ended, and the ids of the
+    // Book's Read-throughs the feed had brought then pick out the one its
+    // events made; taken_in says the
     // server took in one of them. Kept once it has the id until Reading
     // Stats count the delete, so the Read-through's sessions stay out of
     // them meanwhile. A delete by the server's id has it from the start
@@ -432,6 +438,8 @@ private fun createReadingRecord(db: Db) {
             book_id INTEGER NOT NULL,
             begin_day TEXT,
             end_day TEXT,
+            began_at REAL,
+            ended_at REAL,
             known_ids TEXT NOT NULL,
             taken_in INTEGER NOT NULL,
             deleted_at REAL NOT NULL,
