@@ -585,7 +585,9 @@ export interface ShishoCrypto {
    * Open a PKCS#12 (.p12 or .pfx) bundle. Throws on a wrong password, or when
    * no certificate matches the private key. A bundle sets its own key
    * derivation cost; one that runs past the hook timeout ends the hook, and
-   * outside a hook, decoding throws after a minute.
+   * in a hook with no timeout, such as onUninstalling, decoding throws after
+   * a minute. data may be at most 1 MiB and password at most 1024
+   * characters.
    */
   decodePKCS12(data: ArrayBuffer, password: string): PKCS12Bundle;
 }

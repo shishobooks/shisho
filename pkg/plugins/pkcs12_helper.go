@@ -9,11 +9,14 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"time"
 
 	"github.com/pkg/errors"
+	"github.com/robinjoseph08/golib/logger"
+
 	// Not golang.org/x/crypto/pkcs12, which is frozen and reads only legacy
 	// 3DES and RC2 bundles. OpenSSL 3 and later write AES (PBES2) ones.
 	pkcs12 "software.sslmate.com/src/go-pkcs12"
@@ -28,10 +31,23 @@ const (
 	pkcs12DecodeHelper = "pkcs12-decode"
 )
 
-// pkcs12DecodeTimeout bounds a decode started outside a hook, such as in
-// onUninstalling, which has no deadline of its own. A var so tests can
-// shorten it.
+const (
+	// maxPKCS12Size and maxPKCS12PasswordLength refuse input far past any
+	// real bundle, a few kilobytes, before the server spends memory passing
+	// it to the helper.
+	maxPKCS12Size           = 1 << 20
+	maxPKCS12PasswordLength = 1024
+	// maxHelperStderr is how much of a failed helper's stderr is logged.
+	maxHelperStderr = 4 << 10
+)
+
+// pkcs12DecodeTimeout bounds a decode where the hook has no deadline of its
+// own, such as onUninstalling. A var so tests can shorten it.
 var pkcs12DecodeTimeout = time.Minute
+
+// pkcs12HelperStarted, when set, is told each helper's process id once it
+// starts, so tests can check it is gone afterwards.
+var pkcs12HelperStarted func(pid int)
 
 // pkcs12HelperReady is set once RunInternalHelper has run in this process,
 // so the binary is known to act as the helper when started as one. Any other
@@ -71,10 +87,19 @@ type pkcs12Response struct {
 // out, returning the process's exit code.
 func runPKCS12DecodeHelper(in io.Reader, out io.Writer) int {
 	var req pkcs12Request
-	if err := json.NewDecoder(in).Decode(&req); err != nil {
+	dec := json.NewDecoder(in)
+	if err := dec.Decode(&req); err != nil {
 		fmt.Fprintf(os.Stderr, "read request: %v\n", err)
 		return 1
 	}
+	// The server holds stdin open until the helper exits, so it closes only
+	// when the server dies, which would leave nothing to kill the helper at
+	// the deadline.
+	go func() {
+		_, _ = io.Copy(io.Discard, io.MultiReader(dec.Buffered(), in))
+		fmt.Fprintln(os.Stderr, "the server went away")
+		os.Exit(1)
+	}()
 	if err := json.NewEncoder(out).Encode(decodePKCS12Bundle(req.Data, req.Password)); err != nil {
 		fmt.Fprintf(os.Stderr, "write response: %v\n", err)
 		return 1
@@ -109,12 +134,16 @@ func decodePKCS12Bundle(data []byte, password string) pkcs12Response {
 var errPKCS12Deadline = errors.New("decode ran past its deadline")
 
 // decodePKCS12InHelper decodes a bundle in a child process that is killed
-// when ctx is done, in which case it returns errPKCS12Deadline.
+// when ctx is done, in which case it returns errPKCS12Deadline. Its other
+// errors are safe to show the plugin.
 func decodePKCS12InHelper(ctx context.Context, data []byte, password string) (pkcs12Response, error) {
 	if !pkcs12HelperReady.Load() {
 		return pkcs12Response{}, errors.New("this process can't decode bundles: call plugins.RunInternalHelper first in its main or TestMain")
 	}
-	exe, err := os.Executable()
+	if ctx.Err() != nil {
+		return pkcs12Response{}, errPKCS12Deadline
+	}
+	exe, err := helperExecutable()
 	if err != nil {
 		return pkcs12Response{}, errors.WithStack(err)
 	}
@@ -122,24 +151,87 @@ func decodePKCS12InHelper(ctx context.Context, data []byte, password string) (pk
 	if err != nil {
 		return pkcs12Response{}, errors.WithStack(err)
 	}
+
 	cmd := exec.CommandContext(ctx, exe)
-	// The rest of the environment passes through, so settings such as
-	// GODEBUG's FIPS mode apply to the helper too.
-	cmd.Env = append(os.Environ(), helperEnv+"="+pkcs12DecodeHelper)
-	cmd.Stdin = bytes.NewReader(req)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
+	cmd.Env = helperEnviron(os.Environ())
+	// The helper's stdin stays open until it exits (Wait closes it), so it
+	// can tell when the server dies.
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return pkcs12Response{}, errors.WithStack(err)
+	}
+	// The response holds the bundle's own certificates and key, so it is
+	// never much larger than the request.
+	stdout := &cappedBuffer{limit: 2*len(req) + 4<<10}
+	stderr := &cappedBuffer{limit: maxHelperStderr}
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
 	cmd.WaitDelay = time.Second
-	if err := cmd.Run(); err != nil {
-		if ctx.Err() != nil {
-			return pkcs12Response{}, errPKCS12Deadline
-		}
-		return pkcs12Response{}, errors.Errorf("decoder failed: %v: %s", err, strings.TrimSpace(stderr.String()))
+	if err := cmd.Start(); err != nil {
+		return pkcs12Response{}, errors.WithStack(err)
+	}
+	if pkcs12HelperStarted != nil {
+		pkcs12HelperStarted(cmd.Process.Pid)
+	}
+	// A write that fails because the helper died shows up in Wait.
+	_, _ = stdin.Write(req)
+	err = cmd.Wait()
+	if ctx.Err() != nil {
+		return pkcs12Response{}, errPKCS12Deadline
+	}
+	if err != nil || stdout.overflowed {
+		logger.New().Warn("PKCS#12 decode helper failed", logger.Data{
+			"error":  fmt.Sprint(err),
+			"stderr": strings.TrimSpace(stderr.String()),
+		})
+		return pkcs12Response{}, errors.New("the decoder failed")
 	}
 	var resp pkcs12Response
 	if err := json.Unmarshal(stdout.Bytes(), &resp); err != nil {
-		return pkcs12Response{}, errors.Wrap(err, "read decoder response")
+		logger.New().Warn("PKCS#12 decode helper sent an unreadable response", logger.Data{"error": err.Error()})
+		return pkcs12Response{}, errors.New("the decoder failed")
 	}
 	return resp, nil
+}
+
+// helperExecutable is the binary to start as the helper. On Linux it is the
+// running image itself, so a binary replaced on disk by an upgrade or a
+// rollback isn't started in its place.
+func helperExecutable() (string, error) {
+	if runtime.GOOS == "linux" {
+		return "/proc/self/exe", nil
+	}
+	exe, err := os.Executable()
+	return exe, errors.WithStack(err)
+}
+
+// helperEnviron is the helper's environment: the variable naming it, and the
+// Go runtime's settings, such as GODEBUG's FIPS mode, so it decodes as the
+// server would. The server's own settings and secrets stay out.
+func helperEnviron(environ []string) []string {
+	env := []string{helperEnv + "=" + pkcs12DecodeHelper}
+	for _, kv := range environ {
+		if strings.HasPrefix(kv, "GO") && !strings.HasPrefix(kv, helperEnv+"=") {
+			env = append(env, kv)
+		}
+	}
+	return env
+}
+
+// cappedBuffer keeps the first limit bytes written to it and drops the rest.
+type cappedBuffer struct {
+	bytes.Buffer
+	limit      int
+	overflowed bool
+}
+
+func (b *cappedBuffer) Write(p []byte) (int, error) {
+	if room := b.limit - b.Len(); len(p) > room {
+		b.overflowed = true
+		if room > 0 {
+			b.Buffer.Write(p[:room])
+		}
+		return len(p), nil
+	}
+	return b.Buffer.Write(p)
 }

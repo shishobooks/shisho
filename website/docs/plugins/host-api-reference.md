@@ -458,7 +458,7 @@ shisho.crypto.decodePKCS12(data: ArrayBuffer, password: string): {
 };
 ```
 
-`publicKeyFromCertificate` returns the certificate's SPKI public key. `decodePKCS12` opens a `.p12` or `.pfx` bundle holding one private key and its certificate, plus any CA certificates. `certificate` is the one whose public key matches the private key, wherever it sits in the bundle. Each bundle sets how much work opening it takes, so opening one ends when the hook times out, or after a minute when called outside a hook.
+`publicKeyFromCertificate` returns the certificate's SPKI public key. `decodePKCS12` opens a `.p12` or `.pfx` bundle holding one private key and its certificate, plus any CA certificates. `certificate` is the one whose public key matches the private key, wherever it sits in the bundle. Each bundle sets how much work opening it takes, so opening one ends when the hook times out, or after a minute in a hook with no timeout, such as `onUninstalling`. `data` may be at most 1 MiB and `password` at most 1024 characters.
 
 ```javascript
 var bundle = shisho.crypto.decodePKCS12(

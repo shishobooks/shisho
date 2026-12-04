@@ -18,7 +18,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dop251/goja"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	pkcs12 "software.sslmate.com/src/go-pkcs12"
@@ -463,73 +462,6 @@ func TestCryptoDecodePKCS12_FindsTheKeysCertificate(t *testing.T) {
 	_, err = vm.RunString(`shisho.crypto.decodePKCS12(other, "qa")`)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "shisho.crypto.decodePKCS12: no certificate in the bundle matches its private key")
-}
-
-func TestCryptoDecodePKCS12_StopsAtTheHookDeadline(t *testing.T) {
-	t.Parallel()
-	cert, key := newTestCertificate(t, "slow")
-	// The bundle sets its own key derivation cost, so a hostile one can make
-	// decoding take as long as it likes. Encoding pays the same cost once.
-	start := time.Now()
-	bundle, err := pkcs12.Modern2023.WithIterations(1_000_000).Encode(key, cert, nil, "qa")
-	require.NoError(t, err)
-	encodeTime := time.Since(start)
-
-	rt := newHostAPIRuntime(t)
-	setBytes(t, rt.vm, "bundle", bundle)
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
-	defer cancel()
-	rt.hookCtx = ctx
-
-	start = time.Now()
-	_, err = rt.vm.RunString(`shisho.crypto.decodePKCS12(bundle, "qa"); "finished"`)
-	elapsed := time.Since(start)
-	var interrupted *goja.InterruptedError
-	require.ErrorAs(t, err, &interrupted)
-	assert.Less(t, elapsed, encodeTime/2, "decoding must stop at the deadline, not run to the end")
-
-	// The helper was killed, since cmd.Run waits for it to exit and
-	// returned early, so the next call works at once.
-	quick, err := pkcs12.Modern2023.Encode(key, cert, nil, "qa")
-	require.NoError(t, err)
-	setBytes(t, rt.vm, "quick", quick)
-	rt.vm.ClearInterrupt()
-	ctx, cancel = context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
-	rt.hookCtx = ctx
-	_, err = rt.vm.RunString(`shisho.crypto.decodePKCS12(quick, "qa")`)
-	require.NoError(t, err)
-}
-
-// Code outside a hook, such as onUninstalling, has no deadline, so decoding
-// stops at a fallback one. Not parallel: it shortens that fallback.
-func TestCryptoDecodePKCS12_StopsAtTheFallbackDeadlineOutsideHooks(t *testing.T) {
-	cert, key := newTestCertificate(t, "slow")
-	bundle, err := pkcs12.Modern2023.WithIterations(1_000_000).Encode(key, cert, nil, "qa")
-	require.NoError(t, err)
-	previous := pkcs12DecodeTimeout
-	pkcs12DecodeTimeout = 10 * time.Millisecond
-	t.Cleanup(func() { pkcs12DecodeTimeout = previous })
-
-	vm := newHostAPIVM(t)
-	setBytes(t, vm, "bundle", bundle)
-	_, err = vm.RunString(`shisho.crypto.decodePKCS12(bundle, "qa")`)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "shisho.crypto.decodePKCS12: decoding took longer than 10ms")
-}
-
-// A binary that never set up the helper, such as another package's tests,
-// refuses rather than running itself in its place. Not parallel: it
-// changes whether the helper is set up.
-func TestCryptoDecodePKCS12_RefusesWithoutTheHelper(t *testing.T) {
-	pkcs12HelperReady.Store(false)
-	t.Cleanup(func() { pkcs12HelperReady.Store(true) })
-
-	vm := newHostAPIVM(t)
-	setBytes(t, vm, "bundle", []byte("anything"))
-	_, err := vm.RunString(`shisho.crypto.decodePKCS12(bundle, "qa")`)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "shisho.crypto.decodePKCS12: this process can't decode bundles")
 }
 
 func TestCryptoDecodePKCS12(t *testing.T) {

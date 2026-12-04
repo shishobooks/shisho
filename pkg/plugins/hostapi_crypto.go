@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"hash"
 	"hash/crc32"
+	"unicode/utf8"
 
 	"github.com/dop251/goja"
 )
@@ -106,9 +107,15 @@ func injectCryptoNamespace(vm *goja.Runtime, shishoObj *goja.Object, rt *Runtime
 	cryptoObj.Set("decodePKCS12", func(call goja.FunctionCall) goja.Value { //nolint:errcheck
 		const api = "shisho.crypto.decodePKCS12"
 		data := bytesArg(vm, call, 0, api, "data")
+		if len(data) > maxPKCS12Size {
+			throwf(vm, api, "data is larger than %d MiB", maxPKCS12Size>>20)
+		}
 		password := ""
 		if !isAbsent(call.Argument(1)) {
 			password = call.Argument(1).String()
+		}
+		if utf8.RuneCountInString(password) > maxPKCS12PasswordLength {
+			throwf(vm, api, "password is longer than %d characters", maxPKCS12PasswordLength)
 		}
 		ctx := rt.hookCtx
 		inHook := ctx != nil
