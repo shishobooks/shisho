@@ -70,6 +70,9 @@ struct JournalRow: Equatable, Sendable {
     let payload: Data
     var fileID: Int?
     var bookID: Int?
+    /// An earlier batch sent it, so the server may have it whatever
+    /// becomes of this one.
+    var sentBefore = false
 }
 
 extension CatalogStore {
@@ -491,7 +494,7 @@ extension CatalogStore {
     func pendingJournal(capabilities: String, limit: Int) throws -> [JournalRow] {
         try pool.write { db in
             let rows = try Row.fetchAll(db, sql: """
-                SELECT seq, event_id, type, at, payload, file_id, book_id FROM journal j
+                SELECT seq, event_id, type, at, payload, file_id, book_id, sent_at IS NOT NULL AS sent_before FROM journal j
                 WHERE (held_for IS NULL OR held_for != ?)
                     AND NOT EXISTS (SELECT 1 FROM pending_read_through_deletes p
                         WHERE p.read_through_id IS NULL AND p.book_id = j.book_id AND p.seq <= j.seq)
@@ -499,13 +502,24 @@ extension CatalogStore {
                 """, arguments: [capabilities, limit]).map {
                 JournalRow(seq: $0["seq"], eventID: $0["event_id"], type: $0["type"],
                            at: Date(timeIntervalSince1970: $0["at"]), payload: $0["payload"], fileID: $0["file_id"],
-                           bookID: $0["book_id"])
+                           bookID: $0["book_id"], sentBefore: $0["sent_before"])
             }
             if !rows.isEmpty {
                 try db.execute(sql: "UPDATE journal SET sent_at = ? WHERE seq IN (\(rows.map { String($0.seq) }.joined(separator: ",")))",
                                arguments: [Date().timeIntervalSince1970])
             }
             return rows
+        }
+    }
+
+    /// Marks rows not sent again, none of which reached the server, so a
+    /// change made from now on treats each as pendingJournal found it: one
+    /// no batch sent before goes back to never sent.
+    func unsend(_ rows: [JournalRow]) throws {
+        let fresh = rows.filter { !$0.sentBefore }.map { String($0.seq) }
+        guard !fresh.isEmpty else { return }
+        try pool.write { db in
+            try db.execute(sql: "UPDATE journal SET sent_at = NULL WHERE seq IN (\(fresh.joined(separator: ",")))")
         }
     }
 

@@ -8,6 +8,7 @@ import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import mockwebserver3.RecordedRequest
+import mockwebserver3.SocketEffect
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -226,6 +227,59 @@ class SyncEngineTest {
         assertEquals(listOf(listOf("reading_position", "reading_position"), listOf("read_through_delete")), batches)
         assertTrue(store.read(::history).isEmpty())
         assertEquals(0, store.read(::pendingCount))
+    }
+
+    /** A client of a server that can't be reached: nothing listens at its address. */
+    private fun unreachableClient(): ApiClient {
+        val gone = MockWebServer().apply { start() }
+        val address = gone.url("/").toString().trimEnd('/')
+        gone.close()
+        return ApiClient(address, "c", testInstallation)
+    }
+
+    /**
+     * A batch the server never got isn't sent, so a Start made and deleted
+     * while the server can't be reached goes with it, as one never sent does.
+     */
+    @Test
+    fun aStartMadeAndDeletedWhileTheServerCantBeReachedNeverReachesIt() = runTest {
+        val store = CatalogFixture.dune()
+        val now = 1_800_000_000.0
+        store.record(ReadingChange.Start(1), now)
+        val offline = unreachableClient()
+        assertFailsWith<ApiError.Unreachable> { SyncEngine(offline, store).run() }
+        // Known unreachable now, so the next sync fails before trying.
+        assertFalse(offline.reachability.allowsRequests)
+        assertFailsWith<ApiError.Unreachable> { SyncEngine(offline, store).run() }
+        store.record(ReadingChange.DeleteReadThrough(store.read(::history).first().id), now + 10)
+        assertTrue(store.read(::history).isEmpty())
+        assertEquals(0, store.read(::pendingCount), "never sent, so nothing to delete")
+
+        answer = acceptingJournal()
+        SyncEngine(client, store).run()
+        assertEquals(emptyList(), journalBodies, "the server never hears of it")
+    }
+
+    /** A batch whose answer was lost may have reached the server, so deleting its Start waits for the id. */
+    @Test
+    fun aStartWhoseAnswerWasLostIsDeletedByTheIdTheFeedBrings() = runTest {
+        val store = CatalogFixture.dune()
+        val now = 1_800_000_000.0
+        store.record(ReadingChange.Start(1), now)
+        val lost = mutableListOf<String>()
+        answer = { request ->
+            if (request.url.encodedPath.endsWith("/mobile/journal")) {
+                synchronized(lost) { lost += request.body?.utf8() ?: "" }
+                MockResponse.Builder().onResponseStart(SocketEffect.ShutdownConnection).build()
+            } else {
+                page(cursor = 10)
+            }
+        }
+        assertFailsWith<ApiError.Unreachable> { SyncEngine(client, store).run() }
+        assertTrue(lost.isNotEmpty() && lost.all { "read_through_start" in it })
+        store.record(ReadingChange.DeleteReadThrough(store.read(::history).first().id), now + 10)
+        assertTrue(store.read(::history).isEmpty())
+        assertEquals(2, store.read(::pendingCount), "the delete waits for the id")
     }
 
     @Test

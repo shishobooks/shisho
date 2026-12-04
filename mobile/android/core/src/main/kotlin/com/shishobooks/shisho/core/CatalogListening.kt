@@ -87,6 +87,8 @@ data class JournalNote(val id: Long, val at: Double, val eventType: String, val 
 data class JournalRow(
     val seq: Long, val eventId: String, val type: String, val at: Double, val payload: String,
     val fileId: Long? = null, val bookId: Long? = null,
+    /** An earlier batch sent it, so the server may have it whatever becomes of this one. */
+    val sentBefore: Boolean = false,
 )
 
 /** Times as the journal sends them: RFC 3339 with milliseconds. */
@@ -455,7 +457,7 @@ internal fun append(
 suspend fun CatalogStore.pendingJournal(capabilities: String, limit: Int, now: Double = nowSeconds()): List<JournalRow> = write { db ->
     val rows = db.query(
         """
-        SELECT seq, event_id, type, at, payload, file_id, book_id FROM journal j
+        SELECT seq, event_id, type, at, payload, file_id, book_id, sent_at IS NOT NULL AS sent_before FROM journal j
         WHERE (held_for IS NULL OR held_for != ?)
             AND NOT EXISTS (SELECT 1 FROM pending_read_through_deletes p
                 WHERE p.read_through_id IS NULL AND p.book_id = j.book_id AND p.seq <= j.seq)
@@ -465,11 +467,22 @@ suspend fun CatalogStore.pendingJournal(capabilities: String, limit: Int, now: D
     ) {
         JournalRow(
             it.long("seq"), it.string("event_id"), it.string("type"), it.double("at"), it.string("payload"), it.longOrNull("file_id"),
-            it.longOrNull("book_id"),
+            it.longOrNull("book_id"), it.boolean("sent_before"),
         )
     }
     if (rows.isNotEmpty()) db.execute("UPDATE journal SET sent_at = ? WHERE seq IN (${idList(rows.map { it.seq })})", now)
     rows
+}
+
+/**
+ * Marks rows not sent again, none of which reached the server, so a change
+ * made from now on treats each as [pendingJournal] found it: one no batch
+ * sent before goes back to never sent.
+ */
+suspend fun CatalogStore.unsend(rows: List<JournalRow>) {
+    val fresh = rows.filter { !it.sentBefore }.map { it.seq }
+    if (fresh.isEmpty()) return
+    write { db -> db.execute("UPDATE journal SET sent_at = NULL WHERE seq IN (${idList(fresh)})") }
 }
 
 /**

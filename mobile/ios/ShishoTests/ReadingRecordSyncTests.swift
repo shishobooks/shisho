@@ -6,25 +6,44 @@ import XCTest
 
 /// A server that takes in every journal event, and whose feed brings the
 /// Read-through 11 of Book 1 once places of it arrive, and its deletion once
-/// that does. It keeps the types of each batch sent.
+/// that does. It keeps the types of each batch it takes in. While failing,
+/// every request fails with that error instead, or only the journal's,
+/// and it keeps the types of each batch that failed too.
 private final class StubReadThroughServer: URLProtocol {
     private struct State {
         var batches: [[String]] = []
         var made = false
         var deleted = false
         var cursor = 10
+        var failing: URLError.Code?
+        var journalOnly = false
+        var failedBatches: [[String]] = []
     }
 
     private static let state = OSAllocatedUnfairLock(initialState: State())
 
     static func reset() { state.withLock { $0 = State() } }
     static var batches: [[String]] { state.withLock { $0.batches } }
+    static var failedBatches: [[String]] { state.withLock { $0.failedBatches } }
+    static func fail(_ code: URLError.Code?, journalOnly: Bool = false) {
+        state.withLock { ($0.failing, $0.journalOnly) = (code, journalOnly) }
+    }
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func startLoading() {
         let url = request.url!
+        if let code = Self.state.withLock({ $0.journalOnly && url.path != "/mobile/journal" ? nil : $0.failing }) {
+            if url.path == "/mobile/journal" {
+                let sent = Self.body(of: request)
+                let events = (try? JSONSerialization.jsonObject(with: sent) as? [String: Any])?["events"] as? [[String: Any]] ?? []
+                let types = events.compactMap { $0["type"] as? String }
+                Self.state.withLock { $0.failedBatches.append(types) }
+            }
+            client?.urlProtocol(self, didFailWithError: URLError(code))
+            return
+        }
         let (status, body): (Int, String)
         switch url.path {
         case "/mobile/journal":
@@ -702,6 +721,51 @@ final class ReadingRecordSyncTests: XCTestCase {
         XCTAssertEqual(StubReadThroughServer.batches, [["reading_position", "reading_position"], ["read_through_delete"]])
         XCTAssertTrue(try history().isEmpty)
         XCTAssertEqual(try journalTypes(), [])
+    }
+
+    // MARK: - A batch that never reaches the server
+
+    private func stubClient() -> APIClient {
+        APIClient(baseURL: URL(string: "https://shisho.test")!, credential: "c", protocolClasses: [StubReadThroughServer.self])
+    }
+
+    func testAStartMadeAndDeletedWhileTheServerCantBeReachedNeverReachesIt() async throws {
+        StubReadThroughServer.reset()
+        StubReadThroughServer.fail(.cannotConnectToHost)
+        try store.record(.start(book: 1), at: now)
+        let offline = stubClient()
+        do {
+            try await SyncEngine(client: offline, store: store).run()
+            XCTFail("the server can't be reached")
+        } catch {}
+        // Known unreachable now, so the next sync fails before trying.
+        XCTAssertFalse(offline.reachability.allowsRequests)
+        do {
+            try await SyncEngine(client: offline, store: store).run()
+            XCTFail("the server can't be reached")
+        } catch {}
+        try store.record(.deleteReadThrough(id: XCTUnwrap(history().first).id), at: now.addingTimeInterval(10))
+        XCTAssertTrue(try history().isEmpty)
+        XCTAssertEqual(try journalTypes(), [], "never sent, so nothing to delete")
+
+        StubReadThroughServer.fail(nil)
+        try await SyncEngine(client: stubClient(), store: store).run()
+        XCTAssertEqual(StubReadThroughServer.batches, [], "the server never hears of it")
+    }
+
+    func testAStartWhoseBatchTimedOutIsDeletedByTheIDTheFeedBrings() async throws {
+        // The server may have taken it in before the answer was lost.
+        StubReadThroughServer.reset()
+        StubReadThroughServer.fail(.timedOut, journalOnly: true)
+        try store.record(.start(book: 1), at: now)
+        do {
+            try await SyncEngine(client: stubClient(), store: store).run()
+            XCTFail("the answer never came")
+        } catch {}
+        XCTAssertEqual(StubReadThroughServer.failedBatches, [["read_through_start"]])
+        try store.record(.deleteReadThrough(id: XCTUnwrap(history().first).id), at: now.addingTimeInterval(10))
+        XCTAssertTrue(try history().isEmpty)
+        XCTAssertEqual(try journalTypes(), ["read_through_start", "read_through_delete"], "the delete waits for the id")
     }
 
     // MARK: - Events taken in after a later one replaced their row

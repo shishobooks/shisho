@@ -188,6 +188,12 @@ class SyncEngine(
             store.markCalendarStale(rows)
             val response = try {
                 client.journal(rows)
+            } catch (failure: RequestNotSent) {
+                // None of it reached the server, so a Start deleted before the
+                // next sync can go with it unsent.
+                store.unsend(rows)
+                log("journal batch of ${rows.size} not sent: ${describe(failure.error)}")
+                throw failure.error
             } catch (error: ApiError) {
                 log("journal batch of ${rows.size} not sent: ${describe(error)}")
                 throw error

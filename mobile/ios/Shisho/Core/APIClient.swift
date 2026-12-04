@@ -37,6 +37,13 @@ enum APIError: Error, Equatable {
     case server(status: Int, message: String)
 }
 
+/// A request that failed before any of it reached the server, so the server
+/// can't have acted on it, with why. Only the journal asks to tell these apart
+/// (APIClient.journal).
+struct RequestNotSent: Error {
+    let error: APIError
+}
+
 /// The one HTTP layer every request of one account goes through. Requests
 /// skip the URL cache, so every response the app reads capabilities from
 /// came from the server (ADR 0020). The system's trust store, including
@@ -227,7 +234,8 @@ final class APIClient: Sendable {
 
     /// Sends a batch of the journal (ADR 0024), answered with one result per
     /// event. A response without them, from something other than Shisho,
-    /// is an error, so the app keeps every event.
+    /// is an error, so the app keeps every event. A batch none of which
+    /// reached the server fails with RequestNotSent.
     func journal(_ rows: [JournalRow], clock: Date = Date()) async throws -> Shishoapp.JournalResponse {
         let decoder = JSONDecoder()
         let events = try rows.map { row in
@@ -240,7 +248,8 @@ final class APIClient: Sendable {
             try decoder.decode(JSONValue.self, from: JSONEncoder().encode($0))
         })
         let body = try JSONEncoder().encode(payload)
-        return try APIClient.journalResponse(await data("mobile/journal", method: "POST", body: body), sent: rows.count)
+        return try APIClient.journalResponse(await data("mobile/journal", method: "POST", body: body, flagsUnsent: true),
+                                             sent: rows.count)
     }
 
     static func journalResponse(_ data: Data, sent: Int) throws -> Shishoapp.JournalResponse {
@@ -556,11 +565,17 @@ final class APIClient: Sendable {
         return request
     }
 
+    /// With flagsUnsent, a failure before any of the request reached the
+    /// server comes as RequestNotSent.
     private func data(_ path: String, method: String = "GET", query: [URLQueryItem] = [], body: Data? = nil,
-                      readsCapabilities: Bool = true, timeout: TimeInterval? = nil, check: Bool = false) async throws -> Data {
+                      readsCapabilities: Bool = true, timeout: TimeInterval? = nil, check: Bool = false,
+                      flagsUnsent: Bool = false) async throws -> Data {
         // Known not to answer: fail at once rather than wait out a timeout.
         // A check is how it's found again.
-        guard check || reachability.allowsRequests else { throw APIError.unreachable("offline") }
+        guard check || reachability.allowsRequests else {
+            let error = APIError.unreachable("offline")
+            throw flagsUnsent ? RequestNotSent(error: error) : error
+        }
         var request = self.request(path, method: method, query: query, body: body)
         if let timeout { request.timeoutInterval = timeout }
 
@@ -570,7 +585,8 @@ final class APIClient: Sendable {
             (data, response) = try await session.data(for: request)
         } catch {
             reachability.failed(error)
-            throw APIClient.transportError(error)
+            let failure = APIClient.transportError(error)
+            throw flagsUnsent && APIClient.neverSent(error) ? RequestNotSent(error: failure) : failure
         }
         reachability.answered()
         guard let http = response as? HTTPURLResponse else {
@@ -625,6 +641,21 @@ final class APIClient: Sendable {
             return .localNetworkDenied
         }
         return .unreachable(error.localizedDescription)
+    }
+
+    /// Whether a request that failed with error never reached the server:
+    /// the device had no network, or no connection to the server was made.
+    /// A timeout or a connection lost can come after the server read it.
+    static func neverSent(_ error: Error) -> Bool {
+        guard let error = error as? URLError else { return false }
+        switch error.code {
+        case .notConnectedToInternet, .dataNotAllowed, .internationalRoamingOff, .callIsActive, .cannotFindHost, .dnsLookupFailed,
+             .cannotConnectToHost, .appTransportSecurityRequiresSecureConnection, .serverCertificateUntrusted,
+             .serverCertificateHasBadDate, .serverCertificateNotYetValid, .serverCertificateHasUnknownRoot:
+            return true
+        default:
+            return false
+        }
     }
 
     static func error(status: Int, response: HTTPURLResponse, body: Data) -> APIError {

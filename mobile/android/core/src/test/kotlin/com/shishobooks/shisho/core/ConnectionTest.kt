@@ -46,6 +46,18 @@ class ConnectionTest {
         assertEquals<ApiError>(ApiError.UntrustedCertificate, ApiClient.transportError(untrusted))
     }
 
+    /** Only a failure before any connection to the server proves a request never reached it. */
+    @Test
+    fun whichFailuresMeanARequestNeverReachedTheServer() {
+        val untrusted = SSLHandshakeException("no").apply { initCause(CertificateException("Trust anchor for certification path not found.")) }
+        for (error in listOf(UnknownHostException(), ConnectException(), untrusted)) {
+            assertTrue(ConnectionRules.neverSent(error), error.toString())
+        }
+        for (error in listOf(SocketTimeoutException(), IOException("timeout"), IOException("unexpected end of stream"), IOException("Canceled"))) {
+            assertFalse(ConnectionRules.neverSent(error), error.toString())
+        }
+    }
+
     @Test
     fun aFileOpensOnlineOrDownloadedOrAlreadyPlaying() {
         assertTrue(ConnectionRules.canOpen(Connection.Online, downloaded = false, playing = false))

@@ -4,6 +4,13 @@ package com.shishobooks.shisho.core
  * Why a request to a Shisho server didn't succeed, in the terms the app
  * explains to the user.
  */
+/**
+ * A request that failed before any of it reached the server, so the server
+ * can't have acted on it, with why. Only the journal asks to tell these apart
+ * ([ApiClient.journal]).
+ */
+class RequestNotSent(val error: ApiError) : Exception(error.message, error)
+
 sealed class ApiError(message: String? = null) : Exception(message) {
     /** The server's Shisho predates the Shisho app. */
     data object ServerPredatesApp : ApiError()

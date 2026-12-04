@@ -171,7 +171,8 @@ class ApiClient(
     /**
      * Sends a batch of the journal (ADR 0024). The answer has a result for
      * every event, in order; one without, from something other than Shisho,
-     * fails, so the batch is kept to send again.
+     * fails, so the batch is kept to send again. A batch none of which
+     * reached the server fails with [RequestNotSent].
      */
     suspend fun journal(rows: List<JournalRow>, clock: Double = nowSeconds()): JournalResponse {
         val events = rows.map { row ->
@@ -183,7 +184,7 @@ class ApiClient(
             }
         }
         val body = ShishoJson.encodeToString(JournalPayload.serializer(), JournalPayload(clock = JournalTime.string(clock), events = events))
-        return journalResponse(data("mobile/journal", method = "POST", body = body), rows.size)
+        return journalResponse(data("mobile/journal", method = "POST", body = body, flagsUnsent = true), rows.size)
     }
 
     /**
@@ -391,17 +392,19 @@ class ApiClient(
         return request.build()
     }
 
+    /** With flagsUnsent, a failure before any of the request reached the server comes as [RequestNotSent]. */
     private suspend fun data(
         path: String, method: String = "GET", query: List<Pair<String, String>> = emptyList(), body: String? = null,
-        readsCapabilities: Boolean = true, timeoutSeconds: Long? = null, check: Boolean = false,
+        readsCapabilities: Boolean = true, timeoutSeconds: Long? = null, check: Boolean = false, flagsUnsent: Boolean = false,
     ): ByteArray {
+        fun unsent(error: ApiError): Exception = if (flagsUnsent) RequestNotSent(error) else error
         // Known not to answer: fail at once rather than wait out a timeout.
         // A check is how it's found again.
-        if (!check && !reachability.allowsRequests) throw ApiError.Unreachable("offline")
+        if (!check && !reachability.allowsRequests) throw unsent(ApiError.Unreachable("offline"))
         val request = request(path, method, query, body)
         // Plain HTTP goes to the local network only, whatever asked for it.
         if (!request.url.isHttps && !ServerAddress.isLocal(request.url.host)) {
-            throw ApiError.Unreachable("plain HTTP to ${request.url.host}")
+            throw unsent(ApiError.Unreachable("plain HTTP to ${request.url.host}"))
         }
         val call = http.newCall(request)
         if (timeoutSeconds != null) call.timeout().timeout(timeoutSeconds, TimeUnit.SECONDS)
@@ -410,7 +413,7 @@ class ApiClient(
         } catch (error: IOException) {
             coroutineContext.ensureActive()
             reachability.failed(error)
-            throw transportError(error)
+            throw if (ConnectionRules.neverSent(error)) unsent(transportError(error)) else transportError(error)
         }
         reachability.answered()
         if (readsCapabilities) {

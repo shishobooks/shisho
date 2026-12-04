@@ -184,6 +184,12 @@ final class SyncEngine: Sendable {
             let response: Shishoapp.JournalResponse
             do {
                 response = try await client.journal(rows)
+            } catch let failure as RequestNotSent {
+                // None of it reached the server, so a Start deleted before
+                // the next sync can go with it unsent.
+                try store.unsend(rows)
+                await Diagnostics.shared.log(.sync, "journal batch of \(rows.count) not sent: \(Diagnostics.describe(failure.error))")
+                throw failure.error
             } catch {
                 await Diagnostics.shared.log(.sync, "journal batch of \(rows.count) not sent: \(Diagnostics.describe(error))")
                 throw error
