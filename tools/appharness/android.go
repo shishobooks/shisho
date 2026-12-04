@@ -86,7 +86,8 @@ func androidDevice(ctx context.Context, r flowRun, serverURL string) (*flowDevic
 		emulator.Stop()
 		return nil, err
 	}
-	return &flowDevice{id: emulator.serial, kind: "emulator", release: emulator.Stop}, nil
+	app := androidApp{emulator: emulator, id: r.appID}
+	return &flowDevice{id: emulator.serial, kind: "emulator", release: emulator.Stop, app: app}, nil
 }
 
 // builtAPK returns the app built into dir, and its application id, from what

@@ -402,6 +402,84 @@ func (e *emulator) shell(ctx context.Context, args ...string) (string, error) {
 	return e.adb(ctx, append([]string{"shell"}, args...)...)
 }
 
+// androidApp is the app's process on an emulator. The debug build lets
+// run-as act as the app, so it can end its own process.
+type androidApp struct {
+	emulator *emulator
+	id       string
+}
+
+// pid is the app's process id, or "" when it isn't running.
+func (a androidApp) pid(ctx context.Context) (string, error) {
+	// pidof fails when nothing runs, which isn't an error here.
+	out, err := a.emulator.shell(ctx, "pidof "+a.id+" || true")
+	return strings.TrimSpace(out), err
+}
+
+// end leaves the app with no process, so a media button that follows starts
+// it cold. Android can restart a started service it ended at once, as it
+// does after ending one to free memory, so a process that comes back is
+// ended again.
+func (a androidApp) end(ctx context.Context) error {
+	pid, err := a.pid(ctx)
+	if err != nil {
+		return err
+	}
+	if pid == "" {
+		return errors.Errorf("%s isn't running", a.id)
+	}
+	for range 100 {
+		if pid != "" {
+			if _, err := a.emulator.shell(ctx, "run-as", a.id, "kill", "-9", pid); err != nil {
+				return err
+			}
+		}
+		select {
+		case <-time.After(200 * time.Millisecond):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		if pid, err = a.pid(ctx); err != nil {
+			return err
+		}
+		if pid == "" {
+			return nil
+		}
+	}
+	return errors.Errorf("%s (pid %s) didn't end", a.id, pid)
+}
+
+func (a androidApp) playing(ctx context.Context) (bool, error) {
+	dump, err := a.emulator.shell(ctx, "dumpsys", "media_session")
+	if err != nil {
+		return false, err
+	}
+	return sessionPlaying(dump, a.id), nil
+}
+
+// mediaSessionStateRE is a session's state in `dumpsys media_session`, which
+// names it beside its number on newer Androids: "state=PlaybackState
+// {state=PLAYING(3), ...", or "{state=3, ...".
+var mediaSessionStateRE = regexp.MustCompile(`state=PlaybackState \{state=(?:[A-Z_]+\()?(\d+)`)
+
+// sessionPlaying says whether a media session of appID plays in dump, the
+// output of `dumpsys media_session`, where each session lists its package
+// before its state.
+func sessionPlaying(dump, appID string) bool {
+	owner := ""
+	for _, line := range strings.Split(dump, "\n") {
+		line = strings.TrimSpace(line)
+		if pkg, ok := strings.CutPrefix(line, "package="); ok {
+			owner = pkg
+			continue
+		}
+		if match := mediaSessionStateRE.FindStringSubmatch(line); match != nil && owner == appID && match[1] == "3" {
+			return true
+		}
+	}
+	return false
+}
+
 // Stop ends the emulator, and what it wrote with it.
 func (e *emulator) Stop() {
 	// Asked first, so it removes the files it ran on.
