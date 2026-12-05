@@ -78,26 +78,11 @@ func (h *handler) create(c echo.Context) error {
 		}
 	}
 
-	// A page for a library that's gone (or never existed on this server) can
-	// still ask for one of its jobs; answer that here, not with a failed insert.
+	// A job for one library needs access to it. Checked before whether it
+	// exists, so the answer doesn't say which libraries exist.
 	if params.LibraryID != nil {
-		exists, err := h.jobService.LibraryExists(ctx, *params.LibraryID)
-		if err != nil {
-			return errors.WithStack(err)
-		}
-		if !exists {
-			return errcodes.NotFound("Library")
-		}
-	}
-
-	// Check if a scan job is already running or pending.
-	if params.Type == models.JobTypeScan {
-		hasActive, err := h.jobService.HasActiveJob(ctx, models.JobTypeScan, params.LibraryID)
-		if err != nil {
-			return errors.WithStack(err)
-		}
-		if hasActive {
-			return errcodes.Conflict("A scan job is already running or pending.")
+		if err := auth.RequireLibraryAccessFor(c, *params.LibraryID); err != nil {
+			return err
 		}
 	}
 
@@ -109,8 +94,15 @@ func (h *handler) create(c echo.Context) error {
 		CreatedByUserID: &user.ID,
 	}
 
-	err = h.jobService.CreateJob(ctx, job)
-	if err != nil {
+	// A page for a library that's gone (or never existed on this server) can
+	// still ask for one of its jobs; answer that here, not with a failed insert.
+	err = h.jobService.QueueJob(ctx, job)
+	switch {
+	case errors.Is(err, ErrLibraryGone):
+		return errcodes.NotFound("Library")
+	case errors.Is(err, ErrScanActive):
+		return errcodes.Conflict("A scan job is already running or pending.")
+	case err != nil:
 		return errors.WithStack(err)
 	}
 

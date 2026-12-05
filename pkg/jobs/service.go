@@ -40,6 +40,49 @@ func NewService(db *bun.DB) *Service {
 }
 
 func (svc *Service) CreateJob(ctx context.Context, job *models.Job) error {
+	return insertJob(ctx, svc.db, job)
+}
+
+// ErrLibraryGone is returned by QueueJob when the job's library doesn't
+// exist.
+var ErrLibraryGone = errors.New("library does not exist")
+
+// ErrScanActive is returned by QueueJob for a scan when a scan covering the
+// same library is already pending or running.
+var ErrScanActive = errors.New("a scan is already pending or running")
+
+// QueueJob inserts job after checking that its library, if it has one,
+// exists and, for a scan, that no scan covering it is pending or running.
+// The checks and the insert share a transaction, so a library deleted or a
+// scan queued between them can't slip past the checks.
+func (svc *Service) QueueJob(ctx context.Context, job *models.Job) error {
+	return errors.WithStack(svc.db.RunInTx(ctx, &sql.TxOptions{}, func(ctx context.Context, tx bun.Tx) error {
+		if job.LibraryID != nil {
+			exists, err := tx.NewSelect().
+				Model((*models.Library)(nil)).
+				Where("id = ?", *job.LibraryID).
+				Exists(ctx)
+			if err != nil {
+				return errors.WithStack(err)
+			}
+			if !exists {
+				return ErrLibraryGone
+			}
+		}
+		if job.Type == models.JobTypeScan {
+			active, err := hasActiveJob(ctx, tx, models.JobTypeScan, job.LibraryID)
+			if err != nil {
+				return err
+			}
+			if active {
+				return ErrScanActive
+			}
+		}
+		return insertJob(ctx, tx, job)
+	}))
+}
+
+func insertJob(ctx context.Context, db bun.IDB, job *models.Job) error {
 	now := time.Now()
 	if job.CreatedAt.IsZero() {
 		job.CreatedAt = now
@@ -55,7 +98,7 @@ func (svc *Service) CreateJob(ctx context.Context, job *models.Job) error {
 		job.Data = string(data)
 	}
 
-	_, err := svc.db.
+	_, err := db.
 		NewInsert().
 		Model(job).
 		Returning("*").
@@ -168,20 +211,15 @@ func (svc *Service) listJobsWithTotal(ctx context.Context, opts ListJobsOptions)
 	return jobs, int(total), nil
 }
 
-// LibraryExists reports whether a library with the given ID exists.
-func (svc *Service) LibraryExists(ctx context.Context, libraryID int) (bool, error) {
-	exists, err := svc.db.NewSelect().
-		Model((*models.Library)(nil)).
-		Where("id = ?", libraryID).
-		Exists(ctx)
-	return exists, errors.WithStack(err)
-}
-
 // HasActiveJob checks if there's a pending or in-progress job of the given type.
 // If libraryID is nil, checks for any active scan.
 // If libraryID is set, checks for active scan with that library_id OR library_id IS NULL (global).
 func (svc *Service) HasActiveJob(ctx context.Context, jobType string, libraryID *int) (bool, error) {
-	q := svc.db.NewSelect().
+	return hasActiveJob(ctx, svc.db, jobType, libraryID)
+}
+
+func hasActiveJob(ctx context.Context, db bun.IDB, jobType string, libraryID *int) (bool, error) {
+	q := db.NewSelect().
 		Model((*models.Job)(nil)).
 		Where("type = ?", jobType).
 		WhereGroup(" AND ", func(sq *bun.SelectQuery) *bun.SelectQuery {
