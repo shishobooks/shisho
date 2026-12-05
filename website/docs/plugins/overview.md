@@ -41,8 +41,8 @@ The status controls whether the plugin is loaded at all. Hook modes, described b
 
 Select an installed plugin to open its detail page. The page can show:
 
-- **Configuration** fields declared by the plugin, including secret fields, whose saved values stay hidden
-- **Metadata Fields** for an enricher, which globally control which declared fields it may set
+- **Configuration** fields declared by the plugin, including secret fields, whose saved values stay hidden. To remove a saved secret, select **Clear saved value**, then **Save**.
+- **Metadata Fields** for an enricher, which globally control which declared fields it may set. Series and Series Number share one **Series and Number** switch.
 - **Auto-identify confidence threshold**, which overrides the server default for that enricher
 
 Select **Save** after changing configuration or global metadata field controls. The default confidence threshold is configured with `enrichment_confidence_threshold`; see [Configuration](../configuration.md).
