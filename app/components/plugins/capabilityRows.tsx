@@ -17,6 +17,21 @@ import { formatMetadataFieldLabel } from "@/utils/format";
 export const domainLabel = (domain: string): string =>
   domain === "*" ? "any website" : domain;
 
+// The server treats series and seriesNumber as one group: declaring either
+// lets an enricher set the series name and its numbering.
+const SERIES_FIELDS = new Set(["series", "seriesNumber"]);
+
+/** An enricher's declared fields as the labels an admin reviews. */
+const fieldLabels = (fields: string[]): string[] => [
+  ...new Set(
+    fields.map((field) =>
+      SERIES_FIELDS.has(field)
+        ? "Series and Number"
+        : formatMetadataFieldLabel(field),
+    ),
+  ),
+];
+
 export interface CapabilityDef {
   key: keyof PluginCapabilities;
   icon: LucideIcon;
@@ -39,11 +54,8 @@ export const CAPABILITY_DEFS: CapabilityDef[] = [
       if (!enricher) return undefined;
       const lines: string[] = [];
       if (enricher.fields?.length) {
-        lines.push(
-          `Fields: ${enricher.fields.map(formatMetadataFieldLabel).join(", ")}`,
-        );
+        lines.push(`Fields: ${fieldLabels(enricher.fields).join(", ")}`);
       }
-      // No file types means the enricher runs on every file type.
       if (enricher.fileTypes?.length) {
         lines.push(`File types: ${enricher.fileTypes.join(", ")}`);
       }
@@ -55,7 +67,12 @@ export const CAPABILITY_DEFS: CapabilityDef[] = [
     icon: IdCard,
     label: "Identifier Types",
     description: "Adds identifier types that books can carry",
-    detail: (cap) => cap.identifierTypes?.map((t) => t.name).join(", "),
+    // The manifest requires only an id, so a type without a name shows it.
+    detail: (cap) =>
+      cap.identifierTypes
+        ?.map((t) => t.name || t.id)
+        .filter(Boolean)
+        .join(", "),
     present: (cap) => (cap.identifierTypes?.length ?? 0) > 0,
   },
   {

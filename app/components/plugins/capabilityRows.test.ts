@@ -57,10 +57,35 @@ describe("metadata enricher capability detail", () => {
     ]);
   });
 
-  it("leaves out file types when it runs on every file type", () => {
+  it("leaves out the file types line when the enricher declares none", () => {
     expect(
       enricherDetail({ description: "", fields: ["title"], fileTypes: [] }),
     ).toEqual(["Fields: Title"]);
+  });
+
+  // The server treats series and seriesNumber as one group: declaring either
+  // lets the enricher set the series name and its numbering.
+  it("names the series group once, whichever series field it declares", () => {
+    for (const fields of [
+      ["title", "series"],
+      ["title", "seriesNumber"],
+      ["title", "series", "seriesNumber"],
+      ["title", "seriesNumber", "series"],
+    ]) {
+      expect(
+        enricherDetail({ description: "", fields, fileTypes: [] }),
+      ).toEqual(["Fields: Title, Series and Number"]);
+    }
+  });
+
+  it("shows an unknown field by its name", () => {
+    expect(
+      enricherDetail({
+        description: "",
+        fields: ["constructor", "rating"],
+        fileTypes: [],
+      }),
+    ).toEqual(["Fields: constructor, rating"]);
   });
 });
 
@@ -83,6 +108,17 @@ describe("identifier types capability", () => {
     expect(rows[0].detail({ identifierTypes: identifierTypesCap })).toBe(
       "Example ID, Other Slug",
     );
+  });
+
+  it("names a type by its id when it has no name", () => {
+    const caps = {
+      identifierTypes: [
+        { id: "bare_id", name: "", pattern: "", urlTemplate: "" },
+        { id: "other_slug", name: "Other Slug", pattern: "", urlTemplate: "" },
+      ],
+    };
+    const [row] = filterDefsByCapabilities(CAPABILITY_DEFS, caps);
+    expect(row.detail(caps)).toBe("bare_id, Other Slug");
   });
 
   it("is not listed when the plugin adds none", () => {

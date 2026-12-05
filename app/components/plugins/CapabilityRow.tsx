@@ -28,13 +28,13 @@ export const CapabilityRow = ({
     )}
   >
     <Icon className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
-    <div>
+    <div className="min-w-0">
       <p className="text-sm font-medium">{label}</p>
       <p className="text-xs text-muted-foreground">{description}</p>
       {detail &&
         [detail].flat().map((line) => (
           <p
-            className="mt-1 font-mono text-xs text-muted-foreground/70"
+            className="mt-1 font-mono text-xs break-words text-muted-foreground/70"
             key={line}
           >
             {line}

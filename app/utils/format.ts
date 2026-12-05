@@ -470,7 +470,10 @@ export const METADATA_FIELD_LABELS: Record<string, string> = {
  * @example formatMetadataFieldLabel("releaseDate") // "Release Date"
  */
 export const formatMetadataFieldLabel = (field: string): string => {
-  return METADATA_FIELD_LABELS[field] ?? field;
+  // Own properties only: a name like "constructor" must not find Object's.
+  return Object.prototype.hasOwnProperty.call(METADATA_FIELD_LABELS, field)
+    ? METADATA_FIELD_LABELS[field]
+    : field;
 };
 
 /**
