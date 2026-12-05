@@ -172,3 +172,90 @@ private struct PadPopover<Panel: View>: ViewModifier {
         }
     }
 }
+
+extension View {
+    /// While unsaved holds, swiping the sheet away asks first, as the web's
+    /// forms do, and dismisses it only on Discard Changes. Goes on the
+    /// sheet's content. Its own buttons never ask, so Cancel and Save just
+    /// close.
+    func guardsUnsavedChanges(_ unsaved: Bool) -> some View {
+        modifier(UnsavedChangesGuard(unsaved: unsaved))
+    }
+}
+
+private struct UnsavedChangesGuard: ViewModifier {
+    let unsaved: Bool
+    @Environment(\.dismiss) private var dismiss
+    @State private var asking = false
+
+    func body(content: Content) -> some View {
+        content
+            .interactiveDismissDisabled(unsaved)
+            .background(DismissAttempts { if unsaved { asking = true } })
+            .alert(String(localized: "Unsaved Changes"), isPresented: $asking) {
+                Button(String(localized: "Discard Changes"), role: .destructive) { dismiss() }
+                    .accessibilityIdentifier("unsaved.discard")
+                Button(String(localized: "Stay"), role: .cancel) {}
+                    .accessibilityIdentifier("unsaved.stay")
+            } message: {
+                Text("You have unsaved changes. Are you sure you want to leave? Your changes will be lost.")
+            }
+    }
+}
+
+/// Tells of a swipe that tried to dismiss the sheet while dismissing it is
+/// turned off, which SwiftUI doesn't. It stands in as the sheet's
+/// presentation delegate and hands every call on to SwiftUI's own, which
+/// keeps the sheet's binding and interactiveDismissDisabled working.
+private struct DismissAttempts: UIViewControllerRepresentable {
+    let attempted: () -> Void
+
+    func makeUIViewController(context: Context) -> Reader {
+        Reader()
+    }
+
+    func updateUIViewController(_ reader: Reader, context: Context) {
+        reader.attempted = attempted
+    }
+
+    final class Reader: UIViewController, UIAdaptivePresentationControllerDelegate {
+        var attempted: () -> Void = {}
+        /// SwiftUI's delegate, held strongly: the presentation's own
+        /// reference is weak.
+        private var original: (any UIAdaptivePresentationControllerDelegate)?
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            var root: UIViewController = self
+            while let parent = root.parent { root = parent }
+            guard let presentation = root.presentationController, presentation.delegate !== self else { return }
+            original = presentation.delegate
+            presentation.delegate = self
+        }
+
+        func presentationControllerDidAttemptToDismiss(_ presentation: UIPresentationController) {
+            attempted()
+            original?.presentationControllerDidAttemptToDismiss?(presentation)
+        }
+
+        func presentationControllerShouldDismiss(_ presentation: UIPresentationController) -> Bool {
+            original?.presentationControllerShouldDismiss?(presentation) ?? true
+        }
+
+        func presentationControllerWillDismiss(_ presentation: UIPresentationController) {
+            original?.presentationControllerWillDismiss?(presentation)
+        }
+
+        func presentationControllerDidDismiss(_ presentation: UIPresentationController) {
+            original?.presentationControllerDidDismiss?(presentation)
+        }
+
+        override func responds(to selector: Selector!) -> Bool {
+            super.responds(to: selector) || (original?.responds(to: selector) ?? false)
+        }
+
+        override func forwardingTarget(for selector: Selector!) -> Any? {
+            original
+        }
+    }
+}

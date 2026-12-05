@@ -442,11 +442,12 @@ fun OneLine(text: String, modifier: Modifier = Modifier, color: Color = LocalCon
 /**
  * Asks before something that can't be taken back, with what happens when
  * there's more to say. tag is the confirm button's id, shared with iOS, and
- * cancelTag Cancel's, where iOS names it otherwise.
+ * cancelTag Cancel's, where iOS names it otherwise, and cancelLabel its words.
  */
 @Composable
 fun ConfirmDialog(
-    title: String, action: String, tag: String, dismiss: () -> Unit, message: String? = null, cancelTag: String = "$tag.cancel", confirm: () -> Unit,
+    title: String, action: String, tag: String, dismiss: () -> Unit, message: String? = null, cancelTag: String = "$tag.cancel",
+    cancelLabel: String = text(R.string.cancel), confirm: () -> Unit,
 ) {
     AlertDialog(
         dismiss,
@@ -454,7 +455,7 @@ fun ConfirmDialog(
         title = { Text(title, style = Type.title3.semibold) },
         text = message?.let { { Text(it, style = Type.subheadline, color = Theme.mutedForeground) } },
         confirmButton = { TextButton(confirm, Modifier.testTag(tag)) { Text(action, color = Theme.destructive, style = Type.subheadline.semibold) } },
-        dismissButton = { TextButton(dismiss, Modifier.testTag(cancelTag)) { Text(text(R.string.cancel), color = Theme.foreground, style = Type.subheadline.medium) } },
+        dismissButton = { TextButton(dismiss, Modifier.testTag(cancelTag)) { Text(cancelLabel, color = Theme.foreground, style = Type.subheadline.medium) } },
         shape = Theme.cardShape, containerColor = Theme.card, titleContentColor = Theme.foreground, tonalElevation = 0.dp,
     )
 }

@@ -60,6 +60,10 @@
     <!-- Shared -->
     <string name="all_libraries">All Libraries</string>
     <string name="cancel">Cancel</string>
+    <string name="unsaved_changes">Unsaved Changes</string>
+    <string name="unsaved_changes_message">You have unsaved changes. Are you sure you want to leave? Your changes will be lost.</string>
+    <string name="stay">Stay</string>
+    <string name="discard_changes">Discard Changes</string>
     <string name="clear_all">Clear all</string>
     <string name="dismiss">Dismiss</string>
     <string name="done">Done</string>

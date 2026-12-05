@@ -40,6 +40,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
@@ -332,8 +333,10 @@ fun PreciseStars(units: Int, size: Dp, modifier: Modifier = Modifier, spacing: D
 
 /**
  * Where a Rating is set in quarter stars: big stars to tap or drag across,
- * the number as it changes, and steps of a quarter either way. Done saves
- * it; Cancel, or swiping the sheet away, leaves the Rating as it was.
+ * the number as it changes, and steps of a quarter either way. Done reads
+ * Save once the Rating differs from what was saved, which it saves;
+ * Cancel leaves the Rating as it was, and swiping the sheet away asks
+ * before it does.
  */
 @Composable
 private fun RatingSheet(title: String, initial: Int?, set: (Int?) -> Unit, close: () -> Unit) {
@@ -350,14 +353,15 @@ private fun RatingSheet(title: String, initial: Int?, set: (Int?) -> Unit, close
     }
     val ratingLabel = text(R.string.rating)
     val words = if (value == 0) text(R.string.not_rated) else text(R.string.rating_value, Format.rating(value))
-    Sheet(close) { hide ->
+    val changed = RatingRules.changed(value, opened.takeIf { it > 0 })
+    Sheet(close, unsaved = changed) { hide ->
         Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 20.dp, bottom = 8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
             TextButton(hide, Modifier.testTag("rating.cancel")) { Text(text(R.string.cancel), color = Theme.foreground, style = Type.subheadline.medium) }
             Text(title, Modifier.weight(1f).semantics { heading() }, style = Type.headline.semibold, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
             SmallPrimaryButton(
-                text(R.string.done),
+                text(if (changed) R.string.save else R.string.done),
                 {
-                    if (RatingRules.changed(value, opened.takeIf { it > 0 })) set(RatingRules.saved(value))
+                    if (changed) set(RatingRules.saved(value))
                     hide()
                 },
                 Modifier.testTag("rating.done"),
@@ -367,12 +371,16 @@ private fun RatingSheet(title: String, initial: Int?, set: (Int?) -> Unit, close
             Modifier.verticalScroll(rememberScrollState()).sheetEnd().fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 24.dp),
             Arrangement.spacedBy(18.dp), Alignment.CenterHorizontally,
         ) {
-            Text(
-                if (value == 0) text(R.string.not_rated) else Format.rating(value),
-                Modifier.heightIn(min = 48.dp).clearAndSetSemantics {},
-                if (value == 0) Theme.mutedForeground else Theme.foreground,
-                style = Type.geist(if (value == 0) 22.sp else 40.sp).bold.tabular,
-            )
+            // As tall as a Rating's line even while it says Not rated, so the
+            // sheet doesn't grow when the first star is picked.
+            Box(Modifier.heightIn(min = 48.dp).clearAndSetSemantics {}, Alignment.Center) {
+                Text("5", Modifier.alpha(0f), style = Type.geist(40.sp).bold.tabular)
+                Text(
+                    if (value == 0) text(R.string.not_rated) else Format.rating(value),
+                    color = if (value == 0) Theme.mutedForeground else Theme.foreground,
+                    style = Type.geist(if (value == 0) 22.sp else 40.sp).bold.tabular,
+                )
+            }
             BoxWithConstraints(Modifier.fillMaxWidth(), Alignment.Center) {
                 val spacing = 6.dp
                 // As big as the text size asks, but never wider than the sheet.
@@ -416,10 +424,15 @@ private fun RatingSheet(title: String, initial: Int?, set: (Int?) -> Unit, close
                 )
                 StepCircle(Lucide.Plus, text(R.string.quarter_star_more), "rating.more", value < 20) { choose(RatingRules.step(value, 1)) }
             }
-            if (value != 0) {
-                TextButton({ choose(0) }, Modifier.testTag("rating.clearInSheet")) {
-                    Text(text(R.string.clear_rating), color = Theme.destructive, style = Type.subheadline.medium)
-                }
+            // Its room is kept while there's no Rating to clear, so the
+            // sheet doesn't jump when the first star is picked.
+            val clearable = value != 0
+            TextButton(
+                { choose(0) },
+                Modifier.alpha(if (clearable) 1f else 0f).then(if (clearable) Modifier.testTag("rating.clearInSheet") else Modifier.clearAndSetSemantics {}),
+                enabled = clearable,
+            ) {
+                Text(text(R.string.clear_rating), color = Theme.destructive, style = Type.subheadline.medium)
             }
         }
     }

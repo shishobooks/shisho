@@ -733,6 +733,9 @@
     "Differs from the saved sort" : {
 
     },
+    "Discard Changes" : {
+
+    },
     "Dismiss" : {
 
     },
@@ -2018,6 +2021,9 @@
     "Started %@, end date unknown" : {
 
     },
+    "Stay" : {
+
+    },
     "Stay Here" : {
 
     },
@@ -2272,6 +2278,9 @@
     "Unknown Book" : {
 
     },
+    "Unsaved Changes" : {
+
+    },
     "Untitled" : {
 
     },
@@ -2342,6 +2351,9 @@
 
     },
     "Yes" : {
+
+    },
+    "You have unsaved changes. Are you sure you want to leave? Your changes will be lost." : {
 
     },
     "You listened up to %@ on %@." : {

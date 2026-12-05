@@ -47,6 +47,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.RangeSlider
 import androidx.compose.material3.RangeSliderState
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -256,15 +257,32 @@ fun SortedByChips(sort: GallerySort) {
 /**
  * A bottom sheet in the app's colors, as tall as its content, without
  * Material's stop at half the screen. Its content closes it through its
- * argument, which slides it away.
+ * argument, which slides it away. While unsaved holds, swiping it away,
+ * tapping outside it, or Back asks first, as the web's forms do; closing
+ * through the argument never asks, so Cancel and Save just close.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun Sheet(close: () -> Unit, content: @Composable ColumnScope.(close: () -> Unit) -> Unit) {
-    val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+fun Sheet(close: () -> Unit, unsaved: Boolean = false, content: @Composable ColumnScope.(close: () -> Unit) -> Unit) {
+    val guarded by rememberUpdatedState(unsaved)
+    var leaving by remember { mutableStateOf(false) }
+    var asking by rememberSaveable { mutableStateOf(false) }
+    val state = rememberModalBottomSheetState(
+        skipPartiallyExpanded = true,
+        confirmValueChange = { target ->
+            val held = target == SheetValue.Hidden && guarded && !leaving
+            if (held) asking = true
+            !held
+        },
+    )
     val scope = rememberCoroutineScope()
+    val hide = {
+        leaving = true
+        scope.launch { state.hide() }.invokeOnCompletion { close() }
+        Unit
+    }
     ModalBottomSheet(
-        close, Modifier, state, containerColor = Theme.background, contentColor = Theme.foreground,
+        { if (guarded && !leaving) asking = true else close() }, Modifier, state, containerColor = Theme.background, contentColor = Theme.foreground,
         tonalElevation = 0.dp, shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
         contentWindowInsets = { WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal) },
     ) {
@@ -272,7 +290,16 @@ fun Sheet(close: () -> Unit, content: @Composable ColumnScope.(close: () -> Unit
         // Buttons for Back and Home are see-through, so the sheet's content
         // ends above them instead of scrolling under.
         Column(Modifier.testIds().windowInsetsPadding(WindowInsets.tappableElement.only(WindowInsetsSides.Bottom))) {
-            content { scope.launch { state.hide() }.invokeOnCompletion { close() } }
+            content(hide)
+        }
+        if (asking) {
+            ConfirmDialog(
+                text(R.string.unsaved_changes), text(R.string.discard_changes), "unsaved.discard", { asking = false },
+                text(R.string.unsaved_changes_message), cancelTag = "unsaved.stay", cancelLabel = text(R.string.stay),
+            ) {
+                asking = false
+                hide()
+            }
         }
     }
 }

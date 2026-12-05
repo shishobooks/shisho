@@ -339,8 +339,10 @@ enum RatingRules {
 /// Where a Rating is set in quarter stars: big stars to tap or drag across,
 /// a tick under the finger at each quarter, the number as it changes, and
 /// steps of a quarter either way. A sheet, since nothing scrolls under a
-/// drag here and the stars can be large enough for a finger. Done saves it;
-/// Cancel, or swiping the sheet away, leaves the Rating as it was.
+/// drag here and the stars can be large enough for a finger. Done reads Save
+/// once the Rating differs from what was saved, which it saves; Cancel
+/// leaves the Rating as it was, and swiping the sheet away asks before it
+/// does.
 struct RatingSheet: View {
     let title: String
     let set: (Int?) -> Void
@@ -360,6 +362,11 @@ struct RatingSheet: View {
         self.set = set
         _opened = State(initialValue: initial)
         _value = State(initialValue: initial ?? 0)
+    }
+
+    /// Whether the stars differ from the Rating saved.
+    private var changed: Bool {
+        (value == 0 ? nil : value) != opened
     }
 
     /// As big as the text size asks, but never wider than the sheet.
@@ -414,6 +421,7 @@ struct RatingSheet: View {
             }
             .scrollBounceBehavior(.basedOnSize)
             .sensoryFeedback(.selection, trigger: value)
+            .guardsUnsavedChanges(changed)
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -422,9 +430,8 @@ struct RatingSheet: View {
                         .accessibilityIdentifier("rating.cancel")
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(String(localized: "Done")) {
-                        let chosen = value == 0 ? nil : value
-                        if chosen != opened { set(chosen) }
+                    Button(changed ? String(localized: "Save") : String(localized: "Done")) {
+                        if changed { set(value == 0 ? nil : value) }
                         dismiss()
                     }
                     .fontWeight(.semibold)
