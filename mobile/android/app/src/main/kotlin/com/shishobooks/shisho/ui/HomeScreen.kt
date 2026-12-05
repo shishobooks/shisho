@@ -269,10 +269,10 @@ private fun Shelf(tag: String, content: @Composable RowScope.() -> Unit) {
 /**
  * A Book that opens straight into the player where it was left, drawn as a
  * card rather than a Library cell, since a tap here doesn't open the Book's
- * page: a small cover beside the title, and a Listen button that fills as
- * far as the user is. A Book the app has nothing to open in yet, such as an
- * ebook before Android has a reader, still shows how far through it is, on
- * a Book Page button that opens its page. Pressing and holding offers the
+ * page: a small cover beside the title, and a Listen or Read button that
+ * fills as far as the user is. A Book the app has nothing to open in yet,
+ * such as an ebook before Android has a reader, still says Read, as iOS
+ * does, but a tap opens its page. Pressing and holding offers the
  * Book's page, its Downloads, and for a Recent Reference Book, taking it off
  * the shelf it's on. modifier sets its width.
  */
@@ -298,11 +298,7 @@ fun ResumeTile(item: ContinueItem, tag: String, downloads: BookDownloads?, modif
             item.listens -> model.listen(item.fileId)
         }
     }
-    val label = when {
-        !item.opens -> item.book.title
-        item.listens -> text(R.string.listen_to, item.book.title)
-        else -> text(R.string.read_named, item.book.title)
-    }
+    val label = if (item.listens) text(R.string.listen_to, item.book.title) else text(R.string.read_named, item.book.title)
     val transfers = if (downloads?.isDownloading == true) model.session?.downloads?.progress.orEmpty() else emptyMap()
     val detail = listOfNotNull(
         progress?.let(Format::percent),
@@ -397,15 +393,14 @@ fun ResumeTile(item: ContinueItem, tag: String, downloads: BookDownloads?, modif
 }
 
 /**
- * Listen, filled as far as the user is, with the percent at its end: the
- * button is the progress bar. A Book the app can't open yet says Book Page,
- * which its card opens.
+ * Listen or Read, filled as far as the user is, with the percent at its
+ * end: the button is the progress bar. A Book the app can't open yet says
+ * Read too, though its card opens the Book's page.
  */
 @Composable
 private fun ActionBar(item: ContinueItem, playing: Boolean, progress: Double?, modifier: Modifier) {
     val title = text(
         when {
-            !item.opens -> R.string.book_page
             playing -> R.string.listening
             item.listens -> R.string.listen
             else -> R.string.read_action
@@ -422,7 +417,7 @@ private fun ActionBar(item: ContinueItem, playing: Boolean, progress: Double?, m
     ) {
         when {
             playing -> PlayingIndicator(true, 11.dp)
-            else -> Icon(if (!item.opens) Lucide.Book else if (item.listens) Lucide.Headphones else Lucide.BookOpen, 13.dp, tint = Theme.primary)
+            else -> Icon(if (item.listens) Lucide.Headphones else Lucide.BookOpen, 13.dp, tint = Theme.primary)
         }
         Text(title, Modifier.weight(1f).padding(end = 4.dp), style = Type.footnote.bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (progress != null) Text(Format.percent(progress), color = Theme.mutedForeground, style = Type.caption.semibold.tabular, maxLines = 1)
