@@ -87,12 +87,14 @@ const stubServer = (
   available: AvailablePlugin,
   bookCount: number | (() => number),
   installedStatus: PluginStatus = PluginStatusActive,
+  installedCapabilities = available.versions[0]?.capabilities,
 ) =>
   vi.spyOn(API, "request").mockImplementation(async (method, path) => {
     if (path === "/plugins/available") return [available];
     if (path === "/plugins/installed" && method === "GET") return [];
     if (path === "/plugins/installed" && method === "POST") {
       return {
+        capabilities: installedCapabilities,
         scope: available.scope,
         id: available.id,
         status: installedStatus,
@@ -273,6 +275,19 @@ describe("Enrich existing books after installing an enricher", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("goes by what the installed plugin declares, not the repository index", async () => {
+    stubServer(plugin(converter), 7, PluginStatusActive, enricher);
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    renderDiscover();
+    await install(user);
+
+    expect(
+      await screen.findByRole("dialog", {
+        name: "Enrich your 7 existing books?",
+      }),
+    ).toBeInTheDocument();
+  });
+
   it("doesn't prompt a role that can't start a scan", async () => {
     setAuth({ permissions: ["config:read", "config:write", "books:read"] });
     stubServer(plugin(enricher), 50);
@@ -286,7 +301,7 @@ describe("Enrich existing books after installing an enricher", () => {
   });
 
   it("also prompts after installing from the plugin's page", async () => {
-    stubServer(plugin(enricher), 3);
+    stubServer(plugin(converter), 3, PluginStatusActive, enricher);
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     render(
       <QueryClientProvider

@@ -4,16 +4,13 @@ import { Link } from "react-router-dom";
 
 import {
   useAllPluginOrders,
-  usePluginsAvailable,
   type PluginHookType,
   type PluginMode,
 } from "@/hooks/queries/plugins";
-import type { Plugin } from "@/types/generated/models";
-
-import { resolveInstalledPluginCapabilities } from "./pluginCapabilities";
+import type { PluginResponse } from "@/types";
 
 interface PluginHookOrderSectionProps {
-  installed: Plugin;
+  installed: PluginResponse;
 }
 
 const HOOK_TYPES: {
@@ -50,11 +47,7 @@ const modeLabel = (mode: PluginMode | undefined): string => {
 export const PluginHookOrderSection = ({
   installed,
 }: PluginHookOrderSectionProps) => {
-  const { data: available } = usePluginsAvailable();
-  const availableEntry = available?.find(
-    (a) => a.scope === installed.scope && a.id === installed.id,
-  );
-  const caps = resolveInstalledPluginCapabilities(installed, availableEntry);
+  const caps = installed.capabilities;
 
   const activeHooks = useMemo(
     () => HOOK_TYPES.filter((ht) => caps?.[ht.capabilityKey] != null),

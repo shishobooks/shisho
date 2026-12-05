@@ -17,13 +17,10 @@ import {
 } from "@/hooks/queries/plugins";
 import { useCan } from "@/hooks/useCan";
 import { toastRequestError } from "@/libraries/api";
-import type { Plugin } from "@/types/generated/models";
+import type { PluginResponse } from "@/types";
 import { formatCount } from "@/utils/format";
 
-import {
-  deriveCapabilityLabels,
-  resolveInstalledPluginCapabilities,
-} from "./pluginCapabilities";
+import { deriveCapabilityLabels } from "./pluginCapabilities";
 import { PluginRow } from "./PluginRow";
 import { toastSkippedList } from "./skippedToast";
 
@@ -67,12 +64,11 @@ export const InstalledTab = () => {
     });
   };
 
-  const renderRow = (plugin: Plugin) => {
+  const renderRow = (plugin: PluginResponse) => {
     const availableEntry = available.find(
       (a) => a.scope === plugin.scope && a.id === plugin.id,
     );
-    const caps = resolveInstalledPluginCapabilities(plugin, availableEntry);
-    const capabilityLabels = deriveCapabilityLabels(caps);
+    const capabilityLabels = deriveCapabilityLabels(plugin.capabilities);
     const imageUrl = availableEntry?.imageUrl || undefined;
     const isOfficial = availableEntry?.is_official ?? false;
     const isThisUpdating =

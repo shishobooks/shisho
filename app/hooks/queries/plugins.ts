@@ -21,13 +21,13 @@ import type {
   AvailablePlugin,
   InstallPluginPayload,
   LibraryPluginOrderResponse,
-  Plugin,
   PluginApplyPayload,
   PluginApplyResponse,
   PluginConfigResponse,
   PluginHookConfig,
   PluginIdentifierType,
   PluginRepository,
+  PluginResponse,
   PluginSearchPayload,
   PluginSearchResponse,
   ScanLocalPluginsResponse,
@@ -64,6 +64,7 @@ export type {
   PluginHookType,
   PluginMode,
   PluginRepository,
+  PluginResponse,
   PluginSearchError,
   PluginSearchResponse,
   PluginSearchResult,
@@ -107,7 +108,7 @@ function usePluginRouteEnabled<E = boolean>(
 }
 
 export const usePluginsInstalled = () => {
-  return useQuery<Plugin[], ShishoAPIError>({
+  return useQuery<PluginResponse[], ShishoAPIError>({
     enabled: usePluginRouteEnabled("config:read"),
     queryKey: [QueryKey.PluginsInstalled],
     queryFn: ({ signal }) => {
@@ -237,7 +238,7 @@ export const useInstallPlugin = () => {
   const queryClient = useQueryClient();
 
   // Resolves to the installed plugin, whose status says whether it loaded.
-  return useMutation<Plugin, ShishoAPIError, InstallPluginPayload>({
+  return useMutation<PluginResponse, ShishoAPIError, InstallPluginPayload>({
     mutationFn: (payload) => {
       return API.request("POST", "/plugins/installed", payload);
     },
@@ -351,9 +352,13 @@ export const useUpdatePlugin = () => {
 export const useUpdatePluginVersion = () => {
   const queryClient = useQueryClient();
 
-  return useMutation<Plugin, ShishoAPIError, { scope: string; id: string }>({
+  return useMutation<
+    PluginResponse,
+    ShishoAPIError,
+    { scope: string; id: string }
+  >({
     mutationFn: ({ scope, id }) => {
-      return API.request<Plugin>(
+      return API.request<PluginResponse>(
         "POST",
         `/plugins/installed/${scope}/${id}/update`,
       );
@@ -371,9 +376,13 @@ export const useUpdatePluginVersion = () => {
 export const useReloadPlugin = () => {
   const queryClient = useQueryClient();
 
-  return useMutation<Plugin, ShishoAPIError, { scope: string; id: string }>({
+  return useMutation<
+    PluginResponse,
+    ShishoAPIError,
+    { scope: string; id: string }
+  >({
     mutationFn: ({ scope, id }) => {
-      return API.request<Plugin>(
+      return API.request<PluginResponse>(
         "POST",
         `/plugins/installed/${scope}/${id}/reload`,
       );
@@ -462,7 +471,7 @@ export const useSavePluginConfig = () => {
         confidence_threshold,
         clear_confidence_threshold,
       };
-      return API.request<Plugin>(
+      return API.request<PluginResponse>(
         "PATCH",
         `/plugins/installed/${scope}/${id}`,
         payload,

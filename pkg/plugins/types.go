@@ -62,8 +62,18 @@ type RepositorySkippedVersion struct {
 // plugins it added, and the directories under the local scope it could not
 // add, with the reason for each.
 type ScanLocalPluginsResponse struct {
-	Discovered []*models.Plugin    `json:"discovered" tstype:"Plugin[]"`
+	Discovered []PluginResponse    `json:"discovered"`
 	Skipped    []ScanSkippedPlugin `json:"skipped"`
+}
+
+// PluginResponse is an installed plugin as the plugin routes return it: the
+// stored row plus the capabilities its own installed manifest declares, so
+// a plugin no repository lists (installed from a URL or a local folder)
+// still shows them. Capabilities is null when the manifest is missing or
+// does not parse. Built by buildPluginResponse.
+type PluginResponse struct {
+	models.Plugin `tstype:",extends"`
+	Capabilities  *Capabilities `json:"capabilities"`
 }
 
 // ScanSkippedPlugin is a local plugin directory the scan could not add.

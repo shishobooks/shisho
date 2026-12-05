@@ -126,6 +126,7 @@ export {
   type PluginApplyPayload,
   type PluginApplyResponse,
   type PluginConfigResponse,
+  type PluginResponse,
   type PluginSearchError,
   type PluginSearchPayload,
   type PluginSearchResponse,

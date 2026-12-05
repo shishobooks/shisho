@@ -202,7 +202,7 @@ export const DiscoverTab = ({ canWrite }: DiscoverTabProps) => {
           setInstallTarget(null);
           if (
             installed.status === PluginStatusActive &&
-            isMetadataEnricher(compatibleVersion.capabilities)
+            isMetadataEnricher(installed.capabilities)
           ) {
             setInstalledEnricher(name);
           }

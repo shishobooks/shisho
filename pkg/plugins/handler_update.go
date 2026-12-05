@@ -107,7 +107,11 @@ func (h *handler) update(c echo.Context) error {
 		return errcodes.PluginLoadFailure(loadErr.Error())
 	}
 
-	return errors.WithStack(c.JSON(http.StatusOK, plugin))
+	resp, err := h.buildPluginResponse(plugin)
+	if err != nil {
+		return err
+	}
+	return errors.WithStack(c.JSON(http.StatusOK, resp))
 }
 
 // reload loads an Active plugin again from its directory, which is how a
@@ -134,7 +138,11 @@ func (h *handler) reload(c echo.Context) error {
 		return errcodes.PluginLoadFailure(loadErr.Error())
 	}
 
-	return errors.WithStack(c.JSON(http.StatusOK, plugin))
+	resp, err := h.buildPluginResponse(plugin)
+	if err != nil {
+		return err
+	}
+	return errors.WithStack(c.JSON(http.StatusOK, resp))
 }
 
 // updateVersion installs the version the update check found. The package
@@ -199,5 +207,9 @@ func (h *handler) updateVersion(c echo.Context) error {
 	}
 	h.manager.emitEvent(PluginEventUpdated, scope, id, hooks)
 
-	return errors.WithStack(c.JSON(http.StatusOK, updated))
+	resp, err := h.buildPluginResponse(updated)
+	if err != nil {
+		return err
+	}
+	return errors.WithStack(c.JSON(http.StatusOK, resp))
 }

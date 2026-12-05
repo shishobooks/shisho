@@ -106,7 +106,7 @@ export const PluginDetail = () => {
           toast.success(`${available.name} installed`);
           if (
             installed.status === PluginStatusActive &&
-            isMetadataEnricher(compatibleVersion.capabilities)
+            isMetadataEnricher(installed.capabilities)
           ) {
             setInstalledEnricher(available.name);
           }

@@ -311,3 +311,61 @@ describe("loading the installed plugins", () => {
     }
   });
 });
+
+describe("capability badges", () => {
+  it("come from the installed plugin, which no repository lists", async () => {
+    vi.stubGlobal("__APP_VERSION__", "test");
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const path = String(input).split("?")[0];
+      if (path === "/api/auth/status")
+        return Response.json({ needs_setup: false, demo_mode: false });
+      if (path === "/api/auth/me")
+        return Response.json({
+          id: 1,
+          username: "admin",
+          permissions: ["config:read", "config:write"],
+          role_name: "admin",
+        });
+      if (path === "/api/plugins/installed")
+        return Response.json([
+          {
+            auto_update: false,
+            capabilities: {
+              identifierTypes: [],
+              metadataEnricher: {
+                description: "",
+                fields: ["title"],
+                fileTypes: [],
+              },
+            },
+            id: "direct",
+            installed_at: "2024-01-01T00:00:00Z",
+            name: "Direct Plugin",
+            scope: "local",
+            status: 0,
+            version: "1.0.0",
+          },
+        ]);
+      return Response.json([]);
+    });
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const view = render(
+      <QueryClientProvider client={client}>
+        <AuthProvider>
+          <MemoryRouter>
+            <InstalledTab />
+          </MemoryRouter>
+        </AuthProvider>
+      </QueryClientProvider>,
+    );
+    try {
+      expect(await screen.findByText("Direct Plugin")).toBeInTheDocument();
+      expect(screen.getByText("Metadata enricher")).toBeInTheDocument();
+    } finally {
+      view.unmount();
+      client.clear();
+    }
+  });
+});
