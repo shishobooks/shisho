@@ -3,6 +3,8 @@ package plugins
 import (
 	"context"
 	"net/http"
+	"os"
+	"regexp"
 	"strconv"
 	"testing"
 
@@ -174,4 +176,40 @@ func TestSetLibraryFieldSettings_WritesEverySeriesMember(t *testing.T) {
 	settings, err := svc.GetLibraryFieldSettings(context.Background(), libraryID, "community", "test-plugin")
 	require.NoError(t, err)
 	assert.Equal(t, map[string]bool{"series": false, "seriesNumber": false}, settings)
+}
+
+// fieldGroupsTS is the frontend's copy of fieldGroups, which draws one
+// switch per group on the settings page.
+const fieldGroupsTS = "../../app/utils/pluginFieldGroups.ts"
+
+var (
+	tsFieldGroupsDecl   = regexp.MustCompile(`(?s)const FIELD_GROUPS\b.*?=\s*\[(.*?)\n\];`)
+	tsFieldGroupMembers = regexp.MustCompile(`fields:\s*\[([^\]]*)\]`)
+)
+
+// The settings page and the server must group the same fields, or the page
+// shows one switch for fields the server applies separately (or the
+// reverse).
+func TestFieldGroups_MatchTheFrontend(t *testing.T) {
+	t.Parallel()
+	data, err := os.ReadFile(fieldGroupsTS)
+	require.NoError(t, err)
+	assert.Equal(t, fieldGroups, parseTSFieldGroups(t, string(data)),
+		"fieldGroups and FIELD_GROUPS in %s differ; change both", fieldGroupsTS)
+}
+
+func parseTSFieldGroups(t *testing.T, src string) [][]string {
+	t.Helper()
+	decl := tsFieldGroupsDecl.FindStringSubmatch(src)
+	require.NotNil(t, decl, "FIELD_GROUPS not found in %s", fieldGroupsTS)
+	var groups [][]string
+	for _, m := range tsFieldGroupMembers.FindAllStringSubmatch(decl[1], -1) {
+		var members []string
+		for _, lit := range tsStringLiteral.FindAllStringSubmatch(m[1], -1) {
+			members = append(members, lit[1])
+		}
+		groups = append(groups, members)
+	}
+	require.NotEmpty(t, groups, "no fields lists found in FIELD_GROUPS in %s", fieldGroupsTS)
+	return groups
 }

@@ -2,7 +2,8 @@ import { formatMetadataFieldLabel } from "@/utils/format";
 
 // Enricher fields the server applies as one setting (FieldGroupEnabled in
 // pkg/plugins/field_groups.go): the series name and its number reach a Book
-// together, so they share one switch. Keep the two lists in step.
+// together, so they share one switch. TestFieldGroups_MatchTheFrontend fails
+// when this list and fieldGroups differ.
 const FIELD_GROUPS: { key: string; label: string; fields: string[] }[] = [
   {
     key: "series",

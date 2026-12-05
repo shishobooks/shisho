@@ -7,7 +7,9 @@ import "slices"
 // member lets an enricher set the whole group, and an admin turns the group
 // on and off with one switch. Every reader of field settings (the scan,
 // Identify's disabled fields, and the settings writes) goes through the
-// helpers below so they agree on that rule.
+// helpers below so they agree on that rule. The settings page draws its
+// switches from a copy in app/utils/pluginFieldGroups.ts, which
+// TestFieldGroups_MatchTheFrontend keeps equal to this list.
 var fieldGroups = [][]string{
 	{"series", "seriesNumber"},
 }
