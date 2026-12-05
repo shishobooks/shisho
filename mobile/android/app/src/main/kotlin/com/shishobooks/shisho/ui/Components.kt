@@ -334,12 +334,12 @@ fun NoticeCard(
 
 /** Says a screen has nothing to show yet. */
 @Composable
-fun EmptyNotice(title: String, icon: Lucide, modifier: Modifier = Modifier, message: String? = null) {
+fun EmptyNotice(title: String, icon: Lucide, modifier: Modifier = Modifier, message: String? = null, iconSize: Dp = 40.dp) {
     Column(
         modifier.fillMaxWidth().semantics(mergeDescendants = true) {}.padding(horizontal = 32.dp, vertical = 56.dp),
         Arrangement.spacedBy(10.dp), Alignment.CenterHorizontally,
     ) {
-        FixedIcon(icon, 40.dp, Modifier.padding(bottom = 4.dp), Theme.primary)
+        FixedIcon(icon, iconSize, Modifier.padding(bottom = 4.dp), Theme.primary)
         Text(title, style = Type.headline.semibold, textAlign = TextAlign.Center)
         if (message != null) Text(message, color = Theme.mutedForeground, style = Type.subheadline, textAlign = TextAlign.Center)
     }
