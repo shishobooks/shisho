@@ -1,7 +1,6 @@
 package plugins
 
 import (
-	"context"
 	"net/http"
 
 	"github.com/labstack/echo/v4"
@@ -136,29 +135,14 @@ func (h *handler) setLibraryFieldSettings(c echo.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := h.requireLibrary(ctx, libraryID); err != nil {
-		return err
-	}
-
 	if err := h.service.SetLibraryFieldSettings(ctx, libraryID, scope, pluginID, fields); err != nil {
+		if errors.Is(err, ErrLibraryNotFound) {
+			return errcodes.NotFound("Library")
+		}
 		return errors.WithStack(err)
 	}
 
 	return c.NoContent(http.StatusNoContent)
-}
-
-// requireLibrary answers a write for a library that doesn't exist (a page
-// left open after it was deleted) with a 404 instead of a failed foreign
-// key. Admins pass the library access check for any id.
-func (h *handler) requireLibrary(ctx context.Context, libraryID int) error {
-	exists, err := h.service.LibraryExists(ctx, libraryID)
-	if err != nil {
-		return err
-	}
-	if !exists {
-		return errcodes.NotFound("Library")
-	}
-	return nil
 }
 
 func (h *handler) resetLibraryFieldSettings(c echo.Context) error {

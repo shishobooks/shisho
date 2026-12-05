@@ -180,10 +180,10 @@ func (h *handler) setLibraryOrder(c echo.Context) error {
 		}
 	}
 
-	if err := h.requireLibrary(ctx, libraryID); err != nil {
-		return err
-	}
 	if err := h.service.SetLibraryOrder(ctx, libraryID, hookType, entries); err != nil {
+		if errors.Is(err, ErrLibraryNotFound) {
+			return errcodes.NotFound("Library")
+		}
 		return errors.WithStack(err)
 	}
 

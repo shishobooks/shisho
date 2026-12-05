@@ -9,6 +9,10 @@ import (
 	"github.com/uptrace/bun"
 )
 
+// ErrLibraryNotFound marks a library-scoped plugin setting written for a
+// library that doesn't exist.
+var ErrLibraryNotFound = errors.New("library not found")
+
 // Service provides database operations for plugin management.
 type Service struct {
 	db *bun.DB
@@ -370,6 +374,10 @@ func (s *Service) GetLibraryOrder(ctx context.Context, libraryID int, hookType s
 // Also creates the customization record if it doesn't exist.
 func (s *Service) SetLibraryOrder(ctx context.Context, libraryID int, hookType string, entries []models.LibraryPluginHookConfig) error {
 	return s.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		if err := requireLibrary(ctx, tx, libraryID); err != nil {
+			return err
+		}
+
 		// Upsert customization record
 		customization := &models.LibraryPluginCustomization{
 			LibraryID: libraryID,
@@ -535,6 +543,9 @@ func (s *Service) SetLibraryFieldSetting(ctx context.Context, libraryID int, sco
 // library-specific overrides in either direction.
 func (s *Service) SetLibraryFieldSettings(ctx context.Context, libraryID int, scope, pluginID string, fields map[string]bool) error {
 	return s.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		if err := requireLibrary(ctx, tx, libraryID); err != nil {
+			return err
+		}
 		for field, enabled := range fields {
 			setting := &models.LibraryPluginFieldSetting{
 				LibraryID: libraryID,
@@ -555,13 +566,22 @@ func (s *Service) SetLibraryFieldSettings(ctx context.Context, libraryID int, sc
 	})
 }
 
-// LibraryExists reports whether a library with the given ID exists.
-func (s *Service) LibraryExists(ctx context.Context, libraryID int) (bool, error) {
-	exists, err := s.db.NewSelect().
+// requireLibrary returns ErrLibraryNotFound when the library doesn't exist
+// (a page left open after it was deleted), so a library-scoped write is a
+// 404 instead of a failed foreign key. It runs in the write's transaction,
+// so a delete can't land between the check and the write.
+func requireLibrary(ctx context.Context, tx bun.IDB, libraryID int) error {
+	exists, err := tx.NewSelect().
 		Model((*models.Library)(nil)).
 		Where("id = ?", libraryID).
 		Exists(ctx)
-	return exists, errors.WithStack(err)
+	if err != nil {
+		return errors.WithStack(err)
+	}
+	if !exists {
+		return ErrLibraryNotFound
+	}
+	return nil
 }
 
 // ResetLibraryFieldSettings removes all per-library field overrides for a plugin.

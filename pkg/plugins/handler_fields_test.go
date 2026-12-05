@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/shishobooks/shisho/pkg/models"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -79,4 +80,20 @@ func TestLibraryScopedWrites_LibraryLookupFailureIsServerError(t *testing.T) {
 	c = newErrorTestContext(`{"plugins":[{"scope":"community","id":"test-plugin"}]}`,
 		"id", strconv.Itoa(libraryID), "hookType", "metadataEnricher")
 	assertServerFault(t, h.setLibraryOrder(c))
+}
+
+// The library-scoped writes check the library inside their own
+// transaction, so a library deleted after the request arrived is the 404's
+// sentinel, never a failed foreign key.
+func TestLibraryScopedWrites_CheckTheLibraryInTheirTransaction(t *testing.T) {
+	t.Parallel()
+	_, svc, libraryID := newSeriesFieldsHandler(t)
+	ctx := context.Background()
+	missing := libraryID + 1000
+
+	err := svc.SetLibraryFieldSettings(ctx, missing, "community", "test-plugin", map[string]bool{"title": false})
+	require.ErrorIs(t, err, ErrLibraryNotFound)
+
+	err = svc.SetLibraryOrder(ctx, missing, "metadataEnricher", []models.LibraryPluginHookConfig{{Scope: "community", PluginID: "test-plugin"}})
+	require.ErrorIs(t, err, ErrLibraryNotFound)
 }
