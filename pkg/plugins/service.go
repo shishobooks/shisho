@@ -452,38 +452,45 @@ func (s *Service) GetFieldSettings(ctx context.Context, scope, pluginID string) 
 	return result, nil
 }
 
-// SetFieldSetting upserts a single global field setting.
-// If enabled=true, the row is deleted (enabled is the default).
-// If enabled=false, the row is upserted.
+// SetFieldSetting writes a single global field setting (SetFieldSettings).
 func (s *Service) SetFieldSetting(ctx context.Context, scope, pluginID, field string, enabled bool) error {
-	if enabled {
-		// Delete the row - enabled is the default
-		_, err := s.db.NewDelete().Model((*models.PluginFieldSetting)(nil)).
-			Where("scope = ?", scope).
-			Where("plugin_id = ?", pluginID).
-			Where("field = ?", field).
-			Exec(ctx)
-		if err != nil {
-			return errors.WithStack(err)
+	return s.SetFieldSettings(ctx, scope, pluginID, map[string]bool{field: enabled})
+}
+
+// SetFieldSettings writes global field settings in one transaction, so a
+// switch that covers several fields never saves some of them. An enabled
+// field's row is deleted (enabled is the default) and a disabled one is
+// upserted.
+func (s *Service) SetFieldSettings(ctx context.Context, scope, pluginID string, fields map[string]bool) error {
+	return s.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		for field, enabled := range fields {
+			if enabled {
+				_, err := tx.NewDelete().Model((*models.PluginFieldSetting)(nil)).
+					Where("scope = ?", scope).
+					Where("plugin_id = ?", pluginID).
+					Where("field = ?", field).
+					Exec(ctx)
+				if err != nil {
+					return errors.WithStack(err)
+				}
+				continue
+			}
+			setting := &models.PluginFieldSetting{
+				Scope:    scope,
+				PluginID: pluginID,
+				Field:    field,
+				Enabled:  false,
+			}
+			_, err := tx.NewInsert().Model(setting).
+				On("CONFLICT (scope, plugin_id, field) DO UPDATE").
+				Set("enabled = EXCLUDED.enabled").
+				Exec(ctx)
+			if err != nil {
+				return errors.WithStack(err)
+			}
 		}
 		return nil
-	}
-
-	// Upsert disabled setting
-	setting := &models.PluginFieldSetting{
-		Scope:    scope,
-		PluginID: pluginID,
-		Field:    field,
-		Enabled:  false,
-	}
-	_, err := s.db.NewInsert().Model(setting).
-		On("CONFLICT (scope, plugin_id, field) DO UPDATE").
-		Set("enabled = EXCLUDED.enabled").
-		Exec(ctx)
-	if err != nil {
-		return errors.WithStack(err)
-	}
-	return nil
+	})
 }
 
 // GetLibraryFieldSettings returns per-library field overrides for a plugin.
@@ -507,25 +514,36 @@ func (s *Service) GetLibraryFieldSettings(ctx context.Context, libraryID int, sc
 	return result, nil
 }
 
-// SetLibraryFieldSetting upserts a per-library field override.
-// Both enabled and disabled overrides are stored to allow library-specific overrides
-// in either direction.
+// SetLibraryFieldSetting writes a single per-library field override
+// (SetLibraryFieldSettings).
 func (s *Service) SetLibraryFieldSetting(ctx context.Context, libraryID int, scope, pluginID, field string, enabled bool) error {
-	setting := &models.LibraryPluginFieldSetting{
-		LibraryID: libraryID,
-		Scope:     scope,
-		PluginID:  pluginID,
-		Field:     field,
-		Enabled:   enabled,
-	}
-	_, err := s.db.NewInsert().Model(setting).
-		On("CONFLICT (library_id, scope, plugin_id, field) DO UPDATE").
-		Set("enabled = EXCLUDED.enabled").
-		Exec(ctx)
-	if err != nil {
-		return errors.WithStack(err)
-	}
-	return nil
+	return s.SetLibraryFieldSettings(ctx, libraryID, scope, pluginID, map[string]bool{field: enabled})
+}
+
+// SetLibraryFieldSettings upserts per-library field overrides in one
+// transaction, so a switch that covers several fields never saves some of
+// them. Both enabled and disabled overrides are stored to allow
+// library-specific overrides in either direction.
+func (s *Service) SetLibraryFieldSettings(ctx context.Context, libraryID int, scope, pluginID string, fields map[string]bool) error {
+	return s.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		for field, enabled := range fields {
+			setting := &models.LibraryPluginFieldSetting{
+				LibraryID: libraryID,
+				Scope:     scope,
+				PluginID:  pluginID,
+				Field:     field,
+				Enabled:   enabled,
+			}
+			_, err := tx.NewInsert().Model(setting).
+				On("CONFLICT (library_id, scope, plugin_id, field) DO UPDATE").
+				Set("enabled = EXCLUDED.enabled").
+				Exec(ctx)
+			if err != nil {
+				return errors.WithStack(err)
+			}
+		}
+		return nil
+	})
 }
 
 // ResetLibraryFieldSettings removes all per-library field overrides for a plugin.

@@ -81,10 +81,8 @@ func (h *handler) setFieldSettings(c echo.Context) error {
 		return err
 	}
 
-	for field, enabled := range fields {
-		if err := h.service.SetFieldSetting(ctx, scope, id, field, enabled); err != nil {
-			return errors.WithStack(err)
-		}
+	if err := h.service.SetFieldSettings(ctx, scope, id, fields); err != nil {
+		return errors.WithStack(err)
 	}
 
 	return c.NoContent(http.StatusNoContent)
@@ -138,10 +136,8 @@ func (h *handler) setLibraryFieldSettings(c echo.Context) error {
 		return err
 	}
 
-	for field, enabled := range fields {
-		if err := h.service.SetLibraryFieldSetting(ctx, libraryID, scope, pluginID, field, enabled); err != nil {
-			return errors.WithStack(err)
-		}
+	if err := h.service.SetLibraryFieldSettings(ctx, libraryID, scope, pluginID, fields); err != nil {
+		return errors.WithStack(err)
 	}
 
 	return c.NoContent(http.StatusNoContent)
