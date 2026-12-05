@@ -103,7 +103,7 @@ data class OpenNote(
 data class ReaderPull(val direction: TurnDirection, val progress: Double, val chapter: String?)
 
 /** Pages left in the chapter, null before the contents know where it ends, and in the book. */
-data class PagesLeftCount(val chapter: Int?, val book: Int)
+data class PagesLeftCount(val chapter: Int?, val book: Int?)
 
 /**
  * One open Reflowable File: the pages, where the reader is, and what's
@@ -250,18 +250,20 @@ class ReaderModel(
     /** The table of contents' entry for the chapter the reader is in. */
     val currentEntry: ContentsEntry? get() = start(pageStart ?: fraction)?.let { contents[starts[it].second] }
 
-    /** Pages left in the chapter and in the book, or null scrolled. */
+    /** Pages left in the chapter and in the book, or null scrolled. The book's are null before a section has measured how long its pages are. */
     val pagesLeft: PagesLeftCount?
         get() {
             val place = pageSection ?: return null
             val section = PagesLeft.Section(place.from, place.to, place.page, place.pages)
-            val rate = PagesLeft.pagesPerShare(seenSections.values.toList())
+            // A fixed-layout book's one-page sections measure it; a reflowable one's don't.
+            val reflowable = source?.fixedLayout != true
+            val rate = PagesLeft.pagesPerShare(seenSections.values.toList(), reflowable)
             // Where the page knows the next chapter's page, it counts to it
             // exactly: a chapter's share of the text misplaces its end among
             // pages that are photos.
             val chapter = nextChapter?.let { PagesLeft.countToChapter(section, it.page, it.atTop) }
-                ?: chapterEnd?.let { PagesLeft.count(section, it, rate) }
-            return PagesLeftCount(chapter, PagesLeft.count(section, 1.0, rate))
+                ?: chapterEnd?.let { PagesLeft.count(section, it, rate, reflowable) }
+            return PagesLeftCount(chapter, PagesLeft.count(section, 1.0, rate, reflowable))
         }
 
     private fun noteSection(location: PageLocation) {
@@ -277,14 +279,16 @@ class ReaderModel(
     fun pagesLeftLabel(inBook: Boolean): String? {
         val left = pagesLeft ?: return null
         val resources = context.resources
-        if (inBook || left.chapter == null) {
-            return if (left.book == 0) {
+        // Each stands in for the other while it isn't known.
+        val book = left.book
+        if (book != null && (inBook || left.chapter == null)) {
+            return if (book == 0) {
                 resources.getString(R.string.last_page_in_book)
             } else {
-                resources.getQuantityString(R.plurals.pages_left_in_book, left.book, left.book)
+                resources.getQuantityString(R.plurals.pages_left_in_book, book, book)
             }
         }
-        val chapter = left.chapter
+        val chapter = left.chapter ?: return null
         return if (chapter == 0) resources.getString(R.string.last_page_in_chapter) else resources.getQuantityString(R.plurals.pages_left_in_chapter, chapter, chapter)
     }
 

@@ -73,6 +73,25 @@ class PagesLeftTest {
         assertEquals(9, PagesLeft.count(spread, to = 1.0))
     }
 
+    /**
+     * A reflowable section of one page, as a blank title page, may hold a
+     * line or a page of text, so it measures nothing past it: until a longer
+     * section has, the book's pages are unknown rather than a guess.
+     */
+    @Test
+    fun aOnePageReflowableSectionMeasuresNothing() {
+        val blank = PagesLeft.Section(from = 0.0, to = 0.0045, page = 1, pages = 1)
+        assertNull(PagesLeft.count(blank, to = 1.0, reflowable = true))
+        assertEquals(0, PagesLeft.count(blank, to = 0.0045, reflowable = true))
+        assertEquals(42, PagesLeft.count(blank, to = 0.85, pagesPerShare = 50.0, reflowable = true))
+        val rate = PagesLeft.pagesPerShare(
+            listOf(PagesLeft.Seen(pages = 1, share = 0.0045), PagesLeft.Seen(pages = 30, share = 0.03)),
+            reflowable = true,
+        )
+        assertEquals(1000.0, assertNotNull(rate), 0.001)
+        assertNull(PagesLeft.pagesPerShare(listOf(PagesLeft.Seen(pages = 1, share = 0.0045)), reflowable = true))
+    }
+
     @Test
     fun nothingIsLeftPastTheEnd() {
         assertEquals(0, PagesLeft.count(place, to = 0.1))

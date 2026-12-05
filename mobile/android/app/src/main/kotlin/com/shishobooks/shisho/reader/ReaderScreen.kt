@@ -222,7 +222,14 @@ fun ReaderScreen(model: ReaderModel, close: () -> Unit) {
             // Only once the page shows, so it never reads 0% while the book opens.
             if (reading) {
                 AnimatedVisibility(showingSearchBar, enter = fadeIn(tween(180)), exit = fadeOut(tween(180))) {
-                    ReaderSearchBar(model.search, searchState, Modifier.padding(bottom = if (model.chromeVisible) 8.dp else 0.dp)) { sheet = ReaderSheet.Search }
+                    // Over the bottom bar, or in the readout's place clear of
+                    // the system's bar and gesture handle, as iOS's safe area keeps it.
+                    val clear = if (model.chromeVisible) {
+                        Modifier.padding(bottom = 8.dp)
+                    } else {
+                        Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+                    }
+                    ReaderSearchBar(model.search, searchState, clear) { sheet = ReaderSheet.Search }
                 }
                 AnimatedVisibility(model.chromeVisible, enter = slideInVertically(tween(180)) { it } + fadeIn(tween(180)), exit = slideOutVertically(tween(180)) { it } + fadeOut(tween(180))) {
                     ReaderBottomBar(model)

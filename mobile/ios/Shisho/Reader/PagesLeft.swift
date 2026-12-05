@@ -16,8 +16,9 @@ enum PagesLeft {
 
     /// Pages after the one showing, up to the one end falls on. Past the
     /// section, pagesPerShare is the rate measured over the sections seen,
-    /// or this section's own when there's none.
-    static func count(in section: Section, to end: Double, pagesPerShare: Double? = nil) -> Int {
+    /// or this section's own when there's none. Nil when that can't be told
+    /// yet: a reflowable section of one page (see `measures`) and no rate.
+    static func count(in section: Section, to end: Double, pagesPerShare: Double? = nil, reflowable: Bool = false) -> Int? {
         let pages = max(1, section.pages)
         let page = min(max(1, section.page), pages)
         let perPage = (section.to - section.from) / Double(pages)
@@ -25,8 +26,12 @@ enum PagesLeft {
         let leftHere = pages - page
         // Within a hair of the section's end is its end.
         if end >= section.to - perPage / 2 {
-            let rate = pagesPerShare ?? 1 / perPage
-            return leftHere + max(0, Int(((end - section.to) * rate).rounded()))
+            let past = end - section.to
+            if past <= 0 { return leftHere }
+            guard let rate = pagesPerShare ?? (measures(pages: section.pages, reflowable: reflowable) ? 1 / perPage : nil) else {
+                return nil
+            }
+            return leftHere + max(0, Int((past * rate).rounded()))
         }
         let pageStart = section.from + Double(page - 1) * perPage
         let endPage = Int(((end - pageStart) / perPage).rounded(.up))
@@ -40,11 +45,20 @@ enum PagesLeft {
         max(0, next - section.page - (atTop ? 1 : 0))
     }
 
-    /// Pages per share of the book over the sections seen, each weighed by
-    /// its share, so a short title page barely moves it.
-    static func pagesPerShare(_ sections: [(pages: Int, share: Double)]) -> Double? {
-        let share = sections.reduce(0) { $0 + $1.share }
+    /// Pages per share of the book over the sections seen that `measures`
+    /// it, each weighed by its share.
+    static func pagesPerShare(_ sections: [(pages: Int, share: Double)], reflowable: Bool = false) -> Double? {
+        let measuring = sections.filter { measures(pages: $0.pages, reflowable: reflowable) }
+        let share = measuring.reduce(0) { $0 + $1.share }
         guard share > 0 else { return nil }
-        return Double(sections.reduce(0) { $0 + $1.pages }) / share
+        return Double(measuring.reduce(0) { $0 + $1.pages }) / share
+    }
+
+    /// Whether a section's pages measure the book's. A reflowable section
+    /// of one page may hold a line of text or a full page, as a blank title
+    /// page shows, so it doesn't; a fixed-layout book's sections are each a
+    /// page.
+    static func measures(pages: Int, reflowable: Bool) -> Bool {
+        !reflowable || pages > 1
     }
 }

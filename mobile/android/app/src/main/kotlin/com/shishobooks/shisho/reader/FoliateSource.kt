@@ -218,7 +218,8 @@ class FoliateSource(
     private val bookSize = book.size()
 
     /** A fixed-layout book, which is paged whatever the layout setting, as foliate lays it out. */
-    private var fixedLayout = false
+    var fixedLayout = false
+        private set
     private val paginated: Boolean get() = settings.layout == ReaderSettings.Layout.Paginated || fixedLayout
 
     init {

@@ -30,6 +30,19 @@ final class PagesLeftTests: XCTestCase {
         XCTAssertEqual(PagesLeft.count(in: place, to: 1), 77)
     }
 
+    /// A reflowable section of one page, as a blank title page, may hold a
+    /// line or a page of text, so it measures nothing past it: until a
+    /// longer section has, the book's pages are unknown rather than a guess.
+    func testAOnePageReflowableSectionMeasuresNothing() {
+        let blank = PagesLeft.Section(from: 0, to: 0.0045, page: 1, pages: 1)
+        XCTAssertNil(PagesLeft.count(in: blank, to: 1, reflowable: true))
+        XCTAssertEqual(PagesLeft.count(in: blank, to: 0.0045, reflowable: true), 0)
+        XCTAssertEqual(PagesLeft.count(in: blank, to: 0.85, pagesPerShare: 50, reflowable: true), 42)
+        let rate = PagesLeft.pagesPerShare([(pages: 1, share: 0.0045), (pages: 30, share: 0.03)], reflowable: true)
+        XCTAssertEqual(try XCTUnwrap(rate), 1000, accuracy: 0.001)
+        XCTAssertNil(PagesLeft.pagesPerShare([(pages: 1, share: 0.0045)], reflowable: true))
+    }
+
     /// Past the section, a rate measured over more of the book stands in
     /// for this section's, which a short section skews.
     func testAMeasuredRateEstimatesPastTheSection() {

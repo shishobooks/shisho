@@ -1525,7 +1525,15 @@ const localFile = (url, size) => {
     if (response.status !== 206) {
       throw new Error(`reading the book failed: ${response.status}`);
     }
-    return new Uint8Array(await response.arrayBuffer());
+    // A part cut short would parse as the wrong bytes, far from the cause.
+    const data = new Uint8Array(await response.arrayBuffer());
+    const expected = Math.min(length, size - offset);
+    if (data.length !== expected) {
+      throw new Error(
+        `reading the book failed: ${data.length} of ${expected} bytes`,
+      );
+    }
+    return data;
   };
   const blocks = new Map();
   const block = (start) => {

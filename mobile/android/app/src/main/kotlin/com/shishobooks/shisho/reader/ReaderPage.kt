@@ -14,6 +14,7 @@ import android.webkit.WebViewClient
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.shishobooks.shisho.BuildConfig
+import com.shishobooks.shisho.core.BookStream
 import com.shishobooks.shisho.core.ByteRange
 import com.shishobooks.shisho.core.ImportedFontStore
 import com.shishobooks.shisho.core.PageLocation
@@ -21,8 +22,6 @@ import com.shishobooks.shisho.core.ReaderLinks
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.IOException
-import java.io.InputStream
-import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import kotlin.coroutines.resume
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -84,28 +83,8 @@ class ReaderAssets(private val context: Context, private val fonts: ImportedFont
         val range = ByteRange.parse(header, size) ?: return WebResourceResponse(
             "application/octet-stream", null, 416, "Range Not Satisfiable", mapOf("Content-Range" to "bytes */$size"), ByteArrayInputStream(ByteArray(0)),
         )
-        val length = range.length
-        // Reads at a position, which several requests share safely.
-        val stream = object : InputStream() {
-            private var position = range.start
-            private var left = length
-
-            override fun read(): Int {
-                val one = ByteArray(1)
-                return if (read(one, 0, 1) < 0) -1 else one[0].toInt() and 0xFF
-            }
-
-            override fun read(buffer: ByteArray, offset: Int, count: Int): Int {
-                if (left <= 0) return -1
-                val read = channel.read(ByteBuffer.wrap(buffer, offset, minOf(count.toLong(), left).toInt()), position)
-                if (read < 0) return -1
-                position += read
-                left -= read
-                return read
-            }
-        }
-        val headers = headers(length) + ("Content-Range" to range.contentRange(size))
-        return WebResourceResponse("application/octet-stream", null, 206, "Partial Content", headers, stream)
+        val headers = headers(range.length) + ("Content-Range" to range.contentRange(size))
+        return WebResourceResponse("application/octet-stream", null, 206, "Partial Content", headers, BookStream(channel, range))
     }
 
     private fun headers(length: Long) = mapOf("Content-Length" to length.toString())

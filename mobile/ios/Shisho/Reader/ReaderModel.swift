@@ -159,17 +159,21 @@ final class ReaderModel: FoliateSourceDelegate, ReaderSearchEngine, Identifiable
     }
 
     /// Pages left in the chapter and in the book, or nil scrolled. The
-    /// chapter's are nil before the contents know where it ends.
-    var pagesLeft: (chapter: Int?, book: Int)? {
+    /// chapter's are nil before the contents know where it ends, and the
+    /// book's before a section has measured how long its pages are.
+    var pagesLeft: (chapter: Int?, book: Int?)? {
         guard let place = pageSection else { return nil }
         let section = PagesLeft.Section(from: place.from, to: place.to, page: place.page, pages: place.pages)
-        let rate = PagesLeft.pagesPerShare(Array(seenSections.values))
+        // A fixed-layout book's one-page sections measure it; a reflowable
+        // one's don't.
+        let reflowable = source?.fixedLayout != true
+        let rate = PagesLeft.pagesPerShare(Array(seenSections.values), reflowable: reflowable)
         // Where the page knows the next chapter's page, it counts to it
         // exactly: a chapter's share of the text misplaces its end among
         // pages that are photos.
         let chapter = nextChapter.map { PagesLeft.count(in: section, toChapterOn: $0.page, atTop: $0.atTop) }
-            ?? chapterEnd.map { PagesLeft.count(in: section, to: $0, pagesPerShare: rate) }
-        return (chapter, PagesLeft.count(in: section, to: 1, pagesPerShare: rate))
+            ?? chapterEnd.flatMap { PagesLeft.count(in: section, to: $0, pagesPerShare: rate, reflowable: reflowable) }
+        return (chapter, PagesLeft.count(in: section, to: 1, pagesPerShare: rate, reflowable: reflowable))
     }
 
     private func noteSection(_ location: PageLocation) {
@@ -190,12 +194,13 @@ final class ReaderModel: FoliateSourceDelegate, ReaderSearchEngine, Identifiable
     /// chapter, or when they can't, the book's count stands in.
     func pagesLeftLabel(inBook: Bool) -> AttributedString? {
         guard let left = pagesLeft else { return nil }
-        if inBook {
-            return left.book == 0
+        // Each stands in for the other while it isn't known.
+        if let book = left.book, inBook || left.chapter == nil {
+            return book == 0
                 ? AttributedString(localized: "Last page in book")
-                : AttributedString(localized: "^[\(left.book) page](inflect: true) left in book")
+                : AttributedString(localized: "^[\(book) page](inflect: true) left in book")
         }
-        guard let chapter = left.chapter else { return pagesLeftLabel(inBook: true) }
+        guard let chapter = left.chapter else { return nil }
         return chapter == 0
             ? AttributedString(localized: "Last page in chapter")
             : AttributedString(localized: "^[\(chapter) page](inflect: true) left in chapter")

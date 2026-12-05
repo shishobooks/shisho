@@ -185,7 +185,7 @@ final class FoliateSource: PagerSource {
 
     /// A fixed-layout book, which is paged whatever the layout setting, as
     /// foliate lays it out.
-    private var fixedLayout = false
+    private(set) var fixedLayout = false
     private var paginated: Bool { settings.layout == .paginated || fixedLayout }
 
     // MARK: - Opening
