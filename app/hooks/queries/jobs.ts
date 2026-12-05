@@ -128,6 +128,9 @@ interface CreateJobMutationVariables {
   payload: CreateJobPayload;
 }
 
+const isLibraryRefusal = (error: ShishoAPIError) =>
+  isNotFoundError(error) || error.status === 403;
+
 export const useCreateJob = () => {
   const queryClient = useQueryClient();
 
@@ -140,9 +143,11 @@ export const useCreateJob = () => {
       queryClient.invalidateQueries({ queryKey: [QueryKey.LatestScanJob] });
     },
     onError: (error, { payload }) => {
-      // A job for a library the server doesn't have is a 404: the page's
-      // libraries are out of date, so refetch them to show it's gone.
-      if (payload.library_id !== undefined && isNotFoundError(error)) {
+      // A job for a library the server doesn't have is a 404, or a 403 when
+      // deleting the library also removed the user's access to it, since the
+      // server checks access first. Either way the page's libraries are out
+      // of date, so refetch them to show it's gone.
+      if (payload.library_id !== undefined && isLibraryRefusal(error)) {
         queryClient.invalidateQueries({
           queryKey: [LibrariesQueryKey.UserLibraries],
         });

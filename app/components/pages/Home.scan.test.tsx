@@ -64,8 +64,12 @@ interface ServerState {
   libraries?: { id: number; name: string }[];
   /** Fail the request for the user's libraries. */
   librariesFail?: boolean;
-  /** Refuse a new job because its library is gone, and drop the library. */
-  libraryGoneOnJob?: boolean;
+  /**
+   * Drop the library and refuse a new job for it: with a 404 when the server
+   * no longer has it, or with a 403 when deleting it also removed the user's
+   * access to it, which the server checks first.
+   */
+  libraryGoneOnJob?: "not_found" | "forbidden";
 }
 
 const LIBRARY = { id: 1, name: "Books" };
@@ -86,9 +90,17 @@ const renderLibraryPage = (
     .spyOn(API, "request")
     .mockImplementation(async (method, path) => {
       if (method === "POST" && path === "/jobs") {
-        if (server.libraryGoneOnJob) {
+        if (server.libraryGoneOnJob === "not_found") {
           server.libraries = [];
           throw new ShishoAPIError("Library not found.", "not_found", 404);
+        }
+        if (server.libraryGoneOnJob === "forbidden") {
+          server.libraries = [];
+          throw new ShishoAPIError(
+            "You don't have access to this library",
+            "forbidden",
+            403,
+          );
         }
         return { id: 10, status: "pending", type: "scan", data: {} };
       }
@@ -614,27 +626,33 @@ describe("Library page for a library it can't show", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("says the library doesn't exist once a scan is refused for that", async () => {
-    renderLibraryPage({
-      books: [book(1, "Dune")],
-      job: null,
-      libraryGoneOnJob: true,
-    });
-    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-    await flush();
+  it.each([
+    ["not_found", "it doesn't exist"],
+    ["forbidden", "the user has no access to it"],
+  ] as const)(
+    "says the library doesn't exist once a scan is refused (%s) because %s",
+    async (refusal) => {
+      renderLibraryPage({
+        books: [book(1, "Dune")],
+        job: null,
+        libraryGoneOnJob: refusal,
+      });
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      await flush();
 
-    await user.click(screen.getByRole("button", { name: "Library actions" }));
-    await user.click(
-      await screen.findByRole("menuitem", { name: "Scan for new metadata" }),
-    );
-    const dialog = await screen.findByRole("dialog");
-    await user.click(
-      within(dialog).getByRole("button", { name: "Start scan" }),
-    );
-    await flush();
+      await user.click(screen.getByRole("button", { name: "Library actions" }));
+      await user.click(
+        await screen.findByRole("menuitem", { name: "Scan for new metadata" }),
+      );
+      const dialog = await screen.findByRole("dialog");
+      await user.click(
+        within(dialog).getByRole("button", { name: "Start scan" }),
+      );
+      await flush();
 
-    expect(
-      screen.getByRole("heading", { name: "Library Not Found" }),
-    ).toBeInTheDocument();
-  });
+      expect(
+        screen.getByRole("heading", { name: "Library Not Found" }),
+      ).toBeInTheDocument();
+    },
+  );
 });
