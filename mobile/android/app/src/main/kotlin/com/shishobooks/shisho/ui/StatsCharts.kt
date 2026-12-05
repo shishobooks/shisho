@@ -304,8 +304,11 @@ private fun BarChart(
                     fun pick(x: Float) {
                         val index = StatsLayout.periodAt(x - plotStart, size.width - plotStart, periods.size)
                         if (index != selected) {
+                            // A firm buzz as the hold takes, then a tick at each
+                            // period, which every phone plays: many leave out
+                            // Android 14's segment ticks.
+                            haptics.performHapticFeedback(if (selected == null) HapticFeedbackType.LongPress else HapticFeedbackType.TextHandleMove)
                             selected = index
-                            haptics.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
                         }
                     }
                     pick(down.position.x)

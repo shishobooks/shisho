@@ -195,7 +195,7 @@ internal fun Heatmap(shown: StatsHeatmapResponse, heatmapYear: Int?, selectedDay
                                             // On a blank square, or past the grid, the last day stays.
                                             val day = CalendarLayout.heatmapDay(point.x, point.y, weeks, stepPx)
                                             if (day != null && day != held) {
-                                                haptics.performHapticFeedback(if (held == null) HapticFeedbackType.LongPress else HapticFeedbackType.SegmentFrequentTick)
+                                                haptics.performHapticFeedback(if (held == null) HapticFeedbackType.LongPress else HapticFeedbackType.TextHandleMove)
                                                 held = day
                                             }
                                         }
