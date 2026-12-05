@@ -53,6 +53,11 @@ const renderHome = (
   );
 };
 
+// What the user's libraries and a library's languages answer: library 1
+// exists, with no languages.
+const listFor = (path: string) =>
+  path === "/user/libraries" ? [{ id: 1, name: "Books" }] : [];
+
 const requestedPaths = (request: ReturnType<typeof vi.spyOn>) =>
   request.mock.calls.map((call: unknown[]) => call[1]);
 
@@ -70,7 +75,9 @@ describe("Home permission gating", () => {
     setAuth({ permissions: ["shares:write"] });
     const request = vi
       .spyOn(API, "request")
-      .mockResolvedValue({ items: [], total: 0 });
+      .mockImplementation(async (_method, path) =>
+        path === "/user/libraries" ? listFor(path) : { items: [], total: 0 },
+      );
 
     renderHome();
     await flush();
@@ -87,7 +94,7 @@ describe("Home permission gating", () => {
       .spyOn(API, "request")
       .mockImplementation(async (_method, path) =>
         path === "/user/libraries" || path.endsWith("/languages")
-          ? []
+          ? listFor(path)
           : { items: [], total: 0 },
       );
 
@@ -109,7 +116,8 @@ describe("Home save-as-default failures", () => {
       }
       if (path === "/settings/user") return { gallery_size: "m" };
       if (path === "/settings/libraries/1") return { sort_spec: null };
-      if (path === "/user/libraries" || path.endsWith("/languages")) return [];
+      if (path === "/user/libraries" || path.endsWith("/languages"))
+        return listFor(path);
       return { items: [], total: 0 };
     });
   });
@@ -159,7 +167,7 @@ describe("Home search failure", () => {
         if (path === "/settings/user") return { gallery_size: "m" };
         if (path === "/settings/libraries/1") return { sort_spec: null };
         if (path === "/user/libraries" || path.endsWith("/languages"))
-          return [];
+          return listFor(path);
         if (path === "/books" && (query as { search?: string })?.search) {
           throw new ShishoAPIError(
             "Internal Server Error",
@@ -198,7 +206,8 @@ describe("Home background refetch", () => {
     vi.spyOn(API, "request").mockImplementation(async (_method, path) => {
       if (path === "/settings/user") return { gallery_size: "m" };
       if (path === "/settings/libraries/1") return { sort_spec: null };
-      if (path === "/user/libraries" || path.endsWith("/languages")) return [];
+      if (path === "/user/libraries" || path.endsWith("/languages"))
+        return listFor(path);
       if (path === "/books" && ++booksRequests > 1) {
         return new Promise(() => {});
       }
@@ -230,7 +239,7 @@ describe("Home background refetch", () => {
         if (path === "/settings/user") return { gallery_size: "m" };
         if (path === "/settings/libraries/1") return { sort_spec: null };
         if (path === "/user/libraries" || path.endsWith("/languages"))
-          return [];
+          return listFor(path);
         if (path === "/books" && (query as { offset?: number })?.offset) {
           return new Promise(() => {});
         }
@@ -273,7 +282,7 @@ describe("Currently Reading page", () => {
           return { sort_spec: "title:asc" };
         }
         if (path === "/user/libraries" || path.endsWith("/languages")) {
-          return [];
+          return listFor(path);
         }
         if (path === "/books") return { items: [book], total: 1 };
         return { items: [], total: 0 };
@@ -325,7 +334,7 @@ describe("Currently Reading page", () => {
     setAuth({ permissions: ["books:read"] });
     vi.spyOn(API, "request").mockImplementation(async (_method, path) => {
       if (path === "/user/libraries" || path.endsWith("/languages")) {
-        return [];
+        return listFor(path);
       }
       if (path === "/books") return { items: [book], total: 1 };
       return { items: [], total: 0 };
@@ -388,7 +397,7 @@ describe("Currently Reading page", () => {
     setAuth({ permissions: ["books:read"] });
     vi.spyOn(API, "request").mockImplementation(async (_method, path) =>
       path === "/user/libraries" || path.endsWith("/languages")
-        ? []
+        ? listFor(path)
         : { items: [], total: 0 },
     );
     render(
@@ -423,7 +432,8 @@ describe("Home active filter chips", () => {
     vi.spyOn(API, "request").mockImplementation(async (_method, path) => {
       if (path === "/tags/99") return { id: 99, name: "Obscure Tag" };
       if (path === "/genres/77") return { id: 77, name: "Obscure Genre" };
-      if (path === "/user/libraries" || path.endsWith("/languages")) return [];
+      if (path === "/user/libraries" || path.endsWith("/languages"))
+        return listFor(path);
       return { items: [], total: 0 };
     });
 
@@ -439,7 +449,8 @@ describe("Home active filter chips", () => {
       if (path === "/tags/99" || path === "/genres/77") {
         throw new ShishoAPIError("Not found", "not_found", 404);
       }
-      if (path === "/user/libraries" || path.endsWith("/languages")) return [];
+      if (path === "/user/libraries" || path.endsWith("/languages"))
+        return listFor(path);
       return { items: [], total: 0 };
     });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
@@ -464,7 +475,8 @@ describe("Home active filter chips", () => {
       if (path === "/tags") {
         return { items: [{ id: 99, name: "Merged Away" }], total: 1 };
       }
-      if (path === "/user/libraries" || path.endsWith("/languages")) return [];
+      if (path === "/user/libraries" || path.endsWith("/languages"))
+        return listFor(path);
       return { items: [], total: 0 };
     });
 
@@ -480,7 +492,8 @@ describe("Home active filter chips", () => {
       if (path === "/tags/99") {
         throw new ShishoAPIError("Bad request", "bad_request", 400);
       }
-      if (path === "/user/libraries" || path.endsWith("/languages")) return [];
+      if (path === "/user/libraries" || path.endsWith("/languages"))
+        return listFor(path);
       return { items: [], total: 0 };
     });
 
@@ -496,7 +509,7 @@ describe("Home active filter chips", () => {
       .spyOn(API, "request")
       .mockImplementation(async (_method, path) =>
         path === "/user/libraries" || path.endsWith("/languages")
-          ? []
+          ? listFor(path)
           : { items: [], total: 0 },
       );
 
@@ -522,7 +535,7 @@ describe("Home filter chips", () => {
   it("lists file type chips in the picker's order, and keeps a type it doesn't offer", async () => {
     vi.spyOn(API, "request").mockImplementation(async (_method, path) =>
       path === "/user/libraries" || path.endsWith("/languages")
-        ? []
+        ? listFor(path)
         : { items: [], total: 0 },
     );
     renderHome("/libraries/1?file_types=cbz,zzz,epub");

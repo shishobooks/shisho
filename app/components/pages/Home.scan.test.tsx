@@ -13,7 +13,7 @@ import {
   vi,
 } from "vitest";
 
-import { API } from "@/libraries/api";
+import { API, ShishoAPIError } from "@/libraries/api";
 import { setAuth } from "@/testing/auth";
 import {
   flush,
@@ -62,6 +62,10 @@ interface ServerState {
   } | null;
   /** The libraries the user can open; library 1 when unset. */
   libraries?: { id: number; name: string }[];
+  /** Fail the request for the user's libraries. */
+  librariesFail?: boolean;
+  /** Refuse a new job because its library is gone, and drop the library. */
+  libraryGoneOnJob?: boolean;
 }
 
 const LIBRARY = { id: 1, name: "Books" };
@@ -82,11 +86,24 @@ const renderLibraryPage = (
     .spyOn(API, "request")
     .mockImplementation(async (method, path) => {
       if (method === "POST" && path === "/jobs") {
+        if (server.libraryGoneOnJob) {
+          server.libraries = [];
+          throw new ShishoAPIError("Library not found.", "not_found", 404);
+        }
         return { id: 10, status: "pending", type: "scan", data: {} };
       }
       if (path === "/settings/user") return { gallery_size: "m" };
       if (path === "/settings/libraries/1") return { sort_spec: null };
-      if (path === "/user/libraries") return server.libraries ?? [LIBRARY];
+      if (path === "/user/libraries") {
+        if (server.librariesFail) {
+          throw new ShishoAPIError(
+            "Internal Server Error",
+            "internal_server_error",
+            500,
+          );
+        }
+        return server.libraries ?? [LIBRARY];
+      }
       if (path.endsWith("/languages")) return [];
       if (path === "/libraries/1") return LIBRARY;
       if (path === "/jobs") {
@@ -556,5 +573,68 @@ describe("Library page Scan for new metadata action", () => {
     expect(
       screen.queryByRole("button", { name: "Library actions" }),
     ).not.toBeInTheDocument();
+  });
+});
+
+describe("Library page for a library it can't show", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    MockEventSource.instances = [];
+    vi.stubGlobal("EventSource", MockEventSource);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("says the library doesn't exist, and loads none of its books", async () => {
+    const request = renderLibraryPage({
+      books: [book(1, "Dune")],
+      job: null,
+      libraries: [{ id: 7, name: "Comics" }],
+    });
+    await flush();
+
+    expect(
+      screen.getByRole("heading", { name: "Library Not Found" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Dune")).not.toBeInTheDocument();
+    expect(request.mock.calls.map((call) => call[1])).not.toContain("/books");
+  });
+
+  it("reports a failure to load the libraries rather than a missing one", async () => {
+    renderLibraryPage({ books: [], job: null, librariesFail: true });
+    await flush();
+
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      /^Failed to load library/,
+    );
+    expect(
+      screen.queryByRole("heading", { name: "Library Not Found" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("says the library doesn't exist once a scan is refused for that", async () => {
+    renderLibraryPage({
+      books: [book(1, "Dune")],
+      job: null,
+      libraryGoneOnJob: true,
+    });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await flush();
+
+    await user.click(screen.getByRole("button", { name: "Library actions" }));
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Scan for new metadata" }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    await user.click(
+      within(dialog).getByRole("button", { name: "Start scan" }),
+    );
+    await flush();
+
+    expect(
+      screen.getByRole("heading", { name: "Library Not Found" }),
+    ).toBeInTheDocument();
   });
 });

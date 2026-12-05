@@ -131,3 +131,51 @@ describe("a library the server doesn't have", () => {
     }
   });
 });
+
+describe("a library list that fails to load", () => {
+  it("offers no resync until the library is known to exist", async () => {
+    vi.stubGlobal("__APP_VERSION__", "test");
+    const fetch = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async (input) =>
+        String(input) === "/api/user/libraries"
+          ? Response.json(
+              {
+                error: {
+                  code: "internal_server_error",
+                  message: "Internal Server Error",
+                },
+              },
+              { status: 500 },
+            )
+          : Response.json({ items: [], total: 0 }),
+      );
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const view = render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <ResyncButton libraryId={42} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    try {
+      await waitFor(() =>
+        expect(fetch).toHaveBeenCalledWith(
+          "/api/user/libraries",
+          expect.anything(),
+        ),
+      );
+      await waitFor(() =>
+        expect(client.getQueryState(["UserLibraries"])?.status).toBe("error"),
+      );
+      expect(
+        screen.queryByRole("button", { name: "Resync library" }),
+      ).not.toBeInTheDocument();
+    } finally {
+      view.unmount();
+      client.clear();
+    }
+  });
+});

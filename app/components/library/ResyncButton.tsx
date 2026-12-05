@@ -65,7 +65,9 @@ export function ResyncButton({ libraryId }: ResyncButtonProps) {
     return "Resync library";
   };
 
-  if (libraryQuery.isSuccess && !libraryQuery.data) {
+  // Offer a resync only for a library the user's libraries confirm, not
+  // while that list fails to load.
+  if (!libraryQuery.data && !libraryQuery.isLoading) {
     return null;
   }
 

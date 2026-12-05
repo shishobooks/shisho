@@ -5,7 +5,7 @@ import {
   type UseQueryOptions,
 } from "@tanstack/react-query";
 
-import { API, ShishoAPIError } from "@/libraries/api";
+import { API, isNotFoundError, ShishoAPIError } from "@/libraries/api";
 import type {
   CreateJobPayload,
   Job,
@@ -14,6 +14,7 @@ import type {
   ListJobsResponse,
 } from "@/types";
 
+import { QueryKey as LibrariesQueryKey } from "./libraries";
 import { useRequires } from "./permissions";
 
 export enum QueryKey {
@@ -137,6 +138,18 @@ export const useCreateJob = () => {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: [QueryKey.ListJobs] });
       queryClient.invalidateQueries({ queryKey: [QueryKey.LatestScanJob] });
+    },
+    onError: (error, { payload }) => {
+      // A job for a library the server doesn't have is a 404: the page's
+      // libraries are out of date, so refetch them to show it's gone.
+      if (payload.library_id !== undefined && isNotFoundError(error)) {
+        queryClient.invalidateQueries({
+          queryKey: [LibrariesQueryKey.UserLibraries],
+        });
+        queryClient.invalidateQueries({
+          queryKey: [LibrariesQueryKey.ListLibraries],
+        });
+      }
     },
   });
 };
