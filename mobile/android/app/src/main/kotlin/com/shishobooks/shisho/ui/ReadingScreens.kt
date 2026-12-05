@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -159,8 +160,13 @@ private fun ToReadRow(book: BookSummary, place: Int, order: DragOrder<*>, remove
                     BookRow(book, place)
                 }
                 // Drags the row; TalkBack moves it with the row's actions.
-                Box(Modifier.dragHandle(order, book.id).clearAndSetSemantics {}.size(48.dp), Alignment.Center) {
-                    Icon(Lucide.GripVertical, 18.dp, tint = Theme.mutedForeground)
+                // A lone Book has nowhere to go, so it has none, as on iOS.
+                if (order.rows.size > 1) {
+                    Box(Modifier.dragHandle(order, book.id).clearAndSetSemantics {}.size(48.dp), Alignment.Center) {
+                        Icon(Lucide.GripVertical, 18.dp, tint = Theme.mutedForeground)
+                    }
+                } else {
+                    Spacer(Modifier.width(PageMargin - 4.dp))
                 }
                 ChoiceMenu(menu, { menu = false }) {
                     if (reorder.canMoveUp(book.id)) {
