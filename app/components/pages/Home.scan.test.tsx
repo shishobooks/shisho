@@ -627,11 +627,11 @@ describe("Library page for a library it can't show", () => {
   });
 
   it.each([
-    ["not_found", "it doesn't exist"],
-    ["forbidden", "the user has no access to it"],
+    { refusal: "not_found", reason: "it doesn't exist" },
+    { refusal: "forbidden", reason: "the user has no access to it" },
   ] as const)(
-    "says the library doesn't exist once a scan is refused (%s) because %s",
-    async (refusal) => {
+    "says the library doesn't exist once a scan is refused ($refusal) because $reason",
+    async ({ refusal }) => {
       renderLibraryPage({
         books: [book(1, "Dune")],
         job: null,

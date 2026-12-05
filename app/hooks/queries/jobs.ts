@@ -129,7 +129,7 @@ interface CreateJobMutationVariables {
 }
 
 const isLibraryRefusal = (error: ShishoAPIError) =>
-  isNotFoundError(error) || error.status === 403;
+  error.status === 403 || isNotFoundError(error);
 
 export const useCreateJob = () => {
   const queryClient = useQueryClient();
