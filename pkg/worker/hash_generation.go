@@ -57,6 +57,29 @@ func (w *Worker) ProcessHashGenerationJob(ctx context.Context, job *models.Job, 
 	libraryID := data.LibraryID
 	jobLog.Info("processing hash generation job", logger.Data{"library_id": libraryID})
 
+	// Deleting the library stops the job (see StopLibraryJobs); the delete
+	// has already failed it, so returning nil leaves it failed.
+	libraryCtx, release, exists, err := w.startLibraryJob(ctx, libraryID)
+	if err != nil {
+		return err
+	}
+	if !exists {
+		jobLog.Info("skipped hash generation: the library was deleted", logger.Data{"library_id": libraryID})
+		return nil
+	}
+	defer release()
+
+	err = w.generateHashes(libraryCtx, libraryID, jobLog)
+	if libraryDeleted(libraryCtx) {
+		jobLog.Info("stopped hash generation: the library was deleted", logger.Data{"library_id": libraryID})
+		return nil
+	}
+	return err
+}
+
+// generateHashes is ProcessHashGenerationJob's work on libraryID, under a
+// context deleting the library cancels.
+func (w *Worker) generateHashes(ctx context.Context, libraryID int, jobLog *joblogs.JobLogger) error {
 	const maxPasses = 10
 	totalHashed := int64(0)
 	// totalAttempted counts unique IDs we've run through the worker pool
@@ -135,8 +158,18 @@ func (w *Worker) runHashGenPass(
 		go func() {
 			defer wg.Done()
 			for item := range workCh {
+				// Once the job is stopped, skip the files already queued.
+				if ctx.Err() != nil {
+					resultCh <- hashGenResult{fileID: item.fileID}
+					continue
+				}
+				if w.beforeHashFile != nil {
+					w.beforeHashFile(item.fileID)
+				}
 				inserted, done, err := w.hashOneFile(ctx, item.fileID, jobLog)
-				if err != nil {
+				// A file that failed because the job was stopped isn't a
+				// problem with the file.
+				if err != nil && ctx.Err() == nil {
 					jobLog.Warn("hash generation failed for file", logger.Data{
 						"file_id":   item.fileID,
 						"permanent": done,

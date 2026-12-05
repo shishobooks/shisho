@@ -52,7 +52,7 @@ func (tc *testContext) deleteLibraryMidScan(trigger string, libraryID int) func(
 		if err := tc.libraryService.DeleteLibrary(tc.ctx, libraryID); err != nil {
 			tc.t.Errorf("delete library: %v", err)
 		}
-		tc.worker.StopLibraryScans(libraryID)
+		tc.worker.StopLibraryJobs(libraryID)
 	}
 	return func(libraryPath string) int {
 		mu.Lock()
@@ -158,4 +158,57 @@ func TestProcessScanJob_SkipsALibraryDeletedBeforeItsTurn(t *testing.T) {
 		assert.Equal(t, firstID, b.LibraryID)
 	}
 	assert.Empty(t, tc.problemLogs(job.ID))
+}
+
+// Deleting a library while its hash generation runs stops the job before it
+// starts the library's remaining files, and the job stays failed.
+func TestRunJob_StopsHashGenerationWhoseLibraryIsDeleted(t *testing.T) {
+	t.Parallel()
+	tc := newTestContext(t)
+	tc.initWorkerRuntime()
+	tc.worker.processFuncs = map[string]func(context.Context, *models.Job, *joblogs.JobLogger) error{
+		models.JobTypeHashGeneration: tc.worker.ProcessHashGenerationJob,
+	}
+	total := 2 * hashGenWorkerCount()
+	libraryID, _ := tc.createLibraryWithBooks(total)
+	scan := &models.Job{Type: models.JobTypeScan, Status: models.JobStatusInProgress, DataParsed: &models.JobScanData{}, LibraryID: &libraryID}
+	require.NoError(t, tc.jobService.CreateJob(tc.ctx, scan))
+	require.NoError(t, tc.runScanJob(scan))
+	require.Len(t, tc.listFiles(), total)
+	// The scan queues a hash generation job, but this test runs its own.
+	_, err := tc.db.NewDelete().Model((*models.Job)(nil)).Where("type = ?", models.JobTypeHashGeneration).Exec(tc.ctx)
+	require.NoError(t, err)
+
+	var mu sync.Mutex
+	started := 0
+	tc.worker.beforeHashFile = func(int) {
+		mu.Lock()
+		defer mu.Unlock()
+		started++
+		if started > 1 {
+			return
+		}
+		// The job's own goroutine, so no require.
+		if err := tc.libraryService.DeleteLibrary(tc.ctx, libraryID); err != nil {
+			t.Errorf("delete library: %v", err)
+		}
+		tc.worker.StopLibraryJobs(libraryID)
+	}
+
+	created := &models.Job{
+		Type:       models.JobTypeHashGeneration,
+		Status:     models.JobStatusPending,
+		LibraryID:  &libraryID,
+		DataParsed: &models.JobHashGenerationData{LibraryID: libraryID},
+	}
+	require.NoError(t, tc.jobService.CreateJob(tc.ctx, created))
+	tc.worker.runJob(tc.listJobOfType(models.JobTypeHashGeneration))
+
+	mu.Lock()
+	assert.LessOrEqual(t, started, hashGenWorkerCount())
+	mu.Unlock()
+	job, err := tc.jobService.RetrieveJob(tc.ctx, jobs.RetrieveJobOptions{ID: &created.ID})
+	require.NoError(t, err)
+	assert.Equal(t, models.JobStatusFailed, job.Status)
+	assert.Empty(t, tc.problemLogs(created.ID))
 }

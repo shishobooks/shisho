@@ -408,7 +408,7 @@ func registerProtectedRoutes(e *echo.Group, db *bun.DB, cfg *config.Config, auth
 	librariesGroup.Use(authMiddleware.RequirePermission(models.ResourceLibraries, models.OperationRead))
 	libraries.RegisterRoutes(librariesGroup, db, authMiddleware, libraries.RegisterRoutesOptions{
 		OnLibraryChanged: w.RefreshMonitorWatches,
-		OnLibraryDeleted: w.StopLibraryScans,
+		OnLibraryDeleted: w.StopLibraryJobs,
 	})
 	if !cfg.DemoMode {
 		plugins.RegisterLibraryRoutes(librariesGroup, svcs.plugins, pm, authMiddleware)

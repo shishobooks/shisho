@@ -492,9 +492,9 @@ type libraryScanRun struct {
 
 // scanLibraryUnlessDeleted scans library, and reports true, with no error,
 // when the library was deleted before the scan reached it or while it was
-// scanned. Deleting it stops the scan (see StopLibraryScans).
+// scanned. Deleting it stops the scan (see StopLibraryJobs).
 func (w *Worker) scanLibraryUnlessDeleted(ctx context.Context, library *models.Library, run libraryScanRun) (bool, error) {
-	libraryCtx, release, exists, err := w.startLibraryScan(ctx, library.ID)
+	libraryCtx, release, exists, err := w.startLibraryJob(ctx, library.ID)
 	if err != nil {
 		return false, err
 	}

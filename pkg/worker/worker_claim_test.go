@@ -92,11 +92,16 @@ func TestRunJob_RunsAPendingJob(t *testing.T) {
 // as a copy of its own.
 func (tc *testContext) listJob() *models.Job {
 	tc.t.Helper()
-	scan := models.JobTypeScan
+	return tc.listJobOfType(models.JobTypeScan)
+}
+
+// listJobOfType is listJob for a job of jobType.
+func (tc *testContext) listJobOfType(jobType string) *models.Job {
+	tc.t.Helper()
 	listed, err := tc.jobService.ListJobs(tc.ctx, jobs.ListJobsOptions{
 		Statuses:           []string{models.JobStatusPending, models.JobStatusInProgress},
 		ProcessIDToExclude: &processID,
-		Type:               &scan,
+		Type:               &jobType,
 	})
 	require.NoError(tc.t, err)
 	require.Len(tc.t, listed, 1)

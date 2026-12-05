@@ -88,13 +88,16 @@ type Worker struct {
 	// it to simulate stat failures.
 	statFile func(name string) (fs.FileInfo, error)
 
-	// libraryScans tracks the scans working through each library, so
-	// deleting a library stops them (see StopLibraryScans).
-	libraryScans libraryScans
+	// libraryJobs tracks the scans and hash generation working through each
+	// library, so deleting a library stops them (see StopLibraryJobs).
+	libraryJobs libraryJobs
 
 	// beforeScanFile, when set, is called as a scan starts on each file. It
 	// is nil in production; tests set it to act at a known point mid-scan.
 	beforeScanFile func(path string)
+	// beforeHashFile, when set, is called as hash generation starts on each
+	// file, like beforeScanFile.
+	beforeHashFile func(fileID int)
 
 	queue           chan *models.Job
 	shutdown        chan struct{}
