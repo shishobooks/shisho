@@ -191,3 +191,51 @@ func TestUpdate_UnreadableManifestChangesNothing(t *testing.T) {
 		assert.NotNil(t, e.mgr.GetRuntime("test", "en"))
 	})
 }
+
+// renamedSecretSchema is secretSchema after a version renamed apiKey.
+var renamedSecretSchema = map[string]any{
+	"token":  map[string]any{"type": "string", "label": "Token", "secret": true},
+	"region": map[string]any{"type": "string", "label": "Region"},
+}
+
+// A value saved for a key the installed version no longer declares stays
+// out of the config read: nothing says whether it is a secret, so it is
+// never returned in plain text.
+func TestGetConfig_OmitsKeysTheManifestNoLongerDeclares(t *testing.T) {
+	t.Parallel()
+	for _, status := range []models.PluginStatus{models.PluginStatusActive, models.PluginStatusDisabled} {
+		e := newLifecycleEnv(t)
+		e.install(t, lifecycleSpec{id: "en", version: "1.0.0", configSchema: secretSchema}, status, "")
+		ctx := context.Background()
+		require.NoError(t, e.svc.SetConfig(ctx, "test", "en", "apiKey", "hunter2"))
+		require.NoError(t, e.svc.SetConfig(ctx, "test", "en", "region", "eu"))
+
+		writeLive(t, e.pluginDir, lifecycleSpec{id: "en", version: "2.0.0", configSchema: renamedSecretSchema})
+		if status == models.PluginStatusActive {
+			c, _ := pluginRequestContext("", "test", "en")
+			require.NoError(t, e.h.reload(c))
+		}
+
+		body := getConfigResponse(t, e.h, "en")
+		assert.Equal(t, map[string]any{"region": "eu"}, body.Values, "status %d", status)
+	}
+}
+
+// The mask sent for a key the installed version doesn't declare keeps the
+// saved value: only a declared field that isn't a secret takes the mask as
+// its value.
+func TestUpdate_SecretMaskKeepsAnUndeclaredKeysSavedValue(t *testing.T) {
+	t.Parallel()
+	e := newLifecycleEnv(t)
+	e.install(t, lifecycleSpec{id: "en", version: "1.0.0", configSchema: secretSchema}, models.PluginStatusDisabled, "")
+	require.NoError(t, e.svc.SetConfig(context.Background(), "test", "en", "apiKey", "hunter2"))
+	writeLive(t, e.pluginDir, lifecycleSpec{id: "en", version: "2.0.0", configSchema: renamedSecretSchema})
+
+	c, _ := pluginRequestContext(`{"config":{"apiKey":"***"}}`, "test", "en")
+	require.NoError(t, e.h.update(c))
+
+	raw, err := e.svc.GetAllConfigRaw(context.Background(), "test", "en")
+	require.NoError(t, err)
+	require.NotNil(t, raw["apiKey"])
+	assert.Equal(t, "hunter2", *raw["apiKey"])
+}

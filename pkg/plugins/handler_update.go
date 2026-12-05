@@ -128,8 +128,10 @@ func (h *handler) update(c echo.Context) error {
 // keepsSavedSecret reports whether a config write of value to key stands
 // for the saved value rather than replacing it: the mask the config read
 // returns for a saved secret, sent back by a page that predates the field
-// loading empty, or typed by hand. Without a manifest no field is known not
-// to be a secret, so the mask keeps any saved value.
+// loading empty or by one left open across an update, or typed by hand.
+// Only a field the manifest declares as not secret takes the mask as its
+// value; a key it doesn't declare, or any key when there is no manifest,
+// may hold a secret, so the mask keeps its saved value.
 func keepsSavedSecret(manifest *Manifest, key, value string) bool {
 	if value != ConfigSecretMask {
 		return false
@@ -138,7 +140,7 @@ func keepsSavedSecret(manifest *Manifest, key, value string) bool {
 		return true
 	}
 	field, ok := manifest.ConfigSchema[key]
-	return ok && field.Secret
+	return !ok || field.Secret
 }
 
 // reload loads an Active plugin again from its directory, which is how a
