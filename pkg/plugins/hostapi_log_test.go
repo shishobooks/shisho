@@ -53,12 +53,63 @@ func TestShishoLog_ReachesTheHookLogWithLevelAndPlugin(t *testing.T) {
 	require.NoError(t, err)
 
 	require.Len(t, hookLog.lines, 4)
+	// The plugin column a job log stores holds the bare ID, and the scope
+	// travels beside it so the server log tells same-ID plugins apart.
+	tag := logger.Data{"plugin": "log-parser", "plugin_scope": "test"}
 	assert.Equal(t, []hookLogLine{
-		{level: models.LogLevelDebug, msg: "debug line", data: logger.Data{"plugin": "log-parser"}},
-		{level: models.LogLevelInfo, msg: "info line", data: logger.Data{"plugin": "log-parser"}},
-		{level: models.LogLevelWarn, msg: "warn line", data: logger.Data{"plugin": "log-parser"}},
-		{level: models.LogLevelError, msg: "error line", data: logger.Data{"plugin": "log-parser"}},
+		{level: models.LogLevelDebug, msg: "debug line", data: tag},
+		{level: models.LogLevelInfo, msg: "info line", data: tag},
+		{level: models.LogLevelWarn, msg: "warn line", data: tag},
+		{level: models.LogLevelError, msg: "error line", data: tag},
 	}, hookLog.lines)
+}
+
+// lockCheckingHookLog records whether the runtime's hook lock was free when
+// each line arrived.
+type lockCheckingHookLog struct {
+	rt       *Runtime
+	msgs     []string
+	lockFree []bool
+}
+
+func (l *lockCheckingHookLog) Log(_, msg string, _ logger.Data) {
+	free := l.rt.mu.TryLock()
+	if free {
+		l.rt.mu.Unlock()
+	}
+	l.msgs = append(l.msgs, msg)
+	l.lockFree = append(l.lockFree, free)
+}
+
+func TestShishoLog_HookLogGetsLinesInOrderAfterTheLockIsReleased(t *testing.T) {
+	t.Parallel()
+	mgr, rt := installCancelTestPlugin(t, "unlocked-log-parser", `
+		shisho.log.info("first");
+		shisho.log.warn("second");
+		shisho.log.error("third");
+		return { title: "x" };`)
+
+	// A job log stores each line with a database write, which must not hold
+	// up other calls to the plugin.
+	hookLog := &lockCheckingHookLog{rt: rt}
+	_, err := mgr.RunFileParser(WithHookLog(context.Background(), hookLog), rt, "/some/file.bin", "bin")
+	require.NoError(t, err)
+
+	assert.Equal(t, []string{"first", "second", "third"}, hookLog.msgs)
+	assert.Equal(t, []bool{true, true, true}, hookLog.lockFree)
+}
+
+func TestShishoLog_HookLogGetsLinesOfAFailedCall(t *testing.T) {
+	t.Parallel()
+	mgr, rt := installCancelTestPlugin(t, "throwing-log-parser", `
+		shisho.log.warn("about to fail");
+		throw new Error("boom");`)
+
+	hookLog := &recordingHookLog{}
+	_, err := mgr.RunFileParser(WithHookLog(context.Background(), hookLog), rt, "/some/file.bin", "bin")
+	require.Error(t, err)
+
+	assert.Equal(t, []string{"about to fail"}, hookLog.messages())
 }
 
 func TestShishoLog_HookLogDoesNotLeakIntoAnotherCall(t *testing.T) {

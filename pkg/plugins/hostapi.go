@@ -208,7 +208,9 @@ func injectSleepFunction(vm *goja.Runtime, shishoObj *goja.Object, rt *Runtime) 
 // injectLogNamespace sets up shisho.log with debug/info/warn/error methods.
 // Lines go to the server log tagged with the plugin, or, when the current
 // hook call's context carries a HookLog (a scan's job log), to that log
-// tagged with the plugin's ID, which writes the server log line itself.
+// tagged with the plugin's ID and scope, which writes the server log line
+// itself. A job log stores the ID alone in its plugin column, for filtering,
+// and the scope keeps two plugins with one ID apart.
 func injectLogNamespace(vm *goja.Runtime, shishoObj *goja.Object, rt *Runtime, pluginTag string) error {
 	log := logger.New()
 	logObj := vm.NewObject()
@@ -225,10 +227,11 @@ func injectLogNamespace(vm *goja.Runtime, shishoObj *goja.Object, rt *Runtime, p
 	for level, logServer := range serverLog {
 		logObj.Set(level, func(call goja.FunctionCall) goja.Value { //nolint:errcheck
 			msg := call.Argument(0).String()
-			// rt.hookCtx belongs to the call holding rt.mu, so another
-			// job's call never sees this one's log.
-			if hookLog := hookLogFrom(rt.hookCtx); hookLog != nil {
-				hookLog.Log(level, msg, logger.Data{"plugin": rt.pluginID})
+			// rt.hookLog belongs to the call holding rt.mu, so another
+			// job's call never sees this one's log. Its lines reach the
+			// HookLog once the call releases rt.mu.
+			if rt.hookLog != nil {
+				rt.hookLog.add(level, msg, logger.Data{"plugin": rt.pluginID, "plugin_scope": rt.scope})
 				return goja.Undefined()
 			}
 			logServer(msg, logger.Data{"plugin": pluginTag})

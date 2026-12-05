@@ -50,7 +50,8 @@ func safeCallJS(fn goja.Callable, this goja.Value, args ...goja.Value) (result g
 // can thread cancellation into their native Go calls — vm.Interrupt only
 // fires between JS statements, not inside time.Sleep / http.Client.Do / etc.
 //
-// Callers must already hold rt.mu (the exclusive hook lock). invokeHook
+// Callers must already hold rt.mu (the exclusive hook lock), taken with
+// rt.lockForHook so the call's shisho.log lines reach a HookLog. invokeHook
 // guarantees rt.vm.ClearInterrupt() runs before it returns, so the next hook
 // invocation on the same runtime starts with a clean interrupt flag even if
 // this one was cancelled.
@@ -92,8 +93,7 @@ func (m *Manager) RunInputConverter(ctx context.Context, rt *Runtime, sourcePath
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 
-	rt.mu.Lock()
-	defer rt.mu.Unlock()
+	defer rt.lockForHook(ctx)()
 
 	// Set up FSContext
 	pluginDir := filepath.Join(m.pluginDir, rt.scope, rt.pluginID)
@@ -143,8 +143,7 @@ func (m *Manager) RunFileParser(ctx context.Context, rt *Runtime, filePath, file
 	ctx, cancel := context.WithTimeout(ctx, 1*time.Minute)
 	defer cancel()
 
-	rt.mu.Lock()
-	defer rt.mu.Unlock()
+	defer rt.lockForHook(ctx)()
 
 	// Set up FSContext
 	pluginDir := filepath.Join(m.pluginDir, rt.scope, rt.pluginID)
@@ -217,8 +216,7 @@ func (m *Manager) RunMetadataSearch(ctx context.Context, rt *Runtime, searchCtx 
 	ctx, cancel := context.WithTimeout(ctx, 1*time.Minute)
 	defer cancel()
 
-	rt.mu.Lock()
-	defer rt.mu.Unlock()
+	defer rt.lockForHook(ctx)()
 
 	// Scope FS access to the target file only, read-only. Using the read-only
 	// allowedPaths list means a malicious enricher cannot overwrite the user's

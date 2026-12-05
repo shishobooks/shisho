@@ -254,9 +254,12 @@ func TestScanConvert_DeclineAndThePluginsReasonAreInTheJobLog(t *testing.T) {
 	skip := e.writeFile("Skip/skip.qaw", "skip this one")
 
 	logs := e.runScanWithJob()
-	assert.Len(t, logsWith(logs, models.LogLevelInfo, "qa-wrap", "qa-wrap declines "+skip+": the file starts with skip"), 1,
-		"the plugin's shisho.log line is in the job log")
-	assert.Len(t, logsWith(logs, models.LogLevelInfo, "qa-wrap", "converter declined file", skip), 1)
+	reason := logsWith(logs, models.LogLevelInfo, "qa-wrap", "qa-wrap declines "+skip+": the file starts with skip")
+	require.Len(t, reason, 1, "the plugin's shisho.log line is in the job log")
+	assert.Contains(t, *reason[0].Data, `"plugin_scope":"local"`, "the scope tells same-ID plugins apart")
+	declined := logsWith(logs, models.LogLevelInfo, "qa-wrap", "converter declined file", skip)
+	require.Len(t, declined, 1)
+	assert.Less(t, reason[0].ID, declined[0].ID, "the plugin's reason comes before the decline line")
 }
 
 func TestScanConvert_MIMETypeDeclineIsInTheJobLog(t *testing.T) {
