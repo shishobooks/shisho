@@ -9,8 +9,10 @@ import { setAuth } from "@/testing/auth";
 import {
   QueryKey,
   usePluginSearch,
+  useReloadPlugin,
   useUninstallPlugin,
   useUpdatePlugin,
+  useUpdatePluginVersion,
   type PluginSearchParams,
 } from "./plugins";
 import { PluginSearchQueryKey } from "./pluginSearch";
@@ -220,6 +222,44 @@ describe("useUpdatePlugin", () => {
         client.getQueryState([QueryKey.PluginsInstalled])?.isInvalidated,
       ).toBe(true);
     });
+  });
+});
+
+// Updating a plugin or reloading it from disk loads another version, whose
+// settings, identifier types, hook order, and manifest can all differ from
+// the one the page has cached.
+describe.each([
+  ["useUpdatePluginVersion", useUpdatePluginVersion],
+  ["useReloadPlugin", useReloadPlugin],
+] as const)("%s", (_name, useLoadVersion) => {
+  it("invalidates every query that reads the loaded version", async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const keys = [
+      [QueryKey.PluginsInstalled],
+      [QueryKey.PluginConfig, "shisho", "test"],
+      [QueryKey.PluginIdentifierTypes],
+      [QueryKey.PluginOrder, "metadataEnricher"],
+      [QueryKey.LibraryPluginOrder, "lib-1", "metadataEnricher"],
+      [QueryKey.PluginManifest, "shisho", "test"],
+    ];
+    for (const key of keys) {
+      client.setQueryData(key, {});
+    }
+
+    const { result } = renderHook(() => useLoadVersion(), {
+      wrapper: makeWrapper(client),
+    });
+    await act(async () => {
+      await result.current.mutateAsync({ scope: "shisho", id: "test" });
+    });
+
+    for (const key of keys) {
+      expect(client.getQueryState(key)?.isInvalidated, String(key[0])).toBe(
+        true,
+      );
+    }
   });
 });
 

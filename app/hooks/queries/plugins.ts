@@ -4,6 +4,7 @@ import {
   useQueries,
   useQuery,
   useQueryClient,
+  type QueryClient,
   type UseQueryOptions,
 } from "@tanstack/react-query";
 
@@ -349,6 +350,24 @@ export const useUpdatePlugin = () => {
   });
 };
 
+// Refreshes everything read from the version of a plugin that is loaded,
+// after an update or a reload swaps in another one: its row and
+// capabilities, its settings schema, the identifier types and hook order it
+// registers, its manifest, and the file types it can read.
+const invalidateLoadedVersion = (queryClient: QueryClient) => {
+  for (const key of [
+    QueryKey.PluginsInstalled,
+    QueryKey.PluginConfig,
+    QueryKey.PluginIdentifierTypes,
+    QueryKey.PluginOrder,
+    QueryKey.LibraryPluginOrder,
+    QueryKey.PluginManifest,
+  ]) {
+    queryClient.invalidateQueries({ queryKey: [key] });
+  }
+  invalidateFileTypeDetection(queryClient);
+};
+
 export const useUpdatePluginVersion = () => {
   const queryClient = useQueryClient();
 
@@ -363,13 +382,7 @@ export const useUpdatePluginVersion = () => {
         `/plugins/installed/${scope}/${id}/update`,
       );
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({
-        queryKey: [QueryKey.PluginsInstalled],
-      });
-      // A new version can read different file types.
-      invalidateFileTypeDetection(queryClient);
-    },
+    onSuccess: () => invalidateLoadedVersion(queryClient),
   });
 };
 
@@ -389,14 +402,7 @@ export const useReloadPlugin = () => {
     },
     // A reload that fails to load is a 422 that still stores the error on
     // the plugin, so refresh on failure too.
-    onSettled: () => {
-      queryClient.invalidateQueries({
-        queryKey: [QueryKey.PluginsInstalled],
-      });
-      queryClient.invalidateQueries({
-        queryKey: [QueryKey.PluginIdentifierTypes],
-      });
-    },
+    onSettled: () => invalidateLoadedVersion(queryClient),
   });
 };
 
