@@ -7,7 +7,10 @@ import EmptyState, { NoMatchesState } from "@/components/library/EmptyState";
 import LoadingSpinner from "@/components/library/LoadingSpinner";
 import QueryError from "@/components/library/QueryError";
 import { CapabilitiesWarning } from "@/components/plugins/CapabilitiesWarning";
-import { filterPlugins } from "@/components/plugins/discoverFilters";
+import {
+  discoverRowCapabilities,
+  filterPlugins,
+} from "@/components/plugins/discoverFilters";
 import { EnrichExistingBooksPrompt } from "@/components/plugins/EnrichExistingBooksPrompt";
 import {
   deriveCapabilityLabels,
@@ -108,8 +111,8 @@ export const DiscoverTab = ({ canWrite }: DiscoverTabProps) => {
   }, [available, repos]);
 
   const filtered = useMemo(
-    () => filterPlugins(available, search, capability, source),
-    [available, capability, search, source],
+    () => filterPlugins(available, search, capability, source, installedByKey),
+    [available, capability, installedByKey, search, source],
   );
 
   // Setup's plugin recommendations, for as long as Getting Started's "Add
@@ -218,12 +221,8 @@ export const DiscoverTab = ({ canWrite }: DiscoverTabProps) => {
     const updateAvailable =
       installedPlugin?.update_available_version ?? undefined;
     const incompatible = p.compatible === false;
-    // An installed row shows what the installed version declares, next to
-    // its version, not what the repository's newest version declares.
     const caps = deriveCapabilityLabels(
-      installedPlugin
-        ? installedPlugin.capabilities
-        : p.versions[0]?.capabilities,
+      discoverRowCapabilities(p, installedPlugin),
     );
     const isThisInstalling =
       installPlugin.isPending &&

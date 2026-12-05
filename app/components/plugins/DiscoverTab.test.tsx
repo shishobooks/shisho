@@ -5,6 +5,7 @@ import React from "react";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 
+import { pluginKey } from "@/components/setup/pluginRecommendations";
 import type {
   AvailablePlugin,
   PluginCapabilities,
@@ -381,6 +382,42 @@ describe("DiscoverTab", () => {
       "all",
     );
     expect(result.map((p) => p.name)).toEqual(["Converter Plugin"]);
+  });
+
+  // The capability filter goes by what each row shows: an installed
+  // plugin's own capabilities, not those of the repository's newest version.
+  it("filterPlugins: filters an installed plugin by its installed capabilities", () => {
+    const p = makePlugin({
+      versions: [
+        {
+          capabilities: converterCaps(["mobi"], "epub"),
+          changelog: "",
+          compatible: true,
+          downloadUrl: "",
+          manifestVersion: 1,
+          minShishoVersion: "0.1.0",
+          releaseDate: "2024-02-01",
+          sha256: "",
+          version: "2.0.0",
+        },
+      ],
+    });
+    const installedByKey = new Map([
+      [
+        pluginKey(p),
+        toInstalled(p, {
+          capabilities: enricherCaps(["epub"]),
+          version: "1.0.0",
+        }),
+      ],
+    ]);
+
+    expect(
+      filterPlugins([p], "", "metadataEnricher", "all", installedByKey),
+    ).toEqual([p]);
+    expect(
+      filterPlugins([p], "", "inputConverter", "all", installedByKey),
+    ).toEqual([]);
   });
 
   it("opens the CapabilitiesWarning dialog when Install is clicked", async () => {
