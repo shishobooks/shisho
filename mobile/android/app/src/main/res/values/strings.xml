@@ -292,6 +292,8 @@
     <string name="read_action">Read</string>
     <string name="read_named">Read %1$s</string>
     <string name="open_book_page">Open Book Page</string>
+    <string name="open_named">Open %1$s</string>
+    <string name="opens_file_page">Opens the File\'s page</string>
     <string name="remove_from_recent">Remove from Recent</string>
     <string name="cancel_download">Cancel Download</string>
     <string name="downloading_short">Downloading %1$s</string>
@@ -479,6 +481,7 @@
     <string name="resume_listening">Resume listening</string>
     <string name="listen">Listen</string>
     <string name="listen_to">Listen to %1$s</string>
+    <string name="listen_to_narrated">Listen to %1$s, narrated by %2$s</string>
     <string name="time_left_at">%1$s left at %2$s</string>
     <string name="finished">Finished</string>
     <string name="not_started">Not started</string>

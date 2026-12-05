@@ -112,7 +112,7 @@ fun BookScreen(id: Long, relatedTab: String?) {
                 // layout has its Related panel.
                 if (near != null && !near.isEmpty) RelatedPanel(id, near, tab, { tab = it }, Modifier.padding(top = 32.dp))
             }
-            found != null -> EmptyNotice(text(R.string.book_gone), Lucide.Book, Modifier.padding(top = 60.dp))
+            found != null -> EmptyNotice(text(R.string.book_gone), Lucide.Book, Modifier.padding(top = 80.dp))
         }
     }
 }
@@ -183,7 +183,7 @@ private fun BookHero(book: BookDetail, standing: BookStanding?, onTint: (Color) 
                     .testTag("book.detail.series")
                     .pressable { model.push(Route.Resource(ResourceKind.Series, series.seriesId, series.name)) }
                     .semantics { contentDescription = spoken }
-                    .heightIn(min = 48.dp)
+                    .heightIn(min = 44.dp)
                     .padding(horizontal = 8.dp),
                 Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
             ) {
@@ -192,7 +192,7 @@ private fun BookHero(book: BookDetail, standing: BookStanding?, onTint: (Color) 
             }
         }
         Text(
-            summary.title, Modifier.padding(top = if (book.series.isEmpty()) 20.dp else 6.dp).testTag("book.detail.title").semantics { heading() },
+            summary.title, Modifier.padding(top = 10.dp).testTag("book.detail.title").semantics { heading() },
             style = Type.geist(30.sp).bold.copy(letterSpacing = (-0.4).sp, lineHeight = 36.sp), textAlign = TextAlign.Center,
         )
         book.subtitle?.takeIf(String::isNotEmpty)?.let {
@@ -323,6 +323,8 @@ private fun FileCard(file: BookDetail.File, book: BookSummary, listen: ListenPro
     var menu by remember { mutableStateOf(false) }
     var clearing by rememberSaveable { mutableStateOf(false) }
     val clearLabel = text(R.string.clear_saved_position)
+    val opensPage = text(R.string.opens_file_page)
+    val narrators = file.narrators.map { Route.Resource(ResourceKind.Person, it.personId, it.name) to text(R.string.open_named, it.name) }
     Card(Modifier.fillMaxWidth()) {
         // One line: the File, then its actions. How far through it the user
         // is sits under its facts, as on the web's row.
@@ -334,18 +336,23 @@ private fun FileCard(file: BookDetail.File, book: BookSummary, listen: ListenPro
                         .testTag("file.open.${file.id}")
                         .semantics(mergeDescendants = true) {
                             role = Role.Button
-                            if (canClear) {
-                                customActions = listOf(
-                                    CustomAccessibilityAction(clearLabel) {
-                                        clearing = true
-                                        true
-                                    },
-                                )
-                            }
+                            // Each narrator's page, since the row's one
+                            // press opens the File's.
+                            customActions = narrators.map { (route, label) ->
+                                CustomAccessibilityAction(label) {
+                                    model.push(route)
+                                    true
+                                }
+                            } + listOfNotNull(
+                                CustomAccessibilityAction(clearLabel) {
+                                    clearing = true
+                                    true
+                                }.takeIf { canClear },
+                            )
                         }
                         // Pressed and held, its menu clears its saved place and
                         // downloads, cancels, or removes it.
-                        .combinedClickable(onLongClick = if (hasMenu) ({ menu = true }) else null) { model.push(Route.File(book.id, file.id)) },
+                        .combinedClickable(onClickLabel = opensPage, onLongClick = if (hasMenu) ({ menu = true }) else null) { model.push(Route.File(book.id, file.id)) },
                     Arrangement.spacedBy(12.dp),
                 ) {
                     FileCover(file.id, file.fileType, file.coverVersion, book)
@@ -382,7 +389,7 @@ private fun FileCard(file: BookDetail.File, book: BookSummary, listen: ListenPro
             }
             // Every audiobook File plays from here; Listen above plays the
             // one listened to last.
-            if (FileTypes.isAudiobook(file.fileType)) FileListenButton(file.id, file.label, model.canOpen(file.id))
+            if (FileTypes.isAudiobook(file.fileType)) FileListenButton(file.id, file.label, model.canOpen(file.id), file.narrators.map { it.name })
             // Every File downloads on its own, so the space goes only to
             // what the user wants offline.
             DownloadControl(file.id, file.label, supported, download)
