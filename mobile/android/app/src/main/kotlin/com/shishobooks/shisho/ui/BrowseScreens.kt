@@ -63,7 +63,7 @@ import com.shishobooks.shisho.core.tagNamespaces
 fun PushedPage(title: String, actions: @Composable () -> Unit = {}, content: @Composable () -> Unit) {
     val model = LocalModel.current
     val bar = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
-    Column(Modifier.fillMaxSize().nestedScroll(bar.nestedScrollConnection)) {
+    Column(Modifier.fillMaxSize()) {
         MediumTopAppBar(
             title = { Text(title, Modifier.semantics { heading() }, maxLines = 2, overflow = TextOverflow.Ellipsis) },
             navigationIcon = { BarButton(Lucide.ChevronLeft, text(R.string.back), model::back, Modifier.testTag("back")) },
@@ -72,7 +72,9 @@ fun PushedPage(title: String, actions: @Composable () -> Unit = {}, content: @Co
             colors = TopAppBarDefaults.topAppBarColors(containerColor = Theme.background, scrolledContainerColor = Theme.background),
             scrollBehavior = bar,
         )
-        Refreshable(content = content)
+        // The bar's scrolling sits inside the pull to refresh, so a pull down
+        // at the top grows the title back before it starts a sync.
+        Refreshable { Box(Modifier.fillMaxSize().nestedScroll(bar.nestedScrollConnection)) { content() } }
     }
 }
 
