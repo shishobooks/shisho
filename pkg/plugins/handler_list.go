@@ -44,28 +44,45 @@ func (h *handler) listInstalled(c echo.Context) error {
 
 // buildPluginResponse adds to an installed plugin's row the capabilities
 // its installed manifest declares. Every route returning an installed plugin
-// builds its body here.
+// builds its body here, or through pluginResponse with a manifest it read
+// before writing.
 func (h *handler) buildPluginResponse(p *models.Plugin) (PluginResponse, error) {
-	caps, err := h.installedCapabilities(p.Scope, p.ID)
+	manifest, err := h.installedManifest(p.Scope, p.ID)
 	if err != nil {
 		return PluginResponse{}, err
 	}
-	return PluginResponse{Plugin: *p, Capabilities: caps}, nil
+	return pluginResponse(p, manifest), nil
 }
 
-// installedCapabilities returns what the installed plugin's manifest
-// declares: the loaded runtime's, which is the version running, or for a
-// plugin with no runtime (disabled, unsupported, or failed to load) the
-// manifest on disk. A manifest that is missing or does not parse declares
-// nothing, since that is the plugin's fault and its load error says so; any
-// other read failure is the server's.
-func (h *handler) installedCapabilities(scope, id string) (*Capabilities, error) {
+// pluginResponse is p with the capabilities manifest declares, none when
+// manifest is nil.
+func pluginResponse(p *models.Plugin, manifest *Manifest) PluginResponse {
+	resp := PluginResponse{Plugin: *p}
+	if manifest != nil {
+		caps := manifest.Capabilities
+		resp.Capabilities = &caps
+	}
+	return resp
+}
+
+// installedManifest returns the installed plugin's manifest: the loaded
+// runtime's, which is the version running, or for a plugin with no runtime
+// (disabled, unsupported, or failed to load) the one on disk
+// (manifestOnDisk).
+func (h *handler) installedManifest(scope, id string) (*Manifest, error) {
 	if h.manager != nil {
 		if rt := h.manager.GetRuntime(scope, id); rt != nil {
-			caps := rt.Manifest().Capabilities
-			return &caps, nil
+			return rt.Manifest(), nil
 		}
 	}
+	return h.manifestOnDisk(scope, id)
+}
+
+// manifestOnDisk reads the manifest in the plugin's installed directory. A
+// manifest that is missing or does not parse is nil with no error, since
+// that is the plugin's fault and its load error says so; callers treat it
+// as declaring nothing. Any other read failure is the server's.
+func (h *handler) manifestOnDisk(scope, id string) (*Manifest, error) {
 	data, err := os.ReadFile(filepath.Join(h.installer.PluginDir(), scope, id, "manifest.json"))
 	if os.IsNotExist(err) {
 		return nil, nil
@@ -75,9 +92,9 @@ func (h *handler) installedCapabilities(scope, id string) (*Capabilities, error)
 	}
 	manifest, err := ParseManifest(data)
 	if err != nil {
-		return nil, nil
+		return nil, nil //nolint:nilerr // a manifest that does not parse declares nothing
 	}
-	return &manifest.Capabilities, nil
+	return manifest, nil
 }
 
 // listAvailable aggregates plugins from all enabled repositories.

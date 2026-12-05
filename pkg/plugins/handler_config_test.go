@@ -1,0 +1,110 @@
+package plugins
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/shishobooks/shisho/pkg/models"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// secretSchema is a configSchema with one secret and one plain field.
+var secretSchema = map[string]any{
+	"apiKey": map[string]any{"type": "string", "label": "API Key", "secret": true},
+	"region": map[string]any{"type": "string", "label": "Region"},
+}
+
+// getConfigResponse runs GET /plugins/installed/test/:id/config.
+func getConfigResponse(t *testing.T, h *handler, id string) PluginConfigResponse {
+	t.Helper()
+	c, rec := pluginRequestContext("", "test", id)
+	require.NoError(t, h.getConfig(c))
+	require.Equal(t, http.StatusOK, rec.Code)
+	var body PluginConfigResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	return body
+}
+
+// A plugin with no runtime still masks its secrets: the schema comes from
+// the manifest on disk, so config:read never sees a saved secret in plain
+// text.
+func TestGetConfig_PluginWithoutRuntimeMasksSecrets(t *testing.T) {
+	t.Parallel()
+	e := newLifecycleEnv(t)
+	spec := lifecycleSpec{id: "en", version: "1.0.0", enricher: true, configSchema: secretSchema}
+	e.install(t, spec, models.PluginStatusActive, "")
+
+	c, _ := pluginRequestContext(`{"config":{"apiKey":"hunter2","region":"eu"}}`, "test", "en")
+	require.NoError(t, e.h.update(c))
+	c, _ = pluginRequestContext(`{"enabled":false}`, "test", "en")
+	require.NoError(t, e.h.update(c))
+	require.Nil(t, e.mgr.GetRuntime("test", "en"))
+
+	body := getConfigResponse(t, e.h, "en")
+	assert.Equal(t, map[string]any{"apiKey": ConfigSecretMask, "region": "eu"}, body.Values)
+	require.Contains(t, body.Schema, "apiKey")
+	assert.True(t, body.Schema["apiKey"].Secret)
+	assert.Equal(t, []string{"title"}, body.DeclaredFields)
+
+	// Malfunctioned and unsupported plugins have no runtime either.
+	for _, status := range []models.PluginStatus{models.PluginStatusMalfunctioned, models.PluginStatusNotSupported} {
+		e.install(t, lifecycleSpec{id: "other", version: "1.0.0", configSchema: secretSchema}, status, "")
+		require.NoError(t, e.svc.SetConfig(context.Background(), "test", "other", "apiKey", "hunter2"))
+		body := getConfigResponse(t, e.h, "other")
+		assert.Equal(t, map[string]any{"apiKey": ConfigSecretMask}, body.Values, "status %d", status)
+		require.NoError(t, e.svc.UninstallPlugin(context.Background(), "test", "other"))
+	}
+}
+
+// Without a manifest the server cannot tell which values are secrets, so it
+// returns none of them rather than guess.
+func TestGetConfig_WithoutAManifestWithholdsValues(t *testing.T) {
+	t.Parallel()
+	e := newLifecycleEnv(t)
+	for _, tt := range []struct {
+		id     string
+		damage func(dir string)
+	}{
+		{"unparsable", func(dir string) {
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "manifest.json"), []byte("{"), 0o644))
+		}},
+		{"missing", func(dir string) { require.NoError(t, os.RemoveAll(dir)) }},
+	} {
+		e.install(t, lifecycleSpec{id: tt.id, version: "1.0.0", configSchema: secretSchema}, models.PluginStatusDisabled, "")
+		require.NoError(t, e.svc.SetConfig(context.Background(), "test", tt.id, "apiKey", "hunter2"))
+		tt.damage(filepath.Join(e.pluginDir, "test", tt.id))
+
+		body := getConfigResponse(t, e.h, tt.id)
+		assert.Empty(t, body.Values, tt.id)
+		assert.Empty(t, body.Schema, tt.id)
+	}
+}
+
+// A manifest the server cannot read for a reason other than its absence is
+// a server fault, not a plugin with no secrets.
+func TestGetConfig_UnreadableManifestIsServerError(t *testing.T) {
+	t.Parallel()
+	skipIfRoot(t)
+	e := newLifecycleEnv(t)
+	e.install(t, lifecycleSpec{id: "locked", version: "1.0.0", configSchema: secretSchema}, models.PluginStatusDisabled, "")
+	require.NoError(t, e.svc.SetConfig(context.Background(), "test", "locked", "apiKey", "hunter2"))
+	manifest := filepath.Join(e.pluginDir, "test", "locked", "manifest.json")
+	require.NoError(t, os.Chmod(manifest, 0o000))
+	t.Cleanup(func() { _ = os.Chmod(manifest, 0o644) })
+
+	c, _ := pluginRequestContext("", "test", "locked")
+	assertServerFault(t, e.h.getConfig(c))
+}
+
+// The route reads the plugin directory, so it rejects an unsafe scope or id.
+func TestGetConfig_RejectsUnsafePluginRef(t *testing.T) {
+	t.Parallel()
+	e := newLifecycleEnv(t)
+	c, _ := pluginRequestContext("", "..", "en")
+	assertErrcodeFields(t, e.h.getConfig(c), http.StatusUnprocessableEntity, "validation_error")
+}
