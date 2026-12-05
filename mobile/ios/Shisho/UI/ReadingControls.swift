@@ -379,13 +379,20 @@ struct RatingSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 18) {
-                    Text(value == 0 ? String(localized: "Not rated") : Ratings.text(value))
-                        .font(.geist(size: value == 0 ? 22 : 40, relativeTo: .largeTitle, weight: .bold))
-                        .monospacedDigit()
-                        .foregroundStyle(value == 0 ? Theme.mutedForeground : Theme.foreground)
-                        .contentTransition(.numericText(value: Double(value)))
-                        .frame(minHeight: 48)
-                        .accessibilityHidden(true)
+                    // As tall as a Rating's line even while it says Not
+                    // rated, so the stars don't move when the first is picked.
+                    ZStack {
+                        Text(verbatim: "5")
+                            .font(.geist(size: 40, relativeTo: .largeTitle, weight: .bold))
+                            .hidden()
+                        Text(value == 0 ? String(localized: "Not rated") : Ratings.text(value))
+                            .font(.geist(size: value == 0 ? 22 : 40, relativeTo: .largeTitle, weight: .bold))
+                            .monospacedDigit()
+                            .foregroundStyle(value == 0 ? Theme.mutedForeground : Theme.foreground)
+                            .contentTransition(.numericText(value: Double(value)))
+                    }
+                    .frame(minHeight: 48)
+                    .accessibilityHidden(true)
                     PreciseStars(units: value, size: size, spacing: spacing)
                         .contentShape(Rectangle())
                         .gesture(DragGesture(minimumDistance: 0).onChanged { drag in
