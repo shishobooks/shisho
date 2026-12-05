@@ -32,6 +32,16 @@ const fieldLabels = (fields: string[]): string[] => [
   ),
 ];
 
+/**
+ * The identifier types a plugin adds, by name. The manifest requires only an
+ * id, and the repository index is publisher-supplied, so a type without a
+ * name shows its id and one with neither is left out.
+ */
+const identifierTypeNames = (cap: PluginCapabilities): string[] =>
+  (cap.identifierTypes ?? [])
+    .map((t) => t.name?.trim() || t.id?.trim())
+    .filter(Boolean);
+
 export interface CapabilityDef {
   key: keyof PluginCapabilities;
   icon: LucideIcon;
@@ -67,13 +77,8 @@ export const CAPABILITY_DEFS: CapabilityDef[] = [
     icon: IdCard,
     label: "Identifier Types",
     description: "Adds identifier types that books can carry",
-    // The manifest requires only an id, so a type without a name shows it.
-    detail: (cap) =>
-      cap.identifierTypes
-        ?.map((t) => t.name || t.id)
-        .filter(Boolean)
-        .join(", "),
-    present: (cap) => (cap.identifierTypes?.length ?? 0) > 0,
+    detail: (cap) => identifierTypeNames(cap).join(", "),
+    present: (cap) => identifierTypeNames(cap).length > 0,
   },
   {
     key: "inputConverter",

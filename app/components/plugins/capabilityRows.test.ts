@@ -121,6 +121,24 @@ describe("identifier types capability", () => {
     expect(row.detail(caps)).toBe("bare_id, Other Slug");
   });
 
+  it("names a type by its id when its name is only spaces", () => {
+    const caps = {
+      identifierTypes: [
+        { id: "bare_id", name: "  ", pattern: "", urlTemplate: "" },
+      ],
+    };
+    const [row] = filterDefsByCapabilities(CAPABILITY_DEFS, caps);
+    expect(row.detail(caps)).toBe("bare_id");
+  });
+
+  it("is not listed when no type has a name or an id", () => {
+    expect(
+      filterDefsByCapabilities(CAPABILITY_DEFS, {
+        identifierTypes: [{ id: " ", name: "", pattern: "", urlTemplate: "" }],
+      }),
+    ).toEqual([]);
+  });
+
   it("is not listed when the plugin adds none", () => {
     expect(
       filterDefsByCapabilities(CAPABILITY_DEFS, { identifierTypes: [] }),
