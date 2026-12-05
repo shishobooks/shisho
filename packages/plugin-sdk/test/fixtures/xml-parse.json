@@ -465,5 +465,68 @@
       "attributes": {},
       "children": []
     }
+  },
+  {
+    "name": "element name with a Greek ano teleia after its first character",
+    "input": "\u003ca\u0387/\u003e",
+    "result": {
+      "tag": "a\u0387",
+      "namespace": "",
+      "text": "",
+      "attributes": {},
+      "children": []
+    }
+  },
+  {
+    "name": "attribute name with a Greek ano teleia after its first character",
+    "input": "\u003ca b\u0387=\"1\"/\u003e",
+    "result": {
+      "tag": "a",
+      "namespace": "",
+      "text": "",
+      "attributes": {
+        "b\u0387": "1"
+      },
+      "children": []
+    }
+  },
+  {
+    "name": "element names from the XML 1.0 letter and ideograph tables",
+    "input": "\u003c\u00e9t\u00e9\u003e\u003c\u65e5\u672c/\u003e\u003c/\u00e9t\u00e9\u003e",
+    "result": {
+      "tag": "\u00e9t\u00e9",
+      "namespace": "",
+      "text": "",
+      "attributes": {},
+      "children": [
+        {
+          "tag": "\u65e5\u672c",
+          "namespace": "",
+          "text": "",
+          "attributes": {},
+          "children": []
+        }
+      ]
+    }
+  },
+  {
+    "name": "element name with a letter newer than the XML 1.0 tables",
+    "input": "\u003c\u0221/\u003e",
+    "error": "shisho.xml.parse: XML parse error: XML syntax error on line 1: invalid XML name: \u0221"
+  },
+  {
+    "name": "element name with a letter outside the Basic Multilingual Plane",
+    "input": "\u003c\ud835\udc9c/\u003e",
+    "error": "shisho.xml.parse: XML parse error: XML syntax error on line 1: invalid XML name: \ud835\udc9c"
+  },
+  {
+    "name": "element name starting with a combining mark",
+    "input": "\u003c\u0300a/\u003e",
+    "error": "shisho.xml.parse: XML parse error: XML syntax error on line 1: invalid XML name: \u0300a"
+  },
+  {
+    "name": "element name starting with a Greek ano teleia",
+    "input": "\u003c\u0387a/\u003e",
+    "error": "shisho.xml.parse: XML parse error: XML syntax error on line 1: invalid XML name: \u0387a"
   }
 ]
