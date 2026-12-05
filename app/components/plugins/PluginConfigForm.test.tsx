@@ -188,6 +188,93 @@ describe("PluginConfigForm", () => {
     expect(screen.queryByRole("note")).not.toBeInTheDocument();
   });
 
+  describe("series fields", () => {
+    const seriesConfig = (fieldSettings: Record<string, boolean>) => ({
+      ...defaultConfig,
+      declaredFields: ["title", "series", "seriesNumber"],
+      fieldSettings,
+    });
+
+    it("shows one Series and Number switch for both series fields", () => {
+      configData = seriesConfig({});
+      render(
+        wrap(<PluginConfigForm canWrite={true} id="test" scope="shisho" />),
+      );
+      expect(
+        screen.getByRole("switch", { name: "Series and Number" }),
+      ).toBeChecked();
+      expect(
+        screen.queryByRole("switch", { name: "Series" }),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("switch", { name: "Series Number" }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("shows the group off when saved settings disagree, and turning it on writes both fields", async () => {
+      configData = seriesConfig({ seriesNumber: false });
+      render(
+        wrap(<PluginConfigForm canWrite={true} id="test" scope="shisho" />),
+      );
+      const groupSwitch = screen.getByRole("switch", {
+        name: "Series and Number",
+      });
+      expect(groupSwitch).not.toBeChecked();
+
+      fireEvent.click(groupSwitch);
+      fireEvent.click(screen.getByRole("button", { name: /save/i }));
+      await waitFor(() => {
+        expect(mockSaveFields).toHaveBeenCalledWith({
+          scope: "shisho",
+          id: "test",
+          fields: { series: true, seriesNumber: true },
+        });
+      });
+    });
+
+    it("turning the group off writes both fields", async () => {
+      configData = seriesConfig({});
+      render(
+        wrap(<PluginConfigForm canWrite={true} id="test" scope="shisho" />),
+      );
+      fireEvent.click(
+        screen.getByRole("switch", { name: "Series and Number" }),
+      );
+      fireEvent.click(screen.getByRole("button", { name: /save/i }));
+      await waitFor(() => {
+        expect(mockSaveFields).toHaveBeenCalledWith({
+          scope: "shisho",
+          id: "test",
+          fields: { series: false, seriesNumber: false },
+        });
+      });
+    });
+
+    it("is not dirty after toggling the group back to its saved state", async () => {
+      configData = seriesConfig({ seriesNumber: false });
+      const onDirtyChange = vi.fn();
+      render(
+        wrap(
+          <PluginConfigForm
+            canWrite={true}
+            id="test"
+            onDirtyChange={onDirtyChange}
+            scope="shisho"
+          />,
+        ),
+      );
+      const groupSwitch = screen.getByRole("switch", {
+        name: "Series and Number",
+      });
+      fireEvent.click(groupSwitch);
+      await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(true));
+      fireEvent.click(groupSwitch);
+      await waitFor(() =>
+        expect(onDirtyChange).toHaveBeenLastCalledWith(false),
+      );
+    });
+  });
+
   // Regression test: when the field-settings save fails we must NOT reset
   // initialValues — otherwise hasChanges flips back to false and the user
   // can navigate away thinking the save succeeded.

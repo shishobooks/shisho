@@ -82,6 +82,10 @@ import {
 } from "@/utils/format";
 import { hasAnyCBZFile } from "@/utils/hasAnyCBZFile";
 import { pageThumbnailSize } from "@/utils/pageUrl";
+import {
+  fieldGroupMembers,
+  isFieldGroupEnabled,
+} from "@/utils/pluginFieldGroups";
 import { formatSeriesNumber } from "@/utils/seriesNumber";
 
 import {
@@ -175,7 +179,7 @@ const PLUGIN_FIELD_ALIASES: Record<FieldKey, string[]> = {
   title: ["title"],
   subtitle: ["subtitle"],
   authors: ["authors"],
-  series: ["series", "seriesNumber"],
+  series: fieldGroupMembers("series"),
   genres: ["genres"],
   tags: ["tags"],
   description: ["description"],
@@ -571,14 +575,17 @@ export function IdentifyReviewForm({
   const applyMutation = usePluginApply();
   const { data: pluginIdentifierTypes } = usePluginIdentifierTypes();
 
+  // The plugin's field settings as the search result reports them: each
+  // listed field is off and the rest are on.
   const disabledFieldsRaw = useMemo(
-    () => new Set(result.disabled_fields ?? []),
+    () =>
+      Object.fromEntries(
+        (result.disabled_fields ?? []).map((field) => [field, false]),
+      ),
     [result.disabled_fields],
   );
-  const isDisabled = (field: FieldKey) => {
-    const aliases = PLUGIN_FIELD_ALIASES[field];
-    return aliases.some((alias) => disabledFieldsRaw.has(alias));
-  };
+  const isDisabled = (field: FieldKey) =>
+    !isFieldGroupEnabled(PLUGIN_FIELD_ALIASES[field], disabledFieldsRaw);
 
   // Plugin display name for the source pill in the header. The search result
   // carries it, so an Editor needs no plugin management permission to see it.

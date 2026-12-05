@@ -543,7 +543,8 @@ func (s *Service) ResetLibraryFieldSettings(ctx context.Context, libraryID int, 
 // GetEffectiveFieldSettings returns the effective field settings for a library,
 // merging global settings with library-specific overrides.
 // Returns a map of field name -> enabled status for the specified declared fields.
-// Priority: library override > global setting > default (enabled).
+// Priority: library override > global setting > default (enabled). Members of
+// a field group then share one state (FieldGroupEnabled).
 func (s *Service) GetEffectiveFieldSettings(ctx context.Context, libraryID int, scope, pluginID string, declaredFields []string) (map[string]bool, error) {
 	if len(declaredFields) == 0 {
 		return make(map[string]bool), nil
@@ -579,5 +580,6 @@ func (s *Service) GetEffectiveFieldSettings(ctx context.Context, libraryID int, 
 		// Default: enabled
 		result[field] = true
 	}
+	applyFieldGroups(declaredFields, result)
 	return result, nil
 }

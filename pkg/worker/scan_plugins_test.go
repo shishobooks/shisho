@@ -1858,6 +1858,34 @@ func TestFilterMetadataFields_SeriesNumberAliasForSeries(t *testing.T) {
 	assert.Equal(t, models.SeriesNumberUnitChapter, *filtered.SeriesNumberUnit)
 }
 
+// TestFilterMetadataFields_SeriesMembersDisagree verifies that when an
+// enricher declares both series members and a saved setting turns one off,
+// the whole series group is withheld.
+func TestFilterMetadataFields_SeriesMembersDisagree(t *testing.T) {
+	t.Parallel()
+
+	seriesNum := float64(2)
+	md := &mediafile.ParsedMetadata{
+		Title:        "Test Title",
+		Series:       "Epic Series",
+		SeriesNumber: &seriesNum,
+	}
+
+	declaredFields := []string{"title", "series", "seriesNumber"}
+	enabledFields := map[string]bool{
+		"title":        true,
+		"series":       true,
+		"seriesNumber": false,
+	}
+
+	log := logger.New()
+	filtered := filterMetadataFields(md, declaredFields, enabledFields, "test-plugin", func(msg string, data logger.Data) { log.Warn(msg, data) })
+
+	assert.Equal(t, "Test Title", filtered.Title)
+	assert.Empty(t, filtered.Series)
+	assert.Nil(t, filtered.SeriesNumber)
+}
+
 // TestFilterMetadataFields_CoverGrouping verifies that the "cover" field declaration
 // controls coverData, coverMimeType, coverPage, and coverUrl.
 func TestFilterMetadataFields_CoverGrouping(t *testing.T) {

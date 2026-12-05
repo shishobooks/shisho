@@ -3927,7 +3927,8 @@ func mergeEnrichedMetadata(target, enrichment *mediafile.ParsedMetadata, source 
 // Undeclared fields (returned but not in manifest) are zeroed with a log warning.
 // Disabled fields (declared but user disabled) are zeroed silently.
 // Field groupings:
-//   - "series" or "seriesNumber" controls the series name and complete number group.
+//   - "series" and "seriesNumber" are one setting for the series name and complete
+//     number group; a disabled declared member withholds the whole group.
 //   - "cover" controls coverData, coverMimeType, and coverPage.
 func filterMetadataFields(
 	md *mediafile.ParsedMetadata,
@@ -3946,18 +3947,11 @@ func filterMetadataFields(
 		declared[f] = true
 	}
 
-	// Helper to check if a field is allowed (declared AND enabled)
-	// For undeclared fields, log a warning and return false
-	// For disabled fields, silently return false
+	// A field is allowed when its group is declared and every declared
+	// member is enabled. Undeclared fields with data are warned about below;
+	// disabled fields are dropped silently.
 	isFieldAllowed := func(field string) bool {
-		if !declared[field] {
-			return false
-		}
-		// Check enabledFields - if not in map, default is enabled (true)
-		if enabled, ok := enabledFields[field]; ok {
-			return enabled
-		}
-		return true
+		return plugins.FieldGroupEnabled(field, declaredFields, enabledFields)
 	}
 
 	// Helper to check if a field has data and is undeclared (for warning)
@@ -3975,7 +3969,7 @@ func filterMetadataFields(
 
 	// Handle "series" grouping. The series name plus seriesNumber,
 	// seriesNumberEnd, and seriesNumberUnit are one logical field group.
-	seriesAllowed := isFieldAllowed("series") || isFieldAllowed("seriesNumber")
+	seriesAllowed := isFieldAllowed("series")
 	seriesDeclared := declared["series"] || declared["seriesNumber"]
 	if !seriesDeclared {
 		if result.Series != "" {

@@ -24,7 +24,11 @@ import {
   type ConfigField,
 } from "@/hooks/queries/plugins";
 import { toastRequestError } from "@/libraries/api";
-import { formatMetadataFieldLabel } from "@/utils/format";
+import {
+  fieldSettingRows,
+  isFieldGroupEnabled,
+  setFieldGroup,
+} from "@/utils/pluginFieldGroups";
 
 const SECRET_MASK = "***";
 
@@ -109,23 +113,41 @@ export const PluginConfigForm = ({
     });
   }, [data, dataUpdatedAt]);
 
-  // Compute hasChanges by comparing current values to initial values
+  // One switch per field group (the series members share one).
+  const fieldRows = useMemo(
+    () => fieldSettingRows(data?.declaredFields ?? []),
+    [data?.declaredFields],
+  );
+
+  // Compute hasChanges by comparing current values to initial values. Field
+  // switches compare by what each switch shows, so a group toggled back to
+  // its saved state is clean even when its saved members disagreed.
   const hasChanges = useMemo(() => {
     if (!initialValues) return false;
     return (
       !equal(formValues, initialValues.formValues) ||
-      !equal(fieldSettings, initialValues.fieldSettings) ||
+      fieldRows.some(
+        (row) =>
+          isFieldGroupEnabled(row.fields, fieldSettings) !==
+          isFieldGroupEnabled(row.fields, initialValues.fieldSettings),
+      ) ||
       confidenceThreshold !== initialValues.confidenceThreshold
     );
-  }, [formValues, fieldSettings, confidenceThreshold, initialValues]);
+  }, [
+    formValues,
+    fieldSettings,
+    confidenceThreshold,
+    initialValues,
+    fieldRows,
+  ]);
 
   // Notify parent of dirty state
   useEffect(() => {
     onDirtyChange?.(hasChanges);
   }, [hasChanges, onDirtyChange]);
 
-  const handleFieldToggle = (field: string, enabled: boolean) => {
-    setFieldSettings((prev) => ({ ...prev, [field]: enabled }));
+  const handleFieldToggle = (fields: string[], enabled: boolean) => {
+    setFieldSettings((prev) => setFieldGroup(prev, fields, enabled));
   };
 
   const handleSave = async () => {
@@ -142,13 +164,17 @@ export const PluginConfigForm = ({
       config[key] = value;
     }
 
-    // Compute which declared fields actually changed.
+    // Compute which switches actually changed, writing every field a
+    // changed switch covers.
     const changedFields: Record<string, boolean> = {};
-    if (data.declaredFields && data.declaredFields.length > 0) {
-      for (const field of data.declaredFields) {
-        const original = data.fieldSettings?.[field] ?? true;
-        const current = fieldSettings[field] ?? true;
-        if (original !== current) {
+    for (const row of fieldRows) {
+      const original = isFieldGroupEnabled(
+        row.fields,
+        data.fieldSettings ?? {},
+      );
+      const current = isFieldGroupEnabled(row.fields, fieldSettings);
+      if (original !== current) {
+        for (const field of row.fields) {
           changedFields[field] = current;
         }
       }
@@ -303,17 +329,17 @@ export const PluginConfigForm = ({
             className="space-y-3"
             role="group"
           >
-            {data!.declaredFields!.map((field) => (
-              <div className="flex items-center justify-between" key={field}>
-                <span className="text-sm" id={`plugin-field-${field}`}>
-                  {formatMetadataFieldLabel(field)}
+            {fieldRows.map((row) => (
+              <div className="flex items-center justify-between" key={row.key}>
+                <span className="text-sm" id={`plugin-field-${row.key}`}>
+                  {row.label}
                 </span>
                 <Switch
-                  aria-labelledby={`plugin-field-${field}`}
-                  checked={fieldSettings[field] ?? true}
+                  aria-labelledby={`plugin-field-${row.key}`}
+                  checked={isFieldGroupEnabled(row.fields, fieldSettings)}
                   disabled={!canWrite}
                   onCheckedChange={(checked) =>
-                    handleFieldToggle(field, checked)
+                    handleFieldToggle(row.fields, checked)
                   }
                 />
               </div>

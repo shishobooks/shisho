@@ -11,26 +11,18 @@ import {
 } from "lucide-react";
 
 import type { PluginCapabilities } from "@/hooks/queries/plugins";
-import { formatMetadataFieldLabel } from "@/utils/format";
+import { fieldSettingRows } from "@/utils/pluginFieldGroups";
 
 /** How an httpAccess domain reads to an admin: "*" allows any public site. */
 export const domainLabel = (domain: string): string =>
   domain === "*" ? "any website" : domain;
 
-// The server treats series and seriesNumber as one group: declaring either
-// lets an enricher set the series name and its numbering.
-const SERIES_FIELDS = new Set(["series", "seriesNumber"]);
-
-/** An enricher's declared fields as the labels an admin reviews. */
-const fieldLabels = (fields: string[]): string[] => [
-  ...new Set(
-    fields.map((field) =>
-      SERIES_FIELDS.has(field)
-        ? "Series and Number"
-        : formatMetadataFieldLabel(field),
-    ),
-  ),
-];
+/**
+ * An enricher's declared fields as the labels an admin reviews, matching the
+ * switches on its Metadata Fields settings.
+ */
+const fieldLabels = (fields: string[]): string[] =>
+  fieldSettingRows(fields).map((row) => row.label);
 
 /**
  * The identifier types a plugin adds, by name. The manifest requires only an
