@@ -895,6 +895,12 @@ func TestAPIContract_StatusCodes(t *testing.T) {
 			status: http.StatusUnprocessableEntity, code: "validation_error", message: `Unknown hook type "outputGenerator".`,
 		},
 		{
+			name:   "library plugin order for a library that does not exist",
+			method: http.MethodPut, path: "/api/libraries/999999/plugins/order/metadataEnricher",
+			body:   `{"plugins":[{"scope":"contract","id":"installed"}]}`,
+			status: http.StatusNotFound, code: "not_found", message: "Library not found.",
+		},
+		{
 			name:   "users list with a limit above the bound",
 			method: http.MethodGet, path: "/api/users?limit=1000",
 			status: http.StatusUnprocessableEntity, code: "validation_error",

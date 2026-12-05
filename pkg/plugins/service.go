@@ -546,6 +546,15 @@ func (s *Service) SetLibraryFieldSettings(ctx context.Context, libraryID int, sc
 	})
 }
 
+// LibraryExists reports whether a library with the given ID exists.
+func (s *Service) LibraryExists(ctx context.Context, libraryID int) (bool, error) {
+	exists, err := s.db.NewSelect().
+		Model((*models.Library)(nil)).
+		Where("id = ?", libraryID).
+		Exists(ctx)
+	return exists, errors.WithStack(err)
+}
+
 // ResetLibraryFieldSettings removes all per-library field overrides for a plugin.
 func (s *Service) ResetLibraryFieldSettings(ctx context.Context, libraryID int, scope, pluginID string) error {
 	_, err := s.db.NewDelete().Model((*models.LibraryPluginFieldSetting)(nil)).

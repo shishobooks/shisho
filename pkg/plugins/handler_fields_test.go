@@ -2,6 +2,7 @@ package plugins
 
 import (
 	"context"
+	"net/http"
 	"strconv"
 	"testing"
 
@@ -46,4 +47,36 @@ func TestSetLibraryFieldSettings_SeriesMembersRollBackTogether(t *testing.T) {
 	settings, err := svc.GetLibraryFieldSettings(context.Background(), libraryID, "community", "test-plugin")
 	require.NoError(t, err)
 	assert.Empty(t, settings)
+}
+
+// A library-scoped write for a library that doesn't exist is a 404, not a
+// failed foreign key.
+func TestLibraryScopedWrites_MissingLibraryIs404(t *testing.T) {
+	t.Parallel()
+	h, _, libraryID := newSeriesFieldsHandler(t)
+	missing := strconv.Itoa(libraryID + 1000)
+
+	c := newErrorTestContext(`{"fields":{"title":false}}`,
+		"id", missing, "scope", "community", "pluginId", "test-plugin")
+	assertErrcode(t, h.setLibraryFieldSettings(c), http.StatusNotFound, "not_found", "Library not found.")
+
+	c = newErrorTestContext(`{"plugins":[{"scope":"community","id":"test-plugin"}]}`,
+		"id", missing, "hookType", "metadataEnricher")
+	assertErrcode(t, h.setLibraryOrder(c), http.StatusNotFound, "not_found", "Library not found.")
+}
+
+// A failed library lookup is a 500, not the 404 for a missing library.
+func TestLibraryScopedWrites_LibraryLookupFailureIsServerError(t *testing.T) {
+	t.Parallel()
+	h, svc, libraryID := newSeriesFieldsHandler(t)
+	_, err := svc.db.Exec("ALTER TABLE libraries RENAME TO libraries_gone")
+	require.NoError(t, err)
+
+	c := newErrorTestContext(`{"fields":{"title":false}}`,
+		"id", strconv.Itoa(libraryID), "scope", "community", "pluginId", "test-plugin")
+	assertServerFault(t, h.setLibraryFieldSettings(c))
+
+	c = newErrorTestContext(`{"plugins":[{"scope":"community","id":"test-plugin"}]}`,
+		"id", strconv.Itoa(libraryID), "hookType", "metadataEnricher")
+	assertServerFault(t, h.setLibraryOrder(c))
 }
