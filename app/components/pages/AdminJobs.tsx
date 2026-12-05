@@ -13,7 +13,7 @@ import QueryError from "@/components/library/QueryError";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useCreateJob, useJobs } from "@/hooks/queries/jobs";
-import { useCan } from "@/hooks/useCan";
+import { useCan, useHasAllLibraryAccess } from "@/hooks/useCan";
 import { usePageTitle } from "@/hooks/usePageTitle";
 import { toastRequestError } from "@/libraries/api";
 import { parsePageParam } from "@/libraries/pagination";
@@ -87,7 +87,10 @@ const AdminJobs = () => {
   const { data, isLoading, refetch, isEnabled } = jobsQuery;
   const createJobMutation = useCreateJob();
 
-  const canCreateJobs = useCan("jobs:write");
+  // Trigger Scan scans every library, which needs access to all of them.
+  const canWriteJobs = useCan("jobs:write");
+  const hasAllLibraryAccess = useHasAllLibraryAccess();
+  const canCreateJobs = canWriteJobs && hasAllLibraryAccess;
   const total = data?.total ?? 0;
   const totalPages = Math.ceil(total / JOBS_PER_PAGE);
   const showing = formatShowingRange(

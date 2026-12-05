@@ -22,7 +22,7 @@ import {
   useUpdatePlugin,
   useUpdatePluginVersion,
 } from "@/hooks/queries/plugins";
-import { useCan } from "@/hooks/useCan";
+import { useCan, useHasAllLibraryAccess } from "@/hooks/useCan";
 import { usePageTitle } from "@/hooks/usePageTitle";
 import { useUnsavedChanges } from "@/hooks/useUnsavedChanges";
 import { firstFailedQuery, toastRequestError } from "@/libraries/api";
@@ -41,8 +41,11 @@ export const PluginDetail = () => {
   const [configDirty, setConfigDirty] = useState(false);
   const [installDialogOpen, setInstallDialogOpen] = useState(false);
   // The metadata enricher just installed, to offer enriching existing Books
-  // to a role that can start the scan (the resync button's permissions).
-  const canScan = useCan(["jobs:read", "jobs:write"]);
+  // to a user who can start the scan: the resync button's permissions, and
+  // access to every library, since the scan covers all of them.
+  const canStartJobs = useCan(["jobs:read", "jobs:write"]);
+  const hasAllLibraryAccess = useHasAllLibraryAccess();
+  const canScan = canStartJobs && hasAllLibraryAccess;
   const [installedEnricher, setInstalledEnricher] = useState<string | null>(
     null,
   );
