@@ -67,6 +67,12 @@ func (l *JobLogger) Fatal(msg string, err error, data logger.Data) {
 	l.persist(models.LogLevelFatal, msg, data, &stack)
 }
 
+// Keeps reports whether Log does anything with a line at level: every
+// level but debug, which it keeps only when the server logs debug lines.
+func (l *JobLogger) Keeps(level string) bool {
+	return level != models.LogLevelDebug || l.keepDebug
+}
+
 // Log logs msg at level, one of the models.LogLevel values below fatal,
 // without a stack trace: it is for lines that come from elsewhere, such as
 // a plugin's shisho.log calls, where a Go stack says nothing. A debug line

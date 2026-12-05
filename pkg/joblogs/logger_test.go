@@ -62,3 +62,17 @@ func TestJobLoggerLog_KeepsDebugWhenTheServerLogsDebug(t *testing.T) {
 	require.NotNil(t, byLevel[models.LogLevelDebug])
 	assert.Equal(t, "debug line", byLevel[models.LogLevelDebug].Message)
 }
+
+// Not parallel: LOG_LEVEL is process-wide.
+func TestJobLoggerKeeps_MatchesWhatLogStores(t *testing.T) {
+	for _, serverLevel := range []string{"info", "debug"} {
+		t.Run(serverLevel, func(t *testing.T) {
+			t.Setenv("LOG_LEVEL", serverLevel)
+			stored := logAtEveryLevel(t)
+			jobLog := NewService(testdb.New(t)).NewJobLogger(context.Background(), 1, logger.New())
+			for _, level := range []string{models.LogLevelDebug, models.LogLevelInfo, models.LogLevelWarn, models.LogLevelError} {
+				assert.Equal(t, stored[level] != nil, jobLog.Keeps(level), level)
+			}
+		})
+	}
+}

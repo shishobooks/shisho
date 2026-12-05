@@ -231,7 +231,7 @@ func injectLogNamespace(vm *goja.Runtime, shishoObj *goja.Object, rt *Runtime, p
 			// job's call never sees this one's log. Its lines reach the
 			// HookLog once the call releases rt.mu.
 			if rt.hookLog != nil {
-				rt.hookLog.add(level, msg, logger.Data{"plugin": rt.pluginID, "plugin_scope": rt.scope})
+				rt.hookLog.add(level, msg)
 				return goja.Undefined()
 			}
 			logServer(msg, logger.Data{"plugin": pluginTag})

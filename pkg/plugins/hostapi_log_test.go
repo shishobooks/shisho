@@ -2,6 +2,7 @@ package plugins
 
 import (
 	"context"
+	"strconv"
 	"sync"
 	"testing"
 
@@ -16,10 +17,17 @@ type hookLogLine struct {
 	data       logger.Data
 }
 
-// recordingHookLog is a HookLog that keeps the lines it receives.
+// recordingHookLog is a HookLog that keeps the lines it receives. When
+// dropsDebug is set, it says it doesn't keep debug lines, as a job log does
+// while the server doesn't log debug, but still records any it is handed.
 type recordingHookLog struct {
-	mu    sync.Mutex
-	lines []hookLogLine
+	mu         sync.Mutex
+	lines      []hookLogLine
+	dropsDebug bool
+}
+
+func (r *recordingHookLog) Keeps(level string) bool {
+	return !r.dropsDebug || level != models.LogLevelDebug
 }
 
 func (r *recordingHookLog) Log(level, msg string, data logger.Data) {
@@ -71,6 +79,8 @@ type lockCheckingHookLog struct {
 	msgs     []string
 	lockFree []bool
 }
+
+func (l *lockCheckingHookLog) Keeps(string) bool { return true }
 
 func (l *lockCheckingHookLog) Log(_, msg string, _ logger.Data) {
 	free := l.rt.mu.TryLock()
@@ -147,4 +157,69 @@ func TestShishoLog_HookLogDoesNotLeakIntoAnotherCall(t *testing.T) {
 	assert.Equal(t, []string{"parsing /first.bin"}, first.messages())
 	assert.Equal(t, []string{"parsing /a.bin", "parsing /a.bin", "parsing /a.bin", "parsing /a.bin", "parsing /a.bin"}, a.messages())
 	assert.Equal(t, []string{"parsing /b.bin", "parsing /b.bin", "parsing /b.bin", "parsing /b.bin", "parsing /b.bin"}, b.messages())
+}
+
+func TestShishoLog_LinesTheHookLogDoesNotKeepAreNeverBuffered(t *testing.T) {
+	t.Parallel()
+	mgr, rt := installCancelTestPlugin(t, "debug-drop-parser", `
+		for (var i = 0; i < 1000; i++) { shisho.log.debug("debug line " + i); }
+		shisho.log.info("info line");
+		return { title: "x" };`)
+
+	// The HookLog would record a debug line if it were handed one, so none
+	// arriving means they were dropped when logged, not held until the flush.
+	hookLog := &recordingHookLog{dropsDebug: true}
+	_, err := mgr.RunFileParser(WithHookLog(context.Background(), hookLog), rt, "/some/file.bin", "bin")
+	require.NoError(t, err)
+
+	assert.Equal(t, []string{"info line"}, hookLog.messages())
+}
+
+func TestShishoLog_HookLogBufferStopsAtItsCapWithOneTruncationLine(t *testing.T) {
+	t.Parallel()
+	// Each line is 64 KiB, and the plugin writes twice the cap's worth.
+	const lineLen = 64 << 10
+	lines := 2 * maxHookLogBytes / lineLen
+	mgr, rt := installCancelTestPlugin(t, "verbose-parser", `
+		var line = new Array(`+strconv.Itoa(lineLen+1)+`).join("x");
+		for (var i = 0; i < `+strconv.Itoa(lines)+`; i++) { shisho.log.info(line); }
+		return { title: "x" };`)
+
+	hookLog := &recordingHookLog{}
+	_, err := mgr.RunFileParser(WithHookLog(context.Background(), hookLog), rt, "/some/file.bin", "bin")
+	require.NoError(t, err)
+
+	require.Greater(t, len(hookLog.lines), 1)
+	kept := hookLog.lines[:len(hookLog.lines)-1]
+	last := hookLog.lines[len(hookLog.lines)-1]
+
+	total := 0
+	for _, l := range kept {
+		assert.Equal(t, models.LogLevelInfo, l.level)
+		assert.Len(t, l.msg, lineLen)
+		total += len(l.msg)
+	}
+	assert.LessOrEqual(t, total, maxHookLogBytes)
+	assert.Less(t, len(kept), lines)
+
+	assert.Equal(t, models.LogLevelWarn, last.level)
+	assert.Contains(t, last.msg, strconv.Itoa(lines-len(kept))+" more lines")
+	assert.Equal(t, logger.Data{"plugin": "verbose-parser", "plugin_scope": "test"}, last.data)
+}
+
+func TestShishoLog_HookLogBufferChargesEmptyLines(t *testing.T) {
+	t.Parallel()
+	// Empty lines still take memory to hold, so enough of them hit the cap.
+	lines := maxHookLogBytes/hookLogLineOverhead + 1000
+	mgr, rt := installCancelTestPlugin(t, "empty-line-parser", `
+		for (var i = 0; i < `+strconv.Itoa(lines)+`; i++) { shisho.log.info(""); }
+		return { title: "x" };`)
+
+	hookLog := &recordingHookLog{}
+	_, err := mgr.RunFileParser(WithHookLog(context.Background(), hookLog), rt, "/some/file.bin", "bin")
+	require.NoError(t, err)
+
+	require.NotEmpty(t, hookLog.lines)
+	assert.Less(t, len(hookLog.lines), lines)
+	assert.Equal(t, models.LogLevelWarn, hookLog.lines[len(hookLog.lines)-1].level)
 }

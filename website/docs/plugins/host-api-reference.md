@@ -33,7 +33,7 @@ shisho.log.warn(msg: string): void;
 shisho.log.error(msg: string): void;
 ```
 
-Messages go to the server log, tagged with the plugin scope and ID. Messages from a hook a library scan runs also appear in that scan's job log, so a converter that declines a file can say why there; debug messages appear in it only when `LOG_LEVEL` is `debug`. Keep credentials, tokens, book content, and other sensitive values out of logs.
+Messages go to the server log, tagged with the plugin scope and ID. Messages from a hook a library scan runs also appear in that scan's job log, so a converter that declines a file can say why there; debug messages appear in it only when `LOG_LEVEL` is `debug`. Shisho keeps the first 1 MiB of messages from each such hook call and then logs how many more it dropped. Keep credentials, tokens, book content, and other sensitive values out of logs.
 
 ## Configuration
 
