@@ -158,6 +158,12 @@ function isXMLNameChar(c: string): boolean {
   return /[A-Za-z0-9_:.-]/.test(c) || c.charCodeAt(0) >= 0x80;
 }
 
+// A valid XML name: a letter, "_", or ":" first, then letters, digits,
+// combining marks, and ".", "-", "_", ":", or a middle dot.
+function isXMLName(name: string): boolean {
+  return /^[:A-Z_a-z\p{L}][-.0-9:A-Z_a-z\u00B7\p{L}\p{Nd}\p{M}]*$/u.test(name);
+}
+
 function isXMLChar(code: number): boolean {
   return (
     code === 0x09 ||
@@ -193,57 +199,124 @@ function parseXML(content: string): XMLElement {
     while (pos < src.length && /[ \t\r\n]/.test(src[pos])) pos++;
   };
 
-  // Decodes character data or an attribute value: line endings become "\n"
-  // and entities are replaced, as encoding/xml does in strict mode.
-  const decode = (raw: string, start: number): string => {
-    let out = "";
-    for (let i = 0; i < raw.length; i++) {
-      const c = raw[i];
-      const code = raw.codePointAt(i) ?? 0;
-      if (code > 0xffff) {
-        out += String.fromCodePoint(code);
-        i++;
-        continue;
-      }
+  // Reads a name as encoding/xml's nsname does: "" when there is none or it
+  // has more than one colon, which the caller reports in its own words.
+  const readQualifiedName = (): string => {
+    const name = readName();
+    if (name === "") return "";
+    if (!isXMLName(name)) throw syntaxError(`invalid XML name: ${name}`);
+    return name.split(":").length > 2 ? "" : name;
+  };
+
+  const expectMore = () => {
+    if (pos >= src.length) throw syntaxError("unexpected EOF");
+  };
+
+  // Rejects characters XML doesn't allow, after entities are decoded.
+  const checkChars = (text: string) => {
+    for (const ch of text) {
+      const code = ch.codePointAt(0) ?? 0;
       if (!isXMLChar(code)) {
-        pos = start + i + 1;
-        throw syntaxError(
-          `illegal character code U+${code.toString(16).toUpperCase().padStart(4, "0")}`,
-        );
+        const hex = code.toString(16).toUpperCase().padStart(4, "0");
+        throw syntaxError(`illegal character code U+${hex}`);
       }
-      if (c === "\r") {
-        out += "\n";
-        if (raw[i + 1] === "\n") i++;
-        continue;
+    }
+  };
+
+  // Reads one entity or character reference at "&".
+  const readEntity = (): string => {
+    pos++; // "&"
+    let entity = "&";
+    expectMore();
+    let value: string | undefined;
+    if (src[pos] === "#") {
+      entity += "#";
+      pos++;
+      expectMore();
+      let base = 10;
+      if (src[pos] === "x") {
+        base = 16;
+        entity += "x";
+        pos++;
+        expectMore();
       }
-      if (c !== "&") {
-        out += c;
-        continue;
+      const digit = base === 16 ? /[0-9a-fA-F]/ : /[0-9]/;
+      let digits = "";
+      while (digit.test(src[pos] ?? "")) {
+        digits += src[pos];
+        pos++;
+        expectMore();
       }
-      const match = /^&(#x[0-9a-fA-F]+|#[0-9]+|[^\s&;<]*)(;?)/.exec(
-        raw.slice(i),
-      );
-      const name = match?.[1] ?? "";
-      const semicolon = match?.[2] ?? "";
-      let value: string | undefined;
-      if (semicolon) {
-        if (name.startsWith("#x")) {
-          const point = parseInt(name.slice(2), 16);
-          if (isXMLChar(point)) value = String.fromCodePoint(point);
-        } else if (name.startsWith("#")) {
-          const point = parseInt(name.slice(1), 10);
-          if (isXMLChar(point)) value = String.fromCodePoint(point);
-        } else if (Object.prototype.hasOwnProperty.call(XML_ENTITIES, name)) {
+      entity += digits;
+      if (src[pos] === ";") {
+        pos++;
+        entity += ";";
+        const point = digits === "" ? NaN : parseInt(digits, base);
+        if (point <= 0x10ffff) {
+          // Go turns a surrogate into U+FFFD.
+          value =
+            point >= 0xd800 && point <= 0xdfff
+              ? "\uFFFD"
+              : String.fromCodePoint(point);
+        }
+      }
+    } else {
+      const name = readName();
+      expectMore();
+      entity += name;
+      if (src[pos] === ";") {
+        pos++;
+        entity += ";";
+        if (
+          isXMLName(name) &&
+          Object.prototype.hasOwnProperty.call(XML_ENTITIES, name)
+        ) {
           value = XML_ENTITIES[name];
         }
       }
-      if (value === undefined) {
-        pos = start + i + 1 + name.length + semicolon.length;
-        throw syntaxError(`invalid character entity &${name}${semicolon}`);
-      }
-      out += value;
-      i += name.length + semicolon.length;
     }
+    if (value !== undefined) return value;
+    if (!entity.endsWith(";")) entity += " (no semicolon)";
+    throw syntaxError(`invalid character entity ${entity}`);
+  };
+
+  // Reads character data up to "<", or an attribute value up to and past
+  // its closing quote, turning line endings into "\n" and decoding entities
+  // as encoding/xml does in strict mode.
+  const readText = (quote: string): string => {
+    let out = "";
+    for (;;) {
+      if (pos >= src.length) {
+        if (quote) throw syntaxError("unexpected EOF");
+        break;
+      }
+      const c = src[pos];
+      if (quote && c === quote) {
+        pos++;
+        break;
+      }
+      if (c === "<") {
+        if (!quote) break;
+        pos++;
+        throw syntaxError("unescaped < inside quoted string");
+      }
+      if (!quote && src.startsWith("]]>", pos)) {
+        pos += 3;
+        throw syntaxError("unescaped ]]> not in CDATA section");
+      }
+      if (c === "&") {
+        out += readEntity();
+        continue;
+      }
+      pos++;
+      if (c === "\r") {
+        out += "\n";
+        if (src[pos] === "\n") pos++;
+        continue;
+      }
+      out += c;
+    }
+    checkChars(out);
     return out;
   };
 
@@ -268,7 +341,7 @@ function parseXML(content: string): XMLElement {
 
   const readStartTag = () => {
     pos++; // "<"
-    const rawName = readName();
+    const rawName = readQualifiedName();
     if (rawName === "") throw syntaxError("expected element name after <");
     const rawAttributes: [string, string][] = [];
     let selfClosing = false;
@@ -289,9 +362,8 @@ function parseXML(content: string): XMLElement {
         pos++;
         break;
       }
-      const attrName = readName();
+      const attrName = readQualifiedName();
       if (attrName === "") {
-        pos++;
         throw syntaxError("expected attribute name in element");
       }
       skipSpace();
@@ -301,22 +373,13 @@ function parseXML(content: string): XMLElement {
       }
       pos++;
       skipSpace();
+      expectMore();
       const quote = src[pos];
+      pos++;
       if (quote !== '"' && quote !== "'") {
-        pos++;
         throw syntaxError("unquoted or missing attribute value in element");
       }
-      const valueStart = pos + 1;
-      const valueEnd = src.indexOf(quote, valueStart);
-      if (valueEnd < 0) {
-        pos = src.length;
-        throw syntaxError("unexpected EOF");
-      }
-      pos = valueEnd + 1;
-      rawAttributes.push([
-        attrName,
-        decode(src.slice(valueStart, valueEnd), valueStart),
-      ]);
+      rawAttributes.push([attrName, readText(quote)]);
     }
 
     const parentNamespaces = namespaces;
@@ -356,14 +419,16 @@ function parseXML(content: string): XMLElement {
 
   const readEndTag = () => {
     pos += 2; // "</"
-    const rawName = readName();
+    const rawName = readQualifiedName();
+    if (rawName === "") throw syntaxError("expected element name after </");
+    const { prefix, local } = splitXMLName(rawName);
     skipSpace();
+    expectMore();
     if (src[pos] !== ">") {
       pos++;
-      throw syntaxError(`invalid characters between </${rawName} and >`);
+      throw syntaxError(`invalid characters between </${local} and >`);
     }
     pos++;
-    const { prefix, local } = splitXMLName(rawName);
     const top = open.pop();
     if (!top) throw syntaxError(`unexpected end element </${rawName}>`);
     if (top.local !== local) {
@@ -422,10 +487,12 @@ function parseXML(content: string): XMLElement {
     const end = src.indexOf("]]>", start);
     if (end < 0) {
       pos = src.length;
-      throw syntaxError("unexpected EOF");
+      throw syntaxError("unexpected EOF in CDATA section");
     }
     pos = end + 3;
-    appendText(src.slice(start, end).replace(/\r\n?/g, "\n"));
+    const text = src.slice(start, end).replace(/\r\n?/g, "\n");
+    checkChars(text);
+    appendText(text);
   };
 
   // A doctype or other "<!" directive, skipped with its quoted strings,
@@ -461,16 +528,7 @@ function parseXML(content: string): XMLElement {
 
   while (pos < src.length) {
     if (src[pos] !== "<") {
-      const start = pos;
-      const next = src.indexOf("<", pos);
-      pos = next < 0 ? src.length : next;
-      const raw = src.slice(start, pos);
-      const unescaped = raw.indexOf("]]>");
-      if (unescaped >= 0) {
-        pos = start + unescaped + 3;
-        throw syntaxError("unescaped ]]> not in CDATA section");
-      }
-      appendText(decode(raw, start));
+      appendText(readText(""));
     } else if (src.startsWith("<?", pos)) {
       readProcessingInstruction();
     } else if (src.startsWith("<!--", pos)) {

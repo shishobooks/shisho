@@ -22,9 +22,9 @@
       "namespace": "http://www.idpf.org/2007/opf",
       "text": "",
       "attributes": {
+        "version": "3.0",
         "xmlns": "http://www.idpf.org/2007/opf",
-        "xmlns:opf": "http://www.idpf.org/2007/opf",
-        "version": "3.0"
+        "xmlns:opf": "http://www.idpf.org/2007/opf"
       },
       "children": [
         {
@@ -284,6 +284,184 @@
       "tag": "a",
       "namespace": "",
       "text": "",
+      "attributes": {},
+      "children": []
+    }
+  },
+  {
+    "name": "element name starting with a digit",
+    "input": "\u003c1root/\u003e",
+    "error": "shisho.xml.parse: XML parse error: XML syntax error on line 1: invalid XML name: 1root"
+  },
+  {
+    "name": "less-than in an attribute value",
+    "input": "\u003croot attr=\"a\u003cb\"/\u003e",
+    "error": "shisho.xml.parse: XML parse error: XML syntax error on line 1: unescaped \u003c inside quoted string"
+  },
+  {
+    "name": "NUL inside CDATA",
+    "input": "\u003ca\u003e\u003c![CDATA[x\u0000y]]\u003e\u003c/a\u003e",
+    "error": "shisho.xml.parse: XML parse error: XML syntax error on line 1: illegal character code U+0000"
+  },
+  {
+    "name": "NUL in text",
+    "input": "\u003ca\u003ex\u0000y\u003c/a\u003e",
+    "error": "shisho.xml.parse: XML parse error: XML syntax error on line 1: illegal character code U+0000"
+  },
+  {
+    "name": "element name with two colons",
+    "input": "\u003ca:b:c/\u003e",
+    "error": "shisho.xml.parse: XML parse error: XML syntax error on line 1: expected element name after \u003c"
+  },
+  {
+    "name": "surrogate character reference",
+    "input": "\u003ca\u003e\u0026#xD800;\u003c/a\u003e",
+    "result": {
+      "tag": "a",
+      "namespace": "",
+      "text": "�",
+      "attributes": {},
+      "children": []
+    }
+  },
+  {
+    "name": "entity without a semicolon",
+    "input": "\u003ca\u003e\u0026amp\u003c/a\u003e",
+    "error": "shisho.xml.parse: XML parse error: XML syntax error on line 1: invalid character entity \u0026amp (no semicolon)"
+  },
+  {
+    "name": "bare ampersand",
+    "input": "\u003ca\u003e\u0026 b\u003c/a\u003e",
+    "error": "shisho.xml.parse: XML parse error: XML syntax error on line 1: invalid character entity \u0026 (no semicolon)"
+  },
+  {
+    "name": "NUL character reference",
+    "input": "\u003ca\u003e\u0026#x0;\u003c/a\u003e",
+    "error": "shisho.xml.parse: XML parse error: XML syntax error on line 1: illegal character code U+0000"
+  },
+  {
+    "name": "empty end tag",
+    "input": "\u003ca\u003e\u003c/\u003e\u003c/a\u003e",
+    "error": "shisho.xml.parse: XML parse error: XML syntax error on line 1: expected element name after \u003c/"
+  },
+  {
+    "name": "name ending in a colon",
+    "input": "\u003ca:/\u003e",
+    "result": {
+      "tag": "a:",
+      "namespace": "",
+      "text": "",
+      "attributes": {},
+      "children": []
+    }
+  },
+  {
+    "name": "name starting with a colon",
+    "input": "\u003c:a/\u003e",
+    "result": {
+      "tag": ":a",
+      "namespace": "",
+      "text": "",
+      "attributes": {},
+      "children": []
+    }
+  },
+  {
+    "name": "attribute with two colons",
+    "input": "\u003ca x:y:z=\"1\"/\u003e",
+    "error": "shisho.xml.parse: XML parse error: XML syntax error on line 1: expected attribute name in element"
+  },
+  {
+    "name": "unterminated attribute value",
+    "input": "\u003ca x=\"1/\u003e",
+    "error": "shisho.xml.parse: XML parse error: XML syntax error on line 1: unexpected EOF"
+  },
+  {
+    "name": "unterminated comment",
+    "input": "\u003ca\u003e\u003c!-- x",
+    "error": "shisho.xml.parse: XML parse error: XML syntax error on line 1: unexpected EOF"
+  },
+  {
+    "name": "unterminated CDATA",
+    "input": "\u003ca\u003e\u003c![CDATA[x",
+    "error": "shisho.xml.parse: XML parse error: XML syntax error on line 1: unexpected EOF in CDATA section"
+  },
+  {
+    "name": "non-ASCII names",
+    "input": "\u003ccafé naïve=\"ü\"\u003eé\u003c/café\u003e",
+    "result": {
+      "tag": "café",
+      "namespace": "",
+      "text": "é",
+      "attributes": {
+        "naïve": "ü"
+      },
+      "children": []
+    }
+  },
+  {
+    "name": "tab and newline in a tag",
+    "input": "\u003ca\n\tx=\"1\"\n/\u003e",
+    "result": {
+      "tag": "a",
+      "namespace": "",
+      "text": "",
+      "attributes": {
+        "x": "1"
+      },
+      "children": []
+    }
+  },
+  {
+    "name": "space before the end tag's close",
+    "input": "\u003ca\u003e\u003c/a \u003e",
+    "result": {
+      "tag": "a",
+      "namespace": "",
+      "text": "",
+      "attributes": {},
+      "children": []
+    }
+  },
+  {
+    "name": "greater-than in text",
+    "input": "\u003ca\u003e1 \u003e 0\u003c/a\u003e",
+    "result": {
+      "tag": "a",
+      "namespace": "",
+      "text": "1 \u003e 0",
+      "attributes": {},
+      "children": []
+    }
+  },
+  {
+    "name": "unescaped CDATA end in text",
+    "input": "\u003ca\u003e]]\u003e\u003c/a\u003e",
+    "error": "shisho.xml.parse: XML parse error: XML syntax error on line 1: unescaped ]]\u003e not in CDATA section"
+  },
+  {
+    "name": "version 1.1 declaration",
+    "input": "\u003c?xml version=\"1.1\"?\u003e\u003ca/\u003e",
+    "error": "shisho.xml.parse: XML parse error: xml: unsupported version \"1.1\"; only version 1.0 is supported"
+  },
+  {
+    "name": "declaration after the root",
+    "input": "\u003ca/\u003e\u003c?xml version=\"1.0\"?\u003e",
+    "result": {
+      "tag": "a",
+      "namespace": "",
+      "text": "",
+      "attributes": {},
+      "children": []
+    }
+  },
+  {
+    "name": "decimal character reference",
+    "input": "\u003ca\u003e\u0026#65;\u0026#x1F600;\u003c/a\u003e",
+    "result": {
+      "tag": "a",
+      "namespace": "",
+      "text": "A😀",
       "attributes": {},
       "children": []
     }

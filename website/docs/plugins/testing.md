@@ -63,7 +63,7 @@ An unmatched HTTP URL or missing filesystem path throws a descriptive error that
 | `url` | Working encode, decode, sorted query builder, and URL parser implementations. |
 | `fs.readFile/readTextFile/exists/listDir` | Reads the provided path map with file and directory validation. |
 | `fs.tempDir` | Fixed string `/tmp/shisho-mock-temp`. |
-| `xml` | Working parse and namespace-aware tag queries that follow Shisho's parser, so trees and parse errors match. |
+| `xml` | Working parse and namespace-aware tag queries that follow Shisho's parser, including its parse errors. |
 | `html` | Working parse and CSS selector query implementation. |
 | `yaml` | Working parse and stringify implementation. |
 | `encoding` | Working base64, hex, and UTF-8 implementation. |
