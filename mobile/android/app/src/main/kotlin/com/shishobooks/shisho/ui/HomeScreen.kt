@@ -271,7 +271,7 @@ private fun Shelf(tag: String, content: @Composable RowScope.() -> Unit) {
  * card rather than a Library cell, since a tap here doesn't open the Book's
  * page: a small cover beside the title, and a Listen or Read button that
  * fills as far as the user is. A Book the app has nothing to open in yet,
- * such as an ebook before Android has a reader, still says Read, as iOS
+ * such as a comic before Android has a pager, still says Read, as iOS
  * does, but a tap opens its page. Pressing and holding offers the
  * Book's page, its Downloads, and for a Recent Reference Book, taking it off
  * the shelf it's on. modifier sets its width.
@@ -296,6 +296,7 @@ fun ResumeTile(item: ContinueItem, tag: String, downloads: BookDownloads?, modif
         when {
             !item.opens -> openBook()
             item.listens -> model.listen(item.fileId)
+            else -> model.read(item.fileId)
         }
     }
     val label = if (item.listens) text(R.string.listen_to, item.book.title) else text(R.string.read_named, item.book.title)

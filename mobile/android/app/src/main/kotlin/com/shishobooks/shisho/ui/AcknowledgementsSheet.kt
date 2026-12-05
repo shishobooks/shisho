@@ -114,12 +114,13 @@ private fun LicensePage(item: Acknowledgement, back: () -> Unit) {
     }
 }
 
-/** FFmpeg, the fonts, the icons, and the libraries, from the files the build bundled. */
+/** FFmpeg, the reader, the fonts, the icons, and the libraries, from the files the build bundled. */
 private fun acknowledgements(context: Context): List<AcknowledgementSection> {
     val libraries = context.resources.openRawResource(R.raw.aboutlibraries).bufferedReader().use { it.readText() }
     val fonts = context.assets.list(Acknowledgements.FONTS).orEmpty().toList()
     return listOf(
         AcknowledgementSection(R.string.acknowledgements_audio, listOf(Acknowledgements.ffmpeg)),
+        AcknowledgementSection(R.string.acknowledgements_reader, Acknowledgements.reader),
         AcknowledgementSection(R.string.acknowledgements_fonts, Acknowledgements.fonts(fonts)),
         AcknowledgementSection(R.string.acknowledgements_icons, listOf(Acknowledgements.lucide)),
         AcknowledgementSection(R.string.acknowledgements_libraries, Acknowledgements.libraries(libraries)),

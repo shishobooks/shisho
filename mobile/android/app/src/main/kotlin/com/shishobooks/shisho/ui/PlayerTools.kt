@@ -6,6 +6,7 @@ import android.content.Intent
 import android.media.MediaRouter2
 import android.os.Build
 import android.provider.Settings
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -66,6 +67,7 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -322,12 +324,16 @@ private fun ChapterRow(player: AudioPlayer, file: ListeningFile, wholeBook: Bool
 /**
  * The web player's scrubber: a thick track filled in the brand color and a
  * white handle ringed with it. Only the handle drags, so a tap near the bar
- * never jumps the place; TalkBack moves it by its own steps.
+ * never jumps the place; TalkBack moves it by its own steps, or by step
+ * when one's given, calling onAdjust for each instead of onCommit when the
+ * bar treats a run of them as one move. marks are places ticked on the
+ * track, such as where each chapter starts, in the same units as current.
  */
 @Composable
-private fun Scrubber(
+fun Scrubber(
     current: Double, length: Double, label: String, spoken: String, onDrag: (Double?) -> Unit, onCommit: (Double) -> Unit,
-    modifier: Modifier = Modifier,
+    modifier: Modifier = Modifier, tag: String = "player.scrubber", step: Double? = null, onAdjust: ((Double) -> Unit)? = null,
+    marks: List<Double> = emptyList(),
 ) {
     var dragging by remember { mutableStateOf<Double?>(null) }
     val density = LocalDensity.current
@@ -341,13 +347,15 @@ private fun Scrubber(
         modifier
             .fillMaxWidth()
             .height(TARGET)
-            .testTag("player.scrubber")
+            .testTag(tag)
             .semantics {
                 contentDescription = label
                 stateDescription = spoken
-                progressBarRangeInfo = ProgressBarRangeInfo(current.toFloat(), 0f..length.toFloat().coerceAtLeast(1f))
+                val range = 0f..length.toFloat().let { if (it > 0f) it else 1f }
+                val steps = step?.let { maxOf(0, (length / it).toInt() - 1) } ?: 0
+                progressBarRangeInfo = ProgressBarRangeInfo(current.toFloat(), range, steps)
                 setProgress { target ->
-                    onCommit(target.toDouble().coerceIn(0.0, length))
+                    (onAdjust ?: onCommit)(target.toDouble().coerceIn(0.0, length))
                     true
                 }
             },
@@ -361,6 +369,18 @@ private fun Scrubber(
         val x = with(density) { (travel * fraction).toDp() }
         Box(Modifier.fillMaxWidth().height(TRACK).clip(CircleShape).background(Theme.foreground.copy(alpha = 0.14f)))
         Box(Modifier.width(minOf(maxWidth, x + THUMB / 2)).height(TRACK).clip(CircleShape).background(Theme.primary))
+        // One drawing for every mark, rather than a box each: a book can have a hundred chapters.
+        if (marks.isNotEmpty()) {
+            val tick = Theme.foreground.copy(alpha = 0.3f)
+            Canvas(Modifier.fillMaxWidth().height(12.dp)) {
+                val thumb = THUMB.toPx()
+                val tickWidth = 1.5.dp.toPx()
+                for (mark in marks) {
+                    val centre = thumb / 2 + travel * (if (length > 0) (mark / length).toFloat() else 0f).coerceIn(0f, 1f)
+                    drawRoundRect(tick, Offset(centre - tickWidth / 2, 0f), Size(tickWidth, size.height), CornerRadius(tickWidth / 2))
+                }
+            }
+        }
         Box(
             Modifier
                 .offset(x = x - (TARGET - THUMB) / 2)

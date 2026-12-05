@@ -1,0 +1,856 @@
+package com.shishobooks.shisho.reader
+
+import android.view.ViewGroup
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathOperation
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerInputScope
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.dismiss
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.invisibleToUser
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.graphics.toColorInt
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import com.shishobooks.shisho.R
+import com.shishobooks.shisho.core.Format
+import com.shishobooks.shisho.core.NotePlacement
+import com.shishobooks.shisho.core.ReaderSettings
+import com.shishobooks.shisho.core.TurnDirection
+import com.shishobooks.shisho.ui.Control
+import com.shishobooks.shisho.ui.FixedIcon
+import com.shishobooks.shisho.ui.Icon
+import com.shishobooks.shisho.ui.Lucide
+import com.shishobooks.shisho.ui.OutlineButton
+import com.shishobooks.shisho.ui.PlaceOfferBanner
+import com.shishobooks.shisho.ui.Scrubber
+import com.shishobooks.shisho.ui.Theme
+import com.shishobooks.shisho.ui.Type
+import com.shishobooks.shisho.ui.medium
+import com.shishobooks.shisho.ui.semibold
+import com.shishobooks.shisho.ui.tabular
+import com.shishobooks.shisho.ui.text
+import kotlin.math.roundToInt
+
+/** The sheet showing over the reader, at most one at a time. */
+private enum class ReaderSheet { Contents, Settings, Search }
+
+/**
+ * The reader for a Reflowable File: the book's own page, with controls over
+ * it that a tap in the middle shows and hides. The page stays the book's;
+ * the controls take the app's look whatever the reader's theme (variant E).
+ */
+@Composable
+fun ReaderScreen(model: ReaderModel, close: () -> Unit) {
+    var sheet by remember { mutableStateOf<ReaderSheet?>(null) }
+    val theme = model.settings.theme
+    val pageForeground = Color(theme.foregroundArgb())
+    val searchState by model.search.state.collectAsState()
+    // A chosen search result's bar, while the results are away.
+    val showingSearchBar = searchState.current != null && sheet != ReaderSheet.Search
+    var pagerBounds by remember { mutableStateOf(Rect.Zero) }
+    val reading = model.phase == ReaderModel.Phase.Reading
+    // A sheet, note, or picture over the page is all TalkBack reaches, as iOS marks them modal.
+    val covered = sheet != null || model.note != null || model.image != null
+
+    val dark = isSystemInDarkTheme()
+    LaunchedEffect(dark) { model.appDarkChanged(dark) }
+    ReaderWindow(reading)
+    ReaderShortcuts(model, reading, searchState.active) { sheet = ReaderSheet.Search }
+
+    Box(Modifier.fillMaxSize().background(Color(theme.backgroundArgb())).semantics { paneTitle = model.file.book.title }) {
+        model.source?.let { source ->
+            val activity = LocalContext.current
+            // Try Again makes a new source, with new pages.
+            key(source) {
+                AndroidView(
+                    factory = {
+                        source.show(activity)
+                        (source.pager.parent as? ViewGroup)?.removeView(source.pager)
+                        source.pager
+                    },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .windowInsetsPadding(WindowInsets.safeDrawing)
+                        .padding(top = 8.dp, bottom = 28.dp)
+                        .onGloballyPositioned { pagerBounds = it.boundsInRoot() }
+                        .testTag("reader.page")
+                        // Hidden pages are still read by TalkBack; under a
+                        // sheet, a note, or a picture, the page's text isn't
+                        // read out each time, and TalkBack stays in front.
+                        .then(if (!reading || covered) Modifier.semantics { invisibleToUser() } else Modifier),
+                )
+            }
+        }
+        // Over the page, in its colors, while the book opens or if it can't.
+        ReaderStatus(model, pageForeground, Color(theme.backgroundArgb()))
+        AnimatedVisibility(model.turnWaiting, Modifier.align(Alignment.Center), enter = fadeIn(tween(150)), exit = fadeOut(tween(150))) {
+            val label = text(R.string.reader_loading_next_page)
+            Box(
+                Modifier
+                    .background(Theme.background.copy(alpha = 0.85f), CircleShape)
+                    .padding(14.dp)
+                    .testTag("reader.turnLoading")
+                    .clearAndSetSemantics { contentDescription = label },
+            ) {
+                CircularProgressIndicator(Modifier.size(22.dp), color = pageForeground, strokeWidth = 2.dp)
+            }
+        }
+        // The bars' words grow with the system's text size up to a point, as
+        // on iOS, so at the largest they don't cover the page.
+        CappedTextSize {
+        Column(Modifier.fillMaxSize().then(if (covered) Modifier.clearAndSetSemantics {} else Modifier)) {
+            AnimatedVisibility(model.chromeVisible, enter = slideInVertically(tween(180)) { -it } + fadeIn(tween(180)), exit = slideOutVertically(tween(180)) { -it } + fadeOut(tween(180))) {
+                ReaderTopBar(model, close, open = { sheet = it })
+            }
+            // Only once the book shows, so going there has a page to move.
+            val offer = model.offer
+            AnimatedVisibility(offer != null && reading, enter = fadeIn(tween(200)), exit = fadeOut(tween(200))) {
+                if (offer != null) {
+                    PlaceOfferBanner(
+                        offer, model::acceptOffer, model::dismissOffer,
+                        Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + if (model.chromeVisible) WindowInsetsSides.Start else WindowInsetsSides.Top))
+                            .padding(horizontal = 12.dp).padding(top = 8.dp),
+                        reading = true,
+                    )
+                }
+            }
+            Spacer(Modifier.weight(1f))
+            // Only once the page shows, so it never reads 0% while the book opens.
+            if (reading) {
+                AnimatedVisibility(showingSearchBar, enter = fadeIn(tween(180)), exit = fadeOut(tween(180))) {
+                    ReaderSearchBar(model.search, searchState, Modifier.padding(bottom = if (model.chromeVisible) 8.dp else 0.dp)) { sheet = ReaderSheet.Search }
+                }
+                AnimatedVisibility(model.chromeVisible, enter = slideInVertically(tween(180)) { it } + fadeIn(tween(180)), exit = slideOutVertically(tween(180)) { it } + fadeOut(tween(180))) {
+                    ReaderBottomBar(model)
+                }
+                if (!model.chromeVisible && !showingSearchBar) ReaderReadout(model, pageForeground)
+            }
+        }
+        }
+        model.pull?.let { pull -> ReaderPullHint(pull, pageForeground) }
+        model.image?.let { image -> ImageViewer(image) { model.image = null } }
+        model.note?.let { note -> NoteOverlay(note, theme, pagerBounds, model::goToNote, model::closeNote) }
+    }
+
+    when (sheet) {
+        ReaderSheet.Contents -> ContentsSheet(model.contents, model.currentEntry?.id, close = { sheet = null }) { entry ->
+            sheet = null
+            model.go(entry)
+        }
+        ReaderSheet.Settings -> ReaderSettingsSheet(model) { sheet = null }
+        ReaderSheet.Search -> ReaderSearchSheet(
+            model.search,
+            choose = { index ->
+                // Leaving the sheet for a result hides the controls, as a contents jump does.
+                sheet = null
+                model.hideChromeToRead()
+                model.search.goToResult(index)
+            },
+            step = { forward ->
+                sheet = null
+                model.hideChromeToRead()
+                if (forward) model.search.next() else model.search.previous()
+            },
+            done = { sheet = null },
+        )
+        null -> Unit
+    }
+}
+
+/**
+ * While reading, the status bar is hidden, as the page may be in a theme
+ * the app's bars don't show on, and the screen stays on past its timeout.
+ * The bars come back with a swipe from the edge.
+ */
+@Composable
+private fun ReaderWindow(reading: Boolean) {
+    val view = LocalView.current
+    val activity = LocalActivity.current
+    DisposableEffect(view) {
+        view.keepScreenOn = true
+        onDispose { view.keepScreenOn = false }
+    }
+    DisposableEffect(activity, reading) {
+        val window = activity?.window
+        val controller = window?.let { WindowCompat.getInsetsController(it, view) }
+        if (controller != null) {
+            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            if (reading) controller.hide(WindowInsetsCompat.Type.statusBars()) else controller.show(WindowInsetsCompat.Type.statusBars())
+        }
+        onDispose { controller?.show(WindowInsetsCompat.Type.statusBars()) }
+    }
+}
+
+/**
+ * Search from a hardware keyboard, as in the web reader: Ctrl+F opens it,
+ * Ctrl+G and Shift+Ctrl+G step through the results from anywhere in the
+ * reader, and Escape closes it.
+ */
+@Composable
+private fun ReaderShortcuts(model: ReaderModel, reading: Boolean, searchActive: Boolean, openSearch: () -> Unit) {
+    val latestReading by rememberUpdatedState(reading)
+    val latestActive by rememberUpdatedState(searchActive)
+    val latestOpen by rememberUpdatedState(openSearch)
+    DisposableEffect(model) {
+        model.onKey = { event ->
+            when (val shortcut = ReaderShortcut.of(event)) {
+                null -> false
+                ReaderShortcut.Search -> latestReading.also { if (it) latestOpen() }
+                else -> latestActive.also {
+                    if (it) {
+                        when (shortcut) {
+                            ReaderShortcut.NextResult -> model.search.next()
+                            ReaderShortcut.PreviousResult -> model.search.previous()
+                            else -> model.search.close()
+                        }
+                    }
+                }
+            }
+        }
+        onDispose { model.onKey = null }
+    }
+}
+
+// The bars
+
+/**
+ * The bar over the page, in the app's look whatever the page's: Book on
+ * the left, the chapter and book in the middle, and search, contents, and
+ * settings on the right. Solid, so nothing moves under it.
+ */
+@Composable
+private fun ReaderTopBar(model: ReaderModel, close: () -> Unit, open: (ReaderSheet) -> Unit) {
+    val reading = model.phase == ReaderModel.Phase.Reading
+    Column(Modifier.fillMaxWidth().background(Theme.background)) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                .padding(horizontal = 6.dp, vertical = 2.dp)
+                .heightIn(min = 48.dp),
+            Arrangement.spacedBy(4.dp), Alignment.CenterVertically,
+        ) {
+            ReaderCloseButton(close)
+            ReaderTitle(model.chapterTitle, model.file.book.title, Modifier.weight(1f))
+            Control("reader.search", text(R.string.reader_search), { open(ReaderSheet.Search) }, Modifier.size(44.dp), enabled = reading) {
+                FixedIcon(Lucide.Search, 20.dp, tint = Theme.foreground)
+            }
+            // A book with no table of contents has no Contents to show.
+            if (model.contents.isNotEmpty()) {
+                Control("reader.contents", text(R.string.reader_contents), { open(ReaderSheet.Contents) }, Modifier.size(44.dp), enabled = reading) {
+                    FixedIcon(Lucide.List, 20.dp, tint = Theme.foreground)
+                }
+            }
+            Control("reader.settings", text(R.string.reader_settings), { open(ReaderSheet.Settings) }, Modifier.size(44.dp), enabled = reading) {
+                FixedIcon(Lucide.Settings, 20.dp, tint = Theme.foreground)
+            }
+        }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Theme.border))
+    }
+}
+
+/** Back to the Book's page. */
+@Composable
+private fun ReaderCloseButton(close: () -> Unit) {
+    val book = text(R.string.reader_book)
+    val hint = text(R.string.reader_closes_the_book)
+    Row(
+        Modifier
+            .testTag("reader.close")
+            .clearAndSetSemantics {
+                contentDescription = book
+                role = Role.Button
+                onClick(hint) { close(); true }
+            }
+            .clickable(onClick = close)
+            .heightIn(min = 44.dp)
+            .padding(start = 2.dp, end = 6.dp),
+        Arrangement.spacedBy(2.dp), Alignment.CenterVertically,
+    ) {
+        FixedIcon(Lucide.ChevronLeft, 24.dp, tint = Theme.primary)
+        Text(book, style = Type.subheadline.medium, color = Theme.primary)
+    }
+}
+
+/** The chapter and the book over the page, or the book alone. */
+@Composable
+private fun ReaderTitle(chapter: String?, book: String, modifier: Modifier) {
+    val spoken = listOfNotNull(chapter, book).joinToString(", ")
+    Column(modifier.testTag("reader.title").clearAndSetSemantics { contentDescription = spoken; heading() }, horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(chapter ?: book, style = Type.subheadline.semibold, color = Theme.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (chapter != null) Text(book, style = Type.caption2, color = Theme.mutedForeground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/**
+ * The bar under the page: back and forward through jumps either side of the
+ * scrubber, then the chapter, pages left, and how far through. Short, as a
+ * phone held sideways, it's one row, the chapter left to the title.
+ */
+@Composable
+private fun ReaderBottomBar(model: ReaderModel) {
+    var scrubbing by remember { mutableStateOf<Double?>(null) }
+    val shown = scrubbing ?: model.fraction
+    val percent = Format.percent(shown)
+    val pagesLeft = if (scrubbing == null) model.pagesLeftLabel(model.pagesLeftInBook) else null
+    val place = model.placeLabel(percent, pagesLeft)
+    val scrubValue = listOfNotNull(model.chapterTitle(shown), percent).joinToString(", ")
+    // Short, as a phone held sideways: one row, so the bar covers less of the page.
+    val compact = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() } < 480.dp
+    Box(Modifier.fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth().background(Theme.background)) {
+            Box(Modifier.fillMaxWidth().height(1.dp).background(Theme.border))
+            val content = Modifier
+                .fillMaxWidth()
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+                .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 6.dp)
+            val scrubberRow: @Composable (Modifier) -> Unit = { modifier ->
+                Row(modifier, Arrangement.spacedBy(2.dp), Alignment.CenterVertically) {
+                    HistoryButton(Lucide.Undo2, text(R.string.reader_back_location), model.history.canGoBack, "reader.back", model::goBack)
+                    Scrubber(
+                        shown, 1.0, text(R.string.reader_place_in_book), scrubValue, onDrag = { scrubbing = it },
+                        onCommit = { value ->
+                            scrubbing = null
+                            model.goToFraction(value)
+                        },
+                        modifier = Modifier.weight(1f), tag = "reader.scrubber", step = 0.01,
+                        onAdjust = { model.goToFraction(it, adjusting = true) }, marks = model.marks,
+                    )
+                    HistoryButton(Lucide.Redo2, text(R.string.reader_forward_location), model.history.canGoForward, "reader.forward", model::goForward)
+                }
+            }
+            if (compact) {
+                Row(content, Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                    scrubberRow(Modifier.weight(1f))
+                    PlaceRow(model, showingChapter = false, scrubbing, pagesLeft, percent, place)
+                }
+            } else {
+                Column(content, Arrangement.spacedBy(4.dp)) {
+                    scrubberRow(Modifier.fillMaxWidth())
+                    PlaceRow(model, showingChapter = true, scrubbing, pagesLeft, percent, place)
+                }
+            }
+        }
+        // Where a drag would go, above the bar where a finger doesn't cover it.
+        scrubbing?.let { at ->
+            ScrubLabel(model.chapterTitle(at), percent, Modifier.align(Alignment.TopCenter).offset(y = (-52).dp))
+        }
+    }
+}
+
+/** The chapter, pages left, and how far through, under the scrubber. */
+@Composable
+private fun PlaceRow(model: ReaderModel, showingChapter: Boolean, scrubbing: Double?, pagesLeft: String?, percent: String, place: String) {
+    val style = Type.caption.tabular
+    Row(if (showingChapter) Modifier.fillMaxWidth() else Modifier, Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+        if (showingChapter) {
+            Text(
+                (scrubbing?.let(model::chapterTitle) ?: model.chapterTitle).orEmpty(), Modifier.weight(1f).clearAndSetSemantics {},
+                Theme.mutedForeground, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+        }
+        // Kept while the scrubber's dragged, hidden, in the one-row bar, so the scrubber beside it doesn't change width under the drag.
+        val left = if (showingChapter) pagesLeft else model.pagesLeftLabel(model.pagesLeftInBook)
+        if (left != null) {
+            val hidden = !showingChapter && scrubbing != null
+            val hint = text(if (model.pagesLeftInBook) R.string.reader_counts_chapter else R.string.reader_counts_book)
+            Text(
+                left,
+                Modifier
+                    .testTag("reader.pagesLeft")
+                    .alpha(if (hidden) 0f else 1f)
+                    .clearAndSetSemantics {
+                        if (!hidden) {
+                            contentDescription = left
+                            role = Role.Button
+                            onClick(hint) { model.togglePagesLeftInBook(); true }
+                        }
+                    }
+                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = model::togglePagesLeftInBook)
+                    .heightIn(min = 32.dp)
+                    .wrapContentHeight(Alignment.CenterVertically),
+                Theme.mutedForeground, style = style, maxLines = 1,
+            )
+            Text("·", Modifier.alpha(if (hidden) 0f else 1f).clearAndSetSemantics {}, Theme.mutedForeground, style = style)
+        }
+        Text(percent, Modifier.testTag("reader.progress").clearAndSetSemantics { contentDescription = place }, Theme.mutedForeground, style = style)
+    }
+}
+
+/**
+ * Back or forward through jumps, either side of the scrubber, as the web
+ * reader has them: always there, and disabled when there's nowhere to go.
+ */
+@Composable
+private fun HistoryButton(icon: Lucide, label: String, enabled: Boolean, tag: String, action: () -> Unit) {
+    Control(tag, label, action, Modifier.size(width = 44.dp, height = 44.dp), enabled = enabled, shape = RoundedCornerShape(8.dp)) {
+        FixedIcon(icon, 18.dp, tint = Theme.foreground.copy(alpha = 0.85f))
+    }
+}
+
+/** The chapter and place a scrubber drag would go to, in a pill over the bar, in the brand color so it catches the eye. */
+@Composable
+private fun ScrubLabel(chapter: String?, percent: String, modifier: Modifier) {
+    Row(
+        modifier
+            .padding(horizontal = 24.dp)
+            .shadow(10.dp, CircleShape, ambientColor = Theme.primary, spotColor = Theme.primary)
+            .background(Theme.primary, CircleShape)
+            .padding(horizontal = 14.dp, vertical = 8.dp)
+            .clearAndSetSemantics {},
+        Arrangement.spacedBy(6.dp), Alignment.CenterVertically,
+    ) {
+        chapter?.let { Text(it, Modifier.weight(1f, fill = false), Theme.primaryForeground, style = Type.footnote.semibold, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        Text(percent, Modifier.alpha(if (chapter == null) 1f else 0.8f), Theme.primaryForeground, style = Type.footnote.tabular)
+    }
+}
+
+/**
+ * Where the reader is, small under the page while the controls are
+ * hidden. A tap counts the book's pages rather than the chapter's, as the
+ * bar's does. The chapter gives way first, so the counts always show.
+ */
+@Composable
+private fun ReaderReadout(model: ReaderModel, foreground: Color) {
+    val percent = Format.percent(model.fraction)
+    val pagesLeft = model.pagesLeftLabel(model.pagesLeftInBook)
+    val place = model.placeLabel(percent, pagesLeft)
+    val hint = text(if (model.pagesLeftInBook) R.string.reader_counts_chapter else R.string.reader_counts_book)
+    val style = Type.caption2.medium.tabular
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+            .heightIn(min = 28.dp)
+            .testTag("reader.progress")
+            .clearAndSetSemantics {
+                contentDescription = place
+                if (pagesLeft != null) {
+                    role = Role.Button
+                    onClick(hint) { model.togglePagesLeftInBook(); true }
+                }
+            }
+            .clickable(enabled = pagesLeft != null, interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = model::togglePagesLeftInBook)
+            .padding(horizontal = 24.dp),
+        Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally), Alignment.CenterVertically,
+    ) {
+        val color = foreground.copy(alpha = 0.55f)
+        model.chapterTitle?.let {
+            Text(it, Modifier.weight(1f, fill = false), color, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("·", color = color, style = style)
+        }
+        pagesLeft?.let {
+            Text(it, color = color, style = style, maxLines = 1)
+            Text("·", color = color, style = style)
+        }
+        Text(percent, color = color, style = style)
+    }
+}
+
+// Opening
+
+/**
+ * The book opening, or why it couldn't, over the page in the page's own
+ * colors rather than the app's notice, which is drawn for the app's
+ * background.
+ */
+@Composable
+private fun ReaderStatus(model: ReaderModel, foreground: Color, background: Color) {
+    when (val phase = model.phase) {
+        ReaderModel.Phase.Loading -> {
+            val fraction = model.downloadFraction
+            val label = text(if (fraction == null) R.string.reader_opening else R.string.reader_downloading_book)
+            val value = fraction?.let(Format::percent).orEmpty()
+            Box(Modifier.fillMaxSize().background(background).pointerInput(Unit) {}, Alignment.Center) {
+                Column(
+                    Modifier.testTag("reader.loading").clearAndSetSemantics {
+                        contentDescription = label
+                        stateDescription = value
+                        liveRegion = LiveRegionMode.Polite
+                    },
+                    Arrangement.spacedBy(16.dp), Alignment.CenterHorizontally,
+                ) {
+                    CircularProgressIndicator(Modifier.size(36.dp), color = foreground, strokeWidth = 3.dp)
+                    AnimatedVisibility(fraction != null, enter = fadeIn(tween(200)), exit = fadeOut(tween(200))) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(text(R.string.reader_downloading), color = foreground, style = Type.subheadline.medium)
+                            LinearProgressIndicator(
+                                { (fraction ?: 0.0).toFloat() }, Modifier.widthIn(max = 180.dp).fillMaxWidth(),
+                                color = foreground, trackColor = foreground.copy(alpha = 0.2f), drawStopIndicator = {},
+                            )
+                            Text(value, Modifier.alpha(0.7f), foreground, style = Type.footnote.tabular)
+                        }
+                    }
+                }
+            }
+        }
+        is ReaderModel.Phase.Failed -> Box(Modifier.fillMaxSize().background(background).pointerInput(Unit) {}, Alignment.Center) {
+            Column(Modifier.testTag("reader.error").padding(32.dp), Arrangement.spacedBy(14.dp), Alignment.CenterHorizontally) {
+                FixedIcon(Lucide.TriangleAlert, 30.dp, tint = foreground)
+                Text(phase.message, color = foreground, style = Type.body, textAlign = TextAlign.Center)
+                OutlineButton(text(R.string.reader_try_again), Lucide.RotateCcw, model::reload, Modifier.widthIn(max = 200.dp).testTag("reader.retry"))
+            }
+        }
+        ReaderModel.Phase.Reading -> Unit
+    }
+}
+
+// Scrolled pulls
+
+/** Scrolled, the hint for a pull past a section's end or start: it fades in as the pull goes on, and says letting go brings the chapter in once it would. */
+@Composable
+private fun ReaderPullHint(pull: ReaderPull, foreground: Color) {
+    val armed = pull.progress >= 1
+    val forward = pull.direction == TurnDirection.Forward
+    val words = when {
+        armed && pull.chapter != null -> text(R.string.reader_release_for, pull.chapter)
+        armed -> text(if (forward) R.string.reader_release_next else R.string.reader_release_previous)
+        else -> text(if (forward) R.string.reader_pull_next else R.string.reader_pull_previous)
+    }
+    val turn by animateFloatAsState(if (armed) 180f else 0f, tween(200), label = "pull")
+    Box(Modifier.fillMaxSize().padding(vertical = 56.dp).clearAndSetSemantics {}, if (forward) Alignment.BottomCenter else Alignment.TopCenter) {
+        Row(
+            Modifier
+                .padding(horizontal = 24.dp)
+                .graphicsLayer {
+                    alpha = minOf(1.0, pull.progress * 1.4).toFloat()
+                    val scale = (0.92 + 0.08 * minOf(1.0, pull.progress)).toFloat()
+                    scaleX = scale
+                    scaleY = scale
+                }
+                .background(foreground.copy(alpha = 0.08f), CircleShape)
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
+        ) {
+            FixedIcon(if (forward) Lucide.ArrowUp else Lucide.ArrowDown, 15.dp, Modifier.rotate(turn), foreground.copy(alpha = 0.75f))
+            Text(words, color = foreground.copy(alpha = 0.75f), style = Type.footnote.medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+// An image on its own
+
+/**
+ * An image from the book on its own, over everything, to pinch or
+ * double-tap into; a drag down while it fits closes it, as does Back.
+ */
+@Composable
+private fun ImageViewer(image: OpenImage, close: () -> Unit) {
+    var scale by remember(image) { mutableStateOf(1f) }
+    var offset by remember(image) { mutableStateOf(Offset.Zero) }
+    var dismissing by remember(image) { mutableStateOf(0f) }
+    var size by remember { mutableStateOf(IntSize.Zero) }
+    BackHandler(onBack = close)
+    val label = text(R.string.reader_image)
+    val zoomIn = text(R.string.reader_zoom_in)
+    val zoomOut = text(R.string.reader_zoom_out)
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 1f - dismissing * 0.8f))
+            .testTag("reader.image")
+            .semantics { paneTitle = label }
+            .onSizeChanged { size = it },
+    ) {
+        Image(
+            image.bitmap.asImageBitmap(), label,
+            Modifier
+                .fillMaxSize()
+                // Pinching and double-tapping, for TalkBack.
+                .semantics {
+                    customActions = listOf(
+                        CustomAccessibilityAction(zoomIn) {
+                            scale = (scale * 2f).coerceAtMost(6f)
+                            true
+                        },
+                        CustomAccessibilityAction(zoomOut) {
+                            scale = (scale / 2f).coerceAtLeast(1f)
+                            if (scale == 1f) offset = Offset.Zero
+                            true
+                        },
+                    )
+                }
+                .pointerInput(image) {
+                    detectTapGestures(onDoubleTap = { at ->
+                        if (scale > 1f) {
+                            scale = 1f
+                            offset = Offset.Zero
+                        } else {
+                            scale = 2.5f
+                            // Toward the tap.
+                            offset = (Offset(size.width / 2f, size.height / 2f) - at) * 1.5f
+                        }
+                    })
+                }
+                .pointerInput(image) {
+                    detectTransformGestures { _, pan, zoom, _ ->
+                        val next = (scale * zoom).coerceIn(1f, 6f)
+                        if (next <= 1f && zoom == 1f) {
+                            // Fitting, a drag down closes it.
+                            offset = Offset(0f, maxOf(0f, offset.y + pan.y))
+                            dismissing = (offset.y / (size.height / 3f)).coerceIn(0f, 1f)
+                        } else {
+                            scale = next
+                            val limitX = size.width * (scale - 1) / 2
+                            val limitY = size.height * (scale - 1) / 2
+                            offset = Offset((offset.x + pan.x).coerceIn(-limitX, limitX), (offset.y + pan.y).coerceIn(-limitY, limitY))
+                        }
+                    }
+                }
+                .pointerInput(image) {
+                    awaitPointerEventScopeEnd {
+                        if (scale <= 1f) {
+                            if (dismissing >= 1f) close() else {
+                                offset = Offset.Zero
+                                dismissing = 0f
+                            }
+                        }
+                    }
+                }
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                    translationX = offset.x
+                    translationY = offset.y
+                },
+        )
+        Control(
+            "reader.image.close", text(R.string.reader_close), close,
+            Modifier.align(Alignment.TopEnd).windowInsetsPadding(WindowInsets.safeDrawing).padding(end = 12.dp).size(44.dp),
+        ) {
+            Box(Modifier.size(36.dp).background(Color.White.copy(alpha = 0.18f), CircleShape), Alignment.Center) {
+                FixedIcon(Lucide.X, 20.dp, tint = Color.White)
+            }
+        }
+    }
+}
+
+/** Text over the reader at most as large as iOS's xxxLarge, about 1.35 times the default, as its bars are there. */
+@Composable
+private fun CappedTextSize(content: @Composable () -> Unit) {
+    val density = LocalDensity.current
+    CompositionLocalProvider(LocalDensity provides Density(density.density, minOf(density.fontScale, 1.35f)), content = content)
+}
+
+/** Runs onEnd each time every finger has lifted. */
+private suspend fun PointerInputScope.awaitPointerEventScopeEnd(onEnd: () -> Unit) {
+    awaitPointerEventScope {
+        while (true) {
+            val event = awaitPointerEvent(PointerEventPass.Final)
+            if (event.changes.all { !it.pressed }) onEnd()
+        }
+    }
+}
+
+// Footnotes
+
+/**
+ * A footnote's card beside its reference, over everything dimmed a little,
+ * with an arrow to the reference. A tap outside closes it, as does Back.
+ */
+@Composable
+private fun NoteOverlay(note: OpenNote, theme: ReaderSettings.Theme, page: Rect, goToNote: () -> Unit, close: () -> Unit) {
+    BackHandler(onBack = close)
+    val density = LocalDensity.current
+    var cardSize by remember(note.id) { mutableStateOf(IntSize.Zero) }
+    val light = theme == ReaderSettings.Theme.Light || theme == ReaderSettings.Theme.Sepia
+    val pageWidth = with(density) { page.width.toDp() }
+    val pageHeight = with(density) { page.height.toDp() }
+    val width = minOf(pageWidth - (NotePlacement.MARGIN * 2).dp, 380.dp)
+    val reference = with(density) {
+        NotePlacement.Box(note.rect.left.toDp().value, note.rect.top.toDp().value, note.rect.width().toDp().value, note.rect.height().toDp().value)
+    }
+    val cardWidth = with(density) { cardSize.width.toDp() }
+    val cardHeight = with(density) { cardSize.height.toDp() }
+    val placement = NotePlacement.of(reference, cardWidth.value, cardHeight.value, pageWidth.value, pageHeight.value)
+    Box(Modifier.fillMaxSize()) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = if (light) 0.18f else 0.4f))
+                .pointerInput(note.id) { detectTapGestures { close() } }
+                .clearAndSetSemantics {},
+        )
+        val shape = NoteCardShape(placement.arrowX.dp, placement.above)
+        Box(
+            Modifier
+                .offset {
+                    IntOffset((page.left + placement.x.dp.toPx()).roundToInt(), (page.top + placement.y.dp.toPx()).roundToInt())
+                }
+                .width(width)
+                .onSizeChanged { cardSize = it }
+                .alpha(if (cardSize == IntSize.Zero) 0f else 1f)
+                .shadow(18.dp, shape, clip = false)
+                .background(Color(theme.backgroundArgb()), shape)
+                .semantics {
+                    dismiss { close(); true }
+                },
+        ) {
+            NoteCard(note, theme, minOf(360.dp, pageHeight * 0.45f), goToNote)
+        }
+    }
+}
+
+/** The card with its arrow, on the edge toward the reference: one shape, so the two join with no seam. */
+private class NoteCardShape(private val arrowX: Dp, private val above: Boolean) : Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
+        with(density) {
+            val radius = NotePlacement.RADIUS.dp.toPx()
+            val half = (NotePlacement.ARROW_WIDTH / 2).dp.toPx()
+            val height = NotePlacement.ARROW_HEIGHT.dp.toPx()
+            val card = Path().apply { addRoundRect(RoundRect(0f, 0f, size.width, size.height, CornerRadius(radius))) }
+            val edge = if (above) size.height else 0f
+            val tip = if (above) edge + height else edge - height
+            val base = if (above) edge - 2f else edge + 2f
+            val x = arrowX.toPx()
+            val arrow = Path().apply {
+                moveTo(x - half, base)
+                lineTo(x, tip)
+                lineTo(x + half, base)
+                close()
+            }
+            return Outline.Generic(Path.combine(PathOperation.Union, card, arrow))
+        }
+    }
+}
+
+/** A footnote's text in the page's colors and the book's font, with a way to the full note. */
+@Composable
+private fun NoteCard(note: OpenNote, theme: ReaderSettings.Theme, maxTextHeight: Dp, goToNote: () -> Unit) {
+    val foreground = Color(theme.foregroundArgb())
+    val density = LocalDensity.current
+    // The note is the book's text, not the app's: its size is the reader's CSS pixels, whatever the system's text size.
+    val size = with(density) { note.size.toFloat().dp.toSp() }
+    val lineHeight = note.lineHeight?.let { with(density) { (note.size * it).toFloat().dp.toSp() } } ?: TextUnit.Unspecified
+    val style = TextStyle(fontFamily = note.font, fontSize = size, lineHeight = lineHeight, color = foreground)
+    val pane = text(R.string.reader_note)
+    Column(Modifier.testTag("reader.note").semantics { paneTitle = pane }.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 12.dp), Arrangement.spacedBy(6.dp)) {
+        Column(
+            Modifier.heightIn(max = maxTextHeight).verticalScroll(rememberScrollState()).testTag("reader.note.text"),
+            Arrangement.spacedBy(8.dp),
+        ) {
+            note.paragraphs.forEach { Text(it, style = style) }
+        }
+        val go = text(R.string.reader_go_to_note)
+        Row(
+            Modifier
+                .testTag("reader.note.go")
+                .clearAndSetSemantics {
+                    contentDescription = go
+                    role = Role.Button
+                    onClick { goToNote(); true }
+                }
+                .clickable(onClick = goToNote)
+                .heightIn(min = 44.dp),
+            Arrangement.spacedBy(6.dp), Alignment.CenterVertically,
+        ) {
+            val link = Color(theme.colors.noteLink.toColorInt())
+            Icon(Lucide.ArrowDownRight, 16.dp, tint = link)
+            Text(go, color = link, style = Type.subheadline.semibold)
+        }
+    }
+}

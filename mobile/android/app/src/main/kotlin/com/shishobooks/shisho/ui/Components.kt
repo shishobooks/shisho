@@ -392,23 +392,26 @@ fun ProgressBar(value: Float, modifier: Modifier = Modifier) {
 
 /**
  * A setting that's on or off: its name beside its switch, with what it does
- * in smaller text under the name. The whole row is the control. An
- * emphasized description stands out, as when it says why something waits.
+ * in smaller text under the name, when it needs saying. The whole row is
+ * the control. An emphasized description stands out, as when it says why
+ * something waits. horizontal is the room each side, inside the row.
  */
 @Composable
-fun SettingToggle(title: String, description: String, on: Boolean, onChange: (Boolean) -> Unit, tag: String, emphasized: Boolean = false) {
+fun SettingToggle(
+    title: String, description: String?, on: Boolean, onChange: (Boolean) -> Unit, tag: String, emphasized: Boolean = false, horizontal: Dp = 16.dp,
+) {
     Row(
         Modifier
             .testTag(tag)
             .toggleable(on, role = Role.Switch, onValueChange = onChange)
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .padding(horizontal = horizontal, vertical = 10.dp)
             .heightIn(min = 44.dp),
         Arrangement.spacedBy(16.dp), Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
             Text(title, style = Type.subheadline.medium)
-            Text(description, color = if (emphasized) Theme.foreground else Theme.mutedForeground, style = Type.footnote)
+            description?.let { Text(it, color = if (emphasized) Theme.foreground else Theme.mutedForeground, style = Type.footnote) }
         }
         // Drawn only; the row is the control.
         Switch(

@@ -32,6 +32,7 @@ import com.shishobooks.shisho.core.CredentialNotKept
 import com.shishobooks.shisho.core.Diagnostics
 import com.shishobooks.shisho.core.DownloadNetwork
 import com.shishobooks.shisho.core.FeedProgress
+import com.shishobooks.shisho.core.ImportedFontStore
 import com.shishobooks.shisho.core.Installation
 import com.shishobooks.shisho.core.LibraryChoice
 import com.shishobooks.shisho.core.LibraryFilter
@@ -51,6 +52,7 @@ import com.shishobooks.shisho.core.downloadingFirstCopy
 import com.shishobooks.shisho.core.noteOpened
 import com.shishobooks.shisho.core.nowSeconds
 import com.shishobooks.shisho.core.pendingCount
+import com.shishobooks.shisho.core.readingFile
 import com.shishobooks.shisho.core.reconcileAccess
 import com.shishobooks.shisho.core.recordChange
 import com.shishobooks.shisho.core.saveCalendar
@@ -58,6 +60,10 @@ import com.shishobooks.shisho.core.sendableCount
 import com.shishobooks.shisho.core.titles
 import com.shishobooks.shisho.player.Playback
 import com.shishobooks.shisho.player.PlaybackService
+import com.shishobooks.shisho.reader.ReaderModel
+import com.shishobooks.shisho.reader.ReaderPagePool
+import com.shishobooks.shisho.reader.ReaderShared
+import com.shishobooks.shisho.reader.readsAsFont
 import java.util.UUID
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
@@ -186,30 +192,42 @@ class AppModel(private val context: Context) {
         playerOnScreenChanged()
     }
 
-    /** When Now Playing opened, or the app came back in front with it open: the syncs on OpenBookSyncRules' schedule count from it. */
-    private var playerOpenedAt: Double? = null
-    private var openPlayerSyncs: Job? = null
+    /**
+     * When a reader or Now Playing opened, or the app came back in front
+     * with one open: the syncs on OpenBookSyncRules' schedule count from it.
+     */
+    private var bookOpenedAt: Double? = null
+    private var openBookSyncs: Job? = null
+
+    private val bookOpen: Boolean get() = reader != null || showingPlayer
 
     /** Audio was playing as the app went to the background, so coming back opens Now Playing. */
     private var playingInBackground = false
 
-    /**
-     * Tells the player whether Now Playing is on screen, where its offers
-     * show, and while it is, syncs on OpenBookSyncRules' schedule, so a
-     * place another device sends arrives as its offer without leaving it.
-     */
+    /** Tells the player whether Now Playing is on screen, where its offers show. */
     private fun playerOnScreenChanged() {
-        val shown = showingPlayer && foreground
-        session?.player?.onScreen = shown
-        openPlayerSyncs?.cancel()
-        openPlayerSyncs = null
-        playerOpenedAt = if (shown) nowSeconds() else null
-        if (!shown) return
-        openPlayerSyncs = scope.launch {
+        session?.player?.onScreen = showingPlayer && foreground
+        bookOpenChanged()
+    }
+
+    /**
+     * While a reader or Now Playing is open with the app in front, syncs on
+     * OpenBookSyncRules' schedule, so a place another device sends arrives
+     * as the reader's or player's offer without leaving it. Now Playing
+     * opened or closed over the reader keeps the schedule as it is.
+     */
+    private fun bookOpenChanged() {
+        val open = bookOpen && foreground
+        if (open == (openBookSyncs != null)) return
+        openBookSyncs?.cancel()
+        openBookSyncs = null
+        bookOpenedAt = if (open) nowSeconds() else null
+        if (!open) return
+        openBookSyncs = scope.launch {
             while (true) {
-                val next = OpenBookSyncRules.nextSync(playerOpenedAt, foreground && showingPlayer, nowSeconds()) ?: break
+                val next = OpenBookSyncRules.nextSync(bookOpenedAt, foreground && bookOpen, nowSeconds()) ?: break
                 delay(((next - nowSeconds()) * 1000).toLong().coerceAtLeast(0))
-                if (OpenBookSyncRules.nextSync(playerOpenedAt, foreground && showingPlayer, nowSeconds()) == null) break
+                if (OpenBookSyncRules.nextSync(bookOpenedAt, foreground && bookOpen, nowSeconds()) == null) break
                 syncNow()
             }
         }
@@ -248,6 +266,48 @@ class AppModel(private val context: Context) {
                 log(Diagnostics.Category.App, "file $fileId: couldn't note it opened: ${describe(error)}")
             }
         }
+    }
+
+    // Reading
+
+    /** The fonts imported for the reader, kept for every account on this device. */
+    val readerFonts = ImportedFontStore(context.filesDir.resolve("reader-fonts"), ::readsAsFont)
+
+    /** The reader's pages, booted while a Book with an ebook shows (ADR 0026). */
+    val readerPages = ReaderPagePool(context, readerFonts)
+
+    private val readerShared = ReaderShared(context, settings, readerFonts, readerPages, { connection }, scope) { log(Diagnostics.Category.Reader, it) }
+
+    /** The ebook open in the reader, which records reading whatever the screen does, as the player records listening. */
+    var reader: ReaderModel? by mutableStateOf(null)
+        private set
+
+    /** Opens an ebook File in the reader, closing Now Playing over it. */
+    fun read(fileId: Long) {
+        val session = session ?: return
+        scope.launch {
+            val file = try {
+                session.store.read { readingFile(it, fileId) }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                log(Diagnostics.Category.Reader, "file $fileId: couldn't read it from the catalog: ${describe(error)}")
+                return@launch
+            }
+            if (file == null || session !== this@AppModel.session) return@launch
+            closeReader()
+            showPlayer(false)
+            reader = ReaderModel(file, session, readerShared, requestSync = { scope.launch { syncNow() } }, onGone = ::closeReader)
+            bookOpenChanged()
+        }
+    }
+
+    /** Closes the reader, recording what was read. */
+    fun closeReader() {
+        val open = reader ?: return
+        open.close()
+        reader = null
+        bookOpenChanged()
     }
 
     /** Clears the notes about changes the server refused, once read. */
@@ -418,6 +478,8 @@ class AppModel(private val context: Context) {
     /** Shows opened's tabs, on tab: the one showing, so switching accounts keeps it. */
     private fun show(opened: AccountSession?, tab: AppTab = navigation.tab) {
         val old = session
+        // What it holds is recorded before its account closes.
+        closeReader()
         session = opened
         showPlayer(false)
         // Its screens are gone and its sync stopped, so nothing reads it. Its
@@ -529,6 +591,7 @@ class AppModel(private val context: Context) {
         val before = connection
         connection = now
         session?.player?.connectionChanged(now)
+        reader?.connectionChanged(now)
         when (now) {
             Connection.Online -> {
                 stopChecking()
@@ -905,6 +968,7 @@ class AppModel(private val context: Context) {
                 // that can't be reached doesn't hold signing out up: the
                 // changes stay for signing in again.
                 requested.player.stop()
+                closeReader()
                 try {
                     requested.sync.sendJournalCheckingFirst()
                 } catch (error: CancellationException) {
@@ -1255,8 +1319,10 @@ class AppModel(private val context: Context) {
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onStart(owner: LifecycleOwner) {
                 foreground = true
+                reader?.foreground()
                 val player = session?.player
-                if (playingInBackground && player?.isPlaying == true && player.file != null) showingPlayer = true
+                // Not over the reader, which was open as the audio played on.
+                if (playingInBackground && reader == null && player?.isPlaying == true && player.file != null) showingPlayer = true
                 playingInBackground = false
                 // Counted again from now: a place sent as the app came back
                 // may still be on its way.
@@ -1271,6 +1337,8 @@ class AppModel(private val context: Context) {
 
             override fun onStop(owner: LifecycleOwner) {
                 foreground = false
+                // Reading time ends here, and goes on if the reader is still open when the app comes back.
+                reader?.background()
                 playingInBackground = session?.player?.isPlaying == true
                 playerOnScreenChanged()
                 stopChecking()

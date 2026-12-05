@@ -18,12 +18,7 @@ const defaultAPKFolder = "mobile/android/app/build/outputs/apk/debug"
 // they wait for: every other flow for both platforms runs on Android
 // unchanged. A change that builds what one waits for takes it off.
 var waitingOnAndroid = map[string]string{
-	"download_and_play_offline.yaml": "the ebook reader; download_and_listen_offline.yaml covers the rest",
-	"read_and_reopen.yaml":           "the ebook reader",
-	"read_fixed_layout.yaml":         "the ebook reader",
-	"reader_footnote.yaml":           "the ebook reader",
-	"reader_rapid_turns.yaml":        "the ebook reader",
-	"reader_settings.yaml":           "the ebook reader",
+	"download_and_play_offline.yaml": "the comic reader; download_and_listen_offline.yaml covers the rest",
 }
 
 // runAndroid runs the flows against the Android app on an emulator of the
@@ -81,6 +76,10 @@ func androidDevice(ctx context.Context, r flowRun, serverURL string) (*flowDevic
 	}
 	port := "tcp:" + server.Port()
 	if _, err := emulator.adb(ctx, "reverse", port, port); err != nil {
+		emulator.Stop()
+		return nil, err
+	}
+	if err := seedAndroidFiles(ctx, r.root, emulator); err != nil {
 		emulator.Stop()
 		return nil, err
 	}

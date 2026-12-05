@@ -32,6 +32,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -69,6 +70,7 @@ import com.shishobooks.shisho.core.CoverShape
 import com.shishobooks.shisho.core.FileTypes
 import com.shishobooks.shisho.core.Format
 import com.shishobooks.shisho.core.ListenProgress
+import com.shishobooks.shisho.core.ReaderTypes
 import com.shishobooks.shisho.core.ResourceKind
 import com.shishobooks.shisho.core.Route
 import com.shishobooks.shisho.core.TagNamespaces
@@ -76,6 +78,7 @@ import com.shishobooks.shisho.core.book as readBook
 import com.shishobooks.shisho.core.download as readDownload
 import com.shishobooks.shisho.core.listenProgress
 import com.shishobooks.shisho.core.plainText
+import com.shishobooks.shisho.core.readProgress
 import com.shishobooks.shisho.core.related as readRelated
 import com.shishobooks.shisho.core.standing as readStanding
 import kotlinx.coroutines.launch
@@ -92,6 +95,8 @@ fun BookScreen(id: Long, relatedTab: String?) {
     val related by observed("related", id) { Read(readRelated(it, id)) }
     val deviceId = LocalModel.current.session?.account?.deviceId.orEmpty()
     val listen by observed("listen", id, deviceId) { Read(listenProgress(it, id, ownDeviceId = deviceId)) }
+    // Comics and PDFs open in the reader once it has their pager (#927).
+    val reading by observed("read", id, deviceId) { Read(readProgress(it, id, ownDeviceId = deviceId, types = ReaderTypes.reflowable)) }
     var tab by rememberSaveable { mutableStateOf(relatedTab) }
     val scroll = rememberScrollState()
     var tint by remember { mutableStateOf<Color?>(null) }
@@ -102,9 +107,19 @@ fun BookScreen(id: Long, relatedTab: String?) {
             book != null -> {
                 BookHero(book, standing) { tint = it }
                 val progress = listen?.value
+                val read = reading?.value
                 Column(Modifier.widthIn(max = 520.dp).fillMaxWidth().align(Alignment.CenterHorizontally)) {
                     if (progress != null) ListenCard(progress, Modifier.padding(top = 22.dp), LocalModel.current.canOpen(progress.fileId))
-                    BookDownloadButton(id, Modifier.padding(top = if (progress == null) 22.dp else 10.dp))
+                    if (read != null) {
+                        val pool = LocalModel.current.readerPages
+                        val readerOpen = LocalModel.current.reader != null
+                        // The reader opens on pages booted while the Book's
+                        // page shows, and boots more once it closes. Not while
+                        // it's open, as when the window changes under it.
+                        LaunchedEffect(pool, readerOpen) { if (!readerOpen) pool.prewarm() }
+                        ReadCard(read, Modifier.padding(top = if (progress == null) 22.dp else 10.dp), LocalModel.current.canOpen(read.fileId))
+                    }
+                    BookDownloadButton(id, Modifier.padding(top = if (progress == null && read == null) 22.dp else 10.dp))
                 }
                 Details(book, progress)
                 val near = related?.value
@@ -390,6 +405,9 @@ private fun FileCard(file: BookDetail.File, book: BookSummary, listen: ListenPro
             // Every audiobook File plays from here; Listen above plays the
             // one listened to last.
             if (FileTypes.isAudiobook(file.fileType)) FileListenButton(file.id, file.label, model.canOpen(file.id), file.narrators.map { it.name })
+            // Every ebook File opens from here; Read above opens the one read
+            // last. Comics and PDFs wait for their pager (#927).
+            if (file.fileType in ReaderTypes.reflowable) FileReadButton(file.id, file.label, model.canOpen(file.id))
             // Every File downloads on its own, so the space goes only to
             // what the user wants offline.
             DownloadControl(file.id, file.label, supported, download)

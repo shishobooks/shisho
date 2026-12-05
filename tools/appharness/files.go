@@ -13,6 +13,10 @@ import (
 // web reader's own bundled fonts under a name of the harness's.
 const filesFontName = "Harness Font.ttf"
 
+// filesFontSource is the bundled font, from the repository's root, that the
+// harness copies in under filesFontName.
+const filesFontSource = "app/assets/fonts/noto-serif/NotoSerif-Variable.ttf"
+
 // seedFiles puts the font the import flow picks into the simulator's Files,
 // under On My iPhone, where the document picker's Browse tab opens. Flows
 // can't add files themselves; Maestro adds only photos and videos.
@@ -39,11 +43,24 @@ func seedFiles(ctx context.Context, root, udid string) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return errors.WithStack(err)
 	}
-	font, err := os.ReadFile(filepath.Join(root, "app/assets/fonts/noto-serif/NotoSerif-Variable.ttf"))
+	font, err := os.ReadFile(filepath.Join(root, filesFontSource))
 	if err != nil {
 		return errors.WithStack(err)
 	}
 	return errors.WithStack(os.WriteFile(filepath.Join(dir, filesFontName), font, 0o600))
+}
+
+// androidDownloads is where the import flow's font goes on Android: the
+// Download folder, which the app's document picker opens in.
+const androidDownloads = "/sdcard/Download/"
+
+// seedAndroidFiles puts the font the import flow picks into the emulator's
+// Download folder. The picker lists the folder's files from storage itself,
+// so the file needs no media scan to show.
+func seedAndroidFiles(ctx context.Context, root string, e *emulator) error {
+	font := filepath.Join(root, filesFontSource)
+	_, err := e.adb(ctx, "push", font, androidDownloads+filesFontName)
+	return err
 }
 
 // localStorage finds the folder Files shows as On My iPhone, from simctl's

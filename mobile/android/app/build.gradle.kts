@@ -6,6 +6,7 @@ import org.gradle.api.provider.ListProperty
 import org.gradle.api.provider.MapProperty
 import org.gradle.api.provider.SetProperty
 import java.util.zip.ZipFile
+import javax.inject.Inject
 
 // The app itself: its screens, in Jetpack Compose, and what needs Android.
 plugins {
@@ -224,6 +225,61 @@ abstract class CopyBrandResources : DefaultTask() {
     }
 }
 
+/**
+ * Copies the reader's web page from the iOS app, with the web reader's
+ * foliate-js and bundled fonts, into assets as ReaderWeb/, foliate/, and
+ * fonts/, as the iOS app bundles them, so the page imports
+ * ../foliate/view.js and loads fonts/ the same way in both (ADR 0026).
+ */
+abstract class CopyReaderAssets : DefaultTask() {
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val reader: DirectoryProperty
+
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val foliate: DirectoryProperty
+
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val fonts: DirectoryProperty
+
+    @get:OutputDirectory
+    abstract val into: DirectoryProperty
+
+    @get:Inject
+    abstract val files: FileSystemOperations
+
+    @TaskAction
+    fun copy() {
+        val root = into.get().asFile
+        root.deleteRecursively()
+        // The .d.ts files only type the scripts for the web app's checks.
+        files.copy { from(reader); into(root.resolve("ReaderWeb")); exclude("**/*.d.ts") }
+        files.copy { from(foliate); into(root.resolve("foliate")); exclude("**/*.md") }
+        files.copy { from(fonts); into(root.resolve("fonts")) }
+        // Each font's license, for the Acknowledgements screen; foliate's
+        // and its vendored libraries' are read where they're copied above.
+        for ((folder, license) in readerFontLicenses(fonts.get().asFile)) {
+            folder.resolve("OFL.txt").copyTo(root.resolve(license), overwrite = true)
+        }
+    }
+
+    companion object {
+        /**
+         * Each of the reader's font folders in fonts, with where its license
+         * goes in the assets, as licenses/fonts/<Font>-OFL.txt (core's
+         * Acknowledgements.FONTS), the font named from its files
+         * ("NotoSerif-Variable.ttf" is NotoSerif).
+         */
+        fun readerFontLicenses(fonts: File): Map<File, String> =
+            fonts.listFiles().orEmpty().filter { it.isDirectory }.sortedBy { it.name }.mapNotNull { folder ->
+                val face = folder.listFiles().orEmpty().map { it.name }.firstOrNull { it.endsWith(".woff2") || it.endsWith(".ttf") }
+                face?.let { folder to "licenses/fonts/${it.substringBefore('-')}-OFL.txt" }
+            }.toMap()
+    }
+}
+
 androidComponents {
     onVariants { variant ->
         val ios = layout.projectDirectory.dir("../../ios/Shisho/Resources")
@@ -252,6 +308,14 @@ androidComponents {
         }
         variant.sources.assets?.addGeneratedSourceDirectory(copyLicenses, CopyBrandResources::into)
 
+        val readerFonts = layout.projectDirectory.dir("../../../app/assets/fonts")
+        val copyReader = tasks.register<CopyReaderAssets>("copy${variant.name.replaceFirstChar(Char::uppercase)}ReaderAssets") {
+            reader.set(layout.projectDirectory.dir("../../ios/Shisho/Reader/ReaderWeb"))
+            foliate.set(layout.projectDirectory.dir("../../../app/libraries/foliate"))
+            fonts.set(readerFonts)
+        }
+        variant.sources.assets?.addGeneratedSourceDirectory(copyReader, CopyReaderAssets::into)
+
         // The release build's resource shrinking can rename files, so the
         // debug APK, with the same files under their own names, is checked.
         if (variant.buildType == "debug") {
@@ -267,11 +331,25 @@ androidComponents {
                 // What the app ships beyond the libraries the AboutLibraries
                 // plugin records, each with its entry in core's
                 // Acknowledgements: FFmpeg's ALAC decoder with Media3's glue
-                // for it, and the fonts copied from the iOS app above.
+                // for it, the fonts copied from the iOS app above, and the
+                // reader's foliate-js, the libraries vendored into it, and
+                // its fonts. Each folder is claimed without its subfolders,
+                // so a library vendored into one later needs a claim and an
+                // entry (Acknowledgements.reader) of its own.
                 claimed.addAll(listOf("libavcodec", "libavutil", "libswresample", "libffmpegJNI").map { "lib/*/$it.so" })
                 claimed.addAll(files.values.filter { it.startsWith("font/") }.map { "res/$it" })
+                claimed.addAll("assets/foliate/*", "assets/foliate/ui/*", "assets/foliate/vendor/fflate.*", "assets/foliate/vendor/zip.js*")
+                val fontLicenses = CopyReaderAssets.readerFontLicenses(readerFonts.asFile)
+                claimed.addAll(fontLicenses.keys.map { "assets/fonts/${it.name}/*" })
+                // The reader's page is the app's own, copied from the iOS app.
+                claimed.add("assets/ReaderWeb/*")
                 claimedLicenses.addAll("assets/licenses/ffmpeg/NOTICE", "assets/licenses/ffmpeg/COPYING.LGPLv2.1")
                 claimedLicenses.addAll(licenses.values.map { "assets/$it" })
+                claimedLicenses.addAll(
+                    "assets/foliate/LICENSE", "assets/foliate/vendor/fflate.LICENSE", "assets/foliate/vendor/zip.js.LICENSE",
+                    "assets/foliate/vendor/zip.js.sjcl.LICENSE",
+                )
+                claimedLicenses.addAll(fontLicenses.values.map { "assets/$it" })
             }
             tasks.matching { it.name == "assemble${variant.name.replaceFirstChar(Char::uppercase)}" }.configureEach { dependsOn(checkAcknowledged) }
         }
@@ -297,5 +375,6 @@ dependencies {
     implementation(libs.navigation3.runtime)
     implementation(libs.navigation3.ui)
     implementation(libs.serialization.json)
+    implementation(libs.webkit)
     implementation(libs.work.runtime)
 }

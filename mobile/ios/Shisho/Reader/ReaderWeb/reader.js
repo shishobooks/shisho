@@ -3,8 +3,9 @@
 // side. Native code owns every page turn and gesture; this lays the book
 // out, keeps foliate's own touch handling out of the way, and answers
 // questions about links, notes, selection, and where things are. Native
-// calls window.R; this answers through the "bridge" message handler, one
-// JSON string per message.
+// calls window.R; this answers with one JSON string per message, through
+// the "bridge" message handler in the iOS app and the shishoBridge object
+// the Android app adds (ReaderPage.kt).
 //
 // Some rules follow the web reader's, which is TypeScript and can't be
 // imported here: the display settings' stylesheet (styles.js, checked
@@ -20,7 +21,9 @@ import { bookCSS, bookLayout, recordBookAlignment } from "./styles.js";
 import { measureByText, textLength } from "./textlength.js";
 
 const post = (msg) =>
-  window.webkit?.messageHandlers?.bridge?.postMessage(JSON.stringify(msg));
+  (window.webkit?.messageHandlers?.bridge ?? window.shishoBridge)?.postMessage(
+    JSON.stringify(msg),
+  );
 const view = document.getElementById("view");
 const raf2 = () =>
   new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));

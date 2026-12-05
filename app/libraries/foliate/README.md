@@ -54,7 +54,7 @@ Some of the other files (e.g. `fb2.js`, `progress.js`, `tts.js`) are not importe
    ```bash
    cp /tmp/foliate-js-src/LICENSE app/libraries/foliate/LICENSE
    ```
-   When a library under `vendor/` is added or bumped, copy its license from the release foliate's `package-lock.json` pins as `vendor/<file>.LICENSE`, update the versions above, and add a new one to `Acknowledgements.reader` in `mobile/ios/Shisho/Core/Acknowledgements.swift`; the iOS app's `AcknowledgementsTests` fails on a script here that no entry accounts for.
+   When a library under `vendor/` is added or bumped, copy its license from the release foliate's `package-lock.json` pins as `vendor/<file>.LICENSE`, update the versions above, and add a new one to `Acknowledgements.reader` in both `mobile/ios/Shisho/Core/Acknowledgements.swift` and `mobile/android/core/src/main/kotlin/com/shishobooks/shisho/core/Acknowledgements.kt`, with a claim for its files in `checkAcknowledged` (`mobile/android/app/build.gradle.kts`); the iOS app's `AcknowledgementsTests` and the Android build fail on a script here that no entry accounts for.
 4. Before copying, find the local patches with `grep -n "Shisho patch" app/libraries/foliate/*.js`; see **Local patches** above.
 5. Re-copy each file in the **Vendored file list** above from `/tmp/foliate-js-src/` to the matching path under `app/libraries/foliate/`. Preserve the `ui/` and `vendor/` subdirectories. **Exception:** do not re-copy `pdf.js`; see the stub note above. If you need to refresh it, also vendor `vendor/pdfjs/` from upstream.
 6. Check for new transitive imports that weren't in the previous snapshot:

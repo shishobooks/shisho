@@ -47,9 +47,29 @@ class AcknowledgementsTest {
         assertEquals(Acknowledgement("Geist Mono", null, "OFL-1.1", listOf("licenses/fonts/GeistMono-OFL.txt")), fonts[1])
     }
 
+    /** A reader font goes by its own name, as the reader's settings and the iOS app show it. */
+    @Test
+    fun namesAReaderFontAsTheReaderDoes() {
+        val fonts = Acknowledgements.fonts(listOf("OpenDyslexic-OFL.txt", "AtkinsonHyperlegible-OFL.txt"))
+        assertEquals(listOf("Atkinson Hyperlegible", "OpenDyslexic"), fonts.map { it.name })
+    }
+
     @Test
     fun showsLucidesLicenseWithFeathersForTheIcons() {
         assertEquals(Acknowledgement("Lucide", null, "ISC, MIT", listOf("licenses/lucide/LICENSE")), Acknowledgements.lucide)
+    }
+
+    /** foliate-js and the libraries vendored into it, as the iOS app lists them, each license read where it ships. */
+    @Test
+    fun showsTheReadersLibrariesWithTheirLicenses() {
+        assertEquals(
+            listOf(
+                Acknowledgement("fflate", null, "MIT", listOf("foliate/vendor/fflate.LICENSE")),
+                Acknowledgement("foliate-js", null, "MIT", listOf("foliate/LICENSE")),
+                Acknowledgement("zip.js", null, "BSD-3-Clause, BSD-2-Clause", listOf("foliate/vendor/zip.js.LICENSE", "foliate/vendor/zip.js.sjcl.LICENSE")),
+            ),
+            Acknowledgements.reader,
+        )
     }
 
     @Test

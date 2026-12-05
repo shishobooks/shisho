@@ -43,6 +43,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalBottomSheetProperties
@@ -264,12 +265,14 @@ fun SortedByChips(sort: GallerySort) {
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun Sheet(close: () -> Unit, unsaved: Boolean = false, content: @Composable ColumnScope.(close: () -> Unit) -> Unit) {
+fun Sheet(close: () -> Unit, unsaved: Boolean = false, partial: Boolean = false, content: @Composable ColumnScope.(close: () -> Unit) -> Unit) {
     val guarded by rememberUpdatedState(unsaved)
     var leaving by remember { mutableStateOf(false) }
     var asking by rememberSaveable { mutableStateOf(false) }
+    // partial opens it at half height first, with the screen behind dimmed
+    // less, so what's under it shows each change, as the reader's page does.
     val state = rememberModalBottomSheetState(
-        skipPartiallyExpanded = true,
+        skipPartiallyExpanded = !partial,
         confirmValueChange = { target ->
             val held = target == SheetValue.Hidden && guarded && !leaving
             if (held) asking = true
@@ -286,6 +289,7 @@ fun Sheet(close: () -> Unit, unsaved: Boolean = false, content: @Composable Colu
     ModalBottomSheet(
         { if (guarded && !leaving) asking = true else close() }, Modifier, state, containerColor = Theme.background, contentColor = Theme.foreground,
         tonalElevation = 0.dp, shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        scrimColor = if (partial) Color.Black.copy(alpha = 0.12f) else BottomSheetDefaults.ScrimColor,
         contentWindowInsets = { WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal) },
         // While it holds, Back asks here rather than through the sheet's
         // own predictive Back, which shrinks the sheet as it goes and,

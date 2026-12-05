@@ -24,6 +24,19 @@ class CatalogStoreTest {
     private val fiction = library(1, "Fiction")
     private suspend fun CatalogStore.ids(library: Long? = null) = read { books(it, library) }.map { it.id }
 
+    /** A queued write that fails says so to its caller, and the writes after it still land. */
+    @Test
+    fun aFailedQueuedWriteIsReportedAndTheNextStillLands() = runBlocking {
+        val store = CatalogFixture.store()
+        store.startOverIfNeeded()
+        val failures = mutableListOf<Throwable>()
+        store.writeQueued({ failures += it }) { db -> db.execute("INSERT INTO no_such_table VALUES (1)") }
+        store.writeQueued({ failures += it }) { db -> db.execute("UPDATE sync_state SET first_copy_finished = 1 WHERE id = 1") }
+        store.settleQueued()
+        assertEquals(1, failures.size)
+        assertTrue(store.takeFirstCopyFinished())
+    }
+
     @Test
     fun appliesCreatesUpdatesAndDeletes() = runBlocking {
         val store = CatalogFixture.store()

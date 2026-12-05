@@ -432,7 +432,7 @@ suspend fun CatalogStore.queueDownloads(fileIds: List<Long>, at: Double = nowSec
                 INSERT INTO downloads (file_id, file_type, state, size_bytes, catalog_size, error, requested_at)
                 VALUES (?, ?, 'queued', ?, ?, NULL, ?)
                 ON CONFLICT (file_id) DO UPDATE SET file_type = excluded.file_type, state = 'queued', size_bytes = excluded.size_bytes,
-                    catalog_size = excluded.catalog_size, error = NULL, requested_at = excluded.requested_at
+                    catalog_size = excluded.catalog_size, error = NULL, remove_pending = 0, requested_at = excluded.requested_at
                 """,
                 fileId, file.first, file.second, file.second, at + offset / 1000.0,
             )
@@ -473,7 +473,7 @@ suspend fun CatalogStore.requeueReplaced(): List<Long> = write { db ->
     for (fileId in replaced) {
         db.execute(
             """
-            UPDATE downloads SET state = 'queued', error = NULL, replacing = 1,
+            UPDATE downloads SET state = 'queued', error = NULL, remove_pending = 0, replacing = 1,
                 size_bytes = (SELECT size_bytes FROM book_files WHERE id = downloads.file_id),
                 catalog_size = (SELECT size_bytes FROM book_files WHERE id = downloads.file_id)
             WHERE file_id = ?
@@ -483,6 +483,23 @@ suspend fun CatalogStore.requeueReplaced(): List<Long> = write { db ->
     }
     replaced
 }
+
+/**
+ * Marks a finished Download to go once the reader lets go of it: the
+ * reader's pages read the file as they open. Only one on the device, or
+ * whose old copy still is.
+ */
+suspend fun CatalogStore.markRemovePending(fileId: Long) = write { db ->
+    db.execute("UPDATE downloads SET remove_pending = 1 WHERE file_id = ? AND (state = 'done' OR replacing = 1)", fileId)
+}
+
+/** Calls off a removal waiting for the reader, as going back from the end does. */
+suspend fun CatalogStore.clearRemovePending(fileId: Long) = write { db ->
+    db.execute("UPDATE downloads SET remove_pending = 0 WHERE file_id = ?", fileId)
+}
+
+/** The Downloads waiting for the reader to let go of them before they're removed. */
+fun removePending(db: Db): List<Long> = db.longs("SELECT file_id FROM downloads WHERE remove_pending = 1")
 
 suspend fun CatalogStore.deleteDownloads(fileIds: List<Long>) {
     if (fileIds.isEmpty()) return

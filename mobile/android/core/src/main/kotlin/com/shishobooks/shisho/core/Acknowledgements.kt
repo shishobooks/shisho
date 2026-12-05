@@ -14,8 +14,8 @@ data class Acknowledgement(val name: String, val version: String?, val license: 
  * What the Acknowledgements screen lists, from what the build bundles rather
  * than a list kept by hand where it can: the libraries the AboutLibraries
  * plugin records for the variant, and the license files the builds of the
- * fonts, FFmpeg, and the Lucide icons copy in. A library's license text is
- * licenses/<SPDX id>.txt in the assets; the app's build fails on a license
+ * fonts, FFmpeg, the reader, and the Lucide icons copy in. A library's
+ * license text is licenses/<SPDX id>.txt in the assets; the app's build fails on a license
  * the plugin allows with no text there (checkLicenseTexts), and on a font,
  * script, or native library in the APK that neither a Maven library nor a
  * claim in checkAcknowledged (app/build.gradle.kts) accounts for.
@@ -25,6 +25,19 @@ object Acknowledgements {
 
     /** The icons' drawings, from lucide-react; Feather's for the ones drawn from it (android:icons). */
     val lucide = Acknowledgement("Lucide", null, "ISC, MIT", listOf("licenses/lucide/LICENSE"))
+
+    /**
+     * The web reader's foliate-js, which lays out Reflowable Files (ADR
+     * 0026), and the libraries vendored into it, as the iOS app lists them:
+     * each license is read where the build copies it in, beside the scripts.
+     * zip.js carries SJCL's code for encrypted archives, under SJCL's own
+     * license. checkAcknowledged (app/build.gradle.kts) claims their files.
+     */
+    val reader = listOf(
+        Acknowledgement("fflate", null, "MIT", listOf("foliate/vendor/fflate.LICENSE")),
+        Acknowledgement("foliate-js", null, "MIT", listOf("foliate/LICENSE")),
+        Acknowledgement("zip.js", null, "BSD-3-Clause, BSD-2-Clause", listOf("foliate/vendor/zip.js.LICENSE", "foliate/vendor/zip.js.sjcl.LICENSE")),
+    )
 
     /** Where the build copies each font's license, as <Font>-OFL.txt. */
     const val FONTS = "licenses/fonts"
@@ -46,8 +59,12 @@ object Acknowledgements {
     /** The fonts whose licenses are in files, the names in [FONTS], named from them. */
     fun fonts(files: List<String>): List<Acknowledgement> = files.mapNotNull { file ->
         val font = file.removeSuffix("-OFL.txt").takeIf { it != file } ?: return@mapNotNull null
-        // "ShishoWordmarkJP" reads "Shisho Wordmark JP".
-        Acknowledgement(font.replace(Regex("(?<=[a-z])(?=[A-Z])"), " "), null, "OFL-1.1", listOf("$FONTS/$file"))
+        // A reader font by its own name, as the reader's settings show it
+        // ("OpenDyslexic"); the rest spaced, "ShishoWordmarkJP" reading
+        // "Shisho Wordmark JP".
+        val name = BundledFont.entries.firstOrNull { it.displayName.replace(" ", "") == font }?.displayName
+            ?: font.replace(Regex("(?<=[a-z])(?=[A-Z])"), " ")
+        Acknowledgement(name, null, "OFL-1.1", listOf("$FONTS/$file"))
     }.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
 
     /**

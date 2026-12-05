@@ -37,7 +37,8 @@ name: Import a font, resize in place, and read scrolled
     file: subflows/tap_until.yaml
     env:
       TAP_ID: reader.font.import
-      UNTIL_TEXT: Browse
+      # iOS's picker opens on its Browse tab, Android's in Downloads.
+      UNTIL_TEXT: "(Browse|Harness Font\\.ttf)"
 - runFlow: subflows/pick_harness_font.yaml
 - extendedWaitUntil:
     visible:

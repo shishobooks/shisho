@@ -1,10 +1,5 @@
 package com.shishobooks.shisho.core
 
-import kotlinx.coroutines.test.runTest
-import mockwebserver3.Dispatcher
-import mockwebserver3.MockResponse
-import mockwebserver3.MockWebServer
-import mockwebserver3.RecordedRequest
 import java.nio.file.Files
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -14,6 +9,11 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.test.runTest
+import mockwebserver3.Dispatcher
+import mockwebserver3.MockResponse
+import mockwebserver3.MockWebServer
+import mockwebserver3.RecordedRequest
 
 /**
  * Downloads' rows in the account's database (ADR 0022): what can be queued,
@@ -111,6 +111,32 @@ class DownloadStoreTest {
         assertEquals(emptyList(), store.read(::replacedDownloads), "queued at its new size")
         store.markDownloaded(10, 4999)
         assertFalse(store.row(10)!!.replacing)
+    }
+
+    /**
+     * A File finished while the reader still has it open goes once the
+     * reader lets go of it. Going back from the end calls that off, and so
+     * does asking for it again.
+     */
+    @Test
+    fun aDownloadFinishedInTheReaderWaitsForItToLetGo() = runTest {
+        val store = store()
+        store.queueDownloads(listOf(10, 11))
+        store.markRemovePending(10)
+        assertEquals(emptyList(), store.read(::removePending), "only one on the device")
+        store.markDownloaded(10, 987)
+        store.markDownloaded(11, 1100)
+        store.markRemovePending(10)
+        store.markRemovePending(11)
+        assertEquals(listOf(10L, 11L), store.read(::removePending))
+        store.clearRemovePending(11)
+        assertEquals(listOf(10L), store.read(::removePending))
+
+        store.apply(CatalogFixture.page(listOf(book(1, book1, sizes = mapOf(10 to 5000))), 5))
+        store.requeueReplaced()
+        assertEquals(emptyList(), store.read(::removePending), "a new copy of it is on its way")
+        store.markRemovePending(10)
+        assertEquals(listOf(10L), store.read(::removePending), "its old copy is still here")
     }
 
     @Test

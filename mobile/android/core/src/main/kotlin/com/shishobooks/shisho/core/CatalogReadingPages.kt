@@ -69,7 +69,7 @@ data class ContinueItem(
     val fileId: Long,
     val listens: Boolean,
     val progress: Double?,
-    /** The app can go on in the File: false for a Book with nothing it opens yet, as an ebook until it has a reader. */
+    /** The app can go on in the File: false for a Book with nothing it opens yet, as a comic until it has a pager. */
     val opens: Boolean,
     /** The File's type and cover version, so a card shows the cover of the File it opens, square for an audiobook. */
     val fileType: String = "",

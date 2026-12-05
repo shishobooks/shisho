@@ -26,10 +26,11 @@ object FileTypes {
     fun isAudiobook(fileType: String): Boolean = fileType == "m4b"
 
     /**
-     * The File Types this version opens: only audiobooks, in the player,
-     * until it has a reader. Home's cards go on in a File of one of these.
+     * The File Types this version opens: audiobooks in the player, and
+     * Reflowable ebooks in the reader, until comics and PDFs have their
+     * pager. Home's cards go on in a File of one of these.
      */
-    val openable: Set<String> = setOf("m4b")
+    val openable: Set<String> get() = setOf("m4b") + ReaderTypes.reflowable
 }
 
 /** The shape of a cover: its width over its height. */

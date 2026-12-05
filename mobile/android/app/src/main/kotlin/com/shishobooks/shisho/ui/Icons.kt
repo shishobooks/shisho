@@ -21,6 +21,7 @@ import com.shishobooks.shisho.R
  */
 enum class Lucide(@DrawableRes val drawable: Int) {
     ArrowDown(R.drawable.lucide_arrow_down),
+    ArrowDownRight(R.drawable.lucide_arrow_down_right),
     ArrowDownToLine(R.drawable.lucide_arrow_down_to_line),
     ArrowDownUp(R.drawable.lucide_arrow_down_up),
     ArrowUp(R.drawable.lucide_arrow_up),
@@ -84,6 +85,7 @@ enum class Lucide(@DrawableRes val drawable: Int) {
     Play(R.drawable.lucide_play),
     PlayFill(R.drawable.lucide_play_fill),
     Plus(R.drawable.lucide_plus),
+    Redo2(R.drawable.lucide_redo_2),
     Refresh(R.drawable.lucide_refresh_cw),
     Rocket(R.drawable.lucide_rocket),
     RotateCcw(R.drawable.lucide_rotate_ccw),
@@ -106,6 +108,8 @@ enum class Lucide(@DrawableRes val drawable: Int) {
     Tags(R.drawable.lucide_tags),
     Trash(R.drawable.lucide_trash_2),
     TriangleAlert(R.drawable.lucide_triangle_alert),
+    Undo2(R.drawable.lucide_undo_2),
+    Upload(R.drawable.lucide_upload),
     User(R.drawable.lucide_user),
     UserX(R.drawable.lucide_user_x),
     Users(R.drawable.lucide_users),
