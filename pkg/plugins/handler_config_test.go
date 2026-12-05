@@ -239,3 +239,53 @@ func TestUpdate_SecretMaskKeepsAnUndeclaredKeysSavedValue(t *testing.T) {
 	require.NotNil(t, raw["apiKey"])
 	assert.Equal(t, "hunter2", *raw["apiKey"])
 }
+
+// A PATCH whose late write fails answers 500 and has changed nothing: the
+// enable or disable, auto_update, the config, and the threshold commit
+// together, and the runtime and its event follow only that commit.
+func TestUpdate_FailedLateWriteChangesNothing(t *testing.T) {
+	t.Parallel()
+
+	t.Run("config write fails while enabling", func(t *testing.T) {
+		t.Parallel()
+		e := newLifecycleEnv(t)
+		e.install(t, lifecycleSpec{id: "en", version: "1.0.0", enricher: true, configSchema: secretSchema}, models.PluginStatusDisabled, "")
+		var events []PluginEvent
+		e.mgr.SetEventCallback(func(ev PluginEvent) { events = append(events, ev) })
+		_, err := e.db.Exec(`CREATE TRIGGER fail_config BEFORE INSERT ON plugin_configs BEGIN SELECT RAISE(ABORT, 'injected'); END`)
+		require.NoError(t, err)
+
+		c, _ := pluginRequestContext(`{"enabled":true,"auto_update":false,"config":{"region":"us"}}`, "test", "en")
+		assertServerFault(t, e.h.update(c))
+
+		row := e.row(t, "en")
+		assert.Equal(t, models.PluginStatusDisabled, row.Status)
+		assert.True(t, row.AutoUpdate)
+		assert.Nil(t, e.mgr.GetRuntime("test", "en"))
+		assert.Zero(t, e.count(t, "plugin_hook_configs", "en"))
+		assert.Empty(t, events)
+	})
+
+	t.Run("threshold write fails while disabling", func(t *testing.T) {
+		t.Parallel()
+		e := newLifecycleEnv(t)
+		e.install(t, lifecycleSpec{id: "en", version: "1.0.0", enricher: true, configSchema: secretSchema}, models.PluginStatusActive, "")
+		var events []PluginEvent
+		e.mgr.SetEventCallback(func(ev PluginEvent) { events = append(events, ev) })
+		_, err := e.db.Exec(`CREATE TRIGGER fail_threshold BEFORE UPDATE OF confidence_threshold ON plugins BEGIN SELECT RAISE(ABORT, 'injected'); END`)
+		require.NoError(t, err)
+
+		c, _ := pluginRequestContext(`{"enabled":false,"auto_update":false,"confidence_threshold":0.5,"config":{"region":"us"}}`, "test", "en")
+		assertServerFault(t, e.h.update(c))
+
+		row := e.row(t, "en")
+		assert.Equal(t, models.PluginStatusActive, row.Status)
+		assert.True(t, row.AutoUpdate)
+		assert.Nil(t, row.ConfidenceThreshold)
+		assert.NotNil(t, e.mgr.GetRuntime("test", "en"))
+		raw, err := e.svc.GetAllConfigRaw(context.Background(), "test", "en")
+		require.NoError(t, err)
+		assert.Empty(t, raw)
+		assert.Empty(t, events)
+	})
+}

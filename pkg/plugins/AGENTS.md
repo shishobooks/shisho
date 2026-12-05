@@ -16,7 +16,7 @@ Manifest and repository-index passthrough fields in HTTP responses keep camelCas
 
 - **Goja VMs are single-threaded.** `Runtime.mu` serializes hooks and reloads; `Manager.mu` guards only the registry map. Every hook runner takes `rt.mu.Lock()`, never `RLock`: the parallel scan worker pool calls hooks from many goroutines, and two goroutines in one VM corrupt it.
 - **One lifecycle lock per plugin.** Anything that changes a plugin's row, directory, runtime, or manifest-derived rows holds `lockPlugin(scope, id)` and re-reads the row inside it. Lock order and placement are in the `lockPlugin` comment.
-- **Column-scoped writes only.** There is no full-row plugin update, on purpose: a full-row write from a stale read reverts concurrent changes. Use `Service.UpdatePluginColumns`, or `applyVersion`, the only place a loaded version is stored.
+- **Column-scoped writes only.** There is no full-row plugin update, on purpose: a full-row write from a stale read reverts concurrent changes. Use `Service.UpdatePluginColumns`, or `writeVersion`, the only place a loaded version is stored; register the runtime with `publishVersion` only after that transaction commits (`applyVersion` does both).
 
 ## Load failures and plugin refs
 

@@ -1,6 +1,7 @@
 package plugins
 
 import (
+	"context"
 	"database/sql"
 	"net/http"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"github.com/pkg/errors"
 	"github.com/shishobooks/shisho/pkg/errcodes"
 	"github.com/shishobooks/shisho/pkg/models"
+	"github.com/uptrace/bun"
 )
 
 func (h *handler) update(c echo.Context) error {
@@ -55,69 +57,94 @@ func (h *handler) update(c echo.Context) error {
 	now := time.Now()
 	plugin.UpdatedAt = &now
 
-	var loadErr error
+	// Stage an enable or disable without changing any store: loading the
+	// runtime reads the plugin directory, which must not happen inside the
+	// transaction below. rt is the runtime to register once it commits.
+	var (
+		transition bool
+		rt         *Runtime
+		loadErr    error
+	)
 	if payload.Enabled != nil {
 		wasActive := plugin.Status == models.PluginStatusActive
-
 		if *payload.Enabled && !wasActive {
-			loadErr, err = h.manager.enableLocked(ctx, plugin)
+			transition = true
+			rt, loadErr, err = h.manager.stageEnable(plugin)
 			if err != nil {
 				// A server fault, not the plugin's: its state is unchanged.
 				return errors.WithStack(err)
 			}
-			if loadErr != nil {
-				h.manager.emitEvent(PluginEventMalfunctioned, scope, id, nil)
-			} else {
-				var hooks []string
-				if rt := h.manager.GetRuntime(scope, id); rt != nil {
-					hooks = rt.HookTypes()
-				}
-				h.manager.emitEvent(PluginEventEnabled, scope, id, hooks)
-			}
 		} else if !*payload.Enabled && wasActive {
-			if err := h.manager.disableLocked(ctx, plugin); err != nil {
-				return errors.WithStack(err)
-			}
-			h.manager.emitEvent(PluginEventDisabled, scope, id, nil)
+			transition = true
+			plugin.Status = models.PluginStatusDisabled
+			plugin.LoadError = nil
+		}
+	}
+
+	// The config writes go by the schema of the version that is loaded once
+	// this request is done.
+	manifest := onDisk
+	if rt != nil {
+		manifest = rt.Manifest()
+	} else if !transition {
+		if current := h.manager.GetRuntime(scope, id); current != nil {
+			manifest = current.Manifest()
 		}
 	}
 
 	if payload.AutoUpdate != nil {
 		plugin.AutoUpdate = *payload.AutoUpdate
 	}
-	if err := h.service.UpdatePluginColumns(ctx, plugin, "auto_update", "updated_at"); err != nil {
+	if clearThreshold {
+		plugin.ConfidenceThreshold = nil
+	} else if payload.ConfidenceThreshold != nil {
+		plugin.ConfidenceThreshold = payload.ConfidenceThreshold
+	}
+	settingsColumns := []string{"auto_update", "updated_at"}
+	if clearThreshold || payload.ConfidenceThreshold != nil {
+		settingsColumns = append(settingsColumns, "confidence_threshold")
+	}
+
+	// Every write commits together, so a PATCH that fails has changed
+	// nothing, and the runtime and the event follow only a commit.
+	err = h.service.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		if transition {
+			if err := writeVersion(ctx, tx, plugin, rt, false); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.NewUpdate().Model(plugin).Column(settingsColumns...).WherePK().Exec(ctx); err != nil {
+			return errors.WithStack(err)
+		}
+		for key, value := range payload.Config {
+			if keepsSavedSecret(manifest, key, value) {
+				continue
+			}
+			if err := setConfig(ctx, tx, scope, id, key, value); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
 		return errors.WithStack(err)
 	}
 
-	manifest := onDisk
-	if rt := h.manager.GetRuntime(scope, id); rt != nil {
-		manifest = rt.Manifest()
-	}
-
-	for key, value := range payload.Config {
-		if keepsSavedSecret(manifest, key, value) {
-			continue
-		}
-		if err := h.service.SetConfig(ctx, scope, id, key, value); err != nil {
-			return errors.WithStack(err)
+	if transition {
+		h.manager.publishVersion(plugin, rt)
+		switch {
+		case loadErr != nil:
+			h.manager.emitEvent(PluginEventMalfunctioned, scope, id, nil)
+		case rt != nil:
+			h.manager.emitEvent(PluginEventEnabled, scope, id, rt.HookTypes())
+		default:
+			h.manager.emitEvent(PluginEventDisabled, scope, id, nil)
 		}
 	}
 
-	if clearThreshold {
-		if err := h.service.UpdateConfidenceThreshold(ctx, scope, id, nil); err != nil {
-			return errors.WithStack(err)
-		}
-		plugin.ConfidenceThreshold = nil
-	} else if payload.ConfidenceThreshold != nil {
-		if err := h.service.UpdateConfidenceThreshold(ctx, scope, id, payload.ConfidenceThreshold); err != nil {
-			return errors.WithStack(err)
-		}
-		plugin.ConfidenceThreshold = payload.ConfidenceThreshold
-	}
-
-	// Surface enable-time load failures as a 422 after applying config/threshold
-	// writes, so a caller mixing enable+config in one payload still gets their
-	// config persisted and the Malfunctioned state + error message reported.
+	// An enable that failed to load is a 422, reported after the other
+	// writes, so a caller mixing enable and config in one payload still has
+	// its config saved and sees the Malfunctioned state and its error.
 	if loadErr != nil {
 		return errcodes.PluginLoadFailure(loadErr.Error())
 	}

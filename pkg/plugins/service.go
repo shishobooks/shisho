@@ -108,13 +108,18 @@ func (s *Service) GetConfig(ctx context.Context, scope, pluginID string, schema 
 
 // SetConfig upserts a single config key-value pair for a plugin.
 func (s *Service) SetConfig(ctx context.Context, scope, pluginID, key, value string) error {
+	return setConfig(ctx, s.db, scope, pluginID, key, value)
+}
+
+// setConfig is SetConfig on db, which may be a transaction.
+func setConfig(ctx context.Context, db bun.IDB, scope, pluginID, key, value string) error {
 	cfg := &models.PluginConfig{
 		Scope:    scope,
 		PluginID: pluginID,
 		Key:      key,
 		Value:    &value,
 	}
-	_, err := s.db.NewInsert().Model(cfg).
+	_, err := db.NewInsert().Model(cfg).
 		On("CONFLICT (scope, plugin_id, key) DO UPDATE").
 		Set("value = EXCLUDED.value").
 		Exec(ctx)

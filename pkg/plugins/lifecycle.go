@@ -21,8 +21,9 @@ import (
 // changes one of them (install, update, reload, enable, disable, uninstall,
 // startup, and the update check's write) holds the plugin's lock from
 // lockPlugin, re-reads the row inside it, and writes only the columns it
-// owns. Transitions that load a version finish through applyVersion, so
-// they all reconcile the derived tables the same way.
+// owns. Transitions that load a version finish through writeVersion and
+// publishVersion (together, applyVersion), so they all reconcile the
+// derived tables the same way.
 
 // Transition failures the handlers render as a 422 invalid_state.
 var (
@@ -136,15 +137,30 @@ func (m *Manager) setRuntime(scope, id string, rt *Runtime) {
 	m.mu.Unlock()
 }
 
-// applyVersion stores a loaded version of a plugin. In one transaction it
+// applyVersion stores a loaded version of a plugin: writeVersion in its own
+// transaction, then publishVersion after the commit. The caller holds the
+// plugin's lock.
+func (m *Manager) applyVersion(ctx context.Context, row *models.Plugin, rt *Runtime, insert bool) error {
+	err := m.service.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		return writeVersion(ctx, tx, row, rt, insert)
+	})
+	if err != nil {
+		return err
+	}
+	m.publishVersion(row, rt)
+	return nil
+}
+
+// writeVersion is the database half of storing a loaded version, run in the
+// caller's transaction so it commits with the caller's other writes. It
 // inserts the row (insert) or writes its lifecycle columns, and when rt is
 // not nil it copies the manifest's name, version, description, and homepage
 // onto the row, replaces the identifier types (a manifest without the key
-// has none), and reconciles the hook order with rt's hook types. After the
-// commit it registers rt if the row is Active and unregisters the plugin
-// otherwise. A nil rt is a version that failed to load: only the row is
-// written. The caller holds the plugin's lock.
-func (m *Manager) applyVersion(ctx context.Context, row *models.Plugin, rt *Runtime, insert bool) error {
+// has none), and reconciles the hook order with rt's hook types. A nil rt is
+// a version that failed to load, or a disable: only the row is written. It
+// reads nothing from disk, so it never holds the database's one connection
+// on disk IO.
+func writeVersion(ctx context.Context, tx bun.IDB, row *models.Plugin, rt *Runtime, insert bool) error {
 	if rt != nil {
 		row.Name = rt.manifest.Name
 		row.Version = rt.manifest.Version
@@ -152,49 +168,40 @@ func (m *Manager) applyVersion(ctx context.Context, row *models.Plugin, rt *Runt
 		row.Homepage = optionalString(rt.manifest.Homepage)
 	}
 
-	err := m.service.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
-		if insert {
-			if _, err := tx.NewInsert().Model(row).Exec(ctx); err != nil {
-				return errors.WithStack(err)
-			}
-		} else {
-			res, err := tx.NewUpdate().Model(row).Column(lifecycleColumns...).WherePK().Exec(ctx)
-			if err != nil {
-				return errors.WithStack(err)
-			}
-			if n, err := res.RowsAffected(); err == nil && n == 0 {
-				return errors.WithStack(sql.ErrNoRows)
-			}
+	if insert {
+		if _, err := tx.NewInsert().Model(row).Exec(ctx); err != nil {
+			return errors.WithStack(err)
 		}
-		if rt == nil {
-			return nil
+	} else {
+		res, err := tx.NewUpdate().Model(row).Column(lifecycleColumns...).WherePK().Exec(ctx)
+		if err != nil {
+			return errors.WithStack(err)
 		}
-		if err := replaceIdentifierTypes(ctx, tx, row.Scope, row.ID, rt.manifest.Capabilities.IdentifierTypes); err != nil {
-			return errors.Wrapf(err, "failed to store identifier types for %s/%s", row.Scope, row.ID)
+		if n, err := res.RowsAffected(); err == nil && n == 0 {
+			return errors.WithStack(sql.ErrNoRows)
 		}
-		if err := reconcileHookOrder(ctx, tx, row.Scope, row.ID, rt.HookTypes()); err != nil {
-			return errors.Wrapf(err, "failed to reconcile the hook order for %s/%s", row.Scope, row.ID)
-		}
-		return nil
-	})
-	if err != nil {
-		return err
 	}
+	if rt == nil {
+		return nil
+	}
+	if err := replaceIdentifierTypes(ctx, tx, row.Scope, row.ID, rt.manifest.Capabilities.IdentifierTypes); err != nil {
+		return errors.Wrapf(err, "failed to store identifier types for %s/%s", row.Scope, row.ID)
+	}
+	if err := reconcileHookOrder(ctx, tx, row.Scope, row.ID, rt.HookTypes()); err != nil {
+		return errors.Wrapf(err, "failed to reconcile the hook order for %s/%s", row.Scope, row.ID)
+	}
+	return nil
+}
 
+// publishVersion is the runtime half of storing a version, called once
+// writeVersion has committed: it registers rt if the row is Active and
+// unregisters the plugin otherwise.
+func (m *Manager) publishVersion(row *models.Plugin, rt *Runtime) {
 	if rt != nil && row.Status == models.PluginStatusActive {
 		m.setRuntime(row.Scope, row.ID, rt)
 	} else {
 		m.setRuntime(row.Scope, row.ID, nil)
 	}
-	return nil
-}
-
-// recordLoadError marks the row Malfunctioned, or Not Supported for a host
-// version the plugin does not support, stores the error, and unregisters
-// the plugin. The caller holds the plugin's lock.
-func (m *Manager) recordLoadError(ctx context.Context, row *models.Plugin, loadErr error) error {
-	markLoadFailed(row, loadErr)
-	return m.applyVersion(ctx, row, nil, false)
 }
 
 // markLoadFailed sets the row's status and load error for a load failure the
@@ -321,27 +328,34 @@ func reconcileHookOrder(ctx context.Context, db bun.IDB, scope, pluginID string,
 // loadErr; err is a server fault, which leaves the row alone. The caller
 // holds the plugin's lock.
 func (m *Manager) enableLocked(ctx context.Context, row *models.Plugin) (loadErr error, err error) {
-	rt, err := m.loadRuntime(m.liveDir(row.Scope, row.ID), row.Scope, row.ID)
+	rt, loadErr, err := m.stageEnable(row)
+	if err != nil {
+		return nil, err
+	}
+	if err := m.applyVersion(ctx, row, rt, false); err != nil {
+		return nil, err
+	}
+	return loadErr, nil
+}
+
+// stageEnable loads a plugin from its directory for an enable and changes
+// no store, so the caller can write the result with writeVersion in its own
+// transaction. On success it marks the row Active and returns the runtime
+// to publish. A load failure the plugin caused marks the row Malfunctioned
+// or Not Supported and is returned as loadErr, with a nil runtime. err is a
+// server fault, which leaves the row alone.
+func (m *Manager) stageEnable(row *models.Plugin) (rt *Runtime, loadErr error, err error) {
+	rt, err = m.loadRuntime(m.liveDir(row.Scope, row.ID), row.Scope, row.ID)
 	if err != nil {
 		if !asLoadError(err) {
-			return nil, err
+			return nil, nil, err
 		}
-		if recordErr := m.recordLoadError(ctx, row, err); recordErr != nil {
-			return nil, recordErr
-		}
-		return err, nil
+		markLoadFailed(row, err)
+		return nil, err, nil
 	}
 	row.Status = models.PluginStatusActive
 	row.LoadError = nil
-	return nil, m.applyVersion(ctx, row, rt, false)
-}
-
-// disableLocked makes a plugin Disabled and unregisters it. The caller
-// holds the plugin's lock.
-func (m *Manager) disableLocked(ctx context.Context, row *models.Plugin) error {
-	row.Status = models.PluginStatusDisabled
-	row.LoadError = nil
-	return m.applyVersion(ctx, row, nil, false)
+	return rt, nil, nil
 }
 
 // installStaged installs a staged package as the new plugin row. It moves
