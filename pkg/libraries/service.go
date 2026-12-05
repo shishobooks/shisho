@@ -279,8 +279,9 @@ func (svc *Service) DeleteLibrary(ctx context.Context, id int) error {
 		//    survive the cascade, and a null library_id reads as every
 		//    library: a scan left pending would scan them all. Failing them
 		//    keeps the worker from picking them up (jobs.Service.ClaimJob
-		//    skips one it read before this), and the audit trail shows they
-		//    were cancelled as part of the delete.
+		//    skips one it read before this, and jobs.Service.FinishJob
+		//    leaves one already running failed), and the audit trail shows
+		//    they were cancelled as part of the delete.
 		_, err = tx.NewUpdate().
 			Model((*models.Job)(nil)).
 			Set("status = ?", models.JobStatusFailed).

@@ -293,16 +293,16 @@ func (w *Worker) runJob(job *models.Job) {
 	// Create job logger for DB persistence
 	jobLog := w.jobLogService.NewJobLogger(ctx, job.ID, log)
 
-	// Mark the job in progress and claimed by this process, unless it was
-	// finished or failed since fetchJobs read it (deleting its library
-	// fails its jobs).
+	// Mark the job in progress and claimed by this process, unless its row
+	// changed since fetchJobs read it: another worker claimed it, or it was
+	// finished or failed (deleting its library fails its jobs).
 	claimed, err := w.jobService.ClaimJob(ctx, job, processID)
 	if err != nil {
 		log.Err(err).Error("update job error")
 		return
 	}
 	if !claimed {
-		log.Info("skipping job that is no longer pending")
+		log.Info("skipping job changed since it was read")
 		return
 	}
 	w.publishJobEvent("job.status_changed", job)
@@ -312,8 +312,7 @@ func (w *Worker) runJob(job *models.Job) {
 		defer func() {
 			if r := recover(); r != nil {
 				jobLog.Fatal("job panicked", errors.Wrapf(errJobPanicked, "%v", r), logger.Data{"panic": r})
-				job.Status = models.JobStatusFailed
-				w.persistJobStatus(job, log)
+				w.finishJob(job, models.JobStatusFailed, log)
 			}
 		}()
 
@@ -321,8 +320,7 @@ func (w *Worker) runJob(job *models.Job) {
 		fn, ok := w.processFuncs[job.Type]
 		if !ok {
 			jobLog.Error("can't find process function for type", errors.Wrapf(errUnknownJobType, "%s", job.Type), nil)
-			job.Status = models.JobStatusFailed
-			w.persistJobStatus(job, log)
+			w.finishJob(job, models.JobStatusFailed, log)
 			return
 		}
 
@@ -346,14 +344,12 @@ func (w *Worker) runJob(job *models.Job) {
 			if !errors.Is(err, context.Canceled) {
 				jobLog.Error("job failed", err, nil)
 			}
-			job.Status = models.JobStatusFailed
-			w.persistJobStatus(job, log)
+			w.finishJob(job, models.JobStatusFailed, log)
 			return
 		}
 
 		// Update job to be completed so that it's not picked up anymore.
-		job.Status = models.JobStatusCompleted
-		w.persistJobStatus(job, log)
+		w.finishJob(job, models.JobStatusCompleted, log)
 	}()
 }
 
@@ -574,19 +570,24 @@ func (w *Worker) publishJobEvent(eventType string, job *models.Job) {
 // it would only compound the problem.
 const jobStatusWriteTimeout = time.Second
 
-// persistJobStatus writes the job's current status (completed/failed) to the
-// DB and broadcasts the status_changed event, using a background-derived
-// context so it can still persist during shutdown. The in-progress job ctx
-// is cancelled the moment Shutdown starts, which would otherwise make this
-// final write fail silently and leave the row stuck at in_progress. The
-// 1s deadline keeps us from stalling Shutdown if the DB itself hangs.
-func (w *Worker) persistJobStatus(job *models.Job, log logger.Logger) {
+// finishJob sets the status of the job this process claimed, completed or
+// failed, and broadcasts the status_changed event. It leaves a job failed
+// while it ran, as deleting its library does, as it is. It uses a
+// background-derived context so it can still persist during shutdown. The
+// in-progress job ctx is cancelled the moment Shutdown starts, which would
+// otherwise make this final write fail silently and leave the row stuck at
+// in_progress. The 1s deadline keeps us from stalling Shutdown if the DB
+// itself hangs.
+func (w *Worker) finishJob(job *models.Job, status string, log logger.Logger) {
 	statusCtx, cancel := context.WithTimeout(context.Background(), jobStatusWriteTimeout)
 	defer cancel()
-	if err := w.jobService.UpdateJob(statusCtx, job, jobs.UpdateJobOptions{
-		Columns: []string{"status"},
-	}); err != nil {
+	finished, err := w.jobService.FinishJob(statusCtx, job, processID, status)
+	if err != nil {
 		log.Err(err).Error("job status update error")
+		return
+	}
+	if !finished {
+		log.Info("leaving job status changed while it ran", logger.Data{"status": status})
 		return
 	}
 	w.publishJobEvent("job.status_changed", job)
