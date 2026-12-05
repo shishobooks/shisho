@@ -19,7 +19,7 @@ func injectURLNamespace(vm *goja.Runtime, shishoObj *goja.Object) error {
 	// encodeURIComponent - encode a string for use in URLs
 	urlObj.Set("encodeURIComponent", func(call goja.FunctionCall) goja.Value { //nolint:errcheck
 		if len(call.Arguments) < 1 {
-			panic(vm.ToValue("shisho.url.encodeURIComponent: string argument is required"))
+			throwError(vm, "shisho.url.encodeURIComponent: string argument is required")
 		}
 		str := call.Argument(0).String()
 		return vm.ToValue(url.QueryEscape(str))
@@ -28,12 +28,12 @@ func injectURLNamespace(vm *goja.Runtime, shishoObj *goja.Object) error {
 	// decodeURIComponent - decode a URL-encoded string
 	urlObj.Set("decodeURIComponent", func(call goja.FunctionCall) goja.Value { //nolint:errcheck
 		if len(call.Arguments) < 1 {
-			panic(vm.ToValue("shisho.url.decodeURIComponent: string argument is required"))
+			throwError(vm, "shisho.url.decodeURIComponent: string argument is required")
 		}
 		str := call.Argument(0).String()
 		decoded, err := url.QueryUnescape(str)
 		if err != nil {
-			panic(vm.ToValue(fmt.Sprintf("shisho.url.decodeURIComponent: %v", err)))
+			throwError(vm, fmt.Sprintf("shisho.url.decodeURIComponent: %v", err))
 		}
 		return vm.ToValue(decoded)
 	})
@@ -41,7 +41,7 @@ func injectURLNamespace(vm *goja.Runtime, shishoObj *goja.Object) error {
 	// searchParams - convert an object to a query string
 	urlObj.Set("searchParams", func(call goja.FunctionCall) goja.Value { //nolint:errcheck
 		if len(call.Arguments) < 1 || goja.IsUndefined(call.Argument(0)) || goja.IsNull(call.Argument(0)) {
-			panic(vm.ToValue("shisho.url.searchParams: object argument is required"))
+			throwError(vm, "shisho.url.searchParams: object argument is required")
 		}
 
 		obj := call.Argument(0).ToObject(vm)
@@ -73,13 +73,13 @@ func injectURLNamespace(vm *goja.Runtime, shishoObj *goja.Object) error {
 	// parse - parse a URL string into its components
 	urlObj.Set("parse", func(call goja.FunctionCall) goja.Value { //nolint:errcheck
 		if len(call.Arguments) < 1 {
-			panic(vm.ToValue("shisho.url.parse: url argument is required"))
+			throwError(vm, "shisho.url.parse: url argument is required")
 		}
 
 		rawURL := call.Argument(0).String()
 		parsed, err := url.Parse(rawURL)
 		if err != nil {
-			panic(vm.ToValue(fmt.Sprintf("shisho.url.parse: %v", err)))
+			throwError(vm, fmt.Sprintf("shisho.url.parse: %v", err))
 		}
 
 		result := vm.NewObject()

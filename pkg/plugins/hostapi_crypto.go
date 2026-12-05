@@ -29,6 +29,9 @@ const (
 	// maxRSABits keeps generateKey well inside the hook timeout: key
 	// generation can't be interrupted, and 8192-bit keys can take minutes.
 	maxRSABits = 4096
+	// maxGCMNonceSize is the longest GCM nonce OpenSSL, and so Node, accepts.
+	// Go has no limit, but a plugin can't test a longer one with the SDK mock.
+	maxGCMNonceSize = 128
 )
 
 // digests are the hashes HMAC and RSA accept. crc32 is only for hash().
@@ -224,8 +227,8 @@ func aesFunc(vm *goja.Runtime, api string, encrypt bool) func(goja.FunctionCall)
 			}
 			out = aesBlockMode(vm, api, block, mode, iv, data, padding, encrypt)
 		case "gcm":
-			if len(iv) == 0 {
-				throwf(vm, api, "iv must be a nonce for gcm (12 bytes is standard), got 0 bytes")
+			if len(iv) == 0 || len(iv) > maxGCMNonceSize {
+				throwf(vm, api, "iv must be a nonce of 1 to %d bytes for gcm (12 bytes is standard), got %d", maxGCMNonceSize, len(iv))
 			}
 			var additionalData []byte
 			if val := option(vm, call, 4, "additionalData"); val != nil {

@@ -27,7 +27,8 @@ import (
 var repositoryTransport http.RoundTripper = safehttp.NewTransport(safehttp.IsPublicOrLocal)
 
 // newRepositoryClient returns a client for repository fetches that follows
-// redirects only to https:// URLs, so a download can't leave TLS on the way.
+// redirects only to https:// URLs without credentials, so a download can't
+// leave TLS on the way or send a username and password a redirect chose.
 // Every hop dials through repositoryTransport's policy.
 func newRepositoryClient(timeout time.Duration) *http.Client {
 	return &http.Client{
@@ -39,6 +40,9 @@ func newRepositoryClient(timeout time.Duration) *http.Client {
 			}
 			if req.URL.Scheme != "https" {
 				return errors.Errorf("refused a redirect to %s://%s: only https:// is allowed", req.URL.Scheme, req.URL.Host)
+			}
+			if req.URL.User != nil {
+				return errors.Errorf("refused a redirect to %s: it must not include a username or password", req.URL.Host)
 			}
 			return nil
 		},
@@ -80,6 +84,9 @@ func validateRepositoryDownloadURL(indexURL, downloadURL string) error {
 	download, err := url.Parse(downloadURL)
 	if err != nil || download.Scheme != "https" || download.Hostname() == "" {
 		return errors.WithStack(fmt.Errorf("%w: the download URL is not an https:// URL", ErrInvalidDownloadURL))
+	}
+	if download.User != nil {
+		return errors.WithStack(fmt.Errorf("%w: the download URL must not include a username or password", ErrInvalidDownloadURL))
 	}
 	indexHost, indexOK := repositoryHost(index)
 	downloadHost, downloadOK := repositoryHost(download)
@@ -246,7 +253,7 @@ func FetchRepository(rawURL string) (*RepositoryManifest, error) {
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to fetch repository manifest")
+		return nil, errors.Wrap(redactURLError(err), "failed to fetch repository manifest")
 	}
 	defer resp.Body.Close()
 

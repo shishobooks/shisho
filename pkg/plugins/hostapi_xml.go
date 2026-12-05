@@ -32,13 +32,13 @@ func injectXMLNamespace(vm *goja.Runtime, shishoObj *goja.Object) error {
 
 	xmlObj.Set("parse", func(call goja.FunctionCall) goja.Value { //nolint:errcheck
 		if len(call.Arguments) < 1 {
-			panic(vm.ToValue("shisho.xml.parse: content argument is required"))
+			throwError(vm, "shisho.xml.parse: content argument is required")
 		}
 		content := call.Argument(0).String()
 
 		root, err := parseXML(content)
 		if err != nil {
-			panic(vm.ToValue("shisho.xml.parse: " + err.Error()))
+			throwError(vm, "shisho.xml.parse: "+err.Error())
 		}
 
 		return elementToGojaValue(vm, root)
@@ -46,12 +46,12 @@ func injectXMLNamespace(vm *goja.Runtime, shishoObj *goja.Object) error {
 
 	xmlObj.Set("querySelector", func(call goja.FunctionCall) goja.Value { //nolint:errcheck
 		if len(call.Arguments) < 2 {
-			panic(vm.ToValue("shisho.xml.querySelector: doc and selector arguments are required"))
+			throwError(vm, "shisho.xml.querySelector: doc and selector arguments are required")
 		}
 
 		doc := gojaValueToElement(vm, call.Argument(0))
 		if doc == nil {
-			panic(vm.ToValue("shisho.xml.querySelector: invalid document"))
+			throwError(vm, "shisho.xml.querySelector: invalid document")
 		}
 		selector := call.Argument(1).String()
 
@@ -70,12 +70,12 @@ func injectXMLNamespace(vm *goja.Runtime, shishoObj *goja.Object) error {
 
 	xmlObj.Set("querySelectorAll", func(call goja.FunctionCall) goja.Value { //nolint:errcheck
 		if len(call.Arguments) < 2 {
-			panic(vm.ToValue("shisho.xml.querySelectorAll: doc and selector arguments are required"))
+			throwError(vm, "shisho.xml.querySelectorAll: doc and selector arguments are required")
 		}
 
 		doc := gojaValueToElement(vm, call.Argument(0))
 		if doc == nil {
-			panic(vm.ToValue("shisho.xml.querySelectorAll: invalid document"))
+			throwError(vm, "shisho.xml.querySelectorAll: invalid document")
 		}
 		selector := call.Argument(1).String()
 

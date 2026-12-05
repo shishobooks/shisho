@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/shishobooks/shisho/pkg/safehttp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -67,10 +68,10 @@ func TestInstaller_StagePackage_Success(t *testing.T) {
 	}))
 	defer server.Close()
 
-	// Override allowed hosts to allow test server
-	origHosts := AllowedDownloadHosts
-	AllowedDownloadHosts = []string{server.URL}
-	defer func() { AllowedDownloadHosts = origHosts }()
+	// Allow the plain HTTP test server on loopback.
+	origHTTP := AllowLoopbackHTTPDownloads
+	AllowLoopbackHTTPDownloads = true
+	defer func() { AllowLoopbackHTTPDownloads = origHTTP }()
 
 	pluginDir := t.TempDir()
 	inst := NewInstaller(pluginDir)
@@ -108,9 +109,9 @@ func TestInstaller_StagePackage_BadChecksum(t *testing.T) {
 	}))
 	defer server.Close()
 
-	origHosts := AllowedDownloadHosts
-	AllowedDownloadHosts = []string{server.URL}
-	defer func() { AllowedDownloadHosts = origHosts }()
+	origHTTP := AllowLoopbackHTTPDownloads
+	AllowLoopbackHTTPDownloads = true
+	defer func() { AllowLoopbackHTTPDownloads = origHTTP }()
 
 	pluginDir := t.TempDir()
 	inst := NewInstaller(pluginDir)
@@ -126,14 +127,14 @@ func TestInstaller_StagePackage_BadChecksum(t *testing.T) {
 }
 
 func TestInstaller_StagePackage_InvalidURL(t *testing.T) {
-	origHosts := AllowedDownloadHosts
-	AllowedDownloadHosts = []string{"https://github.com/"}
-	defer func() { AllowedDownloadHosts = origHosts }()
+	origHTTP := AllowLoopbackHTTPDownloads
+	AllowLoopbackHTTPDownloads = false
+	defer func() { AllowLoopbackHTTPDownloads = origHTTP }()
 
 	pluginDir := t.TempDir()
 	inst := NewInstaller(pluginDir)
 
-	_, err := inst.stagePackage(context.Background(), "shisho", "test-plugin", packageSource{downloadURL: "https://evil.com/plugin.zip", sha256: "abc123"})
+	_, err := inst.stagePackage(context.Background(), "shisho", "test-plugin", packageSource{downloadURL: "http://evil.com/plugin.zip", sha256: "abc123"})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "invalid download URL")
 }
@@ -187,13 +188,68 @@ func TestSwapIn_Rollback(t *testing.T) {
 	assert.NoDirExists(t, filepath.Join(pluginDir, "shisho", "fresh"))
 }
 
-func TestIsAllowedDownloadURL_AcceptsLocalhostWhenConfigured(t *testing.T) {
-	// Not parallel: mutates package-level AllowedDownloadHosts, which is also
-	// mutated by other tests in this file. Running in parallel would race.
-	orig := AllowedDownloadHosts
-	defer func() { AllowedDownloadHosts = orig }()
-	AllowedDownloadHosts = append(orig, "http://127.0.0.1:")
+func TestValidateDirectDownloadURL(t *testing.T) {
+	// Not parallel: mutates package-level AllowLoopbackHTTPDownloads, which
+	// other tests in this package also set.
+	orig := AllowLoopbackHTTPDownloads
+	defer func() { AllowLoopbackHTTPDownloads = orig }()
 
-	assert.True(t, isAllowedDownloadURL("http://127.0.0.1:9876/test/plugins/fixture.zip"))
-	assert.False(t, isAllowedDownloadURL("http://evil.example.com/x.zip"))
+	AllowLoopbackHTTPDownloads = false
+	for _, ok := range []string{
+		"https://github.com/example/plugins/releases/download/v1/p.zip",
+		"https://forge.example.com/robin/plugins/releases/download/v1/p.zip",
+		"https://192.168.1.10:3000/p.zip",
+	} {
+		require.NoError(t, validateDirectDownloadURL(ok), ok)
+	}
+	for _, bad := range []string{
+		"http://evil.example.com/x.zip",
+		"http://127.0.0.1:9876/test/plugins/fixture.zip",
+		"ftp://forge.example.com/p.zip",
+		"https:///p.zip",
+		"https://user:pass@forge.example.com/p.zip",
+		"https://token@forge.example.com/p.zip",
+	} {
+		require.ErrorIs(t, validateDirectDownloadURL(bad), ErrInvalidDownloadURL, bad)
+	}
+
+	// Test mode allows plain HTTP to loopback only, judged on the parsed
+	// host, and never with credentials.
+	AllowLoopbackHTTPDownloads = true
+	for _, ok := range []string{
+		"http://127.0.0.1:9876/test/plugins/fixture.zip",
+		"http://localhost:9876/test/plugins/fixture.zip",
+		"http://[::1]:9876/test/plugins/fixture.zip",
+	} {
+		require.NoError(t, validateDirectDownloadURL(ok), ok)
+	}
+	for _, bad := range []string{
+		"http://evil.example.com/x.zip",
+		"http://127.0.0.1:80@evil.example.com/x.zip",
+		"http://127.0.0.1.evil.example.com/x.zip",
+		"http://user:pass@127.0.0.1:9876/x.zip",
+		"http://192.168.1.10/x.zip",
+	} {
+		require.ErrorIs(t, validateDirectDownloadURL(bad), ErrInvalidDownloadURL, bad)
+	}
+}
+
+// A direct install's download dials through the repository transport, so a
+// link-local address such as the cloud metadata endpoint is refused.
+func TestInstaller_StagePackage_DirectURLRefusesLinkLocal(t *testing.T) {
+	t.Parallel()
+	skipIfProxied(t, "https://169.254.169.254/")
+	inst := NewInstaller(t.TempDir())
+	_, err := inst.stagePackage(context.Background(), "shisho", "test-plugin", packageSource{downloadURL: "https://169.254.169.254/p.zip", sha256: "abc123"})
+	require.ErrorIs(t, err, safehttp.ErrBlockedAddress)
+}
+
+// Logged install URLs drop credentials, the query, and the fragment, which
+// can carry tokens.
+func TestRedactURL(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, "https://forge.example.com/p.zip", redactURL("https://user:pass@forge.example.com/p.zip?token=secret#frag"))
+	assert.Equal(t, "https://forge.example.com/p.zip", redactURL("https://forge.example.com/p.zip"))
+	assert.Equal(t, "(unparseable URL)", redactURL("http://[::1"))
+	assert.Equal(t, "https:(redacted)", redactURL("https:token@forge.example.com/p.zip"))
 }

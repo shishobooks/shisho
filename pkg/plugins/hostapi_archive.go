@@ -28,23 +28,23 @@ func injectArchiveNamespace(vm *goja.Runtime, shishoObj *goja.Object, rt *Runtim
 	archiveObj.Set("extractZip", func(call goja.FunctionCall) goja.Value { //nolint:errcheck
 		ctx := rt.fsCtx
 		if ctx == nil {
-			panic(vm.ToValue("shisho.archive.extractZip: no filesystem context available"))
+			throwError(vm, "shisho.archive.extractZip: no filesystem context available")
 		}
 		if len(call.Arguments) < 2 {
-			panic(vm.ToValue("shisho.archive.extractZip: archivePath and destDir arguments are required"))
+			throwError(vm, "shisho.archive.extractZip: archivePath and destDir arguments are required")
 		}
 		archivePath := call.Argument(0).String()
 		destDir := call.Argument(1).String()
 
 		if !ctx.isReadAllowed(archivePath) {
-			panic(vm.ToValue("shisho.archive.extractZip: read access denied for path: " + archivePath))
+			throwError(vm, "shisho.archive.extractZip: read access denied for path: "+archivePath)
 		}
 		if !ctx.isWriteAllowed(destDir) {
-			panic(vm.ToValue("shisho.archive.extractZip: write access denied for path: " + destDir))
+			throwError(vm, "shisho.archive.extractZip: write access denied for path: "+destDir)
 		}
 
 		if err := doExtractZip(archivePath, destDir); err != nil {
-			panic(vm.ToValue("shisho.archive.extractZip: " + err.Error()))
+			throwError(vm, "shisho.archive.extractZip: "+err.Error())
 		}
 
 		return goja.Undefined()
@@ -53,23 +53,23 @@ func injectArchiveNamespace(vm *goja.Runtime, shishoObj *goja.Object, rt *Runtim
 	archiveObj.Set("createZip", func(call goja.FunctionCall) goja.Value { //nolint:errcheck
 		ctx := rt.fsCtx
 		if ctx == nil {
-			panic(vm.ToValue("shisho.archive.createZip: no filesystem context available"))
+			throwError(vm, "shisho.archive.createZip: no filesystem context available")
 		}
 		if len(call.Arguments) < 2 {
-			panic(vm.ToValue("shisho.archive.createZip: srcDir and destPath arguments are required"))
+			throwError(vm, "shisho.archive.createZip: srcDir and destPath arguments are required")
 		}
 		srcDir := call.Argument(0).String()
 		destPath := call.Argument(1).String()
 
 		if !ctx.isReadAllowed(srcDir) {
-			panic(vm.ToValue("shisho.archive.createZip: read access denied for path: " + srcDir))
+			throwError(vm, "shisho.archive.createZip: read access denied for path: "+srcDir)
 		}
 		if !ctx.isWriteAllowed(destPath) {
-			panic(vm.ToValue("shisho.archive.createZip: write access denied for path: " + destPath))
+			throwError(vm, "shisho.archive.createZip: write access denied for path: "+destPath)
 		}
 
 		if err := doCreateZip(srcDir, destPath); err != nil {
-			panic(vm.ToValue("shisho.archive.createZip: " + err.Error()))
+			throwError(vm, "shisho.archive.createZip: "+err.Error())
 		}
 
 		return goja.Undefined()
@@ -78,21 +78,21 @@ func injectArchiveNamespace(vm *goja.Runtime, shishoObj *goja.Object, rt *Runtim
 	archiveObj.Set("readZipEntry", func(call goja.FunctionCall) goja.Value { //nolint:errcheck
 		ctx := rt.fsCtx
 		if ctx == nil {
-			panic(vm.ToValue("shisho.archive.readZipEntry: no filesystem context available"))
+			throwError(vm, "shisho.archive.readZipEntry: no filesystem context available")
 		}
 		if len(call.Arguments) < 2 {
-			panic(vm.ToValue("shisho.archive.readZipEntry: archivePath and entryPath arguments are required"))
+			throwError(vm, "shisho.archive.readZipEntry: archivePath and entryPath arguments are required")
 		}
 		archivePath := call.Argument(0).String()
 		entryPath := call.Argument(1).String()
 
 		if !ctx.isReadAllowed(archivePath) {
-			panic(vm.ToValue("shisho.archive.readZipEntry: read access denied for path: " + archivePath))
+			throwError(vm, "shisho.archive.readZipEntry: read access denied for path: "+archivePath)
 		}
 
 		data, err := doReadZipEntry(archivePath, entryPath)
 		if err != nil {
-			panic(vm.ToValue("shisho.archive.readZipEntry: " + err.Error()))
+			throwError(vm, "shisho.archive.readZipEntry: "+err.Error())
 		}
 
 		return vm.ToValue(vm.NewArrayBuffer(data))
@@ -101,20 +101,20 @@ func injectArchiveNamespace(vm *goja.Runtime, shishoObj *goja.Object, rt *Runtim
 	archiveObj.Set("listZipEntries", func(call goja.FunctionCall) goja.Value { //nolint:errcheck
 		ctx := rt.fsCtx
 		if ctx == nil {
-			panic(vm.ToValue("shisho.archive.listZipEntries: no filesystem context available"))
+			throwError(vm, "shisho.archive.listZipEntries: no filesystem context available")
 		}
 		if len(call.Arguments) < 1 {
-			panic(vm.ToValue("shisho.archive.listZipEntries: archivePath argument is required"))
+			throwError(vm, "shisho.archive.listZipEntries: archivePath argument is required")
 		}
 		archivePath := call.Argument(0).String()
 
 		if !ctx.isReadAllowed(archivePath) {
-			panic(vm.ToValue("shisho.archive.listZipEntries: read access denied for path: " + archivePath))
+			throwError(vm, "shisho.archive.listZipEntries: read access denied for path: "+archivePath)
 		}
 
 		entries, err := doListZipEntries(archivePath)
 		if err != nil {
-			panic(vm.ToValue("shisho.archive.listZipEntries: " + err.Error()))
+			throwError(vm, "shisho.archive.listZipEntries: "+err.Error())
 		}
 
 		result := make([]interface{}, len(entries))

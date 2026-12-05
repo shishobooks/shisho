@@ -39,12 +39,12 @@ func injectFFmpegNamespace(vm *goja.Runtime, shishoObj *goja.Object, rt *Runtime
 	ffmpegObj.Set("transcode", func(call goja.FunctionCall) goja.Value { //nolint:errcheck
 		// Check capability
 		if rt.manifest.Capabilities.FFmpegAccess == nil {
-			panic(vm.ToValue("shisho.ffmpeg.transcode: plugin does not declare ffmpegAccess capability"))
+			throwError(vm, "shisho.ffmpeg.transcode: plugin does not declare ffmpegAccess capability")
 		}
 
 		// Get args array from the JS call
 		if len(call.Arguments) < 1 {
-			panic(vm.ToValue("shisho.ffmpeg.transcode: args argument is required"))
+			throwError(vm, "shisho.ffmpeg.transcode: args argument is required")
 		}
 
 		argsVal := call.Argument(0)
@@ -85,7 +85,7 @@ func injectFFmpegNamespace(vm *goja.Runtime, shishoObj *goja.Object, rt *Runtime
 				exitCode = exitErr.ExitCode()
 			} else {
 				// Command failed to start or was killed
-				panic(vm.ToValue(fmt.Sprintf("shisho.ffmpeg.transcode: failed to execute: %v", err)))
+				throwError(vm, fmt.Sprintf("shisho.ffmpeg.transcode: failed to execute: %v", err))
 			}
 		}
 
@@ -101,12 +101,12 @@ func injectFFmpegNamespace(vm *goja.Runtime, shishoObj *goja.Object, rt *Runtime
 	ffmpegObj.Set("probe", func(call goja.FunctionCall) goja.Value { //nolint:errcheck
 		// Check capability
 		if rt.manifest.Capabilities.FFmpegAccess == nil {
-			panic(vm.ToValue("shisho.ffmpeg.probe: plugin does not declare ffmpegAccess capability"))
+			throwError(vm, "shisho.ffmpeg.probe: plugin does not declare ffmpegAccess capability")
 		}
 
 		// Get args array from the JS call
 		if len(call.Arguments) < 1 {
-			panic(vm.ToValue("shisho.ffmpeg.probe: args argument is required"))
+			throwError(vm, "shisho.ffmpeg.probe: args argument is required")
 		}
 
 		argsVal := call.Argument(0)
@@ -142,7 +142,7 @@ func injectFFmpegNamespace(vm *goja.Runtime, shishoObj *goja.Object, rt *Runtime
 		if err != nil {
 			if _, ok := err.(*exec.ExitError); !ok {
 				// Command failed to start or was killed
-				panic(vm.ToValue(fmt.Sprintf("shisho.ffmpeg.probe: failed to execute: %v", err)))
+				throwError(vm, fmt.Sprintf("shisho.ffmpeg.probe: failed to execute: %v", err))
 			}
 		}
 
@@ -200,7 +200,7 @@ func injectFFmpegNamespace(vm *goja.Runtime, shishoObj *goja.Object, rt *Runtime
 	ffmpegObj.Set("version", func(_ goja.FunctionCall) goja.Value { //nolint:errcheck
 		// Check capability
 		if rt.manifest.Capabilities.FFmpegAccess == nil {
-			panic(vm.ToValue("shisho.ffmpeg.version: plugin does not declare ffmpegAccess capability"))
+			throwError(vm, "shisho.ffmpeg.version: plugin does not declare ffmpegAccess capability")
 		}
 
 		// Create context with timeout (shorter for version check). Still
@@ -222,7 +222,7 @@ func injectFFmpegNamespace(vm *goja.Runtime, shishoObj *goja.Object, rt *Runtime
 		err := cmd.Run()
 		if err != nil {
 			if _, ok := err.(*exec.ExitError); !ok {
-				panic(vm.ToValue(fmt.Sprintf("shisho.ffmpeg.version: failed to execute: %v", err)))
+				throwError(vm, fmt.Sprintf("shisho.ffmpeg.version: failed to execute: %v", err))
 			}
 		}
 

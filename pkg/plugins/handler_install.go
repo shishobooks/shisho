@@ -52,7 +52,7 @@ func (h *handler) install(c echo.Context) error {
 		// Install from provided download URL
 		staged, err := h.installer.stagePackage(ctx, payload.Scope, payload.ID, packageSource{downloadURL: payload.DownloadURL, sha256: payload.SHA256})
 		if err != nil {
-			logger.FromContext(ctx).Warn("plugin install failed", logger.Data{"url": payload.DownloadURL, "error": err.Error()})
+			logger.FromContext(ctx).Warn("plugin install failed", logger.Data{"url": redactURL(payload.DownloadURL), "error": err.Error()})
 			return installerError(err)
 		}
 		pkg = staged
@@ -65,7 +65,7 @@ func (h *handler) install(c echo.Context) error {
 
 		staged, err := h.installer.stagePackage(ctx, payload.Scope, payload.ID, packageSource{indexURL: repoURL, downloadURL: downloadURL, sha256: sha256Hash})
 		if err != nil {
-			logger.FromContext(ctx).Warn("plugin install failed", logger.Data{"url": downloadURL, "error": err.Error()})
+			logger.FromContext(ctx).Warn("plugin install failed", logger.Data{"url": redactURL(downloadURL), "error": err.Error()})
 			return installerError(err)
 		}
 		pkg = staged
@@ -111,7 +111,7 @@ func alreadyInstalledError() error {
 }
 
 // installerError renders an Installer failure for the install and update
-// version routes. A download URL outside the allowed hosts, a checksum
+// version routes. A download URL the installer refuses, a checksum
 // mismatch, or a package that is not a valid plugin is a 422. A download host
 // that cannot be reached or answers with an error is a 502, because the
 // request was fine and the upstream failed. Anything else, such as a plugin

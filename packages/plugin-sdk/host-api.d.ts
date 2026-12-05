@@ -458,9 +458,9 @@ export interface AESOptions {
 
 /**
  * AES in CBC, ECB, or GCM mode. Keys are 16, 24, or 32 bytes (AES-128, 192,
- * or 256). CBC takes a 16-byte IV, GCM takes a nonce (12 bytes is standard),
- * and ECB takes `null`. GCM output is the ciphertext followed by the 16-byte
- * tag, and decryption expects the same layout.
+ * or 256). CBC takes a 16-byte IV, GCM takes a nonce of 1 to 128 bytes (12
+ * bytes is standard), and ECB takes `null`. GCM output is the ciphertext
+ * followed by the 16-byte tag, and decryption expects the same layout.
  */
 export interface ShishoCryptoAES {
   encrypt(

@@ -1,13 +1,30 @@
+import type * as NodeCrypto from "node:crypto";
+import type { CipherGCMTypes, KeyObject } from "node:crypto";
+import type * as NodeZlib from "node:zlib";
+
 import { XMLParser } from "fast-xml-parser";
 import { parseHTML } from "linkedom";
 import { parse as parseYAML, stringify as stringifyYAML } from "yaml";
 
 import type {
+  AESMode,
+  AESOptions,
   Base64Options,
+  CompressOptions,
+  DecompressOptions,
+  DigestAlgorithm,
   FetchResponse,
+  HashAlgorithm,
   HtmlElement,
   ParsedURL,
+  PKCS12Bundle,
+  RSAKeyPair,
+  ShishoCompress,
   ShishoConfig,
+  ShishoCrypto,
+  ShishoCryptoAES,
+  ShishoCryptoRC4,
+  ShishoCryptoRSA,
   ShishoEncoding,
   ShishoFS,
   ShishoHostAPI,
@@ -75,10 +92,7 @@ function statusText(status: number): string {
   return texts[status] || "Unknown";
 }
 
-function createMockFetchResponse(
-  url: string,
-  mock: MockFetchResponse,
-): FetchResponse {
+function createMockFetchResponse(mock: MockFetchResponse): FetchResponse {
   const status = mock.status ?? 200;
   const body = mock.body ?? "";
   const headers = mock.headers ?? {};
@@ -94,9 +108,9 @@ function createMockFetchResponse(
     json(): unknown {
       try {
         return JSON.parse(body);
-      } catch {
+      } catch (err) {
         throw new Error(
-          `Failed to parse response body as JSON for ${url}: ${body.slice(0, 100)}`,
+          `shisho.http.fetch: response.json(): failed to parse JSON: ${err instanceof Error ? err.message : String(err)}`,
         );
       }
     },
@@ -358,7 +372,7 @@ function createYAMLImpl(): ShishoYAML {
         return parseYAML(content);
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        throw new Error(`shisho.yaml.parse: ${message}`);
+        fail("shisho.yaml.parse", message);
       }
     },
     stringify(value: unknown): string {
@@ -366,7 +380,7 @@ function createYAMLImpl(): ShishoYAML {
         return stringifyYAML(value);
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        throw new Error(`shisho.yaml.stringify: ${message}`);
+        fail("shisho.yaml.stringify", message);
       }
     },
   };
@@ -376,9 +390,56 @@ function createYAMLImpl(): ShishoYAML {
 // Encoding implementation (btoa/atob and TextEncoder/TextDecoder)
 // ---------------------------------------------------------------------------
 
-function bytesOf(api: string, data: ArrayBuffer): Uint8Array {
-  if (!(data instanceof ArrayBuffer)) {
-    throw new Error(`${api}: data must be an ArrayBuffer`);
+// Node's builtins load on first use, so the testing entry still imports
+// where they don't exist, such as a browser test runner, for plugins that
+// never call crypto or compress.
+function nodeBuiltin<T>(id: string): T {
+  const mod = (
+    globalThis as {
+      process?: { getBuiltinModule?: (id: string) => unknown };
+    }
+  ).process?.getBuiltinModule?.(id);
+  if (!mod) {
+    throw new Error(
+      `Mock shisho.crypto and shisho.compress need Node.js 20.16 or later, for ${id}.`,
+    );
+  }
+  return mod as T;
+}
+
+function nodeCrypto(): typeof NodeCrypto {
+  return nodeBuiltin<typeof NodeCrypto>("node:crypto");
+}
+
+function nodeZlib(): typeof NodeZlib {
+  return nodeBuiltin<typeof NodeZlib>("node:zlib");
+}
+
+/** Throws a host API error the way Shisho does. */
+function fail(api: string, message: string): never {
+  throw new Error(`${api}: ${message}`);
+}
+
+const arrayBufferByteLength = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  "byteLength",
+)!.get!;
+
+function isArrayBuffer(value: unknown): value is ArrayBuffer {
+  // The getter checks the internal slot, so unlike instanceof it accepts an
+  // ArrayBuffer from another realm, such as a test environment's window,
+  // and unlike the toString tag it can't be faked.
+  try {
+    arrayBufferByteLength.call(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function bytesOf(api: string, data: unknown, name = "data"): Uint8Array {
+  if (!isArrayBuffer(data)) {
+    fail(api, `${name} must be an ArrayBuffer`);
   }
   return new Uint8Array(data);
 }
@@ -419,7 +480,7 @@ function createEncodingImpl(): ShishoEncoding {
         (padded && input.length % 4 !== 0) ||
         (!padded && input.length % 4 === 1)
       ) {
-        throw new Error("shisho.encoding.base64Decode: illegal base64 data");
+        fail("shisho.encoding.base64Decode", "illegal base64 data");
       }
       let standard = input.replace(/-/g, "+").replace(/_/g, "/");
       while (standard.length % 4 !== 0) standard += "=";
@@ -435,7 +496,7 @@ function createEncodingImpl(): ShishoEncoding {
     },
     hexDecode(str: string): ArrayBuffer {
       if (str.length % 2 !== 0 || !/^[0-9a-fA-F]*$/.test(str)) {
-        throw new Error("shisho.encoding.hexDecode: invalid hex string");
+        fail("shisho.encoding.hexDecode", "invalid hex string");
       }
       const bytes = new Uint8Array(str.length / 2);
       for (let i = 0; i < bytes.length; i++) {
@@ -456,6 +517,885 @@ function createEncodingImpl(): ShishoEncoding {
 }
 
 // ---------------------------------------------------------------------------
+// Crypto and compress implementations (node:crypto and node:zlib)
+// ---------------------------------------------------------------------------
+//
+// These follow pkg/plugins/hostapi_crypto.go and hostapi_compress.go:
+// the same argument checks, defaults, limits, and error messages. Padding
+// and OAEP are done here rather than by OpenSSL, because OpenSSL can't
+// set the OAEP MGF1 hash apart from the label hash, and its PKCS#1 v1.5
+// decryption returns random bytes instead of failing on a bad message.
+
+const MAX_RANDOM_BYTES = 65536;
+const MIN_RSA_BITS = 1024;
+const MAX_RSA_BITS = 4096;
+const DEFAULT_MAX_DECOMPRESSED_SIZE = 256 * 1024 * 1024;
+const MAX_DECOMPRESSED_SIZE = 1024 * 1024 * 1024;
+const AES_BLOCK_SIZE = 16;
+const GCM_TAG_SIZE = 16;
+const MAX_GCM_NONCE_SIZE = 128;
+
+const DIGEST_SIZES: Record<DigestAlgorithm, number> = {
+  md5: 16,
+  sha1: 20,
+  sha256: 32,
+  sha512: 64,
+};
+
+function quoted(value: unknown): string {
+  return JSON.stringify(String(value));
+}
+
+function isDigest(name: string): name is DigestAlgorithm {
+  return Object.prototype.hasOwnProperty.call(DIGEST_SIZES, name);
+}
+
+function digestOf(api: string, name: unknown): DigestAlgorithm {
+  const digest = String(name);
+  if (!isDigest(digest)) {
+    fail(
+      api,
+      `unknown hash ${quoted(digest)} (use md5, sha1, sha256, or sha512)`,
+    );
+  }
+  return digest;
+}
+
+/** Like bytesOf, but null and undefined give no bytes. */
+function optionalBytesOf(api: string, data: unknown, name: string): Uint8Array {
+  if (data === null || data === undefined) {
+    return new Uint8Array(0);
+  }
+  return bytesOf(api, data, name);
+}
+
+/** Reads an option, treating null as absent, as the server does. */
+function optionOf(options: unknown, name: string): unknown {
+  if (options === null || options === undefined) {
+    return undefined;
+  }
+  const value = (Object(options) as Record<string, unknown>)[name];
+  return value === null ? undefined : value;
+}
+
+/** Returns value when it is a number holding an integer in range. */
+function integerIn(
+  value: unknown,
+  lowest: number,
+  highest: number,
+): number | undefined {
+  return typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= lowest &&
+    value <= highest
+    ? value
+    : undefined;
+}
+
+let crc32Table: Uint32Array | undefined;
+
+/** CRC-32 (IEEE), as Go's hash/crc32.NewIEEE computes it. */
+function crc32(bytes: Uint8Array): number {
+  if (!crc32Table) {
+    crc32Table = new Uint32Array(256);
+    for (let n = 0; n < 256; n++) {
+      let c = n;
+      for (let k = 0; k < 8; k++) {
+        c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+      }
+      crc32Table[n] = c >>> 0;
+    }
+  }
+  let crc = 0xffffffff;
+  for (const byte of bytes) {
+    crc = crc32Table[(crc ^ byte) & 0xff] ^ (crc >>> 8);
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function aesBlockMode(
+  api: string,
+  algorithm: string,
+  key: Uint8Array,
+  iv: Uint8Array | null,
+  data: Uint8Array,
+  padding: boolean,
+  encrypt: boolean,
+): Uint8Array {
+  let input = data;
+  if (encrypt && padding) {
+    const n = AES_BLOCK_SIZE - (data.length % AES_BLOCK_SIZE);
+    input = new Uint8Array(data.length + n);
+    input.set(data);
+    input.fill(n, data.length);
+  }
+  if (input.length % AES_BLOCK_SIZE !== 0) {
+    fail(
+      api,
+      encrypt
+        ? `data must be a multiple of 16 bytes when padding is off, got ${input.length}`
+        : `data must be a multiple of 16 bytes, got ${input.length}`,
+    );
+  }
+
+  const cipher = encrypt
+    ? nodeCrypto().createCipheriv(algorithm, key, iv)
+    : nodeCrypto().createDecipheriv(algorithm, key, iv);
+  cipher.setAutoPadding(false);
+  const out = Buffer.concat([cipher.update(input), cipher.final()]);
+  if (encrypt || !padding) {
+    return out;
+  }
+
+  if (out.length === 0) {
+    fail(api, "data must be a multiple of 16 bytes, got 0");
+  }
+  const n = out[out.length - 1];
+  const badPadding = "bad padding (wrong key or iv, or the data isn't padded)";
+  if (n === 0 || n > AES_BLOCK_SIZE) {
+    fail(api, badPadding);
+  }
+  for (const byte of out.subarray(out.length - n)) {
+    if (byte !== n) {
+      fail(api, badPadding);
+    }
+  }
+  return out.subarray(0, out.length - n);
+}
+
+function aesGCM(
+  api: string,
+  algorithm: CipherGCMTypes,
+  key: Uint8Array,
+  nonce: Uint8Array,
+  data: Uint8Array,
+  additionalData: Uint8Array,
+  encrypt: boolean,
+): Uint8Array {
+  const options = { authTagLength: GCM_TAG_SIZE };
+  if (encrypt) {
+    const cipher = nodeCrypto().createCipheriv(algorithm, key, nonce, options);
+    cipher.setAAD(additionalData);
+    return Buffer.concat([
+      cipher.update(data),
+      cipher.final(),
+      cipher.getAuthTag(),
+    ]);
+  }
+  const authFailed =
+    "authentication failed (wrong key, nonce, or additional data, or the data was changed)";
+  if (data.length < GCM_TAG_SIZE) {
+    fail(api, authFailed);
+  }
+  const decipher = nodeCrypto().createDecipheriv(
+    algorithm,
+    key,
+    nonce,
+    options,
+  );
+  decipher.setAuthTag(data.subarray(data.length - GCM_TAG_SIZE));
+  decipher.setAAD(additionalData);
+  try {
+    return Buffer.concat([
+      decipher.update(data.subarray(0, data.length - GCM_TAG_SIZE)),
+      decipher.final(),
+    ]);
+  } catch {
+    return fail(api, authFailed);
+  }
+}
+
+function createAESImpl(): ShishoCryptoAES {
+  const run =
+    (api: string, encrypt: boolean) =>
+    (
+      mode: AESMode,
+      key: ArrayBuffer,
+      iv: ArrayBuffer | null,
+      data: ArrayBuffer,
+      options?: AESOptions,
+    ): ArrayBuffer => {
+      const modeName = String(mode);
+      const keyBytes = bytesOf(api, key, "key");
+      const ivBytes = optionalBytesOf(api, iv, "iv");
+      const input = bytesOf(api, data);
+      if (![16, 24, 32].includes(keyBytes.length)) {
+        fail(api, `key must be 16, 24, or 32 bytes, got ${keyBytes.length}`);
+      }
+      const bits = keyBytes.length * 8;
+
+      switch (modeName) {
+        case "cbc":
+        case "ecb": {
+          if (modeName === "cbc" && ivBytes.length !== AES_BLOCK_SIZE) {
+            fail(api, `iv must be 16 bytes for cbc, got ${ivBytes.length}`);
+          }
+          const paddingOption = optionOf(options, "padding");
+          return bufferOf(
+            aesBlockMode(
+              api,
+              `aes-${bits}-${modeName}`,
+              keyBytes,
+              modeName === "cbc" ? ivBytes : null,
+              input,
+              paddingOption === undefined ? true : Boolean(paddingOption),
+              encrypt,
+            ),
+          );
+        }
+        case "gcm": {
+          if (ivBytes.length === 0 || ivBytes.length > MAX_GCM_NONCE_SIZE) {
+            fail(
+              api,
+              `iv must be a nonce of 1 to ${MAX_GCM_NONCE_SIZE} bytes for gcm (12 bytes is standard), got ${ivBytes.length}`,
+            );
+          }
+          const additionalData = optionalBytesOf(
+            api,
+            optionOf(options, "additionalData"),
+            "additionalData",
+          );
+          return bufferOf(
+            aesGCM(
+              api,
+              `aes-${bits}-gcm` as CipherGCMTypes,
+              keyBytes,
+              ivBytes,
+              input,
+              additionalData,
+              encrypt,
+            ),
+          );
+        }
+        default:
+          return fail(
+            api,
+            `unknown mode ${quoted(modeName)} (use cbc, ecb, or gcm)`,
+          );
+      }
+    };
+  return {
+    encrypt: run("shisho.crypto.aes.encrypt", true),
+    decrypt: run("shisho.crypto.aes.decrypt", false),
+  };
+}
+
+function createRC4Impl(): ShishoCryptoRC4 {
+  // OpenSSL 3 dropped RC4 from its default provider, so this is the
+  // textbook cipher.
+  const run =
+    (api: string) =>
+    (key: ArrayBuffer, data: ArrayBuffer): ArrayBuffer => {
+      const keyBytes = bytesOf(api, key, "key");
+      const input = bytesOf(api, data);
+      if (keyBytes.length < 1 || keyBytes.length > 256) {
+        fail(api, `key must be 1 to 256 bytes, got ${keyBytes.length}`);
+      }
+      const s = new Uint8Array(256);
+      for (let i = 0; i < 256; i++) s[i] = i;
+      for (let i = 0, j = 0; i < 256; i++) {
+        j = (j + s[i] + keyBytes[i % keyBytes.length]) & 0xff;
+        [s[i], s[j]] = [s[j], s[i]];
+      }
+      const out = new Uint8Array(input.length);
+      for (let n = 0, i = 0, j = 0; n < input.length; n++) {
+        i = (i + 1) & 0xff;
+        j = (j + s[i]) & 0xff;
+        [s[i], s[j]] = [s[j], s[i]];
+        out[n] = input[n] ^ s[(s[i] + s[j]) & 0xff];
+      }
+      return bufferOf(out);
+    };
+  return {
+    encrypt: run("shisho.crypto.rc4.encrypt"),
+    decrypt: run("shisho.crypto.rc4.decrypt"),
+  };
+}
+
+/**
+ * Reports whether der is exactly one DER value. OpenSSL ignores bytes after
+ * the value; Go refuses them for every encoding but PKCS#8.
+ */
+function isSingleDER(der: Uint8Array): boolean {
+  return derLength(der) === der.length;
+}
+
+/** The length of the DER value der starts with, or -1 if it can't tell. */
+function derLength(der: Uint8Array): number {
+  if (der.length < 2) {
+    return -1;
+  }
+  let length = der[1];
+  let header = 2;
+  if (length & 0x80) {
+    const count = length & 0x7f;
+    if (count === 0 || count > 4 || der.length < 2 + count) {
+      return -1;
+    }
+    length = 0;
+    for (let i = 0; i < count; i++) {
+      length = length * 256 + der[2 + i];
+    }
+    header += count;
+  }
+  return header + length;
+}
+
+function parseRSAPrivateKey(der: Uint8Array): KeyObject | undefined {
+  for (const type of ["pkcs1", "pkcs8"] as const) {
+    if (type === "pkcs1" && !isSingleDER(der)) {
+      continue;
+    }
+    try {
+      const key = nodeCrypto().createPrivateKey({
+        key: Buffer.from(der),
+        format: "der",
+        type,
+      });
+      if (key.asymmetricKeyType === "rsa") {
+        return key;
+      }
+    } catch {
+      // Try the next encoding.
+    }
+  }
+  return undefined;
+}
+
+function rsaPrivateKey(api: string, data: unknown): KeyObject {
+  const key = parseRSAPrivateKey(bytesOf(api, data, "privateKey"));
+  if (!key) {
+    fail(api, "privateKey is not an RSA private key in PKCS#1 or PKCS#8 DER");
+  }
+  return key;
+}
+
+function rsaPublicKey(api: string, data: unknown): KeyObject {
+  const der = bytesOf(api, data, "publicKey");
+  for (const type of ["spki", "pkcs1"] as const) {
+    if (!isSingleDER(der)) {
+      break;
+    }
+    try {
+      const key = nodeCrypto().createPublicKey({
+        key: Buffer.from(der),
+        format: "der",
+        type,
+      });
+      if (key.asymmetricKeyType === "rsa") {
+        return key;
+      }
+    } catch {
+      // Try the next encoding.
+    }
+  }
+  const privateKey = parseRSAPrivateKey(der);
+  if (privateKey) {
+    return nodeCrypto().createPublicKey(privateKey);
+  }
+  return fail(
+    api,
+    "publicKey is not an RSA key in SPKI, PKCS#1, or PKCS#8 DER",
+  );
+}
+
+function rsaBits(key: KeyObject): number {
+  return key.asymmetricKeyDetails?.modulusLength ?? 0;
+}
+
+/** Go's crypto/rsa refuses keys under 1024 bits in every operation. */
+function checkRSAKeySize(api: string, key: KeyObject): void {
+  const bits = rsaBits(key);
+  if (bits < MIN_RSA_BITS) {
+    fail(
+      api,
+      `crypto/rsa: ${bits}-bit keys are insecure (see https://go.dev/pkg/crypto/rsa#hdr-Minimum_key_size)`,
+    );
+  }
+}
+
+function digest(hash: DigestAlgorithm, ...parts: Uint8Array[]): Uint8Array {
+  const h = nodeCrypto().createHash(hash);
+  for (const part of parts) h.update(part);
+  return h.digest();
+}
+
+function mgf1(
+  hash: DigestAlgorithm,
+  seed: Uint8Array,
+  length: number,
+): Uint8Array {
+  const out = new Uint8Array(length);
+  const counter = new Uint8Array(4);
+  for (let offset = 0, i = 0; offset < length; i++) {
+    new DataView(counter.buffer).setUint32(0, i);
+    const block = digest(hash, seed, counter);
+    out.set(block.subarray(0, length - offset), offset);
+    offset += block.length;
+  }
+  return out;
+}
+
+function xorInto(target: Uint8Array, mask: Uint8Array): void {
+  for (let i = 0; i < target.length; i++) target[i] ^= mask[i];
+}
+
+/** Random bytes with no zeros, for PKCS#1 v1.5 encryption padding. */
+function nonzeroRandomBytes(length: number): Uint8Array {
+  const out = new Uint8Array(length);
+  for (let i = 0; i < length;) {
+    const byte = nodeCrypto().randomBytes(1)[0];
+    if (byte !== 0) out[i++] = byte;
+  }
+  return out;
+}
+
+interface OAEPParams {
+  hash: DigestAlgorithm;
+  mgfHash: DigestAlgorithm;
+  label: Uint8Array;
+}
+
+function oaepParams(api: string, options: unknown): OAEPParams {
+  const hashOption = optionOf(options, "hash");
+  const hash = hashOption === undefined ? "sha256" : digestOf(api, hashOption);
+  const mgfOption = optionOf(options, "mgfHash");
+  const mgfHash = mgfOption === undefined ? hash : digestOf(api, mgfOption);
+  const label = optionalBytesOf(api, optionOf(options, "label"), "label");
+  return { hash, mgfHash, label };
+}
+
+function rsaEncrypt(
+  api: string,
+  key: KeyObject,
+  padding: "pkcs1v15" | "oaep",
+  message: Uint8Array,
+  options: unknown,
+): Uint8Array {
+  const tooLong = "crypto/rsa: message too long for RSA key size";
+  const params = padding === "oaep" ? oaepParams(api, options) : undefined;
+  checkRSAKeySize(api, key);
+  const k = Math.ceil(rsaBits(key) / 8);
+  const em = new Uint8Array(k);
+  if (params) {
+    // RFC 8017 section 7.1.1, EME-OAEP encoding.
+    const hLen = DIGEST_SIZES[params.hash];
+    if (message.length > k - 2 * hLen - 2) {
+      fail(api, tooLong);
+    }
+    const db = new Uint8Array(k - hLen - 1);
+    db.set(digest(params.hash, params.label));
+    db[db.length - message.length - 1] = 1;
+    db.set(message, db.length - message.length);
+    const seed = new Uint8Array(nodeCrypto().randomBytes(hLen));
+    xorInto(db, mgf1(params.mgfHash, seed, db.length));
+    xorInto(seed, mgf1(params.mgfHash, db, hLen));
+    em.set(seed, 1);
+    em.set(db, 1 + hLen);
+  } else {
+    // RFC 8017 section 7.2.1, EME-PKCS1-v1_5 encoding.
+    if (message.length > k - 11) {
+      fail(api, tooLong);
+    }
+    em[1] = 2;
+    em.set(nonzeroRandomBytes(k - message.length - 3), 2);
+    em.set(message, k - message.length);
+  }
+  return nodeCrypto().publicEncrypt(
+    { key, padding: nodeCrypto().constants.RSA_NO_PADDING },
+    em,
+  );
+}
+
+/** Returns undefined for any failure, which the caller reports as one. */
+function rsaDecrypt(
+  key: KeyObject,
+  ciphertext: Uint8Array,
+  params: OAEPParams | undefined,
+): Uint8Array | undefined {
+  if (rsaBits(key) < MIN_RSA_BITS) {
+    return undefined;
+  }
+  const k = Math.ceil(rsaBits(key) / 8);
+  if (ciphertext.length !== k) {
+    return undefined;
+  }
+  let em: Uint8Array;
+  try {
+    em = nodeCrypto().privateDecrypt(
+      { key, padding: nodeCrypto().constants.RSA_NO_PADDING },
+      ciphertext,
+    );
+  } catch {
+    return undefined;
+  }
+  if (em.length !== k || em[0] !== 0) {
+    return undefined;
+  }
+  if (params) {
+    const hLen = DIGEST_SIZES[params.hash];
+    if (k < 2 * hLen + 2) {
+      return undefined;
+    }
+    const seed = em.slice(1, 1 + hLen);
+    const db = em.slice(1 + hLen);
+    xorInto(seed, mgf1(params.mgfHash, db, hLen));
+    xorInto(db, mgf1(params.mgfHash, seed, db.length));
+    const labelHash = digest(params.hash, params.label);
+    if (!db.subarray(0, hLen).every((byte, i) => byte === labelHash[i])) {
+      return undefined;
+    }
+    let i = hLen;
+    while (i < db.length && db[i] === 0) i++;
+    if (i === db.length || db[i] !== 1) {
+      return undefined;
+    }
+    return db.slice(i + 1);
+  }
+  if (em[1] !== 2) {
+    return undefined;
+  }
+  const end = em.indexOf(0, 2);
+  // The padding string is at least eight bytes.
+  if (end < 10) {
+    return undefined;
+  }
+  return em.slice(end + 1);
+}
+
+function createRSAImpl(): ShishoCryptoRSA {
+  return {
+    generateKey(bits: number): RSAKeyPair {
+      const api = "shisho.crypto.rsa.generateKey";
+      const size = integerIn(bits, MIN_RSA_BITS, MAX_RSA_BITS);
+      if (size === undefined) {
+        fail(
+          api,
+          `bits must be from ${MIN_RSA_BITS} to ${MAX_RSA_BITS}, got ${String(bits)}`,
+        );
+      }
+      const pair = nodeCrypto().generateKeyPairSync("rsa", {
+        modulusLength: size,
+        publicExponent: 0x10001,
+        privateKeyEncoding: { type: "pkcs8", format: "der" },
+        publicKeyEncoding: { type: "spki", format: "der" },
+      });
+      const made = rsaBits(
+        nodeCrypto().createPublicKey({
+          key: pair.publicKey,
+          format: "der",
+          type: "spki",
+        }),
+      );
+      if (made !== size) {
+        // OpenSSL rounds some sizes, such as 2049 bits, down; Go doesn't.
+        fail(
+          api,
+          `Node made a ${made}-bit key instead of ${size}; stub generateKey to test this size`,
+        );
+      }
+      return {
+        privateKey: bufferOf(pair.privateKey),
+        publicKey: bufferOf(pair.publicKey),
+      };
+    },
+    encrypt(padding, publicKey, data, options): ArrayBuffer {
+      const api = "shisho.crypto.rsa.encrypt";
+      const paddingName = String(padding);
+      const key = rsaPublicKey(api, publicKey);
+      const message = bytesOf(api, data);
+      if (paddingName !== "pkcs1v15" && paddingName !== "oaep") {
+        fail(
+          api,
+          `unknown padding ${quoted(paddingName)} (use pkcs1v15 or oaep)`,
+        );
+      }
+      return bufferOf(rsaEncrypt(api, key, paddingName, message, options));
+    },
+    decrypt(padding, privateKey, data, options): ArrayBuffer {
+      const api = "shisho.crypto.rsa.decrypt";
+      const paddingName = String(padding);
+      const key = rsaPrivateKey(api, privateKey);
+      const ciphertext = bytesOf(api, data);
+      if (paddingName !== "pkcs1v15" && paddingName !== "oaep") {
+        fail(
+          api,
+          `unknown padding ${quoted(paddingName)} (use pkcs1v15 or oaep)`,
+        );
+      }
+      const params =
+        paddingName === "oaep" ? oaepParams(api, options) : undefined;
+      const out = rsaDecrypt(key, ciphertext, params);
+      if (!out) {
+        fail(
+          api,
+          "decryption failed (wrong key or padding, or the data was changed)",
+        );
+      }
+      return bufferOf(out);
+    },
+    sign(padding, hash, privateKey, data): ArrayBuffer {
+      const api = "shisho.crypto.rsa.sign";
+      const paddingName = String(padding);
+      const hashName = digestOf(api, hash);
+      const key = rsaPrivateKey(api, privateKey);
+      const message = bytesOf(api, data);
+      if (paddingName !== "pkcs1v15" && paddingName !== "pss") {
+        fail(
+          api,
+          `unknown padding ${quoted(paddingName)} (use pkcs1v15 or pss)`,
+        );
+      }
+      checkRSAKeySize(api, key);
+      try {
+        return bufferOf(
+          nodeCrypto().sign(hashName, message, {
+            key,
+            ...(paddingName === "pss"
+              ? {
+                  padding: nodeCrypto().constants.RSA_PKCS1_PSS_PADDING,
+                  // The server signs with a salt as long as the hash.
+                  saltLength: nodeCrypto().constants.RSA_PSS_SALTLEN_DIGEST,
+                }
+              : { padding: nodeCrypto().constants.RSA_PKCS1_PADDING }),
+          }),
+        );
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        // A hash and salt too long for the key; this is Go's wording.
+        return fail(
+          api,
+          message.includes("data too large for key size")
+            ? "crypto/rsa: message too long for RSA key size"
+            : message,
+        );
+      }
+    },
+    verify(padding, hash, publicKey, data, signature): boolean {
+      const api = "shisho.crypto.rsa.verify";
+      const paddingName = String(padding);
+      const hashName = digestOf(api, hash);
+      const key = rsaPublicKey(api, publicKey);
+      const message = bytesOf(api, data);
+      const sig = bytesOf(api, signature, "signature");
+      if (paddingName !== "pkcs1v15" && paddingName !== "pss") {
+        fail(
+          api,
+          `unknown padding ${quoted(paddingName)} (use pkcs1v15 or pss)`,
+        );
+      }
+      if (rsaBits(key) < MIN_RSA_BITS) {
+        return false;
+      }
+      try {
+        return nodeCrypto().verify(
+          hashName,
+          message,
+          {
+            key,
+            ...(paddingName === "pss"
+              ? {
+                  padding: nodeCrypto().constants.RSA_PKCS1_PSS_PADDING,
+                  // The server accepts any salt length.
+                  saltLength: nodeCrypto().constants.RSA_PSS_SALTLEN_AUTO,
+                }
+              : { padding: nodeCrypto().constants.RSA_PKCS1_PADDING }),
+          },
+          sig,
+        );
+      } catch {
+        return false;
+      }
+    },
+  };
+}
+
+function createCryptoImpl(): ShishoCrypto {
+  return {
+    hash(algorithm: HashAlgorithm, data: ArrayBuffer): ArrayBuffer {
+      const api = "shisho.crypto.hash";
+      const name = String(algorithm);
+      const bytes = bytesOf(api, data);
+      if (name === "crc32") {
+        const out = new Uint8Array(4);
+        new DataView(out.buffer).setUint32(0, crc32(bytes));
+        return out.buffer;
+      }
+      if (!isDigest(name)) {
+        fail(
+          api,
+          `unknown algorithm ${quoted(name)} (use md5, sha1, sha256, sha512, or crc32)`,
+        );
+      }
+      return bufferOf(digest(name, bytes));
+    },
+    hmac(
+      algorithm: DigestAlgorithm,
+      key: ArrayBuffer,
+      data: ArrayBuffer,
+    ): ArrayBuffer {
+      const api = "shisho.crypto.hmac";
+      const name = String(algorithm);
+      if (!isDigest(name)) {
+        fail(
+          api,
+          `unknown algorithm ${quoted(name)} (use md5, sha1, sha256, or sha512)`,
+        );
+      }
+      const keyBytes = bytesOf(api, key, "key");
+      const bytes = bytesOf(api, data);
+      return bufferOf(
+        nodeCrypto().createHmac(name, keyBytes).update(bytes).digest(),
+      );
+    },
+    randomBytes(length: number): ArrayBuffer {
+      const n = integerIn(length, 0, MAX_RANDOM_BYTES);
+      if (n === undefined) {
+        fail(
+          "shisho.crypto.randomBytes",
+          `length must be an integer from 0 to ${MAX_RANDOM_BYTES}, got ${String(length)}`,
+        );
+      }
+      return bufferOf(nodeCrypto().randomBytes(n));
+    },
+    aes: createAESImpl(),
+    rc4: createRC4Impl(),
+    rsa: createRSAImpl(),
+    publicKeyFromCertificate(certificate: ArrayBuffer): ArrayBuffer {
+      const api = "shisho.crypto.publicKeyFromCertificate";
+      const der = bytesOf(api, certificate, "certificate");
+      try {
+        // Node also reads PEM and ignores trailing bytes; the server takes
+        // only DER, which is one SEQUENCE.
+        if (der[0] !== 0x30) {
+          throw new Error("not DER");
+        }
+        const length = derLength(der);
+        if (length >= 0 && length < der.length) {
+          throw new Error("x509: trailing data");
+        }
+        const cert = new (nodeCrypto().X509Certificate)(Buffer.from(der));
+        return bufferOf(cert.publicKey.export({ type: "spki", format: "der" }));
+      } catch (err) {
+        return fail(
+          api,
+          `not a DER X.509 certificate (${err instanceof Error ? err.message : String(err)})`,
+        );
+      }
+    },
+    decodePKCS12(): PKCS12Bundle {
+      return fail(
+        "shisho.crypto.decodePKCS12",
+        "not supported in the SDK mock; replace it with a stub that returns your fixture's keys",
+      );
+    },
+  };
+}
+
+function createCompressImpl(): ShishoCompress {
+  const compress =
+    (api: string, run: (data: Uint8Array, level: number) => Uint8Array) =>
+    (data: ArrayBuffer, options?: CompressOptions): ArrayBuffer => {
+      const bytes = bytesOf(api, data);
+      let level = -1;
+      const levelOption = optionOf(options, "level");
+      if (levelOption !== undefined) {
+        const value = integerIn(levelOption, -1, 9);
+        if (value === undefined) {
+          fail(
+            api,
+            `level must be an integer from -1 to 9, got ${String(levelOption)}`,
+          );
+        }
+        level = value;
+      }
+      return bufferOf(run(bytes, level));
+    };
+  const decompress =
+    (
+      api: string,
+      run: (
+        data: Uint8Array,
+        maxOutputLength: number,
+        finishFlush?: number,
+      ) => Uint8Array,
+    ) =>
+    (data: ArrayBuffer, options?: DecompressOptions): ArrayBuffer => {
+      const bytes = bytesOf(api, data);
+      let limit = DEFAULT_MAX_DECOMPRESSED_SIZE;
+      const limitOption = optionOf(options, "maxOutputSize");
+      if (limitOption !== undefined) {
+        const value = integerIn(limitOption, 1, MAX_DECOMPRESSED_SIZE);
+        if (value === undefined) {
+          fail(
+            api,
+            `maxOutputSize must be an integer from 1 to ${MAX_DECOMPRESSED_SIZE}, got ${String(limitOption)}`,
+          );
+        }
+        limit = value;
+      }
+      const tooLarge = `output is larger than maxOutputSize (${limit} bytes)`;
+      let out: Uint8Array;
+      try {
+        // One byte past the limit tells "exactly the limit" from "more".
+        out = run(bytes, limit + 1);
+      } catch (err) {
+        const code = (err as { code?: string }).code;
+        if (code === "ERR_BUFFER_TOO_LARGE") {
+          return fail(api, tooLarge);
+        }
+        // Input that ends early. Go reads up to the limit before it sees
+        // the end, so a truncated stream whose output already passes the
+        // limit is too large there; otherwise this is Go's wording. Other
+        // errors keep zlib's, which differs from Go's.
+        if (code === "Z_BUF_ERROR") {
+          let partial: Uint8Array | undefined;
+          try {
+            partial = run(bytes, limit + 1, nodeZlib().constants.Z_SYNC_FLUSH);
+          } catch (retryErr) {
+            if (
+              (retryErr as { code?: string }).code === "ERR_BUFFER_TOO_LARGE"
+            ) {
+              return fail(api, tooLarge);
+            }
+          }
+          if (partial && partial.length > limit) {
+            return fail(api, tooLarge);
+          }
+          return fail(api, "unexpected EOF");
+        }
+        return fail(api, err instanceof Error ? err.message : String(err));
+      }
+      if (out.length > limit) {
+        fail(api, tooLarge);
+      }
+      return bufferOf(out);
+    };
+  return {
+    deflateRaw: compress("shisho.compress.deflateRaw", (data, level) =>
+      nodeZlib().deflateRawSync(data, { level }),
+    ),
+    zlibCompress: compress("shisho.compress.zlibCompress", (data, level) =>
+      nodeZlib().deflateSync(data, { level }),
+    ),
+    inflateRaw: decompress("shisho.compress.inflateRaw", (data, max, flush) =>
+      nodeZlib().inflateRawSync(data, {
+        maxOutputLength: max,
+        finishFlush: flush,
+      }),
+    ),
+    zlibDecompress: decompress(
+      "shisho.compress.zlibDecompress",
+      (data, max, flush) =>
+        nodeZlib().inflateSync(data, {
+          maxOutputLength: max,
+          finishFlush: flush,
+        }),
+    ),
+  };
+}
+
+// ---------------------------------------------------------------------------
 // Main factory
 // ---------------------------------------------------------------------------
 
@@ -464,7 +1404,9 @@ function createEncodingImpl(): ShishoEncoding {
  *
  * Provides mock implementations of log, config, http, url, and fs.
  * Provides real implementations of xml, html, and yaml (backed by fast-xml-parser, linkedom, and the `yaml` package), and of encoding.
- * Stubs archive, ffmpeg, shell, crypto, and compress, which throw when called.
+ * Provides real implementations of crypto and compress, backed by Node's
+ * `node:crypto` and `node:zlib`, except crypto.decodePKCS12, which throws.
+ * Stubs archive, ffmpeg, and shell, which throw when called.
  *
  * @example
  * ```ts
@@ -518,7 +1460,7 @@ export function createMockShisho(
           `Mock fetch: no route defined for URL "${url}".\n\nDefined routes:\n${routeList}`,
         );
       }
-      return createMockFetchResponse(url, mock);
+      return createMockFetchResponse(mock);
     },
   };
 
@@ -529,7 +1471,14 @@ export function createMockShisho(
     },
 
     decodeURIComponent(str: string): string {
-      return decodeURIComponent(str);
+      try {
+        return decodeURIComponent(str);
+      } catch (err) {
+        return fail(
+          "shisho.url.decodeURIComponent",
+          err instanceof Error ? err.message : String(err),
+        );
+      }
     },
 
     searchParams(params: Record<string, unknown>): string {
@@ -558,7 +1507,15 @@ export function createMockShisho(
     },
 
     parse(urlStr: string): ParsedURL {
-      const parsed = new URL(urlStr);
+      let parsed: URL;
+      try {
+        parsed = new URL(urlStr);
+      } catch (err) {
+        return fail(
+          "shisho.url.parse",
+          err instanceof Error ? err.message : String(err),
+        );
+      }
 
       // Build query map: single values as string, repeated keys as array
       const query: Record<string, string | string[]> = {};
@@ -704,7 +1661,7 @@ export function createMockShisho(
       !Number.isFinite(ms) ||
       ms < 0
     ) {
-      throw new Error("shisho.sleep: ms must be a finite non-negative number");
+      fail("shisho.sleep", "ms must be a finite non-negative number");
     }
     sleepImpl(ms);
   };
@@ -734,36 +1691,8 @@ export function createMockShisho(
     shell: {
       exec: notImplemented("shell.exec") as never,
     },
-    crypto: {
-      hash: notImplemented("crypto.hash") as never,
-      hmac: notImplemented("crypto.hmac") as never,
-      randomBytes: notImplemented("crypto.randomBytes") as never,
-      aes: {
-        encrypt: notImplemented("crypto.aes.encrypt") as never,
-        decrypt: notImplemented("crypto.aes.decrypt") as never,
-      },
-      rc4: {
-        encrypt: notImplemented("crypto.rc4.encrypt") as never,
-        decrypt: notImplemented("crypto.rc4.decrypt") as never,
-      },
-      rsa: {
-        generateKey: notImplemented("crypto.rsa.generateKey") as never,
-        encrypt: notImplemented("crypto.rsa.encrypt") as never,
-        decrypt: notImplemented("crypto.rsa.decrypt") as never,
-        sign: notImplemented("crypto.rsa.sign") as never,
-        verify: notImplemented("crypto.rsa.verify") as never,
-      },
-      publicKeyFromCertificate: notImplemented(
-        "crypto.publicKeyFromCertificate",
-      ) as never,
-      decodePKCS12: notImplemented("crypto.decodePKCS12") as never,
-    },
-    compress: {
-      deflateRaw: notImplemented("compress.deflateRaw") as never,
-      inflateRaw: notImplemented("compress.inflateRaw") as never,
-      zlibCompress: notImplemented("compress.zlibCompress") as never,
-      zlibDecompress: notImplemented("compress.zlibDecompress") as never,
-    },
+    crypto: createCryptoImpl(),
+    compress: createCompressImpl(),
     encoding: createEncodingImpl(),
   };
 }

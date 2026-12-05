@@ -1,6 +1,6 @@
 # Host API Reference
 
-Plugin code receives a global `shisho: ShishoHostAPI`. Calls are synchronous. There is no Node.js runtime, native `fetch`, Promise-based host API, or timer API. Use `shisho.http.fetch` for HTTP and `shisho.sleep` for blocking retry delays.
+Plugin code receives a global `shisho: ShishoHostAPI`. Calls are synchronous. There is no Node.js runtime, native `fetch`, Promise-based host API, or timer API. Use `shisho.http.fetch` for HTTP and `shisho.sleep` for blocking retry delays. A host API that fails throws an `Error` whose message starts with the API's name, such as `shisho.fs.readTextFile: ...`. Before Shisho 0.13.0 it threw the message as a string, so code that should run on older servers can handle both with `err instanceof Error ? err.message : String(err)`.
 
 The complete TypeScript contract is in [`host-api.d.ts`](https://github.com/shishobooks/shisho/blob/master/packages/plugin-sdk/host-api.d.ts). Install it with `npm install --save-dev @shisho/plugin-sdk`.
 
@@ -398,7 +398,7 @@ shisho.crypto.rc4.encrypt(key: ArrayBuffer, data: ArrayBuffer): ArrayBuffer;
 shisho.crypto.rc4.decrypt(key: ArrayBuffer, data: ArrayBuffer): ArrayBuffer;
 ```
 
-AES keys are 16, 24, or 32 bytes, and RC4 keys 1 to 256 bytes. CBC takes a 16-byte IV, GCM takes a nonce (12 bytes is standard), and ECB takes `null`. CBC and ECB add and remove PKCS#7 padding unless `padding` is `false`, in which case the data must be a multiple of 16 bytes. GCM output is the ciphertext followed by the 16-byte tag, and decryption expects the same layout; `additionalData` is authenticated but not encrypted.
+AES keys are 16, 24, or 32 bytes, and RC4 keys 1 to 256 bytes. CBC takes a 16-byte IV, GCM takes a nonce of 1 to 128 bytes (12 bytes is standard), and ECB takes `null`. CBC and ECB add and remove PKCS#7 padding unless `padding` is `false`, in which case the data must be a multiple of 16 bytes. GCM output is the ciphertext followed by the 16-byte tag, and decryption expects the same layout; `additionalData` is authenticated but not encrypted.
 
 ```javascript
 var key = shisho.crypto.randomBytes(32);

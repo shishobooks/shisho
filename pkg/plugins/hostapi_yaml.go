@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/dop251/goja"
+	"github.com/pkg/errors"
 	"gopkg.in/yaml.v3"
 )
 
@@ -23,13 +24,13 @@ func injectYAMLNamespace(vm *goja.Runtime, shishoObj *goja.Object) error {
 
 	yamlObj.Set("parse", func(call goja.FunctionCall) goja.Value { //nolint:errcheck
 		if len(call.Arguments) < 1 {
-			panic(vm.ToValue("shisho.yaml.parse: content argument is required"))
+			throwError(vm, "shisho.yaml.parse: content argument is required")
 		}
 		content := call.Argument(0).String()
 
 		var parsed interface{}
 		if err := yaml.Unmarshal([]byte(content), &parsed); err != nil {
-			panic(vm.ToValue("shisho.yaml.parse: " + err.Error()))
+			throwError(vm, "shisho.yaml.parse: "+err.Error())
 		}
 
 		return vm.ToValue(normalizeYAMLValue(parsed))
@@ -37,18 +38,27 @@ func injectYAMLNamespace(vm *goja.Runtime, shishoObj *goja.Object) error {
 
 	yamlObj.Set("stringify", func(call goja.FunctionCall) goja.Value { //nolint:errcheck
 		if len(call.Arguments) < 1 {
-			panic(vm.ToValue("shisho.yaml.stringify: value argument is required"))
+			throwError(vm, "shisho.yaml.stringify: value argument is required")
 		}
-		val := call.Argument(0).Export()
-
-		out, err := yaml.Marshal(val)
+		out, err := marshalYAML(call.Argument(0).Export())
 		if err != nil {
-			panic(vm.ToValue("shisho.yaml.stringify: " + err.Error()))
+			throwError(vm, "shisho.yaml.stringify: "+err.Error())
 		}
 		return vm.ToValue(string(out))
 	})
 
 	return nil
+}
+
+// marshalYAML marshals val, turning the panic yaml.Marshal raises for a
+// value it can't represent, such as a function, into an error.
+func marshalYAML(val any) (out []byte, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = errors.Errorf("%v", r)
+		}
+	}()
+	return yaml.Marshal(val)
 }
 
 // normalizeYAMLValue recursively converts yaml.v3's map[interface{}]interface{}

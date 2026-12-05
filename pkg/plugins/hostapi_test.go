@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"math"
+	"strings"
 	"testing"
 	"time"
 
@@ -291,4 +292,67 @@ func runBytes(t *testing.T, vm *goja.Runtime, script string) []byte {
 func runHex(t *testing.T, vm *goja.Runtime, script string) string {
 	t.Helper()
 	return hex.EncodeToString(runBytes(t, vm, script))
+}
+
+// A plugin that replaces the global Error still gets an Error object with
+// the message from a failing host API.
+func TestHostAPIs_ThrowErrorsWithGlobalErrorReplaced(t *testing.T) {
+	t.Parallel()
+	vm := newHostAPIVM(t)
+	v, err := vm.RunString(`(function () {
+		var proto = Error.prototype;
+		globalThis.Error = null;
+		try { shisho.sleep(-1) } catch (e) {
+			return (proto.isPrototypeOf(e)) + " " + String(e);
+		}
+		return "no throw";
+	})()`)
+	require.NoError(t, err)
+	assert.Regexp(t, `^true Error: shisho\.sleep: `, v.String())
+}
+
+// A value YAML can't represent is an error the plugin can catch, not a Go
+// panic that ends the hook.
+func TestYAMLStringify_UnsupportedValueIsCatchable(t *testing.T) {
+	t.Parallel()
+	vm := newHostAPIVM(t)
+	v, err := vm.RunString(`(function () {
+		try { shisho.yaml.stringify({ f: function () {} }) } catch (e) {
+			return (e instanceof Error) + " " + e.message;
+		}
+		return "no throw";
+	})()`)
+	require.NoError(t, err)
+	assert.Regexp(t, `^true shisho\.yaml\.stringify: `, v.String())
+}
+
+// Host APIs throw Error objects, so a plugin can test instanceof Error and
+// read e.message, as it would for any JavaScript error.
+func TestHostAPIs_ThrowErrors(t *testing.T) {
+	t.Parallel()
+	for api, script := range map[string]string{
+		"shisho.crypto.hash":           `shisho.crypto.hash("sha3", new ArrayBuffer(1))`,
+		"shisho.compress.inflateRaw":   `shisho.compress.inflateRaw(new ArrayBuffer(0))`,
+		"shisho.encoding.hexDecode":    `shisho.encoding.hexDecode("zz")`,
+		"shisho.yaml.parse":            `shisho.yaml.parse("a: [")`,
+		"shisho.xml.parse":             `shisho.xml.parse("<a")`,
+		"shisho.url.parse":             `shisho.url.parse("http://[::1")`,
+		"shisho.sleep":                 `shisho.sleep(-1)`,
+		"shisho.fs.readTextFile":       `shisho.fs.readTextFile("/nowhere")`,
+		"shisho.html.querySelector":    `shisho.html.querySelector(null, "p")`,
+		"shisho.html.querySelectorAll": `shisho.html.querySelectorAll(null, "p")`,
+	} {
+		t.Run(api, func(t *testing.T) {
+			t.Parallel()
+			vm := newHostAPIVM(t)
+			v, err := vm.RunString(`(function () {
+				try { ` + script + ` } catch (e) {
+					return (e instanceof Error) + " " + e.message;
+				}
+				return "no throw";
+			})()`)
+			require.NoError(t, err)
+			assert.True(t, strings.HasPrefix(v.String(), "true "+api+": "), v.String())
+		})
+	}
 }

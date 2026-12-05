@@ -35,6 +35,7 @@ export default defineConfig({
       "app/**/*.test.{ts,tsx}",
       "website/*.test.ts",
       "e2e/reporters/*.test.ts",
+      "packages/plugin-sdk/test/*.test.ts",
     ],
     // `mise check:quiet` runs this suite alongside the Go tests, both linters,
     // and the browser e2e pipelines, which pegs the CPU. Heavy jsdom tests take

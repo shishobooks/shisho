@@ -47,3 +47,12 @@ func jsonMapResponse(m dsl.Matcher) {
 		Where(m["c"].Type.Is("echo.Context") && m["v"].Type.Underlying().Is(`map[$_]$_`)).
 		Report(`return a named response struct from the package's types.go, not a map`)
 }
+
+// jsThrowString flags throwing a string into plugin code. Host APIs throw
+// Error objects through throwError or throwf, so plugins can read e.message.
+func jsThrowString(m dsl.Matcher) {
+	m.Import("github.com/dop251/goja")
+	m.Match(`panic($vm.ToValue($_))`).
+		Where(m["vm"].Type.Is("*goja.Runtime")).
+		Report(`throw with throwError or throwf, which throw an Error object, not a string`)
+}

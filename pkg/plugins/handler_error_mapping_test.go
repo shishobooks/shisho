@@ -113,7 +113,7 @@ func pluginRequestContext(body, scope, id string) (echo.Context, *httptest.Respo
 
 // Install sorts InstallPlugin failures: a bad URL, checksum, or package is a
 // 422, a download host that fails is a 502, and a local IO failure is a 500.
-// Mutates global AllowedDownloadHosts, so it cannot run in parallel.
+// Mutates global AllowLoopbackHTTPDownloads, so it cannot run in parallel.
 func TestInstall_InstallerErrorMapping(t *testing.T) {
 	goodZip := pluginZip(t, map[string]string{
 		"manifest.json": fmt.Sprintf(identifierPluginManifest, "good"),
@@ -133,9 +133,9 @@ func TestInstall_InstallerErrorMapping(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	origHosts := AllowedDownloadHosts
-	AllowedDownloadHosts = []string{server.URL}
-	defer func() { AllowedDownloadHosts = origHosts }()
+	origHTTP := AllowLoopbackHTTPDownloads
+	AllowLoopbackHTTPDownloads = true
+	defer func() { AllowLoopbackHTTPDownloads = origHTTP }()
 
 	tests := []struct {
 		name   string
@@ -144,7 +144,7 @@ func TestInstall_InstallerErrorMapping(t *testing.T) {
 		status int
 		code   string
 	}{
-		{"download URL not allowed", "https://example.com/good.zip", sha256Hex(goodZip), http.StatusUnprocessableEntity, "validation_error"},
+		{"download URL not https", "http://example.com/good.zip", sha256Hex(goodZip), http.StatusUnprocessableEntity, "validation_error"},
 		{"checksum mismatch", server.URL + "/good.zip", "0000", http.StatusUnprocessableEntity, "validation_error"},
 		{"package without a manifest", server.URL + "/no-manifest.zip", sha256Hex(noManifestZip), http.StatusUnprocessableEntity, "validation_error"},
 		{"package that is not a zip", server.URL + "/not-a-zip.zip", sha256Hex([]byte("not a zip")), http.StatusUnprocessableEntity, "validation_error"},
@@ -294,7 +294,7 @@ func failPluginUpdates(t *testing.T, db *bun.DB) {
 // An install whose plugin fails to load stores the failure on the row it
 // inserts. If that write fails the request is a 500, not a 201 whose body
 // reports a status the database never saved, and the files are removed.
-// Mutates global AllowedDownloadHosts.
+// Mutates global AllowLoopbackHTTPDownloads.
 func TestInstall_LoadFailureWriteFaultIsServerError(t *testing.T) {
 	zipData := pluginZip(t, map[string]string{
 		"manifest.json": fmt.Sprintf(brokenPluginManifest, "broken"),
@@ -304,9 +304,9 @@ func TestInstall_LoadFailureWriteFaultIsServerError(t *testing.T) {
 		_, _ = w.Write(zipData)
 	}))
 	defer server.Close()
-	origHosts := AllowedDownloadHosts
-	AllowedDownloadHosts = []string{server.URL}
-	defer func() { AllowedDownloadHosts = origHosts }()
+	origHTTP := AllowLoopbackHTTPDownloads
+	AllowLoopbackHTTPDownloads = true
+	defer func() { AllowLoopbackHTTPDownloads = origHTTP }()
 
 	db := testdb.New(t)
 	svc := NewService(db)
@@ -490,7 +490,7 @@ func modeZeroZip(t *testing.T) []byte {
 
 // A package entry whose data is corrupt is an invalid package (422), and a
 // package whose entries carry no permission bits still installs.
-// Mutates global AllowedDownloadHosts.
+// Mutates global AllowLoopbackHTTPDownloads.
 func TestInstall_PackageEntryProblems(t *testing.T) {
 	corrupt := corruptEntryZip(t)
 	modeZero := modeZeroZip(t)
@@ -502,9 +502,9 @@ func TestInstall_PackageEntryProblems(t *testing.T) {
 		_, _ = w.Write(modeZero)
 	}))
 	defer server.Close()
-	origHosts := AllowedDownloadHosts
-	AllowedDownloadHosts = []string{server.URL}
-	defer func() { AllowedDownloadHosts = origHosts }()
+	origHTTP := AllowLoopbackHTTPDownloads
+	AllowLoopbackHTTPDownloads = true
+	defer func() { AllowLoopbackHTTPDownloads = origHTTP }()
 
 	newHandler := func(t *testing.T) *handler {
 		db := testdb.New(t)
@@ -528,7 +528,7 @@ func TestInstall_PackageEntryProblems(t *testing.T) {
 // An install whose load hits a server fault removes what it installed, so
 // the plugin is not left Active in the database with no runtime. Here the
 // identifier types table is missing.
-// Mutates global AllowedDownloadHosts.
+// Mutates global AllowLoopbackHTTPDownloads.
 func TestInstall_LoadServerFaultRemovesInstall(t *testing.T) {
 	zipData := pluginZip(t, map[string]string{
 		"manifest.json": fmt.Sprintf(identifierPluginManifest, "ids"),
@@ -538,9 +538,9 @@ func TestInstall_LoadServerFaultRemovesInstall(t *testing.T) {
 		_, _ = w.Write(zipData)
 	}))
 	defer server.Close()
-	origHosts := AllowedDownloadHosts
-	AllowedDownloadHosts = []string{server.URL}
-	defer func() { AllowedDownloadHosts = origHosts }()
+	origHTTP := AllowLoopbackHTTPDownloads
+	AllowLoopbackHTTPDownloads = true
+	defer func() { AllowLoopbackHTTPDownloads = origHTTP }()
 
 	db := testdb.New(t)
 	svc := NewService(db)
