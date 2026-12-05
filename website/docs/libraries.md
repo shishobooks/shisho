@@ -61,7 +61,7 @@ Shisho discovers and reconciles content in three ways:
 
 - **Scheduled scans:** `sync_interval_minutes` controls the global schedule and defaults to 60 minutes. Set it to `0` to disable scheduled scans.
 - **Filesystem monitor:** `library_monitor_enabled` is enabled by default. It watches library paths and performs targeted rescans after changes settle. The default `library_monitor_delay_seconds` of 60 seconds acts as a debounce, so each new event restarts the wait. Some network filesystems do not provide reliable filesystem events, so scheduled or manual scans remain important.
-- **Manual scans:** A user whose role has Jobs Read and Jobs Write can open **Administration > Jobs** and select **Trigger Scan** for an immediate full reconciliation. The scan runs as a background job, and Jobs Read alone is enough to monitor its progress and errors. See [Users and Permissions](./users-and-permissions.md).
+- **Manual scans:** A user whose role has Jobs Read and Jobs Write, and who has access to every library, can open **Administration > Jobs** and select **Trigger Scan** for an immediate full reconciliation. The scan runs as a background job, and Jobs Read alone is enough to monitor its progress and errors. See [Users and Permissions](./users-and-permissions.md).
 
 The same two permissions let you start a library scan with the resync button beside the library picker in the top navigation.
 
