@@ -113,3 +113,28 @@ func TestParseSemver(t *testing.T) {
 		})
 	}
 }
+
+func TestDisplay(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		version string
+		want    string
+	}{
+		// Release images are built with the tag as their version.
+		{"v0.12.0", "0.12.0"},
+		{"v0.12.0-rc1", "0.12.0-rc1"},
+		// mise build stamps git describe output.
+		{"v0.12.0-5-g1a2b3c4-dirty", "0.12.0-5-g1a2b3c4-dirty"},
+		{"0.12.0", "0.12.0"},
+		// A build nothing stamped, such as mise start.
+		{"dev", "dev"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.version, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tt.want, display(tt.version))
+		})
+	}
+}

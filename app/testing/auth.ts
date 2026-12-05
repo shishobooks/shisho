@@ -33,6 +33,7 @@ const DEFAULT_USER: AuthUser = {
   role_name: "reader",
   permissions: [],
   must_change_password: false,
+  server_version: "test",
 };
 
 interface AuthOptions {

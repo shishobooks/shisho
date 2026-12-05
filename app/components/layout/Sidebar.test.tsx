@@ -22,8 +22,11 @@ import Sidebar, { type SidebarItem } from "./Sidebar";
 vi.mock("@/hooks/useAuth", () => import("@/testing/auth"));
 
 beforeAll(() => {
+  // The web app's own build version, which the footer must not show: the
+  // server can be a different build, and its version is the one plugins'
+  // minimum Shisho versions are checked against.
   // @ts-expect-error - global defined by Vite
-  globalThis.__APP_VERSION__ = "test";
+  globalThis.__APP_VERSION__ = "0.12.0";
 });
 
 const upToDate: UpdateCheckResponse = {
@@ -66,7 +69,7 @@ const buildItem = (overrides: Partial<SidebarItem> = {}): SidebarItem => ({
 describe("Sidebar", () => {
   beforeEach(() => {
     localStorage.clear();
-    setAuth({ permissions: ["config:read"] });
+    setAuth({ permissions: ["config:read"], user: { server_version: "dev" } });
     stubUpdateCheck(upToDate);
   });
 
@@ -175,11 +178,12 @@ describe("Sidebar", () => {
     it("shows the version linked to the release notes while up to date", async () => {
       renderSidebar([buildItem()]);
       expect(await screen.findByText("shisho")).toBeInTheDocument();
-      expect(screen.getByText("test").closest("a")).toHaveAttribute(
+      expect(screen.getByText("dev").closest("a")).toHaveAttribute(
         "href",
         "https://github.com/shishobooks/shisho/releases",
       );
       expect(screen.queryByText("Update available")).not.toBeInTheDocument();
+      expect(screen.queryByText("0.12.0")).not.toBeInTheDocument();
     });
 
     it("replaces the version with the update and how far behind it is", async () => {

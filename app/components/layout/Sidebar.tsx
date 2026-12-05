@@ -13,6 +13,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { useAuth } from "@/hooks/useAuth";
 import { cn } from "@/libraries/utils";
 
 const SIDEBAR_COLLAPSED_KEY = "shisho-sidebar-collapsed";
@@ -78,6 +79,10 @@ const Sidebar = ({ items }: SidebarProps) => {
 
   const visibleItems = items.filter((item) => item.show !== false);
   const update = useAvailableUpdate();
+  // The server's version, not this page's build: they differ in development,
+  // and a tab can outlive an upgrade. Plugins' minimum versions are checked
+  // against the server's.
+  const { user } = useAuth();
 
   // Offsets below the top banners (TopBanners) and the top nav (TOP_NAV_ROW height
   // plus TOP_NAV_WRAPPER's 1px border); update with topNavClasses.ts.
@@ -160,7 +165,7 @@ const Sidebar = ({ items }: SidebarProps) => {
                 shisho
               </span>
               <span className="font-mono text-[10px] text-muted-foreground/50 transition-colors group-hover:text-muted-foreground">
-                {__APP_VERSION__}
+                {user?.server_version}
               </span>
             </a>
           )}
