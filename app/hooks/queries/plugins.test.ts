@@ -263,6 +263,39 @@ describe.each([
   });
 });
 
+describe("useReloadPlugin", () => {
+  // A reload that fails to load keeps the previous version running, so
+  // only the stored error changes. Refetching the settings would reset a
+  // settings form the admin is editing for nothing.
+  it("refreshes only the installed list when the reload fails", async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    client.setQueryData([QueryKey.PluginsInstalled], []);
+    client.setQueryData([QueryKey.PluginConfig, "shisho", "test"], {});
+    vi.mocked(API.request).mockRejectedValueOnce(new Error("422"));
+
+    const { result } = renderHook(() => useReloadPlugin(), {
+      wrapper: makeWrapper(client),
+    });
+    await act(async () => {
+      await result.current
+        .mutateAsync({ scope: "shisho", id: "test" })
+        .catch(() => undefined);
+    });
+
+    await waitFor(() => {
+      expect(
+        client.getQueryState([QueryKey.PluginsInstalled])?.isInvalidated,
+      ).toBe(true);
+    });
+    expect(
+      client.getQueryState([QueryKey.PluginConfig, "shisho", "test"])
+        ?.isInvalidated,
+    ).toBe(false);
+  });
+});
+
 describe("usePluginSearch", () => {
   beforeEach(() => {
     vi.mocked(API.request).mockClear();

@@ -400,9 +400,13 @@ export const useReloadPlugin = () => {
         `/plugins/installed/${scope}/${id}/reload`,
       );
     },
-    // A reload that fails to load is a 422 that still stores the error on
-    // the plugin, so refresh on failure too.
-    onSettled: () => invalidateLoadedVersion(queryClient),
+    onSuccess: () => invalidateLoadedVersion(queryClient),
+    // A reload that fails to load is a 422 that stores the error on the
+    // plugin and keeps the previous version running, so only the installed
+    // list changes.
+    onError: () => {
+      queryClient.invalidateQueries({ queryKey: [QueryKey.PluginsInstalled] });
+    },
   });
 };
 

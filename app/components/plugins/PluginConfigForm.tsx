@@ -31,6 +31,24 @@ import {
   setFieldGroup,
 } from "@/utils/pluginFieldGroups";
 
+// keepEdits returns next with each of keys the admin changed in draft
+// (where draft differs from base, the snapshot it started from) kept as
+// drafted.
+const keepEdits = <T,>(
+  next: Record<string, T>,
+  draft: Record<string, T>,
+  base: Record<string, T>,
+  keys: string[],
+): Record<string, T> => {
+  const merged = { ...next };
+  for (const key of keys) {
+    if (key in draft && draft[key] !== base[key]) {
+      merged[key] = draft[key];
+    }
+  }
+  return merged;
+};
+
 export interface PluginConfigFormProps {
   canWrite: boolean;
   id: string;
@@ -86,8 +104,29 @@ export const PluginConfigForm = ({
   const initializedRef = useRef(false);
   const lastDataUpdatedAtRef = useRef(0);
 
+  // The draft and the snapshot it started from, read by the refetch below
+  // without making every keystroke a dependency of it.
+  const draftRef = useRef<{
+    formValues: Record<string, string>;
+    fieldSettings: Record<string, boolean>;
+    confidenceThreshold: number | null;
+    clearedSecrets: string[];
+    initialValues: typeof initialValues;
+  } | null>(null);
+  useEffect(() => {
+    draftRef.current = {
+      formValues,
+      fieldSettings,
+      confidenceThreshold,
+      clearedSecrets,
+      initialValues,
+    };
+  });
+
   // Initialize form values from fetched data. Re-initialize whenever the
-  // server returns fresh data (new dataUpdatedAt) to pick up saved values.
+  // server returns fresh data (new dataUpdatedAt) to pick up saved values,
+  // keeping whatever the admin has edited: a save, reload, or update
+  // refetches while the form may hold unsaved changes.
   useEffect(() => {
     if (!data) return;
 
@@ -114,18 +153,55 @@ export const PluginConfigForm = ({
         initial[key] = field.type === "boolean" ? "false" : "";
       }
     }
-    setFormValues(initial);
-
     const initialFieldSettings = data.fieldSettings ?? {};
-    setFieldSettings(initialFieldSettings);
 
     // API returns 0-1, convert to percentage for display.
     const threshold =
       data.confidence_threshold != null
         ? Math.round(data.confidence_threshold * 100)
         : null;
-    setConfidenceThreshold(threshold);
-    setClearedSecrets([]);
+
+    // The server's values win only where the draft still matches the
+    // snapshot it started from. The snapshot becomes the server's values,
+    // so kept edits still count as unsaved changes.
+    const draft = draftRef.current;
+    const base = draft?.initialValues;
+    if (draft && base) {
+      setFormValues(
+        keepEdits(
+          initial,
+          draft.formValues,
+          base.formValues,
+          Object.keys(initial),
+        ),
+      );
+      setFieldSettings(
+        keepEdits(
+          initialFieldSettings,
+          draft.fieldSettings,
+          base.fieldSettings,
+          Object.keys({ ...draft.fieldSettings, ...base.fieldSettings }),
+        ),
+      );
+      setConfidenceThreshold(
+        draft.confidenceThreshold !== base.confidenceThreshold
+          ? draft.confidenceThreshold
+          : threshold,
+      );
+      setClearedSecrets(
+        draft.clearedSecrets.filter(
+          (key) =>
+            !base.clearedSecrets.includes(key) &&
+            data.schema[key]?.secret &&
+            data.values[key] === ConfigSecretMask,
+        ),
+      );
+    } else {
+      setFormValues(initial);
+      setFieldSettings(initialFieldSettings);
+      setConfidenceThreshold(threshold);
+      setClearedSecrets([]);
+    }
 
     setInitialValues({
       formValues: { ...initial },

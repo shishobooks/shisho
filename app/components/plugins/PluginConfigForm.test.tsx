@@ -59,14 +59,16 @@ const defaultConfig = {
   fieldSettings: { title: true },
   confidence_threshold: null,
 };
-// Per-test override of the config the plugin returns.
+// Per-test override of the config the plugin returns, and when it was
+// fetched; raising configUpdatedAt and rerendering stands for a refetch.
 let configData: Record<string, unknown> = defaultConfig;
+let configUpdatedAt = 1;
 
 vi.mock("@/hooks/queries/plugins", () => ({
   usePluginConfig: () => ({
     data: configData,
     isLoading: false,
-    dataUpdatedAt: 1,
+    dataUpdatedAt: configUpdatedAt,
   }),
   useSavePluginConfig: () => ({
     mutateAsync: (args: unknown) => {
@@ -104,6 +106,7 @@ describe("PluginConfigForm", () => {
     saveConfigError = null;
     saveFieldsError = null;
     configData = defaultConfig;
+    configUpdatedAt = 1;
   });
 
   it("enables Save only when the plugin has settings or declared fields", () => {
@@ -480,6 +483,55 @@ describe("PluginConfigForm", () => {
     });
 
     // After the failed save, the latest dirty state must still be true.
+    expect(onDirtyChange).toHaveBeenLastCalledWith(true);
+  });
+  // A reload or update refetches the settings while the admin may be
+  // editing them. The refetch takes the server's values only for fields
+  // the admin hasn't touched, and the form stays dirty, so the navigation
+  // guard still protects the edits.
+  it("keeps edited fields when the settings refetch", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    configData = {
+      ...defaultConfig,
+      schema: {
+        ...defaultConfig.schema,
+        token: {
+          type: "string",
+          label: "Token",
+          description: "",
+          required: false,
+          secret: true,
+        },
+      },
+      values: { ...defaultConfig.values, token: "***" },
+    };
+    const onDirtyChange = vi.fn();
+    // A new element each time, so the rerender renders the form again.
+    const ui = () => (
+      <PluginConfigForm
+        canWrite={true}
+        id="test"
+        onDirtyChange={onDirtyChange}
+        scope="shisho"
+      />
+    );
+    const { rerender } = render(wrap(ui()));
+    await user.type(screen.getByLabelText("Token"), "new-token");
+    await user.type(screen.getByLabelText(/api key/i), "typed-key");
+    await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(true));
+
+    configData = {
+      ...configData,
+      values: { apiKey: "", maxResults: 25, splitMode: "colon", token: "***" },
+    };
+    configUpdatedAt = 2;
+    rerender(wrap(ui()));
+
+    await waitFor(() =>
+      expect(screen.getByLabelText(/max results/i)).toHaveValue(25),
+    );
+    expect(screen.getByLabelText("Token")).toHaveValue("new-token");
+    expect(screen.getByLabelText(/api key/i)).toHaveValue("typed-key");
     expect(onDirtyChange).toHaveBeenLastCalledWith(true);
   });
 });
