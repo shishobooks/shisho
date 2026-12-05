@@ -315,15 +315,24 @@ func TestMetadataEnricherCap_HandlesFileType(t *testing.T) {
 	assert.False(t, kepubOnly.HandlesFileType("epub"))
 }
 
-// An enricher that declares no fileTypes runs on every File Type, as the
-// manifest reference documents.
-func TestMetadataEnricherCap_NoFileTypesHandlesEveryFileType(t *testing.T) {
+// An enricher that leaves fileTypes out of its manifest runs on every File
+// Type, as the manifest reference documents. One that lists none, with
+// "fileTypes": [], runs on none, as it always has.
+func TestMetadataEnricherCap_OmittedFileTypesHandlesEveryFileType(t *testing.T) {
 	t.Parallel()
 
-	for _, enricher := range []*MetadataEnricherCap{{}, {FileTypes: []string{}}} {
-		for _, fileType := range []string{"epub", "kepub", "cbz", "m4b", "pdf", "mobi", "lcx"} {
-			assert.True(t, enricher.HandlesFileType(fileType), "fileTypes %v, file type %s", enricher.FileTypes, fileType)
-		}
+	fileTypes := []string{"epub", "kepub", "cbz", "m4b", "pdf", "mobi", "lcx"}
+
+	var omitted MetadataEnricherCap
+	require.NoError(t, json.Unmarshal([]byte(`{"fields":["title"]}`), &omitted))
+	for _, fileType := range fileTypes {
+		assert.True(t, omitted.HandlesFileType(fileType), "file type %s", fileType)
+	}
+
+	var empty MetadataEnricherCap
+	require.NoError(t, json.Unmarshal([]byte(`{"fields":["title"],"fileTypes":[]}`), &empty))
+	for _, fileType := range fileTypes {
+		assert.False(t, empty.HandlesFileType(fileType), "file type %s", fileType)
 	}
 }
 

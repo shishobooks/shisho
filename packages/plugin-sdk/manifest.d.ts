@@ -55,8 +55,8 @@ export interface MetadataEnricherCap {
   description?: string;
   /**
    * File types this enricher applies to (e.g., ["epub", "cbz"]). Omit it to
-   * run on every file type. "epub" also covers KePub files, whose file type
-   * is "kepub".
+   * run on every file type; an empty list runs on none. "epub" also covers
+   * KePub files, whose file type is "kepub".
    */
   fileTypes?: string[];
   /**

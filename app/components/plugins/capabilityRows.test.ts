@@ -58,10 +58,23 @@ describe("metadata enricher capability detail", () => {
   });
 
   // An enricher that declares no file types runs on every file type.
-  it("says it runs on any file type when the enricher declares none", () => {
+  it("says it runs on any file type when the manifest leaves them out", () => {
+    // Go sends an omitted list as null; a repository index may leave it out.
+    for (const fileTypes of [null, undefined]) {
+      expect(
+        enricherDetail({
+          description: "",
+          fields: ["title"],
+          fileTypes: fileTypes as unknown as string[],
+        }),
+      ).toEqual(["Fields: Title", "File types: any"]);
+    }
+  });
+
+  it("says it runs on no file type when the manifest lists none", () => {
     expect(
       enricherDetail({ description: "", fields: ["title"], fileTypes: [] }),
-    ).toEqual(["Fields: Title", "File types: any"]);
+    ).toEqual(["Fields: Title", "File types: none"]);
   });
 
   // The server treats series and seriesNumber as one group: declaring either

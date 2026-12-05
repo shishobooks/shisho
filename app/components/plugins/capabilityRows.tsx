@@ -58,9 +58,11 @@ export const CAPABILITY_DEFS: CapabilityDef[] = [
       if (enricher.fields?.length) {
         lines.push(`Fields: ${fieldLabels(enricher.fields).join(", ")}`);
       }
-      // An enricher that declares no file types runs on every one.
+      // A manifest that leaves fileTypes out (null from Go, missing from a
+      // repository index) runs on every file type; an empty list on none.
+      const fileTypes = enricher.fileTypes as string[] | null | undefined;
       lines.push(
-        `File types: ${enricher.fileTypes?.length ? enricher.fileTypes.join(", ") : "any"}`,
+        `File types: ${fileTypes == null ? "any" : fileTypes.length > 0 ? fileTypes.join(", ") : "none"}`,
       );
       return lines;
     },

@@ -120,7 +120,7 @@ The set of built-in extensions can grow in any Shisho release, and adding one is
 ```
 
 - `fields` is required. Missing or empty fields disable only the enricher hook and produce a load warning.
-- `fileTypes` is optional. Omit it to allow every file type.
+- `fileTypes` is optional. Omit it to allow every file type. An empty list allows none.
 - A `.kepub.epub` or `.kepub` file has the file type `kepub`, which is also the `fileType` its search context reports. An enricher that declares `epub` also runs on KePub files; declare `kepub` alone to run only on them.
 - An `.m4a` audiobook has the file type `m4b`, which is also the `fileType` its search context reports, so an enricher that declares `m4b` runs on it. Declaring `m4a` matches no file.
 - Invalid field names cause plugin loading to fail.
