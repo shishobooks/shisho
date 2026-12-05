@@ -59,3 +59,38 @@ describe("CapabilitiesWarning", () => {
     ).toBeInTheDocument();
   });
 });
+
+describe("CapabilitiesWarning for an enricher", () => {
+  it("shows the fields it sets and the identifier types it adds", () => {
+    const enricher = plugin([]);
+    enricher.versions[0].capabilities = {
+      identifierTypes: [
+        {
+          id: "example_id",
+          name: "Example ID",
+          pattern: "",
+          urlTemplate: "https://example.com/{value}",
+        },
+      ],
+      metadataEnricher: {
+        description: "",
+        fields: ["title", "releaseDate"],
+        fileTypes: ["epub"],
+      },
+    };
+    render(
+      <CapabilitiesWarning
+        isPending={false}
+        onConfirm={vi.fn()}
+        onOpenChange={vi.fn()}
+        open
+        plugin={enricher}
+      />,
+    );
+    expect(screen.getByText("Metadata Enrichment")).toBeInTheDocument();
+    expect(screen.getByText("Fields: Title, Release Date")).toBeInTheDocument();
+    expect(screen.getByText("File types: epub")).toBeInTheDocument();
+    expect(screen.getByText("Identifier Types")).toBeInTheDocument();
+    expect(screen.getByText("Example ID")).toBeInTheDocument();
+  });
+});

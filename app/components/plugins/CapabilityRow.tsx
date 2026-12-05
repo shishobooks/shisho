@@ -4,7 +4,8 @@ import { cn } from "@/libraries/utils";
 
 export interface CapabilityRowProps {
   description: string;
-  detail?: string;
+  // One line, or several, naming what the capability covers.
+  detail?: string | string[];
   // When true, render as a flat row (no border/rounded/padding) suitable for
   // use inside an outer bordered section card. When false (default), render
   // as a standalone card — used by the install dialog where rows stand alone.
@@ -30,11 +31,15 @@ export const CapabilityRow = ({
     <div>
       <p className="text-sm font-medium">{label}</p>
       <p className="text-xs text-muted-foreground">{description}</p>
-      {detail && (
-        <p className="mt-1 font-mono text-xs text-muted-foreground/70">
-          {detail}
-        </p>
-      )}
+      {detail &&
+        [detail].flat().map((line) => (
+          <p
+            className="mt-1 font-mono text-xs text-muted-foreground/70"
+            key={line}
+          >
+            {line}
+          </p>
+        ))}
     </div>
   </div>
 );

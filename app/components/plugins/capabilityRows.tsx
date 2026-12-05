@@ -3,6 +3,7 @@ import {
   FileSearch,
   FolderOpen,
   Globe,
+  IdCard,
   Search,
   Terminal,
   Video,
@@ -10,6 +11,7 @@ import {
 } from "lucide-react";
 
 import type { PluginCapabilities } from "@/hooks/queries/plugins";
+import { formatMetadataFieldLabel } from "@/utils/format";
 
 /** How an httpAccess domain reads to an admin: "*" allows any public site. */
 export const domainLabel = (domain: string): string =>
@@ -20,7 +22,10 @@ export interface CapabilityDef {
   icon: LucideIcon;
   label: string;
   description: string;
-  detail: (cap: PluginCapabilities) => string | undefined;
+  /** Lines naming what the capability covers, shown under the description. */
+  detail: (cap: PluginCapabilities) => string | string[] | undefined;
+  /** Whether the plugin has this capability. Defaults to its key being set. */
+  present?: (cap: PluginCapabilities) => boolean;
 }
 
 export const CAPABILITY_DEFS: CapabilityDef[] = [
@@ -29,10 +34,29 @@ export const CAPABILITY_DEFS: CapabilityDef[] = [
     icon: Search,
     label: "Metadata Enrichment",
     description: "Searches external sources for book metadata",
-    detail: (cap) =>
-      cap.metadataEnricher?.fileTypes?.length
-        ? cap.metadataEnricher.fileTypes.join(", ")
-        : undefined,
+    detail: (cap) => {
+      const enricher = cap.metadataEnricher;
+      if (!enricher) return undefined;
+      const lines: string[] = [];
+      if (enricher.fields?.length) {
+        lines.push(
+          `Fields: ${enricher.fields.map(formatMetadataFieldLabel).join(", ")}`,
+        );
+      }
+      // No file types means the enricher runs on every file type.
+      if (enricher.fileTypes?.length) {
+        lines.push(`File types: ${enricher.fileTypes.join(", ")}`);
+      }
+      return lines.length > 0 ? lines : undefined;
+    },
+  },
+  {
+    key: "identifierTypes",
+    icon: IdCard,
+    label: "Identifier Types",
+    description: "Adds identifier types that books can carry",
+    detail: (cap) => cap.identifierTypes?.map((t) => t.name).join(", "),
+    present: (cap) => (cap.identifierTypes?.length ?? 0) > 0,
   },
   {
     key: "inputConverter",
@@ -106,5 +130,7 @@ export function filterDefsByCapabilities(
   capabilities: PluginCapabilities | undefined,
 ): CapabilityDef[] {
   if (!capabilities) return [];
-  return defs.filter((def) => capabilities[def.key] != null);
+  return defs.filter((def) =>
+    def.present ? def.present(capabilities) : capabilities[def.key] != null,
+  );
 }
