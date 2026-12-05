@@ -86,6 +86,11 @@ func (h *handler) create(c echo.Context) error {
 		}
 	}
 
+	// A job that acts on every library needs access to every library.
+	if params.Type != models.JobTypeBulkDownload && actsOnEveryLibrary(params) && !user.HasAllLibraryAccess() {
+		return errcodes.Forbidden("You need access to every library to start this job.")
+	}
+
 	job := &models.Job{
 		Type:            params.Type,
 		Status:          models.JobStatusPending,
@@ -227,6 +232,14 @@ func (h *handler) download(c echo.Context) error {
 		httputil.WithContentType("application/zip"),
 		httputil.WithAttachment(fmt.Sprintf("shisho-download-%d-books.zip", data.FileCount)),
 		httputil.WithCacheControl("private, no-store"))
+}
+
+// actsOnEveryLibrary reports whether the job the payload creates acts on
+// every library rather than the one in its library_id. A job without a
+// library_id does, as a scan of every library. recompute_review always does,
+// since the worker ignores its library_id.
+func actsOnEveryLibrary(params CreateJobPayload) bool {
+	return params.LibraryID == nil || params.Type == models.JobTypeRecomputeReview
 }
 
 // canReadJob reports whether the user may read a job. Jobs Read grants every

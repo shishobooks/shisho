@@ -158,6 +158,62 @@ func TestCreate_ScanOfAccessibleLibraryForRestrictedUser(t *testing.T) {
 	assert.Equal(t, http.StatusOK, rec.Code)
 }
 
+// A job that acts on every library needs access to every library: a scan
+// with no library_id scans them all, and recompute_review recomputes every
+// book whatever library_id it's given.
+func TestCreate_RejectsJobForEveryLibraryWithoutAccessToAll(t *testing.T) {
+	t.Parallel()
+
+	for _, body := range []string{
+		`{"type":"scan","data":{}}`,
+		`{"type":"scan","data":{"scan_for_new_metadata":true}}`,
+		`{"type":"export","data":{}}`,
+		`{"type":"recompute_review","data":{"clear_overrides":true}}`,
+		`{"type":"recompute_review","library_id":%[1]d,"data":{"clear_overrides":true}}`,
+	} {
+		t.Run(body, func(t *testing.T) {
+			t.Parallel()
+			db := testdb.New(t)
+			mine := insertTestLibrary(t, db, "Mine")
+			insertTestLibrary(t, db, "Theirs")
+
+			if strings.Contains(body, "%") {
+				body = fmt.Sprintf(body, mine.ID)
+			}
+			_, err := createJobAs(t, db, []int{mine.ID}, body)
+
+			var codeErr *errcodes.Error
+			require.ErrorAs(t, err, &codeErr, "want an errcodes error, got %T: %v", err, err)
+			assert.Equal(t, http.StatusForbidden, codeErr.HTTPCode)
+			assert.Equal(t, "You need access to every library to start this job.", codeErr.Message)
+
+			// Migrations queue jobs of their own; count only the request's.
+			count, err := db.NewSelect().Model((*models.Job)(nil)).Where("created_by_user_id IS NOT NULL").Count(context.Background())
+			require.NoError(t, err)
+			assert.Zero(t, count)
+		})
+	}
+}
+
+func TestCreate_JobForEveryLibraryWithAccessToAll(t *testing.T) {
+	t.Parallel()
+
+	for _, body := range []string{
+		`{"type":"scan","data":{}}`,
+		`{"type":"recompute_review","data":{"clear_overrides":true}}`,
+	} {
+		t.Run(body, func(t *testing.T) {
+			t.Parallel()
+			db := testdb.New(t)
+			insertTestLibrary(t, db, "Books")
+
+			rec, err := createJob(t, db, body)
+			require.NoError(t, err)
+			assert.Equal(t, http.StatusOK, rec.Code)
+		})
+	}
+}
+
 // queryRecorder keeps the statements a database runs, in order.
 type queryRecorder struct {
 	mu      sync.Mutex
