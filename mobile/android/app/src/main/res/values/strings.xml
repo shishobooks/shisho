@@ -81,8 +81,8 @@
     <!-- Connection -->
     <string name="offline">Offline</string>
     <string name="unreachable">Can\'t reach your server</string>
-    <string name="offline_spoken">Offline. The library on this device still works.</string>
-    <string name="unreachable_spoken">Your server can\'t be reached. The library on this device still works.</string>
+    <string name="offline_spoken">Offline. What\'s downloaded still works.</string>
+    <string name="unreachable_spoken">Your server can\'t be reached. What\'s downloaded still works.</string>
 
     <!-- Problems -->
     <string name="address_empty">Enter your Shisho server\'s address.</string>
@@ -123,7 +123,7 @@
     <string name="signing_in">Signing in</string>
     <string name="sign_in_hint">Use the same username and password as on the web. The server\'s address is the one you open in a browser.</string>
     <string name="signed_out_notice">This device was signed out of %1$s on %2$s. Sign in again to keep syncing. Everything on this device is still here.</string>
-    <string name="server_replaced_notice">The server at %1$s was set up again since %2$s signed in, so it\'s a different server now. Sign in again to start fresh on it.</string>
+    <string name="server_replaced_notice">The server at %1$s was set up again since %2$s signed in, so it\'s a different server now. Sign in again to start fresh on it. Changes this device hadn\'t sent were for the earlier server, so none go to this one.</string>
     <string name="other_accounts">Or open another account</string>
     <string name="open_account">%1$s on %2$s</string>
     <string name="open_account_hint">Open this account</string>
@@ -132,7 +132,7 @@
 
     <!-- Notices -->
     <string name="ended_sign_in">This device was signed out of %1$s on %2$s. Its library is still on this device; sign in again to keep syncing it.</string>
-    <string name="ended_sign_in_replaced">The server at %1$s was set up again, so this device was signed out of %2$s there. Sign in again to start fresh on it.</string>
+    <string name="ended_sign_in_replaced">The server at %1$s was set up again, so this device was signed out of %2$s there. Sign in again to start fresh on it. Changes this device hadn\'t sent were for the earlier server, so none go to this one.</string>
     <string name="downloading_library">Downloading your library</string>
     <string name="downloading_library_wait">Downloading your library…</string>
     <string name="library_on_its_way">Your library is on its way</string>
