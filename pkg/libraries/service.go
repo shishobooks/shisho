@@ -276,8 +276,11 @@ func (svc *Service) DeleteLibrary(ctx context.Context, id int) error {
 		}
 
 		// 1. Cancel active jobs. jobs.library_id is ON DELETE SET NULL, so rows
-		//    survive the cascade; we still update them here so the audit trail
-		//    shows they were cancelled as part of the delete.
+		//    survive the cascade, and a null library_id reads as every
+		//    library: a scan left pending would scan them all. Failing them
+		//    keeps the worker from picking them up (jobs.Service.ClaimJob
+		//    skips one it read before this), and the audit trail shows they
+		//    were cancelled as part of the delete.
 		_, err = tx.NewUpdate().
 			Model((*models.Job)(nil)).
 			Set("status = ?", models.JobStatusFailed).

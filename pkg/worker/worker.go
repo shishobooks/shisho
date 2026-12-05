@@ -270,85 +270,91 @@ func (w *Worker) processJobs() {
 			w.doneProcessing <- struct{}{}
 			return
 		case job := <-w.queue:
-			// Prep the context to be passed down to the process function.
-			id, err := uuid.NewRandom()
-			if err != nil {
-				w.log.Err(err).Error("new uuid error")
-				continue
-			}
-			log := w.log.ID(id.String()).Root(logger.Data{"job_id": job.ID, "type": job.Type, "process_id": processID})
-			// Derive from w.ctx (not context.Background) so Shutdown can
-			// cancel in-flight jobs. Hash generation, scan, and bulk download
-			// all check ctx.Done() at loop boundaries and return ctx.Err()
-			// when cancelled.
-			ctx := log.WithContext(w.ctx)
-
-			// Create job logger for DB persistence
-			jobLog := w.jobLogService.NewJobLogger(ctx, job.ID, log)
-
-			// Update job to be in progress and claimed by this process.
-			job.Status = models.JobStatusInProgress
-			job.ProcessID = &processID
-
-			err = w.jobService.UpdateJob(ctx, job, jobs.UpdateJobOptions{
-				Columns: []string{"status", "process_id"},
-			})
-			if err != nil {
-				log.Err(err).Error("update job error")
-				continue
-			}
-			w.publishJobEvent("job.status_changed", job)
-
-			// Process with panic recovery
-			func() {
-				defer func() {
-					if r := recover(); r != nil {
-						jobLog.Fatal("job panicked", errors.Wrapf(errJobPanicked, "%v", r), logger.Data{"panic": r})
-						job.Status = models.JobStatusFailed
-						w.persistJobStatus(job, log)
-					}
-				}()
-
-				// Find and invoke the appropriate process function.
-				fn, ok := w.processFuncs[job.Type]
-				if !ok {
-					jobLog.Error("can't find process function for type", errors.Wrapf(errUnknownJobType, "%s", job.Type), nil)
-					job.Status = models.JobStatusFailed
-					w.persistJobStatus(job, log)
-					return
-				}
-
-				err = fn(ctx, job, jobLog)
-				if err != nil {
-					// A context.Canceled from shutdown isn't a real failure —
-					// suppress the ERROR log (and its doomed DB persist, since
-					// the job ctx is already cancelled) to match how the
-					// schedulers above handle the same case. We still fall
-					// through to mark the row failed.
-					//
-					// Cancelled-at-shutdown jobs intentionally stay at
-					// failed rather than being reset to pending:
-					//   - scan is re-queued by scheduleScanJobs on the next
-					//     SyncIntervalMinutes tick
-					//   - hash_generation is re-queued by the tail-hook at
-					//     the end of every scan
-					//   - bulk_download is NOT re-queued automatically; a
-					//     partial zip is cheaper to abandon than to re-render
-					//     unprompted on restart, so the user re-initiates it
-					if !errors.Is(err, context.Canceled) {
-						jobLog.Error("job failed", err, nil)
-					}
-					job.Status = models.JobStatusFailed
-					w.persistJobStatus(job, log)
-					return
-				}
-
-				// Update job to be completed so that it's not picked up anymore.
-				job.Status = models.JobStatusCompleted
-				w.persistJobStatus(job, log)
-			}()
+			w.runJob(job)
 		}
 	}
+}
+
+// runJob claims job for this process and runs it.
+func (w *Worker) runJob(job *models.Job) {
+	// Prep the context to be passed down to the process function.
+	id, err := uuid.NewRandom()
+	if err != nil {
+		w.log.Err(err).Error("new uuid error")
+		return
+	}
+	log := w.log.ID(id.String()).Root(logger.Data{"job_id": job.ID, "type": job.Type, "process_id": processID})
+	// Derive from w.ctx (not context.Background) so Shutdown can
+	// cancel in-flight jobs. Hash generation, scan, and bulk download
+	// all check ctx.Done() at loop boundaries and return ctx.Err()
+	// when cancelled.
+	ctx := log.WithContext(w.ctx)
+
+	// Create job logger for DB persistence
+	jobLog := w.jobLogService.NewJobLogger(ctx, job.ID, log)
+
+	// Mark the job in progress and claimed by this process, unless it was
+	// finished or failed since fetchJobs read it (deleting its library
+	// fails its jobs).
+	claimed, err := w.jobService.ClaimJob(ctx, job, processID)
+	if err != nil {
+		log.Err(err).Error("update job error")
+		return
+	}
+	if !claimed {
+		log.Info("skipping job that is no longer pending")
+		return
+	}
+	w.publishJobEvent("job.status_changed", job)
+
+	// Process with panic recovery
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				jobLog.Fatal("job panicked", errors.Wrapf(errJobPanicked, "%v", r), logger.Data{"panic": r})
+				job.Status = models.JobStatusFailed
+				w.persistJobStatus(job, log)
+			}
+		}()
+
+		// Find and invoke the appropriate process function.
+		fn, ok := w.processFuncs[job.Type]
+		if !ok {
+			jobLog.Error("can't find process function for type", errors.Wrapf(errUnknownJobType, "%s", job.Type), nil)
+			job.Status = models.JobStatusFailed
+			w.persistJobStatus(job, log)
+			return
+		}
+
+		err = fn(ctx, job, jobLog)
+		if err != nil {
+			// A context.Canceled from shutdown isn't a real failure:
+			// suppress the ERROR log (and its doomed DB persist, since
+			// the job ctx is already cancelled) to match how the
+			// schedulers above handle the same case. We still fall
+			// through to mark the row failed.
+			//
+			// Cancelled-at-shutdown jobs intentionally stay at
+			// failed rather than being reset to pending:
+			//   - scan is re-queued by scheduleScanJobs on the next
+			//     SyncIntervalMinutes tick
+			//   - hash_generation is re-queued by the tail-hook at
+			//     the end of every scan
+			//   - bulk_download is NOT re-queued automatically; a
+			//     partial zip is cheaper to abandon than to re-render
+			//     unprompted on restart, so the user re-initiates it
+			if !errors.Is(err, context.Canceled) {
+				jobLog.Error("job failed", err, nil)
+			}
+			job.Status = models.JobStatusFailed
+			w.persistJobStatus(job, log)
+			return
+		}
+
+		// Update job to be completed so that it's not picked up anymore.
+		job.Status = models.JobStatusCompleted
+		w.persistJobStatus(job, log)
+	}()
 }
 
 func (w *Worker) scheduleScanJobs() {

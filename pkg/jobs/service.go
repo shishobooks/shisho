@@ -230,6 +230,38 @@ func (svc *Service) UpdateJob(ctx context.Context, job *models.Job, opts UpdateJ
 	return nil
 }
 
+// ClaimJob marks job in progress and claimed by processID, but only while
+// its row is still pending or in progress. It reports false, leaving job
+// and its row untouched, when the job has finished or been failed since it
+// was read, as deleting its library does. Claiming such a job would revive
+// it with its library_id nulled by the delete, which reads as a job for
+// every library.
+func (svc *Service) ClaimJob(ctx context.Context, job *models.Job, processID string) (bool, error) {
+	now := time.Now()
+	res, err := svc.db.NewUpdate().
+		Model((*models.Job)(nil)).
+		Set("status = ?", models.JobStatusInProgress).
+		Set("process_id = ?", processID).
+		Set("updated_at = ?", now).
+		Where("id = ?", job.ID).
+		Where("status IN (?)", bun.List([]string{models.JobStatusPending, models.JobStatusInProgress})).
+		Exec(ctx)
+	if err != nil {
+		return false, errors.WithStack(err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, errors.WithStack(err)
+	}
+	if n == 0 {
+		return false, nil
+	}
+	job.Status = models.JobStatusInProgress
+	job.ProcessID = &processID
+	job.UpdatedAt = now
+	return true, nil
+}
+
 // CleanupOldJobs deletes completed and failed jobs older than the retention period.
 // Associated job_logs are deleted automatically via ON DELETE CASCADE.
 func (svc *Service) CleanupOldJobs(ctx context.Context, retentionDays int) (int64, error) {
