@@ -71,3 +71,48 @@ func TestValidHookTypes_MatchRuntimeHookTypes(t *testing.T) {
 	}
 	assert.ElementsMatch(t, all.HookTypes(), valid)
 }
+
+// An order that names a plugin that isn't installed, as a page left open
+// after an uninstall sends, is a 404 that changes nothing, not a failed
+// foreign key.
+func TestPluginOrder_UninstalledPluginReturnsNotFound(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	svc := NewService(db)
+	library := insertTestLibrary(t, db, "Test Library")
+	plugin := &models.Plugin{Scope: "test", ID: "p", Name: "P", Version: "1.0.0", Status: models.PluginStatusActive}
+	_, err := db.NewInsert().Model(plugin).Exec(t.Context())
+	require.NoError(t, err)
+	require.NoError(t, svc.AppendToOrder(t.Context(), models.PluginHookMetadataEnricher, "test", "p"))
+	h := NewHandler(svc, nil, nil)
+
+	for _, tc := range []struct {
+		name    string
+		run     func(echo.Context) error
+		body    string
+		library bool
+	}{
+		{name: "set global order", run: h.setOrder, body: `{"order":[{"scope":"test","id":"p"},{"scope":"test","id":"gone"}]}`},
+		{name: "set library order", run: h.setLibraryOrder, body: `{"plugins":[{"scope":"test","id":"p"},{"scope":"test","id":"gone"}]}`, library: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPut, "/", strings.NewReader(tc.body))
+			req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+			c := echo.New().NewContext(req, httptest.NewRecorder())
+			if tc.library {
+				c.SetParamNames("id", "hookType")
+				c.SetParamValues(strconv.Itoa(library.ID), models.PluginHookMetadataEnricher)
+			} else {
+				c.SetParamNames("hookType")
+				c.SetParamValues(models.PluginHookMetadataEnricher)
+			}
+			assertErrcodeFields(t, tc.run(c), http.StatusNotFound, "not_found")
+
+			var global, customized int
+			require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM plugin_hook_configs").Scan(&global))
+			assert.Equal(t, 1, global, "the global order is left as it was")
+			require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM library_plugin_customizations").Scan(&customized))
+			assert.Zero(t, customized, "no library order is started")
+		})
+	}
+}

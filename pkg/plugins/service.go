@@ -13,6 +13,10 @@ import (
 // library that doesn't exist.
 var ErrLibraryNotFound = errors.New("library not found")
 
+// ErrPluginNotFound marks a plugin order that names a plugin that isn't
+// installed.
+var ErrPluginNotFound = errors.New("plugin not found")
+
 // Service provides database operations for plugin management.
 type Service struct {
 	db *bun.DB
@@ -186,6 +190,12 @@ func (s *Service) GetOrder(ctx context.Context, hookType string) ([]*models.Plug
 // SetOrder replaces all hook config entries for a hook type in a transaction.
 func (s *Service) SetOrder(ctx context.Context, hookType string, entries []models.PluginHookConfig) error {
 	return s.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		for _, entry := range entries {
+			if err := requirePlugin(ctx, tx, entry.Scope, entry.PluginID); err != nil {
+				return err
+			}
+		}
+
 		_, err := tx.NewDelete().Model((*models.PluginHookConfig)(nil)).
 			Where("hook_type = ?", hookType).
 			Exec(ctx)
@@ -376,6 +386,11 @@ func (s *Service) SetLibraryOrder(ctx context.Context, libraryID int, hookType s
 	return s.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
 		if err := requireLibrary(ctx, tx, libraryID); err != nil {
 			return err
+		}
+		for _, entry := range entries {
+			if err := requirePlugin(ctx, tx, entry.Scope, entry.PluginID); err != nil {
+				return err
+			}
 		}
 
 		// Upsert customization record
@@ -580,6 +595,24 @@ func requireLibrary(ctx context.Context, tx bun.IDB, libraryID int) error {
 	}
 	if !exists {
 		return ErrLibraryNotFound
+	}
+	return nil
+}
+
+// requirePlugin returns ErrPluginNotFound when the plugin isn't installed (an
+// order sent from a page left open after an uninstall), so the write is a 404
+// instead of a failed foreign key. Like requireLibrary, it runs in the
+// write's transaction.
+func requirePlugin(ctx context.Context, tx bun.IDB, scope, pluginID string) error {
+	exists, err := tx.NewSelect().
+		Model((*models.Plugin)(nil)).
+		Where("scope = ? AND id = ?", scope, pluginID).
+		Exists(ctx)
+	if err != nil {
+		return errors.WithStack(err)
+	}
+	if !exists {
+		return ErrPluginNotFound
 	}
 	return nil
 }
