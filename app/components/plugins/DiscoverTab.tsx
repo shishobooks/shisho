@@ -218,7 +218,13 @@ export const DiscoverTab = ({ canWrite }: DiscoverTabProps) => {
     const updateAvailable =
       installedPlugin?.update_available_version ?? undefined;
     const incompatible = p.compatible === false;
-    const caps = deriveCapabilityLabels(p.versions[0]?.capabilities);
+    // An installed row shows what the installed version declares, next to
+    // its version, not what the repository's newest version declares.
+    const caps = deriveCapabilityLabels(
+      installedPlugin
+        ? installedPlugin.capabilities
+        : p.versions[0]?.capabilities,
+    );
     const isThisInstalling =
       installPlugin.isPending &&
       installTarget?.scope === p.scope &&
