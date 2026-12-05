@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -43,8 +42,6 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.shishobooks.shisho.R
 import com.shishobooks.shisho.core.AppTab
@@ -316,14 +313,13 @@ private fun ListEditRow(book: BookSummary, place: Int?, order: DragOrder<*>, rem
             .then(if (reorder.dragged == book.id) Modifier.shadow(8.dp, RoundedCornerShape(10.dp)) else Modifier)
             .background(Theme.background, RoundedCornerShape(10.dp))
             .fillMaxWidth()
-            .heightIn(min = 56.dp)
             .padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
         Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
     ) {
         IconButton(remove, Modifier.testTag("list.edit.remove").semantics { contentDescription = removeLabel }) {
             FixedIcon(Lucide.CircleMinus, 22.dp, tint = Theme.destructive)
         }
-        Row(
+        Box(
             Modifier
                 .weight(1f)
                 .testTag("list.edit.row")
@@ -344,16 +340,9 @@ private fun ListEditRow(book: BookSummary, place: Int?, order: DragOrder<*>, rem
                         },
                     )
                 },
-            Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
         ) {
-            if (place != null) {
-                Text(place.toString(), Modifier.widthIn(min = 20.dp), Theme.mutedForeground, style = Type.footnote.medium, textAlign = TextAlign.End)
-            }
-            Cover(book, 36.dp)
-            Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
-                Text(book.title, style = Type.callout.medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                if (book.authors.isNotEmpty()) OneLine(book.authors, color = Theme.mutedForeground, style = Type.footnote)
-            }
+            // The row To Read shows, as iOS's sheet shows its BookRow.
+            BookRow(book, place)
         }
         if (place != null) {
             // Drags the row; TalkBack moves it with the row's actions.
