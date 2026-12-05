@@ -66,9 +66,9 @@ func TestListLibrariesHandler_ResponseUsesItemsKey(t *testing.T) {
 
 // newDeleteTestServer wires up the libraries DELETE route against a real DB
 // and a stubbed auth middleware that injects the provided user into the
-// request context. Returns the Echo instance plus a counter that increments
-// each time onLibraryChanged fires.
-func newDeleteTestServer(t *testing.T, db *bun.DB, user *models.User) (*echo.Echo, *int) {
+// request context. Returns the Echo instance plus a record of the route
+// callbacks that fired.
+func newDeleteTestServer(t *testing.T, db *bun.DB, user *models.User) (*echo.Echo, *deleteCallbacks) {
 	t.Helper()
 
 	e := echo.New()
@@ -91,13 +91,20 @@ func newDeleteTestServer(t *testing.T, db *bun.DB, user *models.User) (*echo.Ech
 	authService := auth.NewService(db, cfg.JWTSecret, cfg.SessionDuration())
 	authMiddleware := auth.NewMiddleware(authService)
 
-	callbacks := 0
+	callbacks := &deleteCallbacks{}
 	g := e.Group("/libraries")
 	g.Use(stubAuth)
 	RegisterRoutes(g, db, authMiddleware, RegisterRoutesOptions{
-		OnLibraryChanged: func() { callbacks++ },
+		OnLibraryChanged: func() { callbacks.changed++ },
+		OnLibraryDeleted: func(id int) { callbacks.deleted = append(callbacks.deleted, id) },
 	})
-	return e, &callbacks
+	return e, callbacks
+}
+
+// deleteCallbacks records the library route callbacks a test server fired.
+type deleteCallbacks struct {
+	changed int
+	deleted []int
 }
 
 func seedUser(ctx context.Context, t *testing.T, db *bun.DB, roleName string, allLibraryAccess bool) *models.User {
@@ -153,7 +160,8 @@ func TestDeleteLibraryHandler_HappyPath(t *testing.T) {
 	require.NoError(t, err)
 	assert.Zero(t, count, "library should be gone")
 
-	assert.Equal(t, 1, *callbacks, "onLibraryChanged should fire once on success")
+	assert.Equal(t, 1, callbacks.changed, "onLibraryChanged should fire once on success")
+	assert.Equal(t, []int{seeded.LibraryID}, callbacks.deleted, "onLibraryDeleted should fire once with the library's id")
 }
 
 func TestDeleteLibraryHandler_NotFound(t *testing.T) {
@@ -163,13 +171,14 @@ func TestDeleteLibraryHandler_NotFound(t *testing.T) {
 	ctx := context.Background()
 
 	admin := seedUser(ctx, t, db, models.RoleAdmin, true)
-	e, _ := newDeleteTestServer(t, db, admin)
+	e, callbacks := newDeleteTestServer(t, db, admin)
 
 	req := httptest.NewRequest(http.MethodDelete, "/libraries/99999", nil)
 	rr := httptest.NewRecorder()
 	e.ServeHTTP(rr, req)
 
 	assert.Equal(t, http.StatusNotFound, rr.Code)
+	assert.Empty(t, callbacks.deleted, "onLibraryDeleted must not fire on 404")
 }
 
 func TestDeleteLibraryHandler_RequiresWritePermission(t *testing.T) {
@@ -193,7 +202,8 @@ func TestDeleteLibraryHandler_RequiresWritePermission(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), count, "library must survive")
 
-	assert.Zero(t, *callbacks, "onLibraryChanged must not fire on 403")
+	assert.Zero(t, callbacks.changed, "onLibraryChanged must not fire on 403")
+	assert.Empty(t, callbacks.deleted, "onLibraryDeleted must not fire on 403")
 }
 
 func TestDeleteLibraryHandler_RequiresLibraryAccess(t *testing.T) {

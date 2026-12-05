@@ -13,6 +13,9 @@ type RegisterRoutesOptions struct {
 	// OnLibraryChanged is called after a library is created, has its paths
 	// updated, or is deleted. Used by the monitor to refresh filesystem watches.
 	OnLibraryChanged func()
+	// OnLibraryDeleted is called with a library's id after it is deleted, so
+	// the worker stops scans working through it.
+	OnLibraryDeleted func(id int)
 }
 
 // RegisterListRoutes registers GET /libraries on a group the server has
@@ -42,8 +45,9 @@ func RegisterRoutes(g *echo.Group, db *bun.DB, authMiddleware *auth.Middleware, 
 		libraryService: libraryService,
 		jobService:     jobService,
 	}
-	if len(opts) > 0 && opts[0].OnLibraryChanged != nil {
+	if len(opts) > 0 {
 		h.onLibraryChanged = opts[0].OnLibraryChanged
+		h.onLibraryDeleted = opts[0].OnLibraryDeleted
 	}
 
 	g.GET("/:id", h.retrieve, authMiddleware.RequireLibraryAccess("id"))

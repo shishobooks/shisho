@@ -1,0 +1,161 @@
+package worker
+
+import (
+	"context"
+	"fmt"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/shishobooks/shisho/internal/testgen"
+	"github.com/shishobooks/shisho/pkg/joblogs"
+	"github.com/shishobooks/shisho/pkg/jobs"
+	"github.com/shishobooks/shisho/pkg/models"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// createLibraryWithBooks creates a library holding count EPUBs, each in a
+// book directory of its own, and returns its id and path.
+func (tc *testContext) createLibraryWithBooks(count int) (int, string) {
+	tc.t.Helper()
+	libraryPath := testgen.TempLibraryDir(tc.t)
+	for i := range count {
+		bookDir := testgen.CreateSubDir(tc.t, libraryPath, fmt.Sprintf("Book %d", i))
+		testgen.GenerateEPUB(tc.t, bookDir, "book.epub", testgen.EPUBOptions{})
+	}
+	tc.createLibrary([]string{libraryPath})
+	ids := tc.listLibraryIDs()
+	return ids[len(ids)-1], libraryPath
+}
+
+// deleteLibraryMidScan makes the scan delete libraryID, as the delete
+// handler does, when it starts on its first file under trigger. It returns
+// the files the scan started on under each library path it is given.
+// Starting other files waits for the delete, so a file started after the
+// first is one the scan had already begun before the delete.
+func (tc *testContext) deleteLibraryMidScan(trigger string, libraryID int) func(libraryPath string) int {
+	tc.t.Helper()
+	var mu sync.Mutex
+	deleted := false
+	var started []string
+	tc.worker.beforeScanFile = func(path string) {
+		mu.Lock()
+		defer mu.Unlock()
+		started = append(started, path)
+		if deleted || !strings.HasPrefix(path, trigger+string(filepath.Separator)) {
+			return
+		}
+		deleted = true
+		// The scan's own goroutine, so no require.
+		if err := tc.libraryService.DeleteLibrary(tc.ctx, libraryID); err != nil {
+			tc.t.Errorf("delete library: %v", err)
+		}
+		tc.worker.StopLibraryScans(libraryID)
+	}
+	return func(libraryPath string) int {
+		mu.Lock()
+		defer mu.Unlock()
+		n := 0
+		for _, path := range started {
+			if strings.HasPrefix(path, libraryPath+string(filepath.Separator)) {
+				n++
+			}
+		}
+		return n
+	}
+}
+
+// problemLogs returns the job's warning, error, and fatal log entries.
+func (tc *testContext) problemLogs(jobID int) []string {
+	tc.t.Helper()
+	logs, err := tc.jobLogService.ListJobLogs(tc.ctx, joblogs.ListJobLogsOptions{
+		JobID:  jobID,
+		Levels: []string{models.LogLevelWarn, models.LogLevelError, models.LogLevelFatal},
+	})
+	require.NoError(tc.t, err)
+	var messages []string
+	for _, l := range logs {
+		data := ""
+		if l.Data != nil {
+			data = *l.Data
+		}
+		messages = append(messages, l.Level+": "+l.Message+" "+data)
+	}
+	return messages
+}
+
+// Deleting a library while its scan runs stops the scan before it starts
+// the library's remaining files, and the job stays failed.
+func TestRunJob_StopsAScanWhoseLibraryIsDeleted(t *testing.T) {
+	t.Parallel()
+	tc := newTestContext(t)
+	tc.initWorkerRuntime()
+	tc.worker.processFuncs = map[string]func(context.Context, *models.Job, *joblogs.JobLogger) error{
+		models.JobTypeScan: tc.worker.ProcessScanJob,
+	}
+	total := 2 * scanWorkerCount()
+	libraryID, libraryPath := tc.createLibraryWithBooks(total)
+	startedUnder := tc.deleteLibraryMidScan(libraryPath, libraryID)
+
+	created := &models.Job{Type: models.JobTypeScan, Status: models.JobStatusPending, DataParsed: &models.JobScanData{}, LibraryID: &libraryID}
+	require.NoError(t, tc.jobService.CreateJob(tc.ctx, created))
+
+	tc.worker.runJob(tc.listJob())
+
+	// Only the files the scan had begun before the delete, at most one per
+	// file the scan processes at once.
+	assert.LessOrEqual(t, startedUnder(libraryPath), scanWorkerCount())
+	job, err := tc.jobService.RetrieveJob(tc.ctx, jobs.RetrieveJobOptions{ID: &created.ID})
+	require.NoError(t, err)
+	assert.Equal(t, models.JobStatusFailed, job.Status)
+	assert.Empty(t, tc.listBooks())
+	assert.Empty(t, tc.listFiles())
+	assert.Empty(t, tc.problemLogs(created.ID))
+}
+
+// A scan of every library stops its work on one that is deleted while it is
+// scanned, and goes on to scan the others.
+func TestProcessScanJob_SkipsTheRestOfALibraryDeletedMidScan(t *testing.T) {
+	t.Parallel()
+	tc := newTestContext(t)
+	total := 2 * scanWorkerCount()
+	deletedID, deletedPath := tc.createLibraryWithBooks(total)
+	keptID, _ := tc.createLibraryWithBooks(2)
+	startedUnder := tc.deleteLibraryMidScan(deletedPath, deletedID)
+
+	job := &models.Job{Type: models.JobTypeScan, Status: models.JobStatusInProgress, DataParsed: &models.JobScanData{}}
+	require.NoError(t, tc.jobService.CreateJob(tc.ctx, job))
+	require.NoError(t, tc.runScanJob(job))
+
+	assert.LessOrEqual(t, startedUnder(deletedPath), scanWorkerCount())
+	booksLeft := tc.listBooks()
+	require.Len(t, booksLeft, 2)
+	for _, b := range booksLeft {
+		assert.Equal(t, keptID, b.LibraryID)
+	}
+	assert.Empty(t, tc.problemLogs(job.ID))
+}
+
+// A scan of every library skips one deleted after the scan listed it but
+// before the scan reached it.
+func TestProcessScanJob_SkipsALibraryDeletedBeforeItsTurn(t *testing.T) {
+	t.Parallel()
+	tc := newTestContext(t)
+	firstID, firstPath := tc.createLibraryWithBooks(2)
+	deletedID, deletedPath := tc.createLibraryWithBooks(2)
+	startedUnder := tc.deleteLibraryMidScan(firstPath, deletedID)
+
+	job := &models.Job{Type: models.JobTypeScan, Status: models.JobStatusInProgress, DataParsed: &models.JobScanData{}}
+	require.NoError(t, tc.jobService.CreateJob(tc.ctx, job))
+	require.NoError(t, tc.runScanJob(job))
+
+	assert.Zero(t, startedUnder(deletedPath))
+	booksLeft := tc.listBooks()
+	require.Len(t, booksLeft, 2)
+	for _, b := range booksLeft {
+		assert.Equal(t, firstID, b.LibraryID)
+	}
+	assert.Empty(t, tc.problemLogs(job.ID))
+}

@@ -19,6 +19,7 @@ type handler struct {
 	libraryService   *Service
 	jobService       *jobs.Service
 	onLibraryChanged func() // optional callback when libraries are created/updated
+	onLibraryDeleted func(id int)
 }
 
 func (h *handler) create(c echo.Context) error {
@@ -291,6 +292,9 @@ func (h *handler) delete(c echo.Context) error {
 		return errors.WithStack(err)
 	}
 
+	if h.onLibraryDeleted != nil {
+		h.onLibraryDeleted(id)
+	}
 	if h.onLibraryChanged != nil {
 		h.onLibraryChanged()
 	}
