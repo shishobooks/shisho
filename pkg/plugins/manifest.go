@@ -91,10 +91,36 @@ type MetadataEnricherCap struct {
 	Fields      []string `json:"fields"`
 }
 
+// UnmarshalJSON decodes the capability, keeping an explicit "fileTypes":
+// null apart from an omitted key, which encoding/json decodes the same way.
+// null becomes an empty list, so it matches no File Type and reaches the
+// app as one; only an omitted key means every File Type.
+func (c *MetadataEnricherCap) UnmarshalJSON(data []byte) error {
+	type plain MetadataEnricherCap
+	if err := json.Unmarshal(data, (*plain)(c)); err != nil {
+		return err
+	}
+	if c.FileTypes != nil {
+		return nil
+	}
+	var keys map[string]json.RawMessage
+	if err := json.Unmarshal(data, &keys); err != nil {
+		return err
+	}
+	for key := range keys {
+		// encoding/json matches keys case-insensitively, so this does too.
+		if strings.EqualFold(key, "fileTypes") {
+			c.FileTypes = []string{}
+			break
+		}
+	}
+	return nil
+}
+
 // HandlesFileType reports whether the enricher runs on a File of fileType.
 // An enricher whose manifest leaves fileTypes out (nil) runs on every File
-// Type, as the manifest reference documents; an explicit empty list matches
-// none, as it always has. Declaring "epub" covers KePub Files too: a
+// Type, as the manifest reference documents; an explicit empty list or null
+// matches none, as it always has. Declaring "epub" covers KePub Files too: a
 // KePub is an EPUB, and was typed as one before KePub was a File Type, so
 // existing plugins keep running on them.
 func (c *MetadataEnricherCap) HandlesFileType(fileType string) bool {

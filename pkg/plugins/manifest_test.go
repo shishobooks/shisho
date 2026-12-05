@@ -336,6 +336,36 @@ func TestMetadataEnricherCap_OmittedFileTypesHandlesEveryFileType(t *testing.T) 
 	}
 }
 
+func TestMetadataEnricherCap_NullFileTypesHandlesNoFileType(t *testing.T) {
+	t.Parallel()
+
+	// An explicit null is not an omitted key: like an empty list, it matches
+	// no file type, in the manifest and in a repository index, and the
+	// capability reaches the app as an empty list so it says "none".
+	for _, key := range []string{"fileTypes", "FileTypes"} {
+		manifest := []byte(`{
+			"manifestVersion": 1, "id": "enricher", "name": "Enricher", "version": "1.0.0",
+			"capabilities": {"metadataEnricher": {"fields": ["title"], "` + key + `": null}}
+		}`)
+		m, err := ParseManifest(manifest)
+		require.NoError(t, err, key)
+		enricher := m.Capabilities.MetadataEnricher
+		require.NotNil(t, enricher, key)
+		for _, fileType := range []string{"epub", "kepub", "cbz", "m4b", "pdf"} {
+			assert.False(t, enricher.HandlesFileType(fileType), "%s: file type %s", key, fileType)
+		}
+
+		out, err := json.Marshal(enricher)
+		require.NoError(t, err)
+		assert.JSONEq(t, `{"description":"","fileTypes":[],"fields":["title"]}`, string(out), key)
+
+		var index PluginVersion
+		require.NoError(t, json.Unmarshal([]byte(`{"capabilities":{"metadataEnricher":{"`+key+`":null}}}`), &index), key)
+		require.NotNil(t, index.Capabilities)
+		assert.False(t, index.Capabilities.MetadataEnricher.HandlesFileType("epub"), key)
+	}
+}
+
 func converterManifest(t *testing.T, converter map[string]interface{}) []byte {
 	t.Helper()
 	data, err := json.Marshal(map[string]interface{}{
