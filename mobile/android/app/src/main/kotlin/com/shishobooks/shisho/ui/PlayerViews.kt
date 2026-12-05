@@ -250,7 +250,7 @@ private fun MiniPlayerBar(player: AudioPlayer, file: ListeningFile) {
             val chapter = player.chapterTitle
             Control(
                 "miniplayer.open", listOfNotNull(file.book.title, chapter ?: file.book.authors).joinToString(", "), { model.showPlayer(true) },
-                Modifier.weight(1f), scale = 0.98f, shape = Theme.controlShape,
+                Modifier.weight(1f), scale = 0.98f, shape = Theme.controlShape, hint = text(R.string.opens_player),
             ) {
                 Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
                     Box(Modifier.size(42.dp).clip(Theme.shape), Alignment.Center) { Cover(file.book, 42.dp, file = CoverFile(file.fileId, "m4b", file.coverVersion), onImage = onImage) }

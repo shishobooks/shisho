@@ -126,7 +126,7 @@
     <string name="server_replaced_notice">The server at %1$s was set up again since %2$s signed in, so it\'s a different server now. Sign in again to start fresh on it. Changes this device hadn\'t sent were for the earlier server, so none go to this one.</string>
     <string name="other_accounts">Or open another account</string>
     <string name="open_account">%1$s on %2$s</string>
-    <string name="open_account_hint">Open this account</string>
+    <string name="open_account_hint">Opens this account</string>
     <string name="previous_field">Previous field</string>
     <string name="next_field">Next field</string>
 
@@ -294,6 +294,8 @@
     <string name="open_book_page">Open Book Page</string>
     <string name="open_named">Open %1$s</string>
     <string name="opens_file_page">Opens the File\'s page</string>
+    <string name="opens_book">Opens the Book</string>
+    <string name="opens_player">Opens the player</string>
     <string name="remove_from_recent">Remove from Recent</string>
     <string name="cancel_download">Cancel Download</string>
     <string name="downloading_short">Downloading %1$s</string>
@@ -817,6 +819,7 @@
     <string name="to_read_place">#%1$d on To Read</string>
     <string name="add_to_list">Add to List</string>
     <string name="not_rated">Not rated</string>
+    <string name="rating_hint">Opens a picker that rates in quarter stars.</string>
     <string name="quarter_star_less">A quarter star less</string>
     <string name="quarter_star_more">A quarter star more</string>
     <string name="tap_or_drag_stars">Tap or drag the stars</string>

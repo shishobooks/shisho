@@ -716,7 +716,7 @@ private fun DownloadRowView(item: StoredDownload) {
         Box(Modifier.weight(1f)) {
             Control(
                 "downloads.row", listOf(item.book.title, facts, line).joinToString(", "), { model.push(Route.Book(item.book.id)) },
-                Modifier.fillMaxWidth(), scale = 0.98f, shape = Theme.shape, onLongClick = { menu = true },
+                Modifier.fillMaxWidth(), scale = 0.98f, shape = Theme.shape, hint = text(R.string.opens_book), onLongClick = { menu = true },
             ) {
                 Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
                     // The File's own cover, so the row shows the edition it is.

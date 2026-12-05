@@ -291,6 +291,7 @@ fun RatingControl(units: Int?, title: String, set: (Int?) -> Unit) {
     var rating by rememberSaveable { mutableStateOf(false) }
     val label = text(R.string.rating)
     val value = units?.let { text(R.string.rating_value, Format.rating(it)) } ?: text(R.string.not_rated)
+    val hint = text(R.string.rating_hint)
     Box(
         Modifier
             .testTag("book.detail.rating")
@@ -298,7 +299,7 @@ fun RatingControl(units: Int?, title: String, set: (Int?) -> Unit) {
                 contentDescription = label
                 stateDescription = value
                 role = Role.Button
-                onClick {
+                onClick(hint) {
                     rating = true
                     true
                 }
