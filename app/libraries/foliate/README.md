@@ -3,14 +3,14 @@
 Vendored copy of [foliate-js](https://github.com/johnfactotum/foliate-js) used by the in-app reader for EPUB, MOBI, and AZW3 files.
 
 - **Source:** https://github.com/johnfactotum/foliate-js
-- **License:** MIT (see `LICENSE` in this directory)
+- **License:** MIT (see `LICENSE` in this directory). The libraries foliate-js vendors under `vendor/` have their own, which upstream doesn't ship, so each is kept beside its file: fflate's (MIT) in `vendor/fflate.LICENSE` and zip.js's (BSD-3-Clause) in `vendor/zip.js.LICENSE`. The iOS app bundles this folder and lists each on its Acknowledgements screen; its `AcknowledgementsTests` fails on a script here that no entry accounts for.
 - **Commit:** 76dcd8f0f7ccabd59199fc5eddbe012d8d463b18
 
 foliate-js is distributed as plain ES modules with no build step and no npm release, so we vendor a pinned snapshot.
 
 ## Vendored file list
 
-The following files are currently vendored in this directory (excluding `README.md` and `LICENSE`):
+The following files are currently vendored in this directory (excluding `README.md` and the license files):
 
 ```
 comic-book.js
@@ -54,6 +54,7 @@ Some of the other files (e.g. `fb2.js`, `progress.js`, `tts.js`) are not importe
    ```bash
    cp /tmp/foliate-js-src/LICENSE app/libraries/foliate/LICENSE
    ```
+   When a library under `vendor/` is added or replaced, copy its license from its own repository as `vendor/<file>.LICENSE`, and add it to `Acknowledgements.reader` in `mobile/ios/Shisho/Core/Acknowledgements.swift`.
 4. Before copying, find the local patches with `grep -n "Shisho patch" app/libraries/foliate/*.js`; see **Local patches** above.
 5. Re-copy each file in the **Vendored file list** above from `/tmp/foliate-js-src/` to the matching path under `app/libraries/foliate/`. Preserve the `ui/` and `vendor/` subdirectories. **Exception:** do not re-copy `pdf.js`; see the stub note above. If you need to refresh it, also vendor `vendor/pdfjs/` from upstream.
 6. Check for new transitive imports that weren't in the previous snapshot:
@@ -63,7 +64,7 @@ Some of the other files (e.g. `fb2.js`, `progress.js`, `tts.js`) are not importe
    For every relative import (`./foo.js`, `./ui/bar.js`, etc.), confirm the target exists in the directory. If any are missing, copy them from upstream and add them to the **Vendored file list** in this README.
 7. Update the **Vendored file list** section above to match the new set:
    ```bash
-   find app/libraries/foliate -type f -not -name README.md -not -name LICENSE | sort
+   find app/libraries/foliate -type f -not -name README.md -not -name '*LICENSE' | sort
    ```
 8. Reapply the local patches, then run `mise check:quiet` and test with several real EPUB, MOBI, and AZW3 files in the reader, since foliate-js's API occasionally shifts.
 9. Recheck the code that opens a book read by part, which uses foliate's internals rather than `view.js`'s API, against the new snapshot. `app/libraries/rangeEpub.ts` builds the loader `makeZipLoader` builds, subclasses zip.js's `BlobReader`, reads zip entries' `offset`, `rawFilename`, and `rawExtraField`, and copies `epub.js`'s `resolveURL`, the `shouldReplace` types, and the selectors and `url()` pattern `Loader.loadReplaced` and `replaceCSS` use. `app/libraries/rangeMobi.ts` opens a book as `makeBook` does, with `MOBI` and `unzlibSync`. `app/types/foliate-epub.d.ts` and `app/types/foliate-mobi.d.ts` declare what both use. A change there can break opening outright or quietly stop a chapter's photos loading at once; `app/libraries/rangeEpub.test.ts` and `app/libraries/rangeMobi.test.ts` catch most of it.

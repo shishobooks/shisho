@@ -331,6 +331,9 @@
     "Account" : {
 
     },
+    "Acknowledgements" : {
+
+    },
     "Add Bookmark" : {
 
     },
@@ -910,6 +913,9 @@
     "Font size" : {
 
     },
+    "Fonts" : {
+
+    },
     "For books that set their own text sizes and ignore the font size." : {
 
     },
@@ -980,6 +986,9 @@
 
     },
     "Icon" : {
+
+    },
+    "Icons" : {
 
     },
     "Image" : {
@@ -1082,6 +1091,9 @@
 
     },
     "Level %lld" : {
+
+    },
+    "Libraries" : {
 
     },
     "Library" : {
@@ -1874,6 +1886,9 @@
 
     },
     "Shisho app reader" : {
+
+    },
+    "Shisho is made with these open-source projects. Tap one to read its license." : {
 
     },
     "Shisho isn't allowed on your local network, where this server is. Turn on Local Network for Shisho in Settings." : {

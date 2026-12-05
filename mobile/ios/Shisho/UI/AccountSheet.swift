@@ -1,13 +1,14 @@
 import SwiftUI
 
 /// The signed-in account: which server, the versions on both sides, the
-/// last sync, and signing out, with every other account on this device to
+/// last sync, the app's acknowledgements, and signing out, with every other account on this device to
 /// switch to at once, each with its own copy of its library.
 struct AccountSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var confirmingSignOut = false
     @State private var showingDiagnostics = false
+    @State private var showingAcknowledgements = false
     @State private var showingLook = false
     @State private var syncState: SyncState?
 
@@ -19,6 +20,7 @@ struct AccountSheet: View {
                         identity(account)
                         accountsCard(account)
                         detailsCard(account)
+                        acknowledgementsCard
                         actions
                         Text("Signing out removes this device from your account on the server. The library on it stays until you sign in again.")
                             .font(.geist(.footnote))
@@ -43,6 +45,9 @@ struct AccountSheet: View {
             }
             .sheet(isPresented: $showingDiagnostics) {
                 DiagnosticsSheet()
+            }
+            .sheet(isPresented: $showingAcknowledgements) {
+                AcknowledgementsSheet()
             }
             .confirmationDialog(signOutTitle, isPresented: $confirmingSignOut, titleVisibility: .visible) {
                 Button("Sign Out", role: .destructive) {
@@ -181,6 +186,29 @@ struct AccountSheet: View {
             .accessibilityElement(children: .combine)
         }
         .cardStyle()
+    }
+
+    /// Opens what the app ships under licenses that ask to be passed on.
+    private var acknowledgementsCard: some View {
+        Button {
+            showingAcknowledgements = true
+        } label: {
+            HStack(spacing: 12) {
+                Text("Acknowledgements")
+                    .foregroundStyle(Theme.foreground)
+                Spacer()
+                Icon(.chevronRight, size: 16, relativeTo: .subheadline)
+                    .foregroundStyle(Theme.mutedForeground)
+                    .accessibilityHidden(true)
+            }
+            .font(.geist(.subheadline))
+            .padding(.horizontal, 16)
+            .frame(minHeight: 48)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .cardStyle()
+        .accessibilityIdentifier("account.acknowledgements")
     }
 
     private func row(_ label: LocalizedStringKey, value: String) -> some View {

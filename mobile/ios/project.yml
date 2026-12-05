@@ -43,10 +43,16 @@ targets:
       - path: Shisho
         excludes:
           - Reader/ReaderWeb
+          - Resources/Licenses
       # The reader's page and script, and the web reader's vendored
       # foliate-js, which lays out Reflowable Files (ADR 0026). Both are
       # folders in the bundle, so the script imports ../foliate/view.js.
       - path: Shisho/Reader/ReaderWeb
+        type: folder
+        buildPhase: resources
+      # The license texts the Acknowledgements screen shows that no other
+      # bundled folder carries, by name, so each LICENSE keeps its folder.
+      - path: Shisho/Resources/Licenses
         type: folder
         buildPhase: resources
       # A folder from outside mobile/ios also goes in the paths that

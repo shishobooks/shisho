@@ -9,17 +9,21 @@
 // `mise lint:icons`) writes nothing and fails when the catalog differs from
 // what lucide-react draws now, as after a lucide-react bump, or when the
 // app's Swift names an SF Symbol, which never draws the web's icons.
+//
+// It also writes lucide-react's license, Lucide's and Feather's, as
+// Resources/Licenses/lucide/LICENSE for the Acknowledgements screen.
 
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { iconData } from "../../scripts/lucide.mjs";
+import { iconData, license } from "../../scripts/lucide.mjs";
 
 const check = process.argv.includes("--check");
 const here = dirname(fileURLToPath(import.meta.url));
 const app = join(here, "..", "Shisho");
 const catalog = join(app, "Resources", "Assets.xcassets", "Lucide");
+const licenseFile = join(app, "Resources", "Licenses", "lucide", "LICENSE");
 
 // The `Lucide` enum's raw values: a case's own name, or its explicit value.
 const iconNames = async () => {
@@ -113,7 +117,9 @@ if (!check) {
     await mkdir(dirname(join(catalog, path)), { recursive: true });
     await writeFile(join(catalog, path), content);
   }
-  console.log(`wrote ${files.size} files to ${catalog}`);
+  await mkdir(dirname(licenseFile), { recursive: true });
+  await writeFile(licenseFile, await license());
+  console.log(`wrote ${files.size} files to ${catalog}, and their license`);
 } else {
   const problems = [];
   const committed = await listFiles(catalog).catch(() => []);
@@ -130,6 +136,11 @@ if (!check) {
         `${path} ${current === null ? "is missing" : "differs from lucide-react's"}`,
       );
   }
+  const currentLicense = await readFile(licenseFile, "utf8").catch(() => null);
+  if (currentLicense !== (await license()))
+    problems.push(
+      `Resources/Licenses/lucide/LICENSE ${currentLicense === null ? "is missing" : "differs from lucide-react's"}`,
+    );
   for (const path of await listFiles(app)) {
     if (!path.endsWith(".swift")) continue;
     const lines = (await readFile(join(app, path), "utf8")).split("\n");
