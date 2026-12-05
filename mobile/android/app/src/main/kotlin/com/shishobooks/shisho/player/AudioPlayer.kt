@@ -450,6 +450,26 @@ class AudioPlayer(
         loading = scope.launch { load(fileId, autoplay, attempt) }
     }
 
+    /**
+     * Opens an audiobook File and plays it from seconds in, such as a
+     * chapter's start. A File that couldn't be opened, such as one a sync
+     * just removed, leaves the one before it loaded, whose place mustn't
+     * move.
+     */
+    fun play(fileId: Long, from: Double) {
+        val attempt = opening
+        open(fileId, autoplay = false)
+        // Only a load this started is waited for; the File already open
+        // needs none.
+        val load = loading.takeIf { opening != attempt }
+        scope.launch {
+            load?.join()
+            if (file?.fileId != fileId) return@launch
+            seek(from)
+            play()
+        }
+    }
+
     /** The File opening, which a controller's play waits for. */
     private var loading: Job? = null
 

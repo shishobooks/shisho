@@ -81,6 +81,7 @@ enum class Lucide(@DrawableRes val drawable: Int) {
     Pause(R.drawable.lucide_pause),
     PauseFill(R.drawable.lucide_pause_fill),
     Pencil(R.drawable.lucide_pencil),
+    Play(R.drawable.lucide_play),
     PlayFill(R.drawable.lucide_play_fill),
     Plus(R.drawable.lucide_plus),
     Refresh(R.drawable.lucide_refresh_cw),

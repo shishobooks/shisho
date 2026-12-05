@@ -481,6 +481,7 @@
     <string name="resume_listening">Resume listening</string>
     <string name="listen">Listen</string>
     <string name="listen_to">Listen to %1$s</string>
+    <string name="plays_from_chapter">Plays from this chapter</string>
     <string name="listen_to_narrated">Listen to %1$s, narrated by %2$s</string>
     <string name="time_left_at">%1$s left at %2$s</string>
     <string name="finished">Finished</string>
