@@ -303,6 +303,42 @@ describe("PluginConfigForm", () => {
       expect(config.token).toBe("");
     });
 
+    it("empties a typed replacement when the saved value is cleared", async () => {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      renderSecrets({ token: "***" });
+      await user.type(screen.getByLabelText("Token"), "new-token");
+      await user.click(
+        screen.getByRole("button", { name: "Clear saved value for Token" }),
+      );
+      expect(screen.getByLabelText("Token")).toHaveValue("");
+      expect(screen.getByLabelText("Token")).toHaveAccessibleDescription(
+        /removed when you save/i,
+      );
+
+      const config = await savedConfig();
+      expect(config.token).toBe("");
+    });
+
+    it("typing after clearing replaces the saved value instead", async () => {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      renderSecrets({ token: "***" });
+      await user.click(
+        screen.getByRole("button", { name: "Clear saved value for Token" }),
+      );
+      await user.type(screen.getByLabelText("Token"), "new-token");
+      expect(
+        screen.getByRole("button", { name: "Clear saved value for Token" }),
+      ).toBeInTheDocument();
+      expect(screen.getByLabelText("Token")).toHaveAccessibleDescription(
+        /anything you enter here replaces it/i,
+      );
+
+      // Deleting the typed text goes back to keeping the saved value.
+      await user.clear(screen.getByLabelText("Token"));
+      const config = await savedConfig();
+      expect(config).not.toHaveProperty("token");
+    });
+
     it("treats an empty secret as nothing saved", async () => {
       renderSecrets({ token: "" });
       expect(screen.getByLabelText("Token")).not.toHaveAccessibleDescription(

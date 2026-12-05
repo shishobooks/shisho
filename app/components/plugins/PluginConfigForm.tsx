@@ -56,7 +56,9 @@ export const PluginConfigForm = ({
   const [confidenceThreshold, setConfidenceThreshold] = useState<number | null>(
     null,
   );
-  // Saved secrets the admin chose to clear on the next save.
+  // Saved secrets the admin chose to clear on the next save. Clearing and
+  // replacing exclude each other: clearing empties the field, and typing in
+  // a cleared field replaces the saved value instead.
   const [clearedSecrets, setClearedSecrets] = useState<string[]>([]);
 
   // Store initial values for change detection
@@ -176,7 +178,7 @@ export const PluginConfigForm = ({
     if (!data) return;
 
     // Build config payload. A saved secret left empty keeps its value
-    // unless the admin cleared it.
+    // unless the admin cleared it, which also emptied the field.
     const config: Record<string, string> = {};
     for (const key of Object.keys(data.schema)) {
       const value = formValues[key] ?? "";
@@ -237,6 +239,9 @@ export const PluginConfigForm = ({
   };
 
   const toggleClearedSecret = (key: string, cleared: boolean) => {
+    if (cleared) {
+      setFormValues((prev) => ({ ...prev, [key]: "" }));
+    }
     setClearedSecrets((prev) =>
       cleared ? [...prev, key].sort() : prev.filter((k) => k !== key),
     );
@@ -256,6 +261,9 @@ export const PluginConfigForm = ({
 
     const handleChange = (newValue: string) => {
       setFormValues((prev) => ({ ...prev, [key]: newValue }));
+      if (isCleared && newValue !== "") {
+        toggleClearedSecret(key, false);
+      }
     };
 
     return (
@@ -349,7 +357,7 @@ export const PluginConfigForm = ({
 
         {isSavedSecret && (
           <p className="text-xs text-muted-foreground" id={secretNoteId}>
-            {isCleared && value === ""
+            {isCleared
               ? "The saved value will be removed when you save."
               : canWrite
                 ? "A value is saved and hidden. Anything you enter here replaces it."
