@@ -804,7 +804,7 @@ fun DownloadSettingsScreen() {
                         settings.wifiOnly = it
                         model.session?.downloads?.wifiOnlyChanged()
                     },
-                    "downloads.wifiOnly",
+                    "downloads.wifiOnly", emphasized = waitingForWifi,
                 )
                 Hairline()
                 SettingToggle(
