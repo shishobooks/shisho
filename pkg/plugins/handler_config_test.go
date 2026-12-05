@@ -108,3 +108,86 @@ func TestGetConfig_RejectsUnsafePluginRef(t *testing.T) {
 	c, _ := pluginRequestContext("", "..", "en")
 	assertErrcodeFields(t, e.h.getConfig(c), http.StatusUnprocessableEntity, "validation_error")
 }
+
+// A save that sends the mask for a secret keeps the saved value, so a page
+// left open across an upgrade, or a mask typed by hand, never overwrites it.
+func TestUpdate_SecretMaskKeepsTheSavedValue(t *testing.T) {
+	t.Parallel()
+	for _, status := range []models.PluginStatus{models.PluginStatusActive, models.PluginStatusDisabled} {
+		e := newLifecycleEnv(t)
+		e.install(t, lifecycleSpec{id: "en", version: "1.0.0", configSchema: secretSchema}, status, "")
+		require.NoError(t, e.svc.SetConfig(context.Background(), "test", "en", "apiKey", "hunter2"))
+
+		c, _ := pluginRequestContext(`{"config":{"apiKey":"***","region":"***"}}`, "test", "en")
+		require.NoError(t, e.h.update(c))
+
+		raw, err := e.svc.GetAllConfigRaw(context.Background(), "test", "en")
+		require.NoError(t, err)
+		require.NotNil(t, raw["apiKey"])
+		assert.Equal(t, "hunter2", *raw["apiKey"], "status %d", status)
+		// The mask means nothing for a field that is not a secret.
+		require.NotNil(t, raw["region"])
+		assert.Equal(t, ConfigSecretMask, *raw["region"], "status %d", status)
+	}
+}
+
+// Without a manifest the server cannot tell which fields are secrets, so it
+// keeps the saved value of any field sent as the mask.
+func TestUpdate_SecretMaskWithoutAManifestKeepsEverySavedValue(t *testing.T) {
+	t.Parallel()
+	e := newLifecycleEnv(t)
+	e.install(t, lifecycleSpec{id: "en", version: "1.0.0", configSchema: secretSchema}, models.PluginStatusDisabled, "")
+	require.NoError(t, e.svc.SetConfig(context.Background(), "test", "en", "apiKey", "hunter2"))
+	require.NoError(t, os.WriteFile(filepath.Join(e.pluginDir, "test", "en", "manifest.json"), []byte("{"), 0o644))
+
+	c, _ := pluginRequestContext(`{"config":{"apiKey":"***","region":"us"}}`, "test", "en")
+	require.NoError(t, e.h.update(c))
+
+	raw, err := e.svc.GetAllConfigRaw(context.Background(), "test", "en")
+	require.NoError(t, err)
+	require.NotNil(t, raw["apiKey"])
+	assert.Equal(t, "hunter2", *raw["apiKey"])
+	require.NotNil(t, raw["region"])
+	assert.Equal(t, "us", *raw["region"])
+}
+
+// A PATCH that answers 500 has changed nothing: the manifest read the
+// response needs happens before any write.
+func TestUpdate_UnreadableManifestChangesNothing(t *testing.T) {
+	t.Parallel()
+	skipIfRoot(t)
+
+	t.Run("settings of a disabled plugin", func(t *testing.T) {
+		t.Parallel()
+		e := newLifecycleEnv(t)
+		e.install(t, lifecycleSpec{id: "en", version: "1.0.0", configSchema: secretSchema}, models.PluginStatusDisabled, "")
+		manifest := filepath.Join(e.pluginDir, "test", "en", "manifest.json")
+		require.NoError(t, os.Chmod(manifest, 0o000))
+		t.Cleanup(func() { _ = os.Chmod(manifest, 0o644) })
+
+		c, _ := pluginRequestContext(`{"auto_update":false,"confidence_threshold":0.5,"config":{"region":"us"}}`, "test", "en")
+		assertServerFault(t, e.h.update(c))
+
+		row := e.row(t, "en")
+		assert.True(t, row.AutoUpdate)
+		assert.Nil(t, row.ConfidenceThreshold)
+		raw, err := e.svc.GetAllConfigRaw(context.Background(), "test", "en")
+		require.NoError(t, err)
+		assert.Empty(t, raw)
+	})
+
+	t.Run("disabling an active plugin", func(t *testing.T) {
+		t.Parallel()
+		e := newLifecycleEnv(t)
+		e.install(t, lifecycleSpec{id: "en", version: "1.0.0", enricher: true}, models.PluginStatusActive, "")
+		manifest := filepath.Join(e.pluginDir, "test", "en", "manifest.json")
+		require.NoError(t, os.Chmod(manifest, 0o000))
+		t.Cleanup(func() { _ = os.Chmod(manifest, 0o644) })
+
+		c, _ := pluginRequestContext(`{"enabled":false}`, "test", "en")
+		assertServerFault(t, e.h.update(c))
+
+		assert.Equal(t, models.PluginStatusActive, e.row(t, "en").Status)
+		assert.NotNil(t, e.mgr.GetRuntime("test", "en"))
+	})
+}

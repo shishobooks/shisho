@@ -43,6 +43,15 @@ func (h *handler) update(c echo.Context) error {
 		return errors.WithStack(err)
 	}
 
+	// Read the manifest on disk before writing anything, so a read failure
+	// is a 500 that has changed nothing. The response declares it when the
+	// plugin ends up without a runtime, and the config writes go by its
+	// schema.
+	onDisk, err := h.manifestOnDisk(scope, id)
+	if err != nil {
+		return err
+	}
+
 	now := time.Now()
 	plugin.UpdatedAt = &now
 
@@ -80,11 +89,17 @@ func (h *handler) update(c echo.Context) error {
 		return errors.WithStack(err)
 	}
 
-	if payload.Config != nil {
-		for key, value := range payload.Config {
-			if err := h.service.SetConfig(ctx, scope, id, key, value); err != nil {
-				return errors.WithStack(err)
-			}
+	manifest := onDisk
+	if rt := h.manager.GetRuntime(scope, id); rt != nil {
+		manifest = rt.Manifest()
+	}
+
+	for key, value := range payload.Config {
+		if keepsSavedSecret(manifest, key, value) {
+			continue
+		}
+		if err := h.service.SetConfig(ctx, scope, id, key, value); err != nil {
+			return errors.WithStack(err)
 		}
 	}
 
@@ -107,11 +122,23 @@ func (h *handler) update(c echo.Context) error {
 		return errcodes.PluginLoadFailure(loadErr.Error())
 	}
 
-	resp, err := h.buildPluginResponse(plugin)
-	if err != nil {
-		return err
+	return errors.WithStack(c.JSON(http.StatusOK, pluginResponse(plugin, manifest)))
+}
+
+// keepsSavedSecret reports whether a config write of value to key stands
+// for the saved value rather than replacing it: the mask the config read
+// returns for a saved secret, sent back by a page that predates the field
+// loading empty, or typed by hand. Without a manifest no field is known not
+// to be a secret, so the mask keeps any saved value.
+func keepsSavedSecret(manifest *Manifest, key, value string) bool {
+	if value != ConfigSecretMask {
+		return false
 	}
-	return errors.WithStack(c.JSON(http.StatusOK, resp))
+	if manifest == nil {
+		return true
+	}
+	field, ok := manifest.ConfigSchema[key]
+	return ok && field.Secret
 }
 
 // reload loads an Active plugin again from its directory, which is how a
