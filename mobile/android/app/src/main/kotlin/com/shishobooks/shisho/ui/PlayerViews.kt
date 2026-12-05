@@ -748,14 +748,14 @@ fun ListenCard(progress: ListenProgress, modifier: Modifier = Modifier, enabled:
                         Text(title, style = Type.callout.bold, color = Theme.primaryForeground)
                     }
                     content()
-                    if (seconds > 1 && !finished) Text(percent, color = Theme.primaryForeground, style = Type.title3.copy(fontWeight = FontWeight.Black).tabular)
+                    if (seconds > 1 && !finished) Text(percent, color = Theme.primaryForeground, style = Type.title3.copy(fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.4).sp).tabular)
                 }
             } else {
                 Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 16.dp, vertical = 12.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
                     icon()
                     Box(Modifier.weight(1f)) { content() }
                     if (seconds > 1 && !finished) {
-                        Text(percent, color = Theme.primaryForeground, style = Type.title3.copy(fontWeight = FontWeight.Black, letterSpacing = (-0.4).sp).tabular)
+                        Text(percent, color = Theme.primaryForeground, style = Type.title3.copy(fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.4).sp).tabular)
                     }
                 }
             }
