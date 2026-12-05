@@ -639,6 +639,12 @@ func TestAPIContract_StatusCodes(t *testing.T) {
 			status: http.StatusUnprocessableEntity, code: "validation_error",
 		},
 		{
+			name:   "scan of a library that does not exist",
+			method: http.MethodPost, path: "/api/jobs",
+			body:   `{"type":"scan","library_id":999999,"data":{}}`,
+			status: http.StatusNotFound, code: "not_found", message: "Library not found.",
+		},
+		{
 			name:   "tags list with a sort field it does not offer",
 			method: http.MethodGet, path: "/api/tags?sort=title:asc",
 			status: http.StatusUnprocessableEntity, code: "validation_error", message: `Unknown sort field "title".`,

@@ -10,6 +10,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { useCreateJob, useLatestScanJob } from "@/hooks/queries/jobs";
+import { useUserLibrary } from "@/hooks/queries/libraries";
 import { toastRequestError } from "@/libraries/api";
 import { cn } from "@/libraries/utils";
 
@@ -20,6 +21,9 @@ interface ResyncButtonProps {
 export function ResyncButton({ libraryId }: ResyncButtonProps) {
   const navigate = useNavigate();
   const { data, isLoading } = useLatestScanJob(libraryId);
+  // A page can outlive its library, or be opened for one this server never
+  // had; a resync there has nothing to scan.
+  const libraryQuery = useUserLibrary(libraryId);
   const createJob = useCreateJob();
 
   const latestJob = data?.items[0];
@@ -61,7 +65,11 @@ export function ResyncButton({ libraryId }: ResyncButtonProps) {
     return "Resync library";
   };
 
-  if (isLoading) {
+  if (libraryQuery.isSuccess && !libraryQuery.data) {
+    return null;
+  }
+
+  if (isLoading || libraryQuery.isLoading) {
     return (
       <Button
         aria-label="Resync library"

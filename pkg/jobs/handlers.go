@@ -78,6 +78,18 @@ func (h *handler) create(c echo.Context) error {
 		}
 	}
 
+	// A page for a library that's gone (or never existed on this server) can
+	// still ask for one of its jobs; answer that here, not with a failed insert.
+	if params.LibraryID != nil {
+		exists, err := h.jobService.LibraryExists(ctx, *params.LibraryID)
+		if err != nil {
+			return errors.WithStack(err)
+		}
+		if !exists {
+			return errcodes.NotFound("Library")
+		}
+	}
+
 	// Check if a scan job is already running or pending.
 	if params.Type == models.JobTypeScan {
 		hasActive, err := h.jobService.HasActiveJob(ctx, models.JobTypeScan, params.LibraryID)

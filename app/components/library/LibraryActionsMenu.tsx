@@ -10,6 +10,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { scanForNewMetadataPayload, useCreateJob } from "@/hooks/queries/jobs";
+import { useUserLibrary } from "@/hooks/queries/libraries";
 import { useCan } from "@/hooks/useCan";
 import { toastRequestError } from "@/libraries/api";
 
@@ -30,10 +31,12 @@ export const LibraryActionsMenu = ({
   // Starting a scan is the resync button's permission: it reads the latest
   // scan (Jobs Read) and creates one (Jobs Write).
   const canScan = useCan(["jobs:read", "jobs:write"]);
+  // Nothing to scan on a page for a library the server doesn't have.
+  const libraryQuery = useUserLibrary(libraryId);
   const createJob = useCreateJob();
   const [confirmOpen, setConfirmOpen] = useState(false);
 
-  if (!canScan) return null;
+  if (!canScan || !libraryQuery.data) return null;
 
   const startScan = () => {
     createJob.mutate(

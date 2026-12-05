@@ -60,7 +60,11 @@ interface ServerState {
     data: object;
     library_id?: number | null;
   } | null;
+  /** The libraries the user can open; library 1 when unset. */
+  libraries?: { id: number; name: string }[];
 }
+
+const LIBRARY = { id: 1, name: "Books" };
 
 const book = (id: number, title: string) => ({
   id,
@@ -82,8 +86,9 @@ const renderLibraryPage = (
       }
       if (path === "/settings/user") return { gallery_size: "m" };
       if (path === "/settings/libraries/1") return { sort_spec: null };
-      if (path === "/user/libraries" || path.endsWith("/languages")) return [];
-      if (path === "/libraries/1") return { id: 1, name: "Books" };
+      if (path === "/user/libraries") return server.libraries ?? [LIBRARY];
+      if (path.endsWith("/languages")) return [];
+      if (path === "/libraries/1") return LIBRARY;
       if (path === "/jobs") {
         return server.job
           ? {
@@ -533,6 +538,15 @@ describe("Library page Scan for new metadata action", () => {
       },
       null,
     );
+  });
+
+  it("is not offered for a library the server doesn't have", async () => {
+    renderLibraryPage({ books: [], job: null, libraries: [] });
+    await flush();
+
+    expect(
+      screen.queryByRole("button", { name: "Library actions" }),
+    ).not.toBeInTheDocument();
   });
 
   it("is offered only to a role that can start a resync", async () => {

@@ -168,6 +168,15 @@ func (svc *Service) listJobsWithTotal(ctx context.Context, opts ListJobsOptions)
 	return jobs, int(total), nil
 }
 
+// LibraryExists reports whether a library with the given ID exists.
+func (svc *Service) LibraryExists(ctx context.Context, libraryID int) (bool, error) {
+	exists, err := svc.db.NewSelect().
+		Model((*models.Library)(nil)).
+		Where("id = ?", libraryID).
+		Exists(ctx)
+	return exists, errors.WithStack(err)
+}
+
 // HasActiveJob checks if there's a pending or in-progress job of the given type.
 // If libraryID is nil, checks for any active scan.
 // If libraryID is set, checks for active scan with that library_id OR library_id IS NULL (global).
