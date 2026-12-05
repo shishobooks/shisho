@@ -266,7 +266,7 @@ var title = shisho.xml.querySelector(root, "dc|title", {
 var value = title ? title.text.trim() : "";
 ```
 
-`text` is direct character data for that element. Walk `children` when descendant text also matters.
+`parse` returns the document's root element, skipping the XML declaration, doctype, comments, and processing instructions. It throws when the content has no element or isn't well-formed XML. `text` is direct character data for that element, including whitespace and CDATA. Walk `children` when descendant text also matters.
 
 ## HTML
 

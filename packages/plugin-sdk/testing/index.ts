@@ -2,7 +2,6 @@ import type * as NodeCrypto from "node:crypto";
 import type { CipherGCMTypes, KeyObject } from "node:crypto";
 import type * as NodeZlib from "node:zlib";
 
-import { XMLParser } from "fast-xml-parser";
 import { parseHTML } from "linkedom";
 import { parse as parseYAML, stringify as stringifyYAML } from "yaml";
 
@@ -122,65 +121,374 @@ function createMockFetchResponse(mock: MockFetchResponse): FetchResponse {
 }
 
 // ---------------------------------------------------------------------------
-// XML implementation (pure JS, matches Go's namespace-aware tag matching)
+// XML implementation (pure JS, follows Go's encoding/xml as Shisho uses it)
 // ---------------------------------------------------------------------------
 
-function parseXML(content: string): XMLElement {
-  const parser = new XMLParser({
-    ignoreAttributes: false,
-    attributeNamePrefix: "",
-    preserveOrder: true,
-    textNodeName: "#text",
-    cdataPropName: "#cdata",
-    commentPropName: "#comment",
-  });
-  const parsed = parser.parse(content);
-  return convertXMLNode(parsed[0] ?? {});
+// Shisho parses XML with Go's encoding/xml (pkg/plugins/hostapi_xml.go). This
+// follows the same rules so a plugin sees the same tree, and the same errors,
+// in its tests as in Shisho: the declaration, doctype, comments, and
+// processing instructions are skipped; text keeps its whitespace and CDATA;
+// a namespaced attribute is keyed by its namespace URI; and the last
+// top-level element is the root.
+
+const XML_NAMESPACE = "http://www.w3.org/XML/1998/namespace";
+
+const XML_ENTITIES: Record<string, string> = {
+  amp: "&",
+  apos: "'",
+  gt: ">",
+  lt: "<",
+  quot: '"',
+};
+
+interface OpenXMLElement {
+  element: XMLElement;
+  prefix: string;
+  local: string;
+  namespaces: Record<string, string>;
 }
 
-function convertXMLNode(
-  node: Record<string, unknown>,
-  inheritedNamespaces?: Record<string, string>,
-): XMLElement {
-  // Inherit parent namespace map and add any new declarations from this element
-  const namespaces = { ...(inheritedNamespaces ?? {}) };
+function splitXMLName(name: string): { prefix: string; local: string } {
+  const i = name.indexOf(":");
+  if (i < 1 || i > name.length - 2) return { prefix: "", local: name };
+  return { prefix: name.slice(0, i), local: name.slice(i + 1) };
+}
 
-  const attrs: Record<string, unknown> =
-    (node[":@"] as Record<string, unknown>) ?? {};
-  const attributes: Record<string, string> = {};
-  for (const [k, v] of Object.entries(attrs)) {
-    if (k.startsWith("xmlns:")) {
-      namespaces[k.slice(6)] = String(v);
-    } else if (k === "xmlns") {
-      namespaces[""] = String(v);
-    }
-    attributes[k] = String(v);
-  }
+function isXMLNameChar(c: string): boolean {
+  return /[A-Za-z0-9_:.-]/.test(c) || c.charCodeAt(0) >= 0x80;
+}
 
-  const keys = Object.keys(node).filter(
-    (k) => k !== ":@" && k !== "#text" && k !== "#cdata" && k !== "#comment",
+function isXMLChar(code: number): boolean {
+  return (
+    code === 0x09 ||
+    code === 0x0a ||
+    code === 0x0d ||
+    (code >= 0x20 && code <= 0xd7ff) ||
+    (code >= 0xe000 && code <= 0xfffd) ||
+    (code >= 0x10000 && code <= 0x10ffff)
   );
-  const tagWithNs = keys[0] ?? "";
-  const colonIdx = tagWithNs.indexOf(":");
-  const tag = colonIdx >= 0 ? tagWithNs.slice(colonIdx + 1) : tagWithNs;
-  const nsPrefix = colonIdx >= 0 ? tagWithNs.slice(0, colonIdx) : "";
-  const namespace = namespaces[nsPrefix] ?? "";
+}
 
-  const childNodes = (node[tagWithNs] as unknown[]) ?? [];
-  let text = "";
-  const children: XMLElement[] = [];
-  for (const child of childNodes) {
-    if (typeof child === "object" && child !== null) {
-      const c = child as Record<string, unknown>;
-      if ("#text" in c) {
-        text += String(c["#text"]);
-      } else {
-        children.push(convertXMLNode(c, namespaces));
+function parseXML(content: string): XMLElement {
+  const src = content;
+  let pos = 0;
+  let namespaces: Record<string, string> = {};
+  const open: OpenXMLElement[] = [];
+  let root: XMLElement | null = null;
+
+  const syntaxError = (message: string): Error => {
+    const line = src.slice(0, pos).split("\n").length;
+    return new Error(
+      `XML parse error: XML syntax error on line ${line}: ${message}`,
+    );
+  };
+
+  const readName = (): string => {
+    const start = pos;
+    while (pos < src.length && isXMLNameChar(src[pos])) pos++;
+    return src.slice(start, pos);
+  };
+
+  const skipSpace = () => {
+    while (pos < src.length && /[ \t\r\n]/.test(src[pos])) pos++;
+  };
+
+  // Decodes character data or an attribute value: line endings become "\n"
+  // and entities are replaced, as encoding/xml does in strict mode.
+  const decode = (raw: string, start: number): string => {
+    let out = "";
+    for (let i = 0; i < raw.length; i++) {
+      const c = raw[i];
+      const code = raw.codePointAt(i) ?? 0;
+      if (code > 0xffff) {
+        out += String.fromCodePoint(code);
+        i++;
+        continue;
       }
+      if (!isXMLChar(code)) {
+        pos = start + i + 1;
+        throw syntaxError(
+          `illegal character code U+${code.toString(16).toUpperCase().padStart(4, "0")}`,
+        );
+      }
+      if (c === "\r") {
+        out += "\n";
+        if (raw[i + 1] === "\n") i++;
+        continue;
+      }
+      if (c !== "&") {
+        out += c;
+        continue;
+      }
+      const match = /^&(#x[0-9a-fA-F]+|#[0-9]+|[^\s&;<]*)(;?)/.exec(
+        raw.slice(i),
+      );
+      const name = match?.[1] ?? "";
+      const semicolon = match?.[2] ?? "";
+      let value: string | undefined;
+      if (semicolon) {
+        if (name.startsWith("#x")) {
+          const point = parseInt(name.slice(2), 16);
+          if (isXMLChar(point)) value = String.fromCodePoint(point);
+        } else if (name.startsWith("#")) {
+          const point = parseInt(name.slice(1), 10);
+          if (isXMLChar(point)) value = String.fromCodePoint(point);
+        } else if (Object.prototype.hasOwnProperty.call(XML_ENTITIES, name)) {
+          value = XML_ENTITIES[name];
+        }
+      }
+      if (value === undefined) {
+        pos = start + i + 1 + name.length + semicolon.length;
+        throw syntaxError(`invalid character entity &${name}${semicolon}`);
+      }
+      out += value;
+      i += name.length + semicolon.length;
+    }
+    return out;
+  };
+
+  const appendText = (text: string) => {
+    if (open.length > 0) open[open.length - 1].element.text += text;
+  };
+
+  const resolve = (
+    prefix: string,
+    local: string,
+    isElement: boolean,
+  ): string => {
+    if (prefix === "xmlns") return prefix;
+    if (prefix === "" && !isElement) return "";
+    if (prefix === "xml") return XML_NAMESPACE;
+    if (prefix === "" && local === "xmlns") return "";
+    if (Object.prototype.hasOwnProperty.call(namespaces, prefix)) {
+      return namespaces[prefix];
+    }
+    return prefix;
+  };
+
+  const readStartTag = () => {
+    pos++; // "<"
+    const rawName = readName();
+    if (rawName === "") throw syntaxError("expected element name after <");
+    const rawAttributes: [string, string][] = [];
+    let selfClosing = false;
+    for (;;) {
+      skipSpace();
+      if (pos >= src.length) throw syntaxError("unexpected EOF");
+      if (src[pos] === "/") {
+        pos++;
+        if (src[pos] !== ">") {
+          pos++;
+          throw syntaxError("expected /> in element");
+        }
+        pos++;
+        selfClosing = true;
+        break;
+      }
+      if (src[pos] === ">") {
+        pos++;
+        break;
+      }
+      const attrName = readName();
+      if (attrName === "") {
+        pos++;
+        throw syntaxError("expected attribute name in element");
+      }
+      skipSpace();
+      if (src[pos] !== "=") {
+        pos++;
+        throw syntaxError("attribute name without = in element");
+      }
+      pos++;
+      skipSpace();
+      const quote = src[pos];
+      if (quote !== '"' && quote !== "'") {
+        pos++;
+        throw syntaxError("unquoted or missing attribute value in element");
+      }
+      const valueStart = pos + 1;
+      const valueEnd = src.indexOf(quote, valueStart);
+      if (valueEnd < 0) {
+        pos = src.length;
+        throw syntaxError("unexpected EOF");
+      }
+      pos = valueEnd + 1;
+      rawAttributes.push([
+        attrName,
+        decode(src.slice(valueStart, valueEnd), valueStart),
+      ]);
+    }
+
+    const parentNamespaces = namespaces;
+    namespaces = { ...namespaces };
+    for (const [attrName, value] of rawAttributes) {
+      const { prefix, local } = splitXMLName(attrName);
+      if (prefix === "xmlns") namespaces[local] = value;
+      if (prefix === "" && local === "xmlns") namespaces[""] = value;
+    }
+
+    const { prefix, local } = splitXMLName(rawName);
+    const attributes: Record<string, string> = {};
+    for (const [attrName, value] of rawAttributes) {
+      const attr = splitXMLName(attrName);
+      const space = resolve(attr.prefix, attr.local, false);
+      attributes[space ? `${space}:${attr.local}` : attr.local] = value;
+    }
+    const element: XMLElement = {
+      tag: local,
+      namespace: resolve(prefix, local, true),
+      text: "",
+      attributes,
+      children: [],
+    };
+
+    if (open.length > 0) {
+      open[open.length - 1].element.children.push(element);
+    } else {
+      root = element;
+    }
+    if (selfClosing) {
+      namespaces = parentNamespaces;
+    } else {
+      open.push({ element, prefix, local, namespaces: parentNamespaces });
+    }
+  };
+
+  const readEndTag = () => {
+    pos += 2; // "</"
+    const rawName = readName();
+    skipSpace();
+    if (src[pos] !== ">") {
+      pos++;
+      throw syntaxError(`invalid characters between </${rawName} and >`);
+    }
+    pos++;
+    const { prefix, local } = splitXMLName(rawName);
+    const top = open.pop();
+    if (!top) throw syntaxError(`unexpected end element </${rawName}>`);
+    if (top.local !== local) {
+      throw syntaxError(`element <${top.local}> closed by </${local}>`);
+    }
+    if (top.prefix !== prefix) {
+      throw syntaxError(
+        `element <${top.local}> in space ${top.prefix} closed by </${local}> in space ${prefix}`,
+      );
+    }
+    namespaces = top.namespaces;
+  };
+
+  const readProcessingInstruction = () => {
+    const end = src.indexOf("?>", pos + 2);
+    if (end < 0) {
+      pos = src.length;
+      throw syntaxError("unexpected EOF");
+    }
+    pos += 2;
+    const target = readName();
+    const body = src.slice(pos, end);
+    pos = end + 2;
+    if (target !== "xml") return;
+    const pseudo = (key: string) =>
+      new RegExp(`${key}\\s*=\\s*(['"])(.*?)\\1`).exec(body)?.[2] ?? "";
+    const version = pseudo("version");
+    if (version !== "" && version !== "1.0") {
+      throw new Error(
+        `XML parse error: xml: unsupported version "${version}"; only version 1.0 is supported`,
+      );
+    }
+    const encoding = pseudo("encoding");
+    if (encoding !== "" && encoding.toLowerCase() !== "utf-8") {
+      throw new Error(
+        `XML parse error: xml: encoding "${encoding}" declared but Decoder.CharsetReader is nil`,
+      );
+    }
+  };
+
+  const readComment = () => {
+    const end = src.indexOf("--", pos + 4);
+    if (end < 0) {
+      pos = src.length;
+      throw syntaxError("unexpected EOF");
+    }
+    if (src[end + 2] !== ">") {
+      pos = end + 3;
+      throw syntaxError('invalid sequence "--" not allowed in comments');
+    }
+    pos = end + 3;
+  };
+
+  const readCDATA = () => {
+    const start = pos + "<![CDATA[".length;
+    const end = src.indexOf("]]>", start);
+    if (end < 0) {
+      pos = src.length;
+      throw syntaxError("unexpected EOF");
+    }
+    pos = end + 3;
+    appendText(src.slice(start, end).replace(/\r\n?/g, "\n"));
+  };
+
+  // A doctype or other "<!" directive, skipped with its quoted strings,
+  // nested brackets, and comments.
+  const readDirective = () => {
+    pos += 2;
+    let depth = 0;
+    let quote = "";
+    while (pos < src.length) {
+      const c = src[pos];
+      if (quote) {
+        if (c === quote) quote = "";
+      } else if (c === '"' || c === "'") {
+        quote = c;
+      } else if (src.startsWith("<!--", pos)) {
+        const end = src.indexOf("-->", pos + 4);
+        if (end < 0) break;
+        pos = end + 2;
+      } else if (c === "<") {
+        depth++;
+      } else if (c === ">") {
+        if (depth === 0) {
+          pos++;
+          return;
+        }
+        depth--;
+      }
+      pos++;
+    }
+    pos = src.length;
+    throw syntaxError("unexpected EOF");
+  };
+
+  while (pos < src.length) {
+    if (src[pos] !== "<") {
+      const start = pos;
+      const next = src.indexOf("<", pos);
+      pos = next < 0 ? src.length : next;
+      const raw = src.slice(start, pos);
+      const unescaped = raw.indexOf("]]>");
+      if (unescaped >= 0) {
+        pos = start + unescaped + 3;
+        throw syntaxError("unescaped ]]> not in CDATA section");
+      }
+      appendText(decode(raw, start));
+    } else if (src.startsWith("<?", pos)) {
+      readProcessingInstruction();
+    } else if (src.startsWith("<!--", pos)) {
+      readComment();
+    } else if (src.startsWith("<![CDATA[", pos)) {
+      readCDATA();
+    } else if (src.startsWith("<!", pos)) {
+      readDirective();
+    } else if (src.startsWith("</", pos)) {
+      readEndTag();
+    } else {
+      readStartTag();
     }
   }
 
-  return { tag, namespace, text, attributes, children };
+  if (open.length > 0) throw syntaxError("unexpected EOF");
+  if (!root) throw new Error("no root element found");
+  return root;
 }
 
 function xmlQuerySelector(
@@ -249,7 +557,13 @@ function matchesXMLSelector(
 function createXMLImpl(): ShishoXML {
   return {
     parse(content: string): XMLElement {
-      return parseXML(content);
+      try {
+        return parseXML(String(content));
+      } catch (err) {
+        throw new Error(
+          `shisho.xml.parse: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
     },
     querySelector(
       doc: XMLElement,
@@ -1403,7 +1717,7 @@ function createCompressImpl(): ShishoCompress {
  * Create a mock `shisho` host API object for testing plugins.
  *
  * Provides mock implementations of log, config, http, url, and fs.
- * Provides real implementations of xml, html, and yaml (backed by fast-xml-parser, linkedom, and the `yaml` package), and of encoding.
+ * Provides real implementations of xml, html, and yaml (the XML parser following Shisho's, linkedom, and the `yaml` package), and of encoding.
  * Provides real implementations of crypto and compress, backed by Node's
  * `node:crypto` and `node:zlib`, except crypto.decodePKCS12, which throws.
  * Stubs archive, ffmpeg, and shell, which throw when called.
