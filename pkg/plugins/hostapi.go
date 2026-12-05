@@ -248,7 +248,7 @@ func injectConfigNamespace(vm *goja.Runtime, shishoObj *goja.Object, scope, plug
 		ctx := context.Background()
 		val, err := configGetter.GetConfigRaw(ctx, scope, pluginID, key)
 		if err != nil {
-			throwError(vm, fmt.Sprintf("shisho.config.get failed: %v", err))
+			throwf(vm, "shisho.config.get", "%v", err)
 		}
 		if val == nil {
 			return goja.Undefined()
@@ -260,7 +260,7 @@ func injectConfigNamespace(vm *goja.Runtime, shishoObj *goja.Object, scope, plug
 		ctx := context.Background()
 		all, err := configGetter.GetAllConfigRaw(ctx, scope, pluginID)
 		if err != nil {
-			throwError(vm, fmt.Sprintf("shisho.config.getAll failed: %v", err))
+			throwf(vm, "shisho.config.getAll", "%v", err)
 		}
 		result := vm.NewObject()
 		for k, v := range all {
@@ -282,16 +282,14 @@ func throwf(vm *goja.Runtime, api, format string, args ...any) {
 
 // throwError throws an Error whose message is msg into plugin code, so a
 // plugin can test instanceof Error and read e.message as it would for any
-// JavaScript error.
+// JavaScript error. NewGoError builds on the runtime's own Error, not the
+// global a plugin can replace; the name and the Go error it attaches are
+// reset so the plugin sees a plain Error.
 func throwError(vm *goja.Runtime, msg string) {
-	if ctor, ok := goja.AssertConstructor(vm.Get("Error")); ok {
-		if obj, err := ctor(nil, vm.ToValue(msg)); err == nil {
-			panic(obj)
-		}
-	}
-	// A plugin replaced the global Error with something that isn't a
-	// constructor; the message still reaches it.
-	panic(vm.ToValue(msg))
+	e := vm.NewGoError(errors.New(msg))
+	_ = e.Set("name", "Error")
+	_ = e.Delete("value")
+	panic(e)
 }
 
 // bytesArg returns argument i, which must be an ArrayBuffer, as its bytes. The

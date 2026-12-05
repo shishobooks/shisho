@@ -77,12 +77,27 @@ func isLoopbackHost(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
+// redactURLError returns err with the URL of the *url.Error it wraps, such
+// as a redirect target the client refused, redacted, since callers log and
+// return the error's message.
+func redactURLError(err error) error {
+	var uerr *url.Error
+	if errors.As(err, &uerr) {
+		uerr.URL = redactURL(uerr.URL)
+	}
+	return err
+}
+
 // redactURL returns rawURL without credentials, query, or fragment, any of
 // which can carry a token, for logging.
 func redactURL(rawURL string) string {
 	u, err := url.Parse(rawURL)
 	if err != nil {
 		return "(unparseable URL)"
+	}
+	if u.Opaque != "" {
+		// Such as https:token@host, which keeps everything in Opaque.
+		return u.Scheme + ":(redacted)"
 	}
 	u.User = nil
 	u.RawQuery = ""
@@ -374,7 +389,7 @@ func (inst *Installer) downloadToTemp(ctx context.Context, rawURL string) (strin
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", errors.WithStack(fmt.Errorf("%w: %w", ErrDownloadFailed, err))
+		return "", errors.WithStack(fmt.Errorf("%w: %w", ErrDownloadFailed, redactURLError(err)))
 	}
 	defer resp.Body.Close()
 
@@ -527,7 +542,7 @@ func (inst *Installer) DownloadPluginImage(ctx context.Context, dir, indexURL, i
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return errors.Wrap(err, "failed to download plugin image")
+		return errors.Wrap(redactURLError(err), "failed to download plugin image")
 	}
 	defer resp.Body.Close()
 

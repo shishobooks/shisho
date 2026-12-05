@@ -135,7 +135,7 @@ func injectHTTPNamespace(vm *goja.Runtime, shishoObj *goja.Object, rt *Runtime) 
 		responseObj.Set("json", func(_ goja.FunctionCall) goja.Value { //nolint:errcheck
 			var result interface{}
 			if err := json.Unmarshal(bodyBytes, &result); err != nil {
-				throwError(vm, fmt.Sprintf("response.json(): failed to parse JSON: %v", err))
+				throwError(vm, fmt.Sprintf("shisho.http.fetch: response.json(): failed to parse JSON: %v", err))
 			}
 			return vm.ToValue(result)
 		})

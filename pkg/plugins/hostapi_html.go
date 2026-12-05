@@ -48,7 +48,7 @@ func injectHTMLNamespace(vm *goja.Runtime, shishoObj *goja.Object) error {
 			throwError(vm, "shisho.html.querySelector: doc and selector arguments are required")
 		}
 
-		node := extractHTMLNode(vm, call.Argument(0))
+		node := extractHTMLNode(vm, call.Argument(0), "shisho.html.querySelector")
 		selectorStr := call.Argument(1).String()
 
 		sel, err := cascadia.Parse(selectorStr)
@@ -70,7 +70,7 @@ func injectHTMLNamespace(vm *goja.Runtime, shishoObj *goja.Object) error {
 			throwError(vm, "shisho.html.querySelectorAll: doc and selector arguments are required")
 		}
 
-		node := extractHTMLNode(vm, call.Argument(0))
+		node := extractHTMLNode(vm, call.Argument(0), "shisho.html.querySelectorAll")
 		selectorStr := call.Argument(1).String()
 
 		sel, err := cascadia.Parse(selectorStr)
@@ -90,22 +90,23 @@ func injectHTMLNamespace(vm *goja.Runtime, shishoObj *goja.Object) error {
 	return nil
 }
 
-// extractHTMLNode retrieves the stored *html.Node from a goja object.
-// Panics with a descriptive error if the object doesn't contain a valid node.
-func extractHTMLNode(vm *goja.Runtime, val goja.Value) *html.Node {
+// extractHTMLNode retrieves the stored *html.Node from a goja object, and
+// throws an error naming api if the object doesn't hold one.
+func extractHTMLNode(vm *goja.Runtime, val goja.Value, api string) *html.Node {
+	const invalid = ": invalid document; use shisho.html.parse() first"
 	if val == nil || goja.IsUndefined(val) || goja.IsNull(val) {
-		throwError(vm, "shisho.html: invalid document; use shisho.html.parse() first")
+		throwError(vm, api+invalid)
 	}
 
 	obj := val.ToObject(vm)
 	nodeVal := obj.Get("__node")
 	if nodeVal == nil || goja.IsUndefined(nodeVal) {
-		throwError(vm, "shisho.html: invalid document; use shisho.html.parse() first")
+		throwError(vm, api+invalid)
 	}
 
 	node, ok := nodeVal.Export().(*html.Node)
 	if !ok {
-		throwError(vm, "shisho.html: invalid document; use shisho.html.parse() first")
+		throwError(vm, api+invalid)
 	}
 	return node
 }

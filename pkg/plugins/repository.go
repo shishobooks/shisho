@@ -85,6 +85,9 @@ func validateRepositoryDownloadURL(indexURL, downloadURL string) error {
 	if err != nil || download.Scheme != "https" || download.Hostname() == "" {
 		return errors.WithStack(fmt.Errorf("%w: the download URL is not an https:// URL", ErrInvalidDownloadURL))
 	}
+	if download.User != nil {
+		return errors.WithStack(fmt.Errorf("%w: the download URL must not include a username or password", ErrInvalidDownloadURL))
+	}
 	indexHost, indexOK := repositoryHost(index)
 	downloadHost, downloadOK := repositoryHost(download)
 	if !indexOK || !downloadOK {
@@ -250,7 +253,7 @@ func FetchRepository(rawURL string) (*RepositoryManifest, error) {
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to fetch repository manifest")
+		return nil, errors.Wrap(redactURLError(err), "failed to fetch repository manifest")
 	}
 	defer resp.Body.Close()
 

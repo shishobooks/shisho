@@ -725,7 +725,7 @@ describe("createMockShisho crypto certificates and PKCS#12", () => {
       Buffer.concat([Buffer.from(certificate), Buffer.from([0])]),
     );
     expect(() => shisho.crypto.publicKeyFromCertificate(trailing)).toThrow(
-      "shisho.crypto.publicKeyFromCertificate: not a DER X.509 certificate",
+      "shisho.crypto.publicKeyFromCertificate: not a DER X.509 certificate (x509: trailing data)",
     );
   });
 
@@ -874,6 +874,16 @@ describe("createMockShisho GCM nonces", () => {
 });
 
 describe("createMockShisho decompression errors", () => {
+  it("reports the size limit before input that ends early, as Go does", () => {
+    const whole = shisho.compress.zlibCompress(repeat(7, 200));
+    const truncated = whole.slice(0, whole.byteLength - 1);
+    expect(() =>
+      shisho.compress.zlibDecompress(truncated, { maxOutputSize: 100 }),
+    ).toThrow(
+      "shisho.compress.zlibDecompress: output is larger than maxOutputSize (100 bytes)",
+    );
+  });
+
   it.each([
     ["empty raw deflate", () => shisho.compress.inflateRaw(new ArrayBuffer(0))],
     [
@@ -888,6 +898,18 @@ describe("createMockShisho decompression errors", () => {
   });
 });
 
+describe("createMockShisho http response errors", () => {
+  it("prefixes a JSON parse failure as Shisho does", () => {
+    const mock = createMockShisho({
+      fetch: { "https://example.com/": { status: 200, body: "not json" } },
+    });
+    const response = mock.http.fetch("https://example.com/");
+    expect(() => response.json()).toThrow(
+      "shisho.http.fetch: response.json(): failed to parse JSON: ",
+    );
+  });
+});
+
 describe("createMockShisho thrown values", () => {
   // Shisho throws a host API's error as an Error whose message starts with
   // the API's name.
@@ -897,6 +919,8 @@ describe("createMockShisho thrown values", () => {
     ["encoding", () => shisho.encoding.hexDecode("zz")],
     ["yaml", () => shisho.yaml.parse("a: [")],
     ["sleep", () => shisho.sleep(-1)],
+    ["url.parse", () => shisho.url.parse("not a url")],
+    ["url.decodeURIComponent", () => shisho.url.decodeURIComponent("%E0%A4%A")],
   ])("throws %s errors as Errors, as Shisho does", (_name, run) => {
     let thrown: unknown;
     try {

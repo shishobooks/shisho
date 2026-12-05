@@ -316,11 +316,12 @@ func TestRepository_ZipRedirectToAnotherHostInstalls(t *testing.T) {
 
 	plain := httptest.NewServer(http.HandlerFunc(storage.serve))
 	t.Cleanup(plain.Close)
-	f.redirect["/releases/forged.zip"] = plain.URL + "/blob"
+	f.redirect["/releases/forged.zip"] = plain.URL + "/blob?token=sekrit"
 	e2 := newLifecycleEnv(t)
 	require.NoError(t, addRepositoryVia(e2, f.URL+"/repository.json"))
 	err := installFromRepository(e2)
 	require.Error(t, err)
+	assert.NotContains(t, err.Error(), "sekrit", "the error, which is logged, names the redirect without its query")
 	assert.NoDirExists(t, filepath.Join(e2.pluginDir, "test", "forged"))
 
 	// A redirect may not add credentials, which the client would send.
@@ -330,6 +331,7 @@ func TestRepository_ZipRedirectToAnotherHostInstalls(t *testing.T) {
 	err = installFromRepository(e3)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "username or password")
+	assert.NotContains(t, err.Error(), "user:", "the error, which is logged, names the redirect without its credentials")
 	assert.NoDirExists(t, filepath.Join(e3.pluginDir, "test", "forged"))
 }
 
@@ -418,6 +420,7 @@ func TestRepositoryHostRules(t *testing.T) {
 		{"https://raw.githubusercontent.com/o/r/main/r.json", "https://objects.githubusercontent.com/p.zip", false},
 		{"https://bücher.example/r.json", "https://xn--bcher-kva.example/p.zip", true},
 		{"https://i.example.com/r.json", "https://İ.example.com/p.zip", false},
+		{"https://forge.example.lan/r.json", "https://user:pass@forge.example.lan/p.zip", false},
 	}
 	for _, tt := range tests {
 		err := validateRepositoryDownloadURL(tt.index, tt.zip)

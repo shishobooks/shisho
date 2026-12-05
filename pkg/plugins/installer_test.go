@@ -251,4 +251,5 @@ func TestRedactURL(t *testing.T) {
 	assert.Equal(t, "https://forge.example.com/p.zip", redactURL("https://user:pass@forge.example.com/p.zip?token=secret#frag"))
 	assert.Equal(t, "https://forge.example.com/p.zip", redactURL("https://forge.example.com/p.zip"))
 	assert.Equal(t, "(unparseable URL)", redactURL("http://[::1"))
+	assert.Equal(t, "https:(redacted)", redactURL("https:token@forge.example.com/p.zip"))
 }

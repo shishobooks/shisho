@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/dop251/goja"
+	"github.com/pkg/errors"
 	"gopkg.in/yaml.v3"
 )
 
@@ -39,9 +40,7 @@ func injectYAMLNamespace(vm *goja.Runtime, shishoObj *goja.Object) error {
 		if len(call.Arguments) < 1 {
 			throwError(vm, "shisho.yaml.stringify: value argument is required")
 		}
-		val := call.Argument(0).Export()
-
-		out, err := yaml.Marshal(val)
+		out, err := marshalYAML(call.Argument(0).Export())
 		if err != nil {
 			throwError(vm, "shisho.yaml.stringify: "+err.Error())
 		}
@@ -49,6 +48,17 @@ func injectYAMLNamespace(vm *goja.Runtime, shishoObj *goja.Object) error {
 	})
 
 	return nil
+}
+
+// marshalYAML marshals val, turning the panic yaml.Marshal raises for a
+// value it can't represent, such as a function, into an error.
+func marshalYAML(val any) (out []byte, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = errors.Errorf("%v", r)
+		}
+	}()
+	return yaml.Marshal(val)
 }
 
 // normalizeYAMLValue recursively converts yaml.v3's map[interface{}]interface{}

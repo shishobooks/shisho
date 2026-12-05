@@ -92,10 +92,7 @@ function statusText(status: number): string {
   return texts[status] || "Unknown";
 }
 
-function createMockFetchResponse(
-  url: string,
-  mock: MockFetchResponse,
-): FetchResponse {
+function createMockFetchResponse(mock: MockFetchResponse): FetchResponse {
   const status = mock.status ?? 200;
   const body = mock.body ?? "";
   const headers = mock.headers ?? {};
@@ -111,9 +108,9 @@ function createMockFetchResponse(
     json(): unknown {
       try {
         return JSON.parse(body);
-      } catch {
+      } catch (err) {
         throw new Error(
-          `Failed to parse response body as JSON for ${url}: ${body.slice(0, 100)}`,
+          `shisho.http.fetch: response.json(): failed to parse JSON: ${err instanceof Error ? err.message : String(err)}`,
         );
       }
     },
@@ -820,15 +817,20 @@ function createRC4Impl(): ShishoCryptoRC4 {
  * the value; Go refuses them for every encoding but PKCS#8.
  */
 function isSingleDER(der: Uint8Array): boolean {
+  return derLength(der) === der.length;
+}
+
+/** The length of the DER value der starts with, or -1 if it can't tell. */
+function derLength(der: Uint8Array): number {
   if (der.length < 2) {
-    return false;
+    return -1;
   }
   let length = der[1];
   let header = 2;
   if (length & 0x80) {
     const count = length & 0x7f;
     if (count === 0 || count > 4 || der.length < 2 + count) {
-      return false;
+      return -1;
     }
     length = 0;
     for (let i = 0; i < count; i++) {
@@ -836,7 +838,7 @@ function isSingleDER(der: Uint8Array): boolean {
     }
     header += count;
   }
-  return header + length === der.length;
+  return header + length;
 }
 
 function parseRSAPrivateKey(der: Uint8Array): KeyObject | undefined {
@@ -1265,8 +1267,12 @@ function createCryptoImpl(): ShishoCrypto {
       try {
         // Node also reads PEM and ignores trailing bytes; the server takes
         // only DER, which is one SEQUENCE.
-        if (der[0] !== 0x30 || !isSingleDER(der)) {
+        if (der[0] !== 0x30) {
           throw new Error("not DER");
+        }
+        const length = derLength(der);
+        if (length >= 0 && length < der.length) {
+          throw new Error("x509: trailing data");
         }
         const cert = new (nodeCrypto().X509Certificate)(Buffer.from(der));
         return bufferOf(cert.publicKey.export({ type: "spki", format: "der" }));
@@ -1308,7 +1314,11 @@ function createCompressImpl(): ShishoCompress {
   const decompress =
     (
       api: string,
-      run: (data: Uint8Array, maxOutputLength: number) => Uint8Array,
+      run: (
+        data: Uint8Array,
+        maxOutputLength: number,
+        finishFlush?: number,
+      ) => Uint8Array,
     ) =>
     (data: ArrayBuffer, options?: DecompressOptions): ArrayBuffer => {
       const bytes = bytesOf(api, data);
@@ -1334,9 +1344,24 @@ function createCompressImpl(): ShishoCompress {
         if (code === "ERR_BUFFER_TOO_LARGE") {
           return fail(api, tooLarge);
         }
-        // Input that ends early; this is Go's wording. Other errors keep
-        // zlib's, which differs from Go's.
+        // Input that ends early. Go reads up to the limit before it sees
+        // the end, so a truncated stream whose output already passes the
+        // limit is too large there; otherwise this is Go's wording. Other
+        // errors keep zlib's, which differs from Go's.
         if (code === "Z_BUF_ERROR") {
+          let partial: Uint8Array | undefined;
+          try {
+            partial = run(bytes, limit + 1, nodeZlib().constants.Z_SYNC_FLUSH);
+          } catch (retryErr) {
+            if (
+              (retryErr as { code?: string }).code === "ERR_BUFFER_TOO_LARGE"
+            ) {
+              return fail(api, tooLarge);
+            }
+          }
+          if (partial && partial.length > limit) {
+            return fail(api, tooLarge);
+          }
           return fail(api, "unexpected EOF");
         }
         return fail(api, err instanceof Error ? err.message : String(err));
@@ -1353,11 +1378,19 @@ function createCompressImpl(): ShishoCompress {
     zlibCompress: compress("shisho.compress.zlibCompress", (data, level) =>
       nodeZlib().deflateSync(data, { level }),
     ),
-    inflateRaw: decompress("shisho.compress.inflateRaw", (data, max) =>
-      nodeZlib().inflateRawSync(data, { maxOutputLength: max }),
+    inflateRaw: decompress("shisho.compress.inflateRaw", (data, max, flush) =>
+      nodeZlib().inflateRawSync(data, {
+        maxOutputLength: max,
+        finishFlush: flush,
+      }),
     ),
-    zlibDecompress: decompress("shisho.compress.zlibDecompress", (data, max) =>
-      nodeZlib().inflateSync(data, { maxOutputLength: max }),
+    zlibDecompress: decompress(
+      "shisho.compress.zlibDecompress",
+      (data, max, flush) =>
+        nodeZlib().inflateSync(data, {
+          maxOutputLength: max,
+          finishFlush: flush,
+        }),
     ),
   };
 }
@@ -1427,7 +1460,7 @@ export function createMockShisho(
           `Mock fetch: no route defined for URL "${url}".\n\nDefined routes:\n${routeList}`,
         );
       }
-      return createMockFetchResponse(url, mock);
+      return createMockFetchResponse(mock);
     },
   };
 
@@ -1438,7 +1471,14 @@ export function createMockShisho(
     },
 
     decodeURIComponent(str: string): string {
-      return decodeURIComponent(str);
+      try {
+        return decodeURIComponent(str);
+      } catch (err) {
+        return fail(
+          "shisho.url.decodeURIComponent",
+          err instanceof Error ? err.message : String(err),
+        );
+      }
     },
 
     searchParams(params: Record<string, unknown>): string {
@@ -1467,7 +1507,15 @@ export function createMockShisho(
     },
 
     parse(urlStr: string): ParsedURL {
-      const parsed = new URL(urlStr);
+      let parsed: URL;
+      try {
+        parsed = new URL(urlStr);
+      } catch (err) {
+        return fail(
+          "shisho.url.parse",
+          err instanceof Error ? err.message : String(err),
+        );
+      }
 
       // Build query map: single values as string, repeated keys as array
       const query: Record<string, string | string[]> = {};
