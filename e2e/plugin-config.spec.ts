@@ -71,5 +71,11 @@ test.describe("Plugin config save", () => {
     // value proves both that the write landed AND that secret masking is
     // applied on read.
     expect(body.values.apiKey).toBe("***");
+
+    // The page never shows the mask as a value: the saved secret loads
+    // empty with a note, so typing cannot append to the mask.
+    await page.reload();
+    await expect(page.getByLabel("API Key", { exact: true })).toHaveValue("");
+    await expect(page.getByText(/a value is saved and hidden/i)).toBeVisible();
   });
 });

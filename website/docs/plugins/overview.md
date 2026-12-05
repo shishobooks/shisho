@@ -41,7 +41,7 @@ The status controls whether the plugin is loaded at all. Hook modes, described b
 
 Select an installed plugin to open its detail page. The page can show:
 
-- **Configuration** fields declared by the plugin, including masked secret fields
+- **Configuration** fields declared by the plugin, including secret fields, whose saved values stay hidden
 - **Metadata Fields** for an enricher, which globally control which declared fields it may set
 - **Auto-identify confidence threshold**, which overrides the server default for that enricher
 

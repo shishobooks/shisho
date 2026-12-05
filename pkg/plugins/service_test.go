@@ -174,6 +174,26 @@ func TestService_GetConfig_MasksSecrets(t *testing.T) {
 	assert.Equal(t, "https://api.example.com", configRaw["endpoint"])
 }
 
+// A cleared secret is stored as an empty string. It is shown as empty, not
+// masked, so the settings page does not report a saved value that is not
+// there.
+func TestService_GetConfig_EmptySecretIsNotMasked(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	svc := NewService(db)
+	ctx := context.Background()
+
+	insertTestPlugin(t, db, "community", "test-plugin")
+	require.NoError(t, svc.SetConfig(ctx, "community", "test-plugin", "api_key", ""))
+
+	schema := ConfigSchema{"api_key": ConfigField{Type: "string", Label: "API Key", Secret: true}}
+	config, err := svc.GetConfig(ctx, "community", "test-plugin", schema, false)
+	require.NoError(t, err)
+	value, ok := config["api_key"].(string)
+	require.True(t, ok, "want a string, got %#v", config["api_key"])
+	assert.Empty(t, value)
+}
+
 func TestService_SetConfig_Upsert(t *testing.T) {
 	t.Parallel()
 	db := testdb.New(t)

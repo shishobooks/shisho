@@ -72,8 +72,9 @@ func (s *Service) UninstallPlugin(ctx context.Context, scope, id string) error {
 }
 
 // GetConfig returns the configuration values for a plugin. If raw is false,
-// secret values are masked with "***". The schema is used to determine which
-// fields are secrets.
+// secret values are masked with ConfigSecretMask. The schema is used to determine which
+// fields are secrets. An empty secret is returned as is, so the mask always
+// means a value is saved.
 func (s *Service) GetConfig(ctx context.Context, scope, pluginID string, schema ConfigSchema, raw bool) (map[string]interface{}, error) {
 	var configs []*models.PluginConfig
 	err := s.db.NewSelect().Model(&configs).
@@ -91,8 +92,8 @@ func (s *Service) GetConfig(ctx context.Context, scope, pluginID string, schema 
 			continue
 		}
 		if !raw {
-			if field, ok := schema[cfg.Key]; ok && field.Secret {
-				result[cfg.Key] = "***"
+			if field, ok := schema[cfg.Key]; ok && field.Secret && *cfg.Value != "" {
+				result[cfg.Key] = ConfigSecretMask
 				continue
 			}
 		}

@@ -117,6 +117,7 @@ export {
   type Capabilities as PluginCapabilities,
   type ConfigField,
   type ConfigFieldType,
+  ConfigSecretMask,
   type ConfigSchema,
   type EnrichSearchResult as PluginSearchResult,
   type InstallPluginPayload,

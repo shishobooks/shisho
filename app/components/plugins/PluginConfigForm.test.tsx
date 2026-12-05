@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -186,6 +187,133 @@ describe("PluginConfigForm", () => {
   it("shows no read-only note when canWrite is true", () => {
     render(wrap(<PluginConfigForm canWrite={true} id="test" scope="shisho" />));
     expect(screen.queryByRole("note")).not.toBeInTheDocument();
+  });
+
+  describe("secret fields", () => {
+    const secretConfig = (values: Record<string, unknown>) => ({
+      schema: {
+        token: {
+          type: "string",
+          label: "Token",
+          description: "",
+          required: false,
+          secret: true,
+        },
+        certificate: {
+          type: "textarea",
+          label: "Certificate",
+          description: "",
+          required: false,
+          secret: true,
+        },
+      },
+      values,
+      declaredFields: [],
+      fieldSettings: {},
+      confidence_threshold: null,
+    });
+
+    const renderSecrets = (values: Record<string, unknown>) => {
+      configData = secretConfig(values);
+      const onDirtyChange = vi.fn();
+      render(
+        wrap(
+          <PluginConfigForm
+            canWrite={true}
+            id="test"
+            onDirtyChange={onDirtyChange}
+            scope="shisho"
+          />,
+        ),
+      );
+      return { onDirtyChange };
+    };
+
+    const savedConfig = async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(mockSaveConfig).toHaveBeenCalled());
+      return (
+        mockSaveConfig.mock.calls[0][0] as { config: Record<string, string> }
+      ).config;
+    };
+
+    it("shows a saved secret as empty with a note that a value is saved", () => {
+      renderSecrets({ token: "***", certificate: "***" });
+      const certificate = screen.getByLabelText("Certificate");
+      expect(certificate).toHaveValue("");
+      expect(certificate).toHaveAccessibleDescription(
+        /a value is saved and hidden/i,
+      );
+      expect(screen.getByLabelText("Token")).toHaveValue("");
+    });
+
+    it("leaves untouched saved secrets out of the save", async () => {
+      renderSecrets({ token: "***", certificate: "***" });
+      const config = await savedConfig();
+      expect(config).not.toHaveProperty("token");
+      expect(config).not.toHaveProperty("certificate");
+    });
+
+    it("saves only the typed text when a line is added to a saved multi-line secret", async () => {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      const { onDirtyChange } = renderSecrets({
+        token: "***",
+        certificate: "***",
+      });
+      await user.type(
+        screen.getByLabelText("Certificate"),
+        "{End}{Enter}extra",
+      );
+      await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(true));
+      const config = await savedConfig();
+      expect(config.certificate).toBe("\nextra");
+      expect(config).not.toHaveProperty("token");
+    });
+
+    it("replaces a saved single-line secret with the typed value", async () => {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      renderSecrets({ token: "***" });
+      await user.type(screen.getByLabelText("Token"), "new-token");
+      const config = await savedConfig();
+      expect(config.token).toBe("new-token");
+    });
+
+    it("clears a saved secret on request", async () => {
+      const { onDirtyChange } = renderSecrets({ token: "***" });
+      fireEvent.click(
+        screen.getByRole("button", { name: "Clear saved value for Token" }),
+      );
+      await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(true));
+      expect(screen.getByLabelText("Token")).toHaveAccessibleDescription(
+        /removed when you save/i,
+      );
+
+      // Changing your mind keeps the saved value.
+      fireEvent.click(
+        screen.getByRole("button", { name: "Keep saved value for Token" }),
+      );
+      await waitFor(() =>
+        expect(onDirtyChange).toHaveBeenLastCalledWith(false),
+      );
+      fireEvent.click(
+        screen.getByRole("button", { name: "Clear saved value for Token" }),
+      );
+
+      const config = await savedConfig();
+      expect(config.token).toBe("");
+    });
+
+    it("treats an empty secret as nothing saved", async () => {
+      renderSecrets({ token: "" });
+      expect(screen.getByLabelText("Token")).not.toHaveAccessibleDescription(
+        /saved/i,
+      );
+      expect(
+        screen.queryByRole("button", { name: "Clear saved value for Token" }),
+      ).not.toBeInTheDocument();
+      const config = await savedConfig();
+      expect(config.token).toBe("");
+    });
   });
 
   describe("series fields", () => {

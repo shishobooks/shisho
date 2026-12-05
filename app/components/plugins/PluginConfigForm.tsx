@@ -24,13 +24,12 @@ import {
   type ConfigField,
 } from "@/hooks/queries/plugins";
 import { toastRequestError } from "@/libraries/api";
+import { ConfigSecretMask } from "@/types";
 import {
   fieldSettingRows,
   isFieldGroupEnabled,
   setFieldGroup,
 } from "@/utils/pluginFieldGroups";
-
-const SECRET_MASK = "***";
 
 export interface PluginConfigFormProps {
   canWrite: boolean;
@@ -57,13 +56,30 @@ export const PluginConfigForm = ({
   const [confidenceThreshold, setConfidenceThreshold] = useState<number | null>(
     null,
   );
+  // Saved secrets the admin chose to clear on the next save.
+  const [clearedSecrets, setClearedSecrets] = useState<string[]>([]);
 
   // Store initial values for change detection
   const [initialValues, setInitialValues] = useState<{
     formValues: Record<string, string>;
     fieldSettings: Record<string, boolean>;
     confidenceThreshold: number | null;
+    clearedSecrets: string[];
   } | null>(null);
+
+  // Secret fields with a saved value. The server never sends a secret back,
+  // only ConfigSecretMask, so these fields start empty: whatever the admin
+  // types replaces the saved value, and an empty field leaves it alone.
+  const savedSecrets = useMemo(() => {
+    const keys = new Set<string>();
+    if (!data) return keys;
+    for (const [key, field] of Object.entries(data.schema)) {
+      if (field.secret && data.values[key] === ConfigSecretMask) {
+        keys.add(key);
+      }
+    }
+    return keys;
+  }, [data]);
 
   const initializedRef = useRef(false);
   const lastDataUpdatedAtRef = useRef(0);
@@ -86,7 +102,9 @@ export const PluginConfigForm = ({
     const initial: Record<string, string> = {};
     for (const [key, field] of Object.entries(data.schema)) {
       const value = data.values[key];
-      if (value !== undefined && value !== null) {
+      if (field.secret && value === ConfigSecretMask) {
+        initial[key] = "";
+      } else if (value !== undefined && value !== null) {
         initial[key] = String(value);
       } else if (field.default !== undefined && field.default !== null) {
         initial[key] = String(field.default);
@@ -105,11 +123,13 @@ export const PluginConfigForm = ({
         ? Math.round(data.confidence_threshold * 100)
         : null;
     setConfidenceThreshold(threshold);
+    setClearedSecrets([]);
 
     setInitialValues({
       formValues: { ...initial },
       fieldSettings: { ...initialFieldSettings },
       confidenceThreshold: threshold,
+      clearedSecrets: [],
     });
   }, [data, dataUpdatedAt]);
 
@@ -131,12 +151,14 @@ export const PluginConfigForm = ({
           isFieldGroupEnabled(row.fields, fieldSettings) !==
           isFieldGroupEnabled(row.fields, initialValues.fieldSettings),
       ) ||
-      confidenceThreshold !== initialValues.confidenceThreshold
+      confidenceThreshold !== initialValues.confidenceThreshold ||
+      !equal(clearedSecrets, initialValues.clearedSecrets)
     );
   }, [
     formValues,
     fieldSettings,
     confidenceThreshold,
+    clearedSecrets,
     initialValues,
     fieldRows,
   ]);
@@ -153,12 +175,15 @@ export const PluginConfigForm = ({
   const handleSave = async () => {
     if (!data) return;
 
-    // Build config payload, excluding secret fields that still show the mask
+    // Build config payload. A saved secret left empty keeps its value
+    // unless the admin cleared it.
     const config: Record<string, string> = {};
-    for (const [key, field] of Object.entries(data.schema)) {
+    for (const key of Object.keys(data.schema)) {
       const value = formValues[key] ?? "";
-      if (field.secret && value === SECRET_MASK) {
-        // Don't include masked secret values
+      if (savedSecrets.has(key) && value === "") {
+        if (clearedSecrets.includes(key)) {
+          config[key] = "";
+        }
         continue;
       }
       config[key] = value;
@@ -204,15 +229,30 @@ export const PluginConfigForm = ({
         formValues: { ...formValues },
         fieldSettings: { ...fieldSettings },
         confidenceThreshold,
+        clearedSecrets,
       });
     } catch (err) {
       toastRequestError(err, "Failed to save configuration");
     }
   };
 
+  const toggleClearedSecret = (key: string, cleared: boolean) => {
+    setClearedSecrets((prev) =>
+      cleared ? [...prev, key].sort() : prev.filter((k) => k !== key),
+    );
+  };
+
   const renderField = (key: string, field: ConfigField) => {
     const value = formValues[key] ?? "";
     const fieldId = `plugin-config-${key}`;
+    const isSavedSecret = savedSecrets.has(key);
+    const isCleared = clearedSecrets.includes(key);
+    const secretNoteId = `${fieldId}-secret`;
+    const descriptionId = `${fieldId}-description`;
+    const describedBy =
+      [isSavedSecret && secretNoteId, field.description && descriptionId]
+        .filter(Boolean)
+        .join(" ") || undefined;
 
     const handleChange = (newValue: string) => {
       setFormValues((prev) => ({ ...prev, [key]: newValue }));
@@ -220,14 +260,31 @@ export const PluginConfigForm = ({
 
     return (
       <div className="space-y-2" key={key}>
-        <Label htmlFor={fieldId}>
-          {field.label}
-          {field.required && <span className="ml-1 text-destructive">*</span>}
-        </Label>
+        <div className="flex items-center justify-between gap-2">
+          <Label htmlFor={fieldId}>
+            {field.label}
+            {field.required && <span className="ml-1 text-destructive">*</span>}
+          </Label>
+          {isSavedSecret && canWrite && (
+            <Button
+              aria-label={`${isCleared ? "Keep" : "Clear"} saved value for ${field.label}`}
+              className={
+                isCleared
+                  ? "text-xs font-normal text-muted-foreground hover:no-underline"
+                  : "text-xs font-normal text-muted-foreground hover:text-destructive hover:no-underline"
+              }
+              onClick={() => toggleClearedSecret(key, !isCleared)}
+              variant="link"
+            >
+              {isCleared ? "Keep saved value" : "Clear saved value"}
+            </Button>
+          )}
+        </div>
 
         {field.type === "boolean" ? (
           <div className="flex items-center gap-2">
             <Switch
+              aria-describedby={describedBy}
               checked={value === "true"}
               disabled={!canWrite}
               id={fieldId}
@@ -235,9 +292,12 @@ export const PluginConfigForm = ({
                 handleChange(checked ? "true" : "false")
               }
             />
-            <span className="text-sm text-muted-foreground">
-              {value === "true" ? "Enabled" : "Disabled"}
-            </span>
+            {/* A saved secret's state is hidden until the admin sets it. */}
+            {!(isSavedSecret && value === "") && (
+              <span className="text-sm text-muted-foreground">
+                {value === "true" ? "Enabled" : "Disabled"}
+              </span>
+            )}
           </div>
         ) : field.type === "select" ? (
           <Select
@@ -245,7 +305,7 @@ export const PluginConfigForm = ({
             onValueChange={handleChange}
             value={value}
           >
-            <SelectTrigger id={fieldId}>
+            <SelectTrigger aria-describedby={describedBy} id={fieldId}>
               <SelectValue placeholder="Select..." />
             </SelectTrigger>
             <SelectContent>
@@ -258,6 +318,7 @@ export const PluginConfigForm = ({
           </Select>
         ) : field.type === "textarea" ? (
           <Textarea
+            aria-describedby={describedBy}
             disabled={!canWrite}
             id={fieldId}
             onChange={(e) => handleChange(e.target.value)}
@@ -266,6 +327,7 @@ export const PluginConfigForm = ({
           />
         ) : field.type === "number" ? (
           <Input
+            aria-describedby={describedBy}
             disabled={!canWrite}
             id={fieldId}
             max={field.max ?? undefined}
@@ -276,6 +338,7 @@ export const PluginConfigForm = ({
           />
         ) : (
           <Input
+            aria-describedby={describedBy}
             disabled={!canWrite}
             id={fieldId}
             onChange={(e) => handleChange(e.target.value)}
@@ -284,8 +347,19 @@ export const PluginConfigForm = ({
           />
         )}
 
+        {isSavedSecret && (
+          <p className="text-xs text-muted-foreground" id={secretNoteId}>
+            {isCleared && value === ""
+              ? "The saved value will be removed when you save."
+              : canWrite
+                ? "A value is saved and hidden. Anything you enter here replaces it."
+                : "A value is saved and hidden."}
+          </p>
+        )}
         {field.description && (
-          <p className="text-xs text-muted-foreground">{field.description}</p>
+          <p className="text-xs text-muted-foreground" id={descriptionId}>
+            {field.description}
+          </p>
         )}
       </div>
     );

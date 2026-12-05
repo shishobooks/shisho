@@ -21,9 +21,14 @@ import (
 // Responses
 // ---------------------------------------------------------------------------
 
+// ConfigSecretMask stands in for a saved, nonempty secret in
+// PluginConfigResponse.Values. Clients show it as "a value is saved" and
+// never send it back as a value.
+const ConfigSecretMask = "***"
+
 // PluginConfigResponse is the body of GET /plugins/installed/:scope/:id/config.
 // Schema/declaredFields come from the parsed manifest (camelCase exemption);
-// values holds the stored config with secrets masked.
+// values holds the stored config with secrets masked (ConfigSecretMask).
 type PluginConfigResponse struct {
 	Schema              ConfigSchema           `json:"schema"`
 	Values              map[string]interface{} `json:"values"`
