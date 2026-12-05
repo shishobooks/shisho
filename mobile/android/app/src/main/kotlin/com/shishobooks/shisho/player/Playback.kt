@@ -4,6 +4,10 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import androidx.annotation.OptIn
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.ForwardingSimpleBasePlayer
@@ -12,10 +16,13 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
+import com.shishobooks.shisho.core.AccountData
+import com.shishobooks.shisho.core.PlayerSettings
 
 /**
  * What the media notification, headphones, and a car ask of the account's
@@ -42,24 +49,35 @@ interface PlayerControls {
      * loaded, or with null when there's none.
      */
     fun resumable(done: (MediaItem?, Long) -> Unit)
+
+    /**
+     * Opens a File, as a car picking an audiobook does, and calls done with
+     * it as resumable does, once it's loaded, or with null when it can't be.
+     */
+    fun opened(fileId: Long, done: (MediaItem?, Long) -> Unit)
 }
 
 /**
  * The app's one ExoPlayer, which the account showing plays through, and the
- * player its media session shows: the notification, headphones, and Bluetooth
- * controls all share it. Made and used on the main thread.
+ * player its media session shows: the notification, headphones, Bluetooth,
+ * and the car all share it. It holds the player's settings, which are this
+ * device's for every account, as the iOS app's are. Made and used on the
+ * main thread.
  */
 @OptIn(UnstableApi::class)
-class Playback(context: Context) {
-    val exo: ExoPlayer = ExoPlayer.Builder(context)
+class Playback(context: Context, private val settings: PlayerSettings) {
+    val exo: ExoPlayer = ExoPlayer.Builder(
+        context,
+        // FFmpeg's decoders (:ffmpeg) after the phone's own, for ALAC, which
+        // few phones can decode.
+        DefaultRenderersFactory(context).setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON),
+    )
         // Spoken audio: other apps' sounds pause it rather than duck it, and
         // unplugging headphones pauses it.
         .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_SPEECH).build(), true)
         .setHandleAudioBecomingNoisy(true)
         // Streaming with the screen off keeps the CPU and Wi-Fi awake.
         .setWakeMode(C.WAKE_MODE_NETWORK)
-        .setSeekBackIncrementMs(SKIP_MS)
-        .setSeekForwardIncrementMs(SKIP_MS)
         .setLoadControl(
             // Ten minutes ahead, as the iOS player buffers, so listening goes
             // on through a lost connection.
@@ -74,12 +92,46 @@ class Playback(context: Context) {
         )
         .build()
 
+    /** How far skipping back goes, in the app, the notification, headphones, and the car. */
+    var skipBack by mutableDoubleStateOf(settings.skipBack)
+        private set
+
+    var skipForward by mutableDoubleStateOf(settings.skipForward)
+        private set
+
+    /** Going back a little after a long pause. */
+    var smartRewind by mutableStateOf(settings.smartRewind)
+        private set
+
     /** The player the media session shows, with the chapter as its title. */
-    val session = ChapterPlayer(exo)
+    val session = ChapterPlayer(exo) { (skipBack * 1000).toLong() to (skipForward * 1000).toLong() }
+
+    /** Shakes, which extend a sleep timer. */
+    val shake = ShakeDetector(context)
+
+    fun chooseSkipBack(seconds: Double) {
+        settings.skipBack = seconds
+        skipBack = settings.skipBack
+        session.skipLengthsChanged()
+    }
+
+    fun chooseSkipForward(seconds: Double) {
+        settings.skipForward = seconds
+        skipForward = settings.skipForward
+        session.skipLengthsChanged()
+    }
+
+    fun chooseSmartRewind(on: Boolean) {
+        settings.smartRewind = on
+        smartRewind = on
+    }
+
+    /** A File's own speed, for the account whose data it is. */
+    fun rate(account: AccountData, fileId: Long): Double = settings.rate(account, fileId)
+
+    fun setRate(account: AccountData, fileId: Long, rate: Double) = settings.setRate(account, fileId, rate)
 
     companion object {
-        /** How far the skip buttons go, until #924's settings choose it. */
-        const val SKIP_MS = 30_000L
         private const val MIN_BUFFER_MS = 60_000
         private const val MAX_BUFFER_MS = 10 * 60_000
         private const val BACK_BUFFER_MS = 2 * 60_000
@@ -95,9 +147,21 @@ class Playback(context: Context) {
  * (PlaybackService).
  */
 @OptIn(UnstableApi::class)
-class ChapterPlayer(private val player: Player) : ForwardingSimpleBasePlayer(player) {
+class ChapterPlayer(
+    private val player: Player,
+    /** How far skipping back and forward go, in milliseconds. */
+    private val skipLengths: () -> Pair<Long, Long>,
+) : ForwardingSimpleBasePlayer(player) {
     /** The account's player, or null with nothing open. */
     var controls: PlayerControls? = null
+
+    /** Called when the skip lengths change, so the notification's buttons show them. */
+    var onSkipLengthsChanged: (() -> Unit)? = null
+
+    fun skipLengthsChanged() {
+        invalidateState()
+        onSkipLengthsChanged?.invoke()
+    }
 
     private var metadata: MediaMetadata? = null
 
@@ -118,7 +182,8 @@ class ChapterPlayer(private val player: Player) : ForwardingSimpleBasePlayer(pla
         val state = super.getState()
         // Only what the account's player handles, even with nothing open, so
         // no controller changes ExoPlayer behind its back, such as its speed.
-        val restricted = state.buildUpon().setAvailableCommands(COMMANDS)
+        val (back, forward) = skipLengths()
+        val restricted = state.buildUpon().setAvailableCommands(COMMANDS).setSeekBackIncrementMs(back).setSeekForwardIncrementMs(forward)
         if (state.playlist.isEmpty() || controls == null) return restricted.build()
         val shown = metadata
         val bounds = chapter

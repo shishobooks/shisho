@@ -48,6 +48,7 @@ The mise tasks are the way in: `mise tasks | grep -E '^(ios|android|mobile)'` li
 `:core` is plain Kotlin with no Android in it, so its tests run on the JVM in seconds; put a rule there rather than in a composable. It holds no words of its own: what it says to the user is a type that `:app` turns into a string resource, beyond the technical detail an error carries.
 
 - **The Android SDK comes from a gitignored `local.properties`, then `ANDROID_HOME`**, or where Android Studio puts it; Android Studio itself is optional, and Java comes from mise. Debug builds are a separate app, Shisho Dev.
+- **FFmpeg's ALAC decoder is built outside Gradle** by `mise android:ffmpeg`, which a Gradle or Android Studio build run by hand needs first.
 - **The oldest Android supported decides what runs, and the JVM tests don't**: they pass with Java and SQLite features a phone lacks. Android lint catches missing API levels, and the app bundles its own SQLite.
 - **A control a flow finds by id and text together has to be one node.** Compose moves the `contentDescription` of a clickable node with children onto a separate node, which the id isn't on, and emptying the children's semantics doesn't help. Use `clearAndSetSemantics` on the control itself and restate its role and click, as `ResourceRow` does.
 - **A sheet, dialog, or menu is a window of its own**, where `testTag` isn't an id for Maestro until its content has `testIds()`.

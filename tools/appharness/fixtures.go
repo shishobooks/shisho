@@ -33,12 +33,16 @@ type Fixture struct {
 	// chapters start.
 	Duration float64
 	Chapters []testgen.M4BChapter
+	// ALAC encodes an audiobook as Apple Lossless, which Android plays only
+	// through the app's own FFmpeg decoder.
+	ALAC bool
 }
 
 // fixtures are small and the same each time, made by the harness and
 // cached between its runs (writeFixtures), so there's no store of test books
 // to keep by hand.
-// Quiet Lighthouse is short enough to listen to the end of; Harbor Lights is
+// Quiet Lighthouse is short enough to listen to the end of, and in ALAC, so
+// a player that can't decode it fails the flows that do; Harbor Lights is
 // long enough to listen to for a while, and small enough that the player
 // buffers all of it, so the flows can listen offline.
 var fixtures = []Fixture{
@@ -50,7 +54,7 @@ var fixtures = []Fixture{
 	{Title: "Harness Comic", Author: "Pat Penciller", FileType: "cbz", Comic: comicPrinted},
 	{Title: "Harness Manga", Author: "Pat Penciller", FileType: "cbz", Comic: comicManga},
 	{Title: "Harness Webtoon", Author: "Pat Penciller", FileType: "cbz", Comic: comicWebtoon},
-	{Title: "Quiet Lighthouse", Author: "Ann Author", FileType: "m4b", Duration: 9,
+	{Title: "Quiet Lighthouse", Author: "Ann Author", FileType: "m4b", Duration: 9, ALAC: true,
 		Chapters: []testgen.M4BChapter{{Title: "Chapter 1", Start: 0}, {Title: "Chapter 2", Start: 3}, {Title: "Chapter 3", Start: 6}}},
 	{Title: "Harbor Lights", Author: "Ann Author", FileType: "m4b", Duration: 240,
 		Chapters: []testgen.M4BChapter{{Title: "The Harbor", Start: 0}, {Title: "The Lights", Start: 120}}},
@@ -293,7 +297,7 @@ func writeFixture(t fixtureT, folder string, f Fixture, one *float64) {
 	case "m4b":
 		testgen.GenerateM4B(t, folder, "audiobook.m4b", testgen.M4BOptions{
 			Title: f.Title, Artist: f.Author, Composer: "Ned Narrator", Duration: f.Duration, HasCover: true,
-			Chapters: f.Chapters,
+			Chapters: f.Chapters, ALAC: f.ALAC,
 		})
 	case "pdf":
 		if err := writeManual(filepath.Join(folder, "manual.pdf"), f.Title); err != nil {

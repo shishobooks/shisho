@@ -7,17 +7,21 @@ import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.net.toUri
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.FileDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import com.shishobooks.shisho.core.AccountData
 import com.shishobooks.shisho.core.ApiClient
 import com.shishobooks.shisho.core.AudioChapters
+import com.shishobooks.shisho.core.Bookmark
 import com.shishobooks.shisho.core.CatalogStore
 import com.shishobooks.shisho.core.Connection
 import com.shishobooks.shisho.core.CoverFiles
@@ -28,10 +32,16 @@ import com.shishobooks.shisho.core.ListeningFile
 import com.shishobooks.shisho.core.ListeningRules
 import com.shishobooks.shisho.core.ListeningSitting
 import com.shishobooks.shisho.core.PlaceRules
+import com.shishobooks.shisho.core.PlaybackSpeed
 import com.shishobooks.shisho.core.ServerPlace
 import com.shishobooks.shisho.core.Settings
+import com.shishobooks.shisho.core.SleepTimer
+import com.shishobooks.shisho.core.SleepTimerRules
 import com.shishobooks.shisho.core.SmartRewind
+import com.shishobooks.shisho.core.addBookmark
+import com.shishobooks.shisho.core.deleteBookmark
 import com.shishobooks.shisho.core.describe
+import com.shishobooks.shisho.core.editBookmarkNote
 import com.shishobooks.shisho.core.listeningFile
 import com.shishobooks.shisho.core.localPlace
 import com.shishobooks.shisho.core.nowSeconds
@@ -44,6 +54,7 @@ import com.shishobooks.shisho.core.serverPlace
 import kotlin.math.abs
 import kotlin.math.floor
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -63,6 +74,9 @@ sealed interface PlayerProblem {
 
     /** The stream failed; playing again tries it again. */
     data object CouldNotPlay : PlayerProblem
+
+    /** The File's audio is in a format no decoder in the app handles. */
+    data object UnsupportedAudio : PlayerProblem
 }
 
 /** What the player needs of the account's Downloads. */
@@ -82,18 +96,21 @@ interface PlayerDownloads {
  * place is saved every five seconds of playback and on pause, sittings are
  * timed by [ListeningRules], and both go into the account's journal for the
  * next sync (ADR 0024). The notification shows the chapter as its title.
- * Made, used, and stopped on the main thread.
+ * The speed is the File's, and the sleep timer, smart rewind, and Bookmarks
+ * live here too, so they work from the notification and the car. Made,
+ * used, and stopped on the main thread.
  */
 @OptIn(UnstableApi::class)
 class AudioPlayer(
     private val accountDeviceId: String,
+    /** What the account keeps on this device, which names its settings. */
+    private val account: AccountData,
     private val client: ApiClient,
     private val store: CatalogStore,
     private val covers: CoverFiles,
     private val downloads: PlayerDownloads,
     private val playback: Playback,
     private val settings: Settings,
-    private val lastFileKey: String,
     /** A chapter's name: its own, or "Chapter N" for one with none. */
     private val chapterName: (index: Int, title: String?) -> String,
     private val requestSync: () -> Unit,
@@ -107,13 +124,23 @@ class AudioPlayer(
      */
     private val exo get() = playback.exo
     private val owns get() = playback.session.controls === this
+    private val lastFileKey = account.lastFileKey
 
     var file: ListeningFile? by mutableStateOf(null)
         private set
 
-    /** Playback is wanted: playing, or about to once loaded. */
-    var isPlaying by mutableStateOf(false)
-        private set
+    private var playWanted by mutableStateOf(false)
+
+    /**
+     * Playback is wanted: playing, or about to once loaded. A shake extends
+     * the sleep timer only while it is, however it stopped.
+     */
+    var isPlaying: Boolean
+        get() = playWanted
+        private set(value) {
+            playWanted = value
+            watchForShakes()
+        }
 
     /** Waiting for the stream before it can play. */
     var isBuffering by mutableStateOf(false)
@@ -140,8 +167,15 @@ class AudioPlayer(
     /** Where playback is exactly, for places and Reading Sessions. */
     private var exactPosition = 0.0
 
-    /** The speed, which #924's controls change. */
-    val rate = 1.0
+    /** The open File's speed, which it keeps on this device. */
+    var rate by mutableDoubleStateOf(1.0)
+        private set
+
+    /** The speed fileId plays at: the open File's, or the one another keeps for when it opens. */
+    fun rate(fileId: Long): Double = if (file?.fileId == fileId) rate else playback.rate(account, fileId)
+
+    var sleepTimer: SleepTimer by mutableStateOf(SleepTimer.Off)
+        private set
 
     var problem: PlayerProblem? by mutableStateOf(null)
         private set
@@ -158,8 +192,11 @@ class AudioPlayer(
     var onScreen = false
 
     /** How far the skip buttons go. */
-    val backInterval = Playback.SKIP_MS / 1000.0
-    val forwardInterval = Playback.SKIP_MS / 1000.0
+    val backInterval get() = playback.skipBack
+    val forwardInterval get() = playback.skipForward
+
+    /** Going back a little after a long pause. */
+    val smartRewind get() = playback.smartRewind
 
     /** The chapter playing, kept as playback moves so a screen redraws only when it changes. */
     var chapterIndex: Int? by mutableStateOf(null)
@@ -201,6 +238,12 @@ class AudioPlayer(
 
     /** When the listener paused, for smart rewind; null once they chose a place since. */
     private var pausedAt: Double? = null
+
+    /** Where an end of chapter timer stops. */
+    private var sleepTarget: Double? = null
+
+    /** When the last tick saw audio playing, so the sleep timer counts only time played. */
+    private var lastPlayingTick: Double? = null
     private var artwork: ByteArray? = null
     private var nowPlayingChapter: Int? = null
 
@@ -259,6 +302,17 @@ class AudioPlayer(
             }
         }
 
+        // ExoPlayer plays audio it has no decoder for as silence, with the
+        // place moving on, so that's said instead. A decoder that rates the
+        // audio beyond what it declares still gets to try, as ExoPlayer
+        // picks it anyway, and a failure there is a playback error.
+        override fun onTracksChanged(tracks: Tracks) {
+            val decodable = tracks.isTypeSupported(C.TRACK_TYPE_AUDIO, /* allowExceedsCapabilities = */ true)
+            if (!loaded || !owns || !tracks.containsType(C.TRACK_TYPE_AUDIO) || decodable) return
+            val format = tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_AUDIO }?.getTrackFormat(0)
+            stopPlaying(PlayerProblem.UnsupportedAudio, "no decoder for ${format?.sampleMimeType ?: "its audio"}")
+        }
+
         override fun onPlayerError(error: PlaybackException) {
             if (!loaded || !owns) return
             val described = "${error.errorCodeName}: ${error.message}"
@@ -286,7 +340,13 @@ class AudioPlayer(
         exo.clearMediaItems()
         exo.addListener(listener)
         playback.session.controls = this
-        restoring = scope.launch {
+        // Claimed now, so a File opened while the sitting is recovered, as a
+        // car's pick, takes the place of the last launch's.
+        val attempt = ++opening
+        // The first write, so a sitting begun meanwhile, as when a car plays
+        // a File right away, is saved after it and never cleared by it.
+        val recovered = CompletableDeferred<Unit>()
+        write("recover the last sitting") {
             try {
                 val left = store.read(::openSitting)
                 if (left != null) {
@@ -294,12 +354,13 @@ class AudioPlayer(
                     store.saveSitting(null, finished)
                     if (finished != null) log("file ${left.fileId}: sitting from an earlier launch recorded, ${finished.duration} s")
                 }
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                log("couldn't recover the last sitting: ${describe(error)}")
+            } finally {
+                recovered.complete(Unit)
             }
-            settings.long(lastFileKey)?.let { load(it, autoplay = false, ++opening) }
+        }
+        restoring = scope.launch {
+            recovered.await()
+            settings.long(lastFileKey)?.let { load(it, autoplay = false, attempt) }
         }
     }
 
@@ -310,35 +371,57 @@ class AudioPlayer(
     val canResume: Boolean get() = file != null || settings.long(lastFileKey) != null
 
     override fun resumable(done: (MediaItem?, Long) -> Unit) {
-        scope.launch {
+        answer(done) {
             restoring?.join()
-            val file = file
-            if (file == null) {
-                done(null, 0)
-                return@launch
-            }
-            // The system's card shows the cover, which may not have loaded
-            // yet. Only briefly: a play from headphones started the service,
-            // which Android ends with the app unless it plays in time.
-            val cover = artwork ?: file.coverVersion.takeIf { it.isNotEmpty() }?.let { version ->
-                try {
-                    withTimeoutOrNull(RESUME_COVER_WAIT_MS) {
-                        covers.bytes(CoverKey(CoverOwner.File(file.fileId), version), CoverFiles.sizeFor(ARTWORK_SIZE))
-                    }
-                } catch (error: CancellationException) {
-                    throw error
-                } catch (_: Exception) {
-                    null
-                }
-            }
-            // Another File opened while the cover loaded is the one to play.
-            if (this@AudioPlayer.file?.fileId != file.fileId) {
-                done(null, 0)
-                return@launch
-            }
-            val item = MediaItem.Builder().setMediaId(file.fileId.toString()).setMediaMetadata(nowPlayingMetadata(file, cover)).build()
-            done(item, (exactPosition * 1000).toLong())
+            controllerItem(done)
         }
+    }
+
+    override fun opened(fileId: Long, done: (MediaItem?, Long) -> Unit) {
+        open(fileId, autoplay = false)
+        answer(done) {
+            loading?.join()
+            if (file?.fileId == fileId) controllerItem(done) else done(null, 0)
+        }
+    }
+
+    /**
+     * Runs block, which answers a controller through done, and answers with
+     * nothing if the player stops first, as when another account takes
+     * over, so the controller isn't left waiting.
+     */
+    private fun answer(done: (MediaItem?, Long) -> Unit, block: suspend () -> Unit) {
+        scope.launch { block() }.invokeOnCompletion { if (it != null) done(null, 0) }
+    }
+
+    /** Calls done with the open File as a controller's item, and where in it in milliseconds, or with null when none is open. */
+    private suspend fun controllerItem(done: (MediaItem?, Long) -> Unit) {
+        val file = file
+        if (file == null) {
+            done(null, 0)
+            return
+        }
+        // The system's card shows the cover, which may not have loaded
+        // yet. Only briefly: a play from headphones started the service,
+        // which Android ends with the app unless it plays in time.
+        val cover = artwork ?: file.coverVersion.takeIf { it.isNotEmpty() }?.let { version ->
+            try {
+                withTimeoutOrNull(RESUME_COVER_WAIT_MS) {
+                    covers.bytes(CoverKey(CoverOwner.File(file.fileId), version), CoverFiles.sizeFor(ARTWORK_SIZE))
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                null
+            }
+        }
+        // Another File opened while the cover loaded is the one to play.
+        if (this@AudioPlayer.file?.fileId != file.fileId) {
+            done(null, 0)
+            return
+        }
+        val item = MediaItem.Builder().setMediaId(file.fileId.toString()).setMediaMetadata(nowPlayingMetadata(file, cover)).build()
+        done(item, (exactPosition * 1000).toLong())
     }
 
     override fun open(fileId: Long) {
@@ -364,8 +447,11 @@ class AudioPlayer(
             return
         }
         val attempt = ++opening
-        scope.launch { load(fileId, autoplay, attempt) }
+        loading = scope.launch { load(fileId, autoplay, attempt) }
     }
+
+    /** The File opening, which a controller's play waits for. */
+    private var loading: Job? = null
 
     private suspend fun load(fileId: Long, autoplay: Boolean, attempt: Int) {
         // The File is found before the one playing is touched, so a File
@@ -396,7 +482,9 @@ class AudioPlayer(
         dismissedOffer = null
         knownServerAt = server?.occurredAt
         artwork = null
+        rate = playback.rate(account, fileId)
         placeAt(minOf(choice.start, maxOf(0.0, opened.duration)))
+        retargetSleep()
         // Opening at this device's own place picks up after a pause as
         // long as the time since it was saved.
         pausedAt = local?.takeIf { abs(it.seconds - exactPosition) < 1 }?.updatedAt
@@ -428,6 +516,8 @@ class AudioPlayer(
                 .createMediaSource(MediaItem.Builder().setMediaId(file.fileId.toString()).setUri(client.fileUrl(file.fileId, "stream").toUri()).build())
         }
         playingDownload = local != null
+        exo.setPlaybackSpeed(rate.toFloat())
+        exo.volume = SleepTimerRules.volume(sleepTimer)
         exo.setMediaSource(source, (exactPosition * 1000).toLong())
         exo.prepare()
         loaded = true
@@ -457,11 +547,13 @@ class AudioPlayer(
     }
 
     /** Shows that the stream failed. Playing again loads it again from where it was. */
-    private fun couldNotPlay(failure: String) {
+    private fun couldNotPlay(failure: String) = stopPlaying(PlayerProblem.CouldNotPlay, failure)
+
+    private fun stopPlaying(why: PlayerProblem, failure: String) {
         if (owns) exo.pause()
         isPlaying = false
         isBuffering = false
-        problem = PlayerProblem.CouldNotPlay
+        problem = why
         log("file ${file?.fileId ?: 0}: couldn't play: $failure")
         stopSitting(nowSeconds())
         updateNowPlaying()
@@ -505,7 +597,7 @@ class AudioPlayer(
         // Playing again at the end starts over.
         if (ListeningRules.isAtEnd(currentPosition(), file.duration)) {
             move(0.0)
-        } else {
+        } else if (smartRewind) {
             pausedAt?.let { since ->
                 val back = SmartRewind.seconds(now - since)
                 if (back > 0) {
@@ -517,6 +609,8 @@ class AudioPlayer(
         pausedAt = null
         prepareItem()
         isPlaying = true
+        exo.setPlaybackSpeed(rate.toFloat())
+        exo.volume = SleepTimerRules.volume(sleepTimer)
         exo.play()
         refreshBuffering()
         startTicker()
@@ -567,7 +661,141 @@ class AudioPlayer(
         log("file ${file.fileId}: seek from ${currentPosition().toInt()} s to ${seconds.toInt()} s, ${if (isPlaying) "playing" else "paused"}")
         move(seconds)
         pausedAt = null
+        retargetSleep()
         savePosition()
+    }
+
+    // Settings
+
+    fun chooseSkipBack(seconds: Double) = playback.chooseSkipBack(seconds)
+
+    fun chooseSkipForward(seconds: Double) = playback.chooseSkipForward(seconds)
+
+    fun chooseSmartRewind(on: Boolean) = playback.chooseSmartRewind(on)
+
+    /** Steps the speed by the web player's 0.1, as the speed buttons do. */
+    fun stepRate(steps: Int) = chooseRate(rate + steps * PlaybackSpeed.STEP)
+
+    /** Sets the open File's speed, which it keeps on this device. */
+    fun chooseRate(value: Double) {
+        val file = file ?: return
+        val clamped = PlaybackSpeed.clamp(value)
+        rate = clamped
+        playback.setRate(account, file.fileId, clamped)
+        if (owns) exo.setPlaybackSpeed(clamped.toFloat())
+    }
+
+    // Sleep timer
+
+    /** Sets the sleep timer. A shake while it counts starts its length over. */
+    fun chooseSleepTimer(timer: SleepTimer) {
+        sleepTimer = timer
+        retargetSleep()
+        if (owns) exo.volume = SleepTimerRules.volume(timer)
+        watchForShakes()
+        log("sleep timer ${describeTimer(timer)}")
+    }
+
+    /** Sets where an end of chapter timer stops, from where playback is. */
+    private fun retargetSleep() {
+        val file = file
+        sleepTarget = if (sleepTimer == SleepTimer.EndOfChapter && file != null) {
+            SleepTimerRules.chapterEnd(currentPosition(), file.chapters, file.duration)
+        } else {
+            null
+        }
+    }
+
+    /** A shake extends a counting timer while it plays; paused, nothing counts, so the accelerometer rests. */
+    private fun watchForShakes() {
+        if (sleepTimer is SleepTimer.Counting && isPlaying && owns) playback.shake.start(::extendSleepTimer) else playback.shake.stop()
+    }
+
+    /** A shake starts the timer's length over, as long as it's counting and playing. */
+    fun extendSleepTimer() {
+        if (sleepTimer !is SleepTimer.Counting || !isPlaying || !owns) return
+        sleepTimer = SleepTimerRules.extended(sleepTimer)
+        if (owns) exo.volume = SleepTimerRules.volume(sleepTimer)
+        playback.shake.confirm()
+        log("sleep timer extended by a shake")
+    }
+
+    /** Counts the timer down by what played since the last tick, and stops playback when it runs out or the chapter it waits for ends. */
+    private fun runSleepTimer(playing: Boolean, now: Double) {
+        val last = lastPlayingTick
+        lastPlayingTick = if (playing) now else null
+        val file = file ?: return
+        if (!playing) return
+        when (sleepTimer) {
+            SleepTimer.Off -> Unit
+            is SleepTimer.Counting -> {
+                // A tick that came late counts at most a few seconds.
+                val played = last?.let { minOf(3.0, now - it) } ?: 0.0
+                val (next, ranOut) = SleepTimerRules.played(sleepTimer, played)
+                sleepTimer = next
+                if (owns) exo.volume = SleepTimerRules.volume(next)
+                if (ranOut) sleepTimerStopped()
+            }
+            SleepTimer.EndOfChapter -> {
+                val end = sleepTarget ?: return
+                if (currentPosition() < end) return
+                sleepTimerStopped()
+                // Resuming plays the next chapter from its start.
+                if (end < file.duration - 0.5) seek(end)
+            }
+        }
+    }
+
+    private fun sleepTimerStopped() {
+        log("file ${file?.fileId ?: 0}: sleep timer stopped playback at ${currentPosition().toInt()} s")
+        sleepTimer = SleepTimer.Off
+        sleepTarget = null
+        pause()
+        if (owns) exo.volume = 1f
+    }
+
+    private fun describeTimer(timer: SleepTimer) = when (timer) {
+        SleepTimer.Off -> "off"
+        is SleepTimer.Counting -> "set for ${(timer.length / 60).toInt()} min"
+        SleepTimer.EndOfChapter -> "set for the end of the chapter"
+    }
+
+    // Bookmarks
+
+    /**
+     * Bookmarks the open File where playback is and queues it for the
+     * server, then calls done with it, for a note added after, or null when
+     * it couldn't be kept.
+     */
+    fun addBookmark(note: String? = null, done: (Bookmark?) -> Unit = {}) {
+        val file = file ?: return
+        val place = currentPosition()
+        writes.trySend {
+            val bookmark = try {
+                store.addBookmark(file.fileId, place, note, nowSeconds()).also { log("file ${file.fileId}: bookmark added at ${place.toInt()} s") }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                log("file ${file.fileId}: couldn't add a bookmark: ${describe(error)}")
+                null
+            }
+            done(bookmark)
+            requestSync()
+        }
+    }
+
+    fun editBookmark(bookmark: Bookmark, note: String) {
+        write("edit a bookmark") {
+            store.editBookmarkNote(bookmark.id, note, nowSeconds())
+            requestSync()
+        }
+    }
+
+    fun deleteBookmark(bookmark: Bookmark) {
+        write("delete a bookmark") {
+            store.deleteBookmark(bookmark.id, nowSeconds())
+            requestSync()
+        }
     }
 
     /** Goes to the place offered from another device. */
@@ -608,6 +836,9 @@ class AudioPlayer(
     suspend fun stop() {
         if (started) {
             unload()
+            if (sleepTimer != SleepTimer.Off) chooseSleepTimer(SleepTimer.Off)
+            playback.shake.stop()
+            if (owns) exo.volume = 1f
             exo.removeListener(listener)
             if (owns) {
                 playback.session.show(null)
@@ -670,6 +901,9 @@ class AudioPlayer(
         val file = file ?: return
         refreshPosition()
         val now = nowSeconds()
+        runSleepTimer(isPlaying && owns && exo.isPlaying, now)
+        // The sleep timer may have closed or paused it.
+        if (this.file == null) return
         if (isPlaying) {
             // Held back, by a call or another app's sound, it's waiting on
             // that, not the connection: no time counts, but it isn't
@@ -791,6 +1025,7 @@ class AudioPlayer(
         isPlaying = false
         isBuffering = false
         pausedAt = null
+        if (sleepTimer != SleepTimer.Off) chooseSleepTimer(SleepTimer.Off)
         placeAt(file.duration)
         val now = nowSeconds()
         sitting?.let { sitting = ListeningRules.pause(it, now, 1.0) }
@@ -893,7 +1128,10 @@ class AudioPlayer(
                 return@launch
             }
             offer = null
-            if (abs(choice.start - currentPosition()) > 1) move(choice.start)
+            if (abs(choice.start - currentPosition()) > 1) {
+                move(choice.start)
+                retargetSleep()
+            }
         }
     }
 

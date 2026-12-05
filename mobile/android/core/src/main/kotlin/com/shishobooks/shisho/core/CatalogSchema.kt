@@ -12,6 +12,7 @@ internal val catalogMigrations = listOf(
         createCatalog(db)
         createReadingRecord(db)
         createJournal(db)
+        createBookmarks(db)
         createDownloads(db)
     },
 )
@@ -364,6 +365,9 @@ private fun createJournal(db: Db) {
             -- Position events of one sitting replace each other until sent;
             -- the end of a File never is replaced.
             coalesce_key TEXT,
+            -- The Bookmark an event is about, so deleting one not yet sent
+            -- drops its other events.
+            bookmark_id TEXT,
             held_for TEXT,
             held_reason TEXT
         )
@@ -371,6 +375,7 @@ private fun createJournal(db: Db) {
     )
     db.run("CREATE INDEX journal_by_book ON journal (book_id)")
     db.run("CREATE INDEX journal_by_coalesce_key ON journal (coalesce_key)")
+    db.run("CREATE INDEX journal_by_bookmark ON journal (bookmark_id)")
     // The sitting being timed, at most one, as JSON.
     db.run("CREATE TABLE open_sitting (id INTEGER PRIMARY KEY CHECK (id = 1), sitting TEXT NOT NULL)")
     // Changes the server refused, for the user to read.

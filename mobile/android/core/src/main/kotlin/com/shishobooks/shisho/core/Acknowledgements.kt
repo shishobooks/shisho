@@ -1,0 +1,83 @@
+package com.shishobooks.shisho.core
+
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+
+/**
+ * Something the app ships whose license asks to be passed on, with the texts
+ * the Acknowledgements screen shows for it: paths in the app's assets, shown
+ * one after another. license is its SPDX id, or several joined.
+ */
+data class Acknowledgement(val name: String, val version: String?, val license: String, val texts: List<String>)
+
+/**
+ * What the Acknowledgements screen lists, from what the build bundles rather
+ * than a list kept by hand where it can: the libraries the AboutLibraries
+ * plugin records for the variant, and the license files the builds of the
+ * fonts, FFmpeg, and the Lucide icons copy in. A library's license text is
+ * licenses/<SPDX id>.txt in the assets; the app's build fails on a license
+ * the plugin allows with no text there (checkLicenseTexts).
+ */
+object Acknowledgements {
+    val ffmpeg = Acknowledgement("FFmpeg", null, "LGPL-2.1-or-later", listOf("licenses/ffmpeg/NOTICE", "licenses/ffmpeg/COPYING.LGPLv2.1"))
+
+    /** The icons' drawings, from lucide-react; Feather's for the ones drawn from it (android:icons). */
+    val lucide = Acknowledgement("Lucide", null, "ISC, MIT", listOf("licenses/lucide/LICENSE"))
+
+    /** Where the build copies each font's license, as <Font>-OFL.txt. */
+    const val FONTS = "licenses/fonts"
+
+    // OkHttp ships it in its own assets, under a license of its own, which
+    // asks that its notice say where the list's source is.
+    private val publicSuffixList = Acknowledgement("Public Suffix List", null, "MPL-2.0", listOf("licenses/publicsuffix/NOTICE", text("MPL-2.0")))
+
+    private val json = Json { ignoreUnknownKeys = true }
+
+    /** The libraries in generated, the plugin's aboutlibraries.json, by name. */
+    fun libraries(generated: String): List<Acknowledgement> {
+        val recorded = json.decodeFromString<Recorded>(generated).libraries.map {
+            Acknowledgement(it.name ?: it.uniqueId, it.artifactVersion, it.licenses.joinToString(", "), it.licenses.map(::text))
+        }
+        return (recorded + publicSuffixList).sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+    }
+
+    /** The fonts whose licenses are in files, the names in [FONTS], named from them. */
+    fun fonts(files: List<String>): List<Acknowledgement> = files.mapNotNull { file ->
+        val font = file.removeSuffix("-OFL.txt").takeIf { it != file } ?: return@mapNotNull null
+        // "ShishoWordmarkJP" reads "Shisho Wordmark JP".
+        Acknowledgement(font.replace(Regex("(?<=[a-z])(?=[A-Z])"), " "), null, "OFL-1.1", listOf("$FONTS/$file"))
+    }.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+
+    /**
+     * text with each paragraph's lines joined, since license files break
+     * their lines for 80 columns and a phone wraps them again, leaving every
+     * other line short. A line stays apart where its indent differs from the
+     * one before (a centered title, a hanging indent), after a heading in
+     * capitals, and where it starts a list item. Only spaces change.
+     */
+    fun readable(text: String): String {
+        val lines = text.lines()
+        val out = StringBuilder()
+        lines.forEachIndexed { index, line ->
+            val previous = lines.getOrNull(index - 1)
+            val joins = previous != null && previous.isNotBlank() && line.isNotBlank() &&
+                indent(previous) == indent(line) && previous.any(Char::isLowerCase) && !listItem.containsMatchIn(line)
+            if (index > 0) out.append(if (joins) " " else "\n")
+            out.append(if (joins) line.trim() else line.trimEnd())
+        }
+        return out.toString()
+    }
+
+    // "1.", "1)", "(a)", "a)", "-", "*", or "•" and a space.
+    private val listItem = Regex("""^\s*(\d+[.)]|\(?[a-z0-9]{1,3}\)|[-*•])\s""")
+
+    private fun indent(line: String) = line.length - line.trimStart().length
+
+    private fun text(spdx: String) = "licenses/$spdx.txt"
+
+    @Serializable
+    private class Recorded(val libraries: List<Library>)
+
+    @Serializable
+    private class Library(val uniqueId: String, val artifactVersion: String? = null, val name: String? = null, val licenses: List<String> = emptyList())
+}

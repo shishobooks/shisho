@@ -9,16 +9,18 @@ import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const iconsDir = join(
+const lucideReact = join(
   dirname(fileURLToPath(import.meta.url)),
   "..",
   "..",
   "node_modules",
   "lucide-react",
-  "dist",
-  "esm",
-  "icons",
 );
+const iconsDir = join(lucideReact, "dist", "esm", "icons");
+
+// Lucide's license, with Feather's for the icons drawn from it, which an
+// app that draws them passes on.
+export const license = () => readFile(join(lucideReact, "LICENSE"), "utf8");
 
 // An icon's drawing. A renamed icon's module only re-exports the new name's,
 // so it's followed there.

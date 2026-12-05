@@ -1,6 +1,6 @@
 # Listen to a short audiobook to its end, then check the server: the place,
 # a Reading Session attributed to the phone, and a finished Read-through
-# (#912).
+# (#912). Its audio is ALAC, which Android plays through FFmpeg (#924).
 appId: ${APP_ID}
 name: Listen to the end and check the server
 tags:
@@ -24,6 +24,9 @@ tags:
       id: player.playPause
       text: Play
     timeout: 30000
+# Not stopped by audio it can't decode.
+- assertNotVisible:
+    id: player.error
 # Chapters come from Shisho's list. Checked once the player has stopped on
 # the last one: each chapter lasts only a few seconds, and a slow tap or view
 # hierarchy read on CI can take longer than that.

@@ -18,18 +18,14 @@ const defaultAPKFolder = "mobile/android/app/build/outputs/apk/debug"
 // they wait for: every other flow for both platforms runs on Android
 // unchanged. A change that builds what one waits for takes it off.
 var waitingOnAndroid = map[string]string{
-	"download_and_play_offline.yaml":  "the ebook reader; download_and_listen_offline.yaml covers the rest",
-	"listen_offline.yaml":             "Bookmarks in the player",
-	"read_and_reopen.yaml":            "the ebook reader",
-	"read_fixed_layout.yaml":          "the ebook reader",
-	"reader_footnote.yaml":            "the ebook reader",
-	"reader_rapid_turns.yaml":         "the ebook reader",
-	"reader_settings.yaml":            "the ebook reader",
-	"reading_record_offline.yaml":     "changing the reading record",
-	"reading_stats_offline.yaml":      "the Reading Stats page",
-	"server_set_up_again.yaml":        "Bookmarks in the player",
-	"sign_out_sends_changes.yaml":     "Bookmarks in the player",
-	"sleep_timer_end_of_chapter.yaml": "the sleep timer",
+	"download_and_play_offline.yaml": "the ebook reader; download_and_listen_offline.yaml covers the rest",
+	"read_and_reopen.yaml":           "the ebook reader",
+	"read_fixed_layout.yaml":         "the ebook reader",
+	"reader_footnote.yaml":           "the ebook reader",
+	"reader_rapid_turns.yaml":        "the ebook reader",
+	"reader_settings.yaml":           "the ebook reader",
+	"reading_record_offline.yaml":    "changing the reading record",
+	"reading_stats_offline.yaml":     "the Reading Stats page",
 }
 
 // runAndroid runs the flows against the Android app on an emulator of the
@@ -90,7 +86,8 @@ func androidDevice(ctx context.Context, r flowRun, serverURL string) (*flowDevic
 		emulator.Stop()
 		return nil, err
 	}
-	return &flowDevice{id: emulator.serial, kind: "emulator", release: emulator.Stop}, nil
+	app := androidApp{emulator: emulator, id: r.appID}
+	return &flowDevice{id: emulator.serial, kind: "emulator", release: emulator.Stop, app: app}, nil
 }
 
 // builtAPK returns the app built into dir, and its application id, from what

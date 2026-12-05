@@ -240,6 +240,85 @@ class PlayerRulesTest {
         assertEquals(15.0, PlayerSettings.skip(15.0))
         assertEquals(30.0, PlayerSettings.skip(17.0))
     }
+
+    /** Skip lengths and smart rewind are the installation's; speed is each File's, on each account, 1x for a new one. */
+    @Test
+    fun thePlayersSettingsAreKept() {
+        val settings = MemorySettings()
+        val player = PlayerSettings(settings)
+        assertEquals(30.0, player.skipBack)
+        assertEquals(30.0, player.skipForward)
+        assertTrue(player.smartRewind)
+        assertFalse(player.scrubsWholeBook, "the bar spans the chapter")
+        player.skipBack = 15.0
+        player.skipForward = 17.0
+        player.smartRewind = false
+        player.scrubsWholeBook = true
+        assertEquals(15.0, PlayerSettings(settings).skipBack)
+        assertEquals(30.0, PlayerSettings(settings).skipForward, "a length not offered is the default")
+        assertFalse(PlayerSettings(settings).smartRewind)
+        assertTrue(PlayerSettings(settings).scrubsWholeBook)
+
+        val account = AccountData(java.io.File("unused"), "a")
+        assertEquals(1.0, player.rate(account, 5))
+        player.setRate(account, 5, 1.4000000001)
+        assertEquals(1.4, player.rate(account, 5))
+        assertEquals(1.0, player.rate(account, 6))
+        assertEquals(1.0, player.rate(AccountData(java.io.File("unused"), "b"), 5))
+        player.setRate(account, 6, 9.0)
+        assertEquals(4.0, player.rate(account, 6))
+    }
+
+    /** A timer counts down only time played, and fades the last seconds. */
+    @Test
+    fun aSleepTimerCountsPlayedTimeAndFades() {
+        var (timer, ranOut) = SleepTimerRules.played(SleepTimer.Counting(300.0, 300.0), 290.0)
+        assertEquals(SleepTimer.Counting(300.0, 10.0), timer)
+        assertFalse(ranOut)
+        assertEquals(1f, SleepTimerRules.volume(timer), 0.001f)
+        timer = SleepTimerRules.played(timer, 5.0).first
+        assertEquals(0.5f, SleepTimerRules.volume(timer), 0.001f)
+        SleepTimerRules.played(timer, 6.0).let { (next, out) -> timer = next; ranOut = out }
+        assertEquals(SleepTimer.Off, timer)
+        assertTrue(ranOut)
+        assertEquals(1f, SleepTimerRules.volume(timer), 0.001f)
+
+        assertEquals(SleepTimer.EndOfChapter, SleepTimerRules.played(SleepTimer.EndOfChapter, 1000.0).first)
+        assertEquals(SleepTimer.Off, SleepTimerRules.played(SleepTimer.Off, 1000.0).first)
+    }
+
+    /** A shake starts the timer's length over; an end of chapter timer has nothing to extend. */
+    @Test
+    fun aShakeStartsTheLengthOver() {
+        assertEquals(SleepTimer.Counting(300.0, 300.0), SleepTimerRules.extended(SleepTimer.Counting(300.0, 4.0)))
+        assertEquals(SleepTimer.EndOfChapter, SleepTimerRules.extended(SleepTimer.EndOfChapter))
+        assertEquals(SleepTimer.Off, SleepTimerRules.extended(SleepTimer.Off))
+    }
+
+    /** End of chapter stops where the chapter playing ends. */
+    @Test
+    fun endOfChapterStopsAtTheEndOfTheChapterPlaying() {
+        val chapters = listOf(AudioChapter("One", 0.0), AudioChapter("Two", 3.0), AudioChapter("Three", 6.0))
+        assertEquals(3.0, SleepTimerRules.chapterEnd(0.5, chapters, 9.0))
+        assertEquals(6.0, SleepTimerRules.chapterEnd(4.0, chapters, 9.0))
+        // Just before a boundary, which the player already shows as the next
+        // chapter, the boundary is still the one to stop at.
+        assertEquals(3.0, SleepTimerRules.chapterEnd(2.8, chapters, 9.0))
+        // From a chapter's very start, as after going to it, its own end.
+        assertEquals(6.0, SleepTimerRules.chapterEnd(3.0, chapters, 9.0))
+        // In the last chapter, or without chapters, it's the end of the File.
+        assertEquals(9.0, SleepTimerRules.chapterEnd(7.0, chapters, 9.0))
+        assertEquals(9.0, SleepTimerRules.chapterEnd(7.0, emptyList(), 9.0))
+    }
+
+    /** At most two authors and two narrators show before "+N more", unless the user asked for everyone. */
+    @Test
+    fun theBylineCutsLongCasts() {
+        assertEquals(PlayerPeople.Cut(2, 0, false), PlayerPeople.cut(authors = 1, narrators = 2, all = false))
+        assertEquals(PlayerPeople.Cut(2, 3, false), PlayerPeople.cut(authors = 4, narrators = 3, all = false))
+        assertEquals(PlayerPeople.Cut(Int.MAX_VALUE, 0, true), PlayerPeople.cut(authors = 4, narrators = 3, all = true))
+        assertEquals(PlayerPeople.Cut(Int.MAX_VALUE, 0, false), PlayerPeople.cut(authors = 2, narrators = 1, all = true))
+    }
 }
 
 class FileProgressTest {

@@ -23,7 +23,7 @@ var flowSeconds = map[string]float64{
 	"download_and_play_offline.yaml":   188,
 	"listen_offline.yaml":              280,
 	"listen_to_the_end.yaml":           98,
-	"media_controls.yaml":              95,
+	"media_controls.yaml":              140,
 	"read_and_reopen.yaml":             160,
 	"read_fixed_layout.yaml":           76,
 	"reading_record_offline.yaml":      160,
@@ -34,7 +34,7 @@ var flowSeconds = map[string]float64{
 	"server_set_up_again.yaml":         117,
 	"sign_out_sends_changes.yaml":      270,
 	"sleep_timer_end_of_chapter.yaml":  180,
-	"switch_accounts.yaml":             94,
+	"switch_accounts.yaml":             125,
 }
 
 // topLevelFlows lists the flows in dir that Maestro runs: its .yaml and

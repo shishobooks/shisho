@@ -364,6 +364,13 @@
     <string name="avatar_icon">Icon</string>
     <string name="avatar_initial">Initial</string>
     <string name="diagnostics">Diagnostics</string>
+    <string name="acknowledgements">Acknowledgements</string>
+    <string name="acknowledgements_hint">Shisho is made with these open-source projects. Tap one to read its license.</string>
+    <string name="acknowledgements_audio">Audio</string>
+    <string name="acknowledgements_fonts">Fonts</string>
+    <string name="acknowledgements_icons">Icons</string>
+    <string name="acknowledgements_libraries">Libraries</string>
+    <string name="acknowledgement_detail">%1$s · %2$s</string>
     <string name="include_titles">Include titles</string>
     <string name="include_titles_hint">Server addresses and sign-in details are always removed. Books and Files are named by id unless you include titles.</string>
     <string name="icon_house">House</string>
@@ -428,12 +435,71 @@
     <string name="reading_percent">Reading %1$s</string>
     <string name="audiobook_offline">You\'re offline, and this audiobook isn\'t downloaded. Download it to listen without a connection.</string>
     <string name="audiobook_unreachable">Your server can\'t be reached, and this audiobook isn\'t downloaded. Download it to listen without a connection.</string>
+    <string name="audiobook_unsupported">This audiobook\'s audio is in a format this app can\'t play.</string>
     <string name="audiobook_failed">This audiobook couldn\'t be played. Check your connection to the server and try again.</string>
     <string name="offer_web">You listened up to %1$s on the web.</string>
     <string name="offer_device">You listened up to %1$s on %2$s.</string>
     <string name="offer_other">You listened up to %1$s on another device.</string>
     <string name="go_there">Go There</string>
     <string name="stay_here">Stay Here</string>
+    <string name="left_in_book">%1$s left in the book at %2$s</string>
+    <string name="book_remaining">Book remaining %1$s</string>
+    <string name="position_in_chapter">Position in chapter</string>
+    <string name="position_in_book">Position in book</string>
+    <string name="position_of">%1$s of %2$s</string>
+    <!-- What TalkBack says a double tap does: "Double-tap to ...". -->
+    <string name="span_book_hint">make the bar span the whole book</string>
+    <string name="span_chapter_hint">make the bar span the chapter</string>
+    <string name="shows_chapters">show the chapters</string>
+    <plurals name="more_people">
+        <item quantity="one">+%d more</item>
+        <item quantity="other">+%d more</item>
+    </plurals>
+    <string name="more">More</string>
+    <string name="output">Output</string>
+    <string name="bookmarks">Bookmarks</string>
+    <string name="skip_back">Skip Back</string>
+    <string name="skip_forward">Skip Forward</string>
+    <string name="rewind_after_pause">Rewind After a Pause</string>
+    <plurals name="seconds_long">
+        <item quantity="one">%d Second</item>
+        <item quantity="other">%d Seconds</item>
+    </plurals>
+    <string name="speed">Speed</string>
+    <string name="speed_value">Speed %1$s</string>
+    <string name="slower">Slower</string>
+    <string name="faster">Faster</string>
+    <string name="sleep">Sleep</string>
+    <string name="chapter_end">Chapter End</string>
+    <string name="sleep_timer_off">Sleep Timer, Off</string>
+    <string name="sleep_timer_left">Sleep Timer, %1$s left</string>
+    <string name="sleep_timer_chapter">Sleep Timer, stops at the end of the chapter</string>
+    <string name="turn_off_timer">Turn Off Timer</string>
+    <plurals name="minutes_long">
+        <item quantity="one">%d Minute</item>
+        <item quantity="other">%d Minutes</item>
+    </plurals>
+    <string name="end_of_chapter">End of Chapter</string>
+    <string name="bookmark">Bookmark</string>
+    <string name="add_bookmark">Add Bookmark</string>
+    <string name="add_bookmark_hint">bookmark where playback is</string>
+    <string name="chapters_title">Chapters</string>
+    <string name="bookmark_added_at">Bookmark added at %1$s</string>
+    <string name="add_note">Add Note</string>
+    <string name="add_a_note">Add a Note</string>
+    <string name="at_time">At %1$s</string>
+    <string name="note">Note</string>
+    <string name="save">Save</string>
+    <string name="edit_note">Edit Note</string>
+    <string name="edit_note_message">Leave it empty to remove the note.</string>
+    <string name="no_bookmarks">No bookmarks yet. Use Bookmark under the player to mark where you are.</string>
+    <string name="goes_to_moment">go to this moment</string>
+    <string name="edit_note_for">Edit note for bookmark at %1$s</string>
+    <string name="delete_bookmark_at">Delete bookmark at %1$s</string>
+    <string name="time_and_note">%1$s, %2$s</string>
+    <!-- Android Auto's browse tree, named as CarPlay's tabs are. -->
+    <string name="recent">Recent</string>
+    <string name="car_signed_out">Shisho lists your audiobooks here once it\'s signed in to your server.</string>
 
     <!-- Downloads -->
     <string name="downloads">Downloads</string>
@@ -485,6 +551,7 @@
     <string name="remove_download_named">Remove the Download of %1$s</string>
     <string name="remove_download_of">Remove the Download of %1$s, %2$s</string>
     <string name="stop_downloading_of">Stop downloading %1$s, %2$s</string>
+    <string name="replaced_account_uncounted">This server was set up again since you last signed in, so this is a new account. Changes made on the earlier server that weren\'t sent were removed.</string>
     <string name="journal_note">A change made on this device couldn\'t be saved on the server: %1$s</string>
     <string name="download_settings">Download Settings</string>
     <string name="wifi_only">Download on Wi-Fi only</string>
@@ -521,6 +588,10 @@
     <plurals name="journal_notes">
         <item quantity="one">%1$d change made on this device couldn\'t be saved on the server. The last: %2$s</item>
         <item quantity="other">%1$d changes made on this device couldn\'t be saved on the server. The last: %2$s</item>
+    </plurals>
+    <plurals name="replaced_account">
+        <item quantity="one">This server was set up again since you last signed in, so this is a new account. A change made on the earlier server wasn\'t sent and was removed.</item>
+        <item quantity="other">This server was set up again since you last signed in, so this is a new account. %d changes made on the earlier server weren\'t sent and were removed.</item>
     </plurals>
     <plurals name="files_missing">
         <item quantity="one">%d file</item>

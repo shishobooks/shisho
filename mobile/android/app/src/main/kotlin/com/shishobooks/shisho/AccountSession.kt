@@ -69,7 +69,7 @@ class AccountSession(
     )
 
     val player = AudioPlayer(
-        account.deviceId, client, store, covers.files, downloads, shared.playback, shared.settings, data.lastFileKey,
+        account.deviceId, data, client, store, covers.files, downloads, shared.playback, shared.settings,
         shared.chapterName, requestSync, shared.logPlayer,
     ).also { player -> downloads.onChange = player::downloadChanged }
 

@@ -487,9 +487,16 @@ run = "go run ./tools/appharness signoff"
 # vars.android_sdk, or a gitignored local.properties, which Gradle, the
 # harness, and android:run read first.
 
+[tasks."android:ffmpeg"]
+description = "Build FFmpeg's ALAC decoder and Media3's FFmpeg extension for the Android app, once per change to its script, into the user's cache folder (installs the NDK it needs)"
+# Java for sdkmanager, when it installs the NDK.
+tools = { java = "temurin-21.0.13+9.0.LTS" }
+env = { ANDROID_HOME = "{{ vars.android_sdk }}" }
+run = "mobile/android/ffmpeg/build.sh"
+
 [tasks."android:build"]
 description = "Build the debug Android app, Shisho Dev"
-depends = ["tygo"]
+depends = ["tygo", "android:ffmpeg"]
 tools = { java = "temurin-21.0.13+9.0.LTS" }
 env = { ANDROID_HOME = "{{ vars.android_sdk }}" }
 dir = "mobile/android"
@@ -544,7 +551,7 @@ fi
 
 [tasks."android:test"]
 description = "Run the Android app's tests, on this machine's JVM, and Android lint"
-depends = ["tygo"]
+depends = ["tygo", "android:ffmpeg"]
 tools = { java = "temurin-21.0.13+9.0.LTS" }
 env = { ANDROID_HOME = "{{ vars.android_sdk }}" }
 dir = "mobile/android"

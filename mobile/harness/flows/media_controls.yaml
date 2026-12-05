@@ -1,7 +1,9 @@
 # The media session reaches the player from outside the app: headphone keys
 # play, pause, and skip, and the notification names the chapter playing and
-# plays from the shade (#923). Android's own: iOS has no media notification
-# for Maestro to reach.
+# plays from the shade (#923). After Android ends the app in the background,
+# a headphone's play key starts it again and plays from where it was paused
+# (#907). Android's own: iOS has no media notification or media button
+# receiver for Maestro to reach.
 appId: ${APP_ID}
 name: Control playback from headphones and the notification
 tags:
@@ -114,4 +116,50 @@ tags:
       id: player.playPause
       text: Pause
     timeout: 30000
+- runFlow: subflows/pause_player.yaml
+
+# Paused at the start of The Lights, a place a resume from the start of the
+# File can't reach.
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: player.nextChapter
+      UNTIL_ID: player.chapter
+      UNTIL_TEXT: The Lights
+
+# Away from the app, its process is ended as the system ends one to free
+# memory, and kept from coming back on its own. Maestro's killApp leaves a
+# process with a service running, and stopApp force-stops it, which also
+# cancels its media button.
+- pressKey: Home
+- runScript:
+    file: scripts/end_app.js
+    env:
+      CONTROL: ${CONTROL}
+# An emulator under load can drop a key press, so it's pressed again only
+# while the app's media session still isn't playing, after a wait that
+# outlasts a stall: a second press that arrived would pause it.
+- evalScript: ${output.appPlaying = false}
+- repeat:
+    times: 3
+    while:
+      true: ${!output.appPlaying}
+    commands:
+      - pressKey: Remote Media Play Pause
+      - runScript:
+          file: scripts/note_app_playing.js
+          env:
+            CONTROL: ${CONTROL}
+- assertTrue: ${output.appPlaying}
+- launchApp:
+    stopApp: false
+    permissions: {}
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: miniplayer.open
+      UNTIL_ID: player.chapter
+- assertVisible:
+    id: player.chapter
+    text: The Lights
 - runFlow: subflows/pause_player.yaml

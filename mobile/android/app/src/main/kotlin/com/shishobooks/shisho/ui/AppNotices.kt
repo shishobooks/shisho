@@ -37,9 +37,19 @@ fun AppNotices(modifier: Modifier = Modifier) {
     val failed = model.syncStatus as? SyncStatus.Failed
     val ended = model.endedSignIn
     val notes = observed("journalNotes") { journalNotes(it) }.value.orEmpty()
-    if (progress == null && failed == null && ended == null && notes.isEmpty()) return
+    val replaced = model.replacedAccountNotice?.takeIf { it.accountId == model.session?.account?.id }
+    if (progress == null && failed == null && ended == null && notes.isEmpty() && replaced == null) return
     Column(modifier.padding(top = 10.dp), Arrangement.spacedBy(10.dp)) {
         if (progress != null) DownloadProgressBanner(progress)
+        // Signing in found the server set up again from scratch, so the
+        // account here before was removed with the changes it hadn't sent.
+        if (replaced != null) {
+            val count = replaced.removedChanges
+            val text = if (count == null) text(R.string.replaced_account_uncounted) else pluralStringResource(R.plurals.replaced_account, count, count)
+            NoticeCard(text, Lucide.MessageCircleWarning, Modifier.testTag("account.replaced"), Theme.destructive) {
+                TextLink(text(R.string.dismiss), model::dismissReplacedAccountNotice, Modifier.testTag("account.replaced.dismiss"))
+            }
+        }
         if (notes.isNotEmpty()) {
             val text = if (notes.size == 1) text(R.string.journal_note, notes[0].reason) else pluralStringResource(R.plurals.journal_notes, notes.size, notes.size, notes.last().reason)
             NoticeCard(text, Lucide.MessageCircleWarning, Modifier.testTag("journal.notes"), Theme.destructive) {

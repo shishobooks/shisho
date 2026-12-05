@@ -5,15 +5,18 @@
 // filled, as the web fills a rated star. Each is drawn on Lucide's 24 point
 // grid with a stroke of 2, in black: `Icon` tints it.
 //
+// It also writes lucide-react's license, Lucide's and Feather's, into the
+// app's assets as licenses/lucide/LICENSE for the Acknowledgements screen.
+//
 // `mise android:icons` writes them; commit what it writes. `--check` (run by
 // `mise lint:icons`) writes nothing and fails when the drawables differ from
 // what lucide-react draws now, as after a lucide-react bump.
 
-import { readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { iconData } from "../../scripts/lucide.mjs";
+import { iconData, license } from "../../scripts/lucide.mjs";
 
 const check = process.argv.includes("--check");
 const app = join(
@@ -24,6 +27,7 @@ const app = join(
   "main",
 );
 const drawables = join(app, "res", "drawable");
+const licenseFile = join(app, "assets", "licenses", "lucide", "LICENSE");
 const source = join(
   app,
   "kotlin",
@@ -102,7 +106,9 @@ if (!check) {
   for (const [name, content] of files) {
     await writeFile(join(drawables, name), content);
   }
-  console.log(`wrote ${files.size} icons to ${drawables}`);
+  await mkdir(dirname(licenseFile), { recursive: true });
+  await writeFile(licenseFile, await license());
+  console.log(`wrote ${files.size} icons to ${drawables}, and their license`);
 } else {
   const problems = committed
     .filter((name) => !files.has(name))
@@ -116,6 +122,11 @@ if (!check) {
         `${name} ${current === null ? "is missing" : "differs from lucide-react's"}`,
       );
   }
+  const currentLicense = await readFile(licenseFile, "utf8").catch(() => null);
+  if (currentLicense !== (await license()))
+    problems.push(
+      `licenses/lucide/LICENSE ${currentLicense === null ? "is missing" : "differs from lucide-react's"}`,
+    );
   if (problems.length) {
     console.error(problems.join("\n"));
     console.error("Run `mise android:icons` and commit what it writes.");

@@ -31,6 +31,20 @@ type flowDevice struct {
 	// flow.
 	cloned  bool
 	release func()
+	// app ends the app's process and says whether it runs, or is nil where
+	// flows can't ask for that.
+	app appProcess
+}
+
+// appProcess is the app's process on a device, for flows that check what
+// the app does after the system ends it in the background.
+type appProcess interface {
+	// end ends the process as the system does to free memory: at once,
+	// keeping what a force stop takes away, such as its media button.
+	end(ctx context.Context) error
+	// playing says whether the app's media session plays, which a flow
+	// can't see from outside the app.
+	playing(ctx context.Context) (bool, error)
 }
 
 // flowRun is one Maestro run of the flows in flows (or the shard of them
@@ -148,6 +162,7 @@ func runFlows(ctx context.Context, r flowRun) error {
 		return err
 	}
 	defer device.release()
+	control.setApp(device.app)
 
 	fmt.Fprintf(r.stderr, "appharness: server %s, %s %s\n", srv.URL, device.kind, device.id)
 	clock := newFlowClock(r.stdout)
@@ -233,6 +248,9 @@ func flowOffers(ctx context.Context, r flowRun, srv *server, paths []string) ([]
 type control struct {
 	URL      string
 	listener net.Listener
+
+	mu  sync.Mutex
+	app appProcess
 }
 
 func startControl(ctx context.Context, srv *server) (*control, error) {
@@ -240,6 +258,7 @@ func startControl(ctx context.Context, srv *server) (*control, error) {
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}
+	c := &control{}
 	var mu sync.Mutex
 	var offlineAt, onlineAt time.Time
 	// A script that throws fails its flow with no message in Maestro's
@@ -250,6 +269,15 @@ func startControl(ctx context.Context, srv *server) (*control, error) {
 	}
 	fail := func(w http.ResponseWriter, r *http.Request, err error) {
 		refuse(w, r, http.StatusInternalServerError, err)
+	}
+	// The app's process, or false once it has answered that this
+	// platform's flows can't reach it.
+	appOrRefuse := func(w http.ResponseWriter, r *http.Request) (appProcess, bool) {
+		app := c.currentApp()
+		if app == nil {
+			refuse(w, r, http.StatusNotImplemented, errors.New("this platform's flows can't reach the app's process"))
+		}
+		return app, app != nil
 	}
 	mux := http.NewServeMux()
 	// A script asking for a route that isn't one, or with the wrong method,
@@ -395,6 +423,49 @@ func startControl(ctx context.Context, srv *server) (*control, error) {
 		}
 		w.WriteHeader(http.StatusNoContent)
 	})
+	// The app's process ends as the system ends a background app, which
+	// keeps its media button, unlike a force stop.
+	mux.HandleFunc("POST /app/end", func(w http.ResponseWriter, r *http.Request) {
+		app, ok := appOrRefuse(w, r)
+		if !ok {
+			return
+		}
+		if err := app.end(r.Context()); err != nil {
+			fail(w, r, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	// Says whether the app's media session plays, waiting up to ?ms=
+	// milliseconds (at most 5 s) for it to, as after a media button.
+	mux.HandleFunc("GET /app/playing", func(w http.ResponseWriter, r *http.Request) {
+		ms, err := strconv.Atoi(r.URL.Query().Get("ms"))
+		if err != nil || ms < 0 || ms > 5000 {
+			refuse(w, r, http.StatusBadRequest, errors.New("ms must be 0 to 5000"))
+			return
+		}
+		app, ok := appOrRefuse(w, r)
+		if !ok {
+			return
+		}
+		deadline := time.Now().Add(time.Duration(ms) * time.Millisecond)
+		for {
+			playing, err := app.playing(r.Context())
+			if err != nil {
+				fail(w, r, err)
+				return
+			}
+			if playing || time.Now().After(deadline) {
+				_ = json.NewEncoder(w).Encode(appPlaying{Playing: playing})
+				return
+			}
+			select {
+			case <-time.After(200 * time.Millisecond):
+			case <-r.Context().Done():
+				return
+			}
+		}
+	})
 	// Answers after ?ms= milliseconds, at most 5 s: Maestro's scripts have no
 	// sleep, so the assert_*.js scripts wait here between polls.
 	mux.HandleFunc("GET /wait", func(w http.ResponseWriter, r *http.Request) {
@@ -410,7 +481,27 @@ func startControl(ctx context.Context, srv *server) (*control, error) {
 		w.WriteHeader(http.StatusNoContent)
 	})
 	go func() { _ = http.Serve(listener, mux) }()
-	return &control{URL: "http://" + strings.TrimPrefix(listener.Addr().String(), "http://"), listener: listener}, nil
+	c.URL = "http://" + strings.TrimPrefix(listener.Addr().String(), "http://")
+	c.listener = listener
+	return c, nil
+}
+
+// setApp gives the /app routes the app's process, once the device is ready.
+func (c *control) setApp(app appProcess) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.app = app
+}
+
+func (c *control) currentApp() appProcess {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.app
+}
+
+// appPlaying is GET /app/playing's answer.
+type appPlaying struct {
+	Playing bool `json:"playing"`
 }
 
 func (c *control) Close() {

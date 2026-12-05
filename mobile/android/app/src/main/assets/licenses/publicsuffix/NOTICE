@@ -1,0 +1,6 @@
+This app includes the Public Suffix List (https://publicsuffix.org), as OkHttp
+bundles it, licensed under the Mozilla Public License 2.0, whose text follows.
+
+OkHttp builds its copy from the list in its source, at the version this app
+lists under Libraries: https://github.com/square/okhttp. The list itself is
+at https://publicsuffix.org/list/public_suffix_list.dat.

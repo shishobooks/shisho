@@ -52,8 +52,9 @@ import kotlinx.coroutines.withContext
 
 /**
  * The signed-in account: which server, the versions on both sides, the last
- * sync, and signing out, with every other account on this device to switch
- * to at once, each with its own copy of its library.
+ * sync, the app's acknowledgements, and signing out, with every other
+ * account on this device to switch to at once, each with its own copy of
+ * its library.
  */
 @Composable
 fun AccountSheet() {
@@ -62,6 +63,7 @@ fun AccountSheet() {
     var signingOut by rememberSaveable { mutableStateOf(false) }
     var diagnosing by rememberSaveable { mutableStateOf(false) }
     var pickingLook by rememberSaveable { mutableStateOf(false) }
+    var acknowledging by rememberSaveable { mutableStateOf(false) }
     Sheet({ model.showingAccount = false }) { close ->
         SheetHeading(text(R.string.account)) { SmallPrimaryButton(text(R.string.done), close, Modifier.testTag("account.done")) }
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).sheetEnd(), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -69,6 +71,7 @@ fun AccountSheet() {
                 Identity(account) { pickingLook = true }
                 AccountsCard(account)
                 DetailsCard(account)
+                AcknowledgementsCard { acknowledging = true }
                 Actions({ diagnosing = true }, { signingOut = true })
                 Text(
                     text(R.string.sign_out_hint), Modifier.fillMaxWidth().padding(horizontal = 8.dp), Theme.mutedForeground,
@@ -79,6 +82,7 @@ fun AccountSheet() {
         // Over this sheet, so it's still open under them.
         if (pickingLook) LookSheet(account) { pickingLook = false }
         if (diagnosing) DiagnosticsSheet { diagnosing = false }
+        if (acknowledging) AcknowledgementsSheet { acknowledging = false }
     }
     if (signingOut) {
         // Names the account as well as its server, since several accounts can
@@ -167,6 +171,17 @@ private fun DetailsCard(account: Account) {
             model.isSyncing -> DetailRow(text(R.string.last_synced), text(R.string.syncing), spins = true)
             synced == null -> DetailRow(text(R.string.last_synced), text(R.string.never))
             else -> DetailRow(text(R.string.last_synced), timeAgo(synced))
+        }
+    }
+}
+
+/** Opens what the app ships under licenses that ask to be passed on. */
+@Composable
+private fun AcknowledgementsCard(open: () -> Unit) {
+    Card(Modifier.fillMaxWidth()) {
+        CardRow(open, Modifier.testTag("account.acknowledgements"), minHeight = 48.dp) {
+            Text(text(R.string.acknowledgements), Modifier.weight(1f), style = Type.subheadline)
+            Icon(Lucide.ChevronRight, 16.dp, tint = Theme.mutedForeground)
         }
     }
 }

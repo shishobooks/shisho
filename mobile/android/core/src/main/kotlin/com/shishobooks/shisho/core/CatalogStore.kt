@@ -99,6 +99,7 @@ class CatalogStore(path: String, eraseOnSchemaChange: Boolean = false) {
             db.execute("DELETE FROM default_library")
             page.defaultLibraryId?.let { db.execute("INSERT INTO default_library (library_id) VALUES (?)", it) }
         }
+        if (!page.hasMore) dropBookmarksTheServerDeleted(db)
         if (!page.hasMore && state.startingOver) finishStartingOver(db, state.generation)
         if (access != null) reconcileAccess(db, access, fromFeed = true)
         true
@@ -114,6 +115,7 @@ class CatalogStore(path: String, eraseOnSchemaChange: Boolean = false) {
         for (table in listOf("books", "libraries", "reading_positions", "read_throughs", "lists", "user_books") + ResourceKind.entries.map { it.table }) {
             db.execute("DELETE FROM $table WHERE generation < ?", generation)
         }
+        dropGoneBookmarks(db, generation)
         // A place the server reset while its deletion expired goes too,
         // unless this device has moves still to send.
         db.execute(

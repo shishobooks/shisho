@@ -1,6 +1,6 @@
 // The Shisho app for Android (ADR 0021): the API types generated from the Go
-// structs (:api), everything that doesn't need Android (:core), and the app
-// itself (:app).
+// structs (:api), everything that doesn't need Android (:core), FFmpeg's ALAC
+// decoder (:ffmpeg), and the app itself (:app).
 pluginManagement {
     repositories {
         google()
@@ -18,4 +18,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "shisho"
-include(":api", ":core", ":app")
+include(":api", ":core", ":ffmpeg", ":app")

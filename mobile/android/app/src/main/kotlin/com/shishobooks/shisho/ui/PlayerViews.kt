@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -44,17 +45,20 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,6 +69,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.layout.Placeable
+import androidx.compose.ui.layout.SubcomposeLayout
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
@@ -72,32 +81,42 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.dismiss
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.shishobooks.shisho.R
 import com.shishobooks.shisho.core.AudioChapters
+import com.shishobooks.shisho.core.Bookmark
 import com.shishobooks.shisho.core.Connection
 import com.shishobooks.shisho.core.Format
 import com.shishobooks.shisho.core.ListenProgress
 import com.shishobooks.shisho.core.ListeningFile
+import com.shishobooks.shisho.core.NowPlayingLayout
 import com.shishobooks.shisho.core.PlaybackSpeed
+import com.shishobooks.shisho.core.PlayerPeople
 import com.shishobooks.shisho.core.ResourceKind
 import com.shishobooks.shisho.core.Route
 import com.shishobooks.shisho.core.ServerPlace
 import com.shishobooks.shisho.player.AudioPlayer
 import com.shishobooks.shisho.player.PlayerProblem
 import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 // Pieces
@@ -109,7 +128,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun Control(
     tag: String, label: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, scale: Float = 0.9f,
-    shape: Shape = CircleShape, content: @Composable BoxScope.() -> Unit,
+    shape: Shape = CircleShape, hint: String? = null, selected: Boolean = false, content: @Composable BoxScope.() -> Unit,
 ) {
     Box(
         modifier
@@ -117,8 +136,9 @@ fun Control(
             .clearAndSetSemantics {
                 contentDescription = label
                 role = Role.Button
+                if (selected) this.selected = true
                 if (!enabled) disabled()
-                onClick {
+                onClick(hint) {
                     if (enabled) onClick()
                     enabled
                 }
@@ -162,6 +182,7 @@ fun SkipIcon(forward: Boolean, seconds: Double, size: Dp) {
 private fun problemText(problem: PlayerProblem): String = when (problem) {
     is PlayerProblem.NeedsConnection -> text(if (problem.connection == Connection.Offline) R.string.audiobook_offline else R.string.audiobook_unreachable)
     PlayerProblem.CouldNotPlay -> text(R.string.audiobook_failed)
+    PlayerProblem.UnsupportedAudio -> text(R.string.audiobook_unsupported)
 }
 
 /** The tint of what's playing, from its cover, for the mini player and Now Playing. */
@@ -265,24 +286,45 @@ fun NowPlayingSheet() {
     val scope = rememberCoroutineScope()
     val close: () -> Unit = { scope.launch { state.hide() }.invokeOnCompletion { model.showPlayer(false) } }
     val (tint, onImage) = rememberTint()
+    // The sheet draws its own handle and top inset on its container, above
+    // the content, so the wash starts at the top only when the content
+    // draws them itself.
     ModalBottomSheet(
-        { model.showPlayer(false) }, Modifier.fillMaxHeight(), state, containerColor = Theme.background, contentColor = Theme.foreground,
-        tonalElevation = 0.dp, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        contentWindowInsets = { WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal) },
+        { model.showPlayer(false) }, Modifier.fillMaxHeight(), state, containerColor = Color.Transparent, contentColor = Theme.foreground,
+        tonalElevation = 0.dp, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp), dragHandle = null,
+        contentWindowInsets = { WindowInsets(0) },
     ) {
         val wash by animateColorAsState(tint ?: Theme.primary, tween(500), label = "wash")
-        Box(
+        Column(
             Modifier
                 .testIds()
                 .fillMaxSize()
-                .background(Brush.verticalGradient(0f to wash.copy(alpha = if (tint == null) 0.12f else 0.55f), 0.55f to wash.copy(alpha = if (tint == null) 0.04f else 0.2f), 1f to Color.Transparent)),
-            Alignment.TopCenter,
+                .background(Theme.background)
+                .background(Brush.verticalGradient(0f to wash.copy(alpha = if (tint == null) 0.12f else 0.55f), 0.55f to wash.copy(alpha = if (tint == null) 0.04f else 0.2f), 1f to Color.Transparent))
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            val file = player?.file
-            if (player == null || file == null) {
-                EmptyNotice(text(R.string.nothing_playing), Lucide.Headphones)
-            } else {
-                NowPlaying(player, file, close, onImage)
+            // The sheet's own handle closes it on a tap and offers TalkBack
+            // a dismiss action; drawn here, it needs both given back.
+            val closeLabel = text(R.string.close_player)
+            BottomSheetDefaults.DragHandle(
+                Modifier
+                    .testTag("player.handle")
+                    .clickable(interactionSource = null, indication = null, onClickLabel = closeLabel, onClick = close)
+                    .semantics(mergeDescendants = true) {
+                        dismiss(closeLabel) {
+                            close()
+                            true
+                        }
+                    },
+            )
+            Box(Modifier.weight(1f).fillMaxWidth(), Alignment.TopCenter) {
+                val file = player?.file
+                if (player == null || file == null) {
+                    EmptyNotice(text(R.string.nothing_playing), Lucide.Headphones)
+                } else {
+                    NowPlaying(player, file, close, onImage)
+                }
             }
         }
     }
@@ -291,114 +333,272 @@ fun NowPlayingSheet() {
 @Composable
 private fun NowPlaying(player: AudioPlayer, file: ListeningFile, close: () -> Unit, onImage: (ImageBitmap) -> Unit) {
     val model = LocalModel.current
+    // The chapters and Bookmarks sheet, open at a tab.
+    var list by remember { mutableStateOf<PlayerListTab?>(null) }
+    // The Bookmark just added, which the toast offers a note for, and the one being noted.
+    var added by remember { mutableStateOf<Bookmark?>(null) }
+    var noting by remember { mutableStateOf<Bookmark?>(null) }
+    val view = LocalView.current
+    val resources = LocalResources.current
+    // A drag of the scrubber is under way, which holds the artwork's size.
+    var dragging by remember(file.fileId) { mutableStateOf(false) }
+    Box(Modifier.fillMaxSize()) {
+        NowPlayingPage(
+            dragging = dragging,
+            header = { Header(player, file, close, showBookmarks = { list = PlayerListTab.Bookmarks }) { route -> model.showFromPlayer(route) } },
+            notices = {
+                Column {
+                    player.offer?.let { offer ->
+                        PlaceOfferBanner(offer, player::acceptOffer, player::dismissOffer, Modifier.padding(top = 12.dp))
+                    }
+                    player.problem?.let { problem ->
+                        NoticeCard(problemText(problem), Lucide.TriangleAlert, Modifier.padding(top = 12.dp).testTag("player.error"), Theme.destructive)
+                    }
+                }
+            },
+            artwork = { side ->
+                Box(Modifier.fillMaxWidth(), Alignment.Center) {
+                    Cover(file.book, side, file = CoverFile(file.fileId, "m4b", file.coverVersion), large = true, onImage = onImage)
+                }
+            },
+            titles = { Titles(file) { route -> model.showFromPlayer(route) } },
+            position = { NowPlayingPosition(player, file, dragging = { dragging = it }) { list = PlayerListTab.Chapters } },
+            transport = { Transport(player) },
+            tools = {
+                PlayerToolbar(
+                    player,
+                    addBookmark = {
+                        player.addBookmark { bookmark ->
+                            if (bookmark != null) {
+                                added = bookmark
+                                view.announceForAccessibility(resources.getString(R.string.bookmark_added_at, Format.clock(bookmark.seconds)))
+                            }
+                        }
+                    },
+                    showChapters = { list = PlayerListTab.Chapters },
+                )
+            },
+        )
+        BookmarkToast(added, Modifier.align(Alignment.TopCenter), gone = { added = null }) { bookmark ->
+            added = null
+            noting = bookmark
+        }
+    }
+    list?.let { tab -> PlayerListSheet(player, tab) { list = null } }
+    noting?.let { bookmark ->
+        NoteDialog(
+            text(R.string.add_a_note), text(R.string.at_time, Format.clock(bookmark.seconds)), "", Triple("bookmark.note", "bookmark.saveNote", "bookmark.cancelNote"),
+            dismiss = { noting = null },
+        ) { note ->
+            player.editBookmark(bookmark, note)
+            noting = null
+        }
+    }
+}
+
+private enum class PagePart { Header, Notices, Artwork, Titles, Position, Transport, Tools }
+
+/** The artwork's side when the page last measured, which a drag of the scrubber holds. */
+private class HeldArtwork {
+    var side: Float? = null
+}
+
+/**
+ * Now Playing's page, fitted to the sheet: everything but the artwork is
+ * measured first, and the artwork takes the room left, at the iOS app's
+ * sizes ([NowPlayingLayout]), so the tools stay on screen without
+ * scrolling. Room past the artwork's largest spreads above the transport
+ * and the tools, and on a tablet around the artwork too. Only when the rest
+ * doesn't fit beside the smallest artwork, as at large text sizes, is the
+ * page taller than the sheet, and then it scrolls.
+ *
+ * While the scrubber is [dragging], the artwork keeps its size: the time
+ * left under the scrubber can wrap to a second line partway through a drag,
+ * and the artwork above shrinking then would move the scrubber under the
+ * finger. The page catches up when the drag ends.
+ */
+@Composable
+private fun NowPlayingPage(
+    dragging: Boolean,
+    header: @Composable () -> Unit,
+    notices: @Composable () -> Unit,
+    artwork: @Composable (Dp) -> Unit,
+    titles: @Composable () -> Unit,
+    position: @Composable () -> Unit,
+    transport: @Composable () -> Unit,
+    tools: @Composable () -> Unit,
+) {
+    val tablet = Theme.tablet
+    val largeText = Theme.largeText
+    val held = remember { HeldArtwork() }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val space = maxHeight
-        val artwork = minOf(336.dp, maxWidth - 44.dp, space * (if (Theme.largeText) 0.28f else 0.38f)).coerceAtLeast(120.dp)
-        Column(
-            Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
-                .padding(horizontal = 22.dp)
-                .padding(bottom = 16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Column(Modifier.widthIn(max = if (Theme.tablet) 640.dp else 560.dp).fillMaxWidth()) {
-                Header(file, close) { route -> model.showFromPlayer(route) }
-                player.offer?.let { offer ->
-                    PlaceOfferBanner(offer, player::acceptOffer, player::dismissOffer, Modifier.padding(top = 12.dp))
+        val column = if (tablet) 640.dp else 560.dp
+        Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), Alignment.TopCenter) {
+            SubcomposeLayout(
+                Modifier
+                    .widthIn(max = column)
+                    .fillMaxWidth()
+                    .heightIn(min = space)
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
+                    .padding(horizontal = 22.dp)
+                    .padding(bottom = 8.dp),
+            ) { constraints ->
+                val loose = Constraints(maxWidth = constraints.maxWidth)
+                fun measure(part: PagePart, content: @Composable () -> Unit) = subcompose(part, content).map { it.measure(loose) }
+                val headerPart = measure(PagePart.Header, header)
+                val noticesPart = measure(PagePart.Notices, notices)
+                val titlesPart = measure(PagePart.Titles, titles)
+                val positionPart = measure(PagePart.Position, position)
+                val transportPart = measure(PagePart.Transport, transport)
+                val toolsPart = measure(PagePart.Tools, tools)
+                val aboveArtwork = 12.dp.roundToPx()
+                val aboveTransport = 12.dp.roundToPx()
+                val aboveTools = 16.dp.roundToPx()
+                val rest = listOf(headerPart, noticesPart, titlesPart, positionPart, transportPart, toolsPart).sumOf { part -> part.sumOf { it.height } } +
+                    aboveArtwork + aboveTransport + aboveTools
+                val layout = NowPlayingLayout.of(
+                    room = constraints.minHeight.toDp().value, rest = rest.toDp().value, width = constraints.maxWidth.toDp().value,
+                    space = space.value, tablet = tablet, largeText = largeText, noticeHeight = noticesPart.sumOf { it.height }.toDp().value,
+                )
+                val side = held.side?.takeIf { dragging } ?: layout.artwork
+                held.side = side
+                val artworkPart = subcompose(PagePart.Artwork) { artwork(side.dp) }.map { it.measure(loose) }
+                val content = rest + artworkPart.sumOf { it.height }
+                // The gaps that share the spare room: around a tablet's artwork, and above the transport and the tools.
+                val share = max(0, constraints.minHeight - content) / (if (tablet) 4 else 2)
+                layout(constraints.maxWidth, max(constraints.minHeight, content)) {
+                    var y = 0
+                    fun place(placeables: List<Placeable>) = placeables.forEach {
+                        it.placeRelative(0, y)
+                        y += it.height
+                    }
+                    place(headerPart)
+                    place(noticesPart)
+                    y += aboveArtwork + if (tablet) share else 0
+                    place(artworkPart)
+                    y += if (tablet) share else 0
+                    place(titlesPart)
+                    place(positionPart)
+                    y += aboveTransport + share
+                    place(transportPart)
+                    y += aboveTools + share
+                    place(toolsPart)
                 }
-                player.problem?.let { problem ->
-                    NoticeCard(problemText(problem), Lucide.TriangleAlert, Modifier.padding(top = 12.dp).testTag("player.error"), Theme.destructive)
-                }
-                Box(Modifier.fillMaxWidth().padding(top = 16.dp), Alignment.Center) {
-                    Cover(file.book, artwork, file = CoverFile(file.fileId, "m4b", file.coverVersion), large = true, onImage = onImage)
-                }
-                Titles(file) { route -> model.showFromPlayer(route) }
-                Position(player, file)
-                Transport(player, Modifier.padding(top = 16.dp))
             }
         }
     }
 }
 
-/** Close, and the Book's Series, or its title, leading to its page. */
+/** Says a Bookmark was added, offering to add a note to it, for a few seconds. */
 @Composable
-private fun Header(file: ListeningFile, close: () -> Unit, open: (Route) -> Unit) {
-    Box(Modifier.fillMaxWidth().padding(top = 6.dp), Alignment.Center) {
-        Control("player.close", text(R.string.close_player), close, Modifier.align(Alignment.CenterStart).size(44.dp)) {
-            Box(Modifier.size(40.dp).background(Theme.background.copy(alpha = 0.4f), CircleShape), Alignment.Center) { FixedIcon(Lucide.ChevronDown, 22.dp) }
+private fun BookmarkToast(added: Bookmark?, modifier: Modifier, gone: () -> Unit, addNote: (Bookmark) -> Unit) {
+    // What it showed, while it animates away.
+    var shown by remember { mutableStateOf(added) }
+    LaunchedEffect(added) {
+        if (added == null) return@LaunchedEffect
+        shown = added
+        delay(4_000)
+        gone()
+    }
+    AnimatedVisibility(added != null, modifier, enter = slideInVertically { -it } + fadeIn(), exit = slideOutVertically { -it } + fadeOut()) {
+        val bookmark = added ?: shown ?: return@AnimatedVisibility
+        Row(
+            Modifier
+                // Under the header, so its controls stay in reach.
+                .padding(top = 64.dp)
+                .testTag("bookmark.toast")
+                .shadow(10.dp, CircleShape)
+                .background(Color(0xFF121212), CircleShape)
+                .padding(horizontal = 14.dp, vertical = 4.dp),
+            Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
+        ) {
+            Text(text(R.string.bookmark_added_at, Format.clock(bookmark.seconds)), color = Color.White, style = Type.footnote.medium.tabular)
+            Text(
+                text(R.string.add_note),
+                Modifier
+                    .testTag("bookmark.addNote")
+                    .heightIn(min = 40.dp)
+                    .clickable(role = Role.Button) { addNote(bookmark) }
+                    .wrapContentHeight(Alignment.CenterVertically),
+                Color.White, style = Type.footnote.semibold.copy(textDecoration = TextDecoration.Underline),
+            )
         }
+    }
+}
+
+/** Close, the Book's Series (or title) leading to its page, and the player's menu with the output picker beside it. */
+@Composable
+private fun Header(player: AudioPlayer, file: ListeningFile, close: () -> Unit, showBookmarks: () -> Unit, open: (Route) -> Unit) {
+    Box(Modifier.fillMaxWidth().padding(top = 6.dp), Alignment.Center) {
         Control(
             "player.book", text(R.string.go_to_book, file.book.title), { open(Route.Book(file.book.id)) },
-            Modifier.padding(horizontal = 56.dp), scale = 0.96f, shape = Theme.controlShape,
+            Modifier.padding(horizontal = 96.dp), scale = 0.96f, shape = Theme.controlShape,
         ) {
             Row(Modifier.heightIn(min = 40.dp).padding(horizontal = 10.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
                 file.series?.number?.let { SeriesNumberBadge(Format.seriesRange(it, file.series?.numberEnd)) }
                 OneLine(file.series?.name ?: file.book.title, style = Type.footnote.semibold)
             }
         }
+        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
+            Control("player.close", text(R.string.close_player), close, Modifier.size(44.dp)) { RoundIcon(Lucide.ChevronDown, 22.dp) }
+            Spacer(Modifier.weight(1f))
+            OutputButton()
+            PlayerMenu(player, showBookmarks)
+        }
     }
 }
 
-/** The title, and "Author · Narrated by Narrator", each name linked to its Person's page. */
+/**
+ * The title, and "Author · Narrated by Narrator", each name linked to its
+ * Person's page. At most two of each, then "+N more", which shows them all.
+ */
 @Composable
 private fun Titles(file: ListeningFile, open: (Route) -> Unit) {
+    var all by rememberSaveable(file.fileId) { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().padding(top = 22.dp), Arrangement.spacedBy(5.dp)) {
         Text(
             file.book.title, Modifier.testTag("player.title").semantics { heading() },
             style = Type.geist(26.sp).copy(fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.8).sp, lineHeight = 31.sp),
             maxLines = 2, overflow = TextOverflow.Ellipsis,
         )
+        // Each Person once, though they may have several roles.
         val authors = file.authors.distinctBy { it.personId }
         val narratedBy = text(R.string.narrated_by)
         if (authors.isNotEmpty() || file.narrators.isNotEmpty()) {
-            Text(
-                linkedText {
-                    links(authors.map { Route.Resource(ResourceKind.Person, it.personId, it.name) to it.name }, open)
-                    if (file.narrators.isNotEmpty()) {
-                        if (authors.isNotEmpty()) muted(" · ")
-                        muted(narratedBy)
-                        muted(file.narrators.joinToString(", "))
+            val cut = PlayerPeople.cut(authors.size, file.narrators.size, all)
+            // Their Persons can be missing while a catalog downloads again: the names show without links then.
+            val linked = file.narratorIds.size == file.narrators.size
+            val more = countOf(R.plurals.more_people, cut.hidden)
+            val less = text(R.string.show_less)
+            val primary = Theme.primary
+            val byline = linkedText {
+                links(authors.take(cut.limit).map { Route.Resource(ResourceKind.Person, it.personId, it.name) to it.name }, open)
+                if (file.narrators.isNotEmpty()) {
+                    if (authors.isNotEmpty()) muted(" · ")
+                    muted(narratedBy)
+                    file.narrators.take(cut.limit).forEachIndexed { index, name ->
+                        if (index > 0) muted(", ")
+                        if (linked) link(name, Route.Resource(ResourceKind.Person, file.narratorIds[index], name), open) else muted(name)
                     }
-                },
-                Modifier.testTag("player.byline"), style = Type.subheadline.copy(color = Theme.foreground.copy(alpha = 0.7f)),
-            )
-        }
-    }
-}
-
-/** The chapter playing, and the bar under it with the time in the chapter. */
-@Composable
-private fun Position(player: AudioPlayer, file: ListeningFile) {
-    val (start, end) = player.chapterBounds
-    val length = maxOf(1.0, end - start)
-    val elapsed = (player.position - start).coerceIn(0.0, length)
-    val left = PlaybackSpeed.timeLeft(player.position, end, player.rate)
-    Column(Modifier.fillMaxWidth().padding(top = 12.dp)) {
-        Row(Modifier.heightIn(min = 32.dp), Arrangement.spacedBy(7.dp), Alignment.CenterVertically) {
-            PlayingIndicator(player.showsPlaying && !player.isBuffering)
-            Text(
-                player.chapterTitle ?: text(R.string.no_chapters), Modifier.testTag("player.chapter").weight(1f, fill = false),
-                Theme.primary, style = Type.footnote.medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
-            if (player.isBuffering) {
-                val loading = text(R.string.loading)
-                CircularProgressIndicator(Modifier.size(12.dp).semantics { contentDescription = loading }, Theme.primary, strokeWidth = 1.5.dp)
+                }
+                if (cut.hidden > 0) {
+                    muted(" ")
+                    action(more, primary) { all = true }
+                } else if (cut.collapsible) {
+                    muted(" ")
+                    action(less, primary) { all = false }
+                }
             }
-        }
-        ProgressBar((elapsed / length).toFloat(), Modifier.padding(top = 10.dp))
-        val elapsedText = Format.clock(elapsed)
-        val remaining = Format.clock(length - elapsed)
-        Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            val elapsedSpoken = text(R.string.elapsed, elapsedText)
-            Text(elapsedText, Modifier.testTag("player.position").semantics { contentDescription = elapsedSpoken }, Theme.foreground.copy(alpha = 0.7f), style = Type.caption.medium.tabular)
-            Text(
-                text(R.string.left_in_chapter, Format.clock(left), PlaybackSpeed.label(player.rate)), Modifier.weight(1f).padding(horizontal = 8.dp).testTag("player.left"),
-                Theme.foreground.copy(alpha = 0.7f), style = Type.caption.medium.tabular, textAlign = TextAlign.Center, maxLines = 2,
-            )
-            val remainingSpoken = text(R.string.chapter_remaining, remaining)
-            Text("-$remaining", Modifier.semantics { contentDescription = remainingSpoken }, Theme.foreground.copy(alpha = 0.7f), style = Type.caption.medium.tabular)
+            val style = Type.subheadline.copy(color = Theme.foreground.copy(alpha = 0.7f))
+            if (all) {
+                // In a box that scrolls on its own, so the controls stay where they are.
+                Box(Modifier.heightIn(max = with(LocalDensity.current) { (72 * fontScale).dp }).verticalScroll(rememberScrollState())) {
+                    Text(byline, Modifier.testTag("player.byline"), style = style)
+                }
+            } else {
+                Text(byline, Modifier.testTag("player.byline"), style = style)
+            }
         }
     }
 }
@@ -471,7 +671,7 @@ fun ListenCard(progress: ListenProgress, modifier: Modifier = Modifier, enabled:
     val isThisFile = player?.file?.fileId == progress.fileId
     val playing = isThisFile && player?.showsPlaying == true
     val seconds = if (isThisFile) player.position else progress.seconds
-    val rate = if (isThisFile) player.rate else 1.0
+    val rate = player?.rate(progress.fileId) ?: 1.0
     val fraction = if (progress.duration > 0) (seconds / progress.duration).coerceIn(0.0, 1.0) else 0.0
     val finished = progress.duration > 0 && seconds >= progress.duration - 1
     val title = text(

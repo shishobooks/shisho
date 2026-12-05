@@ -313,12 +313,111 @@ object StreamStopRules {
     }
 }
 
-/** The player's settings on this installation, the same for every account. */
-object PlayerSettings {
-    /** The skip lengths offered. */
-    val skipLengths = listOf(5.0, 10.0, 15.0, 30.0, 45.0, 60.0, 75.0, 90.0)
-    const val DEFAULT_SKIP = 30.0
+/**
+ * The player's settings on this installation: skip lengths and smart rewind
+ * are the same for every account, and speed is each File's, since it suits
+ * the narrator: a Book's two audiobooks are often read by different people.
+ */
+class PlayerSettings(private val settings: Settings) {
+    /** How far back the skip back buttons go, in the app, the notification, headphones, and the car. */
+    var skipBack: Double
+        get() = skip(settings.string(SKIP_BACK_KEY)?.toDoubleOrNull() ?: 0.0)
+        set(value) = settings.set(SKIP_BACK_KEY, skip(value).toString())
 
-    /** A length offered, or the default for anything else. */
-    fun skip(seconds: Double): Double = if (seconds in skipLengths) seconds else DEFAULT_SKIP
+    var skipForward: Double
+        get() = skip(settings.string(SKIP_FORWARD_KEY)?.toDoubleOrNull() ?: 0.0)
+        set(value) = settings.set(SKIP_FORWARD_KEY, skip(value).toString())
+
+    /** Going back a little after a long pause: on unless turned off. */
+    var smartRewind: Boolean
+        get() = settings.string(SMART_REWIND_KEY) != "false"
+        set(value) = settings.set(SMART_REWIND_KEY, value.toString())
+
+    /** Now Playing's bar spans the whole File rather than the chapter. */
+    var scrubsWholeBook: Boolean
+        get() = settings.string(SCRUBS_WHOLE_BOOK_KEY) == "true"
+        set(value) = settings.set(SCRUBS_WHOLE_BOOK_KEY, value.toString())
+
+    /** The File's own speed on this installation; a new File starts at 1x. */
+    fun rate(account: AccountData, fileId: Long): Double =
+        settings.string(account.speedKey(fileId))?.toDoubleOrNull()?.takeIf { it > 0 }?.let(PlaybackSpeed::clamp) ?: 1.0
+
+    fun setRate(account: AccountData, fileId: Long, rate: Double) = settings.set(account.speedKey(fileId), PlaybackSpeed.clamp(rate).toString())
+
+    companion object {
+        /** The skip lengths offered. */
+        val skipLengths = listOf(5.0, 10.0, 15.0, 30.0, 45.0, 60.0, 75.0, 90.0)
+        const val DEFAULT_SKIP = 30.0
+        private const val SKIP_BACK_KEY = "player.skipBack"
+        private const val SKIP_FORWARD_KEY = "player.skipForward"
+        private const val SMART_REWIND_KEY = "player.smartRewind"
+        private const val SCRUBS_WHOLE_BOOK_KEY = "player.scrubsWholeBook"
+
+        /** A length offered, or the default for anything else. */
+        fun skip(seconds: Double): Double = if (seconds in skipLengths) seconds else DEFAULT_SKIP
+    }
+}
+
+/** The sleep timer: off, counting down a length of listening, or stopping at the end of the chapter playing. */
+sealed interface SleepTimer {
+    data object Off : SleepTimer
+
+    /** Counts only time played, so a pause doesn't run it out. */
+    data class Counting(val length: Double, val left: Double) : SleepTimer
+
+    data object EndOfChapter : SleepTimer
+}
+
+object SleepTimerRules {
+    /** The lengths offered, in seconds. */
+    val lengths = listOf(5, 10, 15, 30, 45, 60).map { it * 60.0 }
+
+    /** The last seconds fade out, so stopping doesn't jolt the listener awake. */
+    const val FADE_OVER = 10.0
+
+    /** The timer after seconds more were played, and whether it ran out. */
+    fun played(timer: SleepTimer, seconds: Double): Pair<SleepTimer, Boolean> {
+        if (timer !is SleepTimer.Counting) return timer to false
+        val remaining = timer.left - maxOf(0.0, seconds)
+        if (remaining <= 0) return SleepTimer.Off to true
+        return timer.copy(left = remaining) to false
+    }
+
+    /** A shake starts the length over. */
+    fun extended(timer: SleepTimer): SleepTimer = if (timer is SleepTimer.Counting) timer.copy(left = timer.length) else timer
+
+    /** How loud playback is while the timer runs: full until the last seconds, then fading to nothing. */
+    fun volume(timer: SleepTimer): Float {
+        if (timer !is SleepTimer.Counting || timer.left >= FADE_OVER) return 1f
+        return (maxOf(0.0, timer.left) / FADE_OVER).toFloat()
+    }
+
+    /**
+     * Where an end of chapter timer set at position stops: the next chapter
+     * start after it, or the end of the File in the last chapter or without
+     * chapters. It's the next start strictly after, not the end of the
+     * chapter the player shows, which counts from a moment before its start:
+     * just before a boundary, that boundary is the one to stop at.
+     */
+    fun chapterEnd(position: Double, chapters: List<AudioChapter>, duration: Double): Double =
+        chapters.firstOrNull { it.start > position }?.start ?: duration
+}
+
+/** How many of a File's authors and narrators the player names before "+N more": two of each, unless the user asked for everyone. */
+object PlayerPeople {
+    const val SHOWN = 2
+
+    data class Cut(
+        /** How many authors, and how many narrators, show. */
+        val limit: Int,
+        /** How many more there are, which "+N more" shows. */
+        val hidden: Int,
+        /** Everyone shows, and there are more than the first few: "Show less" cuts them again. */
+        val collapsible: Boolean,
+    )
+
+    fun cut(authors: Int, narrators: Int, all: Boolean): Cut {
+        val limit = if (all) Int.MAX_VALUE else SHOWN
+        return Cut(limit, maxOf(0, authors - limit) + maxOf(0, narrators - limit), all && (authors > SHOWN || narrators > SHOWN))
+    }
 }

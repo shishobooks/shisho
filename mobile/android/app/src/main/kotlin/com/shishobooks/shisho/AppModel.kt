@@ -22,6 +22,7 @@ import com.shishobooks.shisho.core.AccountSwitching
 import com.shishobooks.shisho.core.ApiClient
 import com.shishobooks.shisho.core.ApiError
 import com.shishobooks.shisho.core.AppTab
+import com.shishobooks.shisho.core.CatalogStore
 import com.shishobooks.shisho.core.Connection
 import com.shishobooks.shisho.core.ConnectionRules
 import com.shishobooks.shisho.core.CoverFiles
@@ -34,6 +35,7 @@ import com.shishobooks.shisho.core.Installation
 import com.shishobooks.shisho.core.LibraryChoice
 import com.shishobooks.shisho.core.LibraryFilter
 import com.shishobooks.shisho.core.OpenBookSyncRules
+import com.shishobooks.shisho.core.PlayerSettings
 import com.shishobooks.shisho.core.Route
 import com.shishobooks.shisho.core.ServerAddress
 import com.shishobooks.shisho.core.SyncRunner
@@ -44,8 +46,9 @@ import com.shishobooks.shisho.core.describe
 import com.shishobooks.shisho.core.dismissJournalNotes
 import com.shishobooks.shisho.core.downloadingFirstCopy
 import com.shishobooks.shisho.core.nowSeconds
-import com.shishobooks.shisho.core.sendableCount
+import com.shishobooks.shisho.core.pendingCount
 import com.shishobooks.shisho.core.reconcileAccess
+import com.shishobooks.shisho.core.sendableCount
 import com.shishobooks.shisho.core.titles
 import com.shishobooks.shisho.player.Playback
 import com.shishobooks.shisho.player.PlaybackService
@@ -57,6 +60,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -122,7 +128,8 @@ class AppModel(private val context: Context) {
     // Listening and Downloads
 
     /** The app's one player, which the account showing plays through. */
-    val playback = Playback(context)
+    private val playerSettings = PlayerSettings(settings)
+    val playback = Playback(context, playerSettings)
 
     /** The Download settings, for every account on this device. */
     val downloadSettings = DownloadSettings(settings)
@@ -134,6 +141,18 @@ class AppModel(private val context: Context) {
         logPlayer = { log(Diagnostics.Category.Player, it) },
         logDownloads = { log(Diagnostics.Category.Downloads, it) },
     )
+
+    /** A chapter's name: its own, or "Chapter N" for one with none. */
+    fun chapterName(index: Int, title: String?): String = shared.chapterName(index, title)
+
+    /** Now Playing's bar spans the whole book instead of the chapter; tapping the time left switches it. */
+    var scrubsWholeBook by mutableStateOf(playerSettings.scrubsWholeBook)
+        private set
+
+    fun toggleScrubsWholeBook() {
+        scrubsWholeBook = !scrubsWholeBook
+        playerSettings.scrubsWholeBook = scrubsWholeBook
+    }
 
     /** Now Playing is open over the tabs. */
     var showingPlayer by mutableStateOf(false)
@@ -253,8 +272,22 @@ class AppModel(private val context: Context) {
 
     // The account showing
 
-    var session: AccountSession? by mutableStateOf(null)
-        private set
+    private var showing: AccountSession? by mutableStateOf(null)
+    private val currentSession = MutableStateFlow<AccountSession?>(null)
+
+    var session: AccountSession?
+        get() = showing
+        private set(value) {
+            showing = value
+            currentSession.value = value
+        }
+
+    /**
+     * The account showing, for what follows it outside the screens, such as
+     * Android Auto's lists: Compose state changes aren't sent until a screen
+     * has shown, and a car can start the app without one.
+     */
+    val sessions: StateFlow<AccountSession?> = currentSession.asStateFlow()
 
     var syncStatus: SyncStatus by mutableStateOf(SyncStatus.Idle)
         private set
@@ -479,7 +512,8 @@ class AppModel(private val context: Context) {
         if (now.available && now != before) checkServer()
     }
 
-    private fun checkServer() {
+    /** Asks the server whether it can be reached, as a car's pick that needs it does: it may be back. */
+    fun checkServer() {
         val session = session ?: return
         scope.launch { session.client.checkServer() }
     }
@@ -710,6 +744,12 @@ class AppModel(private val context: Context) {
             // Add Server may have closed meanwhile.
             if (canceled()) throw closeAndGiveUp(SignInProblem.Canceled())
         }
+        // The replaced account's data goes once this one is saved, and its
+        // unsent changes with it; the user is told how many. If it's still
+        // open, nothing of it is stopped yet, since this sign-in can still
+        // fail and leave it showing.
+        val removedChanges = replaced?.let { unsentChanges(it) } ?: 0
+        if (canceled()) throw closeAndGiveUp(SignInProblem.Canceled())
         // From here on nothing waits, so the credential, the account, and
         // what shows change together.
         val before = credentials[account.id]
@@ -736,7 +776,49 @@ class AppModel(private val context: Context) {
         if (endedSignIn?.id == account.id || (replaced != null && endedSignIn?.id == replaced.id)) endedSignIn = null
         addingAccount = false
         show(opened)
-        if (replaced != null) log(Diagnostics.Category.App, "removed an account whose server was set up again")
+        // Changes that couldn't be counted are said too. Without a
+        // replacement, a notice from an earlier sign-in stays until it's
+        // dismissed, shown only on its own account.
+        if (replaced != null && removedChanges != 0) replacedAccountNotice = ReplacedAccountNotice(account.id, removedChanges)
+        if (replaced != null) {
+            log(Diagnostics.Category.App, "removed an account whose server was set up again, with ${removedChanges ?: "an unknown number of"} unsent changes")
+        }
+    }
+
+    /** How many changes account hasn't sent, or null when they couldn't be counted. */
+    private suspend fun unsentChanges(account: Account): Int? = try {
+        val open = session?.takeIf { it.account.id == account.id }
+        if (open != null) {
+            open.store.read(::pendingCount)
+        } else {
+            val catalog = accounts.data(account.id).catalog
+            if (!catalog.exists()) {
+                0
+            } else {
+                val store = CatalogStore(catalog.path)
+                try {
+                    store.read(::pendingCount)
+                } finally {
+                    store.close()
+                }
+            }
+        }
+    } catch (error: CancellationException) {
+        throw error
+    } catch (error: Exception) {
+        log(Diagnostics.Category.App, "couldn't count a replaced account's unsent changes: ${describe(error)}")
+        null
+    }
+
+    /**
+     * Said after signing in to a server set up again from scratch, when the
+     * account it replaced had changes it never sent.
+     */
+    var replacedAccountNotice: ReplacedAccountNotice? by mutableStateOf(null)
+        private set
+
+    fun dismissReplacedAccountNotice() {
+        replacedAccountNotice = null
     }
 
     /** The account a debug build's launch names, when there's none yet. */
@@ -1070,10 +1152,20 @@ class AppModel(private val context: Context) {
 
     private companion object {
         const val PREFETCH_COVERS = "prefetchCovers"
-
         /** A cover's width in a tablet's grid, the widest the grid shows. */
         const val GRID_COVER_DP = 140
 
         val json = Json { ignoreUnknownKeys = true }
     }
 }
+
+/**
+ * An account removed at sign-in because its server was set up again from
+ * scratch, and how many of its changes were never sent.
+ */
+data class ReplacedAccountNotice(
+    /** The new account, which the notice shows on. */
+    val accountId: String,
+    /** Null when the replaced account's journal couldn't be read. */
+    val removedChanges: Int?,
+)
