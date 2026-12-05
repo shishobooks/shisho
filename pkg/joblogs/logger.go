@@ -2,6 +2,7 @@ package joblogs
 
 import (
 	"context"
+	"os"
 	"runtime/debug"
 
 	"github.com/robinjoseph08/golib/logger"
@@ -17,6 +18,9 @@ type JobLogger struct {
 	service *Service
 	log     logger.Logger
 	ctx     context.Context
+	// keepDebug is whether debug lines are stored, which they are only when
+	// the server logs debug lines too.
+	keepDebug bool
 }
 
 // NewJobLogger creates a new JobLogger for a specific job.
@@ -26,6 +30,8 @@ func (svc *Service) NewJobLogger(ctx context.Context, jobID int, log logger.Logg
 		service: svc,
 		log:     log.Data(logger.Data{"job_id": jobID}),
 		ctx:     ctx,
+		// logger.New reads the same variable to pick the server's level.
+		keepDebug: os.Getenv("LOG_LEVEL") == models.LogLevelDebug,
 	}
 }
 
@@ -59,6 +65,28 @@ func (l *JobLogger) Fatal(msg string, err error, data logger.Data) {
 	l.log.Error(msg, data)
 	stack := string(debug.Stack())
 	l.persist(models.LogLevelFatal, msg, data, &stack)
+}
+
+// Log logs msg at level, one of the models.LogLevel values below fatal,
+// without a stack trace: it is for lines that come from elsewhere, such as
+// a plugin's shisho.log calls, where a Go stack says nothing. A debug line
+// is stored only when the server logs debug lines.
+func (l *JobLogger) Log(level, msg string, data logger.Data) {
+	switch level {
+	case models.LogLevelDebug:
+		l.log.Debug(msg, data)
+		if !l.keepDebug {
+			return
+		}
+	case models.LogLevelWarn:
+		l.log.Warn(msg, data)
+	case models.LogLevelError:
+		l.log.Error(msg, data)
+	default:
+		level = models.LogLevelInfo
+		l.log.Info(msg, data)
+	}
+	l.persist(level, msg, data, nil)
 }
 
 func (l *JobLogger) persist(level, msg string, data logger.Data, stackTrace *string) {

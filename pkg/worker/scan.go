@@ -21,6 +21,7 @@ import (
 	"github.com/shishobooks/shisho/pkg/libraries"
 	"github.com/shishobooks/shisho/pkg/mediafile"
 	"github.com/shishobooks/shisho/pkg/models"
+	"github.com/shishobooks/shisho/pkg/plugins"
 )
 
 // extensionsToScan maps each built-in extension to the mime types the detector
@@ -381,6 +382,9 @@ func discoverRootLevelSupplements(mainFilePath string, libraryPath string, exclu
 
 func (w *Worker) ProcessScanJob(ctx context.Context, job *models.Job, jobLog *joblogs.JobLogger) error {
 	jobLog.Info("processing scan job", nil)
+	// What plugins log with shisho.log during the scan's hooks goes to its
+	// job log too.
+	ctx = plugins.WithHookLog(ctx, jobLog)
 
 	// A full scan creates entities in FilePath mode without indexing them
 	// and relies on the rebuild at the end. A scan that fails part way still

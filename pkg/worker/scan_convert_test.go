@@ -247,6 +247,37 @@ func TestScanConvert_DeclinedSourceAddsNoJobLogLines(t *testing.T) {
 	assert.Empty(t, logsWith(logs, "", "", "", skip), "a remembered source adds no job log lines")
 }
 
+func TestScanConvert_DeclineAndThePluginsReasonAreInTheJobLog(t *testing.T) {
+	t.Parallel()
+	e := newConvertEnv(t)
+	e.installQAPlugin("qa-wrap")
+	skip := e.writeFile("Skip/skip.qaw", "skip this one")
+
+	logs := e.runScanWithJob()
+	assert.Len(t, logsWith(logs, models.LogLevelInfo, "qa-wrap", "qa-wrap declines "+skip+": the file starts with skip"), 1,
+		"the plugin's shisho.log line is in the job log")
+	assert.Len(t, logsWith(logs, models.LogLevelInfo, "qa-wrap", "converter declined file", skip), 1)
+}
+
+func TestScanConvert_MIMETypeDeclineIsInTheJobLog(t *testing.T) {
+	t.Parallel()
+	e := newConvertEnv(t)
+	e.installPlugin("epub-only", `{
+  "manifestVersion": 1,
+  "id": "epub-only",
+  "name": "epub-only",
+  "version": "1.0.0",
+  "capabilities": {
+    "inputConverter": {"sourceTypes": ["qaw"], "mimeTypes": ["application/epub+zip"], "targetType": "epub"}
+  }
+}`, countingConverterJS(`baseName(ctx.sourcePath) + ".epub"`))
+	text := e.writeFile("Text/text.qaw", "plain text")
+
+	logs := e.runScanWithJob()
+	assert.Empty(t, e.calls("epub-only"))
+	assert.Len(t, logsWith(logs, models.LogLevelInfo, "epub-only", "converter declined file", text, "text/plain"), 1)
+}
+
 func TestScanConvert_ChangedSourceRunsAgain(t *testing.T) {
 	t.Parallel()
 	e := newConvertEnv(t)

@@ -637,6 +637,60 @@ func TestScanWithPluginMetadataEnricher(t *testing.T) {
 	assert.Equal(t, "plugin:test/test-enricher", *book.DescriptionSource)
 }
 
+// TestScanWithPlugins_ShishoLogReachesTheJobLog verifies that what a file
+// parser and an enricher log with shisho.log during a scan lands in the
+// scan's job log, tagged with the plugin.
+func TestScanWithPlugins_ShishoLogReachesTheJobLog(t *testing.T) {
+	t.Parallel()
+	pluginDir := t.TempDir()
+	tc := newTestContextWithPlugins(t, pluginDir)
+
+	installTestPlugin(t, tc, pluginDir, "logtest-parser", `{
+  "manifestVersion": 1,
+  "id": "logtest-parser",
+  "name": "LogTest Parser",
+  "version": "1.0.0",
+  "capabilities": {"fileParser": {"types": ["logtest"]}}
+}`, `var plugin = (function() {
+  return {
+    fileParser: {
+      parse: function(ctx) {
+        shisho.log.warn("parsing " + ctx.filePath);
+        return { title: "Logged Book" };
+      }
+    }
+  };
+})();`)
+	installTestPlugin(t, tc, pluginDir, "logtest-enricher", `{
+  "manifestVersion": 1,
+  "id": "logtest-enricher",
+  "name": "LogTest Enricher",
+  "version": "1.0.0",
+  "capabilities": {"metadataEnricher": {"fileTypes": ["logtest"], "fields": ["description"]}}
+}`, `var plugin = (function() {
+  return {
+    metadataEnricher: {
+      search: function(ctx) {
+        shisho.log.info("searching for " + ctx.query);
+        return { results: [] };
+      }
+    }
+  };
+})();`)
+	require.NoError(t, plugins.NewService(tc.db).AppendToOrder(context.Background(), models.PluginHookMetadataEnricher, "test", "logtest-enricher"))
+	require.NoError(t, tc.worker.pluginManager.LoadAll(context.Background()))
+
+	libraryPath := t.TempDir()
+	tc.createLibrary([]string{libraryPath})
+	bookPath := filepath.Join(libraryPath, "Logged Book", "book.logtest")
+	require.NoError(t, os.MkdirAll(filepath.Dir(bookPath), 0755))
+	require.NoError(t, os.WriteFile(bookPath, []byte("content"), 0644))
+
+	logs := tc.runScanWithJob()
+	assert.Len(t, logsWith(logs, models.LogLevelWarn, "logtest-parser", "parsing "+bookPath), 1)
+	assert.Len(t, logsWith(logs, models.LogLevelInfo, "logtest-enricher", "searching for Logged Book"), 1)
+}
+
 // TestScanWithPluginMetadataEnricher_FileTypeFiltering verifies that enrichers
 // only run for their declared file types.
 func TestScanWithPluginMetadataEnricher_FileTypeFiltering(t *testing.T) {

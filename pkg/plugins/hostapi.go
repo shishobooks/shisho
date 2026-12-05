@@ -11,6 +11,7 @@ import (
 	"github.com/dop251/goja"
 	"github.com/pkg/errors"
 	"github.com/robinjoseph08/golib/logger"
+	"github.com/shishobooks/shisho/pkg/models"
 )
 
 var errDefinePropertyNotFound = errors.New("failed to get Object.defineProperty")
@@ -40,7 +41,7 @@ func InjectHostAPIs(rt *Runtime, configGetter ConfigGetter) error {
 	}
 
 	// Set up log namespace
-	if err := injectLogNamespace(vm, shishoObj, pluginTag); err != nil {
+	if err := injectLogNamespace(vm, shishoObj, rt, pluginTag); err != nil {
 		return err
 	}
 
@@ -205,33 +206,35 @@ func injectSleepFunction(vm *goja.Runtime, shishoObj *goja.Object, rt *Runtime) 
 }
 
 // injectLogNamespace sets up shisho.log with debug/info/warn/error methods.
-func injectLogNamespace(vm *goja.Runtime, shishoObj *goja.Object, pluginTag string) error {
+// Lines go to the server log tagged with the plugin, or, when the current
+// hook call's context carries a HookLog (a scan's job log), to that log
+// tagged with the plugin's ID, which writes the server log line itself.
+func injectLogNamespace(vm *goja.Runtime, shishoObj *goja.Object, rt *Runtime, pluginTag string) error {
 	log := logger.New()
 	logObj := vm.NewObject()
 	if err := shishoObj.Set("log", logObj); err != nil {
 		return fmt.Errorf("failed to set shisho.log: %w", err)
 	}
 
-	logObj.Set("debug", func(call goja.FunctionCall) goja.Value { //nolint:errcheck
-		msg := call.Argument(0).String()
-		log.Debug(msg, logger.Data{"plugin": pluginTag})
-		return goja.Undefined()
-	})
-	logObj.Set("info", func(call goja.FunctionCall) goja.Value { //nolint:errcheck
-		msg := call.Argument(0).String()
-		log.Info(msg, logger.Data{"plugin": pluginTag})
-		return goja.Undefined()
-	})
-	logObj.Set("warn", func(call goja.FunctionCall) goja.Value { //nolint:errcheck
-		msg := call.Argument(0).String()
-		log.Warn(msg, logger.Data{"plugin": pluginTag})
-		return goja.Undefined()
-	})
-	logObj.Set("error", func(call goja.FunctionCall) goja.Value { //nolint:errcheck
-		msg := call.Argument(0).String()
-		log.Error(msg, logger.Data{"plugin": pluginTag})
-		return goja.Undefined()
-	})
+	serverLog := map[string]func(msg string, fields ...logger.Data){
+		models.LogLevelDebug: log.Debug,
+		models.LogLevelInfo:  log.Info,
+		models.LogLevelWarn:  log.Warn,
+		models.LogLevelError: log.Error,
+	}
+	for level, logServer := range serverLog {
+		logObj.Set(level, func(call goja.FunctionCall) goja.Value { //nolint:errcheck
+			msg := call.Argument(0).String()
+			// rt.hookCtx belongs to the call holding rt.mu, so another
+			// job's call never sees this one's log.
+			if hookLog := hookLogFrom(rt.hookCtx); hookLog != nil {
+				hookLog.Log(level, msg, logger.Data{"plugin": rt.pluginID})
+				return goja.Undefined()
+			}
+			logServer(msg, logger.Data{"plugin": pluginTag})
+			return goja.Undefined()
+		})
+	}
 
 	return nil
 }
