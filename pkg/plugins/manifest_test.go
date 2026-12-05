@@ -315,6 +315,18 @@ func TestMetadataEnricherCap_HandlesFileType(t *testing.T) {
 	assert.False(t, kepubOnly.HandlesFileType("epub"))
 }
 
+// An enricher that declares no fileTypes runs on every File Type, as the
+// manifest reference documents.
+func TestMetadataEnricherCap_NoFileTypesHandlesEveryFileType(t *testing.T) {
+	t.Parallel()
+
+	for _, enricher := range []*MetadataEnricherCap{{}, {FileTypes: []string{}}} {
+		for _, fileType := range []string{"epub", "kepub", "cbz", "m4b", "pdf", "mobi", "lcx"} {
+			assert.True(t, enricher.HandlesFileType(fileType), "fileTypes %v, file type %s", enricher.FileTypes, fileType)
+		}
+	}
+}
+
 func converterManifest(t *testing.T, converter map[string]interface{}) []byte {
 	t.Helper()
 	data, err := json.Marshal(map[string]interface{}{

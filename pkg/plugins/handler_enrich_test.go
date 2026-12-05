@@ -130,6 +130,25 @@ func TestAggregateEnricherSearches_SkipsUnsupportedFileType(t *testing.T) {
 	assert.Equal(t, "cbz-only", skipped[0].PluginID)
 }
 
+// Identify searches an enricher that declares no fileTypes for any File
+// Type.
+func TestAggregateEnricherSearches_RunsEnricherWithoutFileTypes(t *testing.T) {
+	t.Parallel()
+
+	runtimes := []*fakeEnricherRuntime{newFakeEnricher("any-type", nil)}
+	var invoked []string
+	runSearch := func(_ context.Context, rt *fakeEnricherRuntime) (*SearchResponse, error) {
+		invoked = append(invoked, rt.PluginID())
+		return &SearchResponse{Results: []mediafile.ParsedMetadata{{Title: rt.PluginID()}}}, nil
+	}
+	disabled := func(_ context.Context, _ *fakeEnricherRuntime) []string { return nil }
+
+	_, _, skipped := aggregateEnricherSearches(context.Background(), runtimes, "cbz", runSearch, disabled, testLogger())
+
+	assert.Equal(t, []string{"any-type"}, invoked)
+	assert.Empty(t, skipped)
+}
+
 // Each result names the plugin that produced it, so the review form can
 // label the source without loading the installed plugin list.
 func TestAggregateEnricherSearches_ResultsCarryPluginName(t *testing.T) {

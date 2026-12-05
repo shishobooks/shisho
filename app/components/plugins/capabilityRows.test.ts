@@ -57,10 +57,11 @@ describe("metadata enricher capability detail", () => {
     ]);
   });
 
-  it("leaves out the file types line when the enricher declares none", () => {
+  // An enricher that declares no file types runs on every file type.
+  it("says it runs on any file type when the enricher declares none", () => {
     expect(
       enricherDetail({ description: "", fields: ["title"], fileTypes: [] }),
-    ).toEqual(["Fields: Title"]);
+    ).toEqual(["Fields: Title", "File types: any"]);
   });
 
   // The server treats series and seriesNumber as one group: declaring either
@@ -73,8 +74,8 @@ describe("metadata enricher capability detail", () => {
       ["title", "seriesNumber", "series"],
     ]) {
       expect(
-        enricherDetail({ description: "", fields, fileTypes: [] }),
-      ).toEqual(["Fields: Title, Series and Number"]);
+        enricherDetail({ description: "", fields, fileTypes: ["epub"] }),
+      ).toEqual(["Fields: Title, Series and Number", "File types: epub"]);
     }
   });
 
@@ -83,9 +84,9 @@ describe("metadata enricher capability detail", () => {
       enricherDetail({
         description: "",
         fields: ["constructor", "rating"],
-        fileTypes: [],
+        fileTypes: ["epub"],
       }),
-    ).toEqual(["Fields: constructor, rating"]);
+    ).toEqual(["Fields: constructor, rating", "File types: epub"]);
   });
 });
 

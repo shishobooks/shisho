@@ -92,10 +92,14 @@ type MetadataEnricherCap struct {
 }
 
 // HandlesFileType reports whether the enricher runs on a File of fileType.
-// Declaring "epub" covers KePub Files too: a KePub is an EPUB, and was typed
-// as one before KePub was a File Type, so existing plugins keep running on
-// them.
+// An enricher that declares no fileTypes runs on every File Type, as the
+// manifest reference documents. Declaring "epub" covers KePub Files too: a
+// KePub is an EPUB, and was typed as one before KePub was a File Type, so
+// existing plugins keep running on them.
 func (c *MetadataEnricherCap) HandlesFileType(fileType string) bool {
+	if len(c.FileTypes) == 0 {
+		return true
+	}
 	for _, ft := range c.FileTypes {
 		if ft == fileType || (ft == models.FileTypeEPUB && fileType == models.FileTypeKePub) {
 			return true

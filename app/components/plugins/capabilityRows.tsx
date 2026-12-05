@@ -58,10 +58,11 @@ export const CAPABILITY_DEFS: CapabilityDef[] = [
       if (enricher.fields?.length) {
         lines.push(`Fields: ${fieldLabels(enricher.fields).join(", ")}`);
       }
-      if (enricher.fileTypes?.length) {
-        lines.push(`File types: ${enricher.fileTypes.join(", ")}`);
-      }
-      return lines.length > 0 ? lines : undefined;
+      // An enricher that declares no file types runs on every one.
+      lines.push(
+        `File types: ${enricher.fileTypes?.length ? enricher.fileTypes.join(", ") : "any"}`,
+      );
+      return lines;
     },
   },
   {
