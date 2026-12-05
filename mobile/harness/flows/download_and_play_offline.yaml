@@ -106,10 +106,18 @@ name: Download, share, then listen and read offline
     env:
       TAP_ID: "file\\.open\\.[0-9]+"
       UNTIL_ID: file.share
-# A second tap while the File is still preparing cancels the share, and the
-# sheet can take a while to come up once it's prepared. So it's tapped again
-# only when, a minute on, the sheet hasn't come and the File isn't
-# preparing.
+# A second tap while the File is still preparing cancels the share, and a
+# tap once the sheet (ActivityListView) is up finds Share covered. So it's
+# tapped again only when, three minutes on, the sheet isn't up and Share
+# reads Share, not Preparing. The tap is optional because the sheet can
+# still come up just before it lands. The sheet's actions, such as Save to
+# Files, are drawn by a separate system process that can take well over a
+# minute to start on a cold CI simulator. With no tap between waits, the
+# first wait is all the time they get (mobile/AGENTS.md). Share is checked
+# first, so a selector that stops matching fails here, not three minutes on.
+- assertVisible:
+    id: file.share
+    text: "Share.*"
 - evalScript: ${output.shareShown = false}
 - repeat:
     while:
@@ -119,14 +127,15 @@ name: Download, share, then listen and read offline
       - runFlow:
           when:
             notVisible:
-              id: file.share
-              text: "Preparing .*"
+              id: ActivityListView
           commands:
             - tapOn:
                 id: file.share
+                text: "Share.*"
+                optional: true
       - extendedWaitUntil:
           visible: Save to Files
-          timeout: 60000
+          timeout: 180000
           optional: true
       - runFlow:
           when:
