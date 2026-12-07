@@ -421,12 +421,7 @@ func (w *Worker) scanFileByPath(ctx context.Context, opts ScanOptions, cache *Sc
 func (w *Worker) scanFileByID(ctx context.Context, opts ScanOptions, cache *ScanCache) (*ScanResult, error) {
 	log := logger.FromContext(ctx)
 
-	logWarn := func(msg string, data logger.Data) {
-		log.Warn(msg, data)
-		if opts.JobLog != nil {
-			opts.JobLog.Warn(msg, data)
-		}
-	}
+	logWarn := scanWarn(ctx, log, opts.JobLog)
 
 	logInfo := func(msg string, data logger.Data) {
 		log.Info(msg, data)
@@ -881,12 +876,7 @@ func (w *Worker) scanOrphanedFile(ctx context.Context, file *models.File, opts S
 func (w *Worker) scanBook(ctx context.Context, opts ScanOptions, cache *ScanCache) (*ScanResult, error) {
 	log := logger.FromContext(ctx)
 
-	logWarn := func(msg string, data logger.Data) {
-		log.Warn(msg, data)
-		if opts.JobLog != nil {
-			opts.JobLog.Warn(msg, data)
-		}
-	}
+	logWarn := scanWarn(ctx, log, opts.JobLog)
 
 	logInfo := func(msg string, data logger.Data) {
 		log.Info(msg, data)
@@ -1034,12 +1024,7 @@ func (w *Worker) scanFileCore(
 	bookRules, fileRules := state.rules(forceRefresh)
 	log := logger.FromContext(ctx)
 
-	logWarn := func(msg string, data logger.Data) {
-		log.Warn(msg, data)
-		if jobLog != nil {
-			jobLog.Warn(msg, data)
-		}
-	}
+	logWarn := scanWarn(ctx, log, jobLog)
 
 	logInfo := func(msg string, data logger.Data) {
 		log.Info(msg, data)
@@ -2595,12 +2580,7 @@ func (w *Worker) scanFileCore(
 func (w *Worker) scanFileCreateNew(ctx context.Context, opts ScanOptions, cache *ScanCache) (*ScanResult, error) {
 	log := logger.FromContext(ctx)
 
-	logWarn := func(msg string, data logger.Data) {
-		log.Warn(msg, data)
-		if opts.JobLog != nil {
-			opts.JobLog.Warn(msg, data)
-		}
-	}
+	logWarn := scanWarn(ctx, log, opts.JobLog)
 
 	logInfo := func(msg string, data logger.Data) {
 		log.Info(msg, data)
@@ -2893,6 +2873,10 @@ func (w *Worker) discoverAndCreateSupplements(
 	log := logger.FromContext(ctx)
 
 	logWarn := func(msg string, data logger.Data) {
+		// Quiet once the library was deleted, as scanWarn is.
+		if libraryDeleted(ctx) {
+			return
+		}
 		if jobLog != nil {
 			jobLog.Warn(msg, data)
 		} else {
@@ -3353,12 +3337,7 @@ func (w *Worker) upgradeEnricherCover(
 		}
 	}
 
-	logWarn := func(msg string, data logger.Data) {
-		log.Warn(msg, data)
-		if jobLog != nil {
-			jobLog.Warn(msg, data)
-		}
-	}
+	logWarn := scanWarn(ctx, log, jobLog)
 
 	// 1. Skip if no cover data in enriched metadata
 	if metadata == nil || len(metadata.CoverData) == 0 {
@@ -3586,12 +3565,7 @@ func (w *Worker) runMetadataEnrichers(ctx context.Context, metadata *mediafile.P
 
 	log := logger.FromContext(ctx)
 
-	logWarn := func(msg string, data logger.Data) {
-		log.Warn(msg, data)
-		if jobLog != nil {
-			jobLog.Warn(msg, data)
-		}
-	}
+	logWarn := scanWarn(ctx, log, jobLog)
 
 	// Determine search query: use book title if available, fall back to parsed title
 	query := book.Title
@@ -4207,12 +4181,7 @@ func (w *Worker) recoverMissingCover(ctx context.Context, file *models.File, job
 		return false, nil
 	}
 
-	logWarn := func(msg string, data logger.Data) {
-		log.Warn(msg, data)
-		if jobLog != nil {
-			jobLog.Warn(msg, data)
-		}
-	}
+	logWarn := scanWarn(ctx, log, jobLog)
 
 	// Cover doesn't exist on disk - check if we need to extract one
 	// This handles both: 1) missing cover that was previously extracted, and
@@ -4527,7 +4496,7 @@ func (w *Worker) resetBookState(ctx context.Context, book *models.Book) error {
 // per-file.
 func (w *Worker) resetBookFileState(ctx context.Context, book *models.Book, file *models.File, skipBookWipe bool) error {
 	log := logger.FromContext(ctx)
-	logWarn := func(msg string, data logger.Data) { log.Warn(msg, data) }
+	logWarn := scanWarn(ctx, log, nil)
 	if !skipBookWipe {
 		if err := w.resetBookState(ctx, book); err != nil {
 			return errors.Wrap(err, "failed to reset book state")

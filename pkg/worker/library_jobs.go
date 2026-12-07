@@ -5,6 +5,8 @@ import (
 	"sync"
 
 	"github.com/pkg/errors"
+	"github.com/robinjoseph08/golib/logger"
+	"github.com/shishobooks/shisho/pkg/joblogs"
 	"github.com/shishobooks/shisho/pkg/models"
 )
 
@@ -84,4 +86,20 @@ func (w *Worker) startLibraryJob(ctx context.Context, libraryID int) (context.Co
 // because its library was deleted.
 func libraryDeleted(ctx context.Context) bool {
 	return errors.Is(context.Cause(ctx), errLibraryDeleted)
+}
+
+// scanWarn returns how a scan step logs a warning: to log and, when jobLog
+// is set, to the job log. It logs nothing once ctx was canceled because its
+// library was deleted: a file the scan was halfway through then fails, and
+// that isn't a problem with the file.
+func scanWarn(ctx context.Context, log logger.Logger, jobLog *joblogs.JobLogger) func(msg string, data logger.Data) {
+	return func(msg string, data logger.Data) {
+		if libraryDeleted(ctx) {
+			return
+		}
+		log.Warn(msg, data)
+		if jobLog != nil {
+			jobLog.Warn(msg, data)
+		}
+	}
 }

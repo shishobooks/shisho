@@ -8,6 +8,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/robinjoseph08/golib/logger"
 	"github.com/shishobooks/shisho/internal/testgen"
 	"github.com/shishobooks/shisho/pkg/joblogs"
 	"github.com/shishobooks/shisho/pkg/jobs"
@@ -211,4 +212,32 @@ func TestRunJob_StopsHashGenerationWhoseLibraryIsDeleted(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, models.JobStatusFailed, job.Status)
 	assert.Empty(t, tc.problemLogs(created.ID))
+}
+
+// A scan step's warning reaches the job log, except once the scan was
+// stopped because its library was deleted: a file that was halfway through
+// then fails, and that isn't a problem with the file.
+func TestScanWarn_QuietOnceTheLibraryIsDeleted(t *testing.T) {
+	t.Parallel()
+	tc := newTestContext(t)
+	job := &models.Job{Type: models.JobTypeScan, Status: models.JobStatusInProgress, DataParsed: &models.JobScanData{}}
+	require.NoError(t, tc.jobService.CreateJob(tc.ctx, job))
+	jobLog := tc.jobLogService.NewJobLogger(tc.ctx, job.ID, logger.FromContext(tc.ctx))
+
+	live, cancelLive := context.WithCancelCause(tc.ctx)
+	defer cancelLive(nil)
+	scanWarn(live, logger.FromContext(live), jobLog)("running", nil)
+
+	shutdown, cancelShutdown := context.WithCancelCause(tc.ctx)
+	cancelShutdown(context.Canceled)
+	scanWarn(shutdown, logger.FromContext(shutdown), jobLog)("shutting down", nil)
+
+	deleted, cancelDeleted := context.WithCancelCause(tc.ctx)
+	cancelDeleted(errLibraryDeleted)
+	scanWarn(deleted, logger.FromContext(deleted), jobLog)("library deleted", nil)
+
+	problems := tc.problemLogs(job.ID)
+	require.Len(t, problems, 2)
+	assert.Contains(t, problems[0], "running")
+	assert.Contains(t, problems[1], "shutting down")
 }
