@@ -155,6 +155,12 @@ object ReadingLayer {
     fun localId(seq: Long): Long = -seq
 
     /**
+     * The seq of the event that made a Read-through with id, or null for one
+     * the feed brought or reading started.
+     */
+    fun makingSeq(id: Long): Long? = if (id < 0 && id > readingStartId(0, 0)) -id else null
+
+    /**
      * The id a Read-through started by reading gets until the feed brings
      * the server's. A place's events replace each other while reading, so
      * it's the Book's and the pass's rather than an event's, and stays put

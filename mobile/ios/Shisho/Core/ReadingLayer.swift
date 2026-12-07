@@ -133,6 +133,10 @@ enum ReadingLayer {
     /// feed brings the server's: negative, so it never meets one.
     static func localID(_ seq: Int) -> Int { -seq }
 
+    /// The seq of the event that made a Read-through with id, or nil for one
+    /// the feed brought or reading started.
+    static func makingSeq(_ id: Int) -> Int? { id < 0 && id > readingStartID(book: 0, pass: 0) ? -id : nil }
+
     /// The id a Read-through started by reading gets until the feed brings
     /// the server's. A place's events replace each other while reading, so
     /// it's the Book's and the pass's rather than an event's, and stays put

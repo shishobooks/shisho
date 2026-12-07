@@ -14,6 +14,8 @@ data class SessionSnapshot(
     val payload: JournalSessionPayload,
     /** When the server took it in, or null while it waits to be sent. */
     val acceptedAt: Double?,
+    /** Its place in the journal, or null for one taken in before the server's order was kept. */
+    val seq: Long? = null,
 ) {
     /** The sitting it belongs to: every snapshot of a sitting carries its id, and one without stands alone. */
     val key: String get() = payload.sessionId.ifEmpty { "event:$eventId" }
@@ -114,10 +116,12 @@ object UnsyncedReading {
 internal fun sessionSnapshots(db: Db): List<SessionSnapshot> {
     val snapshots = db.query(
         """
-        SELECT event_id, payload, NULL AS accepted_at FROM journal WHERE type = 'reading_session'
-        UNION ALL SELECT event_id, payload, accepted_at FROM unstated_sessions
+        SELECT event_id, payload, NULL AS accepted_at, seq FROM journal WHERE type = 'reading_session'
+        UNION ALL SELECT event_id, payload, accepted_at, seq FROM unstated_sessions
         """,
-    ) { row -> sessionPayload(row.string("payload"))?.let { SessionSnapshot(row.string("event_id"), it, row.doubleOrNull("accepted_at")) } }
+    ) { row ->
+        sessionPayload(row.string("payload"))?.let { SessionSnapshot(row.string("event_id"), it, row.doubleOrNull("accepted_at"), row.longOrNull("seq")) }
+    }
         .filterNotNull()
     if (snapshots.isEmpty()) return snapshots
     val zone = calendarZone(db)
@@ -129,7 +133,7 @@ internal fun sessionSnapshots(db: Db): List<SessionSnapshot> {
         val book = books[snapshot.payload.fileId]
         val started = timestamp(snapshot.payload.startedAt)
         if (book == null || started == null) return@filter true
-        !PendingDelete.deletes(deleted, book, started, day(started, zone))
+        !PendingDelete.deletes(deleted, book, started, day(started, zone), snapshot.seq)
     }
 }
 

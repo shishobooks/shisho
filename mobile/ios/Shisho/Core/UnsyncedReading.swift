@@ -10,6 +10,9 @@ struct SessionSnapshot: Equatable, Sendable {
     let payload: Shishoapp.JournalSessionPayload
     /// When the server took it in, or nil while it waits to be sent.
     let acceptedAt: Double?
+    /// Its place in the journal, or nil for one taken in before the server's
+    /// order was kept.
+    var seq: Int?
 
     /// The sitting it belongs to: every snapshot of a sitting carries its
     /// id, and one without stands alone.
@@ -113,11 +116,11 @@ extension CatalogStore {
     static func sessionSnapshots(_ db: Database) throws -> [SessionSnapshot] {
         let decoder = makeShishoDecoder()
         let snapshots = try Row.fetchAll(db, sql: """
-            SELECT event_id, payload, NULL AS accepted_at FROM journal WHERE type = 'reading_session'
-            UNION ALL SELECT event_id, payload, accepted_at FROM unstated_sessions
+            SELECT event_id, payload, NULL AS accepted_at, seq FROM journal WHERE type = 'reading_session'
+            UNION ALL SELECT event_id, payload, accepted_at, seq FROM unstated_sessions
             """).compactMap { row -> SessionSnapshot? in
             guard let payload = try? decoder.decode(Shishoapp.JournalSessionPayload.self, from: row["payload"] as Data) else { return nil }
-            return SessionSnapshot(eventID: row["event_id"], payload: payload, acceptedAt: row["accepted_at"])
+            return SessionSnapshot(eventID: row["event_id"], payload: payload, acceptedAt: row["accepted_at"], seq: row["seq"])
         }
         guard !snapshots.isEmpty else { return snapshots }
         let zone = try calendarZone(db)
@@ -131,7 +134,7 @@ extension CatalogStore {
         return snapshots.filter { snapshot in
             guard let book = books[snapshot.payload.fileId], let started = timestamp(snapshot.payload.startedAt) else { return true }
             let day = CatalogStore.day(Date(timeIntervalSince1970: started), in: zone)
-            return !PendingDelete.deletes(deleted, book: book, startedAt: started, day: day)
+            return !PendingDelete.deletes(deleted, book: book, startedAt: started, day: day, seq: snapshot.seq)
         }
     }
 

@@ -293,6 +293,12 @@ extension CatalogStore {
         try db.alter(table: "synced_read_throughs") { t in
             t.add(column: "ended_seen_at", .double)
         }
+        // A session's place in the journal when it was sent: the server put
+        // it in a Read-through among those its earlier events left. Those
+        // taken in before have none.
+        try db.alter(table: "unstated_sessions") { t in
+            t.add(column: "seq", .integer)
+        }
         // seq and event_id are the delete's in the journal, which names
         // the Read-through by its id here until the feed brings the server's,
         // and made_seq the event's that made it: the Book's events before
@@ -1088,8 +1094,8 @@ extension CatalogStore {
                 """, arguments: [row.seq, row.eventID, row.type, row.at.timeIntervalSince1970, row.payload, row.fileID, row.bookID, now])
         }
         if row.type == Shishoapp.JournalEventType.readingSession.rawValue {
-            try db.execute(sql: "INSERT OR REPLACE INTO unstated_sessions (event_id, payload, accepted_at) VALUES (?, ?, ?)",
-                           arguments: [row.eventID, row.payload, now])
+            try db.execute(sql: "INSERT OR REPLACE INTO unstated_sessions (event_id, payload, accepted_at, seq) VALUES (?, ?, ?, ?)",
+                           arguments: [row.eventID, row.payload, now, row.seq])
         }
         if let book = row.bookID, readThroughTypes.map(\.rawValue).contains(row.type) {
             // The first of a delete's making events the server takes in: the
@@ -1220,14 +1226,15 @@ extension CatalogStore {
             return (begin, end)
         }
         let deleted = try Row.fetchAll(db, sql: """
-            SELECT seq, book_id, begin_day, end_day, began_at, ended_at, deleted_at, read_through_id FROM pending_read_through_deletes
+            SELECT seq, book_id, begin_day, end_day, began_at, ended_at, deleted_at, read_through_id, made_seq
+            FROM pending_read_through_deletes
             """).map { row in
             let (begin, end) = days(row)
             // Waiting for its id, it was made here; the delete's seq stands in.
             // With no end day, it was underway when deleted.
             return PendingDelete.ReadThrough(id: row["read_through_id"] ?? -(row["seq"] as Int), bookID: row["book_id"], beginDay: begin,
                                       endDay: end, underway: end == nil, madeAt: (row["began_at"] as Double?) ?? row["ended_at"],
-                                      deletedAt: row["deleted_at"])
+                                      deletedAt: row["deleted_at"], madeSeq: row["made_seq"], deletedSeq: row["seq"])
         }
         guard !deleted.isEmpty else { return [] }
         let others = try Row.fetchAll(db, sql: """
@@ -1237,7 +1244,8 @@ extension CatalogStore {
             let (begin, end) = days(row)
             return PendingDelete.ReadThrough(id: row["id"], bookID: row["book_id"], beginDay: begin, endDay: end,
                                       underway: (row["outcome"] as String) == "underway",
-                                      madeAt: (row["began_at"] as Double?) ?? row["ended_at"])
+                                      madeAt: (row["began_at"] as Double?) ?? row["ended_at"],
+                                      madeSeq: ReadingLayer.makingSeq(row["id"]))
         }
         return deleted + others
     }
@@ -1461,7 +1469,8 @@ enum PendingDelete {
     /// pkg/reading): its days, and whether it's underway, which leaves it
     /// open after its begin day. madeAt is when a change not yet confirmed
     /// made it, for one made here, and deletedAt when it was deleted here,
-    /// for one whose sessions the server deletes with it.
+    /// for one whose sessions the server deletes with it. madeSeq and
+    /// deletedSeq are those changes' places in the journal, when known.
     struct ReadThrough: Equatable, Sendable {
         let id: Int
         let bookID: Int
@@ -1470,6 +1479,8 @@ enum PendingDelete {
         var underway: Bool
         var madeAt: Double?
         var deletedAt: Double?
+        var madeSeq: Int?
+        var deletedSeq: Int?
 
         /// Whether it was underway on day: from its begin day, or from
         /// before anything was recorded without one, to its end day, or on
@@ -1486,15 +1497,22 @@ enum PendingDelete {
     /// deletes it with that Read-through: as the server places sessions, in
     /// the newest of the Book's Read-throughs that covers its day, and the
     /// deleted one only when it was deleted after the session started.
+    /// A session with seq, its place in the journal, goes among those the
+    /// events before it had made and not deleted, since the server takes
+    /// them in that order and leaves a session where it first put it.
     /// Read-throughs made here are newer than those the feed brought, which
     /// the server numbers in the order it made them, and are in the order
     /// they were made.
-    static func deletes(_ readThroughs: [ReadThrough], book: Int, startedAt: Double, day: String) -> Bool {
+    static func deletes(_ readThroughs: [ReadThrough], book: Int, startedAt: Double, day: String, seq: Int? = nil) -> Bool {
         func order(_ rt: ReadThrough) -> (Int, Double) {
             rt.id < 0 ? (1, rt.madeAt ?? 0) : (0, Double(rt.id))
         }
+        func there(_ rt: ReadThrough) -> Bool {
+            guard let seq else { return rt.deletedAt.map { startedAt < $0 } ?? true }
+            return (rt.madeSeq.map { $0 < seq } ?? true) && (rt.deletedSeq.map { $0 > seq } ?? true)
+        }
         let newest = readThroughs
-            .filter { rt in rt.bookID == book && (rt.deletedAt.map { startedAt < $0 } ?? true) && rt.covers(day) }
+            .filter { rt in rt.bookID == book && there(rt) && rt.covers(day) }
             .max { order($0) < order($1) }
         return newest?.deletedAt != nil
     }

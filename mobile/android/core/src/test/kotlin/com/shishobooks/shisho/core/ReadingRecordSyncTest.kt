@@ -863,6 +863,22 @@ class ReadingRecordSyncTest {
     }
 
     @Test
+    fun startingAgainTheDayADeletedReadThroughHadListeningLeavesThatListeningOut() = runTest {
+        setUp()
+        saveEmptyStats()
+        bring(listOf(readThrough(11, today, null, "underway")))
+        sitting(now)
+        store.record(ReadingChange.DeleteReadThrough(11), now + 30)
+        store.record(ReadingChange.Start(1), now + 40)
+        assertEquals(0, stats().totals.listeningSeconds, "the server puts the session in 11 before the new one exists")
+        assertEquals(emptyMap(), calendarSeconds())
+
+        sync()
+        assertEquals(0, stats().totals.listeningSeconds, "taken in")
+        assertEquals(emptyMap(), calendarSeconds(), "taken in")
+    }
+
+    @Test
     fun deletingAnOfflineListenBeforeReadingAgainLeavesTheNewReadThroughsListening() = runTest {
         setUp()
         saveEmptyStats()

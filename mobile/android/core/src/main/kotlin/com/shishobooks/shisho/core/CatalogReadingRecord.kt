@@ -826,7 +826,10 @@ internal fun keepAccepted(db: Db, row: JournalRow, now: Double = nowSeconds(), d
         )
     }
     if (row.type == JournalEventType.ReadingSession.raw) {
-        db.execute("INSERT OR REPLACE INTO unstated_sessions (event_id, payload, accepted_at) VALUES (?, ?, ?)", row.eventId, row.payload, now)
+        db.execute(
+            "INSERT OR REPLACE INTO unstated_sessions (event_id, payload, accepted_at, seq) VALUES (?, ?, ?, ?)", row.eventId, row.payload, now,
+            row.seq,
+        )
     }
     val book = row.bookId
     val pending = db.first("SELECT EXISTS (SELECT 1 FROM pending_read_through_deletes)") { it.long(0) != 0L } ?: false
@@ -1085,7 +1088,7 @@ internal fun deletedReadThroughs(db: Db, zone: ZoneId): List<PendingDelete.ReadT
         return begin to if (begin != null && end != null && end < begin) begin else end
     }
     val deleted = db.query(
-        "SELECT seq, book_id, begin_day, end_day, began_at, ended_at, deleted_at, read_through_id FROM pending_read_through_deletes",
+        "SELECT seq, book_id, begin_day, end_day, began_at, ended_at, deleted_at, read_through_id, made_seq FROM pending_read_through_deletes",
     ) {
         val beganAt = it.doubleOrNull("began_at")
         val endedAt = it.doubleOrNull("ended_at")
@@ -1094,7 +1097,7 @@ internal fun deletedReadThroughs(db: Db, zone: ZoneId): List<PendingDelete.ReadT
         // With no end day, it was underway when deleted.
         PendingDelete.ReadThrough(
             it.longOrNull("read_through_id") ?: -it.long("seq"), it.long("book_id"), begin, end, underway = end == null,
-            madeAt = beganAt ?: endedAt, deletedAt = it.double("deleted_at"),
+            madeAt = beganAt ?: endedAt, deletedAt = it.double("deleted_at"), madeSeq = it.longOrNull("made_seq"), deletedSeq = it.long("seq"),
         )
     }
     if (deleted.isEmpty()) return deleted
@@ -1107,7 +1110,10 @@ internal fun deletedReadThroughs(db: Db, zone: ZoneId): List<PendingDelete.ReadT
         val beganAt = it.doubleOrNull("began_at")
         val endedAt = it.doubleOrNull("ended_at")
         val (begin, end) = days(it.stringOrNull("begin_day"), it.stringOrNull("end_day"), beganAt, endedAt)
-        PendingDelete.ReadThrough(it.long("id"), it.long("book_id"), begin, end, it.string("outcome") == "underway", beganAt ?: endedAt)
+        PendingDelete.ReadThrough(
+            it.long("id"), it.long("book_id"), begin, end, it.string("outcome") == "underway", beganAt ?: endedAt,
+            madeSeq = ReadingLayer.makingSeq(it.long("id")),
+        )
     }
     return deleted + others
 }
@@ -1223,7 +1229,8 @@ object PendingDelete {
      * pkg/reading): its days, and whether it's underway, which leaves it open
      * after its begin day. madeAt is when a change not yet confirmed made it,
      * for one made here, and deletedAt when it was deleted here, for one whose
-     * sessions the server deletes with it.
+     * sessions the server deletes with it. madeSeq and deletedSeq are those
+     * changes' places in the journal, when known.
      */
     data class ReadThrough(
         val id: Long,
@@ -1233,6 +1240,8 @@ object PendingDelete {
         val underway: Boolean,
         val madeAt: Double? = null,
         val deletedAt: Double? = null,
+        val madeSeq: Long? = null,
+        val deletedSeq: Long? = null,
     ) {
         /**
          * Whether it was underway on day: from its begin day, or from before
@@ -1247,13 +1256,21 @@ object PendingDelete {
      * user's time zone, is in a Read-through deleted here, so the server
      * deletes it with that Read-through: as the server places sessions, in the
      * newest of the Book's Read-throughs that covers its day, and the deleted
-     * one only when it was deleted after the session started. Read-throughs
-     * made here are newer than those the feed brought, which the server
-     * numbers in the order it made them, and are in the order they were made.
+     * one only when it was deleted after the session started. A session with
+     * seq, its place in the journal, goes among those the events before it
+     * had made and not deleted, since the server takes them in that order and
+     * leaves a session where it first put it. Read-throughs made here are
+     * newer than those the feed brought, which the server numbers in the
+     * order it made them, and are in the order they were made.
      */
-    fun deletes(readThroughs: List<ReadThrough>, book: Long, startedAt: Double, day: String): Boolean {
+    fun deletes(readThroughs: List<ReadThrough>, book: Long, startedAt: Double, day: String, seq: Long? = null): Boolean {
+        fun there(rt: ReadThrough): Boolean = if (seq == null) {
+            rt.deletedAt == null || startedAt < rt.deletedAt
+        } else {
+            (rt.madeSeq == null || rt.madeSeq < seq) && (rt.deletedSeq == null || rt.deletedSeq > seq)
+        }
         val newest = readThroughs
-            .filter { it.bookId == book && (it.deletedAt == null || startedAt < it.deletedAt) && it.covers(day) }
+            .filter { it.bookId == book && there(it) && it.covers(day) }
             .maxWithOrNull(compareBy<ReadThrough>({ it.id < 0 }, { if (it.id < 0) it.madeAt ?: 0.0 else it.id.toDouble() }))
         return newest?.deletedAt != null
     }
