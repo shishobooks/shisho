@@ -149,7 +149,10 @@ func TestPluginOrder_FailedPluginLookupIsNotNotFound(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodPut, "/", strings.NewReader(tc.body))
 			req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
-			c := echo.New().NewContext(req, httptest.NewRecorder())
+			e := echo.New()
+			e.HTTPErrorHandler = errcodes.NewHandler().Handle
+			rec := httptest.NewRecorder()
+			c := e.NewContext(req, rec)
 			if tc.library {
 				c.SetParamNames("id", "hookType")
 				c.SetParamValues(strconv.Itoa(library.ID), models.PluginHookMetadataEnricher)
@@ -159,8 +162,9 @@ func TestPluginOrder_FailedPluginLookupIsNotNotFound(t *testing.T) {
 			}
 			err := tc.run(c)
 			require.Error(t, err)
-			var ecErr *errcodes.Error
-			assert.NotErrorAs(t, err, &ecErr, "a failed lookup must not map to an errcodes response")
+			// Rendered the way the server renders it.
+			e.HTTPErrorHandler(err, c)
+			assert.Equal(t, http.StatusInternalServerError, rec.Code)
 
 			var globalMode, libraryMode string
 			require.NoError(t, db.QueryRow("SELECT mode FROM plugin_hook_configs WHERE plugin_id = 'p'").Scan(&globalMode))

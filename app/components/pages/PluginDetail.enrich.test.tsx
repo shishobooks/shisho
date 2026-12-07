@@ -92,7 +92,7 @@ vi.mock("@/hooks/queries/jobs", () => ({
 }));
 
 const installEnricher = async () => {
-  const user = userEvent.setup();
+  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
