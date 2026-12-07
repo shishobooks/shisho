@@ -1061,8 +1061,8 @@ internal fun keepDeletedReadThrough(db: Db, id: Long, seq: Long, at: Double) {
     db.execute(
         """
         INSERT INTO pending_read_through_deletes (seq, event_id, book_id, begin_day, end_day, known_ids, taken_in, deleted_at, read_through_id,
-            outcome)
-        SELECT j.seq, j.event_id, rt.book_id, rt.begin_day, rt.end_day, '[]', 0, ?, rt.id, rt.outcome
+            outcome, ended_seen_at)
+        SELECT j.seq, j.event_id, rt.book_id, rt.begin_day, rt.end_day, '[]', 0, ?, rt.id, rt.outcome, rt.ended_seen_at
         FROM journal j JOIN synced_read_throughs rt ON rt.id = ? AND rt.book_id IS NOT NULL WHERE j.seq = ?
         """,
         at, id, seq,

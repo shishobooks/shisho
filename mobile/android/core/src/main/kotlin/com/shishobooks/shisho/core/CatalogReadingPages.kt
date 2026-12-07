@@ -529,16 +529,19 @@ data class DeletedEnd(val id: Long, val bookId: Long, val endDay: String, val ou
  * The Read-throughs deleted here that a copy of Reading Stats or the Calendar
  * fetched at fetchedAt still counts as finished or not finished: deleted by
  * the server's id once the synced copy had ended them ([keepDeletedReadThrough]),
- * whose delete the server hadn't taken in before the copy was fetched. The
- * rows go once every copy counts the delete ([statsCaughtUp]).
+ * whose delete the server hadn't taken in before the copy was fetched. One
+ * the feed brought ended only after the copy was fetched most likely ended
+ * after it too, so the copy leaves it out. The rows go once every copy counts
+ * the delete ([statsCaughtUp]).
  */
 internal fun deletedEnds(db: Db, fetchedAt: Double): List<DeletedEnd> = db.query(
     """
     SELECT read_through_id, book_id, end_day, outcome FROM pending_read_through_deletes
     WHERE read_through_id IS NOT NULL AND end_day IS NOT NULL AND outcome IN ('finished', 'abandoned')
-        AND (accepted_at IS NULL OR accepted_at >= ?)
+        AND (accepted_at IS NULL OR accepted_at >= ?) AND (ended_seen_at IS NULL OR ended_seen_at <= ?)
     ORDER BY seq
     """,
+    fetchedAt,
     fetchedAt,
 ) { DeletedEnd(it.long("read_through_id"), it.long("book_id"), it.string("end_day"), it.string("outcome")) }
 

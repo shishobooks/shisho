@@ -286,6 +286,13 @@ extension CatalogStore {
             t.add(column: "began_at", .double)
             t.add(column: "ended_at", .double)
         }
+        // When the feed brought a Read-through's finish or Did Not Finish,
+        // the outcome and end day it has now: a copy of Reading Stats
+        // fetched before then may not count it. Those already here have
+        // none, so a copy counts them as it did before.
+        try db.alter(table: "synced_read_throughs") { t in
+            t.add(column: "ended_seen_at", .double)
+        }
         // seq and event_id are the delete's in the journal, which names
         // the Read-through by its id here until the feed brings the server's,
         // and made_seq the event's that made it: the Book's events before
@@ -300,7 +307,8 @@ extension CatalogStore {
         // by the server's id has it from the start (keepDeletedReadThrough), and
         // its days and outcome are the synced copy's, so a finish the
         // copies count leaves them until they count the delete
-        // (deletedEnds); a delete waiting for its id has no outcome.
+        // (deletedEnds), with when the feed brought it; a delete waiting
+        // for its id has no outcome.
         try db.create(table: "pending_read_through_deletes") { t in
             t.primaryKey("seq", .integer)
             t.column("event_id", .text).notNull()
@@ -316,6 +324,7 @@ extension CatalogStore {
             t.column("read_through_id", .integer)
             t.column("accepted_at", .double)
             t.column("outcome", .text)
+            t.column("ended_seen_at", .double)
         }
     }
 
@@ -1189,8 +1198,8 @@ extension CatalogStore {
     static func keepDeletedReadThrough(_ id: Int, seq: Int, at date: Date, in db: Database) throws {
         try db.execute(sql: """
             INSERT INTO pending_read_through_deletes (seq, event_id, book_id, begin_day, end_day, known_ids, taken_in, deleted_at,
-                read_through_id, outcome)
-            SELECT j.seq, j.event_id, rt.book_id, rt.begin_day, rt.end_day, '[]', FALSE, ?, rt.id, rt.outcome
+                read_through_id, outcome, ended_seen_at)
+            SELECT j.seq, j.event_id, rt.book_id, rt.begin_day, rt.end_day, '[]', FALSE, ?, rt.id, rt.outcome, rt.ended_seen_at
             FROM journal j JOIN synced_read_throughs rt ON rt.id = ? AND rt.book_id IS NOT NULL WHERE j.seq = ?
             """, arguments: [date.timeIntervalSince1970, id, seq])
     }

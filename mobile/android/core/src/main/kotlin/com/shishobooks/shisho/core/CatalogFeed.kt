@@ -137,15 +137,19 @@ internal fun applyEntry(db: Db, entry: FeedEntry, generation: Long, touched: Tou
                 db.execute(
                     """
                     INSERT INTO synced_read_throughs (id, book_id, begin_day, end_day, outcome, paused, last_read_at, book_title,
-                        book_authors, generation)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        book_authors, generation, ended_seen_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? IN ('finished', 'abandoned') THEN ? END)
                     ON CONFLICT (id) DO UPDATE SET book_id = excluded.book_id, begin_day = excluded.begin_day, end_day = excluded.end_day,
                         outcome = excluded.outcome, paused = excluded.paused, last_read_at = excluded.last_read_at,
-                        book_title = excluded.book_title, book_authors = excluded.book_authors, generation = excluded.generation
+                        book_title = excluded.book_title, book_authors = excluded.book_authors, generation = excluded.generation,
+                        ended_seen_at = CASE WHEN synced_read_throughs.outcome = excluded.outcome
+                            AND synced_read_throughs.end_day IS excluded.end_day THEN synced_read_throughs.ended_seen_at
+                            ELSE excluded.ended_seen_at END
                     """,
                     readThrough.id, readThrough.bookId, readThrough.beginDay, readThrough.endDay, readThrough.outcome.raw, readThrough.paused,
                     timestamp(readThrough.lastReadAt), readThrough.bookTitle,
                     readThrough.bookAuthors.takeIf { it.isNotEmpty() }?.let(::namesJson), generation,
+                    readThrough.outcome.raw, nowSeconds(),
                 )
             }
         }

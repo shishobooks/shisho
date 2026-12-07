@@ -727,11 +727,11 @@ class ReadingRecordSyncTest {
     @Test
     fun deletingASyncedFinishTakesItOutOfReadingStatsAndTheCalendarAtOnce() = runTest {
         setUp()
-        // Marked read on the web, and counted by every copy.
+        // Marked read on the web, and counted by every copy, fetched after it.
         bring(listOf(readThrough(11, null, "2027-01-10", "finished", book = 2)))
-        saveStats(finished = 6, periods = listOf(Period(2026, null, 5), Period(2027, null, 1)))
-        saveStats(2027, finished = 1, periods = listOf(Period(2027, 1, 1)))
-        saveCalendar(listOf(2))
+        saveStats(finished = 6, periods = listOf(Period(2026, null, 5), Period(2027, null, 1)), fetchedAt = nowSeconds())
+        saveStats(2027, finished = 1, periods = listOf(Period(2027, 1, 1)), fetchedAt = nowSeconds())
+        saveCalendar(listOf(2), fetchedAt = nowSeconds())
         suspend fun check(moment: String) {
             assertEquals(5, stats().totals.finished, moment)
             assertEquals(listOf(5L, 0L), stats().periods.map { it.finished }, moment)
@@ -761,6 +761,18 @@ class ReadingRecordSyncTest {
     }
 
     @Test
+    fun deletingAFinishPulledAfterReadingStatsWereFetchedLeavesWhatTheyCount() = runTest {
+        setUp()
+        // The copy counts another Book's finish. Book 2 is then marked read
+        // on the web, and a sync pulls it but fetches no Reading Stats.
+        saveStats(finished = 1, periods = listOf(Period(2027, null, 1)), fetchedAt = nowSeconds() - 60)
+        bring(listOf(readThrough(11, null, "2027-01-10", "finished", book = 2)))
+        store.record(ReadingChange.DeleteReadThrough(11), now)
+        assertEquals(1, stats().totals.finished, "the copy never counted it")
+        assertEquals(listOf(1L), stats().periods.map { it.finished })
+    }
+
+    @Test
     fun deletingASyncedFinishOutsideTheRangeChangesNothing() = runTest {
         setUp()
         bring(listOf(readThrough(11, null, "2026-06-10", "finished", book = 2), readThrough(12, null, "2027-01-10", "finished", book = 3)))
@@ -778,8 +790,8 @@ class ReadingRecordSyncTest {
     fun deletingTheFirstOfTwoFinishesLeavesTheSecondNoReread() = runTest {
         setUp()
         bring(listOf(readThrough(11, null, "2026-06-10", "finished", book = 2), readThrough(12, null, "2027-01-10", "finished", book = 2)))
-        saveStats(finished = 2, rereads = 1, periods = listOf(Period(2026, null, 1), Period(2027, null, 1)))
-        saveStats(2027, finished = 1, rereads = 1, periods = listOf(Period(2027, 1, 1)))
+        saveStats(finished = 2, rereads = 1, periods = listOf(Period(2026, null, 1), Period(2027, null, 1)), fetchedAt = nowSeconds())
+        saveStats(2027, finished = 1, rereads = 1, periods = listOf(Period(2027, 1, 1)), fetchedAt = nowSeconds())
         suspend fun check(moment: String) {
             assertEquals(1, stats().totals.finished, moment)
             assertEquals(0, stats().totals.rereads, moment)
@@ -801,7 +813,7 @@ class ReadingRecordSyncTest {
     fun deletingASyncedAbandonedReadThroughTakesItOutOfDidNotFinish() = runTest {
         setUp()
         bring(listOf(readThrough(11, "2027-01-02", "2027-01-10", "abandoned", book = 2)))
-        saveStats(finished = 0, didNotFinish = 1, periods = emptyList())
+        saveStats(finished = 0, didNotFinish = 1, periods = emptyList(), fetchedAt = nowSeconds())
         store.record(ReadingChange.DeleteReadThrough(11), now)
         assertEquals(0, stats().totals.didNotFinish)
     }

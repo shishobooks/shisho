@@ -412,17 +412,21 @@ final class CatalogStore: Sendable {
                 try db.execute(
                     sql: """
                     INSERT INTO synced_read_throughs (id, book_id, begin_day, end_day, outcome, paused, last_read_at, book_title,
-                        book_authors, generation)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        book_authors, generation, ended_seen_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? IN ('finished', 'abandoned') THEN ? END)
                     ON CONFLICT (id) DO UPDATE SET book_id = excluded.book_id, begin_day = excluded.begin_day,
                         end_day = excluded.end_day, outcome = excluded.outcome, paused = excluded.paused,
                         last_read_at = excluded.last_read_at, book_title = excluded.book_title,
-                        book_authors = excluded.book_authors, generation = excluded.generation
+                        book_authors = excluded.book_authors, generation = excluded.generation,
+                        ended_seen_at = CASE WHEN synced_read_throughs.outcome = excluded.outcome
+                            AND synced_read_throughs.end_day IS excluded.end_day THEN synced_read_throughs.ended_seen_at
+                            ELSE excluded.ended_seen_at END
                     """,
                     arguments: [readThrough.id, readThrough.bookId, readThrough.beginDay, readThrough.endDay,
                                 readThrough.outcome.rawValue, readThrough.paused,
                                 readThrough.lastReadAt.flatMap(CatalogStore.timestamp), readThrough.bookTitle,
-                                readThrough.bookAuthors.isEmpty ? nil : CatalogStore.namesJSON(readThrough.bookAuthors), generation]
+                                readThrough.bookAuthors.isEmpty ? nil : CatalogStore.namesJSON(readThrough.bookAuthors), generation,
+                                readThrough.outcome.rawValue, Date().timeIntervalSince1970]
                 )
             }
         case .bookmark:

@@ -355,6 +355,9 @@ private fun createReadingRecord(db: Db) {
         )
         """,
     )
+    // ended_seen_at is when the feed brought a Read-through's finish or Did
+    // Not Finish, the outcome and end day it has now: a copy of Reading Stats
+    // fetched before then may not count it.
     db.run(
         """
         CREATE TABLE synced_read_throughs (
@@ -367,7 +370,8 @@ private fun createReadingRecord(db: Db) {
             last_read_at REAL,
             book_title TEXT,
             book_authors TEXT,
-            generation INTEGER NOT NULL
+            generation INTEGER NOT NULL,
+            ended_seen_at REAL
         )
         """,
     )
@@ -437,8 +441,8 @@ private fun createReadingRecord(db: Db) {
     // Read-through's sessions stay out of them meanwhile. A delete by the
     // server's id has it from the start (keepDeletedReadThrough), and its
     // days and outcome are the synced copy's, so a finish the copies count
-    // leaves them until they count the delete (deletedEnds); a delete waiting
-    // for its id has no outcome.
+    // leaves them until they count the delete (deletedEnds), with when the
+    // feed brought it; a delete waiting for its id has no outcome.
     db.run(
         """
         CREATE TABLE pending_read_through_deletes (
@@ -455,7 +459,8 @@ private fun createReadingRecord(db: Db) {
             deleted_at REAL NOT NULL,
             read_through_id INTEGER,
             accepted_at REAL,
-            outcome TEXT
+            outcome TEXT,
+            ended_seen_at REAL
         )
         """,
     )

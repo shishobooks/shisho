@@ -830,11 +830,11 @@ final class ReadingRecordSyncTests: XCTestCase {
     }
 
     func testDeletingASyncedFinishTakesItOutOfReadingStatsAndTheCalendarAtOnce() throws {
-        // Marked read on the web, and counted by every copy.
+        // Marked read on the web, and counted by every copy, fetched after it.
         try bring(readThrough(11, book: 2, begin: nil, end: "2027-01-10", outcome: "finished"))
-        try saveStats(finished: 6, periods: [(2026, nil, 5), (2027, nil, 1)])
-        try saveStats(year: 2027, finished: 1, periods: [(2027, 1, 1)])
-        try saveCalendar(finished: [2])
+        try saveStats(finished: 6, periods: [(2026, nil, 5), (2027, nil, 1)], fetchedAt: Date())
+        try saveStats(year: 2027, finished: 1, periods: [(2027, 1, 1)], fetchedAt: Date())
+        try saveCalendar(finished: [2], fetchedAt: Date())
         func check(_ moment: String) throws {
             XCTAssertEqual(try stats().totals.finished, 5, moment)
             XCTAssertEqual(try stats().periods.map(\.finished), [5, 0], moment)
@@ -866,6 +866,16 @@ final class ReadingRecordSyncTests: XCTestCase {
         try check("caught up")
     }
 
+    func testDeletingAFinishPulledAfterReadingStatsWereFetchedLeavesWhatTheyCount() throws {
+        // The copy counts another Book's finish. Book 2 is then marked read
+        // on the web, and a sync pulls it but fetches no Reading Stats.
+        try saveStats(finished: 1, periods: [(2027, nil, 1)], fetchedAt: Date().addingTimeInterval(-60))
+        try bring(readThrough(11, book: 2, begin: nil, end: "2027-01-10", outcome: "finished"))
+        try store.record(.deleteReadThrough(id: 11), at: now)
+        XCTAssertEqual(try stats().totals.finished, 1, "the copy never counted it")
+        XCTAssertEqual(try stats().periods.map(\.finished), [1])
+    }
+
     func testDeletingASyncedFinishOutsideTheRangeChangesNothing() throws {
         try bring(readThrough(11, book: 2, begin: nil, end: "2026-06-10", outcome: "finished") + "," +
                   readThrough(12, book: 3, begin: nil, end: "2027-01-10", outcome: "finished"))
@@ -882,8 +892,8 @@ final class ReadingRecordSyncTests: XCTestCase {
     func testDeletingTheFirstOfTwoFinishesLeavesTheSecondNoReread() throws {
         try bring(readThrough(11, book: 2, begin: nil, end: "2026-06-10", outcome: "finished") + "," +
                   readThrough(12, book: 2, begin: nil, end: "2027-01-10", outcome: "finished"))
-        try saveStats(finished: 2, rereads: 1, periods: [(2026, nil, 1), (2027, nil, 1)])
-        try saveStats(year: 2027, finished: 1, rereads: 1, periods: [(2027, 1, 1)])
+        try saveStats(finished: 2, rereads: 1, periods: [(2026, nil, 1), (2027, nil, 1)], fetchedAt: Date())
+        try saveStats(year: 2027, finished: 1, rereads: 1, periods: [(2027, 1, 1)], fetchedAt: Date())
         func check(_ moment: String) throws {
             XCTAssertEqual(try stats().totals.finished, 1, moment)
             XCTAssertEqual(try stats().totals.rereads, 0, moment)
@@ -903,7 +913,7 @@ final class ReadingRecordSyncTests: XCTestCase {
 
     func testDeletingASyncedAbandonedReadThroughTakesItOutOfDidNotFinish() throws {
         try bring(readThrough(11, book: 2, begin: "2027-01-02", end: "2027-01-10", outcome: "abandoned"))
-        try saveStats(finished: 0, didNotFinish: 1, periods: [])
+        try saveStats(finished: 0, didNotFinish: 1, periods: [], fetchedAt: Date())
         try store.record(.deleteReadThrough(id: 11), at: now)
         XCTAssertEqual(try stats().totals.didNotFinish, 0)
     }
