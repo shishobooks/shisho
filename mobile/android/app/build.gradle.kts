@@ -166,16 +166,17 @@ abstract class CheckAcknowledged : DefaultTask() {
             }
         }
         val claims = claimed.get().associateWith { claim -> Regex(claim.split("*").joinToString("[^/]*") { Regex.escape(it) }) }
-        val shipped = apk.get().asFile.walk().filter { it.extension == "apk" }
-            .flatMap { file -> ZipFile(file).use { zip -> zip.entries().toList().map { it.name } } }.toSet()
+        val sizes = apk.get().asFile.walk().filter { it.extension == "apk" }
+            .flatMap { file -> ZipFile(file).use { zip -> zip.entries().toList().map { it.name to it.size } } }.toMap()
+        val shipped = sizes.keys
         val unclaimed = shipped.filter { path ->
             path.substringAfterLast('.', "").lowercase() in CHECKED && path !in fromLibraries && claims.values.none { it.matches(path) }
         }.sorted()
         val unused = claims.filter { (_, pattern) -> shipped.none(pattern::matches) }.keys
-        val missing = claimedLicenses.get().filter { it !in shipped }
+        val missing = claimedLicenses.get().filter { (sizes[it] ?: 0L) <= 0L }
         val problems = unclaimed.map { "$it ships with no Acknowledgements entry" } +
             unused.map { "the claim $it matches nothing in the APK" } +
-            missing.map { "$it, a claimed file's license, isn't in the APK" }
+            missing.map { "$it, a claimed file's license, isn't in the APK or is empty" }
         if (problems.isNotEmpty()) {
             throw GradleException(
                 problems.joinToString("\n") + "\nAdd an entry to core's Acknowledgements with its license text in assets/licenses, " +

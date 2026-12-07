@@ -160,6 +160,16 @@ final class AcknowledgementsTests: XCTestCase {
         XCTAssertEqual(Acknowledgements.unmatchedCovers(["lib/a.js"], by: [item]), ["gone/"])
     }
 
+    /// A license left behind doesn't keep its entry's claim alive.
+    func testALeftoverLicenseDoesntMatchAClaim() {
+        let item = Acknowledgement(name: "Lib", license: "MIT", texts: ["vendor/lib.LICENSE"], covers: ["vendor/lib.*"])
+        XCTAssertEqual(Acknowledgements.unmatchedCovers(["vendor/lib.LICENSE"], by: [item]), ["vendor/lib.*"])
+    }
+
+    func testStartsAListItemBeforeACombiningMark() {
+        XCTAssertEqual(Acknowledgements.readable("words\n1. \u{301}second"), "words\n1. \u{301}second")
+    }
+
     func testJoinsAParagraphInCapitals() {
         let disclaimer = "THE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND,\nEXPRESS OR IMPLIED."
         XCTAssertEqual(Acknowledgements.readable(disclaimer), "THE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED.")

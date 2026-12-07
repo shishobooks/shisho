@@ -76,6 +76,11 @@ class AcknowledgementsTest {
     }
 
     @Test
+    fun startsAListItemBeforeACombiningMark() {
+        assertEquals("words\n1. \u0301second", Acknowledgements.readable("words\n1. \u0301second"))
+    }
+
+    @Test
     fun joinsADeeperLineAfterOneThatRanToTheMargin() {
         val note = "[This is the first released version of the Lesser GPL.  It also counts\n as the successor of the GNU Library Public License, version 2, hence\n the version number 2.1.]"
         assertEquals(

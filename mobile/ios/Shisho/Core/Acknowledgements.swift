@@ -108,10 +108,12 @@ enum Acknowledgements {
         }.sorted()
     }
 
-    /// The patterns items claim files by that match none of files, as for
-    /// an entry whose files are no longer bundled.
+    /// The patterns items claim files by that match none of the fonts and
+    /// scripts in files, as for an entry whose files are no longer bundled
+    /// though its license is.
     static func unmatchedCovers(_ files: [String], by items: [Acknowledgement]) -> [String] {
-        items.flatMap(\.covers).filter { pattern in !files.contains { covers(pattern, $0) } }
+        let checked = files.filter { checkedExtensions.contains(($0 as NSString).pathExtension.lowercased()) }
+        return items.flatMap(\.covers).filter { pattern in !checked.contains { covers(pattern, $0) } }
     }
 
     private static func covers(_ pattern: String, _ file: String) -> Bool {
@@ -143,7 +145,9 @@ enum Acknowledgements {
         let lines = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
             .split(separator: "\n", omittingEmptySubsequences: false)
         // "1.", "1)", "(a)", "a)", "-", "*", or "•" and a space.
-        let listItem = /^\s*(\d+[.)]|\(?[a-z0-9]{1,3}\)|[-*•])\s/.asciiOnlyDigits().asciiOnlyWhitespace()
+        // Matched by scalar, as Kotlin's regexes match, so a combining mark
+        // after the space doesn't hide it.
+        let listItem = /^\s*(\d+[.)]|\(?[a-z0-9]{1,3}\)|[-*•])\s/.asciiOnlyDigits().asciiOnlyWhitespace().matchingSemantics(.unicodeScalar)
         var out = ""
         for (index, line) in lines.enumerated() {
             let previous = index > 0 ? lines[index - 1] : nil
