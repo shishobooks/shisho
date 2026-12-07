@@ -14,7 +14,7 @@ type RegisterRoutesOptions struct {
 	// updated, or is deleted. Used by the monitor to refresh filesystem watches.
 	OnLibraryChanged func()
 	// OnLibraryDeleted is called with a library's id after it is deleted, so
-	// the worker stops scans working through it.
+	// the worker stops the jobs working through it (Worker.StopLibraryJobs).
 	OnLibraryDeleted func(id int)
 }
 

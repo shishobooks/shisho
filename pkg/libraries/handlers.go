@@ -18,8 +18,8 @@ import (
 type handler struct {
 	libraryService   *Service
 	jobService       *jobs.Service
-	onLibraryChanged func() // optional callback when libraries are created/updated
-	onLibraryDeleted func(id int)
+	onLibraryChanged func()       // optional callback when libraries are created/updated
+	onLibraryDeleted func(id int) // optional callback after a library is deleted
 }
 
 func (h *handler) create(c echo.Context) error {
