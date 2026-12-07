@@ -143,6 +143,25 @@ class ReadingRecordSyncTest {
     }
 
     @Test
+    fun deletingAReadThroughWhoseStartsAnswerWasLostDeletesItWhenTheResendIsADuplicate() = runTest {
+        setUp()
+        store.record(ReadingChange.Start(1), now)
+        // Sent, and the server makes the Read-through, but its answer never
+        // comes.
+        store.pendingJournal("", 500)
+        val id = history().first().id
+        store.record(ReadingChange.DeleteReadThrough(id), now)
+
+        // The next sync pulls first, then sends the start again.
+        bring(listOf(readThrough(7, today, outcome = "underway")))
+        assertTrue(history().isEmpty(), "hidden while the start's answer is awaited")
+        sync(JournalResultKind.Duplicate)
+        caughtUp()
+        assertTrue(history().isEmpty())
+        assertEquals(listOf<Long?>(7), deletes().map { it.readThroughId }, "the server took the start in before the pull brought 7")
+    }
+
+    @Test
     fun aStartRefusedAfterItsReadThroughWasDeletedLeavesNothing() = runTest {
         setUp()
         store.record(ReadingChange.Start(1), now)

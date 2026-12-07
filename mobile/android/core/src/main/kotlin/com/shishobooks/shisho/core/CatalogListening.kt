@@ -504,7 +504,7 @@ suspend fun CatalogStore.applyJournalResults(results: List<JournalResult>, sent:
             when (result.result) {
                 JournalResultKind.Accepted, JournalResultKind.Duplicate -> {
                     finishBookmarkChange(db, result.id, duplicate = result.result == JournalResultKind.Duplicate)
-                    keepAccepted(db, row, now)
+                    keepAccepted(db, row, now, duplicate = result.result == JournalResultKind.Duplicate)
                     val there = db.first("SELECT EXISTS (SELECT 1 FROM journal WHERE event_id = ?)", result.id) { it.long(0) != 0L } ?: false
                     if (there) {
                         db.execute("DELETE FROM journal WHERE event_id = ?", result.id)

@@ -1050,8 +1050,9 @@ extension CatalogStore {
     /// Keeps a reading change the server took in until the feed brings the
     /// record back, and a Reading Session until Reading Stats count it. It's
     /// kept as it was sent: a later place or snapshot can have replaced its
-    /// row in the journal while it was on its way.
-    static func keepAccepted(_ row: JournalRow, in db: Database) throws {
+    /// row in the journal while it was on its way. A duplicate was taken in
+    /// by an earlier send whose answer never came.
+    static func keepAccepted(_ row: JournalRow, duplicate: Bool = false, in db: Database) throws {
         let now = Date().timeIntervalSince1970
         if layerTypes.contains(row.type) {
             try db.execute(sql: """
@@ -1067,13 +1068,15 @@ extension CatalogStore {
             // The first of a delete's making events the server takes in: the
             // Read-throughs the feed brought by now were there before them,
             // so they can't be the one those events make. Later ones can't
-            // say so: the feed may have brought what earlier ones made.
+            // say so: the feed may have brought what earlier ones made, and
+            // neither can a duplicate, whose Read-through a pull since the
+            // send it answers may have brought.
             let untaken = try Row.fetchAll(db, sql: """
                 SELECT seq, known_ids FROM pending_read_through_deletes WHERE book_id = ? AND seq > ? AND read_through_id IS NULL
                     AND NOT taken_in
                 """, arguments: [book, row.seq])
-            let synced = untaken.isEmpty ? [] : try Int.fetchAll(db, sql: "SELECT id FROM synced_read_throughs WHERE book_id = ?",
-                                                                 arguments: [book])
+            let synced = untaken.isEmpty || duplicate ? [] : try Int.fetchAll(db, sql: "SELECT id FROM synced_read_throughs WHERE book_id = ?",
+                                                                              arguments: [book])
             for pending in untaken {
                 let known = Set((try? JSONDecoder().decode([Int].self, from: Data((pending["known_ids"] as String).utf8))) ?? [])
                     .union(synced).sorted()
@@ -1226,12 +1229,20 @@ extension CatalogStore {
     /// id could be deleting, so the one it deleted stays hidden while the
     /// sync that brings it runs, until the feed has caught up and the delete
     /// gets its id (settlePendingDeletes). If the delete goes instead, they
-    /// show again. It goes by each Read-through's own Book, so a rebuild of
-    /// part of the layer hides what rebuilding everything would.
+    /// show again. A making event sent whose answer hasn't come may have
+    /// been taken in, as when the answer was lost and the next sync pulls
+    /// before it sends the event again, so it hides them too. It goes by
+    /// each Read-through's own Book, so a rebuild of part of the layer hides
+    /// what rebuilding everything would.
     private static func hideAwaited(_ record: inout ReadingRecord, in db: Database) throws {
+        let names = readThroughTypes.map { "'\($0.rawValue)'" }.joined(separator: ",")
         let waiting = try Row.fetchAll(db, sql: """
-            SELECT book_id, begin_day, end_day, began_at, ended_at, known_ids, taken_in FROM pending_read_through_deletes
-            WHERE read_through_id IS NULL AND taken_in
+            SELECT * FROM (
+                SELECT book_id, begin_day, end_day, began_at, ended_at, known_ids,
+                    taken_in OR EXISTS (SELECT 1 FROM journal j WHERE j.book_id = p.book_id AND j.seq < p.seq AND j.type IN (\(names))
+                        AND j.sent_at IS NOT NULL) AS taken_in
+                FROM pending_read_through_deletes p WHERE read_through_id IS NULL)
+            WHERE taken_in
             """).map(waitingDelete)
         guard !waiting.isEmpty else { return }
         let zones = try serverZones(db)

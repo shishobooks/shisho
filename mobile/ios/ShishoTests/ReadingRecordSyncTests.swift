@@ -255,6 +255,23 @@ final class ReadingRecordSyncTests: XCTestCase {
         XCTAssertEqual(try deletes().map(\.readThroughId), [9])
     }
 
+    func testDeletingAReadThroughWhoseStartsAnswerWasLostDeletesItWhenTheResendIsADuplicate() throws {
+        try store.record(.start(book: 1), at: now)
+        // Sent, and the server makes the Read-through, but its answer never
+        // comes.
+        _ = try store.pendingJournal(capabilities: "", limit: 500)
+        let id = try XCTUnwrap(history().first?.id)
+        try store.record(.deleteReadThrough(id: id), at: now)
+
+        // The next sync pulls first, then sends the start again.
+        try bring(readThrough(7, begin: today, outcome: "underway"))
+        XCTAssertTrue(try history().isEmpty, "hidden while the start's answer is awaited")
+        try sync(.duplicate)
+        try caughtUp()
+        XCTAssertTrue(try history().isEmpty)
+        XCTAssertEqual(try deletes().map(\.readThroughId), [7], "the server took the start in before the pull brought 7")
+    }
+
     func testAStartRefusedAfterItsReadThroughWasDeletedLeavesNothing() throws {
         try store.record(.start(book: 1), at: now)
         let sent = try store.pendingJournal(capabilities: "", limit: 500)

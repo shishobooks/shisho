@@ -539,7 +539,7 @@ extension CatalogStore {
                 guard let row = rows[result.id] else { continue }
                 switch result.result {
                 case .accepted, .duplicate:
-                    try CatalogStore.keepAccepted(row, in: db)
+                    try CatalogStore.keepAccepted(row, duplicate: result.result == .duplicate, in: db)
                     try CatalogStore.finishBookmarkChange(eventID: result.id, duplicate: result.result == .duplicate, in: db)
                     // Kept until the feed brings the Book's flow as the
                     // server kept it.

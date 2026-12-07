@@ -794,9 +794,10 @@ private fun write(db: Db, record: ReadingRecord, part: LayerPart?) {
 
 /**
  * Keeps a reading change the server took in until the feed brings the
- * record back, and a Reading Session until Reading Stats count it.
+ * record back, and a Reading Session until Reading Stats count it. A
+ * duplicate was taken in by an earlier send whose answer never came.
  */
-internal fun keepAccepted(db: Db, row: JournalRow, now: Double = nowSeconds()) {
+internal fun keepAccepted(db: Db, row: JournalRow, now: Double = nowSeconds(), duplicate: Boolean = false) {
     if (row.type in layerTypes) {
         db.execute(
             """
@@ -816,12 +817,14 @@ internal fun keepAccepted(db: Db, row: JournalRow, now: Double = nowSeconds()) {
         // The first of a delete's making events the server takes in: the
         // Read-throughs the feed brought by now were there before them, so
         // they can't be the one those events make. Later ones can't say so:
-        // the feed may have brought what earlier ones made.
+        // the feed may have brought what earlier ones made, and neither can a
+        // duplicate, whose Read-through a pull since the send it answers may
+        // have brought.
         val untaken = db.query(
             "SELECT seq, known_ids FROM pending_read_through_deletes WHERE book_id = ? AND seq > ? AND read_through_id IS NULL AND NOT taken_in",
             book, row.seq,
         ) { it.long("seq") to knownIds(it.string("known_ids")) }
-        val synced = if (untaken.isEmpty()) emptyList() else db.longs("SELECT id FROM synced_read_throughs WHERE book_id = ?", book)
+        val synced = if (untaken.isEmpty() || duplicate) emptyList() else db.longs("SELECT id FROM synced_read_throughs WHERE book_id = ?", book)
         for ((seq, known) in untaken) {
             db.execute(
                 "UPDATE pending_read_through_deletes SET taken_in = 1, known_ids = ? WHERE seq = ?",
@@ -1076,15 +1079,22 @@ private fun serverZones(db: Db): List<ZoneId> = listOfNotNull(ZoneId.systemDefau
  * Takes out of record the synced Read-throughs a delete waiting for its id
  * could be deleting, so the one it deleted stays hidden while the sync that
  * brings it runs, until the feed has caught up and the delete gets its id
- * ([settlePendingDeletes]). If the delete goes instead, they show again. It
- * goes by each Read-through's own Book, so a rebuild of part of the layer
- * hides what rebuilding everything would.
+ * ([settlePendingDeletes]). If the delete goes instead, they show again. A
+ * making event sent whose answer hasn't come may have been taken in, as when
+ * the answer was lost and the next sync pulls before it sends the event again,
+ * so it hides them too. It goes by each Read-through's own Book, so a rebuild
+ * of part of the layer hides what rebuilding everything would.
  */
 private fun hideAwaited(db: Db, record: ReadingRecord) {
+    val names = readThroughTypes.joinToString(",") { "'${it.raw}'" }
     val waiting = db.query(
         """
-        SELECT book_id, begin_day, end_day, began_at, ended_at, known_ids, taken_in FROM pending_read_through_deletes
-        WHERE read_through_id IS NULL AND taken_in
+        SELECT * FROM (
+            SELECT book_id, begin_day, end_day, began_at, ended_at, known_ids,
+                taken_in OR EXISTS (SELECT 1 FROM journal j WHERE j.book_id = p.book_id AND j.seq < p.seq AND j.type IN ($names)
+                    AND j.sent_at IS NOT NULL) AS taken_in
+            FROM pending_read_through_deletes p WHERE read_through_id IS NULL)
+        WHERE taken_in
         """,
     ) { waitingDelete(it) }
     if (waiting.isEmpty()) return
