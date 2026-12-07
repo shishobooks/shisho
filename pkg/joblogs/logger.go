@@ -95,6 +95,17 @@ func (l *JobLogger) Log(level, msg string, data logger.Data) {
 	l.persist(level, msg, data, nil)
 }
 
+// Store keeps msg in the job's log at level, one of the models.LogLevel
+// values below error, without a stack trace and without writing it to the
+// server log: it is for a caller that already logged the line to the server
+// with fields of its own, such as the file it was working on.
+func (l *JobLogger) Store(level, msg string, data logger.Data) {
+	if !l.Keeps(level) {
+		return
+	}
+	l.persist(level, msg, data, nil)
+}
+
 func (l *JobLogger) persist(level, msg string, data logger.Data, stackTrace *string) {
 	// Extract "plugin" from data into dedicated column
 	var plugin *string
