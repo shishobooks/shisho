@@ -272,6 +272,25 @@ final class ReadingRecordSyncTests: XCTestCase {
         XCTAssertEqual(try deletes().map(\.readThroughId), [7], "the server took the start in before the pull brought 7")
     }
 
+    func testAnOlderReadThroughsPlacesTakenInDontLetAnotherDevicesStartBeDeleted() throws {
+        // A listen the server took in, which the feed hasn't brought yet.
+        try listen()
+        try sync()
+        try store.record(.start(book: 1), at: now.addingTimeInterval(60))
+        // The start is sent, and its answer never comes.
+        _ = try store.pendingJournal(capabilities: "", limit: 500)
+        let id = try XCTUnwrap(history().first { $0.outcome == "underway" }?.id)
+        try store.record(.deleteReadThrough(id: id), at: now.addingTimeInterval(70))
+
+        // The web started the Book meanwhile, so the server starts none for
+        // the start sent again, and takes it in.
+        try bring(readThrough(11, begin: today, end: today, outcome: "finished") + "," + readThrough(30, begin: today, outcome: "underway"))
+        try sync()
+        try caughtUp()
+        XCTAssertEqual(Set(try history().map(\.id)), [11, 30], "the web's start stays")
+        XCTAssertEqual(try journalTypes(), [])
+    }
+
     func testAStartRefusedAfterItsReadThroughWasDeletedLeavesNothing() throws {
         try store.record(.start(book: 1), at: now)
         let sent = try store.pendingJournal(capabilities: "", limit: 500)

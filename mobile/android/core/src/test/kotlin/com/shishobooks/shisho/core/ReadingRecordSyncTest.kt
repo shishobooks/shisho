@@ -162,6 +162,27 @@ class ReadingRecordSyncTest {
     }
 
     @Test
+    fun anOlderReadThroughsPlacesTakenInDontLetAnotherDevicesStartBeDeleted() = runTest {
+        setUp()
+        // A listen the server took in, which the feed hasn't brought yet.
+        listen()
+        sync()
+        store.record(ReadingChange.Start(1), now + 60)
+        // The start is sent, and its answer never comes.
+        store.pendingJournal("", 500)
+        val id = history().first { it.outcome == "underway" }.id
+        store.record(ReadingChange.DeleteReadThrough(id), now + 70)
+
+        // The web started the Book meanwhile, so the server starts none for
+        // the start sent again, and takes it in.
+        bring(listOf(readThrough(11, today, today, "finished"), readThrough(30, today, outcome = "underway")))
+        sync()
+        caughtUp()
+        assertEquals(setOf(11L, 30L), history().map { it.id }.toSet(), "the web's start stays")
+        assertEquals(emptyList(), journalTypes())
+    }
+
+    @Test
     fun aStartRefusedAfterItsReadThroughWasDeletedLeavesNothing() = runTest {
         setUp()
         store.record(ReadingChange.Start(1), now)

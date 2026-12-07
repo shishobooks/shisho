@@ -835,8 +835,11 @@ internal fun keepAccepted(db: Db, row: JournalRow, now: Double = nowSeconds(), d
         // duplicate, whose Read-through a pull since the send it answers may
         // have brought.
         val untaken = db.query(
-            "SELECT seq, known_ids FROM pending_read_through_deletes WHERE book_id = ? AND seq > ? AND read_through_id IS NULL AND NOT taken_in",
-            book, row.seq,
+            """
+            SELECT seq, known_ids FROM pending_read_through_deletes WHERE book_id = ? AND seq > ? AND made_seq <= ? AND read_through_id IS NULL
+                AND NOT taken_in
+            """,
+            book, row.seq, row.seq,
         ) { it.long("seq") to knownIds(it.string("known_ids")) }
         val synced = if (untaken.isEmpty() || duplicate) emptyList() else db.longs("SELECT id FROM synced_read_throughs WHERE book_id = ?", book)
         for ((seq, known) in untaken) {
@@ -926,12 +929,13 @@ internal fun deleteOnceKnown(db: Db, id: Long, book: Long, at: Double, day: Stri
     } ?: return
     val known = db.longs("SELECT id FROM synced_read_throughs WHERE book_id = ? ORDER BY id", book)
     val names = readThroughTypes.joinToString(",") { "'${it.raw}'" }
+    val made = makingEvent(db, id, book) ?: 0L
     val takenIn = db.first(
         """
         SELECT EXISTS (SELECT 1 FROM journal_applied
-            WHERE COALESCE(book_id, (SELECT f.book_id FROM book_files f WHERE f.id = file_id)) = ? AND type IN ($names))
+            WHERE COALESCE(book_id, (SELECT f.book_id FROM book_files f WHERE f.id = file_id)) = ? AND type IN ($names) AND seq >= ?)
         """,
-        book,
+        book, made,
     ) { it.long(0) != 0L } ?: false
     // What made it goes as it is: a later place or snapshot of the same
     // sitting doesn't replace it from behind the delete.
@@ -942,12 +946,32 @@ internal fun deleteOnceKnown(db: Db, id: Long, book: Long, at: Double, day: Stri
     val seq = append(db, JournalEventType.ReadThroughDelete, at, payload, fileId = null, coalesceKey = null, bookId = book)
     db.execute(
         """
-        INSERT INTO pending_read_through_deletes (seq, event_id, book_id, begin_day, end_day, began_at, ended_at, known_ids, taken_in,
-            deleted_at)
-        SELECT seq, event_id, ?, ?, ?, ?, ?, ?, ?, ? FROM journal WHERE seq = ?
+        INSERT INTO pending_read_through_deletes (seq, event_id, book_id, begin_day, end_day, began_at, ended_at, made_seq, known_ids,
+            taken_in, deleted_at)
+        SELECT seq, event_id, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM journal WHERE seq = ?
         """,
-        book, deleted[0], deleted[1], deleted[2], deleted[3], known.joinToString(",", "[", "]"), takenIn, at, seq,
+        book, deleted[0], deleted[1], deleted[2], deleted[3], made, known.joinToString(",", "[", "]"), takenIn, at, seq,
     )
+}
+
+/**
+ * The seq of the event that made the Read-through id of book, laid over the
+ * record as a rebuild lays it: the latest that brought it in, since one
+ * started by reading can have the id of an older one gone. Null when none did.
+ */
+private fun makingEvent(db: Db, id: Long, book: Long): Long? {
+    val part = widen(db, LayerScope(books = mutableSetOf(book)))
+    val record = syncedRecord(db, part)
+    hideAwaited(db, record)
+    val events = layerEvents(db, part)
+    val files = layerFiles(db, events)
+    var made: Long? = null
+    for (event in events) {
+        val had = id in record.readThroughs
+        ReadingLayer.apply(event, record, files)
+        if (!had && id in record.readThroughs) made = event.seq
+    }
+    return made
 }
 
 /**
@@ -1105,8 +1129,8 @@ private fun hideAwaited(db: Db, record: ReadingRecord) {
         """
         SELECT * FROM (
             SELECT book_id, begin_day, end_day, began_at, ended_at, known_ids,
-                taken_in OR EXISTS (SELECT 1 FROM journal j WHERE j.book_id = p.book_id AND j.seq < p.seq AND j.type IN ($names)
-                    AND j.sent_at IS NOT NULL) AS taken_in
+                taken_in OR EXISTS (SELECT 1 FROM journal j WHERE j.book_id = p.book_id AND j.seq < p.seq AND j.seq >= p.made_seq
+                    AND j.type IN ($names) AND j.sent_at IS NOT NULL) AS taken_in
             FROM pending_read_through_deletes p WHERE read_through_id IS NULL)
         WHERE taken_in
         """,

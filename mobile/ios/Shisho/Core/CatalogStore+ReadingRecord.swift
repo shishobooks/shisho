@@ -287,7 +287,9 @@ extension CatalogStore {
             t.add(column: "ended_at", .double)
         }
         // seq and event_id are the delete's in the journal, which names
-        // the Read-through by its id here until the feed brings the server's.
+        // the Read-through by its id here until the feed brings the server's,
+        // and made_seq the event's that made it: the Book's events before
+        // that are about older Read-throughs, so they say nothing of it.
         // The deleted Read-through's days, and when it began and ended, and
         // the ids of the Book's
         // Read-throughs the feed had brought then, or by when the server
@@ -307,6 +309,7 @@ extension CatalogStore {
             t.column("end_day", .text)
             t.column("began_at", .double)
             t.column("ended_at", .double)
+            t.column("made_seq", .integer)
             t.column("known_ids", .text).notNull()
             t.column("taken_in", .boolean).notNull()
             t.column("deleted_at", .double).notNull()
@@ -1083,9 +1086,9 @@ extension CatalogStore {
             // neither can a duplicate, whose Read-through a pull since the
             // send it answers may have brought.
             let untaken = try Row.fetchAll(db, sql: """
-                SELECT seq, known_ids FROM pending_read_through_deletes WHERE book_id = ? AND seq > ? AND read_through_id IS NULL
-                    AND NOT taken_in
-                """, arguments: [book, row.seq])
+                SELECT seq, known_ids FROM pending_read_through_deletes WHERE book_id = ? AND seq > ? AND made_seq <= ?
+                    AND read_through_id IS NULL AND NOT taken_in
+                """, arguments: [book, row.seq, row.seq])
             let synced = untaken.isEmpty || duplicate ? [] : try Int.fetchAll(db, sql: "SELECT id FROM synced_read_throughs WHERE book_id = ?",
                                                                               arguments: [book])
             for pending in untaken {
@@ -1250,8 +1253,8 @@ extension CatalogStore {
         let waiting = try Row.fetchAll(db, sql: """
             SELECT * FROM (
                 SELECT book_id, begin_day, end_day, began_at, ended_at, known_ids,
-                    taken_in OR EXISTS (SELECT 1 FROM journal j WHERE j.book_id = p.book_id AND j.seq < p.seq AND j.type IN (\(names))
-                        AND j.sent_at IS NOT NULL) AS taken_in
+                    taken_in OR EXISTS (SELECT 1 FROM journal j WHERE j.book_id = p.book_id AND j.seq < p.seq AND j.seq >= p.made_seq
+                        AND j.type IN (\(names)) AND j.sent_at IS NOT NULL) AS taken_in
                 FROM pending_read_through_deletes p WHERE read_through_id IS NULL)
             WHERE taken_in
             """).map(waitingDelete)
@@ -1284,21 +1287,42 @@ extension CatalogStore {
                                          arguments: [id]) else { return }
         let known = try Int.fetchAll(db, sql: "SELECT id FROM synced_read_throughs WHERE book_id = ? ORDER BY id", arguments: [book])
         let names = readThroughTypes.map { "'\($0.rawValue)'" }.joined(separator: ",")
+        let made = try makingEvent(of: id, book: book, in: db) ?? 0
         let takenIn = try Bool.fetchOne(db, sql: """
             SELECT EXISTS (SELECT 1 FROM journal_applied
-                WHERE COALESCE(book_id, (SELECT f.book_id FROM book_files f WHERE f.id = file_id)) = ? AND type IN (\(names)))
-            """, arguments: [book]) ?? false
+                WHERE COALESCE(book_id, (SELECT f.book_id FROM book_files f WHERE f.id = file_id)) = ? AND type IN (\(names)) AND seq >= ?)
+            """, arguments: [book, made]) ?? false
         // What made it goes as it is: a later place or snapshot of the same
         // sitting doesn't replace it from behind the delete.
         try db.execute(sql: "UPDATE journal SET coalesce_key = NULL WHERE book_id = ? AND coalesce_key IS NOT NULL", arguments: [book])
         let payload = try JSONEncoder().encode(Shishoapp.JournalReadThroughDeletePayload(readThroughId: id, day: day))
         let seq = try append(db, type: .readThroughDelete, at: date, payload: payload, fileID: nil, coalesceKey: nil, bookID: book)
         try db.execute(sql: """
-            INSERT INTO pending_read_through_deletes (seq, event_id, book_id, begin_day, end_day, began_at, ended_at, known_ids,
-                taken_in, deleted_at)
-            SELECT seq, event_id, ?, ?, ?, ?, ?, ?, ?, ? FROM journal WHERE seq = ?
+            INSERT INTO pending_read_through_deletes (seq, event_id, book_id, begin_day, end_day, began_at, ended_at, made_seq,
+                known_ids, taken_in, deleted_at)
+            SELECT seq, event_id, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM journal WHERE seq = ?
             """, arguments: [book, row["begin_day"] as String?, row["end_day"] as String?, row["began_at"] as Double?,
-                             row["ended_at"] as Double?, String(decoding: try JSONEncoder().encode(known), as: UTF8.self), takenIn, date.timeIntervalSince1970, seq])
+                             row["ended_at"] as Double?, made, String(decoding: try JSONEncoder().encode(known), as: UTF8.self), takenIn,
+                             date.timeIntervalSince1970, seq])
+    }
+
+    /// The seq of the event that made the Read-through id of book, laid
+    /// over the record as a rebuild lays it: the latest that brought it in,
+    /// since one started by reading can have the id of an older one gone.
+    /// Nil when none did.
+    private static func makingEvent(of id: Int, book: Int, in db: Database) throws -> Int? {
+        let part = try widen(LayerScope(books: [book]), in: db)
+        var record = try syncedRecord(db, part: part)
+        try hideAwaited(&record, in: db)
+        let events = try layerEvents(db, part: part)
+        let files = try layerFiles(db, events: events)
+        var made: Int?
+        for event in events {
+            let had = record.readThroughs[id] != nil
+            ReadingLayer.apply(event, to: &record, files: files)
+            if !had, record.readThroughs[id] != nil { made = event.seq }
+        }
+        return made
     }
 
     /// Gives each Read-through delete waiting for its id the id of the one

@@ -427,16 +427,18 @@ private fun createReadingRecord(db: Db) {
     db.run("CREATE TABLE counted_sessions (session_id TEXT PRIMARY KEY, seconds REAL NOT NULL, counted_at REAL NOT NULL)")
     // Read-through deletes waiting for the id the feed brings
     // (deleteOnceKnown). seq and event_id are the delete's in the journal,
-    // which names the Read-through by its id here until then. The deleted
+    // which names the Read-through by its id here until then, and made_seq
+    // the event's that made it: the Book's events before that are about
+    // older Read-throughs, so they say nothing of it. The deleted
     // Read-through's days, and when it began and ended, and the ids of the
     // Book's Read-throughs the feed had brought then pick out the one its
-    // events made; taken_in says the
-    // server took in one of them. Kept once it has the id until Reading
-    // Stats count the delete, so the Read-through's sessions stay out of
-    // them meanwhile. A delete by the server's id has it from the start
-    // (keepDeletedReadThrough), and its days and outcome are the synced copy's, so a
-    // finish the copies count leaves them until they count the delete
-    // (deletedEnds); a delete waiting for its id has no outcome.
+    // events made; taken_in says the server took in one of them. Kept once
+    // it has the id until Reading Stats count the delete, so the
+    // Read-through's sessions stay out of them meanwhile. A delete by the
+    // server's id has it from the start (keepDeletedReadThrough), and its
+    // days and outcome are the synced copy's, so a finish the copies count
+    // leaves them until they count the delete (deletedEnds); a delete waiting
+    // for its id has no outcome.
     db.run(
         """
         CREATE TABLE pending_read_through_deletes (
@@ -447,6 +449,7 @@ private fun createReadingRecord(db: Db) {
             end_day TEXT,
             began_at REAL,
             ended_at REAL,
+            made_seq INTEGER,
             known_ids TEXT NOT NULL,
             taken_in INTEGER NOT NULL,
             deleted_at REAL NOT NULL,
