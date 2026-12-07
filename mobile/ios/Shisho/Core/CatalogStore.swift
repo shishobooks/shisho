@@ -137,7 +137,15 @@ final class CatalogStore: Sendable {
         var configuration = Configuration()
         configuration.foreignKeysEnabled = true
         pool = try DatabasePool(path: path, configuration: configuration)
+        let applied = try pool.read { try CatalogStore.migrator.appliedIdentifiers($0) }
         try CatalogStore.migrator.migrate(pool)
+        // The reading record laid over before "v4" kept no moments for the
+        // Read-throughs made here, which a delete waiting for its id dates
+        // in the user's time zone: it's laid over once more, after every
+        // migration, so the rebuild reads the schema it was written for.
+        if !applied.isEmpty, !applied.contains("v4") {
+            try pool.write { try CatalogStore.rebuildLayer($0) }
+        }
     }
 
     static var migrator: DatabaseMigrator {

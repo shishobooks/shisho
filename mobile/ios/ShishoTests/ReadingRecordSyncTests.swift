@@ -628,6 +628,30 @@ final class ReadingRecordSyncTests: XCTestCase {
         XCTAssertEqual(try journalTypes(), ["read_through_start", "read_through_delete"])
     }
 
+    /// The Read-throughs made here before the update didn't keep when they
+    /// began or ended, which a delete waiting for its id goes by in the
+    /// user's time zone, so the update lays the record over again.
+    func testAnUpdateKeepsWhenTheReadThroughsMadeHereBegan() throws {
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".sqlite").path
+        let queue = try DatabaseQueue(path: path)
+        try CatalogStore.migrator.migrate(queue, upTo: "v3")
+        try queue.write { db in
+            try db.execute(sql: """
+                INSERT INTO journal (event_id, type, at, payload, book_id) VALUES ('started-before', 'read_through_start', ?, ?, 1)
+                """, arguments: [now.timeIntervalSince1970, Data("{\"book_id\":1,\"day\":\"\(today)\"}".utf8)])
+            // As the layer held it then.
+            try db.execute(sql: """
+                INSERT INTO read_throughs (id, book_id, begin_day, outcome, paused, pending, ended_here, generation)
+                VALUES (?, 1, ?, 'underway', FALSE, TRUE, FALSE, 0)
+                """, arguments: [-db.lastInsertedRowID, today])
+        }
+        try queue.close()
+
+        store = try CatalogStore(path: path)
+        let began = try store.pool.read { try Double.fetchOne($0, sql: "SELECT began_at FROM read_throughs") }
+        XCTAssertEqual(began, now.timeIntervalSince1970)
+    }
+
     func testReadingAgainAfterDeletingAListenUnderwayIsAReadThroughOfItsOwn() throws {
         try listen(finish: false)
         let entry = try XCTUnwrap(history().first)
