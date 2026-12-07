@@ -124,6 +124,12 @@ final class AcknowledgementsTests: XCTestCase {
         XCTAssertEqual(Acknowledgements.readable(bsd), "1. Redistributions of source code must retain the above copyright notice, this list of conditions.")
     }
 
+    func testJoinsADeeperLineAfterOneThatRanToTheMargin() {
+        let note = "[This is the first released version of the Lesser GPL.  It also counts\n as the successor of the GNU Library Public License, version 2, hence\n the version number 2.1.]"
+        XCTAssertEqual(Acknowledgements.readable(note),
+                       "[This is the first released version of the Lesser GPL.  It also counts as the successor of the GNU Library Public License, version 2, hence the version number 2.1.]")
+    }
+
     func testJoinsAParagraphInCapitals() {
         let disclaimer = "THE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND,\nEXPRESS OR IMPLIED."
         XCTAssertEqual(Acknowledgements.readable(disclaimer), "THE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED.")
@@ -138,6 +144,8 @@ final class AcknowledgementsTests: XCTestCase {
             "Some text\n- an item\n* another",
             "Mozilla Public License Version 2.0\n==================================",
             "1. Definitions\n--------------",
+            "                  GNU LESSER GENERAL PUBLIC LICENSE\n                       Version 2.1, February 1999",
+            "1.1. \"Contributor\"\n    means each individual or legal entity",
         ]
         for text in kept {
             XCTAssertEqual(Acknowledgements.readable(text), text)

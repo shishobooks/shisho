@@ -76,6 +76,15 @@ class AcknowledgementsTest {
     }
 
     @Test
+    fun joinsADeeperLineAfterOneThatRanToTheMargin() {
+        val note = "[This is the first released version of the Lesser GPL.  It also counts\n as the successor of the GNU Library Public License, version 2, hence\n the version number 2.1.]"
+        assertEquals(
+            "[This is the first released version of the Lesser GPL.  It also counts as the successor of the GNU Library Public License, version 2, hence the version number 2.1.]",
+            Acknowledgements.readable(note),
+        )
+    }
+
+    @Test
     fun joinsAParagraphInCapitals() {
         val disclaimer = "THE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND,\nEXPRESS OR IMPLIED."
         assertEquals("THE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED.", Acknowledgements.readable(disclaimer))
@@ -91,6 +100,8 @@ class AcknowledgementsTest {
             "Some text\n- an item\n* another",
             "Mozilla Public License Version 2.0\n==================================",
             "1. Definitions\n--------------",
+            "                  GNU LESSER GENERAL PUBLIC LICENSE\n                       Version 2.1, February 1999",
+            "1.1. \"Contributor\"\n    means each individual or legal entity",
         )
         for (text in kept) assertEquals(text, Acknowledgements.readable(text))
     }

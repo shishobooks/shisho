@@ -54,8 +54,9 @@ object Acknowledgements {
      * text with each paragraph's lines joined, since license files break
      * their lines for 80 columns and a phone wraps them again, leaving every
      * other line short. A line stays apart where its indent differs from the
-     * one before (a centered title), unless it continues a list item under
-     * a hanging indent; after a short heading in capitals; where it starts a
+     * one before (a centered title, a term above its definition), unless it
+     * sits deeper under a list item or a line that ran to the margin, which
+     * it continues; after a short heading in capitals; where it starts a
      * list item; and beside a rule of "=" or "-" that underlines a heading.
      * Only spaces change.
      */
@@ -65,7 +66,7 @@ object Acknowledgements {
         lines.forEachIndexed { index, line ->
             val previous = lines.getOrNull(index - 1)
             val joins = previous != null && previous.isNotBlank() && line.isNotBlank() && !rule(previous) && !rule(line) &&
-                (indent(previous) == indent(line) || (indent(line) > indent(previous) && listItem.containsMatchIn(previous))) &&
+                (indent(previous) == indent(line) || (indent(line) > indent(previous) && continues(previous))) &&
                 !heading(previous) && !listItem.containsMatchIn(line)
             if (index > 0) out.append(if (joins) " " else "\n")
             out.append(if (joins) line.trim() else line.trimEnd())
@@ -77,6 +78,10 @@ object Acknowledgements {
     private val listItem = Regex("""^\s*(\d+[.)]|\(?[a-z0-9]{1,3}\)|[-*•])\s""")
 
     private fun indent(line: String) = line.length - line.trimStart().length
+
+    // A list item's hanging indent, or a paragraph indented after its first
+    // line, which ran to the margin as a wrapped line does.
+    private fun continues(previous: String) = listItem.containsMatchIn(previous) || previous.trimEnd().length >= 60
 
     // Longer lines in capitals are a disclaimer's, wrapped like any other.
     private fun heading(line: String) = line.none(Char::isLowerCase) && line.trim().length <= 30
