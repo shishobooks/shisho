@@ -694,6 +694,12 @@
     "Dates unknown" : {
 
     },
+    "Day after" : {
+
+    },
+    "Day before" : {
+
+    },
     "Decrease font size" : {
 
     },
@@ -1454,6 +1460,9 @@
 
     },
     "Open Settings" : {
+
+    },
+    "Open day" : {
 
     },
     "Opening the book" : {
@@ -2324,6 +2333,12 @@
 
     },
     "Waiting to download" : {
+
+    },
+    "Week after" : {
+
+    },
+    "Week before" : {
 
     },
     "What's already downloaded stays on this device." : {

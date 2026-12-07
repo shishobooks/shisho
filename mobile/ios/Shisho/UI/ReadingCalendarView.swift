@@ -458,6 +458,8 @@ private struct Heatmap: View {
 
     /// The day under a held finger.
     @State private var held: String?
+    /// The day VoiceOver's actions have stepped to.
+    @State private var browsed: String?
     /// Where the grid sits in the heatmap as it scrolls, kept out of the
     /// view's state so scrolling doesn't redraw every square.
     @State private var grid = GridFrame()
@@ -517,7 +519,15 @@ private struct Heatmap: View {
                         .padding(.trailing, 1)
                     }
                     .onAppear { scroll(proxy, weeks: weeks) }
-                    .onChange(of: shown.from) { scroll(proxy, weeks: weeks) }
+                    .onChange(of: shown.from) {
+                        browsed = nil
+                        scroll(proxy, weeks: weeks)
+                    }
+                    // A day stepped to off screen comes into view.
+                    .onChange(of: browsed) {
+                        guard let browsed, let index = weeks.firstIndex(where: { $0.contains(browsed) }) else { return }
+                        withAnimation { proxy.scrollTo(index) }
+                    }
                 }
             }
             HStack(spacing: 4) {
@@ -537,8 +547,30 @@ private struct Heatmap: View {
         .overlay { tooltip(weeks) }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(String(localized: "Reading by day"))
-        .accessibilityValue(summary(total: total, busiest: busiest))
+        .accessibilityValue(browsed.map { browsedWords($0, byDay: byDay) } ?? summary(total: total, busiest: busiest))
+        .accessibilityActions {
+            Button(String(localized: "Day before")) { step(-1) }
+            Button(String(localized: "Day after")) { step(1) }
+            Button(String(localized: "Week before")) { step(-7) }
+            Button(String(localized: "Week after")) { step(7) }
+            if let browsed, browsed <= shown.today {
+                Button(String(localized: "Open day")) { onSelect(browsed) }
+            }
+        }
         .accessibilityIdentifier("calendar.heatmap")
+    }
+
+    private func step(_ days: Int) {
+        browsed = CalendarLayout.browse(browsed, by: days, today: shown.today, from: shown.from, to: shown.to, selected: selectedDay)
+    }
+
+    /// The day stepped to, as VoiceOver reads it: the day, and its time
+    /// when it's come.
+    private func browsedWords(_ day: String, byDay: [String: Int]) -> String {
+        let name = CalendarText.longDay(day)
+        if day > shown.today { return name }
+        let seconds = byDay[day] ?? 0
+        return "\(name). " + (seconds > 0 ? FileFacts.duration(Double(seconds)) : String(localized: "No reading"))
     }
 
     private func summary(total: Int, busiest: (key: String, value: Int)?) -> String {
@@ -615,7 +647,7 @@ private struct Heatmap: View {
 
     @ViewBuilder
     private func tooltip(_ weeks: [CalendarLayout.Week]) -> some View {
-        if let held, let col = weeks.firstIndex(where: { $0.contains(held) }),
+        if let held = held ?? browsed, let col = weeks.firstIndex(where: { $0.contains(held) }),
            let row = weeks[col].firstIndex(of: held) {
             let anchor = CGRect(x: grid.frame.minX + CGFloat(col) * step, y: grid.frame.minY + CGFloat(row) * step,
                                 width: cell, height: cell)
@@ -637,7 +669,7 @@ private struct Heatmap: View {
             RoundedRectangle(cornerRadius: 2)
                 .fill(Self.shades[level(seconds)])
                 .overlay {
-                    if selectedDay == day || held == day {
+                    if selectedDay == day || held == day || browsed == day {
                         RoundedRectangle(cornerRadius: 2).strokeBorder(Theme.foreground, lineWidth: 1.5)
                     }
                 }

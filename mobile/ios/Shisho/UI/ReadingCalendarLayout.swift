@@ -121,6 +121,17 @@ enum CalendarLayout {
         return format(shifted)
     }
 
+    /// The day browsing the heatmap without a finger moves to, by days from
+    /// current: from the selected day, or the latest so far, at first, and
+    /// never past either end of the heatmap.
+    static func browse(_ current: String?, by days: Int, today: String, from: String, to: String, selected: String?) -> String {
+        guard let current else {
+            if let selected, selected >= from, selected <= to { return selected }
+            return min(today, to)
+        }
+        return min(max(shiftDay(current, by: days), from), to)
+    }
+
     /// The year and month of a day.
     static func yearMonth(_ day: String) -> YearMonth {
         let parts = day.split(separator: "-").compactMap { Int($0) }
