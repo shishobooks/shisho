@@ -193,6 +193,12 @@ struct ReadingHistoryView: View {
                             }
                             .accessibilityIdentifier("history.delete")
                         }
+                        .contextMenu {
+                            Button(role: .destructive) { deleting = entry } label: {
+                                Label("Delete", menuIcon: .trash)
+                            }
+                            .accessibilityIdentifier("history.menuDelete")
+                        }
                         .accessibilityActions {
                             Button(String(localized: "Delete Read-through")) { deleting = entry }
                         }
