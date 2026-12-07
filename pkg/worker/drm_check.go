@@ -26,12 +26,7 @@ func (w *Worker) checkUnchangedFileDRM(ctx context.Context, file *models.File, o
 	if !file.DRMCheckPending || file.FileRole != models.FileRoleMain {
 		return nil, nil
 	}
-	logWarn := func(msg string, data logger.Data) {
-		logger.FromContext(ctx).Warn(msg, data)
-		if opts.JobLog != nil {
-			opts.JobLog.Warn(msg, data)
-		}
-	}
+	logWarn := scanWarn(ctx, logger.FromContext(ctx), opts.JobLog)
 	err := checkDRM(file.Filepath, file.FileType)
 	if errors.Is(err, mediafile.ErrDRMProtected) {
 		return w.scanFileByID(ctx, ScanOptions{FileID: file.ID, JobLog: opts.JobLog}, cache)

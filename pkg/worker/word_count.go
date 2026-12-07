@@ -30,12 +30,7 @@ func (w *Worker) countUnchangedFileWords(ctx context.Context, file *models.File,
 	if !needsWordCount(file) {
 		return
 	}
-	logWarn := func(msg string, data logger.Data) {
-		logger.FromContext(ctx).Warn(msg, data)
-		if opts.JobLog != nil {
-			opts.JobLog.Warn(msg, data)
-		}
-	}
+	logWarn := scanWarn(ctx, logger.FromContext(ctx), opts.JobLog)
 	var count *int
 	n, err := countWords(ctx, file.Filepath, file.FileType)
 	if err != nil {
