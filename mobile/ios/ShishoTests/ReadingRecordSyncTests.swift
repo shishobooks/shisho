@@ -437,7 +437,7 @@ final class ReadingRecordSyncTests: XCTestCase {
         let entry = try XCTUnwrap(history().first)
         try store.record(.deleteReadThrough(id: entry.id), at: now.addingTimeInterval(30))
         try sync()
-        // The sync's pull brings the pass, a page before the one that ends it.
+        // The sync's pull brings the Read-through, a page before the one that ends it.
         try bring(readThrough(11, begin: today, end: today, outcome: "finished"))
         XCTAssertTrue(try history().isEmpty, "hidden while the sync runs")
         XCTAssertNil(try status(1))
@@ -527,7 +527,7 @@ final class ReadingRecordSyncTests: XCTestCase {
 
     // MARK: - A Read-through a status choice not sent yet made, which reading carried on
 
-    func testDeletingAPassAnUnsentStartBeganAndListeningFinishedStaysDeleted() throws {
+    func testDeletingAReadThroughAnUnsentStartBeganAndListeningFinishedStaysDeleted() throws {
         try store.record(.start(book: 1), at: now)
         try listen(from: now.addingTimeInterval(5))
         let entry = try XCTUnwrap(history().first)
@@ -536,7 +536,7 @@ final class ReadingRecordSyncTests: XCTestCase {
         XCTAssertTrue(try history().isEmpty, "its places don't start it again")
         XCTAssertNil(try status(1))
         XCTAssertEqual(try journalTypes(), ["read_through_start", "reading_position", "reading_position", "read_through_delete"],
-                       "the start goes, so the server makes the pass the delete then names")
+                       "the start goes, so the server makes the Read-through the delete then names")
 
         let sent = try sync()
         XCTAssertEqual(sent.map(\.type), ["read_through_start", "reading_position", "reading_position"])
@@ -551,7 +551,7 @@ final class ReadingRecordSyncTests: XCTestCase {
         try listen(from: now.addingTimeInterval(5))
         let entry = try XCTUnwrap(history().first)
         try store.record(.deleteReadThrough(id: entry.id), at: now.addingTimeInterval(60))
-        XCTAssertTrue(try history().isEmpty, "its places don't start a pass of their own")
+        XCTAssertTrue(try history().isEmpty, "its places don't start a Read-through of their own")
         XCTAssertEqual(try journalTypes(), ["read_through_finish", "reading_position", "reading_position", "read_through_delete"])
 
         try sync()
@@ -561,7 +561,7 @@ final class ReadingRecordSyncTests: XCTestCase {
         XCTAssertEqual(try deletes().map(\.readThroughId), [9])
     }
 
-    func testDeletingAnUnsentStartsPassBeforeListeningStillDropsIt() throws {
+    func testDeletingAnUnsentStartsReadThroughBeforeListeningStillDropsIt() throws {
         try store.record(.start(book: 1), at: now)
         let entry = try XCTUnwrap(history().first)
         try store.record(.deleteReadThrough(id: entry.id), at: now.addingTimeInterval(1))
@@ -601,7 +601,7 @@ final class ReadingRecordSyncTests: XCTestCase {
         XCTAssertEqual(try status(1), "currently_reading")
 
         // Only the place goes first: the start waits behind the delete, so
-        // the server doesn't take it for the pass it already has underway.
+        // the server doesn't take it for the Read-through it already has underway.
         let sent = try sync()
         XCTAssertEqual(sent.map(\.type), ["reading_position"])
         XCTAssertEqual(try journalTypes(), ["read_through_delete", "read_through_start"])
@@ -619,7 +619,7 @@ final class ReadingRecordSyncTests: XCTestCase {
         XCTAssertEqual(try journalTypes(), [])
     }
 
-    func testReadingAgainAfterDeletingAFinishedListenKeepsTheNewPass() throws {
+    func testReadingAgainAfterDeletingAFinishedListenKeepsTheNewReadThrough() throws {
         try listen()
         let entry = try XCTUnwrap(history().first)
         try store.record(.deleteReadThrough(id: entry.id), at: now.addingTimeInterval(30))
@@ -720,7 +720,7 @@ final class ReadingRecordSyncTests: XCTestCase {
         XCTAssertEqual(try calendarSeconds(), [1: 20])
     }
 
-    // MARK: - A synced pass deleted here, in the counts the copies made
+    // MARK: - A synced Read-through deleted here, in the counts the copies made
 
     /// A copy of Reading Stats for year, or all time, in UTC, with these
     /// counts and each period's finishes, fetched at fetchedAt, a minute ago
@@ -841,14 +841,14 @@ final class ReadingRecordSyncTests: XCTestCase {
         try check("once the feed brings the delete")
     }
 
-    func testDeletingASyncedAbandonedPassTakesItOutOfDidNotFinish() throws {
+    func testDeletingASyncedAbandonedReadThroughTakesItOutOfDidNotFinish() throws {
         try bring(readThrough(11, book: 2, begin: "2027-01-02", end: "2027-01-10", outcome: "abandoned"))
         try saveStats(finished: 0, didNotFinish: 1, periods: [])
         try store.record(.deleteReadThrough(id: 11), at: now)
         XCTAssertEqual(try stats().totals.didNotFinish, 0)
     }
 
-    // MARK: - Which pass a deleted pass's sessions are, by the server's rule
+    // MARK: - Which Read-through a deleted Read-through's sessions are, by the server's rule
 
     /// Listening in Book 1 today, not sent yet.
     private func sitting(at start: Date) throws {
@@ -869,17 +869,17 @@ final class ReadingRecordSyncTests: XCTestCase {
         XCTAssertEqual(try calendarSeconds(), [:])
     }
 
-    func testDeletingAnOlderPassLeavesANewerSameDayPasssListening() throws {
+    func testDeletingAnOlderReadThroughLeavesANewerSameDayReadThroughsListening() throws {
         try saveEmptyStats()
         try bring(readThrough(11, begin: today, end: today, outcome: "finished") + "," + readThrough(12, begin: today, outcome: "underway"))
         try sitting(at: now)
 
         try store.record(.deleteReadThrough(id: 11), at: now.addingTimeInterval(30))
-        XCTAssertEqual(try stats().totals.listeningSeconds, 20, "the server puts the session in the newer pass")
+        XCTAssertEqual(try stats().totals.listeningSeconds, 20, "the server puts the session in the newer Read-through")
         XCTAssertEqual(try calendarSeconds(), [1: 20])
     }
 
-    func testDeletingThePassBeforeReadingAgainHereLeavesTheNewPasssListening() throws {
+    func testDeletingTheReadThroughBeforeReadingAgainHereLeavesTheNewReadThroughsListening() throws {
         try saveEmptyStats()
         try bring(readThrough(11, begin: today, end: today, outcome: "finished"))
         try store.record(.start(book: 1), at: now.addingTimeInterval(10))
@@ -890,7 +890,7 @@ final class ReadingRecordSyncTests: XCTestCase {
         XCTAssertEqual(try calendarSeconds(), [1: 20])
     }
 
-    func testDeletingAnOfflineListenBeforeReadingAgainLeavesTheNewPasssListening() throws {
+    func testDeletingAnOfflineListenBeforeReadingAgainLeavesTheNewReadThroughsListening() throws {
         try saveEmptyStats()
         try listen()
         let first = try XCTUnwrap(history().first)
@@ -903,7 +903,7 @@ final class ReadingRecordSyncTests: XCTestCase {
         XCTAssertEqual(try calendarSeconds(), [1: 20])
     }
 
-    func testADeletedPassTakesTheListeningOnItsDayInTheUsersTimeZone() throws {
+    func testADeletedReadThroughTakesTheListeningOnItsDayInTheUsersTimeZone() throws {
         // 08:00 UTC is the evening before in Honolulu, the day the server
         // gives the session.
         try saveEmptyStats(zone: "Pacific/Honolulu")

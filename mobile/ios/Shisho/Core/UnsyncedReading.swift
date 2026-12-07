@@ -121,8 +121,8 @@ extension CatalogStore {
         }
         guard !snapshots.isEmpty else { return snapshots }
         let zone = try calendarZone(db)
-        let passes = try deletedPasses(db, zone: zone)
-        guard !passes.isEmpty else { return snapshots }
+        let deleted = try deletedReadThroughs(db, zone: zone)
+        guard !deleted.isEmpty else { return snapshots }
         let files = Set(snapshots.map(\.payload.fileId))
         var books: [Int: Int] = [:]
         for row in try Row.fetchAll(db, sql: "SELECT id, book_id FROM book_files WHERE id IN (\(files.map(String.init).joined(separator: ",")))") {
@@ -131,7 +131,7 @@ extension CatalogStore {
         return snapshots.filter { snapshot in
             guard let book = books[snapshot.payload.fileId], let started = timestamp(snapshot.payload.startedAt) else { return true }
             let day = CatalogStore.day(Date(timeIntervalSince1970: started), in: zone)
-            return !PendingDelete.deletes(passes, book: book, startedAt: started, day: day)
+            return !PendingDelete.deletes(deleted, book: book, startedAt: started, day: day)
         }
     }
 

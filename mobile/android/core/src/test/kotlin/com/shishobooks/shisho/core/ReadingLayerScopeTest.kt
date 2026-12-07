@@ -117,7 +117,7 @@ class ReadingLayerScopeTest {
         return made
     }
 
-    private suspend fun CatalogStore.localPass(book: Long): Long =
+    private suspend fun CatalogStore.localReadThrough(book: Long): Long =
         assertNotNull(read { db -> db.first("SELECT id FROM read_throughs WHERE book_id = ? AND id < 0", book) { it.long(0) } })
 
     private suspend fun CatalogStore.acceptAll() {
@@ -197,8 +197,8 @@ class ReadingLayerScopeTest {
         val (sitting, _) = ListeningRules.play(null, 10, now, 0.0)
         store.recordPosition(10, 12.0, 0.02, now + 12, false, sitting)
         store.recordPosition(10, 590.0, 0.98, now + 20, true, sitting)
-        val pass = store.read { db -> db.first("SELECT id FROM read_throughs WHERE book_id = 1") { it.long(0) } }
-        store.record(ReadingChange.DeleteReadThrough(assertNotNull(pass)), now + 30)
+        val id = store.read { db -> db.first("SELECT id FROM read_throughs WHERE book_id = 1") { it.long(0) } }
+        store.record(ReadingChange.DeleteReadThrough(assertNotNull(id)), now + 30)
         store.assertWhole("the delete")
         val began = nowSeconds()
         store.acceptAll()
@@ -299,10 +299,10 @@ class ReadingLayerScopeTest {
         store.recordWhole(ReadingChange.AddToList(offlineId, 3, madeAs = offline.localId), now)
         store.recordWhole(ReadingChange.AddToRead(11), now)
         store.recordWhole(ReadingChange.DeleteReadThrough(72), now)
-        // A start not sent yet, deleted with its pass, puts Book 2 back on To
+        // A start not sent yet, deleted with its Read-through, puts Book 2 back on To
         // Read; another taken back with Mark as not started.
         store.recordWhole(ReadingChange.Start(2), now)
-        store.recordWhole(ReadingChange.DeleteReadThrough(store.localPass(2)), now)
+        store.recordWhole(ReadingChange.DeleteReadThrough(store.localReadThrough(2)), now)
         store.recordWhole(ReadingChange.Start(12), now)
         store.recordWhole(ReadingChange.NotStarted(12), now)
         store.recordWhole(ReadingChange.ClearPosition(40), now)
@@ -310,15 +310,15 @@ class ReadingLayerScopeTest {
         val unanswered = ReadingChange.CreateList("Unanswered", null, ordered = true)
         val unansweredId = assertNotNull(store.recordWhole(unanswered, now))
         store.recordWhole(ReadingChange.AddToList(unansweredId, 5, madeAs = unanswered.localId), now)
-        // Places that start a pass, and finish one.
+        // Places that start a Read-through, and finish one.
         val (sitting, _) = ListeningRules.play(null, 100, now, 0.0)
         store.recordPosition(100, 12.0, 0.02, now + 12, false, sitting)
         val (again, _) = ListeningRules.play(null, 110, now, 0.0)
         store.recordPosition(110, 12.0, 0.02, now + 12, false, again)
         store.recordPosition(110, 590.0, 0.98, now + 30, true, again)
         store.assertWhole("the places")
-        // The listen's pass, deleted: the delete waits for its id.
-        store.recordWhole(ReadingChange.DeleteReadThrough(store.localPass(11)), now + 40)
+        // The listen's Read-through, deleted: the delete waits for its id.
+        store.recordWhole(ReadingChange.DeleteReadThrough(store.localReadThrough(11)), now + 40)
         store.assertWhole("the changes")
 
         // The server takes a Book off To Read, moving its neighbors up, and

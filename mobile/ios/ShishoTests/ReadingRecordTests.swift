@@ -384,7 +384,7 @@ final class ReadingRecordTests: XCTestCase {
         XCTAssertEqual(try book4Seconds(), 30)
         XCTAssertEqual(try placed(), [40, 42])
 
-        // The server starts the pass, resetting the places reached by then,
+        // The server starts the Read-through, resetting the places reached by then,
         // and keeps the one reached since.
         try answer(.accepted)
         try store.apply(page("""

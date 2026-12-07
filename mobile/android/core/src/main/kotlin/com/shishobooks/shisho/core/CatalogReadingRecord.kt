@@ -169,13 +169,13 @@ internal fun record(db: Db, change: ReadingChange, at: Double, zone: ZoneId = Zo
                 if (bookId == null) return RecordedChange()
                 val makers = setOf(JournalEventType.ReadThroughStart.raw, JournalEventType.ReadThroughFinish.raw)
                 val maker = db.first("SELECT type FROM journal WHERE seq = ? AND held_for IS NULL AND sent_at IS NULL", -id) { it.string(0) }
-                // Up to the next pass, which a later start begins.
+                // Up to the next Read-through, which a later start begins.
                 val next = db.first(
                     "SELECT MIN(seq) FROM journal WHERE seq > ? AND book_id = ? AND type = ?",
                     -id, bookId, JournalEventType.ReadThroughStart.raw,
                 ) { it.longOrNull(0) } ?: Long.MAX_VALUE
-                // A place in the pass stays, and without its maker it would
-                // start or finish a pass of its own.
+                // A place in the Read-through stays, and without its maker it
+                // would start or finish a Read-through of its own.
                 val read = db.first(
                     "SELECT EXISTS (SELECT 1 FROM journal WHERE seq > ? AND seq < ? AND type = ? AND ${placeOf(setOf(bookId))})",
                     -id, next, JournalEventType.ReadingPosition.raw,
@@ -195,7 +195,7 @@ internal fun record(db: Db, change: ReadingChange, at: Double, zone: ZoneId = Zo
                 }
                 // Otherwise the server has, or may have, what made it, or
                 // reading made or carried it on, whose places can't be
-                // dropped: its maker goes, so the server makes the pass the
+                // dropped: its maker goes, so the server makes the one the
                 // delete then names.
                 deleteOnceKnown(db, id, bookId, at, day)
                 return RecordedChange(resetFiles = resetting?.let { resetPlaces(db, it, at) } ?: emptySet())
@@ -281,7 +281,7 @@ internal fun record(db: Db, change: ReadingChange, at: Double, zone: ZoneId = Zo
         }
     }
     val seq = append(db, type, at, payload, fileId, coalesceKey = null, bookId = bookId)
-    deleting?.let { keepDeletedPass(db, it, seq, at) }
+    deleting?.let { keepDeletedReadThrough(db, it, seq, at) }
     resetting?.let { resetFiles = resetPlaces(db, it, at) }
     return RecordedChange(if (change is ReadingChange.CreateList) ReadingLayer.localId(seq) else null, resetFiles)
 }
@@ -900,11 +900,11 @@ internal fun booksWithPlaces(db: Db, books: Set<Long>): Set<Long> {
  * here, which hides it at once, until the feed brings the one those events
  * made ([settlePendingDeletes]). The Book's later changes wait behind it, so
  * the server takes them after the delete, as they were made: a start isn't
- * lost to the pass still underway there, and a place after it doesn't carry
- * that pass on.
+ * lost to the Read-through still underway there, and a place after it
+ * doesn't carry that one on.
  */
 internal fun deleteOnceKnown(db: Db, id: Long, book: Long, at: Double, day: String) {
-    val pass = db.first("SELECT begin_day, end_day, began_at, ended_at FROM read_throughs WHERE id = ?", id) {
+    val deleted = db.first("SELECT begin_day, end_day, began_at, ended_at FROM read_throughs WHERE id = ?", id) {
         listOf(it.stringOrNull("begin_day"), it.stringOrNull("end_day"), it.doubleOrNull("began_at"), it.doubleOrNull("ended_at"))
     } ?: return
     val known = db.longs("SELECT id FROM synced_read_throughs WHERE book_id = ? ORDER BY id", book)
@@ -929,7 +929,7 @@ internal fun deleteOnceKnown(db: Db, id: Long, book: Long, at: Double, day: Stri
             deleted_at)
         SELECT seq, event_id, ?, ?, ?, ?, ?, ?, ?, ? FROM journal WHERE seq = ?
         """,
-        book, pass[0], pass[1], pass[2], pass[3], known.joinToString(",", "[", "]"), takenIn, at, seq,
+        book, deleted[0], deleted[1], deleted[2], deleted[3], known.joinToString(",", "[", "]"), takenIn, at, seq,
     )
 }
 
@@ -996,15 +996,15 @@ private data class PendingRow(val seq: Long, val waiting: PendingDelete.Waiting)
 }
 
 /**
- * Keeps the pass the journal's delete seq deletes by the server's id, as the
- * synced copy has it, until Reading Stats count the delete, as one waiting for
- * its id is kept: the server deletes the pass's sessions with it, so those
+ * Keeps the Read-through the journal's delete seq deletes by the server's id,
+ * as the synced copy has it, until Reading Stats count the delete, as one
+ * waiting for its id is kept: the server deletes its sessions with it, so those
  * not sent yet, or not counted yet, stay out of Reading Stats and the Calendar
  * ([sessionSnapshots]), and so does its finish, or its Did Not Finish, which
  * the copies count ([deletedEnds]). Once the feed brings the delete, the
- * synced copy can't say what the pass was.
+ * synced copy can't say what the Read-through was.
  */
-internal fun keepDeletedPass(db: Db, id: Long, seq: Long, at: Double) {
+internal fun keepDeletedReadThrough(db: Db, id: Long, seq: Long, at: Double) {
     db.execute(
         """
         INSERT INTO pending_read_through_deletes (seq, event_id, book_id, begin_day, end_day, known_ids, taken_in, deleted_at, read_through_id,
@@ -1017,17 +1017,18 @@ internal fun keepDeletedPass(db: Db, id: Long, seq: Long, at: Double) {
 }
 
 /**
- * The passes deleted here whose sessions the server deletes with them, until
- * Reading Stats count the delete, with every other Read-through of their
- * Books shown here, synced or made here ([PendingDelete.deletes]). Each is
- * dated in zone, the user's: the day the server gives a moment a change not
- * yet confirmed began or ended one, which can differ from the phone's.
+ * The Read-throughs deleted here whose sessions the server deletes with
+ * them, until Reading Stats count the delete, with every other Read-through
+ * of their Books shown here, synced or made here ([PendingDelete.deletes]).
+ * Each is dated in zone, the user's: the day the server gives a moment a
+ * change not yet confirmed began or ended one, which can differ from the
+ * phone's.
  */
-internal fun deletedPasses(db: Db, zone: ZoneId): List<PendingDelete.Pass> {
+internal fun deletedReadThroughs(db: Db, zone: ZoneId): List<PendingDelete.ReadThrough> {
     fun days(beginDay: String?, endDay: String?, beganAt: Double?, endedAt: Double?): Pair<String?, String?> {
         val begin = beganAt?.let { day(it, zone) } ?: beginDay
         val end = endedAt?.let { day(it, zone) } ?: endDay
-        // A pass ends no earlier than it began, as the server dates it.
+        // A Read-through ends no earlier than it began, as the server dates it.
         return begin to if (begin != null && end != null && end < begin) begin else end
     }
     val deleted = db.query(
@@ -1038,7 +1039,7 @@ internal fun deletedPasses(db: Db, zone: ZoneId): List<PendingDelete.Pass> {
         val (begin, end) = days(it.stringOrNull("begin_day"), it.stringOrNull("end_day"), beganAt, endedAt)
         // Waiting for its id, it was made here; the delete's seq stands in.
         // With no end day, it was underway when deleted.
-        PendingDelete.Pass(
+        PendingDelete.ReadThrough(
             it.longOrNull("read_through_id") ?: -it.long("seq"), it.long("book_id"), begin, end, underway = end == null,
             madeAt = beganAt ?: endedAt, deletedAt = it.double("deleted_at"),
         )
@@ -1053,7 +1054,7 @@ internal fun deletedPasses(db: Db, zone: ZoneId): List<PendingDelete.Pass> {
         val beganAt = it.doubleOrNull("began_at")
         val endedAt = it.doubleOrNull("ended_at")
         val (begin, end) = days(it.stringOrNull("begin_day"), it.stringOrNull("end_day"), beganAt, endedAt)
-        PendingDelete.Pass(it.long("id"), it.long("book_id"), begin, end, it.string("outcome") == "underway", beganAt ?: endedAt)
+        PendingDelete.ReadThrough(it.long("id"), it.long("book_id"), begin, end, it.string("outcome") == "underway", beganAt ?: endedAt)
     }
     return deleted + others
 }
@@ -1065,15 +1066,15 @@ private fun waitingDelete(row: Row) = PendingDelete.Waiting(
 )
 
 /**
- * The time zones the server can have dated a pass made here in: the user's
- * setting, when Reading Stats said it, or UTC, its default for a user with
- * none, as well as the phone's own.
+ * The time zones the server can have dated a Read-through made here in: the
+ * user's setting, when Reading Stats said it, or UTC, its default for a user
+ * with none, as well as the phone's own.
  */
 private fun serverZones(db: Db): List<ZoneId> = listOfNotNull(ZoneId.systemDefault(), zoneOrNull(statsZone(db)), ZoneOffset.UTC)
 
 /**
  * Takes out of record the synced Read-throughs a delete waiting for its id
- * could be deleting, so the pass it deleted stays hidden while the sync that
+ * could be deleting, so the one it deleted stays hidden while the sync that
  * brings it runs, until the feed has caught up and the delete gets its id
  * ([settlePendingDeletes]). If the delete goes instead, they show again. It
  * goes by each Read-through's own Book, so a rebuild of part of the layer
@@ -1120,9 +1121,9 @@ object PendingDelete {
          * and ended on the days the deleted one did, since another device can
          * make one meanwhile, as when the web marks the Book read and the
          * server takes the places in without making one of them. The server
-         * dates a pass reading made in the user's time zone setting, or UTC
-         * without one, so a day counts in any of zones, the phone's among
-         * them. None until the server takes one in: the feed brought every one
+         * dates a Read-through reading made in the user's time zone setting,
+         * or UTC without one, so a day counts in any of zones, the phone's
+         * among them. None until the server takes one in: the feed brought every one
          * there before that.
          */
         fun possible(synced: List<Candidate>, claimed: Set<Long>, zones: List<ZoneId>): List<Candidate> {
@@ -1135,15 +1136,16 @@ object PendingDelete {
         /**
          * The one its making events made: the only possible one. Null when
          * there's none, or when more than one could be it, since deleting the
-         * wrong one loses another pass; the user can delete the right one by
-         * its id then.
+         * wrong one loses another Read-through; the user can delete the right
+         * one by its id then.
          */
         fun match(synced: List<Candidate>, claimed: Set<Long>, zones: List<ZoneId>): Long? =
             possible(synced, claimed, zones).singleOrNull()?.id
 
         /**
-         * The days a pass's begin or end can have, null for one it doesn't
-         * have: the day the phone gave it, and at's day in each of zones.
+         * The days a Read-through's begin or end can have, null for one it
+         * doesn't have: the day the phone gave it, and at's day in each of
+         * zones.
          */
         private fun days(given: String?, at: Double?, zones: List<ZoneId>): Set<String>? {
             if (given == null && at == null) return null
@@ -1156,14 +1158,14 @@ object PendingDelete {
     }
 
     /**
-     * One of the Read-throughs of a Book with a pass deleted here, as the
-     * server places Reading Sessions in them (readThroughAt in pkg/reading): its
-     * days, and whether it's underway, which leaves it open after its begin
-     * day. madeAt is when a change not yet confirmed made it, for one made
-     * here, and deletedAt when it was deleted here, for one whose sessions
-     * the server deletes with it.
+     * One of the Read-throughs of a Book with a Read-through deleted here, as
+     * the server places Reading Sessions in them (readThroughAt in
+     * pkg/reading): its days, and whether it's underway, which leaves it open
+     * after its begin day. madeAt is when a change not yet confirmed made it,
+     * for one made here, and deletedAt when it was deleted here, for one whose
+     * sessions the server deletes with it.
      */
-    data class Pass(
+    data class ReadThrough(
         val id: Long,
         val bookId: Long,
         val beginDay: String?,
@@ -1182,17 +1184,17 @@ object PendingDelete {
 
     /**
      * Whether a session of book that started at startedAt, on day in the
-     * user's time zone, is in a pass deleted here, so the server deletes it
-     * with the pass: as the server places sessions, in the newest of the
-     * Book's passes that covers its day, and the deleted pass only when it
-     * was deleted after the session started. Passes made here are newer than
-     * those the feed brought, which the server numbers in the order it made
-     * them, and are in the order they were made.
+     * user's time zone, is in a Read-through deleted here, so the server
+     * deletes it with that Read-through: as the server places sessions, in the
+     * newest of the Book's Read-throughs that covers its day, and the deleted
+     * one only when it was deleted after the session started. Read-throughs
+     * made here are newer than those the feed brought, which the server
+     * numbers in the order it made them, and are in the order they were made.
      */
-    fun deletes(passes: List<Pass>, book: Long, startedAt: Double, day: String): Boolean {
-        val newest = passes
+    fun deletes(readThroughs: List<ReadThrough>, book: Long, startedAt: Double, day: String): Boolean {
+        val newest = readThroughs
             .filter { it.bookId == book && (it.deletedAt == null || startedAt < it.deletedAt) && it.covers(day) }
-            .maxWithOrNull(compareBy<Pass>({ it.id < 0 }, { if (it.id < 0) it.madeAt ?: 0.0 else it.id.toDouble() }))
+            .maxWithOrNull(compareBy<ReadThrough>({ it.id < 0 }, { if (it.id < 0) it.madeAt ?: 0.0 else it.id.toDouble() }))
         return newest?.deletedAt != null
     }
 }

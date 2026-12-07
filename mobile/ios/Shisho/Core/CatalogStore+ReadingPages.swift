@@ -437,7 +437,7 @@ extension CatalogStore {
     /// The Read-throughs deleted here that a copy of Reading Stats or the
     /// Calendar fetched at fetchedAt still counts as finished or not
     /// finished: deleted by the server's id once the synced copy had ended
-    /// them (keepDeletedPass), whose delete the server hadn't taken in
+    /// them (keepDeletedReadThrough), whose delete the server hadn't taken in
     /// before the copy was fetched. The rows go once every copy counts the
     /// delete (statsCaughtUp).
     static func deletedEnds(_ db: Database, fetchedAt: Double) throws -> [DeletedEnd] {

@@ -21,8 +21,8 @@ class ReadingRecord {
         val endDay: String? = null,
         /**
          * When a change not yet confirmed began or ended it, for one made or
-         * ended here: the server can date the pass in another time zone than
-         * the phone's ([PendingDelete.Waiting]).
+         * ended here: the server can date the Read-through in another time
+         * zone than the phone's ([PendingDelete.Waiting]).
          */
         val beganAt: Double? = null,
         val endedAt: Double? = null,

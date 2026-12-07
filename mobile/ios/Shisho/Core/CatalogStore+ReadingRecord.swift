@@ -268,7 +268,7 @@ extension CatalogStore {
 
     /// When each journal event was sent, and the Read-through deletes
     /// waiting for the id the feed brings (deleteOnceKnown), with when a
-    /// pass made here began and ended.
+    /// Read-through made here began and ended.
     static func createPendingDeletes(_ db: Database) throws {
         // From then on the server may have the event, even when its answer
         // never came.
@@ -279,7 +279,8 @@ extension CatalogStore {
         // sent: a start whose answer never came may have made its
         // Read-through on the server, and deleting it has to wait for that.
         try db.execute(sql: "UPDATE journal SET sent_at = ?", arguments: [Date().timeIntervalSince1970])
-        // The moments a change not yet confirmed began or ended a pass,
+        // The moments a change not yet confirmed began or ended a
+        // Read-through,
         // which the server dates in the user's time zone, not the phone's.
         try db.alter(table: "read_throughs") { t in
             t.add(column: "began_at", .double)
@@ -294,7 +295,7 @@ extension CatalogStore {
         // taken_in says the server took in one of them.
         // Kept once it has the id until Reading Stats count the delete, so
         // the Read-through's sessions stay out of them meanwhile. A delete
-        // by the server's id has it from the start (keepDeletedPass), and
+        // by the server's id has it from the start (keepDeletedReadThrough), and
         // its days and outcome are the synced copy's, so a finish the
         // copies count leaves them until they count the delete
         // (deletedEnds); a delete waiting for its id has no outcome.
@@ -500,11 +501,11 @@ extension CatalogStore {
                 let made = [Shishoapp.JournalEventType.readThroughStart, .readThroughFinish].map(\.rawValue)
                 let maker = try String.fetchOne(db, sql: "SELECT type FROM journal WHERE seq = ? AND held_for IS NULL AND sent_at IS NULL",
                                                 arguments: [-id])
-                // Up to the next pass, which a later start begins.
+                // Up to the next Read-through, which a later start begins.
                 let next = try Int.fetchOne(db, sql: "SELECT MIN(seq) FROM journal WHERE seq > ? AND book_id = ? AND type = ?",
                                             arguments: [-id, bookID, Shishoapp.JournalEventType.readThroughStart.rawValue]) ?? Int.max
-                // A place in the pass stays, and without its maker it would
-                // start or finish a pass of its own.
+                // A place in the Read-through stays, and without its maker
+                // it would start or finish a Read-through of its own.
                 let read = try Bool.fetchOne(db, sql: """
                     SELECT EXISTS (SELECT 1 FROM journal WHERE seq > ? AND seq < ? AND type = ? AND \(placeOf([bookID])))
                     """, arguments: [-id, next, Shishoapp.JournalEventType.readingPosition.rawValue]) ?? false
@@ -521,7 +522,7 @@ extension CatalogStore {
                 }
                 // Otherwise the server has, or may have, what made it, or
                 // reading made or carried it on, whose places can't be
-                // dropped: its maker goes, so the server makes the pass the
+                // dropped: its maker goes, so the server makes the one the
                 // delete then names.
                 try deleteOnceKnown(id, book: bookID, at: date, day: day, in: db)
                 if let resetting {
@@ -587,7 +588,7 @@ extension CatalogStore {
         }
         let seq = try append(db, type: type, at: date, payload: payload, fileID: fileID, coalesceKey: nil, bookID: bookID)
         if let deleting {
-            try keepDeletedPass(deleting, seq: seq, at: date, in: db)
+            try keepDeletedReadThrough(deleting, seq: seq, at: date, in: db)
         }
         if let resetting {
             recorded.resetFiles = try resetPlaces(book: resetting, at: date, in: db)
@@ -1152,15 +1153,15 @@ extension CatalogStore {
         return books.intersection(try Int.fetchAll(db, sql: sql))
     }
 
-    /// Keeps the pass the journal's delete seq deletes by the server's id,
-    /// as the synced copy has it, until Reading Stats count the delete, as
-    /// one waiting for its id is kept: the server deletes the pass's
+    /// Keeps the Read-through the journal's delete seq deletes by the
+    /// server's id, as the synced copy has it, until Reading Stats count the
+    /// delete, as one waiting for its id is kept: the server deletes its
     /// sessions with it, so those not sent yet, or not counted yet, stay
     /// out of Reading Stats and the Calendar (sessionSnapshots), and so does
     /// its finish, or its Did Not Finish, which the copies count
     /// (deletedEnds). Once the feed brings the delete, the synced copy
-    /// can't say what the pass was.
-    static func keepDeletedPass(_ id: Int, seq: Int, at date: Date, in db: Database) throws {
+    /// can't say what the Read-through was.
+    static func keepDeletedReadThrough(_ id: Int, seq: Int, at date: Date, in db: Database) throws {
         try db.execute(sql: """
             INSERT INTO pending_read_through_deletes (seq, event_id, book_id, begin_day, end_day, known_ids, taken_in, deleted_at,
                 read_through_id, outcome)
@@ -1169,17 +1170,18 @@ extension CatalogStore {
             """, arguments: [date.timeIntervalSince1970, id, seq])
     }
 
-    /// The passes deleted here whose sessions the server deletes with them,
-    /// until Reading Stats count the delete, with every other Read-through
-    /// of their Books shown here, synced or made here (PendingDelete.deletes).
-    /// Each is dated in zone, the user's: the day the server gives a moment
-    /// a change not yet confirmed began or ended one, which can differ from
-    /// the phone's.
-    static func deletedPasses(_ db: Database, zone: TimeZone) throws -> [PendingDelete.Pass] {
+    /// The Read-throughs deleted here whose sessions the server deletes with
+    /// them, until Reading Stats count the delete, with every other
+    /// Read-through of their Books shown here, synced or made here
+    /// (PendingDelete.deletes). Each is dated in zone, the user's: the day
+    /// the server gives a moment a change not yet confirmed began or ended
+    /// one, which can differ from the phone's.
+    static func deletedReadThroughs(_ db: Database, zone: TimeZone) throws -> [PendingDelete.ReadThrough] {
         func days(_ row: Row) -> (begin: String?, end: String?) {
             let begin: String? = (row["began_at"] as Double?).map { day(Date(timeIntervalSince1970: $0), in: zone) } ?? row["begin_day"]
             let end: String? = (row["ended_at"] as Double?).map { day(Date(timeIntervalSince1970: $0), in: zone) } ?? row["end_day"]
-            // A pass ends no earlier than it began, as the server dates it.
+            // A Read-through ends no earlier than it began, as the server
+            // dates it.
             if let begin, let end, end < begin { return (begin, begin) }
             return (begin, end)
         }
@@ -1189,7 +1191,7 @@ extension CatalogStore {
             let (begin, end) = days(row)
             // Waiting for its id, it was made here; the delete's seq stands in.
             // With no end day, it was underway when deleted.
-            return PendingDelete.Pass(id: row["read_through_id"] ?? -(row["seq"] as Int), bookID: row["book_id"], beginDay: begin,
+            return PendingDelete.ReadThrough(id: row["read_through_id"] ?? -(row["seq"] as Int), bookID: row["book_id"], beginDay: begin,
                                       endDay: end, underway: end == nil, madeAt: (row["began_at"] as Double?) ?? row["ended_at"],
                                       deletedAt: row["deleted_at"])
         }
@@ -1199,7 +1201,7 @@ extension CatalogStore {
             WHERE book_id IN (\(idList(Set(deleted.map(\.bookID))))) AND id NOT IN (\(idList(Set(deleted.map(\.id)))))
             """).map { row in
             let (begin, end) = days(row)
-            return PendingDelete.Pass(id: row["id"], bookID: row["book_id"], beginDay: begin, endDay: end,
+            return PendingDelete.ReadThrough(id: row["id"], bookID: row["book_id"], beginDay: begin, endDay: end,
                                       underway: (row["outcome"] as String) == "underway",
                                       madeAt: (row["began_at"] as Double?) ?? row["ended_at"])
         }
@@ -1213,15 +1215,15 @@ extension CatalogStore {
                                      endedAt: row["ended_at"], known: Set(known), takenIn: row["taken_in"])
     }
 
-    /// The time zones the server can have dated a pass made here in: the
-    /// user's setting, when Reading Stats said it, or UTC, its default for
-    /// a user with none, as well as the phone's own.
+    /// The time zones the server can have dated a Read-through made here
+    /// in: the user's setting, when Reading Stats said it, or UTC, its
+    /// default for a user with none, as well as the phone's own.
     private static func serverZones(_ db: Database) throws -> [TimeZone] {
         [.current, try statsZone(db).flatMap(TimeZone.init(identifier:)), TimeZone(identifier: "UTC")].compactMap { $0 }
     }
 
     /// Takes out of record the synced Read-throughs a delete waiting for its
-    /// id could be deleting, so the pass it deleted stays hidden while the
+    /// id could be deleting, so the one it deleted stays hidden while the
     /// sync that brings it runs, until the feed has caught up and the delete
     /// gets its id (settlePendingDeletes). If the delete goes instead, they
     /// show again. It goes by each Read-through's own Book, so a rebuild of
@@ -1253,8 +1255,8 @@ extension CatalogStore {
     /// naming it by its id here, which hides it at once, until the feed
     /// brings the one those events made (settlePendingDeletes). The Book's
     /// later changes wait behind it, so the server takes them after the
-    /// delete, as they were made: a start isn't lost to the pass still
-    /// underway there, and a place after it doesn't carry that pass on.
+    /// delete, as they were made: a start isn't lost to the Read-through
+    /// still underway there, and a place after it doesn't carry that one on.
     static func deleteOnceKnown(_ id: Int, book: Int, at date: Date, day: String, in db: Database) throws {
         guard let row = try Row.fetchOne(db, sql: "SELECT begin_day, end_day, began_at, ended_at FROM read_throughs WHERE id = ?",
                                          arguments: [id]) else { return }
@@ -1350,9 +1352,9 @@ enum PendingDelete {
         /// and begun and ended on the days the deleted one did, since another
         /// device can make one meanwhile, as when the web marks the Book read
         /// and the server takes the places in without making one of them.
-        /// The server dates a pass reading made in the user's time zone
-        /// setting, or UTC without one, so a day counts in any of zones, the
-        /// phone's among them. None until the server takes one in: the feed
+        /// The server dates a Read-through reading made in the user's time
+        /// zone setting, or UTC without one, so a day counts in any of zones,
+        /// the phone's among them. None until the server takes one in: the feed
         /// brought every one there before that.
         func possible(_ synced: [Candidate], claimed: Set<Int>, zones: [TimeZone]) -> [Candidate] {
             guard takenIn else { return [] }
@@ -1365,15 +1367,16 @@ enum PendingDelete {
 
         /// The one its making events made: the only possible one. Nil when
         /// there's none, or when more than one could be it, since deleting
-        /// the wrong one loses another pass; the user can delete the right one
-        /// by its id then.
+        /// the wrong one loses another Read-through; the user can delete the
+        /// right one by its id then.
         func match(_ synced: [Candidate], claimed: Set<Int>, zones: [TimeZone]) -> Int? {
             let possible = possible(synced, claimed: claimed, zones: zones)
             return possible.count == 1 ? possible[0].id : nil
         }
 
-        /// The days a pass's begin or end can have, nil for one it doesn't
-        /// have: the day the phone gave it, and at's day in each of zones.
+        /// The days a Read-through's begin or end can have, nil for one it
+        /// doesn't have: the day the phone gave it, and at's day in each of
+        /// zones.
         private static func days(_ day: String?, at: Double?, in zones: [TimeZone]) -> Set<String>? {
             guard day != nil || at != nil else { return nil }
             var days = Set([day].compactMap { $0 })
@@ -1390,13 +1393,13 @@ enum PendingDelete {
         }
     }
 
-    /// One of the Read-throughs of a Book with a pass deleted here, as the
-    /// server places Reading Sessions in them (readThroughAt in pkg/reading): its
-    /// days, and whether it's underway, which leaves it open after its begin
-    /// day. madeAt is when a change not yet confirmed made it, for one made
-    /// here, and deletedAt when it was deleted here, for one whose sessions
-    /// the server deletes with it.
-    struct Pass: Equatable, Sendable {
+    /// One of the Read-throughs of a Book with a Read-through deleted here,
+    /// as the server places Reading Sessions in them (readThroughAt in
+    /// pkg/reading): its days, and whether it's underway, which leaves it
+    /// open after its begin day. madeAt is when a change not yet confirmed
+    /// made it, for one made here, and deletedAt when it was deleted here,
+    /// for one whose sessions the server deletes with it.
+    struct ReadThrough: Equatable, Sendable {
         let id: Int
         let bookID: Int
         var beginDay: String?
@@ -1416,18 +1419,19 @@ enum PendingDelete {
     }
 
     /// Whether a session of book that started at startedAt, on day in the
-    /// user's time zone, is in a pass deleted here, so the server deletes it
-    /// with the pass: as the server places sessions, in the newest of the
-    /// Book's passes that covers its day, and the deleted pass only when it
-    /// was deleted after the session started. Passes made here are newer
-    /// than those the feed brought, which the server numbers in the order it
-    /// made them, and are in the order they were made.
-    static func deletes(_ passes: [Pass], book: Int, startedAt: Double, day: String) -> Bool {
-        func order(_ pass: Pass) -> (Int, Double) {
-            pass.id < 0 ? (1, pass.madeAt ?? 0) : (0, Double(pass.id))
+    /// user's time zone, is in a Read-through deleted here, so the server
+    /// deletes it with that Read-through: as the server places sessions, in
+    /// the newest of the Book's Read-throughs that covers its day, and the
+    /// deleted one only when it was deleted after the session started.
+    /// Read-throughs made here are newer than those the feed brought, which
+    /// the server numbers in the order it made them, and are in the order
+    /// they were made.
+    static func deletes(_ readThroughs: [ReadThrough], book: Int, startedAt: Double, day: String) -> Bool {
+        func order(_ rt: ReadThrough) -> (Int, Double) {
+            rt.id < 0 ? (1, rt.madeAt ?? 0) : (0, Double(rt.id))
         }
-        let newest = passes
-            .filter { pass in pass.bookID == book && (pass.deletedAt.map { startedAt < $0 } ?? true) && pass.covers(day) }
+        let newest = readThroughs
+            .filter { rt in rt.bookID == book && (rt.deletedAt.map { startedAt < $0 } ?? true) && rt.covers(day) }
             .max { order($0) < order($1) }
         return newest?.deletedAt != nil
     }

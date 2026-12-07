@@ -450,7 +450,7 @@ class ReadingRecordTest {
         assertEquals(30.0, store.book4Seconds())
         assertEquals(listOf(40L, 42L), store.placed())
 
-        // The server starts the pass, resetting the places reached by then,
+        // The server starts the Read-through, resetting the places reached by then,
         // and keeps the one reached since.
         store.answer(JournalResultKind.Accepted)
         store.apply(

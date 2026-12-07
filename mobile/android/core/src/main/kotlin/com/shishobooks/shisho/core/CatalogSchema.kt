@@ -434,7 +434,7 @@ private fun createReadingRecord(db: Db) {
     // server took in one of them. Kept once it has the id until Reading
     // Stats count the delete, so the Read-through's sessions stay out of
     // them meanwhile. A delete by the server's id has it from the start
-    // (keepDeletedPass), and its days and outcome are the synced copy's, so a
+    // (keepDeletedReadThrough), and its days and outcome are the synced copy's, so a
     // finish the copies count leaves them until they count the delete
     // (deletedEnds); a delete waiting for its id has no outcome.
     db.run(

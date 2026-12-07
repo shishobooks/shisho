@@ -144,7 +144,7 @@ final class ReadingLayerScopeTests: XCTestCase {
         return made
     }
 
-    private func localPass(_ book: Int) throws -> Int {
+    private func localReadThrough(_ book: Int) throws -> Int {
         try XCTUnwrap(store.pool.read { try Int.fetchOne($0, sql: "SELECT id FROM read_throughs WHERE book_id = ? AND id < 0", arguments: [book]) })
     }
 
@@ -219,8 +219,8 @@ final class ReadingLayerScopeTests: XCTestCase {
         let (sitting, _) = ListeningRules.play(nil, fileID: 10, at: now, percentage: 0)
         try store.recordPosition(fileID: 10, seconds: 12, percentage: 0.02, at: now.addingTimeInterval(12), atEnd: false, sitting: sitting)
         try store.recordPosition(fileID: 10, seconds: 590, percentage: 0.98, at: now.addingTimeInterval(20), atEnd: true, sitting: sitting)
-        let pass = try XCTUnwrap(store.pool.read { try Int.fetchOne($0, sql: "SELECT id FROM read_throughs WHERE book_id = 1") })
-        try store.record(.deleteReadThrough(id: pass), at: now.addingTimeInterval(30))
+        let id = try XCTUnwrap(store.pool.read { try Int.fetchOne($0, sql: "SELECT id FROM read_throughs WHERE book_id = 1") })
+        try store.record(.deleteReadThrough(id: id), at: now.addingTimeInterval(30))
         try assertWhole("the delete")
         let began = Date()
         try acceptAll()
@@ -321,10 +321,10 @@ final class ReadingLayerScopeTests: XCTestCase {
         try record(.addToList(id: offline, book: 3), at: now)
         try record(.addToRead(book: 11), at: now)
         try record(.deleteReadThrough(id: 72), at: now)
-        // A start not sent yet, deleted with its pass, puts Book 2 back on To
+        // A start not sent yet, deleted with its Read-through, puts Book 2 back on To
         // Read; another taken back with Mark as not started.
         try record(.start(book: 2), at: now)
-        try record(.deleteReadThrough(id: localPass(2)), at: now)
+        try record(.deleteReadThrough(id: localReadThrough(2)), at: now)
         try record(.start(book: 12), at: now)
         try record(.notStarted(book: 12), at: now)
         try record(.clearPosition(file: 40), at: now)
@@ -332,15 +332,15 @@ final class ReadingLayerScopeTests: XCTestCase {
         let unanswered = try XCTUnwrap(record(.createList(name: "Unanswered", description: nil, ordered: true), at: now))
         let unansweredLocalID = try localID(unanswered)
         try record(.addToList(id: unanswered, book: 5), at: now)
-        // Places that start a pass, and finish one.
+        // Places that start a Read-through, and finish one.
         let (sitting, _) = ListeningRules.play(nil, fileID: 100, at: now, percentage: 0)
         try store.recordPosition(fileID: 100, seconds: 12, percentage: 0.02, at: now.addingTimeInterval(12), atEnd: false, sitting: sitting)
         let (again, _) = ListeningRules.play(nil, fileID: 110, at: now, percentage: 0)
         try store.recordPosition(fileID: 110, seconds: 12, percentage: 0.02, at: now.addingTimeInterval(12), atEnd: false, sitting: again)
         try store.recordPosition(fileID: 110, seconds: 590, percentage: 0.98, at: now.addingTimeInterval(30), atEnd: true, sitting: again)
         try assertWhole("the places")
-        // The listen's pass, deleted: the delete waits for its id.
-        try record(.deleteReadThrough(id: localPass(11)), at: now.addingTimeInterval(40))
+        // The listen's Read-through, deleted: the delete waits for its id.
+        try record(.deleteReadThrough(id: localReadThrough(11)), at: now.addingTimeInterval(40))
         try assertWhole("the changes")
 
         // The server takes a Book off To Read, moving its neighbors up, and

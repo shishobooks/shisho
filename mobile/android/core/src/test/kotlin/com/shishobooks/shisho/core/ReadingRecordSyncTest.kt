@@ -342,7 +342,7 @@ class ReadingRecordSyncTest {
         listen()
         store.record(ReadingChange.DeleteReadThrough(history().first().id), now + 30)
         sync()
-        // The sync's pull brings the pass, a page before the one that ends it.
+        // The sync's pull brings the Read-through, a page before the one that ends it.
         bring(listOf(readThrough(11, today, today, "finished")))
         assertTrue(history().isEmpty(), "hidden while the sync runs")
         assertNull(status(1))
@@ -443,7 +443,7 @@ class ReadingRecordSyncTest {
     // A Read-through a status choice not sent yet made, which reading carried on
 
     @Test
-    fun deletingAPassAnUnsentStartBeganAndListeningFinishedStaysDeleted() = runTest {
+    fun deletingAReadThroughAnUnsentStartBeganAndListeningFinishedStaysDeleted() = runTest {
         setUp()
         store.record(ReadingChange.Start(1), now)
         listen(start = now + 5)
@@ -454,7 +454,7 @@ class ReadingRecordSyncTest {
         assertNull(status(1))
         assertEquals(
             listOf("read_through_start", "reading_position", "reading_position", "read_through_delete"), journalTypes(),
-            "the start goes, so the server makes the pass the delete then names",
+            "the start goes, so the server makes the Read-through the delete then names",
         )
 
         val sent = sync()
@@ -471,7 +471,7 @@ class ReadingRecordSyncTest {
         store.record(ReadingChange.Finish(1), now)
         listen(start = now + 5)
         store.record(ReadingChange.DeleteReadThrough(history().first().id), now + 60)
-        assertTrue(history().isEmpty(), "its places don't start a pass of their own")
+        assertTrue(history().isEmpty(), "its places don't start a Read-through of their own")
         assertEquals(listOf("read_through_finish", "reading_position", "reading_position", "read_through_delete"), journalTypes())
 
         sync()
@@ -482,7 +482,7 @@ class ReadingRecordSyncTest {
     }
 
     @Test
-    fun deletingAnUnsentStartsPassBeforeListeningStillDropsIt() = runTest {
+    fun deletingAnUnsentStartsReadThroughBeforeListeningStillDropsIt() = runTest {
         setUp()
         store.record(ReadingChange.Start(1), now)
         store.record(ReadingChange.DeleteReadThrough(history().first().id), now + 1)
@@ -500,7 +500,7 @@ class ReadingRecordSyncTest {
         assertEquals("currently_reading", status(1))
 
         // Only the place goes first: the start waits behind the delete, so
-        // the server doesn't take it for the pass it already has underway.
+        // the server doesn't take it for the Read-through it already has underway.
         val sent = sync()
         assertEquals(listOf("reading_position"), sent.map { it.type })
         assertEquals(listOf("read_through_delete", "read_through_start"), journalTypes())
@@ -519,7 +519,7 @@ class ReadingRecordSyncTest {
     }
 
     @Test
-    fun readingAgainAfterDeletingAFinishedListenKeepsTheNewPass() = runTest {
+    fun readingAgainAfterDeletingAFinishedListenKeepsTheNewReadThrough() = runTest {
         setUp()
         listen()
         store.record(ReadingChange.DeleteReadThrough(history().first().id), now + 30)
@@ -620,7 +620,7 @@ class ReadingRecordSyncTest {
         assertEquals(mapOf(1L to 20.0), calendarSeconds())
     }
 
-    // A synced pass deleted here, in the counts the copies made
+    // A synced Read-through deleted here, in the counts the copies made
 
     /** A period of a copy of Reading Stats, with its finishes. */
     private data class Period(val year: Int, val month: Int?, val finished: Int)
@@ -758,7 +758,7 @@ class ReadingRecordSyncTest {
     }
 
     @Test
-    fun deletingASyncedAbandonedPassTakesItOutOfDidNotFinish() = runTest {
+    fun deletingASyncedAbandonedReadThroughTakesItOutOfDidNotFinish() = runTest {
         setUp()
         bring(listOf(readThrough(11, "2027-01-02", "2027-01-10", "abandoned", book = 2)))
         saveStats(finished = 0, didNotFinish = 1, periods = emptyList())
@@ -766,7 +766,7 @@ class ReadingRecordSyncTest {
         assertEquals(0, stats().totals.didNotFinish)
     }
 
-    // Which pass a deleted pass's sessions are, by the server's rule
+    // Which Read-through a deleted Read-through's sessions are, by the server's rule
 
     /** Listening in Book 1 today, not sent yet. */
     private suspend fun sitting(start: Double) = store.saveSitting(null, FinishedSession("sit-1", 10, start, start + 20, 0.0, 0.1, 20))
@@ -786,19 +786,19 @@ class ReadingRecordSyncTest {
     }
 
     @Test
-    fun deletingAnOlderPassLeavesANewerSameDayPasssListening() = runTest {
+    fun deletingAnOlderReadThroughLeavesANewerSameDayReadThroughsListening() = runTest {
         setUp()
         saveEmptyStats()
         bring(listOf(readThrough(11, today, today, "finished"), readThrough(12, today, outcome = "underway")))
         sitting(now)
 
         store.record(ReadingChange.DeleteReadThrough(11), now + 30)
-        assertEquals(20, stats().totals.listeningSeconds, "the server puts the session in the newer pass")
+        assertEquals(20, stats().totals.listeningSeconds, "the server puts the session in the newer Read-through")
         assertEquals(mapOf(1L to 20.0), calendarSeconds())
     }
 
     @Test
-    fun deletingThePassBeforeReadingAgainHereLeavesTheNewPasssListening() = runTest {
+    fun deletingTheReadThroughBeforeReadingAgainHereLeavesTheNewReadThroughsListening() = runTest {
         setUp()
         saveEmptyStats()
         bring(listOf(readThrough(11, today, today, "finished")))
@@ -811,7 +811,7 @@ class ReadingRecordSyncTest {
     }
 
     @Test
-    fun deletingAnOfflineListenBeforeReadingAgainLeavesTheNewPasssListening() = runTest {
+    fun deletingAnOfflineListenBeforeReadingAgainLeavesTheNewReadThroughsListening() = runTest {
         setUp()
         saveEmptyStats()
         listen()
@@ -826,7 +826,7 @@ class ReadingRecordSyncTest {
     }
 
     @Test
-    fun aDeletedPassTakesTheListeningOnItsDayInTheUsersTimeZone() = runTest {
+    fun aDeletedReadThroughTakesTheListeningOnItsDayInTheUsersTimeZone() = runTest {
         setUp()
         // 08:00 UTC is the evening before in Honolulu, the day the server
         // gives the session.

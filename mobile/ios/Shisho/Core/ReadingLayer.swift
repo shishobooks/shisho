@@ -18,8 +18,8 @@ struct ReadingRecord: Equatable, Sendable {
         var beginDay: String?
         var endDay: String?
         /// When a change not yet confirmed began or ended it, for one made
-        /// or ended here: the server can date the pass in another time zone
-        /// than the phone's (PendingDelete.Waiting).
+        /// or ended here: the server can date the Read-through in another
+        /// time zone than the phone's (PendingDelete.Waiting).
         var beganAt: Double?
         var endedAt: Double?
         var outcome: String

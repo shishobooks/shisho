@@ -121,15 +121,15 @@ internal fun sessionSnapshots(db: Db): List<SessionSnapshot> {
         .filterNotNull()
     if (snapshots.isEmpty()) return snapshots
     val zone = calendarZone(db)
-    val passes = deletedPasses(db, zone)
-    if (passes.isEmpty()) return snapshots
+    val deleted = deletedReadThroughs(db, zone)
+    if (deleted.isEmpty()) return snapshots
     val files = snapshots.map { it.payload.fileId }.toSet()
     val books = db.query("SELECT id, book_id FROM book_files WHERE id IN (${idList(files)})") { it.long("id") to it.long("book_id") }.toMap()
     return snapshots.filter { snapshot ->
         val book = books[snapshot.payload.fileId]
         val started = timestamp(snapshot.payload.startedAt)
         if (book == null || started == null) return@filter true
-        !PendingDelete.deletes(passes, book, started, day(started, zone))
+        !PendingDelete.deletes(deleted, book, started, day(started, zone))
     }
 }
 
