@@ -326,15 +326,17 @@ suspend fun CatalogStore.statsCaughtUp() = write { db ->
     val statsCutoff = db.first("SELECT MIN(fetched_at) FROM stats_cache") { it.doubleOrNull(0) } ?: return@write
     val calendarCutoff = db.first("SELECT MIN(fetched_at) FROM calendar_cache") { it.doubleOrNull(0) }
     val cutoff = minOf(statsCutoff, calendarCutoff ?: statsCutoff)
-    val payloads = db.query("SELECT payload FROM unstated_sessions WHERE accepted_at < ?", cutoff) { it.string(0) }
-    for (payload in payloads) {
+    val payloads = db.query("SELECT payload, seq FROM unstated_sessions WHERE accepted_at < ?", cutoff) { it.string(0) to it.longOrNull(1) }
+    for ((payload, seq) in payloads) {
         val session = sessionPayload(payload)?.takeIf { it.sessionId.isNotEmpty() } ?: continue
+        // The first seq stays, or none once one wasn't kept.
         db.execute(
             """
-            INSERT INTO counted_sessions (session_id, seconds, counted_at) VALUES (?, ?, ?)
-            ON CONFLICT (session_id) DO UPDATE SET seconds = MAX(seconds, excluded.seconds), counted_at = excluded.counted_at
+            INSERT INTO counted_sessions (session_id, seconds, counted_at, seq) VALUES (?, ?, ?, ?)
+            ON CONFLICT (session_id) DO UPDATE SET seconds = MAX(seconds, excluded.seconds), counted_at = excluded.counted_at,
+                seq = MIN(counted_sessions.seq, excluded.seq)
             """,
-            session.sessionId, sessionSeconds(session), cutoff,
+            session.sessionId, sessionSeconds(session), cutoff, seq,
         )
     }
     if (payloads.isNotEmpty()) db.execute("DELETE FROM unstated_sessions WHERE accepted_at < ?", cutoff)

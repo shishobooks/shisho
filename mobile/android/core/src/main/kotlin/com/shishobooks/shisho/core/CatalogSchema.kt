@@ -429,9 +429,10 @@ private fun createReadingRecord(db: Db) {
     // counts yet, and how much of each sitting the copies do count, so a
     // sitting's later snapshot adds only what's new. seq is the session's
     // place in the journal when it was sent: the server put it in a
-    // Read-through among those its earlier events left.
+    // Read-through among those its earlier events left, and a counted
+    // sitting's seq is its first's, where the server put the whole sitting.
     db.run("CREATE TABLE unstated_sessions (event_id TEXT PRIMARY KEY, payload TEXT NOT NULL, accepted_at REAL NOT NULL, seq INTEGER)")
-    db.run("CREATE TABLE counted_sessions (session_id TEXT PRIMARY KEY, seconds REAL NOT NULL, counted_at REAL NOT NULL)")
+    db.run("CREATE TABLE counted_sessions (session_id TEXT PRIMARY KEY, seconds REAL NOT NULL, counted_at REAL NOT NULL, seq INTEGER)")
     // Read-through deletes waiting for the id the feed brings
     // (deleteOnceKnown). seq and event_id are the delete's in the journal,
     // which names the Read-through by its id here until then, and made_seq

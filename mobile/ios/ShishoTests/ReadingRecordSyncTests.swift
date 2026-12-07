@@ -711,12 +711,12 @@ final class ReadingRecordSyncTests: XCTestCase {
 
     /// A copy of Reading Stats with nothing in it, fetched a minute ago,
     /// from a server that keeps the user's days in zone.
-    private func saveEmptyStats(zone: String = "UTC") throws {
+    private func saveEmptyStats(zone: String = "UTC", fetchedAt: Date = Date().addingTimeInterval(-60)) throws {
         try store.saveStats(makeShishoDecoder().decode(Shishoapp.StatsResponse.self, from: Data("""
         {"year":null,"years":[],"time_zone":"\(zone)","totals":{"finished":0,"rereads":0,"did_not_finish":0,"reading_seconds":0,
           "listening_seconds":0,"words_read":0,"average_rating":null},"pace":{},"periods":[],"genres":[],"tags":[],"authors":[],
           "kinds":[],"ratings":[],"places":[]}
-        """.utf8)), year: nil, fetchedAt: Date().addingTimeInterval(-60))
+        """.utf8)), year: nil, fetchedAt: fetchedAt)
     }
 
     private func stats() throws -> Shishoapp.StatsResponse {
@@ -1031,6 +1031,37 @@ final class ReadingRecordSyncTests: XCTestCase {
 
         try store.record(.deleteReadThrough(id: 11), at: now.addingTimeInterval(100))
         XCTAssertEqual(try stats().totals.listeningSeconds, 0, "the server puts the session in 11, before the new one began")
+        XCTAssertEqual(try calendarSeconds(), [:])
+    }
+
+    /// Listens on in the sitting that began at now, after a pause: its
+    /// later snapshot, up to 80 seconds in.
+    private func resumeSitting() throws {
+        try store.saveSitting(nil, recording: FinishedSession(sittingID: "sit-1", fileID: 10, startedAt: now,
+                                                              endedAt: now.addingTimeInterval(80), startPercentage: 0,
+                                                              endPercentage: 0.2, duration: 80))
+    }
+
+    func testResumingASittingWhoseReadThroughWasDeletedLeavesItsListeningOut() throws {
+        try saveEmptyStats()
+        try bring(readThrough(11, begin: nil, end: today, outcome: "finished"))
+        try sitting(at: now)
+        try sync()
+        try store.record(.deleteReadThrough(id: 11), at: now.addingTimeInterval(30))
+        try resumeSitting()
+        XCTAssertEqual(try stats().totals.listeningSeconds, 0, "the server keeps the sitting in 11, deleted with it")
+        XCTAssertEqual(try calendarSeconds(), [:])
+    }
+
+    func testResumingACountedSittingWhoseReadThroughWasDeletedLeavesItsListeningOut() throws {
+        try bring(readThrough(11, begin: nil, end: today, outcome: "finished"))
+        try sitting(at: now)
+        try sync()
+        try saveEmptyStats(fetchedAt: Date().addingTimeInterval(1))
+        try store.statsCaughtUp()
+        try store.record(.deleteReadThrough(id: 11), at: now.addingTimeInterval(30))
+        try resumeSitting()
+        XCTAssertEqual(try stats().totals.listeningSeconds, 0, "the server keeps the sitting in 11, deleted with it")
         XCTAssertEqual(try calendarSeconds(), [:])
     }
 

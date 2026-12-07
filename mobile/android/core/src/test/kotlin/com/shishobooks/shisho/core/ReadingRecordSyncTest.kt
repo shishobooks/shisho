@@ -575,7 +575,7 @@ class ReadingRecordSyncTest {
     }
 
     /** A copy of Reading Stats with nothing in it, fetched a minute ago, from a server that keeps the user's days in zone. */
-    private suspend fun saveEmptyStats(zone: String = "UTC") = store.saveStats(
+    private suspend fun saveEmptyStats(zone: String = "UTC", fetchedAt: Double = nowSeconds() - 60) = store.saveStats(
         ShishoJson.decodeFromString(
             StatsResponse.serializer(),
             """
@@ -584,7 +584,7 @@ class ReadingRecordSyncTest {
               "kinds":[],"ratings":[],"places":[]}
             """,
         ),
-        null, nowSeconds() - 60,
+        null, fetchedAt,
     )
 
     private suspend fun stats() = store.read { stats(it, null, "me") }!!.stats
@@ -912,6 +912,36 @@ class ReadingRecordSyncTest {
 
         store.record(ReadingChange.DeleteReadThrough(11), now + 100)
         assertEquals(0, stats().totals.listeningSeconds, "the server puts the session in 11, before the new one began")
+        assertEquals(emptyMap(), calendarSeconds())
+    }
+
+    /** Listens on in the sitting that began at now, after a pause: its later snapshot, up to 80 seconds in. */
+    private suspend fun resumeSitting() = store.saveSitting(null, FinishedSession("sit-1", 10, now, now + 80, 0.0, 0.2, 80))
+
+    @Test
+    fun resumingASittingWhoseReadThroughWasDeletedLeavesItsListeningOut() = runTest {
+        setUp()
+        saveEmptyStats()
+        bring(listOf(readThrough(11, null, today, "finished")))
+        sitting(now)
+        sync()
+        store.record(ReadingChange.DeleteReadThrough(11), now + 30)
+        resumeSitting()
+        assertEquals(0, stats().totals.listeningSeconds, "the server keeps the sitting in 11, deleted with it")
+        assertEquals(emptyMap(), calendarSeconds())
+    }
+
+    @Test
+    fun resumingACountedSittingWhoseReadThroughWasDeletedLeavesItsListeningOut() = runTest {
+        setUp()
+        bring(listOf(readThrough(11, null, today, "finished")))
+        sitting(now)
+        sync()
+        saveEmptyStats(fetchedAt = nowSeconds() + 1)
+        store.statsCaughtUp()
+        store.record(ReadingChange.DeleteReadThrough(11), now + 30)
+        resumeSitting()
+        assertEquals(0, stats().totals.listeningSeconds, "the server keeps the sitting in 11, deleted with it")
         assertEquals(emptyMap(), calendarSeconds())
     }
 

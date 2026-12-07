@@ -111,7 +111,9 @@ object UnsyncedReading {
  * copy may not count. A Read-through deleted here takes its sessions with it,
  * as the server's delete does, until the copies count the delete
  * ([PendingDelete.deletes]). A session's day is the one the Calendar places
- * it on, in the user's time zone.
+ * it on, in the user's time zone. The server places a sitting once, by its
+ * first snapshot, and its later snapshots only extend it, or change nothing
+ * once it's deleted, so every snapshot goes where the first did.
  */
 internal fun sessionSnapshots(db: Db): List<SessionSnapshot> {
     val snapshots = db.query(
@@ -127,13 +129,22 @@ internal fun sessionSnapshots(db: Db): List<SessionSnapshot> {
     val zone = calendarZone(db)
     val deleted = deletedReadThroughs(db, zone)
     if (deleted.isEmpty()) return snapshots
+    // Each sitting's first place in the journal, unless one of its snapshots
+    // was taken in before the places were kept.
+    val first = mutableMapOf<String, Long>()
+    val unplaced = mutableSetOf<String>()
+    fun place(key: String, seq: Long?) {
+        if (seq == null) unplaced += key else first[key] = minOf(first[key] ?: seq, seq)
+    }
+    db.query("SELECT session_id, seq FROM counted_sessions") { it.string(0) to it.longOrNull(1) }.forEach { (key, seq) -> place(key, seq) }
+    snapshots.forEach { place(it.key, it.seq) }
     val files = snapshots.map { it.payload.fileId }.toSet()
     val books = db.query("SELECT id, book_id FROM book_files WHERE id IN (${idList(files)})") { it.long("id") to it.long("book_id") }.toMap()
     return snapshots.filter { snapshot ->
         val book = books[snapshot.payload.fileId]
         val started = timestamp(snapshot.payload.startedAt)
         if (book == null || started == null) return@filter true
-        !PendingDelete.deletes(deleted, book, started, day(started, zone), snapshot.seq)
+        !PendingDelete.deletes(deleted, book, started, day(started, zone), if (snapshot.key in unplaced) null else first[snapshot.key])
     }
 }
 

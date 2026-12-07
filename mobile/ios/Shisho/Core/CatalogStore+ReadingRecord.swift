@@ -300,6 +300,11 @@ extension CatalogStore {
         try db.alter(table: "unstated_sessions") { t in
             t.add(column: "seq", .integer)
         }
+        // And a counted sitting's first, where the server put the whole
+        // sitting.
+        try db.alter(table: "counted_sessions") { t in
+            t.add(column: "seq", .integer)
+        }
         // seq and event_id are the delete's in the journal, which names
         // the Read-through by its id here until the feed brings the server's,
         // and made_seq the event's that made it: the Book's events before

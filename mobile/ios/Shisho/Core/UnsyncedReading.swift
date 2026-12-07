@@ -112,7 +112,10 @@ extension CatalogStore {
     /// that some copy may not count. A Read-through deleted here takes its
     /// sessions with it, as the server's delete does, until the copies count
     /// the delete (PendingDelete.deletes). A session's day is the one the
-    /// Calendar places it on, in the user's time zone.
+    /// Calendar places it on, in the user's time zone. The server places a
+    /// sitting once, by its first snapshot, and its later snapshots only
+    /// extend it, or change nothing once it's deleted, so every snapshot
+    /// goes where the first did.
     static func sessionSnapshots(_ db: Database) throws -> [SessionSnapshot] {
         let decoder = makeShishoDecoder()
         let snapshots = try Row.fetchAll(db, sql: """
@@ -126,6 +129,20 @@ extension CatalogStore {
         let zone = try calendarZone(db)
         let deleted = try deletedReadThroughs(db, zone: zone)
         guard !deleted.isEmpty else { return snapshots }
+        // Each sitting's first place in the journal, unless one of its
+        // snapshots was taken in before the places were kept.
+        var first: [String: Int] = [:]
+        var unplaced: Set<String> = []
+        func place(_ key: String, _ seq: Int?) {
+            guard let seq else { unplaced.insert(key); return }
+            first[key] = min(first[key] ?? seq, seq)
+        }
+        for row in try Row.fetchAll(db, sql: "SELECT session_id, seq FROM counted_sessions") {
+            place(row["session_id"], row["seq"])
+        }
+        for snapshot in snapshots {
+            place(snapshot.key, snapshot.seq)
+        }
         let files = Set(snapshots.map(\.payload.fileId))
         var books: [Int: Int] = [:]
         for row in try Row.fetchAll(db, sql: "SELECT id, book_id FROM book_files WHERE id IN (\(files.map(String.init).joined(separator: ",")))") {
@@ -134,7 +151,8 @@ extension CatalogStore {
         return snapshots.filter { snapshot in
             guard let book = books[snapshot.payload.fileId], let started = timestamp(snapshot.payload.startedAt) else { return true }
             let day = CatalogStore.day(Date(timeIntervalSince1970: started), in: zone)
-            return !PendingDelete.deletes(deleted, book: book, startedAt: started, day: day, seq: snapshot.seq)
+            let seq = unplaced.contains(snapshot.key) ? nil : first[snapshot.key]
+            return !PendingDelete.deletes(deleted, book: book, startedAt: started, day: day, seq: seq)
         }
     }
 

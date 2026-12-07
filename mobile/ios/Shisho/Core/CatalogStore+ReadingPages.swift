@@ -291,13 +291,15 @@ extension CatalogStore {
             guard let statsCutoff = try Double.fetchOne(db, sql: "SELECT MIN(fetched_at) FROM stats_cache") else { return }
             let calendarCutoff = try Double.fetchOne(db, sql: "SELECT MIN(fetched_at) FROM calendar_cache")
             let cutoff = min(statsCutoff, calendarCutoff ?? statsCutoff)
-            for row in try Row.fetchAll(db, sql: "SELECT payload FROM unstated_sessions WHERE accepted_at < ?", arguments: [cutoff]) {
+            for row in try Row.fetchAll(db, sql: "SELECT payload, seq FROM unstated_sessions WHERE accepted_at < ?", arguments: [cutoff]) {
                 guard let session = try? decoder.decode(Shishoapp.JournalSessionPayload.self, from: row["payload"] as Data),
                       !session.sessionId.isEmpty else { continue }
+                // The first seq stays, or none once one wasn't kept.
                 try db.execute(sql: """
-                    INSERT INTO counted_sessions (session_id, seconds, counted_at) VALUES (?, ?, ?)
-                    ON CONFLICT (session_id) DO UPDATE SET seconds = MAX(seconds, excluded.seconds), counted_at = excluded.counted_at
-                    """, arguments: [session.sessionId, CatalogStore.seconds(session), cutoff])
+                    INSERT INTO counted_sessions (session_id, seconds, counted_at, seq) VALUES (?, ?, ?, ?)
+                    ON CONFLICT (session_id) DO UPDATE SET seconds = MAX(seconds, excluded.seconds), counted_at = excluded.counted_at,
+                        seq = MIN(counted_sessions.seq, excluded.seq)
+                    """, arguments: [session.sessionId, CatalogStore.seconds(session), cutoff, row["seq"] as Int?])
             }
             try db.execute(sql: "DELETE FROM unstated_sessions WHERE accepted_at < ?", arguments: [cutoff])
             // Every copy has the Read-through deleted, with its sessions.
