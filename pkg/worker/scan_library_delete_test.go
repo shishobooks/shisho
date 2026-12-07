@@ -246,3 +246,36 @@ func TestScanWarn_QuietOnceTheLibraryIsDeleted(t *testing.T) {
 	assert.Contains(t, problems[0], "running")
 	assert.Contains(t, problems[1], "shutting down")
 }
+
+// A scan of every library that shuts down after the delete of the library it
+// is on still reports the shutdown, so the job isn't marked completed with a
+// search index it never rebuilt.
+func TestProcessScanJob_ReportsShutdownAfterTheLastLibraryIsDeleted(t *testing.T) {
+	t.Parallel()
+	tc := newTestContext(t)
+	tc.createLibraryWithBooks("A Kept", 2)
+	deletedID, deletedPath := tc.createLibraryWithBooks("B Deleted", 2*scanWorkerCount())
+
+	ctx, shutdown := context.WithCancel(tc.ctx)
+	defer shutdown()
+	var once sync.Once
+	tc.worker.beforeScanFile = func(path string) {
+		if !strings.HasPrefix(path, deletedPath+string(filepath.Separator)) {
+			return
+		}
+		once.Do(func() {
+			// The scan's own goroutine, so no require.
+			if err := tc.libraryService.DeleteLibrary(tc.ctx, deletedID); err != nil {
+				t.Errorf("delete library: %v", err)
+			}
+			tc.worker.StopLibraryJobs(deletedID)
+			shutdown()
+		})
+	}
+
+	job := &models.Job{Type: models.JobTypeScan, Status: models.JobStatusInProgress, DataParsed: &models.JobScanData{}}
+	require.NoError(t, tc.jobService.CreateJob(tc.ctx, job))
+	jobLog := tc.jobLogService.NewJobLogger(tc.ctx, job.ID, logger.FromContext(tc.ctx))
+	err := tc.worker.ProcessScanJob(ctx, job, jobLog)
+	require.ErrorIs(t, err, context.Canceled)
+}

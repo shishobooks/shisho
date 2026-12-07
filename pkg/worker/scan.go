@@ -457,6 +457,12 @@ func (w *Worker) ProcessScanJob(ctx context.Context, job *models.Job, jobLog *jo
 		}
 		if deleted {
 			jobLog.Info("stopped scanning library: it was deleted", logger.Data{"library_id": library.ID})
+			// A shutdown that came after the delete still reads as one, so
+			// a scan of every library isn't left completed without its
+			// cleanup and rebuild.
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			if job != nil && job.LibraryID != nil {
 				// Nothing is left to scan, and the delete removed what
 				// this scan wrote, so nothing needs cleaning up or indexing.
