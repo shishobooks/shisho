@@ -26,6 +26,12 @@ class ReadingRecord {
          */
         val beganAt: Double? = null,
         val endedAt: Double? = null,
+        /**
+         * The seq of the event that made it, for one made here: the server
+         * puts a session sent before then in an older Read-through
+         * ([PendingDelete.deletes]).
+         */
+        val madeSeq: Long? = null,
         val outcome: String,
         val paused: Boolean = false,
         val lastReadAt: Double? = null,
@@ -155,12 +161,6 @@ object ReadingLayer {
     fun localId(seq: Long): Long = -seq
 
     /**
-     * The seq of the event that made a Read-through with id, or null for one
-     * the feed brought or reading started.
-     */
-    fun makingSeq(id: Long): Long? = if (id < 0 && id > readingStartId(0, 0)) -id else null
-
-    /**
      * The id a Read-through started by reading gets until the feed brings
      * the server's. A place's events replace each other while reading, so
      * it's the Book's and the pass's rather than an event's, and stays put
@@ -176,7 +176,7 @@ object ReadingLayer {
         when (val change = event.change) {
             is LayerEvent.Change.Start -> {
                 if (underway(change.book, record) != null) return
-                start(change.book, change.day, event.at, localId(event.seq), record)
+                start(change.book, change.day, event.at, localId(event.seq), event.seq, record)
                 record.userBook(change.book) { it.copy(reference = false) }
             }
             is LayerEvent.Change.Finish -> end(change.book, "finished", change.day, event.at, event.seq, event.accepted, record)
@@ -265,9 +265,9 @@ object ReadingLayer {
     fun underway(book: Long, record: ReadingRecord): ReadingRecord.ReadThrough? =
         record.readThroughs.values.firstOrNull { it.bookId == book && it.outcome == "underway" }
 
-    private fun start(book: Long, day: String, at: Double, id: Long, record: ReadingRecord) {
+    private fun start(book: Long, day: String, at: Double, id: Long, seq: Long, record: ReadingRecord) {
         record.readThroughs[id] = ReadingRecord.ReadThrough(
-            id = id, bookId = book, beginDay = day, beganAt = at, outcome = "underway", pending = true,
+            id = id, bookId = book, beginDay = day, beganAt = at, madeSeq = seq, outcome = "underway", pending = true,
         )
         record.toRead.removeAll { it == book }
     }
@@ -290,7 +290,7 @@ object ReadingLayer {
             }
             val id = localId(seq)
             record.readThroughs[id] = ReadingRecord.ReadThrough(
-                id = id, bookId = book, endDay = day, endedAt = at, outcome = outcome, pending = true, endedHere = true,
+                id = id, bookId = book, endDay = day, endedAt = at, madeSeq = seq, outcome = outcome, pending = true, endedHere = true,
             )
         } else {
             return
@@ -326,7 +326,7 @@ object ReadingLayer {
             val readBefore = record.readThroughs.values.any { it.bookId == book }
             if (readBefore && book !in record.toRead) return
             val passes = record.readThroughs.keys.count { it <= readingStartId(book, 0) && it > readingStartId(book, 99) - 1 }
-            start(book, place.sinceDay ?: place.day, place.since ?: at, readingStartId(book, passes), record)
+            start(book, place.sinceDay ?: place.day, place.since ?: at, readingStartId(book, passes), seq, record)
             current = underway(book, record)
         } else if (current.paused && !atEnd) {
             record.readThroughs[current.id] = current.copy(paused = false, pending = true)

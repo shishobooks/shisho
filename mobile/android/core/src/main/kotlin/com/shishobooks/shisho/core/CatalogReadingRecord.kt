@@ -492,8 +492,8 @@ private fun syncedRecord(db: Db, part: LayerPart?): ReadingRecord {
     )
     db.query(
         """
-        SELECT id, book_id, begin_day, end_day, NULL AS began_at, NULL AS ended_at, outcome, paused, last_read_at, book_title, book_authors,
-            0 AS pending, 0 AS ended_here
+        SELECT id, book_id, begin_day, end_day, NULL AS began_at, NULL AS ended_at, NULL AS made_seq, outcome, paused, last_read_at,
+            book_title, book_authors, 0 AS pending, 0 AS ended_here
         FROM synced_read_throughs${part?.readThroughFilter ?: ""}
         """,
     ) { readThrough(it).let { rt -> record.readThroughs[rt.id] = rt } }
@@ -578,7 +578,7 @@ internal fun writeListBooks(db: Db, books: List<ReadingRecord.ListBook>, list: L
 
 private fun readThrough(row: Row) = ReadingRecord.ReadThrough(
     id = row.long("id"), bookId = row.longOrNull("book_id"), beginDay = row.stringOrNull("begin_day"), endDay = row.stringOrNull("end_day"),
-    beganAt = row.doubleOrNull("began_at"), endedAt = row.doubleOrNull("ended_at"), outcome = row.string("outcome"), paused = row.boolean("paused"), lastReadAt = row.doubleOrNull("last_read_at"),
+    beganAt = row.doubleOrNull("began_at"), endedAt = row.doubleOrNull("ended_at"), madeSeq = row.longOrNull("made_seq"), outcome = row.string("outcome"), paused = row.boolean("paused"), lastReadAt = row.doubleOrNull("last_read_at"),
     bookTitle = row.stringOrNull("book_title"), bookAuthors = row.stringOrNull("book_authors"), pending = row.boolean("pending"),
     endedHere = row.boolean("ended_here"),
 )
@@ -758,8 +758,8 @@ private fun write(db: Db, record: ReadingRecord, part: LayerPart?) {
     // Read-throughs.
     val haveReadThroughs = db.query(
         """
-        SELECT id, book_id, begin_day, end_day, began_at, ended_at, outcome, paused, last_read_at, book_title, book_authors, pending,
-            ended_here
+        SELECT id, book_id, begin_day, end_day, began_at, ended_at, made_seq, outcome, paused, last_read_at, book_title, book_authors,
+            pending, ended_here
         FROM read_throughs${part?.readThroughFilter ?: ""}
         """,
     ) { readThrough(it) }.associateBy { it.id }
@@ -768,16 +768,17 @@ private fun write(db: Db, record: ReadingRecord, part: LayerPart?) {
         if (haveReadThroughs[id] == rt) continue
         db.execute(
             """
-            INSERT INTO read_throughs (id, book_id, begin_day, end_day, began_at, ended_at, outcome, paused, last_read_at, book_title,
-                book_authors, pending, ended_here, generation)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+            INSERT INTO read_throughs (id, book_id, begin_day, end_day, began_at, ended_at, made_seq, outcome, paused, last_read_at,
+                book_title, book_authors, pending, ended_here, generation)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
             ON CONFLICT (id) DO UPDATE SET book_id = excluded.book_id, begin_day = excluded.begin_day, end_day = excluded.end_day,
-                began_at = excluded.began_at, ended_at = excluded.ended_at, outcome = excluded.outcome, paused = excluded.paused, last_read_at = excluded.last_read_at,
+                began_at = excluded.began_at, ended_at = excluded.ended_at, made_seq = excluded.made_seq, outcome = excluded.outcome,
+                paused = excluded.paused, last_read_at = excluded.last_read_at,
                 book_title = excluded.book_title, book_authors = excluded.book_authors, pending = excluded.pending,
                 ended_here = excluded.ended_here
             """,
-            id, rt.bookId, rt.beginDay, rt.endDay, rt.beganAt, rt.endedAt, rt.outcome, rt.paused, rt.lastReadAt, rt.bookTitle, rt.bookAuthors,
-            rt.pending, rt.endedHere,
+            id, rt.bookId, rt.beginDay, rt.endDay, rt.beganAt, rt.endedAt, rt.madeSeq, rt.outcome, rt.paused, rt.lastReadAt, rt.bookTitle,
+            rt.bookAuthors, rt.pending, rt.endedHere,
         )
     }
 
@@ -1107,7 +1108,7 @@ internal fun deletedReadThroughs(db: Db, zone: ZoneId): List<PendingDelete.ReadT
     if (deleted.isEmpty()) return deleted
     val others = db.query(
         """
-        SELECT id, book_id, begin_day, end_day, began_at, ended_at, outcome FROM read_throughs
+        SELECT id, book_id, begin_day, end_day, began_at, ended_at, made_seq, outcome FROM read_throughs
         WHERE book_id IN (${idList(deleted.map { it.bookId }.toSet())}) AND id NOT IN (${idList(deleted.map { it.id }.toSet())})
         """,
     ) {
@@ -1116,7 +1117,7 @@ internal fun deletedReadThroughs(db: Db, zone: ZoneId): List<PendingDelete.ReadT
         val (begin, end) = days(it.stringOrNull("begin_day"), it.stringOrNull("end_day"), beganAt, endedAt)
         PendingDelete.ReadThrough(
             it.long("id"), it.long("book_id"), begin, end, it.string("outcome") == "underway", beganAt ?: endedAt,
-            madeSeq = ReadingLayer.makingSeq(it.long("id")),
+            madeSeq = it.longOrNull("made_seq"),
         )
     }
     return deleted + others

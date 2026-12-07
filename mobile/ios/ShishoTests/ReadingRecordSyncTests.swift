@@ -1020,6 +1020,20 @@ final class ReadingRecordSyncTests: XCTestCase {
         XCTAssertEqual(try calendarSeconds(), [:], "taken in")
     }
 
+    func testListeningAgainTheDayADeletedReadThroughFinishedLeavesItsEarlierListeningOut() throws {
+        try saveEmptyStats()
+        try bring(readThrough(11, begin: today, end: today, outcome: "finished"))
+        try sitting(at: now)
+        try store.record(.addToRead(book: 1), at: now.addingTimeInterval(30))
+        // Enough listening to start the Book again.
+        try listen(finish: false, from: now.addingTimeInterval(40))
+        XCTAssertEqual(try history().map(\.outcome), ["underway", "finished"])
+
+        try store.record(.deleteReadThrough(id: 11), at: now.addingTimeInterval(100))
+        XCTAssertEqual(try stats().totals.listeningSeconds, 0, "the server puts the session in 11, before the new one began")
+        XCTAssertEqual(try calendarSeconds(), [:])
+    }
+
     func testADeletedReadThroughTakesTheListeningOnItsDayInTheUsersTimeZone() throws {
         // 08:00 UTC is the evening before in Honolulu, the day the server
         // gives the session.

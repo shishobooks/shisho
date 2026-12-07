@@ -280,11 +280,12 @@ extension CatalogStore {
         // Read-through on the server, and deleting it has to wait for that.
         try db.execute(sql: "UPDATE journal SET sent_at = ?", arguments: [Date().timeIntervalSince1970])
         // The moments a change not yet confirmed began or ended a
-        // Read-through,
-        // which the server dates in the user's time zone, not the phone's.
+        // Read-through, which the server dates in the user's time zone, not
+        // the phone's, and the event that made one made here.
         try db.alter(table: "read_throughs") { t in
             t.add(column: "began_at", .double)
             t.add(column: "ended_at", .double)
+            t.add(column: "made_seq", .integer)
         }
         // When the feed brought a Read-through's finish or Did Not Finish,
         // the outcome and end day it has now: a copy of Reading Stats
@@ -792,8 +793,8 @@ extension CatalogStore {
             ORDER BY to_read_position, book_id
             """)
         for row in try Row.fetchAll(db, sql: """
-            SELECT id, book_id, begin_day, end_day, NULL AS began_at, NULL AS ended_at, outcome, paused, last_read_at, book_title,
-                book_authors, 0 AS pending, 0 AS ended_here FROM synced_read_throughs\(part?.readThroughFilter ?? "")
+            SELECT id, book_id, begin_day, end_day, NULL AS began_at, NULL AS ended_at, NULL AS made_seq, outcome, paused, last_read_at,
+                book_title, book_authors, 0 AS pending, 0 AS ended_here FROM synced_read_throughs\(part?.readThroughFilter ?? "")
             """) {
             let rt = readThrough(row)
             record.readThroughs[rt.id] = rt
@@ -832,6 +833,7 @@ extension CatalogStore {
         rt.endDay = row["end_day"]
         rt.beganAt = row["began_at"]
         rt.endedAt = row["ended_at"]
+        rt.madeSeq = row["made_seq"]
         rt.paused = row["paused"]
         rt.lastReadAt = row["last_read_at"]
         rt.bookTitle = row["book_title"]
@@ -1023,8 +1025,8 @@ extension CatalogStore {
         // Read-throughs.
         var haveRTs: [Int: ReadingRecord.ReadThrough] = [:]
         for row in try Row.fetchAll(db, sql: """
-            SELECT id, book_id, begin_day, end_day, began_at, ended_at, outcome, paused, last_read_at, book_title, book_authors,
-                pending, ended_here
+            SELECT id, book_id, begin_day, end_day, began_at, ended_at, made_seq, outcome, paused, last_read_at, book_title,
+                book_authors, pending, ended_here
             FROM read_throughs\(part?.readThroughFilter ?? "")
             """) {
             let rt = readThrough(row)
@@ -1035,15 +1037,16 @@ extension CatalogStore {
         }
         for (id, rt) in record.readThroughs where haveRTs[id] != rt {
             try db.execute(sql: """
-                INSERT INTO read_throughs (id, book_id, begin_day, end_day, began_at, ended_at, outcome, paused, last_read_at,
+                INSERT INTO read_throughs (id, book_id, begin_day, end_day, began_at, ended_at, made_seq, outcome, paused, last_read_at,
                     book_title, book_authors, pending, ended_here, generation)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
                 ON CONFLICT (id) DO UPDATE SET book_id = excluded.book_id, begin_day = excluded.begin_day, end_day = excluded.end_day,
-                    began_at = excluded.began_at, ended_at = excluded.ended_at, outcome = excluded.outcome, paused = excluded.paused, last_read_at = excluded.last_read_at,
+                    began_at = excluded.began_at, ended_at = excluded.ended_at, made_seq = excluded.made_seq, outcome = excluded.outcome,
+                    paused = excluded.paused, last_read_at = excluded.last_read_at,
                     book_title = excluded.book_title, book_authors = excluded.book_authors, pending = excluded.pending,
                     ended_here = excluded.ended_here
-                """, arguments: [id, rt.bookID, rt.beginDay, rt.endDay, rt.beganAt, rt.endedAt, rt.outcome, rt.paused, rt.lastReadAt,
-                                 rt.bookTitle, rt.bookAuthors, rt.pending, rt.endedHere])
+                """, arguments: [id, rt.bookID, rt.beginDay, rt.endDay, rt.beganAt, rt.endedAt, rt.madeSeq, rt.outcome, rt.paused,
+                                 rt.lastReadAt, rt.bookTitle, rt.bookAuthors, rt.pending, rt.endedHere])
         }
 
         // Lists.
@@ -1240,14 +1243,14 @@ extension CatalogStore {
         }
         guard !deleted.isEmpty else { return [] }
         let others = try Row.fetchAll(db, sql: """
-            SELECT id, book_id, begin_day, end_day, began_at, ended_at, outcome FROM read_throughs
+            SELECT id, book_id, begin_day, end_day, began_at, ended_at, made_seq, outcome FROM read_throughs
             WHERE book_id IN (\(idList(Set(deleted.map(\.bookID))))) AND id NOT IN (\(idList(Set(deleted.map(\.id)))))
             """).map { row in
             let (begin, end) = days(row)
             return PendingDelete.ReadThrough(id: row["id"], bookID: row["book_id"], beginDay: begin, endDay: end,
                                       underway: (row["outcome"] as String) == "underway",
                                       madeAt: (row["began_at"] as Double?) ?? row["ended_at"],
-                                      madeSeq: ReadingLayer.makingSeq(row["id"]))
+                                      madeSeq: row["made_seq"])
         }
         return deleted + others
     }

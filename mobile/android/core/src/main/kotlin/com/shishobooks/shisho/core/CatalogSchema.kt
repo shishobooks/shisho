@@ -261,9 +261,10 @@ private fun createReadingRecord(db: Db) {
             end_day TEXT,
             -- The moments a change not yet confirmed began or ended it,
             -- which the server dates in the user's time zone, not the
-            -- phone's.
+            -- phone's, and the event that made one made here.
             began_at REAL,
             ended_at REAL,
+            made_seq INTEGER,
             outcome TEXT NOT NULL,
             paused INTEGER NOT NULL,
             -- When the Read-through was last read, as the server's Last read

@@ -22,6 +22,10 @@ struct ReadingRecord: Equatable, Sendable {
         /// time zone than the phone's (PendingDelete.Waiting).
         var beganAt: Double?
         var endedAt: Double?
+        /// The seq of the event that made it, for one made here: the
+        /// server puts a session sent before then in an older Read-through
+        /// (PendingDelete.deletes).
+        var madeSeq: Int?
         var outcome: String
         var paused = false
         var lastReadAt: Double?
@@ -133,10 +137,6 @@ enum ReadingLayer {
     /// feed brings the server's: negative, so it never meets one.
     static func localID(_ seq: Int) -> Int { -seq }
 
-    /// The seq of the event that made a Read-through with id, or nil for one
-    /// the feed brought or reading started.
-    static func makingSeq(_ id: Int) -> Int? { id < 0 && id > readingStartID(book: 0, pass: 0) ? -id : nil }
-
     /// The id a Read-through started by reading gets until the feed brings
     /// the server's. A place's events replace each other while reading, so
     /// it's the Book's and the pass's rather than an event's, and stays put
@@ -153,7 +153,7 @@ enum ReadingLayer {
         switch event.change {
         case .start(let book, let day):
             guard underway(book, in: record) == nil else { return }
-            start(book, day: day, at: event.at, id: localID(event.seq), in: &record)
+            start(book, day: day, at: event.at, id: localID(event.seq), seq: event.seq, in: &record)
             record.userBooks[book, default: .init()].reference = false
         case .finish(let book, let day):
             end(book, outcome: "finished", day: day, at: event.at, seq: event.seq, accepted: event.accepted, in: &record)
@@ -241,8 +241,8 @@ enum ReadingLayer {
         record.readThroughs.values.first { $0.bookID == book && $0.outcome == "underway" }
     }
 
-    private static func start(_ book: Int, day: String, at: Double, id: Int, in record: inout ReadingRecord) {
-        record.readThroughs[id] = .init(id: id, bookID: book, beginDay: day, beganAt: at, outcome: "underway", pending: true)
+    private static func start(_ book: Int, day: String, at: Double, id: Int, seq: Int, in record: inout ReadingRecord) {
+        record.readThroughs[id] = .init(id: id, bookID: book, beginDay: day, beganAt: at, madeSeq: seq, outcome: "underway", pending: true)
         record.toRead.removeAll { $0 == book }
     }
 
@@ -266,7 +266,7 @@ enum ReadingLayer {
                 return
             }
             let id = localID(seq)
-            record.readThroughs[id] = .init(id: id, bookID: book, endDay: day, endedAt: at, outcome: outcome, pending: true,
+            record.readThroughs[id] = .init(id: id, bookID: book, endDay: day, endedAt: at, madeSeq: seq, outcome: outcome, pending: true,
                                             endedHere: true)
         } else {
             return
@@ -306,7 +306,7 @@ enum ReadingLayer {
             let readBefore = record.readThroughs.values.contains { $0.bookID == book }
             guard !readBefore || record.toRead.contains(book) else { return }
             let passes = record.readThroughs.keys.filter { $0 <= readingStartID(book: book, pass: 0) && $0 > readingStartID(book: book, pass: 99) - 1 }
-            start(book, day: sinceDay ?? day, at: since ?? at, id: readingStartID(book: book, pass: passes.count),
+            start(book, day: sinceDay ?? day, at: since ?? at, id: readingStartID(book: book, pass: passes.count), seq: seq,
                   in: &record)
             current = underway(book, in: record)
         } else if let rt = current, rt.paused, !atEnd {
