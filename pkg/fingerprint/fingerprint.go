@@ -8,6 +8,7 @@
 package fingerprint
 
 import (
+	"context"
 	"crypto/md5" //nolint:gosec // KOReader names documents by MD5.
 	"crypto/sha256"
 	"encoding/hex"
@@ -19,19 +20,37 @@ import (
 
 // ComputeSHA256 returns the lowercase hex-encoded sha256 of the file's contents.
 // It streams the file in fixed-size chunks so it can handle multi-GB files
-// without loading them into memory.
-func ComputeSHA256(path string) (string, error) {
+// without loading them into memory, and stops with ctx's error between
+// chunks once ctx is done.
+func ComputeSHA256(ctx context.Context, path string) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return "", errors.Wrap(err, "open file for sha256")
 	}
 	defer f.Close()
+	return sha256Of(ctx, f)
+}
 
+// sha256Of is ComputeSHA256 over r.
+func sha256Of(ctx context.Context, r io.Reader) (string, error) {
 	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
+	if _, err := io.Copy(h, contextReader{ctx: ctx, r: r}); err != nil {
 		return "", errors.Wrap(err, "read file for sha256")
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// contextReader reads from r until ctx is done, then returns ctx's error.
+type contextReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (c contextReader) Read(p []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return c.r.Read(p)
 }
 
 // koreaderSampleSize is how much KOReader's partial MD5 reads at each offset.

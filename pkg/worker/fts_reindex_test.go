@@ -64,7 +64,7 @@ func TestMonitor_FileMoveReindexesBook(t *testing.T) {
 	bookID := files[0].BookID
 	require.Equal(t, []int{bookID}, tc.searchBookIDs(libID, "zzoriginal"), "precondition: the old filename matches the Book")
 
-	hash, err := computeFileSHA256(oldPath)
+	hash, err := computeSHA256ForTest(oldPath)
 	require.NoError(t, err)
 	require.NoError(t, tc.fingerprintService.Insert(tc.ctx, files[0].ID, models.FingerprintAlgorithmSHA256, hash))
 	newPath := filepath.Join(bookDir, "zzmoved.epub")

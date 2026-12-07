@@ -272,7 +272,11 @@ func (w *Worker) hashOneFile(ctx context.Context, fileID int, jobLog *joblogs.Jo
 		return false, true, nil
 	}
 
-	hash, err := fingerprint.ComputeSHA256(file.Filepath)
+	hash, err := fingerprint.ComputeSHA256(ctx, file.Filepath)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		// The job was stopped mid-read, which says nothing about the file.
+		return false, false, errors.WithStack(ctxErr)
+	}
 	if err != nil {
 		// Read error (permission, disk I/O, truncation) — unlikely to
 		// improve on retry. Mark as permanent.

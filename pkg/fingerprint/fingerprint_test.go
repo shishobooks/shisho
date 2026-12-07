@@ -1,6 +1,7 @@
 package fingerprint
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
@@ -24,7 +25,7 @@ func TestComputeSHA256_FixedContent(t *testing.T) {
 	expected := sha256.Sum256(content)
 	expectedHex := hex.EncodeToString(expected[:])
 
-	got, err := ComputeSHA256(path)
+	got, err := ComputeSHA256(t.Context(), path)
 	require.NoError(t, err)
 	require.Equal(t, expectedHex, got)
 }
@@ -38,7 +39,7 @@ func TestComputeSHA256_EmptyFile(t *testing.T) {
 
 	// sha256 of empty content
 	expected := "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-	got, err := ComputeSHA256(path)
+	got, err := ComputeSHA256(t.Context(), path)
 	require.NoError(t, err)
 	require.Equal(t, expected, got)
 }
@@ -65,7 +66,7 @@ func TestComputeSHA256_LargeFile(t *testing.T) {
 	require.NoError(t, f.Close())
 	expectedHex := hex.EncodeToString(h.Sum(nil))
 
-	got, err := ComputeSHA256(path)
+	got, err := ComputeSHA256(t.Context(), path)
 	require.NoError(t, err)
 	require.Equal(t, expectedHex, got)
 }
@@ -73,7 +74,7 @@ func TestComputeSHA256_LargeFile(t *testing.T) {
 func TestComputeSHA256_MissingFile(t *testing.T) {
 	t.Parallel()
 
-	_, err := ComputeSHA256(filepath.Join(t.TempDir(), "does-not-exist"))
+	_, err := ComputeSHA256(t.Context(), filepath.Join(t.TempDir(), "does-not-exist"))
 	require.Error(t, err)
 }
 
@@ -95,9 +96,43 @@ func TestComputeSHA256_MatchesStdlib(t *testing.T) {
 	require.NoError(t, err)
 	expected := hex.EncodeToString(h.Sum(nil))
 
-	got, err := ComputeSHA256(path)
+	got, err := ComputeSHA256(t.Context(), path)
 	require.NoError(t, err)
 	require.Equal(t, expected, got)
+}
+
+// cancelingReader yields chunks of zeros, canceling its context during the
+// first read, and counts how many reads it served.
+type cancelingReader struct {
+	cancel context.CancelFunc
+	left   int
+	reads  int
+}
+
+func (r *cancelingReader) Read(p []byte) (int, error) {
+	if r.left == 0 {
+		return 0, io.EOF
+	}
+	r.left--
+	r.reads++
+	if r.reads == 1 {
+		r.cancel()
+	}
+	clear(p)
+	return len(p), nil
+}
+
+// A hash stops reading once its context is canceled, rather than reading a
+// large file on a slow mount to its end.
+func TestSHA256Of_StopsReadingOnceCanceled(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	r := &cancelingReader{cancel: cancel, left: 1000}
+	_, err := sha256Of(ctx, r)
+	require.ErrorIs(t, err, context.Canceled)
+	require.Equal(t, 1, r.reads)
 }
 
 // patternBytes is the deterministic content of the files KOReader hashed for

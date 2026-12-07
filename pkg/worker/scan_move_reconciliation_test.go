@@ -1,11 +1,13 @@
 package worker
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/shishobooks/shisho/internal/testgen"
+	"github.com/shishobooks/shisho/pkg/fingerprint"
 	"github.com/shishobooks/shisho/pkg/models"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -175,5 +177,5 @@ func TestScanReconciliation_NoFingerprint_Deletes(t *testing.T) {
 // It uses the same fingerprint package that production code uses to ensure
 // test hashes match production hashes.
 func computeSHA256ForTest(path string) (string, error) {
-	return computeFileSHA256(path)
+	return fingerprint.ComputeSHA256(context.Background(), path)
 }

@@ -138,7 +138,7 @@ func (w *Worker) reconcileMoves(
 		}
 
 		// Compute sha256 for the new file (only done when sizes match).
-		newHash, err := computeFileSHA256(newPath)
+		newHash, err := fingerprint.ComputeSHA256(ctx, newPath)
 		if err != nil {
 			jobLog.Warn("reconcile: failed to compute sha256 for candidate new file", logger.Data{
 				"path":  newPath,
@@ -228,14 +228,6 @@ func (w *Worker) reconcileMoves(
 	}
 
 	return nil
-}
-
-// computeFileSHA256 returns the lowercase hex-encoded sha256 of the file at path.
-// Thin alias for fingerprint.ComputeSHA256 so callers in this package don't
-// need to import another package just to compute a content hash.
-// fingerprint.ComputeSHA256 already wraps its errors, so no extra wrapping here.
-func computeFileSHA256(path string) (string, error) {
-	return fingerprint.ComputeSHA256(path)
 }
 
 // syncBookFilepathAfterMove updates a book's Filepath to match a moved file's

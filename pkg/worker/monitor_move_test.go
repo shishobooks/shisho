@@ -79,7 +79,7 @@ func TestMonitor_DetectsFileMove(t *testing.T) {
 	originalFileID := tc.listFiles()[0].ID
 
 	// Insert a sha256 fingerprint so tryDetectMove can match it.
-	hash, err := computeFileSHA256(epubPath)
+	hash, err := computeSHA256ForTest(epubPath)
 	require.NoError(t, err)
 	err = tc.fingerprintService.Insert(tc.ctx, originalFileID, models.FingerprintAlgorithmSHA256, hash)
 	require.NoError(t, err)
@@ -228,7 +228,7 @@ func TestMonitor_PathStillExists_TreatAsCopy(t *testing.T) {
 	originalFileID := tc.listFiles()[0].ID
 
 	// Insert fingerprint for the original file.
-	hash, err := computeFileSHA256(origPath)
+	hash, err := computeSHA256ForTest(origPath)
 	require.NoError(t, err)
 	err = tc.fingerprintService.Insert(tc.ctx, originalFileID, models.FingerprintAlgorithmSHA256, hash)
 	require.NoError(t, err)
@@ -296,7 +296,7 @@ func TestMonitor_DetectsFileMove_MultipleDisplacedCandidates(t *testing.T) {
 		Authors: []string{"Author"},
 	})
 
-	hash, err := computeFileSHA256(newPath)
+	hash, err := computeSHA256ForTest(newPath)
 	require.NoError(t, err)
 
 	// Resolve the library ID.
@@ -405,7 +405,7 @@ func TestMonitor_DetectsFileMove_CrossTypeCollisionIgnored(t *testing.T) {
 		Authors: []string{"Author"},
 	})
 
-	hash, err := computeFileSHA256(newPath)
+	hash, err := computeSHA256ForTest(newPath)
 	require.NoError(t, err)
 
 	libs, err := tc.libraryService.ListLibraries(tc.ctx, libraries.ListLibrariesOptions{})
@@ -476,7 +476,7 @@ func TestMonitor_DetectsFileMove_ClearsStaleScanError(t *testing.T) {
 	require.True(t, result.FileCreated)
 
 	file := tc.listFiles()[0]
-	hash, err := computeFileSHA256(epubPath)
+	hash, err := computeSHA256ForTest(epubPath)
 	require.NoError(t, err)
 	require.NoError(t, tc.fingerprintService.Insert(tc.ctx, file.ID, models.FingerprintAlgorithmSHA256, hash))
 
