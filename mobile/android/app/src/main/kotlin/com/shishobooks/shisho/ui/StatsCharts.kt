@@ -311,15 +311,20 @@ private fun BarChart(
                             selected = index
                         }
                     }
-                    pick(down.position.x)
-                    // The page stays put while the finger scrubs.
-                    while (true) {
-                        val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
-                        if (!change.pressed) break
-                        change.consume()
-                        pick(change.position.x)
+                    // Cleared however the hold ends, even when the chart
+                    // changes under it, so the next hold starts afresh.
+                    try {
+                        pick(down.position.x)
+                        // The page stays put while the finger scrubs.
+                        while (true) {
+                            val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) break
+                            change.consume()
+                            pick(change.position.x)
+                        }
+                    } finally {
+                        selected = null
                     }
-                    selected = null
                 }
             },
     ) { measurables, constraints ->
