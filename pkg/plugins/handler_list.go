@@ -2,10 +2,13 @@ package plugins
 
 import (
 	"net/http"
+	"os"
+	"path/filepath"
 
 	"github.com/labstack/echo/v4"
 	"github.com/pkg/errors"
 	"github.com/shishobooks/shisho/pkg/errcodes"
+	"github.com/shishobooks/shisho/pkg/models"
 )
 
 func (h *handler) listIdentifierTypes(c echo.Context) error {
@@ -27,7 +30,71 @@ func (h *handler) listInstalled(c echo.Context) error {
 		return errors.WithStack(err)
 	}
 
-	return errors.WithStack(c.JSON(http.StatusOK, plugins))
+	resp := make([]PluginResponse, 0, len(plugins))
+	for _, p := range plugins {
+		built, err := h.buildPluginResponse(p)
+		if err != nil {
+			return err
+		}
+		resp = append(resp, built)
+	}
+
+	return errors.WithStack(c.JSON(http.StatusOK, resp))
+}
+
+// buildPluginResponse adds to an installed plugin's row the capabilities
+// its installed manifest declares. Every route returning an installed plugin
+// builds its body here, or through pluginResponse with a manifest it read
+// before writing.
+func (h *handler) buildPluginResponse(p *models.Plugin) (PluginResponse, error) {
+	manifest, err := h.installedManifest(p.Scope, p.ID)
+	if err != nil {
+		return PluginResponse{}, err
+	}
+	return pluginResponse(p, manifest), nil
+}
+
+// pluginResponse is p with the capabilities manifest declares, none when
+// manifest is nil.
+func pluginResponse(p *models.Plugin, manifest *Manifest) PluginResponse {
+	resp := PluginResponse{Plugin: *p}
+	if manifest != nil {
+		caps := manifest.Capabilities
+		resp.Capabilities = &caps
+	}
+	return resp
+}
+
+// installedManifest returns the installed plugin's manifest: the loaded
+// runtime's, which is the version running, or for a plugin with no runtime
+// (disabled, unsupported, or failed to load) the one on disk
+// (manifestOnDisk).
+func (h *handler) installedManifest(scope, id string) (*Manifest, error) {
+	if h.manager != nil {
+		if rt := h.manager.GetRuntime(scope, id); rt != nil {
+			return rt.Manifest(), nil
+		}
+	}
+	return h.manifestOnDisk(scope, id)
+}
+
+// manifestOnDisk reads the manifest in the plugin's installed directory. A
+// manifest that is missing or does not parse is nil with no error, since
+// that is the plugin's fault and its load error says so; callers treat it
+// as declaring nothing. Any other read failure is the server's.
+func (h *handler) manifestOnDisk(scope, id string) (*Manifest, error) {
+	data, err := os.ReadFile(filepath.Join(h.installer.PluginDir(), scope, id, "manifest.json"))
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+	manifest, err := ParseManifest(data)
+	if err != nil {
+		return nil, nil //nolint:nilerr // a manifest that does not parse declares nothing
+	}
+	return manifest, nil
 }
 
 // listAvailable aggregates plugins from all enabled repositories.

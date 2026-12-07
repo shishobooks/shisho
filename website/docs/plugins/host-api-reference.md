@@ -33,7 +33,7 @@ shisho.log.warn(msg: string): void;
 shisho.log.error(msg: string): void;
 ```
 
-Messages are tagged with the plugin scope and ID. Keep credentials, tokens, book content, and other sensitive values out of logs.
+Messages go to the server log, tagged with the plugin scope and ID. Messages from a hook a library scan runs also appear in that scan's job log, so a converter that declines a file can say why there; debug messages appear in it only when `LOG_LEVEL` is `debug`. Shisho keeps the first 1 MiB of messages from each such hook call and then logs how many more it dropped. Keep credentials, tokens, book content, and other sensitive values out of logs.
 
 ## Configuration
 
@@ -266,7 +266,7 @@ var title = shisho.xml.querySelector(root, "dc|title", {
 var value = title ? title.text.trim() : "";
 ```
 
-`text` is direct character data for that element. Walk `children` when descendant text also matters.
+`parse` returns the document's root element, skipping the XML declaration, doctype, comments, and processing instructions. It throws when the content has no element or has an XML syntax error. `text` is direct character data for that element, including whitespace and CDATA. Walk `children` when descendant text also matters.
 
 ## HTML
 

@@ -18,9 +18,11 @@ type_mappings:
   # books.ts's MoveFilesResponse / MergeBooksResponse return a *models.Book.
   models.Book: "Book"
   models.Publisher: "Publisher"
-  # plugins.ts's SyncRepositoryResponse embeds the repository model;
-  # EnrichSearchResult embeds mediafile.ParsedMetadata.
+  # plugins.ts's SyncRepositoryResponse embeds the repository model,
+  # PluginResponse the plugin model; EnrichSearchResult embeds
+  # mediafile.ParsedMetadata.
   models.PluginRepository: "PluginRepository"
+  models.Plugin: "Plugin"
   mediafile.ParsedMetadata: "ParsedMetadata"
   # Models referenced by name in list envelopes (`tstype:"User[]"` etc.) need a
   # mapping so the generated type resolves to the bare interface, not `any`.

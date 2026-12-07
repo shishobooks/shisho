@@ -34,4 +34,9 @@ type MeResponse struct {
 	Permissions        []string `json:"permissions"`
 	LibraryAccess      *[]int   `json:"library_access"` // nil = all libraries, empty = none, populated = specific libraries
 	MustChangePassword bool     `json:"must_change_password"`
+	// ServerVersion is the running server's version ("dev" for a build
+	// nothing stamped), the one plugin minShishoVersion checks compare
+	// against. It goes only to a signed-in user, as it does to the Shisho app
+	// and the KOReader plugin.
+	ServerVersion string `json:"server_version"`
 }

@@ -447,7 +447,10 @@ const MobileDrawer = () => {
                   target="_blank"
                 >
                   <span className="text-xs">shisho</span>
-                  <span className="text-xs font-mono">{__APP_VERSION__}</span>
+                  {/* The server's version, as the sidebar shows it. */}
+                  <span className="text-xs font-mono">
+                    {user?.server_version}
+                  </span>
                 </a>
               )}
             </div>

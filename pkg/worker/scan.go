@@ -21,6 +21,7 @@ import (
 	"github.com/shishobooks/shisho/pkg/libraries"
 	"github.com/shishobooks/shisho/pkg/mediafile"
 	"github.com/shishobooks/shisho/pkg/models"
+	"github.com/shishobooks/shisho/pkg/plugins"
 )
 
 // extensionsToScan maps each built-in extension to the mime types the detector
@@ -381,6 +382,9 @@ func discoverRootLevelSupplements(mainFilePath string, libraryPath string, exclu
 
 func (w *Worker) ProcessScanJob(ctx context.Context, job *models.Job, jobLog *joblogs.JobLogger) error {
 	jobLog.Info("processing scan job", nil)
+	// What plugins log with shisho.log during the scan's hooks goes to its
+	// job log too.
+	ctx = plugins.WithHookLog(ctx, jobLog)
 
 	// A full scan creates entities in FilePath mode without indexing them
 	// and relies on the rebuild at the end. A scan that fails part way still
@@ -440,303 +444,31 @@ func (w *Worker) ProcessScanJob(ctx context.Context, job *models.Job, jobLog *jo
 		skipped = append(skipped, fmt.Sprintf("library %d (%s): %s", library.ID, libraryPath, err.Error()))
 	}
 
-libraries:
+	run := libraryScanRun{jobID: jobID, scanForNewMetadata: scanForNewMetadata, jobLog: jobLog, skip: skip}
 	for _, library := range allLibraries {
-		// Honor cancellation between libraries — if the worker is shutting
+		// Honor cancellation between libraries: if the worker is shutting
 		// down mid-scan, don't start a fresh per-library walk.
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		jobLog.Info("processing library", logger.Data{"library_id": library.ID})
-		filesToScan := make([]string, 0)
-		progress := newScanProgressReporter(w.broker, jobID, library.ID, scanForNewMetadata)
-		addFile := func(path string) {
-			filesToScan = append(filesToScan, path)
-			progress.fileFound()
-		}
-
-		// Pre-load all known files (main + supplement) for fast lookup during
-		// discovery and scan. The cache must include supplements so the scan
-		// walk can detect a supplement sharing a scannable extension (e.g. a
-		// .pdf companion next to a .epub) and skip it instead of trying to
-		// recreate it as a main file and hitting UNIQUE(filepath, library_id).
-		cache := NewScanCache()
-		cache.SetAliasLister(NewAliasServiceAdapter(w.aliasService))
-		allFiles, err := w.bookService.ListAllFilesForLibrary(ctx, library.ID)
+		deleted, err := w.scanLibraryUnlessDeleted(ctx, library, run)
 		if err != nil {
-			jobLog.Warn("failed to pre-load files", logger.Data{"error": err.Error()})
-		} else {
-			cache.LoadKnownFiles(allFiles)
-			jobLog.Info("pre-loaded known files", logger.Data{"count": len(allFiles)})
-		}
-		// Move reconciliation and main-file orphan cleanup only consider main
-		// files. Orphan cleanup loads supplements itself (see
-		// cleanupOrphanedFiles).
-		var existingFiles []*models.File
-		for _, f := range allFiles {
-			if f.FileRole == models.FileRoleMain {
-				existingFiles = append(existingFiles, f)
-			}
-		}
-
-		// Go through all the library paths to find all the .cbz files.
-		for _, libraryPath := range library.LibraryPaths {
-			jobLog.Info("processing library path", logger.Data{"library_path_id": libraryPath.ID, "library_path": libraryPath.Filepath})
-			err := fileutils.WalkDirFollowingRoot(libraryPath.Filepath, func(path string, info fs.DirEntry, err error) error {
-				// Stop walking the tree if the worker is shutting down. Returning
-				// the cancellation error aborts the outer WalkDir call so we bail
-				// out of the library rather than enumerating thousands more paths.
-				if ctxErr := ctx.Err(); ctxErr != nil {
-					return ctxErr
-				}
-				if err != nil {
-					return errors.WithStack(err)
-				}
-				if info.IsDir() {
-					// We don't do anything explicitly to directories.
-					return nil
-				}
-				// TODO: support having cover.jpg and cover_audiobook.jpg
-				ext := strings.ToLower(filepath.Ext(path))
-				if _, ok := extensionsToScan[ext]; !ok {
-					// Check plugin-registered extensions (file parsers and converter source types)
-					if w.pluginManager != nil {
-						extNoDot := strings.TrimPrefix(ext, ".")
-						pluginExts := w.pluginManager.RegisteredFileExtensions()
-						converterExts := w.pluginManager.RegisteredConverterExtensions()
-						if _, isParser := pluginExts[extNoDot]; isParser {
-							addFile(path)
-							return nil
-						}
-						if _, isConverter := converterExts[extNoDot]; isConverter {
-							addFile(path)
-							return nil
-						}
-					}
-					// Not a built-in or plugin-registered extension, skip.
-					return nil
-				}
-				// Skip MIME detection for files we already know about — they were
-				// validated when first imported, so re-checking is redundant I/O.
-				if cache.GetKnownFile(path) != nil {
-					addFile(path)
-					return nil
-				}
-
-				mimeType, expected, err := checkExpectedMimeType(path)
-				if err != nil {
-					// We can't detect the mime type, so we just skip it.
-					jobLog.Warn("can't detect the mime type of a file with a valid extension", logger.Data{"path": path, "err": err.Error()})
-					return nil
-				}
-				if !expected {
-					jobLog.Warn("mime type is not expected for extension", logger.Data{"path": path, "mimetype": mimeType})
-					return nil
-				}
-
-				// This is a file that we care about, so store it in the slice. We do this so that we can know the total
-				// number of files that we need to scan before we start doing any real work so that we can accurately
-				// update the progress of the job.
-				addFile(path)
-
-				return nil
-			})
-			if ctxErr := ctx.Err(); ctxErr != nil {
-				return ctxErr
-			}
-			if err != nil {
-				skip(library, libraryPath.Filepath, err)
-				progress.finish()
-				continue libraries
-			}
-		}
-
-		// Defer supplement-named PDFs so non-supplement files in the same
-		// directory get processed first by the parallel worker pool. This
-		// makes the supplement classification ordering-independent in the
-		// common case where a sibling main file exists, even though the
-		// on-disk sibling check in scanFileCreateNew is the actual
-		// correctness mechanism.
-		filesToScan = partitionSupplementPDFsLast(filesToScan, w.config.PDFSupplementFilenames)
-
-		// Run input converters on discovered files
-		if w.pluginManager != nil {
-			convertedFiles := w.runInputConverters(ctx, library.ID, filesToScan, jobConversionLog(jobLog), w.ignoreMonitorPath)
-			filesToScan = append(filesToScan, convertedFiles...)
-			progress.setFilesFound(len(filesToScan))
-		}
-
-		// --- Move reconciliation ---
-		// Detect files that were moved/renamed while the server was offline by
-		// matching candidate-orphan DB rows (known path missing from disk) against
-		// unknown-new on-disk paths (disk path missing from the cache) using
-		// size+sha256 comparison. Must run BEFORE the parallel worker pool so that
-		// the cache is up to date — moved orphans are registered at their new paths
-		// and won't be double-processed.
-		//
-		// Prime the library root paths on the cache so syncBookFilepathAfterMove
-		// (invoked per reconciled move) can enforce its "no library-root Book.Filepath"
-		// guard without a per-call DB lookup.
-		if len(library.LibraryPaths) > 0 {
-			roots := make([]string, 0, len(library.LibraryPaths))
-			for _, lp := range library.LibraryPaths {
-				roots = append(roots, lp.Filepath)
-			}
-			cache.SetLibraryRootPaths(roots)
-		}
-		if err := w.reconcileMoves(ctx, existingFiles, filesToScan, cache, jobLog); err != nil {
-			jobLog.Warn("move reconciliation encountered an error", logger.Data{"error": err.Error()})
-			// Non-fatal: proceed with the scan; moved files fall through to orphan cleanup.
-		}
-
-		// Track books that need organization after scan completes.
-		// Organization is deferred to avoid breaking file paths during scan.
-		booksToOrganize := make(map[int]struct{})
-
-		// Parallel file processing with worker pool
-		workerCount := max(runtime.NumCPU(), 4)
-		jobLog.Info("starting parallel scan", logger.Data{
-			"worker_count":  workerCount,
-			"files_to_scan": len(filesToScan),
-		})
-
-		fileChan := make(chan string, len(filesToScan))
-		resultChan := make(chan scanResult, len(filesToScan))
-		converterOnly := w.converterOnlyExtensions()
-
-		// Start workers. Each worker checks ctx.Err() at the top of its
-		// loop so that once the worker is shutting down, queued paths
-		// still in fileChan are drained without running scanInternal.
-		var wg sync.WaitGroup
-		for i := 0; i < workerCount; i++ {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				for path := range fileChan {
-					if ctx.Err() != nil {
-						continue
-					}
-					// A file only converters read was handled above; scanning
-					// a new one could only fail.
-					if _, ok := converterOnly[fileExtension(path)]; ok && cache.GetKnownFile(path) == nil {
-						resultChan <- scanResult{Path: path}
-						continue
-					}
-					result, err := w.scanInternal(ctx, ScanOptions{
-						FilePath:      path,
-						LibraryID:     library.ID,
-						ScanUnchanged: scanForNewMetadata,
-						JobLog:        jobLog,
-					}, cache)
-
-					sr := scanResult{Path: path}
-					if err != nil {
-						sr.Err = err
-					} else if result != nil && result.Book != nil && !result.BookDeleted {
-						sr.BookID = result.Book.ID
-						sr.BookCreated = result.BookCreated
-					}
-					resultChan <- sr
-				}
-			}()
-		}
-
-		// Dispatch files; bail early on shutdown so queued workers can drain.
-	dispatchLoop:
-		for _, path := range filesToScan {
-			select {
-			case <-ctx.Done():
-				break dispatchLoop
-			case fileChan <- path:
-			}
-		}
-		close(fileChan)
-
-		// Collect results in background
-		go func() {
-			wg.Wait()
-			close(resultChan)
-		}()
-
-		// Process results
-		for result := range resultChan {
-			progress.fileScanned(result.BookCreated)
-			if result.Err != nil {
-				jobLog.Warn("failed to scan file", logger.Data{"path": result.Path, "error": result.Err.Error()})
-				continue
-			}
-			if result.BookID != 0 {
-				booksToOrganize[result.BookID] = struct{}{}
-			}
-		}
-		progress.flush()
-
-		jobLog.Info("parallel scan complete", logger.Data{
-			"persons_cached":    cache.PersonCount(),
-			"genres_cached":     cache.GenreCount(),
-			"tags_cached":       cache.TagCount(),
-			"series_cached":     cache.SeriesCount(),
-			"publishers_cached": cache.PublisherCount(),
-		})
-
-		// If we were cancelled mid-scan, return now rather than running orphan
-		// cleanup/organize/hash-gen queuing on a partial result set.
-		if err := ctx.Err(); err != nil {
 			return err
 		}
-
-		// Books whose files were reconciled as moves should also be organized
-		// so organize_file_structure can rename their folders back into the
-		// structured layout. Only merge these when the library actually has
-		// organize enabled — otherwise it's wasted work since the organize
-		// step below is gated on the same setting.
-		if library.OrganizeFileStructure {
-			for bookID := range cache.MovedBookIDs() {
-				booksToOrganize[bookID] = struct{}{}
+		if deleted {
+			jobLog.Info("stopped scanning library: it was deleted", logger.Data{"library_id": library.ID})
+			// A shutdown that came after the delete still reads as one, so
+			// a scan of every library isn't left completed without its
+			// cleanup and rebuild.
+			if err := ctx.Err(); err != nil {
+				return err
 			}
-		}
-
-		// Cleanup orphaned files (in DB but not on disk) using batch operations.
-		// Uses the pre-loaded files from before the scan to avoid a second DB query.
-		// The cache is passed so that files already reconciled as moves are skipped.
-		scannedPaths := make(map[string]struct{}, len(filesToScan))
-		for _, path := range filesToScan {
-			scannedPaths[path] = struct{}{}
-		}
-		if existingFiles != nil {
-			w.cleanupOrphanedFiles(ctx, existingFiles, scannedPaths, library, jobLog, cache)
-		}
-		w.cleanupConversionRecords(ctx, library, scannedPaths, jobConversionLog(jobLog))
-
-		// Organize files after all scanning is complete
-		if library.OrganizeFileStructure && len(booksToOrganize) > 0 {
-			jobLog.Info("organizing books after scan", logger.Data{"count": len(booksToOrganize)})
-			for bookID := range booksToOrganize {
-				book, err := w.bookService.RetrieveBook(ctx, books.RetrieveBookOptions{ID: &bookID})
-				if err != nil {
-					jobLog.Warn("failed to retrieve book for organization", logger.Data{
-						"book_id": bookID,
-						"error":   err.Error(),
-					})
-					continue
-				}
-
-				err = w.bookService.UpdateBook(ctx, book, books.UpdateBookOptions{OrganizeFiles: true})
-				if err != nil {
-					jobLog.Warn("failed to organize book", logger.Data{
-						"book_id": bookID,
-						"error":   err.Error(),
-					})
-				}
+			if job != nil && job.LibraryID != nil {
+				// Nothing is left to scan, and the delete removed what
+				// this scan wrote, so nothing needs cleaning up or indexing.
+				rebuilt = true
+				return nil
 			}
-		}
-
-		progress.finish()
-
-		// Queue async sha256 hash generation for files that still lack a fingerprint.
-		// Handles both initial backfill and newly-discovered files from this scan.
-		if err := EnsureHashGenerationJob(ctx, w.jobService, library.ID); err != nil {
-			jobLog.Warn("failed to ensure hash generation job", logger.Data{"error": err.Error()})
 		}
 	}
 
@@ -746,6 +478,11 @@ libraries:
 	// Rebuild FTS indexes after scan completes
 	rebuilt = true
 	w.rebuildSearchIndexes(ctx, jobLog)
+	// A shutdown that stopped the rebuild leaves the scan unfinished, so the
+	// job isn't marked completed and the next start rebuilds instead.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 
 	if len(skipped) > 0 {
 		return errors.Errorf("skipped %d of %d libraries: %s", len(skipped), len(allLibraries), strings.Join(skipped, "; "))
@@ -753,6 +490,355 @@ libraries:
 
 	jobLog.Info("finished scan job", nil)
 	return nil
+}
+
+// libraryScanRun is what scanLibrary needs from the scan job it runs in.
+type libraryScanRun struct {
+	jobID              int
+	scanForNewMetadata bool
+	jobLog             *joblogs.JobLogger
+	// skip records a library skipped whole because a path can't be read.
+	skip func(library *models.Library, libraryPath string, err error)
+}
+
+// scanLibraryUnlessDeleted scans library, and reports true, with no error,
+// when the library was deleted before the scan reached it or while it was
+// scanned. Deleting it stops the scan (see StopLibraryJobs).
+func (w *Worker) scanLibraryUnlessDeleted(ctx context.Context, library *models.Library, run libraryScanRun) (bool, error) {
+	libraryCtx, release, exists, err := w.startLibraryJob(ctx, library.ID)
+	if err != nil {
+		return false, err
+	}
+	if !exists {
+		return true, nil
+	}
+	defer release()
+	err = w.scanLibrary(libraryCtx, library, run)
+	if libraryDeleted(libraryCtx) {
+		return true, nil
+	}
+	return false, err
+}
+
+// scanLibrary scans one library for a scan job. It returns an error only
+// when ctx is canceled; a library path that can't be read skips the library
+// through run.skip.
+func (w *Worker) scanLibrary(ctx context.Context, library *models.Library, run libraryScanRun) error {
+	jobLog := run.jobLog
+	jobLog.Info("processing library", logger.Data{"library_id": library.ID})
+	filesToScan := make([]string, 0)
+	progress := newScanProgressReporter(w.broker, run.jobID, library.ID, run.scanForNewMetadata)
+	addFile := func(path string) {
+		filesToScan = append(filesToScan, path)
+		progress.fileFound()
+	}
+
+	// Pre-load all known files (main + supplement) for fast lookup during
+	// discovery and scan. The cache must include supplements so the scan
+	// walk can detect a supplement sharing a scannable extension (e.g. a
+	// .pdf companion next to a .epub) and skip it instead of trying to
+	// recreate it as a main file and hitting UNIQUE(filepath, library_id).
+	cache := NewScanCache()
+	cache.SetAliasLister(NewAliasServiceAdapter(w.aliasService))
+	allFiles, err := w.bookService.ListAllFilesForLibrary(ctx, library.ID)
+	if err != nil {
+		jobLog.Warn("failed to pre-load files", logger.Data{"error": err.Error()})
+	} else {
+		cache.LoadKnownFiles(allFiles)
+		jobLog.Info("pre-loaded known files", logger.Data{"count": len(allFiles)})
+	}
+	// Move reconciliation and main-file orphan cleanup only consider main
+	// files. Orphan cleanup loads supplements itself (see
+	// cleanupOrphanedFiles).
+	var existingFiles []*models.File
+	for _, f := range allFiles {
+		if f.FileRole == models.FileRoleMain {
+			existingFiles = append(existingFiles, f)
+		}
+	}
+
+	// Go through all the library paths to find all the .cbz files.
+	for _, libraryPath := range library.LibraryPaths {
+		jobLog.Info("processing library path", logger.Data{"library_path_id": libraryPath.ID, "library_path": libraryPath.Filepath})
+		err := fileutils.WalkDirFollowingRoot(libraryPath.Filepath, func(path string, info fs.DirEntry, err error) error {
+			// Stop walking the tree if the worker is shutting down. Returning
+			// the cancellation error aborts the outer WalkDir call so we bail
+			// out of the library rather than enumerating thousands more paths.
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return ctxErr
+			}
+			if err != nil {
+				return errors.WithStack(err)
+			}
+			if info.IsDir() {
+				// We don't do anything explicitly to directories.
+				return nil
+			}
+			// TODO: support having cover.jpg and cover_audiobook.jpg
+			ext := strings.ToLower(filepath.Ext(path))
+			if _, ok := extensionsToScan[ext]; !ok {
+				// Check plugin-registered extensions (file parsers and converter source types)
+				if w.pluginManager != nil {
+					extNoDot := strings.TrimPrefix(ext, ".")
+					pluginExts := w.pluginManager.RegisteredFileExtensions()
+					converterExts := w.pluginManager.RegisteredConverterExtensions()
+					if _, isParser := pluginExts[extNoDot]; isParser {
+						addFile(path)
+						return nil
+					}
+					if _, isConverter := converterExts[extNoDot]; isConverter {
+						addFile(path)
+						return nil
+					}
+				}
+				// Not a built-in or plugin-registered extension, skip.
+				return nil
+			}
+			// Skip MIME detection for files we already know about: they were
+			// validated when first imported, so re-checking is redundant I/O.
+			if cache.GetKnownFile(path) != nil {
+				addFile(path)
+				return nil
+			}
+
+			mimeType, expected, err := checkExpectedMimeType(path)
+			if err != nil {
+				// We can't detect the mime type, so we just skip it.
+				jobLog.Warn("can't detect the mime type of a file with a valid extension", logger.Data{"path": path, "err": err.Error()})
+				return nil
+			}
+			if !expected {
+				jobLog.Warn("mime type is not expected for extension", logger.Data{"path": path, "mimetype": mimeType})
+				return nil
+			}
+
+			// This is a file that we care about, so store it in the slice. We do this so that we can know the total
+			// number of files that we need to scan before we start doing any real work so that we can accurately
+			// update the progress of the job.
+			addFile(path)
+
+			return nil
+		})
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
+		if err != nil {
+			run.skip(library, libraryPath.Filepath, err)
+			progress.finish()
+			return nil
+		}
+	}
+
+	// Defer supplement-named PDFs so non-supplement files in the same
+	// directory get processed first by the parallel worker pool. This
+	// makes the supplement classification ordering-independent in the
+	// common case where a sibling main file exists, even though the
+	// on-disk sibling check in scanFileCreateNew is the actual
+	// correctness mechanism.
+	filesToScan = partitionSupplementPDFsLast(filesToScan, w.config.PDFSupplementFilenames)
+
+	// Run input converters on discovered files
+	if w.pluginManager != nil {
+		convertedFiles := w.runInputConverters(ctx, library.ID, filesToScan, jobConversionLog(jobLog), w.ignoreMonitorPath)
+		filesToScan = append(filesToScan, convertedFiles...)
+		progress.setFilesFound(len(filesToScan))
+	}
+
+	// --- Move reconciliation ---
+	// Detect files that were moved/renamed while the server was offline by
+	// matching candidate-orphan DB rows (known path missing from disk) against
+	// unknown-new on-disk paths (disk path missing from the cache) using
+	// size+sha256 comparison. Must run BEFORE the parallel worker pool so that
+	// the cache is up to date. Moved orphans are registered at their new paths
+	// and won't be double-processed.
+	//
+	// Prime the library root paths on the cache so syncBookFilepathAfterMove
+	// (invoked per reconciled move) can enforce its "no library-root Book.Filepath"
+	// guard without a per-call DB lookup.
+	if len(library.LibraryPaths) > 0 {
+		roots := make([]string, 0, len(library.LibraryPaths))
+		for _, lp := range library.LibraryPaths {
+			roots = append(roots, lp.Filepath)
+		}
+		cache.SetLibraryRootPaths(roots)
+	}
+	if err := w.reconcileMoves(ctx, existingFiles, filesToScan, cache, jobLog); err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
+		jobLog.Warn("move reconciliation encountered an error", logger.Data{"error": err.Error()})
+		// Non-fatal: proceed with the scan; moved files fall through to orphan cleanup.
+	}
+
+	// Track books that need organization after scan completes.
+	// Organization is deferred to avoid breaking file paths during scan.
+	booksToOrganize := make(map[int]struct{})
+
+	// Parallel file processing with worker pool
+	workerCount := scanWorkerCount()
+	jobLog.Info("starting parallel scan", logger.Data{
+		"worker_count":  workerCount,
+		"files_to_scan": len(filesToScan),
+	})
+
+	fileChan := make(chan string, len(filesToScan))
+	resultChan := make(chan scanResult, len(filesToScan))
+	converterOnly := w.converterOnlyExtensions()
+
+	// Start workers. Each worker checks ctx.Err() at the top of its
+	// loop so that once the worker is shutting down, queued paths
+	// still in fileChan are drained without running scanInternal.
+	var wg sync.WaitGroup
+	for i := 0; i < workerCount; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for path := range fileChan {
+				if ctx.Err() != nil {
+					continue
+				}
+				if w.beforeScanFile != nil {
+					w.beforeScanFile(path)
+				}
+				// A file only converters read was handled above; scanning
+				// a new one could only fail.
+				if _, ok := converterOnly[fileExtension(path)]; ok && cache.GetKnownFile(path) == nil {
+					resultChan <- scanResult{Path: path}
+					continue
+				}
+				result, err := w.scanInternal(ctx, ScanOptions{
+					FilePath:      path,
+					LibraryID:     library.ID,
+					ScanUnchanged: run.scanForNewMetadata,
+					JobLog:        jobLog,
+				}, cache)
+
+				sr := scanResult{Path: path}
+				if err != nil {
+					sr.Err = err
+				} else if result != nil && result.Book != nil && !result.BookDeleted {
+					sr.BookID = result.Book.ID
+					sr.BookCreated = result.BookCreated
+				}
+				resultChan <- sr
+			}
+		}()
+	}
+
+	// Dispatch files; bail early on shutdown so queued workers can drain.
+dispatchLoop:
+	for _, path := range filesToScan {
+		select {
+		case <-ctx.Done():
+			break dispatchLoop
+		case fileChan <- path:
+		}
+	}
+	close(fileChan)
+
+	// Collect results in background
+	go func() {
+		wg.Wait()
+		close(resultChan)
+	}()
+
+	// Process results
+	for result := range resultChan {
+		progress.fileScanned(result.BookCreated)
+		if result.Err != nil {
+			// A file in progress when the library is deleted fails with
+			// it, which isn't a problem with the file (see scanWarn).
+			if !libraryDeleted(ctx) {
+				jobLog.Warn("failed to scan file", logger.Data{"path": result.Path, "error": result.Err.Error()})
+			}
+			continue
+		}
+		if result.BookID != 0 {
+			booksToOrganize[result.BookID] = struct{}{}
+		}
+	}
+	progress.flush()
+
+	jobLog.Info("parallel scan complete", logger.Data{
+		"persons_cached":    cache.PersonCount(),
+		"genres_cached":     cache.GenreCount(),
+		"tags_cached":       cache.TagCount(),
+		"series_cached":     cache.SeriesCount(),
+		"publishers_cached": cache.PublisherCount(),
+	})
+
+	// If we were cancelled mid-scan, return now rather than running orphan
+	// cleanup/organize/hash-gen queuing on a partial result set.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	// Books whose files were reconciled as moves should also be organized
+	// so organize_file_structure can rename their folders back into the
+	// structured layout. Only merge these when the library actually has
+	// organize enabled, since otherwise it's wasted work: the organize
+	// step below is gated on the same setting.
+	if library.OrganizeFileStructure {
+		for bookID := range cache.MovedBookIDs() {
+			booksToOrganize[bookID] = struct{}{}
+		}
+	}
+
+	// Cleanup orphaned files (in DB but not on disk) using batch operations.
+	// Uses the pre-loaded files from before the scan to avoid a second DB query.
+	// The cache is passed so that files already reconciled as moves are skipped.
+	scannedPaths := make(map[string]struct{}, len(filesToScan))
+	for _, path := range filesToScan {
+		scannedPaths[path] = struct{}{}
+	}
+	if existingFiles != nil {
+		w.cleanupOrphanedFiles(ctx, existingFiles, scannedPaths, library, jobLog, cache)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	w.cleanupConversionRecords(ctx, library, scannedPaths, jobConversionLog(jobLog))
+
+	// Organize files after all scanning is complete
+	if library.OrganizeFileStructure && len(booksToOrganize) > 0 {
+		jobLog.Info("organizing books after scan", logger.Data{"count": len(booksToOrganize)})
+		for bookID := range booksToOrganize {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			book, err := w.bookService.RetrieveBook(ctx, books.RetrieveBookOptions{ID: &bookID})
+			if err != nil {
+				jobLog.Warn("failed to retrieve book for organization", logger.Data{
+					"book_id": bookID,
+					"error":   err.Error(),
+				})
+				continue
+			}
+
+			err = w.bookService.UpdateBook(ctx, book, books.UpdateBookOptions{OrganizeFiles: true})
+			if err != nil {
+				jobLog.Warn("failed to organize book", logger.Data{
+					"book_id": bookID,
+					"error":   err.Error(),
+				})
+			}
+		}
+	}
+
+	progress.finish()
+
+	// Queue async sha256 hash generation for files that still lack a fingerprint.
+	// Handles both initial backfill and newly-discovered files from this scan.
+	if err := EnsureHashGenerationJob(ctx, w.jobService, library.ID); err != nil {
+		jobLog.Warn("failed to ensure hash generation job", logger.Data{"error": err.Error()})
+	}
+
+	return nil
+}
+
+// scanWorkerCount is how many files a scan processes at once.
+func scanWorkerCount() int {
+	return max(runtime.NumCPU(), 4)
 }
 
 // searchRebuildPendingKey marks a context as belonging to a full scan.

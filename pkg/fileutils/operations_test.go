@@ -1,6 +1,7 @@
 package fileutils
 
 import (
+	"context"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -1073,4 +1074,35 @@ func TestWalkDirFollowingRoot_SymlinkedRoot(t *testing.T) {
 		return nil
 	}))
 	assert.Equal(t, []string{link, filepath.Join(link, "sub"), filepath.Join(link, "sub", "book.epub")}, seen)
+}
+
+// A cleanup whose context is done removes nothing, so a scan stopped because
+// its library was deleted leaves the library's files on disk alone.
+func TestCleanupEmptyParentDirectoriesContext_StopsOnceTheContextIsDone(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	bookDir := filepath.Join(root, "Author", "Book")
+	require.NoError(t, os.MkdirAll(bookDir, 0o755))
+	cover := filepath.Join(bookDir, "book.cover.jpg")
+	require.NoError(t, os.WriteFile(cover, []byte("cover"), 0o600))
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	err := CleanupEmptyParentDirectoriesContext(ctx, bookDir, root, "*.jpg")
+
+	require.ErrorIs(t, err, context.Canceled)
+	assert.FileExists(t, cover)
+	assert.DirExists(t, bookDir)
+}
+
+func TestCleanupEmptyParentDirectoriesContext_CleansUpWhileTheContextIsLive(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	bookDir := filepath.Join(root, "Author", "Book")
+	require.NoError(t, os.MkdirAll(bookDir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(bookDir, "book.cover.jpg"), []byte("cover"), 0o600))
+
+	require.NoError(t, CleanupEmptyParentDirectoriesContext(t.Context(), bookDir, root, "*.jpg"))
+
+	assert.NoDirExists(t, filepath.Join(root, "Author"))
 }

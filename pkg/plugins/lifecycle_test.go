@@ -28,6 +28,8 @@ type lifecycleSpec struct {
 	identifierTypes bool
 	brokenScript    bool
 	extraFiles      map[string]string
+	// configSchema, when set, is the manifest's configSchema.
+	configSchema map[string]any
 }
 
 // files returns the plugin package contents for the spec.
@@ -45,9 +47,13 @@ func (s lifecycleSpec) files() map[string]string {
 	if s.identifierTypes {
 		caps["identifierTypes"] = []map[string]string{{"id": "shelfmark", "name": "Shelfmark"}}
 	}
-	manifest, _ := json.Marshal(map[string]any{
+	m := map[string]any{
 		"manifestVersion": 1, "id": s.id, "name": "Plugin " + s.id, "version": s.version, "capabilities": caps,
-	})
+	}
+	if s.configSchema != nil {
+		m["configSchema"] = s.configSchema
+	}
+	manifest, _ := json.Marshal(m)
 	mainJS := "var plugin=(function(){return{" + strings.Join(hooks, ",") + "};})();"
 	if s.brokenScript {
 		mainJS = "var plugin = (;"

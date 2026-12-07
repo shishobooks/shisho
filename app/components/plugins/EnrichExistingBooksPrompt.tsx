@@ -20,8 +20,9 @@ interface EnrichExistingBooksPromptProps {
  * After a metadata enricher is installed, offers the library-wide Scan for
  * new metadata, since a normal scan skips Books whose files haven't changed
  * and the enricher would never reach them. It shows only when Books exist.
- * Parents mount it only for a role that can start a scan (Jobs Read and Jobs
- * Write, as the resync button needs).
+ * Parents mount it only for a user who can start the scan: Jobs Read and Jobs
+ * Write, as the resync button needs, and access to every library, since the
+ * scan covers all of them.
  */
 export const EnrichExistingBooksPrompt = ({
   pluginName,

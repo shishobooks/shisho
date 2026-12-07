@@ -892,7 +892,7 @@ func (m *Monitor) tryDetectMove(ctx context.Context, path string, libraryID int)
 	}
 
 	// Compute sha256 of the new file.
-	hash, err := fingerprint.ComputeSHA256(path)
+	hash, err := fingerprint.ComputeSHA256(ctx, path)
 	if err != nil {
 		return nil, errors.Wrap(err, "compute sha256 for move detection")
 	}

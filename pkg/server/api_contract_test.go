@@ -639,6 +639,12 @@ func TestAPIContract_StatusCodes(t *testing.T) {
 			status: http.StatusUnprocessableEntity, code: "validation_error",
 		},
 		{
+			name:   "scan of a library that does not exist",
+			method: http.MethodPost, path: "/api/jobs",
+			body:   `{"type":"scan","library_id":999999,"data":{}}`,
+			status: http.StatusNotFound, code: "not_found", message: "Library not found.",
+		},
+		{
 			name:   "tags list with a sort field it does not offer",
 			method: http.MethodGet, path: "/api/tags?sort=title:asc",
 			status: http.StatusUnprocessableEntity, code: "validation_error", message: `Unknown sort field "title".`,
@@ -889,6 +895,24 @@ func TestAPIContract_StatusCodes(t *testing.T) {
 			status: http.StatusUnprocessableEntity, code: "validation_error", message: `Unknown hook type "outputGenerator".`,
 		},
 		{
+			name:   "library plugin order for a library that does not exist",
+			method: http.MethodPut, path: "/api/libraries/999999/plugins/order/metadataEnricher",
+			body:   `{"plugins":[{"scope":"contract","id":"installed"}]}`,
+			status: http.StatusNotFound, code: "not_found", message: "Library not found.",
+		},
+		{
+			name:   "plugin order naming a plugin that isn't installed",
+			method: http.MethodPut, path: "/api/plugins/order/metadataEnricher",
+			body:   `{"order":[{"scope":"contract","id":"gone"}]}`,
+			status: http.StatusNotFound, code: "not_found", message: "Plugin not found.",
+		},
+		{
+			name:   "library plugin order naming a plugin that isn't installed",
+			method: http.MethodPut, path: fmt.Sprintf("/api/libraries/%d/plugins/order/metadataEnricher", f.lib.ID),
+			body:   `{"plugins":[{"scope":"contract","id":"gone"}]}`,
+			status: http.StatusNotFound, code: "not_found", message: "Plugin not found.",
+		},
+		{
 			name:   "users list with a limit above the bound",
 			method: http.MethodGet, path: "/api/users?limit=1000",
 			status: http.StatusUnprocessableEntity, code: "validation_error",
@@ -982,11 +1006,11 @@ func TestAPIContract_StatusCodes(t *testing.T) {
 	}
 }
 
-// A plugin reload whose files no longer load is a 422 plugin_load_failure
-// through the real route. The shared fixture mounts the plugin routes with
-// no manager, so this builds its own server with one.
-func TestAPIContract_PluginReloadLoadFailure(t *testing.T) {
-	t.Parallel()
+// newPluginContractFixture builds a server with a plugin manager, which the
+// shared fixture leaves out, and loads the plugin contract/id from the
+// manifest and script it writes, returning the plugin's directory.
+func newPluginContractFixture(t *testing.T, id, manifest, script string) (*resourceDeleteFixture, string) {
+	t.Helper()
 	db := testdb.New(t)
 	cfg := newPermissionTestConfig(t)
 	cfg.PluginDir = t.TempDir()
@@ -997,17 +1021,43 @@ func TestAPIContract_PluginReloadLoadFailure(t *testing.T) {
 	f := &resourceDeleteFixture{t: t, ctx: context.Background(), db: db, handler: srv.Handler, authSvc: auth.NewService(db, cfg.JWTSecret, cfg.SessionDuration())}
 	f.admin = insertPermissionTestUser(f.ctx, t, db, "admin", models.RoleAdmin, nil)
 
-	dir := filepath.Join(cfg.PluginDir, "contract", "rl")
+	dir := filepath.Join(cfg.PluginDir, "contract", id)
 	require.NoError(t, os.MkdirAll(dir, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "manifest.json"), []byte(`{"manifestVersion":1,"id":"rl","name":"Reload","version":"1.0.0","capabilities":{"fileParser":{"types":["rlx"]}}}`), 0o644))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "main.js"), []byte(`var plugin={fileParser:{parse:function(){return{}}}};`), 0o644))
-	f.insert(&models.Plugin{Scope: "contract", ID: "rl", Name: "Reload", Version: "1.0.0", Status: models.PluginStatusActive, InstalledAt: time.Now()})
-	require.NoError(t, pm.LoadPlugin(f.ctx, "contract", "rl"))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "manifest.json"), []byte(manifest), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "main.js"), []byte(script), 0o644))
+	f.insert(&models.Plugin{Scope: "contract", ID: id, Name: id, Version: "1.0.0", Status: models.PluginStatusActive, InstalledAt: time.Now()})
+	require.NoError(t, pm.LoadPlugin(f.ctx, "contract", id))
+	return f, dir
+}
+
+// A plugin reload whose files no longer load is a 422 plugin_load_failure
+// through the real route.
+func TestAPIContract_PluginReloadLoadFailure(t *testing.T) {
+	t.Parallel()
+	f, dir := newPluginContractFixture(t, "rl",
+		`{"manifestVersion":1,"id":"rl","name":"Reload","version":"1.0.0","capabilities":{"fileParser":{"types":["rlx"]}}}`,
+		`var plugin={fileParser:{parse:function(){return{}}}};`)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "main.js"), []byte(`var plugin = (;`), 0o644))
 
 	status, code, _ := f.requestError(t, http.MethodPost, "/api/plugins/installed/contract/rl/reload", "")
 	assert.Equal(t, http.StatusUnprocessableEntity, status)
 	assert.Equal(t, "plugin_load_failure", code)
+}
+
+// An enricher's field settings saved for a library that doesn't exist are
+// a 404 through the real route, like the library plugin order in
+// TestAPIContract_StatusCodes. The route needs a loaded enricher, which the
+// shared fixture there can't load.
+func TestAPIContract_LibraryFieldSettingsForMissingLibrary(t *testing.T) {
+	t.Parallel()
+	f, _ := newPluginContractFixture(t, "en",
+		`{"manifestVersion":1,"id":"en","name":"Enricher","version":"1.0.0","capabilities":{"metadataEnricher":{"fileTypes":["epub"],"fields":["title"]}}}`,
+		`var plugin={metadataEnricher:{search:function(){return{results:[]}}}};`)
+
+	status, code, message := f.requestError(t, http.MethodPut, "/api/libraries/999999/plugins/contract/en/fields", `{"fields":{"title":false}}`)
+	assert.Equal(t, http.StatusNotFound, status)
+	assert.Equal(t, "not_found", code)
+	assert.Equal(t, "Library not found.", message)
 }
 
 // The unpaginated chapters and caches lists are bare arrays, and a library

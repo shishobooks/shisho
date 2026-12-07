@@ -80,6 +80,9 @@ func (h *handler) setOrder(c echo.Context) error {
 	}
 
 	if err := h.service.SetOrder(ctx, hookType, orderEntries); err != nil {
+		if errors.Is(err, ErrPluginNotFound) {
+			return errcodes.NotFound("Plugin")
+		}
 		return errors.WithStack(err)
 	}
 
@@ -181,6 +184,12 @@ func (h *handler) setLibraryOrder(c echo.Context) error {
 	}
 
 	if err := h.service.SetLibraryOrder(ctx, libraryID, hookType, entries); err != nil {
+		if errors.Is(err, ErrLibraryNotFound) {
+			return errcodes.NotFound("Library")
+		}
+		if errors.Is(err, ErrPluginNotFound) {
+			return errcodes.NotFound("Plugin")
+		}
 		return errors.WithStack(err)
 	}
 

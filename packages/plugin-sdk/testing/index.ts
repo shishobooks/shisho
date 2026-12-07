@@ -2,7 +2,6 @@ import type * as NodeCrypto from "node:crypto";
 import type { CipherGCMTypes, KeyObject } from "node:crypto";
 import type * as NodeZlib from "node:zlib";
 
-import { XMLParser } from "fast-xml-parser";
 import { parseHTML } from "linkedom";
 import { parse as parseYAML, stringify as stringifyYAML } from "yaml";
 
@@ -122,65 +121,453 @@ function createMockFetchResponse(mock: MockFetchResponse): FetchResponse {
 }
 
 // ---------------------------------------------------------------------------
-// XML implementation (pure JS, matches Go's namespace-aware tag matching)
+// XML implementation (pure JS, follows Go's encoding/xml as Shisho uses it)
 // ---------------------------------------------------------------------------
 
-function parseXML(content: string): XMLElement {
-  const parser = new XMLParser({
-    ignoreAttributes: false,
-    attributeNamePrefix: "",
-    preserveOrder: true,
-    textNodeName: "#text",
-    cdataPropName: "#cdata",
-    commentPropName: "#comment",
-  });
-  const parsed = parser.parse(content);
-  return convertXMLNode(parsed[0] ?? {});
+// Shisho parses XML with Go's encoding/xml (pkg/plugins/hostapi_xml.go). This
+// follows the same rules so a plugin sees the same tree, and the same errors,
+// in its tests as in Shisho: the declaration, doctype, comments, and
+// processing instructions are skipped; text keeps its whitespace and CDATA;
+// a namespaced attribute is keyed by its namespace URI; and the last
+// top-level element is the root.
+
+const XML_NAMESPACE = "http://www.w3.org/XML/1998/namespace";
+
+const XML_ENTITIES: Record<string, string> = {
+  amp: "&",
+  apos: "'",
+  gt: ">",
+  lt: "<",
+  quot: '"',
+};
+
+interface OpenXMLElement {
+  element: XMLElement;
+  prefix: string;
+  local: string;
+  namespaces: Record<string, string>;
 }
 
-function convertXMLNode(
-  node: Record<string, unknown>,
-  inheritedNamespaces?: Record<string, string>,
-): XMLElement {
-  // Inherit parent namespace map and add any new declarations from this element
-  const namespaces = { ...(inheritedNamespaces ?? {}) };
+function splitXMLName(name: string): { prefix: string; local: string } {
+  const i = name.indexOf(":");
+  if (i < 1 || i > name.length - 2) return { prefix: "", local: name };
+  return { prefix: name.slice(0, i), local: name.slice(i + 1) };
+}
 
-  const attrs: Record<string, unknown> =
-    (node[":@"] as Record<string, unknown>) ?? {};
-  const attributes: Record<string, string> = {};
-  for (const [k, v] of Object.entries(attrs)) {
-    if (k.startsWith("xmlns:")) {
-      namespaces[k.slice(6)] = String(v);
-    } else if (k === "xmlns") {
-      namespaces[""] = String(v);
-    }
-    attributes[k] = String(v);
+function isXMLNameChar(c: string): boolean {
+  return /[A-Za-z0-9_:.-]/.test(c) || c.charCodeAt(0) >= 0x80;
+}
+
+// A valid XML name, by the same tables Shisho's parser (Go's encoding/xml)
+// uses: XML_NAME_FIRST for the first character, either table after it.
+// They follow XML 1.0's Appendix B, not today's Unicode letter classes.
+function isXMLName(name: string): boolean {
+  const codes = Array.from(name, (c) => c.codePointAt(0) ?? 0);
+  if (codes.length === 0 || !inXMLNameTable(XML_NAME_FIRST, codes[0])) {
+    return false;
   }
+  return codes
+    .slice(1)
+    .every(
+      (code) =>
+        inXMLNameTable(XML_NAME_FIRST, code) ||
+        inXMLNameTable(XML_NAME_SECOND, code),
+    );
+}
 
-  const keys = Object.keys(node).filter(
-    (k) => k !== ":@" && k !== "#text" && k !== "#cdata" && k !== "#comment",
+function inXMLNameTable(
+  table: readonly (readonly [number, number, number])[],
+  code: number,
+): boolean {
+  return table.some(
+    ([lo, hi, stride]) =>
+      code >= lo && code <= hi && (code - lo) % stride === 0,
   );
-  const tagWithNs = keys[0] ?? "";
-  const colonIdx = tagWithNs.indexOf(":");
-  const tag = colonIdx >= 0 ? tagWithNs.slice(colonIdx + 1) : tagWithNs;
-  const nsPrefix = colonIdx >= 0 ? tagWithNs.slice(0, colonIdx) : "";
-  const namespace = namespaces[nsPrefix] ?? "";
+}
 
-  const childNodes = (node[tagWithNs] as unknown[]) ?? [];
-  let text = "";
-  const children: XMLElement[] = [];
-  for (const child of childNodes) {
-    if (typeof child === "object" && child !== null) {
-      const c = child as Record<string, unknown>;
-      if ("#text" in c) {
-        text += String(c["#text"]);
-      } else {
-        children.push(convertXMLNode(c, namespaces));
+function isXMLChar(code: number): boolean {
+  return (
+    code === 0x09 ||
+    code === 0x0a ||
+    code === 0x0d ||
+    (code >= 0x20 && code <= 0xd7ff) ||
+    (code >= 0xe000 && code <= 0xfffd) ||
+    (code >= 0x10000 && code <= 0x10ffff)
+  );
+}
+
+function parseXML(content: string): XMLElement {
+  const src = content;
+  let pos = 0;
+  let namespaces: Record<string, string> = {};
+  const open: OpenXMLElement[] = [];
+  let root: XMLElement | null = null;
+
+  const syntaxError = (message: string): Error => {
+    const line = src.slice(0, pos).split("\n").length;
+    return new Error(
+      `XML parse error: XML syntax error on line ${line}: ${message}`,
+    );
+  };
+
+  const readName = (): string => {
+    const start = pos;
+    while (pos < src.length && isXMLNameChar(src[pos])) pos++;
+    return src.slice(start, pos);
+  };
+
+  const skipSpace = () => {
+    while (pos < src.length && /[ \t\r\n]/.test(src[pos])) pos++;
+  };
+
+  // Reads a name as encoding/xml's nsname does: "" when there is none or it
+  // has more than one colon, which the caller reports in its own words.
+  const readQualifiedName = (): string => {
+    const name = readName();
+    if (name === "") return "";
+    if (!isXMLName(name)) throw syntaxError(`invalid XML name: ${name}`);
+    return name.split(":").length > 2 ? "" : name;
+  };
+
+  const expectMore = () => {
+    if (pos >= src.length) throw syntaxError("unexpected EOF");
+  };
+
+  // Rejects characters XML doesn't allow, after entities are decoded.
+  const checkChars = (text: string) => {
+    for (const ch of text) {
+      const code = ch.codePointAt(0) ?? 0;
+      if (!isXMLChar(code)) {
+        const hex = code.toString(16).toUpperCase().padStart(4, "0");
+        throw syntaxError(`illegal character code U+${hex}`);
       }
     }
+  };
+
+  // Reads one entity or character reference at "&".
+  const readEntity = (): string => {
+    pos++; // "&"
+    let entity = "&";
+    expectMore();
+    let value: string | undefined;
+    if (src[pos] === "#") {
+      entity += "#";
+      pos++;
+      expectMore();
+      let base = 10;
+      if (src[pos] === "x") {
+        base = 16;
+        entity += "x";
+        pos++;
+        expectMore();
+      }
+      const digit = base === 16 ? /[0-9a-fA-F]/ : /[0-9]/;
+      let digits = "";
+      while (digit.test(src[pos] ?? "")) {
+        digits += src[pos];
+        pos++;
+        expectMore();
+      }
+      entity += digits;
+      if (src[pos] === ";") {
+        pos++;
+        entity += ";";
+        const point = digits === "" ? NaN : parseInt(digits, base);
+        if (point <= 0x10ffff) {
+          // Go turns a surrogate into U+FFFD.
+          value =
+            point >= 0xd800 && point <= 0xdfff
+              ? "\uFFFD"
+              : String.fromCodePoint(point);
+        }
+      }
+    } else {
+      const name = readName();
+      expectMore();
+      entity += name;
+      if (src[pos] === ";") {
+        pos++;
+        entity += ";";
+        if (
+          isXMLName(name) &&
+          Object.prototype.hasOwnProperty.call(XML_ENTITIES, name)
+        ) {
+          value = XML_ENTITIES[name];
+        }
+      }
+    }
+    if (value !== undefined) return value;
+    if (!entity.endsWith(";")) entity += " (no semicolon)";
+    throw syntaxError(`invalid character entity ${entity}`);
+  };
+
+  // Reads character data up to "<", or an attribute value up to and past
+  // its closing quote, turning line endings into "\n" and decoding entities
+  // as encoding/xml does in strict mode.
+  const readText = (quote: string): string => {
+    let out = "";
+    for (;;) {
+      if (pos >= src.length) {
+        if (quote) throw syntaxError("unexpected EOF");
+        break;
+      }
+      const c = src[pos];
+      if (quote && c === quote) {
+        pos++;
+        break;
+      }
+      if (c === "<") {
+        if (!quote) break;
+        pos++;
+        throw syntaxError("unescaped < inside quoted string");
+      }
+      if (!quote && src.startsWith("]]>", pos)) {
+        pos += 3;
+        throw syntaxError("unescaped ]]> not in CDATA section");
+      }
+      if (c === "&") {
+        out += readEntity();
+        continue;
+      }
+      pos++;
+      if (c === "\r") {
+        out += "\n";
+        if (src[pos] === "\n") pos++;
+        continue;
+      }
+      out += c;
+    }
+    checkChars(out);
+    return out;
+  };
+
+  const appendText = (text: string) => {
+    if (open.length > 0) open[open.length - 1].element.text += text;
+  };
+
+  const resolve = (
+    prefix: string,
+    local: string,
+    isElement: boolean,
+  ): string => {
+    if (prefix === "xmlns") return prefix;
+    if (prefix === "" && !isElement) return "";
+    if (prefix === "xml") return XML_NAMESPACE;
+    if (prefix === "" && local === "xmlns") return "";
+    if (Object.prototype.hasOwnProperty.call(namespaces, prefix)) {
+      return namespaces[prefix];
+    }
+    return prefix;
+  };
+
+  const readStartTag = () => {
+    pos++; // "<"
+    const rawName = readQualifiedName();
+    if (rawName === "") throw syntaxError("expected element name after <");
+    const rawAttributes: [string, string][] = [];
+    let selfClosing = false;
+    for (;;) {
+      skipSpace();
+      if (pos >= src.length) throw syntaxError("unexpected EOF");
+      if (src[pos] === "/") {
+        pos++;
+        if (src[pos] !== ">") {
+          pos++;
+          throw syntaxError("expected /> in element");
+        }
+        pos++;
+        selfClosing = true;
+        break;
+      }
+      if (src[pos] === ">") {
+        pos++;
+        break;
+      }
+      const attrName = readQualifiedName();
+      if (attrName === "") {
+        throw syntaxError("expected attribute name in element");
+      }
+      skipSpace();
+      if (src[pos] !== "=") {
+        pos++;
+        throw syntaxError("attribute name without = in element");
+      }
+      pos++;
+      skipSpace();
+      expectMore();
+      const quote = src[pos];
+      pos++;
+      if (quote !== '"' && quote !== "'") {
+        throw syntaxError("unquoted or missing attribute value in element");
+      }
+      rawAttributes.push([attrName, readText(quote)]);
+    }
+
+    const parentNamespaces = namespaces;
+    namespaces = { ...namespaces };
+    for (const [attrName, value] of rawAttributes) {
+      const { prefix, local } = splitXMLName(attrName);
+      if (prefix === "xmlns") namespaces[local] = value;
+      if (prefix === "" && local === "xmlns") namespaces[""] = value;
+    }
+
+    const { prefix, local } = splitXMLName(rawName);
+    const attributes: Record<string, string> = {};
+    for (const [attrName, value] of rawAttributes) {
+      const attr = splitXMLName(attrName);
+      const space = resolve(attr.prefix, attr.local, false);
+      attributes[space ? `${space}:${attr.local}` : attr.local] = value;
+    }
+    const element: XMLElement = {
+      tag: local,
+      namespace: resolve(prefix, local, true),
+      text: "",
+      attributes,
+      children: [],
+    };
+
+    if (open.length > 0) {
+      open[open.length - 1].element.children.push(element);
+    } else {
+      root = element;
+    }
+    if (selfClosing) {
+      namespaces = parentNamespaces;
+    } else {
+      open.push({ element, prefix, local, namespaces: parentNamespaces });
+    }
+  };
+
+  const readEndTag = () => {
+    pos += 2; // "</"
+    const rawName = readQualifiedName();
+    if (rawName === "") throw syntaxError("expected element name after </");
+    const { prefix, local } = splitXMLName(rawName);
+    skipSpace();
+    expectMore();
+    if (src[pos] !== ">") {
+      pos++;
+      throw syntaxError(`invalid characters between </${local} and >`);
+    }
+    pos++;
+    const top = open.pop();
+    if (!top) throw syntaxError(`unexpected end element </${rawName}>`);
+    if (top.local !== local) {
+      throw syntaxError(`element <${top.local}> closed by </${local}>`);
+    }
+    if (top.prefix !== prefix) {
+      throw syntaxError(
+        `element <${top.local}> in space ${top.prefix} closed by </${local}> in space ${prefix}`,
+      );
+    }
+    namespaces = top.namespaces;
+  };
+
+  const readProcessingInstruction = () => {
+    const end = src.indexOf("?>", pos + 2);
+    if (end < 0) {
+      pos = src.length;
+      throw syntaxError("unexpected EOF");
+    }
+    pos += 2;
+    const target = readName();
+    const body = src.slice(pos, end);
+    pos = end + 2;
+    if (target !== "xml") return;
+    const pseudo = (key: string) =>
+      new RegExp(`${key}\\s*=\\s*(['"])(.*?)\\1`).exec(body)?.[2] ?? "";
+    const version = pseudo("version");
+    if (version !== "" && version !== "1.0") {
+      throw new Error(
+        `XML parse error: xml: unsupported version "${version}"; only version 1.0 is supported`,
+      );
+    }
+    const encoding = pseudo("encoding");
+    if (encoding !== "" && encoding.toLowerCase() !== "utf-8") {
+      throw new Error(
+        `XML parse error: xml: encoding "${encoding}" declared but Decoder.CharsetReader is nil`,
+      );
+    }
+  };
+
+  const readComment = () => {
+    const end = src.indexOf("--", pos + 4);
+    if (end < 0) {
+      pos = src.length;
+      throw syntaxError("unexpected EOF");
+    }
+    if (src[end + 2] !== ">") {
+      pos = end + 3;
+      throw syntaxError('invalid sequence "--" not allowed in comments');
+    }
+    pos = end + 3;
+  };
+
+  const readCDATA = () => {
+    const start = pos + "<![CDATA[".length;
+    const end = src.indexOf("]]>", start);
+    if (end < 0) {
+      pos = src.length;
+      throw syntaxError("unexpected EOF in CDATA section");
+    }
+    pos = end + 3;
+    const text = src.slice(start, end).replace(/\r\n?/g, "\n");
+    checkChars(text);
+    appendText(text);
+  };
+
+  // A doctype or other "<!" directive, skipped with its quoted strings,
+  // nested brackets, and comments.
+  const readDirective = () => {
+    pos += 2;
+    let depth = 0;
+    let quote = "";
+    while (pos < src.length) {
+      const c = src[pos];
+      if (quote) {
+        if (c === quote) quote = "";
+      } else if (c === '"' || c === "'") {
+        quote = c;
+      } else if (src.startsWith("<!--", pos)) {
+        const end = src.indexOf("-->", pos + 4);
+        if (end < 0) break;
+        pos = end + 2;
+      } else if (c === "<") {
+        depth++;
+      } else if (c === ">") {
+        if (depth === 0) {
+          pos++;
+          return;
+        }
+        depth--;
+      }
+      pos++;
+    }
+    pos = src.length;
+    throw syntaxError("unexpected EOF");
+  };
+
+  while (pos < src.length) {
+    if (src[pos] !== "<") {
+      appendText(readText(""));
+    } else if (src.startsWith("<?", pos)) {
+      readProcessingInstruction();
+    } else if (src.startsWith("<!--", pos)) {
+      readComment();
+    } else if (src.startsWith("<![CDATA[", pos)) {
+      readCDATA();
+    } else if (src.startsWith("<!", pos)) {
+      readDirective();
+    } else if (src.startsWith("</", pos)) {
+      readEndTag();
+    } else {
+      readStartTag();
+    }
   }
 
-  return { tag, namespace, text, attributes, children };
+  if (open.length > 0) throw syntaxError("unexpected EOF");
+  if (!root) throw new Error("no root element found");
+  return root;
 }
 
 function xmlQuerySelector(
@@ -249,7 +636,13 @@ function matchesXMLSelector(
 function createXMLImpl(): ShishoXML {
   return {
     parse(content: string): XMLElement {
-      return parseXML(content);
+      try {
+        return parseXML(String(content));
+      } catch (err) {
+        throw new Error(
+          `shisho.xml.parse: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
     },
     querySelector(
       doc: XMLElement,
@@ -1403,7 +1796,7 @@ function createCompressImpl(): ShishoCompress {
  * Create a mock `shisho` host API object for testing plugins.
  *
  * Provides mock implementations of log, config, http, url, and fs.
- * Provides real implementations of xml, html, and yaml (backed by fast-xml-parser, linkedom, and the `yaml` package), and of encoding.
+ * Provides real implementations of xml, html, and yaml (the XML parser following Shisho's, linkedom, and the `yaml` package), and of encoding.
  * Provides real implementations of crypto and compress, backed by Node's
  * `node:crypto` and `node:zlib`, except crypto.decodePKCS12, which throws.
  * Stubs archive, ffmpeg, and shell, which throw when called.
@@ -1696,3 +2089,314 @@ export function createMockShisho(
     encoding: createEncodingImpl(),
   };
 }
+
+// Go's encoding/xml name tables (the first and second variables in
+// encoding/xml/xml.go), generated from them as [low, high, stride] ranges,
+// as unicode.Range16 holds them. A stride above 1 matches every stride-th
+// code point from low.
+const XML_NAME_FIRST: readonly (readonly [number, number, number])[] = [
+  [0x003a, 0x003a, 1],
+  [0x0041, 0x005a, 1],
+  [0x005f, 0x005f, 1],
+  [0x0061, 0x007a, 1],
+  [0x00c0, 0x00d6, 1],
+  [0x00d8, 0x00f6, 1],
+  [0x00f8, 0x00ff, 1],
+  [0x0100, 0x0131, 1],
+  [0x0134, 0x013e, 1],
+  [0x0141, 0x0148, 1],
+  [0x014a, 0x017e, 1],
+  [0x0180, 0x01c3, 1],
+  [0x01cd, 0x01f0, 1],
+  [0x01f4, 0x01f5, 1],
+  [0x01fa, 0x0217, 1],
+  [0x0250, 0x02a8, 1],
+  [0x02bb, 0x02c1, 1],
+  [0x0386, 0x0386, 1],
+  [0x0388, 0x038a, 1],
+  [0x038c, 0x038c, 1],
+  [0x038e, 0x03a1, 1],
+  [0x03a3, 0x03ce, 1],
+  [0x03d0, 0x03d6, 1],
+  [0x03da, 0x03e0, 2],
+  [0x03e2, 0x03f3, 1],
+  [0x0401, 0x040c, 1],
+  [0x040e, 0x044f, 1],
+  [0x0451, 0x045c, 1],
+  [0x045e, 0x0481, 1],
+  [0x0490, 0x04c4, 1],
+  [0x04c7, 0x04c8, 1],
+  [0x04cb, 0x04cc, 1],
+  [0x04d0, 0x04eb, 1],
+  [0x04ee, 0x04f5, 1],
+  [0x04f8, 0x04f9, 1],
+  [0x0531, 0x0556, 1],
+  [0x0559, 0x0559, 1],
+  [0x0561, 0x0586, 1],
+  [0x05d0, 0x05ea, 1],
+  [0x05f0, 0x05f2, 1],
+  [0x0621, 0x063a, 1],
+  [0x0641, 0x064a, 1],
+  [0x0671, 0x06b7, 1],
+  [0x06ba, 0x06be, 1],
+  [0x06c0, 0x06ce, 1],
+  [0x06d0, 0x06d3, 1],
+  [0x06d5, 0x06d5, 1],
+  [0x06e5, 0x06e6, 1],
+  [0x0905, 0x0939, 1],
+  [0x093d, 0x093d, 1],
+  [0x0958, 0x0961, 1],
+  [0x0985, 0x098c, 1],
+  [0x098f, 0x0990, 1],
+  [0x0993, 0x09a8, 1],
+  [0x09aa, 0x09b0, 1],
+  [0x09b2, 0x09b2, 1],
+  [0x09b6, 0x09b9, 1],
+  [0x09dc, 0x09dd, 1],
+  [0x09df, 0x09e1, 1],
+  [0x09f0, 0x09f1, 1],
+  [0x0a05, 0x0a0a, 1],
+  [0x0a0f, 0x0a10, 1],
+  [0x0a13, 0x0a28, 1],
+  [0x0a2a, 0x0a30, 1],
+  [0x0a32, 0x0a33, 1],
+  [0x0a35, 0x0a36, 1],
+  [0x0a38, 0x0a39, 1],
+  [0x0a59, 0x0a5c, 1],
+  [0x0a5e, 0x0a5e, 1],
+  [0x0a72, 0x0a74, 1],
+  [0x0a85, 0x0a8b, 1],
+  [0x0a8d, 0x0a8d, 1],
+  [0x0a8f, 0x0a91, 1],
+  [0x0a93, 0x0aa8, 1],
+  [0x0aaa, 0x0ab0, 1],
+  [0x0ab2, 0x0ab3, 1],
+  [0x0ab5, 0x0ab9, 1],
+  [0x0abd, 0x0ae0, 35],
+  [0x0b05, 0x0b0c, 1],
+  [0x0b0f, 0x0b10, 1],
+  [0x0b13, 0x0b28, 1],
+  [0x0b2a, 0x0b30, 1],
+  [0x0b32, 0x0b33, 1],
+  [0x0b36, 0x0b39, 1],
+  [0x0b3d, 0x0b3d, 1],
+  [0x0b5c, 0x0b5d, 1],
+  [0x0b5f, 0x0b61, 1],
+  [0x0b85, 0x0b8a, 1],
+  [0x0b8e, 0x0b90, 1],
+  [0x0b92, 0x0b95, 1],
+  [0x0b99, 0x0b9a, 1],
+  [0x0b9c, 0x0b9c, 1],
+  [0x0b9e, 0x0b9f, 1],
+  [0x0ba3, 0x0ba4, 1],
+  [0x0ba8, 0x0baa, 1],
+  [0x0bae, 0x0bb5, 1],
+  [0x0bb7, 0x0bb9, 1],
+  [0x0c05, 0x0c0c, 1],
+  [0x0c0e, 0x0c10, 1],
+  [0x0c12, 0x0c28, 1],
+  [0x0c2a, 0x0c33, 1],
+  [0x0c35, 0x0c39, 1],
+  [0x0c60, 0x0c61, 1],
+  [0x0c85, 0x0c8c, 1],
+  [0x0c8e, 0x0c90, 1],
+  [0x0c92, 0x0ca8, 1],
+  [0x0caa, 0x0cb3, 1],
+  [0x0cb5, 0x0cb9, 1],
+  [0x0cde, 0x0cde, 1],
+  [0x0ce0, 0x0ce1, 1],
+  [0x0d05, 0x0d0c, 1],
+  [0x0d0e, 0x0d10, 1],
+  [0x0d12, 0x0d28, 1],
+  [0x0d2a, 0x0d39, 1],
+  [0x0d60, 0x0d61, 1],
+  [0x0e01, 0x0e2e, 1],
+  [0x0e30, 0x0e30, 1],
+  [0x0e32, 0x0e33, 1],
+  [0x0e40, 0x0e45, 1],
+  [0x0e81, 0x0e82, 1],
+  [0x0e84, 0x0e84, 1],
+  [0x0e87, 0x0e88, 1],
+  [0x0e8a, 0x0e8d, 3],
+  [0x0e94, 0x0e97, 1],
+  [0x0e99, 0x0e9f, 1],
+  [0x0ea1, 0x0ea3, 1],
+  [0x0ea5, 0x0ea7, 2],
+  [0x0eaa, 0x0eab, 1],
+  [0x0ead, 0x0eae, 1],
+  [0x0eb0, 0x0eb0, 1],
+  [0x0eb2, 0x0eb3, 1],
+  [0x0ebd, 0x0ebd, 1],
+  [0x0ec0, 0x0ec4, 1],
+  [0x0f40, 0x0f47, 1],
+  [0x0f49, 0x0f69, 1],
+  [0x10a0, 0x10c5, 1],
+  [0x10d0, 0x10f6, 1],
+  [0x1100, 0x1100, 1],
+  [0x1102, 0x1103, 1],
+  [0x1105, 0x1107, 1],
+  [0x1109, 0x1109, 1],
+  [0x110b, 0x110c, 1],
+  [0x110e, 0x1112, 1],
+  [0x113c, 0x1140, 2],
+  [0x114c, 0x1150, 2],
+  [0x1154, 0x1155, 1],
+  [0x1159, 0x1159, 1],
+  [0x115f, 0x1161, 1],
+  [0x1163, 0x1169, 2],
+  [0x116d, 0x116e, 1],
+  [0x1172, 0x1173, 1],
+  [0x1175, 0x119e, 41],
+  [0x11a8, 0x11ab, 3],
+  [0x11ae, 0x11af, 1],
+  [0x11b7, 0x11b8, 1],
+  [0x11ba, 0x11ba, 1],
+  [0x11bc, 0x11c2, 1],
+  [0x11eb, 0x11f0, 5],
+  [0x11f9, 0x11f9, 1],
+  [0x1e00, 0x1e9b, 1],
+  [0x1ea0, 0x1ef9, 1],
+  [0x1f00, 0x1f15, 1],
+  [0x1f18, 0x1f1d, 1],
+  [0x1f20, 0x1f45, 1],
+  [0x1f48, 0x1f4d, 1],
+  [0x1f50, 0x1f57, 1],
+  [0x1f59, 0x1f5b, 2],
+  [0x1f5d, 0x1f5d, 1],
+  [0x1f5f, 0x1f7d, 1],
+  [0x1f80, 0x1fb4, 1],
+  [0x1fb6, 0x1fbc, 1],
+  [0x1fbe, 0x1fbe, 1],
+  [0x1fc2, 0x1fc4, 1],
+  [0x1fc6, 0x1fcc, 1],
+  [0x1fd0, 0x1fd3, 1],
+  [0x1fd6, 0x1fdb, 1],
+  [0x1fe0, 0x1fec, 1],
+  [0x1ff2, 0x1ff4, 1],
+  [0x1ff6, 0x1ffc, 1],
+  [0x2126, 0x2126, 1],
+  [0x212a, 0x212b, 1],
+  [0x212e, 0x212e, 1],
+  [0x2180, 0x2182, 1],
+  [0x3007, 0x3007, 1],
+  [0x3021, 0x3029, 1],
+  [0x3041, 0x3094, 1],
+  [0x30a1, 0x30fa, 1],
+  [0x3105, 0x312c, 1],
+  [0x4e00, 0x9fa5, 1],
+  [0xac00, 0xd7a3, 1],
+];
+const XML_NAME_SECOND: readonly (readonly [number, number, number])[] = [
+  [0x002d, 0x002e, 1],
+  [0x0030, 0x0039, 1],
+  [0x00b7, 0x00b7, 1],
+  [0x02d0, 0x02d1, 1],
+  [0x0300, 0x0345, 1],
+  [0x0360, 0x0361, 1],
+  [0x0387, 0x0387, 1],
+  [0x0483, 0x0486, 1],
+  [0x0591, 0x05a1, 1],
+  [0x05a3, 0x05b9, 1],
+  [0x05bb, 0x05bd, 1],
+  [0x05bf, 0x05bf, 1],
+  [0x05c1, 0x05c2, 1],
+  [0x05c4, 0x0640, 124],
+  [0x064b, 0x0652, 1],
+  [0x0660, 0x0669, 1],
+  [0x0670, 0x0670, 1],
+  [0x06d6, 0x06dc, 1],
+  [0x06dd, 0x06df, 1],
+  [0x06e0, 0x06e4, 1],
+  [0x06e7, 0x06e8, 1],
+  [0x06ea, 0x06ed, 1],
+  [0x06f0, 0x06f9, 1],
+  [0x0901, 0x0903, 1],
+  [0x093c, 0x093c, 1],
+  [0x093e, 0x094c, 1],
+  [0x094d, 0x094d, 1],
+  [0x0951, 0x0954, 1],
+  [0x0962, 0x0963, 1],
+  [0x0966, 0x096f, 1],
+  [0x0981, 0x0983, 1],
+  [0x09bc, 0x09bc, 1],
+  [0x09be, 0x09bf, 1],
+  [0x09c0, 0x09c4, 1],
+  [0x09c7, 0x09c8, 1],
+  [0x09cb, 0x09cd, 1],
+  [0x09d7, 0x09d7, 1],
+  [0x09e2, 0x09e3, 1],
+  [0x09e6, 0x09ef, 1],
+  [0x0a02, 0x0a3c, 58],
+  [0x0a3e, 0x0a3f, 1],
+  [0x0a40, 0x0a42, 1],
+  [0x0a47, 0x0a48, 1],
+  [0x0a4b, 0x0a4d, 1],
+  [0x0a66, 0x0a6f, 1],
+  [0x0a70, 0x0a71, 1],
+  [0x0a81, 0x0a83, 1],
+  [0x0abc, 0x0abc, 1],
+  [0x0abe, 0x0ac5, 1],
+  [0x0ac7, 0x0ac9, 1],
+  [0x0acb, 0x0acd, 1],
+  [0x0ae6, 0x0aef, 1],
+  [0x0b01, 0x0b03, 1],
+  [0x0b3c, 0x0b3c, 1],
+  [0x0b3e, 0x0b43, 1],
+  [0x0b47, 0x0b48, 1],
+  [0x0b4b, 0x0b4d, 1],
+  [0x0b56, 0x0b57, 1],
+  [0x0b66, 0x0b6f, 1],
+  [0x0b82, 0x0b83, 1],
+  [0x0bbe, 0x0bc2, 1],
+  [0x0bc6, 0x0bc8, 1],
+  [0x0bca, 0x0bcd, 1],
+  [0x0bd7, 0x0bd7, 1],
+  [0x0be7, 0x0bef, 1],
+  [0x0c01, 0x0c03, 1],
+  [0x0c3e, 0x0c44, 1],
+  [0x0c46, 0x0c48, 1],
+  [0x0c4a, 0x0c4d, 1],
+  [0x0c55, 0x0c56, 1],
+  [0x0c66, 0x0c6f, 1],
+  [0x0c82, 0x0c83, 1],
+  [0x0cbe, 0x0cc4, 1],
+  [0x0cc6, 0x0cc8, 1],
+  [0x0cca, 0x0ccd, 1],
+  [0x0cd5, 0x0cd6, 1],
+  [0x0ce6, 0x0cef, 1],
+  [0x0d02, 0x0d03, 1],
+  [0x0d3e, 0x0d43, 1],
+  [0x0d46, 0x0d48, 1],
+  [0x0d4a, 0x0d4d, 1],
+  [0x0d57, 0x0d57, 1],
+  [0x0d66, 0x0d6f, 1],
+  [0x0e31, 0x0e31, 1],
+  [0x0e34, 0x0e3a, 1],
+  [0x0e46, 0x0e46, 1],
+  [0x0e47, 0x0e4e, 1],
+  [0x0e50, 0x0e59, 1],
+  [0x0eb1, 0x0eb1, 1],
+  [0x0eb4, 0x0eb9, 1],
+  [0x0ebb, 0x0ebc, 1],
+  [0x0ec6, 0x0ec6, 1],
+  [0x0ec8, 0x0ecd, 1],
+  [0x0ed0, 0x0ed9, 1],
+  [0x0f18, 0x0f19, 1],
+  [0x0f20, 0x0f29, 1],
+  [0x0f35, 0x0f39, 2],
+  [0x0f3e, 0x0f3f, 1],
+  [0x0f71, 0x0f84, 1],
+  [0x0f86, 0x0f8b, 1],
+  [0x0f90, 0x0f95, 1],
+  [0x0f97, 0x0f97, 1],
+  [0x0f99, 0x0fad, 1],
+  [0x0fb1, 0x0fb7, 1],
+  [0x0fb9, 0x0fb9, 1],
+  [0x20d0, 0x20dc, 1],
+  [0x20e1, 0x3005, 3876],
+  [0x302a, 0x302f, 1],
+  [0x3031, 0x3035, 1],
+  [0x3099, 0x309a, 1],
+  [0x309d, 0x309e, 1],
+  [0x30fc, 0x30fe, 1],
+];

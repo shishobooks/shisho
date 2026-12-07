@@ -8,6 +8,7 @@ import (
 	"github.com/shishobooks/shisho/pkg/errcodes"
 	"github.com/shishobooks/shisho/pkg/httputil"
 	"github.com/shishobooks/shisho/pkg/models"
+	"github.com/shishobooks/shisho/pkg/version"
 )
 
 const (
@@ -55,6 +56,7 @@ func BuildMeResponse(user *models.User) MeResponse {
 		Permissions:        permissions,
 		LibraryAccess:      libraryAccess,
 		MustChangePassword: user.MustChangePassword,
+		ServerVersion:      version.Display(),
 	}
 }
 

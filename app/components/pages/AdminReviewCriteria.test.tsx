@@ -111,6 +111,14 @@ describe("AdminReviewCriteria", () => {
     expect(screen.queryByRole("button", { name: "Recompute now" })).toBeNull();
   });
 
+  it("hides Recompute from a user with access to only some libraries", () => {
+    setAuth({ permissions: ADMIN_PERMISSIONS, user: { library_access: [1] } });
+    wrap(<AdminReviewCriteria />);
+
+    expect(screen.getByRole("button", { name: "Save" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Recompute now" })).toBeNull();
+  });
+
   it("hides Recompute without both jobs permissions", () => {
     setAuth({ permissions: ["config:read", "config:write", "jobs:write"] });
     wrap(<AdminReviewCriteria />);

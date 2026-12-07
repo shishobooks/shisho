@@ -192,6 +192,6 @@ The variables in this section have no YAML field. `PUID` and `PGID` apply only t
 | `PUID` | `1000` | User ID selected for the Shisho process inside the container. This does not grant host filesystem access |
 | `PGID` | `1000` | Group ID selected for the Shisho process inside the container. This does not grant host filesystem access |
 | `LOG_FORMAT` | `json` in the image, `console` otherwise | Log format for Shisho. Use `console` for human-readable output |
-| `LOG_LEVEL` | `info` | Lowest level of server log lines to record: `debug`, `info`, `warn`, or `error`. SQL logging from `database_debug` is recorded at debug level whatever this is set to |
+| `LOG_LEVEL` | `info` | Lowest level of server log lines to record: `debug`, `info`, `warn`, or `error`. SQL logging from `database_debug` is recorded at debug level whatever this is set to. It also decides whether a plugin's debug lines are stored in a scan's job log |
 
 The image creates and changes ownership of `/config`, but it does not create or change ownership of `/data`, `/media`, or custom paths. Configure host permissions for the selected `PUID` and `PGID`.

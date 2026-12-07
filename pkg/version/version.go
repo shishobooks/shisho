@@ -9,6 +9,17 @@ import (
 // Example: go build -ldflags "-X github.com/shishobooks/shisho/pkg/version.Version=1.0.0".
 var Version = "dev"
 
+// Display returns Version as the web app shows it. Release images are built
+// with the tag as their version ("v0.12.0"), while Shisho names its releases
+// without the "v" everywhere it shows them.
+func Display() string {
+	return display(Version)
+}
+
+func display(v string) string {
+	return strings.TrimPrefix(v, "v")
+}
+
 // IsCompatible returns true if the current Version satisfies the given
 // minimum version requirement. Returns true if either version is empty,
 // "dev", or not parseable as semver (permissive by default).

@@ -12,7 +12,7 @@ These actions have different consequences:
 
 | Action | Shisho Records | Files on Disk |
 |---|---|---|
-| Delete a library | Removes the library and its records; associated jobs are marked failed but executing work may not stop immediately | Preserves media, covers, and sidecars |
+| Delete a library | Removes the library and its records; associated jobs are marked failed, and a running scan or hash generation stops after the files it had already started | Preserves media, covers, and sidecars |
 | Delete a book | Removes the book and its files | Deletes disk content |
 | Delete a file | Removes that file and updates or removes its book as needed | Deletes the media file, its cover, and its file sidecar |
 

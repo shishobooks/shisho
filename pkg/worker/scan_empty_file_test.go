@@ -124,7 +124,7 @@ func TestMonitor_EmptyFile_IsNotDetectedAsMove(t *testing.T) {
 	// Book A has a fingerprinted empty supplement.
 	removedPath := filepath.Join(dirA, "extras.pdf")
 	require.NoError(t, os.WriteFile(removedPath, nil, 0644))
-	hash, err := computeFileSHA256(removedPath)
+	hash, err := computeSHA256ForTest(removedPath)
 	require.NoError(t, err)
 	removed := &models.File{
 		LibraryID: mainFiles[0].LibraryID,

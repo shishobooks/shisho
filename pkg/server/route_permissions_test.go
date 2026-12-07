@@ -552,3 +552,24 @@ func TestFilesystemDetect_LibrariesWrite(t *testing.T) {
 		`{"ebooks":0,"audiobooks":0,"comics":0,"stopped_early":false}`,
 		f.expect(writer, http.MethodPost, "/api/filesystem/detect", body, http.StatusOK))
 }
+
+// A job that acts on every library, a scan with no library or a review
+// recompute, needs access to every library through the real route, while a
+// scan of a library the user can reach doesn't.
+func TestCreateJob_EveryLibraryNeedsAccessToAll(t *testing.T) {
+	t.Parallel()
+	f := newRoutePermissionsFixture(t)
+	restricted := f.user("restricted", models.RoleAdmin, f.libA.ID)
+
+	for _, body := range []string{
+		`{"type":"scan","data":{}}`,
+		`{"type":"recompute_review","data":{"clear_overrides":false}}`,
+		fmt.Sprintf(`{"type":"recompute_review","library_id":%d,"data":{"clear_overrides":false}}`, f.libA.ID),
+	} {
+		assert.JSONEq(t,
+			`{"error":{"code":"forbidden","message":"You need access to every library to start this job.","status_code":403}}`,
+			f.expect(restricted, http.MethodPost, "/api/jobs", body, http.StatusForbidden))
+	}
+	f.expect(restricted, http.MethodPost, "/api/jobs", fmt.Sprintf(`{"type":"scan","library_id":%d,"data":{}}`, f.libA.ID), http.StatusOK)
+	f.expect(f.admin, http.MethodPost, "/api/jobs", `{"type":"recompute_review","data":{"clear_overrides":false}}`, http.StatusOK)
+}

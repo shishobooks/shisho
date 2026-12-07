@@ -2,6 +2,7 @@ package fileutils
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"image"
 	"image/jpeg"
@@ -513,6 +514,12 @@ func CoverExistsWithBaseName(dir, baseName string) string {
 // ignoredPatterns can include glob patterns like ".*" (dotfiles), ".DS_Store", "Thumbs.db", etc.
 // Returns true if the directory was removed, false if it wasn't empty or didn't exist.
 func CleanupEmptyDirectory(dirPath string, ignoredPatterns ...string) (bool, error) {
+	return cleanupEmptyDirectory(context.Background(), dirPath, ignoredPatterns...)
+}
+
+// cleanupEmptyDirectory is CleanupEmptyDirectory, checking ctx before each
+// removal so a caller that stops part way removes nothing more.
+func cleanupEmptyDirectory(ctx context.Context, dirPath string, ignoredPatterns ...string) (bool, error) {
 	entries, err := os.ReadDir(dirPath)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -538,12 +545,18 @@ func CleanupEmptyDirectory(dirPath string, ignoredPatterns ...string) (bool, err
 
 	// Remove all ignored files first
 	for _, f := range filesToRemove {
+		if err := ctx.Err(); err != nil {
+			return false, errors.WithStack(err)
+		}
 		if err := os.Remove(f); err != nil && !os.IsNotExist(err) {
 			return false, errors.WithStack(err)
 		}
 	}
 
 	// Now remove the empty directory
+	if err := ctx.Err(); err != nil {
+		return false, errors.WithStack(err)
+	}
 	if err := os.Remove(dirPath); err != nil {
 		return false, errors.WithStack(err)
 	}
@@ -602,6 +615,12 @@ func IsWithin(path, dir string) bool {
 // CleanupEmptyParentDirectories removes empty parent directories starting from startPath
 // up to (but not including) stopAt. ignoredPatterns are passed to CleanupEmptyDirectory.
 func CleanupEmptyParentDirectories(startPath, stopAt string, ignoredPatterns ...string) error {
+	return CleanupEmptyParentDirectoriesContext(context.Background(), startPath, stopAt, ignoredPatterns...)
+}
+
+// CleanupEmptyParentDirectoriesContext is CleanupEmptyParentDirectories,
+// stopping with ctx's error once ctx is done.
+func CleanupEmptyParentDirectoriesContext(ctx context.Context, startPath, stopAt string, ignoredPatterns ...string) error {
 	current := startPath
 	for current != stopAt && current != "." && current != "/" {
 		parent := filepath.Dir(current)
@@ -609,7 +628,7 @@ func CleanupEmptyParentDirectories(startPath, stopAt string, ignoredPatterns ...
 			break // Can't go up any further
 		}
 
-		removed, err := CleanupEmptyDirectory(current, ignoredPatterns...)
+		removed, err := cleanupEmptyDirectory(ctx, current, ignoredPatterns...)
 		if err != nil {
 			return err
 		}

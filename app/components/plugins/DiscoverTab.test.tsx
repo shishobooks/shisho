@@ -5,12 +5,14 @@ import React from "react";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 
+import { pluginKey } from "@/components/setup/pluginRecommendations";
 import type {
   AvailablePlugin,
   PluginCapabilities,
+  PluginResponse,
 } from "@/hooks/queries/plugins";
 import { setAuth } from "@/testing/auth";
-import { PluginStatusActive, type Plugin } from "@/types/generated/models";
+import { PluginStatusActive } from "@/types/generated/models";
 
 import { filterPlugins } from "./discoverFilters";
 import { DiscoverTab } from "./DiscoverTab";
@@ -92,8 +94,8 @@ const makePlugin = (
 
 const toInstalled = (
   p: AvailablePlugin,
-  overrides: Partial<Plugin> = {},
-): Plugin => ({
+  overrides: Partial<PluginResponse> = {},
+): PluginResponse => ({
   auto_update: true,
   id: p.id,
   installed_at: "2024-01-01T00:00:00Z",
@@ -105,7 +107,7 @@ const toInstalled = (
 });
 
 let mockAvailable: AvailablePlugin[] = [];
-let mockInstalled: Plugin[] = [];
+let mockInstalled: PluginResponse[] = [];
 const mockRepos: unknown[] = [];
 
 const wrap = (ui: React.ReactNode) => (
@@ -155,6 +157,36 @@ describe("DiscoverTab", () => {
     render(wrap(<DiscoverTab canWrite />));
     const btn = screen.getByRole("button", { name: /installed/i });
     expect(btn).toBeDisabled();
+  });
+
+  it("shows an installed plugin's own capabilities, not the newest version's", () => {
+    const p = makePlugin({
+      versions: [
+        {
+          capabilities: converterCaps(["mobi"], "epub"),
+          changelog: "",
+          compatible: true,
+          downloadUrl: "",
+          manifestVersion: 1,
+          minShishoVersion: "0.1.0",
+          releaseDate: "2024-02-01",
+          sha256: "",
+          version: "2.0.0",
+        },
+      ],
+    });
+    mockAvailable = [p];
+    mockInstalled = [
+      toInstalled(p, {
+        capabilities: enricherCaps(["epub"]),
+        update_available_version: "2.0.0",
+        version: "1.0.0",
+      }),
+    ];
+    render(wrap(<DiscoverTab canWrite />));
+
+    expect(screen.getByText("Metadata enricher")).toBeInTheDocument();
+    expect(screen.queryByText("Input converter")).toBeNull();
   });
 
   it("renders Update button and installed version when an update is available", async () => {
@@ -350,6 +382,42 @@ describe("DiscoverTab", () => {
       "all",
     );
     expect(result.map((p) => p.name)).toEqual(["Converter Plugin"]);
+  });
+
+  // The capability filter goes by what each row shows: an installed
+  // plugin's own capabilities, not those of the repository's newest version.
+  it("filterPlugins: filters an installed plugin by its installed capabilities", () => {
+    const p = makePlugin({
+      versions: [
+        {
+          capabilities: converterCaps(["mobi"], "epub"),
+          changelog: "",
+          compatible: true,
+          downloadUrl: "",
+          manifestVersion: 1,
+          minShishoVersion: "0.1.0",
+          releaseDate: "2024-02-01",
+          sha256: "",
+          version: "2.0.0",
+        },
+      ],
+    });
+    const installedByKey = new Map([
+      [
+        pluginKey(p),
+        toInstalled(p, {
+          capabilities: enricherCaps(["epub"]),
+          version: "1.0.0",
+        }),
+      ],
+    ]);
+
+    expect(
+      filterPlugins([p], "", "metadataEnricher", "all", installedByKey),
+    ).toEqual([p]);
+    expect(
+      filterPlugins([p], "", "inputConverter", "all", installedByKey),
+    ).toEqual([]);
   });
 
   it("opens the CapabilitiesWarning dialog when Install is clicked", async () => {

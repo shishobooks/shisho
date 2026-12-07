@@ -23,7 +23,7 @@ import {
   useReviewCriteria,
   useUpdateReviewCriteria,
 } from "@/hooks/queries/review";
-import { useCan } from "@/hooks/useCan";
+import { useCan, useHasAllLibraryAccess } from "@/hooks/useCan";
 import { usePageTitle } from "@/hooks/usePageTitle";
 import { useUnsavedChanges } from "@/hooks/useUnsavedChanges";
 import { toastRequestError } from "@/libraries/api";
@@ -117,7 +117,10 @@ const AdminReviewCriteria = () => {
   // The page opens with Config Read. Saving needs Config Write, and the
   // recompute job needs both jobs permissions.
   const canSave = useCan("config:write");
-  const canRecompute = useCan(["jobs:read", "jobs:write"]);
+  // A recompute covers every library, which needs access to all of them.
+  const canStartJobs = useCan(["jobs:read", "jobs:write"]);
+  const hasAllLibraryAccess = useHasAllLibraryAccess();
+  const canRecompute = canStartJobs && hasAllLibraryAccess;
   const criteriaQuery = useReviewCriteria();
   const updateMutation = useUpdateReviewCriteria();
   const createJobMutation = useCreateJob();

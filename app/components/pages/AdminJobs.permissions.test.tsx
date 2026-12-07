@@ -63,3 +63,33 @@ describe("AdminJobs refresh", () => {
     await waitFor(() => expect(jobs()).toHaveLength(2));
   });
 });
+
+describe("AdminJobs Trigger Scan", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("shows Trigger Scan to a user with access to every library", async () => {
+    setAuth({ permissions: ["jobs:read", "jobs:write"] });
+    jobRequests();
+
+    renderPage();
+
+    expect(
+      await screen.findByRole("button", { name: "Trigger Scan" }),
+    ).toBeInTheDocument();
+  });
+
+  it("hides Trigger Scan from a user with access to only some libraries", async () => {
+    setAuth({
+      permissions: ["jobs:read", "jobs:write"],
+      user: { library_access: [1] },
+    });
+    jobRequests();
+
+    renderPage();
+
+    expect(
+      await screen.findByRole("button", { name: "Refresh" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Trigger Scan" })).toBeNull();
+  });
+});

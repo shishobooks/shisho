@@ -9,6 +9,14 @@ import (
 	"github.com/uptrace/bun"
 )
 
+// ErrLibraryNotFound marks a library-scoped plugin setting written for a
+// library that doesn't exist.
+var ErrLibraryNotFound = errors.New("library not found")
+
+// ErrPluginNotFound marks a plugin order that names a plugin that isn't
+// installed.
+var ErrPluginNotFound = errors.New("plugin not found")
+
 // Service provides database operations for plugin management.
 type Service struct {
 	db *bun.DB
@@ -72,8 +80,11 @@ func (s *Service) UninstallPlugin(ctx context.Context, scope, id string) error {
 }
 
 // GetConfig returns the configuration values for a plugin. If raw is false,
-// secret values are masked with "***". The schema is used to determine which
-// fields are secrets.
+// secret values are masked with ConfigSecretMask, and values for keys the
+// schema doesn't declare (saved for a field an earlier version had) are left
+// out, since nothing says whether they are secrets. The schema is used to
+// determine which fields are secrets. An empty secret is returned as is, so
+// the mask always means a value is saved.
 func (s *Service) GetConfig(ctx context.Context, scope, pluginID string, schema ConfigSchema, raw bool) (map[string]interface{}, error) {
 	var configs []*models.PluginConfig
 	err := s.db.NewSelect().Model(&configs).
@@ -86,15 +97,17 @@ func (s *Service) GetConfig(ctx context.Context, scope, pluginID string, schema 
 
 	result := make(map[string]interface{})
 	for _, cfg := range configs {
+		field, declared := schema[cfg.Key]
+		if !raw && !declared {
+			continue
+		}
 		if cfg.Value == nil {
 			result[cfg.Key] = nil
 			continue
 		}
-		if !raw {
-			if field, ok := schema[cfg.Key]; ok && field.Secret {
-				result[cfg.Key] = "***"
-				continue
-			}
+		if !raw && field.Secret && *cfg.Value != "" {
+			result[cfg.Key] = ConfigSecretMask
+			continue
 		}
 		result[cfg.Key] = *cfg.Value
 	}
@@ -103,13 +116,18 @@ func (s *Service) GetConfig(ctx context.Context, scope, pluginID string, schema 
 
 // SetConfig upserts a single config key-value pair for a plugin.
 func (s *Service) SetConfig(ctx context.Context, scope, pluginID, key, value string) error {
+	return setConfig(ctx, s.db, scope, pluginID, key, value)
+}
+
+// setConfig is SetConfig on db, which may be a transaction.
+func setConfig(ctx context.Context, db bun.IDB, scope, pluginID, key, value string) error {
 	cfg := &models.PluginConfig{
 		Scope:    scope,
 		PluginID: pluginID,
 		Key:      key,
 		Value:    &value,
 	}
-	_, err := s.db.NewInsert().Model(cfg).
+	_, err := db.NewInsert().Model(cfg).
 		On("CONFLICT (scope, plugin_id, key) DO UPDATE").
 		Set("value = EXCLUDED.value").
 		Exec(ctx)
@@ -172,6 +190,12 @@ func (s *Service) GetOrder(ctx context.Context, hookType string) ([]*models.Plug
 // SetOrder replaces all hook config entries for a hook type in a transaction.
 func (s *Service) SetOrder(ctx context.Context, hookType string, entries []models.PluginHookConfig) error {
 	return s.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		for _, entry := range entries {
+			if err := requirePlugin(ctx, tx, entry.Scope, entry.PluginID); err != nil {
+				return err
+			}
+		}
+
 		_, err := tx.NewDelete().Model((*models.PluginHookConfig)(nil)).
 			Where("hook_type = ?", hookType).
 			Exec(ctx)
@@ -360,6 +384,15 @@ func (s *Service) GetLibraryOrder(ctx context.Context, libraryID int, hookType s
 // Also creates the customization record if it doesn't exist.
 func (s *Service) SetLibraryOrder(ctx context.Context, libraryID int, hookType string, entries []models.LibraryPluginHookConfig) error {
 	return s.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		if err := requireLibrary(ctx, tx, libraryID); err != nil {
+			return err
+		}
+		for _, entry := range entries {
+			if err := requirePlugin(ctx, tx, entry.Scope, entry.PluginID); err != nil {
+				return err
+			}
+		}
+
 		// Upsert customization record
 		customization := &models.LibraryPluginCustomization{
 			LibraryID: libraryID,
@@ -451,38 +484,45 @@ func (s *Service) GetFieldSettings(ctx context.Context, scope, pluginID string) 
 	return result, nil
 }
 
-// SetFieldSetting upserts a single global field setting.
-// If enabled=true, the row is deleted (enabled is the default).
-// If enabled=false, the row is upserted.
+// SetFieldSetting writes a single global field setting (SetFieldSettings).
 func (s *Service) SetFieldSetting(ctx context.Context, scope, pluginID, field string, enabled bool) error {
-	if enabled {
-		// Delete the row - enabled is the default
-		_, err := s.db.NewDelete().Model((*models.PluginFieldSetting)(nil)).
-			Where("scope = ?", scope).
-			Where("plugin_id = ?", pluginID).
-			Where("field = ?", field).
-			Exec(ctx)
-		if err != nil {
-			return errors.WithStack(err)
+	return s.SetFieldSettings(ctx, scope, pluginID, map[string]bool{field: enabled})
+}
+
+// SetFieldSettings writes global field settings in one transaction, so a
+// switch that covers several fields never saves some of them. An enabled
+// field's row is deleted (enabled is the default) and a disabled one is
+// upserted.
+func (s *Service) SetFieldSettings(ctx context.Context, scope, pluginID string, fields map[string]bool) error {
+	return s.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		for field, enabled := range fields {
+			if enabled {
+				_, err := tx.NewDelete().Model((*models.PluginFieldSetting)(nil)).
+					Where("scope = ?", scope).
+					Where("plugin_id = ?", pluginID).
+					Where("field = ?", field).
+					Exec(ctx)
+				if err != nil {
+					return errors.WithStack(err)
+				}
+				continue
+			}
+			setting := &models.PluginFieldSetting{
+				Scope:    scope,
+				PluginID: pluginID,
+				Field:    field,
+				Enabled:  false,
+			}
+			_, err := tx.NewInsert().Model(setting).
+				On("CONFLICT (scope, plugin_id, field) DO UPDATE").
+				Set("enabled = EXCLUDED.enabled").
+				Exec(ctx)
+			if err != nil {
+				return errors.WithStack(err)
+			}
 		}
 		return nil
-	}
-
-	// Upsert disabled setting
-	setting := &models.PluginFieldSetting{
-		Scope:    scope,
-		PluginID: pluginID,
-		Field:    field,
-		Enabled:  false,
-	}
-	_, err := s.db.NewInsert().Model(setting).
-		On("CONFLICT (scope, plugin_id, field) DO UPDATE").
-		Set("enabled = EXCLUDED.enabled").
-		Exec(ctx)
-	if err != nil {
-		return errors.WithStack(err)
-	}
-	return nil
+	})
 }
 
 // GetLibraryFieldSettings returns per-library field overrides for a plugin.
@@ -506,23 +546,73 @@ func (s *Service) GetLibraryFieldSettings(ctx context.Context, libraryID int, sc
 	return result, nil
 }
 
-// SetLibraryFieldSetting upserts a per-library field override.
-// Both enabled and disabled overrides are stored to allow library-specific overrides
-// in either direction.
+// SetLibraryFieldSetting writes a single per-library field override
+// (SetLibraryFieldSettings).
 func (s *Service) SetLibraryFieldSetting(ctx context.Context, libraryID int, scope, pluginID, field string, enabled bool) error {
-	setting := &models.LibraryPluginFieldSetting{
-		LibraryID: libraryID,
-		Scope:     scope,
-		PluginID:  pluginID,
-		Field:     field,
-		Enabled:   enabled,
-	}
-	_, err := s.db.NewInsert().Model(setting).
-		On("CONFLICT (library_id, scope, plugin_id, field) DO UPDATE").
-		Set("enabled = EXCLUDED.enabled").
-		Exec(ctx)
+	return s.SetLibraryFieldSettings(ctx, libraryID, scope, pluginID, map[string]bool{field: enabled})
+}
+
+// SetLibraryFieldSettings upserts per-library field overrides in one
+// transaction, so a switch that covers several fields never saves some of
+// them. Both enabled and disabled overrides are stored to allow
+// library-specific overrides in either direction.
+func (s *Service) SetLibraryFieldSettings(ctx context.Context, libraryID int, scope, pluginID string, fields map[string]bool) error {
+	return s.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		if err := requireLibrary(ctx, tx, libraryID); err != nil {
+			return err
+		}
+		for field, enabled := range fields {
+			setting := &models.LibraryPluginFieldSetting{
+				LibraryID: libraryID,
+				Scope:     scope,
+				PluginID:  pluginID,
+				Field:     field,
+				Enabled:   enabled,
+			}
+			_, err := tx.NewInsert().Model(setting).
+				On("CONFLICT (library_id, scope, plugin_id, field) DO UPDATE").
+				Set("enabled = EXCLUDED.enabled").
+				Exec(ctx)
+			if err != nil {
+				return errors.WithStack(err)
+			}
+		}
+		return nil
+	})
+}
+
+// requireLibrary returns ErrLibraryNotFound when the library doesn't exist
+// (a page left open after it was deleted), so a library-scoped write is a
+// 404 instead of a failed foreign key. It runs in the write's transaction,
+// so a delete can't land between the check and the write.
+func requireLibrary(ctx context.Context, tx bun.IDB, libraryID int) error {
+	exists, err := tx.NewSelect().
+		Model((*models.Library)(nil)).
+		Where("id = ?", libraryID).
+		Exists(ctx)
 	if err != nil {
 		return errors.WithStack(err)
+	}
+	if !exists {
+		return ErrLibraryNotFound
+	}
+	return nil
+}
+
+// requirePlugin returns ErrPluginNotFound when the plugin isn't installed (an
+// order sent from a page left open after an uninstall), so the write is a 404
+// instead of a failed foreign key. Like requireLibrary, it runs in the
+// write's transaction.
+func requirePlugin(ctx context.Context, tx bun.IDB, scope, pluginID string) error {
+	exists, err := tx.NewSelect().
+		Model((*models.Plugin)(nil)).
+		Where("scope = ? AND id = ?", scope, pluginID).
+		Exists(ctx)
+	if err != nil {
+		return errors.WithStack(err)
+	}
+	if !exists {
+		return ErrPluginNotFound
 	}
 	return nil
 }
@@ -543,7 +633,8 @@ func (s *Service) ResetLibraryFieldSettings(ctx context.Context, libraryID int, 
 // GetEffectiveFieldSettings returns the effective field settings for a library,
 // merging global settings with library-specific overrides.
 // Returns a map of field name -> enabled status for the specified declared fields.
-// Priority: library override > global setting > default (enabled).
+// Priority: library override > global setting > default (enabled). Members of
+// a field group then share one state (FieldGroupEnabled).
 func (s *Service) GetEffectiveFieldSettings(ctx context.Context, libraryID int, scope, pluginID string, declaredFields []string) (map[string]bool, error) {
 	if len(declaredFields) == 0 {
 		return make(map[string]bool), nil
@@ -579,5 +670,6 @@ func (s *Service) GetEffectiveFieldSettings(ctx context.Context, libraryID int, 
 		// Default: enabled
 		result[field] = true
 	}
+	applyFieldGroups(declaredFields, result)
 	return result, nil
 }

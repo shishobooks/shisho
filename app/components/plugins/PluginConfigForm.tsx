@@ -24,9 +24,30 @@ import {
   type ConfigField,
 } from "@/hooks/queries/plugins";
 import { toastRequestError } from "@/libraries/api";
-import { formatMetadataFieldLabel } from "@/utils/format";
+import { ConfigSecretMask } from "@/types";
+import {
+  fieldSettingRows,
+  isFieldGroupEnabled,
+  setFieldGroup,
+} from "@/utils/pluginFieldGroups";
 
-const SECRET_MASK = "***";
+// keepEdits returns next with each of keys the admin changed in draft
+// (where draft differs from base, the snapshot it started from) kept as
+// drafted.
+const keepEdits = <T,>(
+  next: Record<string, T>,
+  draft: Record<string, T>,
+  base: Record<string, T>,
+  keys: string[],
+): Record<string, T> => {
+  const merged = { ...next };
+  for (const key of keys) {
+    if (key in draft && draft[key] !== base[key]) {
+      merged[key] = draft[key];
+    }
+  }
+  return merged;
+};
 
 export interface PluginConfigFormProps {
   canWrite: boolean;
@@ -53,19 +74,59 @@ export const PluginConfigForm = ({
   const [confidenceThreshold, setConfidenceThreshold] = useState<number | null>(
     null,
   );
+  // Saved secrets the admin chose to clear on the next save. Clearing and
+  // replacing exclude each other: clearing empties the field, and typing in
+  // a cleared field replaces the saved value instead.
+  const [clearedSecrets, setClearedSecrets] = useState<string[]>([]);
 
   // Store initial values for change detection
   const [initialValues, setInitialValues] = useState<{
     formValues: Record<string, string>;
     fieldSettings: Record<string, boolean>;
     confidenceThreshold: number | null;
+    clearedSecrets: string[];
   } | null>(null);
+
+  // Secret fields with a saved value. The server never sends a secret back,
+  // only ConfigSecretMask, so these fields start empty: whatever the admin
+  // types replaces the saved value, and an empty field leaves it alone.
+  const savedSecrets = useMemo(() => {
+    const keys = new Set<string>();
+    if (!data) return keys;
+    for (const [key, field] of Object.entries(data.schema)) {
+      if (field.secret && data.values[key] === ConfigSecretMask) {
+        keys.add(key);
+      }
+    }
+    return keys;
+  }, [data]);
 
   const initializedRef = useRef(false);
   const lastDataUpdatedAtRef = useRef(0);
 
+  // The draft and the snapshot it started from, read by the refetch below
+  // without making every keystroke a dependency of it.
+  const draftRef = useRef<{
+    formValues: Record<string, string>;
+    fieldSettings: Record<string, boolean>;
+    confidenceThreshold: number | null;
+    clearedSecrets: string[];
+    initialValues: typeof initialValues;
+  } | null>(null);
+  useEffect(() => {
+    draftRef.current = {
+      formValues,
+      fieldSettings,
+      confidenceThreshold,
+      clearedSecrets,
+      initialValues,
+    };
+  });
+
   // Initialize form values from fetched data. Re-initialize whenever the
-  // server returns fresh data (new dataUpdatedAt) to pick up saved values.
+  // server returns fresh data (new dataUpdatedAt) to pick up saved values,
+  // keeping whatever the admin has edited: a save, reload, or update
+  // refetches while the form may hold unsaved changes.
   useEffect(() => {
     if (!data) return;
 
@@ -82,7 +143,9 @@ export const PluginConfigForm = ({
     const initial: Record<string, string> = {};
     for (const [key, field] of Object.entries(data.schema)) {
       const value = data.values[key];
-      if (value !== undefined && value !== null) {
+      if (field.secret && value === ConfigSecretMask) {
+        initial[key] = "";
+      } else if (value !== undefined && value !== null) {
         initial[key] = String(value);
       } else if (field.default !== undefined && field.default !== null) {
         initial[key] = String(field.default);
@@ -90,65 +153,131 @@ export const PluginConfigForm = ({
         initial[key] = field.type === "boolean" ? "false" : "";
       }
     }
-    setFormValues(initial);
-
     const initialFieldSettings = data.fieldSettings ?? {};
-    setFieldSettings(initialFieldSettings);
 
     // API returns 0-1, convert to percentage for display.
     const threshold =
       data.confidence_threshold != null
         ? Math.round(data.confidence_threshold * 100)
         : null;
-    setConfidenceThreshold(threshold);
+
+    // The server's values win only where the draft still matches the
+    // snapshot it started from. The snapshot becomes the server's values,
+    // so kept edits still count as unsaved changes.
+    const draft = draftRef.current;
+    const base = draft?.initialValues;
+    if (draft && base) {
+      setFormValues(
+        keepEdits(
+          initial,
+          draft.formValues,
+          base.formValues,
+          Object.keys(initial),
+        ),
+      );
+      setFieldSettings(
+        keepEdits(
+          initialFieldSettings,
+          draft.fieldSettings,
+          base.fieldSettings,
+          Object.keys({ ...draft.fieldSettings, ...base.fieldSettings }),
+        ),
+      );
+      setConfidenceThreshold(
+        draft.confidenceThreshold !== base.confidenceThreshold
+          ? draft.confidenceThreshold
+          : threshold,
+      );
+      setClearedSecrets(
+        draft.clearedSecrets.filter(
+          (key) =>
+            !base.clearedSecrets.includes(key) &&
+            data.schema[key]?.secret &&
+            data.values[key] === ConfigSecretMask,
+        ),
+      );
+    } else {
+      setFormValues(initial);
+      setFieldSettings(initialFieldSettings);
+      setConfidenceThreshold(threshold);
+      setClearedSecrets([]);
+    }
 
     setInitialValues({
       formValues: { ...initial },
       fieldSettings: { ...initialFieldSettings },
       confidenceThreshold: threshold,
+      clearedSecrets: [],
     });
   }, [data, dataUpdatedAt]);
 
-  // Compute hasChanges by comparing current values to initial values
+  // One switch per field group (the series members share one).
+  const fieldRows = useMemo(
+    () => fieldSettingRows(data?.declaredFields ?? []),
+    [data?.declaredFields],
+  );
+
+  // Compute hasChanges by comparing current values to initial values. Field
+  // switches compare by what each switch shows, so a group toggled back to
+  // its saved state is clean even when its saved members disagreed.
   const hasChanges = useMemo(() => {
     if (!initialValues) return false;
     return (
       !equal(formValues, initialValues.formValues) ||
-      !equal(fieldSettings, initialValues.fieldSettings) ||
-      confidenceThreshold !== initialValues.confidenceThreshold
+      fieldRows.some(
+        (row) =>
+          isFieldGroupEnabled(row.fields, fieldSettings) !==
+          isFieldGroupEnabled(row.fields, initialValues.fieldSettings),
+      ) ||
+      confidenceThreshold !== initialValues.confidenceThreshold ||
+      !equal(clearedSecrets, initialValues.clearedSecrets)
     );
-  }, [formValues, fieldSettings, confidenceThreshold, initialValues]);
+  }, [
+    formValues,
+    fieldSettings,
+    confidenceThreshold,
+    clearedSecrets,
+    initialValues,
+    fieldRows,
+  ]);
 
   // Notify parent of dirty state
   useEffect(() => {
     onDirtyChange?.(hasChanges);
   }, [hasChanges, onDirtyChange]);
 
-  const handleFieldToggle = (field: string, enabled: boolean) => {
-    setFieldSettings((prev) => ({ ...prev, [field]: enabled }));
+  const handleFieldToggle = (fields: string[], enabled: boolean) => {
+    setFieldSettings((prev) => setFieldGroup(prev, fields, enabled));
   };
 
   const handleSave = async () => {
     if (!data) return;
 
-    // Build config payload, excluding secret fields that still show the mask
+    // Build config payload. A saved secret left empty keeps its value
+    // unless the admin cleared it, which also emptied the field.
     const config: Record<string, string> = {};
-    for (const [key, field] of Object.entries(data.schema)) {
+    for (const key of Object.keys(data.schema)) {
       const value = formValues[key] ?? "";
-      if (field.secret && value === SECRET_MASK) {
-        // Don't include masked secret values
+      if (savedSecrets.has(key) && value === "") {
+        if (clearedSecrets.includes(key)) {
+          config[key] = "";
+        }
         continue;
       }
       config[key] = value;
     }
 
-    // Compute which declared fields actually changed.
+    // Compute which switches actually changed, writing every field a
+    // changed switch covers.
     const changedFields: Record<string, boolean> = {};
-    if (data.declaredFields && data.declaredFields.length > 0) {
-      for (const field of data.declaredFields) {
-        const original = data.fieldSettings?.[field] ?? true;
-        const current = fieldSettings[field] ?? true;
-        if (original !== current) {
+    for (const row of fieldRows) {
+      const original = isFieldGroupEnabled(
+        row.fields,
+        data.fieldSettings ?? {},
+      );
+      const current = isFieldGroupEnabled(row.fields, fieldSettings);
+      if (original !== current) {
+        for (const field of row.fields) {
           changedFields[field] = current;
         }
       }
@@ -178,30 +307,68 @@ export const PluginConfigForm = ({
         formValues: { ...formValues },
         fieldSettings: { ...fieldSettings },
         confidenceThreshold,
+        clearedSecrets,
       });
     } catch (err) {
       toastRequestError(err, "Failed to save configuration");
     }
   };
 
+  const toggleClearedSecret = (key: string, cleared: boolean) => {
+    if (cleared) {
+      setFormValues((prev) => ({ ...prev, [key]: "" }));
+    }
+    setClearedSecrets((prev) =>
+      cleared ? [...prev, key].sort() : prev.filter((k) => k !== key),
+    );
+  };
+
   const renderField = (key: string, field: ConfigField) => {
     const value = formValues[key] ?? "";
     const fieldId = `plugin-config-${key}`;
+    const isSavedSecret = savedSecrets.has(key);
+    const isCleared = clearedSecrets.includes(key);
+    const secretNoteId = `${fieldId}-secret`;
+    const descriptionId = `${fieldId}-description`;
+    const describedBy =
+      [isSavedSecret && secretNoteId, field.description && descriptionId]
+        .filter(Boolean)
+        .join(" ") || undefined;
 
     const handleChange = (newValue: string) => {
       setFormValues((prev) => ({ ...prev, [key]: newValue }));
+      if (isCleared && newValue !== "") {
+        toggleClearedSecret(key, false);
+      }
     };
 
     return (
       <div className="space-y-2" key={key}>
-        <Label htmlFor={fieldId}>
-          {field.label}
-          {field.required && <span className="ml-1 text-destructive">*</span>}
-        </Label>
+        <div className="flex items-center justify-between gap-2">
+          <Label htmlFor={fieldId}>
+            {field.label}
+            {field.required && <span className="ml-1 text-destructive">*</span>}
+          </Label>
+          {isSavedSecret && canWrite && (
+            <Button
+              aria-label={`${isCleared ? "Keep" : "Clear"} saved value for ${field.label}`}
+              className={
+                isCleared
+                  ? "text-xs font-normal text-muted-foreground hover:no-underline"
+                  : "text-xs font-normal text-muted-foreground hover:text-destructive hover:no-underline"
+              }
+              onClick={() => toggleClearedSecret(key, !isCleared)}
+              variant="link"
+            >
+              {isCleared ? "Keep saved value" : "Clear saved value"}
+            </Button>
+          )}
+        </div>
 
         {field.type === "boolean" ? (
           <div className="flex items-center gap-2">
             <Switch
+              aria-describedby={describedBy}
               checked={value === "true"}
               disabled={!canWrite}
               id={fieldId}
@@ -209,9 +376,12 @@ export const PluginConfigForm = ({
                 handleChange(checked ? "true" : "false")
               }
             />
-            <span className="text-sm text-muted-foreground">
-              {value === "true" ? "Enabled" : "Disabled"}
-            </span>
+            {/* A saved secret's state is hidden until the admin sets it. */}
+            {!(isSavedSecret && value === "") && (
+              <span className="text-sm text-muted-foreground">
+                {value === "true" ? "Enabled" : "Disabled"}
+              </span>
+            )}
           </div>
         ) : field.type === "select" ? (
           <Select
@@ -219,7 +389,7 @@ export const PluginConfigForm = ({
             onValueChange={handleChange}
             value={value}
           >
-            <SelectTrigger id={fieldId}>
+            <SelectTrigger aria-describedby={describedBy} id={fieldId}>
               <SelectValue placeholder="Select..." />
             </SelectTrigger>
             <SelectContent>
@@ -232,6 +402,7 @@ export const PluginConfigForm = ({
           </Select>
         ) : field.type === "textarea" ? (
           <Textarea
+            aria-describedby={describedBy}
             disabled={!canWrite}
             id={fieldId}
             onChange={(e) => handleChange(e.target.value)}
@@ -240,6 +411,7 @@ export const PluginConfigForm = ({
           />
         ) : field.type === "number" ? (
           <Input
+            aria-describedby={describedBy}
             disabled={!canWrite}
             id={fieldId}
             max={field.max ?? undefined}
@@ -250,6 +422,7 @@ export const PluginConfigForm = ({
           />
         ) : (
           <Input
+            aria-describedby={describedBy}
             disabled={!canWrite}
             id={fieldId}
             onChange={(e) => handleChange(e.target.value)}
@@ -258,8 +431,19 @@ export const PluginConfigForm = ({
           />
         )}
 
+        {isSavedSecret && (
+          <p className="text-xs text-muted-foreground" id={secretNoteId}>
+            {isCleared
+              ? "The saved value will be removed when you save."
+              : canWrite
+                ? "A value is saved and hidden. Anything you enter here replaces it."
+                : "A value is saved and hidden."}
+          </p>
+        )}
         {field.description && (
-          <p className="text-xs text-muted-foreground">{field.description}</p>
+          <p className="text-xs text-muted-foreground" id={descriptionId}>
+            {field.description}
+          </p>
         )}
       </div>
     );
@@ -303,17 +487,17 @@ export const PluginConfigForm = ({
             className="space-y-3"
             role="group"
           >
-            {data!.declaredFields!.map((field) => (
-              <div className="flex items-center justify-between" key={field}>
-                <span className="text-sm" id={`plugin-field-${field}`}>
-                  {formatMetadataFieldLabel(field)}
+            {fieldRows.map((row) => (
+              <div className="flex items-center justify-between" key={row.key}>
+                <span className="text-sm" id={`plugin-field-${row.key}`}>
+                  {row.label}
                 </span>
                 <Switch
-                  aria-labelledby={`plugin-field-${field}`}
-                  checked={fieldSettings[field] ?? true}
+                  aria-labelledby={`plugin-field-${row.key}`}
+                  checked={isFieldGroupEnabled(row.fields, fieldSettings)}
                   disabled={!canWrite}
                   onCheckedChange={(checked) =>
-                    handleFieldToggle(field, checked)
+                    handleFieldToggle(row.fields, checked)
                   }
                 />
               </div>

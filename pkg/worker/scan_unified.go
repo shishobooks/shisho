@@ -421,12 +421,7 @@ func (w *Worker) scanFileByPath(ctx context.Context, opts ScanOptions, cache *Sc
 func (w *Worker) scanFileByID(ctx context.Context, opts ScanOptions, cache *ScanCache) (*ScanResult, error) {
 	log := logger.FromContext(ctx)
 
-	logWarn := func(msg string, data logger.Data) {
-		log.Warn(msg, data)
-		if opts.JobLog != nil {
-			opts.JobLog.Warn(msg, data)
-		}
-	}
+	logWarn := scanWarn(ctx, log, opts.JobLog)
 
 	logInfo := func(msg string, data logger.Data) {
 		log.Info(msg, data)
@@ -733,7 +728,7 @@ func (w *Worker) removeFileRecord(ctx context.Context, file *models.File, book *
 		// inside the book's folder: a book keyed by a file or a synthetic
 		// path has no folder to stop at, and the climb would run past it.
 		if fileDir != bookPath && fileutils.IsWithin(fileDir, bookPath) {
-			if err := fileutils.CleanupEmptyParentDirectories(fileDir, bookPath, cleanupIgnoredPatterns...); err != nil {
+			if err := fileutils.CleanupEmptyParentDirectoriesContext(ctx, fileDir, bookPath, cleanupIgnoredPatterns...); err != nil {
 				logWarn("failed to cleanup empty directories", logger.Data{"path": fileDir, "error": err.Error()})
 			}
 		}
@@ -795,7 +790,7 @@ func (w *Worker) removeFileRecord(ctx context.Context, file *models.File, book *
 			if libErr == nil && library != nil {
 				for _, libPath := range library.LibraryPaths {
 					if fileutils.IsWithin(bookPath, libPath.Filepath) {
-						if err := fileutils.CleanupEmptyParentDirectories(bookPath, libPath.Filepath, cleanupIgnoredPatterns...); err != nil {
+						if err := fileutils.CleanupEmptyParentDirectoriesContext(ctx, bookPath, libPath.Filepath, cleanupIgnoredPatterns...); err != nil {
 							logWarn("failed to cleanup empty directories", logger.Data{"path": bookPath, "error": err.Error()})
 						}
 						break
@@ -803,7 +798,7 @@ func (w *Worker) removeFileRecord(ctx context.Context, file *models.File, book *
 				}
 			}
 		} else if fileDir != bookPath && fileutils.IsWithin(fileDir, bookPath) {
-			if err := fileutils.CleanupEmptyParentDirectories(fileDir, bookPath, cleanupIgnoredPatterns...); err != nil {
+			if err := fileutils.CleanupEmptyParentDirectoriesContext(ctx, fileDir, bookPath, cleanupIgnoredPatterns...); err != nil {
 				logWarn("failed to cleanup empty directories", logger.Data{"path": fileDir, "error": err.Error()})
 			}
 		}
@@ -881,12 +876,7 @@ func (w *Worker) scanOrphanedFile(ctx context.Context, file *models.File, opts S
 func (w *Worker) scanBook(ctx context.Context, opts ScanOptions, cache *ScanCache) (*ScanResult, error) {
 	log := logger.FromContext(ctx)
 
-	logWarn := func(msg string, data logger.Data) {
-		log.Warn(msg, data)
-		if opts.JobLog != nil {
-			opts.JobLog.Warn(msg, data)
-		}
-	}
+	logWarn := scanWarn(ctx, log, opts.JobLog)
 
 	logInfo := func(msg string, data logger.Data) {
 		log.Info(msg, data)
@@ -925,7 +915,7 @@ func (w *Worker) scanBook(ctx context.Context, opts ScanOptions, cache *ScanCach
 			// Find which library path contains this book
 			for _, libPath := range library.LibraryPaths {
 				if fileutils.IsWithin(bookPath, libPath.Filepath) {
-					if err := fileutils.CleanupEmptyParentDirectories(bookPath, libPath.Filepath, cleanupIgnoredPatterns...); err != nil {
+					if err := fileutils.CleanupEmptyParentDirectoriesContext(ctx, bookPath, libPath.Filepath, cleanupIgnoredPatterns...); err != nil {
 						logWarn("failed to cleanup empty directories", logger.Data{"path": bookPath, "error": err.Error()})
 					}
 					break
@@ -1034,12 +1024,7 @@ func (w *Worker) scanFileCore(
 	bookRules, fileRules := state.rules(forceRefresh)
 	log := logger.FromContext(ctx)
 
-	logWarn := func(msg string, data logger.Data) {
-		log.Warn(msg, data)
-		if jobLog != nil {
-			jobLog.Warn(msg, data)
-		}
-	}
+	logWarn := scanWarn(ctx, log, jobLog)
 
 	logInfo := func(msg string, data logger.Data) {
 		log.Info(msg, data)
@@ -2595,12 +2580,7 @@ func (w *Worker) scanFileCore(
 func (w *Worker) scanFileCreateNew(ctx context.Context, opts ScanOptions, cache *ScanCache) (*ScanResult, error) {
 	log := logger.FromContext(ctx)
 
-	logWarn := func(msg string, data logger.Data) {
-		log.Warn(msg, data)
-		if opts.JobLog != nil {
-			opts.JobLog.Warn(msg, data)
-		}
-	}
+	logWarn := scanWarn(ctx, log, opts.JobLog)
 
 	logInfo := func(msg string, data logger.Data) {
 		log.Info(msg, data)
@@ -2893,6 +2873,10 @@ func (w *Worker) discoverAndCreateSupplements(
 	log := logger.FromContext(ctx)
 
 	logWarn := func(msg string, data logger.Data) {
+		// Quiet once the library was deleted, as scanWarn is.
+		if libraryDeleted(ctx) {
+			return
+		}
 		if jobLog != nil {
 			jobLog.Warn(msg, data)
 		} else {
@@ -3353,12 +3337,7 @@ func (w *Worker) upgradeEnricherCover(
 		}
 	}
 
-	logWarn := func(msg string, data logger.Data) {
-		log.Warn(msg, data)
-		if jobLog != nil {
-			jobLog.Warn(msg, data)
-		}
-	}
+	logWarn := scanWarn(ctx, log, jobLog)
 
 	// 1. Skip if no cover data in enriched metadata
 	if metadata == nil || len(metadata.CoverData) == 0 {
@@ -3586,12 +3565,7 @@ func (w *Worker) runMetadataEnrichers(ctx context.Context, metadata *mediafile.P
 
 	log := logger.FromContext(ctx)
 
-	logWarn := func(msg string, data logger.Data) {
-		log.Warn(msg, data)
-		if jobLog != nil {
-			jobLog.Warn(msg, data)
-		}
-	}
+	logWarn := scanWarn(ctx, log, jobLog)
 
 	// Determine search query: use book title if available, fall back to parsed title
 	query := book.Title
@@ -3927,7 +3901,8 @@ func mergeEnrichedMetadata(target, enrichment *mediafile.ParsedMetadata, source 
 // Undeclared fields (returned but not in manifest) are zeroed with a log warning.
 // Disabled fields (declared but user disabled) are zeroed silently.
 // Field groupings:
-//   - "series" or "seriesNumber" controls the series name and complete number group.
+//   - "series" and "seriesNumber" are one setting for the series name and complete
+//     number group; a disabled declared member withholds the whole group.
 //   - "cover" controls coverData, coverMimeType, and coverPage.
 func filterMetadataFields(
 	md *mediafile.ParsedMetadata,
@@ -3946,18 +3921,11 @@ func filterMetadataFields(
 		declared[f] = true
 	}
 
-	// Helper to check if a field is allowed (declared AND enabled)
-	// For undeclared fields, log a warning and return false
-	// For disabled fields, silently return false
+	// A field is allowed when its group is declared and every declared
+	// member is enabled. Undeclared fields with data are warned about below;
+	// disabled fields are dropped silently.
 	isFieldAllowed := func(field string) bool {
-		if !declared[field] {
-			return false
-		}
-		// Check enabledFields - if not in map, default is enabled (true)
-		if enabled, ok := enabledFields[field]; ok {
-			return enabled
-		}
-		return true
+		return plugins.FieldGroupEnabled(field, declaredFields, enabledFields)
 	}
 
 	// Helper to check if a field has data and is undeclared (for warning)
@@ -3975,7 +3943,7 @@ func filterMetadataFields(
 
 	// Handle "series" grouping. The series name plus seriesNumber,
 	// seriesNumberEnd, and seriesNumberUnit are one logical field group.
-	seriesAllowed := isFieldAllowed("series") || isFieldAllowed("seriesNumber")
+	seriesAllowed := isFieldAllowed("series")
 	seriesDeclared := declared["series"] || declared["seriesNumber"]
 	if !seriesDeclared {
 		if result.Series != "" {
@@ -4213,12 +4181,7 @@ func (w *Worker) recoverMissingCover(ctx context.Context, file *models.File, job
 		return false, nil
 	}
 
-	logWarn := func(msg string, data logger.Data) {
-		log.Warn(msg, data)
-		if jobLog != nil {
-			jobLog.Warn(msg, data)
-		}
-	}
+	logWarn := scanWarn(ctx, log, jobLog)
 
 	// Cover doesn't exist on disk - check if we need to extract one
 	// This handles both: 1) missing cover that was previously extracted, and
@@ -4533,7 +4496,7 @@ func (w *Worker) resetBookState(ctx context.Context, book *models.Book) error {
 // per-file.
 func (w *Worker) resetBookFileState(ctx context.Context, book *models.Book, file *models.File, skipBookWipe bool) error {
 	log := logger.FromContext(ctx)
-	logWarn := func(msg string, data logger.Data) { log.Warn(msg, data) }
+	logWarn := scanWarn(ctx, log, nil)
 	if !skipBookWipe {
 		if err := w.resetBookState(ctx, book); err != nil {
 			return errors.Wrap(err, "failed to reset book state")

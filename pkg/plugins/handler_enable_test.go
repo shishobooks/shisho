@@ -62,7 +62,7 @@ func TestUpdate_EnableLoadFailure_Returns422AndPersistsConfig(t *testing.T) {
 	}))
 
 	mgr := NewManager(svc, pluginDir, "")
-	h := NewHandler(svc, mgr, nil)
+	h := NewHandler(svc, mgr, NewInstaller(pluginDir))
 
 	e := echo.New()
 	// Mix enable+config in one payload; config writes must still persist even

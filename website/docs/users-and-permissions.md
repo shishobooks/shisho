@@ -38,7 +38,7 @@ Some library data is edited under a broader resource than its name suggests:
 - Genres, tags, and publishers are edited with Books Write, along with book and file metadata, covers, chapters, review status, Identify, rescans, merges, file moves, and deletion.
 - Series are edited with Series Write.
 - People (authors and narrators) are edited with People Write.
-- Library rescans create jobs, so they require Jobs Read and Jobs Write. Viewing jobs and their logs requires Jobs Read.
+- Library rescans create jobs, so they require Jobs Read and Jobs Write. A job that covers every library (**Trigger Scan** on **Administration > Jobs**, **Enrich books** after installing a metadata plugin, and **Recompute now** on **Administration > Review Criteria**) also requires access to every library. Viewing jobs and their logs requires Jobs Read.
 - Bulk downloads also create jobs, but they need Books Read and access to the files' libraries instead of Jobs permissions. See [Bulk Download Permissions](./browsing-search-bulk-actions.md#bulk-download-permissions).
 
 Some reads follow the data they return rather than the page that shows it:

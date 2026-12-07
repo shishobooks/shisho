@@ -39,8 +39,9 @@ const server = {
 };
 
 beforeAll(() => {
+  // The web app's own build, which differs from the server's in development.
   // @ts-expect-error - global defined by Vite
-  globalThis.__APP_VERSION__ = "test";
+  globalThis.__APP_VERSION__ = "0.12.0";
 });
 
 beforeEach(() => {
@@ -50,7 +51,7 @@ beforeEach(() => {
   server.updateCheck = upToDate;
   setAuth({
     permissions: ALL_PERMISSIONS,
-    user: { username: "admin", role_name: "Admin" },
+    user: { username: "admin", role_name: "Admin", server_version: "dev" },
   });
   vi.mocked(useMobileNav).mockImplementation(
     () =>
@@ -155,6 +156,10 @@ describe("MobileDrawer", () => {
       ),
     );
     expect(within(getDrawer()).getByText("shisho")).toBeInTheDocument();
+    // The server's version, which plugins' minimum versions are checked
+    // against, not the page's build.
+    expect(within(getDrawer()).getByText("dev")).toBeInTheDocument();
+    expect(within(getDrawer()).queryByText("0.12.0")).not.toBeInTheDocument();
   });
 
   it("replaces the version with a newer release's notes link", async () => {

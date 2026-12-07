@@ -378,6 +378,12 @@ func (p *conversionPass) run(ctx context.Context, c *inputConverter, path string
 		}
 		if !match {
 			// The plugin declines what it doesn't declare.
+			p.log.info("converter declined file: its MIME type isn't one the plugin declares", logger.Data{
+				"plugin":     pluginID,
+				"path":       path,
+				"mime_type":  mtype.String(),
+				"mime_types": c.cap.MIMETypes,
+			})
 			p.saveDeclined(ctx, record)
 			return "", false
 		}
@@ -397,6 +403,9 @@ func (p *conversionPass) run(ctx context.Context, c *inputConverter, path string
 	}
 
 	if !result.Success || result.TargetPath == "" {
+		// The plugin's reason, if it gave one, is in its shisho.log lines
+		// just before this.
+		p.log.info("converter declined file", logger.Data{"plugin": pluginID, "path": path})
 		p.saveDeclined(ctx, record)
 		return "", false
 	}

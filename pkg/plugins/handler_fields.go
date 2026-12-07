@@ -37,7 +37,7 @@ func (h *handler) getFieldSettings(c echo.Context) error {
 // bindEnricherFields validates a field settings request for the enricher
 // scope/id and returns the requested fields. The plugin must be loaded (404)
 // and a metadata enricher (422 invalid_state), and every field must be one it
-// declares (422).
+// declares (422). A field in a group is written to every declared member.
 func (h *handler) bindEnricherFields(c echo.Context, scope, id string) (map[string]bool, error) {
 	rt := h.manager.GetRuntime(scope, id)
 	if rt == nil {
@@ -68,7 +68,7 @@ func (h *handler) bindEnricherFields(c echo.Context, scope, id string) (map[stri
 		}
 	}
 
-	return payload.Fields, nil
+	return expandFieldGroupWrites(enricherCap.Fields, payload.Fields), nil
 }
 
 func (h *handler) setFieldSettings(c echo.Context) error {
@@ -81,10 +81,8 @@ func (h *handler) setFieldSettings(c echo.Context) error {
 		return err
 	}
 
-	for field, enabled := range fields {
-		if err := h.service.SetFieldSetting(ctx, scope, id, field, enabled); err != nil {
-			return errors.WithStack(err)
-		}
+	if err := h.service.SetFieldSettings(ctx, scope, id, fields); err != nil {
+		return errors.WithStack(err)
 	}
 
 	return c.NoContent(http.StatusNoContent)
@@ -137,11 +135,11 @@ func (h *handler) setLibraryFieldSettings(c echo.Context) error {
 	if err != nil {
 		return err
 	}
-
-	for field, enabled := range fields {
-		if err := h.service.SetLibraryFieldSetting(ctx, libraryID, scope, pluginID, field, enabled); err != nil {
-			return errors.WithStack(err)
+	if err := h.service.SetLibraryFieldSettings(ctx, libraryID, scope, pluginID, fields); err != nil {
+		if errors.Is(err, ErrLibraryNotFound) {
+			return errcodes.NotFound("Library")
 		}
+		return errors.WithStack(err)
 	}
 
 	return c.NoContent(http.StatusNoContent)

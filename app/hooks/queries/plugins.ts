@@ -4,6 +4,7 @@ import {
   useQueries,
   useQuery,
   useQueryClient,
+  type QueryClient,
   type UseQueryOptions,
 } from "@tanstack/react-query";
 
@@ -21,13 +22,13 @@ import type {
   AvailablePlugin,
   InstallPluginPayload,
   LibraryPluginOrderResponse,
-  Plugin,
   PluginApplyPayload,
   PluginApplyResponse,
   PluginConfigResponse,
   PluginHookConfig,
   PluginIdentifierType,
   PluginRepository,
+  PluginResponse,
   PluginSearchPayload,
   PluginSearchResponse,
   ScanLocalPluginsResponse,
@@ -64,6 +65,7 @@ export type {
   PluginHookType,
   PluginMode,
   PluginRepository,
+  PluginResponse,
   PluginSearchError,
   PluginSearchResponse,
   PluginSearchResult,
@@ -107,7 +109,7 @@ function usePluginRouteEnabled<E = boolean>(
 }
 
 export const usePluginsInstalled = () => {
-  return useQuery<Plugin[], ShishoAPIError>({
+  return useQuery<PluginResponse[], ShishoAPIError>({
     enabled: usePluginRouteEnabled("config:read"),
     queryKey: [QueryKey.PluginsInstalled],
     queryFn: ({ signal }) => {
@@ -237,7 +239,7 @@ export const useInstallPlugin = () => {
   const queryClient = useQueryClient();
 
   // Resolves to the installed plugin, whose status says whether it loaded.
-  return useMutation<Plugin, ShishoAPIError, InstallPluginPayload>({
+  return useMutation<PluginResponse, ShishoAPIError, InstallPluginPayload>({
     mutationFn: (payload) => {
       return API.request("POST", "/plugins/installed", payload);
     },
@@ -348,45 +350,62 @@ export const useUpdatePlugin = () => {
   });
 };
 
+// Refreshes everything read from the version of a plugin that is loaded,
+// after an update or a reload swaps in another one: its row and
+// capabilities, its settings schema, the identifier types and hook order it
+// registers, its manifest, and the file types it can read.
+const invalidateLoadedVersion = (queryClient: QueryClient) => {
+  for (const key of [
+    QueryKey.PluginsInstalled,
+    QueryKey.PluginConfig,
+    QueryKey.PluginIdentifierTypes,
+    QueryKey.PluginOrder,
+    QueryKey.LibraryPluginOrder,
+    QueryKey.PluginManifest,
+  ]) {
+    queryClient.invalidateQueries({ queryKey: [key] });
+  }
+  invalidateFileTypeDetection(queryClient);
+};
+
 export const useUpdatePluginVersion = () => {
   const queryClient = useQueryClient();
 
-  return useMutation<Plugin, ShishoAPIError, { scope: string; id: string }>({
+  return useMutation<
+    PluginResponse,
+    ShishoAPIError,
+    { scope: string; id: string }
+  >({
     mutationFn: ({ scope, id }) => {
-      return API.request<Plugin>(
+      return API.request<PluginResponse>(
         "POST",
         `/plugins/installed/${scope}/${id}/update`,
       );
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({
-        queryKey: [QueryKey.PluginsInstalled],
-      });
-      // A new version can read different file types.
-      invalidateFileTypeDetection(queryClient);
-    },
+    onSuccess: () => invalidateLoadedVersion(queryClient),
   });
 };
 
 export const useReloadPlugin = () => {
   const queryClient = useQueryClient();
 
-  return useMutation<Plugin, ShishoAPIError, { scope: string; id: string }>({
+  return useMutation<
+    PluginResponse,
+    ShishoAPIError,
+    { scope: string; id: string }
+  >({
     mutationFn: ({ scope, id }) => {
-      return API.request<Plugin>(
+      return API.request<PluginResponse>(
         "POST",
         `/plugins/installed/${scope}/${id}/reload`,
       );
     },
-    // A reload that fails to load is a 422 that still stores the error on
-    // the plugin, so refresh on failure too.
-    onSettled: () => {
-      queryClient.invalidateQueries({
-        queryKey: [QueryKey.PluginsInstalled],
-      });
-      queryClient.invalidateQueries({
-        queryKey: [QueryKey.PluginIdentifierTypes],
-      });
+    onSuccess: () => invalidateLoadedVersion(queryClient),
+    // A reload that fails to load is a 422 that stores the error on the
+    // plugin and keeps the previous version running, so only the installed
+    // list changes.
+    onError: () => {
+      queryClient.invalidateQueries({ queryKey: [QueryKey.PluginsInstalled] });
     },
   });
 };
@@ -462,7 +481,7 @@ export const useSavePluginConfig = () => {
         confidence_threshold,
         clear_confidence_threshold,
       };
-      return API.request<Plugin>(
+      return API.request<PluginResponse>(
         "PATCH",
         `/plugins/installed/${scope}/${id}`,
         payload,

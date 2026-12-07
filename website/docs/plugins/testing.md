@@ -63,14 +63,14 @@ An unmatched HTTP URL or missing filesystem path throws a descriptive error that
 | `url` | Working encode, decode, sorted query builder, and URL parser implementations. |
 | `fs.readFile/readTextFile/exists/listDir` | Reads the provided path map with file and directory validation. |
 | `fs.tempDir` | Fixed string `/tmp/shisho-mock-temp`. |
-| `xml` | Working in-memory parse and namespace-aware tag query implementation. |
+| `xml` | Working parse and namespace-aware tag queries that follow Shisho's parser, including its parse errors. |
 | `html` | Working parse and CSS selector query implementation. |
 | `yaml` | Working parse and stringify implementation. |
 | `encoding` | Working base64, hex, and UTF-8 implementation. |
 | `crypto` | Working hashes, HMAC, random bytes, AES, RC4, RSA, and certificate public keys, backed by Node's `crypto` module (Node.js 20.16 or later), with the server's options, defaults, and error messages. `generateKey` throws for the few sizes Node can't make exactly, such as 2049 bits. `decodePKCS12` throws; see below. |
 | `compress` | Working raw deflate and zlib, backed by Node's `zlib` module (Node.js 20.16 or later), including the `maxOutputSize` limit. Compressed bytes can differ from Shisho's, so test round trips rather than exact output. For corrupt input, the error message after the API name can differ too. |
 
-URL, XML, HTML, and YAML mocks use JavaScript libraries and aim to match Shisho's public shapes. Parser edge cases can still differ, so confirm subtle behavior in Shisho.
+URL, HTML, and YAML mocks use JavaScript libraries and aim to match Shisho's public shapes. Parser edge cases can still differ, so confirm subtle behavior in Shisho.
 
 ### Filesystem Write Caveat
 

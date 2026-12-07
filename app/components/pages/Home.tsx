@@ -16,6 +16,7 @@ import { LibraryActionsMenu } from "@/components/library/LibraryActionsMenu";
 import LibraryLayout from "@/components/library/LibraryLayout";
 import { LibraryScanHeader } from "@/components/library/LibraryScanHeader";
 import LoadingSpinner from "@/components/library/LoadingSpinner";
+import QueryError from "@/components/library/QueryError";
 import { SearchInput } from "@/components/library/SearchInput";
 import { SelectableBookItem } from "@/components/library/SelectableBookItem";
 import { SelectionToolbar } from "@/components/library/SelectionToolbar";
@@ -43,7 +44,11 @@ import { useLibraryScan } from "@/hooks/useLibraryScan";
 import { usePageTitle } from "@/hooks/usePageTitle";
 import { useSearchQueryParam } from "@/hooks/useSearchQueryParam";
 import { useUpdateSearchParams } from "@/hooks/useUpdateSearchParams";
-import { isNotFoundError, toastRequestError } from "@/libraries/api";
+import {
+  isLoadFailure,
+  isNotFoundError,
+  toastRequestError,
+} from "@/libraries/api";
 import { resetPaging } from "@/libraries/pagination";
 import {
   hasReadingFilters,
@@ -116,12 +121,6 @@ const HomeContent = ({ currentlyReading = false }: HomeProps) => {
   const libraryQuery = useUserLibrary(libraryId);
   // An empty library's next step is checking its folders in its settings.
   const canConfigureLibrary = useCan(ROUTE_PERMISSIONS.librarySettings);
-
-  usePageTitle(
-    currentlyReading
-      ? "Currently Reading"
-      : (libraryQuery.data?.name ?? "Books"),
-  );
   const { isSelectionMode, enterSelectionMode, exitSelectionMode } =
     useBulkSelection();
   const seriesIdParam = searchParams.get("series_id");
@@ -757,10 +756,54 @@ const HomeContent = ({ currentlyReading = false }: HomeProps) => {
   );
 };
 
-const Home = ({ currentlyReading }: HomeProps) => (
-  <BulkSelectionProvider>
-    <HomeContent currentlyReading={currentlyReading} />
-  </BulkSelectionProvider>
-);
+const Home = ({ currentlyReading }: HomeProps) => {
+  const { libraryId } = useParams();
+  const libraryQuery = useUserLibrary(libraryId);
+
+  usePageTitle(
+    currentlyReading
+      ? "Currently Reading"
+      : (libraryQuery.data?.name ?? "Books"),
+  );
+
+  if (libraryQuery.data) {
+    return (
+      <BulkSelectionProvider>
+        <HomeContent currentlyReading={currentlyReading} />
+      </BulkSelectionProvider>
+    );
+  }
+
+  if (isLoadFailure(libraryQuery)) {
+    return (
+      <LibraryLayout>
+        <QueryError fallback="Failed to load library" query={libraryQuery} />
+      </LibraryLayout>
+    );
+  }
+
+  // A page left open for a library that was deleted, or a link to one this
+  // server never had. The route already turned away a library the user
+  // can't access.
+  if (libraryQuery.isSuccess) {
+    return (
+      <LibraryLayout>
+        <div className="text-center">
+          <h1 className="text-2xl font-semibold mb-4">Library Not Found</h1>
+          <p className="text-muted-foreground">
+            The library you're looking for doesn't exist or may have been
+            removed.
+          </p>
+        </div>
+      </LibraryLayout>
+    );
+  }
+
+  return (
+    <LibraryLayout>
+      <LoadingSpinner />
+    </LibraryLayout>
+  );
+};
 
 export default Home;

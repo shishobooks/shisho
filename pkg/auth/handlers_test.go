@@ -118,6 +118,31 @@ func TestHandler_Login_ReturnsMustChangePassword(t *testing.T) {
 	assert.NotEmpty(t, resp.Username)
 }
 
+// The web app shows the server's version from the signed-in user's response,
+// so it names the build plugin minShishoVersion checks compare against.
+func TestHandler_Login_ReturnsServerVersion(t *testing.T) {
+	t.Parallel()
+
+	db := testdb.New(t)
+	svc := NewService(db, "test-jwt-secret", 30*24*time.Hour)
+	h := &handler{authService: svc}
+
+	hashedPassword, err := HashPassword("securepassword123")
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO users (username, password_hash, role_id, is_active) VALUES (?, ?, 1, 1)`, "admin", hashedPassword)
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO user_library_access (user_id, library_id) VALUES (1, NULL)`)
+	require.NoError(t, err)
+
+	c, rr := newTestContext(t, `{"username":"admin","password":"securepassword123"}`, http.MethodPost, "/auth/login")
+	require.NoError(t, h.login(c))
+
+	var resp map[string]any
+	require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &resp))
+	// Tests run an unstamped build.
+	assert.Equal(t, "dev", resp["server_version"])
+}
+
 // /api/auth/me reports a missing session, an invalid token, and a missing or
 // deactivated user with the shared 401 constructors, and a failed user lookup
 // as a server fault.

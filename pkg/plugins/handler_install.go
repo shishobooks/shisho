@@ -101,7 +101,11 @@ func (h *handler) install(c echo.Context) error {
 		h.manager.emitEvent(PluginEventInstalled, plugin.Scope, plugin.ID, hooks)
 	}
 
-	return errors.WithStack(c.JSON(http.StatusCreated, plugin))
+	resp, err := h.buildPluginResponse(plugin)
+	if err != nil {
+		return err
+	}
+	return errors.WithStack(c.JSON(http.StatusCreated, resp))
 }
 
 // alreadyInstalledError is the 422 for installing a scope and id that is
@@ -216,7 +220,7 @@ func (h *handler) scan(c echo.Context) error {
 	// Walk the plugin directory for scope "local"
 	localDir := filepath.Join(h.installer.PluginDir(), "local")
 	resp := ScanLocalPluginsResponse{
-		Discovered: []*models.Plugin{},
+		Discovered: []PluginResponse{},
 		Skipped:    []ScanSkippedPlugin{},
 	}
 
@@ -262,7 +266,11 @@ func (h *handler) scan(c echo.Context) error {
 		if skipped != nil {
 			skip(name, skipped.reason, skipped.data)
 		} else if plugin != nil {
-			resp.Discovered = append(resp.Discovered, plugin)
+			built, err := h.buildPluginResponse(plugin)
+			if err != nil {
+				return err
+			}
+			resp.Discovered = append(resp.Discovered, built)
 		}
 	}
 

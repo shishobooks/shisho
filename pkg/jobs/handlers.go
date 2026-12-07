@@ -78,15 +78,17 @@ func (h *handler) create(c echo.Context) error {
 		}
 	}
 
-	// Check if a scan job is already running or pending.
-	if params.Type == models.JobTypeScan {
-		hasActive, err := h.jobService.HasActiveJob(ctx, models.JobTypeScan, params.LibraryID)
-		if err != nil {
-			return errors.WithStack(err)
+	// A job for one library needs access to it. Checked before whether it
+	// exists, so the answer doesn't say which libraries exist.
+	if params.LibraryID != nil {
+		if err := auth.RequireLibraryAccessFor(c, *params.LibraryID); err != nil {
+			return err
 		}
-		if hasActive {
-			return errcodes.Conflict("A scan job is already running or pending.")
-		}
+	}
+
+	// A job that acts on every library needs access to every library.
+	if params.Type != models.JobTypeBulkDownload && actsOnEveryLibrary(params) && !user.HasAllLibraryAccess() {
+		return errcodes.Forbidden("You need access to every library to start this job.")
 	}
 
 	job := &models.Job{
@@ -97,8 +99,15 @@ func (h *handler) create(c echo.Context) error {
 		CreatedByUserID: &user.ID,
 	}
 
-	err = h.jobService.CreateJob(ctx, job)
-	if err != nil {
+	// A page for a library that's gone (or never existed on this server) can
+	// still ask for one of its jobs; answer that here, not with a failed insert.
+	err = h.jobService.QueueJob(ctx, job)
+	switch {
+	case errors.Is(err, ErrLibraryGone):
+		return errcodes.NotFound("Library")
+	case errors.Is(err, ErrScanActive):
+		return errcodes.Conflict("A scan job is already running or pending.")
+	case err != nil:
 		return errors.WithStack(err)
 	}
 
@@ -223,6 +232,14 @@ func (h *handler) download(c echo.Context) error {
 		httputil.WithContentType("application/zip"),
 		httputil.WithAttachment(fmt.Sprintf("shisho-download-%d-books.zip", data.FileCount)),
 		httputil.WithCacheControl("private, no-store"))
+}
+
+// actsOnEveryLibrary reports whether the job the payload creates acts on
+// every library rather than the one in its library_id. A job without a
+// library_id does, as a scan of every library. recompute_review always does,
+// since the worker ignores its library_id.
+func actsOnEveryLibrary(params CreateJobPayload) bool {
+	return params.LibraryID == nil || params.Type == models.JobTypeRecomputeReview
 }
 
 // canReadJob reports whether the user may read a job. Jobs Read grants every

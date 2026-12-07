@@ -43,6 +43,9 @@ describe("starting a library scan", () => {
               );
             return Response.json({ id: 1, status: "pending", type: "scan" });
           }
+          if (String(_input) === "/api/user/libraries") {
+            return Response.json([{ id: 42, name: "Books" }]);
+          }
           return Response.json({ items: [], total: 0 });
         });
       const client = new QueryClient({
@@ -86,4 +89,93 @@ describe("starting a library scan", () => {
       }
     },
   );
+});
+
+describe("a library the server doesn't have", () => {
+  it("offers no resync, since the scan would have no library to run on", async () => {
+    vi.stubGlobal("__APP_VERSION__", "test");
+    // A page left open for a library that isn't on this server, such as
+    // after starting over with a fresh database.
+    const fetch = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async (input) =>
+        String(input) === "/api/user/libraries"
+          ? Response.json([{ id: 7, name: "Comics" }])
+          : Response.json({ items: [], total: 0 }),
+      );
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const view = render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <ResyncButton libraryId={42} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    try {
+      await waitFor(() =>
+        expect(fetch).toHaveBeenCalledWith(
+          "/api/user/libraries",
+          expect.anything(),
+        ),
+      );
+      await waitFor(() =>
+        expect(
+          screen.queryByRole("button", { name: "Resync library" }),
+        ).not.toBeInTheDocument(),
+      );
+    } finally {
+      view.unmount();
+      client.clear();
+    }
+  });
+});
+
+describe("a library list that fails to load", () => {
+  it("offers no resync until the library is known to exist", async () => {
+    vi.stubGlobal("__APP_VERSION__", "test");
+    const fetch = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async (input) =>
+        String(input) === "/api/user/libraries"
+          ? Response.json(
+              {
+                error: {
+                  code: "internal_server_error",
+                  message: "Internal Server Error",
+                },
+              },
+              { status: 500 },
+            )
+          : Response.json({ items: [], total: 0 }),
+      );
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const view = render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <ResyncButton libraryId={42} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    try {
+      await waitFor(() =>
+        expect(fetch).toHaveBeenCalledWith(
+          "/api/user/libraries",
+          expect.anything(),
+        ),
+      );
+      await waitFor(() =>
+        expect(client.getQueryState(["UserLibraries"])?.status).toBe("error"),
+      );
+      expect(
+        screen.queryByRole("button", { name: "Resync library" }),
+      ).not.toBeInTheDocument();
+    } finally {
+      view.unmount();
+      client.clear();
+    }
+  });
 });

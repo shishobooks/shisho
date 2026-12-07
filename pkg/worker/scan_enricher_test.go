@@ -1059,6 +1059,79 @@ func TestScanEnricher_AppliesHighestConfidenceResult(t *testing.T) {
 	assert.Equal(t, "Exact match", *books[0].Description)
 }
 
+// A scan runs an enricher that declares no fileTypes on every File Type, as
+// the manifest reference documents.
+func TestScanEnricher_RunsEnricherWithoutFileTypes(t *testing.T) {
+	t.Parallel()
+
+	pluginDir := t.TempDir()
+	tc := newTestContextWithPlugins(t, pluginDir)
+
+	parserManifest := `{
+  "manifestVersion": 1,
+  "id": "anytype-parser",
+  "name": "AnyType Parser",
+  "version": "1.0.0",
+  "capabilities": {
+    "fileParser": {
+      "description": "Parses anytype files",
+      "types": ["anytype"]
+    }
+  }
+}`
+	parserJS := `var plugin = (function() {
+  return {
+    fileParser: {
+      parse: function(ctx) {
+        return { title: "Any Book" };
+      }
+    }
+  };
+})();`
+	installTestPlugin(t, tc, pluginDir, "anytype-parser", parserManifest, parserJS)
+
+	enricherManifest := `{
+  "manifestVersion": 1,
+  "id": "unscoped-enricher",
+  "name": "Unscoped Enricher",
+  "version": "1.0.0",
+  "capabilities": {
+    "metadataEnricher": {
+      "description": "Declares no file types",
+      "fields": ["description"]
+    }
+  }
+}`
+	enricherJS := `var plugin = (function() {
+  return {
+    metadataEnricher: {
+      search: function(ctx) {
+        return { results: [{ description: "Enriched", confidence: 1.0 }] };
+      }
+    }
+  };
+})();`
+	installTestPlugin(t, tc, pluginDir, "unscoped-enricher", enricherManifest, enricherJS)
+
+	pluginService := plugins.NewService(tc.db)
+	require.NoError(t, pluginService.AppendToOrder(context.Background(), models.PluginHookMetadataEnricher, "test", "unscoped-enricher"))
+	require.NoError(t, tc.worker.pluginManager.LoadAll(context.Background()))
+
+	libraryPath := t.TempDir()
+	tc.createLibrary([]string{libraryPath})
+
+	bookDir := filepath.Join(libraryPath, "Any Book")
+	require.NoError(t, os.MkdirAll(bookDir, 0755))
+	require.NoError(t, os.WriteFile(filepath.Join(bookDir, "book.anytype"), []byte("content"), 0644))
+
+	require.NoError(t, tc.runScan())
+
+	books := tc.listBooks()
+	require.Len(t, books, 1)
+	require.NotNil(t, books[0].Description, "an enricher with no fileTypes should run on the file")
+	assert.Equal(t, "Enriched", *books[0].Description)
+}
+
 // A Reading Direction comes only from the file parser, so it survives an
 // enricher's merge with the parser's own source, not the plugin's.
 func TestMergeFileParserFallback_KeepsParsedReadingDirection(t *testing.T) {

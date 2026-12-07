@@ -1,0 +1,532 @@
+[
+  {
+    "name": "empty input",
+    "input": "",
+    "error": "shisho.xml.parse: no root element found"
+  },
+  {
+    "name": "whitespace only",
+    "input": " \n\t ",
+    "error": "shisho.xml.parse: no root element found"
+  },
+  {
+    "name": "text with no element",
+    "input": "not xml",
+    "error": "shisho.xml.parse: no root element found"
+  },
+  {
+    "name": "declaration, namespaces, and entities",
+    "input": "\u003c?xml version=\"1.0\" encoding=\"UTF-8\"?\u003e\n\u003cpackage xmlns=\"http://www.idpf.org/2007/opf\" xmlns:opf=\"http://www.idpf.org/2007/opf\" version=\"3.0\"\u003e\u003cmetadata xmlns:dc=\"http://purl.org/dc/elements/1.1/\"\u003e\u003cdc:title id=\"t\"\u003eHello \u0026amp; \u0026#169; \u0026#x41; world\u003c/dc:title\u003e\u003cdc:creator opf:role=\"aut\"\u003eA\u003c/dc:creator\u003e\u003c/metadata\u003e\u003c/package\u003e",
+    "result": {
+      "tag": "package",
+      "namespace": "http://www.idpf.org/2007/opf",
+      "text": "",
+      "attributes": {
+        "version": "3.0",
+        "xmlns": "http://www.idpf.org/2007/opf",
+        "xmlns:opf": "http://www.idpf.org/2007/opf"
+      },
+      "children": [
+        {
+          "tag": "metadata",
+          "namespace": "http://www.idpf.org/2007/opf",
+          "text": "",
+          "attributes": {
+            "xmlns:dc": "http://purl.org/dc/elements/1.1/"
+          },
+          "children": [
+            {
+              "tag": "title",
+              "namespace": "http://purl.org/dc/elements/1.1/",
+              "text": "Hello \u0026 © A world",
+              "attributes": {
+                "id": "t"
+              },
+              "children": []
+            },
+            {
+              "tag": "creator",
+              "namespace": "http://purl.org/dc/elements/1.1/",
+              "text": "A",
+              "attributes": {
+                "http://www.idpf.org/2007/opf:role": "aut"
+              },
+              "children": []
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "comments, CDATA, and processing instructions",
+    "input": "\u003ca\u003e\n  \u003cb\u003ex\u003c/b\u003e\n  \u003c!-- c --\u003e\n  \u003c![CDATA[\u003craw\u003e \u0026 ]]\u003e\n  \u003c?pi data?\u003e\n\u003c/a\u003e",
+    "result": {
+      "tag": "a",
+      "namespace": "",
+      "text": "\n  \n  \n  \u003craw\u003e \u0026 \n  \n",
+      "attributes": {},
+      "children": [
+        {
+          "tag": "b",
+          "namespace": "",
+          "text": "x",
+          "attributes": {},
+          "children": []
+        }
+      ]
+    }
+  },
+  {
+    "name": "doctype with an internal subset",
+    "input": "\u003c!DOCTYPE html [\u003c!ENTITY x \"y\"\u003e]\u003e\u003chtml\u003e\u003cbody/\u003e\u003c/html\u003e",
+    "result": {
+      "tag": "html",
+      "namespace": "",
+      "text": "",
+      "attributes": {},
+      "children": [
+        {
+          "tag": "body",
+          "namespace": "",
+          "text": "",
+          "attributes": {},
+          "children": []
+        }
+      ]
+    }
+  },
+  {
+    "name": "single-quoted attribute with entities",
+    "input": "\u003ca x='1 \u0026amp; \u0026lt;2 \"q\"'/\u003e",
+    "result": {
+      "tag": "a",
+      "namespace": "",
+      "text": "",
+      "attributes": {
+        "x": "1 \u0026 \u003c2 \"q\""
+      },
+      "children": []
+    }
+  },
+  {
+    "name": "xml prefix attribute",
+    "input": "\u003ca x=\"1\" xml:lang=\"en\"/\u003e",
+    "result": {
+      "tag": "a",
+      "namespace": "",
+      "text": "",
+      "attributes": {
+        "x": "1",
+        "http://www.w3.org/XML/1998/namespace:lang": "en"
+      },
+      "children": []
+    }
+  },
+  {
+    "name": "unbound prefixes",
+    "input": "\u003cp:a q:x=\"1\"/\u003e",
+    "result": {
+      "tag": "a",
+      "namespace": "p",
+      "text": "",
+      "attributes": {
+        "q:x": "1"
+      },
+      "children": []
+    }
+  },
+  {
+    "name": "default namespace reset",
+    "input": "\u003ca xmlns=\"urn:u\"\u003e\u003cb xmlns=\"\"/\u003e\u003cc/\u003e\u003c/a\u003e",
+    "result": {
+      "tag": "a",
+      "namespace": "urn:u",
+      "text": "",
+      "attributes": {
+        "xmlns": "urn:u"
+      },
+      "children": [
+        {
+          "tag": "b",
+          "namespace": "",
+          "text": "",
+          "attributes": {
+            "xmlns": ""
+          },
+          "children": []
+        },
+        {
+          "tag": "c",
+          "namespace": "urn:u",
+          "text": "",
+          "attributes": {},
+          "children": []
+        }
+      ]
+    }
+  },
+  {
+    "name": "prefix scope ends with its element",
+    "input": "\u003ca\u003e\u003cb xmlns:p=\"urn:p\"\u003e\u003cp:c/\u003e\u003c/b\u003e\u003cp:d/\u003e\u003c/a\u003e",
+    "result": {
+      "tag": "a",
+      "namespace": "",
+      "text": "",
+      "attributes": {},
+      "children": [
+        {
+          "tag": "b",
+          "namespace": "",
+          "text": "",
+          "attributes": {
+            "xmlns:p": "urn:p"
+          },
+          "children": [
+            {
+              "tag": "c",
+              "namespace": "urn:p",
+              "text": "",
+              "attributes": {},
+              "children": []
+            }
+          ]
+        },
+        {
+          "tag": "d",
+          "namespace": "p",
+          "text": "",
+          "attributes": {},
+          "children": []
+        }
+      ]
+    }
+  },
+  {
+    "name": "carriage returns",
+    "input": "\u003ca x=\"1\r\n2\"\u003ex\r\ny\rz\u003c/a\u003e",
+    "result": {
+      "tag": "a",
+      "namespace": "",
+      "text": "x\ny\nz",
+      "attributes": {
+        "x": "1\n2"
+      },
+      "children": []
+    }
+  },
+  {
+    "name": "two top-level elements",
+    "input": "\u003ca/\u003e\u003cb/\u003e",
+    "result": {
+      "tag": "b",
+      "namespace": "",
+      "text": "",
+      "attributes": {},
+      "children": []
+    }
+  },
+  {
+    "name": "text around the root",
+    "input": "before\u003ca\u003ein\u003c/a\u003eafter",
+    "result": {
+      "tag": "a",
+      "namespace": "",
+      "text": "in",
+      "attributes": {},
+      "children": []
+    }
+  },
+  {
+    "name": "mismatched end tag",
+    "input": "\u003ca\u003e\u003cb\u003e\u003c/a\u003e",
+    "error": "shisho.xml.parse: XML parse error: XML syntax error on line 1: element \u003cb\u003e closed by \u003c/a\u003e"
+  },
+  {
+    "name": "mismatched end tag on a later line",
+    "input": "\u003ca\u003e\n\u003cb\u003e\n\u003c/a\u003e",
+    "error": "shisho.xml.parse: XML parse error: XML syntax error on line 3: element \u003cb\u003e closed by \u003c/a\u003e"
+  },
+  {
+    "name": "unclosed element",
+    "input": "\u003ca\u003e\u003cb\u003e",
+    "error": "shisho.xml.parse: XML parse error: XML syntax error on line 1: unexpected EOF"
+  },
+  {
+    "name": "end tag with nothing open",
+    "input": "\u003c/a\u003e",
+    "error": "shisho.xml.parse: XML parse error: XML syntax error on line 1: unexpected end element \u003c/a\u003e"
+  },
+  {
+    "name": "unknown entity",
+    "input": "\u003ca\u003e\u0026foo;\u003c/a\u003e",
+    "error": "shisho.xml.parse: XML parse error: XML syntax error on line 1: invalid character entity \u0026foo;"
+  },
+  {
+    "name": "unquoted attribute",
+    "input": "\u003ca x=1/\u003e",
+    "error": "shisho.xml.parse: XML parse error: XML syntax error on line 1: unquoted or missing attribute value in element"
+  },
+  {
+    "name": "double hyphen in a comment",
+    "input": "\u003ca\u003e\u003c!-- x -- y --\u003e\u003c/a\u003e",
+    "error": "shisho.xml.parse: XML parse error: XML syntax error on line 1: invalid sequence \"--\" not allowed in comments"
+  },
+  {
+    "name": "non-UTF-8 declared encoding",
+    "input": "\u003c?xml version=\"1.0\" encoding=\"ISO-8859-1\"?\u003e\u003ca/\u003e",
+    "error": "shisho.xml.parse: XML parse error: xml: encoding \"ISO-8859-1\" declared but Decoder.CharsetReader is nil"
+  },
+  {
+    "name": "lowercase utf-8 declared encoding",
+    "input": "\u003c?xml version=\"1.0\" encoding=\"utf-8\"?\u003e\u003ca/\u003e",
+    "result": {
+      "tag": "a",
+      "namespace": "",
+      "text": "",
+      "attributes": {},
+      "children": []
+    }
+  },
+  {
+    "name": "element name starting with a digit",
+    "input": "\u003c1root/\u003e",
+    "error": "shisho.xml.parse: XML parse error: XML syntax error on line 1: invalid XML name: 1root"
+  },
+  {
+    "name": "less-than in an attribute value",
+    "input": "\u003croot attr=\"a\u003cb\"/\u003e",
+    "error": "shisho.xml.parse: XML parse error: XML syntax error on line 1: unescaped \u003c inside quoted string"
+  },
+  {
+    "name": "NUL inside CDATA",
+    "input": "\u003ca\u003e\u003c![CDATA[x\u0000y]]\u003e\u003c/a\u003e",
+    "error": "shisho.xml.parse: XML parse error: XML syntax error on line 1: illegal character code U+0000"
+  },
+  {
+    "name": "NUL in text",
+    "input": "\u003ca\u003ex\u0000y\u003c/a\u003e",
+    "error": "shisho.xml.parse: XML parse error: XML syntax error on line 1: illegal character code U+0000"
+  },
+  {
+    "name": "element name with two colons",
+    "input": "\u003ca:b:c/\u003e",
+    "error": "shisho.xml.parse: XML parse error: XML syntax error on line 1: expected element name after \u003c"
+  },
+  {
+    "name": "surrogate character reference",
+    "input": "\u003ca\u003e\u0026#xD800;\u003c/a\u003e",
+    "result": {
+      "tag": "a",
+      "namespace": "",
+      "text": "�",
+      "attributes": {},
+      "children": []
+    }
+  },
+  {
+    "name": "entity without a semicolon",
+    "input": "\u003ca\u003e\u0026amp\u003c/a\u003e",
+    "error": "shisho.xml.parse: XML parse error: XML syntax error on line 1: invalid character entity \u0026amp (no semicolon)"
+  },
+  {
+    "name": "bare ampersand",
+    "input": "\u003ca\u003e\u0026 b\u003c/a\u003e",
+    "error": "shisho.xml.parse: XML parse error: XML syntax error on line 1: invalid character entity \u0026 (no semicolon)"
+  },
+  {
+    "name": "NUL character reference",
+    "input": "\u003ca\u003e\u0026#x0;\u003c/a\u003e",
+    "error": "shisho.xml.parse: XML parse error: XML syntax error on line 1: illegal character code U+0000"
+  },
+  {
+    "name": "empty end tag",
+    "input": "\u003ca\u003e\u003c/\u003e\u003c/a\u003e",
+    "error": "shisho.xml.parse: XML parse error: XML syntax error on line 1: expected element name after \u003c/"
+  },
+  {
+    "name": "name ending in a colon",
+    "input": "\u003ca:/\u003e",
+    "result": {
+      "tag": "a:",
+      "namespace": "",
+      "text": "",
+      "attributes": {},
+      "children": []
+    }
+  },
+  {
+    "name": "name starting with a colon",
+    "input": "\u003c:a/\u003e",
+    "result": {
+      "tag": ":a",
+      "namespace": "",
+      "text": "",
+      "attributes": {},
+      "children": []
+    }
+  },
+  {
+    "name": "attribute with two colons",
+    "input": "\u003ca x:y:z=\"1\"/\u003e",
+    "error": "shisho.xml.parse: XML parse error: XML syntax error on line 1: expected attribute name in element"
+  },
+  {
+    "name": "unterminated attribute value",
+    "input": "\u003ca x=\"1/\u003e",
+    "error": "shisho.xml.parse: XML parse error: XML syntax error on line 1: unexpected EOF"
+  },
+  {
+    "name": "unterminated comment",
+    "input": "\u003ca\u003e\u003c!-- x",
+    "error": "shisho.xml.parse: XML parse error: XML syntax error on line 1: unexpected EOF"
+  },
+  {
+    "name": "unterminated CDATA",
+    "input": "\u003ca\u003e\u003c![CDATA[x",
+    "error": "shisho.xml.parse: XML parse error: XML syntax error on line 1: unexpected EOF in CDATA section"
+  },
+  {
+    "name": "non-ASCII names",
+    "input": "\u003ccafé naïve=\"ü\"\u003eé\u003c/café\u003e",
+    "result": {
+      "tag": "café",
+      "namespace": "",
+      "text": "é",
+      "attributes": {
+        "naïve": "ü"
+      },
+      "children": []
+    }
+  },
+  {
+    "name": "tab and newline in a tag",
+    "input": "\u003ca\n\tx=\"1\"\n/\u003e",
+    "result": {
+      "tag": "a",
+      "namespace": "",
+      "text": "",
+      "attributes": {
+        "x": "1"
+      },
+      "children": []
+    }
+  },
+  {
+    "name": "space before the end tag's close",
+    "input": "\u003ca\u003e\u003c/a \u003e",
+    "result": {
+      "tag": "a",
+      "namespace": "",
+      "text": "",
+      "attributes": {},
+      "children": []
+    }
+  },
+  {
+    "name": "greater-than in text",
+    "input": "\u003ca\u003e1 \u003e 0\u003c/a\u003e",
+    "result": {
+      "tag": "a",
+      "namespace": "",
+      "text": "1 \u003e 0",
+      "attributes": {},
+      "children": []
+    }
+  },
+  {
+    "name": "unescaped CDATA end in text",
+    "input": "\u003ca\u003e]]\u003e\u003c/a\u003e",
+    "error": "shisho.xml.parse: XML parse error: XML syntax error on line 1: unescaped ]]\u003e not in CDATA section"
+  },
+  {
+    "name": "version 1.1 declaration",
+    "input": "\u003c?xml version=\"1.1\"?\u003e\u003ca/\u003e",
+    "error": "shisho.xml.parse: XML parse error: xml: unsupported version \"1.1\"; only version 1.0 is supported"
+  },
+  {
+    "name": "declaration after the root",
+    "input": "\u003ca/\u003e\u003c?xml version=\"1.0\"?\u003e",
+    "result": {
+      "tag": "a",
+      "namespace": "",
+      "text": "",
+      "attributes": {},
+      "children": []
+    }
+  },
+  {
+    "name": "decimal character reference",
+    "input": "\u003ca\u003e\u0026#65;\u0026#x1F600;\u003c/a\u003e",
+    "result": {
+      "tag": "a",
+      "namespace": "",
+      "text": "A😀",
+      "attributes": {},
+      "children": []
+    }
+  },
+  {
+    "name": "element name with a Greek ano teleia after its first character",
+    "input": "\u003ca\u0387/\u003e",
+    "result": {
+      "tag": "a\u0387",
+      "namespace": "",
+      "text": "",
+      "attributes": {},
+      "children": []
+    }
+  },
+  {
+    "name": "attribute name with a Greek ano teleia after its first character",
+    "input": "\u003ca b\u0387=\"1\"/\u003e",
+    "result": {
+      "tag": "a",
+      "namespace": "",
+      "text": "",
+      "attributes": {
+        "b\u0387": "1"
+      },
+      "children": []
+    }
+  },
+  {
+    "name": "element names from the XML 1.0 letter and ideograph tables",
+    "input": "\u003c\u00e9t\u00e9\u003e\u003c\u65e5\u672c/\u003e\u003c/\u00e9t\u00e9\u003e",
+    "result": {
+      "tag": "\u00e9t\u00e9",
+      "namespace": "",
+      "text": "",
+      "attributes": {},
+      "children": [
+        {
+          "tag": "\u65e5\u672c",
+          "namespace": "",
+          "text": "",
+          "attributes": {},
+          "children": []
+        }
+      ]
+    }
+  },
+  {
+    "name": "element name with a letter newer than the XML 1.0 tables",
+    "input": "\u003c\u0221/\u003e",
+    "error": "shisho.xml.parse: XML parse error: XML syntax error on line 1: invalid XML name: \u0221"
+  },
+  {
+    "name": "element name with a letter outside the Basic Multilingual Plane",
+    "input": "\u003c\ud835\udc9c/\u003e",
+    "error": "shisho.xml.parse: XML parse error: XML syntax error on line 1: invalid XML name: \ud835\udc9c"
+  },
+  {
+    "name": "element name starting with a combining mark",
+    "input": "\u003c\u0300a/\u003e",
+    "error": "shisho.xml.parse: XML parse error: XML syntax error on line 1: invalid XML name: \u0300a"
+  },
+  {
+    "name": "element name starting with a Greek ano teleia",
+    "input": "\u003c\u0387a/\u003e",
+    "error": "shisho.xml.parse: XML parse error: XML syntax error on line 1: invalid XML name: \u0387a"
+  }
+]

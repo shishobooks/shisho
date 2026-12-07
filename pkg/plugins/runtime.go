@@ -53,6 +53,11 @@ type Runtime struct {
 	// Set by invokeHook before calling JS, cleared after.
 	hookCtx context.Context //nolint:containedctx // see comment above
 
+	// hookLog buffers the current hook call's shisho.log lines for the
+	// HookLog its context carries, or is nil when there is none. Set by
+	// lockForHook while rt.mu is held, cleared before it is released.
+	hookLog *hookLogBuffer
+
 	// loadWarning holds a non-fatal warning from plugin load (e.g., missing fields declaration).
 	// The Manager can check this after successful load and store it in Plugin.LoadError.
 	loadWarning string

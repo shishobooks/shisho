@@ -26,9 +26,9 @@ func TestHashGenerationJob_ComputesMissingFingerprints(t *testing.T) {
 	path2 := testgen.WriteFile(t, libraryPath, "book2.epub", []byte("content of book two"))
 
 	// Compute expected hashes
-	expectedHash1, err := fingerprint.ComputeSHA256(path1)
+	expectedHash1, err := fingerprint.ComputeSHA256(t.Context(), path1)
 	require.NoError(t, err)
-	expectedHash2, err := fingerprint.ComputeSHA256(path2)
+	expectedHash2, err := fingerprint.ComputeSHA256(t.Context(), path2)
 	require.NoError(t, err)
 
 	// Create book and file records pointing at those paths
@@ -148,7 +148,7 @@ func TestHashGenerationJob_MissingFileContinues(t *testing.T) {
 	realPath := testgen.WriteFile(t, libraryPath, "exists.epub", []byte("real content"))
 	missingPath := testgen.TempLibraryDir(t) + "/does-not-exist.epub" // non-existent path
 
-	expectedHash, err := fingerprint.ComputeSHA256(realPath)
+	expectedHash, err := fingerprint.ComputeSHA256(t.Context(), realPath)
 	require.NoError(t, err)
 
 	book := &models.Book{

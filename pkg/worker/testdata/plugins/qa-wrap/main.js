@@ -30,6 +30,11 @@ var plugin = (function () {
         logCall(ctx.sourcePath);
         var text = shisho.fs.readTextFile(ctx.sourcePath);
         if (text.indexOf("skip") === 0) {
+          shisho.log.info(
+            "qa-wrap declines " +
+              ctx.sourcePath +
+              ": the file starts with skip",
+          );
           return { success: false };
         }
         if (text.indexOf("fail") === 0) {

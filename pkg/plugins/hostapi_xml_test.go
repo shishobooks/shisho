@@ -1,7 +1,12 @@
 package plugins
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
+
+	"github.com/dop251/goja"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -375,4 +380,42 @@ func TestXML_Parse_ChildTextContent(t *testing.T) {
 	`)
 	require.NoError(t, err)
 	assert.Equal(t, "World", val.String())
+}
+
+// TestXML_Parse_MatchesSDKFixture runs the cases the SDK's test mock is
+// checked against (packages/plugin-sdk/test/mock-xml.test.ts), so the mock
+// and Shisho agree on trees and errors. A change to Shisho's parsing updates
+// the fixture and the mock together.
+func TestXML_Parse_MatchesSDKFixture(t *testing.T) {
+	t.Parallel()
+
+	data, err := os.ReadFile(filepath.Join(sdkDir, "test", "fixtures", "xml-parse.json"))
+	require.NoError(t, err)
+	var cases []struct {
+		Name   string          `json:"name"`
+		Input  string          `json:"input"`
+		Result json.RawMessage `json:"result"`
+		Error  string          `json:"error"`
+	}
+	require.NoError(t, json.Unmarshal(data, &cases))
+	require.NotEmpty(t, cases)
+
+	for _, c := range cases {
+		t.Run(c.Name, func(t *testing.T) {
+			t.Parallel()
+			rt := newTestRuntime("official", "test-plugin")
+			require.NoError(t, InjectHostAPIs(rt, &mockConfigGetter{configs: map[string]*string{}}))
+			require.NoError(t, rt.vm.Set("input", c.Input))
+
+			val, err := rt.vm.RunString(`JSON.stringify(shisho.xml.parse(input))`)
+			if c.Error != "" {
+				var ex *goja.Exception
+				require.ErrorAs(t, err, &ex)
+				assert.Equal(t, c.Error, ex.Value().ToObject(rt.vm).Get("message").String())
+				return
+			}
+			require.NoError(t, err)
+			assert.JSONEq(t, string(c.Result), val.String())
+		})
+	}
 }

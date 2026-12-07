@@ -45,27 +45,33 @@ func (h *handler) getConfig(c echo.Context) error {
 	scope := c.Param("scope")
 	id := c.Param("id")
 
-	// Get the plugin runtime to access manifest
-	rt := h.manager.GetRuntime(scope, id)
-	var schema ConfigSchema
-	var declaredFields []string
-	if rt != nil {
-		schema = rt.Manifest().ConfigSchema
-		if rt.Manifest().Capabilities.MetadataEnricher != nil {
-			declaredFields = rt.Manifest().Capabilities.MetadataEnricher.Fields
-		}
-	}
-	if schema == nil {
-		schema = ConfigSchema{}
-	}
-	if declaredFields == nil {
-		declaredFields = []string{}
+	if err := validatePluginRef(scope, id); err != nil {
+		return err
 	}
 
-	// Get config values (masked secrets)
-	values, err := h.service.GetConfig(ctx, scope, id, schema, false)
+	// The manifest says which values are secrets. A plugin without a
+	// runtime (disabled, unsupported, or failed to load) has its schema read
+	// from disk, so its secrets stay masked too.
+	manifest, err := h.installedManifest(scope, id)
 	if err != nil {
-		return errors.WithStack(err)
+		return err
+	}
+	schema := ConfigSchema{}
+	declaredFields := []string{}
+	values := map[string]interface{}{}
+	// Without a manifest nothing says which values are secrets, so none
+	// are returned.
+	if manifest != nil {
+		if manifest.ConfigSchema != nil {
+			schema = manifest.ConfigSchema
+		}
+		if enricher := manifest.Capabilities.MetadataEnricher; enricher != nil && enricher.Fields != nil {
+			declaredFields = enricher.Fields
+		}
+		values, err = h.service.GetConfig(ctx, scope, id, schema, false)
+		if err != nil {
+			return errors.WithStack(err)
+		}
 	}
 
 	// Get field settings
