@@ -6,9 +6,10 @@
 // under Lucide/, drawn on Lucide's 24 point grid with a stroke of 2.
 //
 // `mise ios:icons` writes them; commit what it writes. `--check` (run by
-// `mise lint:icons`) writes nothing and fails when the catalog differs from
-// what lucide-react draws now, as after a lucide-react bump, or when the
-// app's Swift names an SF Symbol, which never draws the web's icons.
+// `mise lint:icons`) writes nothing and fails when the catalog or the
+// license differs from what lucide-react ships now, as after a lucide-react
+// bump, or when the app's Swift names an SF Symbol, which never draws the
+// web's icons.
 //
 // It also writes lucide-react's license, Lucide's and Feather's, as
 // Resources/Licenses/lucide/LICENSE for the Acknowledgements screen.

@@ -147,6 +147,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(SHISHO_BUNDLE_ID)$(SHISHO_BUNDLE_ID_SUFFIX).tests
         GENERATE_INFOPLIST_FILE: YES
+        # Merged into the generated one, for the keys only the tests read.
+        INFOPLIST_FILE: ShishoTests/Info.plist
 schemes:
   Shisho:
     build:

@@ -3,7 +3,7 @@
 Vendored copy of [foliate-js](https://github.com/johnfactotum/foliate-js) used by the in-app reader for EPUB, MOBI, and AZW3 files.
 
 - **Source:** https://github.com/johnfactotum/foliate-js
-- **License:** MIT (see `LICENSE` in this directory). The libraries foliate-js vendors under `vendor/` have their own, which upstream doesn't ship, so each is kept beside its file: fflate's (MIT) in `vendor/fflate.LICENSE` and zip.js's (BSD-3-Clause) in `vendor/zip.js.LICENSE`. The iOS app bundles this folder and lists each on its Acknowledgements screen; its `AcknowledgementsTests` fails on a script here that no entry accounts for.
+- **License:** MIT (see `LICENSE` in this directory). The libraries foliate-js vendors under `vendor/` have their own, which upstream doesn't ship, so each is kept beside its file, from the release foliate's `package-lock.json` pins: fflate 0.8.2 (MIT) in `vendor/fflate.LICENSE`, and zip.js 2.8.22 (BSD-3-Clause) in `vendor/zip.js.LICENSE`, with the SJCL code zip.js carries (BSD-2-Clause) in `vendor/zip.js.sjcl.LICENSE`.
 - **Commit:** 76dcd8f0f7ccabd59199fc5eddbe012d8d463b18
 
 foliate-js is distributed as plain ES modules with no build step and no npm release, so we vendor a pinned snapshot.
@@ -54,7 +54,7 @@ Some of the other files (e.g. `fb2.js`, `progress.js`, `tts.js`) are not importe
    ```bash
    cp /tmp/foliate-js-src/LICENSE app/libraries/foliate/LICENSE
    ```
-   When a library under `vendor/` is added or replaced, copy its license from its own repository as `vendor/<file>.LICENSE`, and add it to `Acknowledgements.reader` in `mobile/ios/Shisho/Core/Acknowledgements.swift`.
+   When a library under `vendor/` is added or bumped, copy its license from the release foliate's `package-lock.json` pins as `vendor/<file>.LICENSE`, update the versions above, and add a new one to `Acknowledgements.reader` in `mobile/ios/Shisho/Core/Acknowledgements.swift`; the iOS app's `AcknowledgementsTests` fails on a script here that no entry accounts for.
 4. Before copying, find the local patches with `grep -n "Shisho patch" app/libraries/foliate/*.js`; see **Local patches** above.
 5. Re-copy each file in the **Vendored file list** above from `/tmp/foliate-js-src/` to the matching path under `app/libraries/foliate/`. Preserve the `ui/` and `vendor/` subdirectories. **Exception:** do not re-copy `pdf.js`; see the stub note above. If you need to refresh it, also vendor `vendor/pdfjs/` from upstream.
 6. Check for new transitive imports that weren't in the previous snapshot:

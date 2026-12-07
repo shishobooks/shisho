@@ -42,18 +42,23 @@ enum Acknowledgements {
 
     /// The web reader's foliate-js, which lays out Reflowable Files, and
     /// the libraries vendored into it, each with its license beside it.
+    /// Each folder's files are claimed without its subfolders, so a library
+    /// vendored into one later needs an entry of its own. zip.js carries
+    /// SJCL's code for encrypted archives, under SJCL's own license.
     static let reader: [Acknowledgement] = [
-        Acknowledgement(name: "foliate-js", license: "MIT", texts: ["foliate/LICENSE"], covers: ["foliate/*", "foliate/ui/"]),
+        Acknowledgement(name: "foliate-js", license: "MIT", texts: ["foliate/LICENSE"], covers: ["foliate/*", "foliate/ui/*"]),
         Acknowledgement(name: "fflate", license: "MIT", texts: ["foliate/vendor/fflate.LICENSE"], covers: ["foliate/vendor/fflate.*"]),
-        Acknowledgement(name: "zip.js", license: "BSD-3-Clause", texts: ["foliate/vendor/zip.js.LICENSE"], covers: ["foliate/vendor/zip.js*"]),
+        Acknowledgement(name: "zip.js", license: "BSD-3-Clause, BSD-2-Clause",
+                        texts: ["foliate/vendor/zip.js.LICENSE", "foliate/vendor/zip.js.sjcl.LICENSE"], covers: ["foliate/vendor/zip.js*"]),
     ]
 
     /// The icons' drawings, from lucide-react; Feather's for the ones drawn
     /// from it. `mise ios:icons` writes the license.
     static let lucide = Acknowledgement(name: "Lucide", license: "ISC, MIT", texts: ["Licenses/lucide/LICENSE"])
 
-    /// The app's own files, which need no entry.
-    static let ownFiles = ["ReaderWeb/"]
+    /// The app's own files, which need no entry: the reader's page, without
+    /// any folder under it.
+    static let ownFiles = ["ReaderWeb/*"]
 
     /// The kinds of file someone else's work ships as. Compiled code comes
     /// in through Swift packages, which Package.resolved names.
@@ -103,6 +108,12 @@ enum Acknowledgements {
         }.sorted()
     }
 
+    /// The patterns items claim files by that match none of files, as for
+    /// an entry whose files are no longer bundled.
+    static func unmatchedCovers(_ files: [String], by items: [Acknowledgement]) -> [String] {
+        items.flatMap(\.covers).filter { pattern in !files.contains { covers(pattern, $0) } }
+    }
+
     private static func covers(_ pattern: String, _ file: String) -> Bool {
         if pattern.hasSuffix("/") { return file.hasPrefix(pattern) }
         if pattern.hasSuffix("*") {
@@ -120,22 +131,26 @@ enum Acknowledgements {
     /// their lines for 80 columns and a phone wraps them again, leaving
     /// every other line short. A line stays apart where its indent differs
     /// from the one before (a centered title, a term above its definition),
-    /// unless it sits deeper under a list item or a line that ran to the
-    /// margin, which it continues; after a short heading in capitals; where
-    /// it starts a list item; and beside a rule of "=" or "-" that
-    /// underlines a heading. Only spaces change. As Android's
-    /// Acknowledgements.readable, so both apps show the same text.
+    /// unless the one before ran to the margin, as a paragraph's wrapped
+    /// lines do whichever of them is indented, or it sits deeper under a
+    /// list item; after a short heading in capitals; where it starts a list
+    /// item; and beside a rule of "=" or "-" that underlines a heading.
+    /// Only spaces change. As Android's Acknowledgements.readable, so both
+    /// apps show the same text: lines end only at "\n", "\r\n", or "\r",
+    /// digits and spaces are ASCII's, and lengths count UTF-16 units, as
+    /// Kotlin's do.
     static func readable(_ text: String) -> String {
-        // "\r\n" is one Character, which isNewline also matches.
-        let lines = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+        let lines = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+            .split(separator: "\n", omittingEmptySubsequences: false)
         // "1.", "1)", "(a)", "a)", "-", "*", or "•" and a space.
-        let listItem = /^\s*(\d+[.)]|\(?[a-z0-9]{1,3}\)|[-*•])\s/
+        let listItem = /^\s*(\d+[.)]|\(?[a-z0-9]{1,3}\)|[-*•])\s/.asciiOnlyDigits().asciiOnlyWhitespace()
         var out = ""
         for (index, line) in lines.enumerated() {
             let previous = index > 0 ? lines[index - 1] : nil
             let joins = previous.map { previous in
                 !isBlank(previous) && !isBlank(line) && !isRule(previous) && !isRule(line)
-                    && (indent(previous) == indent(line) || (indent(line) > indent(previous) && continues(previous, listItem: listItem)))
+                    && (indent(previous) == indent(line) || ranToMargin(previous)
+                        || (indent(line) > indent(previous) && previous.firstMatch(of: listItem) != nil))
                     && !isHeading(previous) && line.firstMatch(of: listItem) == nil
             } ?? false
             if index > 0 { out += joins ? " " : "\n" }
@@ -148,10 +163,10 @@ enum Acknowledgements {
 
     private static func indent(_ line: Substring) -> Int { line.prefix(while: \.isWhitespace).count }
 
-    /// A list item's hanging indent, or a paragraph indented after its
-    /// first line, which ran to the margin as a wrapped line does.
-    private static func continues(_ previous: Substring, listItem: some RegexComponent) -> Bool {
-        previous.firstMatch(of: listItem) != nil || previous.count - previous.reversed().prefix(while: \.isWhitespace).count >= 60
+    /// A line long enough that the file wrapped it, so the next one goes on
+    /// with it.
+    private static func ranToMargin(_ line: Substring) -> Bool {
+        line.utf16.count - line.reversed().prefix(while: \.isWhitespace).count >= 60
     }
 
     /// Longer lines in capitals are a disclaimer's, wrapped like any other.

@@ -5,7 +5,8 @@ import SwiftUI
 /// account sheet, as the diagnostics are.
 struct AcknowledgementsSheet: View {
     @Environment(\.dismiss) private var dismiss
-    private let sections = Acknowledgements.sections(in: .main)
+    /// Read from the bundle once, since it never changes while the app runs.
+    private static let sections = Acknowledgements.sections(in: .main)
 
     var body: some View {
         NavigationStack {
@@ -15,7 +16,7 @@ struct AcknowledgementsSheet: View {
                         .font(.geist(.footnote))
                         .foregroundStyle(Theme.mutedForeground)
                         .fixedSize(horizontal: false, vertical: true)
-                    ForEach(sections) { section in
+                    ForEach(Self.sections) { section in
                         Text(section.title)
                             .font(.geist(.footnote, weight: .semibold))
                             .foregroundStyle(Theme.mutedForeground)

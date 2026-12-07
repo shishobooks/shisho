@@ -50,30 +50,28 @@ final class AcknowledgementsTests: XCTestCase {
     /// Every Swift package the app resolves, its own dependencies included,
     /// is listed at the version it's pinned to, with the license that
     /// version ships. When this fails after a bump, copy the package's
-    /// LICENSE from build/DerivedData/SourcePackages/checkouts into
+    /// LICENSE from the build's SourcePackages/checkouts into
     /// Resources/Licenses and change the version.
     func testEverySwiftPackageIsListedAtItsPinnedVersion() throws {
         let resolved = iosFolder.appendingPathComponent("Shisho.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved")
-        let data = try XCTUnwrap(try? Data(contentsOf: resolved), "no Package.resolved at \(resolved.path); build the app with `mise ios:build` first")
+        let data = try XCTUnwrap(try? Data(contentsOf: resolved), "no Package.resolved at \(resolved.path); build the app first")
         let pins = try JSONDecoder().decode(Resolved.self, from: data).pins
         XCTAssertFalse(pins.isEmpty)
         let listed = Dictionary(uniqueKeysWithValues: Acknowledgements.packages.compactMap { item in item.package.map { ($0, item) } })
         XCTAssertEqual(Set(listed.keys), Set(pins.map(\.identity)), "Acknowledgements.packages and Package.resolved name different packages")
+        // The packages this build checked out, wherever it ran: its own
+        // BUILD_DIR, from ShishoTests/Info.plist, is DerivedData/Build/Products.
+        let buildDir = try XCTUnwrap(Bundle(for: Self.self).object(forInfoDictionaryKey: "ShishoBuildDir") as? String)
+        let packages = URL(fileURLWithPath: buildDir).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("SourcePackages")
+        let state = try JSONDecoder().decode(WorkspaceState.self, from: Data(contentsOf: packages.appendingPathComponent("workspace-state.json")))
         for pin in pins {
             guard let item = listed[pin.identity] else { continue }
             XCTAssertEqual(item.version, pin.state.version, pin.identity)
-            // The license the pinned version ships, from the checkout of a
-            // build by the mise tasks (Xcode's own builds check out elsewhere).
-            let checkouts = iosFolder.appendingPathComponent("build/DerivedData/SourcePackages/checkouts")
-            guard FileManager.default.fileExists(atPath: checkouts.path) else { continue }
-            var folder = URL(string: pin.location)?.lastPathComponent ?? pin.identity
-            if folder.hasSuffix(".git") { folder.removeLast(4) }
-            let shipped = ["LICENSE", "LICENSE.md", "LICENSE.txt", "COPYING"].lazy
-                .compactMap { try? String(contentsOf: checkouts.appendingPathComponent(folder).appendingPathComponent($0), encoding: .utf8) }.first
-            guard let shipped else {
-                XCTFail("no license in \(checkouts.appendingPathComponent(folder).path)")
-                continue
-            }
+            let checkout = try XCTUnwrap(state.object.dependencies.first { $0.packageRef.identity == pin.identity }, "\(pin.identity) isn't checked out")
+            XCTAssertEqual(checkout.state.checkoutState?.revision, pin.state.revision, "\(pin.identity)'s checkout isn't the pinned one; build again")
+            let folder = packages.appendingPathComponent("checkouts").appendingPathComponent(checkout.subpath)
+            let shipped = try XCTUnwrap(["LICENSE", "LICENSE.md", "LICENSE.txt", "COPYING"].lazy
+                .compactMap { try? String(contentsOf: folder.appendingPathComponent($0), encoding: .utf8) }.first, "no license in \(folder.path)")
             let committed = try String(contentsOf: iosFolder.appendingPathComponent("Shisho/Resources").appendingPathComponent(item.texts[0]), encoding: .utf8)
             XCTAssertTrue(committed == shipped, "\(item.texts[0]) differs from \(pin.identity) \(pin.state.version ?? "")'s LICENSE")
         }
@@ -91,7 +89,14 @@ final class AcknowledgementsTests: XCTestCase {
     func testListsFoliateWithTheLibrariesItBundles() {
         let libraries = sections.first { $0.id == "libraries" }?.items ?? []
         XCTAssertEqual(libraries.map(\.name), ["fflate", "foliate-js", "GRDB", "zip.js"])
-        XCTAssertEqual(libraries.first { $0.name == "zip.js" }?.license, "BSD-3-Clause")
+        XCTAssertEqual(libraries.first { $0.name == "zip.js" }?.license, "BSD-3-Clause, BSD-2-Clause")
+    }
+
+    /// A library vendored later into a folder under foliate's or the
+    /// reader's own needs an entry of its own.
+    func testAVendoredFileUnderAClaimedFolderIsntClaimed() {
+        let files = ["foliate/view.js", "foliate/ui/menu.js", "foliate/ui/vendor/new.js", "ReaderWeb/reader.js", "ReaderWeb/vendor/new.js"]
+        XCTAssertEqual(Acknowledgements.unclaimed(files, by: Acknowledgements.reader), ["ReaderWeb/vendor/new.js", "foliate/ui/vendor/new.js"])
     }
 
     /// A brand font's entry accounts for its own files and not another
@@ -130,6 +135,31 @@ final class AcknowledgementsTests: XCTestCase {
                        "[This is the first released version of the Lesser GPL.  It also counts as the successor of the GNU Library Public License, version 2, hence the version number 2.1.]")
     }
 
+    func testJoinsAParagraphWhoseFirstLineIsIndented() {
+        let gnu = "  The licenses for most software are designed to take away your\nfreedom to share and change it."
+        XCTAssertEqual(Acknowledgements.readable(gnu), "  The licenses for most software are designed to take away your freedom to share and change it.")
+    }
+
+    /// Lines end only at "\n", "\r\n", or "\r", as on Android, so a page
+    /// break in a GNU license stays as it is.
+    func testKeepsAFormFeedWithinItsLine() {
+        XCTAssertEqual(Acknowledgements.readable("one\u{0C}two"), "one\u{0C}two")
+    }
+
+    /// Every pattern a listed entry claims files by matches something the
+    /// app ships, so an entry for something no longer bundled doesn't
+    /// linger. The brand fonts are left out: they're named from license
+    /// files the bundle holds, and claim both a font's spellings.
+    func testEveryClaimMatchesABundledFile() throws {
+        let listed = Acknowledgements.reader + Acknowledgements.readerFonts
+        XCTAssertEqual(Acknowledgements.unmatchedCovers(try bundledFiles(), by: listed), [])
+    }
+
+    func testFindsAClaimThatMatchesNothing() {
+        let item = Acknowledgement(name: "Lib", license: "MIT", texts: ["lib/LICENSE"], covers: ["lib/*", "gone/"])
+        XCTAssertEqual(Acknowledgements.unmatchedCovers(["lib/a.js"], by: [item]), ["gone/"])
+    }
+
     func testJoinsAParagraphInCapitals() {
         let disclaimer = "THE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND,\nEXPRESS OR IMPLIED."
         XCTAssertEqual(Acknowledgements.readable(disclaimer), "THE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED.")
@@ -154,11 +184,27 @@ final class AcknowledgementsTests: XCTestCase {
 
     private struct Resolved: Decodable {
         struct Pin: Decodable {
-            struct State: Decodable { let version: String? }
+            struct State: Decodable { let version: String?; let revision: String? }
             let identity: String
             let location: String
             let state: State
         }
         let pins: [Pin]
+    }
+
+    /// SwiftPM's record of what a build checked out.
+    private struct WorkspaceState: Decodable {
+        struct Dependency: Decodable {
+            struct PackageRef: Decodable { let identity: String }
+            struct State: Decodable {
+                struct Checkout: Decodable { let revision: String? }
+                let checkoutState: Checkout?
+            }
+            let packageRef: PackageRef
+            let state: State
+            let subpath: String
+        }
+        struct Object: Decodable { let dependencies: [Dependency] }
+        let object: Object
     }
 }

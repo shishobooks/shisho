@@ -127,7 +127,8 @@ tasks.named("preBuild") { dependsOn(checkLicenseTexts) }
  * Fails when the APK holds a font, a script, or a native library that
  * neither comes from a library the AboutLibraries plugin records nor is
  * claimed, so nothing ships without its entry on the Acknowledgements
- * screen. A claim that matches nothing fails too, so the claims stay true.
+ * screen. A claim that matches nothing fails too, so the claims stay true,
+ * and so does a claimed file's license text missing from the APK.
  */
 abstract class CheckAcknowledged : DefaultTask() {
     @get:InputFiles
@@ -151,6 +152,10 @@ abstract class CheckAcknowledged : DefaultTask() {
     @get:Input
     abstract val claimed: ListProperty<String>
 
+    /** The claimed files' license texts, by their paths in the APK, which must ship with them. */
+    @get:Input
+    abstract val claimedLicenses: ListProperty<String>
+
     @TaskAction
     fun check() {
         val fromLibraries = buildSet {
@@ -167,7 +172,10 @@ abstract class CheckAcknowledged : DefaultTask() {
             path.substringAfterLast('.', "").lowercase() in CHECKED && path !in fromLibraries && claims.values.none { it.matches(path) }
         }.sorted()
         val unused = claims.filter { (_, pattern) -> shipped.none(pattern::matches) }.keys
-        val problems = unclaimed.map { "$it ships with no Acknowledgements entry" } + unused.map { "the claim $it matches nothing in the APK" }
+        val missing = claimedLicenses.get().filter { it !in shipped }
+        val problems = unclaimed.map { "$it ships with no Acknowledgements entry" } +
+            unused.map { "the claim $it matches nothing in the APK" } +
+            missing.map { "$it, a claimed file's license, isn't in the APK" }
         if (problems.isNotEmpty()) {
             throw GradleException(
                 problems.joinToString("\n") + "\nAdd an entry to core's Acknowledgements with its license text in assets/licenses, " +
@@ -261,6 +269,8 @@ androidComponents {
                 // for it, and the fonts copied from the iOS app above.
                 claimed.addAll(listOf("libavcodec", "libavutil", "libswresample", "libffmpegJNI").map { "lib/*/$it.so" })
                 claimed.addAll(files.values.filter { it.startsWith("font/") }.map { "res/$it" })
+                claimedLicenses.addAll("assets/licenses/ffmpeg/NOTICE", "assets/licenses/ffmpeg/COPYING.LGPLv2.1")
+                claimedLicenses.addAll(licenses.values.map { "assets/$it" })
             }
             tasks.matching { it.name == "assemble${variant.name.replaceFirstChar(Char::uppercase)}" }.configureEach { dependsOn(checkAcknowledged) }
         }

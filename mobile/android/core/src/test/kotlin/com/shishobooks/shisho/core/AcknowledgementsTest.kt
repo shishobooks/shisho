@@ -85,6 +85,19 @@ class AcknowledgementsTest {
     }
 
     @Test
+    fun joinsAParagraphWhoseFirstLineIsIndented() {
+        val gnu = "  The licenses for most software are designed to take away your\nfreedom to share and change it."
+        assertEquals("  The licenses for most software are designed to take away your freedom to share and change it.", Acknowledgements.readable(gnu))
+    }
+
+    // Lines end only at "\n", "\r\n", or "\r", on both platforms, so a page
+    // break in a GNU license stays as it is.
+    @Test
+    fun keepsAFormFeedWithinItsLine() {
+        assertEquals("one\u000Ctwo", Acknowledgements.readable("one\u000Ctwo"))
+    }
+
+    @Test
     fun joinsAParagraphInCapitals() {
         val disclaimer = "THE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND,\nEXPRESS OR IMPLIED."
         assertEquals("THE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED.", Acknowledgements.readable(disclaimer))

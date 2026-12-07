@@ -1,8 +1,9 @@
 import SwiftUI
 
 /// The signed-in account: which server, the versions on both sides, the
-/// last sync, the app's acknowledgements, and signing out, with every other account on this device to
-/// switch to at once, each with its own copy of its library.
+/// last sync, the app's acknowledgements, and signing out, with every other
+/// account on this device to switch to at once, each with its own copy of
+/// its library.
 struct AccountSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
