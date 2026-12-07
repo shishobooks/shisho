@@ -261,18 +261,54 @@ final class ReadingLayerScopeTests: XCTestCase {
         try assertWhole("the anchor leaving To Read")
     }
 
-    func testAFileMovedToAnotherBookLeavesWhatRebuildingEverythingWould() throws {
-        func book(_ id: Int, files: [Int]) -> String {
-            let files = files.map { file in
-                """
-                {"id":\(file),"file_type":"m4b","file_role":"main","size_bytes":10,"audiobook_duration_seconds":600}
-                """
-            }.joined(separator: ",")
-            return """
-            {"kind":"book","id":\(id),"library_id":1,"book":{"id":\(id),"library_id":1,"title":"Book \(id)","sort_title":"Book \(id)",
-             "created_at":"2026-01-01T00:00:00Z","cover_version":"","files":[\(files)]}}
+    /// A Book with audiobook Files of its own, as a feed entry.
+    private func book(_ id: Int, files: [Int]) -> String {
+        let files = files.map { file in
             """
+            {"id":\(file),"file_type":"m4b","file_role":"main","size_bytes":10,"audiobook_duration_seconds":600}
+            """
+        }.joined(separator: ",")
+        return """
+        {"kind":"book","id":\(id),"library_id":1,"book":{"id":\(id),"library_id":1,"title":"Book \(id)","sort_title":"Book \(id)",
+         "created_at":"2026-01-01T00:00:00Z","cover_version":"","files":[\(files)]}}
+        """
+    }
+
+    func testASessionTakenInAfterItsFileMovedLeavesTheBookItMovedToConfirmed() throws {
+        // A Reading Session in Book 11's File waits to be sent.
+        try store.saveSitting(nil, recording: FinishedSession(sittingID: "sit-1", fileID: 110, startedAt: now,
+                                                              endedAt: now.addingTimeInterval(300), startPercentage: 0,
+                                                              endPercentage: 0.5, duration: 300))
+        // On the web the File moves to Book 5, whose Read-through 71 is
+        // underway, so the session holds reading 71 hasn't sent.
+        try page(book(5, files: [50, 110]))
+        try page(book(11, files: []))
+        func pending() throws -> Bool? {
+            try store.pool.read { try Bool.fetchOne($0, sql: "SELECT pending FROM read_throughs WHERE id = 71") }
         }
+        XCTAssertEqual(try pending(), true)
+        try assertWhole("the File moving")
+        let began = Date()
+        try acceptAll()
+        try store.feedCaughtUp(since: began.addingTimeInterval(1))
+        XCTAssertEqual(try pending(), false, "the feed has what the session holds")
+        try assertWhole("catching up")
+    }
+
+    func testASessionRefusedAfterItsFileMovedLeavesTheBookItMovedToConfirmed() throws {
+        try store.saveSitting(nil, recording: FinishedSession(sittingID: "sit-1", fileID: 110, startedAt: now,
+                                                              endedAt: now.addingTimeInterval(300), startPercentage: 0,
+                                                              endPercentage: 0.5, duration: 300))
+        try page(book(5, files: [50, 110]))
+        try page(book(11, files: []))
+        let rows = try store.pendingJournal(capabilities: "", limit: 500)
+        try store.applyJournalResults(rows.map { Shishoapp.JournalResult(id: $0.eventID, result: .refused, reason: "") },
+                                      sent: rows, capabilities: "")
+        XCTAssertEqual(try store.pool.read { try Bool.fetchOne($0, sql: "SELECT pending FROM read_throughs WHERE id = 71") }, false)
+        try assertWhole("the refusal")
+    }
+
+    func testAFileMovedToAnotherBookLeavesWhatRebuildingEverythingWould() throws {
         try page(book(11, files: [110, 111]))
         // Listened to offline in Book 11's second File, which starts it.
         let (sitting, _) = ListeningRules.play(nil, fileID: 111, at: now, percentage: 0)

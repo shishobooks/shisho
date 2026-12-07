@@ -241,15 +241,48 @@ class ReadingLayerScopeTest {
         store.assertWhole("the anchor leaving To Read")
     }
 
+    /** A Book with audiobook Files of its own, as a feed entry. */
+    private fun book(id: Int, files: List<Int>): String {
+        val list = files.joinToString(",") { """{"id":$it,"file_type":"m4b","file_role":"main","size_bytes":10,"audiobook_duration_seconds":600}""" }
+        return """
+            {"kind":"book","id":$id,"library_id":1,"book":{"id":$id,"library_id":1,"title":"Book $id","sort_title":"Book $id",
+             "created_at":"2026-01-01T00:00:00Z","cover_version":"","files":[$list]}}
+        """
+    }
+
+    @Test
+    fun aSessionTakenInAfterItsFileMovedLeavesTheBookItMovedToConfirmed() = runTest {
+        val store = store()
+        // A Reading Session in Book 11's File waits to be sent.
+        store.saveSitting(null, FinishedSession("sit-1", 110, now, now + 300, 0.0, 0.5, 300))
+        // On the web the File moves to Book 5, whose Read-through 71 is
+        // underway, so the session holds reading 71 hasn't sent.
+        store.page(book(5, listOf(50, 110)))
+        store.page(book(11, emptyList()))
+        suspend fun pending() = store.read { db -> db.first("SELECT pending FROM read_throughs WHERE id = 71") { it.long(0) != 0L } }
+        assertEquals(true, pending())
+        store.assertWhole("the File moving")
+        val began = nowSeconds()
+        store.acceptAll()
+        store.feedCaughtUp(began + 1)
+        assertEquals(false, pending(), "the feed has what the session holds")
+        store.assertWhole("catching up")
+    }
+
+    @Test
+    fun aSessionRefusedAfterItsFileMovedLeavesTheBookItMovedToConfirmed() = runTest {
+        val store = store()
+        store.saveSitting(null, FinishedSession("sit-1", 110, now, now + 300, 0.0, 0.5, 300))
+        store.page(book(5, listOf(50, 110)))
+        store.page(book(11, emptyList()))
+        val rows = store.pendingJournal("", 500)
+        store.applyJournalResults(rows.map { JournalResult(id = it.eventId, result = JournalResultKind.Refused, reason = "") }, rows, "")
+        assertEquals(false, store.read { db -> db.first("SELECT pending FROM read_throughs WHERE id = 71") { it.long(0) != 0L } })
+        store.assertWhole("the refusal")
+    }
+
     @Test
     fun aFileMovedToAnotherBookLeavesWhatRebuildingEverythingWould() = runTest {
-        fun book(id: Int, files: List<Int>): String {
-            val list = files.joinToString(",") { """{"id":$it,"file_type":"m4b","file_role":"main","size_bytes":10,"audiobook_duration_seconds":600}""" }
-            return """
-                {"kind":"book","id":$id,"library_id":1,"book":{"id":$id,"library_id":1,"title":"Book $id","sort_title":"Book $id",
-                 "created_at":"2026-01-01T00:00:00Z","cover_version":"","files":[$list]}}
-            """
-        }
         val store = store()
         store.page(book(11, listOf(110, 111)))
         // Listened to offline in Book 11's second File, which starts it.

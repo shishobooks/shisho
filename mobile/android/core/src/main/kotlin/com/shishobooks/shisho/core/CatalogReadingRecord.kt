@@ -889,8 +889,16 @@ internal fun confirmApplied(db: Db, list: Long, localId: String?) {
  */
 suspend fun CatalogStore.feedCaughtUp(since: Double): Boolean = write { db ->
     val scope = LayerScope()
-    db.query("SELECT seq, type, at, payload, $BOOK_OF AS book FROM journal_applied WHERE accepted_at < ?", since) { row ->
-        layerEvent(row.long("seq"), row.string("type"), row.double("at"), row.string("payload"))?.let { scope.add(it.change, row.longOrNull("book")) }
+    // A place or session goes by the Book its File is in now too, which
+    // nothing links to once its row goes.
+    db.query(
+        "SELECT seq, type, at, payload, $BOOK_OF AS book, (SELECT f.book_id FROM book_files f WHERE f.id = file_id) AS file_book FROM journal_applied WHERE accepted_at < ?",
+        since,
+    ) { row ->
+        layerEvent(row.long("seq"), row.string("type"), row.double("at"), row.string("payload"))?.let {
+            scope.add(it.change, row.longOrNull("book"))
+            row.longOrNull("file_book")?.let { book -> scope.books += book }
+        }
     }
     db.execute("DELETE FROM journal_applied WHERE accepted_at < ?", since)
     val named = settlePendingDeletes(db, scope)

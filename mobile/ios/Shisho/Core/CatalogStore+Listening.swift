@@ -559,6 +559,12 @@ extension CatalogStore {
                         if let event = CatalogStore.layerEvent(seq: row.seq, type: row.type, at: row.at.timeIntervalSince1970,
                                                                payload: row.payload) {
                             scope.add(event.change, book: row.bookID)
+                            // And the Book its File is in now, which
+                            // nothing links to with the row gone.
+                            if let file = row.fileID,
+                               let book = try Int.fetchOne(db, sql: "SELECT book_id FROM book_files WHERE id = ?", arguments: [file]) {
+                                scope.books.insert(book)
+                            }
                         } else {
                             whole = true
                         }

@@ -1144,11 +1144,15 @@ extension CatalogStore {
     func feedCaughtUp(since: Date) throws -> Bool {
         try pool.write { db in
             var scope = LayerScope()
+            // A place or session goes by the Book its File is in now too,
+            // which nothing links to once its row goes.
             for row in try Row.fetchAll(db, sql: """
-                SELECT seq, type, at, payload, \(CatalogStore.bookOf) AS book FROM journal_applied WHERE accepted_at < ?
+                SELECT seq, type, at, payload, \(CatalogStore.bookOf) AS book, (SELECT f.book_id FROM book_files f WHERE f.id = file_id) AS file_book
+                FROM journal_applied WHERE accepted_at < ?
                 """, arguments: [since.timeIntervalSince1970]) {
                 if let event = CatalogStore.layerEvent(seq: row["seq"], type: row["type"], at: row["at"], payload: row["payload"]) {
                     scope.add(event.change, book: row["book"])
+                    if let book = row["file_book"] as Int? { scope.books.insert(book) }
                 }
             }
             try db.execute(sql: "DELETE FROM journal_applied WHERE accepted_at < ?", arguments: [since.timeIntervalSince1970])

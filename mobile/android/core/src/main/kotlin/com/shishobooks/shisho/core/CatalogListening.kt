@@ -520,6 +520,9 @@ suspend fun CatalogStore.applyJournalResults(results: List<JournalResult>, sent:
                     if (type in layerTypes) {
                         val event = layerEvent(row.seq, type, row.at, row.payload)
                         if (event != null) scope.add(event.change, row.bookId) else whole = true
+                        // And the Book its File is in now, which nothing links
+                        // to with the row gone.
+                        row.fileId?.let { file -> db.first("SELECT book_id FROM book_files WHERE id = ?", file) { it.long(0) } }?.let { scope.books += it }
                     }
                 }
                 else -> db.execute(
