@@ -231,7 +231,9 @@ fun SwipeRow(
         onDismiss = {
             act()
             // Never left swiped away, so the swipe acts once. A row that goes
-            // takes this with it before the wait ends.
+            // takes this with it before the wait ends: a second outlasts the
+            // list taking a removed row out, so one still here after it
+            // stayed, as when a delete asks first and is cancelled.
             scope.launch {
                 if (stays) delay(1000)
                 state.reset()

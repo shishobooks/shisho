@@ -85,7 +85,10 @@ const normalize = (d, name) => {
     }
     number.lastIndex = at;
     const match = number.exec(d);
-    if (!match) throw new Error(`${name} has path data that isn't: ${d}`);
+    if (!match)
+      throw new Error(
+        `${name} has path data that isn't a number where one goes: ${d}`,
+      );
     at = number.lastIndex;
     return String(Number(match[0]));
   };
