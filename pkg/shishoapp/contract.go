@@ -76,13 +76,20 @@ const (
 // type in types.go. A journal event type added later is a capability (ADR
 // 0024).
 var capabilities = map[int][]string{
-	1: {CapabilityPageLists},
+	1: {CapabilityPageLists, CapabilityJournalOutcomes},
 }
 
 // CapabilityPageLists offers each CBZ's pages on their own (PageList), and a
 // feed that leaves them out (FeedQuery.WithoutPages), so a library of
 // comics syncs without the server opening every archive in it.
 const CapabilityPageLists = "page_lists"
+
+// CapabilityJournalOutcomes keeps what each journal event made (ADR 0033): a
+// Read-through delete may name the event that made the Read-through
+// (JournalReadThroughDeletePayload.MadeBy), and the answer to each event
+// says whether it reset its Book's places (JournalResult.ResetPositions).
+// Only an event taken in by a server listing it has what it made kept.
+const CapabilityJournalOutcomes = "journal_outcomes"
 
 // Contract is the range of app protocols this server accepts and what it
 // offers each. Development servers can narrow the range to try the

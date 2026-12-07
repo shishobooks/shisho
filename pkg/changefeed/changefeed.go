@@ -120,6 +120,13 @@ func (s *Service) MoveOwn(ctx context.Context, db bun.IDB, kind string, recordID
 	return errors.WithStack(err)
 }
 
+// Last is the seq of the change log's latest entry, or 0 when it has none.
+func (s *Service) Last(ctx context.Context) (int64, error) {
+	var seq int64
+	err := s.db.NewSelect().Model((*Entry)(nil)).ColumnExpr("COALESCE(MAX(seq), 0)").Scan(ctx, &seq)
+	return seq, errors.WithStack(err)
+}
+
 // Read runs fn in a read transaction, so the entries a page lists and the
 // records read for them come from one snapshot.
 func (s *Service) Read(ctx context.Context, fn func(ctx context.Context, tx bun.Tx) error) error {

@@ -115,6 +115,10 @@ type PositionUpdate struct {
 	// in, commits or rolls back with it. An error from it rolls back the
 	// update and is returned.
 	Claim func(ctx context.Context, tx bun.Tx) error
+	// Made, when set, runs last in the update's transaction with the
+	// Read-through the update made, if any, and whether starting it reset
+	// the Book's other places, as LateEvent.Made does.
+	Made func(ctx context.Context, tx bun.Tx, made Made) error
 }
 
 // SessionInput is a finished Reading Session handed in with an update.
@@ -165,12 +169,19 @@ func (svc *Service) UpdatePosition(ctx context.Context, u PositionUpdate) (*Upda
 		session.DeviceID = u.DeviceID
 		u.Session = &session
 	}
-	err := svc.db.RunInTx(ctx, &sql.TxOptions{}, func(ctx context.Context, tx bun.Tx) error {
+	err := svc.db.RunInTx(ctx, &sql.TxOptions{}, func(ctx context.Context, tx bun.Tx) (err error) {
 		if u.Claim != nil {
 			if err := u.Claim(ctx, tx); err != nil {
 				return err
 			}
 		}
+		// What the update made, for u.Made, once it's applied.
+		var outcome Made
+		defer func() {
+			if u.Made != nil && err == nil {
+				err = u.Made(ctx, tx, outcome)
+			}
+		}()
 		now := svc.now()
 		occurredAt := now
 		if u.OccurredAt != nil && u.OccurredAt.Before(now) {
@@ -178,7 +189,7 @@ func (svc *Service) UpdatePosition(ctx context.Context, u PositionUpdate) (*Upda
 		}
 
 		file := &models.File{}
-		err := tx.NewSelect().
+		err = tx.NewSelect().
 			Model(file).
 			Column("f.book_id", "f.file_role", "f.page_count", "f.audiobook_duration_seconds").
 			Where("f.id = ?", u.FileID).
@@ -313,6 +324,7 @@ func (svc *Service) UpdatePosition(ctx context.Context, u PositionUpdate) (*Upda
 				return err
 			}
 			result.FinishedReadThroughID = &finished.ID
+			outcome = made(finished, false)
 			// The update and its session belong to the read they finished.
 			underway = finished
 			finishing = false
@@ -323,6 +335,7 @@ func (svc *Service) UpdatePosition(ctx context.Context, u PositionUpdate) (*Upda
 			if err != nil {
 				return err
 			}
+			outcome = made(underway, true)
 			if err := claimSitting(ctx, tx, u, underway.ID, listeningSince); err != nil {
 				return err
 			}

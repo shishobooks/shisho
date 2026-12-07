@@ -27,7 +27,7 @@ const (
 	refusedListManage    = "You can't rename this List."
 	refusedListOwner     = "Only the List's owner can delete it."
 	refusedListNameTaken = "You already have a List with this name."
-	refusedReadThroughOf = "A Read-through is named by exactly one of read_through_id or book_id."
+	refusedReadThroughOf = "A Read-through is named by exactly one of read_through_id, book_id, or made_by."
 	refusedNothingToEnd  = "Nothing was underway to mark Did Not Finish."
 )
 
@@ -45,15 +45,15 @@ type journalList struct {
 
 // readingEvent decodes a reading event of type kind and returns how to
 // apply it, or false when kind isn't one.
-func (h *handler) readingEvent(ctx context.Context, c echo.Context, user *models.User, clock deviceClock, ev JournalEvent) (
-	apply func(claim claimFunc) (eventOutcome, error), problem *payloadProblem, ok bool) {
-	book := func(change func(e reading.LateEvent) error) (func(claim claimFunc) (eventOutcome, error), *payloadProblem) {
+func (h *handler) readingEvent(ctx context.Context, c echo.Context, user *models.User, installation string, clock deviceClock, ev JournalEvent) (
+	apply func(claim claimFunc, keep madeFunc) (eventOutcome, error), problem *payloadProblem, ok bool) {
+	book := func(change func(e reading.LateEvent) error) (func(claim claimFunc, keep madeFunc) (eventOutcome, error), *payloadProblem) {
 		p, problem := decodePayload[JournalBookPayload](c, ev)
 		if problem != nil {
 			return nil, problem
 		}
-		return func(claim claimFunc) (eventOutcome, error) {
-			return h.lateBookEvent(ctx, user, clock, ev.At, p.BookID, p.Day, claim, change)
+		return func(claim claimFunc, keep madeFunc) (eventOutcome, error) {
+			return h.lateBookEvent(ctx, user, clock, ev.At, p.BookID, p.Day, claim, keep, change)
 		}, nil
 	}
 	svc := h.reading
@@ -81,8 +81,8 @@ func (h *handler) readingEvent(ctx context.Context, c echo.Context, user *models
 	case JournalEventRatingSet:
 		var p JournalRatingPayload
 		if p, problem = decodePayload[JournalRatingPayload](c, ev); problem == nil {
-			apply = func(claim claimFunc) (eventOutcome, error) {
-				return h.lateBookEvent(ctx, user, clock, ev.At, p.BookID, "", claim, func(e reading.LateEvent) error {
+			apply = func(claim claimFunc, keep madeFunc) (eventOutcome, error) {
+				return h.lateBookEvent(ctx, user, clock, ev.At, p.BookID, "", claim, keep, func(e reading.LateEvent) error {
 					units := p.Rating
 					return svc.LateSetRating(ctx, e, &units)
 				})
@@ -91,8 +91,8 @@ func (h *handler) readingEvent(ctx context.Context, c echo.Context, user *models
 	case JournalEventToReadMove:
 		var p JournalToReadMovePayload
 		if p, problem = decodePayload[JournalToReadMovePayload](c, ev); problem == nil {
-			apply = func(claim claimFunc) (eventOutcome, error) {
-				return h.lateBookEvent(ctx, user, clock, ev.At, p.BookID, "", claim, func(e reading.LateEvent) error {
+			apply = func(claim claimFunc, keep madeFunc) (eventOutcome, error) {
+				return h.lateBookEvent(ctx, user, clock, ev.At, p.BookID, "", claim, keep, func(e reading.LateEvent) error {
 					return svc.LateMoveToRead(ctx, e, p.AfterBookID)
 				})
 			}
@@ -100,28 +100,28 @@ func (h *handler) readingEvent(ctx context.Context, c echo.Context, user *models
 	case JournalEventReadThroughDelete:
 		var p JournalReadThroughDeletePayload
 		if p, problem = decodePayload[JournalReadThroughDeletePayload](c, ev); problem == nil {
-			apply = func(claim claimFunc) (eventOutcome, error) {
-				return h.applyReadThroughDelete(ctx, user, clock, ev.At, p, claim)
+			apply = func(claim claimFunc, keep madeFunc) (eventOutcome, error) {
+				return h.applyReadThroughDelete(ctx, user, installation, clock, ev.At, p, claim)
 			}
 		}
 	case JournalEventPositionClear:
 		var p JournalFilePayload
 		if p, problem = decodePayload[JournalFilePayload](c, ev); problem == nil {
-			apply = func(claim claimFunc) (eventOutcome, error) {
+			apply = func(claim claimFunc, keep madeFunc) (eventOutcome, error) {
 				return h.applyPositionClear(ctx, user, clock, ev.At, p, claim)
 			}
 		}
 	case JournalEventListCreate:
 		var p JournalListCreatePayload
 		if p, problem = decodePayload[JournalListCreatePayload](c, ev); problem == nil {
-			apply = func(claim claimFunc) (eventOutcome, error) {
+			apply = func(claim claimFunc, keep madeFunc) (eventOutcome, error) {
 				return h.applyListCreate(ctx, user, clock, ev.At, p, claim)
 			}
 		}
 	case JournalEventListRename:
 		var p JournalListRenamePayload
 		if p, problem = decodePayload[JournalListRenamePayload](c, ev); problem == nil {
-			apply = func(claim claimFunc) (eventOutcome, error) {
+			apply = func(claim claimFunc, keep madeFunc) (eventOutcome, error) {
 				return h.changeList(ctx, user, clock, ev.At, p.JournalListRef, claim, h.lists.CanManage, refusedListManage,
 					func(ctx context.Context, tx bun.Tx, listID int, _ time.Time) error {
 						err := lists.RenameListIn(ctx, tx, listID, strings.TrimSpace(p.Name), time.Now())
@@ -135,7 +135,7 @@ func (h *handler) readingEvent(ctx context.Context, c echo.Context, user *models
 	case JournalEventListDelete:
 		var p JournalListRef
 		if p, problem = decodePayload[JournalListRef](c, ev); problem == nil {
-			apply = func(claim claimFunc) (eventOutcome, error) {
+			apply = func(claim claimFunc, keep madeFunc) (eventOutcome, error) {
 				return h.changeList(ctx, user, clock, ev.At, p, claim, h.lists.IsOwner, refusedListOwner,
 					func(ctx context.Context, tx bun.Tx, listID int, _ time.Time) error {
 						return lists.DeleteListIn(ctx, tx, listID)
@@ -145,7 +145,7 @@ func (h *handler) readingEvent(ctx context.Context, c echo.Context, user *models
 	case JournalEventListAdd, JournalEventListRemove:
 		var p JournalListBookPayload
 		if p, problem = decodePayload[JournalListBookPayload](c, ev); problem == nil {
-			apply = func(claim claimFunc) (eventOutcome, error) {
+			apply = func(claim claimFunc, keep madeFunc) (eventOutcome, error) {
 				if ok, err := h.reachableBook(ctx, user, p.BookID); err != nil || !ok {
 					return eventOutcome{refused: refusedBook}, err
 				}
@@ -161,7 +161,7 @@ func (h *handler) readingEvent(ctx context.Context, c echo.Context, user *models
 	case JournalEventListMove:
 		var p JournalListMovePayload
 		if p, problem = decodePayload[JournalListMovePayload](c, ev); problem == nil {
-			apply = func(claim claimFunc) (eventOutcome, error) {
+			apply = func(claim claimFunc, keep madeFunc) (eventOutcome, error) {
 				return h.changeList(ctx, user, clock, ev.At, p.JournalListRef, claim, h.lists.CanEdit, refusedListEdit,
 					func(ctx context.Context, tx bun.Tx, listID int, at time.Time) error {
 						return lists.MoveBookIn(ctx, tx, listID, p.BookID, p.AfterBookID, at, time.Now())
@@ -206,7 +206,7 @@ func (h *handler) reachableBook(ctx context.Context, user *models.User, bookID i
 // lateBookEvent applies a change to one of user's Books made at at, once
 // it's checked the user can reach the Book.
 func (h *handler) lateBookEvent(ctx context.Context, user *models.User, clock deviceClock, at time.Time, bookID int, day string,
-	claim claimFunc, change func(e reading.LateEvent) error) (eventOutcome, error) {
+	claim claimFunc, keep madeFunc, change func(e reading.LateEvent) error) (eventOutcome, error) {
 	if ok, err := h.reachableBook(ctx, user, bookID); err != nil || !ok {
 		return eventOutcome{refused: refusedBook}, err
 	}
@@ -214,7 +214,7 @@ func (h *handler) lateBookEvent(ctx context.Context, user *models.User, clock de
 	if !ok {
 		return eventOutcome{refused: refusedBeforeAccount}, nil
 	}
-	err := change(reading.LateEvent{UserID: user.ID, BookID: bookID, At: occurred, DeviceDay: day, Claim: claim})
+	err := change(reading.LateEvent{UserID: user.ID, BookID: bookID, At: occurred, DeviceDay: day, Claim: claim, Made: keep})
 	if errors.Is(err, reading.ErrLateNothingUnderway) {
 		return eventOutcome{refused: refusedNothingToEnd}, nil
 	}
@@ -223,10 +223,18 @@ func (h *handler) lateBookEvent(ctx context.Context, user *models.User, clock de
 
 // applyReadThroughDelete deletes one of the user's Read-throughs. One that's
 // gone, or was never theirs, is taken in and changes nothing: a delete
-// wins.
-func (h *handler) applyReadThroughDelete(ctx context.Context, user *models.User, clock deviceClock, at time.Time,
+// wins. One named by the event that made it is the Read-through that event
+// made, and nothing when it made none, or was taken in before the server
+// kept what events made (ADR 0033).
+func (h *handler) applyReadThroughDelete(ctx context.Context, user *models.User, installation string, clock deviceClock, at time.Time,
 	p JournalReadThroughDeletePayload, claim claimFunc) (eventOutcome, error) {
-	if (p.ReadThroughID == nil) == (p.BookID == nil) {
+	names := 0
+	for _, given := range []bool{p.ReadThroughID != nil, p.BookID != nil, p.MadeBy != nil} {
+		if given {
+			names++
+		}
+	}
+	if names != 1 {
 		return eventOutcome{refused: refusedReadThroughOf}, nil
 	}
 	occurred, ok := clock.instant(at)
@@ -234,13 +242,28 @@ func (h *handler) applyReadThroughDelete(ctx context.Context, user *models.User,
 		return eventOutcome{refused: refusedBeforeAccount}, nil
 	}
 	e := reading.LateEvent{UserID: user.ID, At: occurred, DeviceDay: p.Day, Claim: claim}
-	if p.BookID != nil {
+	rtID := p.ReadThroughID
+	switch {
+	case p.BookID != nil:
 		if ok, err := h.reachableBook(ctx, user, *p.BookID); err != nil || !ok {
 			return eventOutcome{refused: refusedBook}, err
 		}
 		e.BookID = *p.BookID
+	case p.MadeBy != nil:
+		var maker journalEvent
+		err := h.db.NewSelect().Model(&maker).Column("made_read_through_id").
+			Where("user_id = ? AND installation_id = ? AND event_id = ?", user.ID, installation, *p.MadeBy).
+			Scan(ctx)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return eventOutcome{}, errors.WithStack(err)
+		}
+		if maker.MadeReadThroughID == nil {
+			// Made none: taken in, and changes nothing.
+			return eventOutcome{}, errors.WithStack(h.db.RunInTx(ctx, nil, claim))
+		}
+		rtID = maker.MadeReadThroughID
 	}
-	return eventOutcome{}, h.reading.LateDeleteReadThrough(ctx, e, p.ReadThroughID)
+	return eventOutcome{}, h.reading.LateDeleteReadThrough(ctx, e, rtID)
 }
 
 // applyPositionClear clears the user's place in a File, unless it was saved
@@ -430,7 +453,11 @@ func (h *handler) stats(c echo.Context) error {
 	if err := c.Bind(&q); err != nil {
 		return errors.WithStack(err)
 	}
-	resp, err := h.reading.Stats(ctx, user, q.Year)
+	var resp *reading.ReadingStatsResponse
+	cursor, err := h.atFeedCursor(ctx, func() (err error) {
+		resp, err = h.reading.Stats(ctx, user, q.Year)
+		return err
+	})
 	if err != nil {
 		return err
 	}
@@ -438,5 +465,7 @@ func (h *handler) stats(c echo.Context) error {
 	if err != nil {
 		return err
 	}
-	return errors.WithStack(c.JSON(http.StatusOK, statsFor(resp, zone)))
+	out := statsFor(resp, zone)
+	out.FeedCursor = cursor
+	return errors.WithStack(c.JSON(http.StatusOK, out))
 }

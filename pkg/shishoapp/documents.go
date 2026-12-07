@@ -79,7 +79,7 @@ func buildEntries(ctx context.Context, tx bun.IDB, user *models.User, entries []
 
 	out := make([]FeedEntry, 0, len(entries))
 	for _, entry := range entries {
-		item := FeedEntry{Kind: entry.Kind, ID: entry.RecordID, Deleted: entry.Deleted, seq: entry.Seq}
+		item := FeedEntry{Kind: entry.Kind, ID: entry.RecordID, Deleted: entry.Deleted, Seq: entry.Seq}
 		if entry.LibraryID != nil {
 			item.LibraryID = *entry.LibraryID
 		}

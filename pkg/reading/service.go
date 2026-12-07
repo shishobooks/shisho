@@ -457,23 +457,31 @@ func (svc *Service) End(ctx context.Context, userID, bookID int, outcome, today 
 
 // end is End inside the caller's transaction, chosen at at.
 func end(ctx context.Context, tx bun.Tx, userID, bookID int, outcome, today string, now, at time.Time) error {
+	_, err := endMaking(ctx, tx, userID, bookID, outcome, today, now, at)
+	return err
+}
+
+// endMaking is end, returning the finished Read-through it made when
+// nothing was underway, or nil.
+func endMaking(ctx context.Context, tx bun.Tx, userID, bookID int, outcome, today string, now, at time.Time) (*models.ReadThrough, error) {
 	underway, err := retrieveUnderway(ctx, tx, userID, bookID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if underway == nil {
 		if outcome != models.ReadThroughOutcomeFinished {
-			return ErrNothingUnderway
+			return nil, ErrNothingUnderway
 		}
-		if _, err := insertFinishedReadThrough(ctx, tx, userID, bookID, today, now, at); err != nil {
-			return err
+		rt, err := insertFinishedReadThrough(ctx, tx, userID, bookID, today, now, at)
+		if err != nil {
+			return nil, err
 		}
-		return chooseStatus(ctx, tx, userID, bookID, false, at)
+		return rt, chooseStatus(ctx, tx, userID, bookID, false, at)
 	}
 
 	endDay, err := manualEndDay(ctx, tx, underway, today)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	underway.Outcome = outcome
 	underway.Paused = false
@@ -486,12 +494,12 @@ func end(ctx context.Context, tx bun.Tx, userID, bookID int, outcome, today stri
 		WherePK().
 		Exec(ctx)
 	if err != nil {
-		return errors.WithStack(err)
+		return nil, errors.WithStack(err)
 	}
 	if err := leaveToRead(ctx, tx, userID, bookID, at); err != nil {
-		return err
+		return nil, err
 	}
-	return chooseStatus(ctx, tx, userID, bookID, false, at)
+	return nil, chooseStatus(ctx, tx, userID, bookID, false, at)
 }
 
 // insertFinishedReadThrough records a finished Read-through of bookID ending
