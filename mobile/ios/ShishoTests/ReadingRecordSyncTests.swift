@@ -632,6 +632,21 @@ final class ReadingRecordSyncTests: XCTestCase {
     /// began or ended, which a delete waiting for its id goes by in the
     /// user's time zone, so the update lays the record over again.
     func testAnUpdateKeepsWhenTheReadThroughsMadeHereBegan() throws {
+        try openUpdated(killedAfterV4: false)
+        let began = try store.pool.read { try Double.fetchOne($0, sql: "SELECT began_at FROM read_throughs") }
+        XCTAssertEqual(began, now.timeIntervalSince1970)
+    }
+
+    func testAnUpdateKilledBeforeItsRebuildRebuildsOnTheNextLaunch() throws {
+        try openUpdated(killedAfterV4: true)
+        let began = try store.pool.read { try Double.fetchOne($0, sql: "SELECT began_at FROM read_throughs") }
+        XCTAssertEqual(began, now.timeIntervalSince1970)
+    }
+
+    /// Opens a database made by a version before "v4", with a start made
+    /// here, after the update; killedAfterV4 when the app was killed once
+    /// "v4" ran, before anything after it.
+    private func openUpdated(killedAfterV4: Bool) throws {
         let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".sqlite").path
         let queue = try DatabaseQueue(path: path)
         try CatalogStore.migrator.migrate(queue, upTo: "v3")
@@ -645,11 +660,11 @@ final class ReadingRecordSyncTests: XCTestCase {
                 VALUES (?, 1, ?, 'underway', FALSE, TRUE, FALSE, 0)
                 """, arguments: [-db.lastInsertedRowID, today])
         }
+        if killedAfterV4 {
+            try CatalogStore.migrator.migrate(queue, upTo: "v4")
+        }
         try queue.close()
-
         store = try CatalogStore(path: path)
-        let began = try store.pool.read { try Double.fetchOne($0, sql: "SELECT began_at FROM read_throughs") }
-        XCTAssertEqual(began, now.timeIntervalSince1970)
     }
 
     func testReadingAgainAfterDeletingAListenUnderwayIsAReadThroughOfItsOwn() throws {

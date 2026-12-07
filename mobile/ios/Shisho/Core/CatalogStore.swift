@@ -137,14 +137,17 @@ final class CatalogStore: Sendable {
         var configuration = Configuration()
         configuration.foreignKeysEnabled = true
         pool = try DatabasePool(path: path, configuration: configuration)
-        let applied = try pool.read { try CatalogStore.migrator.appliedIdentifiers($0) }
         try CatalogStore.migrator.migrate(pool)
-        // The reading record laid over before "v4" kept no moments for the
-        // Read-throughs made here, which a delete waiting for its id dates
-        // in the user's time zone: it's laid over once more, after every
-        // migration, so the rebuild reads the schema it was written for.
-        if !applied.isEmpty, !applied.contains("v4") {
-            try pool.write { try CatalogStore.rebuildLayer($0) }
+        // A migration that changes what the reading record laid over holds
+        // asks for it to be laid over again (layer_outdated). It's done
+        // after every migration, so the rebuild reads the schema it was
+        // written for, and the request goes in the same transaction, so an
+        // app killed before then still does it on the next launch.
+        if try pool.read({ try Bool.fetchOne($0, sql: "SELECT EXISTS (SELECT 1 FROM layer_outdated)") }) == true {
+            try pool.write { db in
+                try CatalogStore.rebuildLayer(db)
+                try db.execute(sql: "DELETE FROM layer_outdated")
+            }
         }
     }
 
@@ -176,6 +179,13 @@ final class CatalogStore: Sendable {
         migrator.registerMigration("v4") { db in
             try CatalogStore.createPendingDeletes(db)
             try CatalogStore.keyListBooksByBook(db)
+            // The reading record laid over before kept no moments for the
+            // Read-throughs made here, which a delete waiting for its id
+            // dates in the user's time zone.
+            try db.create(table: "layer_outdated") { t in
+                t.primaryKey("id", .integer)
+            }
+            try db.execute(sql: "INSERT INTO layer_outdated (id) VALUES (1)")
         }
         return migrator
     }
