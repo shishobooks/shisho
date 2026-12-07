@@ -53,7 +53,7 @@ struct ReadingCalendarView: View {
         VStack(alignment: .leading, spacing: 0) {
             if let shown = heatmap {
                 // Nothing to show yet while the copy is fetched.
-                if shown.empty, waiting(for: heatmapKey) {
+                if CalendarLayout.waitsOnEmpty(empty: shown.empty, waiting: waiting(for: heatmapKey)) {
                     if let lastHeatmap {
                         heatmapSection(lastHeatmap.value, state: .waiting)
                         monthSection(lastHeatmap.value, deviceOnly: lastHeatmap.deviceOnly)
@@ -270,7 +270,7 @@ struct ReadingCalendarView: View {
         if let firstDay = shown.firstDay { first = min(first, CalendarLayout.yearMonth(firstDay)) }
         let current = min(max(shownMonth, first), last)
         var shownCalendar = calendar ?? nil
-        if shownCalendar == nil, deviceOnly, !waiting(for: monthKey) {
+        if shownCalendar == nil, CalendarLayout.showsEmptyMonth(deviceOnly: deviceOnly, waiting: waiting(for: monthKey)) {
             shownCalendar = CalendarShown(value: Shishoapp.StatsCalendarResponse(year: current.year, month: current.month, books: [], days: []),
                                           deviceOnly: true)
         }
@@ -312,7 +312,7 @@ struct ReadingCalendarView: View {
                 // shows empty under a month of this device's own, as the
                 // month shows it, once no fetch is under way.
                 let shownDay = (detail ?? nil).flatMap { day in
-                    day.empty && (dayWaiting || shownCalendar?.deviceOnly != true) ? nil : day
+                    CalendarLayout.showsDay(empty: day.empty, waiting: dayWaiting, monthDeviceOnly: shownCalendar?.deviceOnly == true) ? day : nil
                 }
                 // The month's note covers a day it shows alone too.
                 DayDetail(day: selectedDay, detail: shownDay?.value, waiting: dayWaiting,

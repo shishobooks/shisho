@@ -112,6 +112,28 @@ object CalendarRules {
     }
 
     /**
+     * Whether an empty copy waits, with the last one or a spinner showing,
+     * for the fetch under way: one with reading shows while it's fetched
+     * again, and an empty one shows empty once no fetch is under way.
+     */
+    fun waitsOnEmpty(empty: Boolean, waiting: Boolean): Boolean = empty && waiting
+
+    /**
+     * Whether a month never fetched shows empty: under a heatmap of this
+     * device's own, which has nothing of the device's in it, once no fetch
+     * is under way. Under the server's heatmap it waits for the server's.
+     */
+    fun showsEmptyMonth(deviceOnly: Boolean, waiting: Boolean): Boolean = deviceOnly && !waiting
+
+    /**
+     * Whether a day's copy shows: one with reading always, and an empty one
+     * never fetched only under a month of this device's own, as the month
+     * shows it, once no fetch is under way.
+     */
+    fun showsDay(empty: Boolean, waiting: Boolean, monthDeviceOnly: Boolean): Boolean =
+        !empty || (!waiting && monthDeviceOnly)
+
+    /**
      * The day browsing the heatmap without a finger moves to, by days from
      * current: from the selected day, or the latest so far, at first, and
      * never past either end of the heatmap.

@@ -167,7 +167,7 @@ fun ReadingCalendarView() {
         )
         val months = CalendarRules.months(shown.today, shown.from, shown.firstDay)
         val current = months.clamp(shownMonth)
-        val month = calendar ?: if (deviceOnly && !waiting(monthKey)) {
+        val month = calendar ?: if (CalendarRules.showsEmptyMonth(deviceOnly, waiting(monthKey))) {
             CalendarShown(StatsCalendarResponse(year = current.year.toLong(), month = current.month.toLong()), deviceOnly = true)
         } else {
             null
@@ -185,7 +185,7 @@ fun ReadingCalendarView() {
             // A day never fetched with nothing of this device's on it shows
             // empty under a month of this device's own, as the month shows
             // it, once no fetch is under way.
-            val shownDay = detail?.takeUnless { it.empty && (waiting(dayKey) || month?.deviceOnly != true) }
+            val shownDay = detail?.takeIf { CalendarRules.showsDay(it.empty, waiting(dayKey), monthDeviceOnly = month?.deviceOnly == true) }
             // The month's note covers a day it shows alone too.
             DayDetail(
                 day, shownDay?.value, waiting(dayKey), deviceOnly = shownDay?.deviceOnly == true && month?.deviceOnly != true,
@@ -199,7 +199,7 @@ fun ReadingCalendarView() {
         when {
             heatmap == null -> {}
             // Nothing to show yet while the copy is fetched.
-            heatmap.empty && waiting(heatmapKey) -> if (last != null) {
+            CalendarRules.waitsOnEmpty(heatmap.empty, waiting(heatmapKey)) -> if (last != null) {
                 sections(last.value, HeatmapState.Waiting, last.deviceOnly)
             } else {
                 Box(Modifier.fillMaxWidth().padding(top = 80.dp), Alignment.Center) { CircularProgressIndicator(color = Theme.primary) }

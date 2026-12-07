@@ -3,7 +3,9 @@ package com.shishobooks.shisho.core
 import com.shishobooks.shisho.api.shishoapp.StatsDay
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /** What Reading Stats' Calendar offers and opens, as the iOS app's ReadingCalendarView decides it. */
 class ReadingCalendarRulesTest {
@@ -157,5 +159,21 @@ class ReadingCalendarRulesTest {
         assertEquals("2026-11-26", CalendarRules.browse("2026-12-03", by = -7, today = "2026-12-03", from = "2025-12-04", to = "2026-12-03", selected = null))
         assertEquals("2025-12-04", CalendarRules.browse("2025-12-06", by = -7, today = "2026-12-03", from = "2025-12-04", to = "2026-12-03", selected = null))
         assertEquals("2026-12-31", CalendarRules.browse("2026-12-30", by = 7, today = "2026-12-03", from = "2026-01-01", to = "2026-12-31", selected = null))
+    }
+
+    @Test
+    fun anEmptyCopyShowsOnlyOnceNoFetchIsUnderWay() {
+        assertFalse(CalendarRules.waitsOnEmpty(empty = false, waiting = true), "a copy with reading shows while it's fetched again")
+        assertTrue(CalendarRules.waitsOnEmpty(empty = true, waiting = true), "an empty one waits for the fetch")
+        assertFalse(CalendarRules.waitsOnEmpty(empty = true, waiting = false), "and shows empty once none is under way")
+
+        assertTrue(CalendarRules.showsEmptyMonth(deviceOnly = true, waiting = false), "a month never fetched, under this device's own heatmap")
+        assertFalse(CalendarRules.showsEmptyMonth(deviceOnly = true, waiting = true))
+        assertFalse(CalendarRules.showsEmptyMonth(deviceOnly = false, waiting = false), "the server's heatmap waits for the server's month")
+
+        assertTrue(CalendarRules.showsDay(empty = false, waiting = true, monthDeviceOnly = false))
+        assertTrue(CalendarRules.showsDay(empty = true, waiting = false, monthDeviceOnly = true), "an empty day under a month of this device's own")
+        assertFalse(CalendarRules.showsDay(empty = true, waiting = true, monthDeviceOnly = true), "not while its fetch runs")
+        assertFalse(CalendarRules.showsDay(empty = true, waiting = false, monthDeviceOnly = false), "nor under the server's month")
     }
 }
