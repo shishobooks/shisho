@@ -717,6 +717,15 @@ final class ReadingWordingTests: XCTestCase {
         XCTAssertEqual(RatingRules.step(20, by: 1), 20, "five stars is the most")
     }
 
+    func testDoneSavesOnlyAChangeToTheRating() {
+        XCTAssertNil(RatingRules.saved(0))
+        XCTAssertEqual(RatingRules.saved(14), 14)
+        XCTAssertFalse(RatingRules.changed(14, opened: 14))
+        XCTAssertTrue(RatingRules.changed(0, opened: 14), "clearing it is a change")
+        XCTAssertFalse(RatingRules.changed(0, opened: nil))
+        XCTAssertTrue(RatingRules.changed(1, opened: nil), "the first quarter star on an unrated Book")
+    }
+
     func testABreakdownRowIsAShareOfTheBooksFinished() {
         let three = StatsText.BreakdownTotal(finished: 3, largest: 2)
         XCTAssertEqual(three.text(2), "2 books · 67%", "2 mysteries of 3 books")

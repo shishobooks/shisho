@@ -334,6 +334,18 @@ enum RatingRules {
         let next = value + by
         return next < 1 ? 0 : min(20, next)
     }
+
+    /// The Rating the sheet's value saves: none for 0.
+    static func saved(_ value: Int) -> Int? {
+        value > 0 ? value : nil
+    }
+
+    /// Whether Done changes the Rating: compared with the Rating as the
+    /// sheet opened, so a sync meanwhile isn't overwritten by what wasn't
+    /// touched.
+    static func changed(_ value: Int, opened: Int?) -> Bool {
+        saved(value) != opened
+    }
 }
 
 /// Where a Rating is set in quarter stars: big stars to tap or drag across,
@@ -366,7 +378,7 @@ struct RatingSheet: View {
 
     /// Whether the stars differ from the Rating saved.
     private var changed: Bool {
-        (value == 0 ? nil : value) != opened
+        RatingRules.changed(value, opened: opened)
     }
 
     /// As big as the text size asks, but never wider than the sheet.
@@ -438,7 +450,7 @@ struct RatingSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(changed ? String(localized: "Save") : String(localized: "Done")) {
-                        if changed { set(value == 0 ? nil : value) }
+                        if changed { set(RatingRules.saved(value)) }
                         dismiss()
                     }
                     .fontWeight(.semibold)
