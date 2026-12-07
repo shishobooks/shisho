@@ -310,12 +310,7 @@ func (w *Worker) scanFileByPath(ctx context.Context, opts ScanOptions, cache *Sc
 							return nil, errors.Wrap(err, "invalidate stale supplement fingerprints")
 						}
 					}
-					w.invalidatePageCaches(existingFile.ID, func(msg string, data logger.Data) {
-						logger.FromContext(ctx).Warn(msg, data)
-						if opts.JobLog != nil {
-							opts.JobLog.Warn(msg, data)
-						}
-					})
+					w.invalidatePageCaches(existingFile.ID, scanWarn(ctx, logger.FromContext(ctx), opts.JobLog))
 					// Record the new size and mtime. Supplements are created
 					// without an mtime, so without this every scan would count
 					// them as changed and wipe their cached pages again. The

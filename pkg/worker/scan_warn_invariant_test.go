@@ -146,6 +146,11 @@ func TestLogClosuresLogToTheServerOnce(t *testing.T) {
 				case *ast.SelectorExpr:
 					toServer = toServer || recv.Sel.Name == "log"
 					toJobLogger = toJobLogger || recv.Sel.Name == "JobLog"
+				case *ast.CallExpr:
+					// logger.FromContext(ctx).Warn(...)
+					if fun, ok := recv.Fun.(*ast.SelectorExpr); ok && fun.Sel.Name == "FromContext" {
+						toServer = true
+					}
 				}
 				return true
 			})
