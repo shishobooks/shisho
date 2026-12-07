@@ -536,6 +536,7 @@ struct RecentReferenceView: View {
                 }
             }
             .miniPlayerClearance()
+            .refreshable { await model.refresh() }
         }
         .background(Theme.background)
         .navigationTitle("Recent Reference")
