@@ -600,12 +600,16 @@ private fun list(row: Row, books: Map<Long, List<ReadingRecord.ListBook>>): Read
 private fun layerEvents(db: Db, part: LayerPart?): List<LayerEvent> {
     val types = layerTypes.joinToString(",") { "'$it'" }
     // The part's Books' changes; with Lists, every List's, and with
-    // Read-throughs by id, every one by id alone. Those outside the part are
-    // left out below.
+    // Read-throughs by id, every delete by id alone and those naming one of
+    // them, whose Book the feed can have taken away since. Those outside the
+    // part are left out below.
     val only = part?.let {
         val any = mutableListOf("($BOOK_OF IN (${idList(it.books)}) AND type NOT LIKE 'list_%')")
         if (it.lists.isNotEmpty() || it.localLists.isNotEmpty()) any += "type LIKE 'list_%'"
-        if (it.readThroughs.isNotEmpty()) any += "(type = '${JournalEventType.ReadThroughDelete.raw}' AND $BOOK_OF IS NULL)"
+        if (it.readThroughs.isNotEmpty()) {
+            any += "(type = '${JournalEventType.ReadThroughDelete.raw}' AND ($BOOK_OF IS NULL " +
+                "OR json_extract(payload, '$.read_through_id') IN (${idList(it.readThroughs)})))"
+        }
         " AND (${any.joinToString(" OR ")})"
     } ?: ""
     return db.query(

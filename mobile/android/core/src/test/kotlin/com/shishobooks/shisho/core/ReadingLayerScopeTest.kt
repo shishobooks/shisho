@@ -190,6 +190,18 @@ class ReadingLayerScopeTest {
     }
 
     @Test
+    fun aDeletedReadThroughTheFeedBringsWithoutItsBookStaysDeleted() = runTest {
+        val store = store()
+        store.record(ReadingChange.DeleteReadThrough(70), now)
+        // Book 4 is deleted on the server, which keeps its Read-throughs
+        // without it, and the feed brings 70 again after that.
+        store.page(readThrough(70, null, "finished", end = "2026-05-09"))
+        store.page(readThrough(70, null, "finished", end = "2026-05-09"))
+        assertEquals(emptyList(), store.read { db -> db.longs("SELECT id FROM read_throughs WHERE id = 70") })
+        store.assertWhole("the feed bringing it")
+    }
+
+    @Test
     fun aDeleteGivenItsIdOnCatchingUpLeavesWhatRebuildingEverythingWould() = runTest {
         val store = store()
         // A listen made offline and finished by its places, then deleted:

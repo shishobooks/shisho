@@ -213,6 +213,16 @@ final class ReadingLayerScopeTests: XCTestCase {
                        [1, 2, 3])
     }
 
+    func testADeletedReadThroughTheFeedBringsWithoutItsBookStaysDeleted() throws {
+        try store.record(.deleteReadThrough(id: 70), at: now)
+        // Book 4 is deleted on the server, which keeps its Read-throughs
+        // without it, and the feed brings 70 again after that.
+        try page(readThrough(70, book: nil, outcome: "finished", end: "2026-05-09"))
+        try page(readThrough(70, book: nil, outcome: "finished", end: "2026-05-09"))
+        XCTAssertEqual(try store.pool.read { try Int.fetchAll($0, sql: "SELECT id FROM read_throughs WHERE id = 70") }, [])
+        try assertWhole("the feed bringing it")
+    }
+
     func testADeleteGivenItsIDOnCatchingUpLeavesWhatRebuildingEverythingWould() throws {
         // A listen made offline and finished by its places, then deleted:
         // the delete waits for the id of the Read-through they make.

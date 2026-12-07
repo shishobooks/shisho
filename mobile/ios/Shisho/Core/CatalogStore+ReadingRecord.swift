@@ -847,15 +847,19 @@ extension CatalogStore {
     private static func layerEvents(_ db: Database, part: LayerPart?) throws -> [LayerEvent] {
         let types = layerTypes.map { "'\($0)'" }.joined(separator: ",")
         // The part's Books' changes; with Lists, every List's, and with
-        // Read-throughs by id, every one by id alone. Those outside the part
-        // are left out below.
+        // Read-throughs by id, every delete by id alone and those naming one
+        // of them, whose Book the feed can have taken away since. Those
+        // outside the part are left out below.
         let only = part.map { part in
             var any = ["(\(bookOf) IN (\(idList(part.books))) AND type NOT LIKE 'list_%')"]
             if !part.lists.isEmpty || !part.localLists.isEmpty {
                 any.append("type LIKE 'list_%'")
             }
             if !part.readThroughs.isEmpty {
-                any.append("(type = '\(Shishoapp.JournalEventType.readThroughDelete.rawValue)' AND \(bookOf) IS NULL)")
+                any.append("""
+                    (type = '\(Shishoapp.JournalEventType.readThroughDelete.rawValue)' AND (\(bookOf) IS NULL
+                        OR json_extract(CAST(payload AS TEXT), '$.read_through_id') IN (\(idList(part.readThroughs)))))
+                    """)
             }
             return " AND (\(any.joined(separator: " OR ")))"
         } ?? ""
