@@ -23,6 +23,9 @@ import (
 // without loading them into memory, and stops with ctx's error between
 // chunks once ctx is done.
 func ComputeSHA256(ctx context.Context, path string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", errors.WithStack(err)
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return "", errors.Wrap(err, "open file for sha256")

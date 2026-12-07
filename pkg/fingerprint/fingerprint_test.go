@@ -201,3 +201,15 @@ func TestComputeKOReaderPartialMD5_MissingFile(t *testing.T) {
 	_, err := ComputeKOReaderPartialMD5(filepath.Join(t.TempDir(), "missing.bin"))
 	require.Error(t, err)
 }
+
+// A hash whose context is already done doesn't open the file, so a stopped
+// job starts no more filesystem work.
+func TestComputeSHA256_DoesNotOpenOnceCanceled(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	_, err := ComputeSHA256(ctx, filepath.Join(t.TempDir(), "does-not-exist"))
+
+	require.ErrorIs(t, err, context.Canceled)
+}
