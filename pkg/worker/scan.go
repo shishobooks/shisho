@@ -478,6 +478,11 @@ func (w *Worker) ProcessScanJob(ctx context.Context, job *models.Job, jobLog *jo
 	// Rebuild FTS indexes after scan completes
 	rebuilt = true
 	w.rebuildSearchIndexes(ctx, jobLog)
+	// A shutdown that stopped the rebuild leaves the scan unfinished, so the
+	// job isn't marked completed and the next start rebuilds instead.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 
 	if len(skipped) > 0 {
 		return errors.Errorf("skipped %d of %d libraries: %s", len(skipped), len(allLibraries), strings.Join(skipped, "; "))

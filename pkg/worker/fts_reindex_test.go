@@ -467,3 +467,38 @@ func TestProcessScanJob_ChangedFileSkipsPerFileReindex(t *testing.T) {
 	require.Len(t, allBooks, 1)
 	assert.Equal(t, []int{allBooks[0].ID}, tc.searchBookIDs(allBooks[0].LibraryID, "Shoreline"), "the closing rebuild indexes the Book")
 }
+
+// cancelAtRebuild cancels the scan's context as the closing search rebuild
+// starts, as a shutdown landing then would.
+type cancelAtRebuild struct {
+	cancel context.CancelFunc
+	once   sync.Once
+}
+
+func (h *cancelAtRebuild) BeforeQuery(ctx context.Context, event *bun.QueryEvent) context.Context {
+	if strings.HasPrefix(strings.TrimSpace(event.Query), "DELETE FROM books_fts") {
+		h.once.Do(h.cancel)
+	}
+	return ctx
+}
+
+func (h *cancelAtRebuild) AfterQuery(context.Context, *bun.QueryEvent) {}
+
+// A shutdown during the closing search rebuild leaves the scan unfinished,
+// so the job isn't marked completed and the next start rebuilds.
+func TestProcessScanJob_ShutdownDuringTheRebuildIsNotSuccess(t *testing.T) {
+	t.Parallel()
+	tc := newTestContext(t)
+	tc.createLibraryWithBooks("A Library", 1)
+
+	ctx, cancel := context.WithCancel(tc.ctx)
+	defer cancel()
+	testdb.AddQueryHook(t, tc.db, &cancelAtRebuild{cancel: cancel})
+	job := &models.Job{Type: models.JobTypeScan, Status: models.JobStatusInProgress, DataParsed: &models.JobScanData{}}
+	require.NoError(t, tc.jobService.CreateJob(tc.ctx, job))
+
+	jobLog := tc.jobLogService.NewJobLogger(tc.ctx, job.ID, logger.FromContext(tc.ctx))
+	err := tc.worker.ProcessScanJob(ctx, job, jobLog)
+
+	require.ErrorIs(t, err, context.Canceled)
+}
