@@ -126,7 +126,7 @@
     <string name="server_replaced_notice">The server at %1$s was set up again since %2$s signed in, so it\'s a different server now. Sign in again to start fresh on it. Changes this device hadn\'t sent were for the earlier server, so none go to this one.</string>
     <string name="other_accounts">Or open another account</string>
     <string name="open_account">%1$s on %2$s</string>
-    <string name="open_account_hint">Opens this account</string>
+    <string name="open_account_hint">open this account</string>
     <string name="previous_field">Previous field</string>
     <string name="next_field">Next field</string>
 
@@ -288,14 +288,14 @@
     <string name="reading_stats">Reading Stats</string>
     <string name="reading_history">Reading History</string>
     <string name="shelf_heading_spoken">%1$s, %2$d</string>
-    <string name="opens_every_one">Opens every one</string>
+    <string name="opens_every_one">open every one</string>
     <string name="read_action">Read</string>
     <string name="read_named">Read %1$s</string>
     <string name="open_book_page">Open Book Page</string>
     <string name="open_named">Open %1$s</string>
-    <string name="opens_file_page">Opens the File\'s page</string>
-    <string name="opens_book">Opens the Book</string>
-    <string name="opens_player">Opens the player</string>
+    <string name="opens_file_page">open the File\'s page</string>
+    <string name="opens_book">open the Book</string>
+    <string name="opens_player">open the player</string>
     <string name="remove_from_recent">Remove from Recent</string>
     <string name="cancel_download">Cancel Download</string>
     <string name="downloading_short">Downloading %1$s</string>
@@ -401,7 +401,7 @@
 
     <!-- Account -->
     <string name="signed_out_account">%1$s · Signed out</string>
-    <string name="switch_hint">Switches to this account</string>
+    <string name="switch_hint">switch to this account</string>
     <string name="change_avatar">Change avatar</string>
     <string name="change_avatar_hint">Pick a color and an icon for this account</string>
     <string name="server_version">Server version</string>
@@ -483,7 +483,7 @@
     <string name="resume_listening">Resume listening</string>
     <string name="listen">Listen</string>
     <string name="listen_to">Listen to %1$s</string>
-    <string name="plays_from_chapter">Plays from this chapter</string>
+    <string name="plays_from_chapter">play from this chapter</string>
     <string name="listen_to_narrated">Listen to %1$s, narrated by %2$s</string>
     <string name="time_left_at">%1$s left at %2$s</string>
     <string name="finished">Finished</string>
@@ -819,7 +819,7 @@
     <string name="to_read_place">#%1$d on To Read</string>
     <string name="add_to_list">Add to List</string>
     <string name="not_rated">Not rated</string>
-    <string name="rating_hint">Opens a picker that rates in quarter stars.</string>
+    <string name="rating_hint">rate in quarter stars</string>
     <string name="quarter_star_less">A quarter star less</string>
     <string name="quarter_star_more">A quarter star more</string>
     <string name="tap_or_drag_stars">Tap or drag the stars</string>
