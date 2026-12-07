@@ -522,8 +522,12 @@ private fun rereadIdsAmong(db: Db, source: String, vararg arguments: Any?): Set<
     *arguments,
 ) { it.long(0) }.toSet()
 
-/** A Read-through the synced copy had ended when it was deleted here, with its days and outcome as the server has them. */
-data class DeletedEnd(val id: Long, val bookId: Long, val endDay: String, val outcome: String)
+/**
+ * A Read-through the synced copy had ended when it was deleted here, with its
+ * days and outcome as the server has them, and no Book when the server
+ * deleted it.
+ */
+data class DeletedEnd(val id: Long, val bookId: Long?, val endDay: String, val outcome: String)
 
 /**
  * The Read-throughs deleted here that a copy of Reading Stats or the Calendar
@@ -543,7 +547,7 @@ internal fun deletedEnds(db: Db, fetchedAt: Double): List<DeletedEnd> = db.query
     """,
     fetchedAt,
     fetchedAt,
-) { DeletedEnd(it.long("read_through_id"), it.long("book_id"), it.string("end_day"), it.string("outcome")) }
+) { DeletedEnd(it.long("read_through_id"), it.longOrNull("book_id"), it.string("end_day"), it.string("outcome")) }
 
 /**
  * The rereads a copy fetched at fetchedAt counts ([rereadIds]): among the

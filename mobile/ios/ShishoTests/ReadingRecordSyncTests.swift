@@ -802,14 +802,16 @@ final class ReadingRecordSyncTests: XCTestCase {
     }
 
     /// Copies of the Calendar's January 2027 and its 10th, with finished's
-    /// Books finished on the 10th, fetched at fetchedAt, a minute ago unless
-    /// given.
-    private func saveCalendar(finished: [Int], fetchedAt: Date? = nil) throws {
+    /// Books, and detached's Read-throughs whose Books were deleted, finished
+    /// on the 10th, fetched at fetchedAt, a minute ago unless given.
+    private func saveCalendar(finished: [Int], detached: [Int] = [], fetchedAt: Date? = nil) throws {
         let at = fetchedAt ?? Date().addingTimeInterval(-60)
-        let refs = finished.map { "{\"key\":\"book-\($0)\",\"title\":\"Book \($0)\",\"removed\":false,\"book_id\":\($0)}" }
+        let keys = finished.map { "book-\($0)" } + detached.map { "read-through-\($0)" }
+        let refs = (finished.map { "{\"key\":\"book-\($0)\",\"title\":\"Book \($0)\",\"removed\":false,\"book_id\":\($0)}" } +
+                    detached.map { "{\"key\":\"read-through-\($0)\",\"title\":\"Gone \($0)\",\"removed\":true}" })
             .joined(separator: ",")
-        let books = finished.map { "{\"key\":\"book-\($0)\",\"seconds\":0,\"finished\":true}" }.joined(separator: ",")
-        let days = finished.isEmpty ? "" : "{\"day\":\"2027-01-10\",\"books\":[\(books)]}"
+        let books = keys.map { "{\"key\":\"\($0)\",\"seconds\":0,\"finished\":true}" }.joined(separator: ",")
+        let days = keys.isEmpty ? "" : "{\"day\":\"2027-01-10\",\"books\":[\(books)]}"
         try store.saveCalendar(makeShishoDecoder().decode(Shishoapp.StatsCalendarResponse.self, from: Data("""
         {"year":2027,"month":1,"books":[\(refs)],"days":[\(days)]}
         """.utf8)), key: .month(year: 2027, month: 1), fetchedAt: at, zone: "UTC")
@@ -909,6 +911,22 @@ final class ReadingRecordSyncTests: XCTestCase {
         try bring(deleted(11))
         try caughtUp()
         try check("once the feed brings the delete")
+    }
+
+    func testDeletingAFinishWhoseBookWasDeletedTakesItOutOfReadingStatsAndTheCalendar() throws {
+        try bring("""
+        {"kind":"read_through","id":11,"read_through":{"id":11,"book_id":null,"end_day":"2027-01-10","outcome":"finished","paused":false,\
+        "book_title":"Gone 11"}}
+        """)
+        try saveStats(finished: 1, periods: [(2027, nil, 1)], fetchedAt: Date())
+        try saveCalendar(finished: [], detached: [11], fetchedAt: Date())
+        try store.record(.deleteReadThrough(id: 11), at: now)
+        XCTAssertEqual(try stats().totals.finished, 0)
+        XCTAssertEqual(try stats().periods.map(\.finished), [0])
+        let shown = try calendarFinished()
+        XCTAssertEqual(shown.month, [])
+        XCTAssertEqual(shown.books, [])
+        XCTAssertEqual(shown.day, [])
     }
 
     func testDeletingASyncedAbandonedReadThroughTakesItOutOfDidNotFinish() throws {

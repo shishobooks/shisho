@@ -444,13 +444,14 @@ private fun createReadingRecord(db: Db) {
     // server's id has it from the start (keepDeletedReadThrough), and its
     // days and outcome are the synced copy's, so a finish the copies count
     // leaves them until they count the delete (deletedEnds), with when the
-    // feed brought it; a delete waiting for its id has no outcome.
+    // feed brought it, and has no Book when the server deleted the Book; a
+    // delete waiting for its id has no outcome.
     db.run(
         """
         CREATE TABLE pending_read_through_deletes (
             seq INTEGER PRIMARY KEY,
             event_id TEXT NOT NULL,
-            book_id INTEGER NOT NULL,
+            book_id INTEGER,
             begin_day TEXT,
             end_day TEXT,
             began_at REAL,

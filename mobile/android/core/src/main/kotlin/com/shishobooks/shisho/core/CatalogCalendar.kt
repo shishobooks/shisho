@@ -306,15 +306,25 @@ internal fun unsyncedFinishes(db: Db): List<UnsyncedFinish> = db.query(
 /**
  * The finishes a calendar copy fetched at fetchedAt shows that were deleted
  * here ([deletedEnds]), each on the day the server ended it, unless the Book
- * still has a finish on that day.
+ * still has a finish on that day. One whose Book was deleted goes by the
+ * Read-through's own key, as the server lists it.
  */
 internal fun deletedFinishes(db: Db, fetchedAt: Double?): List<UnsyncedFinish> {
     if (fetchedAt == null) return emptyList()
     return deletedEnds(db, fetchedAt).filter { ended ->
+        val book = ended.bookId ?: return@filter ended.outcome == "finished"
         ended.outcome == "finished" && db.first(
-            "SELECT EXISTS (SELECT 1 FROM read_throughs WHERE book_id = ? AND outcome = 'finished' AND end_day = ?)", ended.bookId, ended.endDay,
+            "SELECT EXISTS (SELECT 1 FROM read_throughs WHERE book_id = ? AND outcome = 'finished' AND end_day = ?)", book, ended.endDay,
         ) { it.long(0) != 0L } != true
-    }.map { UnsyncedFinish(StatsBookRef(key = "book-${it.bookId}", bookId = it.bookId), it.endDay) }
+    }.map { ended ->
+        val book = ended.bookId
+        val ref = if (book == null) {
+            StatsBookRef(key = "read-through-${ended.id}", removed = true)
+        } else {
+            StatsBookRef(key = "book-$book", bookId = book)
+        }
+        UnsyncedFinish(ref, ended.endDay)
+    }
 }
 
 /**

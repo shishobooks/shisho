@@ -1066,7 +1066,7 @@ internal fun keepDeletedReadThrough(db: Db, id: Long, seq: Long, at: Double) {
         INSERT INTO pending_read_through_deletes (seq, event_id, book_id, begin_day, end_day, known_ids, taken_in, deleted_at, read_through_id,
             outcome, ended_seen_at)
         SELECT j.seq, j.event_id, rt.book_id, rt.begin_day, rt.end_day, '[]', 0, ?, rt.id, rt.outcome, rt.ended_seen_at
-        FROM journal j JOIN synced_read_throughs rt ON rt.id = ? AND rt.book_id IS NOT NULL WHERE j.seq = ?
+        FROM journal j JOIN synced_read_throughs rt ON rt.id = ? WHERE j.seq = ?
         """,
         at, id, seq,
     )
@@ -1078,7 +1078,8 @@ internal fun keepDeletedReadThrough(db: Db, id: Long, seq: Long, at: Double) {
  * of their Books shown here, synced or made here ([PendingDelete.deletes]).
  * Each is dated in zone, the user's: the day the server gives a moment a
  * change not yet confirmed began or ended one, which can differ from the
- * phone's.
+ * phone's. One whose Book the server deleted has no sessions left here to
+ * take, its Files gone with it.
  */
 internal fun deletedReadThroughs(db: Db, zone: ZoneId): List<PendingDelete.ReadThrough> {
     fun days(beginDay: String?, endDay: String?, beganAt: Double?, endedAt: Double?): Pair<String?, String?> {
@@ -1088,7 +1089,10 @@ internal fun deletedReadThroughs(db: Db, zone: ZoneId): List<PendingDelete.ReadT
         return begin to if (begin != null && end != null && end < begin) begin else end
     }
     val deleted = db.query(
-        "SELECT seq, book_id, begin_day, end_day, began_at, ended_at, deleted_at, read_through_id, made_seq FROM pending_read_through_deletes",
+        """
+        SELECT seq, book_id, begin_day, end_day, began_at, ended_at, deleted_at, read_through_id, made_seq FROM pending_read_through_deletes
+        WHERE book_id IS NOT NULL
+        """,
     ) {
         val beganAt = it.doubleOrNull("began_at")
         val endedAt = it.doubleOrNull("ended_at")

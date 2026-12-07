@@ -315,15 +315,22 @@ extension CatalogStore {
 
     /// The finishes a calendar copy fetched at fetchedAt shows that were
     /// deleted here (deletedEnds), each on the day the server ended it,
-    /// unless the Book still has a finish on that day.
+    /// unless the Book still has a finish on that day. One whose Book was
+    /// deleted goes by the Read-through's own key, as the server lists it.
     static func deletedFinishes(_ db: Database, fetchedAt: Date?) throws -> [UnsyncedFinish] {
         guard let fetchedAt else { return [] }
         return try deletedEnds(db, fetchedAt: fetchedAt.timeIntervalSince1970).filter { ended in
             guard ended.outcome == "finished" else { return false }
+            guard let book = ended.bookID else { return true }
             return try !(Bool.fetchOne(db, sql: """
                 SELECT EXISTS (SELECT 1 FROM read_throughs WHERE book_id = ? AND outcome = 'finished' AND end_day = ?)
-                """, arguments: [ended.bookID, ended.endDay]) ?? false)
-        }.map { UnsyncedFinish(book: Shishoapp.StatsBookRef(key: "book-\($0.bookID)", bookId: $0.bookID), day: $0.endDay) }
+                """, arguments: [book, ended.endDay]) ?? false)
+        }.map { ended in
+            guard let book = ended.bookID else {
+                return UnsyncedFinish(book: Shishoapp.StatsBookRef(key: "read-through-\(ended.id)", removed: true), day: ended.endDay)
+            }
+            return UnsyncedFinish(book: Shishoapp.StatsBookRef(key: "book-\(book)", bookId: book), day: ended.endDay)
+        }
     }
 
     /// The heatmap for year, or the last 12 months, as Reading Stats'

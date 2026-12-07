@@ -693,13 +693,17 @@ class ReadingRecordSyncTest {
 
     /**
      * Copies of the Calendar's January 2027 and its 10th, with finished's
-     * Books finished on the 10th, fetched at fetchedAt, a minute ago unless
-     * given.
+     * Books, and detached's Read-throughs whose Books were deleted, finished
+     * on the 10th, fetched at fetchedAt, a minute ago unless given.
      */
-    private suspend fun saveCalendar(finished: List<Int>, fetchedAt: Double = nowSeconds() - 60) {
-        val refs = finished.joinToString(",") { """{"key":"book-$it","title":"Book $it","removed":false,"book_id":$it}""" }
-        val books = finished.joinToString(",") { """{"key":"book-$it","seconds":0,"finished":true}""" }
-        val days = if (finished.isEmpty()) "" else """{"day":"2027-01-10","books":[$books]}"""
+    private suspend fun saveCalendar(finished: List<Int>, detached: List<Int> = emptyList(), fetchedAt: Double = nowSeconds() - 60) {
+        val keys = finished.map { "book-$it" } + detached.map { "read-through-$it" }
+        val refs = (
+            finished.map { """{"key":"book-$it","title":"Book $it","removed":false,"book_id":$it}""" } +
+                detached.map { """{"key":"read-through-$it","title":"Gone $it","removed":true}""" }
+            ).joinToString(",")
+        val books = keys.joinToString(",") { """{"key":"$it","seconds":0,"finished":true}""" }
+        val days = if (keys.isEmpty()) "" else """{"day":"2027-01-10","books":[$books]}"""
         store.saveCalendar(
             ShishoJson.decodeFromString(StatsCalendarResponse.serializer(), """{"year":2027,"month":1,"books":[$refs],"days":[$days]}"""),
             CalendarCacheKey.Month(2027, 1), fetchedAt, "UTC",
@@ -754,7 +758,7 @@ class ReadingRecordSyncTest {
         val fetched = nowSeconds() + 1
         saveStats(finished = 5, periods = listOf(Period(2026, null, 5), Period(2027, null, 0)), fetchedAt = fetched)
         saveStats(2027, finished = 0, periods = listOf(Period(2027, 1, 0)), fetchedAt = fetched)
-        saveCalendar(emptyList(), fetched)
+        saveCalendar(emptyList(), fetchedAt = fetched)
         check("fetched again")
         store.statsCaughtUp()
         check("caught up")
@@ -807,6 +811,23 @@ class ReadingRecordSyncTest {
         bring(listOf(deleted(11)))
         caughtUp()
         check("once the feed brings the delete")
+    }
+
+    @Test
+    fun deletingAFinishWhoseBookWasDeletedTakesItOutOfReadingStatsAndTheCalendar() = runTest {
+        setUp()
+        bring(
+            listOf(
+                """{"kind":"read_through","id":11,"read_through":{"id":11,"book_id":null,"end_day":"2027-01-10","outcome":"finished",""" +
+                    """"paused":false,"book_title":"Gone 11"}}""",
+            ),
+        )
+        saveStats(finished = 1, periods = listOf(Period(2027, null, 1)), fetchedAt = nowSeconds())
+        saveCalendar(emptyList(), detached = listOf(11), fetchedAt = nowSeconds())
+        store.record(ReadingChange.DeleteReadThrough(11), now)
+        assertEquals(0, stats().totals.finished)
+        assertEquals(listOf(0L), stats().periods.map { it.finished })
+        assertEquals(CalendarFinished(emptyList(), emptyList(), emptyList()), calendarFinished())
     }
 
     @Test

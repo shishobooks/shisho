@@ -313,12 +313,13 @@ extension CatalogStore {
         // by the server's id has it from the start (keepDeletedReadThrough), and
         // its days and outcome are the synced copy's, so a finish the
         // copies count leaves them until they count the delete
-        // (deletedEnds), with when the feed brought it; a delete waiting
-        // for its id has no outcome.
+        // (deletedEnds), with when the feed brought it, and has no Book
+        // when the server deleted the Book; a delete waiting for its id
+        // has no outcome.
         try db.create(table: "pending_read_through_deletes") { t in
             t.primaryKey("seq", .integer)
             t.column("event_id", .text).notNull()
-            t.column("book_id", .integer).notNull()
+            t.column("book_id", .integer)
             t.column("begin_day", .text)
             t.column("end_day", .text)
             t.column("began_at", .double)
@@ -1206,7 +1207,7 @@ extension CatalogStore {
             INSERT INTO pending_read_through_deletes (seq, event_id, book_id, begin_day, end_day, known_ids, taken_in, deleted_at,
                 read_through_id, outcome, ended_seen_at)
             SELECT j.seq, j.event_id, rt.book_id, rt.begin_day, rt.end_day, '[]', FALSE, ?, rt.id, rt.outcome, rt.ended_seen_at
-            FROM journal j JOIN synced_read_throughs rt ON rt.id = ? AND rt.book_id IS NOT NULL WHERE j.seq = ?
+            FROM journal j JOIN synced_read_throughs rt ON rt.id = ? WHERE j.seq = ?
             """, arguments: [date.timeIntervalSince1970, id, seq])
     }
 
@@ -1215,7 +1216,8 @@ extension CatalogStore {
     /// Read-through of their Books shown here, synced or made here
     /// (PendingDelete.deletes). Each is dated in zone, the user's: the day
     /// the server gives a moment a change not yet confirmed began or ended
-    /// one, which can differ from the phone's.
+    /// one, which can differ from the phone's. One whose Book the server
+    /// deleted has no sessions left here to take, its Files gone with it.
     static func deletedReadThroughs(_ db: Database, zone: TimeZone) throws -> [PendingDelete.ReadThrough] {
         func days(_ row: Row) -> (begin: String?, end: String?) {
             let begin: String? = (row["began_at"] as Double?).map { day(Date(timeIntervalSince1970: $0), in: zone) } ?? row["begin_day"]
@@ -1227,7 +1229,7 @@ extension CatalogStore {
         }
         let deleted = try Row.fetchAll(db, sql: """
             SELECT seq, book_id, begin_day, end_day, began_at, ended_at, deleted_at, read_through_id, made_seq
-            FROM pending_read_through_deletes
+            FROM pending_read_through_deletes WHERE book_id IS NOT NULL
             """).map { row in
             let (begin, end) = days(row)
             // Waiting for its id, it was made here; the delete's seq stands in.

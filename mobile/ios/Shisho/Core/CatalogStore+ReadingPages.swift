@@ -426,10 +426,11 @@ extension CatalogStore {
     }
 
     /// A Read-through the synced copy had ended when it was deleted here,
-    /// with its days and outcome as the server has them.
+    /// with its days and outcome as the server has them, and no Book when
+    /// the server deleted it.
     struct DeletedEnd: Equatable, Sendable {
         let id: Int
-        let bookID: Int
+        let bookID: Int?
         let endDay: String
         let outcome: String
     }
