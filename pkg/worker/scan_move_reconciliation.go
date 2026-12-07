@@ -40,7 +40,7 @@ type orphanEntry struct {
 //     already-known paths and unknown-new paths)
 //   - cache.knownFiles is already populated from LoadKnownFiles
 //
-//nolint:unparam // error return reserved for future DB error propagation
+// It returns ctx's error, having stopped part way, once ctx is done.
 func (w *Worker) reconcileMoves(
 	ctx context.Context,
 	existingFiles []*models.File,
@@ -70,6 +70,9 @@ func (w *Worker) reconcileMoves(
 	orphanIndex := make(map[sizeKey][]orphanEntry)
 
 	for _, file := range existingFiles {
+		if err := ctx.Err(); err != nil {
+			return errors.WithStack(err)
+		}
 		if file.FileRole != models.FileRoleMain {
 			continue
 		}
@@ -121,8 +124,14 @@ func (w *Worker) reconcileMoves(
 	movedBookIDs := make(map[int]struct{})
 
 	for _, newPath := range filesToScan {
+		if err := ctx.Err(); err != nil {
+			return errors.WithStack(err)
+		}
 		if cache.GetKnownFile(newPath) != nil {
 			continue // already known — not an unknown-new file
+		}
+		if w.beforeReconcilePath != nil {
+			w.beforeReconcilePath(newPath)
 		}
 
 		// Size-based pruning: stat the file to get its size.
@@ -139,6 +148,9 @@ func (w *Worker) reconcileMoves(
 
 		// Compute sha256 for the new file (only done when sizes match).
 		newHash, err := fingerprint.ComputeSHA256(ctx, newPath)
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return errors.WithStack(ctxErr)
+		}
 		if err != nil {
 			jobLog.Warn("reconcile: failed to compute sha256 for candidate new file", logger.Data{
 				"path":  newPath,

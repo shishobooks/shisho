@@ -98,6 +98,10 @@ type Worker struct {
 	// beforeHashFile, when set, is called as hash generation starts on each
 	// file, like beforeScanFile.
 	beforeHashFile func(fileID int)
+	// beforeReconcilePath, when set, is called as move reconciliation
+	// starts on each path the scan found that it doesn't know, like
+	// beforeScanFile.
+	beforeReconcilePath func(path string)
 
 	queue           chan *models.Job
 	shutdown        chan struct{}

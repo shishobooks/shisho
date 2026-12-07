@@ -658,6 +658,9 @@ func (w *Worker) scanLibrary(ctx context.Context, library *models.Library, run l
 		cache.SetLibraryRootPaths(roots)
 	}
 	if err := w.reconcileMoves(ctx, existingFiles, filesToScan, cache, jobLog); err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
 		jobLog.Warn("move reconciliation encountered an error", logger.Data{"error": err.Error()})
 		// Non-fatal: proceed with the scan; moved files fall through to orphan cleanup.
 	}

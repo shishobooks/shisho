@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -278,4 +279,78 @@ func TestProcessScanJob_ReportsShutdownAfterTheLastLibraryIsDeleted(t *testing.T
 	jobLog := tc.jobLogService.NewJobLogger(tc.ctx, job.ID, logger.FromContext(tc.ctx))
 	err := tc.worker.ProcessScanJob(ctx, job, jobLog)
 	require.ErrorIs(t, err, context.Canceled)
+}
+
+// moveBooksAfterHashing scans the library at libraryPath, which holds count
+// books from createLibraryWithBooks, records each file's sha256, and then
+// renames every book directory, so the next scan's move reconciliation has a
+// fingerprinted orphan and an unknown new path for each book. It returns the
+// new paths.
+func (tc *testContext) moveBooksAfterHashing(libraryID int, libraryPath string, count int) []string {
+	tc.t.Helper()
+	scan := &models.Job{Type: models.JobTypeScan, Status: models.JobStatusInProgress, DataParsed: &models.JobScanData{}, LibraryID: &libraryID}
+	require.NoError(tc.t, tc.jobService.CreateJob(tc.ctx, scan))
+	require.NoError(tc.t, tc.runScanJob(scan))
+	files := tc.listFiles()
+	require.Len(tc.t, files, count)
+	for _, f := range files {
+		hash, err := computeSHA256ForTest(f.Filepath)
+		require.NoError(tc.t, err)
+		require.NoError(tc.t, tc.fingerprintService.Insert(tc.ctx, f.ID, models.FingerprintAlgorithmSHA256, hash))
+	}
+	var moved []string
+	for i := range count {
+		newDir := filepath.Join(libraryPath, fmt.Sprintf("Moved %d", i))
+		require.NoError(tc.t, os.Rename(filepath.Join(libraryPath, fmt.Sprintf("Book %d", i)), newDir))
+		moved = append(moved, filepath.Join(newDir, "book.epub"))
+	}
+	return moved
+}
+
+// Deleting a library while its scan reconciles moves stops the
+// reconciliation before it reads the library's other new files.
+func TestProcessScanJob_StopsMoveReconciliationWhenTheLibraryIsDeleted(t *testing.T) {
+	t.Parallel()
+	tc := newTestContext(t)
+	libraryID, libraryPath := tc.createLibraryWithBooks("Library", 4)
+	tc.moveBooksAfterHashing(libraryID, libraryPath, 4)
+
+	reconciled := 0
+	tc.worker.beforeReconcilePath = func(string) {
+		reconciled++
+		if reconciled > 1 {
+			return
+		}
+		require.NoError(t, tc.libraryService.DeleteLibrary(tc.ctx, libraryID))
+		tc.worker.StopLibraryJobs(libraryID)
+	}
+
+	job := &models.Job{Type: models.JobTypeScan, Status: models.JobStatusInProgress, DataParsed: &models.JobScanData{}}
+	require.NoError(t, tc.jobService.CreateJob(tc.ctx, job))
+	require.NoError(t, tc.runScanJob(job))
+
+	assert.Equal(t, 1, reconciled)
+	assert.Empty(t, tc.problemLogs(job.ID))
+}
+
+// Move reconciliation stops before it looks up an orphan's fingerprint once
+// its library is deleted.
+func TestReconcileMoves_StopsOnceTheLibraryIsDeleted(t *testing.T) {
+	t.Parallel()
+	tc := newTestContext(t)
+	libraryID, libraryPath := tc.createLibraryWithBooks("Library", 4)
+	moved := tc.moveBooksAfterHashing(libraryID, libraryPath, 4)
+	existing := tc.listFiles()
+	cache := NewScanCache()
+	cache.LoadKnownFiles(existing)
+
+	job := &models.Job{Type: models.JobTypeScan, Status: models.JobStatusInProgress, DataParsed: &models.JobScanData{}}
+	require.NoError(t, tc.jobService.CreateJob(tc.ctx, job))
+	jobLog := tc.jobLogService.NewJobLogger(tc.ctx, job.ID, logger.FromContext(tc.ctx))
+	ctx, cancel := context.WithCancelCause(tc.ctx)
+	cancel(errLibraryDeleted)
+
+	err := tc.worker.reconcileMoves(ctx, existing, moved, cache, jobLog)
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Empty(t, tc.problemLogs(job.ID))
 }
