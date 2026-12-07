@@ -167,9 +167,9 @@ func (w *Worker) runHashGenPass(
 					w.beforeHashFile(item.fileID)
 				}
 				inserted, done, err := w.hashOneFile(ctx, item.fileID, jobLog)
-				// A file that failed because the job was stopped isn't a
-				// problem with the file.
-				if err != nil && ctx.Err() == nil {
+				// A file that failed because its library was deleted isn't
+				// a problem with the file (see scanWarn).
+				if err != nil && !libraryDeleted(ctx) {
 					jobLog.Warn("hash generation failed for file", logger.Data{
 						"file_id":   item.fileID,
 						"permanent": done,
@@ -241,10 +241,13 @@ func (w *Worker) hashOneFile(ctx context.Context, fileID int, jobLog *joblogs.Jo
 	if err != nil {
 		// File row missing is permanent; other DB errors may be transient.
 		if errors.Is(err, errcodes.NotFound("File")) {
-			jobLog.Warn("file row not in DB, skipping", logger.Data{
-				"file_id": fileID,
-				"error":   err.Error(),
-			})
+			// Deleting the library deletes its file rows.
+			if !libraryDeleted(ctx) {
+				jobLog.Warn("file row not in DB, skipping", logger.Data{
+					"file_id": fileID,
+					"error":   err.Error(),
+				})
+			}
 			return false, true, nil
 		}
 		return false, false, errors.Wrap(err, "retrieve file record")

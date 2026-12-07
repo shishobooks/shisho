@@ -415,3 +415,47 @@ func TestProcessScanJob_StopsOrphanCleanupWhenTheLibraryIsDeleted(t *testing.T) 
 	assert.Len(t, after, len(left))
 	assert.Empty(t, tc.problemLogs(job.ID))
 }
+
+// A shutdown isn't a library delete, so a file a scan was halfway through
+// when the worker shut down is still warned about, as scanWarn does.
+func TestProcessScanJob_WarnsAboutAFileStoppedByShutdown(t *testing.T) {
+	t.Parallel()
+	tc := newTestContext(t)
+	tc.createLibraryWithBooks("Library", 1)
+	ctx, shutdown := context.WithCancel(tc.ctx)
+	defer shutdown()
+	tc.worker.beforeScanFile = func(string) { shutdown() }
+
+	job := &models.Job{Type: models.JobTypeScan, Status: models.JobStatusInProgress, DataParsed: &models.JobScanData{}}
+	require.NoError(t, tc.jobService.CreateJob(tc.ctx, job))
+	jobLog := tc.jobLogService.NewJobLogger(tc.ctx, job.ID, logger.FromContext(tc.ctx))
+	require.ErrorIs(t, tc.worker.ProcessScanJob(ctx, job, jobLog), context.Canceled)
+
+	assert.Contains(t, strings.Join(tc.problemLogs(job.ID), "\n"), "failed to scan file")
+}
+
+// A file hash generation was halfway through when the worker shut down is
+// still warned about, as it is for a scan.
+func TestProcessHashGenerationJob_WarnsAboutAFileStoppedByShutdown(t *testing.T) {
+	t.Parallel()
+	tc := newTestContext(t)
+	libraryID, _ := tc.createLibraryWithBooks("Library", 1)
+	scan := &models.Job{Type: models.JobTypeScan, Status: models.JobStatusInProgress, DataParsed: &models.JobScanData{}, LibraryID: &libraryID}
+	require.NoError(t, tc.jobService.CreateJob(tc.ctx, scan))
+	require.NoError(t, tc.runScanJob(scan))
+
+	ctx, shutdown := context.WithCancel(tc.ctx)
+	defer shutdown()
+	tc.worker.beforeHashFile = func(int) { shutdown() }
+	job := &models.Job{
+		Type:       models.JobTypeHashGeneration,
+		Status:     models.JobStatusInProgress,
+		LibraryID:  &libraryID,
+		DataParsed: &models.JobHashGenerationData{LibraryID: libraryID},
+	}
+	require.NoError(t, tc.jobService.CreateJob(tc.ctx, job))
+	jobLog := tc.jobLogService.NewJobLogger(tc.ctx, job.ID, logger.FromContext(tc.ctx))
+	require.ErrorIs(t, tc.worker.ProcessHashGenerationJob(ctx, job, jobLog), context.Canceled)
+
+	assert.Contains(t, strings.Join(tc.problemLogs(job.ID), "\n"), "hash generation failed for file")
+}

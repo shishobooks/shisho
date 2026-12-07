@@ -741,8 +741,9 @@ dispatchLoop:
 	for result := range resultChan {
 		progress.fileScanned(result.BookCreated)
 		if result.Err != nil {
-			// A file in progress when the scan is stopped fails with it.
-			if ctx.Err() == nil {
+			// A file in progress when the library is deleted fails with
+			// it, which isn't a problem with the file (see scanWarn).
+			if !libraryDeleted(ctx) {
 				jobLog.Warn("failed to scan file", logger.Data{"path": result.Path, "error": result.Err.Error()})
 			}
 			continue

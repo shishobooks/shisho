@@ -55,6 +55,11 @@ func (s *libraryJobs) stop(libraryID int) {
 // leaves them failed, but a scan or hash generation would otherwise go on
 // through every file it had found. A scan of every library goes on to the
 // next one.
+//
+// The caller stops the jobs after the delete commits, so a worker can still
+// warn once about a file whose rows vanished in between. Stopping them
+// before the commit would leave a stopped scan marked completed if the
+// delete then rolled back.
 func (w *Worker) StopLibraryJobs(libraryID int) {
 	w.libraryJobs.stop(libraryID)
 }
