@@ -45,6 +45,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.RangeSlider
 import androidx.compose.material3.RangeSliderState
 import androidx.compose.material3.SheetValue
@@ -281,11 +282,17 @@ fun Sheet(close: () -> Unit, unsaved: Boolean = false, content: @Composable Colu
         scope.launch { state.hide() }.invokeOnCompletion { close() }
         Unit
     }
+    val holding = unsaved && !leaving
     ModalBottomSheet(
         { if (guarded && !leaving) asking = true else close() }, Modifier, state, containerColor = Theme.background, contentColor = Theme.foreground,
         tonalElevation = 0.dp, shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
         contentWindowInsets = { WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal) },
+        // While it holds, Back asks here rather than through the sheet's
+        // own predictive Back, which shrinks the sheet as it goes and,
+        // refused at the end, leaves it shrunk behind the question.
+        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = !holding),
     ) {
+        BackHandler(enabled = holding) { asking = true }
         // A sheet is a window of its own, which the root's doesn't reach.
         // Buttons for Back and Home are see-through, so the sheet's content
         // ends above them instead of scrolling under.
