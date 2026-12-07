@@ -901,6 +901,18 @@ func TestAPIContract_StatusCodes(t *testing.T) {
 			status: http.StatusNotFound, code: "not_found", message: "Library not found.",
 		},
 		{
+			name:   "plugin order naming a plugin that isn't installed",
+			method: http.MethodPut, path: "/api/plugins/order/metadataEnricher",
+			body:   `{"order":[{"scope":"contract","id":"gone"}]}`,
+			status: http.StatusNotFound, code: "not_found", message: "Plugin not found.",
+		},
+		{
+			name:   "library plugin order naming a plugin that isn't installed",
+			method: http.MethodPut, path: fmt.Sprintf("/api/libraries/%d/plugins/order/metadataEnricher", f.lib.ID),
+			body:   `{"plugins":[{"scope":"contract","id":"gone"}]}`,
+			status: http.StatusNotFound, code: "not_found", message: "Plugin not found.",
+		},
+		{
 			name:   "users list with a limit above the bound",
 			method: http.MethodGet, path: "/api/users?limit=1000",
 			status: http.StatusUnprocessableEntity, code: "validation_error",
