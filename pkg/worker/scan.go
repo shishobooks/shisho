@@ -788,12 +788,18 @@ dispatchLoop:
 	if existingFiles != nil {
 		w.cleanupOrphanedFiles(ctx, existingFiles, scannedPaths, library, jobLog, cache)
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	w.cleanupConversionRecords(ctx, library, scannedPaths, jobConversionLog(jobLog))
 
 	// Organize files after all scanning is complete
 	if library.OrganizeFileStructure && len(booksToOrganize) > 0 {
 		jobLog.Info("organizing books after scan", logger.Data{"count": len(booksToOrganize)})
 		for bookID := range booksToOrganize {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			book, err := w.bookService.RetrieveBook(ctx, books.RetrieveBookOptions{ID: &bookID})
 			if err != nil {
 				jobLog.Warn("failed to retrieve book for organization", logger.Data{

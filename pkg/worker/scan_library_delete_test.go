@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -352,5 +353,65 @@ func TestReconcileMoves_StopsOnceTheLibraryIsDeleted(t *testing.T) {
 
 	err := tc.worker.reconcileMoves(ctx, existing, moved, cache, jobLog)
 	require.ErrorIs(t, err, context.Canceled)
+	assert.Empty(t, tc.problemLogs(job.ID))
+}
+
+// Deleting a library while its scan cleans up orphaned files stops the
+// cleanup and the organizing after it: a book directory holding only
+// Shisho's sidecars stays on disk, since a deleted library's files are left
+// alone, and nothing warns about the books that are gone.
+func TestProcessScanJob_StopsOrphanCleanupWhenTheLibraryIsDeleted(t *testing.T) {
+	t.Parallel()
+	tc := newTestContext(t)
+	libraryPath := testgen.TempLibraryDir(t)
+	keptDir := testgen.CreateSubDir(t, libraryPath, "[Author] Kept")
+	testgen.GenerateEPUB(t, keptDir, "book.epub", testgen.EPUBOptions{Title: "Kept", Authors: []string{"Author"}})
+	goneDir := testgen.CreateSubDir(t, libraryPath, "[Author] Gone")
+	testgen.GenerateEPUB(t, goneDir, "book.epub", testgen.EPUBOptions{Title: "Gone", Authors: []string{"Author"}})
+	require.NoError(t, os.WriteFile(filepath.Join(goneDir, "notes.txt"), []byte("notes"), 0o644))
+	library := &models.Library{
+		Name:                  "Library",
+		CoverAspectRatio:      "book",
+		OrganizeFileStructure: true,
+		LibraryPaths:          []*models.LibraryPath{{Filepath: libraryPath}},
+	}
+	require.NoError(t, tc.libraryService.CreateLibrary(tc.ctx, library))
+	first := &models.Job{Type: models.JobTypeScan, Status: models.JobStatusInProgress, DataParsed: &models.JobScanData{}}
+	require.NoError(t, tc.jobService.CreateJob(tc.ctx, first))
+	require.NoError(t, tc.runScanJob(first))
+
+	// The Gone book's main file and supplement disappear, leaving its
+	// directory holding only what Shisho wrote there.
+	var gonePaths []string
+	for _, f := range tc.listFiles() {
+		if strings.Contains(f.Filepath, "Gone") {
+			gonePaths = append(gonePaths, f.Filepath)
+		}
+	}
+	require.Len(t, gonePaths, 2)
+	bookDir := filepath.Dir(gonePaths[0])
+	for _, p := range gonePaths {
+		require.NoError(t, os.Remove(p))
+	}
+	left, err := os.ReadDir(bookDir)
+	require.NoError(t, err)
+	require.NotEmpty(t, left)
+
+	// Orphan cleanup stats the missing supplement first.
+	var once sync.Once
+	tc.worker.statFile = func(name string) (fs.FileInfo, error) {
+		once.Do(func() {
+			require.NoError(t, tc.libraryService.DeleteLibrary(tc.ctx, library.ID))
+			tc.worker.StopLibraryJobs(library.ID)
+		})
+		return os.Stat(name)
+	}
+	job := &models.Job{Type: models.JobTypeScan, Status: models.JobStatusInProgress, DataParsed: &models.JobScanData{}}
+	require.NoError(t, tc.jobService.CreateJob(tc.ctx, job))
+	require.NoError(t, tc.runScanJob(job))
+
+	after, err := os.ReadDir(bookDir)
+	require.NoError(t, err)
+	assert.Len(t, after, len(left))
 	assert.Empty(t, tc.problemLogs(job.ID))
 }

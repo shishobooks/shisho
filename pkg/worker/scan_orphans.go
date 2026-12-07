@@ -29,6 +29,8 @@ import (
 // it finishes.
 //
 // The method is non-fatal: all errors are logged as warnings and execution continues.
+// It stops between steps once ctx is done, and the caller checks ctx after
+// it: a deleted library's files on disk are left alone.
 //
 // cache is optional (may be nil). When provided, files whose IDs appear in
 // cache.movedOrphanIDs are skipped — they were already reconciled by the move
@@ -49,6 +51,9 @@ func (w *Worker) cleanupOrphanedFiles(
 
 	// Step 1: Delete supplements whose files are gone.
 	missing := w.missingSupplements(ctx, library.ID, jobLog)
+	if ctx.Err() != nil {
+		return
+	}
 	missingSupplementIDs := make(map[int]struct{}, len(missing))
 	missingIDs := make([]int, 0, len(missing))
 	for _, f := range missing {
@@ -126,6 +131,9 @@ func (w *Worker) cleanupOrphanedFiles(
 		}
 	}
 
+	if ctx.Err() != nil {
+		return
+	}
 	// Batch-delete partial orphan files
 	if len(partialOrphanFileIDs) > 0 {
 		if err := w.bookService.DeleteFilesByIDs(ctx, partialOrphanFileIDs); err != nil {
@@ -146,6 +154,9 @@ func (w *Worker) cleanupOrphanedFiles(
 	}
 
 	for bookID, orphans := range orphansByBook {
+		if ctx.Err() != nil {
+			return
+		}
 		if len(orphans) < totalFilesByBook[bookID] {
 			continue // Already handled as partial orphan
 		}
@@ -247,6 +258,9 @@ func (w *Worker) cleanupOrphanedFiles(
 		}
 	}
 
+	if ctx.Err() != nil {
+		return
+	}
 	// Batch-delete orphaned files from promoted books
 	if len(promotedBookOrphanFileIDs) > 0 {
 		if err := w.bookService.DeleteFilesByIDs(ctx, promotedBookOrphanFileIDs); err != nil {
@@ -264,6 +278,9 @@ func (w *Worker) cleanupOrphanedFiles(
 	// Step 5: Rediscover supplements for books that lost one. A book deleted
 	// above is gone, so the retrieve skips it.
 	for bookID := range rediscoverBookIDs {
+		if ctx.Err() != nil {
+			return
+		}
 		w.rediscoverSupplements(ctx, bookID, library, jobLog)
 	}
 
@@ -271,6 +288,9 @@ func (w *Worker) cleanupOrphanedFiles(
 	cleanupIgnoredPatterns := fileutils.DirectoryCleanupPatterns()
 
 	for dir := range orphanDirs {
+		if ctx.Err() != nil {
+			return
+		}
 		for _, libPath := range library.LibraryPaths {
 			if fileutils.IsWithin(dir, libPath.Filepath) {
 				if err := fileutils.CleanupEmptyParentDirectories(dir, libPath.Filepath, cleanupIgnoredPatterns...); err != nil {
@@ -333,6 +353,9 @@ func (w *Worker) missingSupplements(ctx context.Context, libraryID int, jobLog *
 	}
 	var missing []*models.File
 	for _, f := range files {
+		if ctx.Err() != nil {
+			return nil
+		}
 		if f.FileRole != models.FileRoleSupplement {
 			continue
 		}
