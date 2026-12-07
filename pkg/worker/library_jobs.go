@@ -93,10 +93,11 @@ func libraryDeleted(ctx context.Context) bool {
 	return errors.Is(context.Cause(ctx), errLibraryDeleted)
 }
 
-// scanWarn returns how a scan step logs a warning: to log and, when jobLog
-// is set, to the job log. It logs nothing once ctx was canceled because its
-// library was deleted: a file the scan was halfway through then fails, and
-// that isn't a problem with the file.
+// scanWarn returns how a scan step logs a warning: once to the server through
+// log, which carries the step's fields, and, when jobLog is set, once to the
+// job log. It logs nothing once ctx was canceled because its library was
+// deleted: a file the scan was halfway through then fails, and that isn't a
+// problem with the file.
 func scanWarn(ctx context.Context, log logger.Logger, jobLog *joblogs.JobLogger) func(msg string, data logger.Data) {
 	return func(msg string, data logger.Data) {
 		if libraryDeleted(ctx) {
@@ -104,7 +105,19 @@ func scanWarn(ctx context.Context, log logger.Logger, jobLog *joblogs.JobLogger)
 		}
 		log.Warn(msg, data)
 		if jobLog != nil {
-			jobLog.Warn(msg, data)
+			jobLog.Store(models.LogLevelWarn, msg, data)
+		}
+	}
+}
+
+// scanInfo returns how a scan step logs an info line: once to the server
+// through log, which carries the step's fields, and, when jobLog is set,
+// once to the job log.
+func scanInfo(log logger.Logger, jobLog *joblogs.JobLogger) func(msg string, data logger.Data) {
+	return func(msg string, data logger.Data) {
+		log.Info(msg, data)
+		if jobLog != nil {
+			jobLog.Store(models.LogLevelInfo, msg, data)
 		}
 	}
 }

@@ -1026,12 +1026,7 @@ func (w *Worker) scanFileCore(
 
 	logWarn := scanWarn(ctx, log, jobLog)
 
-	logInfo := func(msg string, data logger.Data) {
-		log.Info(msg, data)
-		if jobLog != nil {
-			jobLog.Info(msg, data)
-		}
-	}
+	logInfo := scanInfo(log, jobLog)
 
 	// If no metadata, nothing to update
 	if metadata == nil {
@@ -2872,25 +2867,8 @@ func (w *Worker) discoverAndCreateSupplements(
 ) {
 	log := logger.FromContext(ctx)
 
-	logWarn := func(msg string, data logger.Data) {
-		// Quiet once the library was deleted, as scanWarn is.
-		if libraryDeleted(ctx) {
-			return
-		}
-		if jobLog != nil {
-			jobLog.Warn(msg, data)
-		} else {
-			log.Warn(msg, data)
-		}
-	}
-
-	logInfo := func(msg string, data logger.Data) {
-		if jobLog != nil {
-			jobLog.Info(msg, data)
-		} else {
-			log.Info(msg, data)
-		}
-	}
+	logWarn := scanWarn(ctx, log, jobLog)
+	logInfo := scanInfo(log, jobLog)
 
 	if !isRootLevelFile {
 		// Directory-based book: scan directory for supplements
@@ -3264,12 +3242,7 @@ func (w *Worker) extractAndSaveCover(
 ) (filename string, mimeType string, wasPreExisting bool, err error) {
 	log := logger.FromContext(ctx)
 
-	logInfo := func(msg string, data logger.Data) {
-		log.Info(msg, data)
-		if jobLog != nil {
-			jobLog.Info(msg, data)
-		}
-	}
+	logInfo := scanInfo(log, jobLog)
 
 	coverDir := filepath.Dir(filePath)
 
@@ -3330,12 +3303,7 @@ func (w *Worker) upgradeEnricherCover(
 ) {
 	log := logger.FromContext(ctx)
 
-	logInfo := func(msg string, data logger.Data) {
-		log.Info(msg, data)
-		if jobLog != nil {
-			jobLog.Info(msg, data)
-		}
-	}
+	logInfo := scanInfo(log, jobLog)
 
 	logWarn := scanWarn(ctx, log, jobLog)
 
@@ -4144,12 +4112,7 @@ func (w *Worker) Scan(ctx context.Context, opts books.ScanOptions) (*books.ScanR
 func (w *Worker) recoverMissingCover(ctx context.Context, file *models.File, jobLog *joblogs.JobLogger) (needsParse bool, err error) {
 	log := logger.FromContext(ctx).Data(logger.Data{"file_id": file.ID, "filepath": file.Filepath})
 
-	logInfo := func(msg string, data logger.Data) {
-		log.Info(msg, data)
-		if jobLog != nil {
-			jobLog.Info(msg, data)
-		}
-	}
+	logInfo := scanInfo(log, jobLog)
 
 	// Determine cover directory. For both root-level and directory-backed
 	// books, the cover lives in the same directory as the file, so
@@ -4238,12 +4201,7 @@ func (w *Worker) recoverMissingCover(ctx context.Context, file *models.File, job
 // parsed here.
 func (w *Worker) saveParsedCover(ctx context.Context, file *models.File, metadata *mediafile.ParsedMetadata, jobLog *joblogs.JobLogger) error {
 	log := logger.FromContext(ctx).Data(logger.Data{"file_id": file.ID, "filepath": file.Filepath})
-	logInfo := func(msg string, data logger.Data) {
-		log.Info(msg, data)
-		if jobLog != nil {
-			jobLog.Info(msg, data)
-		}
-	}
+	logInfo := scanInfo(log, jobLog)
 	coverDir := filepath.Dir(file.Filepath)
 	coverBaseName := filepath.Base(file.Filepath) + ".cover"
 
