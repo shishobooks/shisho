@@ -79,3 +79,32 @@ func callsLibraryDeleted(body *ast.BlockStmt) bool {
 	})
 	return found
 }
+
+// warnThroughJobWarnFiles are the files whose steps run in a library job and
+// warn straight to its job log, so they warn through jobWarn instead.
+var warnThroughJobWarnFiles = []string{"scan_orphans.go", "hash_generation.go"}
+
+// Orphan cleanup and hash generation warn through jobWarn, which stays quiet
+// once the library is deleted, not through jobLog.Warn directly.
+func TestLibraryJobStepsWarnThroughJobWarn(t *testing.T) {
+	t.Parallel()
+	fset := token.NewFileSet()
+	for _, path := range warnThroughJobWarnFiles {
+		file, err := parser.ParseFile(fset, path, nil, 0)
+		require.NoError(t, err)
+		ast.Inspect(file, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			sel, ok := call.Fun.(*ast.SelectorExpr)
+			if !ok || sel.Sel.Name != "Warn" {
+				return true
+			}
+			if recv, ok := sel.X.(*ast.Ident); ok && recv.Name == "jobLog" {
+				t.Errorf("%s: jobLog.Warn warns even once the library is deleted; use warn := jobWarn(ctx, jobLog)", fset.Position(call.Pos()))
+			}
+			return true
+		})
+	}
+}

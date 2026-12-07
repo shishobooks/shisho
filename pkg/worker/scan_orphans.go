@@ -43,6 +43,7 @@ func (w *Worker) cleanupOrphanedFiles(
 	jobLog *joblogs.JobLogger,
 	cache ...*ScanCache,
 ) {
+	warn := jobWarn(ctx, jobLog)
 	// Resolve optional cache argument.
 	var sc *ScanCache
 	if len(cache) > 0 {
@@ -67,7 +68,7 @@ func (w *Worker) cleanupOrphanedFiles(
 	rediscoverBookIDs := make(map[int]struct{})
 	if len(missingIDs) > 0 {
 		if err := w.bookService.DeleteFilesByIDs(ctx, missingIDs); err != nil {
-			jobLog.Warn("failed to batch-delete missing supplements", logger.Data{"error": err.Error()})
+			warn("failed to batch-delete missing supplements", logger.Data{"error": err.Error()})
 		} else {
 			for _, f := range missing {
 				rediscoverBookIDs[f.BookID] = struct{}{}
@@ -137,7 +138,7 @@ func (w *Worker) cleanupOrphanedFiles(
 	// Batch-delete partial orphan files
 	if len(partialOrphanFileIDs) > 0 {
 		if err := w.bookService.DeleteFilesByIDs(ctx, partialOrphanFileIDs); err != nil {
-			jobLog.Warn("failed to batch-delete partial orphan files", logger.Data{"error": err.Error()})
+			warn("failed to batch-delete partial orphan files", logger.Data{"error": err.Error()})
 		}
 	}
 
@@ -176,15 +177,15 @@ func (w *Worker) cleanupOrphanedFiles(
 				jobLog.Info("book row already missing, cleaning up orphaned children", logger.Data{"book_id": bookID})
 				if w.searchService != nil {
 					if delErr := w.searchService.DeleteFromBookIndex(ctx, bookID); delErr != nil {
-						jobLog.Warn("failed to remove missing book from search index", logger.Data{"book_id": bookID, "error": delErr.Error()})
+						warn("failed to remove missing book from search index", logger.Data{"book_id": bookID, "error": delErr.Error()})
 					}
 				}
 				if delErr := w.bookService.DeleteOrphanedBookChildren(ctx, bookID); delErr != nil {
-					jobLog.Warn("failed to delete orphaned book children", logger.Data{"book_id": bookID, "error": delErr.Error()})
+					warn("failed to delete orphaned book children", logger.Data{"book_id": bookID, "error": delErr.Error()})
 				}
 				continue
 			}
-			jobLog.Warn("failed to retrieve orphaned book", logger.Data{"book_id": bookID, "error": err.Error()})
+			warn("failed to retrieve orphaned book", logger.Data{"book_id": bookID, "error": err.Error()})
 			continue
 		}
 
@@ -229,7 +230,7 @@ func (w *Worker) cleanupOrphanedFiles(
 		for _, supp := range bookSupplements {
 			if _, supported := supportedTypes[supp.FileType]; supported {
 				if err := w.bookService.PromoteSupplementToMain(ctx, supp.ID); err != nil {
-					jobLog.Warn("failed to promote supplement", logger.Data{"file_id": supp.ID, "error": err.Error()})
+					warn("failed to promote supplement", logger.Data{"file_id": supp.ID, "error": err.Error()})
 				} else {
 					jobLog.Info("promoted supplement to main", logger.Data{"file_id": supp.ID, "book_id": bookID})
 					promoted = true
@@ -248,7 +249,7 @@ func (w *Worker) cleanupOrphanedFiles(
 			// Remove from search index first
 			if w.searchService != nil {
 				if err := w.searchService.DeleteFromBookIndex(ctx, bookID); err != nil {
-					jobLog.Warn("failed to remove book from search index", logger.Data{"book_id": bookID, "error": err.Error()})
+					warn("failed to remove book from search index", logger.Data{"book_id": bookID, "error": err.Error()})
 				}
 			}
 			bookIDsToDelete = append(bookIDsToDelete, bookID)
@@ -264,14 +265,14 @@ func (w *Worker) cleanupOrphanedFiles(
 	// Batch-delete orphaned files from promoted books
 	if len(promotedBookOrphanFileIDs) > 0 {
 		if err := w.bookService.DeleteFilesByIDs(ctx, promotedBookOrphanFileIDs); err != nil {
-			jobLog.Warn("failed to batch-delete promoted book orphan files", logger.Data{"error": err.Error()})
+			warn("failed to batch-delete promoted book orphan files", logger.Data{"error": err.Error()})
 		}
 	}
 
 	// Batch-delete fully orphaned books (cascades to all their files and relations)
 	if len(bookIDsToDelete) > 0 {
 		if err := w.bookService.DeleteBooksByIDs(ctx, bookIDsToDelete); err != nil {
-			jobLog.Warn("failed to batch-delete orphaned books", logger.Data{"error": err.Error()})
+			warn("failed to batch-delete orphaned books", logger.Data{"error": err.Error()})
 		}
 	}
 
@@ -293,8 +294,8 @@ func (w *Worker) cleanupOrphanedFiles(
 		}
 		for _, libPath := range library.LibraryPaths {
 			if fileutils.IsWithin(dir, libPath.Filepath) {
-				if err := fileutils.CleanupEmptyParentDirectories(dir, libPath.Filepath, cleanupIgnoredPatterns...); err != nil {
-					jobLog.Warn("failed to cleanup empty directories", logger.Data{"path": dir, "error": err.Error()})
+				if err := fileutils.CleanupEmptyParentDirectoriesContext(ctx, dir, libPath.Filepath, cleanupIgnoredPatterns...); err != nil {
+					warn("failed to cleanup empty directories", logger.Data{"path": dir, "error": err.Error()})
 				}
 				break
 			}
@@ -312,11 +313,12 @@ func (w *Worker) cleanupOrphanedFiles(
 // rediscoverSupplements runs supplement discovery for an existing book, as a
 // main file import does.
 func (w *Worker) rediscoverSupplements(ctx context.Context, bookID int, library *models.Library, jobLog *joblogs.JobLogger) {
+	warn := jobWarn(ctx, jobLog)
 	book, err := w.bookService.RetrieveBook(ctx, books.RetrieveBookOptions{ID: &bookID})
 	if err != nil {
 		var errCode *errcodes.Error
 		if !errors.As(err, &errCode) || errCode.Code != "not_found" {
-			jobLog.Warn("failed to retrieve book for supplement discovery", logger.Data{"book_id": bookID, "error": err.Error()})
+			warn("failed to retrieve book for supplement discovery", logger.Data{"book_id": bookID, "error": err.Error()})
 		}
 		return
 	}
@@ -342,9 +344,10 @@ func (w *Worker) rediscoverSupplements(ctx context.Context, bookID int, library 
 // definite not-exist counts as missing; another stat error leaves the row
 // alone and logs a warning.
 func (w *Worker) missingSupplements(ctx context.Context, libraryID int, jobLog *joblogs.JobLogger) []*models.File {
+	warn := jobWarn(ctx, jobLog)
 	files, err := w.bookService.ListAllFilesForLibrary(ctx, libraryID)
 	if err != nil {
-		jobLog.Warn("failed to list supplements for orphan cleanup", logger.Data{"error": err.Error()})
+		warn("failed to list supplements for orphan cleanup", logger.Data{"error": err.Error()})
 		return nil
 	}
 	stat := w.statFile
@@ -364,7 +367,7 @@ func (w *Worker) missingSupplements(ctx context.Context, libraryID int, jobLog *
 			continue
 		}
 		if !errors.Is(err, fs.ErrNotExist) {
-			jobLog.Warn("could not check whether supplement exists, keeping it", logger.Data{
+			warn("could not check whether supplement exists, keeping it", logger.Data{
 				"file_id":  f.ID,
 				"filepath": f.Filepath,
 				"error":    err.Error(),

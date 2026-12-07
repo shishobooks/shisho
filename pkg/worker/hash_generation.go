@@ -148,6 +148,7 @@ func (w *Worker) runHashGenPass(
 	attempted map[int]struct{},
 	jobLog *joblogs.JobLogger,
 ) (int64, error) {
+	warn := jobWarn(ctx, jobLog)
 	numWorkers := hashGenWorkerCount()
 	workCh := make(chan hashGenWorkItem, numWorkers)
 	resultCh := make(chan hashGenResult, len(pending))
@@ -170,7 +171,7 @@ func (w *Worker) runHashGenPass(
 				// A file that failed because its library was deleted isn't
 				// a problem with the file (see scanWarn).
 				if err != nil && !libraryDeleted(ctx) {
-					jobLog.Warn("hash generation failed for file", logger.Data{
+					warn("hash generation failed for file", logger.Data{
 						"file_id":   item.fileID,
 						"permanent": done,
 						"error":     err.Error(),
@@ -237,13 +238,14 @@ func hashGenWorkerCount() int {
 // the file row or inserting the fingerprint. These often recover on a
 // retry within the same job run.
 func (w *Worker) hashOneFile(ctx context.Context, fileID int, jobLog *joblogs.JobLogger) (inserted, done bool, err error) {
+	warn := jobWarn(ctx, jobLog)
 	file, err := w.bookService.RetrieveFile(ctx, books.RetrieveFileOptions{ID: &fileID})
 	if err != nil {
 		// File row missing is permanent; other DB errors may be transient.
 		if errors.Is(err, errcodes.NotFound("File")) {
 			// Deleting the library deletes its file rows.
 			if !libraryDeleted(ctx) {
-				jobLog.Warn("file row not in DB, skipping", logger.Data{
+				warn("file row not in DB, skipping", logger.Data{
 					"file_id": fileID,
 					"error":   err.Error(),
 				})
@@ -256,17 +258,17 @@ func (w *Worker) hashOneFile(ctx context.Context, fileID int, jobLog *joblogs.Jo
 	// Stat before reading to surface missing/permission errors with better context.
 	if _, statErr := os.Stat(file.Filepath); statErr != nil {
 		if os.IsNotExist(statErr) {
-			jobLog.Warn("file not found on disk, skipping", logger.Data{
+			warn("file not found on disk, skipping", logger.Data{
 				"file_id":  fileID,
 				"filepath": file.Filepath,
 			})
 		} else if os.IsPermission(statErr) {
-			jobLog.Warn("permission denied reading file, skipping", logger.Data{
+			warn("permission denied reading file, skipping", logger.Data{
 				"file_id":  fileID,
 				"filepath": file.Filepath,
 			})
 		} else {
-			jobLog.Warn("could not stat file, skipping", logger.Data{
+			warn("could not stat file, skipping", logger.Data{
 				"file_id":  fileID,
 				"filepath": file.Filepath,
 				"error":    statErr.Error(),
@@ -283,7 +285,7 @@ func (w *Worker) hashOneFile(ctx context.Context, fileID int, jobLog *joblogs.Jo
 	if err != nil {
 		// Read error (permission, disk I/O, truncation) — unlikely to
 		// improve on retry. Mark as permanent.
-		jobLog.Warn("could not compute sha256, skipping", logger.Data{
+		warn("could not compute sha256, skipping", logger.Data{
 			"file_id":  fileID,
 			"filepath": file.Filepath,
 			"error":    err.Error(),
@@ -306,6 +308,7 @@ func (w *Worker) hashOneFile(ctx context.Context, fileID int, jobLog *joblogs.Jo
 // pool. Like the sha256 pass, a File it can't read is logged and skipped, and
 // the next scan's job tries it again.
 func (w *Worker) recordKOReaderHashes(ctx context.Context, libraryID int, jobLog *joblogs.JobLogger) error {
+	warn := jobWarn(ctx, jobLog)
 	fileIDs, err := w.fingerprintService.ListMainFilesMissingAlgorithm(ctx, libraryID, models.FingerprintAlgorithmKOReaderPartialMD5)
 	if err != nil {
 		return errors.Wrap(err, "list files missing koreader hash")
@@ -316,16 +319,16 @@ func (w *Worker) recordKOReaderHashes(ctx context.Context, libraryID int, jobLog
 		}
 		file, err := w.bookService.RetrieveFile(ctx, books.RetrieveFileOptions{ID: &fileID})
 		if err != nil {
-			jobLog.Warn("could not load file for koreader hash, skipping", logger.Data{"file_id": fileID, "error": err.Error()})
+			warn("could not load file for koreader hash, skipping", logger.Data{"file_id": fileID, "error": err.Error()})
 			continue
 		}
 		hash, err := fingerprint.ComputeKOReaderPartialMD5(file.Filepath)
 		if err != nil {
-			jobLog.Warn("could not compute koreader hash, skipping", logger.Data{"file_id": fileID, "filepath": file.Filepath, "error": err.Error()})
+			warn("could not compute koreader hash, skipping", logger.Data{"file_id": fileID, "filepath": file.Filepath, "error": err.Error()})
 			continue
 		}
 		if err := w.fingerprintService.RecordOriginalDocumentHash(ctx, fileID, file.FileType, hash); err != nil {
-			jobLog.Warn("could not record koreader hash, skipping", logger.Data{"file_id": fileID, "error": err.Error()})
+			warn("could not record koreader hash, skipping", logger.Data{"file_id": fileID, "error": err.Error()})
 		}
 	}
 	return nil

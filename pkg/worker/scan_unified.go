@@ -728,7 +728,7 @@ func (w *Worker) removeFileRecord(ctx context.Context, file *models.File, book *
 		// inside the book's folder: a book keyed by a file or a synthetic
 		// path has no folder to stop at, and the climb would run past it.
 		if fileDir != bookPath && fileutils.IsWithin(fileDir, bookPath) {
-			if err := fileutils.CleanupEmptyParentDirectories(fileDir, bookPath, cleanupIgnoredPatterns...); err != nil {
+			if err := fileutils.CleanupEmptyParentDirectoriesContext(ctx, fileDir, bookPath, cleanupIgnoredPatterns...); err != nil {
 				logWarn("failed to cleanup empty directories", logger.Data{"path": fileDir, "error": err.Error()})
 			}
 		}
@@ -790,7 +790,7 @@ func (w *Worker) removeFileRecord(ctx context.Context, file *models.File, book *
 			if libErr == nil && library != nil {
 				for _, libPath := range library.LibraryPaths {
 					if fileutils.IsWithin(bookPath, libPath.Filepath) {
-						if err := fileutils.CleanupEmptyParentDirectories(bookPath, libPath.Filepath, cleanupIgnoredPatterns...); err != nil {
+						if err := fileutils.CleanupEmptyParentDirectoriesContext(ctx, bookPath, libPath.Filepath, cleanupIgnoredPatterns...); err != nil {
 							logWarn("failed to cleanup empty directories", logger.Data{"path": bookPath, "error": err.Error()})
 						}
 						break
@@ -798,7 +798,7 @@ func (w *Worker) removeFileRecord(ctx context.Context, file *models.File, book *
 				}
 			}
 		} else if fileDir != bookPath && fileutils.IsWithin(fileDir, bookPath) {
-			if err := fileutils.CleanupEmptyParentDirectories(fileDir, bookPath, cleanupIgnoredPatterns...); err != nil {
+			if err := fileutils.CleanupEmptyParentDirectoriesContext(ctx, fileDir, bookPath, cleanupIgnoredPatterns...); err != nil {
 				logWarn("failed to cleanup empty directories", logger.Data{"path": fileDir, "error": err.Error()})
 			}
 		}
@@ -915,7 +915,7 @@ func (w *Worker) scanBook(ctx context.Context, opts ScanOptions, cache *ScanCach
 			// Find which library path contains this book
 			for _, libPath := range library.LibraryPaths {
 				if fileutils.IsWithin(bookPath, libPath.Filepath) {
-					if err := fileutils.CleanupEmptyParentDirectories(bookPath, libPath.Filepath, cleanupIgnoredPatterns...); err != nil {
+					if err := fileutils.CleanupEmptyParentDirectoriesContext(ctx, bookPath, libPath.Filepath, cleanupIgnoredPatterns...); err != nil {
 						logWarn("failed to cleanup empty directories", logger.Data{"path": bookPath, "error": err.Error()})
 					}
 					break

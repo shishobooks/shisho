@@ -108,3 +108,14 @@ func scanWarn(ctx context.Context, log logger.Logger, jobLog *joblogs.JobLogger)
 		}
 	}
 }
+
+// jobWarn returns jobLog.Warn for a step of a library job, quiet once ctx was
+// canceled because its library was deleted, as scanWarn is.
+func jobWarn(ctx context.Context, jobLog *joblogs.JobLogger) func(msg string, data logger.Data) {
+	return func(msg string, data logger.Data) {
+		if libraryDeleted(ctx) {
+			return
+		}
+		jobLog.Warn(msg, data)
+	}
+}
