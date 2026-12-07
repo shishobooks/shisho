@@ -108,3 +108,51 @@ func TestLibraryJobStepsWarnThroughJobWarn(t *testing.T) {
 		})
 	}
 }
+
+// A closure that writes a line to the server log and to a JobLogger with
+// Info or Warn logs it to the server twice, since JobLogger writes to the
+// server too. Such closures use scanInfo and scanWarn, which keep the line in
+// the job log with JobLogger.Store.
+func TestLogClosuresLogToTheServerOnce(t *testing.T) {
+	t.Parallel()
+	paths, err := filepath.Glob("*.go")
+	require.NoError(t, err)
+	fset := token.NewFileSet()
+	for _, path := range paths {
+		if strings.HasSuffix(path, "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(fset, path, nil, 0)
+		require.NoError(t, err)
+		ast.Inspect(file, func(n ast.Node) bool {
+			lit, ok := n.(*ast.FuncLit)
+			if !ok {
+				return true
+			}
+			var toServer, toJobLogger bool
+			ast.Inspect(lit.Body, func(n ast.Node) bool {
+				call, ok := n.(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+				sel, ok := call.Fun.(*ast.SelectorExpr)
+				if !ok || (sel.Sel.Name != "Info" && sel.Sel.Name != "Warn") {
+					return true
+				}
+				switch recv := sel.X.(type) {
+				case *ast.Ident:
+					toServer = toServer || recv.Name == "log"
+					toJobLogger = toJobLogger || recv.Name == "jobLog"
+				case *ast.SelectorExpr:
+					toServer = toServer || recv.Sel.Name == "log"
+					toJobLogger = toJobLogger || recv.Sel.Name == "JobLog"
+				}
+				return true
+			})
+			if toServer && toJobLogger {
+				t.Errorf("%s: this closure logs each line to the server twice, through log and the JobLogger; use scanInfo(log, jobLog) or scanWarn(ctx, log, jobLog)", fset.Position(lit.Pos()))
+			}
+			return true
+		})
+	}
+}

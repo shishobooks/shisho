@@ -423,12 +423,7 @@ func (w *Worker) scanFileByID(ctx context.Context, opts ScanOptions, cache *Scan
 
 	logWarn := scanWarn(ctx, log, opts.JobLog)
 
-	logInfo := func(msg string, data logger.Data) {
-		log.Info(msg, data)
-		if opts.JobLog != nil {
-			opts.JobLog.Info(msg, data)
-		}
-	}
+	logInfo := scanInfo(log, opts.JobLog)
 
 	// Retrieve file with relations from DB
 	file, err := w.bookService.RetrieveFileWithRelations(ctx, opts.FileID)
@@ -878,12 +873,7 @@ func (w *Worker) scanBook(ctx context.Context, opts ScanOptions, cache *ScanCach
 
 	logWarn := scanWarn(ctx, log, opts.JobLog)
 
-	logInfo := func(msg string, data logger.Data) {
-		log.Info(msg, data)
-		if opts.JobLog != nil {
-			opts.JobLog.Info(msg, data)
-		}
-	}
+	logInfo := scanInfo(log, opts.JobLog)
 
 	// Fetch book with files from DB
 	book, err := w.bookService.RetrieveBook(ctx, books.RetrieveBookOptions{ID: &opts.BookID})
@@ -2577,12 +2567,7 @@ func (w *Worker) scanFileCreateNew(ctx context.Context, opts ScanOptions, cache 
 
 	logWarn := scanWarn(ctx, log, opts.JobLog)
 
-	logInfo := func(msg string, data logger.Data) {
-		log.Info(msg, data)
-		if opts.JobLog != nil {
-			opts.JobLog.Info(msg, data)
-		}
-	}
+	logInfo := scanInfo(log, opts.JobLog)
 
 	path := opts.FilePath
 
