@@ -523,9 +523,14 @@ private struct Heatmap: View {
                         browsed = nil
                         scroll(proxy, weeks: weeks)
                     }
-                    // A day stepped to off screen comes into view.
+                    .onChange(of: shown.to) { browsed = nil }
+                    // A day stepped to off screen comes into view, and
+                    // VoiceOver, which doesn't read a value changed by a
+                    // custom action, says it.
                     .onChange(of: browsed) {
-                        guard let browsed, let index = weeks.firstIndex(where: { $0.contains(browsed) }) else { return }
+                        guard let browsed else { return }
+                        UIAccessibility.post(notification: .announcement, argument: browsedWords(browsed, byDay: byDay))
+                        guard let index = weeks.firstIndex(where: { $0.contains(browsed) }) else { return }
                         withAnimation { proxy.scrollTo(index) }
                     }
                 }
@@ -548,6 +553,11 @@ private struct Heatmap: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(String(localized: "Reading by day"))
         .accessibilityValue(browsed.map { browsedWords($0, byDay: byDay) } ?? summary(total: total, busiest: busiest))
+        // A double tap opens the day stepped to, as TalkBack's does, rather
+        // than tapping whichever square is in the middle.
+        .accessibilityAction {
+            if let browsed, browsed <= shown.today { onSelect(browsed) }
+        }
         .accessibilityActions {
             Button(String(localized: "Day before")) { step(-1) }
             Button(String(localized: "Day after")) { step(1) }
