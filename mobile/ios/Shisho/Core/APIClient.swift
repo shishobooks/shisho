@@ -644,12 +644,16 @@ final class APIClient: Sendable {
     }
 
     /// Whether a request that failed with error never reached the server:
-    /// the device had no network, or no connection to the server was made.
-    /// A timeout or a connection lost can come after the server read it.
+    /// no connection to the server was made. A timeout or a connection lost
+    /// can come after the server read it, and so can the network going
+    /// away (notConnectedToInternet, dataNotAllowed and the like), which
+    /// URLSession also reports for a request already on its way. One made
+    /// while the device was known to have no network never went
+    /// (allowsRequests).
     static func neverSent(_ error: Error) -> Bool {
         guard let error = error as? URLError else { return false }
         switch error.code {
-        case .notConnectedToInternet, .dataNotAllowed, .internationalRoamingOff, .callIsActive, .cannotFindHost, .dnsLookupFailed,
+        case .cannotFindHost, .dnsLookupFailed,
              .cannotConnectToHost, .appTransportSecurityRequiresSecureConnection, .serverCertificateUntrusted,
              .serverCertificateHasBadDate, .serverCertificateNotYetValid, .serverCertificateHasUnknownRoot:
             return true

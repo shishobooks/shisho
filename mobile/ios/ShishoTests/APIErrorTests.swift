@@ -9,13 +9,13 @@ final class APIErrorTests: XCTestCase {
     }
 
     /// Only a failure before any connection to the server proves a request
-    /// never reached it.
+    /// never reached it. The network going away can end one already sent.
     func testWhichFailuresMeanARequestNeverReachedTheServer() {
-        for code in [URLError.Code.notConnectedToInternet, .cannotFindHost, .dnsLookupFailed, .cannotConnectToHost,
-                     .serverCertificateUntrusted] {
+        for code in [URLError.Code.cannotFindHost, .dnsLookupFailed, .cannotConnectToHost, .serverCertificateUntrusted] {
             XCTAssertTrue(APIClient.neverSent(URLError(code)), "\(code)")
         }
-        for code in [URLError.Code.timedOut, .networkConnectionLost, .cancelled, .badServerResponse] {
+        for code in [URLError.Code.timedOut, .networkConnectionLost, .cancelled, .badServerResponse, .notConnectedToInternet,
+                     .dataNotAllowed] {
             XCTAssertFalse(APIClient.neverSent(URLError(code)), "\(code)")
         }
     }
