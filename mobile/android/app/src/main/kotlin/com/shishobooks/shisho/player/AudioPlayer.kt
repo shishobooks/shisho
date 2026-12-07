@@ -454,21 +454,22 @@ class AudioPlayer(
      * Opens an audiobook File and plays it from seconds in, such as a
      * chapter's start. A File that couldn't be opened, such as one a sync
      * just removed, leaves the one before it loaded, whose place mustn't
-     * move.
+     * move. It returns whether the File opened.
      */
-    fun play(fileId: Long, from: Double) {
+    suspend fun play(fileId: Long, from: Double): Boolean {
         val attempt = opening
         open(fileId, autoplay = false)
         // Only a load this started is waited for; the File already open
         // needs none.
-        val load = loading.takeIf { opening != attempt }
-        scope.launch {
-            load?.join()
-            if (file?.fileId != fileId) return@launch
-            seek(from)
-            play()
-        }
+        loading.takeIf { opening != attempt }?.join()
+        if (file?.fileId != fileId) return false
+        seek(from)
+        play()
+        return true
     }
+
+    /** How many times the user has moved in the File, so a place read before a move doesn't undo it. */
+    private var seeks = 0
 
     /** The File opening, which a controller's play waits for. */
     private var loading: Job? = null
@@ -678,6 +679,7 @@ class AudioPlayer(
     /** Moves to seconds and saves the place there. A place the listener chose plays from exactly there. */
     override fun seek(seconds: Double) {
         val file = file ?: return
+        seeks++
         log("file ${file.fileId}: seek from ${currentPosition().toInt()} s to ${seconds.toInt()} s, ${if (isPlaying) "playing" else "paused"}")
         move(seconds)
         pausedAt = null
@@ -1131,6 +1133,7 @@ class AudioPlayer(
     /** Goes to where the File opens now, or offers the other device's place. It isn't the user's move, so it saves nothing. */
     private fun applyNewestPlace() {
         val fileId = file?.fileId ?: return
+        val seeksBefore = seeks
         scope.launch {
             val (local, server) = try {
                 store.read { localPlace(it, fileId) to serverPlace(it, fileId) }
@@ -1139,7 +1142,9 @@ class AudioPlayer(
             } catch (_: Exception) {
                 return@launch
             }
-            if (file?.fileId != fileId) return@launch
+            // A move the user made while the places were read, such as
+            // playing a chapter, wins over the place the File opens at.
+            if (file?.fileId != fileId || seeks != seeksBefore) return@launch
             val choice = PlaceRules.open(local, server, accountDeviceId)
             knownServerAt = server?.occurredAt
             val other = choice.offer

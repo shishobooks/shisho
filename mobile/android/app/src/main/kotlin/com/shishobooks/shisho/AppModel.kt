@@ -223,12 +223,18 @@ class AppModel(private val context: Context) {
         noteOpened(session, fileId)
     }
 
-    /** Plays an audiobook File from seconds in, such as a chapter's start, and opens Now Playing. */
+    /**
+     * Plays an audiobook File from seconds in, such as a chapter's start,
+     * and opens Now Playing once it opened. One that couldn't, such as a
+     * File a sync just removed, leaves the page showing.
+     */
     fun listen(fileId: Long, from: Double) {
         val session = session ?: return
-        session.player.play(fileId, from)
-        showPlayer(true)
-        noteOpened(session, fileId)
+        scope.launch {
+            if (!session.player.play(fileId, from) || this@AppModel.session !== session) return@launch
+            showPlayer(true)
+            noteOpened(session, fileId)
+        }
     }
 
     /** Notes the File's Book as opened on this device, for Home's Recent Reference. */
