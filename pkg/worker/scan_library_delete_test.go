@@ -17,18 +17,23 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// createLibraryWithBooks creates a library holding count EPUBs, each in a
-// book directory of its own, and returns its id and path.
-func (tc *testContext) createLibraryWithBooks(count int) (int, string) {
+// createLibraryWithBooks creates a library named name holding count EPUBs,
+// each in a book directory of its own, and returns its id and path. A scan of
+// every library goes through them in name order.
+func (tc *testContext) createLibraryWithBooks(name string, count int) (int, string) {
 	tc.t.Helper()
 	libraryPath := testgen.TempLibraryDir(tc.t)
 	for i := range count {
 		bookDir := testgen.CreateSubDir(tc.t, libraryPath, fmt.Sprintf("Book %d", i))
 		testgen.GenerateEPUB(tc.t, bookDir, "book.epub", testgen.EPUBOptions{})
 	}
-	tc.createLibrary([]string{libraryPath})
-	ids := tc.listLibraryIDs()
-	return ids[len(ids)-1], libraryPath
+	library := &models.Library{
+		Name:             name,
+		CoverAspectRatio: "book",
+		LibraryPaths:     []*models.LibraryPath{{Filepath: libraryPath}},
+	}
+	require.NoError(tc.t, tc.libraryService.CreateLibrary(tc.ctx, library))
+	return library.ID, libraryPath
 }
 
 // deleteLibraryMidScan makes the scan delete libraryID, as the delete
@@ -97,7 +102,7 @@ func TestRunJob_StopsAScanWhoseLibraryIsDeleted(t *testing.T) {
 		models.JobTypeScan: tc.worker.ProcessScanJob,
 	}
 	total := 2 * scanWorkerCount()
-	libraryID, libraryPath := tc.createLibraryWithBooks(total)
+	libraryID, libraryPath := tc.createLibraryWithBooks("Library", total)
 	startedUnder := tc.deleteLibraryMidScan(libraryPath, libraryID)
 
 	created := &models.Job{Type: models.JobTypeScan, Status: models.JobStatusPending, DataParsed: &models.JobScanData{}, LibraryID: &libraryID}
@@ -122,8 +127,8 @@ func TestProcessScanJob_SkipsTheRestOfALibraryDeletedMidScan(t *testing.T) {
 	t.Parallel()
 	tc := newTestContext(t)
 	total := 2 * scanWorkerCount()
-	deletedID, deletedPath := tc.createLibraryWithBooks(total)
-	keptID, _ := tc.createLibraryWithBooks(2)
+	deletedID, deletedPath := tc.createLibraryWithBooks("A Deleted", total)
+	keptID, _ := tc.createLibraryWithBooks("B Kept", 2)
 	startedUnder := tc.deleteLibraryMidScan(deletedPath, deletedID)
 
 	job := &models.Job{Type: models.JobTypeScan, Status: models.JobStatusInProgress, DataParsed: &models.JobScanData{}}
@@ -144,8 +149,8 @@ func TestProcessScanJob_SkipsTheRestOfALibraryDeletedMidScan(t *testing.T) {
 func TestProcessScanJob_SkipsALibraryDeletedBeforeItsTurn(t *testing.T) {
 	t.Parallel()
 	tc := newTestContext(t)
-	firstID, firstPath := tc.createLibraryWithBooks(2)
-	deletedID, deletedPath := tc.createLibraryWithBooks(2)
+	firstID, firstPath := tc.createLibraryWithBooks("A First", 2)
+	deletedID, deletedPath := tc.createLibraryWithBooks("B Deleted", 2)
 	startedUnder := tc.deleteLibraryMidScan(firstPath, deletedID)
 
 	job := &models.Job{Type: models.JobTypeScan, Status: models.JobStatusInProgress, DataParsed: &models.JobScanData{}}
@@ -171,7 +176,7 @@ func TestRunJob_StopsHashGenerationWhoseLibraryIsDeleted(t *testing.T) {
 		models.JobTypeHashGeneration: tc.worker.ProcessHashGenerationJob,
 	}
 	total := 2 * hashGenWorkerCount()
-	libraryID, _ := tc.createLibraryWithBooks(total)
+	libraryID, _ := tc.createLibraryWithBooks("Library", total)
 	scan := &models.Job{Type: models.JobTypeScan, Status: models.JobStatusInProgress, DataParsed: &models.JobScanData{}, LibraryID: &libraryID}
 	require.NoError(t, tc.jobService.CreateJob(tc.ctx, scan))
 	require.NoError(t, tc.runScanJob(scan))
