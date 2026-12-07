@@ -210,27 +210,48 @@ private struct UnsavedChangesGuard: ViewModifier {
 private struct DismissAttempts: UIViewControllerRepresentable {
     let attempted: () -> Void
 
-    func makeUIViewController(context: Context) -> Reader {
-        Reader()
+    func makeUIViewController(context: Context) -> DelegateProxy {
+        DelegateProxy()
     }
 
-    func updateUIViewController(_ reader: Reader, context: Context) {
-        reader.attempted = attempted
+    func updateUIViewController(_ proxy: DelegateProxy, context: Context) {
+        proxy.attempted = attempted
+        // SwiftUI may set its delegate again as the presentation updates.
+        proxy.install()
     }
 
-    final class Reader: UIViewController, UIAdaptivePresentationControllerDelegate {
+    final class DelegateProxy: UIViewController, UIAdaptivePresentationControllerDelegate {
         var attempted: () -> Void = {}
-        /// SwiftUI's delegate, held strongly: the presentation's own
-        /// reference is weak.
+        /// SwiftUI's delegate, held strongly while this stands in for it,
+        /// since the presentation's own reference is weak. It's let go
+        /// once the sheet goes, in case it holds the sheet.
         private var original: (any UIAdaptivePresentationControllerDelegate)?
+
+        /// The sheet's presentation: the one of the controller this is in.
+        private var presentation: UIPresentationController? {
+            var root: UIViewController = self
+            while let parent = root.parent { root = parent }
+            return root.presentationController
+        }
+
+        func install() {
+            guard viewIfLoaded?.window != nil, let presentation, presentation.delegate !== self else { return }
+            original = presentation.delegate
+            presentation.delegate = self
+        }
 
         override func viewDidAppear(_ animated: Bool) {
             super.viewDidAppear(animated)
+            install()
+        }
+
+        override func viewDidDisappear(_ animated: Bool) {
+            super.viewDidDisappear(animated)
             var root: UIViewController = self
             while let parent = root.parent { root = parent }
-            guard let presentation = root.presentationController, presentation.delegate !== self else { return }
-            original = presentation.delegate
-            presentation.delegate = self
+            guard root.isBeingDismissed || root.presentingViewController == nil else { return }
+            if let presentation, presentation.delegate === self { presentation.delegate = original }
+            original = nil
         }
 
         func presentationControllerDidAttemptToDismiss(_ presentation: UIPresentationController) {
