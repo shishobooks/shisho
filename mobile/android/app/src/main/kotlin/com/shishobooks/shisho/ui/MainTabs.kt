@@ -20,13 +20,17 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.add
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
@@ -57,6 +61,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -75,11 +81,13 @@ import androidx.navigation3.ui.NavDisplay
 import com.shishobooks.shisho.R
 import com.shishobooks.shisho.core.AppTab
 import com.shishobooks.shisho.core.Connection
+import com.shishobooks.shisho.core.KeyboardRules
 import com.shishobooks.shisho.core.Route
 import com.shishobooks.shisho.core.downloadingCount
 
 private val AppTab.icon: Lucide
     get() = when (this) {
+        AppTab.Home -> Lucide.House
         AppTab.Library -> Lucide.Library
         AppTab.Lists -> Lucide.List
         AppTab.Downloads -> Lucide.Download
@@ -87,6 +95,7 @@ private val AppTab.icon: Lucide
 
 private val AppTab.title: Int
     get() = when (this) {
+        AppTab.Home -> R.string.home
         AppTab.Library -> R.string.library
         AppTab.Lists -> R.string.lists
         AppTab.Downloads -> R.string.downloads
@@ -107,6 +116,11 @@ fun MainTabs() {
     val rail = Theme.tablet
     val navigationBars = WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)
     var below by remember { mutableIntStateOf(0) }
+    var tabBar by remember { mutableIntStateOf(0) }
+    // A docked keyboard covers the tab bar, or beside a rail the navigation
+    // bar, and the mini player rises by the rest, just above it.
+    val density = LocalDensity.current
+    val lift = KeyboardRules.lift(WindowInsets.ime.getBottom(density), if (rail) navigationBars.getBottom(density) else tabBar)
     Column(Modifier.fillMaxSize().background(Theme.background).then(if (rail) Modifier.windowInsetsPadding(navigationBars) else Modifier)) {
         Row(Modifier.weight(1f)) {
             if (rail) {
@@ -118,7 +132,7 @@ fun MainTabs() {
                     .weight(1f)
                     // The keyboard covers what's below first, so pages make
                     // room only for the rest of it.
-                    .consumeWindowInsets(if (rail) navigationBars else WindowInsets(bottom = below))
+                    .consumeWindowInsets(if (rail) navigationBars.add(WindowInsets(bottom = below)) else WindowInsets(bottom = below))
                     .consumeWindowInsets(if (rail) WindowInsets.safeDrawing.only(WindowInsetsSides.Start) else WindowInsets(0))
                     .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
             ) { Pages() }
@@ -132,7 +146,8 @@ fun MainTabs() {
                 MiniPlayer()
                 ConnectionStrip(model.connection)
             }
-            if (!rail) TabBar()
+            Spacer(Modifier.height(with(density) { lift.toDp() }))
+            if (!rail) Box(Modifier.onSizeChanged { tabBar = it.height }) { TabBar() }
         }
     }
     if (model.showingAccount) AccountSheet()
@@ -162,7 +177,7 @@ private fun TabBar() {
 
 /**
  * A tab's label, which grows with the device's text size only so far, as the
- * iOS app's tab bar does, so the three tabs still fit a phone's width.
+ * iOS app's tab bar does, so the four tabs still fit a phone's width.
  */
 @Composable
 private fun tabLabel() = Type.caption.medium.copy(fontSize = fixed(12.dp * LocalDensity.current.fontScale.coerceAtMost(MAX_TAB_LABEL_SCALE)))
@@ -243,9 +258,9 @@ private fun ConnectionStrip(connection: Connection) {
 // Pages
 
 /**
- * The page showing and those under it. Both tabs' pages are kept, so each
- * tab is as it was left, and Back from Lists' first screen goes to the
- * Library, as Android's tabs do.
+ * The page showing and those under it. Every tab's pages are kept, so each
+ * tab is as it was left, and Back from another tab's first screen goes to
+ * Home, as Android's tabs do.
  */
 @Composable
 private fun Pages() {
@@ -290,6 +305,7 @@ private fun changesTab(from: Any, to: Any): Boolean = from.toString().substringB
 private fun Page(route: Route) {
     when (route) {
         is Route.Root -> when (route.tab) {
+            AppTab.Home -> HomeScreen()
             AppTab.Library -> LibraryScreen()
             AppTab.Lists -> ListsScreen()
             AppTab.Downloads -> DownloadsScreen()
@@ -298,20 +314,28 @@ private fun Page(route: Route) {
         is Route.File -> FileScreen(route.bookId, route.fileId)
         is Route.Browse -> BrowseScreen(route.kind)
         is Route.Resource -> ResourceScreen(route.kind, route.id, route.name)
-        is Route.List -> ListScreen(route.id, route.name)
+        is Route.List -> ListScreen(route.id, route.name, route.localId)
         Route.Search -> SearchScreen()
         Route.DownloadSettings -> DownloadSettingsScreen()
+        Route.CurrentlyReading -> CurrentlyReadingScreen()
+        Route.RecentReference -> RecentReferenceScreen()
+        Route.ToRead -> ToReadScreen()
+        Route.ReadingHistory -> ReadingHistoryScreen()
+        Route.ReadingStats -> ReadingStatsScreen()
+        is Route.StatsFinished -> StatsFinishedScreen(route.filter, route.year)
     }
 }
 
 /**
  * The bar on a tab's first screen: the logo, as the web's top bar has it,
  * which the tab's name takes the place of once the page's own heading has
- * scrolled under, then search and the account.
+ * scrolled under, then search and the account. Home keeps the logo, which
+ * shrinks a little as the page scrolls under it, by collapsed, from 0 at the
+ * top to 1.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun RootTopBar(title: String, showsTitle: Boolean, actions: @Composable () -> Unit = {}) {
+fun RootTopBar(title: String, showsTitle: Boolean, collapsed: Float = 0f, actions: @Composable () -> Unit = {}) {
     val model = LocalModel.current
     // A narrow screen, or a large display size, has no room for the full logo.
     val narrow = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() } < 360.dp
@@ -324,7 +348,19 @@ fun RootTopBar(title: String, showsTitle: Boolean, actions: @Composable () -> Un
                 val shown by animateFloatAsState(if (showsTitle) 1f else 0f, tween(220), label = "title")
                 val travel by animateDpAsState(if (showsTitle) 0.dp else 14.dp, tween(220), label = "travel")
                 Box(contentAlignment = Alignment.CenterStart) {
-                    Wordmark(logo, Modifier.offset { IntOffset(0, (travel - 14.dp).roundToPx()) }.alpha(1f - shown).then(if (showsTitle) Modifier.clearAndSetSemantics {} else Modifier))
+                    Wordmark(
+                        logo,
+                        Modifier
+                            .offset { IntOffset(0, (travel - 14.dp).roundToPx()) }
+                            .graphicsLayer {
+                                val scale = 1f - 0.18f * collapsed
+                                scaleX = scale
+                                scaleY = scale
+                                transformOrigin = TransformOrigin(0f, 0.5f)
+                            }
+                            .alpha(1f - shown)
+                            .then(if (showsTitle) Modifier.clearAndSetSemantics {} else Modifier),
+                    )
                     Text(
                         title, Modifier.offset { IntOffset(0, travel.roundToPx()) }.alpha(shown).then(if (showsTitle) Modifier.semantics { heading() } else Modifier.clearAndSetSemantics {}),
                         style = Type.title3.semibold,
@@ -345,7 +381,7 @@ fun RootTopBar(title: String, showsTitle: Boolean, actions: @Composable () -> Un
             windowInsets = topBarInsets(),
             colors = TopAppBarDefaults.topAppBarColors(containerColor = Theme.background, scrolledContainerColor = Theme.background),
         )
-        val line by animateFloatAsState(if (showsTitle) 1f else 0f, label = "line")
+        val line by animateFloatAsState(if (showsTitle || collapsed >= 1f) 1f else 0f, label = "line")
         Hairline(Modifier.alpha(line))
     }
 }

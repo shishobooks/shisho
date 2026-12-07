@@ -129,6 +129,63 @@ final class ReadingRecordTests: XCTestCase {
         XCTAssertEqual(try store.pool.read { try CatalogStore.lists($0) }.map(\.id), [40])
     }
 
+    /// The feed bringing the server's List 40 for the one made here as localID, holding books.
+    private func feedBringsList(_ localID: String, books: [Int], since began: Date) throws {
+        let entries = books.enumerated().map { place, book in
+            #"{"book_id":\#(book),"sort_order":\#(place + 1),"added_at":"2027-01-01T00:00:00Z"}"#
+        }.joined(separator: ",")
+        try store.apply(page("""
+        {"entries":[{"kind":"list","id":40,"list":{"id":40,"name":"Trip","is_ordered":true,"default_sort":"manual","owner":{"id":1,"username":"me"},
+          "permission":"owner","books":[\(entries)],"shares":[],"local_id":"\(localID)"}}],"cursor":3}
+        """))
+        try store.feedCaughtUp(since: began.addingTimeInterval(1))
+    }
+
+    func testAListOpenedByItsLocalIDIsFoundAfterTheFeedReplacesIt() throws {
+        let localID = UUID().uuidString.lowercased()
+        let id = try XCTUnwrap(try store.record(.createList(name: "Trip", description: nil, ordered: true, localID: localID), at: now))
+        try store.record(.addToList(id: id, book: 1), at: now)
+        // The row that opens the List, and the Book's related Lists, know the
+        // local id it was made under, so the page needn't look it up.
+        XCTAssertEqual(try store.pool.read { try CatalogStore.lists($0) }.map(\.localID), [localID])
+        let related = try XCTUnwrap(store.pool.read { try CatalogStore.related($0, bookID: 1) })
+        XCTAssertEqual(related.lists.map(\.link), [.list(id: id, name: "Trip", localID: localID)])
+        // So does the Book page's Add to List sheet, which changes it by that id.
+        XCTAssertEqual(try store.pool.read { try CatalogStore.listChoices($0, bookID: 1) }.map(\.localID), [localID])
+
+        let began = Date()
+        try answer(.accepted)
+        try feedBringsList(localID, books: [1], since: began)
+        // A page opened by the negative id only now couldn't look the local id up.
+        XCTAssertNil(try store.pool.read { try CatalogStore.listLocalID($0, listID: id) })
+        XCTAssertEqual(try store.pool.read { try CatalogStore.currentListID($0, listID: id, localID: localID) }, 40)
+        XCTAssertEqual(try store.pool.read { try CatalogStore.list($0, id: 40) }?.name, "Trip")
+    }
+
+    func testAListChangeMadeAsTheFeedReplacesItsIDGoesToTheServersList() throws {
+        let localID = UUID().uuidString.lowercased()
+        let id = try XCTUnwrap(try store.record(.createList(name: "Trip", description: nil, ordered: true, localID: localID), at: now))
+        try store.record(.addToList(id: id, book: 1), at: now)
+        try store.record(.addToList(id: id, book: 2), at: now)
+        let began = Date()
+        try answer(.accepted)
+        try feedBringsList(localID, books: [1, 2], since: began)
+
+        // The page still holds the negative id the List had when it opened.
+        try store.record(.moveInList(id: id, book: 2, after: nil, madeAs: localID), at: now)
+        try store.record(.removeFromList(id: id, book: 1, madeAs: localID), at: now)
+        try store.record(.addToList(id: id, book: 3, madeAs: localID), at: now)
+        try store.record(.renameList(id: id, name: "Holiday", madeAs: localID), at: now)
+        try store.record(.deleteList(id: id, madeAs: localID), at: now)
+        let refs = try store.pool.read { db in
+            try Row.fetchAll(db, sql: """
+                SELECT json_extract(CAST(payload AS TEXT), '$.list_id') AS list_id, json_extract(CAST(payload AS TEXT), '$.local_id') AS local_id
+                FROM journal ORDER BY seq
+                """).map { "\(($0["list_id"] as Int?).map(String.init) ?? "nil") \(($0["local_id"] as String?) ?? "nil")" }
+        }
+        XCTAssertEqual(refs, Array(repeating: "40 nil", count: 5))
+    }
+
     func testListeningOfflineStartsAndFinishesTheBook() throws {
         let (sitting, _) = ListeningRules.play(nil, fileID: 10, at: now, percentage: 0)
         try store.recordPosition(fileID: 10, seconds: 3, percentage: 0.005, at: now.addingTimeInterval(3), atEnd: false, sitting: sitting)
@@ -143,6 +200,19 @@ final class ReadingRecordTests: XCTestCase {
         let (other, _) = ListeningRules.play(nil, fileID: 20, at: now, percentage: 0)
         try store.recordPosition(fileID: 20, seconds: 30, percentage: 0.05, at: now.addingTimeInterval(30), atEnd: false, sitting: other)
         XCTAssertEqual(try status(2), "reference")
+    }
+
+    func testAPlaceIsAtTheEndByTheServersRule() {
+        let audio = LayerFile(bookID: 1, supplement: false, duration: 120)
+        XCTAssertTrue(ReadingLayer.reachesEnd(audio, seconds: 60, page: nil))
+        XCTAssertFalse(ReadingLayer.reachesEnd(audio, seconds: 59.9, page: nil))
+        XCTAssertFalse(ReadingLayer.reachesEnd(LayerFile(bookID: 1, supplement: false, duration: 60), seconds: 59, page: nil))
+        let pages = LayerFile(bookID: 1, supplement: false, pageCount: 20)
+        XCTAssertTrue(ReadingLayer.reachesEnd(pages, seconds: nil, page: 19))
+        XCTAssertFalse(ReadingLayer.reachesEnd(pages, seconds: nil, page: 18))
+        // A page is judged by the page count alone: without one, the source
+        // says when it's at the end, whatever seconds come with it.
+        XCTAssertFalse(ReadingLayer.reachesEnd(audio, seconds: 70, page: 0))
     }
 
     func testAStatusChangeThatDeletesTheReadThroughStillShowsItsNotSynced() throws {
@@ -189,6 +259,25 @@ final class ReadingRecordTests: XCTestCase {
         XCTAssertEqual(try journalTypes(), ["read_through_start"])
     }
 
+    func testDeletingAnOfflineMarkAsReadLeavesTheOneMarkedAfterIt() throws {
+        try store.record(.finish(book: 1), at: now)
+        try store.record(.finish(book: 1), at: now.addingTimeInterval(60))
+        let first = try XCTUnwrap(store.pool.read { try CatalogStore.history($0) }.map(\.id).max(), "the first made")
+        try store.record(.deleteReadThrough(id: first), at: now.addingTimeInterval(120))
+        XCTAssertEqual(try store.pool.read { try CatalogStore.history($0) }.map(\.outcome), ["finished"])
+        XCTAssertEqual(try journalTypes(), ["read_through_finish"])
+    }
+
+    func testDeletingAnOfflineReadThroughLeavesAMarkAsReadAfterItsFinish() throws {
+        try store.record(.start(book: 1), at: now)
+        try store.record(.finish(book: 1), at: now)
+        try store.record(.finish(book: 1), at: now.addingTimeInterval(60))
+        let first = try XCTUnwrap(store.pool.read { try CatalogStore.history($0) }.map(\.id).max(), "the one the start made")
+        try store.record(.deleteReadThrough(id: first), at: now.addingTimeInterval(120))
+        XCTAssertEqual(try store.pool.read { try CatalogStore.history($0) }.map(\.outcome), ["finished"])
+        XCTAssertEqual(try journalTypes(), ["read_through_finish"])
+    }
+
     func testClearingAPlaceKeepsTheMovesNotSent() throws {
         let (sitting, _) = ListeningRules.play(nil, fileID: 10, at: now, percentage: 0)
         try store.recordPosition(fileID: 10, seconds: 12, percentage: 0.02, at: now.addingTimeInterval(12), atEnd: false, sitting: sitting)
@@ -196,6 +285,159 @@ final class ReadingRecordTests: XCTestCase {
         XCTAssertEqual(try journalTypes(), ["reading_position", "position_clear"])
         XCTAssertEqual(try status(1), "currently_reading")
         XCTAssertNil(try store.pool.read { try CatalogStore.localPlace($0, fileID: 10) })
+    }
+
+    // MARK: - The places deleting the Read-through underway takes back
+
+    /// Book 4, with an audiobook and an EPUB to read and a supplement, and
+    /// its Read-through 7 with outcome, as the feed brings them with the
+    /// server's place in each File from before now; then this device
+    /// listens to the audiobook.
+    private func placesInBook4(outcome: String) throws {
+        let end = outcome == "underway" ? "" : #""end_day":"2027-01-15","#
+        let place = { (file: Int, cfi: String) in
+            """
+            {"kind":"reading_position","id":\(file),"reading_position":{"file_id":\(file),\(cfi)"seconds":60,"percentage":0.1,
+             "occurred_at":"2027-01-15T07:00:00Z","source":"web_reader"}}
+            """
+        }
+        try store.apply(page("""
+        {"entries":[{"kind":"book","id":4,"library_id":1,"book":{"id":4,"library_id":1,"title":"Book 4","sort_title":"Book 4",
+         "created_at":"2026-01-01T00:00:00Z","cover_version":"","files":[
+          {"id":40,"file_type":"m4b","file_role":"main","size_bytes":10,"audiobook_duration_seconds":600},
+          {"id":41,"file_type":"epub","file_role":"main","size_bytes":10},
+          {"id":42,"file_type":"m4b","file_role":"supplement","size_bytes":10,"audiobook_duration_seconds":600}]}},
+         {"kind":"read_through","id":7,"read_through":{"id":7,"book_id":4,"begin_day":"2027-01-14",\(end)"outcome":"\(outcome)",
+          "paused":false}},
+         \(place(40, "")),\(place(41, #""cfi":"epubcfi(/6/4!/4/2)","#)),\(place(42, ""))],"cursor":3}
+        """))
+        let (sitting, _) = ListeningRules.play(nil, fileID: 40, at: now, percentage: 0.1)
+        try store.recordPosition(fileID: 40, seconds: 72, percentage: 0.12, at: now.addingTimeInterval(12), atEnd: false, sitting: sitting)
+    }
+
+    /// The Files with a place, this device's own or the server's.
+    private func placed() throws -> [Int] {
+        try store.pool.read { db in
+            try Int.fetchAll(db, sql: "SELECT file_id FROM local_positions UNION SELECT file_id FROM reading_positions ORDER BY file_id")
+        }
+    }
+
+    /// Where Book 4's card and the player would start.
+    private func book4Seconds() throws -> Double? {
+        try store.pool.read { try CatalogStore.listenProgress($0, bookID: 4, ownDeviceID: "me") }?.seconds
+    }
+
+    /// The feed after the server took the delete in: the Read-through goes,
+    /// and with it the places in the Book's main Files.
+    private let book4Reset = """
+        {"entries":[{"kind":"read_through","id":7,"deleted":true},{"kind":"reading_position","id":40,"deleted":true},
+         {"kind":"reading_position","id":41,"deleted":true}],"cursor":4}
+        """
+
+    func testDeletingTheReadThroughUnderwayOpensTheBookAtTheStartAtOnce() throws {
+        try placesInBook4(outcome: "underway")
+        XCTAssertEqual(try book4Seconds(), 72)
+        try store.record(.deleteReadThrough(id: 7), at: now.addingTimeInterval(30))
+        XCTAssertEqual(try book4Seconds(), 0, "at once, as the server will")
+        XCTAssertEqual(try placed(), [42], "the ebook's place goes too, and the supplement's stays")
+        XCTAssertEqual(try journalTypes(), ["reading_position", "read_through_delete"], "the delete alone makes the server reset them")
+
+        try answer(.accepted)
+        try store.apply(page(book4Reset))
+        XCTAssertEqual(try book4Seconds(), 0)
+        XCTAssertEqual(try placed(), [42])
+    }
+
+    func testMarkingNotStartedOpensTheBookAtTheStartAtOnce() throws {
+        try placesInBook4(outcome: "underway")
+        try store.record(.notStarted(book: 4), at: now.addingTimeInterval(30))
+        XCTAssertEqual(try book4Seconds(), 0)
+        XCTAssertEqual(try placed(), [42])
+    }
+
+    func testDeletingAFinishedReadThroughLeavesThePlaces() throws {
+        try placesInBook4(outcome: "finished")
+        try store.record(.deleteReadThrough(id: 7), at: now.addingTimeInterval(30))
+        XCTAssertEqual(try book4Seconds(), 72, "the server resets places only for the one underway")
+        XCTAssertEqual(try placed(), [40, 41, 42])
+    }
+
+    func testAPlaceReachedAfterTheDeleteStays() throws {
+        try placesInBook4(outcome: "underway")
+        try store.record(.deleteReadThrough(id: 7), at: now.addingTimeInterval(30))
+        XCTAssertEqual(try book4Seconds(), 0)
+        // Read again, and listen.
+        try store.record(.start(book: 4), at: now.addingTimeInterval(40))
+        let (sitting, _) = ListeningRules.play(nil, fileID: 40, at: now.addingTimeInterval(40), percentage: 0)
+        try store.recordPosition(fileID: 40, seconds: 30, percentage: 0.05, at: now.addingTimeInterval(70), atEnd: false, sitting: sitting)
+        XCTAssertEqual(try book4Seconds(), 30)
+
+        // The server resets the places reached by the delete, and keeps the
+        // one reached since.
+        try answer(.accepted)
+        try store.apply(page("""
+        {"entries":[{"kind":"read_through","id":7,"deleted":true},{"kind":"reading_position","id":41,"deleted":true},
+         {"kind":"reading_position","id":40,"reading_position":{"file_id":40,"seconds":30,"percentage":0.05,
+          "occurred_at":"2027-01-15T08:01:10Z","source":"shisho_app","device_id":"me"}}],"cursor":4}
+        """))
+        XCTAssertEqual(try book4Seconds(), 30)
+        XCTAssertEqual(try placed(), [40, 42])
+    }
+
+    // MARK: - The places starting and adding to To Read take back
+
+    func testReadingAgainOpensTheBookAtTheStartAtOnce() throws {
+        try placesInBook4(outcome: "finished")
+        let recorded = try store.recordChange(.start(book: 4), at: now.addingTimeInterval(30))
+        XCTAssertEqual(recorded.resetFiles, [40, 41], "the player goes back with them")
+        XCTAssertEqual(try book4Seconds(), 0, "at once, as the server's start will")
+        XCTAssertEqual(try placed(), [42], "the ebook's place goes too, and the supplement's stays")
+        XCTAssertEqual(try journalTypes(), ["reading_position", "read_through_start"], "the start alone makes the server reset them")
+    }
+
+    func testAPlaceReachedAfterReadingAgainStays() throws {
+        try placesInBook4(outcome: "finished")
+        try store.record(.start(book: 4), at: now.addingTimeInterval(30))
+        let (sitting, _) = ListeningRules.play(nil, fileID: 40, at: now.addingTimeInterval(40), percentage: 0)
+        try store.recordPosition(fileID: 40, seconds: 30, percentage: 0.05, at: now.addingTimeInterval(70), atEnd: false, sitting: sitting)
+        XCTAssertEqual(try book4Seconds(), 30)
+        XCTAssertEqual(try placed(), [40, 42])
+
+        // The server starts the Read-through, resetting the places reached by then,
+        // and keeps the one reached since.
+        try answer(.accepted)
+        try store.apply(page("""
+        {"entries":[{"kind":"read_through","id":8,"read_through":{"id":8,"book_id":4,"begin_day":"2027-01-15","outcome":"underway",
+          "paused":false}},{"kind":"reading_position","id":41,"deleted":true},
+         {"kind":"reading_position","id":40,"reading_position":{"file_id":40,"seconds":30,"percentage":0.05,
+          "occurred_at":"2027-01-15T08:01:10Z","source":"shisho_app","device_id":"me"}}],"cursor":4}
+        """))
+        XCTAssertEqual(try book4Seconds(), 30)
+        XCTAssertEqual(try placed(), [40, 42])
+    }
+
+    func testAddingAReadBookToToReadOpensItAtTheStartAtOnce() throws {
+        try placesInBook4(outcome: "finished")
+        let recorded = try store.recordChange(.addToRead(book: 4), at: now.addingTimeInterval(30))
+        XCTAssertEqual(recorded.resetFiles, [40, 41])
+        XCTAssertEqual(try book4Seconds(), 0, "joining To Read plans a read from the start")
+        XCTAssertEqual(try placed(), [42])
+    }
+
+    func testAddingToToReadWhileUnderwayLeavesThePlaces() throws {
+        try placesInBook4(outcome: "underway")
+        let recorded = try store.recordChange(.addToRead(book: 4), at: now.addingTimeInterval(30))
+        XCTAssertEqual(recorded.resetFiles, [], "the server adds no Book with a Read-through underway")
+        XCTAssertEqual(try book4Seconds(), 72)
+        XCTAssertEqual(try placed(), [40, 41, 42])
+    }
+
+    func testMarkingReadLeavesThePlaces() throws {
+        try placesInBook4(outcome: "underway")
+        let recorded = try store.recordChange(.finish(book: 4), at: now.addingTimeInterval(30))
+        XCTAssertEqual(recorded.resetFiles, [], "ending a Read-through resets nothing on the server")
+        XCTAssertEqual(try book4Seconds(), 72)
+        XCTAssertEqual(try placed(), [40, 41, 42])
     }
 
     func testDeletingAReadThroughMadeOfflineDropsEveryChoiceAboutIt() throws {
@@ -349,6 +591,69 @@ final class ReadingRecordTests: XCTestCase {
         XCTAssertEqual(totals.finished, 1)
         XCTAssertEqual(totals.didNotFinish, 1)
     }
+
+    /// Reading Stats for year, or all time, fetched with finished Books
+    /// finished and rereads of them.
+    private func cacheStats(year: Int?, finished: Int = 0, rereads: Int = 0) throws {
+        let stats = try makeShishoDecoder().decode(Shishoapp.StatsResponse.self, from: Data("""
+        {"year":\(year.map(String.init) ?? "null"),"years":[],"time_zone":"UTC","totals":{"finished":\(finished),"rereads":\(rereads),
+          "did_not_finish":0,"reading_seconds":0,"listening_seconds":0,"words_read":0,"average_rating":null},"pace":{},"periods":[],
+          "genres":[],"tags":[],"authors":[],"kinds":[],"ratings":[],"places":[]}
+        """.utf8))
+        try store.saveStats(stats, year: year, fetchedAt: now)
+    }
+
+    private func totals(_ year: Int?) throws -> Shishoapp.StatsTotals {
+        try XCTUnwrap(store.pool.read { try CatalogStore.stats($0, year: year, ownDeviceID: "me") }).stats.totals
+    }
+
+    func testReadingStatsCountARereadMadeEntirelyOffline() throws {
+        try cacheStats(year: nil)
+        try store.record(.finish(book: 1), at: now)
+        try store.record(.start(book: 1), at: now)
+        try store.record(.finish(book: 1), at: now)
+        XCTAssertEqual(try totals(nil).finished, 2)
+        XCTAssertEqual(try totals(nil).rereads, 1)
+    }
+
+    func testReadingStatsCountAnOfflineRereadOfAFinishSynced() throws {
+        // Finished in June, as the copy counts.
+        try store.apply(page("""
+        {"entries":[{"kind":"read_through","id":9,"read_through":{"id":9,"book_id":1,"begin_day":"2026-06-01","end_day":"2026-06-10",
+          "outcome":"finished","paused":false}}],"cursor":3}
+        """))
+        try cacheStats(year: nil, finished: 1)
+        try store.record(.start(book: 1), at: now)
+        try store.record(.finish(book: 1), at: now)
+        XCTAssertEqual(try totals(nil).finished, 2)
+        XCTAssertEqual(try totals(nil).rereads, 1)
+    }
+
+    func testAFinishSyncedAfterAnOfflineOneIsTheReread() throws {
+        // Another device finished Book 1 on a later day than this one, as
+        // the feed brings it; once both reach the server, its is the reread.
+        try store.record(.finish(book: 1), at: now)
+        try store.apply(page("""
+        {"entries":[{"kind":"read_through","id":9,"read_through":{"id":9,"book_id":1,"begin_day":"2027-02-01","end_day":"2027-02-02",
+          "outcome":"finished","paused":false}}],"cursor":3}
+        """))
+        try cacheStats(year: nil, finished: 1)
+        XCTAssertEqual(try totals(nil).finished, 2)
+        XCTAssertEqual(try totals(nil).rereads, 1)
+    }
+
+    func testAYearOnlyCountsTheRereadsFinishedInIt() throws {
+        try cacheStats(year: 2026)
+        try cacheStats(year: 2027)
+        let december = Date(timeIntervalSince1970: try XCTUnwrap(CatalogStore.timestamp("2026-12-20T18:00:00Z")))
+        try store.record(.finish(book: 1), at: december)
+        try store.record(.start(book: 1), at: now)
+        try store.record(.finish(book: 1), at: now)
+        XCTAssertEqual(try totals(2026).finished, 1)
+        XCTAssertEqual(try totals(2026).rereads, 0)
+        XCTAssertEqual(try totals(2027).finished, 1)
+        XCTAssertEqual(try totals(2027).rereads, 1)
+    }
 }
 
 /// The status menu and Reading History word things as the web does.
@@ -429,6 +734,15 @@ final class ReadingWordingTests: XCTestCase {
         XCTAssertEqual(RatingRules.step(1, by: -1), 0, "below a quarter is none")
         XCTAssertEqual(RatingRules.step(0, by: -1), 0)
         XCTAssertEqual(RatingRules.step(20, by: 1), 20, "five stars is the most")
+    }
+
+    func testDoneSavesOnlyAChangeToTheRating() {
+        XCTAssertNil(RatingRules.saved(0))
+        XCTAssertEqual(RatingRules.saved(14), 14)
+        XCTAssertFalse(RatingRules.changed(14, opened: 14))
+        XCTAssertTrue(RatingRules.changed(0, opened: 14), "clearing it is a change")
+        XCTAssertFalse(RatingRules.changed(0, opened: nil))
+        XCTAssertTrue(RatingRules.changed(1, opened: nil), "the first quarter star on an unrated Book")
     }
 
     func testABreakdownRowIsAShareOfTheBooksFinished() {

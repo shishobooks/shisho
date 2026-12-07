@@ -2,6 +2,8 @@ package com.shishobooks.shisho.core
 
 import java.io.EOFException
 import java.io.IOException
+import java.net.ConnectException
+import java.net.NoRouteToHostException
 import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
@@ -97,6 +99,19 @@ object ConnectionRules {
             // OkHttp's own: a connection lost partway, or a whole call timed out.
             (error is IOException && (error.message?.startsWith("unexpected end of stream") == true || error.message == "timeout"))
     }
+
+    /**
+     * Whether a request that failed with error never reached the server: no
+     * connection to it was made, as when the device has no network. A
+     * timeout or a connection lost can come after the server read it. OkHttp
+     * tries a request again after such a failure, even once it was sent, and
+     * throws the last failure with the earlier ones suppressed in it, so
+     * every one of them has to say so.
+     */
+    fun neverSent(error: Throwable): Boolean = noConnection(error) && error.suppressed.all(::noConnection)
+
+    private fun noConnection(error: Throwable): Boolean =
+        error is UnknownHostException || error is ConnectException || error is NoRouteToHostException || isUntrusted(error)
 
     /** Whether a request failed because the server's certificate isn't trusted. */
     fun isUntrusted(error: Throwable): Boolean =

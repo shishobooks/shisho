@@ -53,4 +53,27 @@ final class TabNavigationTests: XCTestCase {
         XCTAssertEqual(navigation.path(.library), [])
         XCTAssertEqual(navigation.searchActive, [])
     }
+
+    func testDeletingAListLeavesItsPageOnTheTabItWasOpenedOn() {
+        let book = BookSummary(id: 1, libraryID: 1, title: "Book", authors: "", coverVersion: "", coverAspectRatio: "book", fileTypes: [])
+        var onLists = TabNavigation()
+        onLists.push(.list(id: 3, name: "Beach"), on: .lists)
+        onLists.push(.book(book), on: .lists)
+        onLists.push(.list(id: 3, name: "Beach"), on: .lists)
+        onLists.leaveDeletedList(on: .lists)
+        XCTAssertEqual(onLists.path(.lists), [])
+        // From a Book's related Lists on Home, back to the Book.
+        var onHome = TabNavigation()
+        onHome.push(.list(id: 3, name: "Beach"), on: .lists)
+        onHome.push(.book(book), on: .home)
+        onHome.push(.list(id: 3, name: "Beach"), on: .home)
+        onHome.leaveDeletedList(on: .home)
+        XCTAssertEqual(onHome.path(.home), [.book(book)])
+        XCTAssertEqual(onHome.path(.lists), [.list(id: 3, name: "Beach")])
+    }
+
+    func testAListMadeHereIsTheSamePageByItsLocalID() {
+        XCTAssertTrue(Route.list(id: -3, name: "Trip", localID: "made-here").isSamePage(as: .list(id: 40, name: "Trip", localID: "made-here")))
+        XCTAssertFalse(Route.list(id: -3, name: "Trip").isSamePage(as: .list(id: 40, name: "Trip")))
+    }
 }

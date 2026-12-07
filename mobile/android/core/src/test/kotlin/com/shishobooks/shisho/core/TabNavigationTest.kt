@@ -8,25 +8,46 @@ import kotlin.test.assertNotEquals
 class TabNavigationTest {
     private val TabNavigation.routes get() = path(tab).map { it.route }
 
+    /** Home comes first, and the app opens on it. */
+    @Test
+    fun startsOnHome() {
+        assertEquals(AppTab.Home, AppTab.entries.first())
+        assertEquals(AppTab.Home, TabNavigation().tab)
+        assertEquals(listOf(Route.Root(AppTab.Home)), TabNavigation().stack(AppTab.Home).map { it.route })
+    }
+
     @Test
     fun eachTabKeepsItsOwnPages() {
-        val navigation = TabNavigation().push(Route.Search).push(Route.Browse(ResourceKind.Person)).select(AppTab.Lists).push(Route.Search)
+        val navigation = TabNavigation().push(Route.ToRead).push(Route.Book(1)).select(AppTab.Library).push(Route.Search)
+            .push(Route.Browse(ResourceKind.Person)).select(AppTab.Lists).push(Route.Search)
         assertEquals(listOf<Route>(Route.Search), navigation.routes)
         assertEquals(listOf(Route.Search, Route.Browse(ResourceKind.Person)), navigation.select(AppTab.Library).routes)
+        assertEquals(listOf(Route.ToRead, Route.Book(1)), navigation.select(AppTab.Home).routes)
     }
 
     @Test
     fun goingBackToTheFirstScreenLeavesTheOtherTabs() {
-        val navigation = TabNavigation().push(Route.Search).select(AppTab.Lists).push(Route.Book(1)).popToRoot(AppTab.Library)
+        val navigation = TabNavigation(AppTab.Library).push(Route.Search).select(AppTab.Lists).push(Route.Book(1)).popToRoot(AppTab.Library)
         assertEquals(emptyList(), navigation.path(AppTab.Library))
         assertEquals(listOf<Route>(Route.Book(1)), navigation.routes)
         assertEquals(listOf(Route.Root(AppTab.Library)), navigation.stack(AppTab.Library).map { it.route })
     }
 
+    @Test
+    fun deletingAListLeavesItsPageOnTheTabItWasOpenedOn() {
+        val onLists = TabNavigation().select(AppTab.Lists).push(Route.List(3, "Beach")).push(Route.Book(1)).push(Route.List(3, "Beach"))
+        assertEquals(emptyList(), onLists.leaveDeletedList().path(AppTab.Lists))
+        // From a Book's related Lists on Home, back to the Book.
+        val onHome = TabNavigation().select(AppTab.Lists).push(Route.List(3, "Beach")).select(AppTab.Home).push(Route.Book(1)).push(Route.List(3, "Beach"))
+        val left = onHome.leaveDeletedList()
+        assertEquals(AppTab.Home, left.tab)
+        assertEquals(listOf<Route>(Route.Book(1)), left.routes)
+    }
+
     /** The same page pushed twice keeps a place for each. */
     @Test
     fun pagesPushedTwiceAreApart() {
-        val stack = TabNavigation().push(Route.Book(1)).push(Route.Book(1)).path(AppTab.Library)
+        val stack = TabNavigation().push(Route.Book(1)).push(Route.Book(1)).path(AppTab.Home)
         assertNotEquals(stack[0].key, stack[1].key)
     }
 
@@ -43,12 +64,15 @@ class TabNavigationTest {
     fun aResourceIsTheSamePageWhateverItsName() {
         assertEquals(true, Route.Resource(ResourceKind.Tag, 1, "Old").isSamePage(Route.Resource(ResourceKind.Tag, 1, "New")))
         assertEquals(false, Route.Resource(ResourceKind.Tag, 1, "A").isSamePage(Route.Resource(ResourceKind.Genre, 1, "A")))
+        // A List made here is the same page by its local id once the server's id arrives.
+        assertEquals(true, Route.List(-3, "Trip", "made-here").isSamePage(Route.List(40, "Trip", "made-here")))
+        assertEquals(false, Route.List(-3, "Trip").isSamePage(Route.List(40, "Trip")))
     }
 
     /** Where the user was comes back after Android ends the app. */
     @Test
     fun survivesBeingSaved() {
-        val navigation = TabNavigation().push(Route.List(3, "Beach")).select(AppTab.Lists).push(Route.Book(2))
+        val navigation = TabNavigation().push(Route.ReadingHistory).select(AppTab.Lists).push(Route.List(-3, "Beach", "made-here")).push(Route.Book(2))
         val saved = Json.encodeToString(TabNavigation.serializer(), navigation)
         assertEquals(navigation, Json.decodeFromString(TabNavigation.serializer(), saved))
     }

@@ -1,5 +1,13 @@
 package com.shishobooks.shisho.ui
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -7,16 +15,23 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.dp
@@ -109,9 +124,7 @@ fun CoverRatingBadge(units: Int, modifier: Modifier = Modifier) {
 fun FileProgressLine(file: BookDetail.File, listen: ListenProgress?, modifier: Modifier = Modifier) {
     val player = LocalModel.current.session?.player
     val loaded = player?.file?.takeIf { it.fileId == file.id }
-    val audiobook = FileTypes.isAudiobook(file.fileType)
-    val place = loaded?.let { PlayerPlace(it.fileId, player.position, it.duration) }
-    val progress = FileProgress.shown(file.id, audiobook, file.progress, listen, place) ?: return
+    val progress = shownProgress(file, listen) ?: return
     // At the speed it plays at, so the time left matches the Listen card's.
     val length = file.durationSeconds?.let { seconds -> player?.let { seconds / maxOf(it.rate(file.id), 0.1) } ?: seconds }
     val percent = Format.percent(progress)
@@ -123,5 +136,56 @@ fun FileProgressLine(file: BookDetail.File, listen: ListenProgress?, modifier: M
             Text(percent, color = Theme.mutedForeground, style = Type.caption.tabular, maxLines = 1)
         }
         if (left != null) OneLine(left, color = Theme.mutedForeground, style = Type.caption.tabular)
+    }
+}
+
+/**
+ * How far through a File the user is, as its row shows it: the player's
+ * place while it has the File, the Listen card's ([listen]) for the
+ * audiobook it's about, or the place saved. Null with none, which is when
+ * there's no saved position to clear.
+ */
+@Composable
+fun shownProgress(file: BookDetail.File, listen: ListenProgress?): Double? {
+    val player = LocalModel.current.session?.player
+    val loaded = player?.file?.takeIf { it.fileId == file.id }
+    val place = loaded?.let { PlayerPlace(it.fileId, player.position, it.duration) }
+    return FileProgress.shown(file.id, FileTypes.isAudiobook(file.fileType), file.progress, listen, place)
+}
+
+/**
+ * The mark on a cover whose Book has a File downloaded to this device, so
+ * what plays and opens offline shows at a glance. The cell around it says
+ * "Downloaded" to TalkBack.
+ */
+@Composable
+fun CoverDownloadBadge(modifier: Modifier = Modifier) {
+    Box(modifier.size(18.dp).background(Theme.secondary, CircleShape).clearAndSetSemantics {}, Alignment.Center) {
+        FixedIcon(Lucide.ArrowDownToLine, 10.dp, tint = Theme.foreground)
+    }
+}
+
+/**
+ * The download badge's place while a Book's Files download: a ring the same
+ * size, filling from 0 to 1, or turning while nothing is known yet. It gives
+ * way to [CoverDownloadBadge] once they're here. The cell around it says how
+ * far it has got to TalkBack.
+ */
+@Composable
+fun CoverDownloadProgress(fraction: Double?, modifier: Modifier = Modifier) {
+    val primary = Theme.primary
+    val track = Theme.foreground.copy(alpha = 0.15f)
+    val turning = if (fraction == null) {
+        rememberInfiniteTransition(label = "coverRing").animateFloat(0f, 360f, infiniteRepeatable(tween(1000, easing = LinearEasing), RepeatMode.Restart), label = "turn").value
+    } else {
+        0f
+    }
+    val shown by animateFloatAsState((fraction ?: 0.25).toFloat().coerceIn(0.04f, 1f), tween(200), label = "fill")
+    Canvas(modifier.size(18.dp).background(Theme.secondary, CircleShape).padding(3.dp).clearAndSetSemantics {}) {
+        val stroke = 2.dp.toPx()
+        val inset = Offset(stroke / 2, stroke / 2)
+        val ring = Size(size.width - stroke, size.height - stroke)
+        drawArc(track, 0f, 360f, false, inset, ring, style = Stroke(stroke))
+        drawArc(primary, -90f + turning, 360f * shown, false, inset, ring, style = Stroke(stroke, cap = StrokeCap.Round))
     }
 }

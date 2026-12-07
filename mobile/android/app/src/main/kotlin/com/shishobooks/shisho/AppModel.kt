@@ -22,6 +22,7 @@ import com.shishobooks.shisho.core.AccountSwitching
 import com.shishobooks.shisho.core.ApiClient
 import com.shishobooks.shisho.core.ApiError
 import com.shishobooks.shisho.core.AppTab
+import com.shishobooks.shisho.core.CalendarCacheKey
 import com.shishobooks.shisho.core.CatalogStore
 import com.shishobooks.shisho.core.Connection
 import com.shishobooks.shisho.core.ConnectionRules
@@ -37,17 +38,22 @@ import com.shishobooks.shisho.core.LibraryFilter
 import com.shishobooks.shisho.core.OpenBookSyncRules
 import com.shishobooks.shisho.core.PlayerSettings
 import com.shishobooks.shisho.core.Route
+import com.shishobooks.shisho.core.ReadingChange
 import com.shishobooks.shisho.core.ServerAddress
 import com.shishobooks.shisho.core.SyncRunner
 import com.shishobooks.shisho.core.TabNavigation
+import com.shishobooks.shisho.core.clearRecent
 import com.shishobooks.shisho.core.coverKeys
 import com.shishobooks.shisho.core.defaultLibrary
 import com.shishobooks.shisho.core.describe
 import com.shishobooks.shisho.core.dismissJournalNotes
 import com.shishobooks.shisho.core.downloadingFirstCopy
+import com.shishobooks.shisho.core.noteOpened
 import com.shishobooks.shisho.core.nowSeconds
 import com.shishobooks.shisho.core.pendingCount
 import com.shishobooks.shisho.core.reconcileAccess
+import com.shishobooks.shisho.core.recordChange
+import com.shishobooks.shisho.core.saveCalendar
 import com.shishobooks.shisho.core.sendableCount
 import com.shishobooks.shisho.core.titles
 import com.shishobooks.shisho.player.Playback
@@ -82,6 +88,21 @@ sealed interface SyncStatus {
 
     /** It failed, and error says why. serverVersion is the account's. */
     data class Failed(val error: Throwable, val serverVersion: String) : SyncStatus
+}
+
+/** How a fetch of a Calendar copy (AppModel.fetchCalendar) went. */
+enum class CalendarFetch {
+    /** The copy is saved, and the screen's observation shows it. */
+    Fetched,
+
+    /** The server can't be reached: the screen shows the copy kept, or this device's reading alone. */
+    Offline,
+
+    /** A sync is running; ask again once it ends. */
+    AfterSync,
+
+    /** The server didn't answer with it; the copy kept stays. */
+    Failed,
 }
 
 /** Why a sign-in didn't open its account. */
@@ -199,6 +220,34 @@ class AppModel(private val context: Context) {
         val session = session ?: return
         session.player.open(fileId, autoplay = true)
         showPlayer(true)
+        noteOpened(session, fileId)
+    }
+
+    /**
+     * Plays an audiobook File from seconds in, such as a chapter's start,
+     * and opens Now Playing once it opened. One that couldn't, such as a
+     * File a sync just removed, leaves the page showing.
+     */
+    fun listen(fileId: Long, from: Double) {
+        val session = session ?: return
+        scope.launch {
+            if (!session.player.play(fileId, from) || this@AppModel.session !== session) return@launch
+            showPlayer(true)
+            noteOpened(session, fileId)
+        }
+    }
+
+    /** Notes the File's Book as opened on this device, for Home's Recent Reference. */
+    private fun noteOpened(session: AccountSession, fileId: Long) {
+        scope.launch {
+            try {
+                session.store.noteOpened(fileId)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                log(Diagnostics.Category.App, "file $fileId: couldn't note it opened: ${describe(error)}")
+            }
+        }
     }
 
     /** Clears the notes about changes the server refused, once read. */
@@ -366,7 +415,8 @@ class AppModel(private val context: Context) {
      */
     val downloadProgress: FeedProgress? get() = if (syncRunning) feedProgress else null
 
-    private fun show(opened: AccountSession?) {
+    /** Shows opened's tabs, on tab: the one showing, so switching accounts keeps it. */
+    private fun show(opened: AccountSession?, tab: AppTab = navigation.tab) {
         val old = session
         session = opened
         showPlayer(false)
@@ -375,14 +425,14 @@ class AppModel(private val context: Context) {
         old?.let { scope.launch { it.close() } }
         opened?.downloads?.networkChanged(downloadNetwork(network))
         opened?.start()
-        sessionChanged()
+        sessionChanged(tab)
         // It was about the sign-in screen this takes the place of.
         signInProblem = null
     }
 
-    private fun sessionChanged() {
+    private fun sessionChanged(tab: AppTab) {
         val session = session
-        navigation = TabNavigation()
+        navigation = TabNavigation(tab)
         showingAccount = false
         stopPrefetching()
         stopChecking()
@@ -419,9 +469,14 @@ class AppModel(private val context: Context) {
         navigation = navigation.push(route)
     }
 
-    /** Back from the page showing, or from another tab's first screen, to the Library. */
+    /** Back from the page showing, or from another tab's first screen, to Home. */
     fun back() {
-        navigation = if (navigation.path(navigation.tab).isEmpty()) navigation.select(AppTab.Library) else navigation.pop()
+        navigation = if (navigation.path(navigation.tab).isEmpty()) navigation.select(AppTab.Home) else navigation.pop()
+    }
+
+    /** Away from the page of a List just deleted. */
+    fun leaveDeletedList() {
+        navigation = navigation.leaveDeletedList()
     }
 
     /** Opens a Book from one of its own pages, such as a File's. */
@@ -775,7 +830,8 @@ class AppModel(private val context: Context) {
         // Signed in again, or in its place on a server set up again.
         if (endedSignIn?.id == account.id || (replaced != null && endedSignIn?.id == replaced.id)) endedSignIn = null
         addingAccount = false
-        show(opened)
+        // Signing in always lands on Home.
+        show(opened, AppTab.Home)
         // Changes that couldn't be counted are said too. Without a
         // replacement, a notice from an earlier sign-in stays until it's
         // dismissed, shown only on its own account.
@@ -922,6 +978,82 @@ class AppModel(private val context: Context) {
         val stored = accounts[id] ?: return
         val changed = change(stored)
         if (changed != stored) accounts.save(changed, makeCurrent = false)
+    }
+
+    // The reading record
+
+    /**
+     * Fetches Reading Stats for a year, or all time with null, that the
+     * device has no copy of yet, in a sync, so it counts what the journal
+     * sends. Offline, the page says it needs a connection.
+     */
+    suspend fun loadStats(year: Long?) {
+        val session = session ?: return
+        if (!network.available) return
+        if (year != null) session.sync.want(year)
+        syncNow()
+    }
+
+    /**
+     * Records a change to the user's reading record: it shows at once, and
+     * goes to the server now when it can, or at the next sync (ADR 0024). A
+     * List it makes returns its id here, negative until the feed brings it.
+     * Null when there's no account or it couldn't be saved.
+     */
+    suspend fun change(change: ReadingChange): Long? {
+        val session = session ?: return null
+        val recorded = try {
+            session.store.recordChange(change)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            log(Diagnostics.Category.App, "reading change not saved: ${describe(error)}")
+            return null
+        }
+        recorded.resetFiles.forEach(session.player::positionCleared)
+        requestSync()
+        return recorded.made
+    }
+
+    /** Takes Books off Home's Recent Reference, or every Book with null. */
+    fun clearRecent(bookIds: Collection<Long>?) {
+        val session = session ?: return
+        scope.launch {
+            try {
+                session.store.clearRecent(bookIds)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                log(Diagnostics.Category.App, "recent reference not cleared: ${describe(error)}")
+            }
+        }
+    }
+
+    /**
+     * Fetches a copy of Reading Stats' Calendar a screen shows, which then
+     * reads it with calendarHeatmap, calendarMonth, or calendarDay. A sync
+     * may be sending reading the copy should count, so while one runs the
+     * fetch waits (AfterSync): the screen asks again once isSyncing is
+     * false, as it does when connection comes back Online.
+     */
+    suspend fun fetchCalendar(key: CalendarCacheKey): CalendarFetch {
+        val session = session ?: return CalendarFetch.Offline
+        if (connection != Connection.Online) return CalendarFetch.Offline
+        if (syncRunning) return CalendarFetch.AfterSync
+        val began = nowSeconds()
+        return try {
+            when (key) {
+                is CalendarCacheKey.Heatmap -> session.store.saveCalendar(session.client.statsHeatmap(key.year), key, began)
+                is CalendarCacheKey.Month -> session.store.saveCalendar(session.client.statsCalendar(key.year, key.month), key, began)
+                is CalendarCacheKey.Day -> session.store.saveCalendar(session.client.statsDay(key.day), key, began)
+            }
+            CalendarFetch.Fetched
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            log(Diagnostics.Category.App, "reading calendar not fetched: ${describe(error)}")
+            CalendarFetch.Failed
+        }
     }
 
     // Syncing
@@ -1117,7 +1249,7 @@ class AppModel(private val context: Context) {
                 credentials[current.id]?.let { credential -> session = openSessionOrNull(current, credential)?.also { opened -> opened.start() } }
             }
         }
-        sessionChanged()
+        sessionChanged(AppTab.Home)
         session?.downloads?.networkChanged(downloadNetwork(network))
         log(Diagnostics.Category.App, "launched ${installation.appVersion} on ${installation.deviceName}, Android ${Build.VERSION.RELEASE}")
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {

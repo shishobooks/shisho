@@ -17,6 +17,15 @@ struct ReadingRecord: Equatable, Sendable {
         var bookID: Int?
         var beginDay: String?
         var endDay: String?
+        /// When a change not yet confirmed began or ended it, for one made
+        /// or ended here: the server can date the Read-through in another
+        /// time zone than the phone's (PendingDelete.Waiting).
+        var beganAt: Double?
+        var endedAt: Double?
+        /// The seq of the event that made it, for one made here: the
+        /// server puts a session sent before then in an older Read-through
+        /// (PendingDelete.deletes).
+        var madeSeq: Int?
         var outcome: String
         var paused = false
         var lastReadAt: Double?
@@ -92,7 +101,7 @@ struct LayerEvent: Equatable, Sendable {
         /// A place in a File, which may start, resume, or finish its Book as
         /// the server's position update does.
         case position(file: Int, seconds: Double?, page: Int?, percentage: Double, atEnd: Bool, listened: Double,
-                      day: String, sinceDay: String?)
+                      day: String, sinceDay: String?, since: Double?)
         /// Reading time in a File, which marks the Read-through underway as
         /// holding reading not yet sent.
         case session(file: Int)
@@ -144,12 +153,12 @@ enum ReadingLayer {
         switch event.change {
         case .start(let book, let day):
             guard underway(book, in: record) == nil else { return }
-            start(book, day: day, id: localID(event.seq), in: &record)
+            start(book, day: day, at: event.at, id: localID(event.seq), seq: event.seq, in: &record)
             record.userBooks[book, default: .init()].reference = false
         case .finish(let book, let day):
-            end(book, outcome: "finished", day: day, seq: event.seq, accepted: event.accepted, in: &record)
+            end(book, outcome: "finished", day: day, at: event.at, seq: event.seq, accepted: event.accepted, in: &record)
         case .abandon(let book, let day):
-            end(book, outcome: "abandoned", day: day, seq: event.seq, accepted: event.accepted, in: &record)
+            end(book, outcome: "abandoned", day: day, at: event.at, seq: event.seq, accepted: event.accepted, in: &record)
         case .pause(let book):
             setPaused(book, true, in: &record)
         case .resume(let book):
@@ -216,10 +225,10 @@ enum ReadingLayer {
             }
             list.pending = true
             record.lists[id] = list
-        case .position(let fileID, let seconds, let page, let percentage, let atEnd, let listened, let day, let sinceDay):
+        case .position(let fileID, let seconds, let page, let percentage, let atEnd, let listened, let day, let sinceDay, let since):
             guard let file = files[fileID], !file.supplement else { return }
             position(file: file, seconds: seconds, page: page, percentage: percentage, reportedEnd: atEnd, listened: listened,
-                     day: day, sinceDay: sinceDay, seq: event.seq, in: &record)
+                     day: day, at: event.at, sinceDay: sinceDay, since: since, seq: event.seq, in: &record)
         case .session(let fileID):
             guard let file = files[fileID], let rt = underway(file.bookID, in: record) else { return }
             record.readThroughs[rt.id]?.pending = true
@@ -232,19 +241,20 @@ enum ReadingLayer {
         record.readThroughs.values.first { $0.bookID == book && $0.outcome == "underway" }
     }
 
-    private static func start(_ book: Int, day: String, id: Int, in record: inout ReadingRecord) {
-        record.readThroughs[id] = .init(id: id, bookID: book, beginDay: day, outcome: "underway", pending: true)
+    private static func start(_ book: Int, day: String, at: Double, id: Int, seq: Int, in record: inout ReadingRecord) {
+        record.readThroughs[id] = .init(id: id, bookID: book, beginDay: day, beganAt: at, madeSeq: seq, outcome: "underway", pending: true)
         record.toRead.removeAll { $0 == book }
     }
 
     /// Ends the Read-through underway, or for a finish with nothing
     /// underway, records one with no begin day, as Mark as read does.
-    private static func end(_ book: Int, outcome: String, day: String, seq: Int, accepted: Bool = false,
+    private static func end(_ book: Int, outcome: String, day: String, at: Double, seq: Int, accepted: Bool = false,
                             in record: inout ReadingRecord) {
         if let rt = underway(book, in: record) {
             var ended = rt
             ended.outcome = outcome
             ended.endDay = max(day, rt.beginDay ?? day)
+            ended.endedAt = at
             ended.paused = false
             ended.pending = true
             ended.endedHere = true
@@ -256,7 +266,8 @@ enum ReadingLayer {
                 return
             }
             let id = localID(seq)
-            record.readThroughs[id] = .init(id: id, bookID: book, endDay: day, outcome: outcome, pending: true, endedHere: true)
+            record.readThroughs[id] = .init(id: id, bookID: book, endDay: day, endedAt: at, madeSeq: seq, outcome: outcome, pending: true,
+                                            endedHere: true)
         } else {
             return
         }
@@ -275,7 +286,8 @@ enum ReadingLayer {
     /// and resumes a paused one; reaching the end finishes it. A Reference
     /// Book never starts or finishes.
     private static func position(file: LayerFile, seconds: Double?, page: Int?, percentage: Double, reportedEnd: Bool,
-                                 listened: Double, day: String, sinceDay: String?, seq: Int, in record: inout ReadingRecord) {
+                                 listened: Double, day: String, at: Double, sinceDay: String?, since: Double?, seq: Int,
+                                 in record: inout ReadingRecord) {
         let book = file.bookID
         if record.userBooks[book]?.reference == true { return }
         var current = underway(book, in: record)
@@ -294,7 +306,8 @@ enum ReadingLayer {
             let readBefore = record.readThroughs.values.contains { $0.bookID == book }
             guard !readBefore || record.toRead.contains(book) else { return }
             let passes = record.readThroughs.keys.filter { $0 <= readingStartID(book: book, pass: 0) && $0 > readingStartID(book: book, pass: 99) - 1 }
-            start(book, day: sinceDay ?? day, id: readingStartID(book: book, pass: passes.count), in: &record)
+            start(book, day: sinceDay ?? day, at: since ?? at, id: readingStartID(book: book, pass: passes.count), seq: seq,
+                  in: &record)
             current = underway(book, in: record)
         } else if let rt = current, rt.paused, !atEnd {
             record.readThroughs[rt.id]?.paused = false
@@ -303,14 +316,18 @@ enum ReadingLayer {
         if atEnd, let rt = current {
             // A place from before the read underway began ends nothing.
             if let begin = rt.beginDay, day < begin { return }
-            end(book, outcome: "finished", day: day, seq: seq, in: &record)
+            end(book, outcome: "finished", day: day, at: at, seq: seq, in: &record)
         }
     }
 
     /// Whether a place is at the end of the File by its own length: the last
-    /// page, or an audiobook's last minute.
+    /// page, or an audiobook's last minute, as the server's locatorAtEnd
+    /// judges it. A length the catalog doesn't have leaves it to the
+    /// source, as does audio no longer than that minute, and a page is
+    /// judged by the page count alone.
     static func reachesEnd(_ file: LayerFile, seconds: Double?, page: Int?) -> Bool {
-        if let page, let count = file.pageCount, count > 0 {
+        if let page {
+            guard let count = file.pageCount, count > 0 else { return false }
             return page >= count - 1
         }
         if let seconds, let duration = file.duration, duration > audioEndSeconds {

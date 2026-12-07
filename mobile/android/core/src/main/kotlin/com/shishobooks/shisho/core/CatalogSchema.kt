@@ -230,8 +230,14 @@ private fun createCatalog(db: Db) {
 }
 
 /**
- * The user's reading record as the feed sends it: each Book's record, its
- * Read-throughs, their place in each File, and Lists.
+ * The user's reading record: each Book's record, its Read-throughs, their
+ * place in each File, and Lists. The feed's copy is kept in the synced_
+ * tables, apart from what screens read: user_books, read_throughs, lists,
+ * and list_books hold it with the changes the server hasn't confirmed laid
+ * over it, rebuilt whenever either changes (rebuildLayer, ADR 0024).
+ * Accepted changes wait in journal_applied until the feed brings them back,
+ * so nothing flickers in between. Reading Stats and its Calendar keep a copy
+ * of each range they showed, with what it was fetched after.
  */
 private fun createReadingRecord(db: Db) {
     db.run(
@@ -241,6 +247,7 @@ private fun createReadingRecord(db: Db) {
             rating INTEGER,
             to_read_position INTEGER,
             reference INTEGER NOT NULL,
+            page_flow TEXT,
             generation INTEGER NOT NULL
         )
         """,
@@ -250,12 +257,27 @@ private fun createReadingRecord(db: Db) {
         CREATE TABLE read_throughs (
             id INTEGER PRIMARY KEY,
             book_id INTEGER,
+            begin_day TEXT,
             end_day TEXT,
+            -- The moments a change not yet confirmed began or ended it,
+            -- which the server dates in the user's time zone, not the
+            -- phone's, and the event that made one made here.
+            began_at REAL,
+            ended_at REAL,
+            made_seq INTEGER,
             outcome TEXT NOT NULL,
             paused INTEGER NOT NULL,
             -- When the Read-through was last read, as the server's Last read
             -- sort counts it, for the same sort here.
             last_read_at REAL,
+            -- The Book's title and authors (JSON), kept for Reading History
+            -- once the Book is deleted.
+            book_title TEXT,
+            book_authors TEXT,
+            -- A change the server hasn't confirmed made or changed it, or
+            -- ended it (ReadingLayer).
+            pending INTEGER NOT NULL DEFAULT 0,
+            ended_here INTEGER NOT NULL DEFAULT 0,
             generation INTEGER NOT NULL
         )
         """,
@@ -286,32 +308,187 @@ private fun createReadingRecord(db: Db) {
         """
         CREATE TABLE lists (
             id INTEGER PRIMARY KEY,
+            -- The id this installation made it under, for one made here.
+            local_id TEXT,
             name TEXT NOT NULL,
             description TEXT,
             is_ordered INTEGER NOT NULL,
             default_sort TEXT NOT NULL,
+            owner_id INTEGER NOT NULL,
             owner_name TEXT NOT NULL,
             permission TEXT NOT NULL,
             -- JSON: [{"user_id","username","permission"}], for its owner and
             -- managers.
-            shares TEXT NOT NULL,
+            shares TEXT NOT NULL DEFAULT '[]',
+            pending INTEGER NOT NULL DEFAULT 0,
+            generation INTEGER NOT NULL
+        )
+        """,
+    )
+    // A List's Books are kept by Book rather than by place in the List, so a
+    // Book added, removed, or moved writes only its own row and those of the
+    // Books whose place changes, never every row after it. They're ordered by
+    // listBookOrder; tiebreak orders those with the same sort_order and
+    // added_at as the List has them.
+    db.run(
+        """
+        CREATE TABLE list_books (
+            list_id INTEGER NOT NULL REFERENCES lists (id) ON DELETE CASCADE,
+            book_id INTEGER NOT NULL,
+            sort_order INTEGER,
+            added_at REAL NOT NULL,
+            tiebreak INTEGER NOT NULL,
+            PRIMARY KEY (list_id, book_id)
+        )
+        """,
+    )
+    db.run("CREATE INDEX list_books_by_book ON list_books (book_id)")
+    // The feed's copy, which only the feed writes.
+    db.run(
+        """
+        CREATE TABLE synced_user_books (
+            book_id INTEGER PRIMARY KEY,
+            rating INTEGER,
+            to_read_position INTEGER,
+            reference INTEGER NOT NULL,
+            page_flow TEXT,
+            generation INTEGER NOT NULL
+        )
+        """,
+    )
+    // ended_seen_at is when the feed brought a Read-through's finish or Did
+    // Not Finish, the outcome and end day it has now: a copy of Reading Stats
+    // fetched before then may not count it.
+    db.run(
+        """
+        CREATE TABLE synced_read_throughs (
+            id INTEGER PRIMARY KEY,
+            book_id INTEGER,
+            begin_day TEXT,
+            end_day TEXT,
+            outcome TEXT NOT NULL,
+            paused INTEGER NOT NULL,
+            last_read_at REAL,
+            book_title TEXT,
+            book_authors TEXT,
+            generation INTEGER NOT NULL,
+            ended_seen_at REAL
+        )
+        """,
+    )
+    db.run("CREATE INDEX synced_read_throughs_by_book ON synced_read_throughs (book_id)")
+    db.run(
+        """
+        CREATE TABLE synced_lists (
+            id INTEGER PRIMARY KEY,
+            local_id TEXT,
+            name TEXT NOT NULL,
+            description TEXT,
+            is_ordered INTEGER NOT NULL,
+            default_sort TEXT NOT NULL,
+            owner_id INTEGER NOT NULL,
+            owner_name TEXT NOT NULL,
+            permission TEXT NOT NULL,
+            shares TEXT NOT NULL DEFAULT '[]',
             generation INTEGER NOT NULL
         )
         """,
     )
     db.run(
         """
-        CREATE TABLE list_books (
-            list_id INTEGER NOT NULL REFERENCES lists (id) ON DELETE CASCADE,
-            position INTEGER NOT NULL,
+        CREATE TABLE synced_list_books (
+            list_id INTEGER NOT NULL REFERENCES synced_lists (id) ON DELETE CASCADE,
             book_id INTEGER NOT NULL,
             sort_order INTEGER,
             added_at REAL NOT NULL,
-            PRIMARY KEY (list_id, position)
+            tiebreak INTEGER NOT NULL,
+            PRIMARY KEY (list_id, book_id)
         )
         """,
     )
-    db.run("CREATE INDEX list_books_by_book ON list_books (book_id)")
+    // Changes the server took in that the feed hasn't brought back yet,
+    // as the journal held them.
+    db.run(
+        """
+        CREATE TABLE journal_applied (
+            seq INTEGER PRIMARY KEY,
+            event_id TEXT NOT NULL,
+            type TEXT NOT NULL,
+            at REAL NOT NULL,
+            payload TEXT NOT NULL,
+            file_id INTEGER,
+            book_id INTEGER,
+            accepted_at REAL NOT NULL
+        )
+        """,
+    )
+    // Reading Stats as the server last sent each range: 0 for all time, or
+    // the year.
+    db.run("CREATE TABLE stats_cache (range_key INTEGER PRIMARY KEY, body TEXT NOT NULL, fetched_at REAL NOT NULL)")
+    // Reading Sessions the server took in that no copy of Reading Stats
+    // counts yet, and how much of each sitting the copies do count, so a
+    // sitting's later snapshot adds only what's new. seq is the session's
+    // place in the journal when it was sent: the server put it in a
+    // Read-through among those its earlier events left, and a counted
+    // sitting's seq is its first's, where the server put the whole sitting.
+    db.run("CREATE TABLE unstated_sessions (event_id TEXT PRIMARY KEY, payload TEXT NOT NULL, accepted_at REAL NOT NULL, seq INTEGER)")
+    db.run("CREATE TABLE counted_sessions (session_id TEXT PRIMARY KEY, seconds REAL NOT NULL, counted_at REAL NOT NULL, seq INTEGER)")
+    // Read-through deletes waiting for the id the feed brings
+    // (deleteOnceKnown). seq and event_id are the delete's in the journal,
+    // which names the Read-through by its id here until then, and made_seq
+    // the event's that made it: the Book's events before that are about
+    // older Read-throughs, so they say nothing of it. The deleted
+    // Read-through's days, and when it began and ended, and the ids of the
+    // Book's Read-throughs the feed had brought then pick out the one its
+    // events made; taken_in says the server took in one of them. Kept once
+    // it has the id until Reading Stats count the delete, so the
+    // Read-through's sessions stay out of them meanwhile. A delete by the
+    // server's id has it from the start (keepDeletedReadThrough), and its
+    // days and outcome are the synced copy's, so a finish the copies count
+    // leaves them until they count the delete (deletedEnds), with when the
+    // feed brought it, and has no Book when the server deleted the Book; a
+    // delete waiting for its id has no outcome.
+    db.run(
+        """
+        CREATE TABLE pending_read_through_deletes (
+            seq INTEGER PRIMARY KEY,
+            event_id TEXT NOT NULL,
+            book_id INTEGER,
+            begin_day TEXT,
+            end_day TEXT,
+            began_at REAL,
+            ended_at REAL,
+            made_seq INTEGER,
+            known_ids TEXT NOT NULL,
+            taken_in INTEGER NOT NULL,
+            deleted_at REAL NOT NULL,
+            read_through_id INTEGER,
+            accepted_at REAL,
+            outcome TEXT,
+            ended_seen_at REAL
+        )
+        """,
+    )
+    // When each Book was last opened on this device, for Home's Recent
+    // Reference. It's this device's own and never synced; clearing a Book
+    // takes it off until it's opened again.
+    db.run("CREATE TABLE recent_opens (book_id INTEGER PRIMARY KEY, opened_at REAL NOT NULL)")
+    // Reading Stats' Calendar as the server last sent each part of it, by
+    // CalendarCacheKey, with the time zone its days are in and when the
+    // Calendar last showed it. And when this device sent changes the copies
+    // may not count yet (markCalendarStale).
+    db.run(
+        """
+        CREATE TABLE calendar_cache (
+            cache_key TEXT PRIMARY KEY,
+            body TEXT NOT NULL,
+            fetched_at REAL NOT NULL,
+            time_zone TEXT NOT NULL,
+            viewed_at REAL NOT NULL
+        )
+        """,
+    )
+    db.run("CREATE TABLE calendar_stale (id INTEGER PRIMARY KEY AUTOINCREMENT, marked_at REAL NOT NULL)")
 }
 
 /**
@@ -347,6 +524,15 @@ private fun createJournal(db: Db) {
         )
         """,
     )
+    // This device's place in each File to the whole percent covers and
+    // lists show. The player saves its place every few seconds; a list that
+    // reads local_progress instead of local_positions runs again only when
+    // the percent it shows changes. Kept by syncLocalProgress rather than
+    // triggers, which the Database's observation can't see. A File's row
+    // goes while another device's newer place is where it opens
+    // (dropOutdatedProgress), and comes back when it's read here or the
+    // user stays here instead (resolveOffer).
+    db.run("CREATE TABLE local_progress (file_id INTEGER PRIMARY KEY, percentage REAL NOT NULL)")
     // Changes made on the device, oldest first, until the server takes them
     // in. held_for is the capability list a server that didn't understand
     // one listed then: it waits until that changes.
@@ -369,7 +555,10 @@ private fun createJournal(db: Db) {
             -- drops its other events.
             bookmark_id TEXT,
             held_for TEXT,
-            held_reason TEXT
+            held_reason TEXT,
+            -- When a batch holding it was sent: from then on the server may
+            -- have it, even when its answer never came.
+            sent_at REAL
         )
         """,
     )

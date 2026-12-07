@@ -425,7 +425,6 @@ final class AppModel {
         showFromPlayer(.book(book))
     }
 
-    /// Goes back to tab's first screen.
     /// Opens a Book from one of its own pages, such as a File's: back to it
     /// when it's the screen before, rather than a second copy on top.
     func returnToBook(_ book: BookSummary) {
@@ -437,8 +436,14 @@ final class AppModel {
         }
     }
 
+    /// Goes back to tab's first screen.
     func popToRoot(_ tab: AppTab) {
         navigation.popToRoot(tab)
+    }
+
+    /// Away from the page of a List just deleted.
+    func leaveDeletedList() {
+        navigation.leaveDeletedList(on: tab)
     }
 
     /// Asks a tab's first screen to scroll to its top; each ask is a new
@@ -611,12 +616,12 @@ final class AppModel {
     func change(_ change: ReadingChange) -> Int? {
         guard let session else { return nil }
         do {
-            let made = try session.store.record(change)
-            if case .clearPosition(let fileID) = change {
+            let recorded = try session.store.recordChange(change)
+            for fileID in recorded.resetFiles {
                 player?.positionCleared(fileID: fileID)
             }
             Task { await syncNow() }
-            return made
+            return recorded.made
         } catch {
             Task { await Diagnostics.shared.log(.app, "reading change not saved: \(Diagnostics.describe(error))") }
             return nil
@@ -1462,18 +1467,30 @@ struct TabNavigation: Equatable {
         searchActive.remove(tab)
         paths[tab] = []
     }
+
+    /// Away from the page of a List just deleted, on tab: to the Lists
+    /// tab's first screen there, or else back to the page it was opened
+    /// from, such as a Book's.
+    mutating func leaveDeletedList(on tab: AppTab) {
+        if tab == .lists {
+            popToRoot(.lists)
+        } else {
+            popLast(tab)
+        }
+    }
 }
 
 /// A page pushed on a tab's navigation.
 enum Route: Hashable {
     /// Whether two routes open the same page: the same Book or resource by
     /// id, though the copy a route holds, such as a Book's progress or a
-    /// Person's name, may have changed since.
+    /// Person's name, may have changed since, and a List made here by the
+    /// local id it was made under, once the feed brings the server's id.
     func isSamePage(as other: Route) -> Bool {
         switch (self, other) {
         case let (.book(a), .book(b)): a.id == b.id
         case let (.resource(kindA, idA, _), .resource(kindB, idB, _)): kindA == kindB && idA == idB
-        case let (.list(idA, _), .list(idB, _)): idA == idB
+        case let (.list(idA, _, localA), .list(idB, _, localB)): idA == idB || localA != nil && localA == localB
         default: self == other
         }
     }
@@ -1483,7 +1500,10 @@ enum Route: Hashable {
     case browse(ResourceKind)
     /// One Series, Person, Genre, Tag, or Publisher, and its Books.
     case resource(ResourceKind, id: Int, name: String)
-    case list(id: Int, name: String)
+    /// localID is the one a List made on this device was made under, known
+    /// where the page is opened from, which the page follows to the server's
+    /// id once the feed brings it.
+    case list(id: Int, name: String, localID: String? = nil)
     /// One of a Book's Files, on its own page.
     case file(bookID: Int, fileID: Int)
     /// Search over the device's copy, opened from a tab's toolbar.

@@ -8,6 +8,18 @@ final class APIErrorTests: XCTestCase {
         return APIClient.error(status: status, response: response, body: body)
     }
 
+    /// Only a failure before any connection to the server proves a request
+    /// never reached it. The network going away can end one already sent.
+    func testWhichFailuresMeanARequestNeverReachedTheServer() {
+        for code in [URLError.Code.cannotFindHost, .dnsLookupFailed, .cannotConnectToHost, .serverCertificateUntrusted] {
+            XCTAssertTrue(APIClient.neverSent(URLError(code)), "\(code)")
+        }
+        for code in [URLError.Code.timedOut, .networkConnectionLost, .cancelled, .badServerResponse, .notConnectedToInternet,
+                     .dataNotAllowed] {
+            XCTAssertFalse(APIClient.neverSent(URLError(code)), "\(code)")
+        }
+    }
+
     func testRecognizesTheServersCodes() {
         XCTAssertEqual(error(403, "demo_mode"), .demoMode)
         XCTAssertEqual(error(426, "app_update_required", headers: ["X-Shisho-Server-Version": "v0.12.0"]), .appTooOld(serverVersion: "v0.12.0"))

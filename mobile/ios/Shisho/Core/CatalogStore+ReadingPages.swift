@@ -23,6 +23,9 @@ struct ListChoice: Identifiable, Hashable, Sendable {
     let id: Int
     let name: String
     let contains: Bool
+    /// The local id the List was made under on this device, for changing it
+    /// by as the feed replaces its id.
+    let localID: String?
 }
 
 /// Reading Stats as the server last sent them for one range, with this
@@ -178,18 +181,46 @@ extension CatalogStore {
     /// The Lists the user can put Books in, with whether each holds the Book.
     static func listChoices(_ db: Database, bookID: Int) throws -> [ListChoice] {
         try Row.fetchAll(db, sql: """
-            SELECT l.id, l.name, EXISTS (SELECT 1 FROM list_books lb WHERE lb.list_id = l.id AND lb.book_id = ?) AS contains
+            SELECT l.id, l.name, l.local_id, EXISTS (SELECT 1 FROM list_books lb WHERE lb.list_id = l.id AND lb.book_id = ?) AS contains
             FROM lists l WHERE l.permission IN ('owner', 'editor', 'manager')
             ORDER BY l.name COLLATE NOCASE, l.id
-            """, arguments: [bookID]).map { ListChoice(id: $0["id"], name: $0["name"], contains: $0["contains"]) }
+            """, arguments: [bookID]).map { ListChoice(id: $0["id"], name: $0["name"], contains: $0["contains"], localID: $0["local_id"]) }
     }
 
     /// The ids of a List's Books in its manual order, for reordering.
     static func listOrder(_ db: Database, listID: Int) throws -> [Int] {
         try Int.fetchAll(db, sql: """
             SELECT lb.book_id FROM list_books lb JOIN books b ON b.id = lb.book_id WHERE lb.list_id = ?
-            ORDER BY lb.sort_order IS NULL, lb.sort_order, lb.added_at DESC, lb.position
+            ORDER BY \(listBookOrder("lb"))
             """, arguments: [listID])
+    }
+
+    /// The id a List goes by here now. A List made on this device is known
+    /// by a negative id until the feed brings the server's, so a screen
+    /// showing it follows it by the local id it was made under (listLocalID)
+    /// to the new id; nil once it's gone, as when the server refused it.
+    static func currentListID(_ db: Database, listID: Int, localID: String?) throws -> Int? {
+        if let localID, !localID.isEmpty,
+           let id = try Int.fetchOne(db, sql: "SELECT id FROM lists WHERE local_id = ? ORDER BY id DESC LIMIT 1", arguments: [localID]) {
+            return id
+        }
+        return try Int.fetchOne(db, sql: "SELECT id FROM lists WHERE id = ?", arguments: [listID])
+    }
+
+    /// The local id a List made on this device was made under, for
+    /// currentListID: from the List, or from the change that made it, should
+    /// the feed have brought the server's already. Nil for a List made
+    /// elsewhere.
+    static func listLocalID(_ db: Database, listID: Int) throws -> String? {
+        if let localID = try String.fetchOne(db, sql: "SELECT local_id FROM lists WHERE id = ?", arguments: [listID]) {
+            return localID
+        }
+        guard listID < 0 else { return nil }
+        return try String.fetchOne(db, sql: """
+            SELECT json_extract(CAST(payload AS TEXT), '$.local_id') FROM journal WHERE seq = ? AND type = 'list_create'
+            UNION ALL
+            SELECT json_extract(CAST(payload AS TEXT), '$.local_id') FROM journal_applied WHERE seq = ? AND type = 'list_create'
+            """, arguments: [-listID, -listID])
     }
 
     /// Whether the List is ordered, and what the user may do with it.
@@ -260,15 +291,19 @@ extension CatalogStore {
             guard let statsCutoff = try Double.fetchOne(db, sql: "SELECT MIN(fetched_at) FROM stats_cache") else { return }
             let calendarCutoff = try Double.fetchOne(db, sql: "SELECT MIN(fetched_at) FROM calendar_cache")
             let cutoff = min(statsCutoff, calendarCutoff ?? statsCutoff)
-            for row in try Row.fetchAll(db, sql: "SELECT payload FROM unstated_sessions WHERE accepted_at < ?", arguments: [cutoff]) {
+            for row in try Row.fetchAll(db, sql: "SELECT payload, seq FROM unstated_sessions WHERE accepted_at < ?", arguments: [cutoff]) {
                 guard let session = try? decoder.decode(Shishoapp.JournalSessionPayload.self, from: row["payload"] as Data),
                       !session.sessionId.isEmpty else { continue }
+                // The first seq stays, or none once one wasn't kept.
                 try db.execute(sql: """
-                    INSERT INTO counted_sessions (session_id, seconds, counted_at) VALUES (?, ?, ?)
-                    ON CONFLICT (session_id) DO UPDATE SET seconds = MAX(seconds, excluded.seconds), counted_at = excluded.counted_at
-                    """, arguments: [session.sessionId, CatalogStore.seconds(session), cutoff])
+                    INSERT INTO counted_sessions (session_id, seconds, counted_at, seq) VALUES (?, ?, ?, ?)
+                    ON CONFLICT (session_id) DO UPDATE SET seconds = MAX(seconds, excluded.seconds), counted_at = excluded.counted_at,
+                        seq = MIN(counted_sessions.seq, excluded.seq)
+                    """, arguments: [session.sessionId, CatalogStore.seconds(session), cutoff, row["seq"] as Int?])
             }
             try db.execute(sql: "DELETE FROM unstated_sessions WHERE accepted_at < ?", arguments: [cutoff])
+            // Every copy has the Read-through deleted, with its sessions.
+            try db.execute(sql: "DELETE FROM pending_read_through_deletes WHERE accepted_at < ?", arguments: [cutoff])
             // A sitting lasts at most a day, so an older one never sends
             // another snapshot.
             try db.execute(sql: "DELETE FROM counted_sessions WHERE counted_at < ?", arguments: [cutoff - 3 * 86400])
@@ -343,19 +378,27 @@ extension CatalogStore {
         }
         stats.places.sort { ($0.readingSeconds + $0.listeningSeconds) > ($1.readingSeconds + $1.listeningSeconds) }
 
-        // Read-throughs ended here and not yet confirmed.
+        // Read-throughs ended here and not yet confirmed, and finishes the
+        // copy counts that are rereads now and weren't, or the other way
+        // round, as one ended here comes first or one deleted here goes.
+        let fetchedAt: Double = row["fetched_at"]
+        let rereads = try rereadIDs(db, table: "read_throughs")
+        let copiedRereads = try copiedRereadIDs(db, fetchedAt: fetchedAt)
         for row in try Row.fetchAll(db, sql: """
-            SELECT rt.outcome, rt.end_day, EXISTS (
-                SELECT 1 FROM synced_read_throughs o WHERE o.book_id = rt.book_id AND o.outcome = 'finished' AND o.id != rt.id
-                    AND (o.end_day IS NULL OR rt.end_day IS NULL OR o.end_day <= rt.end_day)) AS reread
-            FROM read_throughs rt WHERE rt.ended_here AND rt.end_day IS NOT NULL
+            SELECT id, outcome, end_day, ended_here FROM read_throughs
+            WHERE end_day IS NOT NULL AND (ended_here OR outcome = 'finished')
             """) {
             let endDay: String = row["end_day"]
             let parts = endDay.split(separator: "-").compactMap { Int($0) }
             guard parts.count == 3, year == nil || year == parts[0] else { continue }
+            let id: Int = row["id"]
+            guard row["ended_here"] as Bool else {
+                if rereads.contains(id) != copiedRereads.contains(id) { stats.totals.rereads += rereads.contains(id) ? 1 : -1 }
+                continue
+            }
             if (row["outcome"] as String) == "finished" {
                 stats.totals.finished += 1
-                if row["reread"] as Bool { stats.totals.rereads += 1 }
+                if rereads.contains(id) { stats.totals.rereads += 1 }
                 addToPeriod(&stats, year: parts[0], month: year == nil ? nil : parts[1]) { $0.finished += 1 }
             } else {
                 stats.totals.didNotFinish += 1
@@ -365,8 +408,90 @@ extension CatalogStore {
                 stats.years.sort(by: >)
             }
         }
+        // Read-throughs deleted here that the copy still counts.
+        for ended in try deletedEnds(db, fetchedAt: fetchedAt) {
+            let parts = ended.endDay.split(separator: "-").compactMap { Int($0) }
+            guard parts.count == 3, year == nil || year == parts[0] else { continue }
+            if ended.outcome == "finished" {
+                stats.totals.finished = max(0, stats.totals.finished - 1)
+                if copiedRereads.contains(ended.id) { stats.totals.rereads = max(0, stats.totals.rereads - 1) }
+                let month = year == nil ? nil : parts[1]
+                if let index = stats.periods.firstIndex(where: { $0.year == parts[0] && $0.month == month }) {
+                    stats.periods[index].finished = max(0, stats.periods[index].finished - 1)
+                }
+            } else {
+                stats.totals.didNotFinish = max(0, stats.totals.didNotFinish - 1)
+            }
+        }
         result.stats = stats
         return result
+    }
+
+    /// A Read-through the synced copy had ended when it was deleted here,
+    /// with its days and outcome as the server has them, and no Book when
+    /// the server deleted it.
+    struct DeletedEnd: Equatable, Sendable {
+        let id: Int
+        let bookID: Int?
+        let endDay: String
+        let outcome: String
+    }
+
+    /// The Read-throughs deleted here that a copy of Reading Stats or the
+    /// Calendar fetched at fetchedAt still counts as finished or not
+    /// finished: deleted by the server's id once the synced copy had ended
+    /// them (keepDeletedReadThrough), whose delete the server hadn't taken in
+    /// before the copy was fetched. One the feed brought ended only after
+    /// the copy was fetched most likely ended after it too, so the copy
+    /// leaves it out. The rows go once every copy counts the delete
+    /// (statsCaughtUp).
+    static func deletedEnds(_ db: Database, fetchedAt: Double) throws -> [DeletedEnd] {
+        try Row.fetchAll(db, sql: """
+            SELECT read_through_id, book_id, end_day, outcome FROM pending_read_through_deletes
+            WHERE read_through_id IS NOT NULL AND end_day IS NOT NULL AND outcome IN ('finished', 'abandoned')
+                AND (accepted_at IS NULL OR accepted_at >= ?) AND (ended_seen_at IS NULL OR ended_seen_at <= ?)
+            ORDER BY seq
+            """, arguments: [fetchedAt, fetchedAt]).map {
+            DeletedEnd(id: $0["read_through_id"], bookID: $0["book_id"], endDay: $0["end_day"], outcome: $0["outcome"])
+        }
+    }
+
+    /// The rereads a copy fetched at fetchedAt counts (rereadIDs): among the
+    /// synced Read-throughs, less those whose delete it counts, and with
+    /// those deleted here it still counts once the feed has taken them away.
+    static func copiedRereadIDs(_ db: Database, fetchedAt: Double) throws -> Set<Int> {
+        try rereadIDs(db, from: """
+            SELECT id, book_id, begin_day, end_day, outcome FROM synced_read_throughs WHERE id NOT IN (
+                SELECT read_through_id FROM pending_read_through_deletes WHERE read_through_id IS NOT NULL AND accepted_at < ?)
+            UNION ALL
+            SELECT read_through_id, book_id, begin_day, end_day, outcome FROM pending_read_through_deletes p
+            WHERE read_through_id IS NOT NULL AND outcome IS NOT NULL AND (accepted_at IS NULL OR accepted_at >= ?)
+                AND NOT EXISTS (SELECT 1 FROM synced_read_throughs s WHERE s.id = p.read_through_id)
+            """, arguments: [fetchedAt, fetchedAt])
+    }
+
+    /// The finished Read-throughs in table, read_throughs or
+    /// synced_read_throughs, that are rereads as the server counts them
+    /// (rereadIDs in pkg/reading/stats.go): each Book's finishes after its
+    /// first, ordered by end day, else begin day, then id. A Read-through
+    /// with neither day was recorded before any made here, and one made here
+    /// gets its server id after every synced one, so its negative id comes
+    /// after theirs. Two made here on the same day count one reread
+    /// whichever comes first. One whose Book was deleted is never a reread.
+    static func rereadIDs(_ db: Database, table: String) throws -> Set<Int> {
+        try rereadIDs(db, from: "SELECT id, book_id, begin_day, end_day, outcome FROM \(table)")
+    }
+
+    /// rereadIDs among the Read-throughs a query selects, with their id,
+    /// book_id, begin_day, end_day, and outcome.
+    private static func rereadIDs(_ db: Database, from source: String, arguments: StatementArguments = []) throws -> Set<Int> {
+        Set(try Int.fetchAll(db, sql: """
+            SELECT id FROM (
+                SELECT id, ROW_NUMBER() OVER (
+                    PARTITION BY book_id ORDER BY COALESCE(end_day, begin_day, ''), id < 0, abs(id)) AS place
+                FROM (\(source)) WHERE book_id IS NOT NULL AND outcome = 'finished')
+            WHERE place > 1
+            """, arguments: arguments))
     }
 
     /// Adds to the period for year and month (nil for the whole year),

@@ -139,7 +139,7 @@ private fun LibraryPicker(libraries: List<LibrarySummary>, selected: Long, pick:
         }
         ChoiceMenu(open, { open = false }) {
             (listOf(LibrarySummary(0, all)) + libraries).forEach { library ->
-                Choice(library.name, library.id == selected) {
+                Choice(library.name, library.id == selected, icon = Lucide.Layers.takeIf { library.id == 0L }) {
                     open = false
                     pick(library.id)
                 }
@@ -170,14 +170,14 @@ private fun LibraryHeading(count: Int, sort: GallerySort, filter: () -> Unit, pi
 private fun EmptyLibrary() {
     val model = LocalModel.current
     when {
-        !model.filter.isEmpty -> Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        !model.filter.isEmpty -> Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(14.dp), Alignment.CenterHorizontally) {
             EmptyNotice(text(R.string.no_matches), Lucide.ListFilter, message = text(R.string.no_matches_hint))
             SmallOutlineButton({ model.filter = LibraryFilter() }, Modifier.testTag("library.filters.clear")) { Text(text(R.string.clear_filters)) }
         }
         // The banner above says how far the download has got.
         model.downloadProgress != null -> Unit
         model.isSyncing -> SyncingNotice(Modifier.testTag("library.empty"))
-        else -> EmptyNotice(text(R.string.no_books_yet), Lucide.Library, Modifier.testTag("library.empty"), text(R.string.no_books_yet_hint))
+        else -> EmptyNotice(text(R.string.no_books_yet), Lucide.Library, Modifier.testTag("library.empty"), text(R.string.no_books_yet_hint), iconSize = 44.dp)
     }
 }
 
@@ -187,11 +187,12 @@ fun ChoiceMenu(open: Boolean, close: () -> Unit, content: @Composable () -> Unit
     DropdownMenu(open, close, Modifier.testIds(), shape = Theme.controlShape, containerColor = Theme.card, shadowElevation = 6.dp) { content() }
 }
 
-/** One choice of a [ChoiceMenu], checked when it's on. */
+/** One choice of a [ChoiceMenu], checked when it's on, with its icon in front when it has one. */
 @Composable
-fun Choice(label: String, on: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+fun Choice(label: String, on: Boolean, modifier: Modifier = Modifier, icon: Lucide? = null, onClick: () -> Unit) {
     DropdownMenuItem(
         text = { Text(label, style = Type.subheadline) }, onClick = onClick, modifier = modifier.semantics { selected = on },
+        leadingIcon = icon?.let { { Icon(it, 17.dp) } },
         trailingIcon = if (on) ({ FixedIcon(Lucide.Check, 18.dp, tint = Theme.primary) }) else null,
     )
 }

@@ -60,7 +60,10 @@ final class SyncEngine: Sendable {
         if let feedError {
             throw feedError
         }
-        if pending > 0 {
+        // A Read-through delete that got its id from that pull goes now,
+        // with the changes waiting behind it, rather than next sync.
+        if pending > 0, try await pullFeedAndConfirm() {
+            try await sendJournal()
             try await pullFeedAndConfirm()
         }
         // Downloaded CBZs the feed left the pages out of, or whose File was
@@ -86,12 +89,15 @@ final class SyncEngine: Sendable {
     }
 
     /// Pulls the feed, then stops laying the changes the server took in
-    /// before it began over the synced copy, which now holds them.
-    private func pullFeedAndConfirm() async throws {
+    /// before it began over the synced copy, which now holds them. It
+    /// returns whether a Read-through delete got the id it waited for
+    /// (CatalogStore.settlePendingDeletes).
+    @discardableResult
+    private func pullFeedAndConfirm() async throws -> Bool {
         let began = Date()
         // A pull another sync overtook leaves confirming to that one.
-        guard try await pullFeed() else { return }
-        try store.feedCaughtUp(since: began)
+        guard try await pullFeed() else { return false }
+        return try store.feedCaughtUp(since: began)
     }
 
     /// Fetches Reading Stats again for every range kept, and all time and
@@ -178,6 +184,12 @@ final class SyncEngine: Sendable {
             let response: Shishoapp.JournalResponse
             do {
                 response = try await client.journal(rows)
+            } catch let failure as RequestNotSent {
+                // None of it reached the server, so a Start deleted before
+                // the next sync can go with it unsent.
+                try store.unsend(rows)
+                await Diagnostics.shared.log(.sync, "journal batch of \(rows.count) not sent: \(Diagnostics.describe(failure.error))")
+                throw failure.error
             } catch {
                 await Diagnostics.shared.log(.sync, "journal batch of \(rows.count) not sent: \(Diagnostics.describe(error))")
                 throw error

@@ -7,6 +7,13 @@ import com.shishobooks.shisho.api.shishoapp.JournalPayload
 import com.shishobooks.shisho.api.shishoapp.JournalResponse
 import com.shishobooks.shisho.api.shishoapp.SignInPayload
 import com.shishobooks.shisho.api.shishoapp.SignInResponse
+import com.shishobooks.shisho.api.shishoapp.StatsBookRef
+import com.shishobooks.shisho.api.shishoapp.StatsCalendarResponse
+import com.shishobooks.shisho.api.shishoapp.StatsDay
+import com.shishobooks.shisho.api.shishoapp.StatsDayResponse
+import com.shishobooks.shisho.api.shishoapp.StatsDaySession
+import com.shishobooks.shisho.api.shishoapp.StatsHeatmapResponse
+import com.shishobooks.shisho.api.shishoapp.StatsResponse
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -164,7 +171,8 @@ class ApiClient(
     /**
      * Sends a batch of the journal (ADR 0024). The answer has a result for
      * every event, in order; one without, from something other than Shisho,
-     * fails, so the batch is kept to send again.
+     * fails, so the batch is kept to send again. A batch none of which
+     * reached the server fails with [RequestNotSent].
      */
     suspend fun journal(rows: List<JournalRow>, clock: Double = nowSeconds()): JournalResponse {
         val events = rows.map { row ->
@@ -176,8 +184,30 @@ class ApiClient(
             }
         }
         val body = ShishoJson.encodeToString(JournalPayload.serializer(), JournalPayload(clock = JournalTime.string(clock), events = events))
-        return journalResponse(data("mobile/journal", method = "POST", body = body), rows.size)
+        return journalResponse(data("mobile/journal", method = "POST", body = body, flagsUnsent = true), rows.size)
     }
+
+    /**
+     * The user's Reading Stats for year, or all time with null. A response
+     * without its time zone and totals, from something other than Shisho, is
+     * an error, so the copy on the device stays.
+     */
+    suspend fun stats(year: Long?): StatsResponse =
+        statsResponse(data("mobile/stats", query = listOfNotNull(year?.let { "year" to it.toString() })))
+
+    /**
+     * The user's reading a day at a time for year, or the last 12 months
+     * with null, for Reading Stats' Calendar.
+     */
+    suspend fun statsHeatmap(year: Int?): StatsHeatmapResponse =
+        statsHeatmapResponse(data("mobile/stats/heatmap", query = listOfNotNull(year?.let { "year" to it.toString() })))
+
+    /** One month, 1 to 12, of the user's Reading Stats calendar. */
+    suspend fun statsCalendar(year: Int, month: Int): StatsCalendarResponse =
+        statsCalendarResponse(data("mobile/stats/calendar", query = listOf("year" to year.toString(), "month" to month.toString())))
+
+    /** One day's Reading Sessions and finishes, day as YYYY-MM-DD. */
+    suspend fun statsDay(day: String): StatsDayResponse = statsDayResponse(data("mobile/stats/day", query = listOf("day" to day)))
 
     /** A File fetched to the device: how many bytes it has, and the name the server gave it. */
     data class Fetched(val bytes: Long, val filename: String?)
@@ -362,17 +392,19 @@ class ApiClient(
         return request.build()
     }
 
+    /** With flagsUnsent, a failure before any of the request reached the server comes as [RequestNotSent]. */
     private suspend fun data(
         path: String, method: String = "GET", query: List<Pair<String, String>> = emptyList(), body: String? = null,
-        readsCapabilities: Boolean = true, timeoutSeconds: Long? = null, check: Boolean = false,
+        readsCapabilities: Boolean = true, timeoutSeconds: Long? = null, check: Boolean = false, flagsUnsent: Boolean = false,
     ): ByteArray {
+        fun unsent(error: ApiError): Exception = if (flagsUnsent) RequestNotSent(error) else error
         // Known not to answer: fail at once rather than wait out a timeout.
         // A check is how it's found again.
-        if (!check && !reachability.allowsRequests) throw ApiError.Unreachable("offline")
+        if (!check && !reachability.allowsRequests) throw unsent(ApiError.Unreachable("offline"))
         val request = request(path, method, query, body)
         // Plain HTTP goes to the local network only, whatever asked for it.
         if (!request.url.isHttps && !ServerAddress.isLocal(request.url.host)) {
-            throw ApiError.Unreachable("plain HTTP to ${request.url.host}")
+            throw unsent(ApiError.Unreachable("plain HTTP to ${request.url.host}"))
         }
         val call = http.newCall(request)
         if (timeoutSeconds != null) call.timeout().timeout(timeoutSeconds, TimeUnit.SECONDS)
@@ -381,7 +413,7 @@ class ApiClient(
         } catch (error: IOException) {
             coroutineContext.ensureActive()
             reachability.failed(error)
-            throw transportError(error)
+            throw if (ConnectionRules.neverSent(error)) unsent(transportError(error)) else transportError(error)
         }
         reachability.answered()
         if (readsCapabilities) {
@@ -462,6 +494,18 @@ class ApiClient(
             @SerialName("list_ids") val listIds: List<Long>,
         )
     }
+
+    @Serializable
+    private data class StatsShape(@SerialName("time_zone") val timeZone: String, val totals: Map<String, Double?>)
+
+    @Serializable
+    private data class HeatmapShape(val today: String, val from: String, val to: String, val days: List<StatsDay>)
+
+    @Serializable
+    private data class CalendarShape(val year: Long, val month: Long, val books: List<StatsBookRef>)
+
+    @Serializable
+    private data class DayShape(val day: String, @SerialName("time_zone") val timeZone: String, val sessions: List<StatsDaySession>)
 
     @Serializable
     private data class JournalShape(val results: List<Result>) {
@@ -551,6 +595,26 @@ class ApiClient(
             parse { strict.decodeFromString(JournalShape.serializer(), text) }?.takeIf { it.results.size == sent }
                 ?: throw ApiError.ServerPredatesApp
             return parse { ShishoJson.decodeFromString(JournalResponse.serializer(), text) } ?: throw ApiError.ServerPredatesApp
+        }
+
+        /** Reading Stats, which always have their time zone and totals. */
+        fun statsResponse(body: ByteArray): StatsResponse = shaped(body, StatsShape.serializer(), StatsResponse.serializer())
+
+        /** A heatmap, which always has its window and days. */
+        fun statsHeatmapResponse(body: ByteArray): StatsHeatmapResponse = shaped(body, HeatmapShape.serializer(), StatsHeatmapResponse.serializer())
+
+        /** A month of the calendar, which always names itself and its Books. */
+        fun statsCalendarResponse(body: ByteArray): StatsCalendarResponse =
+            shaped(body, CalendarShape.serializer(), StatsCalendarResponse.serializer())
+
+        /** A day's detail, which always has its day, time zone, and Sessions. */
+        fun statsDayResponse(body: ByteArray): StatsDayResponse = shaped(body, DayShape.serializer(), StatsDayResponse.serializer())
+
+        /** body as T, once it has shape's fields, which only Shisho sends. */
+        private fun <S, T> shaped(body: ByteArray, shape: kotlinx.serialization.KSerializer<S>, type: kotlinx.serialization.KSerializer<T>): T {
+            val text = body.decodeToString()
+            parse { strict.decodeFromString(shape, text) } ?: throw ApiError.ServerPredatesApp
+            return parse { ShishoJson.decodeFromString(type, text) } ?: throw ApiError.ServerPredatesApp
         }
 
         /** A sign-in, which always names its credential, Device, and user. */

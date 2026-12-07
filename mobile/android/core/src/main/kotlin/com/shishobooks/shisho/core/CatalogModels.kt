@@ -209,6 +209,8 @@ data class ResourceFile(
 data class ListSummary(
     val id: Long,
     val name: String,
+    /** The id a List made on this device was made under, which its page follows. */
+    val localId: String? = null,
     val description: String?,
     /** "owner", or what the List Share allows. */
     val permission: String,
@@ -268,7 +270,7 @@ data class BookRelated(
     sealed interface Source {
         data class Series(val id: Long, val name: String) : Source
         data class Person(val id: Long, val name: String) : Source
-        data class List(val id: Long, val name: String) : Source
+        data class List(val id: Long, val name: String, val localId: String? = null) : Source
         data object ToRead : Source
     }
 

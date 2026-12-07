@@ -1,12 +1,17 @@
 package com.shishobooks.shisho.core
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
+import java.time.LocalDate
+import java.util.Collections
 import kotlin.coroutines.coroutineContext
 
 /**
- * Brings an account's copy of the catalog up to date from the change feed
- * (ADR 0023): every page after the stored cursor, each applied in one
- * transaction.
+ * Syncs an account both ways: brings the copy of the catalog up to date from
+ * the change feed (ADR 0023), every page after the stored cursor, each
+ * applied in one transaction, and sends the journal of changes made on the
+ * device (ADR 0024). Then it fetches Reading Stats and the Calendar copies
+ * kept, so they count what the journal sent.
  */
 class SyncEngine(
     private val client: ApiClient,
@@ -24,7 +29,15 @@ class SyncEngine(
      * null when it ends.
      */
     private val onProgress: suspend (FeedProgress?) -> Unit = {},
+    /** This year, for the Reading Stats every sync fetches. */
+    private val thisYear: () -> Long = { LocalDate.now().year.toLong() },
 ) {
+    /**
+     * Years of Reading Stats a screen asked for that have no copy yet,
+     * fetched with the next sync's.
+     */
+    private val wantedYears: MutableSet<Long> = Collections.synchronizedSet(mutableSetOf())
+
     /**
      * Syncs until the feed has nothing more, sends the journal (ADR 0024),
      * then syncs again for what the journal changed. The feed comes first so
@@ -35,7 +48,7 @@ class SyncEngine(
         // A feed that fails doesn't keep the journal from being sent.
         var feedError: Throwable? = null
         try {
-            pullFeed()
+            pullFeedAndConfirm()
         } catch (error: ApiError) {
             // The server refused the account itself; the journal would be
             // refused too, and a failure sending it mustn't hide why.
@@ -45,7 +58,108 @@ class SyncEngine(
         val pending = store.read(::pendingCount)
         sendJournal()
         feedError?.let { throw it }
-        if (pending > 0) pullFeed()
+        // A Read-through delete that got its id from that pull goes now,
+        // with the changes waiting behind it, rather than next sync.
+        if (pending > 0 && pullFeedAndConfirm()) {
+            sendJournal()
+            pullFeedAndConfirm()
+        }
+        // Stats that fail to come keep the copy, which still counts this
+        // device's reading on top; the rest of the sync stands.
+        try {
+            fetchStats()
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            log("reading stats not fetched: ${describe(error)}")
+        }
+    }
+
+    /**
+     * Asks the next sync to fetch Reading Stats for year too, which a screen
+     * shows but the device has no copy of. It's fetched in the sync rather
+     * than beside it, so it never runs while the journal is sent and counts a
+     * session the copy then counts again.
+     */
+    fun want(year: Long) {
+        wantedYears += year
+    }
+
+    /**
+     * Pulls the feed, then stops laying the changes the server took in before
+     * it began over the synced copy, which now holds them. It returns whether
+     * a Read-through delete got the id it waited for ([settlePendingDeletes]).
+     */
+    private suspend fun pullFeedAndConfirm(): Boolean {
+        val began = nowSeconds()
+        // A pull another sync overtook leaves confirming to that one.
+        return pullFeed() && store.feedCaughtUp(began)
+    }
+
+    /**
+     * Fetches Reading Stats again for every range kept, and all time and this
+     * year always, so they count what the journal just sent (ADR 0024).
+     */
+    suspend fun fetchStats() {
+        val ranges = store.statsRanges().toMutableSet<Long?>()
+        ranges += null
+        ranges += thisYear()
+        ranges += synchronized(wantedYears) { wantedYears.toList() }
+        for (year in ranges.sortedBy { it ?: 0 }) {
+            val began = nowSeconds()
+            val stats = client.stats(year)
+            coroutineContext.ensureActive()
+            store.saveStats(stats, year, began)
+            if (year != null) wantedYears -= year
+        }
+        refreshCalendar()
+        store.statsCaughtUp()
+    }
+
+    /**
+     * Fetches every copy of Reading Stats' Calendar again once this device
+     * sent changes that can alter it (markCalendarStale), one request a copy,
+     * so each counts what the server took in before statsCaughtUp stops
+     * laying that over it. A copy the server refuses for good goes; one that
+     * can't come now stays as it was, and holds back what it doesn't count,
+     * until a later sync fetches it.
+     */
+    private suspend fun refreshCalendar() {
+        val began = nowSeconds()
+        var current = true
+        for (key in store.calendarCopiesToRefresh()) {
+            val fetchedAt = nowSeconds()
+            try {
+                when (key) {
+                    is CalendarCacheKey.Heatmap -> {
+                        val response = client.statsHeatmap(key.year)
+                        coroutineContext.ensureActive()
+                        store.saveCalendar(response, key, fetchedAt, viewed = false)
+                    }
+                    is CalendarCacheKey.Month -> {
+                        val response = client.statsCalendar(key.year, key.month)
+                        coroutineContext.ensureActive()
+                        store.saveCalendar(response, key, fetchedAt, viewed = false)
+                    }
+                    is CalendarCacheKey.Day -> {
+                        val response = client.statsDay(key.day)
+                        coroutineContext.ensureActive()
+                        store.saveCalendar(response, key, fetchedAt, viewed = false)
+                    }
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                if (error is ApiError.Server && error.status in 400..499 && error.status != 429) {
+                    log("reading calendar copy ${key.raw} dropped: ${describe(error)}")
+                    store.deleteCalendar(key)
+                } else {
+                    log("reading calendar copy ${key.raw} kept, not fetched again: ${describe(error)}")
+                    current = false
+                }
+            }
+        }
+        if (current) store.calendarRefreshed(began)
     }
 
     /**
@@ -69,8 +183,17 @@ class SyncEngine(
             val listed = capabilities().sorted().joinToString(",")
             val rows = store.pendingJournal(listed, BATCH_SIZE)
             if (rows.isEmpty()) return
+            // Noted first, so a sync that stops once the server has them
+            // still leaves the calendar's copies to fetch again.
+            store.markCalendarStale(rows)
             val response = try {
                 client.journal(rows)
+            } catch (failure: RequestNotSent) {
+                // None of it reached the server, so a Start deleted before the
+                // next sync can go with it unsent.
+                store.unsend(rows)
+                log("journal batch of ${rows.size} not sent: ${describe(failure.error)}")
+                throw failure.error
             } catch (error: ApiError) {
                 log("journal batch of ${rows.size} not sent: ${describe(error)}")
                 throw error
@@ -88,9 +211,10 @@ class SyncEngine(
     /**
      * Pulls the feed to its end. A "start over" answer starts a fresh
      * download from the start, keeping the current copy on screen until it's
-     * done. It stops when another sync moved the copy on first.
+     * done. It stops, reporting false, when another sync moved the copy on
+     * first.
      */
-    private suspend fun pullFeed() {
+    private suspend fun pullFeed(): Boolean {
         // The app keeps no CBZ's pages, so a server that can leaves them out.
         val withoutPages = "page_lists" in capabilities()
         store.startOverIfNeeded()
@@ -113,12 +237,12 @@ class SyncEngine(
             coroutineContext.ensureActive()
             if (!store.apply(page, after = state.cursor, access = fetched.access, ownDeviceId = deviceId)) {
                 onProgress(null)
-                return
+                return false
             }
             onProgress(progress.page(page.entries.size, page.remaining, page.hasMore))
             if (!page.hasMore) {
                 if (fetched.access != null) fetchGained(withoutPages)
-                return
+                return true
             }
         }
     }

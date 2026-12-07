@@ -89,7 +89,9 @@ class CatalogStore(path: String, eraseOnSchemaChange: Boolean = false) {
         if (state.cursor == 0L && access != null && !accessKnown(db)) setAccess(db, access)
         val touched = Touched()
         for (entry in page.entries) applyEntry(db, entry, state.generation, touched, ownDeviceId)
+        dropOutdatedProgress(db, ownDeviceId)
         reindex(db, touched)
+        rebuildLayer(db, touched)
         db.execute(
             "UPDATE sync_state SET cursor = ?, expired_through = ?, last_synced_at = ? WHERE id = 1",
             page.cursor, page.expiredThrough, System.currentTimeMillis(),
@@ -112,7 +114,7 @@ class CatalogStore(path: String, eraseOnSchemaChange: Boolean = false) {
         dropped.series += db.longs(
             "SELECT DISTINCT bs.series_id FROM book_series bs JOIN books b ON b.id = bs.book_id WHERE b.generation < ?", generation,
         )
-        for (table in listOf("books", "libraries", "reading_positions", "read_throughs", "lists", "user_books") + ResourceKind.entries.map { it.table }) {
+        for (table in listOf("books", "libraries", "reading_positions", "synced_read_throughs", "synced_lists", "synced_user_books") + ResourceKind.entries.map { it.table }) {
             db.execute("DELETE FROM $table WHERE generation < ?", generation)
         }
         dropGoneBookmarks(db, generation)
@@ -125,12 +127,14 @@ class CatalogStore(path: String, eraseOnSchemaChange: Boolean = false) {
                 AND file_id NOT IN (SELECT file_id FROM journal WHERE type = 'reading_position' AND held_for IS NULL AND file_id IS NOT NULL)
             """,
         )
+        dropLocalProgressWithoutPlace(db)
         db.execute("UPDATE sync_state SET starting_over = 0, first_copy_finished = first_copy WHERE id = 1")
         // Each page indexed what it brought, so only what went needs pruning.
         for ((index, table) in listOf("books_fts" to "books") + ResourceKind.entries.map { it.index to it.table }) {
             db.execute("DELETE FROM $index WHERE rowid NOT IN (SELECT id FROM $table)")
         }
         reindex(db, dropped)
+        rebuildLayer(db)
     }
 
     companion object {

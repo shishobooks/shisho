@@ -24,6 +24,12 @@ object FileTypes {
     val all: Set<String> get() = known.keys
 
     fun isAudiobook(fileType: String): Boolean = fileType == "m4b"
+
+    /**
+     * The File Types this version opens: only audiobooks, in the player,
+     * until it has a reader. Home's cards go on in a File of one of these.
+     */
+    val openable: Set<String> = setOf("m4b")
 }
 
 /** The shape of a cover: its width over its height. */

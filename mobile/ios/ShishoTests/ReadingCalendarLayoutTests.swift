@@ -258,4 +258,30 @@ final class ReadingCalendarLayoutTests: XCTestCase {
         XCTAssertEqual(after.from, 0, accuracy: 0.001)
         XCTAssertEqual(after.to, 20, accuracy: 0.001)
     }
+
+    // MARK: - Browsing the heatmap
+
+    func testBrowsingTheHeatmapMovesByDaysAndStaysInsideIt() {
+        // From nothing yet, it starts on the selected day, or the latest.
+        XCTAssertEqual(CalendarLayout.browse(nil, by: -1, today: "2026-12-03", from: "2025-12-04", to: "2026-12-03", selected: nil), "2026-12-03")
+        XCTAssertEqual(CalendarLayout.browse(nil, by: 7, today: "2026-12-03", from: "2025-12-04", to: "2026-12-03", selected: "2026-05-01"), "2026-05-01")
+        XCTAssertEqual(CalendarLayout.browse("2026-12-03", by: -7, today: "2026-12-03", from: "2025-12-04", to: "2026-12-03", selected: nil), "2026-11-26")
+        XCTAssertEqual(CalendarLayout.browse("2025-12-06", by: -7, today: "2026-12-03", from: "2025-12-04", to: "2026-12-03", selected: nil), "2025-12-04")
+        XCTAssertEqual(CalendarLayout.browse("2026-12-30", by: 7, today: "2026-12-03", from: "2026-01-01", to: "2026-12-31", selected: nil), "2026-12-31")
+    }
+
+    func testAnEmptyCopyShowsOnlyOnceNoFetchIsUnderWay() {
+        XCTAssertFalse(CalendarLayout.waitsOnEmpty(empty: false, waiting: true), "a copy with reading shows while it's fetched again")
+        XCTAssertTrue(CalendarLayout.waitsOnEmpty(empty: true, waiting: true), "an empty one waits for the fetch")
+        XCTAssertFalse(CalendarLayout.waitsOnEmpty(empty: true, waiting: false), "and shows empty once none is under way")
+
+        XCTAssertTrue(CalendarLayout.showsEmptyMonth(deviceOnly: true, waiting: false), "a month never fetched, under this device's own heatmap")
+        XCTAssertFalse(CalendarLayout.showsEmptyMonth(deviceOnly: true, waiting: true))
+        XCTAssertFalse(CalendarLayout.showsEmptyMonth(deviceOnly: false, waiting: false), "the server's heatmap waits for the server's month")
+
+        XCTAssertTrue(CalendarLayout.showsDay(empty: false, waiting: true, monthDeviceOnly: false))
+        XCTAssertTrue(CalendarLayout.showsDay(empty: true, waiting: false, monthDeviceOnly: true), "an empty day under a month of this device's own")
+        XCTAssertFalse(CalendarLayout.showsDay(empty: true, waiting: true, monthDeviceOnly: true), "not while its fetch runs")
+        XCTAssertFalse(CalendarLayout.showsDay(empty: true, waiting: false, monthDeviceOnly: false), "nor under the server's month")
+    }
 }

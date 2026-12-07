@@ -17,13 +17,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
@@ -35,9 +40,9 @@ import com.shishobooks.shisho.R
 import com.shishobooks.shisho.core.BookDetail
 import com.shishobooks.shisho.core.CoverShape
 import com.shishobooks.shisho.core.FileChapter
+import com.shishobooks.shisho.core.FileProgress
 import com.shishobooks.shisho.core.FileTypes
 import com.shishobooks.shisho.core.Format
-import com.shishobooks.shisho.core.ListenProgress
 import com.shishobooks.shisho.core.ResourceKind
 import com.shishobooks.shisho.core.Route
 import com.shishobooks.shisho.core.book as readBook
@@ -68,11 +73,14 @@ fun FileScreen(bookId: Long, fileId: Long) {
     val book = found?.value
     val file = book?.files?.firstOrNull { it.id == fileId }
     var tint by remember { mutableStateOf<Color?>(null) }
+    var clearing by rememberSaveable { mutableStateOf(false) }
 
-    CoverPage(file?.label.orEmpty(), rememberScrollState(), tint) {
+    // Its menu clears the saved place, when there's one to clear.
+    val canClear = file != null && FileProgress.hasSavedPlace(file.id, file.progress, listen?.value)
+    CoverPage(file?.label.orEmpty(), rememberScrollState(), tint, { if (canClear) FileMenu { clearing = true } }) {
         when {
             file != null -> {
-                FileHero(book, file, listen?.value) { tint = it }
+                FileHero(book, file) { tint = it }
                 FileActions(file.id, file.label, FileTypes.isKnown(file.fileType), download, Modifier.padding(top = 20.dp))
                 listen?.value?.let { ListenCard(it, Modifier.padding(top = 22.dp), LocalModel.current.canOpen(it.fileId)) }
                 val edition = editionRows(file)
@@ -81,13 +89,33 @@ fun FileScreen(bookId: Long, fileId: Long) {
                 Heading(text(R.string.on_disk))
                 Rows(diskRows(file), Modifier.testTag("file.disk"))
             }
-            found != null -> EmptyNotice(text(R.string.file_gone), Lucide.FileX, Modifier.padding(top = 60.dp))
+            found != null -> EmptyNotice(text(R.string.file_gone), Lucide.FileX, Modifier.padding(top = 80.dp))
+        }
+    }
+    if (clearing && file != null) ClearPositionDialog(file.id, file.label) { clearing = false }
+}
+
+/** The File page's menu, in its bar. */
+@Composable
+private fun FileMenu(clear: () -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        BarButton(Lucide.Ellipsis, text(R.string.more), { open = true }, Modifier.testTag("file.menu"))
+        ChoiceMenu(open, { open = false }) {
+            MenuItem(
+                text(R.string.clear_saved_position), "file.clearPosition",
+                {
+                    open = false
+                    clear()
+                },
+                Lucide.RotateCcw,
+            )
         }
     }
 }
 
 @Composable
-private fun FileHero(book: BookDetail, file: BookDetail.File, listen: ListenProgress?, onTint: (Color) -> Unit) {
+private fun FileHero(book: BookDetail, file: BookDetail.File, onTint: (Color) -> Unit) {
     val model = LocalModel.current
     val resources = resources()
     val supplement = file.fileRole == "supplement"
@@ -129,7 +157,6 @@ private fun FileHero(book: BookDetail, file: BookDetail.File, listen: ListenProg
             fileSize(file.sizeBytes),
         ).joinToString(" · ")
         Box(Modifier.padding(top = 10.dp).semantics(mergeDescendants = true) {}) { Facts(file, facts, centered = true) }
-        FileProgressLine(file, listen, Modifier.padding(top = 10.dp))
     }
 }
 
@@ -158,13 +185,18 @@ private fun Chapters(file: BookDetail.File, chapters: List<FileChapter>) {
 }
 
 /**
- * One of the File's chapters, with where it starts. An EPUB's are indented
+ * One of the File's chapters: an audiobook's plays from its start, and a
+ * comic's or PDF's says which page it starts on. An EPUB's are indented
  * under the chapters they belong to.
  */
 @Composable
 private fun ChapterRow(file: BookDetail.File, chapter: FileChapter) {
-    val page = chapter.startPage?.takeIf { file.fileType == "cbz" || file.fileType == "pdf" }
     val seconds = chapter.startSeconds?.takeIf { FileTypes.isAudiobook(file.fileType) }
+    if (seconds != null) {
+        AudioChapterRow(file, chapter, seconds)
+        return
+    }
+    val page = chapter.startPage?.takeIf { file.fileType == "cbz" || file.fileType == "pdf" }
     // How deep it sits, which the indent shows on screen.
     val level = if (chapter.depth > 0) text(R.string.level, chapter.depth + 1) else null
     Row(
@@ -177,8 +209,40 @@ private fun ChapterRow(file: BookDetail.File, chapter: FileChapter) {
         Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
     ) {
         Text(chapter.title, Modifier.weight(1f), style = Type.subheadline)
-        if (seconds != null) Text(Format.clock(seconds), color = Theme.mutedForeground, style = Type.footnote.copy(fontFamily = Theme.geistMono))
         if (page != null) Text(text(R.string.page_number, (page + 1).toInt()), color = Theme.mutedForeground, style = Type.footnote.tabular)
+    }
+}
+
+/** An audiobook's chapter, which plays the File from the chapter's start. */
+@Composable
+private fun AudioChapterRow(file: BookDetail.File, chapter: FileChapter, seconds: Double) {
+    val model = LocalModel.current
+    val clock = Format.clock(seconds)
+    val hint = text(R.string.plays_from_chapter)
+    val play = { model.listen(file.id, seconds) }
+    Row(
+        Modifier
+            .testTag("file.chapter")
+            // Cleared on the row itself, so the one node holds both its id
+            // and its words (mobile/AGENTS.md).
+            .clearAndSetSemantics {
+                contentDescription = chapter.title
+                stateDescription = clock
+                role = Role.Button
+                onClick(hint) {
+                    play()
+                    true
+                }
+            }
+            .clickable(onClick = play)
+            .fillMaxWidth()
+            .heightIn(min = 46.dp)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
+    ) {
+        Text(chapter.title, Modifier.weight(1f), style = Type.subheadline)
+        Icon(Lucide.Play, 14.dp, tint = Theme.mutedForeground)
+        Text(clock, color = Theme.mutedForeground, style = Type.footnote.copy(fontFamily = Theme.geistMono))
     }
 }
 

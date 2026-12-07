@@ -109,6 +109,8 @@ struct ResourceFile: Identifiable, Hashable, Sendable {
 /// A List as the Lists tab shows it.
 struct ListSummary: Identifiable, Hashable, Sendable {
     let id: Int
+    /// The id this installation made it under, for one made here.
+    var localID: String?
     let name: String
     let description: String?
     /// "owner", or what the List Share allows.
@@ -156,9 +158,9 @@ struct Touched {
     var genres = Set<Int>()
     var tags = Set<Int>()
     var publishers = Set<Int>()
-    /// The user's reading record changed, so what screens read of it is
-    /// rebuilt.
-    var reading = false
+    /// What of the user's reading record changed, so what screens read of
+    /// it is rebuilt.
+    var reading = LayerScope()
 }
 
 extension CatalogStore {
@@ -427,7 +429,7 @@ extension CatalogStore {
                 """, arguments: [entry.id, entry.libraryId]))
             try db.execute(sql: "DELETE FROM books WHERE id = ? AND library_id = ?", arguments: [entry.id, entry.libraryId])
         case .userBook:
-            touched.reading = true
+            touched.reading.books.insert(entry.id)
             try confirmApplied(book: entry.id, types: userBookTypes, in: db)
             if entry.deleted {
                 try db.execute(sql: "DELETE FROM synced_user_books WHERE book_id = ?", arguments: [entry.id])
@@ -443,7 +445,10 @@ extension CatalogStore {
                 try db.execute(sql: "DELETE FROM chosen_page_flows WHERE book_id = ? AND accepted", arguments: [record.bookId])
             }
         case .list:
-            touched.reading = true
+            touched.reading.lists.insert(entry.id)
+            if let localID = entry.list?.localId {
+                touched.reading.localLists.insert(localID)
+            }
             try confirmApplied(list: entry.id, localID: entry.list?.localId, in: db)
             if entry.deleted {
                 try dropList(entry.id, in: db)
@@ -486,11 +491,11 @@ extension CatalogStore {
                 generation = excluded.generation
             """, arguments: [list.id, list.localId, list.name, list.description, list.isOrdered, list.defaultSort.rawValue, list.owner.id,
                              list.owner.username, list.permission.rawValue, sharesJSON, generation])
-        try db.execute(sql: "DELETE FROM synced_list_books WHERE list_id = ?", arguments: [list.id])
-        for (position, book) in list.books.enumerated() {
-            try db.execute(sql: "INSERT INTO synced_list_books (list_id, position, book_id, sort_order, added_at) VALUES (?, ?, ?, ?, ?)",
-                           arguments: [list.id, position, book.bookId, book.sortOrder, timestamp(book.addedAt) ?? 0])
-        }
+        // Only the Books that changed, as a long List brought again for one
+        // Book added or moved would otherwise rewrite every row.
+        let books = list.books.map { ReadingRecord.ListBook(bookID: $0.bookId, sortOrder: $0.sortOrder, addedAt: timestamp($0.addedAt) ?? 0) }
+        let have = try listBookRows(db, table: "synced_list_books", lists: [list.id])[list.id] ?? [:]
+        try writeListBooks(books, list: list.id, table: "synced_list_books", have: have, in: db)
     }
 
     /// The Book's parts this file adds: its description is set with the
@@ -715,9 +720,7 @@ extension CatalogStore {
                 try CatalogStore.applyEntry(entry, generation: generation, ownDeviceID: ownDeviceID, touched: &touched, in: db)
             }
             try CatalogStore.reindex(touched, in: db)
-            if touched.reading {
-                try CatalogStore.rebuildLayer(db)
-            }
+            try CatalogStore.rebuildLayer(db, touched: touched)
             if let libraryID {
                 try db.execute(sql: "UPDATE library_access SET cursor = ?, complete = ? WHERE library_id = ?",
                                arguments: [page.cursor, !page.hasMore, libraryID])
@@ -1017,14 +1020,14 @@ extension CatalogStore {
 
     static func lists(_ db: Database) throws -> [ListSummary] {
         try Row.fetchAll(db, sql: """
-            SELECT l.id, l.name, l.description, l.permission, l.owner_name, l.shares,
+            SELECT l.id, l.local_id, l.name, l.description, l.permission, l.owner_name, l.shares,
                 (SELECT COUNT(*) FROM list_books lb JOIN books b ON b.id = lb.book_id WHERE lb.list_id = l.id) AS book_count
             FROM lists l ORDER BY l.permission != 'owner', l.name COLLATE NOCASE, l.id
             """).map { row in
             let id: Int = row["id"]
             let shares = ((row["shares"] as String?)?.data(using: .utf8))
                 .flatMap { try? JSONDecoder().decode([ListShare].self, from: $0) } ?? []
-            return ListSummary(id: id, name: row["name"], description: row["description"], permission: row["permission"],
+            return ListSummary(id: id, localID: row["local_id"], name: row["name"], description: row["description"], permission: row["permission"],
                                ownerName: row["owner_name"], bookCount: row["book_count"], shares: shares)
         }
     }
@@ -1039,7 +1042,7 @@ extension CatalogStore {
         let sort = try String.fetchOne(db, sql: "SELECT default_sort FROM lists WHERE id = ?", arguments: [listID]) ?? ""
         let order: String
         switch sort {
-        case "manual": order = "lb.sort_order IS NULL, lb.sort_order, lb.added_at DESC"
+        case "manual": order = listBookOrder("lb")
         case "added_at_asc": order = "lb.added_at ASC"
         case "title_asc": order = "b.sort_title COLLATE NOCASE ASC"
         case "title_desc": order = "b.sort_title COLLATE NOCASE DESC"
@@ -1056,7 +1059,11 @@ extension CatalogStore {
             order = "\(LibrarySort.statusRank("b.id")) \(sort.hasSuffix("asc") ? "ASC" : "DESC")"
         default: order = "lb.added_at DESC"
         }
-        var sql = summarySQL + " JOIN list_books lb ON lb.book_id = b.id AND lb.list_id = ? ORDER BY \(order), lb.position"
+        // Books the sort ties keep the List's order.
+        var sql = summarySQL + " JOIN list_books lb ON lb.book_id = b.id AND lb.list_id = ? ORDER BY \(order)"
+        if sort != "manual" {
+            sql += ", " + listBookOrder("lb")
+        }
         if let limit {
             sql += " LIMIT \(limit)"
         }
@@ -1257,7 +1264,8 @@ struct BookRelated: Equatable, Sendable {
     enum Link: Equatable, Sendable {
         case series(id: Int, name: String)
         case person(id: Int, name: String)
-        case list(id: Int, name: String)
+        /// localID is the one a List made here was made under, for its page.
+        case list(id: Int, name: String, localID: String?)
         case none
 
         /// Names the link in a group's id. Spelled out rather than
@@ -1267,7 +1275,7 @@ struct BookRelated: Equatable, Sendable {
             switch self {
             case .series(let id, _): "series:\(id)"
             case .person(let id, _): "person:\(id)"
-            case .list(let id, _): "list:\(id)"
+            case .list(let id, _, _): "list:\(id)"
             case .none: "none"
             }
         }
@@ -1370,7 +1378,7 @@ extension CatalogStore {
             ))
         }
         for row in try Row.fetchAll(db, sql: """
-            SELECT l.id, l.name, l.is_ordered FROM lists l WHERE l.id IN (SELECT list_id FROM list_books WHERE book_id = ?)
+            SELECT l.id, l.local_id, l.name, l.is_ordered FROM lists l WHERE l.id IN (SELECT list_id FROM list_books WHERE book_id = ?)
             ORDER BY l.name COLLATE NOCASE, l.id
             """, arguments: [bookID]) {
             let listID: Int = row["id"]
@@ -1384,7 +1392,7 @@ extension CatalogStore {
             if ordered {
                 books = try summaries(db, rows: Row.fetchAll(db, sql: summarySQL + """
                      JOIN list_books lb ON lb.book_id = b.id AND lb.list_id = ?
-                     ORDER BY lb.sort_order IS NULL, lb.sort_order, lb.added_at DESC, lb.position
+                     ORDER BY \(listBookOrder("lb"))
                      LIMIT \(limit)
                     """, arguments: [listID]))
                 for place in try Row.fetchAll(db, sql: """
@@ -1395,7 +1403,7 @@ extension CatalogStore {
             } else {
                 books = try listBooks(db, listID: listID, limit: limit)
             }
-            related.lists.append(BookRelated.Group(title: row["name"], link: .list(id: listID, name: row["name"]), total: total,
+            related.lists.append(BookRelated.Group(title: row["name"], link: .list(id: listID, name: row["name"], localID: row["local_id"]), total: total,
                                                    lines: books.map { BookRelated.Line(book: $0, meta: places[$0.id]) }))
         }
         return related

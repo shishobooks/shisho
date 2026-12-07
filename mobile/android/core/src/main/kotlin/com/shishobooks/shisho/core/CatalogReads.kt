@@ -28,13 +28,19 @@ fun statusExpression(bookColumn: String): String = """
  * The columns a [BookSummary] reads, for `books b`, its own reading included:
  * the Reading Status as the server derives it, the Rating, and how far through
  * the Book a Read-through underway is, the furthest place in its main Files.
+ * This device's place comes from local_progress, not local_positions: the
+ * player saves its place every few seconds, and lists run again only when the
+ * percent they show changes. It isn't this device's while another device's
+ * newer place is where the File opens (dropOutdatedProgress).
  */
-private val summarySql = """
+internal val summarySql = """
     SELECT b.id, b.library_id, b.title, b.authors, b.cover_version, COALESCE(l.cover_aspect_ratio, 'book') AS aspect,
         ${statusExpression("b.id")} AS status,
         (SELECT rating FROM user_books WHERE book_id = b.id) AS rating,
         CASE WHEN EXISTS (SELECT 1 FROM read_throughs WHERE book_id = b.id AND outcome = 'underway') THEN (
-            SELECT MAX(rp.percentage) FROM book_files f JOIN reading_positions rp ON rp.file_id = f.id
+            SELECT MAX(COALESCE(lp.percentage, rp.percentage)) FROM book_files f
+            LEFT JOIN local_progress lp ON lp.file_id = f.id
+            LEFT JOIN reading_positions rp ON rp.file_id = f.id
             WHERE f.book_id = b.id AND f.file_role = 'main'
         ) END AS progress
     FROM books b
@@ -48,7 +54,7 @@ private fun summary(row: Row) = BookSummary(
 )
 
 /** The Books a query built on [summarySql] finds. */
-private fun summaries(db: Db, suffix: String, vararg arguments: Any?): List<BookSummary> {
+internal fun summaries(db: Db, suffix: String, vararg arguments: Any?): List<BookSummary> {
     val books = db.query(summarySql + suffix, *arguments) { summary(it) }
     if (books.isEmpty()) return books
     val types = fileTypes(db, "WHERE f.book_id IN (${idList(books.map { it.id })})")
@@ -228,7 +234,14 @@ fun book(db: Db, id: Long): BookDetail? {
     }.groupBy({ it.first }, { it.second })
     val files = db.query(
         """
-        SELECT f.*, (SELECT percentage FROM reading_positions WHERE file_id = f.id) AS progress
+        SELECT f.*,
+            -- This device's place while it's where the File opens, as the
+            -- covers show it (dropOutdatedProgress), but exactly, not to the
+            -- whole percent.
+            COALESCE(
+                (SELECT l.percentage FROM local_positions l JOIN local_progress lp ON lp.file_id = l.file_id WHERE l.file_id = f.id),
+                (SELECT percentage FROM reading_positions WHERE file_id = f.id)
+            ) AS progress
         FROM book_files f WHERE f.book_id = ? ORDER BY f.position
         """,
         id,
@@ -456,13 +469,14 @@ fun seriesNumbers(db: Db, seriesId: Long): Map<Long, String> =
 
 fun lists(db: Db): List<ListSummary> = db.query(
     """
-    SELECT l.id, l.name, l.description, l.permission, l.owner_name, l.shares,
+    SELECT l.id, l.local_id, l.name, l.description, l.permission, l.owner_name, l.shares,
         (SELECT COUNT(*) FROM list_books lb JOIN books b ON b.id = lb.book_id WHERE lb.list_id = l.id) AS book_count
     FROM lists l ORDER BY l.permission != 'owner', l.name COLLATE NOCASE, l.id
     """,
 ) {
     ListSummary(
-        id = it.long("id"), name = it.string("name"), description = it.stringOrNull("description"), permission = it.string("permission"),
+        id = it.long("id"), name = it.string("name"), localId = it.stringOrNull("local_id"), description = it.stringOrNull("description"),
+        permission = it.string("permission"),
         ownerName = it.string("owner_name"), bookCount = it.int("book_count"), shares = fromJson(it.string("shares"), ListShare.serializer()),
     )
 }
@@ -477,7 +491,7 @@ fun listBooks(db: Db, listId: Long, limit: Int? = null): List<BookSummary> {
     val sort = db.first("SELECT default_sort FROM lists WHERE id = ?", listId) { it.string(0) } ?: ""
     val direction = if (sort.endsWith("asc")) "ASC" else "DESC"
     val order = when (sort) {
-        "manual" -> "lb.sort_order IS NULL, lb.sort_order, lb.added_at DESC"
+        "manual" -> listBookOrder("lb")
         "added_at_asc" -> "lb.added_at ASC"
         "title_asc", "title_desc" -> "b.sort_title COLLATE NOCASE $direction"
         "author_asc", "author_desc" -> {
@@ -498,9 +512,11 @@ fun listBooks(db: Db, listId: Long, limit: Int? = null): List<BookSummary> {
     return listBooks(db, listId, order, limit)
 }
 
-private fun listBooks(db: Db, listId: Long, order: String, limit: Int?): List<BookSummary> = summaries(
-    db, " JOIN list_books lb ON lb.book_id = b.id AND lb.list_id = ? ORDER BY $order, lb.position" + (limit?.let { " LIMIT $it" } ?: ""), listId,
-)
+/** Books the sort ties keep the List's order. */
+private fun listBooks(db: Db, listId: Long, order: String, limit: Int?): List<BookSummary> {
+    val tied = if (order == listBookOrder("lb")) order else "$order, ${listBookOrder("lb")}"
+    return summaries(db, " JOIN list_books lb ON lb.book_id = b.id AND lb.list_id = ? ORDER BY $tied" + (limit?.let { " LIMIT $it" } ?: ""), listId)
+}
 
 // Related
 
@@ -558,7 +574,7 @@ private fun relatedAuthor(db: Db, bookId: Long, libraryId: Long, limit: Int): Bo
 }
 
 private fun relatedLists(db: Db, bookId: Long, limit: Int): List<BookRelated.Group> {
-    class Found(val id: Long, val name: String, val ordered: Boolean)
+    class Found(val id: Long, val localId: String?, val name: String, val ordered: Boolean)
 
     // To Read, numbered by place, when this Book is on it.
     val queued = " JOIN user_books tr ON tr.book_id = b.id WHERE tr.to_read_position IS NOT NULL"
@@ -575,22 +591,22 @@ private fun relatedLists(db: Db, bookId: Long, limit: Int): List<BookRelated.Gro
     }
     val lists = db.query(
         """
-        SELECT l.id, l.name, l.is_ordered FROM lists l WHERE l.id IN (SELECT list_id FROM list_books WHERE book_id = ?)
+        SELECT l.id, l.local_id, l.name, l.is_ordered FROM lists l WHERE l.id IN (SELECT list_id FROM list_books WHERE book_id = ?)
         ORDER BY l.name COLLATE NOCASE, l.id
         """,
         bookId,
-    ) { Found(it.long("id"), it.string("name"), it.boolean("is_ordered")) }
+    ) { Found(it.long("id"), it.stringOrNull("local_id"), it.string("name"), it.boolean("is_ordered")) }
     return toRead + lists.map { list ->
         // An ordered List reads in its own order and numbers each Book by its
         // place, whatever its default sort, as on the web.
-        val books = if (list.ordered) listBooks(db, list.id, "lb.sort_order IS NULL, lb.sort_order, lb.added_at DESC", limit) else listBooks(db, list.id, limit)
+        val books = if (list.ordered) listBooks(db, list.id, listBookOrder("lb"), limit) else listBooks(db, list.id, limit)
         val places = if (list.ordered) {
             db.query("SELECT book_id, sort_order FROM list_books WHERE list_id = ? AND sort_order IS NOT NULL", list.id) { it.long(0) to it.long(1) }.toMap()
         } else {
             emptyMap()
         }
         BookRelated.Group(
-            BookRelated.Source.List(list.id, list.name),
+            BookRelated.Source.List(list.id, list.name, list.localId),
             count(db, "SELECT COUNT(*) FROM list_books lb JOIN books b ON b.id = lb.book_id WHERE lb.list_id = ?", list.id),
             books.map { book -> BookRelated.Line(book, places[book.id]?.let { BookRelated.Meta.Place(it) }) },
         )

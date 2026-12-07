@@ -138,6 +138,17 @@ final class CatalogStore: Sendable {
         configuration.foreignKeysEnabled = true
         pool = try DatabasePool(path: path, configuration: configuration)
         try CatalogStore.migrator.migrate(pool)
+        // A migration that changes what the reading record laid over holds
+        // asks for it to be laid over again (layer_outdated). It's done
+        // after every migration, so the rebuild reads the schema it was
+        // written for, and the request goes in the same transaction, so an
+        // app killed before then still does it on the next launch.
+        if try pool.read({ try Bool.fetchOne($0, sql: "SELECT EXISTS (SELECT 1 FROM layer_outdated)") }) == true {
+            try pool.write { db in
+                try CatalogStore.rebuildLayer(db)
+                try db.execute(sql: "DELETE FROM layer_outdated")
+            }
+        }
     }
 
     static var migrator: DatabaseMigrator {
@@ -164,6 +175,17 @@ final class CatalogStore: Sendable {
         // Its own migration, since TestFlight builds already ran "v2".
         migrator.registerMigration("v3") { db in
             try CatalogStore.createPublisherSearch(db)
+        }
+        migrator.registerMigration("v4") { db in
+            try CatalogStore.createPendingDeletes(db)
+            try CatalogStore.keyListBooksByBook(db)
+            // The reading record laid over before kept no moments for the
+            // Read-throughs made here, which a delete waiting for its id
+            // dates in the user's time zone.
+            try db.create(table: "layer_outdated") { t in
+                t.primaryKey("id", .integer)
+            }
+            try db.execute(sql: "INSERT INTO layer_outdated (id) VALUES (1)")
         }
         return migrator
     }
@@ -291,9 +313,7 @@ final class CatalogStore: Sendable {
             }
             try CatalogStore.dropOutdatedProgress(ownDeviceID: ownDeviceID, in: db)
             try CatalogStore.reindex(touched, in: db)
-            if touched.reading {
-                try CatalogStore.rebuildLayer(db)
-            }
+            try CatalogStore.rebuildLayer(db, touched: touched)
             try db.execute(sql: "UPDATE sync_state SET cursor = ?, expired_through = ?, last_synced_at = ?, default_library_id = ? WHERE id = 1",
                            arguments: [page.cursor, page.expiredThrough, Date(), page.defaultLibraryId])
             if !page.hasMore {
@@ -386,8 +406,14 @@ final class CatalogStore: Sendable {
                 try CatalogStore.keepOffer(position, ownDeviceID: ownDeviceID, in: db)
             }
         case .readThrough:
-            touched.reading = true
+            // The Read-through, and its Book before and after: a Book deleted
+            // leaves its Read-throughs with none, and a deletion names none.
+            touched.reading.readThroughs.insert(entry.id)
+            if let before = try Int.fetchOne(db, sql: "SELECT book_id FROM synced_read_throughs WHERE id = ?", arguments: [entry.id]) {
+                touched.reading.books.insert(before)
+            }
             if let bookID = entry.readThrough?.bookId {
+                touched.reading.books.insert(bookID)
                 try CatalogStore.confirmApplied(book: bookID, types: readThroughTypes, in: db)
             }
             if entry.deleted {
@@ -396,17 +422,21 @@ final class CatalogStore: Sendable {
                 try db.execute(
                     sql: """
                     INSERT INTO synced_read_throughs (id, book_id, begin_day, end_day, outcome, paused, last_read_at, book_title,
-                        book_authors, generation)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        book_authors, generation, ended_seen_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? IN ('finished', 'abandoned') THEN ? END)
                     ON CONFLICT (id) DO UPDATE SET book_id = excluded.book_id, begin_day = excluded.begin_day,
                         end_day = excluded.end_day, outcome = excluded.outcome, paused = excluded.paused,
                         last_read_at = excluded.last_read_at, book_title = excluded.book_title,
-                        book_authors = excluded.book_authors, generation = excluded.generation
+                        book_authors = excluded.book_authors, generation = excluded.generation,
+                        ended_seen_at = CASE WHEN synced_read_throughs.outcome = excluded.outcome
+                            AND synced_read_throughs.end_day IS excluded.end_day THEN synced_read_throughs.ended_seen_at
+                            ELSE excluded.ended_seen_at END
                     """,
                     arguments: [readThrough.id, readThrough.bookId, readThrough.beginDay, readThrough.endDay,
                                 readThrough.outcome.rawValue, readThrough.paused,
                                 readThrough.lastReadAt.flatMap(CatalogStore.timestamp), readThrough.bookTitle,
-                                readThrough.bookAuthors.isEmpty ? nil : CatalogStore.namesJSON(readThrough.bookAuthors), generation]
+                                readThrough.bookAuthors.isEmpty ? nil : CatalogStore.namesJSON(readThrough.bookAuthors), generation,
+                                readThrough.outcome.rawValue, Date().timeIntervalSince1970]
                 )
             }
         case .bookmark:

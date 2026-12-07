@@ -84,6 +84,7 @@ import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.dismiss
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -128,7 +129,8 @@ import kotlinx.coroutines.launch
 @Composable
 fun Control(
     tag: String, label: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, scale: Float = 0.9f,
-    shape: Shape = CircleShape, hint: String? = null, selected: Boolean = false, content: @Composable BoxScope.() -> Unit,
+    shape: Shape = CircleShape, hint: String? = null, selected: Boolean = false, onLongClick: (() -> Unit)? = null,
+    content: @Composable BoxScope.() -> Unit,
 ) {
     Box(
         modifier
@@ -142,8 +144,14 @@ fun Control(
                     if (enabled) onClick()
                     enabled
                 }
+                if (onLongClick != null && enabled) {
+                    onLongClick {
+                        onLongClick()
+                        true
+                    }
+                }
             }
-            .then(if (enabled) Modifier.pressable(scale = scale, shape = shape, onClick = onClick) else Modifier.alpha(0.5f)),
+            .then(if (enabled) Modifier.pressable(scale = scale, shape = shape, onLongClick = onLongClick, onClick = onClick) else Modifier.alpha(0.5f)),
         Alignment.Center, content = content,
     )
 }
@@ -242,7 +250,7 @@ private fun MiniPlayerBar(player: AudioPlayer, file: ListeningFile) {
             val chapter = player.chapterTitle
             Control(
                 "miniplayer.open", listOfNotNull(file.book.title, chapter ?: file.book.authors).joinToString(", "), { model.showPlayer(true) },
-                Modifier.weight(1f), scale = 0.98f, shape = Theme.controlShape,
+                Modifier.weight(1f), scale = 0.98f, shape = Theme.controlShape, hint = text(R.string.opens_player),
             ) {
                 Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
                     Box(Modifier.size(42.dp).clip(Theme.shape), Alignment.Center) { Cover(file.book, 42.dp, file = CoverFile(file.fileId, "m4b", file.coverVersion), onImage = onImage) }
@@ -740,14 +748,14 @@ fun ListenCard(progress: ListenProgress, modifier: Modifier = Modifier, enabled:
                         Text(title, style = Type.callout.bold, color = Theme.primaryForeground)
                     }
                     content()
-                    if (seconds > 1 && !finished) Text(percent, color = Theme.primaryForeground, style = Type.title3.copy(fontWeight = FontWeight.Black).tabular)
+                    if (seconds > 1 && !finished) Text(percent, color = Theme.primaryForeground, style = Type.title3.copy(fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.4).sp).tabular)
                 }
             } else {
                 Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 16.dp, vertical = 12.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
                     icon()
                     Box(Modifier.weight(1f)) { content() }
                     if (seconds > 1 && !finished) {
-                        Text(percent, color = Theme.primaryForeground, style = Type.title3.copy(fontWeight = FontWeight.Black, letterSpacing = (-0.4).sp).tabular)
+                        Text(percent, color = Theme.primaryForeground, style = Type.title3.copy(fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.4).sp).tabular)
                     }
                 }
             }
@@ -757,12 +765,14 @@ fun ListenCard(progress: ListenProgress, modifier: Modifier = Modifier, enabled:
 
 /** A File's listen button beside its row on the Book's page: headphones, or the playing indicator while it plays. */
 @Composable
-fun FileListenButton(fileId: Long, label: String, enabled: Boolean) {
+fun FileListenButton(fileId: Long, label: String, enabled: Boolean, narrators: List<String> = emptyList()) {
     val model = LocalModel.current
     val player = model.session?.player
     val playing = player?.file?.fileId == fileId && player.showsPlaying
+    // Names the narrators too, since editions often share a name.
+    val spoken = if (narrators.isEmpty()) text(R.string.listen_to, label) else text(R.string.listen_to_narrated, label, narrators.joinToString(", "))
     Control(
-        "file.listen.$fileId", text(R.string.listen_to, label), { model.listen(fileId) }, Modifier.size(44.dp),
+        "file.listen.$fileId", spoken, { model.listen(fileId) }, Modifier.size(44.dp),
         enabled = enabled, shape = RoundedCornerShape(10.dp),
     ) {
         Box(Modifier.size(40.dp).background(Theme.primary.copy(alpha = 0.12f), RoundedCornerShape(10.dp)), Alignment.Center) {

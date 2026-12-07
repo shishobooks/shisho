@@ -59,6 +59,20 @@ struct CalendarShown<Value: Sendable & Equatable>: Sendable, Equatable {
     let deviceOnly: Bool
 }
 
+extension CalendarShown where Value == Shishoapp.StatsHeatmapResponse {
+    /// A heatmap never fetched with nothing of this device's to show, as on
+    /// a phone that never reached the server: the Calendar shows it empty
+    /// once no fetch is under way.
+    var empty: Bool { deviceOnly && value.days.isEmpty && value.firstDay == nil }
+}
+
+extension CalendarShown where Value == CalendarDayDetail {
+    /// A day never fetched with nothing of this device's on it: the
+    /// Calendar shows it empty under a month of this device's own, as on a
+    /// phone that never reached the server, once no fetch is under way.
+    var empty: Bool { deviceOnly && value.response.sessions.isEmpty && value.response.finished.isEmpty }
+}
+
 /// Lays this device's reading the server hasn't counted over the copies of
 /// Reading Stats' Calendar, as the Overview lays it over Reading Stats:
 /// Session time on the days of zone it fell on, split at midnight as the
@@ -92,12 +106,11 @@ enum CalendarLayering {
     /// over copy, reading and listening apart. today is the day it is now in
     /// zone: a copy fetched on an earlier day moves on to it, the last 12
     /// months sliding with it. Without a copy, the heatmap holds sessions
-    /// alone, or is nil when there's nothing unsynced to show.
+    /// alone, and is empty when there's nothing unsynced to show.
     static func heatmap(_ copy: Shishoapp.StatsHeatmapResponse?, year: Int?, today: String,
                         sessions: [UnsyncedCalendarSession], finishes: [UnsyncedFinish],
-                        zone: TimeZone) -> Shishoapp.StatsHeatmapResponse? {
+                        zone: TimeZone) -> Shishoapp.StatsHeatmapResponse {
         let placed = sessions.map { days($0, zone: zone) }
-        let anything = placed.contains { !$0.isEmpty } || !finishes.isEmpty
         var shown: Shishoapp.StatsHeatmapResponse
         if let copy {
             shown = copy
@@ -109,7 +122,6 @@ enum CalendarLayering {
                 }
             }
         } else {
-            guard anything else { return nil }
             let (from, to) = window(year: year, today: today)
             shown = Shishoapp.StatsHeatmapResponse(today: today, from: from, to: to, firstDay: nil, days: [])
         }
@@ -142,10 +154,11 @@ enum CalendarLayering {
     // MARK: - The month
 
     /// The month's calendar with sessions laid over copy: each Book's time
-    /// on each day it fell on, and finishes on their days. Without a copy,
-    /// the month holds them alone, or is nil when none falls in it.
+    /// on each day it fell on, and finishes on their days, less the copy's
+    /// finishes deleted here. Without a copy, the month holds them alone, or
+    /// is nil when none falls in it.
     static func month(_ copy: Shishoapp.StatsCalendarResponse?, year: Int, month: Int,
-                      sessions: [UnsyncedCalendarSession], finishes: [UnsyncedFinish],
+                      sessions: [UnsyncedCalendarSession], finishes: [UnsyncedFinish], deleted: [UnsyncedFinish] = [],
                       zone: TimeZone) -> Shishoapp.StatsCalendarResponse? {
         let prefix = String(format: "%04d-%02d-", year, month)
         var added: [String: [String: Double]] = [:]
@@ -162,6 +175,18 @@ enum CalendarLayering {
         var shown = copy ?? Shishoapp.StatsCalendarResponse(year: year, month: month, books: [], days: [])
         for ref in shown.books { refs[ref.key] = ref }
         var byDay = Dictionary(shown.days.map { ($0.day, $0) }, uniquingKeysWith: { first, _ in first })
+        // A finish deleted here leaves its day, and the Book goes from a day,
+        // and the month, with nothing else on them.
+        for gone in deleted where gone.day.hasPrefix(prefix) {
+            guard var row = byDay[gone.day], let index = row.books.firstIndex(where: { $0.key == gone.book.key && $0.finished })
+            else { continue }
+            row.books[index].finished = false
+            if row.books[index].seconds <= 0 { row.books.remove(at: index) }
+            byDay[gone.day] = row.books.isEmpty ? nil : row
+            if !byDay.values.contains(where: { $0.books.contains { $0.key == gone.book.key } }) {
+                shown.books.removeAll { $0.key == gone.book.key }
+            }
+        }
         var shownKeys = Set(shown.books.map(\.key))
         func change(_ day: String, _ key: String, _ update: (inout Shishoapp.StatsCalendarDayBook) -> Void) {
             var row = byDay[day] ?? Shishoapp.StatsCalendarDay(day: day)
@@ -207,13 +232,17 @@ enum CalendarLayering {
 
     /// The day's detail with sessions laid over copy, each listed with its
     /// time on the day as this device's (deviceID, deviceName), and
-    /// finishes the copy doesn't list. A copy's own time zone places them;
-    /// zone does without one. Nil without a copy when nothing unsynced
-    /// falls on the day.
+    /// finishes the copy doesn't list, less the copy's finishes deleted
+    /// here. A copy's own time zone places them; zone does without one.
+    /// Without a copy, the day holds them alone, and is empty when nothing
+    /// unsynced falls on it.
     static func day(_ copy: Shishoapp.StatsDayResponse?, day: String, sessions: [UnsyncedCalendarSession],
-                    finishes: [UnsyncedFinish], zone: TimeZone, deviceID: String, deviceName: String?) -> CalendarDayDetail? {
+                    finishes: [UnsyncedFinish], deleted: [UnsyncedFinish] = [], zone: TimeZone, deviceID: String,
+                    deviceName: String?) -> CalendarDayDetail {
         let zone = copy.flatMap { TimeZone(identifier: $0.timeZone) } ?? zone
         var detail = CalendarDayDetail(response: copy ?? Shishoapp.StatsDayResponse(day: day, timeZone: zone.identifier))
+        let gone = Set(deleted.filter { $0.day == day }.map(\.book.key))
+        detail.response.finished.removeAll { gone.contains($0.key) }
         for session in sessions {
             guard let part = days(session, zone: zone).first(where: { $0.day == day }) else { continue }
             let id = -(detail.pendingSessions.count + 1)
@@ -231,7 +260,6 @@ enum CalendarLayering {
             detail.response.finished.append(finish.book)
             detail.pendingFinished.insert(finish.book.key)
         }
-        guard copy != nil || !detail.pendingSessions.isEmpty || !detail.pendingFinished.isEmpty else { return nil }
         if !detail.pendingSessions.isEmpty {
             detail.response.sessions = detail.response.sessions.enumerated().sorted { a, b in
                 let at = CalendarLayout.instant(a.element.startedAt) ?? .distantPast

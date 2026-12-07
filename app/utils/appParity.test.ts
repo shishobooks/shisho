@@ -3,12 +3,12 @@ import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
-// Reading Stats is drawn twice, by the web app and by the Shisho app, and
-// the two should say and look the same. These read both sides' sources and
-// fail when one gains, loses, or rewords an Overview card, tile, or note the
-// other doesn't, or when the app's chart or calendar colors drift from the
-// web's. The Calendar tab's words aren't compared: a phone lays it out
-// differently, with words of its own.
+// Reading Stats is drawn three times, by the web app and by the Shisho app
+// on iOS and on Android, and they should say and look the same. These read
+// each side's sources and fail when one gains, loses, or rewords an Overview
+// card, tile, or note another doesn't, or when an app's chart or calendar
+// colors drift from the web's. The Calendar tab's words aren't compared: a
+// phone lays it out differently, with words of its own.
 
 const read = (path: string) =>
   readFileSync(fileURLToPath(new URL(path, import.meta.url)), "utf8");
@@ -16,6 +16,17 @@ const read = (path: string) =>
 const webPage = read("../components/pages/ReadingStatsPage.tsx");
 const webSections = read("../components/library/ReadingStatsSections.tsx");
 const appStats = read("../../mobile/ios/Shisho/UI/ReadingStatsView.swift");
+const android = "../../mobile/android/app/src/main/";
+const androidStats = read(
+  `${android}kotlin/com/shishobooks/shisho/ui/ReadingStatsScreen.kt`,
+);
+const androidCharts = read(
+  `${android}kotlin/com/shishobooks/shisho/ui/StatsCharts.kt`,
+);
+const androidTheme = read(
+  `${android}kotlin/com/shishobooks/shisho/ui/Theme.kt`,
+);
+const androidResources = read(`${android}res/values/strings.xml`);
 const css = read("../index.css");
 
 const squash = (text: string) => text.replace(/\s+/g, " ").trim();
@@ -52,7 +63,7 @@ const webStrings = () => {
   ].map(squash);
 };
 
-// The same from the app's Overview.
+// The same from the iOS app's Overview.
 const appStrings = () =>
   [
     ...all(
@@ -72,29 +83,71 @@ const appStrings = () =>
     ),
   ].map(squash);
 
-describe("Reading Stats on the web and in the Shisho app", () => {
-  it("finds what each side shows", () => {
-    // A guard against the patterns silently matching nothing.
-    expect(webStrings().length).toBeGreaterThan(15);
-    expect(appStrings().length).toBeGreaterThan(15);
-  });
+// Android's words are in strings.xml, by name, as Android escapes them.
+const androidString = (name: string) => {
+  const match = androidResources.match(
+    new RegExp(`<string name="${name}"[^>]*>([^<]*)</string>`),
+  );
+  if (!match) throw new Error(`no string ${name} in strings.xml`);
+  return match[1].replace(/\\(['"])/g, "$1");
+};
 
-  it("says everything the web says in the app", () => {
-    const app = squash(appStats);
-    const missing = webStrings().filter((s) => !app.includes(`"${s}"`));
-    expect(missing).toEqual([]);
-  });
+// The same from the Android app's Overview, each R.string resolved.
+const androidStrings = () =>
+  [
+    ...all(androidStats, /StatTile(?:Frame)?\(text\(R\.string\.(\w+)\)/g),
+    ...all(androidStats, /StatsCard\(text\(R\.string\.(\w+)\)/g),
+    ...all(
+      androidStats,
+      /StatsCard\(text\(if \(year == null\) R\.string\.(\w+) else R\.string\.(\w+)\)/g,
+    ),
+    ...all(androidStats, /emptyMessage = text\(R\.string\.(\w+)\)/g),
+    ...all(androidStats, /EmptyNote\(text\(R\.string\.(\w+)\)\)/g),
+    ...all(
+      between(androidStats, "private fun PaceList", "private fun PlaceList"),
+      /\bText\(text\(R\.string\.(\w+)\)/g,
+    ),
+  ]
+    .map(androidString)
+    .map(squash);
 
-  it("says everything the app says on the web", () => {
-    const web = squash(webPage + webSections);
-    // A string the app fills in, like "No \(noun.many) match.", can't be
-    // looked for word for word.
-    const missing = appStrings()
-      .filter((s) => !s.includes("\\("))
-      .filter((s) => !web.includes(s));
-    expect(missing).toEqual([]);
-  });
-});
+describe.each([
+  {
+    app: "iOS",
+    strings: appStrings,
+    // Swift spells its words in place.
+    says: (s: string) => squash(appStats).includes(`"${s}"`),
+  },
+  {
+    app: "Android",
+    strings: androidStrings,
+    says: (s: string) => androidStrings().includes(s),
+  },
+])(
+  "Reading Stats on the web and in the Shisho app on $app",
+  ({ strings, says }) => {
+    it("finds what each side shows", () => {
+      // A guard against the patterns silently matching nothing.
+      expect(webStrings().length).toBeGreaterThan(15);
+      expect(strings().length).toBeGreaterThan(15);
+    });
+
+    it("says everything the web says in the app", () => {
+      const missing = webStrings().filter((s) => !says(s));
+      expect(missing).toEqual([]);
+    });
+
+    it("says everything the app says on the web", () => {
+      const web = squash(webPage + webSections);
+      // A string the app fills in, like "No \(noun.many) match.", can't be
+      // looked for word for word.
+      const missing = strings()
+        .filter((s) => !s.includes("\\(") && !s.includes("%1$"))
+        .filter((s) => !web.includes(s));
+      expect(missing).toEqual([]);
+    });
+  },
+);
 
 // OKLCH to 8-bit sRGB, as CSS Color 4 converts it, for comparing the web's
 // colors with the app's asset catalog.
@@ -148,6 +201,15 @@ const assetColor = (name: string, dark: boolean) => {
   return [red, green, blue].map((v) => Number.parseInt(v, 16));
 };
 
+// An Android color, Color(0xAARRGGBB), named in one of Theme.kt's palettes.
+const androidColor = (palette: string, name: string) => {
+  const match = palette.match(
+    new RegExp(`${name} = Color\\(0x[0-9A-Fa-f]{2}([0-9A-Fa-f]{6})\\)`),
+  );
+  if (!match) throw new Error(`no ${name} in that palette of Theme.kt`);
+  return [0, 2, 4].map((i) => Number.parseInt(match[1].slice(i, i + 2), 16));
+};
+
 describe("the Shisho app's chart colors", () => {
   it("draw reading and listening in the same steps as the web", () => {
     // Each side's own mapping, so neither can repoint a series alone.
@@ -157,24 +219,54 @@ describe("the Shisho app's chart colors", () => {
     expect(between(css, ".dark {", "}")).not.toMatch(/--(reading|listening):/);
     expect(appStats).toMatch(/static let reading = Color\("ChartSeries1"\)/);
     expect(appStats).toMatch(/static let listening = Color\("ChartSeries2"\)/);
+    expect(androidCharts).toMatch(
+      /val reading: Color @Composable get\(\) = Theme\.chartSeries1\b/,
+    );
+    expect(androidCharts).toMatch(
+      /val listening: Color @Composable get\(\) = Theme\.chartSeries2\b/,
+    );
   });
 
   it("give the calendar's Books the web's colors, in its order", () => {
-    const hexes = (source: string, start: string) =>
-      [...between(source, start, "]").matchAll(/"(#[0-9a-fA-F]{6})"/g)].map(
+    const hexes = (source: string, start: string, end: string) =>
+      [...between(source, start, end).matchAll(/"(#[0-9a-fA-F]{6})"/g)].map(
         (m) => m[1].toLowerCase(),
       );
-    const web = hexes(read("./readingCalendar.ts"), "export const BOOK_COLORS");
-    const app = hexes(
+    const web = hexes(
+      read("./readingCalendar.ts"),
+      "export const BOOK_COLORS",
+      "]",
+    );
+    const ios = hexes(
       read("../../mobile/ios/Shisho/UI/ReadingCalendarLayout.swift"),
       "static let bookColors: [String] = [",
+      "]",
+    );
+    const android = hexes(
+      read(
+        "../../mobile/android/core/src/main/kotlin/com/shishobooks/shisho/core/CalendarLayout.kt",
+      ),
+      "val bookColors = listOf(",
+      ")",
     );
     expect(web.length).toBeGreaterThan(0);
-    expect(app).toEqual(web);
+    expect(ios).toEqual(web);
+    expect(android).toEqual(web);
   });
 
   const light = between(css, ":root {", "}");
   const dark = between(css, ".dark {", "}");
+
+  const androidLight = between(
+    androidTheme,
+    "internal val light = Colors(",
+    ")\n",
+  );
+  const androidDark = between(
+    androidTheme,
+    "internal val dark = Colors(",
+    ")\n",
+  );
 
   it.each([1, 2, 3])("match the web's --chart-series-%i", (step) => {
     const name = `chart-series-${step}`;
@@ -183,6 +275,8 @@ describe("the Shisho app's chart colors", () => {
     for (const [want, got] of [
       [cssColor(light, name), assetColor(asset, false)],
       [cssColor(dark, name), assetColor(asset, true)],
+      [cssColor(light, name), androidColor(androidLight, `chartSeries${step}`)],
+      [cssColor(dark, name), androidColor(androidDark, `chartSeries${step}`)],
     ]) {
       want.forEach((channel, i) =>
         expect(Math.abs(channel - got[i])).toBeLessThanOrEqual(1),

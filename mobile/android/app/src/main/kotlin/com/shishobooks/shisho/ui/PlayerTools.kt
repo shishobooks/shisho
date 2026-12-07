@@ -785,7 +785,11 @@ private fun ChapterList(player: AudioPlayer, go: (Double) -> Unit) {
     }
 }
 
-/** As the web player lists them: each in its own bordered row, its time and note, with edit and delete beside it. */
+/**
+ * As the web player lists them: each in its own bordered row, its time and
+ * note, with edit and delete beside it. Pressing and holding one offers the
+ * same, as on iOS.
+ */
 @Composable
 private fun BookmarkList(player: AudioPlayer, bookmarks: List<Bookmark>?, edit: (Bookmark) -> Unit, go: (Double) -> Unit) {
     val model = LocalModel.current
@@ -800,15 +804,28 @@ private fun BookmarkList(player: AudioPlayer, bookmarks: List<Bookmark>?, edit: 
             val time = Format.clock(bookmark.seconds)
             val made = moment(bookmark.createdAt)
             val detail = AudioChapters.index(bookmark.seconds, chapters)?.let { "${model.chapterName(it, AudioChapters.title(it, chapters))} · $made" } ?: made
+            var menu by remember { mutableStateOf(false) }
             Row(Modifier.fillMaxWidth().border(1.dp, Theme.border, RoundedCornerShape(6.dp)).padding(8.dp), Arrangement.spacedBy(4.dp), Alignment.Top) {
-                Control(
-                    "bookmarks.row", bookmark.note?.let { text(R.string.time_and_note, time, it) } ?: time, { go(bookmark.seconds) }, Modifier.weight(1f),
-                    scale = 0.99f, shape = Theme.shape, hint = text(R.string.goes_to_moment),
-                ) {
-                    Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp), Arrangement.spacedBy(3.dp)) {
-                        Text(time, style = Type.subheadline.medium.tabular)
-                        bookmark.note?.let { Text(it, color = Theme.mutedForeground, style = Type.subheadline) }
-                        Text(detail, color = Theme.mutedForeground, style = Type.caption)
+                Box(Modifier.weight(1f)) {
+                    Control(
+                        "bookmarks.row", bookmark.note?.let { text(R.string.time_and_note, time, it) } ?: time, { go(bookmark.seconds) }, Modifier.fillMaxWidth(),
+                        scale = 0.99f, shape = Theme.shape, hint = text(R.string.goes_to_moment), onLongClick = { menu = true },
+                    ) {
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp), Arrangement.spacedBy(3.dp)) {
+                            Text(time, style = Type.subheadline.medium.tabular)
+                            bookmark.note?.let { Text(it, color = Theme.mutedForeground, style = Type.subheadline) }
+                            Text(detail, color = Theme.mutedForeground, style = Type.caption)
+                        }
+                    }
+                    ChoiceMenu(menu, { menu = false }) {
+                        MenuItem(text(R.string.edit_note), "bookmarks.menu.editNote", {
+                            menu = false
+                            edit(bookmark)
+                        }, Lucide.Pencil)
+                        MenuItem(text(R.string.delete), "bookmarks.menu.delete", {
+                            menu = false
+                            player.deleteBookmark(bookmark)
+                        }, Lucide.Trash, destructive = true)
                     }
                 }
                 Control("bookmarks.editNote", text(R.string.edit_note_for, time), { edit(bookmark) }, Modifier.size(44.dp)) {

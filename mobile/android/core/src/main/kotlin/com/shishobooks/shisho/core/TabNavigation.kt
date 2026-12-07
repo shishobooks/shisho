@@ -2,9 +2,9 @@ package com.shishobooks.shisho.core
 
 import kotlinx.serialization.Serializable
 
-/** The app's tabs. */
+/** The app's tabs, Home first: signing in lands on it. */
 @Serializable
-enum class AppTab { Library, Lists, Downloads }
+enum class AppTab { Home, Library, Lists, Downloads }
 
 /** A screen on a tab: its first one, or a page pushed on it. */
 @Serializable
@@ -29,8 +29,13 @@ sealed interface Route {
     @Serializable
     data class Resource(val kind: ResourceKind, val id: Long, val name: String) : Route
 
+    /**
+     * localId is the one a List made on this device was made under, known
+     * where the page is opened from, which the page follows to the server's
+     * id once the feed brings it.
+     */
     @Serializable
-    data class List(val id: Long, val name: String) : Route
+    data class List(val id: Long, val name: String, val localId: String? = null) : Route
 
     /** Search over the device's copy. */
     @Serializable
@@ -40,6 +45,30 @@ sealed interface Route {
     @Serializable
     data object DownloadSettings : Route
 
+    /** Every Book being read, from Home's shelf. */
+    @Serializable
+    data object CurrentlyReading : Route
+
+    /** The Reference Books opened on this device lately, from Home's shelf. */
+    @Serializable
+    data object RecentReference : Route
+
+    /** To Read, in the user's order, from Home's shelf. */
+    @Serializable
+    data object ToRead : Route
+
+    /** Every Read-through, from Home. */
+    @Serializable
+    data object ReadingHistory : Route
+
+    /** Reading Stats, with its Overview and Calendar. */
+    @Serializable
+    data object ReadingStats : Route
+
+    /** The finished Books a Reading Stats breakdown row counts, in year, or all time with null. */
+    @Serializable
+    data class StatsFinished(val filter: StatsFinishedFilter, val year: Int?) : Route
+
     /**
      * Whether two routes open the same page: the same Book or resource by id,
      * though the name a route holds may have changed since.
@@ -47,7 +76,7 @@ sealed interface Route {
     fun isSamePage(other: Route): Boolean = when {
         this is Book && other is Book -> id == other.id
         this is Resource && other is Resource -> kind == other.kind && id == other.id
-        this is List && other is List -> id == other.id
+        this is List && other is List -> id == other.id || (localId != null && localId == other.localId)
         else -> this == other
     }
 }
@@ -57,7 +86,7 @@ sealed interface Route {
  * between tabs.
  */
 @Serializable
-data class TabNavigation(val tab: AppTab = AppTab.Library, private val paths: Map<AppTab, List<Entry>> = emptyMap(), private val pushed: Int = 0) {
+data class TabNavigation(val tab: AppTab = AppTab.Home, private val paths: Map<AppTab, List<Entry>> = emptyMap(), private val pushed: Int = 0) {
     /**
      * A page on a tab. Its key sets it apart from the same page pushed again
      * further up, so each keeps its own scroll.
@@ -80,6 +109,13 @@ data class TabNavigation(val tab: AppTab = AppTab.Library, private val paths: Ma
     fun pop(): TabNavigation = copy(paths = paths + (tab to path(tab).dropLast(1)))
 
     fun popToRoot(tab: AppTab): TabNavigation = copy(paths = paths + (tab to emptyList()))
+
+    /**
+     * Away from the page of a List just deleted: to the Lists tab's first
+     * screen when it's on the Lists tab, or else back to the page it was
+     * opened from, such as a Book's.
+     */
+    fun leaveDeletedList(): TabNavigation = if (tab == AppTab.Lists) popToRoot(AppTab.Lists) else pop()
 
     /**
      * Opens a page from one of its own pages, such as a Book from its File's:

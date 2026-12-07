@@ -694,6 +694,12 @@
     "Dates unknown" : {
 
     },
+    "Day after" : {
+
+    },
+    "Day before" : {
+
+    },
     "Decrease font size" : {
 
     },
@@ -731,6 +737,9 @@
 
     },
     "Differs from the saved sort" : {
+
+    },
+    "Discard Changes" : {
 
     },
     "Dismiss" : {
@@ -1031,9 +1040,6 @@
 
     },
     "It kept stopping. Check your connection and try again." : {
-
-    },
-    "It shows here once the app has reached your server, and works offline after." : {
 
     },
     "It stays in your library, and you can download it again later." : {
@@ -1454,6 +1460,9 @@
 
     },
     "Open Settings" : {
+
+    },
+    "Open day" : {
 
     },
     "Opening the book" : {
@@ -2021,6 +2030,9 @@
     "Started %@, end date unknown" : {
 
     },
+    "Stay" : {
+
+    },
     "Stay Here" : {
 
     },
@@ -2095,9 +2107,6 @@
 
     },
     "The app couldn't save your sign-in on this device. Try again." : {
-
-    },
-    "The calendar needs a connection" : {
 
     },
     "The first Books on To Read download by themselves, with all their Files, so what's next is ready offline." : {
@@ -2202,9 +2211,6 @@
     "This device was signed out of your account. Sign in again." : {
 
     },
-    "This heatmap shows once the app can reach your server." : {
-
-    },
     "This is a Shisho demo server. The Shisho app doesn't connect to demo servers; sign in to your own Shisho server instead." : {
 
     },
@@ -2281,6 +2287,9 @@
     "Unknown Book" : {
 
     },
+    "Unsaved Changes" : {
+
+    },
     "Untitled" : {
 
     },
@@ -2326,6 +2335,12 @@
     "Waiting to download" : {
 
     },
+    "Week after" : {
+
+    },
+    "Week before" : {
+
+    },
     "What's already downloaded stays on this device." : {
 
     },
@@ -2351,6 +2366,9 @@
 
     },
     "Yes" : {
+
+    },
+    "You have unsaved changes. Are you sure you want to leave? Your changes will be lost." : {
 
     },
     "You listened up to %@ on %@." : {

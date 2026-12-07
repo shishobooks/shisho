@@ -64,10 +64,59 @@ const shapes = {
   },
 };
 
+// lucide-react's path data is minified: an arc's two flags run into the
+// number after them ("a5 5 0 014 2" is flags 0 and 1, then 4), and a
+// command repeats without its letter. Compose's parser reads "014" as one
+// number, which draws the icon lopsided, so each segment is written out
+// with its own letter and its numbers apart by spaces.
+const params = { m: 2, l: 2, t: 2, h: 1, v: 1, c: 6, s: 4, q: 4, a: 7, z: 0 };
+const number = /[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/y;
+const normalize = (d, name) => {
+  let at = 0;
+  const skip = () => {
+    while (at < d.length && /[\s,]/.test(d[at])) at++;
+  };
+  const read = (flag) => {
+    skip();
+    if (flag) {
+      if (d[at] !== "0" && d[at] !== "1")
+        throw new Error(`${name} has an arc flag that isn't 0 or 1: ${d}`);
+      return d[at++];
+    }
+    number.lastIndex = at;
+    const match = number.exec(d);
+    if (!match)
+      throw new Error(
+        `${name} has path data that isn't a number where one goes: ${d}`,
+      );
+    at = number.lastIndex;
+    return String(Number(match[0]));
+  };
+  const segments = [];
+  skip();
+  while (at < d.length) {
+    let command = d[at++];
+    const count = params[command.toLowerCase()];
+    if (count === undefined)
+      throw new Error(`${name} has an unknown path command ${command}: ${d}`);
+    do {
+      const values = Array.from({ length: count }, (_, index) =>
+        read(command.toLowerCase() === "a" && (index === 3 || index === 4)),
+      );
+      segments.push(command + values.join(" "));
+      // More numbers after a move are lines, as SVG reads them.
+      if (command === "M") command = "L";
+      if (command === "m") command = "l";
+      skip();
+    } while (count && at < d.length && !/[a-zA-Z]/.test(d[at]));
+  }
+  return segments.join("");
+};
+
 const pathData = ([tag, attrs], name) => {
   if (!shapes[tag])
     throw new Error(`${name} has a <${tag}>, which isn't drawn`);
-  return shapes[tag](attrs);
+  return normalize(shapes[tag](attrs), name);
 };
 
 // Every drawable there should be, by file name.

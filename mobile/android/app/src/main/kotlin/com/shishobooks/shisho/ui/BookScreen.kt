@@ -5,6 +5,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -46,9 +47,11 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -103,13 +106,13 @@ fun BookScreen(id: Long, relatedTab: String?) {
                     if (progress != null) ListenCard(progress, Modifier.padding(top = 22.dp), LocalModel.current.canOpen(progress.fileId))
                     BookDownloadButton(id, Modifier.padding(top = if (progress == null) 22.dp else 10.dp))
                 }
-                Details(book, standing, progress)
+                Details(book, progress)
                 val near = related?.value
                 // The Books near this one, at the bottom as the web's phone
                 // layout has its Related panel.
                 if (near != null && !near.isEmpty) RelatedPanel(id, near, tab, { tab = it }, Modifier.padding(top = 32.dp))
             }
-            found != null -> EmptyNotice(text(R.string.book_gone), Lucide.Book, Modifier.padding(top = 60.dp))
+            found != null -> EmptyNotice(text(R.string.book_gone), Lucide.Book, Modifier.padding(top = 80.dp))
         }
     }
 }
@@ -123,7 +126,7 @@ data class Read<T>(val value: T?)
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun CoverPage(title: String, scroll: ScrollState, tint: Color?, content: @Composable ColumnScope.() -> Unit) {
+fun CoverPage(title: String, scroll: ScrollState, tint: Color?, actions: @Composable () -> Unit = {}, content: @Composable ColumnScope.() -> Unit) {
     val model = LocalModel.current
     val collapseAfter = with(LocalDensity.current) { 210.dp.roundToPx() }
     val collapsed by remember { derivedStateOf { scroll.value > collapseAfter } }
@@ -146,6 +149,7 @@ fun CoverPage(title: String, scroll: ScrollState, tint: Color?, content: @Compos
         CenterAlignedTopAppBar(
             title = { Text(title, Modifier.alpha(shown).then(if (collapsed) Modifier.semantics { heading() } else Modifier.clearAndSetSemantics {}), style = Type.headline.semibold, maxLines = 1, overflow = TextOverflow.Ellipsis) },
             navigationIcon = { BarButton(Lucide.ChevronLeft, text(R.string.back), model::back, Modifier.testTag("back")) },
+            actions = { actions() },
             windowInsets = topBarInsets(),
             colors = TopAppBarDefaults.topAppBarColors(containerColor = Theme.background.copy(alpha = shown), scrolledContainerColor = Theme.background.copy(alpha = shown)),
         )
@@ -179,7 +183,7 @@ private fun BookHero(book: BookDetail, standing: BookStanding?, onTint: (Color) 
                     .testTag("book.detail.series")
                     .pressable { model.push(Route.Resource(ResourceKind.Series, series.seriesId, series.name)) }
                     .semantics { contentDescription = spoken }
-                    .heightIn(min = 48.dp)
+                    .heightIn(min = 44.dp)
                     .padding(horizontal = 8.dp),
                 Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
             ) {
@@ -188,7 +192,7 @@ private fun BookHero(book: BookDetail, standing: BookStanding?, onTint: (Color) 
             }
         }
         Text(
-            summary.title, Modifier.padding(top = if (book.series.isEmpty()) 20.dp else 6.dp).testTag("book.detail.title").semantics { heading() },
+            summary.title, Modifier.padding(top = 10.dp).testTag("book.detail.title").semantics { heading() },
             style = Type.geist(30.sp).bold.copy(letterSpacing = (-0.4).sp, lineHeight = 36.sp), textAlign = TextAlign.Center,
         )
         book.subtitle?.takeIf(String::isNotEmpty)?.let {
@@ -219,19 +223,14 @@ private fun LinkedText.byline(authors: List<BookDetail.Author>, resources: Resou
 }
 
 @Composable
-private fun Details(book: BookDetail, standing: BookStanding?, listen: ListenProgress?) {
-    Column(Modifier.padding(top = 24.dp), Arrangement.spacedBy(14.dp)) {
-        // The user's own Reading Status and Rating, which show here; they're
-        // changed on the web.
-        standing?.status?.let { status ->
-            InfoRow(text(R.string.label_status)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(statusIcon(status), 16.dp, tint = statusColor(status))
-                    Text(resources().statusName(status), style = Type.subheadline.medium)
-                }
-            }
-        }
-        standing?.rating?.let { InfoRow(text(R.string.your_rating)) { Stars(it) } }
+private fun Details(book: BookDetail, listen: ListenProgress?) {
+    // The user's Reading Status and Rating, changed here online or not,
+    // between its Download button and its facts, where iOS's Book page has
+    // them.
+    BookReadingControls(book.summary.id, book.summary.title, Modifier.padding(top = 24.dp))
+    // Its facts, when it has any: an empty column would leave a gap.
+    val hasFacts = book.series.isNotEmpty() || book.genres.isNotEmpty() || book.tags.isNotEmpty() || book.publishedYear != null
+    if (hasFacts) Column(Modifier.padding(top = 22.dp), Arrangement.spacedBy(14.dp)) {
         if (book.series.isNotEmpty()) {
             val resources = resources()
             InfoRow(text(R.string.label_series)) {
@@ -279,26 +278,6 @@ private fun InfoRow(label: String, chips: Boolean = false, value: @Composable ()
 private fun seriesLine(series: BookDetail.Series, resources: Resources): String =
     series.number?.let { resources.getString(R.string.series_numbered, series.name, Format.seriesRange(it, series.numberEnd)) } ?: series.name
 
-/** A Rating as the web's five stars, filled to the half, and its number. */
-@Composable
-private fun Stars(units: Int) {
-    val spoken = text(R.string.rating_value, Format.rating(units))
-    Row(Modifier.clearAndSetSemantics { contentDescription = spoken }, Arrangement.spacedBy(2.dp), Alignment.CenterVertically) {
-        for (star in 1..5) {
-            val left = units - (star - 1) * 4
-            Icon(
-                when {
-                    left >= 4 -> Lucide.StarFill
-                    left >= 2 -> Lucide.StarHalfFill
-                    else -> Lucide.Star
-                },
-                17.dp, tint = if (left >= 2) Theme.rating else Theme.mutedForeground.copy(alpha = 0.5f),
-            )
-        }
-        Text(Format.rating(units), Modifier.padding(start = 6.dp), Theme.mutedForeground, style = Type.footnote.tabular)
-    }
-}
-
 /**
  * Links that wrap onto as many lines as they need, each opening its page. A
  * long run collapses, as on the web: sources like MangaUpdates attach dozens
@@ -338,44 +317,85 @@ private fun FileCard(file: BookDetail.File, book: BookSummary, listen: ListenPro
     val model = LocalModel.current
     val download by observed("download.${file.id}", file.id) { readDownload(it, file.id) }
     val supported = FileTypes.isKnown(file.fileType)
+    // The File has a saved place to clear.
+    val canClear = shownProgress(file, listen) != null
+    val hasMenu = canClear || hasFileDownloadItems(supported, download)
+    var menu by remember { mutableStateOf(false) }
+    var clearing by rememberSaveable { mutableStateOf(false) }
+    val clearLabel = text(R.string.clear_saved_position)
+    val opensPage = text(R.string.opens_file_page)
+    val narrators = file.narrators.map { Route.Resource(ResourceKind.Person, it.personId, it.name) to text(R.string.open_named, it.name) }
     Card(Modifier.fillMaxWidth()) {
         // One line: the File, then its actions. How far through it the user
         // is sits under its facts, as on the web's row.
         Row(Modifier.padding(12.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-            Row(
-                Modifier
-                    .weight(1f)
-                    .testTag("file.open.${file.id}")
-                    .semantics(mergeDescendants = true) { role = Role.Button }
-                    .clickable { model.push(Route.File(book.id, file.id)) },
-                Arrangement.spacedBy(12.dp),
-            ) {
-                FileCover(file.id, file.fileType, file.coverVersion, book)
-                Column(Modifier.weight(1f).heightIn(min = COVER_SLOT), Arrangement.spacedBy(5.dp, Alignment.CenterVertically)) {
-                    // Each File by its own label, as the web app's file list
-                    // does; the Book's title would name every File the same.
-                    Text(file.label, style = Type.subheadline.semibold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    if (!supported) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Lucide.CircleAlert, 14.dp, tint = Theme.mutedForeground)
-                            Text(text(R.string.not_supported), color = Theme.mutedForeground, style = Type.footnote)
+            Box(Modifier.weight(1f)) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .testTag("file.open.${file.id}")
+                        .semantics(mergeDescendants = true) {
+                            role = Role.Button
+                            // Each narrator's page, since the row's one
+                            // press opens the File's.
+                            customActions = narrators.map { (route, label) ->
+                                CustomAccessibilityAction(label) {
+                                    model.push(route)
+                                    true
+                                }
+                            } + listOfNotNull(
+                                CustomAccessibilityAction(clearLabel) {
+                                    clearing = true
+                                    true
+                                }.takeIf { canClear },
+                            )
                         }
-                    } else {
-                        Facts(file, fileFacts(file))
-                        Narrators(file, Modifier.testTag("book.detail.narrator"), Type.footnote)
-                        FileProgressLine(file, listen, Modifier.padding(top = 3.dp))
-                        DownloadStatusLine(file.id, download)
+                        // Pressed and held, its menu clears its saved place and
+                        // downloads, cancels, or removes it.
+                        .combinedClickable(onClickLabel = opensPage, onLongClick = if (hasMenu) ({ menu = true }) else null) { model.push(Route.File(book.id, file.id)) },
+                    Arrangement.spacedBy(12.dp),
+                ) {
+                    FileCover(file.id, file.fileType, file.coverVersion, book)
+                    Column(Modifier.weight(1f).heightIn(min = COVER_SLOT), Arrangement.spacedBy(5.dp, Alignment.CenterVertically)) {
+                        // Each File by its own label, as the web app's file list
+                        // does; the Book's title would name every File the same.
+                        Text(file.label, style = Type.subheadline.semibold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        if (!supported) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Lucide.CircleAlert, 14.dp, tint = Theme.mutedForeground)
+                                Text(text(R.string.not_supported), color = Theme.mutedForeground, style = Type.footnote)
+                            }
+                        } else {
+                            Facts(file, fileFacts(file))
+                            Narrators(file, Modifier.testTag("book.detail.narrator"), Type.footnote)
+                            FileProgressLine(file, listen, Modifier.padding(top = 3.dp))
+                            DownloadStatusLine(file.id, download)
+                        }
                     }
+                }
+                ChoiceMenu(menu, { menu = false }) {
+                    if (canClear) {
+                        MenuItem(
+                            clearLabel, "file.clearPosition.${file.id}",
+                            {
+                                menu = false
+                                clearing = true
+                            },
+                            Lucide.RotateCcw,
+                        )
+                    }
+                    FileDownloadMenuItems(file.id, supported, download) { menu = false }
                 }
             }
             // Every audiobook File plays from here; Listen above plays the
             // one listened to last.
-            if (FileTypes.isAudiobook(file.fileType)) FileListenButton(file.id, file.label, model.canOpen(file.id))
+            if (FileTypes.isAudiobook(file.fileType)) FileListenButton(file.id, file.label, model.canOpen(file.id), file.narrators.map { it.name })
             // Every File downloads on its own, so the space goes only to
             // what the user wants offline.
             DownloadControl(file.id, file.label, supported, download)
         }
     }
+    if (clearing) ClearPositionDialog(file.id, file.label) { clearing = false }
 }
 
 /** Who narrates the File, each linked to their page. */

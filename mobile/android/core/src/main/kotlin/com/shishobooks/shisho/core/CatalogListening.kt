@@ -69,13 +69,27 @@ object FileProgress {
         if (listen != null && listen.fileId == fileId) return if (listen.seconds > 1) listen.fraction else saved
         return saved
     }
+
+    /**
+     * Whether the File page offers to clear the File's saved place, as the
+     * iOS app's does: a place saved, or listened to past its first second. A
+     * File loaded into the player and not played has none, though its place
+     * shows.
+     */
+    fun hasSavedPlace(fileId: Long, saved: Double?, listen: ListenProgress?): Boolean =
+        saved != null || (listen != null && listen.fileId == fileId && listen.seconds > 1)
 }
 
 /** A change the server refused, for the user to read. */
 data class JournalNote(val id: Long, val at: Double, val eventType: String, val reason: String)
 
 /** A journal event waiting to be sent. */
-data class JournalRow(val seq: Long, val eventId: String, val type: String, val at: Double, val payload: String)
+data class JournalRow(
+    val seq: Long, val eventId: String, val type: String, val at: Double, val payload: String,
+    val fileId: Long? = null, val bookId: Long? = null,
+    /** An earlier batch sent it, so the server may have it whatever becomes of this one. */
+    val sentBefore: Boolean = false,
+)
 
 /** Times as the journal sends them: RFC 3339 with milliseconds. */
 object JournalTime {
@@ -296,15 +310,19 @@ internal fun keepOffer(db: Db, position: FeedReadingPosition, ownDeviceId: Strin
  */
 suspend fun CatalogStore.resolveOffer(fileId: Long) = write { db -> resolveOffer(db, fileId) }
 
-internal fun resolveOffer(db: Db, fileId: Long) = db.execute(
-    """
-    UPDATE local_positions SET offer_seconds = NULL, offer_cfi = NULL, offer_page = NULL, offer_percentage = NULL,
-        offer_occurred_at = NULL, offer_source = NULL, offer_device_id = NULL, offer_device_name = NULL,
-        base_occurred_at = MAX(COALESCE(base_occurred_at, 0), COALESCE((SELECT occurred_at FROM reading_positions WHERE file_id = ?), 0))
-    WHERE file_id = ?
-    """,
-    fileId, fileId,
-)
+internal fun resolveOffer(db: Db, fileId: Long) {
+    db.execute(
+        """
+        UPDATE local_positions SET offer_seconds = NULL, offer_cfi = NULL, offer_page = NULL, offer_percentage = NULL,
+            offer_occurred_at = NULL, offer_source = NULL, offer_device_id = NULL, offer_device_name = NULL,
+            base_occurred_at = MAX(COALESCE(base_occurred_at, 0), COALESCE((SELECT occurred_at FROM reading_positions WHERE file_id = ?), 0))
+        WHERE file_id = ?
+        """,
+        fileId, fileId,
+    )
+    // This device's place is the one shown again (dropOutdatedProgress).
+    restoreLocalProgress(db, fileId)
+}
 
 private fun positionPayload(fileId: Long, seconds: Double, percentage: Double, at: Double, atEnd: Boolean, sitting: ListeningSitting?): String {
     val listening = sitting?.takeIf { it.fileId == fileId }
@@ -359,6 +377,7 @@ private fun writePosition(db: Db, fileId: Long, seconds: Double, percentage: Dou
         """,
         fileId, seconds, percentage, at, serverAt, pending,
     )
+    keepLocalProgress(db, fileId)
     if (coalesceKey != null) db.execute("DELETE FROM journal WHERE coalesce_key = ? AND held_for IS NULL", coalesceKey)
     append(db, JournalEventType.ReadingPosition, at, payload, fileId, coalesceKey)
 }
@@ -397,26 +416,73 @@ private fun appendSession(db: Db, session: FinishedSession) {
     append(db, JournalEventType.ReadingSession, session.endedAt, payload, session.fileId, key)
 }
 
-/** Queues an event, in the caller's transaction. */
-internal fun append(db: Db, type: JournalEventType, at: Double, payload: String, fileId: Long?, coalesceKey: String?, bookmarkId: String? = null) {
-    val book = fileId?.let { db.first("SELECT book_id FROM book_files WHERE id = ?", it) { row -> row.long(0) } }
+/**
+ * Queues an event, in the caller's transaction, and lays a change to the
+ * reading record over what screens show, rebuilding only what it touches
+ * ([LayerScope]): places and sessions come many times a minute while reading,
+ * and a whole rebuild of a large library takes a noticeable moment. It
+ * returns the event's place in the journal.
+ */
+internal fun append(
+    db: Db, type: JournalEventType, at: Double, payload: String, fileId: Long?, coalesceKey: String?, bookId: Long? = null,
+    bookmarkId: String? = null,
+): Long {
+    val book = bookId ?: fileId?.let { db.first("SELECT book_id FROM book_files WHERE id = ?", it) { row -> row.long(0) } }
     db.execute(
         "INSERT INTO journal (event_id, type, at, payload, file_id, coalesce_key, book_id, bookmark_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         UUID.randomUUID().toString(), type.raw, at, payload, fileId, coalesceKey, book, bookmarkId,
     )
+    val seq = db.first("SELECT last_insert_rowid()") { it.long(0) } ?: 0
+    if (type.raw !in layerTypes) return seq
+    val event = layerEvent(seq, type.raw, at, payload)
+    if (event == null) {
+        rebuildLayer(db)
+        return seq
+    }
+    val scope = LayerScope().apply { add(event.change, book) }
+    // A place in a File not in the catalog does nothing.
+    if (!scope.isEmpty()) rebuildLayer(db, scope)
+    return seq
 }
 
 // The journal
 
 /**
  * The oldest events to send, leaving out those a server didn't understand
- * while it listed capabilities, until the list changes.
+ * while it listed capabilities, until the list changes, and a Book's from a
+ * Read-through delete still waiting for its id on ([deleteOnceKnown]). Each
+ * is marked sent: from now on the server may have it, even when its answer
+ * never comes.
  */
-suspend fun CatalogStore.pendingJournal(capabilities: String, limit: Int): List<JournalRow> = read { db ->
-    db.query(
-        "SELECT seq, event_id, type, at, payload FROM journal WHERE held_for IS NULL OR held_for != ? ORDER BY seq LIMIT ?",
+suspend fun CatalogStore.pendingJournal(capabilities: String, limit: Int, now: Double = nowSeconds()): List<JournalRow> = write { db ->
+    val rows = db.query(
+        """
+        SELECT seq, event_id, type, at, payload, file_id, book_id, sent_at IS NOT NULL AS sent_before FROM journal j
+        WHERE (held_for IS NULL OR held_for != ?)
+            AND NOT EXISTS (SELECT 1 FROM pending_read_through_deletes p
+                WHERE p.read_through_id IS NULL AND p.book_id = j.book_id AND p.seq <= j.seq)
+        ORDER BY seq LIMIT ?
+        """,
         capabilities, limit,
-    ) { JournalRow(it.long("seq"), it.string("event_id"), it.string("type"), it.double("at"), it.string("payload")) }
+    ) {
+        JournalRow(
+            it.long("seq"), it.string("event_id"), it.string("type"), it.double("at"), it.string("payload"), it.longOrNull("file_id"),
+            it.longOrNull("book_id"), it.boolean("sent_before"),
+        )
+    }
+    if (rows.isNotEmpty()) db.execute("UPDATE journal SET sent_at = ? WHERE seq IN (${idList(rows.map { it.seq })})", now)
+    rows
+}
+
+/**
+ * Marks rows not sent again, none of which reached the server, so a change
+ * made from now on treats each as [pendingJournal] found it: one no batch
+ * sent before goes back to never sent.
+ */
+suspend fun CatalogStore.unsend(rows: List<JournalRow>) {
+    val fresh = rows.filter { !it.sentBefore }.map { it.seq }
+    if (fresh.isEmpty()) return
+    write { db -> db.execute("UPDATE journal SET sent_at = NULL WHERE seq IN (${idList(fresh)})") }
 }
 
 /**
@@ -426,23 +492,48 @@ suspend fun CatalogStore.pendingJournal(capabilities: String, limit: Int): List<
  */
 suspend fun CatalogStore.applyJournalResults(results: List<JournalResult>, sent: List<JournalRow>, capabilities: String, now: Double = nowSeconds()) =
     write { db ->
-        val types = sent.associate { it.eventId to it.type }
+        val rows = sent.associateBy { it.eventId }
+        // Books whose event a later one replaced while it was sent, as the one
+        // taken in joins what's laid over the record, and what refused
+        // changes touched, as they fall away from it.
+        val scope = LayerScope()
+        var whole = false
         for (result in results) {
-            val type = types[result.id] ?: continue
+            val row = rows[result.id] ?: continue
+            val type = row.type
             when (result.result) {
                 JournalResultKind.Accepted, JournalResultKind.Duplicate -> {
                     finishBookmarkChange(db, result.id, duplicate = result.result == JournalResultKind.Duplicate)
-                    db.execute("DELETE FROM journal WHERE event_id = ?", result.id)
+                    keepAccepted(db, row, now, duplicate = result.result == JournalResultKind.Duplicate)
+                    val there = db.first("SELECT EXISTS (SELECT 1 FROM journal WHERE event_id = ?)", result.id) { it.long(0) != 0L } ?: false
+                    if (there) {
+                        db.execute("DELETE FROM journal WHERE event_id = ?", result.id)
+                    } else if (type in layerTypes) {
+                        row.bookId?.let { scope.books += it }
+                    }
                 }
                 JournalResultKind.Refused -> {
                     undoRefusedBookmarkChange(db, result.id)
+                    db.execute("DELETE FROM pending_read_through_deletes WHERE event_id = ?", result.id)
                     db.execute("DELETE FROM journal WHERE event_id = ?", result.id)
                     db.execute("INSERT INTO journal_notes (at, event_type, reason) VALUES (?, ?, ?)", now, type, result.reason)
+                    if (type in layerTypes) {
+                        val event = layerEvent(row.seq, type, row.at, row.payload)
+                        if (event != null) scope.add(event.change, row.bookId) else whole = true
+                        // And the Book its File is in now, which nothing links
+                        // to with the row gone.
+                        row.fileId?.let { file -> db.first("SELECT book_id FROM book_files WHERE id = ?", file) { it.long(0) } }?.let { scope.books += it }
+                    }
                 }
                 else -> db.execute(
                     "UPDATE journal SET held_for = ?, held_reason = ? WHERE event_id = ?", capabilities, result.reason, result.id,
                 )
             }
+        }
+        if (whole) {
+            rebuildLayer(db)
+        } else if (!scope.isEmpty()) {
+            rebuildLayer(db, scope)
         }
     }
 

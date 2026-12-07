@@ -334,13 +334,27 @@ enum RatingRules {
         let next = value + by
         return next < 1 ? 0 : min(20, next)
     }
+
+    /// The Rating the sheet's value saves: none for 0.
+    static func saved(_ value: Int) -> Int? {
+        value > 0 ? value : nil
+    }
+
+    /// Whether Done changes the Rating: compared with the Rating as the
+    /// sheet opened, so a sync meanwhile isn't overwritten by what wasn't
+    /// touched.
+    static func changed(_ value: Int, opened: Int?) -> Bool {
+        saved(value) != opened
+    }
 }
 
 /// Where a Rating is set in quarter stars: big stars to tap or drag across,
 /// a tick under the finger at each quarter, the number as it changes, and
 /// steps of a quarter either way. A sheet, since nothing scrolls under a
-/// drag here and the stars can be large enough for a finger. Done saves it;
-/// Cancel, or swiping the sheet away, leaves the Rating as it was.
+/// drag here and the stars can be large enough for a finger. Done reads Save
+/// once the Rating differs from what was saved, which it saves; Cancel
+/// leaves the Rating as it was, and swiping the sheet away asks before it
+/// does.
 struct RatingSheet: View {
     let title: String
     let set: (Int?) -> Void
@@ -362,6 +376,11 @@ struct RatingSheet: View {
         _value = State(initialValue: initial ?? 0)
     }
 
+    /// Whether the stars differ from the Rating saved.
+    private var changed: Bool {
+        RatingRules.changed(value, opened: opened)
+    }
+
     /// As big as the text size asks, but never wider than the sheet.
     private var size: CGFloat {
         guard width > 0 else { return starSize }
@@ -372,13 +391,20 @@ struct RatingSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 18) {
-                    Text(value == 0 ? String(localized: "Not rated") : Ratings.text(value))
-                        .font(.geist(size: value == 0 ? 22 : 40, relativeTo: .largeTitle, weight: .bold))
-                        .monospacedDigit()
-                        .foregroundStyle(value == 0 ? Theme.mutedForeground : Theme.foreground)
-                        .contentTransition(.numericText(value: Double(value)))
-                        .frame(minHeight: 48)
-                        .accessibilityHidden(true)
+                    // As tall as a Rating's line even while it says Not
+                    // rated, so the stars don't move when the first is picked.
+                    ZStack {
+                        Text(verbatim: "5")
+                            .font(.geist(size: 40, relativeTo: .largeTitle, weight: .bold))
+                            .hidden()
+                        Text(value == 0 ? String(localized: "Not rated") : Ratings.text(value))
+                            .font(.geist(size: value == 0 ? 22 : 40, relativeTo: .largeTitle, weight: .bold))
+                            .monospacedDigit()
+                            .foregroundStyle(value == 0 ? Theme.mutedForeground : Theme.foreground)
+                            .contentTransition(.numericText(value: Double(value)))
+                    }
+                    .frame(minHeight: 48)
+                    .accessibilityHidden(true)
                     PreciseStars(units: value, size: size, spacing: spacing)
                         .contentShape(Rectangle())
                         .gesture(DragGesture(minimumDistance: 0).onChanged { drag in
@@ -414,6 +440,7 @@ struct RatingSheet: View {
             }
             .scrollBounceBehavior(.basedOnSize)
             .sensoryFeedback(.selection, trigger: value)
+            .guardsUnsavedChanges(changed)
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -422,9 +449,8 @@ struct RatingSheet: View {
                         .accessibilityIdentifier("rating.cancel")
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(String(localized: "Done")) {
-                        let chosen = value == 0 ? nil : value
-                        if chosen != opened { set(chosen) }
+                    Button(changed ? String(localized: "Save") : String(localized: "Done")) {
+                        if changed { set(RatingRules.saved(value)) }
                         dismiss()
                     }
                     .fontWeight(.semibold)
@@ -479,7 +505,9 @@ struct AddToListSheet: View {
                 Section {
                     ForEach(choices ?? []) { choice in
                         Button {
-                            model.change(choice.contains ? .removeFromList(id: choice.id, book: bookID) : .addToList(id: choice.id, book: bookID))
+                            model.change(choice.contains
+                                ? .removeFromList(id: choice.id, book: bookID, madeAs: choice.localID)
+                                : .addToList(id: choice.id, book: bookID, madeAs: choice.localID))
                         } label: {
                             HStack {
                                 Text(choice.name)
@@ -514,8 +542,9 @@ struct AddToListSheet: View {
             }
             .sheet(isPresented: $making) {
                 ListFormSheet(title: String(localized: "New List")) { name, ordered in
-                    if let id = model.change(.createList(name: name, description: nil, ordered: ordered)) {
-                        model.change(.addToList(id: id, book: bookID))
+                    let localID = UUID().uuidString.lowercased()
+                    if let id = model.change(.createList(name: name, description: nil, ordered: ordered, localID: localID)) {
+                        model.change(.addToList(id: id, book: bookID, madeAs: localID))
                     }
                 }
             }

@@ -172,3 +172,111 @@ private struct PadPopover<Panel: View>: ViewModifier {
         }
     }
 }
+
+extension View {
+    /// While unsaved holds, swiping the sheet away asks first, as the web's
+    /// forms do, and dismisses it only on Discard Changes. Goes on the
+    /// sheet's content. Its own buttons never ask, so Cancel and Save just
+    /// close.
+    func guardsUnsavedChanges(_ unsaved: Bool) -> some View {
+        modifier(UnsavedChangesGuard(unsaved: unsaved))
+    }
+}
+
+private struct UnsavedChangesGuard: ViewModifier {
+    let unsaved: Bool
+    @Environment(\.dismiss) private var dismiss
+    @State private var asking = false
+
+    func body(content: Content) -> some View {
+        content
+            .interactiveDismissDisabled(unsaved)
+            .background(DismissAttempts { if unsaved { asking = true } })
+            .alert(String(localized: "Unsaved Changes"), isPresented: $asking) {
+                Button(String(localized: "Discard Changes"), role: .destructive) { dismiss() }
+                    .accessibilityIdentifier("unsaved.discard")
+                Button(String(localized: "Stay"), role: .cancel) {}
+                    .accessibilityIdentifier("unsaved.stay")
+            } message: {
+                Text("You have unsaved changes. Are you sure you want to leave? Your changes will be lost.")
+            }
+    }
+}
+
+/// Tells of a swipe that tried to dismiss the sheet while dismissing it is
+/// turned off, which SwiftUI doesn't. It stands in as the sheet's
+/// presentation delegate and hands every call on to SwiftUI's own, which
+/// keeps the sheet's binding and interactiveDismissDisabled working.
+private struct DismissAttempts: UIViewControllerRepresentable {
+    let attempted: () -> Void
+
+    func makeUIViewController(context: Context) -> DelegateProxy {
+        DelegateProxy()
+    }
+
+    func updateUIViewController(_ proxy: DelegateProxy, context: Context) {
+        proxy.attempted = attempted
+        // SwiftUI may set its delegate again as the presentation updates.
+        proxy.install()
+    }
+
+    final class DelegateProxy: UIViewController, UIAdaptivePresentationControllerDelegate {
+        var attempted: () -> Void = {}
+        /// SwiftUI's delegate, held strongly while this stands in for it,
+        /// since the presentation's own reference is weak. It's let go
+        /// once the sheet goes, in case it holds the sheet.
+        private var original: (any UIAdaptivePresentationControllerDelegate)?
+
+        /// The sheet's presentation: the one of the controller this is in.
+        private var presentation: UIPresentationController? {
+            var root: UIViewController = self
+            while let parent = root.parent { root = parent }
+            return root.presentationController
+        }
+
+        func install() {
+            guard viewIfLoaded?.window != nil, let presentation, presentation.delegate !== self else { return }
+            original = presentation.delegate
+            presentation.delegate = self
+        }
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            install()
+        }
+
+        override func viewDidDisappear(_ animated: Bool) {
+            super.viewDidDisappear(animated)
+            var root: UIViewController = self
+            while let parent = root.parent { root = parent }
+            guard root.isBeingDismissed || root.presentingViewController == nil else { return }
+            if let presentation, presentation.delegate === self { presentation.delegate = original }
+            original = nil
+        }
+
+        func presentationControllerDidAttemptToDismiss(_ presentation: UIPresentationController) {
+            attempted()
+            original?.presentationControllerDidAttemptToDismiss?(presentation)
+        }
+
+        func presentationControllerShouldDismiss(_ presentation: UIPresentationController) -> Bool {
+            original?.presentationControllerShouldDismiss?(presentation) ?? true
+        }
+
+        func presentationControllerWillDismiss(_ presentation: UIPresentationController) {
+            original?.presentationControllerWillDismiss?(presentation)
+        }
+
+        func presentationControllerDidDismiss(_ presentation: UIPresentationController) {
+            original?.presentationControllerDidDismiss?(presentation)
+        }
+
+        override func responds(to selector: Selector!) -> Bool {
+            super.responds(to: selector) || (original?.responds(to: selector) ?? false)
+        }
+
+        override func forwardingTarget(for selector: Selector!) -> Any? {
+            original
+        }
+    }
+}

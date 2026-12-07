@@ -4,7 +4,7 @@ The Shisho app is Shisho's own app for iPhone, iPad, and Android 10 or newer. It
 
 Install it on iPhone or iPad from the [App Store](https://apps.apple.com/app/id6840226801). The Android app isn't available to install yet.
 
-On Android, you can sign in, browse and search offline, switch between accounts, listen to audiobooks, and download and share files. It shows reading statuses, ratings, and lists without changing them. It has no **Home** tab or reading. What this page says about those, the **Downloaded** filter, **Clear saved position**, pressing and holding a cover or file, and a book's download mark is for iPhone and iPad.
+On Android, you can sign in, browse and search offline, switch between accounts, manage your reading record, listen to audiobooks, and download and share files. It can't open ebooks, comics, or PDFs yet. What this page says about those and the **Downloaded** filter is for iPhone and iPad.
 
 ## Server Requirements
 
@@ -70,7 +70,7 @@ The **Home** tab, where the app opens, has a row for each of these, which you sw
 
 - **Currently Reading**, the books you're reading. As on the web, a paused book waits until you resume it.
 - **Recent Reference**, the [Reference](./reading-tracking.md#reference-books) books you've opened on this phone lately. Nothing records that you're reading a Reference book, so this is kept on the phone only.
-- **To Read**, in your order. **Edit** reorders it.
+- **To Read**, in your order. Press and hold a book to move it to the top or bottom, or drag it to a new place: after tapping **Edit** on iPhone and iPad, or by its handle on Android.
 
 A book in **Currently Reading** or **Recent Reference** has a **Listen** or **Read** button that goes straight back to the player or reader where you left off, in the file you used last.
 

@@ -25,7 +25,9 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,10 +49,13 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.shishobooks.shisho.R
 import com.shishobooks.shisho.core.AppTab
+import com.shishobooks.shisho.core.BookDownloads
 import com.shishobooks.shisho.core.BookSummary
+import com.shishobooks.shisho.core.DownloadMenu
 import com.shishobooks.shisho.core.Format
 import com.shishobooks.shisho.core.GridLayout
 import com.shishobooks.shisho.core.Route
+import com.shishobooks.shisho.core.booksDownloads
 import kotlinx.coroutines.launch
 
 val PageMargin = GridLayout.MARGIN.dp
@@ -99,16 +104,23 @@ fun CoverGrid(
     modifier: Modifier = Modifier, state: LazyGridState = rememberLazyGridState(),
     content: LazyGridScope.(GridLayout) -> Unit,
 ) {
+    // Read once for the grid rather than once a cover, for each Book's mark and menu.
+    val downloads by observed("booksDownloads") { booksDownloads(it) }
     BoxWithConstraints(modifier) {
         val layout = GridLayout.of(maxWidth.value, Theme.tablet, Theme.largeText)
-        LazyVerticalGrid(
-            GridCells.Fixed(layout.columns), Modifier.fillMaxSize(), state,
-            contentPadding = PaddingValues(start = PageMargin, end = PageMargin, bottom = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(22.dp),
-            horizontalArrangement = Arrangement.spacedBy(GridLayout.SPACING.dp),
-        ) { content(layout) }
+        CompositionLocalProvider(LocalBooksDownloads provides downloads.orEmpty()) {
+            LazyVerticalGrid(
+                GridCells.Fixed(layout.columns), Modifier.fillMaxSize(), state,
+                contentPadding = PaddingValues(start = PageMargin, end = PageMargin, bottom = 32.dp),
+                verticalArrangement = Arrangement.spacedBy(22.dp),
+                horizontalArrangement = Arrangement.spacedBy(GridLayout.SPACING.dp),
+            ) { content(layout) }
+        }
     }
 }
+
+/** Each Book with a Download of any of its Files, for the covers of the grid around them. */
+val LocalBooksDownloads = compositionLocalOf<Map<Long, BookDownloads>> { emptyMap() }
 
 /** Something across every column of a [CoverGrid]. */
 fun LazyGridScope.wide(key: Any, content: @Composable () -> Unit) {
@@ -130,26 +142,37 @@ fun LazyGridScope.books(books: List<BookSummary>, layout: GridLayout, numbers: M
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun BookCell(book: BookSummary, width: Dp, seriesNumber: String?, open: () -> Unit) {
-    val spoken = spokenBook(book, seriesNumber)
-    Column(
-        Modifier.testTag("book.cell").pressable(scale = 0.96f, onClick = open).semantics { contentDescription = spoken },
-        Arrangement.spacedBy(6.dp),
-    ) {
-        Box(Modifier.padding(bottom = if (book.progress == null) 4.dp else 0.dp)) {
-            Cover(book, width)
-            book.status?.let { ReadingStatusRibbon(it, book.progress, Modifier.padding(start = 6.dp)) }
-            book.rating?.let { CoverRatingBadge(it, Modifier.align(Alignment.BottomStart).padding(4.dp)) }
-        }
-        book.progress?.let { ProgressBar(it.toFloat(), Modifier.padding(vertical = 2.dp).clearAndSetSemantics {}) }
-        // Larger text fits fewer words on a line, so it gets more lines.
-        BookTitle(book.title, seriesNumber, if (Theme.largeText) 5 else 2)
-        if (book.authors.isNotEmpty()) OneLine(book.authors, color = Theme.mutedForeground, style = Type.footnote)
-        if (book.fileTypes.isNotEmpty()) {
-            FlowRow(Modifier.padding(top = 2.dp).clearAndSetSemantics {}, Arrangement.spacedBy(4.dp), maxLines = 1) {
-                book.fileTypes.take(3).forEach { FileTypeChip(it) }
+fun BookCell(book: BookSummary, width: Dp, seriesNumber: String?, downloads: BookDownloads? = LocalBooksDownloads.current[book.id], open: () -> Unit) {
+    // Where its Downloads stand after the rest: "Downloading, 40%", or "Downloaded".
+    val spoken = listOfNotNull(spokenBook(book, seriesNumber), bookDownloadWords(downloads)).joinToString(", ")
+    var menu by remember { mutableStateOf(false) }
+    // Pressed and held, it offers what the Book page's Download button does.
+    val hasMenu = DownloadMenu.book(downloads, book.fileTypes).isNotEmpty()
+    Box {
+        Column(
+            Modifier
+                .testTag("book.cell")
+                .pressable(scale = 0.96f, onLongClick = if (hasMenu) ({ menu = true }) else null, longClickLabel = text(R.string.show_download_options), onClick = open)
+                .semantics { contentDescription = spoken },
+            Arrangement.spacedBy(6.dp),
+        ) {
+            Box(Modifier.padding(bottom = if (book.progress == null) 4.dp else 0.dp)) {
+                Cover(book, width)
+                book.status?.let { ReadingStatusRibbon(it, book.progress, Modifier.padding(start = 6.dp)) }
+                book.rating?.let { CoverRatingBadge(it, Modifier.align(Alignment.BottomStart).padding(4.dp)) }
+                BookDownloadMark(downloads, Modifier.align(Alignment.BottomEnd).padding(8.dp))
+            }
+            book.progress?.let { ProgressBar(it.toFloat(), Modifier.padding(vertical = 2.dp).clearAndSetSemantics {}) }
+            // Larger text fits fewer words on a line, so it gets more lines.
+            BookTitle(book.title, seriesNumber, if (Theme.largeText) 5 else 2)
+            if (book.authors.isNotEmpty()) OneLine(book.authors, color = Theme.mutedForeground, style = Type.footnote)
+            if (book.fileTypes.isNotEmpty()) {
+                FlowRow(Modifier.padding(top = 2.dp).clearAndSetSemantics {}, Arrangement.spacedBy(4.dp), maxLines = 1) {
+                    book.fileTypes.take(3).forEach { FileTypeChip(it) }
+                }
             }
         }
+        ChoiceMenu(menu, { menu = false }) { BookDownloadMenuItems(book, downloads) { menu = false } }
     }
 }
 

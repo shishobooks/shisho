@@ -179,7 +179,7 @@ struct RelatedPanel: View {
         switch link {
         case .series(let id, let name): .resource(.series, id: id, name: name)
         case .person(let id, let name): .resource(.person, id: id, name: name)
-        case .list(let id, let name): .list(id: id, name: name)
+        case .list(let id, let name, let localID): .list(id: id, name: name, localID: localID)
         case .none: nil
         }
     }

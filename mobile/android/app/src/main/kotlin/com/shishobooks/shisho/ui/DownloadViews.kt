@@ -71,7 +71,10 @@ import com.shishobooks.shisho.R
 import com.shishobooks.shisho.core.ApiError
 import com.shishobooks.shisho.core.AppTab
 import com.shishobooks.shisho.core.BookDownloads
+import com.shishobooks.shisho.core.BookSummary
 import com.shishobooks.shisho.core.Connection
+import com.shishobooks.shisho.core.DownloadMenu
+import com.shishobooks.shisho.core.DownloadMenuItem
 import com.shishobooks.shisho.core.DownloadRow
 import com.shishobooks.shisho.core.DownloadRules
 import com.shishobooks.shisho.core.DownloadState
@@ -384,6 +387,108 @@ private fun BookDownloadRow(tag: String, label: String, onClick: () -> Unit, mod
 @Composable
 private fun Modifier.outlined(shape: androidx.compose.ui.graphics.Shape = Theme.shape): Modifier = border(1.dp, Theme.border, shape)
 
+// Press-and-hold menus
+
+/**
+ * A Book's Download items for its press-and-hold menu, in a grid or on a
+ * shelf: Download its Files, supplements included, Cancel Download while
+ * they're on their way, and Remove Download once something is here.
+ * downloads is the Book's entry from [booksDownloads], null when it has
+ * none. Each item closes the menu.
+ */
+@Composable
+fun BookDownloadMenuItems(book: BookSummary, downloads: BookDownloads?, close: () -> Unit) {
+    val manager = LocalModel.current.session?.downloads
+    DownloadMenu.book(downloads, book.fileTypes).forEach { item ->
+        when (item) {
+            DownloadMenuItem.Download -> MenuItem(
+                text(R.string.download), "book.menu.download",
+                {
+                    close()
+                    manager?.downloadBook(book.id)
+                },
+                Lucide.Download, enabled = online(),
+            )
+            DownloadMenuItem.Cancel -> MenuItem(
+                text(R.string.cancel_download), "book.menu.cancelDownload",
+                {
+                    close()
+                    manager?.cancelBook(book.id)
+                },
+                Lucide.X,
+            )
+            DownloadMenuItem.Remove -> MenuItem(
+                text(R.string.remove_download), "book.menu.removeDownload",
+                {
+                    close()
+                    manager?.removeBook(book.id)
+                },
+                Lucide.Trash, destructive = true,
+            )
+        }
+    }
+}
+
+/**
+ * One File's Download items for its press-and-hold menu, as its Download
+ * button offers them. A replaced File's new copy comes with its old one
+ * still here, which stopping it removes too, so it says Remove.
+ */
+@Composable
+fun FileDownloadMenuItems(fileId: Long, supported: Boolean, row: DownloadRow?, close: () -> Unit) {
+    val manager = LocalModel.current.session?.downloads
+    val status = manager?.status(row) ?: DownloadStatus.NotDownloaded
+    DownloadMenu.file(status, row?.replacing == true, supported).forEach { item ->
+        val act = { action: () -> Unit ->
+            close()
+            action()
+        }
+        when (item) {
+            DownloadMenuItem.Download -> MenuItem(
+                text(R.string.download), "file.menu.download.$fileId", { act { manager?.download(listOf(fileId)) } }, Lucide.Download, enabled = online(),
+            )
+            DownloadMenuItem.Cancel -> MenuItem(text(R.string.cancel_download), "file.menu.cancelDownload.$fileId", { act { manager?.remove(listOf(fileId)) } }, Lucide.X)
+            DownloadMenuItem.Remove -> MenuItem(
+                text(R.string.remove_download), "file.menu.removeDownload.$fileId", { act { manager?.remove(listOf(fileId)) } }, Lucide.Trash, destructive = true,
+            )
+        }
+    }
+}
+
+/** Whether a File's press-and-hold menu has any Download items. */
+@Composable
+fun hasFileDownloadItems(supported: Boolean, row: DownloadRow?): Boolean {
+    val status = LocalModel.current.session?.downloads?.status(row) ?: DownloadStatus.NotDownloaded
+    return DownloadMenu.file(status, row?.replacing == true, supported).isNotEmpty()
+}
+
+// A cell's mark
+
+/**
+ * A Book cell's Download mark at its cover's bottom right: a ring filling
+ * while any of its Files is on its way, then the downloaded mark. Only a
+ * cell downloading reads the transfers' progress, so the rest of a grid
+ * isn't redrawn as bytes arrive.
+ */
+@Composable
+fun BookDownloadMark(downloads: BookDownloads?, modifier: Modifier = Modifier) {
+    when {
+        downloads == null -> {}
+        downloads.isDownloading -> CoverDownloadProgress(downloads.fraction(LocalModel.current.session?.downloads?.progress.orEmpty()), modifier.testTag("book.downloading"))
+        downloads.hasDownloaded -> CoverDownloadBadge(modifier.testTag("book.downloaded"))
+    }
+}
+
+/** Where a Book's Downloads stand, for what TalkBack says of its cell: "Downloading, 40%", or "Downloaded". */
+@Composable
+fun bookDownloadWords(downloads: BookDownloads?): String? = when {
+    downloads == null -> null
+    downloads.isDownloading -> downloads.fraction(LocalModel.current.session?.downloads?.progress.orEmpty())
+        ?.let { text(R.string.downloading_book_percent, Format.percent(it)) } ?: text(R.string.downloading)
+    downloads.hasDownloaded -> text(R.string.downloaded)
+    else -> null
+}
+
 // A Series' or List's Books
 
 /** Download All for a Series or a List, in its bar: every File this version can download of every Book in it. It says when they're all downloaded. */
@@ -606,21 +711,35 @@ private fun DownloadRowView(item: StoredDownload) {
     val line = if (item.state == DownloadState.Done) fileSize(item.sizeBytes) else downloadWords(status).orEmpty()
     val label = item.displayName.ifEmpty { FileTypes.label(item.fileType) }
     val removable = item.state == DownloadState.Done || item.replacing
+    var menu by remember { mutableStateOf(false) }
     Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-        Control(
-            "downloads.row", listOf(item.book.title, facts, line).joinToString(", "), { model.push(Route.Book(item.book.id)) },
-            Modifier.weight(1f), scale = 0.98f, shape = Theme.shape,
-        ) {
-            Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-                // The File's own cover, so the row shows the edition it is.
-                Box(Modifier.width(44.dp), Alignment.Center) {
-                    Cover(item.book, if (FileTypes.isAudiobook(item.fileType)) 44.dp else 34.dp, file = CoverFile(item.fileId, item.fileType, item.coverVersion))
+        Box(Modifier.weight(1f)) {
+            Control(
+                "downloads.row", listOf(item.book.title, facts, line).joinToString(", "), { model.push(Route.Book(item.book.id)) },
+                Modifier.fillMaxWidth(), scale = 0.98f, shape = Theme.shape, hint = text(R.string.opens_book), onLongClick = { menu = true },
+            ) {
+                Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                    // The File's own cover, so the row shows the edition it is.
+                    Box(Modifier.width(44.dp), Alignment.Center) {
+                        Cover(item.book, if (FileTypes.isAudiobook(item.fileType)) 44.dp else 34.dp, file = CoverFile(item.fileId, item.fileType, item.coverVersion))
+                    }
+                    Column(Modifier.weight(1f), Arrangement.spacedBy(3.dp)) {
+                        Text(item.book.title, style = Type.subheadline.semibold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(facts, color = Theme.mutedForeground, style = Type.footnote, maxLines = if (Theme.largeText) 4 else 1, overflow = TextOverflow.Ellipsis)
+                        Text(line, color = if (item.state == DownloadState.Failed) Theme.destructive else Theme.mutedForeground, style = Type.footnote.tabular, maxLines = 3)
+                    }
                 }
-                Column(Modifier.weight(1f), Arrangement.spacedBy(3.dp)) {
-                    Text(item.book.title, style = Type.subheadline.semibold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(facts, color = Theme.mutedForeground, style = Type.footnote, maxLines = if (Theme.largeText) 4 else 1, overflow = TextOverflow.Ellipsis)
-                    Text(line, color = if (item.state == DownloadState.Failed) Theme.destructive else Theme.mutedForeground, style = Type.footnote.tabular, maxLines = 3)
-                }
+            }
+            // Pressing and holding the row offers the same, as on iOS.
+            ChoiceMenu(menu, { menu = false }) {
+                MenuItem(
+                    text(if (removable) R.string.remove_download else R.string.stop_download), "downloads.row.remove",
+                    {
+                        menu = false
+                        downloads?.remove(listOf(item.fileId))
+                    },
+                    Lucide.Trash, destructive = true,
+                )
             }
         }
         Control(
@@ -685,7 +804,7 @@ fun DownloadSettingsScreen() {
                         settings.wifiOnly = it
                         model.session?.downloads?.wifiOnlyChanged()
                     },
-                    "downloads.wifiOnly",
+                    "downloads.wifiOnly", emphasized = waitingForWifi,
                 )
                 Hairline()
                 SettingToggle(

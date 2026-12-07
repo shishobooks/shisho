@@ -10,6 +10,9 @@ struct SessionSnapshot: Equatable, Sendable {
     let payload: Shishoapp.JournalSessionPayload
     /// When the server took it in, or nil while it waits to be sent.
     let acceptedAt: Double?
+    /// Its place in the journal, or nil for one taken in before the server's
+    /// order was kept.
+    var seq: Int?
 
     /// The sitting it belongs to: every snapshot of a sitting carries its
     /// id, and one without stands alone.
@@ -106,15 +109,50 @@ enum UnsyncedReading {
 extension CatalogStore {
     /// Every snapshot of this device's Reading Sessions the stats may not
     /// count yet: those waiting in the journal, and those the server took in
-    /// that some copy may not count.
+    /// that some copy may not count. A Read-through deleted here takes its
+    /// sessions with it, as the server's delete does, until the copies count
+    /// the delete (PendingDelete.deletes). A session's day is the one the
+    /// Calendar places it on, in the user's time zone. The server places a
+    /// sitting once, by its first snapshot, and its later snapshots only
+    /// extend it, or change nothing once it's deleted, so every snapshot
+    /// goes where the first did.
     static func sessionSnapshots(_ db: Database) throws -> [SessionSnapshot] {
         let decoder = makeShishoDecoder()
-        return try Row.fetchAll(db, sql: """
-            SELECT event_id, payload, NULL AS accepted_at FROM journal WHERE type = 'reading_session'
-            UNION ALL SELECT event_id, payload, accepted_at FROM unstated_sessions
-            """).compactMap { row in
+        let snapshots = try Row.fetchAll(db, sql: """
+            SELECT event_id, payload, NULL AS accepted_at, seq FROM journal WHERE type = 'reading_session'
+            UNION ALL SELECT event_id, payload, accepted_at, seq FROM unstated_sessions
+            """).compactMap { row -> SessionSnapshot? in
             guard let payload = try? decoder.decode(Shishoapp.JournalSessionPayload.self, from: row["payload"] as Data) else { return nil }
-            return SessionSnapshot(eventID: row["event_id"], payload: payload, acceptedAt: row["accepted_at"])
+            return SessionSnapshot(eventID: row["event_id"], payload: payload, acceptedAt: row["accepted_at"], seq: row["seq"])
+        }
+        guard !snapshots.isEmpty else { return snapshots }
+        let zone = try calendarZone(db)
+        let deleted = try deletedReadThroughs(db, zone: zone)
+        guard !deleted.isEmpty else { return snapshots }
+        // Each sitting's first place in the journal, unless one of its
+        // snapshots was taken in before the places were kept.
+        var first: [String: Int] = [:]
+        var unplaced: Set<String> = []
+        func place(_ key: String, _ seq: Int?) {
+            guard let seq else { unplaced.insert(key); return }
+            first[key] = min(first[key] ?? seq, seq)
+        }
+        for row in try Row.fetchAll(db, sql: "SELECT session_id, seq FROM counted_sessions") {
+            place(row["session_id"], row["seq"])
+        }
+        for snapshot in snapshots {
+            place(snapshot.key, snapshot.seq)
+        }
+        let files = Set(snapshots.map(\.payload.fileId))
+        var books: [Int: Int] = [:]
+        for row in try Row.fetchAll(db, sql: "SELECT id, book_id FROM book_files WHERE id IN (\(files.map(String.init).joined(separator: ",")))") {
+            books[row["id"]] = row["book_id"]
+        }
+        return snapshots.filter { snapshot in
+            guard let book = books[snapshot.payload.fileId], let started = timestamp(snapshot.payload.startedAt) else { return true }
+            let day = CatalogStore.day(Date(timeIntervalSince1970: started), in: zone)
+            let seq = unplaced.contains(snapshot.key) ? nil : first[snapshot.key]
+            return !PendingDelete.deletes(deleted, book: book, startedAt: started, day: day, seq: seq)
         }
     }
 

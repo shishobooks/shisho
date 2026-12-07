@@ -60,6 +60,10 @@
     <!-- Shared -->
     <string name="all_libraries">All Libraries</string>
     <string name="cancel">Cancel</string>
+    <string name="unsaved_changes">Unsaved Changes</string>
+    <string name="unsaved_changes_message">You have unsaved changes. Are you sure you want to leave? Your changes will be lost.</string>
+    <string name="stay">Stay</string>
+    <string name="discard_changes">Discard Changes</string>
     <string name="clear_all">Clear all</string>
     <string name="dismiss">Dismiss</string>
     <string name="done">Done</string>
@@ -77,8 +81,8 @@
     <!-- Connection -->
     <string name="offline">Offline</string>
     <string name="unreachable">Can\'t reach your server</string>
-    <string name="offline_spoken">Offline. The library on this device still works.</string>
-    <string name="unreachable_spoken">Your server can\'t be reached. The library on this device still works.</string>
+    <string name="offline_spoken">Offline. What\'s downloaded still works.</string>
+    <string name="unreachable_spoken">Your server can\'t be reached. What\'s downloaded still works.</string>
 
     <!-- Problems -->
     <string name="address_empty">Enter your Shisho server\'s address.</string>
@@ -119,16 +123,16 @@
     <string name="signing_in">Signing in</string>
     <string name="sign_in_hint">Use the same username and password as on the web. The server\'s address is the one you open in a browser.</string>
     <string name="signed_out_notice">This device was signed out of %1$s on %2$s. Sign in again to keep syncing. Everything on this device is still here.</string>
-    <string name="server_replaced_notice">The server at %1$s was set up again since %2$s signed in, so it\'s a different server now. Sign in again to start fresh on it.</string>
+    <string name="server_replaced_notice">The server at %1$s was set up again since %2$s signed in, so it\'s a different server now. Sign in again to start fresh on it. Changes this device hadn\'t sent were for the earlier server, so none go to this one.</string>
     <string name="other_accounts">Or open another account</string>
     <string name="open_account">%1$s on %2$s</string>
-    <string name="open_account_hint">Open this account</string>
+    <string name="open_account_hint">open this account</string>
     <string name="previous_field">Previous field</string>
     <string name="next_field">Next field</string>
 
     <!-- Notices -->
     <string name="ended_sign_in">This device was signed out of %1$s on %2$s. Its library is still on this device; sign in again to keep syncing it.</string>
-    <string name="ended_sign_in_replaced">The server at %1$s was set up again, so this device was signed out of %2$s there. Sign in again to start fresh on it.</string>
+    <string name="ended_sign_in_replaced">The server at %1$s was set up again, so this device was signed out of %2$s there. Sign in again to start fresh on it. Changes this device hadn\'t sent were for the earlier server, so none go to this one.</string>
     <string name="downloading_library">Downloading your library</string>
     <string name="downloading_library_wait">Downloading your library…</string>
     <string name="library_on_its_way">Your library is on its way</string>
@@ -274,6 +278,59 @@
     <string name="no_books">No Books</string>
     <string name="no_books_hint">Books added to this List appear here.</string>
 
+    <!-- Home -->
+    <string name="home">Home</string>
+    <string name="nothing_to_pick_up">Nothing to pick up yet</string>
+    <string name="nothing_to_pick_up_hint">Books you\'re reading and Books on To Read appear here.</string>
+    <string name="currently_reading">Currently Reading</string>
+    <string name="recent_reference">Recent Reference</string>
+    <string name="to_read">To Read</string>
+    <string name="reading_stats">Reading Stats</string>
+    <string name="reading_history">Reading History</string>
+    <string name="shelf_heading_spoken">%1$s, %2$d</string>
+    <string name="opens_every_one">open every one</string>
+    <string name="read_action">Read</string>
+    <string name="read_named">Read %1$s</string>
+    <string name="open_book_page">Open Book Page</string>
+    <string name="open_named">Open %1$s</string>
+    <string name="opens_file_page">open the File\'s page</string>
+    <string name="opens_book">open the Book</string>
+    <string name="opens_player">open the player</string>
+    <string name="remove_from_recent">Remove from Recent</string>
+    <string name="cancel_download">Cancel Download</string>
+    <string name="downloading_short">Downloading %1$s</string>
+    <string name="needs_connection">Needs a connection to your server</string>
+    <string name="no_recent_reference">No Reference Books opened lately</string>
+    <string name="no_recent_reference_hint">Reference Books you open in the reader or player appear here, so you can jump back in.</string>
+    <string name="clear">Clear</string>
+    <string name="clear_recent_reference">Clear Recent Reference?</string>
+    <string name="clear_recent_reference_message">The Books stay Reference. Opening one again brings it back here.</string>
+    <string name="nothing_underway">Nothing underway</string>
+    <string name="nothing_underway_hint">Books you start appear here.</string>
+    <string name="to_read_empty">To Read is empty</string>
+    <string name="to_read_empty_hint">Books you add to To Read appear here, in the order you choose.</string>
+    <string name="to_read_row_spoken">%1$d, %2$s</string>
+    <string name="move_to_top">Move to Top</string>
+    <string name="move_to_bottom">Move to Bottom</string>
+    <string name="remove_from_to_read">Remove from To Read</string>
+    <string name="no_history">No reading history yet</string>
+    <string name="no_history_hint">Books you start, finish, or stop reading appear here.</string>
+    <string name="unknown_book">Unknown Book</string>
+    <string name="not_synced_yet">Not synced yet</string>
+    <string name="history_reading">Reading</string>
+    <string name="history_started">Started %1$s</string>
+    <string name="history_start_unknown">Start date unknown</string>
+    <string name="from_to">%1$s to %2$s</string>
+    <string name="history_ended">Ended %1$s, start date unknown</string>
+    <string name="history_started_end_unknown">Started %1$s, end date unknown</string>
+    <string name="history_dates_unknown">Dates unknown</string>
+    <string name="delete">Delete</string>
+    <string name="delete_read_through">Delete Read-through</string>
+    <string name="delete_read_through_title">Delete this Read-through?</string>
+    <string name="delete_read_through_detached">It won\'t count in your reading history anymore. The reading time recorded during it is deleted too.</string>
+    <string name="delete_read_through_underway">It won\'t count toward this book\'s history or its Reading Status. The reading time recorded during it is deleted too. Every file opens at the start again, and if starting it took the book off To Read, it goes back to its place there.</string>
+    <string name="delete_read_through_ended">It won\'t count toward this book\'s history or its Reading Status. The reading time recorded during it is deleted too.</string>
+
     <!-- Search -->
     <string name="search_prompt">Books, series, people</string>
     <string name="clear_search">Clear</string>
@@ -293,9 +350,7 @@
     <string name="label_published">Published</string>
     <string name="more_count" tools:ignore="PluralsCandidate">+%1$d more</string>
     <string name="supplement">Supplement</string>
-    <string name="your_rating">Rating</string>
     <string name="rating_value">%1$s of 5 stars</string>
-    <string name="label_status">Status</string>
     <string name="time_left">%1$s left</string>
     <string name="progress_left">%1$s · %2$s</string>
     <string name="role_writer">Writer</string>
@@ -346,7 +401,7 @@
 
     <!-- Account -->
     <string name="signed_out_account">%1$s · Signed out</string>
-    <string name="switch_hint">Switches to this account</string>
+    <string name="switch_hint">switch to this account</string>
     <string name="change_avatar">Change avatar</string>
     <string name="change_avatar_hint">Pick a color and an icon for this account</string>
     <string name="server_version">Server version</string>
@@ -428,6 +483,8 @@
     <string name="resume_listening">Resume listening</string>
     <string name="listen">Listen</string>
     <string name="listen_to">Listen to %1$s</string>
+    <string name="plays_from_chapter">play from this chapter</string>
+    <string name="listen_to_narrated">Listen to %1$s, narrated by %2$s</string>
     <string name="time_left_at">%1$s left at %2$s</string>
     <string name="finished">Finished</string>
     <string name="not_started">Not started</string>
@@ -509,6 +566,7 @@
     <string name="download_all_size">Download all · %1$s</string>
     <string name="download_rest_size">Download the rest · %1$s</string>
     <string name="downloaded">Downloaded</string>
+    <string name="show_download_options">Show Download options</string>
     <string name="downloaded_size">Downloaded · %1$s</string>
     <string name="downloaded_spoken">Downloaded, %1$s</string>
     <string name="downloading">Downloading</string>
@@ -597,4 +655,195 @@
         <item quantity="one">%d file</item>
         <item quantity="other">%d files</item>
     </plurals>
+
+    <!-- Reading Stats' Calendar -->
+    <string name="calendar_heatmap_year">Heatmap year</string>
+    <string name="calendar_last_12_months">Last 12 months</string>
+    <string name="calendar_the_last_12_months">the last 12 months</string>
+    <string name="calendar_reading_by_day">Reading by day</string>
+    <string name="calendar_month_unavailable">This month shows once the app can reach your server.</string>
+    <string name="calendar_day_unavailable">This day shows once the app can reach your server.</string>
+    <string name="calendar_previous_month">Previous month</string>
+    <string name="calendar_next_month">Next month</string>
+    <string name="calendar_total_in">%1$s in %2$s</string>
+    <string name="calendar_none_in">No reading in %1$s</string>
+    <string name="calendar_summary">%1$s in %2$s. The most was %3$s on %4$s.</string>
+    <string name="calendar_less">Less</string>
+    <string name="calendar_more">More</string>
+    <string name="calendar_no_reading">No reading</string>
+    <string name="calendar_day_before">Day before</string>
+    <string name="calendar_day_after">Day after</string>
+    <string name="calendar_week_before">Week before</string>
+    <string name="calendar_week_after">Week after</string>
+    <string name="calendar_open_day">Open day</string>
+    <string name="calendar_own_color">Each book keeps its own color.</string>
+    <string name="calendar_finish_marker">marks the day you finished one.</string>
+    <string name="calendar_day_no_reading">%1$s. No reading</string>
+    <string name="calendar_book_finished">%1$s, finished</string>
+    <string name="calendar_day_total">Total %1$s</string>
+    <string name="calendar_close_day">Close day</string>
+    <string name="calendar_nothing_on_day">No reading on this day.</string>
+    <string name="calendar_device_only">Only this device\'s reading sessions show here until the app syncs.</string>
+    <string name="calendar_at">at %1$s</string>
+    <string name="calendar_day_and_time">%1$s, %2$s</string>
+    <string name="calendar_estimated">%1$s (estimated)</string>
+    <string name="calendar_removed">Removed from library</string>
+    <string name="calendar_no_access">No access to this library</string>
+    <!-- Reading Stats -->
+    <string name="stats_view">View</string>
+    <string name="stats_overview">Overview</string>
+    <string name="stats_calendar">Calendar</string>
+    <string name="stats_intro">Your reading for %1$s. Only you can see this.</string>
+    <string name="stats_intro_calendar">Your reading, day by day. Only you can see this.</string>
+    <string name="stats_all_time_in_sentence">all time</string>
+    <string name="stats_all_time">All time</string>
+    <string name="stats_range">Range</string>
+    <string name="stats_empty_in">No reading in %1$s yet</string>
+    <string name="stats_empty">No stats yet</string>
+    <string name="stats_empty_message">Reading Stats chart the books you finish and the time you spend reading, in Shisho\'s readers and on your synced devices. They fill in as you read.</string>
+    <string name="stats_unavailable">Reading Stats need a connection</string>
+    <string name="stats_unavailable_message">They show here once the app has synced with your server, and work offline after.</string>
+    <string name="stats_unsynced">Includes %1$s on this device not synced yet</string>
+    <string name="stats_updated">Updated %1$s</string>
+    <string name="stats_books_finished">Books finished</string>
+    <string name="stats_reading_time">Reading time</string>
+    <string name="stats_listening_time">Listening time</string>
+    <string name="stats_words_read">Words read</string>
+    <string name="stats_average_rating">Average Rating</string>
+    <string name="stats_none">None</string>
+    <string name="stats_rated">Rated %1$s</string>
+    <plurals name="stats_rereads">
+        <item quantity="one">%1$s reread</item>
+        <item quantity="other">%1$s rereads</item>
+    </plurals>
+    <string name="stats_pace">Pace</string>
+    <string name="stats_where_you_read">Where you read</string>
+    <string name="stats_genres">Genres</string>
+    <string name="stats_tags">Tags</string>
+    <string name="stats_authors">Authors</string>
+    <string name="stats_kind">Kind</string>
+    <string name="stats_ratings">Ratings</string>
+    <string name="stats_finished_by_year">Books finished by year</string>
+    <string name="stats_finished_by_month">Books finished by month</string>
+    <string name="stats_time_by_year">Reading and listening by year</string>
+    <string name="stats_time_by_month">Reading and listening by month</string>
+    <string name="stats_no_genres">No finished books with genres.</string>
+    <string name="stats_no_tags">No finished books with tags.</string>
+    <string name="stats_no_authors">No finished books with authors.</string>
+    <string name="stats_no_finished">No finished books.</string>
+    <string name="stats_no_ratings">No finished books are rated.</string>
+    <string name="stats_no_pace">Not enough timed reading yet.</string>
+    <string name="stats_no_places">No reading time recorded.</string>
+    <string name="stats_pace_note">From timed reading, leaving out skips ahead and time with a book left open, judged against your own usual pace.</string>
+    <string name="stats_ebooks">Ebooks</string>
+    <string name="stats_comics">Comics</string>
+    <string name="stats_pdfs">PDFs</string>
+    <string name="stats_audiobooks">Audiobooks</string>
+    <string name="stats_words_per_minute">%1$s words per minute</string>
+    <string name="stats_pages_per_hour">%1$s pages per hour</string>
+    <string name="stats_real_time">%1$s× real time</string>
+    <string name="stats_reading">Reading</string>
+    <string name="stats_this_device_named">%1$s (this device)</string>
+    <string name="stats_this_device">This device</string>
+    <string name="source_web_reader">Shisho web reader</string>
+    <string name="source_web_player">Shisho web player</string>
+    <string name="source_app_reader">Shisho app reader</string>
+    <string name="source_app_player">Shisho app player</string>
+    <string name="source_kobo" translatable="false">Kobo</string>
+    <string name="source_koreader" translatable="false">KOReader</string>
+    <string name="stats_place_reading">%1$s reading</string>
+    <string name="stats_place_listening">%1$s listening</string>
+    <string name="stats_hint_month">Press and hold the chart to see each month.</string>
+    <string name="stats_hint_year">Press and hold the chart to see each year.</string>
+    <string name="stats_time_chart_spoken">Reading and listening time</string>
+    <string name="stats_period_value">%1$s: %2$s</string>
+    <string name="stats_period_time">%1$s: %2$s reading, %3$s listening</string>
+    <string name="stats_next_month">Show the next month</string>
+    <string name="stats_previous_month">Show the previous month</string>
+    <string name="stats_next_year">Show the next year</string>
+    <string name="stats_previous_year">Show the previous year</string>
+    <string name="stats_show_all">Show all %1$s</string>
+    <string name="stats_show_fewer">Show fewer</string>
+    <string name="stats_no_match">No %1$s match.</string>
+    <string name="stats_noun_genres">genres</string>
+    <string name="stats_noun_tags">tags</string>
+    <string name="stats_noun_authors">authors</string>
+    <string name="stats_noun_kinds">kinds</string>
+    <string name="stats_noun_ratings">ratings</string>
+    <plurals name="stats_genres_count">
+        <item quantity="one">%1$s genre</item>
+        <item quantity="other">%1$s genres</item>
+    </plurals>
+    <plurals name="stats_tags_count">
+        <item quantity="one">%1$s tag</item>
+        <item quantity="other">%1$s tags</item>
+    </plurals>
+    <plurals name="stats_authors_count">
+        <item quantity="one">%1$s author</item>
+        <item quantity="other">%1$s authors</item>
+    </plurals>
+    <plurals name="stats_kinds_count">
+        <item quantity="one">%1$s kind</item>
+        <item quantity="other">%1$s kinds</item>
+    </plurals>
+    <plurals name="stats_ratings_count">
+        <item quantity="one">%1$s rating</item>
+        <item quantity="other">%1$s ratings</item>
+    </plurals>
+
+    <!-- Reading Stats' Finished page -->
+    <string name="stats_finished_none">No finished books</string>
+    <string name="stats_finished_none_message">Finished books show here once they\'re on this device.</string>
+    <string name="stats_finished_all_time">Books you finished, all time</string>
+    <string name="stats_finished_in">Books you finished in %1$s</string>
+    <plurals name="stats_finishes">
+        <item quantity="one">%1$s finish</item>
+        <item quantity="other">%1$s finishes</item>
+    </plurals>
+
+    <!-- Reading controls -->
+    <string name="reading_status_named">Reading status: %1$s</string>
+    <string name="add_to_to_read">Add to To Read</string>
+    <string name="start_reading">Start reading</string>
+    <string name="read_again">Read again</string>
+    <string name="resume">Resume</string>
+    <string name="mark_as_read">Mark as read</string>
+    <string name="mark_did_not_finish">Mark as Did Not Finish</string>
+    <string name="mark_as_reference">Mark as Reference</string>
+    <string name="remove_from_reference">Remove from Reference</string>
+    <string name="mark_not_started">Mark as not started</string>
+    <string name="mark_as_reference_title">Mark as Reference?</string>
+    <string name="mark_as_reference_message">Your current Read-through of this book is deleted from your reading history, and this can\'t be undone. The reading time recorded during it still counts toward your Reading Stats, and every file keeps its place. While the book is Reference, opening it never starts or finishes a Read-through.</string>
+    <string name="mark_not_started_title">Mark as not started?</string>
+    <string name="mark_not_started_message">Your current Read-through is deleted along with the reading time and places recorded during it, and every main file opens at the start again. If starting it took the book off To Read, it goes back to its place there.</string>
+    <string name="to_read_place">#%1$d on To Read</string>
+    <string name="add_to_list">Add to List</string>
+    <string name="not_rated">Not rated</string>
+    <string name="rating_hint">rate in quarter stars</string>
+    <string name="quarter_star_less">A quarter star less</string>
+    <string name="quarter_star_more">A quarter star more</string>
+    <string name="tap_or_drag_stars">Tap or drag the stars</string>
+    <string name="clear_rating">Clear Rating</string>
+    <string name="new_list">New List</string>
+    <string name="add_to_list_empty">Lists you can add Books to appear here.</string>
+    <string name="list_name">Name</string>
+    <string name="keep_own_order">Keep Books in my own order</string>
+    <string name="clear_saved_position">Clear saved position</string>
+    <string name="clear_saved_position_title">Clear saved position?</string>
+    <string name="clear_saved_position_message">%1$s will open at the start. Your reading history and status stay as they are.</string>
+
+    <!-- Editing Lists -->
+    <string name="list_actions">List actions</string>
+    <string name="reorder_or_remove_books">Reorder or Remove Books</string>
+    <string name="remove_books">Remove Books</string>
+    <string name="reorder_or_remove">Reorder or Remove</string>
+    <string name="rename">Rename</string>
+    <string name="rename_list">Rename List</string>
+    <string name="delete_list">Delete List</string>
+    <string name="delete_list_title">Delete this List?</string>
+    <string name="delete_list_message">The List goes for everyone it\'s shared with. The Books in it stay in your Libraries.</string>
+    <string name="remove_from_list">Remove from List</string>
+
+    <!-- Download menus -->
+    <string name="downloading_book_percent">Downloading, %1$s</string>
 </resources>

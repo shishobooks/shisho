@@ -480,7 +480,9 @@ struct PlayerListSheet: View {
         .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Theme.border))
         .contextMenu {
             Button { edit(bookmark) } label: { Label("Edit Note", menuIcon: .pencil) }
+                .accessibilityIdentifier("bookmarks.menu.editNote")
             Button(role: .destructive) { player.deleteBookmark(bookmark) } label: { Label("Delete", menuIcon: .trash) }
+                .accessibilityIdentifier("bookmarks.menu.delete")
         }
     }
 

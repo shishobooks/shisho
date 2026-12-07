@@ -193,6 +193,12 @@ struct ReadingHistoryView: View {
                             }
                             .accessibilityIdentifier("history.delete")
                         }
+                        .contextMenu {
+                            Button(role: .destructive) { deleting = entry } label: {
+                                Label("Delete", menuIcon: .trash)
+                            }
+                            .accessibilityIdentifier("history.menuDelete")
+                        }
                         .accessibilityActions {
                             Button(String(localized: "Delete Read-through")) { deleting = entry }
                         }
@@ -218,6 +224,14 @@ struct ReadingHistoryView: View {
         }
         .observing(model.session?.store, id: model.session?.account.id ?? "", into: $entries) { db in
             try CatalogStore.history(db)
+        }
+        // The feed can replace a Read-through made here with the server's
+        // while its confirmation is open, which would then delete nothing:
+        // it closes, and the row is there under its new id to delete again.
+        .onChange(of: entries?.map(\.id)) { _, ids in
+            if let deleting, !(ids ?? []).contains(deleting.id) {
+                self.deleting = nil
+            }
         }
     }
 }

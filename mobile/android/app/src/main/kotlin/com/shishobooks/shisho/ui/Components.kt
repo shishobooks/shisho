@@ -5,6 +5,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -70,12 +71,20 @@ import com.shishobooks.shisho.core.Installation
 
 /**
  * A tap target that gives a little under the finger, as the iOS app's do,
- * with Android's ripple. Its children are read as one.
+ * with Android's ripple. Its children are read as one. onLongClick, when
+ * given, is what pressing and holding it does, such as opening its menu.
  */
 @Composable
-fun Modifier.pressable(label: String? = null, scale: Float = 0.97f, shape: Shape = Theme.shape, onClick: () -> Unit): Modifier {
+fun Modifier.pressable(
+    label: String? = null, scale: Float = 0.97f, shape: Shape = Theme.shape, onLongClick: (() -> Unit)? = null, longClickLabel: String? = null,
+    onClick: () -> Unit,
+): Modifier {
     val interactions = remember { MutableInteractionSource() }
-    return this.givesUnder(interactions, scale).clickableIn(shape, interactions, label, onClick)
+    val given = this.givesUnder(interactions, scale)
+    if (onLongClick == null) return given.clickableIn(shape, interactions, label, onClick)
+    return given.clip(shape).combinedClickable(
+        interactions, ripple(), onClickLabel = label, role = Role.Button, onLongClickLabel = longClickLabel, onLongClick = onLongClick, onClick = onClick,
+    )
 }
 
 /** Gives a little while interactions says it's pressed. */
@@ -223,9 +232,12 @@ fun SmallOutlineButton(onClick: () -> Unit, modifier: Modifier = Modifier, conte
 
 /** The small primary button, for a sheet's Done. */
 @Composable
-fun SmallPrimaryButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun SmallPrimaryButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
     Compact {
-        Surface(onClick, modifier, shape = Theme.shape, color = Theme.primary, contentColor = Theme.primaryForeground) {
+        Surface(
+            onClick, modifier, enabled = enabled, shape = Theme.shape, color = Theme.primary.copy(alpha = if (enabled) 1f else 0.45f),
+            contentColor = Theme.primaryForeground,
+        ) {
             Box(Modifier.heightIn(min = 36.dp).padding(horizontal = 14.dp, vertical = 6.dp), Alignment.Center) {
                 Text(label, style = Type.footnote.semibold)
             }
@@ -322,12 +334,12 @@ fun NoticeCard(
 
 /** Says a screen has nothing to show yet. */
 @Composable
-fun EmptyNotice(title: String, icon: Lucide, modifier: Modifier = Modifier, message: String? = null) {
+fun EmptyNotice(title: String, icon: Lucide, modifier: Modifier = Modifier, message: String? = null, iconSize: Dp = 40.dp) {
     Column(
         modifier.fillMaxWidth().semantics(mergeDescendants = true) {}.padding(horizontal = 32.dp, vertical = 56.dp),
         Arrangement.spacedBy(10.dp), Alignment.CenterHorizontally,
     ) {
-        FixedIcon(icon, 40.dp, Modifier.padding(bottom = 4.dp), Theme.primary)
+        FixedIcon(icon, iconSize, Modifier.padding(bottom = 4.dp), Theme.primary)
         Text(title, style = Type.headline.semibold, textAlign = TextAlign.Center)
         if (message != null) Text(message, color = Theme.mutedForeground, style = Type.subheadline, textAlign = TextAlign.Center)
     }
@@ -380,10 +392,11 @@ fun ProgressBar(value: Float, modifier: Modifier = Modifier) {
 
 /**
  * A setting that's on or off: its name beside its switch, with what it does
- * in smaller text under the name. The whole row is the control.
+ * in smaller text under the name. The whole row is the control. An
+ * emphasized description stands out, as when it says why something waits.
  */
 @Composable
-fun SettingToggle(title: String, description: String, on: Boolean, onChange: (Boolean) -> Unit, tag: String) {
+fun SettingToggle(title: String, description: String, on: Boolean, onChange: (Boolean) -> Unit, tag: String, emphasized: Boolean = false) {
     Row(
         Modifier
             .testTag(tag)
@@ -395,7 +408,7 @@ fun SettingToggle(title: String, description: String, on: Boolean, onChange: (Bo
     ) {
         Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
             Text(title, style = Type.subheadline.medium)
-            Text(description, color = Theme.mutedForeground, style = Type.footnote)
+            Text(description, color = if (emphasized) Theme.foreground else Theme.mutedForeground, style = Type.footnote)
         }
         // Drawn only; the row is the control.
         Switch(
@@ -429,17 +442,21 @@ fun OneLine(text: String, modifier: Modifier = Modifier, color: Color = LocalCon
 
 /**
  * Asks before something that can't be taken back, with what happens when
- * there's more to say. tag is the confirm button's id, shared with iOS.
+ * there's more to say. tag is the confirm button's id, shared with iOS, and
+ * cancelTag Cancel's, where iOS names it otherwise, and cancelLabel its words.
  */
 @Composable
-fun ConfirmDialog(title: String, action: String, tag: String, dismiss: () -> Unit, message: String? = null, confirm: () -> Unit) {
+fun ConfirmDialog(
+    title: String, action: String, tag: String, dismiss: () -> Unit, message: String? = null, cancelTag: String = "$tag.cancel",
+    cancelLabel: String = text(R.string.cancel), confirm: () -> Unit,
+) {
     AlertDialog(
         dismiss,
         modifier = Modifier.testIds(),
         title = { Text(title, style = Type.title3.semibold) },
         text = message?.let { { Text(it, style = Type.subheadline, color = Theme.mutedForeground) } },
         confirmButton = { TextButton(confirm, Modifier.testTag(tag)) { Text(action, color = Theme.destructive, style = Type.subheadline.semibold) } },
-        dismissButton = { TextButton(dismiss, Modifier.testTag("$tag.cancel")) { Text(text(R.string.cancel), color = Theme.foreground, style = Type.subheadline.medium) } },
+        dismissButton = { TextButton(dismiss, Modifier.testTag(cancelTag)) { Text(cancelLabel, color = Theme.foreground, style = Type.subheadline.medium) } },
         shape = Theme.cardShape, containerColor = Theme.card, titleContentColor = Theme.foreground, tonalElevation = 0.dp,
     )
 }

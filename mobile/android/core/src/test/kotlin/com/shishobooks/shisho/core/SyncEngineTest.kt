@@ -1,10 +1,14 @@
 package com.shishobooks.shisho.core
 
+import com.shishobooks.shisho.api.shishoapp.StatsCalendarResponse
+import com.shishobooks.shisho.api.shishoapp.StatsDayResponse
+import com.shishobooks.shisho.api.shishoapp.StatsHeatmapResponse
 import kotlinx.coroutines.test.runTest
 import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import mockwebserver3.RecordedRequest
+import mockwebserver3.SocketEffect
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -17,11 +21,20 @@ class SyncEngineTest {
     private val server = MockWebServer()
     private val asked = mutableListOf<String>()
     private var answer: (RecordedRequest) -> MockResponse = { page() }
+    private val statsAsked = mutableListOf<String>()
+    private var statsAnswer: (RecordedRequest) -> MockResponse = { json("{}", 404) }
 
     @BeforeTest
     fun start() {
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
+                // The feed's and the journal's requests; Reading Stats, which
+                // each sync fetches at its end, are tested apart.
+                val path = request.url.encodedPath
+                if ("/mobile/stats" in path) {
+                    synchronized(statsAsked) { statsAsked += request.target }
+                    return statsAnswer(request)
+                }
                 synchronized(asked) { asked += request.target }
                 return answer(request)
             }
@@ -164,6 +177,168 @@ class SyncEngineTest {
         assertTrue("\"seconds\":30.0" in body)
     }
 
+    /**
+     * A Read-through deleted before the feed brought it: its places go, the
+     * feed brings the Read-through they made, and the delete, which waited
+     * for its id, goes in the same sync.
+     */
+    @Test
+    fun oneSyncSendsTheDeleteOnceTheFeedBringsItsId() = runTest {
+        val store = CatalogFixture.store().apply {
+            startOverIfNeeded()
+            apply(
+                CatalogFixture.page(
+                    listOf(
+                        """{"kind":"library","id":1,"library_id":1,"library":{"id":1,"name":"Audio","cover_aspect_ratio":"audiobook"}}""",
+                        """
+                        {"kind":"book","id":1,"library_id":1,"book":{"id":1,"library_id":1,"title":"Book 1","sort_title":"Book 1",
+                         "created_at":"2026-01-01T00:00:00Z","cover_version":"","files":[{"id":10,"file_type":"m4b","file_role":"main",
+                         "size_bytes":10,"audiobook_duration_seconds":600}]}}
+                        """,
+                    ),
+                    cursor = 3,
+                ),
+            )
+        }
+        val now = 1_800_000_000.0
+        val (sitting, _) = ListeningRules.play(null, 10, now, 0.0)
+        store.recordPosition(10, 12.0, 0.02, now + 12, false, sitting)
+        store.recordPosition(10, 590.0, 0.98, now + 20, true, sitting)
+        store.record(ReadingChange.DeleteReadThrough(store.read(::history).first().id), now + 30)
+
+        val day = day(now)
+        var cursor = 10L
+        answer = acceptingJournal {
+            cursor += 1
+            val bodies = synchronized(journalBodies) { journalBodies.toList() }
+            when {
+                bodies.any { "read_through_delete" in it } -> page(listOf("""{"kind":"read_through","id":11,"deleted":true}"""), cursor)
+                bodies.any { "reading_position" in it } -> page(
+                    listOf(
+                        """{"kind":"read_through","id":11,"read_through":{"id":11,"book_id":1,"begin_day":"$day","end_day":"$day","outcome":"finished","paused":false}}""",
+                    ),
+                    cursor,
+                )
+                else -> page(cursor = cursor)
+            }
+        }
+        SyncEngine(client, store).run()
+        val batches = journalBodies.map { body -> Regex("\"type\":\"([a-z_]+)\"").findAll(body).map { it.groupValues[1] }.toList() }
+        assertEquals(listOf(listOf("reading_position", "reading_position"), listOf("read_through_delete")), batches)
+        assertTrue(store.read(::history).isEmpty())
+        assertEquals(0, store.read(::pendingCount))
+    }
+
+    /** A client of a server that can't be reached: nothing listens at its address. */
+    private fun unreachableClient(): ApiClient {
+        val gone = MockWebServer().apply { start() }
+        val address = gone.url("/").toString().trimEnd('/')
+        gone.close()
+        return ApiClient(address, "c", testInstallation)
+    }
+
+    /**
+     * A batch the server never got isn't sent, so a Start made and deleted
+     * while the server can't be reached goes with it, as one never sent does.
+     */
+    @Test
+    fun aStartMadeAndDeletedWhileTheServerCantBeReachedNeverReachesIt() = runTest {
+        val store = CatalogFixture.dune()
+        val now = 1_800_000_000.0
+        store.record(ReadingChange.Start(1), now)
+        val offline = unreachableClient()
+        assertFailsWith<ApiError.Unreachable> { SyncEngine(offline, store).run() }
+        // Known unreachable now, so the next sync fails before trying.
+        assertFalse(offline.reachability.allowsRequests)
+        assertFailsWith<ApiError.Unreachable> { SyncEngine(offline, store).run() }
+        store.record(ReadingChange.DeleteReadThrough(store.read(::history).first().id), now + 10)
+        assertTrue(store.read(::history).isEmpty())
+        assertEquals(0, store.read(::pendingCount), "never sent, so nothing to delete")
+
+        answer = acceptingJournal()
+        SyncEngine(client, store).run()
+        assertEquals(emptyList(), journalBodies, "the server never hears of it")
+    }
+
+    /** A batch whose answer was lost may have reached the server, so deleting its Start waits for the id. */
+    @Test
+    fun aStartWhoseAnswerWasLostIsDeletedByTheIdTheFeedBrings() = runTest {
+        val store = CatalogFixture.dune()
+        val now = 1_800_000_000.0
+        store.record(ReadingChange.Start(1), now)
+        val lost = mutableListOf<String>()
+        answer = { request ->
+            if (request.url.encodedPath.endsWith("/mobile/journal")) {
+                synchronized(lost) { lost += request.body?.utf8() ?: "" }
+                MockResponse.Builder().onResponseStart(SocketEffect.ShutdownConnection).build()
+            } else {
+                page(cursor = 10)
+            }
+        }
+        assertFailsWith<ApiError.Unreachable> { SyncEngine(client, store).run() }
+        assertTrue(lost.isNotEmpty() && lost.all { "read_through_start" in it })
+        store.record(ReadingChange.DeleteReadThrough(store.read(::history).first().id), now + 10)
+        assertTrue(store.read(::history).isEmpty())
+        assertEquals(2, store.read(::pendingCount), "the delete waits for the id")
+    }
+
+    /**
+     * A Read-through underway that listening made, deleted before the feed
+     * brought it: the Book opens at the start at once, and still once the
+     * delete gets its id and goes and the server resets the Book's places.
+     */
+    @Test
+    fun deletingAListenUnderwayOpensTheBookAtTheStartAtOnceAndOnceSynced() = runTest {
+        val store = CatalogFixture.store().apply {
+            startOverIfNeeded()
+            apply(
+                CatalogFixture.page(
+                    listOf(
+                        """{"kind":"library","id":1,"library_id":1,"library":{"id":1,"name":"Audio","cover_aspect_ratio":"audiobook"}}""",
+                        """
+                        {"kind":"book","id":1,"library_id":1,"book":{"id":1,"library_id":1,"title":"Book 1","sort_title":"Book 1",
+                         "created_at":"2026-01-01T00:00:00Z","cover_version":"","files":[{"id":10,"file_type":"m4b","file_role":"main",
+                         "size_bytes":10,"audiobook_duration_seconds":600}]}}
+                        """,
+                    ),
+                    cursor = 3,
+                ),
+            )
+        }
+        val now = 1_800_000_000.0
+        val (sitting, _) = ListeningRules.play(null, 10, now, 0.0)
+        store.recordPosition(10, 12.0, 0.02, now + 12, false, sitting)
+        suspend fun seconds() = store.read { listenProgress(it, 1, ownDeviceId = "me") }?.seconds
+        assertEquals(12.0, seconds())
+        store.record(ReadingChange.DeleteReadThrough(store.read(::history).first().id), now + 30)
+        assertEquals(0.0, seconds(), "at once, though the delete waits for the id")
+
+        val day = day(now)
+        var cursor = 10L
+        answer = acceptingJournal {
+            cursor += 1
+            val bodies = synchronized(journalBodies) { journalBodies.toList() }
+            when {
+                bodies.any { "read_through_delete" in it } -> page(
+                    listOf("""{"kind":"read_through","id":11,"deleted":true}""", """{"kind":"reading_position","id":10,"deleted":true}"""),
+                    cursor,
+                )
+                bodies.any { "reading_position" in it } -> page(
+                    listOf(
+                        """{"kind":"read_through","id":11,"read_through":{"id":11,"book_id":1,"begin_day":"$day","outcome":"underway","paused":false}}""",
+                    ),
+                    cursor,
+                )
+                else -> page(cursor = cursor)
+            }
+        }
+        SyncEngine(client, store).run()
+        val batches = journalBodies.map { body -> Regex("\"type\":\"([a-z_]+)\"").findAll(body).map { it.groupValues[1] }.toList() }
+        assertEquals(listOf(listOf("reading_position"), listOf("read_through_delete")), batches)
+        assertTrue(store.read(::history).isEmpty())
+        assertEquals(0.0, seconds(), "the server reset the place")
+    }
+
     @Test
     fun nothingToSendSkipsTheJournal() = runTest {
         answer = acceptingJournal()
@@ -202,5 +377,71 @@ class SyncEngineTest {
         SyncEngine(client, store).sendJournalCheckingFirst()
         assertEquals(1, asked.size)
         assertEquals(0, store.read(::pendingCount))
+    }
+
+    // Reading Stats and the Calendar
+
+    private fun stats(year: String = "null") = json(
+        """{"year":$year,"years":[],"time_zone":"UTC","totals":{"finished":0,"rereads":0,"did_not_finish":0,"reading_seconds":0,""" +
+            """"listening_seconds":0,"words_read":0,"average_rating":null},"pace":{},"periods":[],"genres":[],"tags":[],"authors":[],""" +
+            """"kinds":[],"ratings":[],"places":[]}""",
+    )
+
+    private val RecordedRequest.year get() = url.queryParameter("year")
+
+    /** Every sync fetches all time and this year, and a year a screen asked for once. */
+    @Test
+    fun eachSyncFetchesReadingStats() = runTest {
+        val store = CatalogFixture.dune()
+        statsAnswer = { stats(it.year ?: "null") }
+        val sync = SyncEngine(client, store, thisYear = { 2026 })
+        sync.want(2024)
+        sync.run()
+        assertEquals(listOf("/mobile/stats", "/mobile/stats?year=2024", "/mobile/stats?year=2026"), statsAsked.map { "/mobile" + it.substringAfter("/mobile") })
+        assertEquals(listOf(null, 2024L, 2026L), store.statsRanges().sortedBy { it ?: 0 })
+
+        // The year asked for is kept now, so it's fetched as a range kept.
+        statsAsked.clear()
+        SyncEngine(client, store, thisYear = { 2026 }).run()
+        assertEquals(3, statsAsked.size)
+    }
+
+    /** Stats that fail to come leave the sync standing. */
+    @Test
+    fun statsThatFailDontFailTheSync() = runTest {
+        val store = CatalogFixture.dune()
+        statsAnswer = { json("""{"error":{"code":"internal","message":"boom"}}""", 500) }
+        SyncEngine(client, store).run()
+        assertEquals(emptyList(), store.statsRanges())
+    }
+
+    /**
+     * Once the journal sent something that can change the calendar, every
+     * copy is fetched again; one the server refuses for good goes, and one
+     * that can't come now stays, still stale.
+     */
+    @Test
+    fun aSentChangeFetchesTheCalendarsCopiesAgain() = runTest {
+        val store = CatalogFixture.dune()
+        answer = acceptingJournal()
+        statsAnswer = { stats(it.year ?: "null") }
+        // Copies saved in the zone Reading Stats are in.
+        SyncEngine(client, store).run()
+        store.saveCalendar(StatsDayResponse(day = "2026-01-01", timeZone = "UTC"), CalendarCacheKey.Day("2026-01-01"), 1.0)
+        store.saveCalendar(StatsCalendarResponse(year = 2026, month = 1), CalendarCacheKey.Month(2026, 1), 1.0)
+        store.saveCalendar(StatsHeatmapResponse(), CalendarCacheKey.Heatmap(null), 1.0)
+        store.recordPosition(10, 30.0, 0.99, 1_800_000_000.0, atEnd = true, sitting = null)
+        statsAnswer = {
+            when {
+                it.url.encodedPath.endsWith("/day") -> json("""{"error":{"code":"not_found","message":"gone"}}""", 404)
+                it.url.encodedPath.endsWith("/calendar") -> json("""{"error":{"code":"internal","message":"boom"}}""", 503)
+                it.url.encodedPath.endsWith("/heatmap") -> json("""{"today":"2026-01-02","from":"2025-01-03","to":"2026-01-02","days":[]}""")
+                else -> stats(it.year ?: "null")
+            }
+        }
+        SyncEngine(client, store).run()
+        val keys = store.read { db -> db.query("SELECT cache_key FROM calendar_cache ORDER BY cache_key") { it.string(0) } }
+        assertEquals(listOf("calendar:2026-01", "heatmap:last"), keys)
+        assertEquals(listOf(CalendarCacheKey.Month(2026, 1)), store.calendarCopiesToRefresh().filterIsInstance<CalendarCacheKey.Month>())
     }
 }

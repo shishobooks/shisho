@@ -1,0 +1,1011 @@
+package com.shishobooks.shisho.core
+
+import com.shishobooks.shisho.api.ShishoJson
+import com.shishobooks.shisho.api.shishoapp.JournalReadThroughDeletePayload
+import com.shishobooks.shisho.api.shishoapp.JournalResult
+import com.shishobooks.shisho.api.shishoapp.JournalResultKind
+import com.shishobooks.shisho.api.shishoapp.StatsCalendarResponse
+import com.shishobooks.shisho.api.shishoapp.StatsDayResponse
+import com.shishobooks.shisho.api.shishoapp.StatsResponse
+import kotlinx.coroutines.test.runTest
+import java.nio.file.Files
+import java.util.TimeZone
+import kotlin.io.path.absolutePathString
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * The reading record while the journal is being sent: deleting a
+ * Read-through the server hasn't confirmed, whose making events were sent,
+ * are being sent, or came from reading, and events the server takes in whose
+ * journal row a later one replaced meanwhile.
+ */
+class ReadingRecordSyncTest {
+    private val now = 1_800_000_000.0
+    private val path = Files.createTempDirectory("catalog").resolve("catalog.sqlite").absolutePathString()
+    private var store = CatalogStore(path)
+    private var cursor = 2L
+    private val today = day(now)
+
+    private suspend fun setUp() {
+        store.startOverIfNeeded()
+        val books = (1..3).map { id ->
+            """
+            {"kind":"book","id":$id,"library_id":1,"book":{"id":$id,"library_id":1,"title":"Book $id","sort_title":"Book $id",
+             "created_at":"2026-01-01T00:00:00Z","cover_version":"","files":[{"id":${id * 10},"file_type":"m4b","file_role":"main",
+             "size_bytes":10,"audiobook_duration_seconds":600}]}}
+            """
+        }
+        bring(listOf("""{"kind":"library","id":1,"library_id":1,"library":{"id":1,"name":"Audio","cover_aspect_ratio":"audiobook"}}""") + books)
+    }
+
+    /** Opens the account's database again, as a relaunch does. */
+    private fun relaunch() {
+        store = CatalogStore(path)
+    }
+
+    /** A feed page with entries. */
+    private suspend fun bring(entries: List<String>) {
+        cursor += 1
+        store.apply(CatalogFixture.page(entries, cursor))
+    }
+
+    private fun readThrough(id: Long, begin: String?, end: String? = null, outcome: String, book: Long = 1): String {
+        val beginDay = begin?.let { "\"begin_day\":\"$it\"," } ?: ""
+        val endDay = end?.let { "\"end_day\":\"$it\"," } ?: ""
+        return """{"kind":"read_through","id":$id,"read_through":{"id":$id,"book_id":$book,$beginDay$endDay"outcome":"$outcome","paused":false}}"""
+    }
+
+    private fun deleted(id: Long) = """{"kind":"read_through","id":$id,"deleted":true}"""
+
+    /** The server's answer to the batch sent. */
+    private suspend fun answer(sent: List<JournalRow>, result: JournalResultKind) =
+        store.applyJournalResults(sent.map { JournalResult(id = it.eventId, result = result, reason = "") }, sent, "")
+
+    /** Sends what the journal would send now, and the server takes it in. */
+    private suspend fun sync(result: JournalResultKind = JournalResultKind.Accepted): List<JournalRow> {
+        val sent = store.pendingJournal("", 500)
+        answer(sent, result)
+        return sent
+    }
+
+    /** The feed caught up after everything taken in so far. */
+    private suspend fun caughtUp() = store.feedCaughtUp(nowSeconds() + 1)
+
+    private suspend fun history() = store.read(::history)
+
+    private suspend fun journalTypes() = store.read { db -> db.query("SELECT type FROM journal ORDER BY seq") { it.string(0) } }
+
+    private suspend fun count(table: String) = store.read { db -> db.first("SELECT COUNT(*) FROM $table") { it.long(0) } }
+
+    /** The Read-through deletes waiting in the journal, by what they name. */
+    private suspend fun deletes() = store.read { db ->
+        db.query("SELECT payload FROM journal WHERE type = 'read_through_delete' ORDER BY seq") { it.string(0) }
+    }.map { ShishoJson.decodeFromString(JournalReadThroughDeletePayload.serializer(), it) }
+
+    private suspend fun status(book: Long) = store.read { standing(it, book) }.status
+
+    /**
+     * Listens to Book 1 offline from its start: past the few seconds that
+     * start it, and on to its end, which finishes it, unless finish is false.
+     */
+    private suspend fun listen(finish: Boolean = true, start: Double = now) {
+        val (sitting, _) = ListeningRules.play(null, 10, start, 0.0)
+        store.recordPosition(10, 12.0, 0.02, start + 12, false, sitting)
+        if (finish) store.recordPosition(10, 590.0, 0.98, start + 20, true, sitting)
+    }
+
+    // A Read-through whose start is being sent
+
+    @Test
+    fun deletingAReadThroughWhileItsStartIsSentDeletesItOnceTheFeedBringsIt() = runTest {
+        setUp()
+        store.record(ReadingChange.Start(1), now)
+        val sent = store.pendingJournal("", 500)
+        val id = history().first().id
+        store.record(ReadingChange.DeleteReadThrough(id), now)
+        assertTrue(history().isEmpty(), "gone at once")
+        assertNull(status(1))
+
+        relaunch()
+        answer(sent, JournalResultKind.Accepted)
+        assertTrue(history().isEmpty())
+        bring(listOf(readThrough(7, today, outcome = "underway")))
+        caughtUp()
+        assertTrue(history().isEmpty(), "the server's Read-through doesn't come back")
+        assertEquals(listOf<Long?>(7), deletes().map { it.readThroughId }, "deleted by the id the feed brought")
+        assertEquals(listOf<Long?>(null), deletes().map { it.bookId })
+
+        sync()
+        bring(listOf(deleted(7)))
+        caughtUp()
+        assertTrue(history().isEmpty())
+        assertEquals(emptyList(), journalTypes())
+    }
+
+    @Test
+    fun deletingAnOfflineMarkAsReadWhileItsSentDeletesItOnceTheFeedBringsIt() = runTest {
+        setUp()
+        store.record(ReadingChange.Finish(1), now)
+        val sent = store.pendingJournal("", 500)
+        val id = history().first().id
+        store.record(ReadingChange.DeleteReadThrough(id), now)
+        assertTrue(history().isEmpty())
+
+        answer(sent, JournalResultKind.Accepted)
+        relaunch()
+        bring(listOf(readThrough(9, null, today, "finished")))
+        caughtUp()
+        assertTrue(history().isEmpty())
+        assertEquals(listOf<Long?>(9), deletes().map { it.readThroughId })
+    }
+
+    @Test
+    fun deletingAReadThroughWhoseStartsAnswerWasLostDeletesItWhenTheResendIsADuplicate() = runTest {
+        setUp()
+        store.record(ReadingChange.Start(1), now)
+        // Sent, and the server makes the Read-through, but its answer never
+        // comes.
+        store.pendingJournal("", 500)
+        val id = history().first().id
+        store.record(ReadingChange.DeleteReadThrough(id), now)
+
+        // The next sync pulls first, then sends the start again.
+        bring(listOf(readThrough(7, today, outcome = "underway")))
+        assertTrue(history().isEmpty(), "hidden while the start's answer is awaited")
+        sync(JournalResultKind.Duplicate)
+        caughtUp()
+        assertTrue(history().isEmpty())
+        assertEquals(listOf<Long?>(7), deletes().map { it.readThroughId }, "the server took the start in before the pull brought 7")
+    }
+
+    @Test
+    fun anOlderReadThroughsPlacesTakenInDontLetAnotherDevicesStartBeDeleted() = runTest {
+        setUp()
+        // A listen the server took in, which the feed hasn't brought yet.
+        listen()
+        sync()
+        store.record(ReadingChange.Start(1), now + 60)
+        // The start is sent, and its answer never comes.
+        store.pendingJournal("", 500)
+        val id = history().first { it.outcome == "underway" }.id
+        store.record(ReadingChange.DeleteReadThrough(id), now + 70)
+
+        // The web started the Book meanwhile, so the server starts none for
+        // the start sent again, and takes it in.
+        bring(listOf(readThrough(11, today, today, "finished"), readThrough(30, today, outcome = "underway")))
+        sync()
+        caughtUp()
+        assertEquals(setOf(11L, 30L), history().map { it.id }.toSet(), "the web's start stays")
+        assertEquals(emptyList(), journalTypes())
+    }
+
+    @Test
+    fun aStartRefusedAfterItsReadThroughWasDeletedLeavesNothing() = runTest {
+        setUp()
+        store.record(ReadingChange.Start(1), now)
+        val sent = store.pendingJournal("", 500)
+        val id = history().first().id
+        store.record(ReadingChange.DeleteReadThrough(id), now)
+        answer(sent, JournalResultKind.Refused)
+        caughtUp()
+        assertTrue(history().isEmpty())
+        assertEquals(emptyList(), journalTypes(), "nothing left to delete")
+        assertEquals(0, count("pending_read_through_deletes"))
+    }
+
+    @Test
+    fun deletingAReadThroughWhoseStartWasTakenInDeletesItOnceTheFeedBringsIt() = runTest {
+        setUp()
+        store.record(ReadingChange.Start(1), now)
+        sync()
+        val id = history().first().id
+        assertTrue(id < 0, "the feed hasn't brought it yet")
+        store.record(ReadingChange.DeleteReadThrough(id), now)
+        assertTrue(history().isEmpty())
+        assertEquals(listOf<Long?>(null), deletes().map { it.bookId }, "never by its Book")
+
+        bring(listOf(readThrough(7, today, outcome = "underway")))
+        caughtUp()
+        assertTrue(history().isEmpty())
+        assertEquals(listOf<Long?>(7), deletes().map { it.readThroughId })
+    }
+
+    // A Read-through reading made
+
+    @Test
+    fun deletingAnOfflineListenFinishedByItsPositionsDeletesItOnceTheFeedBringsIt() = runTest {
+        setUp()
+        listen()
+        val entry = history().first()
+        assertEquals("finished", entry.outcome)
+        store.record(ReadingChange.DeleteReadThrough(entry.id), now + 30)
+        assertTrue(history().isEmpty(), "gone at once")
+        assertNull(status(1))
+
+        relaunch()
+        assertTrue(history().isEmpty(), "and after a relaunch")
+        // The places are sent; the delete waits for the id.
+        val sent = sync()
+        assertEquals(listOf("reading_position", "reading_position"), sent.map { it.type })
+        assertEquals(listOf("read_through_delete"), journalTypes())
+        assertTrue(history().isEmpty())
+
+        relaunch()
+        bring(listOf(readThrough(11, today, today, "finished")))
+        caughtUp()
+        assertTrue(history().isEmpty())
+        assertEquals(listOf<Long?>(11), deletes().map { it.readThroughId })
+
+        sync()
+        bring(listOf(deleted(11)))
+        caughtUp()
+        assertTrue(history().isEmpty())
+        assertEquals(emptyList(), journalTypes())
+        assertEquals(0, count("journal_applied"))
+    }
+
+    @Test
+    fun deletingAListenUnderwayDeletesItOnceTheFeedBringsIt() = runTest {
+        setUp()
+        listen(finish = false)
+        val entry = history().first()
+        assertEquals("underway", entry.outcome)
+        store.record(ReadingChange.DeleteReadThrough(entry.id), now + 30)
+        assertTrue(history().isEmpty())
+        assertNull(status(1), "not underway any more")
+        assertEquals(listOf<Long?>(null), deletes().map { it.bookId }, "never by its Book")
+
+        sync()
+        bring(listOf(readThrough(12, today, outcome = "underway")))
+        caughtUp()
+        assertTrue(history().isEmpty())
+        assertEquals(listOf<Long?>(12), deletes().map { it.readThroughId })
+    }
+
+    @Test
+    fun deletingAListenWhosePositionsWereTakenInDeletesItOnceTheFeedBringsIt() = runTest {
+        setUp()
+        listen()
+        sync()
+        val entry = history().first()
+        assertTrue(entry.id < 0, "the feed hasn't brought it yet")
+        store.record(ReadingChange.DeleteReadThrough(entry.id), now + 30)
+        assertTrue(history().isEmpty())
+
+        relaunch()
+        bring(listOf(readThrough(11, today, today, "finished")))
+        caughtUp()
+        assertTrue(history().isEmpty())
+        assertEquals(listOf<Long?>(11), deletes().map { it.readThroughId })
+    }
+
+    @Test
+    fun aDeleteWhoseEventsMadeNoReadThroughIsDropped() = runTest {
+        setUp()
+        // As when the Book was marked Reference on the web first, where
+        // reading starts and finishes nothing (ADR 0028).
+        listen()
+        store.record(ReadingChange.DeleteReadThrough(history().first().id), now + 30)
+        sync()
+        caughtUp()
+        assertTrue(history().isEmpty())
+        assertEquals(emptyList(), journalTypes(), "nothing to delete")
+        assertEquals(0, count("pending_read_through_deletes"))
+    }
+
+    @Test
+    fun anotherDevicesReadThroughOfTheBookIsntTheOneDeleted() = runTest {
+        setUp()
+        listen()
+        store.record(ReadingChange.DeleteReadThrough(history().first().id), now + 30)
+        sync()
+        // The web started the Book on another day meanwhile.
+        bring(listOf(readThrough(30, "2027-03-01", outcome = "underway"), readThrough(11, today, today, "finished")))
+        caughtUp()
+        assertEquals(listOf(30L), history().map { it.id })
+        assertEquals(listOf<Long?>(11), deletes().map { it.readThroughId })
+    }
+
+    @Test
+    fun twoReadThroughsThatBothMatchAreLeftForTheUser() = runTest {
+        setUp()
+        listen()
+        store.record(ReadingChange.DeleteReadThrough(history().first().id), now + 30)
+        sync()
+        bring(listOf(readThrough(30, today, today, "finished"), readThrough(11, today, today, "finished")))
+        caughtUp()
+        assertEquals(setOf(11L, 30L), history().map { it.id }.toSet(), "neither is surely the one deleted")
+        assertEquals(emptyList(), journalTypes())
+    }
+
+    @Test
+    fun theOnlyReadThroughTheFeedBringsIsDeletedOnlyOnTheDeletedOnesDays() = runTest {
+        setUp()
+        listen()
+        store.record(ReadingChange.DeleteReadThrough(history().first().id), now + 30)
+        sync()
+        bring(listOf(readThrough(11, today, "2027-03-02", "finished")))
+        caughtUp()
+        assertEquals(listOf(11L), history().map { it.id }, "it ended on another day, so it may not be the one deleted")
+        assertEquals(emptyList(), journalTypes())
+    }
+
+    @Test
+    fun aWebFinishBeforeTheListenIsTakenInIsntDeleted() = runTest {
+        setUp()
+        // The web marks the Book read before the phone syncs, so the server
+        // takes the places in without making a Read-through of them.
+        listen()
+        store.record(ReadingChange.DeleteReadThrough(history().first().id), now + 30)
+        sync()
+        bring(listOf(readThrough(30, null, today, "finished")))
+        caughtUp()
+        assertEquals(listOf(30L), history().map { it.id }, "the web's finish stays")
+        assertEquals(emptyList(), journalTypes())
+        assertEquals(0, count("pending_read_through_deletes"))
+    }
+
+    @Test
+    fun aWebStartTheFeedBroughtBeforeTheListenIsTakenInIsntDeleted() = runTest {
+        setUp()
+        // The web starts the Book the same day; the sync pulls it before it
+        // sends the places, which carry on the web's Read-through.
+        listen(finish = false)
+        store.record(ReadingChange.DeleteReadThrough(history().first().id), now + 30)
+        bring(listOf(readThrough(30, today, outcome = "underway")))
+        sync()
+        caughtUp()
+        assertEquals(listOf(30L), history().map { it.id }, "the web's start stays")
+        assertEquals(emptyList(), journalTypes())
+    }
+
+    @Test
+    fun aWebStartAfterTheListenIsTakenInLeavesTheListenToDelete() = runTest {
+        setUp()
+        listen()
+        store.record(ReadingChange.DeleteReadThrough(history().first().id), now + 30)
+        sync()
+        // The web starts the Book again the same day once the places made
+        // their Read-through.
+        bring(listOf(readThrough(11, today, today, "finished"), readThrough(30, today, outcome = "underway")))
+        caughtUp()
+        assertEquals(listOf(30L), history().map { it.id })
+        assertEquals(listOf<Long?>(11), deletes().map { it.readThroughId })
+    }
+
+    @Test
+    fun aReadThroughTheFeedBringsWhileItsDeleteWaitsForItsIdStaysHidden() = runTest {
+        setUp()
+        listen()
+        store.record(ReadingChange.DeleteReadThrough(history().first().id), now + 30)
+        sync()
+        // The sync's pull brings the Read-through, a page before the one that ends it.
+        bring(listOf(readThrough(11, today, today, "finished")))
+        assertTrue(history().isEmpty(), "hidden while the sync runs")
+        assertNull(status(1))
+        bring(listOf(readThrough(30, "2027-03-01", outcome = "underway")))
+        assertEquals(listOf(30L), history().map { it.id }, "one on other days can't be the one deleted")
+        assertEquals("currently_reading", status(1))
+
+        caughtUp()
+        assertEquals(listOf(30L), history().map { it.id })
+        assertEquals(listOf<Long?>(11), deletes().map { it.readThroughId })
+    }
+
+    @Test
+    fun readThroughsHiddenForADeleteShowAgainWhenItsDropped() = runTest {
+        setUp()
+        listen()
+        store.record(ReadingChange.DeleteReadThrough(history().first().id), now + 30)
+        sync()
+        bring(listOf(readThrough(30, today, today, "finished")))
+        bring(listOf(readThrough(11, today, today, "finished")))
+        assertTrue(history().isEmpty(), "either could be the one deleted")
+
+        caughtUp()
+        assertEquals(setOf(11L, 30L), history().map { it.id }.toSet(), "neither is surely the one deleted")
+        assertEquals(emptyList(), journalTypes())
+    }
+
+    // A phone in another time zone than the server's days
+
+    /** Runs block with the phone set to zone, as its days are worked out. */
+    private inline fun <T> inZone(zone: String, block: () -> T): T {
+        val before = TimeZone.getDefault()
+        TimeZone.setDefault(TimeZone.getTimeZone(zone))
+        try {
+            return block()
+        } finally {
+            TimeZone.setDefault(before)
+        }
+    }
+
+    /** 22:30 on 2027-01-14 in Chicago, which is 2027-01-15 in UTC. */
+    private val chicagoEvening = 1_799_987_400.0
+
+    @Test
+    fun deletingAnEveningListenDeletesTheReadThroughTheServerDatedInUtc() = runTest {
+        setUp()
+        // A user with no time zone set, whose days the server keeps in UTC.
+        inZone("America/Chicago") {
+            assertEquals("2027-01-14", day(chicagoEvening))
+            listen(start = chicagoEvening)
+            val entry = history().first()
+            store.record(ReadingChange.DeleteReadThrough(entry.id), chicagoEvening + 30)
+            sync()
+            bring(listOf(readThrough(11, "2027-01-15", "2027-01-15", "finished")))
+            assertTrue(history().isEmpty(), "hidden while the sync runs")
+            caughtUp()
+            assertTrue(history().isEmpty(), "it doesn't come back")
+            assertEquals(listOf<Long?>(11), deletes().map { it.readThroughId })
+        }
+    }
+
+    @Test
+    fun deletingAListenDeletesTheReadThroughTheServerDatedInTheUsersTimeZone() = runTest {
+        setUp()
+        // The user's setting is Tokyo, where 10:00 in Chicago is the next day.
+        saveEmptyStats("Asia/Tokyo")
+        val morning = 1_800_028_800.0
+        inZone("America/Chicago") {
+            assertEquals("2027-01-15", day(morning))
+            listen(start = morning)
+            val entry = history().first()
+            store.record(ReadingChange.DeleteReadThrough(entry.id), morning + 30)
+            sync()
+            bring(listOf(readThrough(11, "2027-01-16", "2027-01-16", "finished")))
+            assertTrue(history().isEmpty(), "hidden while the sync runs")
+            caughtUp()
+            assertTrue(history().isEmpty(), "it doesn't come back")
+            assertEquals(listOf<Long?>(11), deletes().map { it.readThroughId })
+        }
+    }
+
+    @Test
+    fun aWebFinishOnTheServersDayIsntDeletedForAnEveningListen() = runTest {
+        setUp()
+        inZone("America/Chicago") {
+            listen(start = chicagoEvening)
+            val entry = history().first()
+            store.record(ReadingChange.DeleteReadThrough(entry.id), chicagoEvening + 30)
+            sync()
+            bring(listOf(readThrough(30, null, "2027-01-15", "finished")))
+            assertEquals(listOf(30L), history().map { it.id }, "a finish with no begin day isn't the listen")
+            caughtUp()
+            assertEquals(listOf(30L), history().map { it.id }, "the web's finish stays")
+            assertEquals(emptyList(), journalTypes())
+        }
+    }
+
+    // A Read-through a status choice not sent yet made, which reading carried on
+
+    @Test
+    fun deletingAReadThroughAnUnsentStartBeganAndListeningFinishedStaysDeleted() = runTest {
+        setUp()
+        store.record(ReadingChange.Start(1), now)
+        listen(start = now + 5)
+        val entry = history().first()
+        assertEquals("finished", entry.outcome)
+        store.record(ReadingChange.DeleteReadThrough(entry.id), now + 60)
+        assertTrue(history().isEmpty(), "its places don't start it again")
+        assertNull(status(1))
+        assertEquals(
+            listOf("read_through_start", "reading_position", "reading_position", "read_through_delete"), journalTypes(),
+            "the start goes, so the server makes the Read-through the delete then names",
+        )
+
+        val sent = sync()
+        assertEquals(listOf("read_through_start", "reading_position", "reading_position"), sent.map { it.type })
+        bring(listOf(readThrough(11, today, today, "finished")))
+        caughtUp()
+        assertTrue(history().isEmpty())
+        assertEquals(listOf<Long?>(11), deletes().map { it.readThroughId })
+    }
+
+    @Test
+    fun deletingAnUnsentMarkAsReadListenedToAfterStaysDeleted() = runTest {
+        setUp()
+        store.record(ReadingChange.Finish(1), now)
+        listen(start = now + 5)
+        store.record(ReadingChange.DeleteReadThrough(history().first().id), now + 60)
+        assertTrue(history().isEmpty(), "its places don't start a Read-through of their own")
+        assertEquals(listOf("read_through_finish", "reading_position", "reading_position", "read_through_delete"), journalTypes())
+
+        sync()
+        bring(listOf(readThrough(9, null, today, "finished")))
+        caughtUp()
+        assertTrue(history().isEmpty())
+        assertEquals(listOf<Long?>(9), deletes().map { it.readThroughId })
+    }
+
+    @Test
+    fun deletingAnUnsentStartsReadThroughBeforeListeningStillDropsIt() = runTest {
+        setUp()
+        store.record(ReadingChange.Start(1), now)
+        store.record(ReadingChange.DeleteReadThrough(history().first().id), now + 1)
+        assertTrue(history().isEmpty())
+        assertEquals(emptyList(), journalTypes(), "never sent, so nothing to delete")
+    }
+
+    @Test
+    fun readingAgainAfterDeletingAListenUnderwayIsAReadThroughOfItsOwn() = runTest {
+        setUp()
+        listen(finish = false)
+        store.record(ReadingChange.DeleteReadThrough(history().first().id), now + 30)
+        store.record(ReadingChange.Start(1), now + 40)
+        assertEquals(listOf("underway"), history().map { it.outcome })
+        assertEquals("currently_reading", status(1))
+
+        // Only the place goes first: the start waits behind the delete, so
+        // the server doesn't take it for the Read-through it already has underway.
+        val sent = sync()
+        assertEquals(listOf("reading_position"), sent.map { it.type })
+        assertEquals(listOf("read_through_delete", "read_through_start"), journalTypes())
+        relaunch()
+        bring(listOf(readThrough(12, today, outcome = "underway")))
+        caughtUp()
+        assertEquals(listOf("underway"), history().map { it.outcome })
+        assertEquals(listOf<Long?>(12), deletes().map { it.readThroughId })
+
+        val next = sync()
+        assertEquals(listOf("read_through_delete", "read_through_start"), next.map { it.type })
+        bring(listOf(deleted(12), readThrough(13, today, outcome = "underway")))
+        caughtUp()
+        assertEquals(listOf(13L), history().map { it.id })
+        assertEquals(emptyList(), journalTypes())
+    }
+
+    @Test
+    fun readingAgainAfterDeletingAFinishedListenKeepsTheNewReadThrough() = runTest {
+        setUp()
+        listen()
+        store.record(ReadingChange.DeleteReadThrough(history().first().id), now + 30)
+        store.record(ReadingChange.Start(1), now + 40)
+        assertEquals(listOf("underway"), history().map { it.outcome })
+        sync()
+        bring(listOf(readThrough(11, today, today, "finished")))
+        caughtUp()
+        sync()
+        bring(listOf(deleted(11), readThrough(12, today, outcome = "underway")))
+        caughtUp()
+        assertEquals(listOf(12L), history().map { it.id })
+    }
+
+    /** A copy of Reading Stats with nothing in it, fetched a minute ago, from a server that keeps the user's days in zone. */
+    private suspend fun saveEmptyStats(zone: String = "UTC", fetchedAt: Double = nowSeconds() - 60) = store.saveStats(
+        ShishoJson.decodeFromString(
+            StatsResponse.serializer(),
+            """
+            {"year":null,"years":[],"time_zone":"$zone","totals":{"finished":0,"rereads":0,"did_not_finish":0,"reading_seconds":0,
+              "listening_seconds":0,"words_read":0,"average_rating":null},"pace":{},"periods":[],"genres":[],"tags":[],"authors":[],
+              "kinds":[],"ratings":[],"places":[]}
+            """,
+        ),
+        null, fetchedAt,
+    )
+
+    private suspend fun stats() = store.read { stats(it, null, "me") }!!.stats
+
+    /** The seconds of each unsynced Calendar session, by Book. */
+    private suspend fun calendarSeconds() = store.read { unsyncedCalendarSessions(it, null) }
+        .groupBy { it.book.bookId ?: 0 }.mapValues { (_, sessions) -> sessions.sumOf { it.seconds } }
+
+    @Test
+    fun aDeletedListensReadingLeavesReadingStatsAndTheCalendar() = runTest {
+        setUp()
+        saveEmptyStats()
+        listen()
+        store.saveSitting(null, FinishedSession("sit-1", 10, now, now + 20, 0.0, 0.98, 20))
+        assertEquals(20, stats().totals.listeningSeconds)
+        assertEquals(1, stats().totals.finished)
+
+        store.record(ReadingChange.DeleteReadThrough(history().first().id), now + 30)
+        assertEquals(0, stats().totals.listeningSeconds, "the server deletes its sessions with it")
+        assertEquals(0, stats().totals.finished)
+        assertTrue(store.read { unsyncedCalendarSessions(it, null) }.isEmpty())
+
+        // Still hidden once the session is taken in and the delete has its id.
+        relaunch()
+        sync()
+        bring(listOf(readThrough(11, today, today, "finished")))
+        caughtUp()
+        assertEquals(0, stats().totals.listeningSeconds)
+        assertTrue(store.read { unsyncedCalendarSessions(it, null) }.isEmpty())
+    }
+
+    @Test
+    fun deletingASyncedReadThroughLeavesItsUnsentListeningOutOfReadingStatsAndTheCalendar() = runTest {
+        setUp()
+        saveEmptyStats()
+        bring(listOf(readThrough(11, today, outcome = "underway")))
+        store.saveSitting(null, FinishedSession("sit-1", 10, now, now + 20, 0.0, 0.1, 20))
+        store.saveSitting(null, FinishedSession("sit-2", 20, now, now + 15, 0.0, 0.1, 15))
+        assertEquals(35, stats().totals.listeningSeconds)
+        assertEquals(mapOf(1L to 20.0, 2L to 15.0), calendarSeconds())
+
+        store.record(ReadingChange.DeleteReadThrough(11), now + 30)
+        assertEquals(15, stats().totals.listeningSeconds, "the server deletes its sessions with it")
+        assertEquals(mapOf(2L to 15.0), calendarSeconds())
+
+        relaunch()
+        sync()
+        assertEquals(15, stats().totals.listeningSeconds, "taken in")
+        assertEquals(mapOf(2L to 15.0), calendarSeconds())
+        bring(listOf(deleted(11)))
+        caughtUp()
+        assertEquals(15, stats().totals.listeningSeconds, "and once the feed confirms it")
+        assertEquals(mapOf(2L to 15.0), calendarSeconds())
+    }
+
+    @Test
+    fun aRefusedDeleteOfASyncedReadThroughLeavesItsListeningCounted() = runTest {
+        setUp()
+        saveEmptyStats()
+        bring(listOf(readThrough(11, today, outcome = "underway")))
+        store.saveSitting(null, FinishedSession("sit-1", 10, now, now + 20, 0.0, 0.1, 20))
+        store.record(ReadingChange.DeleteReadThrough(11), now + 30)
+        assertEquals(0, stats().totals.listeningSeconds)
+
+        val sent = store.pendingJournal("", 500)
+        store.applyJournalResults(
+            sent.map {
+                JournalResult(id = it.eventId, result = if (it.type == "read_through_delete") JournalResultKind.Refused else JournalResultKind.Accepted, reason = "")
+            },
+            sent, "",
+        )
+        assertEquals(20, stats().totals.listeningSeconds)
+        assertEquals(mapOf(1L to 20.0), calendarSeconds())
+    }
+
+    // A synced Read-through deleted here, in the counts the copies made
+
+    /** A period of a copy of Reading Stats, with its finishes. */
+    private data class Period(val year: Int, val month: Int?, val finished: Int)
+
+    /**
+     * A copy of Reading Stats for year, or all time, in UTC, with these counts
+     * and each period's finishes, fetched at fetchedAt, a minute ago unless
+     * given.
+     */
+    private suspend fun saveStats(
+        year: Long? = null, finished: Int, rereads: Int = 0, didNotFinish: Int = 0, periods: List<Period>, fetchedAt: Double = nowSeconds() - 60,
+    ) {
+        val rows = periods.joinToString(",") {
+            """{"year":${it.year},"month":${it.month ?: "null"},"finished":${it.finished},"reading_seconds":0,"listening_seconds":0}"""
+        }
+        store.saveStats(
+            ShishoJson.decodeFromString(
+                StatsResponse.serializer(),
+                """
+                {"year":${year ?: "null"},"years":[],"time_zone":"UTC","totals":{"finished":$finished,"rereads":$rereads,
+                  "did_not_finish":$didNotFinish,"reading_seconds":0,"listening_seconds":0,"words_read":0,"average_rating":null},"pace":{},
+                  "periods":[$rows],"genres":[],"tags":[],"authors":[],"kinds":[],"ratings":[],"places":[]}
+                """,
+            ),
+            year, fetchedAt,
+        )
+    }
+
+    private suspend fun stats(year: Long?) = store.read { stats(it, year, "me") }!!.stats
+
+    /**
+     * Copies of the Calendar's January 2027 and its 10th, with finished's
+     * Books, and detached's Read-throughs whose Books were deleted, finished
+     * on the 10th, fetched at fetchedAt, a minute ago unless given.
+     */
+    private suspend fun saveCalendar(finished: List<Int>, detached: List<Int> = emptyList(), fetchedAt: Double = nowSeconds() - 60) {
+        val keys = finished.map { "book-$it" } + detached.map { "read-through-$it" }
+        val refs = (
+            finished.map { """{"key":"book-$it","title":"Book $it","removed":false,"book_id":$it}""" } +
+                detached.map { """{"key":"read-through-$it","title":"Gone $it","removed":true}""" }
+            ).joinToString(",")
+        val books = keys.joinToString(",") { """{"key":"$it","seconds":0,"finished":true}""" }
+        val days = if (keys.isEmpty()) "" else """{"day":"2027-01-10","books":[$books]}"""
+        store.saveCalendar(
+            ShishoJson.decodeFromString(StatsCalendarResponse.serializer(), """{"year":2027,"month":1,"books":[$refs],"days":[$days]}"""),
+            CalendarCacheKey.Month(2027, 1), fetchedAt, "UTC",
+        )
+        store.saveCalendar(
+            ShishoJson.decodeFromString(
+                StatsDayResponse.serializer(), """{"day":"2027-01-10","time_zone":"UTC","sessions":[],"finished":[$refs]}""",
+            ),
+            CalendarCacheKey.Day("2027-01-10"), fetchedAt, "UTC",
+        )
+    }
+
+    /** The Books the Calendar shows finished on January 10, 2027, in the month, the Books the month names, and in the day's detail. */
+    private data class CalendarFinished(val month: List<String>, val books: List<String>, val day: List<String>)
+
+    private suspend fun calendarFinished() = store.read { db ->
+        val month = calendarMonth(db, 2027, 1)!!.value
+        val day = calendarDay(db, "2027-01-10", "me", null).value
+        CalendarFinished(
+            month.days.filter { it.day == "2027-01-10" }.flatMap { it.books }.filter { it.finished }.map { it.key },
+            month.books.map { it.key }, day.response.finished.map { it.key },
+        )
+    }
+
+    @Test
+    fun deletingASyncedFinishTakesItOutOfReadingStatsAndTheCalendarAtOnce() = runTest {
+        setUp()
+        // Marked read on the web, and counted by every copy, fetched after it.
+        bring(listOf(readThrough(11, null, "2027-01-10", "finished", book = 2)))
+        saveStats(finished = 6, periods = listOf(Period(2026, null, 5), Period(2027, null, 1)), fetchedAt = nowSeconds())
+        saveStats(2027, finished = 1, periods = listOf(Period(2027, 1, 1)), fetchedAt = nowSeconds())
+        saveCalendar(listOf(2), fetchedAt = nowSeconds())
+        suspend fun check(moment: String) {
+            assertEquals(5, stats().totals.finished, moment)
+            assertEquals(listOf(5L, 0L), stats().periods.map { it.finished }, moment)
+            assertEquals(0, stats(2027).totals.finished, moment)
+            assertEquals(listOf(0L), stats(2027).periods.map { it.finished }, moment)
+            assertEquals(CalendarFinished(emptyList(), emptyList(), emptyList()), calendarFinished(), moment)
+        }
+
+        store.record(ReadingChange.DeleteReadThrough(11), now)
+        check("at once")
+
+        relaunch()
+        sync()
+        check("taken in")
+        bring(listOf(deleted(11)))
+        caughtUp()
+        check("once the feed brings the delete")
+
+        // Fetched again, the copies leave it out themselves.
+        val fetched = nowSeconds() + 1
+        saveStats(finished = 5, periods = listOf(Period(2026, null, 5), Period(2027, null, 0)), fetchedAt = fetched)
+        saveStats(2027, finished = 0, periods = listOf(Period(2027, 1, 0)), fetchedAt = fetched)
+        saveCalendar(emptyList(), fetchedAt = fetched)
+        check("fetched again")
+        store.statsCaughtUp()
+        check("caught up")
+    }
+
+    @Test
+    fun deletingAFinishPulledAfterReadingStatsWereFetchedLeavesWhatTheyCount() = runTest {
+        setUp()
+        // The copy counts another Book's finish. Book 2 is then marked read
+        // on the web, and a sync pulls it but fetches no Reading Stats.
+        saveStats(finished = 1, periods = listOf(Period(2027, null, 1)), fetchedAt = nowSeconds() - 60)
+        bring(listOf(readThrough(11, null, "2027-01-10", "finished", book = 2)))
+        store.record(ReadingChange.DeleteReadThrough(11), now)
+        assertEquals(1, stats().totals.finished, "the copy never counted it")
+        assertEquals(listOf(1L), stats().periods.map { it.finished })
+    }
+
+    @Test
+    fun deletingASyncedFinishOutsideTheRangeChangesNothing() = runTest {
+        setUp()
+        bring(listOf(readThrough(11, null, "2026-06-10", "finished", book = 2), readThrough(12, null, "2027-01-10", "finished", book = 3)))
+        saveStats(2027, finished = 1, periods = listOf(Period(2027, 1, 1)))
+        saveCalendar(listOf(3))
+
+        store.record(ReadingChange.DeleteReadThrough(11), now)
+        assertEquals(1, stats(2027).totals.finished)
+        assertEquals(listOf(1L), stats(2027).periods.map { it.finished })
+        assertEquals(listOf("book-3"), calendarFinished().month)
+        assertEquals(listOf("book-3"), calendarFinished().day)
+    }
+
+    @Test
+    fun deletingTheFirstOfTwoFinishesLeavesTheSecondNoReread() = runTest {
+        setUp()
+        bring(listOf(readThrough(11, null, "2026-06-10", "finished", book = 2), readThrough(12, null, "2027-01-10", "finished", book = 2)))
+        saveStats(finished = 2, rereads = 1, periods = listOf(Period(2026, null, 1), Period(2027, null, 1)), fetchedAt = nowSeconds())
+        saveStats(2027, finished = 1, rereads = 1, periods = listOf(Period(2027, 1, 1)), fetchedAt = nowSeconds())
+        suspend fun check(moment: String) {
+            assertEquals(1, stats().totals.finished, moment)
+            assertEquals(0, stats().totals.rereads, moment)
+            assertEquals(listOf(0L, 1L), stats().periods.map { it.finished }, moment)
+            assertEquals(1, stats(2027).totals.finished, "the finish deleted is outside 2027: $moment")
+            assertEquals(0, stats(2027).totals.rereads, "but 2027's is no longer a reread: $moment")
+        }
+
+        store.record(ReadingChange.DeleteReadThrough(11), now)
+        check("at once")
+        relaunch()
+        sync()
+        bring(listOf(deleted(11)))
+        caughtUp()
+        check("once the feed brings the delete")
+    }
+
+    @Test
+    fun deletingAFinishWhoseBookWasDeletedTakesItOutOfReadingStatsAndTheCalendar() = runTest {
+        setUp()
+        bring(
+            listOf(
+                """{"kind":"read_through","id":11,"read_through":{"id":11,"book_id":null,"end_day":"2027-01-10","outcome":"finished",""" +
+                    """"paused":false,"book_title":"Gone 11"}}""",
+            ),
+        )
+        saveStats(finished = 1, periods = listOf(Period(2027, null, 1)), fetchedAt = nowSeconds())
+        saveCalendar(emptyList(), detached = listOf(11), fetchedAt = nowSeconds())
+        store.record(ReadingChange.DeleteReadThrough(11), now)
+        assertEquals(0, stats().totals.finished)
+        assertEquals(listOf(0L), stats().periods.map { it.finished })
+        assertEquals(CalendarFinished(emptyList(), emptyList(), emptyList()), calendarFinished())
+    }
+
+    @Test
+    fun deletingASyncedAbandonedReadThroughTakesItOutOfDidNotFinish() = runTest {
+        setUp()
+        bring(listOf(readThrough(11, "2027-01-02", "2027-01-10", "abandoned", book = 2)))
+        saveStats(finished = 0, didNotFinish = 1, periods = emptyList(), fetchedAt = nowSeconds())
+        store.record(ReadingChange.DeleteReadThrough(11), now)
+        assertEquals(0, stats().totals.didNotFinish)
+    }
+
+    // Which Read-through a deleted Read-through's sessions are, by the server's rule
+
+    /** Listening in Book 1 today, not sent yet. */
+    private suspend fun sitting(start: Double) = store.saveSitting(null, FinishedSession("sit-1", 10, start, start + 20, 0.0, 0.1, 20))
+
+    @Test
+    fun deletingAMarkAsReadWithNoBeginDayLeavesThatDaysListeningOut() = runTest {
+        setUp()
+        saveEmptyStats()
+        // Marked read on the web, with nothing underway.
+        bring(listOf(readThrough(11, null, today, "finished")))
+        sitting(now)
+        assertEquals(20, stats().totals.listeningSeconds)
+
+        store.record(ReadingChange.DeleteReadThrough(11), now + 30)
+        assertEquals(0, stats().totals.listeningSeconds, "the server puts the session in it, and deletes it with it")
+        assertEquals(emptyMap(), calendarSeconds())
+    }
+
+    @Test
+    fun deletingAnOlderReadThroughLeavesANewerSameDayReadThroughsListening() = runTest {
+        setUp()
+        saveEmptyStats()
+        bring(listOf(readThrough(11, today, today, "finished"), readThrough(12, today, outcome = "underway")))
+        sitting(now)
+
+        store.record(ReadingChange.DeleteReadThrough(11), now + 30)
+        assertEquals(20, stats().totals.listeningSeconds, "the server puts the session in the newer Read-through")
+        assertEquals(mapOf(1L to 20.0), calendarSeconds())
+    }
+
+    @Test
+    fun deletingTheReadThroughBeforeReadingAgainHereLeavesTheNewReadThroughsListening() = runTest {
+        setUp()
+        saveEmptyStats()
+        bring(listOf(readThrough(11, today, today, "finished")))
+        store.record(ReadingChange.Start(1), now + 10)
+        sitting(now + 20)
+
+        store.record(ReadingChange.DeleteReadThrough(11), now + 60)
+        assertEquals(20, stats().totals.listeningSeconds)
+        assertEquals(mapOf(1L to 20.0), calendarSeconds())
+    }
+
+    @Test
+    fun startingAgainTheDayADeletedReadThroughHadListeningLeavesThatListeningOut() = runTest {
+        setUp()
+        saveEmptyStats()
+        bring(listOf(readThrough(11, today, null, "underway")))
+        sitting(now)
+        store.record(ReadingChange.DeleteReadThrough(11), now + 30)
+        store.record(ReadingChange.Start(1), now + 40)
+        assertEquals(0, stats().totals.listeningSeconds, "the server puts the session in 11 before the new one exists")
+        assertEquals(emptyMap(), calendarSeconds())
+
+        sync()
+        assertEquals(0, stats().totals.listeningSeconds, "taken in")
+        assertEquals(emptyMap(), calendarSeconds(), "taken in")
+    }
+
+    @Test
+    fun listeningAgainTheDayADeletedReadThroughFinishedLeavesItsEarlierListeningOut() = runTest {
+        setUp()
+        saveEmptyStats()
+        bring(listOf(readThrough(11, today, today, "finished")))
+        sitting(now)
+        store.record(ReadingChange.AddToRead(1), now + 30)
+        // Enough listening to start the Book again.
+        listen(finish = false, start = now + 40)
+        assertEquals(listOf("underway", "finished"), history().map { it.outcome })
+
+        store.record(ReadingChange.DeleteReadThrough(11), now + 100)
+        assertEquals(0, stats().totals.listeningSeconds, "the server puts the session in 11, before the new one began")
+        assertEquals(emptyMap(), calendarSeconds())
+    }
+
+    /** Listens on in the sitting that began at now, after a pause: its later snapshot, up to 80 seconds in. */
+    private suspend fun resumeSitting() = store.saveSitting(null, FinishedSession("sit-1", 10, now, now + 80, 0.0, 0.2, 80))
+
+    @Test
+    fun resumingASittingWhoseReadThroughWasDeletedLeavesItsListeningOut() = runTest {
+        setUp()
+        saveEmptyStats()
+        bring(listOf(readThrough(11, null, today, "finished")))
+        sitting(now)
+        sync()
+        store.record(ReadingChange.DeleteReadThrough(11), now + 30)
+        resumeSitting()
+        assertEquals(0, stats().totals.listeningSeconds, "the server keeps the sitting in 11, deleted with it")
+        assertEquals(emptyMap(), calendarSeconds())
+    }
+
+    @Test
+    fun resumingACountedSittingWhoseReadThroughWasDeletedLeavesItsListeningOut() = runTest {
+        setUp()
+        bring(listOf(readThrough(11, null, today, "finished")))
+        sitting(now)
+        sync()
+        saveEmptyStats(fetchedAt = nowSeconds() + 1)
+        store.statsCaughtUp()
+        store.record(ReadingChange.DeleteReadThrough(11), now + 30)
+        resumeSitting()
+        assertEquals(0, stats().totals.listeningSeconds, "the server keeps the sitting in 11, deleted with it")
+        assertEquals(emptyMap(), calendarSeconds())
+    }
+
+    @Test
+    fun deletingAnOfflineListenBeforeReadingAgainLeavesTheNewReadThroughsListening() = runTest {
+        setUp()
+        saveEmptyStats()
+        listen()
+        val first = history().first()
+        store.record(ReadingChange.Start(1), now + 40)
+        sitting(now + 50)
+
+        store.record(ReadingChange.DeleteReadThrough(first.id), now + 100)
+        assertEquals(listOf("underway"), history().map { it.outcome })
+        assertEquals(20, stats().totals.listeningSeconds)
+        assertEquals(mapOf(1L to 20.0), calendarSeconds())
+    }
+
+    @Test
+    fun aDeletedReadThroughTakesTheListeningOnItsDayInTheUsersTimeZone() = runTest {
+        setUp()
+        // 08:00 UTC is the evening before in Honolulu, the day the server
+        // gives the session.
+        saveEmptyStats("Pacific/Honolulu")
+        bring(listOf(readThrough(11, null, "2027-01-14", "finished")))
+        sitting(now)
+
+        store.record(ReadingChange.DeleteReadThrough(11), now + 30)
+        assertEquals(0, stats().totals.listeningSeconds)
+        assertEquals(emptyMap(), calendarSeconds())
+    }
+
+    // Events taken in after a later one replaced their row
+
+    @Test
+    fun aSessionTakenInWhileALaterSnapshotReplacedItStaysCounted() = runTest {
+        setUp()
+        suspend fun snapshot(seconds: Long) = store.saveSitting(null, FinishedSession("sit-1", 10, now, now + seconds, 0.0, 0.1, seconds))
+        snapshot(60)
+        val sent = store.pendingJournal("", 500)
+        // Paused again before the server answered.
+        snapshot(90)
+        answer(sent, JournalResultKind.Accepted)
+
+        // A copy fetched now counts the 60 seconds the server took in.
+        val fetchedAt = nowSeconds() + 1
+        val uncounted = store.read { UnsyncedReading.uncounted(sessionSnapshots(it), countedSessions(it), fetchedAt) }
+        assertEquals(listOf(30.0), uncounted.map { it.seconds - it.counted })
+
+        // The next batch fails; the 90 seconds wait to be sent again.
+        relaunch()
+        assertEquals(1, store.pendingJournal("", 500).size)
+    }
+
+    @Test
+    fun aPlaceTakenInWhileALaterOneReplacedItIsKeptUntilTheFeedBringsIt() = runTest {
+        setUp()
+        val (sitting, _) = ListeningRules.play(null, 10, now, 0.0)
+        store.recordPosition(10, 12.0, 0.02, now + 12, false, sitting)
+        val sent = store.pendingJournal("", 500)
+        store.recordPosition(10, 20.0, 0.03, now + 20, false, sitting)
+        answer(sent, JournalResultKind.Accepted)
+        val kept = store.read { db -> db.query("SELECT seq FROM journal_applied WHERE type = 'reading_position'") { it.long(0) } }
+        assertEquals(sent.map { it.seq }, kept)
+        assertEquals(listOf("reading_position"), journalTypes())
+    }
+}

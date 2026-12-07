@@ -50,6 +50,15 @@ enum CalendarCacheKey: Hashable, Sendable {
 
 /// A response of the calendar's as last fetched, and the time zone its days
 /// are in, which the device lays its own reading over it in.
+/// What the calendar's rule for a position needs of its File
+/// (CatalogStore.changesCalendar).
+struct CalendarFile: Equatable, Sendable {
+    let file: LayerFile
+    /// Its Book has a finished Read-through and none underway, so a place in
+    /// it can take back an automatic finish.
+    let finished: Bool
+}
+
 struct CalendarCopy<Value: Sendable & Equatable>: Sendable, Equatable {
     let value: Value
     let fetchedAt: Date
@@ -116,19 +125,49 @@ extension CatalogStore {
 
     // MARK: - Keeping copies current
 
-    /// Whether row can change what the calendar shows. A position near the
-    /// end can finish a Read-through, or take back one it finished.
-    static func changesCalendar(_ row: JournalRow) -> Bool {
+    /// Whether row can change what the calendar shows, with files, the
+    /// Files of the positions in it (calendarFiles). A position at the end,
+    /// by the server's rule (ReadingLayer.reachesEnd), can finish a
+    /// Read-through. And the server takes back an automatic finish when the
+    /// reader that made it moves back from the end soon after, which the
+    /// device can't tell apart from other places, so any place in a Book
+    /// finished with nothing underway counts. A supplement's place is never
+    /// the Book's, and one in a File the device doesn't have counts.
+    static func changesCalendar(_ row: JournalRow, files: [Int: CalendarFile]) -> Bool {
         switch Shishoapp.JournalEventType(rawValue: row.type) {
         case .readingSession, .readThroughStart, .readThroughFinish, .readThroughAbandon, .readThroughPause,
              .readThroughResume, .readThroughDelete, .referenceMark, .referenceRemove:
             return true
         case .readingPosition:
-            guard let position = try? makeShishoDecoder().decode(Shishoapp.JournalPositionPayload.self, from: row.payload) else { return true }
-            return position.atEnd || position.percentage >= 0.9
+            guard let position = try? makeShishoDecoder().decode(Shishoapp.JournalPositionPayload.self, from: row.payload),
+                  let file = files[position.fileId] else { return true }
+            if file.file.supplement { return false }
+            return position.atEnd || file.finished || ReadingLayer.reachesEnd(file.file, seconds: position.seconds, page: position.page)
         default:
             return false
         }
+    }
+
+    /// The Files of the positions in rows, for changesCalendar.
+    static func calendarFiles(_ db: Database, rows: [JournalRow]) throws -> [Int: CalendarFile] {
+        let decoder = makeShishoDecoder()
+        let ids = Set(rows.compactMap { row -> Int? in
+            guard row.type == Shishoapp.JournalEventType.readingPosition.rawValue else { return nil }
+            return try? decoder.decode(Shishoapp.JournalPositionPayload.self, from: row.payload).fileId
+        })
+        guard !ids.isEmpty else { return [:] }
+        var files: [Int: CalendarFile] = [:]
+        for row in try Row.fetchAll(db, sql: """
+            SELECT f.id, f.book_id, f.file_role, f.page_count, f.duration_seconds,
+                EXISTS (SELECT 1 FROM read_throughs WHERE book_id = f.book_id AND outcome = 'finished')
+                    AND NOT EXISTS (SELECT 1 FROM read_throughs WHERE book_id = f.book_id AND outcome = 'underway') AS finished
+            FROM book_files f WHERE f.id IN (\(databaseQuestionMarks(count: ids.count)))
+            """, arguments: StatementArguments(Array(ids))) {
+            let file = LayerFile(bookID: row["book_id"], supplement: (row["file_role"] as String) == "supplement",
+                                 pageCount: row["page_count"], duration: row["duration_seconds"])
+            files[row["id"]] = CalendarFile(file: file, finished: row["finished"])
+        }
+        return files
     }
 
     /// Notes that rows, about to be sent, can change what the calendar
@@ -139,8 +178,9 @@ extension CatalogStore {
     /// sync that stops once the server took them in, or a server that
     /// stops offering the Calendar for a while, still leaves it for later.
     func markCalendarStale(_ rows: [JournalRow], at date: Date = Date()) throws {
-        guard rows.contains(where: CatalogStore.changesCalendar) else { return }
         try pool.write { db in
+            let files = try CatalogStore.calendarFiles(db, rows: rows)
+            guard rows.contains(where: { CatalogStore.changesCalendar($0, files: files) }) else { return }
             try db.execute(sql: "INSERT INTO calendar_stale (marked_at) VALUES (?)", arguments: [date.timeIntervalSince1970])
         }
     }
@@ -273,16 +313,35 @@ extension CatalogStore {
         }
     }
 
+    /// The finishes a calendar copy fetched at fetchedAt shows that were
+    /// deleted here (deletedEnds), each on the day the server ended it,
+    /// unless the Book still has a finish on that day. One whose Book was
+    /// deleted goes by the Read-through's own key, as the server lists it.
+    static func deletedFinishes(_ db: Database, fetchedAt: Date?) throws -> [UnsyncedFinish] {
+        guard let fetchedAt else { return [] }
+        return try deletedEnds(db, fetchedAt: fetchedAt.timeIntervalSince1970).filter { ended in
+            guard ended.outcome == "finished" else { return false }
+            guard let book = ended.bookID else { return true }
+            return try !(Bool.fetchOne(db, sql: """
+                SELECT EXISTS (SELECT 1 FROM read_throughs WHERE book_id = ? AND outcome = 'finished' AND end_day = ?)
+                """, arguments: [book, ended.endDay]) ?? false)
+        }.map { ended in
+            guard let book = ended.bookID else {
+                return UnsyncedFinish(book: Shishoapp.StatsBookRef(key: "read-through-\(ended.id)", removed: true), day: ended.endDay)
+            }
+            return UnsyncedFinish(book: Shishoapp.StatsBookRef(key: "book-\(book)", bookId: book), day: ended.endDay)
+        }
+    }
+
     /// The heatmap for year, or the last 12 months, as Reading Stats'
     /// Calendar shows it: the copy with this device's reading not synced
-    /// yet laid over it, or that reading alone before any copy.
-    static func calendarHeatmap(_ db: Database, year: Int?, now: Date = Date()) throws -> CalendarShown<Shishoapp.StatsHeatmapResponse>? {
+    /// yet laid over it, or that reading alone, maybe none, before any copy.
+    static func calendarHeatmap(_ db: Database, year: Int?, now: Date = Date()) throws -> CalendarShown<Shishoapp.StatsHeatmapResponse> {
         let copy = try calendarCopy(db, key: .heatmap(year: year), as: Shishoapp.StatsHeatmapResponse.self)
         let zone = try copy?.zone ?? calendarZone(db)
-        guard let shown = CalendarLayering.heatmap(copy?.value, year: year, today: UnsyncedReading.day(now, zone: zone),
-                                                   sessions: try unsyncedCalendarSessions(db, fetchedAt: copy?.fetchedAt),
-                                                   finishes: try unsyncedFinishes(db), zone: zone)
-        else { return nil }
+        let shown = CalendarLayering.heatmap(copy?.value, year: year, today: UnsyncedReading.day(now, zone: zone),
+                                             sessions: try unsyncedCalendarSessions(db, fetchedAt: copy?.fetchedAt),
+                                             finishes: try unsyncedFinishes(db), zone: zone)
         return CalendarShown(value: shown, deviceOnly: copy == nil)
     }
 
@@ -291,7 +350,9 @@ extension CatalogStore {
         let copy = try calendarCopy(db, key: .month(year: year, month: month), as: Shishoapp.StatsCalendarResponse.self)
         guard let shown = CalendarLayering.month(copy?.value, year: year, month: month,
                                                  sessions: try unsyncedCalendarSessions(db, fetchedAt: copy?.fetchedAt),
-                                                 finishes: try unsyncedFinishes(db), zone: try copy?.zone ?? calendarZone(db))
+                                                 finishes: try unsyncedFinishes(db),
+                                                 deleted: try deletedFinishes(db, fetchedAt: copy?.fetchedAt),
+                                                 zone: try copy?.zone ?? calendarZone(db))
         else { return nil }
         return CalendarShown(value: shown, deviceOnly: copy == nil)
     }
@@ -300,14 +361,14 @@ extension CatalogStore {
     /// synced yet named for this device: by the server's name for it, or
     /// deviceName before the server has said.
     static func calendarDay(_ db: Database, day: String, ownDeviceID: String,
-                            deviceName: String?) throws -> CalendarShown<CalendarDayDetail>? {
+                            deviceName: String?) throws -> CalendarShown<CalendarDayDetail> {
         let copy = try calendarCopy(db, key: .day(day), as: Shishoapp.StatsDayResponse.self)
-        guard let shown = CalendarLayering.day(copy?.value, day: day,
-                                               sessions: try unsyncedCalendarSessions(db, fetchedAt: copy?.fetchedAt),
-                                               finishes: try unsyncedFinishes(db), zone: try copy?.zone ?? calendarZone(db),
-                                               deviceID: ownDeviceID,
-                                               deviceName: try ownDeviceName(db, deviceID: ownDeviceID) ?? deviceName)
-        else { return nil }
+        let shown = CalendarLayering.day(copy?.value, day: day,
+                                         sessions: try unsyncedCalendarSessions(db, fetchedAt: copy?.fetchedAt),
+                                         finishes: try unsyncedFinishes(db),
+                                         deleted: try deletedFinishes(db, fetchedAt: copy?.fetchedAt),
+                                         zone: try copy?.zone ?? calendarZone(db), deviceID: ownDeviceID,
+                                         deviceName: try ownDeviceName(db, deviceID: ownDeviceID) ?? deviceName)
         return CalendarShown(value: shown, deviceOnly: copy == nil)
     }
 }

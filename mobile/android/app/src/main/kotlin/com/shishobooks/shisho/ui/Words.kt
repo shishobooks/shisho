@@ -11,6 +11,7 @@ import androidx.compose.ui.res.stringResource
 import com.shishobooks.shisho.BuildConfig
 import com.shishobooks.shisho.R
 import com.shishobooks.shisho.SignInProblem
+import com.shishobooks.shisho.api.models.ReadingSource
 import com.shishobooks.shisho.core.Account
 import com.shishobooks.shisho.core.ApiError
 import com.shishobooks.shisho.core.BookDetail
@@ -60,6 +61,19 @@ fun Resources.ratingRange(min: Int?, max: Int?): String = when {
 }
 
 // Names
+
+/**
+ * The reader or player reading came from, as Reading Stats' places and the
+ * Calendar's sessions name it: the web's or the app's reader, or player when
+ * it was listening, or the device the source is.
+ */
+fun Resources.sourceName(source: ReadingSource, listening: Boolean): String = when (source) {
+    ReadingSource.WebReader -> getString(if (listening) R.string.source_web_player else R.string.source_web_reader)
+    ReadingSource.ShishoApp -> getString(if (listening) R.string.source_app_player else R.string.source_app_reader)
+    ReadingSource.Kobo -> getString(R.string.source_kobo)
+    ReadingSource.Koreader -> getString(R.string.source_koreader)
+    is ReadingSource.Unknown -> source.raw
+}
 
 /** Each Reading Status as the web names it, with "none" for a Book without one. */
 fun Resources.statusName(status: String): String = when (status) {

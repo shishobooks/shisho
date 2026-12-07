@@ -274,7 +274,7 @@ fun storedDownloads(db: Db): List<StoredDownload> {
     val found = db.query(
         """
         SELECT d.file_id, d.file_type, d.state, d.size_bytes, d.error, d.replacing, f.display_name, f.book_id, f.cover_version,
-            COALESCE((SELECT percentage FROM local_positions WHERE file_id = d.file_id),
+            COALESCE((SELECT percentage FROM local_progress WHERE file_id = d.file_id),
                 (SELECT percentage FROM reading_positions WHERE file_id = d.file_id)) AS progress
         FROM downloads d JOIN book_files f ON f.id = d.file_id
         ORDER BY d.requested_at DESC, d.file_id
@@ -379,24 +379,38 @@ fun notDownloaded(db: Db, fileIds: List<Long>): Int {
 fun isSupplement(db: Db, fileId: Long): Boolean =
     db.first("SELECT file_role FROM book_files WHERE id = ?", fileId) { it.string(0) } == "supplement"
 
+private const val BOOK_DOWNLOADS_SQL = """
+    SELECT f.id, f.book_id, COALESCE(d.size_bytes, f.size_bytes) AS size_bytes, f.file_role, d.state, d.replacing
+    FROM book_files f LEFT JOIN downloads d ON d.file_id = f.id
+"""
+
+private val bookDownloadsFilter get() = "(d.file_id IS NOT NULL OR f.file_type IN ($downloadableTypes))"
+
+private fun bookDownloadFile(row: Row) = BookDownloads.File(
+    fileId = row.long("id"), sizeBytes = row.long("size_bytes"), state = DownloadState.of(row.stringOrNull("state")),
+    supplement = row.string("file_role") == "supplement", replacing = row.booleanOrNull("replacing") ?: false,
+)
+
 /** The Files a Book's Downloads are about: its Files a Download can be made of, and any other File of it with a Download. */
 fun bookDownloads(db: Db, bookId: Long): BookDownloads = BookDownloads(
     bookId,
-    db.query(
-        """
-        SELECT f.id, COALESCE(d.size_bytes, f.size_bytes) AS size_bytes, f.file_role, d.state, d.replacing
-        FROM book_files f LEFT JOIN downloads d ON d.file_id = f.id
-        WHERE f.book_id = ? AND (d.file_id IS NOT NULL OR f.file_type IN ($downloadableTypes))
-        ORDER BY f.position
-        """,
-        bookId,
-    ) {
-        BookDownloads.File(
-            fileId = it.long("id"), sizeBytes = it.long("size_bytes"), state = DownloadState.of(it.stringOrNull("state")),
-            supplement = it.string("file_role") == "supplement", replacing = it.booleanOrNull("replacing") ?: false,
-        )
-    },
+    db.query("$BOOK_DOWNLOADS_SQL WHERE f.book_id = ? AND $bookDownloadsFilter ORDER BY f.position", bookId, read = ::bookDownloadFile),
 )
+
+/**
+ * Every Book with a Download of any of its Files, by Book, for a grid's or
+ * Home's marks and menus: one read for them all, rather than one per cover.
+ * A Book missing from it has nothing downloaded or on its way.
+ */
+fun booksDownloads(db: Db): Map<Long, BookDownloads> = db.query(
+    """
+    $BOOK_DOWNLOADS_SQL
+    WHERE f.book_id IN (SELECT b.book_id FROM downloads x JOIN book_files b ON b.id = x.file_id) AND $bookDownloadsFilter
+    ORDER BY f.book_id, f.position
+    """,
+) { it.long("book_id") to bookDownloadFile(it) }
+    .groupBy({ it.first }, { it.second })
+    .mapValues { (bookId, files) -> BookDownloads(bookId, files) }
 
 /**
  * Asks for Downloads of fileIds, skipping Files of a type this version
