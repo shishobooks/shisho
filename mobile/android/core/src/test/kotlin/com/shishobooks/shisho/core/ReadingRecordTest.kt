@@ -298,6 +298,31 @@ class ReadingRecordTest {
     }
 
     @Test
+    fun deletingAnOfflineMarkAsReadLeavesTheOneMarkedAfterIt() = runTest {
+        val store = store()
+        store.record(ReadingChange.Finish(1), now)
+        store.record(ReadingChange.Finish(1), now + 60)
+        // The first made.
+        val first = store.history().maxOf { it.id }
+        store.record(ReadingChange.DeleteReadThrough(first), now + 120)
+        assertEquals(listOf("finished"), store.history().map { it.outcome })
+        assertEquals(listOf("read_through_finish"), store.journalTypes())
+    }
+
+    @Test
+    fun deletingAnOfflineReadThroughLeavesAMarkAsReadAfterItsFinish() = runTest {
+        val store = store()
+        store.record(ReadingChange.Start(1), now)
+        store.record(ReadingChange.Finish(1), now)
+        store.record(ReadingChange.Finish(1), now + 60)
+        // The one the start made.
+        val first = store.history().maxOf { it.id }
+        store.record(ReadingChange.DeleteReadThrough(first), now + 120)
+        assertEquals(listOf("finished"), store.history().map { it.outcome })
+        assertEquals(listOf("read_through_finish"), store.journalTypes())
+    }
+
+    @Test
     fun clearingAPlaceKeepsTheMovesNotSent() = runTest {
         val store = store()
         val (sitting, _) = ListeningRules.play(null, 10, now, 0.0)

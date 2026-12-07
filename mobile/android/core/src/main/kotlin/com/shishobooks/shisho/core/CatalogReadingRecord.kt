@@ -169,13 +169,27 @@ internal fun record(db: Db, change: ReadingChange, at: Double, zone: ZoneId = Zo
                 if (bookId == null) return RecordedChange()
                 val makers = setOf(JournalEventType.ReadThroughStart.raw, JournalEventType.ReadThroughFinish.raw)
                 val maker = db.first("SELECT type FROM journal WHERE seq = ? AND held_for IS NULL AND sent_at IS NULL", -id) { it.string(0) }
-                // Up to the next Read-through, which a later start begins.
-                val next = db.first(
-                    "SELECT MIN(seq) FROM journal WHERE seq > ? AND book_id = ? AND type = ?",
-                    -id, bookId, JournalEventType.ReadThroughStart.raw,
+                fun first(types: List<JournalEventType>, after: Long): Long = db.first(
+                    "SELECT MIN(seq) FROM journal WHERE seq > ? AND book_id = ? AND type IN (${types.joinToString(",") { "'${it.raw}'" }})",
+                    after, bookId,
                 ) { it.longOrNull(0) } ?: Long.MAX_VALUE
-                // A place in the Read-through stays, and without its maker it
-                // would start or finish a Read-through of its own.
+                // Its events run to the finish or abandon that ends it, the
+                // maker itself for one Mark as read made, and never past the
+                // next start, which begins another. A finish with nothing
+                // underway makes one of its own too.
+                val ended = minOf(
+                    first(listOf(JournalEventType.ReadThroughFinish, JournalEventType.ReadThroughAbandon), -id - 1),
+                    first(listOf(JournalEventType.ReadThroughStart), -id) - 1,
+                )
+                // A place after its maker stays, and without the maker it
+                // would start or finish a Read-through of its own, up to the
+                // next start or finish after its end, which makes or ends the
+                // one such a place carries on whether the maker goes or not.
+                val next = if (ended == Long.MAX_VALUE - 1) {
+                    Long.MAX_VALUE
+                } else {
+                    first(listOf(JournalEventType.ReadThroughStart, JournalEventType.ReadThroughFinish), ended)
+                }
                 val read = db.first(
                     "SELECT EXISTS (SELECT 1 FROM journal WHERE seq > ? AND seq < ? AND type = ? AND ${placeOf(setOf(bookId))})",
                     -id, next, JournalEventType.ReadingPosition.raw,
@@ -186,8 +200,8 @@ internal fun record(db: Db, change: ReadingChange, at: Double, zone: ZoneId = Zo
                         JournalEventType.ReadThroughPause, JournalEventType.ReadThroughResume,
                     ).joinToString(",") { "'${it.raw}'" }
                     db.execute(
-                        "DELETE FROM journal WHERE seq >= ? AND seq < ? AND book_id = ? AND type IN ($later) AND held_for IS NULL AND sent_at IS NULL",
-                        -id, next, bookId,
+                        "DELETE FROM journal WHERE seq >= ? AND seq <= ? AND book_id = ? AND type IN ($later) AND held_for IS NULL AND sent_at IS NULL",
+                        -id, ended, bookId,
                     )
                     // Nothing goes to the server, whose places stay.
                     rebuildLayer(db, LayerScope(books = mutableSetOf(bookId)))

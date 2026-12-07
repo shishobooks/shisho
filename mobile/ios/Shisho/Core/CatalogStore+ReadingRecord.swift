@@ -501,11 +501,22 @@ extension CatalogStore {
                 let made = [Shishoapp.JournalEventType.readThroughStart, .readThroughFinish].map(\.rawValue)
                 let maker = try String.fetchOne(db, sql: "SELECT type FROM journal WHERE seq = ? AND held_for IS NULL AND sent_at IS NULL",
                                                 arguments: [-id])
-                // Up to the next Read-through, which a later start begins.
-                let next = try Int.fetchOne(db, sql: "SELECT MIN(seq) FROM journal WHERE seq > ? AND book_id = ? AND type = ?",
-                                            arguments: [-id, bookID, Shishoapp.JournalEventType.readThroughStart.rawValue]) ?? Int.max
-                // A place in the Read-through stays, and without its maker
-                // it would start or finish a Read-through of its own.
+                func first(_ types: [Shishoapp.JournalEventType], after seq: Int) throws -> Int {
+                    try Int.fetchOne(db, sql: """
+                        SELECT MIN(seq) FROM journal WHERE seq > ? AND book_id = ? AND type IN (\(types.map { "'\($0.rawValue)'" }.joined(separator: ",")))
+                        """, arguments: [seq, bookID]) ?? Int.max
+                }
+                // Its events run to the finish or abandon that ends it, the
+                // maker itself for one Mark as read made, and never past the
+                // next start, which begins another. A finish with nothing
+                // underway makes one of its own too.
+                let ended = min(try first([.readThroughFinish, .readThroughAbandon], after: -id - 1),
+                                try first([.readThroughStart], after: -id) - 1)
+                // A place after its maker stays, and without the maker it
+                // would start or finish a Read-through of its own, up to the
+                // next start or finish after its end, which makes or ends the
+                // one such a place carries on whether the maker goes or not.
+                let next = ended == Int.max - 1 ? Int.max : try first([.readThroughStart, .readThroughFinish], after: ended)
                 let read = try Bool.fetchOne(db, sql: """
                     SELECT EXISTS (SELECT 1 FROM journal WHERE seq > ? AND seq < ? AND type = ? AND \(placeOf([bookID])))
                     """, arguments: [-id, next, Shishoapp.JournalEventType.readingPosition.rawValue]) ?? false
@@ -513,9 +524,9 @@ extension CatalogStore {
                     let later = [Shishoapp.JournalEventType.readThroughStart, .readThroughFinish, .readThroughAbandon,
                                  .readThroughPause, .readThroughResume].map { "'\($0.rawValue)'" }.joined(separator: ",")
                     try db.execute(sql: """
-                        DELETE FROM journal WHERE seq >= ? AND seq < ? AND book_id = ? AND type IN (\(later)) AND held_for IS NULL
+                        DELETE FROM journal WHERE seq >= ? AND seq <= ? AND book_id = ? AND type IN (\(later)) AND held_for IS NULL
                             AND sent_at IS NULL
-                        """, arguments: [-id, next, bookID])
+                        """, arguments: [-id, ended, bookID])
                     // Nothing goes to the server, whose places stay.
                     try rebuildLayer(db, scope: LayerScope(books: [bookID]))
                     return recorded

@@ -259,6 +259,25 @@ final class ReadingRecordTests: XCTestCase {
         XCTAssertEqual(try journalTypes(), ["read_through_start"])
     }
 
+    func testDeletingAnOfflineMarkAsReadLeavesTheOneMarkedAfterIt() throws {
+        try store.record(.finish(book: 1), at: now)
+        try store.record(.finish(book: 1), at: now.addingTimeInterval(60))
+        let first = try XCTUnwrap(store.pool.read { try CatalogStore.history($0) }.map(\.id).max(), "the first made")
+        try store.record(.deleteReadThrough(id: first), at: now.addingTimeInterval(120))
+        XCTAssertEqual(try store.pool.read { try CatalogStore.history($0) }.map(\.outcome), ["finished"])
+        XCTAssertEqual(try journalTypes(), ["read_through_finish"])
+    }
+
+    func testDeletingAnOfflineReadThroughLeavesAMarkAsReadAfterItsFinish() throws {
+        try store.record(.start(book: 1), at: now)
+        try store.record(.finish(book: 1), at: now)
+        try store.record(.finish(book: 1), at: now.addingTimeInterval(60))
+        let first = try XCTUnwrap(store.pool.read { try CatalogStore.history($0) }.map(\.id).max(), "the one the start made")
+        try store.record(.deleteReadThrough(id: first), at: now.addingTimeInterval(120))
+        XCTAssertEqual(try store.pool.read { try CatalogStore.history($0) }.map(\.outcome), ["finished"])
+        XCTAssertEqual(try journalTypes(), ["read_through_finish"])
+    }
+
     func testClearingAPlaceKeepsTheMovesNotSent() throws {
         let (sitting, _) = ListeningRules.play(nil, fileID: 10, at: now, percentage: 0)
         try store.recordPosition(fileID: 10, seconds: 12, percentage: 0.02, at: now.addingTimeInterval(12), atEnd: false, sitting: sitting)
