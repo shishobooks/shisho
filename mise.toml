@@ -555,7 +555,7 @@ depends = ["tygo", "android:ffmpeg"]
 tools = { java = "temurin-21.0.13+9.0.LTS" }
 env = { ANDROID_HOME = "{{ vars.android_sdk }}" }
 dir = "mobile/android"
-run = "./gradlew :api:test :core:test :app:lintDebug --console=plain --quiet"
+run = "./gradlew :api:test :core:test :app:lintDebug :app:checkAcknowledged --console=plain --quiet"
 
 [tasks."android:icons"]
 description = "Write the Lucide icons the Android app uses into its drawables, from the web app's lucide-react"

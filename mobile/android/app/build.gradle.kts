@@ -1,6 +1,11 @@
+import com.android.build.api.artifact.SingleArtifact
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import org.gradle.api.attributes.Attribute
 import org.gradle.api.file.ConfigurableFileCollection
+import org.gradle.api.provider.ListProperty
 import org.gradle.api.provider.MapProperty
 import org.gradle.api.provider.SetProperty
+import java.util.zip.ZipFile
 
 // The app itself: its screens, in Jetpack Compose, and what needs Android.
 plugins {
@@ -118,6 +123,74 @@ val checkLicenseTexts = tasks.register<CheckLicenseTexts>("checkLicenseTexts") {
 }
 tasks.named("preBuild") { dependsOn(checkLicenseTexts) }
 
+/**
+ * Fails when the APK holds a font, a script, or a native library that
+ * neither comes from a library the AboutLibraries plugin records nor is
+ * claimed, so nothing ships without its entry on the Acknowledgements
+ * screen. A claim that matches nothing fails too, so the claims stay true,
+ * and so does a claimed file's license text missing from the APK.
+ */
+abstract class CheckAcknowledged : DefaultTask() {
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val apk: DirectoryProperty
+
+    /** The native libraries, assets, and resources of the Maven libraries the variant ships. */
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val libraryJni: ConfigurableFileCollection
+
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val libraryAssets: ConfigurableFileCollection
+
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val libraryRes: ConfigurableFileCollection
+
+    /** Paths in the APK, where "*" stands for any name within a folder. */
+    @get:Input
+    abstract val claimed: ListProperty<String>
+
+    /** The claimed files' license texts, by their paths in the APK, which must ship with them. */
+    @get:Input
+    abstract val claimedLicenses: ListProperty<String>
+
+    @TaskAction
+    fun check() {
+        val fromLibraries = buildSet {
+            for ((roots, prefix) in listOf(libraryJni to "lib/", libraryAssets to "assets/", libraryRes to "res/")) {
+                for (root in roots.filter { it.isDirectory }) {
+                    root.walk().filter { it.isFile }.forEach { add(prefix + it.relativeTo(root).invariantSeparatorsPath) }
+                }
+            }
+        }
+        val claims = claimed.get().associateWith { claim -> Regex(claim.split("*").joinToString("[^/]*") { Regex.escape(it) }) }
+        val sizes = apk.get().asFile.walk().filter { it.extension == "apk" }
+            .flatMap { file -> ZipFile(file).use { zip -> zip.entries().toList().map { it.name to it.size } } }.toMap()
+        val shipped = sizes.keys
+        val unclaimed = shipped.filter { path ->
+            path.substringAfterLast('.', "").lowercase() in CHECKED && path !in fromLibraries && claims.values.none { it.matches(path) }
+        }.sorted()
+        val unused = claims.filter { (_, pattern) -> shipped.none(pattern::matches) }.keys
+        val missing = claimedLicenses.get().filter { (sizes[it] ?: 0L) <= 0L }
+        val problems = unclaimed.map { "$it ships with no Acknowledgements entry" } +
+            unused.map { "the claim $it matches nothing in the APK" } +
+            missing.map { "$it, a claimed file's license, isn't in the APK or is empty" }
+        if (problems.isNotEmpty()) {
+            throw GradleException(
+                problems.joinToString("\n") + "\nAdd an entry to core's Acknowledgements with its license text in assets/licenses, " +
+                    "then claim its files in checkAcknowledged's claimed (app/build.gradle.kts); remove a claim whose files are gone.",
+            )
+        }
+    }
+
+    private companion object {
+        /** The kinds of file someone else's work ships as, beside the code the AboutLibraries plugin records. */
+        val CHECKED = setOf("so", "ttf", "otf", "ttc", "woff", "woff2", "js", "mjs", "css", "html", "wasm")
+    }
+}
+
 composeCompiler {
     // Core's models are immutable, which Compose can't see without its
     // compiler running on them.
@@ -178,6 +251,30 @@ androidComponents {
             names.set(licenses.mapKeys { it.key.substringAfterLast('/') })
         }
         variant.sources.assets?.addGeneratedSourceDirectory(copyLicenses, CopyBrandResources::into)
+
+        // The release build's resource shrinking can rename files, so the
+        // debug APK, with the same files under their own names, is checked.
+        if (variant.buildType == "debug") {
+            fun libraryFiles(type: String) = variant.runtimeConfiguration.incoming.artifactView {
+                attributes { attribute(Attribute.of("artifactType", String::class.java), type) }
+                componentFilter { it is ModuleComponentIdentifier }
+            }.files
+            val checkAcknowledged = tasks.register<CheckAcknowledged>("checkAcknowledged") {
+                apk.set(variant.artifacts.get(SingleArtifact.APK))
+                libraryJni.from(libraryFiles("android-jni"))
+                libraryAssets.from(libraryFiles("android-assets"))
+                libraryRes.from(libraryFiles("android-res"))
+                // What the app ships beyond the libraries the AboutLibraries
+                // plugin records, each with its entry in core's
+                // Acknowledgements: FFmpeg's ALAC decoder with Media3's glue
+                // for it, and the fonts copied from the iOS app above.
+                claimed.addAll(listOf("libavcodec", "libavutil", "libswresample", "libffmpegJNI").map { "lib/*/$it.so" })
+                claimed.addAll(files.values.filter { it.startsWith("font/") }.map { "res/$it" })
+                claimedLicenses.addAll("assets/licenses/ffmpeg/NOTICE", "assets/licenses/ffmpeg/COPYING.LGPLv2.1")
+                claimedLicenses.addAll(licenses.values.map { "assets/$it" })
+            }
+            tasks.matching { it.name == "assemble${variant.name.replaceFirstChar(Char::uppercase)}" }.configureEach { dependsOn(checkAcknowledged) }
+        }
     }
 }
 

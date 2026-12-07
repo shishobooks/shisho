@@ -91,8 +91,9 @@ tags:
 # The account sheet's Acknowledgements open each license in full, from the
 # files the build bundles: FFmpeg's notice and LGPL, a font's OFL, and a
 # library's Apache License (#924). The text is on the element inside
-# acknowledgements.text, so it's matched by text. Android's only, until the
-# iOS app has the screen.
+# acknowledgements.text, so it's matched by text. Android's only: these
+# texts come from Android's build, and the iOS app's tests read each of its
+# texts from its own bundle (AcknowledgementsTests).
 - runFlow:
     when:
       platform: Android

@@ -70,6 +70,45 @@ class AcknowledgementsTest {
     }
 
     @Test
+    fun joinsAListItemsHangingIndent() {
+        val bsd = "1. Redistributions of source code must retain the above copyright notice, this\n   list of conditions."
+        assertEquals("1. Redistributions of source code must retain the above copyright notice, this list of conditions.", Acknowledgements.readable(bsd))
+    }
+
+    @Test
+    fun startsAListItemBeforeACombiningMark() {
+        assertEquals("words\n1. \u0301second", Acknowledgements.readable("words\n1. \u0301second"))
+    }
+
+    @Test
+    fun joinsADeeperLineAfterOneThatRanToTheMargin() {
+        val note = "[This is the first released version of the Lesser GPL.  It also counts\n as the successor of the GNU Library Public License, version 2, hence\n the version number 2.1.]"
+        assertEquals(
+            "[This is the first released version of the Lesser GPL.  It also counts as the successor of the GNU Library Public License, version 2, hence the version number 2.1.]",
+            Acknowledgements.readable(note),
+        )
+    }
+
+    @Test
+    fun joinsAParagraphWhoseFirstLineIsIndented() {
+        val gnu = "  The licenses for most software are designed to take away your\nfreedom to share and change it."
+        assertEquals("  The licenses for most software are designed to take away your freedom to share and change it.", Acknowledgements.readable(gnu))
+    }
+
+    // Lines end only at "\n", "\r\n", or "\r", on both platforms, so a page
+    // break in a GNU license stays as it is.
+    @Test
+    fun keepsAFormFeedWithinItsLine() {
+        assertEquals("one\u000Ctwo", Acknowledgements.readable("one\u000Ctwo"))
+    }
+
+    @Test
+    fun joinsAParagraphInCapitals() {
+        val disclaimer = "THE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND,\nEXPRESS OR IMPLIED."
+        assertEquals("THE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED.", Acknowledgements.readable(disclaimer))
+    }
+
+    @Test
     fun keepsLinesSetApartByIndentHeadingsAndLists() {
         val kept = listOf(
             "                                 Apache License\n                           Version 2.0, January 2004",
@@ -77,6 +116,10 @@ class AcknowledgementsTest {
             "Permission is granted, subject to the following conditions:\n1) Neither the Font Software nor any\n2) Original or Modified Versions",
             "   (a) You must give\n   (b) You must cause",
             "Some text\n- an item\n* another",
+            "Mozilla Public License Version 2.0\n==================================",
+            "1. Definitions\n--------------",
+            "                  GNU LESSER GENERAL PUBLIC LICENSE\n                       Version 2.1, February 1999",
+            "1.1. \"Contributor\"\n    means each individual or legal entity",
         )
         for (text in kept) assertEquals(text, Acknowledgements.readable(text))
     }

@@ -16,7 +16,9 @@ data class Acknowledgement(val name: String, val version: String?, val license: 
  * plugin records for the variant, and the license files the builds of the
  * fonts, FFmpeg, and the Lucide icons copy in. A library's license text is
  * licenses/<SPDX id>.txt in the assets; the app's build fails on a license
- * the plugin allows with no text there (checkLicenseTexts).
+ * the plugin allows with no text there (checkLicenseTexts), and on a font,
+ * script, or native library in the APK that neither a Maven library nor a
+ * claim in checkAcknowledged (app/build.gradle.kts) accounts for.
  */
 object Acknowledgements {
     val ffmpeg = Acknowledgement("FFmpeg", null, "LGPL-2.1-or-later", listOf("licenses/ffmpeg/NOTICE", "licenses/ffmpeg/COPYING.LGPLv2.1"))
@@ -52,16 +54,21 @@ object Acknowledgements {
      * text with each paragraph's lines joined, since license files break
      * their lines for 80 columns and a phone wraps them again, leaving every
      * other line short. A line stays apart where its indent differs from the
-     * one before (a centered title, a hanging indent), after a heading in
-     * capitals, and where it starts a list item. Only spaces change.
+     * one before (a centered title, a term above its definition), unless the
+     * one before ran to the margin, as a paragraph's wrapped lines do
+     * whichever of them is indented, or it sits deeper under a list item;
+     * after a short heading in capitals; where it starts a list item; and
+     * beside a rule of "=" or "-" that underlines a heading. Only spaces
+     * change. The iOS app's Acknowledgements.readable does the same.
      */
     fun readable(text: String): String {
         val lines = text.lines()
         val out = StringBuilder()
         lines.forEachIndexed { index, line ->
             val previous = lines.getOrNull(index - 1)
-            val joins = previous != null && previous.isNotBlank() && line.isNotBlank() &&
-                indent(previous) == indent(line) && previous.any(Char::isLowerCase) && !listItem.containsMatchIn(line)
+            val joins = previous != null && previous.isNotBlank() && line.isNotBlank() && !rule(previous) && !rule(line) &&
+                (indent(previous) == indent(line) || ranToMargin(previous) || (indent(line) > indent(previous) && listItem.containsMatchIn(previous))) &&
+                !heading(previous) && !listItem.containsMatchIn(line)
             if (index > 0) out.append(if (joins) " " else "\n")
             out.append(if (joins) line.trim() else line.trimEnd())
         }
@@ -72,6 +79,15 @@ object Acknowledgements {
     private val listItem = Regex("""^\s*(\d+[.)]|\(?[a-z0-9]{1,3}\)|[-*•])\s""")
 
     private fun indent(line: String) = line.length - line.trimStart().length
+
+    // A line long enough that the file wrapped it, so the next one goes on
+    // with it.
+    private fun ranToMargin(line: String) = line.trimEnd().length >= 60
+
+    // Longer lines in capitals are a disclaimer's, wrapped like any other.
+    private fun heading(line: String) = line.none(Char::isLowerCase) && line.trim().length <= 30
+
+    private fun rule(line: String) = line.isNotBlank() && line.trim().all { it in "=-_*~" }
 
     private fun text(spdx: String) = "licenses/$spdx.txt"
 
