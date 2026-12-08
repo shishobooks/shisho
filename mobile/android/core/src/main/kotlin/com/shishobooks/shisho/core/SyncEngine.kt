@@ -88,7 +88,8 @@ class SyncEngine(
     /**
      * Pulls the feed, then stops laying the changes the server took in before
      * it began over the synced copy, which now holds them. It returns whether
-     * a Read-through delete got the id it waited for ([settlePendingDeletes]).
+     * a Read-through delete got the id it waited for, or went
+     * ([settlePendingDeletes]).
      */
     private suspend fun pullFeedAndConfirm(): Boolean {
         val began = nowSeconds()

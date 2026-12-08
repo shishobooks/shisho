@@ -307,12 +307,22 @@ internal fun historyEntries(db: Db, sql: String, vararg arguments: Any?): List<H
 
 // Reading Stats
 
-/** Keeps the server's Reading Stats for a range, year or all time with null, fetched at fetchedAt. */
+/**
+ * Keeps the server's Reading Stats for a range, year or all time with null,
+ * fetched at fetchedAt. A time zone the copies didn't say before is one the
+ * server may have dated a Read-through made here in, so a delete waiting for
+ * its id hides what it can be deleting by it too ([hideAwaited]).
+ */
 suspend fun CatalogStore.saveStats(stats: StatsResponse, year: Long?, fetchedAt: Double) = write { db ->
+    val zone = statsZone(db)
     db.execute(
         "INSERT OR REPLACE INTO stats_cache (range_key, body, fetched_at) VALUES (?, ?, ?)",
         year ?: 0L, ShishoJson.encodeToString(StatsResponse.serializer(), stats), fetchedAt,
     )
+    if (statsZone(db) != zone) {
+        val books = db.longs("SELECT book_id FROM pending_read_through_deletes WHERE read_through_id IS NULL")
+        if (books.isNotEmpty()) rebuildLayer(db, LayerScope(books = books.toMutableSet()))
+    }
 }
 
 /**
@@ -480,7 +490,7 @@ fun stats(db: Db, year: Long?, ownDeviceId: String): ReadingStats? {
         addYear(parts[0])
     }
     // Read-throughs deleted here that the copy still counts.
-    for (ended in deletedEnds(db, fetchedAt)) {
+    for (ended in deletedEnds(db, fetchedAt, cached.feedCursor)) {
         val parts = ended.endDay.split("-").mapNotNull { it.toLongOrNull() }
         if (parts.size != 3 || (year != null && year != parts[0])) continue
         if (ended.outcome == "finished") {
@@ -527,29 +537,34 @@ private fun rereadIdsAmong(db: Db, source: String, vararg arguments: Any?): Set<
 /**
  * A Read-through the synced copy had ended when it was deleted here, with its
  * days and outcome as the server has them, and no Book when the server
- * deleted it.
+ * deleted it, but the one it had before then, when the feed brought that.
  */
-data class DeletedEnd(val id: Long, val bookId: Long?, val endDay: String, val outcome: String)
+data class DeletedEnd(val id: Long, val bookId: Long?, val endDay: String, val outcome: String, val formerBookId: Long? = null)
 
 /**
  * The Read-throughs deleted here that a copy of Reading Stats or the Calendar
  * fetched at fetchedAt still counts as finished or not finished: deleted by
  * the server's id once the synced copy had ended them ([keepDeletedReadThrough]),
- * whose delete the server hadn't taken in before the copy was fetched. One
- * the feed brought ended only after the copy was fetched most likely ended
- * after it too, so the copy leaves it out. The rows go once every copy counts
- * the delete ([statsCaughtUp]).
+ * whose delete the server hadn't taken in before the copy was fetched. A copy
+ * saying the feed's cursor it reflects counts a finish the feed brought at or
+ * before it. Without the cursor, or the finish's place in the feed, one the
+ * feed brought only after the copy was fetched most likely ended after it
+ * too, so the copy leaves it out. The rows go once every copy counts the
+ * delete ([statsCaughtUp]).
  */
-internal fun deletedEnds(db: Db, fetchedAt: Double): List<DeletedEnd> = db.query(
+internal fun deletedEnds(db: Db, fetchedAt: Double, cursor: Long?): List<DeletedEnd> = db.query(
     """
-    SELECT read_through_id, book_id, end_day, outcome FROM pending_read_through_deletes
+    SELECT read_through_id, book_id, former_book_id, end_day, outcome FROM pending_read_through_deletes
     WHERE read_through_id IS NOT NULL AND end_day IS NOT NULL AND outcome IN ('finished', 'abandoned')
-        AND (accepted_at IS NULL OR accepted_at >= ?) AND (ended_seen_at IS NULL OR ended_seen_at <= ?)
+        AND (accepted_at IS NULL OR accepted_at >= ?)
+        AND CASE WHEN ? IS NOT NULL AND ended_seen_seq IS NOT NULL THEN ended_seen_seq <= ?
+            ELSE ended_seen_at IS NULL OR ended_seen_at <= ? END
     ORDER BY seq
     """,
-    fetchedAt,
-    fetchedAt,
-) { DeletedEnd(it.long("read_through_id"), it.longOrNull("book_id"), it.string("end_day"), it.string("outcome")) }
+    fetchedAt, cursor, cursor, fetchedAt,
+) {
+    DeletedEnd(it.long("read_through_id"), it.longOrNull("book_id"), it.string("end_day"), it.string("outcome"), it.longOrNull("former_book_id"))
+}
 
 /**
  * The rereads a copy fetched at fetchedAt counts ([rereadIds]): among the

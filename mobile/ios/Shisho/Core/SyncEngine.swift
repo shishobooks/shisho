@@ -90,8 +90,8 @@ final class SyncEngine: Sendable {
 
     /// Pulls the feed, then stops laying the changes the server took in
     /// before it began over the synced copy, which now holds them. It
-    /// returns whether a Read-through delete got the id it waited for
-    /// (CatalogStore.settlePendingDeletes).
+    /// returns whether a Read-through delete got the id it waited for, or
+    /// went (CatalogStore.settlePendingDeletes).
     @discardableResult
     private func pullFeedAndConfirm() async throws -> Bool {
         let began = Date()

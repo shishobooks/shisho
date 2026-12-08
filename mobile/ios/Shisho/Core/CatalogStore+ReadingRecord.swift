@@ -341,6 +341,53 @@ extension CatalogStore {
         }
     }
 
+    /// What naming a Read-through by the event that made it takes (ADR
+    /// 0033), with the places a change reset until the server says it reset
+    /// them too, and which finishes a copy of Reading Stats counts.
+    /// The capability of a server that keeps what each journal event made.
+    static let journalOutcomes = "journal_outcomes"
+
+    static func keepJournalOutcomes(_ db: Database) throws {
+        // Whether a batch sent the event to a server that didn't list
+        // journal_outcomes, which kept nothing of what it made. One sent
+        // before this update may have gone to such a server.
+        try db.alter(table: "journal") { t in
+            t.add(column: "sent_unnamed", .boolean).notNull().defaults(to: false)
+        }
+        try db.execute(sql: "UPDATE journal SET sent_unnamed = TRUE WHERE sent_at IS NOT NULL")
+        try db.alter(table: "journal_applied") { t in
+            t.add(column: "sent_unnamed", .boolean).notNull().defaults(to: true)
+        }
+        // made_event_id is the event that made a Read-through made here, and
+        // by_event says the delete names it by that event rather than
+        // waiting for its id (pendingJournal).
+        // ended_seen_seq is the feed's place for the finish, which a copy
+        // of Reading Stats counts when it's at or before the copy's cursor,
+        // and former_book_id the Book the Read-through had before the
+        // server deleted it, which a copy of the Calendar fetched then keys
+        // its finish by.
+        try db.alter(table: "pending_read_through_deletes") { t in
+            t.add(column: "made_event_id", .text)
+            t.add(column: "by_event", .boolean).notNull().defaults(to: false)
+            t.add(column: "ended_seen_seq", .integer)
+            t.add(column: "former_book_id", .integer)
+        }
+        try db.alter(table: "synced_read_throughs") { t in
+            t.add(column: "ended_seen_seq", .integer)
+            t.add(column: "former_book_id", .integer)
+        }
+        // The places a Start or Add to To Read reset here, by the journal
+        // event's seq, each row as JSON, until the server says whether it
+        // reset them too (resetPlaces).
+        try db.create(table: "reset_saves") { t in
+            t.column("seq", .integer).notNull()
+            t.column("place_table", .text).notNull()
+            t.column("file_id", .integer).notNull()
+            t.column("row", .text).notNull()
+            t.primaryKey(["seq", "place_table", "file_id"])
+        }
+    }
+
     /// A List's Books kept by Book rather than by place in the List, so a
     /// Book added, removed, or moved writes only its own row and those of
     /// the Books whose place changes, never every row after it. Books are
@@ -548,11 +595,15 @@ extension CatalogStore {
                 if let maker, made.contains(maker), !read {
                     let later = [Shishoapp.JournalEventType.readThroughStart, .readThroughFinish, .readThroughAbandon,
                                  .readThroughPause, .readThroughResume].map { "'\($0.rawValue)'" }.joined(separator: ",")
-                    try db.execute(sql: """
-                        DELETE FROM journal WHERE seq >= ? AND seq <= ? AND book_id = ? AND type IN (\(later)) AND held_for IS NULL
+                    let dropping = """
+                        FROM journal WHERE seq >= ? AND seq <= ? AND book_id = ? AND type IN (\(later)) AND held_for IS NULL
                             AND sent_at IS NULL
-                        """, arguments: [-id, ended, bookID])
-                    // Nothing goes to the server, whose places stay.
+                        """
+                    let dropped = try Int.fetchAll(db, sql: "SELECT seq \(dropping)", arguments: [-id, ended, bookID])
+                    try db.execute(sql: "DELETE \(dropping)", arguments: [-id, ended, bookID])
+                    // Nothing goes to the server, whose places stay, so the
+                    // ones a dropped Start took come back.
+                    try restorePlaces(seqs: dropped, in: db)
                     try rebuildLayer(db, scope: LayerScope(books: [bookID]))
                     return recorded
                 }
@@ -627,7 +678,10 @@ extension CatalogStore {
             try keepDeletedReadThrough(deleting, seq: seq, at: date, in: db)
         }
         if let resetting {
-            recorded.resetFiles = try resetPlaces(book: resetting, at: date, in: db)
+            // The server says whether a Start or an Add to To Read reset
+            // them; a delete of the one underway always does.
+            let saving = type == .readThroughStart || type == .toReadAdd
+            recorded.resetFiles = try resetPlaces(book: resetting, at: date, saveFor: saving ? seq : nil, in: db)
         }
         if case .createList = change {
             recorded.made = ReadingLayer.localID(seq)
@@ -651,7 +705,12 @@ extension CatalogStore {
     /// reading again since. Moves not sent yet stay in the journal, as Clear
     /// position leaves them: the server takes them in before the change,
     /// which resets them too. It returns the Files whose place went.
-    static func resetPlaces(book: Int, at date: Date, in db: Database) throws -> Set<Int> {
+    ///
+    /// The server can apply a Start or an Add to To Read without resetting
+    /// anything, as for a Book another device started first, so what one
+    /// takes is kept under its seq, saveFor, until the server says
+    /// (restorePlaces).
+    static func resetPlaces(book: Int, at date: Date, saveFor seq: Int? = nil, in db: Database) throws -> Set<Int> {
         let files = "SELECT id FROM book_files WHERE book_id = \(book) AND file_role = 'main'"
         let at = date.timeIntervalSince1970
         let local = try Int.fetchAll(db, sql: "SELECT file_id FROM local_positions WHERE file_id IN (\(files)) AND updated_at <= ?",
@@ -660,6 +719,11 @@ extension CatalogStore {
                                       arguments: [at])
         let reset = Set(local).union(synced)
         guard !reset.isEmpty else { return [] }
+        if let seq {
+            try savePlaces(seq: seq, table: "local_positions", files: Set(local), in: db)
+            try savePlaces(seq: seq, table: "reading_positions", files: Set(synced), in: db)
+            try savePlaces(seq: seq, table: "reader_places", files: reset, in: db)
+        }
         try db.execute(sql: "DELETE FROM local_positions WHERE file_id IN (\(idList(Set(local))))")
         try db.execute(sql: "DELETE FROM reading_positions WHERE file_id IN (\(idList(Set(synced))))")
         // What the reader showed of a place that went.
@@ -667,6 +731,43 @@ extension CatalogStore {
             DELETE FROM reader_places WHERE file_id IN (\(idList(reset))) AND file_id NOT IN (SELECT file_id FROM local_positions)
             """)
         return reset
+    }
+
+    /// Keeps the rows of table for files, as resetPlaces takes them for the
+    /// journal's event seq.
+    private static func savePlaces(seq: Int, table: String, files: Set<Int>, in db: Database) throws {
+        guard !files.isEmpty else { return }
+        // A double goes as text with every digit: JSON keeps only 15.
+        let fields = try db.columns(in: table).map { column in
+            let real = ["REAL", "DOUB", "FLOA"].contains { column.type.uppercased().contains($0) }
+            return "'\(column.name)', " + (real ? "CASE WHEN \(column.name) IS NULL THEN NULL ELSE printf('%!.17g', \(column.name)) END" : column.name)
+        }.joined(separator: ", ")
+        try db.execute(sql: """
+            INSERT OR IGNORE INTO reset_saves (seq, place_table, file_id, row)
+            SELECT ?, ?, file_id, json_object(\(fields)) FROM \(table) WHERE file_id IN (\(idList(files)))
+            """, arguments: [seq, table])
+    }
+
+    /// Puts back the places the events seqs reset here, the server having
+    /// reset none of them, or never getting them. A File with a place since,
+    /// as by reading again, keeps that one. It returns the Books whose
+    /// places came back.
+    @discardableResult
+    static func restorePlaces(seqs: [Int], in db: Database) throws -> Set<Int> {
+        guard !seqs.isEmpty else { return [] }
+        let these = "seq IN (\(idList(Set(seqs))))"
+        let files = try Int.fetchAll(db, sql: "SELECT DISTINCT file_id FROM reset_saves WHERE \(these)")
+        guard !files.isEmpty else { return [] }
+        for table in ["local_positions", "reading_positions", "reader_places"] {
+            let names = try db.columns(in: table).map(\.name)
+            try db.execute(sql: """
+                INSERT OR IGNORE INTO \(table) (\(names.joined(separator: ", ")))
+                SELECT \(names.map { "json_extract(row, '$.\($0)')" }.joined(separator: ", ")) FROM reset_saves
+                WHERE \(these) AND place_table = ? ORDER BY seq
+                """, arguments: [table])
+        }
+        try db.execute(sql: "DELETE FROM reset_saves WHERE \(these)")
+        return Set(try Int.fetchAll(db, sql: "SELECT DISTINCT book_id FROM book_files WHERE id IN (\(idList(Set(files))))"))
     }
 
     /// How the journal names List id: by the server's id, or by the local
@@ -1098,9 +1199,10 @@ extension CatalogStore {
         let now = Date().timeIntervalSince1970
         if layerTypes.contains(row.type) {
             try db.execute(sql: """
-                INSERT OR REPLACE INTO journal_applied (seq, event_id, type, at, payload, file_id, book_id, accepted_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                """, arguments: [row.seq, row.eventID, row.type, row.at.timeIntervalSince1970, row.payload, row.fileID, row.bookID, now])
+                INSERT OR REPLACE INTO journal_applied (seq, event_id, type, at, payload, file_id, book_id, accepted_at, sent_unnamed)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, arguments: [row.seq, row.eventID, row.type, row.at.timeIntervalSince1970, row.payload, row.fileID, row.bookID, now,
+                                 row.sentUnnamed])
         }
         if row.type == Shishoapp.JournalEventType.readingSession.rawValue {
             try db.execute(sql: "INSERT OR REPLACE INTO unstated_sessions (event_id, payload, accepted_at, seq) VALUES (?, ?, ?, ?)",
@@ -1162,8 +1264,8 @@ extension CatalogStore {
     /// The feed caught up after since: what the server took in before then
     /// is in the synced copy now, so what those changes touched is rebuilt,
     /// with any Read-through delete that got the id it waited for, or went.
-    /// It returns whether one got its id, so it and the changes behind it
-    /// can go.
+    /// It returns whether one got its id or went, so it, or the changes
+    /// behind it, can go.
     @discardableResult
     func feedCaughtUp(since: Date) throws -> Bool {
         try pool.write { db in
@@ -1213,8 +1315,9 @@ extension CatalogStore {
     static func keepDeletedReadThrough(_ id: Int, seq: Int, at date: Date, in db: Database) throws {
         try db.execute(sql: """
             INSERT INTO pending_read_through_deletes (seq, event_id, book_id, begin_day, end_day, known_ids, taken_in, deleted_at,
-                read_through_id, outcome, ended_seen_at)
-            SELECT j.seq, j.event_id, rt.book_id, rt.begin_day, rt.end_day, '[]', FALSE, ?, rt.id, rt.outcome, rt.ended_seen_at
+                read_through_id, outcome, ended_seen_at, ended_seen_seq, former_book_id)
+            SELECT j.seq, j.event_id, rt.book_id, rt.begin_day, rt.end_day, '[]', FALSE, ?, rt.id, rt.outcome, rt.ended_seen_at,
+                rt.ended_seen_seq, rt.former_book_id
             FROM journal j JOIN synced_read_throughs rt ON rt.id = ? WHERE j.seq = ?
             """, arguments: [date.timeIntervalSince1970, id, seq])
     }
@@ -1288,8 +1391,8 @@ extension CatalogStore {
         let waiting = try Row.fetchAll(db, sql: """
             SELECT * FROM (
                 SELECT book_id, begin_day, end_day, began_at, ended_at, known_ids,
-                    taken_in OR EXISTS (SELECT 1 FROM journal j WHERE j.book_id = p.book_id AND j.seq < p.seq AND j.seq >= p.made_seq
-                        AND j.type IN (\(names)) AND j.sent_at IS NOT NULL) AS taken_in
+                    taken_in OR by_event OR EXISTS (SELECT 1 FROM journal j WHERE j.book_id = p.book_id AND j.seq < p.seq
+                        AND j.seq >= p.made_seq AND j.type IN (\(names)) AND j.sent_at IS NOT NULL) AS taken_in
                 FROM pending_read_through_deletes p WHERE read_through_id IS NULL)
             WHERE taken_in
             """).map(waitingDelete)
@@ -1332,13 +1435,22 @@ extension CatalogStore {
         try db.execute(sql: "UPDATE journal SET coalesce_key = NULL WHERE book_id = ? AND coalesce_key IS NOT NULL", arguments: [book])
         let payload = try JSONEncoder().encode(Shishoapp.JournalReadThroughDeletePayload(readThroughId: id, day: day))
         let seq = try append(db, type: .readThroughDelete, at: date, payload: payload, fileID: nil, coalesceKey: nil, bookID: book)
+        // The event that made it, which a server keeping what each event
+        // made deletes it by (pendingJournal).
+        // Named by it from the start when a server that keeps what events
+        // made has it, so the feed can't match it to another device's
+        // Read-through first.
+        let maker = try Row.fetchOne(db, sql: """
+            SELECT event_id, sent_at IS NOT NULL AND NOT sent_unnamed AS named FROM journal WHERE seq = ?
+            UNION SELECT event_id, NOT sent_unnamed FROM journal_applied WHERE seq = ?
+            """, arguments: [made, made])
         try db.execute(sql: """
             INSERT INTO pending_read_through_deletes (seq, event_id, book_id, begin_day, end_day, began_at, ended_at, made_seq,
-                known_ids, taken_in, deleted_at)
-            SELECT seq, event_id, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM journal WHERE seq = ?
+                known_ids, taken_in, deleted_at, made_event_id, by_event)
+            SELECT seq, event_id, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM journal WHERE seq = ?
             """, arguments: [book, row["begin_day"] as String?, row["end_day"] as String?, row["began_at"] as Double?,
                              row["ended_at"] as Double?, made, String(decoding: try JSONEncoder().encode(known), as: UTF8.self), takenIn,
-                             date.timeIntervalSince1970, seq])
+                             date.timeIntervalSince1970, maker?["event_id"] as String?, (maker?["named"] as Bool?) ?? false, seq])
     }
 
     /// The seq of the event that made the Read-through id of book, laid
@@ -1368,14 +1480,30 @@ extension CatalogStore {
     /// brought, as in a Book marked Reference elsewhere first, goes, as does
     /// one that can't tell which it is (PendingDelete.Waiting.match), leaving what
     /// the feed brought for the user. What each changes goes in scope, for
-    /// the layer to be rebuilt. It returns whether any got its id.
+    /// the layer to be rebuilt. It returns whether any got its id or went,
+    /// so what waited behind it can be sent.
     static func settlePendingDeletes(_ db: Database, scope: inout LayerScope) throws -> Bool {
         let names = readThroughTypes.map { "'\($0.rawValue)'" }.joined(separator: ",")
         let bookOf = "COALESCE(book_id, (SELECT f.book_id FROM book_files f WHERE f.id = file_id))"
         var named = false
+        // One naming the event that made its Read-through needs no id: once
+        // the feed has caught up after the server took it in, the synced
+        // copy holds what it did.
+        let done = try Int.fetchAll(db, sql: """
+            SELECT book_id FROM pending_read_through_deletes p WHERE by_event AND read_through_id IS NULL
+                AND NOT EXISTS (SELECT 1 FROM journal j WHERE j.event_id = p.event_id)
+                AND NOT EXISTS (SELECT 1 FROM journal_applied a WHERE a.event_id = p.event_id)
+            """)
+        if !done.isEmpty {
+            scope.books.formUnion(done)
+            try db.execute(sql: """
+                DELETE FROM pending_read_through_deletes WHERE by_event AND read_through_id IS NULL
+                    AND event_id NOT IN (SELECT event_id FROM journal) AND event_id NOT IN (SELECT event_id FROM journal_applied)
+                """)
+        }
         for row in try Row.fetchAll(db, sql: """
             SELECT seq, book_id, begin_day, end_day, began_at, ended_at, known_ids, taken_in FROM pending_read_through_deletes
-            WHERE read_through_id IS NULL ORDER BY seq
+            WHERE read_through_id IS NULL AND NOT by_event ORDER BY seq
             """) {
             let seq: Int = row["seq"]
             let book: Int = row["book_id"]
@@ -1401,6 +1529,7 @@ extension CatalogStore {
             } else {
                 try db.execute(sql: "DELETE FROM journal WHERE seq = ?", arguments: [seq])
                 try db.execute(sql: "DELETE FROM pending_read_through_deletes WHERE seq = ?", arguments: [seq])
+                named = true
             }
         }
         return named

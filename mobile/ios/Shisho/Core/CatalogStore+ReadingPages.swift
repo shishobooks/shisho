@@ -271,11 +271,21 @@ extension CatalogStore {
     /// Keeps the server's Reading Stats for a range, fetched at fetchedAt.
     /// Sessions the server took in before the fetch began are counted in it
     /// now, so they stop being laid over it.
+    ///
+    /// A time zone the copies didn't say before is one the server may have
+    /// dated a Read-through made here in, so a delete waiting for its id
+    /// hides what it can be deleting by it too (hideAwaited).
     func saveStats(_ stats: Shishoapp.StatsResponse, year: Int?, fetchedAt: Date) throws {
         let body = try JSONEncoder().encode(stats)
         try pool.write { db in
+            let zone = try CatalogStore.statsZone(db)
             try db.execute(sql: "INSERT OR REPLACE INTO stats_cache (range_key, body, fetched_at) VALUES (?, ?, ?)",
                            arguments: [year ?? 0, body, fetchedAt.timeIntervalSince1970])
+            guard try CatalogStore.statsZone(db) != zone else { return }
+            let books = try Int.fetchAll(db, sql: "SELECT book_id FROM pending_read_through_deletes WHERE read_through_id IS NULL")
+            if !books.isEmpty {
+                try CatalogStore.rebuildLayer(db, scope: LayerScope(books: Set(books)))
+            }
         }
     }
 
@@ -409,7 +419,7 @@ extension CatalogStore {
             }
         }
         // Read-throughs deleted here that the copy still counts.
-        for ended in try deletedEnds(db, fetchedAt: fetchedAt) {
+        for ended in try deletedEnds(db, fetchedAt: fetchedAt, cursor: cached.feedCursor) {
             let parts = ended.endDay.split(separator: "-").compactMap { Int($0) }
             guard parts.count == 3, year == nil || year == parts[0] else { continue }
             if ended.outcome == "finished" {
@@ -429,10 +439,12 @@ extension CatalogStore {
 
     /// A Read-through the synced copy had ended when it was deleted here,
     /// with its days and outcome as the server has them, and no Book when
-    /// the server deleted it.
+    /// the server deleted it, but the one it had before then, when the feed
+    /// brought that.
     struct DeletedEnd: Equatable, Sendable {
         let id: Int
         let bookID: Int?
+        var formerBookID: Int?
         let endDay: String
         let outcome: String
     }
@@ -441,18 +453,23 @@ extension CatalogStore {
     /// Calendar fetched at fetchedAt still counts as finished or not
     /// finished: deleted by the server's id once the synced copy had ended
     /// them (keepDeletedReadThrough), whose delete the server hadn't taken in
-    /// before the copy was fetched. One the feed brought ended only after
-    /// the copy was fetched most likely ended after it too, so the copy
-    /// leaves it out. The rows go once every copy counts the delete
-    /// (statsCaughtUp).
-    static func deletedEnds(_ db: Database, fetchedAt: Double) throws -> [DeletedEnd] {
+    /// before the copy was fetched. A copy saying the feed's cursor it
+    /// reflects counts a finish the feed brought at or before it. Without
+    /// the cursor, or the finish's place in the feed, one the feed brought
+    /// only after the copy was fetched most likely ended after it too, so
+    /// the copy leaves it out. The rows go once every copy counts the
+    /// delete (statsCaughtUp).
+    static func deletedEnds(_ db: Database, fetchedAt: Double, cursor: Int?) throws -> [DeletedEnd] {
         try Row.fetchAll(db, sql: """
-            SELECT read_through_id, book_id, end_day, outcome FROM pending_read_through_deletes
+            SELECT read_through_id, book_id, former_book_id, end_day, outcome FROM pending_read_through_deletes
             WHERE read_through_id IS NOT NULL AND end_day IS NOT NULL AND outcome IN ('finished', 'abandoned')
-                AND (accepted_at IS NULL OR accepted_at >= ?) AND (ended_seen_at IS NULL OR ended_seen_at <= ?)
+                AND (accepted_at IS NULL OR accepted_at >= ?)
+                AND CASE WHEN ? IS NOT NULL AND ended_seen_seq IS NOT NULL THEN ended_seen_seq <= ?
+                    ELSE ended_seen_at IS NULL OR ended_seen_at <= ? END
             ORDER BY seq
-            """, arguments: [fetchedAt, fetchedAt]).map {
-            DeletedEnd(id: $0["read_through_id"], bookID: $0["book_id"], endDay: $0["end_day"], outcome: $0["outcome"])
+            """, arguments: [fetchedAt, cursor, cursor, fetchedAt]).map {
+            DeletedEnd(id: $0["read_through_id"], bookID: $0["book_id"], formerBookID: $0["former_book_id"], endDay: $0["end_day"],
+                       outcome: $0["outcome"])
         }
     }
 

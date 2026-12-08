@@ -313,23 +313,27 @@ extension CatalogStore {
         }
     }
 
-    /// The finishes a calendar copy fetched at fetchedAt shows that were
-    /// deleted here (deletedEnds), each on the day the server ended it,
-    /// unless the Book still has a finish on that day. One whose Book was
-    /// deleted goes by the Read-through's own key, as the server lists it.
-    static func deletedFinishes(_ db: Database, fetchedAt: Date?) throws -> [UnsyncedFinish] {
+    /// The finishes a calendar copy fetched at fetchedAt, at the feed's
+    /// cursor, shows that were deleted here (deletedEnds), each on the day
+    /// the server ended it, unless the Book still has a finish on that day.
+    /// One whose Book was deleted goes by the Read-through's own key, as the
+    /// server lists it, and by its Book's too, as a copy fetched before the
+    /// Book was deleted lists it.
+    static func deletedFinishes(_ db: Database, fetchedAt: Date?, cursor: Int?) throws -> [UnsyncedFinish] {
         guard let fetchedAt else { return [] }
-        return try deletedEnds(db, fetchedAt: fetchedAt.timeIntervalSince1970).filter { ended in
+        return try deletedEnds(db, fetchedAt: fetchedAt.timeIntervalSince1970, cursor: cursor).filter { ended in
             guard ended.outcome == "finished" else { return false }
             guard let book = ended.bookID else { return true }
             return try !(Bool.fetchOne(db, sql: """
                 SELECT EXISTS (SELECT 1 FROM read_throughs WHERE book_id = ? AND outcome = 'finished' AND end_day = ?)
                 """, arguments: [book, ended.endDay]) ?? false)
-        }.map { ended in
+        }.flatMap { ended in
             guard let book = ended.bookID else {
-                return UnsyncedFinish(book: Shishoapp.StatsBookRef(key: "read-through-\(ended.id)", removed: true), day: ended.endDay)
+                let own = UnsyncedFinish(book: Shishoapp.StatsBookRef(key: "read-through-\(ended.id)", removed: true), day: ended.endDay)
+                guard let former = ended.formerBookID else { return [own] }
+                return [own, UnsyncedFinish(book: Shishoapp.StatsBookRef(key: "book-\(former)", removed: true), day: ended.endDay)]
             }
-            return UnsyncedFinish(book: Shishoapp.StatsBookRef(key: "book-\(book)", bookId: book), day: ended.endDay)
+            return [UnsyncedFinish(book: Shishoapp.StatsBookRef(key: "book-\(book)", bookId: book), day: ended.endDay)]
         }
     }
 
@@ -351,7 +355,8 @@ extension CatalogStore {
         guard let shown = CalendarLayering.month(copy?.value, year: year, month: month,
                                                  sessions: try unsyncedCalendarSessions(db, fetchedAt: copy?.fetchedAt),
                                                  finishes: try unsyncedFinishes(db),
-                                                 deleted: try deletedFinishes(db, fetchedAt: copy?.fetchedAt),
+                                                 deleted: try deletedFinishes(db, fetchedAt: copy?.fetchedAt,
+                                                                              cursor: copy?.value.feedCursor),
                                                  zone: try copy?.zone ?? calendarZone(db))
         else { return nil }
         return CalendarShown(value: shown, deviceOnly: copy == nil)
@@ -366,7 +371,7 @@ extension CatalogStore {
         let shown = CalendarLayering.day(copy?.value, day: day,
                                          sessions: try unsyncedCalendarSessions(db, fetchedAt: copy?.fetchedAt),
                                          finishes: try unsyncedFinishes(db),
-                                         deleted: try deletedFinishes(db, fetchedAt: copy?.fetchedAt),
+                                         deleted: try deletedFinishes(db, fetchedAt: copy?.fetchedAt, cursor: copy?.value.feedCursor),
                                          zone: try copy?.zone ?? calendarZone(db), deviceID: ownDeviceID,
                                          deviceName: try ownDeviceName(db, deviceID: ownDeviceID) ?? deviceName)
         return CalendarShown(value: shown, deviceOnly: copy == nil)

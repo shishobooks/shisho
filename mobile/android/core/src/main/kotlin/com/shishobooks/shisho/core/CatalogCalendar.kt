@@ -304,26 +304,25 @@ internal fun unsyncedFinishes(db: Db): List<UnsyncedFinish> = db.query(
 }
 
 /**
- * The finishes a calendar copy fetched at fetchedAt shows that were deleted
- * here ([deletedEnds]), each on the day the server ended it, unless the Book
- * still has a finish on that day. One whose Book was deleted goes by the
- * Read-through's own key, as the server lists it.
+ * The finishes a calendar copy fetched at fetchedAt, at the feed's cursor,
+ * shows that were deleted here ([deletedEnds]), each on the day the server
+ * ended it, unless the Book still has a finish on that day. One whose Book was
+ * deleted goes by the Read-through's own key, as the server lists it, and by
+ * its Book's too, as a copy fetched before the Book was deleted lists it.
  */
-internal fun deletedFinishes(db: Db, fetchedAt: Double?): List<UnsyncedFinish> {
+internal fun deletedFinishes(db: Db, fetchedAt: Double?, cursor: Long?): List<UnsyncedFinish> {
     if (fetchedAt == null) return emptyList()
-    return deletedEnds(db, fetchedAt).filter { ended ->
+    return deletedEnds(db, fetchedAt, cursor).filter { ended ->
         val book = ended.bookId ?: return@filter ended.outcome == "finished"
         ended.outcome == "finished" && db.first(
             "SELECT EXISTS (SELECT 1 FROM read_throughs WHERE book_id = ? AND outcome = 'finished' AND end_day = ?)", book, ended.endDay,
         ) { it.long(0) != 0L } != true
-    }.map { ended ->
-        val book = ended.bookId
-        val ref = if (book == null) {
-            StatsBookRef(key = "read-through-${ended.id}", removed = true)
-        } else {
-            StatsBookRef(key = "book-$book", bookId = book)
-        }
-        UnsyncedFinish(ref, ended.endDay)
+    }.flatMap { ended ->
+        val book = ended.bookId ?: return@flatMap listOfNotNull(
+            UnsyncedFinish(StatsBookRef(key = "read-through-${ended.id}", removed = true), ended.endDay),
+            ended.formerBookId?.let { UnsyncedFinish(StatsBookRef(key = "book-$it", removed = true), ended.endDay) },
+        )
+        listOf(UnsyncedFinish(StatsBookRef(key = "book-$book", bookId = book), ended.endDay))
     }
 }
 
@@ -346,7 +345,7 @@ fun calendarMonth(db: Db, year: Int, month: Int): CalendarShown<StatsCalendarRes
     val copy = calendarCopy(db, CalendarCacheKey.Month(year, month), StatsCalendarResponse.serializer())
     val shown = CalendarLayering.month(
         copy?.value, year, month, unsyncedCalendarSessions(db, copy?.fetchedAt), unsyncedFinishes(db), copy?.zone ?: calendarZone(db),
-        deletedFinishes(db, copy?.fetchedAt),
+        deletedFinishes(db, copy?.fetchedAt, copy?.value?.feedCursor),
     ) ?: return null
     return CalendarShown(shown, deviceOnly = copy == null)
 }
@@ -360,7 +359,7 @@ fun calendarDay(db: Db, day: String, ownDeviceId: String, deviceName: String?): 
     val copy = calendarCopy(db, CalendarCacheKey.Day(day), StatsDayResponse.serializer())
     val shown = CalendarLayering.day(
         copy?.value, day, unsyncedCalendarSessions(db, copy?.fetchedAt), unsyncedFinishes(db), copy?.zone ?: calendarZone(db), ownDeviceId,
-        ownDeviceName(db, ownDeviceId) ?: deviceName, deletedFinishes(db, copy?.fetchedAt),
+        ownDeviceName(db, ownDeviceId) ?: deviceName, deletedFinishes(db, copy?.fetchedAt, copy?.value?.feedCursor),
     )
     return CalendarShown(shown, deviceOnly = copy == null)
 }

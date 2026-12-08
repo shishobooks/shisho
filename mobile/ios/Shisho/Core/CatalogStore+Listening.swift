@@ -73,6 +73,13 @@ struct JournalRow: Equatable, Sendable {
     /// An earlier batch sent it, so the server may have it whatever
     /// becomes of this one.
     var sentBefore = false
+    /// A batch sent it to a server that didn't keep what it made, so no
+    /// delete can name it (ADR 0033).
+    var sentUnnamed = false
+    /// What's sent for it instead of payload, which the journal keeps as
+    /// the change is laid over the record: a Read-through delete named by
+    /// the event that made the Read-through (ADR 0033).
+    var wirePayload: Data?
 }
 
 extension CatalogStore {
@@ -395,7 +402,9 @@ extension CatalogStore {
 
     /// Saves a place locally and queues its event, in the caller's
     /// transaction. coalesceKey names moves that replace each other until
-    /// sent; nil is always sent.
+    /// sent; nil is always sent. One sent stays until answered, as it may
+    /// be what started a Read-through on the server, which a delete names
+    /// by its event (deleteOnceKnown).
     static func writePosition(_ db: Database, fileID: Int, seconds: Double, cfi: String?, page: Int? = nil, percentage: Double,
                               at: Date, payload: Data, coalesceKey key: String?) throws {
         let pending = try hasPendingMoves(db, fileID: fileID)
@@ -408,7 +417,7 @@ extension CatalogStore {
                 base_occurred_at = CASE WHEN ? THEN local_positions.base_occurred_at ELSE excluded.base_occurred_at END
             """, arguments: [fileID, seconds, cfi, page, percentage, at.timeIntervalSince1970, serverAt, pending])
         if let key {
-            try db.execute(sql: "DELETE FROM journal WHERE coalesce_key = ? AND held_for IS NULL", arguments: [key])
+            try db.execute(sql: "DELETE FROM journal WHERE coalesce_key = ? AND held_for IS NULL AND sent_at IS NULL", arguments: [key])
         }
         try append(db, type: .readingPosition, at: at, payload: payload, fileID: fileID, coalesceKey: key)
     }
@@ -488,25 +497,53 @@ extension CatalogStore {
 
     /// The oldest events to send, leaving out those a server didn't
     /// understand while it listed capabilities, until the list changes, and
-    /// a Book's from a Read-through delete still waiting for its id on
-    /// (deleteOnceKnown). Each is marked sent: from now on the server may
-    /// have it, even when its answer never comes.
+    /// everything from a Read-through delete still waiting for its id on
+    /// (deleteOnceKnown), so the server takes them in the order they were
+    /// made. Each is marked sent: from now on the server may have it, even
+    /// when its answer never comes.
+    ///
+    /// A server that keeps what each event made (ADR 0033) lets a delete
+    /// name the event that made its Read-through instead of waiting for the
+    /// id (by_event): one such a server took in, as deleteOnceKnown marks,
+    /// or one still to be sent, which goes first. A delete the server hasn't
+    /// taken in goes back to waiting for the id when the server no longer
+    /// lists the capability, as after going back to an older version.
     func pendingJournal(capabilities: String, limit: Int) throws -> [JournalRow] {
-        try pool.write { db in
+        let listed = capabilities.split(separator: ",").contains { $0 == CatalogStore.journalOutcomes }
+        return try pool.write { db in
+            let untaken = "seq IN (SELECT seq FROM journal WHERE sent_at IS NULL OR held_for IS NOT NULL)"
+            if listed {
+                try db.execute(sql: """
+                    UPDATE pending_read_through_deletes SET by_event = TRUE
+                    WHERE read_through_id IS NULL AND NOT by_event AND \(untaken) AND (
+                        EXISTS (SELECT 1 FROM journal j WHERE j.event_id = made_event_id AND NOT j.sent_unnamed AND j.held_for IS NULL)
+                        OR EXISTS (SELECT 1 FROM journal_applied a WHERE a.event_id = made_event_id AND NOT a.sent_unnamed))
+                    """)
+            } else {
+                try db.execute(sql: "UPDATE pending_read_through_deletes SET by_event = FALSE WHERE by_event AND read_through_id IS NULL AND \(untaken)")
+            }
             let rows = try Row.fetchAll(db, sql: """
-                SELECT seq, event_id, type, at, payload, file_id, book_id, sent_at IS NOT NULL AS sent_before FROM journal j
+                SELECT seq, event_id, type, at, payload, file_id, book_id, sent_at IS NOT NULL AS sent_before, sent_unnamed,
+                    (SELECT p.made_event_id FROM pending_read_through_deletes p WHERE p.seq = j.seq AND p.by_event) AS made_by
+                FROM journal j
                 WHERE (held_for IS NULL OR held_for != ?)
                     AND NOT EXISTS (SELECT 1 FROM pending_read_through_deletes p
-                        WHERE p.read_through_id IS NULL AND p.book_id = j.book_id AND p.seq <= j.seq)
+                        WHERE p.read_through_id IS NULL AND NOT p.by_event AND p.seq <= j.seq)
                 ORDER BY seq LIMIT ?
-                """, arguments: [capabilities, limit]).map {
-                JournalRow(seq: $0["seq"], eventID: $0["event_id"], type: $0["type"],
-                           at: Date(timeIntervalSince1970: $0["at"]), payload: $0["payload"], fileID: $0["file_id"],
-                           bookID: $0["book_id"], sentBefore: $0["sent_before"])
+                """, arguments: [capabilities, limit]).map { row in
+                var sent = JournalRow(seq: row["seq"], eventID: row["event_id"], type: row["type"],
+                                      at: Date(timeIntervalSince1970: row["at"]), payload: row["payload"], fileID: row["file_id"],
+                                      bookID: row["book_id"], sentBefore: row["sent_before"], sentUnnamed: row["sent_unnamed"] || !listed)
+                if let madeBy = row["made_by"] as String? {
+                    let day = (try? makeShishoDecoder().decode(Shishoapp.JournalReadThroughDeletePayload.self, from: sent.payload))?.day ?? ""
+                    sent.wirePayload = try JSONEncoder().encode(Shishoapp.JournalReadThroughDeletePayload(madeBy: madeBy, day: day))
+                }
+                return sent
             }
             if !rows.isEmpty {
-                try db.execute(sql: "UPDATE journal SET sent_at = ? WHERE seq IN (\(rows.map { String($0.seq) }.joined(separator: ",")))",
-                               arguments: [Date().timeIntervalSince1970])
+                try db.execute(sql: """
+                    UPDATE journal SET sent_at = ?, sent_unnamed = sent_unnamed OR ? WHERE seq IN (\(rows.map { String($0.seq) }.joined(separator: ",")))
+                    """, arguments: [Date().timeIntervalSince1970, !listed])
             }
             return rows
         }
@@ -519,13 +556,15 @@ extension CatalogStore {
         let fresh = rows.filter { !$0.sentBefore }.map { String($0.seq) }
         guard !fresh.isEmpty else { return }
         try pool.write { db in
-            try db.execute(sql: "UPDATE journal SET sent_at = NULL WHERE seq IN (\(fresh.joined(separator: ",")))")
+            try db.execute(sql: "UPDATE journal SET sent_at = NULL, sent_unnamed = FALSE WHERE seq IN (\(fresh.joined(separator: ",")))")
         }
     }
 
     /// Applies the server's answer to a batch: taken-in and duplicate events
     /// are done, not-understood ones wait for the capability list to change,
-    /// and refused ones are dropped with a note for the user.
+    /// and refused ones are dropped with a note for the user. The places a
+    /// Start or an Add to To Read took here come back when the server says
+    /// it reset none (ADR 0033), or refused it.
     func applyJournalResults(_ results: [Shishoapp.JournalResult], sent: [JournalRow], capabilities: String) throws {
         let rows = Dictionary(sent.map { ($0.eventID, $0) }, uniquingKeysWith: { first, _ in first })
         let types = rows.mapValues(\.type)
@@ -539,6 +578,11 @@ extension CatalogStore {
                 guard let row = rows[result.id] else { continue }
                 switch result.result {
                 case .accepted, .duplicate:
+                    if result.resetPositions == false {
+                        scope.books.formUnion(try CatalogStore.restorePlaces(seqs: [row.seq], in: db))
+                    } else {
+                        try db.execute(sql: "DELETE FROM reset_saves WHERE seq = ?", arguments: [row.seq])
+                    }
                     try CatalogStore.keepAccepted(row, duplicate: result.result == .duplicate, in: db)
                     try CatalogStore.finishBookmarkChange(eventID: result.id, duplicate: result.result == .duplicate, in: db)
                     // Kept until the feed brings the Book's flow as the
@@ -549,6 +593,7 @@ extension CatalogStore {
                         scope.books.insert(book)
                     }
                 case .refused:
+                    scope.books.formUnion(try CatalogStore.restorePlaces(seqs: [row.seq], in: db))
                     try CatalogStore.undoRefusedBookmarkChange(eventID: result.id, in: db)
                     try db.execute(sql: "DELETE FROM chosen_page_flows WHERE event_id = ?", arguments: [result.id])
                     try db.execute(sql: "DELETE FROM pending_read_through_deletes WHERE event_id = ?", arguments: [result.id])

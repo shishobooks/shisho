@@ -187,6 +187,9 @@ final class CatalogStore: Sendable {
             }
             try db.execute(sql: "INSERT INTO layer_outdated (id) VALUES (1)")
         }
+        migrator.registerMigration("v5") { db in
+            try CatalogStore.keepJournalOutcomes(db)
+        }
         return migrator
     }
 
@@ -390,6 +393,9 @@ final class CatalogStore: Sendable {
                 )
             }
         case .readingPosition:
+            // The server's place is known now, so what a Start or Add to To
+            // Read reset here no longer comes back (restorePlaces).
+            try db.execute(sql: "DELETE FROM reset_saves WHERE file_id = ?", arguments: [entry.id])
             if entry.deleted {
                 try db.execute(sql: "DELETE FROM reading_positions WHERE file_id = ?", arguments: [entry.id])
                 // The server's place was reset, as by reading again
@@ -422,21 +428,30 @@ final class CatalogStore: Sendable {
                 try db.execute(
                     sql: """
                     INSERT INTO synced_read_throughs (id, book_id, begin_day, end_day, outcome, paused, last_read_at, book_title,
-                        book_authors, generation, ended_seen_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? IN ('finished', 'abandoned') THEN ? END)
+                        book_authors, generation, ended_seen_at, ended_seen_seq)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? IN ('finished', 'abandoned') THEN ? END,
+                        CASE WHEN ? IN ('finished', 'abandoned') THEN ? END)
                     ON CONFLICT (id) DO UPDATE SET book_id = excluded.book_id, begin_day = excluded.begin_day,
                         end_day = excluded.end_day, outcome = excluded.outcome, paused = excluded.paused,
                         last_read_at = excluded.last_read_at, book_title = excluded.book_title,
                         book_authors = excluded.book_authors, generation = excluded.generation,
                         ended_seen_at = CASE WHEN synced_read_throughs.outcome = excluded.outcome
                             AND synced_read_throughs.end_day IS excluded.end_day THEN synced_read_throughs.ended_seen_at
-                            ELSE excluded.ended_seen_at END
+                            ELSE excluded.ended_seen_at END,
+                        ended_seen_seq = CASE WHEN synced_read_throughs.outcome = excluded.outcome
+                            AND synced_read_throughs.end_day IS excluded.end_day THEN synced_read_throughs.ended_seen_seq
+                            ELSE excluded.ended_seen_seq END,
+                        former_book_id = CASE WHEN excluded.book_id IS NULL
+                            THEN COALESCE(synced_read_throughs.book_id, synced_read_throughs.former_book_id) END
                     """,
                     arguments: [readThrough.id, readThrough.bookId, readThrough.beginDay, readThrough.endDay,
                                 readThrough.outcome.rawValue, readThrough.paused,
                                 readThrough.lastReadAt.flatMap(CatalogStore.timestamp), readThrough.bookTitle,
                                 readThrough.bookAuthors.isEmpty ? nil : CatalogStore.namesJSON(readThrough.bookAuthors), generation,
-                                readThrough.outcome.rawValue, Date().timeIntervalSince1970]
+                                // A server before ADR 0033 sends no seq; the
+                                // log never uses 0.
+                                readThrough.outcome.rawValue, Date().timeIntervalSince1970, readThrough.outcome.rawValue,
+                                entry.seq == 0 ? nil : entry.seq]
                 )
             }
         case .bookmark:
