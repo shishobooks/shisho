@@ -217,3 +217,42 @@ func TestStats_FeedCursorIsTheUsersOwn(t *testing.T) {
 	assert.Equal(t, own, *resp.FeedCursor)
 	assert.Less(t, *resp.FeedCursor, scanned)
 }
+
+// A Read-through's document says where in the feed its end last changed,
+// which a Book deleted later moves its entry past but leaves alone, so the
+// app can tell a copy of Reading Stats counted the finish.
+func TestFeed_AReadThroughSaysWhereItsEndChanged(t *testing.T) {
+	t.Parallel()
+	f := newReadingFixture(t)
+	f.send(event("read", JournalEventReadThroughFinish, f.ago(time.Hour), book(2)))
+	rec := f.do(call{path: "/mobile/stats", credential: f.credential})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var stats struct {
+		FeedCursor *int64 `json:"feed_cursor"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &stats))
+	require.NotNil(t, stats.FeedCursor)
+
+	// The Book is deleted, which detaches its Read-throughs.
+	f.exec(`UPDATE read_throughs SET book_id = NULL, book_title = 'Gone' WHERE user_id = ? AND book_id = 2`, f.userID)
+
+	var found *FeedEntry
+	page := f.changes(f.credential, 0, 500)
+	for i, e := range page.Entries {
+		if e.ReadThrough != nil {
+			found = &page.Entries[i]
+		}
+	}
+	require.NotNil(t, found)
+	assert.Nil(t, found.ReadThrough.BookID)
+	assert.Greater(t, found.Seq, *stats.FeedCursor, "the detach moved the entry")
+	require.NotNil(t, found.ReadThrough.EndSeq)
+	assert.LessOrEqual(t, *found.ReadThrough.EndSeq, *stats.FeedCursor)
+
+	// Changing the end moves it on.
+	f.exec(`UPDATE read_throughs SET end_day = '2026-03-02' WHERE id = ?`, found.ID)
+	page = f.changes(f.credential, found.Seq, 500)
+	require.Len(t, page.Entries, 1)
+	require.NotNil(t, page.Entries[0].ReadThrough.EndSeq)
+	assert.Equal(t, page.Entries[0].Seq, *page.Entries[0].ReadThrough.EndSeq)
+}

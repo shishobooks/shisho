@@ -788,3 +788,13 @@ func TestStats_ASessionWithNoTimeAddsNoPlace(t *testing.T) {
 		{Source: models.ReadingSourceWebReader, ReadingSeconds: 600},
 	}, f.stats("?year=2026").Places)
 }
+
+// Reading Stats say the time zone they counted days in, read with the
+// counts, so a zone changed meanwhile can't label them.
+func TestStats_SayTheTimeZoneTheyCountedIn(t *testing.T) {
+	t.Parallel()
+	f := newStatsFixture(t)
+	assert.Equal(t, "UTC", f.stats("").TimeZone)
+	f.setTimeZone("Europe/Berlin")
+	assert.Equal(t, "Europe/Berlin", f.stats("").TimeZone)
+}

@@ -677,6 +677,7 @@ class ReadingRecordSyncTest {
      */
     private suspend fun saveStats(
         year: Long? = null, finished: Int, rereads: Int = 0, didNotFinish: Int = 0, periods: List<Period>, fetchedAt: Double = nowSeconds() - 60,
+        feedCursor: Long? = null,
     ) {
         val rows = periods.joinToString(",") {
             """{"year":${it.year},"month":${it.month ?: "null"},"finished":${it.finished},"reading_seconds":0,"listening_seconds":0}"""
@@ -687,7 +688,7 @@ class ReadingRecordSyncTest {
                 """
                 {"year":${year ?: "null"},"years":[],"time_zone":"UTC","totals":{"finished":$finished,"rereads":$rereads,
                   "did_not_finish":$didNotFinish,"reading_seconds":0,"listening_seconds":0,"words_read":0,"average_rating":null},"pace":{},
-                  "periods":[$rows],"genres":[],"tags":[],"authors":[],"kinds":[],"ratings":[],"places":[]}
+                  "periods":[$rows],"genres":[],"tags":[],"authors":[],"kinds":[],"ratings":[],"places":[]${feedCursor?.let { ",\"feed_cursor\":$it" } ?: ""}}
                 """,
             ),
             year, fetchedAt,
@@ -1238,6 +1239,51 @@ class ReadingRecordSyncTest {
         )
         store.record(ReadingChange.DeleteReadThrough(11), now)
         assertEquals(CalendarFinished(emptyList(), emptyList(), emptyList()), calendarFinished())
+    }
+
+    @Test
+    fun aFinishFirstSeenOnceItsBookWasDeletedCountsWhereItEnded() = runTest {
+        setUp()
+        // Finished on the web and counted by Reading Stats; its Book was
+        // deleted before the phone's next page, which moved its entry past
+        // the copy's cursor but not where it ended.
+        saveStats(finished = 1, feedCursor = 40)
+        bring(
+            listOf(
+                """{"kind":"read_through","id":11,"read_through":{"id":11,"book_id":null,"end_day":"2027-01-10","outcome":"finished",""" +
+                    """"paused":false,"book_title":"Book 2","end_seq":38}}""",
+            ),
+            seq = 45,
+        )
+        store.record(ReadingChange.DeleteReadThrough(11), now)
+        assertEquals(0, stats().totals.finished)
+        assertEquals(listOf(0L), stats().periods.map { it.finished })
+    }
+
+    @Test
+    fun aFinishTheCopyDoesntCountIsntTakenFromItsRereads() = runTest {
+        setUp()
+        bring(listOf(readThrough(11, null, "2026-06-10", "finished", book = 2)), seq = 35)
+        saveStats(finished = 1, periods = listOf(Period(2026, null, 1)), feedCursor = 40)
+        // Read again on the web after the copy.
+        bring(listOf(readThrough(12, null, "2027-01-10", "finished", book = 2)), seq = 45)
+        store.record(ReadingChange.DeleteReadThrough(11), now)
+        assertEquals(0, stats().totals.finished)
+        assertEquals(0, stats().totals.rereads, "the copy counted no reread to take away")
+    }
+
+    @Test
+    fun aRereadTheCopyCountsStopsBeingOneThoughAFinishItDoesntCountCameBetween() = runTest {
+        setUp()
+        bring(
+            listOf(readThrough(11, null, "2026-06-10", "finished", book = 2), readThrough(13, null, "2027-03-10", "finished", book = 2)),
+            seq = 35,
+        )
+        saveStats(finished = 2, rereads = 1, periods = listOf(Period(2026, null, 1), Period(2027, null, 1)), feedCursor = 40)
+        bring(listOf(readThrough(12, null, "2027-01-10", "finished", book = 2)), seq = 45)
+        store.record(ReadingChange.DeleteReadThrough(11), now)
+        assertEquals(1, stats().totals.finished)
+        assertEquals(0, stats().totals.rereads, "of what the copy counts, 13 is now the first finish")
     }
 
     // The user's time zone, once Reading Stats bring it

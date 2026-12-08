@@ -797,14 +797,16 @@ final class ReadingRecordSyncTests: XCTestCase {
     /// counts and each period's finishes, fetched at fetchedAt, a minute ago
     /// unless given.
     private func saveStats(year: Int? = nil, finished: Int, rereads: Int = 0, didNotFinish: Int = 0,
-                           periods: [(year: Int, month: Int?, finished: Int)], fetchedAt: Date? = nil) throws {
+                           periods: [(year: Int, month: Int?, finished: Int)], fetchedAt: Date? = nil,
+                           feedCursor: Int? = nil) throws {
         let rows = periods.map {
             "{\"year\":\($0.year),\"month\":\($0.month.map(String.init) ?? "null"),\"finished\":\($0.finished),\"reading_seconds\":0,\"listening_seconds\":0}"
         }.joined(separator: ",")
         try store.saveStats(makeShishoDecoder().decode(Shishoapp.StatsResponse.self, from: Data("""
         {"year":\(year.map(String.init) ?? "null"),"years":[],"time_zone":"UTC","totals":{"finished":\(finished),"rereads":\(rereads),
           "did_not_finish":\(didNotFinish),"reading_seconds":0,"listening_seconds":0,"words_read":0,"average_rating":null},"pace":{},
-          "periods":[\(rows)],"genres":[],"tags":[],"authors":[],"kinds":[],"ratings":[],"places":[]}
+          "periods":[\(rows)],"genres":[],"tags":[],"authors":[],"kinds":[],"ratings":[],"places":[]\(
+            feedCursor.map { ",\"feed_cursor\":\($0)" } ?? "")}
         """.utf8)), year: year, fetchedAt: fetchedAt ?? Date().addingTimeInterval(-60))
     }
 
@@ -1388,6 +1390,40 @@ final class ReadingRecordSyncTests: XCTestCase {
         XCTAssertEqual(shown.month, [])
         XCTAssertEqual(shown.books, [])
         XCTAssertEqual(shown.day, [])
+    }
+
+    func testAFinishFirstSeenOnceItsBookWasDeletedCountsWhereItEnded() throws {
+        // Finished on the web and counted by Reading Stats; its Book was
+        // deleted before the phone's next page, which moved its entry past
+        // the copy's cursor but not where it ended.
+        try saveStats(finished: 1, feedCursor: 40)
+        try bring("""
+        {"kind":"read_through","id":11,"read_through":{"id":11,"book_id":null,"end_day":"2027-01-10","outcome":"finished",\
+        "paused":false,"book_title":"Book 2","end_seq":38}}
+        """, seq: 45)
+        try store.record(.deleteReadThrough(id: 11), at: now)
+        XCTAssertEqual(try stats().totals.finished, 0)
+        XCTAssertEqual(try stats().periods.map(\.finished), [0])
+    }
+
+    func testAFinishTheCopyDoesntCountIsntTakenFromItsRereads() throws {
+        try bring(readThrough(11, book: 2, begin: nil, end: "2026-06-10", outcome: "finished"), seq: 35)
+        try saveStats(finished: 1, periods: [(2026, nil, 1)], feedCursor: 40)
+        // Read again on the web after the copy.
+        try bring(readThrough(12, book: 2, begin: nil, end: "2027-01-10", outcome: "finished"), seq: 45)
+        try store.record(.deleteReadThrough(id: 11), at: now)
+        XCTAssertEqual(try stats().totals.finished, 0)
+        XCTAssertEqual(try stats().totals.rereads, 0, "the copy counted no reread to take away")
+    }
+
+    func testARereadTheCopyCountsStopsBeingOneThoughAFinishItDoesntCountCameBetween() throws {
+        try bring(readThrough(11, book: 2, begin: nil, end: "2026-06-10", outcome: "finished") + "," +
+                  readThrough(13, book: 2, begin: nil, end: "2027-03-10", outcome: "finished"), seq: 35)
+        try saveStats(finished: 2, rereads: 1, periods: [(2026, nil, 1), (2027, nil, 1)], feedCursor: 40)
+        try bring(readThrough(12, book: 2, begin: nil, end: "2027-01-10", outcome: "finished"), seq: 45)
+        try store.record(.deleteReadThrough(id: 11), at: now)
+        XCTAssertEqual(try stats().totals.finished, 1)
+        XCTAssertEqual(try stats().totals.rereads, 0, "of what the copy counts, 13 is now the first finish")
     }
 
     // MARK: - The user's time zone, once Reading Stats bring it

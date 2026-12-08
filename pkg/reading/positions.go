@@ -1009,16 +1009,6 @@ func userDay(ctx context.Context, db bun.IDB, userID int, instant time.Time) (st
 	return instant.In(location).Format(time.DateOnly), nil
 }
 
-// TimeZone is the IANA zone userID's reading is grouped into days in: theirs,
-// or UTC when they set none.
-func (svc *Service) TimeZone(ctx context.Context, userID int) (string, error) {
-	location, err := userLocation(ctx, svc.db, userID)
-	if err != nil {
-		return "", err
-	}
-	return location.String(), nil
-}
-
 // userLocation is userID's time zone at the moment, or UTC when the user has
 // none.
 func userLocation(ctx context.Context, db bun.IDB, userID int) (*time.Location, error) {

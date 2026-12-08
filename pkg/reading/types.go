@@ -300,6 +300,8 @@ const (
 type ReadingStatsResponse struct {
 	// Year is the year covered, or null for all time.
 	Year *int `json:"year" tstype:"number | null,required"`
+	// TimeZone is the user's time zone the days were counted in.
+	TimeZone string `json:"time_zone"`
 	// Years are the years with any reading activity, newest first.
 	Years  []int              `json:"years"`
 	Totals ReadingStatsTotals `json:"totals"`

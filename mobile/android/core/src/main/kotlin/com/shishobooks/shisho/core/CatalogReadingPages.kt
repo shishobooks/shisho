@@ -465,8 +465,11 @@ fun stats(db: Db, year: Long?, ownDeviceId: String): ReadingStats? {
     // Read-throughs ended here and not yet confirmed, and finishes the copy
     // counts that are rereads now and weren't, or the other way round, as one
     // ended here comes first or one deleted here goes.
-    val rereads = rereadIds(db, "read_throughs")
-    val copiedRereads = copiedRereadIds(db, fetchedAt)
+    // Both among the finishes the copy counts, and those ended here, so one
+    // the feed brought after the copy doesn't move a reread it counts, or
+    // take away one it doesn't.
+    val rereads = countedRereadIds(db, fetchedAt, cached.feedCursor)
+    val copiedRereads = copiedRereadIds(db, fetchedAt, cached.feedCursor)
     class Ended(val id: Long, val outcome: String, val endDay: String, val endedHere: Boolean)
     db.query(
         """
@@ -511,18 +514,15 @@ fun stats(db: Db, year: Long?, ownDeviceId: String): ReadingStats? {
 }
 
 /**
- * The finished Read-throughs in table, read_throughs or synced_read_throughs,
- * that are rereads as the server counts them (rereadIDs in
- * pkg/reading/stats.go): each Book's finishes after its first, ordered by end
- * day, else begin day, then id. A Read-through with neither day was recorded
- * before any made here, and one made here gets its server id after every
- * synced one, so its negative id comes after theirs. Two made here on the same
- * day count one reread whichever comes first. One whose Book was deleted is
- * never a reread.
+ * The finished Read-throughs among those a query selects, with their id,
+ * book_id, begin_day, end_day, and outcome, that are rereads as the server
+ * counts them (rereadIDs in pkg/reading/stats.go): each Book's finishes after
+ * its first, ordered by end day, else begin day, then id. A Read-through with
+ * neither day was recorded before any made here, and one made here gets its
+ * server id after every synced one, so its negative id comes after theirs.
+ * Two made here on the same day count one reread whichever comes first. One
+ * whose Book was deleted is never a reread.
  */
-internal fun rereadIds(db: Db, table: String): Set<Long> = rereadIdsAmong(db, "SELECT id, book_id, begin_day, end_day, outcome FROM $table")
-
-/** [rereadIds] among the Read-throughs a query selects, with their id, book_id, begin_day, end_day, and outcome. */
 private fun rereadIdsAmong(db: Db, source: String, vararg arguments: Any?): Set<Long> = db.query(
     """
     SELECT id FROM (
@@ -556,9 +556,7 @@ internal fun deletedEnds(db: Db, fetchedAt: Double, cursor: Long?): List<Deleted
     """
     SELECT read_through_id, book_id, former_book_id, end_day, outcome FROM pending_read_through_deletes
     WHERE read_through_id IS NOT NULL AND end_day IS NOT NULL AND outcome IN ('finished', 'abandoned')
-        AND (accepted_at IS NULL OR accepted_at >= ?)
-        AND CASE WHEN ? IS NOT NULL AND ended_seen_seq IS NOT NULL THEN ended_seen_seq <= ?
-            ELSE ended_seen_at IS NULL OR ended_seen_at <= ? END
+        AND (accepted_at IS NULL OR accepted_at >= ?) AND $END_COUNTED
     ORDER BY seq
     """,
     fetchedAt, cursor, cursor, fetchedAt,
@@ -567,21 +565,47 @@ internal fun deletedEnds(db: Db, fetchedAt: Double, cursor: Long?): List<Deleted
 }
 
 /**
- * The rereads a copy fetched at fetchedAt counts ([rereadIds]): among the
- * synced Read-throughs, less those whose delete it counts, and with those
- * deleted here it still counts once the feed has taken them away.
+ * SQL holding for a Read-through, synced or deleted here, whose end a copy of
+ * Reading Stats or the Calendar counts: one the feed brought at or before the
+ * cursor the copy reflects, by where its end last changed (ended_seen_seq).
+ * Without the cursor, or that place, one the feed brought only after the copy
+ * was fetched most likely ended after it too, so the copy leaves it out. It
+ * takes the cursor twice, then when the copy was fetched.
  */
-internal fun copiedRereadIds(db: Db, fetchedAt: Double): Set<Long> = rereadIdsAmong(
+private const val END_COUNTED = """CASE WHEN ? IS NOT NULL AND ended_seen_seq IS NOT NULL THEN ended_seen_seq <= ?
+    ELSE ended_seen_at IS NULL OR ended_seen_at <= ? END"""
+
+/**
+ * The rereads a copy fetched at fetchedAt at cursor counts ([rereadIdsAmong]):
+ * among the synced finishes it counts ([END_COUNTED]), less those whose delete
+ * it counts, and with those deleted here it still counts once the feed has
+ * taken them away.
+ */
+internal fun copiedRereadIds(db: Db, fetchedAt: Double, cursor: Long?): Set<Long> = rereadIdsAmong(
     db,
     """
-    SELECT id, book_id, begin_day, end_day, outcome FROM synced_read_throughs WHERE id NOT IN (
+    SELECT id, book_id, begin_day, end_day, outcome FROM synced_read_throughs WHERE $END_COUNTED AND id NOT IN (
         SELECT read_through_id FROM pending_read_through_deletes WHERE read_through_id IS NOT NULL AND accepted_at < ?)
     UNION ALL
     SELECT read_through_id, book_id, begin_day, end_day, outcome FROM pending_read_through_deletes p
     WHERE read_through_id IS NOT NULL AND outcome IS NOT NULL AND (accepted_at IS NULL OR accepted_at >= ?)
-        AND NOT EXISTS (SELECT 1 FROM synced_read_throughs s WHERE s.id = p.read_through_id)
+        AND $END_COUNTED AND NOT EXISTS (SELECT 1 FROM synced_read_throughs s WHERE s.id = p.read_through_id)
     """,
-    fetchedAt, fetchedAt,
+    cursor, cursor, fetchedAt, fetchedAt, fetchedAt, cursor, cursor, fetchedAt,
+)
+
+/**
+ * The rereads among the Read-throughs as this device has them, of those a copy
+ * fetched at fetchedAt at cursor counts ([END_COUNTED]) and those ended here,
+ * which the copy is shown with.
+ */
+internal fun countedRereadIds(db: Db, fetchedAt: Double, cursor: Long?): Set<Long> = rereadIdsAmong(
+    db,
+    """
+    SELECT id, book_id, begin_day, end_day, outcome FROM read_throughs
+    WHERE ended_here OR id NOT IN (SELECT id FROM synced_read_throughs WHERE NOT ($END_COUNTED))
+    """,
+    cursor, cursor, fetchedAt,
 )
 
 /** The zone a server named, or null when this device doesn't know it. */

@@ -509,6 +509,11 @@ type FeedReadThrough struct {
 	// names, for Reading History, and null while the Book exists.
 	BookTitle   *string  `json:"book_title"`
 	BookAuthors []string `json:"book_authors" tstype:"string[] | null"`
+	// EndSeq is the feed's seq when its outcome or end day last changed. Its
+	// entry moves past that for other changes, such as its Book being
+	// deleted, so a copy of Reading Stats whose FeedCursor is at or after
+	// EndSeq counts it as it ends now. Null from a server before it was kept.
+	EndSeq *int64 `json:"end_seq"`
 }
 
 // FeedBookmark is one of the user's Bookmarks: a moment in an audiobook

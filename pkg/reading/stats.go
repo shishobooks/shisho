@@ -46,12 +46,13 @@ func (svc *Service) Stats(ctx context.Context, user *models.User, year *int) (*R
 	}
 
 	resp := &ReadingStatsResponse{
-		Year:    year,
-		Years:   years,
-		Periods: []ReadingStatsPeriod{},
-		Kinds:   []ReadingStatsKindCount{},
-		Ratings: []ReadingStatsRatingCount{},
-		Places:  []ReadingStatsPlace{},
+		TimeZone: loc.String(),
+		Year:     year,
+		Years:    years,
+		Periods:  []ReadingStatsPeriod{},
+		Kinds:    []ReadingStatsKindCount{},
+		Ratings:  []ReadingStatsRatingCount{},
+		Places:   []ReadingStatsPlace{},
 	}
 
 	periods := newPeriodTable(year, years)

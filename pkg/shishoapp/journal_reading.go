@@ -461,11 +461,7 @@ func (h *handler) stats(c echo.Context) error {
 	if err != nil {
 		return err
 	}
-	zone, err := h.reading.TimeZone(ctx, user.ID)
-	if err != nil {
-		return err
-	}
-	out := statsFor(resp, zone)
+	out := statsFor(resp, resp.TimeZone)
 	out.FeedCursor = cursor
 	return errors.WithStack(c.JSON(http.StatusOK, out))
 }

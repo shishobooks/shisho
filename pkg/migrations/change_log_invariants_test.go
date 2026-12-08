@@ -234,6 +234,7 @@ var columnsNotCompared = map[string]string{
 	"read_throughs.history_only":          "keeps Reading Sessions off it on the server, which the app doesn't read",
 	"read_throughs.began_at":              "orders late journal events on the server, which the app doesn't read",
 	"read_throughs.state_changed_at":      "orders late journal events on the server, which the app doesn't read",
+	"read_throughs.end_seq":               "set by the trigger that moves the entry, from the end_day and outcome it compares",
 
 	"bookmarks.id":         reasonPrimaryKey,
 	"bookmarks.updated_at": "when the note last changed, which only the server compares",

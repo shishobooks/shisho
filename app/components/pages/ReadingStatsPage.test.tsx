@@ -76,6 +76,7 @@ const finishedRow = (
 });
 
 const emptyStats = (year: number | null): ReadingStatsResponse => ({
+  time_zone: "UTC",
   year,
   years: [],
   totals: {

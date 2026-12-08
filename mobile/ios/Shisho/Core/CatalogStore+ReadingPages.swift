@@ -392,8 +392,11 @@ extension CatalogStore {
         // copy counts that are rereads now and weren't, or the other way
         // round, as one ended here comes first or one deleted here goes.
         let fetchedAt: Double = row["fetched_at"]
-        let rereads = try rereadIDs(db, table: "read_throughs")
-        let copiedRereads = try copiedRereadIDs(db, fetchedAt: fetchedAt)
+        // Both among the finishes the copy counts, and those ended here, so
+        // one the feed brought after the copy doesn't move a reread it
+        // counts, or take away one it doesn't.
+        let rereads = try countedRereadIDs(db, fetchedAt: fetchedAt, cursor: cached.feedCursor)
+        let copiedRereads = try copiedRereadIDs(db, fetchedAt: fetchedAt, cursor: cached.feedCursor)
         for row in try Row.fetchAll(db, sql: """
             SELECT id, outcome, end_day, ended_here FROM read_throughs
             WHERE end_day IS NOT NULL AND (ended_here OR outcome = 'finished')
@@ -463,9 +466,7 @@ extension CatalogStore {
         try Row.fetchAll(db, sql: """
             SELECT read_through_id, book_id, former_book_id, end_day, outcome FROM pending_read_through_deletes
             WHERE read_through_id IS NOT NULL AND end_day IS NOT NULL AND outcome IN ('finished', 'abandoned')
-                AND (accepted_at IS NULL OR accepted_at >= ?)
-                AND CASE WHEN ? IS NOT NULL AND ended_seen_seq IS NOT NULL THEN ended_seen_seq <= ?
-                    ELSE ended_seen_at IS NULL OR ended_seen_at <= ? END
+                AND (accepted_at IS NULL OR accepted_at >= ?) AND \(endCounted)
             ORDER BY seq
             """, arguments: [fetchedAt, cursor, cursor, fetchedAt]).map {
             DeletedEnd(id: $0["read_through_id"], bookID: $0["book_id"], formerBookID: $0["former_book_id"], endDay: $0["end_day"],
@@ -473,34 +474,52 @@ extension CatalogStore {
         }
     }
 
-    /// The rereads a copy fetched at fetchedAt counts (rereadIDs): among the
-    /// synced Read-throughs, less those whose delete it counts, and with
-    /// those deleted here it still counts once the feed has taken them away.
-    static func copiedRereadIDs(_ db: Database, fetchedAt: Double) throws -> Set<Int> {
+    /// SQL holding for a Read-through, synced or deleted here, whose end a
+    /// copy of Reading Stats or the Calendar counts: one the feed brought at
+    /// or before the cursor the copy reflects, by where its end last changed
+    /// (ended_seen_seq). Without the cursor, or that place, one the feed
+    /// brought only after the copy was fetched most likely ended after it
+    /// too, so the copy leaves it out. It takes the cursor twice, then when
+    /// the copy was fetched.
+    static let endCounted = """
+        CASE WHEN ? IS NOT NULL AND ended_seen_seq IS NOT NULL THEN ended_seen_seq <= ?
+            ELSE ended_seen_at IS NULL OR ended_seen_at <= ? END
+        """
+
+    /// The rereads a copy fetched at fetchedAt at cursor counts (rereadIDs):
+    /// among the synced finishes it counts (endCounted), less those whose
+    /// delete it counts, and with those deleted here it still counts once the
+    /// feed has taken them away.
+    static func copiedRereadIDs(_ db: Database, fetchedAt: Double, cursor: Int?) throws -> Set<Int> {
         try rereadIDs(db, from: """
-            SELECT id, book_id, begin_day, end_day, outcome FROM synced_read_throughs WHERE id NOT IN (
+            SELECT id, book_id, begin_day, end_day, outcome FROM synced_read_throughs WHERE \(endCounted) AND id NOT IN (
                 SELECT read_through_id FROM pending_read_through_deletes WHERE read_through_id IS NOT NULL AND accepted_at < ?)
             UNION ALL
             SELECT read_through_id, book_id, begin_day, end_day, outcome FROM pending_read_through_deletes p
             WHERE read_through_id IS NOT NULL AND outcome IS NOT NULL AND (accepted_at IS NULL OR accepted_at >= ?)
-                AND NOT EXISTS (SELECT 1 FROM synced_read_throughs s WHERE s.id = p.read_through_id)
-            """, arguments: [fetchedAt, fetchedAt])
+                AND \(endCounted) AND NOT EXISTS (SELECT 1 FROM synced_read_throughs s WHERE s.id = p.read_through_id)
+            """, arguments: [cursor, cursor, fetchedAt, fetchedAt, fetchedAt, cursor, cursor, fetchedAt])
     }
 
-    /// The finished Read-throughs in table, read_throughs or
-    /// synced_read_throughs, that are rereads as the server counts them
-    /// (rereadIDs in pkg/reading/stats.go): each Book's finishes after its
-    /// first, ordered by end day, else begin day, then id. A Read-through
-    /// with neither day was recorded before any made here, and one made here
-    /// gets its server id after every synced one, so its negative id comes
-    /// after theirs. Two made here on the same day count one reread
-    /// whichever comes first. One whose Book was deleted is never a reread.
-    static func rereadIDs(_ db: Database, table: String) throws -> Set<Int> {
-        try rereadIDs(db, from: "SELECT id, book_id, begin_day, end_day, outcome FROM \(table)")
+    /// The rereads among the Read-throughs as this device has them, of those
+    /// a copy fetched at fetchedAt at cursor counts (endCounted) and those
+    /// ended here, which the copy is shown with.
+    static func countedRereadIDs(_ db: Database, fetchedAt: Double, cursor: Int?) throws -> Set<Int> {
+        try rereadIDs(db, from: """
+            SELECT id, book_id, begin_day, end_day, outcome FROM read_throughs
+            WHERE ended_here OR id NOT IN (SELECT id FROM synced_read_throughs WHERE NOT (\(endCounted)))
+            """, arguments: [cursor, cursor, fetchedAt])
     }
 
-    /// rereadIDs among the Read-throughs a query selects, with their id,
-    /// book_id, begin_day, end_day, and outcome.
+    /// The finished Read-throughs among those a query selects, with their
+    /// id, book_id, begin_day, end_day, and outcome, that are rereads as the
+    /// server counts them (rereadIDs in pkg/reading/stats.go): each Book's
+    /// finishes after its first, ordered by end day, else begin day, then
+    /// id. A Read-through with neither day was recorded before any made here,
+    /// and one made here gets its server id after every synced one, so its
+    /// negative id comes after theirs. Two made here on the same day count
+    /// one reread whichever comes first. One whose Book was deleted is never
+    /// a reread.
     private static func rereadIDs(_ db: Database, from source: String, arguments: StatementArguments = []) throws -> Set<Int> {
         Set(try Int.fetchAll(db, sql: """
             SELECT id FROM (

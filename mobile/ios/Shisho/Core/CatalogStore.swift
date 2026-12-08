@@ -443,7 +443,8 @@ final class CatalogStore: Sendable {
                         ended_seen_at = CASE WHEN synced_read_throughs.outcome = excluded.outcome
                             AND synced_read_throughs.end_day IS excluded.end_day THEN synced_read_throughs.ended_seen_at
                             ELSE excluded.ended_seen_at END,
-                        ended_seen_seq = CASE WHEN synced_read_throughs.outcome = excluded.outcome
+                        ended_seen_seq = CASE WHEN ? THEN excluded.ended_seen_seq
+                            WHEN synced_read_throughs.outcome = excluded.outcome
                             AND synced_read_throughs.end_day IS excluded.end_day THEN synced_read_throughs.ended_seen_seq
                             ELSE excluded.ended_seen_seq END,
                         former_book_id = CASE WHEN excluded.book_id IS NULL
@@ -453,10 +454,13 @@ final class CatalogStore: Sendable {
                                 readThrough.outcome.rawValue, readThrough.paused,
                                 readThrough.lastReadAt.flatMap(CatalogStore.timestamp), readThrough.bookTitle,
                                 readThrough.bookAuthors.isEmpty ? nil : CatalogStore.namesJSON(readThrough.bookAuthors), generation,
-                                // A server before ADR 0033 sends no seq; the
-                                // log never uses 0.
+                                // Where the feed last changed its end, or, from a
+                                // server before it said so, the entry's place:
+                                // its end changed there or before. A server
+                                // before ADR 0033 sends no seq; the log never
+                                // uses 0.
                                 readThrough.outcome.rawValue, Date().timeIntervalSince1970, readThrough.outcome.rawValue,
-                                entry.seq == 0 ? nil : entry.seq]
+                                readThrough.endSeq ?? (entry.seq == 0 ? nil : entry.seq), readThrough.endSeq != nil]
                 )
             }
         case .bookmark:
