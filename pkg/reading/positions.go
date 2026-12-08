@@ -1012,6 +1012,14 @@ func userDay(ctx context.Context, db bun.IDB, userID int, instant time.Time) (st
 // userLocation is userID's time zone at the moment, or UTC when the user has
 // none.
 func userLocation(ctx context.Context, db bun.IDB, userID int) (*time.Location, error) {
+	location, _, err := userZone(ctx, db, userID)
+	return location, err
+}
+
+// userZone is userLocation, and whether the user chose a zone, as lateDay
+// tells: without one, it dates the Shisho app's status changes by the
+// phone's own day.
+func userZone(ctx context.Context, db bun.IDB, userID int) (*time.Location, bool, error) {
 	var zone *string
 	err := db.NewSelect().
 		Model((*models.UserSettings)(nil)).
@@ -1019,17 +1027,17 @@ func userLocation(ctx context.Context, db bun.IDB, userID int) (*time.Location, 
 		Where("us.user_id = ?", userID).
 		Scan(ctx, &zone)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return nil, errors.WithStack(err)
+		return nil, false, errors.WithStack(err)
 	}
 	if zone != nil {
 		// The settings handler validates the zone, so one that fails to
 		// load here means the server's zone database lost it: fall back
 		// rather than refuse the reading.
 		if loaded, err := time.LoadLocation(*zone); err == nil {
-			return loaded, nil
+			return loaded, true, nil
 		}
 	}
-	return time.UTC, nil
+	return time.UTC, zone != nil, nil
 }
 
 // startsOnProgress reports whether reading userID's bookID, with nothing

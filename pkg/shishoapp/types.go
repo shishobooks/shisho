@@ -769,16 +769,21 @@ type StatsResponse struct {
 	Years []int `json:"years"`
 	// TimeZone is the IANA zone the server groups reading into days in: the
 	// user's, or UTC when they set none.
-	TimeZone string             `json:"time_zone"`
-	Totals   StatsTotals        `json:"totals"`
-	Pace     StatsPace          `json:"pace"`
-	Periods  []StatsPeriod      `json:"periods"`
-	Genres   []StatsCount       `json:"genres"`
-	Tags     []StatsCount       `json:"tags"`
-	Authors  []StatsCount       `json:"authors"`
-	Kinds    []StatsKindCount   `json:"kinds"`
-	Ratings  []StatsRatingCount `json:"ratings"`
-	Places   []StatsPlace       `json:"places"`
+	TimeZone string `json:"time_zone"`
+	// TimeZoneSet is whether the user chose TimeZone. The server dates a
+	// Read-through reading starts or ends in TimeZone either way, but one a
+	// status event starts or ends in it only when it was chosen, and by the
+	// phone's own day (the event's day) otherwise.
+	TimeZoneSet bool               `json:"time_zone_set"`
+	Totals      StatsTotals        `json:"totals"`
+	Pace        StatsPace          `json:"pace"`
+	Periods     []StatsPeriod      `json:"periods"`
+	Genres      []StatsCount       `json:"genres"`
+	Tags        []StatsCount       `json:"tags"`
+	Authors     []StatsCount       `json:"authors"`
+	Kinds       []StatsKindCount   `json:"kinds"`
+	Ratings     []StatsRatingCount `json:"ratings"`
+	Places      []StatsPlace       `json:"places"`
 	// FeedCursor is the feed's cursor these figures reflect: a Read-through
 	// the feed sent with a Seq at or before it is counted as it was then.
 	// Null when the user's records changed while they were counted, and from

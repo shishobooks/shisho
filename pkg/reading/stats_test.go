@@ -790,11 +790,19 @@ func TestStats_ASessionWithNoTimeAddsNoPlace(t *testing.T) {
 }
 
 // Reading Stats say the time zone they counted days in, read with the
-// counts, so a zone changed meanwhile can't label them.
+// counts, so a zone changed meanwhile can't label them, and whether the user
+// chose it, since the Shisho app's changes are dated by the phone's own day
+// when they didn't.
 func TestStats_SayTheTimeZoneTheyCountedIn(t *testing.T) {
 	t.Parallel()
 	f := newStatsFixture(t)
 	assert.Equal(t, "UTC", f.stats("").TimeZone)
+	assert.False(t, f.stats("").TimeZoneSet)
 	f.setTimeZone("Europe/Berlin")
 	assert.Equal(t, "Europe/Berlin", f.stats("").TimeZone)
+	assert.True(t, f.stats("").TimeZoneSet)
+	_, err := f.db.ExecContext(f.ctx, `UPDATE user_settings SET time_zone = 'UTC' WHERE user_id = ?`, f.user.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "UTC", f.stats("").TimeZone)
+	assert.True(t, f.stats("").TimeZoneSet, "UTC chosen is a choice")
 }

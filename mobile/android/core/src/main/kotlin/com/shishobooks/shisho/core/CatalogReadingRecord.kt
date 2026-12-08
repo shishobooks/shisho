@@ -14,6 +14,7 @@ import com.shishobooks.shisho.api.shishoapp.JournalRatingPayload
 import com.shishobooks.shisho.api.shishoapp.JournalReadThroughDeletePayload
 import com.shishobooks.shisho.api.shishoapp.JournalSessionPayload
 import com.shishobooks.shisho.api.shishoapp.JournalToReadMovePayload
+import com.shishobooks.shisho.api.shishoapp.StatsResponse
 import kotlinx.serialization.KSerializer
 import java.time.Instant
 import java.time.ZoneId
@@ -98,6 +99,41 @@ internal val userBookTypes = listOf(
     JournalEventType.ReferenceMark, JournalEventType.ReferenceRemove, JournalEventType.RatingSet, JournalEventType.RatingClear,
     JournalEventType.ToReadAdd, JournalEventType.ToReadRemove, JournalEventType.ToReadMove,
 )
+
+/**
+ * How the server will date a Read-through this device's events start or end,
+ * as Reading Stats' copy says (lateDay and userDay in pkg/reading), so one not
+ * sent yet shows the day it will have.
+ */
+data class ServerDays(
+    /**
+     * The zone the user chose, which dates status events, or null when they
+     * chose none and the server keeps the phone's own day the event carries.
+     */
+    val chosen: ZoneId?,
+    /** The zone that dates a Read-through reading starts or ends: the user's, or UTC without one; the phone's own before any copy says. */
+    val reading: ZoneId,
+) {
+    /** The day of a status event at at, which carries the phone's own day, empty from before events carried it. */
+    fun status(at: Double, carried: String): String = chosen?.let { day(at, it) } ?: carried.ifEmpty { day(at) }
+
+    companion object {
+        /** Before any copy of Reading Stats: the phone's own days. */
+        fun phone() = ServerDays(null, ZoneId.systemDefault())
+    }
+}
+
+/** [ServerDays] as the copy of Reading Stats says. */
+internal fun serverDays(db: Db): ServerDays {
+    val body = db.first("SELECT body FROM stats_cache ORDER BY range_key LIMIT 1") { it.string(0) } ?: return ServerDays.phone()
+    val stats = try {
+        ShishoJson.decodeFromString(StatsResponse.serializer(), body)
+    } catch (_: IllegalArgumentException) {
+        return ServerDays.phone()
+    }
+    val zone = zoneOrNull(stats.timeZone) ?: return ServerDays.phone()
+    return ServerDays(if (stats.timeZoneSet) zone else null, zone)
+}
 
 /** The phone's own day at at, as the journal's events carry it: YYYY-MM-DD. */
 fun day(at: Double, zone: ZoneId = ZoneId.systemDefault()): String =
@@ -657,6 +693,7 @@ private fun list(row: Row, books: Map<Long, List<ReadingRecord.ListBook>>): Read
  */
 private fun layerEvents(db: Db, part: LayerPart?): List<LayerEvent> {
     val types = layerTypes.joinToString(",") { "'$it'" }
+    val days = serverDays(db)
     // The part's Books' changes; with Lists, every List's, and with
     // Read-throughs by id, every delete by id alone and those naming one of
     // them, whose Book the feed can have taken away since. Those outside the
@@ -678,7 +715,7 @@ private fun layerEvents(db: Db, part: LayerPart?): List<LayerEvent> {
         ORDER BY seq
         """,
     ) { row ->
-        val event = layerEvent(row.long("seq"), row.string("type"), row.double("at"), row.string("payload"))?.copy(accepted = row.boolean("accepted"))
+        val event = layerEvent(row.long("seq"), row.string("type"), row.double("at"), row.string("payload"), days)?.copy(accepted = row.boolean("accepted"))
         event?.takeIf { part == null || part.covers(it.change, row.longOrNull("book")) }
     }.filterNotNull()
 }
@@ -709,7 +746,8 @@ private fun LayerPart.covers(change: LayerEvent.Change, book: Long?): Boolean = 
     else -> true
 }
 
-internal fun layerEvent(seq: Long, type: String, at: Double, payload: String): LayerEvent? {
+/** The event in the journal as the layer lays it over the synced copy, dated as days says the server will date it. */
+internal fun layerEvent(seq: Long, type: String, at: Double, payload: String, days: ServerDays = ServerDays.phone()): LayerEvent? {
     fun <T> decode(serializer: KSerializer<T>): T? = try {
         ShishoJson.decodeFromString(serializer, payload)
     } catch (_: IllegalArgumentException) {
@@ -720,7 +758,7 @@ internal fun layerEvent(seq: Long, type: String, at: Double, payload: String): L
         !localId.isNullOrEmpty() -> ListRef.Local(localId)
         else -> null
     }
-    fun JournalBookPayload.eventDay() = day.ifEmpty { day(at) }
+    fun JournalBookPayload.eventDay() = days.status(at, day)
     val change: LayerEvent.Change? = when (JournalEventType.of(type)) {
         JournalEventType.ReadThroughStart -> decode(JournalBookPayload.serializer())?.let { LayerEvent.Change.Start(it.bookId, it.eventDay()) }
         JournalEventType.ReadThroughFinish -> decode(JournalBookPayload.serializer())?.let { LayerEvent.Change.Finish(it.bookId, it.eventDay()) }
@@ -755,7 +793,8 @@ internal fun layerEvent(seq: Long, type: String, at: Double, payload: String): L
         JournalEventType.ReadingPosition -> decode(JournalPositionPayload.serializer())?.let { p ->
             LayerEvent.Change.Position(
                 file = p.fileId, seconds = p.seconds, page = p.page, percentage = p.percentage, atEnd = p.atEnd,
-                listened = p.listenedSeconds ?: 0.0, day = day(at), sinceDay = timestamp(p.listeningSince)?.let { day(it) },
+                listened = p.listenedSeconds ?: 0.0, day = day(at, days.reading),
+                sinceDay = timestamp(p.listeningSince)?.let { day(it, days.reading) },
                 since = timestamp(p.listeningSince),
             )
         }

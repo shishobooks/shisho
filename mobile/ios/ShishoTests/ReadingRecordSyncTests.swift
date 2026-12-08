@@ -557,6 +557,50 @@ final class ReadingRecordSyncTests: XCTestCase {
         XCTAssertEqual(try journalTypes(), [])
     }
 
+    /// 10:00 on 2027-01-15 in Chicago, which is 2027-01-16 in Tokyo.
+    private let chicagoMorning = Date(timeIntervalSince1970: 1_800_028_800)
+
+    /// The day each status event in the journal carries.
+    private func eventDays() throws -> [String] {
+        try store.pool.read { db in
+            try Data.fetchAll(db, sql: "SELECT payload FROM journal WHERE type IN ('read_through_start', 'read_through_finish') ORDER BY seq")
+                .map { try makeShishoDecoder().decode(Shishoapp.JournalBookPayload.self, from: $0).day }
+        }
+    }
+
+    func testAStatusChangeNotSentYetShowsTheDayTheServerWillDateItInTheUsersZone() throws {
+        try saveEmptyStats(zone: "Asia/Tokyo", set: true)
+        XCTAssertEqual(CatalogStore.day(chicagoMorning), "2027-01-15")
+        try store.record(.start(book: 1), at: chicagoMorning)
+        XCTAssertEqual(try history().first?.beginDay, "2027-01-16")
+        try store.record(.finish(book: 1), at: chicagoMorning.addingTimeInterval(60))
+        XCTAssertEqual(try history().first?.endDay, "2027-01-16")
+        XCTAssertEqual(try eventDays(), ["2027-01-15", "2027-01-15"], "the events still carry the phone's own day")
+    }
+
+    func testWithNoZoneSetAStatusChangeNotSentYetShowsThePhonesDay() throws {
+        try saveEmptyStats(zone: "UTC", set: false)
+        XCTAssertEqual(CatalogStore.day(chicagoEvening), "2027-01-14")
+        try store.record(.start(book: 1), at: chicagoEvening)
+        XCTAssertEqual(try history().first?.beginDay, "2027-01-14")
+    }
+
+    func testWithNoZoneSetAListenNotSentYetShowsTheServersUTCDay() throws {
+        try saveEmptyStats(zone: "UTC", set: false)
+        try listen(from: chicagoEvening)
+        XCTAssertEqual(try history().first?.beginDay, "2027-01-15")
+        XCTAssertEqual(try history().first?.endDay, "2027-01-15")
+    }
+
+    func testAStatusChangeShowsItsNewDayOnceStatsBringTheUsersZone() throws {
+        try store.record(.start(book: 1), at: chicagoMorning)
+        XCTAssertEqual(try history().first?.beginDay, "2027-01-15", "before any Stats, the phone's own day")
+        try saveEmptyStats(zone: "Asia/Tokyo", set: true)
+        XCTAssertEqual(try history().first?.beginDay, "2027-01-16")
+        try saveEmptyStats(zone: "Asia/Tokyo", set: false)
+        XCTAssertEqual(try history().first?.beginDay, "2027-01-15", "a zone no longer chosen")
+    }
+
     // MARK: - A Read-through a status choice not sent yet made, which reading carried on
 
     func testDeletingAReadThroughAnUnsentStartBeganAndListeningFinishedStaysDeleted() throws {
@@ -707,9 +751,9 @@ final class ReadingRecordSyncTests: XCTestCase {
 
     /// A copy of Reading Stats with nothing in it, fetched a minute ago,
     /// from a server that keeps the user's days in zone.
-    private func saveEmptyStats(zone: String = "UTC", fetchedAt: Date = Date().addingTimeInterval(-60)) throws {
+    private func saveEmptyStats(zone: String = "UTC", set: Bool = false, fetchedAt: Date = Date().addingTimeInterval(-60)) throws {
         try store.saveStats(makeShishoDecoder().decode(Shishoapp.StatsResponse.self, from: Data("""
-        {"year":null,"years":[],"time_zone":"\(zone)","totals":{"finished":0,"rereads":0,"did_not_finish":0,"reading_seconds":0,
+        {"year":null,"years":[],"time_zone":"\(zone)","time_zone_set":\(set),"totals":{"finished":0,"rereads":0,"did_not_finish":0,"reading_seconds":0,
           "listening_seconds":0,"words_read":0,"average_rating":null},"pace":{},"periods":[],"genres":[],"tags":[],"authors":[],
           "kinds":[],"ratings":[],"places":[]}
         """.utf8)), year: nil, fetchedAt: fetchedAt)

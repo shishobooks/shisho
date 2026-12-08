@@ -272,19 +272,19 @@ extension CatalogStore {
     /// Sessions the server took in before the fetch began are counted in it
     /// now, so they stop being laid over it.
     ///
-    /// A time zone the copies didn't say before is one the server may have
-    /// dated a Read-through made here in, so a delete waiting for its id
-    /// hides what it can be deleting by it too (hideAwaited).
+    /// A time zone the copies didn't say before, or one chosen or no longer
+    /// chosen, dates what this device made and hasn't sent anew
+    /// (ServerDays), and is one the server may have dated a Read-through
+    /// made here in, so a delete waiting for its id hides what it can be
+    /// deleting by it too (hideAwaited). The layer is rebuilt for both.
     func saveStats(_ stats: Shishoapp.StatsResponse, year: Int?, fetchedAt: Date) throws {
         let body = try JSONEncoder().encode(stats)
         try pool.write { db in
-            let zone = try CatalogStore.statsZone(db)
+            let days = try CatalogStore.serverDays(db)
             try db.execute(sql: "INSERT OR REPLACE INTO stats_cache (range_key, body, fetched_at) VALUES (?, ?, ?)",
                            arguments: [year ?? 0, body, fetchedAt.timeIntervalSince1970])
-            guard try CatalogStore.statsZone(db) != zone else { return }
-            let books = try Int.fetchAll(db, sql: "SELECT book_id FROM pending_read_through_deletes WHERE read_through_id IS NULL")
-            if !books.isEmpty {
-                try CatalogStore.rebuildLayer(db, scope: LayerScope(books: Set(books)))
+            if try CatalogStore.serverDays(db) != days {
+                try CatalogStore.rebuildLayer(db)
             }
         }
     }

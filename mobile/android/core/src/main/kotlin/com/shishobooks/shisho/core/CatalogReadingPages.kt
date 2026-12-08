@@ -309,20 +309,19 @@ internal fun historyEntries(db: Db, sql: String, vararg arguments: Any?): List<H
 
 /**
  * Keeps the server's Reading Stats for a range, year or all time with null,
- * fetched at fetchedAt. A time zone the copies didn't say before is one the
- * server may have dated a Read-through made here in, so a delete waiting for
- * its id hides what it can be deleting by it too ([hideAwaited]).
+ * fetched at fetchedAt. A time zone the copies didn't say before, or one
+ * chosen or no longer chosen, dates what this device made and hasn't sent anew
+ * ([ServerDays]), and is one the server may have dated a Read-through made
+ * here in, so a delete waiting for its id hides what it can be deleting by it
+ * too ([hideAwaited]). The layer is rebuilt for both.
  */
 suspend fun CatalogStore.saveStats(stats: StatsResponse, year: Long?, fetchedAt: Double) = write { db ->
-    val zone = statsZone(db)
+    val days = serverDays(db)
     db.execute(
         "INSERT OR REPLACE INTO stats_cache (range_key, body, fetched_at) VALUES (?, ?, ?)",
         year ?: 0L, ShishoJson.encodeToString(StatsResponse.serializer(), stats), fetchedAt,
     )
-    if (statsZone(db) != zone) {
-        val books = db.longs("SELECT book_id FROM pending_read_through_deletes WHERE read_through_id IS NULL")
-        if (books.isNotEmpty()) rebuildLayer(db, LayerScope(books = books.toMutableSet()))
-    }
+    if (serverDays(db) != days) rebuildLayer(db)
 }
 
 /**

@@ -1,6 +1,7 @@
 package com.shishobooks.shisho.core
 
 import com.shishobooks.shisho.api.ShishoJson
+import com.shishobooks.shisho.api.shishoapp.JournalBookPayload
 import com.shishobooks.shisho.api.shishoapp.JournalReadThroughDeletePayload
 import com.shishobooks.shisho.api.shishoapp.JournalResult
 import com.shishobooks.shisho.api.shishoapp.JournalResultKind
@@ -485,6 +486,63 @@ class ReadingRecordSyncTest {
         }
     }
 
+    /** 10:00 on 2027-01-15 in Chicago, which is 2027-01-16 in Tokyo. */
+    private val chicagoMorning = 1_800_028_800.0
+
+    /** The day each status event in the journal carries. */
+    private suspend fun eventDays() = store.read { db ->
+        db.query("SELECT payload FROM journal WHERE type IN ('read_through_start', 'read_through_finish') ORDER BY seq") { it.string(0) }
+    }.map { ShishoJson.decodeFromString(JournalBookPayload.serializer(), it).day }
+
+    @Test
+    fun aStatusChangeNotSentYetShowsTheDayTheServerWillDateItInTheUsersZone() = runTest {
+        setUp()
+        saveEmptyStats("Asia/Tokyo", set = true)
+        inZone("America/Chicago") {
+            assertEquals("2027-01-15", day(chicagoMorning))
+            store.record(ReadingChange.Start(1), chicagoMorning)
+            assertEquals("2027-01-16", history().first().beginDay)
+            store.record(ReadingChange.Finish(1), chicagoMorning + 60)
+            assertEquals("2027-01-16", history().first().endDay)
+            assertEquals(listOf("2027-01-15", "2027-01-15"), eventDays(), "the events still carry the phone's own day")
+        }
+    }
+
+    @Test
+    fun withNoZoneSetAStatusChangeNotSentYetShowsThePhonesDay() = runTest {
+        setUp()
+        saveEmptyStats("UTC", set = false)
+        inZone("America/Chicago") {
+            assertEquals("2027-01-14", day(chicagoEvening))
+            store.record(ReadingChange.Start(1), chicagoEvening)
+            assertEquals("2027-01-14", history().first().beginDay)
+        }
+    }
+
+    @Test
+    fun withNoZoneSetAListenNotSentYetShowsTheServersUtcDay() = runTest {
+        setUp()
+        saveEmptyStats("UTC", set = false)
+        inZone("America/Chicago") {
+            listen(start = chicagoEvening)
+            assertEquals("2027-01-15", history().first().beginDay)
+            assertEquals("2027-01-15", history().first().endDay)
+        }
+    }
+
+    @Test
+    fun aStatusChangeShowsItsNewDayOnceStatsBringTheUsersZone() = runTest {
+        setUp()
+        inZone("America/Chicago") {
+            store.record(ReadingChange.Start(1), chicagoMorning)
+            assertEquals("2027-01-15", history().first().beginDay, "before any Stats, the phone's own day")
+            saveEmptyStats("Asia/Tokyo", set = true)
+            assertEquals("2027-01-16", history().first().beginDay)
+            saveEmptyStats("Asia/Tokyo", set = false)
+            assertEquals("2027-01-15", history().first().beginDay, "a zone no longer chosen")
+        }
+    }
+
     // A Read-through a status choice not sent yet made, which reading carried on
 
     @Test
@@ -580,11 +638,11 @@ class ReadingRecordSyncTest {
     }
 
     /** A copy of Reading Stats with nothing in it, fetched a minute ago, from a server that keeps the user's days in zone. */
-    private suspend fun saveEmptyStats(zone: String = "UTC", fetchedAt: Double = nowSeconds() - 60) = store.saveStats(
+    private suspend fun saveEmptyStats(zone: String = "UTC", fetchedAt: Double = nowSeconds() - 60, set: Boolean = false) = store.saveStats(
         ShishoJson.decodeFromString(
             StatsResponse.serializer(),
             """
-            {"year":null,"years":[],"time_zone":"$zone","totals":{"finished":0,"rereads":0,"did_not_finish":0,"reading_seconds":0,
+            {"year":null,"years":[],"time_zone":"$zone","time_zone_set":$set,"totals":{"finished":0,"rereads":0,"did_not_finish":0,"reading_seconds":0,
               "listening_seconds":0,"words_read":0,"average_rating":null},"pace":{},"periods":[],"genres":[],"tags":[],"authors":[],
               "kinds":[],"ratings":[],"places":[]}
             """,

@@ -18,7 +18,7 @@ import (
 // nil. Read-throughs count by the day they ended, as stored; Session time is
 // grouped into days in the user's time zone.
 func (svc *Service) Stats(ctx context.Context, user *models.User, year *int) (*ReadingStatsResponse, error) {
-	loc, err := userLocation(ctx, svc.db, user.ID)
+	loc, zoneSet, err := userZone(ctx, svc.db, user.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -46,13 +46,14 @@ func (svc *Service) Stats(ctx context.Context, user *models.User, year *int) (*R
 	}
 
 	resp := &ReadingStatsResponse{
-		TimeZone: loc.String(),
-		Year:     year,
-		Years:    years,
-		Periods:  []ReadingStatsPeriod{},
-		Kinds:    []ReadingStatsKindCount{},
-		Ratings:  []ReadingStatsRatingCount{},
-		Places:   []ReadingStatsPlace{},
+		TimeZone:    loc.String(),
+		TimeZoneSet: zoneSet,
+		Year:        year,
+		Years:       years,
+		Periods:     []ReadingStatsPeriod{},
+		Kinds:       []ReadingStatsKindCount{},
+		Ratings:     []ReadingStatsRatingCount{},
+		Places:      []ReadingStatsPlace{},
 	}
 
 	periods := newPeriodTable(year, years)

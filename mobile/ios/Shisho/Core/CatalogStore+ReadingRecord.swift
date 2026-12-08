@@ -492,6 +492,38 @@ extension CatalogStore {
         .readingPosition, .readingSession,
     ].map(\.rawValue))
 
+    /// How the server will date a Read-through this device's events start
+    /// or end, as Reading Stats' copy says (lateDay and userDay in
+    /// pkg/reading), so one not sent yet shows the day it will have.
+    struct ServerDays: Equatable {
+        /// The zone the user chose, which dates status events, or nil when
+        /// they chose none and the server keeps the phone's own day the event
+        /// carries.
+        var chosen: TimeZone?
+        /// The zone that dates a Read-through reading starts or ends: the
+        /// user's, or UTC without one; the phone's own before any copy says.
+        var reading: TimeZone
+
+        /// Before any copy of Reading Stats: the phone's own days.
+        static let phone = ServerDays(chosen: nil, reading: .current)
+
+        /// The day of a status event at date, which carries the phone's own
+        /// day, empty from before events carried it.
+        func status(_ date: Date, _ carried: String) -> String {
+            if let chosen { return CatalogStore.day(date, in: chosen) }
+            return carried.isEmpty ? CatalogStore.day(date) : carried
+        }
+    }
+
+    /// ServerDays as the copy of Reading Stats says.
+    static func serverDays(_ db: Database) throws -> ServerDays {
+        guard let body = try Data.fetchOne(db, sql: "SELECT body FROM stats_cache ORDER BY range_key LIMIT 1"),
+              let stats = try? makeShishoDecoder().decode(Shishoapp.StatsResponse.self, from: body),
+              let zone = TimeZone(identifier: stats.timeZone)
+        else { return .phone }
+        return ServerDays(chosen: stats.timeZoneSet ? zone : nil, reading: zone)
+    }
+
     /// The phone's own day at date, as the journal's events carry it.
     static func day(_ date: Date, in zone: TimeZone = .current) -> String {
         var calendar = Calendar(identifier: .gregorian)
@@ -991,15 +1023,19 @@ extension CatalogStore {
             SELECT seq, type, at, payload, 0 AS accepted, \(bookOf) AS book FROM journal WHERE type IN (\(types))\(only)
             ORDER BY seq
             """)
+        let days = try serverDays(db)
         return rows.compactMap { row in
-            guard var event = layerEvent(seq: row["seq"], type: row["type"], at: row["at"], payload: row["payload"]) else { return nil }
+            guard var event = layerEvent(seq: row["seq"], type: row["type"], at: row["at"], payload: row["payload"], days: days)
+            else { return nil }
             event.accepted = row["accepted"]
             if let part, !part.covers(event.change, book: row["book"]) { return nil }
             return event
         }
     }
 
-    static func layerEvent(seq: Int, type: String, at: Double, payload: Data) -> LayerEvent? {
+    /// The event in the journal as the layer lays it over the synced copy,
+    /// dated as days says the server will date it.
+    static func layerEvent(seq: Int, type: String, at: Double, payload: Data, days: ServerDays = .phone) -> LayerEvent? {
         let decoder = makeShishoDecoder()
         func decode<T: Decodable>(_ kind: T.Type) -> T? { try? decoder.decode(kind, from: payload) }
         func ref(_ listID: Int?, _ localID: String?) -> ListRef? {
@@ -1011,11 +1047,11 @@ extension CatalogStore {
         let change: LayerEvent.Change?
         switch Shishoapp.JournalEventType(rawValue: type) {
         case .readThroughStart:
-            change = decode(Shishoapp.JournalBookPayload.self).map { .start(book: $0.bookId, day: $0.day.isEmpty ? day(date) : $0.day) }
+            change = decode(Shishoapp.JournalBookPayload.self).map { .start(book: $0.bookId, day: days.status(date, $0.day)) }
         case .readThroughFinish:
-            change = decode(Shishoapp.JournalBookPayload.self).map { .finish(book: $0.bookId, day: $0.day.isEmpty ? day(date) : $0.day) }
+            change = decode(Shishoapp.JournalBookPayload.self).map { .finish(book: $0.bookId, day: days.status(date, $0.day)) }
         case .readThroughAbandon:
-            change = decode(Shishoapp.JournalBookPayload.self).map { .abandon(book: $0.bookId, day: $0.day.isEmpty ? day(date) : $0.day) }
+            change = decode(Shishoapp.JournalBookPayload.self).map { .abandon(book: $0.bookId, day: days.status(date, $0.day)) }
         case .readThroughPause:
             change = decode(Shishoapp.JournalBookPayload.self).map { .pause(book: $0.bookId) }
         case .readThroughResume:
@@ -1062,8 +1098,8 @@ extension CatalogStore {
             change = decode(Shishoapp.JournalPositionPayload.self).map { p in
                 let since = p.listeningSince.flatMap(CatalogStore.timestamp)
                 return .position(file: p.fileId, seconds: p.seconds, page: p.page, percentage: p.percentage, atEnd: p.atEnd,
-                                 listened: p.listenedSeconds ?? 0, day: day(date),
-                                 sinceDay: since.map { day(Date(timeIntervalSince1970: $0)) }, since: since)
+                                 listened: p.listenedSeconds ?? 0, day: day(date, in: days.reading),
+                                 sinceDay: since.map { day(Date(timeIntervalSince1970: $0), in: days.reading) }, since: since)
             }
         case .readingSession:
             change = decode(Shishoapp.JournalSessionPayload.self).map { .session(file: $0.fileId) }
