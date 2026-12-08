@@ -35,7 +35,7 @@ tags:
       - swipe:
           direction: LEFT
 # The page is read once no turn waits for its page: a turn stuck in the
-# queue fails here, and so does a swipe that doubled. That each quick swipe
+# queue fails here, and so do swipes that went too far. That each quick swipe
 # lands is the pager's unit tests' to check: a CI simulator's stall can
 # drop one, so the comic is turned on to Page 4 a page at a time.
 - runFlow: subflows/settled_place.yaml

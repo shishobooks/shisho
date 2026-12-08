@@ -186,7 +186,7 @@ struct ReaderView: View {
             .background(.ultraThinMaterial, in: Circle())
             .transition(.opacity)
             .allowsHitTesting(false)
-            .accessibilityLabel(Text("Loading the next page"))
+            .accessibilityLabel(Text("Loading the page"))
             .accessibilityIdentifier("reader.turnLoading")
     }
 

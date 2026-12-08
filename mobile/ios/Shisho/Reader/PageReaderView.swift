@@ -32,7 +32,7 @@ struct PageReaderView: View {
                     .padding(14)
                     .background(.ultraThinMaterial, in: Circle())
                     .allowsHitTesting(false)
-                    .accessibilityLabel(Text("Loading the next page"))
+                    .accessibilityLabel(Text("Loading the page"))
                     .accessibilityIdentifier("reader.turnLoading")
             }
             VStack(spacing: 0) {
