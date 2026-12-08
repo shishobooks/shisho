@@ -181,9 +181,10 @@ type FeedEntry struct {
 	List            *FeedList            `json:"list,omitempty"`
 	Bookmark        *FeedBookmark        `json:"bookmark,omitempty"`
 
-	// seq is the entry's place in the change log, where a page that ends
-	// early after it puts its cursor.
-	seq int64
+	// Seq is the entry's place in the change log, where a page that ends
+	// early after it puts its cursor, and what Reading Stats' FeedCursor is
+	// compared with. 0 from a server before it was sent.
+	Seq int64 `json:"seq"`
 }
 
 // PageList is a CBZ's pages, the names of its archive entries in the
@@ -508,6 +509,11 @@ type FeedReadThrough struct {
 	// names, for Reading History, and null while the Book exists.
 	BookTitle   *string  `json:"book_title"`
 	BookAuthors []string `json:"book_authors" tstype:"string[] | null"`
+	// EndSeq is the feed's seq when its outcome or end day last changed. Its
+	// entry moves past that for other changes, such as its Book being
+	// deleted, so a copy of Reading Stats whose FeedCursor is at or after
+	// EndSeq counts it as it ends now. Null from a server before it was kept.
+	EndSeq *int64 `json:"end_seq"`
 }
 
 // FeedBookmark is one of the user's Bookmarks: a moment in an audiobook
@@ -672,14 +678,18 @@ type JournalBookPayload struct {
 	Day    string `json:"day,omitempty" validate:"omitempty,date"`
 }
 
-// JournalReadThroughDeletePayload deletes one of the user's Read-throughs:
-// ReadThroughID, from the feed, or, with BookID instead, the one underway
-// in that Book, as Mark as not started does, unless it began after Day.
-// One already gone stays gone.
+// JournalReadThroughDeletePayload deletes one of the user's Read-throughs,
+// named by exactly one of: ReadThroughID, from the feed; BookID, the one
+// underway in that Book, as Mark as not started does, unless it began after
+// Day; or MadeBy, from a server listing CapabilityJournalOutcomes, the id of
+// this installation's event that made it (ADR 0033), which deletes nothing
+// when that event made none or was taken in before the server kept what
+// events made. One already gone stays gone.
 type JournalReadThroughDeletePayload struct {
-	ReadThroughID *int   `json:"read_through_id,omitempty" validate:"omitempty,min=1"`
-	BookID        *int   `json:"book_id,omitempty" validate:"omitempty,min=1"`
-	Day           string `json:"day,omitempty" validate:"omitempty,date"`
+	ReadThroughID *int    `json:"read_through_id,omitempty" validate:"omitempty,min=1"`
+	BookID        *int    `json:"book_id,omitempty" validate:"omitempty,min=1"`
+	MadeBy        *string `json:"made_by,omitempty" validate:"omitempty,min=1,max=64"`
+	Day           string  `json:"day,omitempty" validate:"omitempty,date"`
 }
 
 // JournalRatingPayload sets a Book's Rating, in quarter stars from 1 to 20,
@@ -759,16 +769,27 @@ type StatsResponse struct {
 	Years []int `json:"years"`
 	// TimeZone is the IANA zone the server groups reading into days in: the
 	// user's, or UTC when they set none.
-	TimeZone string             `json:"time_zone"`
-	Totals   StatsTotals        `json:"totals"`
-	Pace     StatsPace          `json:"pace"`
-	Periods  []StatsPeriod      `json:"periods"`
-	Genres   []StatsCount       `json:"genres"`
-	Tags     []StatsCount       `json:"tags"`
-	Authors  []StatsCount       `json:"authors"`
-	Kinds    []StatsKindCount   `json:"kinds"`
-	Ratings  []StatsRatingCount `json:"ratings"`
-	Places   []StatsPlace       `json:"places"`
+	TimeZone string `json:"time_zone"`
+	// TimeZoneSet is whether the user chose TimeZone. The server dates a
+	// Read-through reading starts or ends in TimeZone either way, but one a
+	// status event starts or ends in it only when it was chosen, and by the
+	// phone's own day (the event's day) otherwise. Null from a server that
+	// doesn't say, which answered UTC when the user chose none.
+	TimeZoneSet *bool              `json:"time_zone_set"`
+	Totals      StatsTotals        `json:"totals"`
+	Pace        StatsPace          `json:"pace"`
+	Periods     []StatsPeriod      `json:"periods"`
+	Genres      []StatsCount       `json:"genres"`
+	Tags        []StatsCount       `json:"tags"`
+	Authors     []StatsCount       `json:"authors"`
+	Kinds       []StatsKindCount   `json:"kinds"`
+	Ratings     []StatsRatingCount `json:"ratings"`
+	Places      []StatsPlace       `json:"places"`
+	// FeedCursor is the feed's cursor these figures reflect: a Read-through
+	// the feed sent with a Seq at or before it is counted as it was then.
+	// Null when the user's records changed while they were counted, and from
+	// a server before it was sent.
+	FeedCursor *int64 `json:"feed_cursor"`
 }
 
 // StatsTotals are the range's summary figures.
@@ -890,6 +911,11 @@ type StatsCalendarResponse struct {
 	Books []StatsBookRef `json:"books"`
 	// Days are the days with anything on them, in order.
 	Days []StatsCalendarDay `json:"days"`
+	// FeedCursor is the feed's cursor these figures reflect: a Read-through
+	// the feed sent with a Seq at or before it is counted as it was then.
+	// Null when the user's records changed while they were counted, and from
+	// a server before it was sent.
+	FeedCursor *int64 `json:"feed_cursor"`
 }
 
 // StatsCalendarDay is one day of the calendar and the Books on it.
@@ -934,6 +960,11 @@ type StatsDayResponse struct {
 	TimeZone string            `json:"time_zone"`
 	Sessions []StatsDaySession `json:"sessions"`
 	Finished []StatsBookRef    `json:"finished"`
+	// FeedCursor is the feed's cursor these figures reflect: a Read-through
+	// the feed sent with a Seq at or before it is counted as it was then.
+	// Null when the user's records changed while they were counted, and from
+	// a server before it was sent.
+	FeedCursor *int64 `json:"feed_cursor"`
 }
 
 // StatsDaySession is one Reading Session that touched the day, in the order
@@ -987,4 +1018,10 @@ type JournalResult struct {
 	ID     string `json:"id"`
 	Result string `json:"result" tstype:"JournalResultKind"`
 	Reason string `json:"reason,omitempty"`
+	// ResetPositions says whether an event taken in took its Book's Reading
+	// Positions back to the start, as a Start or an Add to To Read does when
+	// it applies (ADR 0033); a duplicate says what the first answer did. Null
+	// from a server before it was sent, and for a duplicate taken in before
+	// the server kept it.
+	ResetPositions *bool `json:"reset_positions,omitempty"`
 }

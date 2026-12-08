@@ -40,6 +40,26 @@ type LateEvent struct {
 	// Claim runs first in the change's transaction, so the journal records
 	// the event exactly when it's applied.
 	Claim func(ctx context.Context, tx bun.Tx) error
+	// Made, when set, runs last in the change's transaction with what the
+	// change made, so the journal keeps it with the event (ADR 0033).
+	Made func(ctx context.Context, tx bun.Tx, made Made) error
+}
+
+// Made is what one of the Shisho app's changes did that the app can't see
+// until the feed brings it (ADR 0033): the Read-through it made, if any, and
+// whether it took the Book's Reading Positions back to the start.
+type Made struct {
+	ReadThroughID  *int
+	ResetPositions bool
+}
+
+// made is what making rt, and resetting the Book's places or not, did.
+func made(rt *models.ReadThrough, reset bool) Made {
+	if rt == nil {
+		return Made{ResetPositions: reset}
+	}
+	id := rt.ID
+	return Made{ReadThroughID: &id, ResetPositions: reset}
 }
 
 // ErrLateNothingUnderway refuses a Mark as Did Not Finish with nothing
@@ -52,18 +72,36 @@ var ErrLateNothingUnderway = errors.New("nothing was underway to mark Did Not Fi
 // now (0 has no record).
 func (svc *Service) runLate(ctx context.Context, userID, bookID int, claim func(ctx context.Context, tx bun.Tx) error,
 	change func(ctx context.Context, tx bun.Tx) error) error {
+	e := LateEvent{UserID: userID, BookID: bookID, Claim: claim}
+	return svc.runLateMaking(ctx, e, func(ctx context.Context, tx bun.Tx) (Made, error) {
+		return Made{}, change(ctx, tx)
+	})
+}
+
+// runLateMaking is runLate for e, a change that can make a Read-through or
+// reset places, which it reports to e.Made.
+func (svc *Service) runLateMaking(ctx context.Context, e LateEvent, change func(ctx context.Context, tx bun.Tx) (Made, error)) error {
 	return svc.db.RunInTx(ctx, &sql.TxOptions{}, func(ctx context.Context, tx bun.Tx) error {
-		if claim != nil {
-			if err := claim(ctx, tx); err != nil {
+		if e.Claim != nil {
+			if err := e.Claim(ctx, tx); err != nil {
 				return err
 			}
 		}
-		if err := change(ctx, tx); err != nil || bookID == 0 {
+		made, err := change(ctx, tx)
+		if err != nil {
 			return err
 		}
-		_, err := tx.NewUpdate().Model((*models.UserBook)(nil)).Set("updated_at = ?", svc.now()).
-			Where("user_id = ? AND book_id = ?", userID, bookID).Exec(ctx)
-		return errors.WithStack(err)
+		if e.BookID != 0 {
+			_, err := tx.NewUpdate().Model((*models.UserBook)(nil)).Set("updated_at = ?", svc.now()).
+				Where("user_id = ? AND book_id = ?", e.UserID, e.BookID).Exec(ctx)
+			if err != nil {
+				return errors.WithStack(err)
+			}
+		}
+		if e.Made != nil {
+			return e.Made(ctx, tx, made)
+		}
+		return nil
 	})
 }
 
@@ -85,38 +123,37 @@ func after(stamp *time.Time, at time.Time) bool {
 // lateDay is the day e happened: in the user's time zone when they set one,
 // as the web dates its changes, or else the phone's own day.
 func lateDay(ctx context.Context, db bun.IDB, e LateEvent) (string, error) {
-	var zone *string
-	err := db.NewSelect().Model((*models.UserSettings)(nil)).Column("us.time_zone").
-		Where("us.user_id = ?", e.UserID).Scan(ctx, &zone)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return "", errors.WithStack(err)
+	location, set, err := userZone(ctx, db, e.UserID)
+	if err != nil {
+		return "", err
 	}
-	if zone == nil && e.DeviceDay != "" {
+	if !set && e.DeviceDay != "" {
 		return e.DeviceDay, nil
 	}
-	return userDay(ctx, db, e.UserID, e.At)
+	return e.At.In(location).Format(time.DateOnly), nil
 }
 
 // LateStart starts a Read-through as Start does, begun the day e happened.
 // A Book already underway stays as it is.
 func (svc *Service) LateStart(ctx context.Context, e LateEvent) error {
-	return svc.runLate(ctx, e.UserID, e.BookID, e.Claim, func(ctx context.Context, tx bun.Tx) error {
+	return svc.runLateMaking(ctx, e, func(ctx context.Context, tx bun.Tx) (Made, error) {
 		ub, err := userBookAt(ctx, tx, e.UserID, e.BookID)
 		if err != nil || after(ub.StatusChosenAt, e.At) {
-			return err
+			return Made{}, err
 		}
 		underway, err := retrieveUnderway(ctx, tx, e.UserID, e.BookID)
 		if err != nil || underway != nil {
-			return err
+			return Made{}, err
 		}
 		day, err := lateDay(ctx, tx, e)
 		if err != nil {
-			return err
+			return Made{}, err
 		}
-		if _, err := startReadThrough(ctx, tx, e.UserID, e.BookID, day, svc.now(), e.At, 0); err != nil {
-			return err
+		rt, err := startReadThrough(ctx, tx, e.UserID, e.BookID, day, svc.now(), e.At, 0)
+		if err != nil {
+			return Made{}, err
 		}
-		return chooseStatus(ctx, tx, e.UserID, e.BookID, false, e.At)
+		return made(rt, true), chooseStatus(ctx, tx, e.UserID, e.BookID, false, e.At)
 	})
 }
 
@@ -130,14 +167,18 @@ func (svc *Service) LateStart(ctx context.Context, e LateEvent) error {
 // adds nothing. Marking Did Not Finish with nothing underway is refused with
 // ErrLateNothingUnderway.
 func (svc *Service) LateEnd(ctx context.Context, e LateEvent, outcome string) error {
-	return svc.runLate(ctx, e.UserID, e.BookID, e.Claim, func(ctx context.Context, tx bun.Tx) error {
+	return svc.runLateMaking(ctx, e, func(ctx context.Context, tx bun.Tx) (Made, error) {
 		ub, err := userBookAt(ctx, tx, e.UserID, e.BookID)
 		if err != nil {
-			return err
+			return Made{}, err
 		}
 		day, err := lateDay(ctx, tx, e)
 		if err != nil {
-			return err
+			return Made{}, err
+		}
+		historyOnly := func() (Made, error) {
+			rt, err := insertHistoryOnly(ctx, tx, e, outcome, day, svc.now())
+			return made(rt, false), err
 		}
 		if after(ub.StatusChosenAt, e.At) {
 			if !ub.Reference {
@@ -149,33 +190,33 @@ func (svc *Service) LateEnd(ctx context.Context, e LateEvent, outcome string) er
 					Where("rt.end_day >= ? OR COALESCE(rt.state_changed_at, rt.updated_at) > ?", day, e.At).
 					Exists(ctx)
 				if err != nil || ended {
-					return errors.WithStack(err)
+					return Made{}, errors.WithStack(err)
 				}
 			}
-			return insertHistoryOnly(ctx, tx, e, outcome, day, svc.now())
+			return historyOnly()
 		}
 		underway, err := retrieveUnderway(ctx, tx, e.UserID, e.BookID)
 		if err != nil {
-			return err
+			return Made{}, err
 		}
 		if underway != nil && (underway.BeginDay != nil && day < *underway.BeginDay || underway.Began().After(e.At)) {
 			// Underway since after this, as one a device started from
 			// reading later, so this ended an earlier pass.
-			return insertHistoryOnly(ctx, tx, e, outcome, day, svc.now())
+			return historyOnly()
 		}
-		err = end(ctx, tx, e.UserID, e.BookID, outcome, day, svc.now(), e.At)
+		rt, err := endMaking(ctx, tx, e.UserID, e.BookID, outcome, day, svc.now(), e.At)
 		if errors.Is(err, ErrNothingUnderway) {
-			return ErrLateNothingUnderway
+			return Made{}, ErrLateNothingUnderway
 		}
-		return err
+		return made(rt, false), err
 	})
 }
 
 // insertHistoryOnly records a Read-through of e's Book that ended with
 // outcome on day, with no begin day, as history only.
-func insertHistoryOnly(ctx context.Context, tx bun.Tx, e LateEvent, outcome, day string, now time.Time) error {
+func insertHistoryOnly(ctx context.Context, tx bun.Tx, e LateEvent, outcome, day string, now time.Time) (*models.ReadThrough, error) {
 	bookID := e.BookID
-	_, err := tx.NewInsert().Model(&models.ReadThrough{
+	rt := &models.ReadThrough{
 		CreatedAt:      now,
 		UpdatedAt:      now,
 		UserID:         e.UserID,
@@ -184,8 +225,11 @@ func insertHistoryOnly(ctx context.Context, tx bun.Tx, e LateEvent, outcome, day
 		Outcome:        outcome,
 		HistoryOnly:    true,
 		StateChangedAt: &e.At,
-	}).Exec(ctx)
-	return errors.WithStack(err)
+	}
+	if _, err := tx.NewInsert().Model(rt).Exec(ctx); err != nil {
+		return nil, errors.WithStack(err)
+	}
+	return rt, nil
 }
 
 // LateSetPaused pauses or resumes the Read-through underway, unless it
@@ -231,34 +275,36 @@ func (svc *Service) LateReference(ctx context.Context, e LateEvent, mark bool) e
 // LateDeleteReadThrough deletes one of the user's Read-throughs as
 // DeleteReadThrough does: rtID, or with rtID nil, the one underway in
 // bookID, unless that began after e, a pass the phone never saw. One gone
-// already stays gone.
+// already stays gone. Deleting the one underway resets places, which it
+// reports to e.Made.
 func (svc *Service) LateDeleteReadThrough(ctx context.Context, e LateEvent, rtID *int) error {
-	return svc.runLate(ctx, e.UserID, e.BookID, e.Claim, func(ctx context.Context, tx bun.Tx) error {
+	return svc.runLateMaking(ctx, e, func(ctx context.Context, tx bun.Tx) (Made, error) {
 		var rt *models.ReadThrough
 		if rtID != nil {
 			rt = &models.ReadThrough{}
 			err := tx.NewSelect().Model(rt).Where("rt.id = ? AND rt.user_id = ?", *rtID, e.UserID).Scan(ctx)
 			if errors.Is(err, sql.ErrNoRows) {
-				return nil
+				return Made{}, nil
 			}
 			if err != nil {
-				return errors.WithStack(err)
+				return Made{}, errors.WithStack(err)
 			}
 		} else {
 			underway, err := retrieveUnderway(ctx, tx, e.UserID, e.BookID)
 			if err != nil || underway == nil {
-				return err
+				return Made{}, err
 			}
 			day, err := lateDay(ctx, tx, e)
 			if err != nil {
-				return err
+				return Made{}, err
 			}
 			if underway.BeginDay != nil && *underway.BeginDay > day || underway.Began().After(e.At) {
-				return nil
+				return Made{}, nil
 			}
 			rt = underway
 		}
-		return deleteReadThrough(ctx, tx, rt, e.At)
+		reset, err := deleteReadThrough(ctx, tx, rt, e.At)
+		return Made{ResetPositions: reset}, err
 	})
 }
 
@@ -278,13 +324,14 @@ func (svc *Service) LateSetRating(ctx context.Context, e LateEvent, units *int) 
 // unless the user made a status choice or changed its place on To Read
 // since. A Book already on To Read, or underway, stays as it is.
 func (svc *Service) LateAddToRead(ctx context.Context, e LateEvent) error {
-	return svc.runLate(ctx, e.UserID, e.BookID, e.Claim, func(ctx context.Context, tx bun.Tx) error {
+	return svc.runLateMaking(ctx, e, func(ctx context.Context, tx bun.Tx) (Made, error) {
 		ub, err := userBookAt(ctx, tx, e.UserID, e.BookID)
 		if err != nil || after(ub.StatusChosenAt, e.At) || after(ub.ToReadChangedAt, e.At) {
-			return err
+			return Made{}, err
 		}
-		_, err = appendToRead(ctx, tx, e.UserID, []int{e.BookID}, e.At)
-		return err
+		// Adding resets the Book's places when it joins To Read.
+		added, err := appendToRead(ctx, tx, e.UserID, []int{e.BookID}, e.At)
+		return Made{ResetPositions: added > 0}, err
 	})
 }
 

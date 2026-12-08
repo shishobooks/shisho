@@ -1,6 +1,7 @@
 package shishoapp
 
 import (
+	"context"
 	"net/http"
 
 	"github.com/labstack/echo/v4"
@@ -12,6 +13,36 @@ import (
 // Reading Stats' Calendar: the same heatmap, month, and day the web's
 // Calendar tab shows, with each Book named by its id for the app to find in
 // its own catalog.
+
+// feedTries is how many times atFeedCursor counts before giving up on
+// naming the cursor.
+const feedTries = 3
+
+// atFeedCursor runs count, which reads userID's Reading Stats or Calendar,
+// and returns the feed cursor what it read reflects: the latest entry of the
+// user's own records, when it was the same before count and after, so every
+// change to them the feed sends at or before it was there for count to read,
+// and none after it was. Nil when they kept changing; count's last run
+// stands.
+func (h *handler) atFeedCursor(ctx context.Context, userID int, count func() error) (*int64, error) {
+	for range feedTries {
+		before, err := h.feed.LastOwn(ctx, userID)
+		if err != nil {
+			return nil, err
+		}
+		if err := count(); err != nil {
+			return nil, err
+		}
+		after, err := h.feed.LastOwn(ctx, userID)
+		if err != nil {
+			return nil, err
+		}
+		if before == after {
+			return &after, nil
+		}
+	}
+	return nil, nil
+}
 
 // statsHeatmap sends the user's reading for a year, or the last 12 months,
 // a day at a time.
@@ -46,12 +77,17 @@ func (h *handler) statsCalendar(c echo.Context) error {
 	if err := c.Bind(&q); err != nil {
 		return errors.WithStack(err)
 	}
-	resp, err := h.reading.StatsCalendar(c.Request().Context(), user, q.Year, q.Month)
+	ctx := c.Request().Context()
+	var resp *reading.ReadingStatsCalendarResponse
+	cursor, err := h.atFeedCursor(ctx, user.ID, func() (err error) {
+		resp, err = h.reading.StatsCalendar(ctx, user, q.Year, q.Month)
+		return err
+	})
 	if err != nil {
 		return err
 	}
 	out := StatsCalendarResponse{Year: resp.Year, Month: resp.Month, Books: bookRefs(resp.Books),
-		Days: make([]StatsCalendarDay, 0, len(resp.Days))}
+		Days: make([]StatsCalendarDay, 0, len(resp.Days)), FeedCursor: cursor}
 	for _, d := range resp.Days {
 		day := StatsCalendarDay{Day: d.Day, Books: make([]StatsCalendarDayBook, 0, len(d.Books))}
 		for _, b := range d.Books {
@@ -73,12 +109,17 @@ func (h *handler) statsDay(c echo.Context) error {
 	if err := c.Bind(&q); err != nil {
 		return errors.WithStack(err)
 	}
-	resp, err := h.reading.StatsDay(c.Request().Context(), user, q.Day)
+	ctx := c.Request().Context()
+	var resp *reading.ReadingStatsDayResponse
+	cursor, err := h.atFeedCursor(ctx, user.ID, func() (err error) {
+		resp, err = h.reading.StatsDay(ctx, user, q.Day)
+		return err
+	})
 	if err != nil {
 		return err
 	}
 	out := StatsDayResponse{Day: resp.Day, TimeZone: resp.TimeZone, Finished: bookRefs(resp.Finished),
-		Sessions: make([]StatsDaySession, 0, len(resp.Sessions))}
+		Sessions: make([]StatsDaySession, 0, len(resp.Sessions)), FeedCursor: cursor}
 	for _, s := range resp.Sessions {
 		out.Sessions = append(out.Sessions, StatsDaySession{
 			ID: s.ID, Book: bookRef(s.Book), StartedAt: s.StartedAt, EndedAt: s.EndedAt, Seconds: s.Seconds,

@@ -99,6 +99,42 @@ internal val userBookTypes = listOf(
     JournalEventType.ToReadAdd, JournalEventType.ToReadRemove, JournalEventType.ToReadMove,
 )
 
+/**
+ * How the server will date a Read-through this device's events start or end,
+ * as Reading Stats' copy says (lateDay and userDay in pkg/reading), so one not
+ * sent yet shows the day it will have.
+ */
+data class ServerDays(
+    /**
+     * The zone the user chose, which dates status events, or null when they
+     * chose none and the server keeps the phone's own day the event carries.
+     */
+    val chosen: ZoneId?,
+    /** The zone that dates a Read-through reading starts or ends: the user's, or UTC without one; the phone's own before any copy says. */
+    val reading: ZoneId,
+) {
+    /**
+     * The day of a status event at at, which carries the phone's own day,
+     * empty from before events carried it, which the server dates as reading.
+     */
+    fun status(at: Double, carried: String): String = chosen?.let { day(at, it) } ?: carried.ifEmpty { day(at, reading) }
+
+    companion object {
+        /** Before any copy of Reading Stats: the phone's own days. */
+        fun phone() = ServerDays(null, ZoneId.systemDefault())
+    }
+}
+
+/**
+ * [ServerDays] as the newest copy of Reading Stats says. A server that doesn't
+ * say whether the user chose the zone answered UTC when they chose none.
+ */
+internal fun serverDays(db: Db): ServerDays {
+    val stats = newestStats(db) ?: return ServerDays.phone()
+    val zone = zoneOrNull(stats.timeZone) ?: return ServerDays.phone()
+    return ServerDays(if (stats.timeZoneSet ?: (stats.timeZone != "UTC")) zone else null, zone)
+}
+
 /** The phone's own day at at, as the journal's events carry it: YYYY-MM-DD. */
 fun day(at: Double, zone: ZoneId = ZoneId.systemDefault()): String =
     Instant.ofEpochMilli(Math.round(at * 1000)).atZone(zone).toLocalDate().toString()
@@ -199,11 +235,12 @@ internal fun record(db: Db, change: ReadingChange, at: Double, zone: ZoneId = Zo
                         JournalEventType.ReadThroughStart, JournalEventType.ReadThroughFinish, JournalEventType.ReadThroughAbandon,
                         JournalEventType.ReadThroughPause, JournalEventType.ReadThroughResume,
                     ).joinToString(",") { "'${it.raw}'" }
-                    db.execute(
-                        "DELETE FROM journal WHERE seq >= ? AND seq <= ? AND book_id = ? AND type IN ($later) AND held_for IS NULL AND sent_at IS NULL",
-                        -id, ended, bookId,
-                    )
-                    // Nothing goes to the server, whose places stay.
+                    val dropping = "FROM journal WHERE seq >= ? AND seq <= ? AND book_id = ? AND type IN ($later) AND held_for IS NULL AND sent_at IS NULL"
+                    val dropped = db.longs("SELECT seq $dropping", -id, ended, bookId)
+                    db.execute("DELETE $dropping", -id, ended, bookId)
+                    // Nothing goes to the server, whose places stay, so the
+                    // ones a dropped Start took come back.
+                    restorePlaces(db, dropped)
                     rebuildLayer(db, LayerScope(books = mutableSetOf(bookId)))
                     return RecordedChange()
                 }
@@ -211,8 +248,8 @@ internal fun record(db: Db, change: ReadingChange, at: Double, zone: ZoneId = Zo
                 // reading made or carried it on, whose places can't be
                 // dropped: its maker goes, so the server makes the one the
                 // delete then names.
-                deleteOnceKnown(db, id, bookId, at, day)
-                return RecordedChange(resetFiles = resetting?.let { resetPlaces(db, it, at) } ?: emptySet())
+                val seq = deleteOnceKnown(db, id, bookId, at, day)
+                return RecordedChange(resetFiles = resetting?.let { resetPlaces(db, it, at, seq) } ?: emptySet())
             }
         }
         is ReadingChange.MarkReference -> { type = JournalEventType.ReferenceMark; payload = book(change.book); bookId = change.book }
@@ -296,7 +333,7 @@ internal fun record(db: Db, change: ReadingChange, at: Double, zone: ZoneId = Zo
     }
     val seq = append(db, type, at, payload, fileId, coalesceKey = null, bookId = bookId)
     deleting?.let { keepDeletedReadThrough(db, it, seq, at) }
-    resetting?.let { resetFiles = resetPlaces(db, it, at) }
+    resetting?.let { resetFiles = resetPlaces(db, it, at, seq) }
     return RecordedChange(if (change is ReadingChange.CreateList) ReadingLayer.localId(seq) else null, resetFiles)
 }
 
@@ -314,16 +351,73 @@ private fun underway(db: Db, book: Long): Boolean =
  * at, as by reading again since. Moves not sent yet stay in the journal, as
  * Clear position leaves them: the server takes them in before the change,
  * which resets them too. It returns the Files whose place went.
+ *
+ * The server can apply the change without resetting anything, as a Start for
+ * a Book another device started first, or a delete of one another device
+ * finished, so what it takes is kept under its seq, saveFor, until the server
+ * says ([restorePlaces]).
  */
-internal fun resetPlaces(db: Db, book: Long, at: Double): Set<Long> {
+internal fun resetPlaces(db: Db, book: Long, at: Double, saveFor: Long? = null): Set<Long> {
     val files = "SELECT id FROM book_files WHERE book_id = $book AND file_role = 'main'"
     val local = db.longs("SELECT file_id FROM local_positions WHERE file_id IN ($files) AND updated_at <= ?", at)
     val synced = db.longs("SELECT file_id FROM reading_positions WHERE file_id IN ($files) AND occurred_at <= ?", at)
     if (local.isEmpty() && synced.isEmpty()) return emptySet()
+    if (saveFor != null) {
+        savePlaces(db, saveFor, "local_positions", local)
+        savePlaces(db, saveFor, "reading_positions", synced)
+    }
     db.execute("DELETE FROM local_positions WHERE file_id IN (${idList(local)})")
     local.forEach { dropLocalProgressWithoutPlace(db, it) }
     db.execute("DELETE FROM reading_positions WHERE file_id IN (${idList(synced)})")
     return (local + synced).toSet()
+}
+
+/** The places tables resetPlaces takes rows from, which restorePlaces puts back. */
+private val placeTables = listOf("local_positions", "reading_positions")
+
+private fun columns(db: Db, table: String) = db.query("SELECT name, type FROM pragma_table_info('$table')") { it.string(0) to it.string(1) }
+
+/** Keeps the rows of table for files, as resetPlaces takes them for the journal's event seq. */
+private fun savePlaces(db: Db, seq: Long, table: String, files: List<Long>) {
+    if (files.isEmpty()) return
+    // A double goes as text with every digit: JSON keeps only 15.
+    val fields = columns(db, table).joinToString(", ") { (name, type) ->
+        val real = listOf("REAL", "DOUB", "FLOA").any { type.uppercase().contains(it) }
+        "'$name', " + if (real) "CASE WHEN $name IS NULL THEN NULL ELSE printf('%!.17g', $name) END" else name
+    }
+    db.execute(
+        """
+        INSERT OR IGNORE INTO reset_saves (seq, place_table, file_id, row)
+        SELECT ?, ?, file_id, json_object($fields) FROM $table WHERE file_id IN (${idList(files)})
+        """,
+        seq, table,
+    )
+}
+
+/**
+ * Puts back the places the events seqs reset here, the server having reset
+ * none of them, or never getting them, as for a delete waiting for its id
+ * that went. A File with a place since, as by
+ * reading again, keeps that one. It returns the Books whose places came back.
+ */
+internal fun restorePlaces(db: Db, seqs: Collection<Long>): Set<Long> {
+    if (seqs.isEmpty()) return emptySet()
+    val these = "seq IN (${idList(seqs)})"
+    val files = db.longs("SELECT DISTINCT file_id FROM reset_saves WHERE $these")
+    if (files.isEmpty()) return emptySet()
+    for (table in placeTables) {
+        val names = columns(db, table).map { it.first }
+        db.execute(
+            """
+            INSERT OR IGNORE INTO $table (${names.joinToString(", ")})
+            SELECT ${names.joinToString(", ") { "json_extract(row, '$.$it')" }} FROM reset_saves WHERE $these AND place_table = ? ORDER BY seq
+            """,
+            table,
+        )
+    }
+    db.execute("DELETE FROM reset_saves WHERE $these")
+    files.forEach { keepLocalProgress(db, it) }
+    return db.longs("SELECT DISTINCT book_id FROM book_files WHERE id IN (${idList(files)})").toSet()
 }
 
 /**
@@ -599,6 +693,7 @@ private fun list(row: Row, books: Map<Long, List<ReadingRecord.ListBook>>): Read
  */
 private fun layerEvents(db: Db, part: LayerPart?): List<LayerEvent> {
     val types = layerTypes.joinToString(",") { "'$it'" }
+    val days = serverDays(db)
     // The part's Books' changes; with Lists, every List's, and with
     // Read-throughs by id, every delete by id alone and those naming one of
     // them, whose Book the feed can have taken away since. Those outside the
@@ -620,7 +715,7 @@ private fun layerEvents(db: Db, part: LayerPart?): List<LayerEvent> {
         ORDER BY seq
         """,
     ) { row ->
-        val event = layerEvent(row.long("seq"), row.string("type"), row.double("at"), row.string("payload"))?.copy(accepted = row.boolean("accepted"))
+        val event = layerEvent(row.long("seq"), row.string("type"), row.double("at"), row.string("payload"), days)?.copy(accepted = row.boolean("accepted"))
         event?.takeIf { part == null || part.covers(it.change, row.longOrNull("book")) }
     }.filterNotNull()
 }
@@ -651,7 +746,8 @@ private fun LayerPart.covers(change: LayerEvent.Change, book: Long?): Boolean = 
     else -> true
 }
 
-internal fun layerEvent(seq: Long, type: String, at: Double, payload: String): LayerEvent? {
+/** The event in the journal as the layer lays it over the synced copy, dated as days says the server will date it. */
+internal fun layerEvent(seq: Long, type: String, at: Double, payload: String, days: ServerDays = ServerDays.phone()): LayerEvent? {
     fun <T> decode(serializer: KSerializer<T>): T? = try {
         ShishoJson.decodeFromString(serializer, payload)
     } catch (_: IllegalArgumentException) {
@@ -662,7 +758,7 @@ internal fun layerEvent(seq: Long, type: String, at: Double, payload: String): L
         !localId.isNullOrEmpty() -> ListRef.Local(localId)
         else -> null
     }
-    fun JournalBookPayload.eventDay() = day.ifEmpty { day(at) }
+    fun JournalBookPayload.eventDay() = days.status(at, day)
     val change: LayerEvent.Change? = when (JournalEventType.of(type)) {
         JournalEventType.ReadThroughStart -> decode(JournalBookPayload.serializer())?.let { LayerEvent.Change.Start(it.bookId, it.eventDay()) }
         JournalEventType.ReadThroughFinish -> decode(JournalBookPayload.serializer())?.let { LayerEvent.Change.Finish(it.bookId, it.eventDay()) }
@@ -697,7 +793,8 @@ internal fun layerEvent(seq: Long, type: String, at: Double, payload: String): L
         JournalEventType.ReadingPosition -> decode(JournalPositionPayload.serializer())?.let { p ->
             LayerEvent.Change.Position(
                 file = p.fileId, seconds = p.seconds, page = p.page, percentage = p.percentage, atEnd = p.atEnd,
-                listened = p.listenedSeconds ?: 0.0, day = day(at), sinceDay = timestamp(p.listeningSince)?.let { day(it) },
+                listened = p.listenedSeconds ?: 0.0, day = day(at, days.reading),
+                sinceDay = timestamp(p.listeningSince)?.let { day(it, days.reading) },
                 since = timestamp(p.listeningSince),
             )
         }
@@ -820,10 +917,10 @@ internal fun keepAccepted(db: Db, row: JournalRow, now: Double = nowSeconds(), d
     if (row.type in layerTypes) {
         db.execute(
             """
-            INSERT OR REPLACE INTO journal_applied (seq, event_id, type, at, payload, file_id, book_id, accepted_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT OR REPLACE INTO journal_applied (seq, event_id, type, at, payload, file_id, book_id, accepted_at, sent_unnamed)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            row.seq, row.eventId, row.type, row.at, row.payload, row.fileId, row.bookId, now,
+            row.seq, row.eventId, row.type, row.at, row.payload, row.fileId, row.bookId, now, row.sentUnnamed,
         )
     }
     if (row.type == JournalEventType.ReadingSession.raw) {
@@ -889,7 +986,7 @@ internal fun confirmApplied(db: Db, list: Long, localId: String?) {
  * The feed caught up after since: what the server took in before then is in
  * the synced copy now, so what those changes touched is rebuilt, with any
  * Read-through delete that got the id it waited for, or went. It returns
- * whether one got its id, so it and the changes behind it can go.
+ * whether one got its id or went, so it, or the changes behind it, can go.
  */
 suspend fun CatalogStore.feedCaughtUp(since: Double): Boolean = write { db ->
     val scope = LayerScope()
@@ -937,12 +1034,12 @@ internal fun booksWithPlaces(db: Db, books: Set<Long>): Set<Long> {
  * made ([settlePendingDeletes]). The Book's later changes wait behind it, so
  * the server takes them after the delete, as they were made: a start isn't
  * lost to the Read-through still underway there, and a place after it
- * doesn't carry that one on.
+ * doesn't carry that one on. It returns the delete's seq.
  */
-internal fun deleteOnceKnown(db: Db, id: Long, book: Long, at: Double, day: String) {
+internal fun deleteOnceKnown(db: Db, id: Long, book: Long, at: Double, day: String): Long? {
     val deleted = db.first("SELECT begin_day, end_day, began_at, ended_at FROM read_throughs WHERE id = ?", id) {
         listOf(it.stringOrNull("begin_day"), it.stringOrNull("end_day"), it.doubleOrNull("began_at"), it.doubleOrNull("ended_at"))
-    } ?: return
+    } ?: return null
     val known = db.longs("SELECT id FROM synced_read_throughs WHERE book_id = ? ORDER BY id", book)
     val names = readThroughTypes.joinToString(",") { "'${it.raw}'" }
     val made = makingEvent(db, id, book) ?: 0L
@@ -960,14 +1057,28 @@ internal fun deleteOnceKnown(db: Db, id: Long, book: Long, at: Double, day: Stri
         JournalReadThroughDeletePayload.serializer(), JournalReadThroughDeletePayload(readThroughId = id, day = day),
     )
     val seq = append(db, JournalEventType.ReadThroughDelete, at, payload, fileId = null, coalesceKey = null, bookId = book)
+    // The event that made it, which a server keeping what each event made
+    // deletes it by ([pendingJournal]).
+    // Named by it from the start when a server that keeps what events made
+    // has it, so the feed can't match it to another device's Read-through
+    // first.
+    val maker = db.first(
+        """
+        SELECT event_id, sent_at IS NOT NULL AND NOT sent_unnamed FROM journal WHERE seq = ?
+        UNION SELECT event_id, NOT sent_unnamed FROM journal_applied WHERE seq = ?
+        """,
+        made, made,
+    ) { it.string(0) to (it.long(1) != 0L) }
     db.execute(
         """
         INSERT INTO pending_read_through_deletes (seq, event_id, book_id, begin_day, end_day, began_at, ended_at, made_seq, known_ids,
-            taken_in, deleted_at)
-        SELECT seq, event_id, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM journal WHERE seq = ?
+            taken_in, deleted_at, made_event_id, by_event)
+        SELECT seq, event_id, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM journal WHERE seq = ?
         """,
-        book, deleted[0], deleted[1], deleted[2], deleted[3], made, known.joinToString(",", "[", "]"), takenIn, at, seq,
+        book, deleted[0], deleted[1], deleted[2], deleted[3], made, known.joinToString(",", "[", "]"), takenIn, at, maker?.first,
+        maker?.second ?: false, seq,
     )
+    return seq
 }
 
 /**
@@ -999,16 +1110,28 @@ private fun makingEvent(db: Db, id: Long, book: Long): Long? {
  * elsewhere first, goes, as does one that can't tell which it is
  * ([PendingDelete.Waiting.match]), leaving what the feed brought for the user. What
  * each changes goes in scope, for the layer to be rebuilt. It returns whether
- * any got its id.
+ * any got its id or went, so what waited behind it can be sent.
  */
 internal fun settlePendingDeletes(db: Db, scope: LayerScope): Boolean {
     val names = readThroughTypes.joinToString(",") { "'${it.raw}'" }
     val bookOf = "COALESCE(book_id, (SELECT f.book_id FROM book_files f WHERE f.id = file_id))"
     var named = false
+    // One naming the event that made its Read-through needs no id: once the
+    // feed has caught up after the server took it in, the synced copy holds
+    // what it did.
+    val done = """
+        FROM pending_read_through_deletes WHERE by_event AND read_through_id IS NULL
+            AND event_id NOT IN (SELECT event_id FROM journal) AND event_id NOT IN (SELECT event_id FROM journal_applied)
+        """
+    val doneBooks = db.longs("SELECT book_id $done")
+    if (doneBooks.isNotEmpty()) {
+        scope.books += doneBooks
+        db.execute("DELETE $done")
+    }
     val pending = db.query(
         """
         SELECT seq, book_id, begin_day, end_day, began_at, ended_at, known_ids, taken_in FROM pending_read_through_deletes
-        WHERE read_through_id IS NULL ORDER BY seq
+        WHERE read_through_id IS NULL AND NOT by_event ORDER BY seq
         """,
     ) { PendingRow(it.long("seq"), waitingDelete(it)) }
     for (row in pending) {
@@ -1040,6 +1163,8 @@ internal fun settlePendingDeletes(db: Db, scope: LayerScope): Boolean {
         } else {
             db.execute("DELETE FROM journal WHERE seq = ?", row.seq)
             db.execute("DELETE FROM pending_read_through_deletes WHERE seq = ?", row.seq)
+            restorePlaces(db, listOf(row.seq))
+            named = true
         }
     }
     return named
@@ -1065,8 +1190,9 @@ internal fun keepDeletedReadThrough(db: Db, id: Long, seq: Long, at: Double) {
     db.execute(
         """
         INSERT INTO pending_read_through_deletes (seq, event_id, book_id, begin_day, end_day, known_ids, taken_in, deleted_at, read_through_id,
-            outcome, ended_seen_at)
-        SELECT j.seq, j.event_id, rt.book_id, rt.begin_day, rt.end_day, '[]', 0, ?, rt.id, rt.outcome, rt.ended_seen_at
+            outcome, ended_seen_at, ended_seen_seq, former_book_id)
+        SELECT j.seq, j.event_id, rt.book_id, rt.begin_day, rt.end_day, '[]', 0, ?, rt.id, rt.outcome, rt.ended_seen_at, rt.ended_seen_seq,
+            rt.former_book_id
         FROM journal j JOIN synced_read_throughs rt ON rt.id = ? WHERE j.seq = ?
         """,
         at, id, seq,
@@ -1152,8 +1278,8 @@ private fun hideAwaited(db: Db, record: ReadingRecord) {
         """
         SELECT * FROM (
             SELECT book_id, begin_day, end_day, began_at, ended_at, known_ids,
-                taken_in OR EXISTS (SELECT 1 FROM journal j WHERE j.book_id = p.book_id AND j.seq < p.seq AND j.seq >= p.made_seq
-                    AND j.type IN ($names) AND j.sent_at IS NOT NULL) AS taken_in
+                taken_in OR by_event OR EXISTS (SELECT 1 FROM journal j WHERE j.book_id = p.book_id AND j.seq < p.seq
+                    AND j.seq >= p.made_seq AND j.type IN ($names) AND j.sent_at IS NOT NULL) AS taken_in
             FROM pending_read_through_deletes p WHERE read_through_id IS NULL)
         WHERE taken_in
         """,

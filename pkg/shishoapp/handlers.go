@@ -292,7 +292,7 @@ func (h *handler) changes(c echo.Context) error {
 		return err
 	}
 	if dropped := len(resp.Entries) - whole; dropped > 0 {
-		resp.Cursor = resp.Entries[whole-1].seq
+		resp.Cursor = resp.Entries[whole-1].Seq
 		resp.Entries = resp.Entries[:whole]
 		resp.HasMore = true
 		if resp.Remaining != nil {

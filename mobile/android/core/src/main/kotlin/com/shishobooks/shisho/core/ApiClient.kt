@@ -180,7 +180,7 @@ class ApiClient(
                 put("id", JsonPrimitive(row.eventId))
                 put("type", JsonPrimitive(row.type))
                 put("at", JsonPrimitive(JournalTime.string(row.at)))
-                put("payload", ShishoJson.parseToJsonElement(row.payload))
+                put("payload", ShishoJson.parseToJsonElement(row.wirePayload ?: row.payload))
             }
         }
         val body = ShishoJson.encodeToString(JournalPayload.serializer(), JournalPayload(clock = JournalTime.string(clock), events = events))

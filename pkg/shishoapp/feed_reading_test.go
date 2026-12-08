@@ -52,7 +52,8 @@ func TestFeed_CarriesTheUsersOwnPositionsAndReadThroughs(t *testing.T) {
 	}, resp.Entries[0].ReadingPosition)
 	begin := "2026-05-01"
 	bookID := 1
-	assert.Equal(t, &FeedReadThrough{ID: 3, BookID: &bookID, BeginDay: &begin, Outcome: "underway"}, resp.Entries[1].ReadThrough)
+	endSeq := resp.Entries[1].Seq
+	assert.Equal(t, &FeedReadThrough{ID: 3, BookID: &bookID, BeginDay: &begin, Outcome: "underway", EndSeq: &endSeq}, resp.Entries[1].ReadThrough)
 	assert.Zero(t, resp.Entries[0].LibraryID)
 
 	// A change moves the record; deleting it says so.

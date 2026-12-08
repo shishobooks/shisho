@@ -36,15 +36,19 @@ const (
 )
 
 // journalEvent records that an installation's event was taken in, so a
-// repeat is ignored (ADR 0024).
+// repeat is ignored (ADR 0024), and what it made (ADR 0033): the
+// Read-through, if any, and whether it reset the Book's places. Both are nil
+// for an event taken in before the server kept them.
 type journalEvent struct {
 	bun.BaseModel `bun:"table:app_journal_events,alias:aje"`
 
-	UserID         int       `bun:"user_id,pk"`
-	InstallationID string    `bun:"installation_id,pk"`
-	EventID        string    `bun:"event_id,pk"`
-	EventType      string    `bun:"event_type,notnull"`
-	CreatedAt      time.Time `bun:"created_at,notnull"`
+	UserID            int       `bun:"user_id,pk"`
+	InstallationID    string    `bun:"installation_id,pk"`
+	EventID           string    `bun:"event_id,pk"`
+	EventType         string    `bun:"event_type,notnull"`
+	CreatedAt         time.Time `bun:"created_at,notnull"`
+	MadeReadThroughID *int      `bun:"made_read_through_id"`
+	ResetPositions    *bool     `bun:"reset_positions"`
 }
 
 // deviceClock converts the times of one batch from the device's clock to
@@ -87,6 +91,10 @@ func (c deviceClock) instant(deviceTime time.Time) (time.Time, bool) {
 type eventOutcome struct {
 	refused string
 }
+
+// madeFunc keeps what an event made with it, in the transaction that
+// applies it, after its claim.
+type madeFunc = func(ctx context.Context, tx bun.Tx, made reading.Made) error
 
 // journal takes in a batch of the app's journal (ADR 0024). Each event is
 // judged on its own, so an unknown type or field is "not understood" for
@@ -210,22 +218,22 @@ func (h *handler) takeEvent(ctx context.Context, c echo.Context, user *models.Us
 			return unreadable(problem.err)
 		}
 	}
-	var apply func(claim claimFunc) (eventOutcome, error)
+	var apply func(claim claimFunc, keep madeFunc) (eventOutcome, error)
 	switch ev.Type {
 	case JournalEventReadingPosition:
 		p, problem := decodePayload[JournalPositionPayload](c, ev)
 		if problem != nil {
 			return reject(problem), nil
 		}
-		apply = func(claim claimFunc) (eventOutcome, error) {
-			return h.applyPosition(ctx, user, device, clock, ev.At, p, claim)
+		apply = func(claim claimFunc, keep madeFunc) (eventOutcome, error) {
+			return h.applyPosition(ctx, user, device, clock, ev.At, p, claim, keep)
 		}
 	case JournalEventReadingSession:
 		p, problem := decodePayload[JournalSessionPayload](c, ev)
 		if problem != nil {
 			return reject(problem), nil
 		}
-		apply = func(claim claimFunc) (eventOutcome, error) {
+		apply = func(claim claimFunc, _ madeFunc) (eventOutcome, error) {
 			return h.applySession(ctx, user, device, installation, clock, p, claim)
 		}
 	case JournalEventBookmarkCreate:
@@ -233,7 +241,7 @@ func (h *handler) takeEvent(ctx context.Context, c echo.Context, user *models.Us
 		if problem != nil {
 			return reject(problem), nil
 		}
-		apply = func(claim claimFunc) (eventOutcome, error) {
+		apply = func(claim claimFunc, _ madeFunc) (eventOutcome, error) {
 			return h.applyBookmarkCreate(ctx, user, clock, ev.At, p, claim)
 		}
 	case JournalEventBookmarkNote:
@@ -241,7 +249,7 @@ func (h *handler) takeEvent(ctx context.Context, c echo.Context, user *models.Us
 		if problem != nil {
 			return reject(problem), nil
 		}
-		apply = func(claim claimFunc) (eventOutcome, error) {
+		apply = func(claim claimFunc, _ madeFunc) (eventOutcome, error) {
 			return h.applyBookmarkNote(ctx, user, clock, ev.At, p, claim)
 		}
 	case JournalEventBookmarkDelete:
@@ -249,7 +257,7 @@ func (h *handler) takeEvent(ctx context.Context, c echo.Context, user *models.Us
 		if problem != nil {
 			return reject(problem), nil
 		}
-		apply = func(claim claimFunc) (eventOutcome, error) {
+		apply = func(claim claimFunc, _ madeFunc) (eventOutcome, error) {
 			return h.applyBookmarkDelete(ctx, user, clock, ev.At, p, claim)
 		}
 	case JournalEventPageFlow:
@@ -257,11 +265,11 @@ func (h *handler) takeEvent(ctx context.Context, c echo.Context, user *models.Us
 		if problem != nil {
 			return reject(problem), nil
 		}
-		apply = func(claim claimFunc) (eventOutcome, error) {
+		apply = func(claim claimFunc, _ madeFunc) (eventOutcome, error) {
 			return h.applyPageFlow(ctx, user, clock, ev.At, p, claim)
 		}
 	default:
-		readingApply, problem, ok := h.readingEvent(ctx, c, user, clock, ev)
+		readingApply, problem, ok := h.readingEvent(ctx, c, user, installation, clock, ev)
 		if !ok {
 			return notUnderstood(fmt.Sprintf("This server doesn't know the event type %q.", ev.Type)), nil
 		}
@@ -275,23 +283,33 @@ func (h *handler) takeEvent(ctx context.Context, c echo.Context, user *models.Us
 	}
 
 	// An event taken in before is a duplicate, even if what it names is
-	// gone since.
-	seen, err := h.db.NewSelect().Model((*journalEvent)(nil)).
-		Where("user_id = ? AND installation_id = ? AND event_id = ?", user.ID, installation, ev.ID).
-		Exists(ctx)
-	if err != nil {
-		return result, errors.WithStack(err)
+	// gone since, and says what it did the first time.
+	duplicate := func() (JournalResult, bool, error) {
+		taken := &journalEvent{}
+		err := h.db.NewSelect().Model(taken).
+			Where("user_id = ? AND installation_id = ? AND event_id = ?", user.ID, installation, ev.ID).
+			Scan(ctx)
+		if errors.Is(err, sql.ErrNoRows) {
+			return result, false, nil
+		}
+		if err != nil {
+			return result, false, errors.WithStack(err)
+		}
+		result.Result, result.ResetPositions = JournalDuplicate, taken.ResetPositions
+		return result, true, nil
 	}
-	if seen {
-		result.Result = JournalDuplicate
-		return result, nil
+	if dup, seen, err := duplicate(); err != nil || seen {
+		return dup, err
 	}
 	// Claimed in the same transaction that applies it, so it's recorded
 	// exactly when it's applied: a refusal or a fault leaves it unclaimed,
-	// and a batch sent twice at once applies it once.
+	// and a batch sent twice at once applies it once. It made nothing until
+	// keep says otherwise.
+	reset := false
 	claim := func(ctx context.Context, tx bun.Tx) error {
 		res, err := tx.NewInsert().
-			Model(&journalEvent{UserID: user.ID, InstallationID: installation, EventID: ev.ID, EventType: ev.Type, CreatedAt: time.Now()}).
+			Model(&journalEvent{UserID: user.ID, InstallationID: installation, EventID: ev.ID, EventType: ev.Type, CreatedAt: time.Now(),
+				ResetPositions: &reset}).
 			On("CONFLICT DO NOTHING").
 			Exec(ctx)
 		if err != nil {
@@ -304,17 +322,30 @@ func (h *handler) takeEvent(ctx context.Context, c echo.Context, user *models.Us
 		}
 		return nil
 	}
-	outcome, err := apply(claim)
+	var made reading.Made
+	keep := func(ctx context.Context, tx bun.Tx, m reading.Made) error {
+		made = m
+		if m == (reading.Made{}) {
+			return nil
+		}
+		_, err := tx.NewUpdate().Model((*journalEvent)(nil)).
+			Set("made_read_through_id = ?", m.ReadThroughID).
+			Set("reset_positions = ?", m.ResetPositions).
+			Where("user_id = ? AND installation_id = ? AND event_id = ?", user.ID, installation, ev.ID).
+			Exec(ctx)
+		return errors.WithStack(err)
+	}
+	outcome, err := apply(claim, keep)
 	switch {
 	case errors.Is(err, errDuplicate):
-		result.Result = JournalDuplicate
-		return result, nil
+		dup, _, err := duplicate()
+		return dup, err
 	case err != nil:
 		return result, err
 	case outcome.refused != "":
 		return refuse(outcome.refused), nil
 	}
-	result.Result = JournalAccepted
+	result.Result, result.ResetPositions = JournalAccepted, &made.ResetPositions
 	return result, nil
 }
 
@@ -385,7 +416,7 @@ func (h *handler) readableFile(ctx context.Context, user *models.User, fileID in
 // service at the time it happened, which starts, resumes, and finishes
 // Read-throughs by the same rules as the web player.
 func (h *handler) applyPosition(ctx context.Context, user *models.User, device *devices.Device, clock deviceClock,
-	at time.Time, p JournalPositionPayload, claim claimFunc) (eventOutcome, error) {
+	at time.Time, p JournalPositionPayload, claim claimFunc, keep madeFunc) (eventOutcome, error) {
 	forms := 0
 	for _, given := range []bool{p.CFI != nil, p.Page != nil, p.Seconds != nil} {
 		if given {
@@ -413,6 +444,7 @@ func (h *handler) applyPosition(ctx context.Context, user *models.User, device *
 		AtEnd:      p.AtEnd,
 		OccurredAt: &occurred,
 		Claim:      claim,
+		Made:       keep,
 	}
 	if p.ListenedSeconds != nil {
 		update.ListenedSeconds = *p.ListenedSeconds

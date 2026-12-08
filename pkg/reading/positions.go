@@ -115,6 +115,10 @@ type PositionUpdate struct {
 	// in, commits or rolls back with it. An error from it rolls back the
 	// update and is returned.
 	Claim func(ctx context.Context, tx bun.Tx) error
+	// Made, when set, runs last in the update's transaction with the
+	// Read-through the update made, if any, and whether starting it reset
+	// the Book's other places, as LateEvent.Made does.
+	Made func(ctx context.Context, tx bun.Tx, made Made) error
 }
 
 // SessionInput is a finished Reading Session handed in with an update.
@@ -165,12 +169,19 @@ func (svc *Service) UpdatePosition(ctx context.Context, u PositionUpdate) (*Upda
 		session.DeviceID = u.DeviceID
 		u.Session = &session
 	}
-	err := svc.db.RunInTx(ctx, &sql.TxOptions{}, func(ctx context.Context, tx bun.Tx) error {
+	err := svc.db.RunInTx(ctx, &sql.TxOptions{}, func(ctx context.Context, tx bun.Tx) (err error) {
 		if u.Claim != nil {
 			if err := u.Claim(ctx, tx); err != nil {
 				return err
 			}
 		}
+		// What the update made, for u.Made, once it's applied.
+		var outcome Made
+		defer func() {
+			if u.Made != nil && err == nil {
+				err = u.Made(ctx, tx, outcome)
+			}
+		}()
 		now := svc.now()
 		occurredAt := now
 		if u.OccurredAt != nil && u.OccurredAt.Before(now) {
@@ -178,7 +189,7 @@ func (svc *Service) UpdatePosition(ctx context.Context, u PositionUpdate) (*Upda
 		}
 
 		file := &models.File{}
-		err := tx.NewSelect().
+		err = tx.NewSelect().
 			Model(file).
 			Column("f.book_id", "f.file_role", "f.page_count", "f.audiobook_duration_seconds").
 			Where("f.id = ?", u.FileID).
@@ -313,6 +324,7 @@ func (svc *Service) UpdatePosition(ctx context.Context, u PositionUpdate) (*Upda
 				return err
 			}
 			result.FinishedReadThroughID = &finished.ID
+			outcome = made(finished, false)
 			// The update and its session belong to the read they finished.
 			underway = finished
 			finishing = false
@@ -323,6 +335,7 @@ func (svc *Service) UpdatePosition(ctx context.Context, u PositionUpdate) (*Upda
 			if err != nil {
 				return err
 			}
+			outcome = made(underway, true)
 			if err := claimSitting(ctx, tx, u, underway.ID, listeningSince); err != nil {
 				return err
 			}
@@ -996,19 +1009,16 @@ func userDay(ctx context.Context, db bun.IDB, userID int, instant time.Time) (st
 	return instant.In(location).Format(time.DateOnly), nil
 }
 
-// TimeZone is the IANA zone userID's reading is grouped into days in: theirs,
-// or UTC when they set none.
-func (svc *Service) TimeZone(ctx context.Context, userID int) (string, error) {
-	location, err := userLocation(ctx, svc.db, userID)
-	if err != nil {
-		return "", err
-	}
-	return location.String(), nil
-}
-
 // userLocation is userID's time zone at the moment, or UTC when the user has
 // none.
 func userLocation(ctx context.Context, db bun.IDB, userID int) (*time.Location, error) {
+	location, _, err := userZone(ctx, db, userID)
+	return location, err
+}
+
+// userZone is userLocation, and whether the user chose a zone: without one,
+// lateDay dates the Shisho app's status changes by the phone's own day.
+func userZone(ctx context.Context, db bun.IDB, userID int) (*time.Location, bool, error) {
 	var zone *string
 	err := db.NewSelect().
 		Model((*models.UserSettings)(nil)).
@@ -1016,17 +1026,17 @@ func userLocation(ctx context.Context, db bun.IDB, userID int) (*time.Location, 
 		Where("us.user_id = ?", userID).
 		Scan(ctx, &zone)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return nil, errors.WithStack(err)
+		return nil, false, errors.WithStack(err)
 	}
 	if zone != nil {
 		// The settings handler validates the zone, so one that fails to
 		// load here means the server's zone database lost it: fall back
 		// rather than refuse the reading.
 		if loaded, err := time.LoadLocation(*zone); err == nil {
-			return loaded, nil
+			return loaded, true, nil
 		}
 	}
-	return time.UTC, nil
+	return time.UTC, zone != nil, nil
 }
 
 // startsOnProgress reports whether reading userID's bookID, with nothing

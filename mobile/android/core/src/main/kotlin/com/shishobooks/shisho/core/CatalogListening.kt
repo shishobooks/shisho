@@ -4,6 +4,7 @@ import com.shishobooks.shisho.api.ShishoJson
 import com.shishobooks.shisho.api.shishoapp.FeedReadingPosition
 import com.shishobooks.shisho.api.shishoapp.JournalEventType
 import com.shishobooks.shisho.api.shishoapp.JournalPositionPayload
+import com.shishobooks.shisho.api.shishoapp.JournalReadThroughDeletePayload
 import com.shishobooks.shisho.api.shishoapp.JournalResult
 import com.shishobooks.shisho.api.shishoapp.JournalResultKind
 import com.shishobooks.shisho.api.shishoapp.JournalSessionPayload
@@ -89,6 +90,14 @@ data class JournalRow(
     val fileId: Long? = null, val bookId: Long? = null,
     /** An earlier batch sent it, so the server may have it whatever becomes of this one. */
     val sentBefore: Boolean = false,
+    /** A batch sent it to a server that didn't keep what it made, so no delete can name it (ADR 0033). */
+    val sentUnnamed: Boolean = false,
+    /**
+     * What's sent for it instead of payload, which the journal keeps as the
+     * change is laid over the record: a Read-through delete named by the
+     * event that made the Read-through (ADR 0033).
+     */
+    val wirePayload: String? = null,
 )
 
 /** Times as the journal sends them: RFC 3339 with milliseconds. */
@@ -363,7 +372,9 @@ suspend fun CatalogStore.recordPosition(
 /**
  * Saves a place locally and queues its event, in the caller's transaction.
  * coalesceKey names moves that replace each other until sent; null is
- * always sent.
+ * always sent. One sent stays until answered, as it may be what started a
+ * Read-through on the server, which a delete names by its event
+ * ([deleteOnceKnown]).
  */
 private fun writePosition(db: Db, fileId: Long, seconds: Double, percentage: Double, at: Double, payload: String, coalesceKey: String?) {
     val pending = hasPendingMoves(db, fileId)
@@ -378,7 +389,7 @@ private fun writePosition(db: Db, fileId: Long, seconds: Double, percentage: Dou
         fileId, seconds, percentage, at, serverAt, pending,
     )
     keepLocalProgress(db, fileId)
-    if (coalesceKey != null) db.execute("DELETE FROM journal WHERE coalesce_key = ? AND held_for IS NULL", coalesceKey)
+    if (coalesceKey != null) db.execute("DELETE FROM journal WHERE coalesce_key = ? AND held_for IS NULL AND sent_at IS NULL", coalesceKey)
     append(db, JournalEventType.ReadingPosition, at, payload, fileId, coalesceKey)
 }
 
@@ -449,28 +460,58 @@ internal fun append(
 
 /**
  * The oldest events to send, leaving out those a server didn't understand
- * while it listed capabilities, until the list changes, and a Book's from a
- * Read-through delete still waiting for its id on ([deleteOnceKnown]). Each
- * is marked sent: from now on the server may have it, even when its answer
- * never comes.
+ * while it listed capabilities, until the list changes, and everything from a
+ * Read-through delete still waiting for its id on ([deleteOnceKnown]), so the
+ * server takes them in the order they were made. Each is marked sent: from
+ * now on the server may have it, even when its answer never comes.
+ *
+ * A server that keeps what each event made (ADR 0033) lets a delete name the
+ * event that made its Read-through instead of waiting for the id (by_event):
+ * one such a server took in, as [deleteOnceKnown] marks, or one still to be
+ * sent, which goes first. A delete the server hasn't taken in goes back to
+ * waiting for the id when the server no longer lists the capability, as after
+ * going back to an older version.
  */
 suspend fun CatalogStore.pendingJournal(capabilities: String, limit: Int, now: Double = nowSeconds()): List<JournalRow> = write { db ->
+    val listed = JOURNAL_OUTCOMES in capabilities.split(",")
+    val untaken = "seq IN (SELECT seq FROM journal WHERE sent_at IS NULL OR held_for IS NOT NULL)"
+    if (listed) {
+        db.execute(
+            """
+            UPDATE pending_read_through_deletes SET by_event = 1
+            WHERE read_through_id IS NULL AND NOT by_event AND $untaken AND (
+                EXISTS (SELECT 1 FROM journal j WHERE j.event_id = made_event_id AND NOT j.sent_unnamed AND j.held_for IS NULL)
+                OR EXISTS (SELECT 1 FROM journal_applied a WHERE a.event_id = made_event_id AND NOT a.sent_unnamed))
+            """,
+        )
+    } else {
+        db.execute("UPDATE pending_read_through_deletes SET by_event = 0 WHERE by_event AND read_through_id IS NULL AND $untaken")
+    }
     val rows = db.query(
         """
-        SELECT seq, event_id, type, at, payload, file_id, book_id, sent_at IS NOT NULL AS sent_before FROM journal j
+        SELECT seq, event_id, type, at, payload, file_id, book_id, sent_at IS NOT NULL AS sent_before, sent_unnamed,
+            (SELECT p.made_event_id FROM pending_read_through_deletes p WHERE p.seq = j.seq AND p.by_event) AS made_by
+        FROM journal j
         WHERE (held_for IS NULL OR held_for != ?)
             AND NOT EXISTS (SELECT 1 FROM pending_read_through_deletes p
-                WHERE p.read_through_id IS NULL AND p.book_id = j.book_id AND p.seq <= j.seq)
+                WHERE p.read_through_id IS NULL AND NOT p.by_event AND p.seq <= j.seq)
         ORDER BY seq LIMIT ?
         """,
         capabilities, limit,
     ) {
+        val payload = it.string("payload")
+        val wire = it.stringOrNull("made_by")?.let { madeBy ->
+            val day = runCatching { journalJson.decodeFromString(JournalReadThroughDeletePayload.serializer(), payload).day }.getOrNull() ?: ""
+            journalJson.encodeToString(JournalReadThroughDeletePayload.serializer(), JournalReadThroughDeletePayload(madeBy = madeBy, day = day))
+        }
         JournalRow(
-            it.long("seq"), it.string("event_id"), it.string("type"), it.double("at"), it.string("payload"), it.longOrNull("file_id"),
-            it.longOrNull("book_id"), it.boolean("sent_before"),
+            it.long("seq"), it.string("event_id"), it.string("type"), it.double("at"), payload, it.longOrNull("file_id"),
+            it.longOrNull("book_id"), it.boolean("sent_before"), it.boolean("sent_unnamed") || !listed, wire,
         )
     }
-    if (rows.isNotEmpty()) db.execute("UPDATE journal SET sent_at = ? WHERE seq IN (${idList(rows.map { it.seq })})", now)
+    if (rows.isNotEmpty()) {
+        db.execute("UPDATE journal SET sent_at = ?, sent_unnamed = sent_unnamed OR ? WHERE seq IN (${idList(rows.map { it.seq })})", now, !listed)
+    }
     rows
 }
 
@@ -482,13 +523,15 @@ suspend fun CatalogStore.pendingJournal(capabilities: String, limit: Int, now: D
 suspend fun CatalogStore.unsend(rows: List<JournalRow>) {
     val fresh = rows.filter { !it.sentBefore }.map { it.seq }
     if (fresh.isEmpty()) return
-    write { db -> db.execute("UPDATE journal SET sent_at = NULL WHERE seq IN (${idList(fresh)})") }
+    write { db -> db.execute("UPDATE journal SET sent_at = NULL, sent_unnamed = 0 WHERE seq IN (${idList(fresh)})") }
 }
 
 /**
  * Applies the server's answer to a batch: taken-in and duplicate events are
  * done, not-understood ones wait for the capability list to change, and
- * refused ones are dropped with a note for the user.
+ * refused ones are dropped with a note for the user. The places a Start or an
+ * Add to To Read took here come back when the server says it reset none (ADR
+ * 0033), or refused it.
  */
 suspend fun CatalogStore.applyJournalResults(results: List<JournalResult>, sent: List<JournalRow>, capabilities: String, now: Double = nowSeconds()) =
     write { db ->
@@ -503,6 +546,11 @@ suspend fun CatalogStore.applyJournalResults(results: List<JournalResult>, sent:
             val type = row.type
             when (result.result) {
                 JournalResultKind.Accepted, JournalResultKind.Duplicate -> {
+                    if (result.resetPositions == false) {
+                        scope.books += restorePlaces(db, listOf(row.seq))
+                    } else {
+                        db.execute("DELETE FROM reset_saves WHERE seq = ?", row.seq)
+                    }
                     finishBookmarkChange(db, result.id, duplicate = result.result == JournalResultKind.Duplicate)
                     keepAccepted(db, row, now, duplicate = result.result == JournalResultKind.Duplicate)
                     val there = db.first("SELECT EXISTS (SELECT 1 FROM journal WHERE event_id = ?)", result.id) { it.long(0) != 0L } ?: false
@@ -513,6 +561,7 @@ suspend fun CatalogStore.applyJournalResults(results: List<JournalResult>, sent:
                     }
                 }
                 JournalResultKind.Refused -> {
+                    scope.books += restorePlaces(db, listOf(row.seq))
                     undoRefusedBookmarkChange(db, result.id)
                     db.execute("DELETE FROM pending_read_through_deletes WHERE event_id = ?", result.id)
                     db.execute("DELETE FROM journal WHERE event_id = ?", result.id)
@@ -538,6 +587,9 @@ suspend fun CatalogStore.applyJournalResults(results: List<JournalResult>, sent:
     }
 
 suspend fun CatalogStore.dismissJournalNotes() = write { db -> db.execute("DELETE FROM journal_notes") }
+
+/** The capability of a server that keeps what each journal event made. */
+const val JOURNAL_OUTCOMES = "journal_outcomes"
 
 /** Now, in seconds since 1970. */
 fun nowSeconds(): Double = System.currentTimeMillis() / 1000.0

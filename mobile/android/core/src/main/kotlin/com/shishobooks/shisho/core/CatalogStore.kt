@@ -118,6 +118,11 @@ class CatalogStore(path: String, eraseOnSchemaChange: Boolean = false) {
             db.execute("DELETE FROM $table WHERE generation < ?", generation)
         }
         dropGoneBookmarks(db, generation)
+        // The server's places are all here now, so a saved one it doesn't
+        // have doesn't come back ([restorePlaces]).
+        db.execute(
+            "DELETE FROM reset_saves WHERE place_table = 'reading_positions' OR file_id NOT IN (SELECT file_id FROM reading_positions)",
+        )
         // A place the server reset while its deletion expired goes too,
         // unless this device has moves still to send.
         db.execute(
@@ -143,7 +148,7 @@ class CatalogStore(path: String, eraseOnSchemaChange: Boolean = false) {
          * app update understands more, raise it, and the catalog downloads
          * again from the start in the background.
          */
-        const val FEED_VERSION = 1
+        const val FEED_VERSION = 2
     }
 }
 

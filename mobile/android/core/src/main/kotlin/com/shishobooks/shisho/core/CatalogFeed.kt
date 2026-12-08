@@ -92,6 +92,9 @@ internal fun applyEntry(db: Db, entry: FeedEntry, generation: Long, touched: Tou
             db.execute("DELETE FROM books WHERE id = ? AND library_id = ?", entry.id, entry.libraryId)
         }
         FeedKind.ReadingPosition -> {
+            // The server's place is known now, so what a Start or Add to To
+            // Read reset here no longer comes back ([restorePlaces]).
+            db.execute("DELETE FROM reset_saves WHERE file_id = ?", entry.id)
             val position = entry.readingPosition
             if (entry.deleted) {
                 db.execute("DELETE FROM reading_positions WHERE file_id = ?", entry.id)
@@ -137,19 +140,31 @@ internal fun applyEntry(db: Db, entry: FeedEntry, generation: Long, touched: Tou
                 db.execute(
                     """
                     INSERT INTO synced_read_throughs (id, book_id, begin_day, end_day, outcome, paused, last_read_at, book_title,
-                        book_authors, generation, ended_seen_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? IN ('finished', 'abandoned') THEN ? END)
+                        book_authors, generation, ended_seen_at, ended_seen_seq)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? IN ('finished', 'abandoned') THEN ? END,
+                        CASE WHEN ? IN ('finished', 'abandoned') THEN ? END)
                     ON CONFLICT (id) DO UPDATE SET book_id = excluded.book_id, begin_day = excluded.begin_day, end_day = excluded.end_day,
                         outcome = excluded.outcome, paused = excluded.paused, last_read_at = excluded.last_read_at,
                         book_title = excluded.book_title, book_authors = excluded.book_authors, generation = excluded.generation,
                         ended_seen_at = CASE WHEN synced_read_throughs.outcome = excluded.outcome
                             AND synced_read_throughs.end_day IS excluded.end_day THEN synced_read_throughs.ended_seen_at
-                            ELSE excluded.ended_seen_at END
+                            ELSE excluded.ended_seen_at END,
+                        ended_seen_seq = CASE WHEN ? THEN excluded.ended_seen_seq
+                            WHEN synced_read_throughs.ended_seen_seq IS NOT NULL AND synced_read_throughs.outcome = excluded.outcome
+                            AND synced_read_throughs.end_day IS excluded.end_day THEN synced_read_throughs.ended_seen_seq
+                            ELSE excluded.ended_seen_seq END,
+                        former_book_id = CASE WHEN excluded.book_id IS NULL
+                            THEN COALESCE(synced_read_throughs.book_id, synced_read_throughs.former_book_id) END
                     """,
                     readThrough.id, readThrough.bookId, readThrough.beginDay, readThrough.endDay, readThrough.outcome.raw, readThrough.paused,
                     timestamp(readThrough.lastReadAt), readThrough.bookTitle,
                     readThrough.bookAuthors.takeIf { it.isNotEmpty() }?.let(::namesJson), generation,
-                    readThrough.outcome.raw, nowSeconds(),
+                    // Where the feed last changed its end, or, from a server
+                    // before it said so, the entry's place: its end changed
+                    // there or before. A server before ADR 0033 sends no
+                    // seq; the log never uses 0.
+                    readThrough.outcome.raw, nowSeconds(), readThrough.outcome.raw, readThrough.endSeq ?: entry.seq.takeIf { it != 0L },
+                    readThrough.endSeq != null,
                 )
             }
         }

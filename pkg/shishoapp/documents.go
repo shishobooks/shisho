@@ -79,7 +79,7 @@ func buildEntries(ctx context.Context, tx bun.IDB, user *models.User, entries []
 
 	out := make([]FeedEntry, 0, len(entries))
 	for _, entry := range entries {
-		item := FeedEntry{Kind: entry.Kind, ID: entry.RecordID, Deleted: entry.Deleted, seq: entry.Seq}
+		item := FeedEntry{Kind: entry.Kind, ID: entry.RecordID, Deleted: entry.Deleted, Seq: entry.Seq}
 		if entry.LibraryID != nil {
 			item.LibraryID = *entry.LibraryID
 		}
@@ -453,6 +453,22 @@ func loadReadThroughs(ctx context.Context, tx bun.IDB, userID int, ids []int) (m
 		out[rt.ID] = &FeedReadThrough{
 			ID: rt.ID, BookID: rt.BookID, BeginDay: rt.BeginDay, EndDay: rt.EndDay, Outcome: rt.Outcome, Paused: rt.Paused,
 			BookTitle: rt.BookTitle, BookAuthors: rt.BookAuthors,
+		}
+	}
+	// Where in the feed each one's end last changed, kept out of the model
+	// so no Bun write touches it.
+	var ends []struct {
+		ID     int    `bun:"id"`
+		EndSeq *int64 `bun:"end_seq"`
+	}
+	err = tx.NewRaw(`SELECT id, end_seq FROM read_throughs WHERE user_id = ? AND id IN (?)`, userID, bun.List(ids)).
+		Scan(ctx, &ends)
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+	for _, row := range ends {
+		if rt := out[row.ID]; rt != nil {
+			rt.EndSeq = row.EndSeq
 		}
 	}
 	// When each was last read, counted as reading.LastReadExpr counts it.

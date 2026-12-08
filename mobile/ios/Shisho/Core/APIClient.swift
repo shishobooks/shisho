@@ -241,7 +241,7 @@ final class APIClient: Sendable {
         let events = try rows.map { row in
             Shishoapp.JournalEvent(
                 id: row.eventID, type: Shishoapp.JournalEventType(rawValue: row.type), at: JournalTime.string(row.at),
-                payload: try decoder.decode(JSONValue.self, from: row.payload)
+                payload: try decoder.decode(JSONValue.self, from: row.wirePayload ?? row.payload)
             )
         }
         let payload = Shishoapp.JournalPayload(clock: JournalTime.string(clock), events: try events.map {

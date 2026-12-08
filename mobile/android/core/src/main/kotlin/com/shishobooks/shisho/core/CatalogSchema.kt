@@ -358,7 +358,10 @@ private fun createReadingRecord(db: Db) {
     )
     // ended_seen_at is when the feed brought a Read-through's finish or Did
     // Not Finish, the outcome and end day it has now: a copy of Reading Stats
-    // fetched before then may not count it.
+    // fetched before then may not count it. ended_seen_seq is the feed's
+    // place for it, which a copy counts when it's at or before the copy's
+    // cursor, and former_book_id the Book it had before the server deleted
+    // the Book, which a copy of the Calendar fetched then keys its finish by.
     db.run(
         """
         CREATE TABLE synced_read_throughs (
@@ -372,7 +375,9 @@ private fun createReadingRecord(db: Db) {
             book_title TEXT,
             book_authors TEXT,
             generation INTEGER NOT NULL,
-            ended_seen_at REAL
+            ended_seen_at REAL,
+            ended_seen_seq INTEGER,
+            former_book_id INTEGER
         )
         """,
     )
@@ -407,7 +412,7 @@ private fun createReadingRecord(db: Db) {
         """,
     )
     // Changes the server took in that the feed hasn't brought back yet,
-    // as the journal held them.
+    // as the journal held them. sent_unnamed is the journal's.
     db.run(
         """
         CREATE TABLE journal_applied (
@@ -418,7 +423,8 @@ private fun createReadingRecord(db: Db) {
             payload TEXT NOT NULL,
             file_id INTEGER,
             book_id INTEGER,
-            accepted_at REAL NOT NULL
+            accepted_at REAL NOT NULL,
+            sent_unnamed INTEGER NOT NULL DEFAULT 0
         )
         """,
     )
@@ -448,6 +454,11 @@ private fun createReadingRecord(db: Db) {
     // leaves them until they count the delete (deletedEnds), with when the
     // feed brought it, and has no Book when the server deleted the Book; a
     // delete waiting for its id has no outcome.
+    //
+    // made_event_id is the event that made a Read-through made here, and
+    // by_event says the delete names it by that event rather than waiting
+    // for its id (ADR 0033), decided when the delete is first sent.
+    // ended_seen_seq and former_book_id are the synced copy's.
     db.run(
         """
         CREATE TABLE pending_read_through_deletes (
@@ -465,7 +476,11 @@ private fun createReadingRecord(db: Db) {
             read_through_id INTEGER,
             accepted_at REAL,
             outcome TEXT,
-            ended_seen_at REAL
+            ended_seen_at REAL,
+            ended_seen_seq INTEGER,
+            former_book_id INTEGER,
+            made_event_id TEXT,
+            by_event INTEGER NOT NULL DEFAULT 0
         )
         """,
     )
@@ -473,6 +488,20 @@ private fun createReadingRecord(db: Db) {
     // Reference. It's this device's own and never synced; clearing a Book
     // takes it off until it's opened again.
     db.run("CREATE TABLE recent_opens (book_id INTEGER PRIMARY KEY, opened_at REAL NOT NULL)")
+    // The places a Start or Add to To Read reset here, by the journal
+    // event's seq, each row as JSON, until the server says whether it reset
+    // them too (resetPlaces).
+    db.run(
+        """
+        CREATE TABLE reset_saves (
+            seq INTEGER NOT NULL,
+            place_table TEXT NOT NULL,
+            file_id INTEGER NOT NULL,
+            row TEXT NOT NULL,
+            PRIMARY KEY (seq, place_table, file_id)
+        )
+        """,
+    )
     // Reading Stats' Calendar as the server last sent each part of it, by
     // CalendarCacheKey, with the time zone its days are in and when the
     // Calendar last showed it. And when this device sent changes the copies
@@ -558,7 +587,10 @@ private fun createJournal(db: Db) {
             held_reason TEXT,
             -- When a batch holding it was sent: from then on the server may
             -- have it, even when its answer never came.
-            sent_at REAL
+            sent_at REAL,
+            -- Whether a batch sent it to a server that didn't list
+            -- journal_outcomes, which kept nothing of what it made.
+            sent_unnamed INTEGER NOT NULL DEFAULT 0
         )
         """,
     )
