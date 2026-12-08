@@ -307,7 +307,7 @@ private struct ReaderFontList: View {
                 let imported = try store.importFont(from: url)
                 font = .imported(imported.id)
             } catch {
-                importError = (error as? FontImportError)?.message ?? String(localized: "The font couldn't be imported.")
+                importError = FontImportError.message(for: error, importing: url)
             }
         }
         .alert("Couldn't Import the Font", isPresented: Binding(get: { importError != nil }, set: { if !$0 { importError = nil } })) {

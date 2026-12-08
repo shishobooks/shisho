@@ -73,10 +73,10 @@ struct ReadingStatsView: View {
         .observing(model.session?.store, id: year, into: $stats) { [year, deviceID = model.session?.account.deviceID ?? ""] db in
             try CatalogStore.stats(db, year: year, ownDeviceID: deviceID)
         }
-        .task(id: year) {
-            // A range never fetched is fetched now, when it can be. The
-            // range is checked here, since the page may still show the
-            // last one's.
+        .task(id: Fetch(year: year, online: model.connection == .online)) {
+            // A range never fetched is fetched now, when it can be, and
+            // again when the server can be reached again. The range is
+            // checked here, since the page may still show the last one's.
             let cached = try? await model.session?.store.pool.read { [year] db in
                 try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM stats_cache WHERE range_key = ?)", arguments: [year ?? 0])
             }
@@ -85,6 +85,13 @@ struct ReadingStatsView: View {
             await model.loadStats(year: year)
             loading = false
         }
+    }
+
+    /// What a fetch waits on: the range, fetched again when the server can
+    /// be reached again.
+    private struct Fetch: Hashable {
+        let year: Int?
+        let online: Bool
     }
 
     @ViewBuilder
@@ -483,6 +490,23 @@ extension View {
     }
 }
 
+extension View {
+    /// VoiceOver's way through a chart's periods, as scrubbing is a
+    /// finger's: actions that pick the next or the previous period, tooltip
+    /// and all, which the chart's value then reads.
+    fileprivate func stepsThrough(_ periods: [Shishoapp.StatsPeriod], selected: Binding<String?>) -> some View {
+        let byMonth = periods.first?.month != nil
+        let step = { (by: Int) in
+            let index = selected.wrappedValue.flatMap { label in periods.firstIndex { StatsText.periodLabel($0) == label } }
+            selected.wrappedValue = StatsText.step(index, by: by, count: periods.count).map { StatsText.periodLabel(periods[$0]) }
+        }
+        return accessibilityActions {
+            Button(byMonth ? String(localized: "Show the next month") : String(localized: "Show the next year")) { step(1) }
+            Button(byMonth ? String(localized: "Show the previous month") : String(localized: "Show the previous year")) { step(-1) }
+        }
+    }
+}
+
 /// A press and hold that reports where the finger is until it lifts (nil),
 /// holding the page still meanwhile. UIKit's, since SwiftUI's own drag
 /// inside a ScrollView keeps a swipe that starts on it from scrolling.
@@ -639,8 +663,13 @@ private struct FinishedChart: View {
             .frame(height: 180)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(String(localized: "Books finished"))
-            .accessibilityValue(periods.map { "\(StatsText.periodTitle($0)): \(Counts.books($0.finished))" }.joined(separator: ", "))
+            .accessibilityValue(picked.map(describe) ?? periods.map(describe).joined(separator: ", "))
+            .stepsThrough(periods, selected: $selected)
         }
+    }
+
+    private func describe(_ period: Shishoapp.StatsPeriod) -> String {
+        "\(StatsText.periodTitle(period)): \(Counts.books(period.finished))"
     }
 }
 
@@ -707,7 +736,8 @@ private struct TimeChart: View {
             .frame(height: 180)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(String(localized: "Reading and listening time"))
-            .accessibilityValue(periods.map(describe).joined(separator: ", "))
+            .accessibilityValue(picked.map(describe) ?? periods.map(describe).joined(separator: ", "))
+            .stepsThrough(periods, selected: $selected)
         }
     }
 
@@ -937,15 +967,7 @@ private struct CountList: View {
         } else {
             VStack(alignment: .leading, spacing: 10) {
                 if expanded {
-                    TextField(String(localized: "Search \(noun.many)"), text: $search)
-                        .font(.geist(.subheadline))
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .padding(.horizontal, 10)
-                        .frame(minHeight: 34)
-                        .background(Theme.secondary, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
-                        .focused($searching)
-                        .accessibilityIdentifier("\(identifier).search")
+                    searchField
                     ScrollView {
                         list
                     }
@@ -985,6 +1007,43 @@ private struct CountList: View {
                 }
             }
         }
+    }
+
+    /// A search icon before the field, and a clear button in it once
+    /// there's something to clear, as the reader's search has.
+    private var searchField: some View {
+        HStack(spacing: 8) {
+            Icon(.search, size: 15, relativeTo: .subheadline)
+                .foregroundStyle(Theme.mutedForeground)
+                .accessibilityHidden(true)
+            TextField(String(localized: "Search \(noun.many)"), text: $search)
+                .font(.geist(.subheadline))
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.search)
+                .focused($searching)
+                .accessibilityAddTraits(.isSearchField)
+                .accessibilityIdentifier("\(identifier).search")
+            if !search.isEmpty {
+                Button {
+                    search = ""
+                    searching = true
+                } label: {
+                    Icon(.x, size: 15, relativeTo: .subheadline)
+                        .foregroundStyle(Theme.mutedForeground)
+                        .frame(minWidth: 34, minHeight: 34)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(PressableStyle())
+                .hitArea(height: 34)
+                .accessibilityLabel(Text("Clear search"))
+                .accessibilityIdentifier("\(identifier).search.clear")
+            }
+        }
+        .padding(.leading, 10)
+        .padding(.trailing, search.isEmpty ? 10 : 0)
+        .frame(minHeight: 34)
+        .background(Theme.secondary, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
     }
 
     private var list: some View {
@@ -1063,6 +1122,15 @@ enum StatsText {
         func count(_ count: Int) -> String {
             "\(count.formatted()) \(count == 1 ? one : many)"
         }
+    }
+
+    /// The period a VoiceOver action moves a chart to, by periods on from
+    /// the one shown (back from the end when none is), staying at either
+    /// end. Nil for a chart with no periods.
+    static func step(_ selected: Int?, by: Int, count: Int) -> Int? {
+        guard count > 0 else { return nil }
+        let from = selected ?? (by > 0 ? -1 : count)
+        return min(max(from + by, 0), count - 1)
     }
 
     /// Whether the range has anything to chart, as the web's `hasActivity`.

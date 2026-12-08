@@ -655,17 +655,16 @@ struct ResourceRow: View {
 }
 
 /// A Series in a grid, as the web app shows one: its first Book's cover,
-/// its name, and how many Books it has.
+/// its name, and how many Books it has. One with no Books to preview gets a
+/// cover drawn from its name, so the grid never shows a blank.
 struct SeriesCard: View {
     let item: ResourceSummary
     let width: CGFloat
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if let first = item.previews.first {
-                CoverView(book: first, width: width)
-                    .padding(.bottom, 4)
-            }
+            CoverView(book: cover, width: width)
+                .padding(.bottom, 4)
             Text(item.name)
                 .font(.geist(.subheadline, weight: .semibold))
                 .foregroundStyle(Theme.foreground)
@@ -678,6 +677,13 @@ struct SeriesCard: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(item.name + ", " + Counts.books(item.bookCount))
         .accessibilityAddTraits(.isButton)
+    }
+
+    /// Its first Book, or a stand-in with no cover, which draws one titled
+    /// with the Series' name.
+    private var cover: BookSummary {
+        item.previews.first
+            ?? BookSummary(id: 0, libraryID: 0, title: item.name, authors: "", coverVersion: "", coverAspectRatio: "", fileTypes: [])
     }
 }
 

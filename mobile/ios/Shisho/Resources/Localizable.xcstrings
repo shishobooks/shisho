@@ -39,6 +39,9 @@
     "%@ available" : {
 
     },
+    "%@ couldn't be imported." : {
+
+    },
     "%@ couldn't be read." : {
 
     },
@@ -1924,6 +1927,18 @@
     "Show more" : {
 
     },
+    "Show the next month" : {
+
+    },
+    "Show the next year" : {
+
+    },
+    "Show the previous month" : {
+
+    },
+    "Show the previous year" : {
+
+    },
     "Shows a menu to remove the Download" : {
 
     },
@@ -2112,9 +2127,6 @@
     "The first Books on To Read download by themselves, with all their Files, so what's next is ready offline." : {
 
     },
-    "The font couldn't be imported." : {
-
-    },
     "The server at %@ was set up again since %@ signed in, so it's a different server now. Sign in again to start fresh on it. Changes this device hadn't sent were for the earlier server, so none go to this one." : {
       "localizations" : {
         "en" : {
@@ -2193,6 +2205,9 @@
 
     },
     "This device" : {
+
+    },
+    "This device doesn't trust the server's certificate. If the server uses its own certificate, install its root certificate in the device's settings, then try again." : {
 
     },
     "This device was signed out of %@ on %@. Its library is still on this device; sign in again to keep syncing it." : {

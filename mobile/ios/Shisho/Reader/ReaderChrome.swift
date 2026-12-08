@@ -146,10 +146,12 @@ struct ReaderStatus: View {
                 Text(message)
                     .font(.geist(.body))
                     .multilineTextAlignment(.center)
-                Button("Try Again", action: retry)
-                    .buttonStyle(OutlineButtonStyle())
-                    .frame(maxWidth: 200)
-                    .accessibilityIdentifier("reader.retry")
+                Button(action: retry) {
+                    Label("Try Again", icon: .rotateCcw)
+                }
+                .buttonStyle(OutlineButtonStyle())
+                .frame(maxWidth: 200)
+                .accessibilityIdentifier("reader.retry")
             }
             .foregroundStyle(foreground)
             .padding(32)

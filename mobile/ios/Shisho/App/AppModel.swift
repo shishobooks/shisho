@@ -1401,6 +1401,8 @@ enum Messages {
             return String(localized: "Couldn't reach the server. Check the address and your connection. (\(detail))")
         case .localNetworkDenied:
             return localNetworkDenied
+        case .untrustedCertificate:
+            return String(localized: "This device doesn't trust the server's certificate. If the server uses its own certificate, install its root certificate in the device's settings, then try again.")
         case .blockedByProxy:
             return String(localized: "Something in front of your Shisho server, such as an authentication proxy, turned the app away. Its owner can let the app through; Shisho's documentation on the Shisho app explains how.")
         case .server(_, let message):

@@ -300,7 +300,7 @@ struct PlayerListSheet: View {
                 }
                 .onAppear {
                     if tab == .chapters, let index = player.chapterIndex {
-                        scroller.scrollTo(index, anchor: .center)
+                        scroller.scrollTo(ChapterListScroll.firstRow(showing: index), anchor: .top)
                     }
                 }
             }
@@ -493,11 +493,26 @@ struct PlayerListSheet: View {
 
     /// The chapter it's in and when it was made.
     private func detail(_ bookmark: Bookmark) -> String {
-        let made = bookmark.createdAt.formatted(date: .abbreviated, time: .shortened)
-        guard let chapters = player.file?.chapters, let index = AudioChapters.index(at: bookmark.seconds, in: chapters) else {
+        PlayerListSheet.detail(seconds: bookmark.seconds, made: bookmark.createdAt.formatted(date: .abbreviated, time: .shortened),
+                               chapters: player.file?.chapters)
+    }
+
+    /// The chapter at seconds, named as the chapter list names it, and
+    /// made, when the Bookmark was made.
+    static func detail(seconds: Double, made: String, chapters: [AudioChapter]?) -> String {
+        guard let chapters, let index = AudioChapters.index(at: seconds, in: chapters) else {
             return made
         }
-        return "\(chapters[index].title) · \(made)"
+        return "\(AudioChapters.name(of: index, in: chapters)) · \(made)"
+    }
+}
+
+/// Where a list of chapters opens: the current chapter three rows down, so
+/// the chapters before it show too.
+enum ChapterListScroll {
+    /// The row scrolled to the top to show the row at current.
+    static func firstRow(showing current: Int) -> Int {
+        max(0, current - 3)
     }
 }
 

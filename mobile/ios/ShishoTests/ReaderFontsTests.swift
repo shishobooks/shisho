@@ -110,4 +110,13 @@ final class ReaderFontsTests: XCTestCase {
         XCTAssertEqual(ReaderFonts.noteFont(for: .imported(font.id), store: store)?.familyName, "Libron")
         XCTAssertNil(ReaderFonts.noteFont(for: .book, store: store))
     }
+
+    /// An import that fails for a reason of its own says so; any other
+    /// failure names the file, as the others do.
+    func testAnUnexpectedImportFailureNamesTheFile() {
+        let picked = URL(fileURLWithPath: "/tmp/Mine.ttf")
+        XCTAssertEqual(FontImportError.message(for: FontImportError(message: "Mine.ttf couldn't be read."), importing: picked),
+                       "Mine.ttf couldn't be read.")
+        XCTAssertEqual(FontImportError.message(for: CocoaError(.fileReadUnknown), importing: picked), "Mine.ttf couldn't be imported.")
+    }
 }

@@ -80,4 +80,17 @@ final class APIErrorTests: XCTestCase {
         XCTAssertTrue(predates.contains(Installation.minimumServerVersion), predates)
         XCTAssertTrue(Messages.isAppTooOld(.appTooOld(serverVersion: nil)))
     }
+
+    /// A certificate the device doesn't trust says so, rather than that the
+    /// server can't be reached, and how to fix it.
+    func testAnUntrustedCertificateIsNamed() {
+        for code in [URLError.Code.serverCertificateUntrusted, .serverCertificateHasUnknownRoot, .serverCertificateHasBadDate,
+                     .serverCertificateNotYetValid] {
+            XCTAssertEqual(APIClient.transportError(URLError(code)), .untrustedCertificate, "\(code)")
+        }
+        XCTAssertEqual(APIClient.transportError(URLError(.secureConnectionFailed)),
+                       .unreachable(URLError(.secureConnectionFailed).localizedDescription))
+        XCTAssertEqual(Messages.signIn(.untrustedCertificate),
+                       "This device doesn't trust the server's certificate. If the server uses its own certificate, install its root certificate in the device's settings, then try again.")
+    }
 }
