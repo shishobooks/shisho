@@ -157,5 +157,9 @@ schemes:
     test:
       targets:
         - ShishoTests
+      # Every machine runs the tests in one time zone, as the Go tests do
+      # (mobile/AGENTS.md says why).
+      environmentVariables:
+        TZ: America/Chicago
     run:
       config: Debug

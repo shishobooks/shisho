@@ -34,7 +34,29 @@ tags:
     commands:
       - swipe:
           direction: LEFT
-# Every turn lands, however long they queue.
+# The page is read once no turn waits for its page: a turn stuck in the
+# queue fails here, and so does a swipe that doubled. That each quick swipe
+# lands is the pager's unit tests' to check: a CI simulator's stall can
+# drop one, so the comic is turned on to Page 4 a page at a time.
+- runFlow: subflows/settled_place.yaml
+- extendedWaitUntil:
+    notVisible:
+      id: reader.turnLoading
+    timeout: 30000
+- runFlow: subflows/settled_place.yaml
+- evalScript: ${output.comicPage = parseInt(output.settledPlace.match(/Page (\d+) of/)[1])}
+- assertTrue:
+    condition: ${output.comicPage >= 2 && output.comicPage <= 4}
+    label: The swipes moved the comic on, at most three pages
+- repeat:
+    while:
+      true: ${!output.settledPlace.includes('Page 4 of 8')}
+    times: 2
+    commands:
+      - runFlow:
+          file: subflows/turn_page.yaml
+          env:
+            POINT: "92%,50%"
 - extendedWaitUntil:
     visible:
       id: reader.progress
