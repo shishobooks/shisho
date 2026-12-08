@@ -611,9 +611,9 @@ extension CatalogStore {
                 // reading made or carried it on, whose places can't be
                 // dropped: its maker goes, so the server makes the one the
                 // delete then names.
-                try deleteOnceKnown(id, book: bookID, at: date, day: day, in: db)
+                let seq = try deleteOnceKnown(id, book: bookID, at: date, day: day, in: db)
                 if let resetting {
-                    recorded.resetFiles = try resetPlaces(book: resetting, at: date, in: db)
+                    recorded.resetFiles = try resetPlaces(book: resetting, at: date, saveFor: seq, in: db)
                 }
                 return recorded
             }
@@ -678,10 +678,7 @@ extension CatalogStore {
             try keepDeletedReadThrough(deleting, seq: seq, at: date, in: db)
         }
         if let resetting {
-            // The server says whether a Start or an Add to To Read reset
-            // them; a delete of the one underway always does.
-            let saving = type == .readThroughStart || type == .toReadAdd
-            recorded.resetFiles = try resetPlaces(book: resetting, at: date, saveFor: saving ? seq : nil, in: db)
+            recorded.resetFiles = try resetPlaces(book: resetting, at: date, saveFor: seq, in: db)
         }
         if case .createList = change {
             recorded.made = ReadingLayer.localID(seq)
@@ -706,10 +703,10 @@ extension CatalogStore {
     /// position leaves them: the server takes them in before the change,
     /// which resets them too. It returns the Files whose place went.
     ///
-    /// The server can apply a Start or an Add to To Read without resetting
-    /// anything, as for a Book another device started first, so what one
-    /// takes is kept under its seq, saveFor, until the server says
-    /// (restorePlaces).
+    /// The server can apply the change without resetting anything, as a
+    /// Start for a Book another device started first, or a delete of one
+    /// another device finished, so what it takes is kept under its seq,
+    /// saveFor, until the server says (restorePlaces).
     static func resetPlaces(book: Int, at date: Date, saveFor seq: Int? = nil, in db: Database) throws -> Set<Int> {
         let files = "SELECT id FROM book_files WHERE book_id = \(book) AND file_role = 'main'"
         let at = date.timeIntervalSince1970
@@ -749,7 +746,8 @@ extension CatalogStore {
     }
 
     /// Puts back the places the events seqs reset here, the server having
-    /// reset none of them, or never getting them. A File with a place since,
+    /// reset none of them, or never getting them, as for a delete waiting
+    /// for its id that went. A File with a place since,
     /// as by reading again, keeps that one. It returns the Books whose
     /// places came back.
     @discardableResult
@@ -1420,9 +1418,11 @@ extension CatalogStore {
     /// later changes wait behind it, so the server takes them after the
     /// delete, as they were made: a start isn't lost to the Read-through
     /// still underway there, and a place after it doesn't carry that one on.
-    static func deleteOnceKnown(_ id: Int, book: Int, at date: Date, day: String, in db: Database) throws {
+    /// It returns the delete's seq.
+    @discardableResult
+    static func deleteOnceKnown(_ id: Int, book: Int, at date: Date, day: String, in db: Database) throws -> Int? {
         guard let row = try Row.fetchOne(db, sql: "SELECT begin_day, end_day, began_at, ended_at FROM read_throughs WHERE id = ?",
-                                         arguments: [id]) else { return }
+                                         arguments: [id]) else { return nil }
         let known = try Int.fetchAll(db, sql: "SELECT id FROM synced_read_throughs WHERE book_id = ? ORDER BY id", arguments: [book])
         let names = readThroughTypes.map { "'\($0.rawValue)'" }.joined(separator: ",")
         let made = try makingEvent(of: id, book: book, in: db) ?? 0
@@ -1451,6 +1451,7 @@ extension CatalogStore {
             """, arguments: [book, row["begin_day"] as String?, row["end_day"] as String?, row["began_at"] as Double?,
                              row["ended_at"] as Double?, made, String(decoding: try JSONEncoder().encode(known), as: UTF8.self), takenIn,
                              date.timeIntervalSince1970, maker?["event_id"] as String?, (maker?["named"] as Bool?) ?? false, seq])
+        return seq
     }
 
     /// The seq of the event that made the Read-through id of book, laid
@@ -1529,6 +1530,7 @@ extension CatalogStore {
             } else {
                 try db.execute(sql: "DELETE FROM journal WHERE seq = ?", arguments: [seq])
                 try db.execute(sql: "DELETE FROM pending_read_through_deletes WHERE seq = ?", arguments: [seq])
+                try restorePlaces(seqs: [seq], in: db)
                 named = true
             }
         }

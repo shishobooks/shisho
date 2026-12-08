@@ -122,6 +122,11 @@ final class ReadingRecordSyncTests: XCTestCase {
         path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".sqlite").path
         store = try CatalogStore(path: path)
         try store.startOverIfNeeded()
+        try bringCatalog()
+    }
+
+    /// The library and its three Books, a File each.
+    private func bringCatalog() throws {
         let books = (1...3).map { id in
             """
             {"kind":"book","id":\(id),"library_id":1,"book":{"id":\(id),"library_id":1,"title":"Book \(id)","sort_title":"Book \(id)",
@@ -1483,5 +1488,39 @@ final class ReadingRecordSyncTests: XCTestCase {
         let shown = try calendarFinished()
         XCTAssertEqual(shown.month, [])
         XCTAssertEqual(shown.day, [])
+    }
+
+    func testDeletingTheOneUnderwayTheServerHadFinishedPutsBackThePlaces() throws {
+        try bringPlace()
+        try bring(readThrough(11, begin: today, outcome: "underway"))
+        try store.record(.deleteReadThrough(id: 11), at: now)
+        XCTAssertEqual(try listenSeconds() ?? 0, 0)
+        // The web finished it meanwhile, so the server's delete reset nothing.
+        try syncWithOutcomes(reset: false)
+        XCTAssertEqual(try listenSeconds(), 120)
+    }
+
+    func testAWaitingDeleteThatGoesPutsBackThePlacesItReset() throws {
+        try bringPlace()
+        try store.record(.start(book: 1), at: now)
+        try sync()
+        // A place for the Book from before the Start, brought again.
+        try bringPlace()
+        try store.record(.deleteReadThrough(id: XCTUnwrap(history().first).id), at: now.addingTimeInterval(10))
+        XCTAssertEqual(try listenSeconds() ?? 0, 0)
+        // The feed never brings what the Start made, so the delete goes.
+        try caughtUp()
+        XCTAssertEqual(try listenSeconds(), 120)
+    }
+
+    func testAFullCopyWithoutAPlaceKeepsItFromComingBack() throws {
+        try bringPlace()
+        try store.record(.start(book: 1), at: now)
+        // The web reset the place, and its deletion expired: the server
+        // sends everything again, without it.
+        try store.startOverIfNeeded(serverSaidSo: true)
+        try bringCatalog()
+        try syncWithOutcomes(reset: false)
+        XCTAssertEqual(try listenSeconds() ?? 0, 0)
     }
 }

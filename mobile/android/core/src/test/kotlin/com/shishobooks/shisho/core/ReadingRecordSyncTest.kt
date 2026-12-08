@@ -31,6 +31,11 @@ class ReadingRecordSyncTest {
 
     private suspend fun setUp() {
         store.startOverIfNeeded()
+        bringCatalog()
+    }
+
+    /** The library and its three Books, a File each. */
+    private suspend fun bringCatalog() {
         val books = (1..3).map { id ->
             """
             {"kind":"book","id":$id,"library_id":1,"book":{"id":$id,"library_id":1,"title":"Book $id","sort_title":"Book $id",
@@ -1351,5 +1356,45 @@ class ReadingRecordSyncTest {
         val shown = calendarFinished()
         assertEquals(emptyList(), shown.month)
         assertEquals(emptyList(), shown.day)
+    }
+
+    @Test
+    fun deletingTheOneUnderwayTheServerHadFinishedPutsBackThePlaces() = runTest {
+        setUp()
+        bringPlace()
+        bring(listOf(readThrough(11, today, outcome = "underway")))
+        store.record(ReadingChange.DeleteReadThrough(11), now)
+        assertEquals(0.0, listenSeconds() ?: 0.0)
+        // The web finished it meanwhile, so the server's delete reset nothing.
+        syncWithOutcomes(reset = false)
+        assertEquals(120.0, listenSeconds())
+    }
+
+    @Test
+    fun aWaitingDeleteThatGoesPutsBackThePlacesItReset() = runTest {
+        setUp()
+        bringPlace()
+        store.record(ReadingChange.Start(1), now)
+        sync()
+        // A place for the Book from before the Start, brought again.
+        bringPlace()
+        store.record(ReadingChange.DeleteReadThrough(history().first().id), now + 10)
+        assertEquals(0.0, listenSeconds() ?: 0.0)
+        // The feed never brings what the Start made, so the delete goes.
+        caughtUp()
+        assertEquals(120.0, listenSeconds())
+    }
+
+    @Test
+    fun aFullCopyWithoutAPlaceKeepsItFromComingBack() = runTest {
+        setUp()
+        bringPlace()
+        store.record(ReadingChange.Start(1), now)
+        // The web reset the place, and its deletion expired: the server sends
+        // everything again, without it.
+        store.startOverIfNeeded(serverSaidSo = true)
+        bringCatalog()
+        syncWithOutcomes(reset = false)
+        assertEquals(0.0, listenSeconds() ?: 0.0)
     }
 }

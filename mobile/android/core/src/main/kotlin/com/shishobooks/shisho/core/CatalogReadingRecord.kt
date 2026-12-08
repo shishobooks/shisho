@@ -212,8 +212,8 @@ internal fun record(db: Db, change: ReadingChange, at: Double, zone: ZoneId = Zo
                 // reading made or carried it on, whose places can't be
                 // dropped: its maker goes, so the server makes the one the
                 // delete then names.
-                deleteOnceKnown(db, id, bookId, at, day)
-                return RecordedChange(resetFiles = resetting?.let { resetPlaces(db, it, at) } ?: emptySet())
+                val seq = deleteOnceKnown(db, id, bookId, at, day)
+                return RecordedChange(resetFiles = resetting?.let { resetPlaces(db, it, at, seq) } ?: emptySet())
             }
         }
         is ReadingChange.MarkReference -> { type = JournalEventType.ReferenceMark; payload = book(change.book); bookId = change.book }
@@ -297,10 +297,7 @@ internal fun record(db: Db, change: ReadingChange, at: Double, zone: ZoneId = Zo
     }
     val seq = append(db, type, at, payload, fileId, coalesceKey = null, bookId = bookId)
     deleting?.let { keepDeletedReadThrough(db, it, seq, at) }
-    // The server says whether a Start or an Add to To Read reset them; a
-    // delete of the one underway always does.
-    val saving = type == JournalEventType.ReadThroughStart || type == JournalEventType.ToReadAdd
-    resetting?.let { resetFiles = resetPlaces(db, it, at, if (saving) seq else null) }
+    resetting?.let { resetFiles = resetPlaces(db, it, at, seq) }
     return RecordedChange(if (change is ReadingChange.CreateList) ReadingLayer.localId(seq) else null, resetFiles)
 }
 
@@ -319,9 +316,10 @@ private fun underway(db: Db, book: Long): Boolean =
  * Clear position leaves them: the server takes them in before the change,
  * which resets them too. It returns the Files whose place went.
  *
- * The server can apply a Start or an Add to To Read without resetting
- * anything, as for a Book another device started first, so what one takes is
- * kept under its seq, saveFor, until the server says ([restorePlaces]).
+ * The server can apply the change without resetting anything, as a Start for
+ * a Book another device started first, or a delete of one another device
+ * finished, so what it takes is kept under its seq, saveFor, until the server
+ * says ([restorePlaces]).
  */
 internal fun resetPlaces(db: Db, book: Long, at: Double, saveFor: Long? = null): Set<Long> {
     val files = "SELECT id FROM book_files WHERE book_id = $book AND file_role = 'main'"
@@ -362,7 +360,8 @@ private fun savePlaces(db: Db, seq: Long, table: String, files: List<Long>) {
 
 /**
  * Puts back the places the events seqs reset here, the server having reset
- * none of them, or never getting them. A File with a place since, as by
+ * none of them, or never getting them, as for a delete waiting for its id
+ * that went. A File with a place since, as by
  * reading again, keeps that one. It returns the Books whose places came back.
  */
 internal fun restorePlaces(db: Db, seqs: Collection<Long>): Set<Long> {
@@ -996,12 +995,12 @@ internal fun booksWithPlaces(db: Db, books: Set<Long>): Set<Long> {
  * made ([settlePendingDeletes]). The Book's later changes wait behind it, so
  * the server takes them after the delete, as they were made: a start isn't
  * lost to the Read-through still underway there, and a place after it
- * doesn't carry that one on.
+ * doesn't carry that one on. It returns the delete's seq.
  */
-internal fun deleteOnceKnown(db: Db, id: Long, book: Long, at: Double, day: String) {
+internal fun deleteOnceKnown(db: Db, id: Long, book: Long, at: Double, day: String): Long? {
     val deleted = db.first("SELECT begin_day, end_day, began_at, ended_at FROM read_throughs WHERE id = ?", id) {
         listOf(it.stringOrNull("begin_day"), it.stringOrNull("end_day"), it.doubleOrNull("began_at"), it.doubleOrNull("ended_at"))
-    } ?: return
+    } ?: return null
     val known = db.longs("SELECT id FROM synced_read_throughs WHERE book_id = ? ORDER BY id", book)
     val names = readThroughTypes.joinToString(",") { "'${it.raw}'" }
     val made = makingEvent(db, id, book) ?: 0L
@@ -1040,6 +1039,7 @@ internal fun deleteOnceKnown(db: Db, id: Long, book: Long, at: Double, day: Stri
         book, deleted[0], deleted[1], deleted[2], deleted[3], made, known.joinToString(",", "[", "]"), takenIn, at, maker?.first,
         maker?.second ?: false, seq,
     )
+    return seq
 }
 
 /**
@@ -1124,6 +1124,7 @@ internal fun settlePendingDeletes(db: Db, scope: LayerScope): Boolean {
         } else {
             db.execute("DELETE FROM journal WHERE seq = ?", row.seq)
             db.execute("DELETE FROM pending_read_through_deletes WHERE seq = ?", row.seq)
+            restorePlaces(db, listOf(row.seq))
             named = true
         }
     }

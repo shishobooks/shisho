@@ -59,10 +59,13 @@ class SyncEngine(
         sendJournal()
         feedError?.let { throw it }
         // A Read-through delete that got its id from that pull goes now,
-        // with the changes waiting behind it, rather than next sync.
-        if (pending > 0 && pullFeedAndConfirm()) {
+        // with the changes waiting behind it, rather than next sync, and so
+        // on while each pull lets more go.
+        var released = pending > 0 && pullFeedAndConfirm()
+        var rounds = 0
+        while (released && rounds++ < 5) {
             sendJournal()
-            pullFeedAndConfirm()
+            released = pullFeedAndConfirm()
         }
         // Stats that fail to come keep the copy, which still counts this
         // device's reading on top; the rest of the sync stands.

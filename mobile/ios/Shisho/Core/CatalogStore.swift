@@ -344,6 +344,11 @@ final class CatalogStore: Sendable {
                     """
                 try db.execute(sql: "DELETE FROM journal WHERE bookmark_id IN (\(gone))", arguments: [generation])
                 try db.execute(sql: "DELETE FROM bookmarks WHERE id IN (\(gone))", arguments: [generation])
+                // The server's places are all here now, so a saved one it
+                // doesn't have doesn't come back (restorePlaces).
+                try db.execute(sql: """
+                    DELETE FROM reset_saves WHERE place_table = 'reading_positions' OR file_id NOT IN (SELECT file_id FROM reading_positions)
+                    """)
                 // A place the server reset while its deletion expired goes
                 // too, unless this device has moves still to send.
                 try db.execute(sql: """

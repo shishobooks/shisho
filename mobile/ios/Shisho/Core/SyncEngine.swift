@@ -61,10 +61,12 @@ final class SyncEngine: Sendable {
             throw feedError
         }
         // A Read-through delete that got its id from that pull goes now,
-        // with the changes waiting behind it, rather than next sync.
-        if pending > 0, try await pullFeedAndConfirm() {
+        // with the changes waiting behind it, rather than next sync, and so
+        // on while each pull lets more go.
+        var released = pending > 0 ? try await pullFeedAndConfirm() : false
+        for _ in 0..<5 where released {
             try await sendJournal()
-            try await pullFeedAndConfirm()
+            released = try await pullFeedAndConfirm()
         }
         // Downloaded CBZs the feed left the pages out of, or whose File was
         // replaced. One that fails is tried again next sync.
