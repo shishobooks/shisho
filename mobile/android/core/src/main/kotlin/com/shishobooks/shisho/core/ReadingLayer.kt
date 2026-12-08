@@ -339,6 +339,8 @@ object ReadingLayer {
             // A place from before the read underway began ends nothing.
             val begin = current.beginDay
             if (begin != null && place.day < begin) return
+            val began = current.beganAt
+            if (began != null && at < began) return
             end(book, "finished", place.day, at, seq, false, record)
         }
     }

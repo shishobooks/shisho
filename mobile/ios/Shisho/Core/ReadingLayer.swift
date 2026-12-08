@@ -320,6 +320,7 @@ enum ReadingLayer {
         if atEnd, let rt = current {
             // A place from before the read underway began ends nothing.
             if let begin = rt.beginDay, day < begin { return }
+            if let began = rt.beganAt, at < began { return }
             end(book, outcome: "finished", day: day, at: at, seq: seq, in: &record)
         }
     }

@@ -150,7 +150,7 @@ internal fun applyEntry(db: Db, entry: FeedEntry, generation: Long, touched: Tou
                             AND synced_read_throughs.end_day IS excluded.end_day THEN synced_read_throughs.ended_seen_at
                             ELSE excluded.ended_seen_at END,
                         ended_seen_seq = CASE WHEN ? THEN excluded.ended_seen_seq
-                            WHEN synced_read_throughs.outcome = excluded.outcome
+                            WHEN synced_read_throughs.ended_seen_seq IS NOT NULL AND synced_read_throughs.outcome = excluded.outcome
                             AND synced_read_throughs.end_day IS excluded.end_day THEN synced_read_throughs.ended_seen_seq
                             ELSE excluded.ended_seen_seq END,
                         former_book_id = CASE WHEN excluded.book_id IS NULL

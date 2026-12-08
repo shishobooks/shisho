@@ -630,6 +630,13 @@ final class ReadingRecordSyncTests: XCTestCase {
         try endBeforeListeningBegan(.abandon(book: 1), outcome: "abandoned")
     }
 
+    func testAnEndOfFilePlaceFromBeforeAStartThatDayFinishesNothing() throws {
+        try store.record(.start(book: 1), at: now)
+        let (sitting, _) = ListeningRules.play(nil, fileID: 10, at: now.addingTimeInterval(-60), percentage: 0.9)
+        try store.recordPosition(fileID: 10, seconds: 590, percentage: 0.98, at: now.addingTimeInterval(-50), atEnd: true, sitting: sitting)
+        XCTAssertEqual(try history().map(\.outcome), ["underway"], "the server's position update ends nothing begun since")
+    }
+
     /// With no zone chosen, listening from a Chicago evening begins a
     /// Read-through on the next UTC day, so ending it minutes later on the
     /// phone's day ends an earlier pass, as the server's LateEnd does.
@@ -1439,6 +1446,15 @@ final class ReadingRecordSyncTests: XCTestCase {
         cursor = max(cursor, seq)
         let json = "{\"entries\":[\(entries.replacingOccurrences(of: "{\"kind\"", with: "{\"seq\":\(seq),\"kind\""))],\"cursor\":\(seq)}"
         _ = try store.apply(makeShishoDecoder().decode(Shishoapp.FeedResponse.self, from: Data(json.utf8)))
+    }
+
+    func testAFeedWithoutEndSeqGivesTheEntrysPlaceToAReadThroughThatHadNone() throws {
+        try bring(readThrough(11, begin: "2027-01-10", end: "2027-01-12", outcome: "finished"), seq: 30)
+        // As one synced before the app kept the place.
+        try store.pool.write { try $0.execute(sql: "UPDATE synced_read_throughs SET ended_seen_seq = NULL") }
+        try bring(readThrough(11, begin: "2027-01-10", end: "2027-01-12", outcome: "finished"), seq: 40)
+        XCTAssertEqual(try store.pool.read { try Int.fetchOne($0, sql: "SELECT ended_seen_seq FROM synced_read_throughs WHERE id = 11") }, 40,
+                       "as the server's own migration fills it")
     }
 
     /// A copy of all time's Reading Stats counting finished, fetched a

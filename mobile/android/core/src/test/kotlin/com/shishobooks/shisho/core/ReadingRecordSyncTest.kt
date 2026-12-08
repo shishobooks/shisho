@@ -586,6 +586,15 @@ class ReadingRecordSyncTest {
         endBeforeListeningBegan(ReadingChange.Abandon(1), "abandoned")
     }
 
+    @Test
+    fun anEndOfFilePlaceFromBeforeAStartThatDayFinishesNothing() = runTest {
+        setUp()
+        store.record(ReadingChange.Start(1), now)
+        val (sitting, _) = ListeningRules.play(null, 10, now - 60, 0.9)
+        store.recordPosition(10, 590.0, 0.98, now - 50, true, sitting)
+        assertEquals(listOf("underway"), history().map { it.outcome }, "the server's position update ends nothing begun since")
+    }
+
     /**
      * With no zone chosen, listening from a Chicago evening begins a
      * Read-through on the next UTC day, so ending it minutes later on the
@@ -1315,6 +1324,20 @@ class ReadingRecordSyncTest {
     private suspend fun bring(entries: List<String>, seq: Long) {
         cursor = maxOf(cursor, seq)
         store.apply(CatalogFixture.page(entries.map { it.replaceFirst("{\"kind\"", "{\"seq\":$seq,\"kind\"") }, seq))
+    }
+
+    @Test
+    fun aFeedWithoutEndSeqGivesTheEntrysPlaceToAReadThroughThatHadNone() = runTest {
+        setUp()
+        bring(listOf(readThrough(11, "2027-01-10", "2027-01-12", "finished")), 30)
+        // As one synced before the app kept the place.
+        store.write { it.execute("UPDATE synced_read_throughs SET ended_seen_seq = NULL") }
+        bring(listOf(readThrough(11, "2027-01-10", "2027-01-12", "finished")), 40)
+        assertEquals(
+            40L,
+            store.read { db -> db.first("SELECT ended_seen_seq FROM synced_read_throughs WHERE id = 11") { it.longOrNull(0) } },
+            "as the server's own migration fills it",
+        )
     }
 
     /** A copy of all time's Reading Stats counting finished, fetched a minute ago at the feed's cursor. */
