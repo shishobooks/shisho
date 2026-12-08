@@ -228,11 +228,14 @@ fun calendarBooks(db: Db, ids: Collection<Long>): Map<Long, BookSummary> = bookS
  */
 fun calendarZone(db: Db): ZoneId = zoneOrNull(statsZone(db)) ?: ZoneId.systemDefault()
 
-/** The time zone Reading Stats' copy names, as the server wrote it, or null before any copy. */
-internal fun statsZone(db: Db): String? {
-    val body = db.first("SELECT body FROM stats_cache ORDER BY range_key LIMIT 1") { it.string(0) } ?: return null
+/** The time zone the newest copy of Reading Stats names, as the server wrote it, or null before any copy. */
+internal fun statsZone(db: Db): String? = newestStats(db)?.timeZone?.ifEmpty { null }
+
+/** The copy of Reading Stats fetched last, which says the user's time zone as it is now, or null before any copy. */
+internal fun newestStats(db: Db): StatsResponse? {
+    val body = db.first("SELECT body FROM stats_cache ORDER BY fetched_at DESC, range_key LIMIT 1") { it.string(0) } ?: return null
     return try {
-        ShishoJson.decodeFromString(StatsResponse.serializer(), body).timeZone.ifEmpty { null }
+        ShishoJson.decodeFromString(StatsResponse.serializer(), body)
     } catch (_: IllegalArgumentException) {
         null
     }

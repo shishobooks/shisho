@@ -597,6 +597,8 @@ func TestStats_SendsTheUsersReadingStats(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
 	assert.Nil(t, resp.Year)
 	assert.Equal(t, "UTC", resp.TimeZone)
+	require.NotNil(t, resp.TimeZoneSet, "an older server sends none")
+	assert.False(t, *resp.TimeZoneSet)
 	assert.Equal(t, 1, resp.Totals.Finished)
 	assert.Equal(t, 3600, resp.Totals.ListeningSeconds)
 	require.Len(t, resp.Places, 1)

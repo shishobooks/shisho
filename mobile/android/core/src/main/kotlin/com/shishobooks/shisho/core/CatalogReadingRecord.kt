@@ -14,7 +14,6 @@ import com.shishobooks.shisho.api.shishoapp.JournalRatingPayload
 import com.shishobooks.shisho.api.shishoapp.JournalReadThroughDeletePayload
 import com.shishobooks.shisho.api.shishoapp.JournalSessionPayload
 import com.shishobooks.shisho.api.shishoapp.JournalToReadMovePayload
-import com.shishobooks.shisho.api.shishoapp.StatsResponse
 import kotlinx.serialization.KSerializer
 import java.time.Instant
 import java.time.ZoneId
@@ -114,8 +113,11 @@ data class ServerDays(
     /** The zone that dates a Read-through reading starts or ends: the user's, or UTC without one; the phone's own before any copy says. */
     val reading: ZoneId,
 ) {
-    /** The day of a status event at at, which carries the phone's own day, empty from before events carried it. */
-    fun status(at: Double, carried: String): String = chosen?.let { day(at, it) } ?: carried.ifEmpty { day(at) }
+    /**
+     * The day of a status event at at, which carries the phone's own day,
+     * empty from before events carried it, which the server dates as reading.
+     */
+    fun status(at: Double, carried: String): String = chosen?.let { day(at, it) } ?: carried.ifEmpty { day(at, reading) }
 
     companion object {
         /** Before any copy of Reading Stats: the phone's own days. */
@@ -123,16 +125,14 @@ data class ServerDays(
     }
 }
 
-/** [ServerDays] as the copy of Reading Stats says. */
+/**
+ * [ServerDays] as the newest copy of Reading Stats says. A server that doesn't
+ * say whether the user chose the zone answered UTC when they chose none.
+ */
 internal fun serverDays(db: Db): ServerDays {
-    val body = db.first("SELECT body FROM stats_cache ORDER BY range_key LIMIT 1") { it.string(0) } ?: return ServerDays.phone()
-    val stats = try {
-        ShishoJson.decodeFromString(StatsResponse.serializer(), body)
-    } catch (_: IllegalArgumentException) {
-        return ServerDays.phone()
-    }
+    val stats = newestStats(db) ?: return ServerDays.phone()
     val zone = zoneOrNull(stats.timeZone) ?: return ServerDays.phone()
-    return ServerDays(if (stats.timeZoneSet) zone else null, zone)
+    return ServerDays(if (stats.timeZoneSet ?: (stats.timeZone != "UTC")) zone else null, zone)
 }
 
 /** The phone's own day at at, as the journal's events carry it: YYYY-MM-DD. */

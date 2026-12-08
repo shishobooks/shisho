@@ -1016,9 +1016,8 @@ func userLocation(ctx context.Context, db bun.IDB, userID int) (*time.Location, 
 	return location, err
 }
 
-// userZone is userLocation, and whether the user chose a zone, as lateDay
-// tells: without one, it dates the Shisho app's status changes by the
-// phone's own day.
+// userZone is userLocation, and whether the user chose a zone: without one,
+// lateDay dates the Shisho app's status changes by the phone's own day.
 func userZone(ctx context.Context, db bun.IDB, userID int) (*time.Location, bool, error) {
 	var zone *string
 	err := db.NewSelect().

@@ -10,6 +10,7 @@ import com.shishobooks.shisho.api.shishoapp.StatsDayResponse
 import com.shishobooks.shisho.api.shishoapp.StatsResponse
 import kotlinx.coroutines.test.runTest
 import java.nio.file.Files
+import java.time.ZoneOffset
 import java.util.TimeZone
 import kotlin.io.path.absolutePathString
 import kotlin.test.Test
@@ -543,6 +544,69 @@ class ReadingRecordSyncTest {
         }
     }
 
+    @Test
+    fun aServerThatDoesntSayWhetherTheZoneWasChosenHadAnyZoneButUtcChosen() = runTest {
+        setUp()
+        saveEmptyStats("Asia/Tokyo", set = null)
+        inZone("America/Chicago") {
+            store.record(ReadingChange.Start(1), chicagoMorning)
+            assertEquals("2027-01-16", history().first().beginDay)
+            saveEmptyStats("UTC", set = null)
+            assertEquals("2027-01-15", history().first().beginDay, "such a server answered UTC when the user chose none")
+        }
+    }
+
+    @Test
+    fun aStatusChangeFollowsTheZoneTheNewestCopyOfStatsBrings() = runTest {
+        setUp()
+        saveEmptyStats("UTC", nowSeconds() - 120, set = false)
+        saveEmptyStats("Asia/Tokyo", set = true, year = 2027)
+        inZone("America/Chicago") {
+            store.record(ReadingChange.Start(1), chicagoMorning)
+            assertEquals("2027-01-16", history().first().beginDay, "the user chose Tokyo between the two copies")
+        }
+    }
+
+    @Test
+    fun aStatusEventThatCarriesNoDayShowsTheDayTheServerGivesIt() {
+        val days = ServerDays(null, ZoneOffset.UTC)
+        inZone("America/Chicago") {
+            assertEquals("2027-01-15", days.status(chicagoEvening, ""), "the server dates it in UTC")
+            assertEquals("2027-01-14", days.status(chicagoEvening, "2027-01-14"))
+        }
+    }
+
+    @Test
+    fun aFinishDatedBeforeListeningBeganShowsTheEarlierPassTheServerRecords() = runTest {
+        endBeforeListeningBegan(ReadingChange.Finish(1), "finished")
+    }
+
+    @Test
+    fun aDidNotFinishDatedBeforeListeningBeganShowsTheEarlierPassTheServerRecords() = runTest {
+        endBeforeListeningBegan(ReadingChange.Abandon(1), "abandoned")
+    }
+
+    /**
+     * With no zone chosen, listening from a Chicago evening begins a
+     * Read-through on the next UTC day, so ending it minutes later on the
+     * phone's day ends an earlier pass, as the server's LateEnd does.
+     */
+    private suspend fun endBeforeListeningBegan(change: ReadingChange, outcome: String) {
+        setUp()
+        saveEmptyStats("UTC", set = false)
+        inZone("America/Chicago") {
+            listen(finish = false, start = chicagoEvening)
+            store.record(change, chicagoEvening + 600)
+            val entries = history()
+            assertEquals(2, entries.size)
+            val underway = entries.single { it.outcome == "underway" }
+            assertEquals("2027-01-15", underway.beginDay, "listening's stays underway")
+            val ended = entries.single { it.outcome == outcome }
+            assertNull(ended.beginDay)
+            assertEquals("2027-01-14", ended.endDay)
+        }
+    }
+
     // A Read-through a status choice not sent yet made, which reading carried on
 
     @Test
@@ -638,16 +702,21 @@ class ReadingRecordSyncTest {
     }
 
     /** A copy of Reading Stats with nothing in it, fetched a minute ago, from a server that keeps the user's days in zone. */
-    private suspend fun saveEmptyStats(zone: String = "UTC", fetchedAt: Double = nowSeconds() - 60, set: Boolean = false) = store.saveStats(
+    private suspend fun saveEmptyStats(
+        zone: String = "UTC",
+        fetchedAt: Double = nowSeconds() - 60,
+        set: Boolean? = false,
+        year: Long? = null,
+    ) = store.saveStats(
         ShishoJson.decodeFromString(
             StatsResponse.serializer(),
             """
-            {"year":null,"years":[],"time_zone":"$zone","time_zone_set":$set,"totals":{"finished":0,"rereads":0,"did_not_finish":0,"reading_seconds":0,
-              "listening_seconds":0,"words_read":0,"average_rating":null},"pace":{},"periods":[],"genres":[],"tags":[],"authors":[],
-              "kinds":[],"ratings":[],"places":[]}
+            {"year":$year,"years":[],"time_zone":"$zone",${set?.let { "\"time_zone_set\":$it," } ?: ""}"totals":{"finished":0,"rereads":0,
+              "did_not_finish":0,"reading_seconds":0,"listening_seconds":0,"words_read":0,"average_rating":null},"pace":{},"periods":[],
+              "genres":[],"tags":[],"authors":[],"kinds":[],"ratings":[],"places":[]}
             """,
         ),
-        null, fetchedAt,
+        year, fetchedAt,
     )
 
     private suspend fun stats() = store.read { stats(it, null, "me") }!!.stats

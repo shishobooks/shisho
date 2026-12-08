@@ -123,16 +123,14 @@ func after(stamp *time.Time, at time.Time) bool {
 // lateDay is the day e happened: in the user's time zone when they set one,
 // as the web dates its changes, or else the phone's own day.
 func lateDay(ctx context.Context, db bun.IDB, e LateEvent) (string, error) {
-	var zone *string
-	err := db.NewSelect().Model((*models.UserSettings)(nil)).Column("us.time_zone").
-		Where("us.user_id = ?", e.UserID).Scan(ctx, &zone)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return "", errors.WithStack(err)
+	location, set, err := userZone(ctx, db, e.UserID)
+	if err != nil {
+		return "", err
 	}
-	if zone == nil && e.DeviceDay != "" {
+	if !set && e.DeviceDay != "" {
 		return e.DeviceDay, nil
 	}
-	return userDay(ctx, db, e.UserID, e.At)
+	return e.At.In(location).Format(time.DateOnly), nil
 }
 
 // LateStart starts a Read-through as Start does, begun the day e happened.

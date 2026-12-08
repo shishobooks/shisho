@@ -773,8 +773,9 @@ type StatsResponse struct {
 	// TimeZoneSet is whether the user chose TimeZone. The server dates a
 	// Read-through reading starts or ends in TimeZone either way, but one a
 	// status event starts or ends in it only when it was chosen, and by the
-	// phone's own day (the event's day) otherwise.
-	TimeZoneSet bool               `json:"time_zone_set"`
+	// phone's own day (the event's day) otherwise. Null from a server that
+	// doesn't say, which answered UTC when the user chose none.
+	TimeZoneSet *bool              `json:"time_zone_set"`
 	Totals      StatsTotals        `json:"totals"`
 	Pace        StatsPace          `json:"pace"`
 	Periods     []StatsPeriod      `json:"periods"`

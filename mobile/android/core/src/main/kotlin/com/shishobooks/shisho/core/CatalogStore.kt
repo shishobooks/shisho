@@ -148,7 +148,7 @@ class CatalogStore(path: String, eraseOnSchemaChange: Boolean = false) {
          * app update understands more, raise it, and the catalog downloads
          * again from the start in the background.
          */
-        const val FEED_VERSION = 1
+        const val FEED_VERSION = 2
     }
 }
 

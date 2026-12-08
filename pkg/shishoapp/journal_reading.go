@@ -398,9 +398,9 @@ func (h *handler) findList(ctx context.Context, userID int, ref JournalListRef) 
 }
 
 // statsFor answers the user's Reading Stats for the app.
-func statsFor(resp *reading.ReadingStatsResponse, timeZone string) StatsResponse {
+func statsFor(resp *reading.ReadingStatsResponse) StatsResponse {
 	out := StatsResponse{
-		Year: resp.Year, Years: resp.Years, TimeZone: timeZone, TimeZoneSet: resp.TimeZoneSet,
+		Year: resp.Year, Years: resp.Years, TimeZone: resp.TimeZone, TimeZoneSet: &resp.TimeZoneSet,
 		Totals: StatsTotals{
 			Finished: resp.Totals.Finished, Rereads: resp.Totals.Rereads, FinishedBooks: &resp.Totals.FinishedBooks,
 			DidNotFinish:   resp.Totals.DidNotFinish,
@@ -461,7 +461,7 @@ func (h *handler) stats(c echo.Context) error {
 	if err != nil {
 		return err
 	}
-	out := statsFor(resp, resp.TimeZone)
+	out := statsFor(resp)
 	out.FeedCursor = cursor
 	return errors.WithStack(c.JSON(http.StatusOK, out))
 }

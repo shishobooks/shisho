@@ -504,24 +504,25 @@ extension CatalogStore {
         /// user's, or UTC without one; the phone's own before any copy says.
         var reading: TimeZone
 
-        /// Before any copy of Reading Stats: the phone's own days.
-        static let phone = ServerDays(chosen: nil, reading: .current)
+        /// Before any copy of Reading Stats: the phone's own days, in the
+        /// zone it's in now.
+        static var phone: ServerDays { ServerDays(chosen: nil, reading: .current) }
 
         /// The day of a status event at date, which carries the phone's own
-        /// day, empty from before events carried it.
+        /// day, empty from before events carried it, which the server dates
+        /// as reading.
         func status(_ date: Date, _ carried: String) -> String {
             if let chosen { return CatalogStore.day(date, in: chosen) }
-            return carried.isEmpty ? CatalogStore.day(date) : carried
+            return carried.isEmpty ? CatalogStore.day(date, in: reading) : carried
         }
     }
 
-    /// ServerDays as the copy of Reading Stats says.
+    /// ServerDays as the newest copy of Reading Stats says. A server that
+    /// doesn't say whether the user chose the zone answered UTC when they
+    /// chose none.
     static func serverDays(_ db: Database) throws -> ServerDays {
-        guard let body = try Data.fetchOne(db, sql: "SELECT body FROM stats_cache ORDER BY range_key LIMIT 1"),
-              let stats = try? makeShishoDecoder().decode(Shishoapp.StatsResponse.self, from: body),
-              let zone = TimeZone(identifier: stats.timeZone)
-        else { return .phone }
-        return ServerDays(chosen: stats.timeZoneSet ? zone : nil, reading: zone)
+        guard let stats = try newestStats(db), let zone = TimeZone(identifier: stats.timeZone) else { return .phone }
+        return ServerDays(chosen: stats.timeZoneSet ?? (stats.timeZone != "UTC") ? zone : nil, reading: zone)
     }
 
     /// The phone's own day at date, as the journal's events carry it.

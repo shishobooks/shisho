@@ -274,15 +274,19 @@ object ReadingLayer {
 
     /**
      * Ends the Read-through underway, or for a finish with nothing underway,
-     * records one with no begin day, as Mark as read does.
+     * records one with no begin day, as Mark as read does. One underway since
+     * a later day or moment, as reading starts one dated by the server's day,
+     * stays: this ended an earlier pass, which gets one with no begin day too,
+     * as the server's LateEnd records it.
      */
     private fun end(book: Long, outcome: String, day: String, at: Double, seq: Long, accepted: Boolean, record: ReadingRecord) {
-        val rt = underway(book, record)
+        val current = underway(book, record)
+        val rt = current?.takeUnless { (it.beginDay != null && day < it.beginDay) || (it.beganAt != null && it.beganAt > at) }
         if (rt != null) {
             record.readThroughs[rt.id] = rt.copy(
-                outcome = outcome, endDay = maxOf(day, rt.beginDay ?: day), endedAt = at, paused = false, pending = true, endedHere = true,
+                outcome = outcome, endDay = day, endedAt = at, paused = false, pending = true, endedHere = true,
             )
-        } else if (outcome == "finished") {
+        } else if (current != null || outcome == "finished") {
             // Taken in, and the feed already brought it, while its page still
             // lays the change over: once is enough.
             if (accepted && record.readThroughs.values.any { it.id > 0 && it.bookId == book && it.outcome == outcome && it.endDay == day }) {

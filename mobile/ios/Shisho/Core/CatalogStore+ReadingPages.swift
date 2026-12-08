@@ -406,7 +406,9 @@ extension CatalogStore {
             guard parts.count == 3, year == nil || year == parts[0] else { continue }
             let id: Int = row["id"]
             guard row["ended_here"] as Bool else {
-                if rereads.contains(id) != copiedRereads.contains(id) { stats.totals.rereads += rereads.contains(id) ? 1 : -1 }
+                if rereads.contains(id) != copiedRereads.contains(id) {
+                    stats.totals.rereads = max(0, stats.totals.rereads + (rereads.contains(id) ? 1 : -1))
+                }
                 continue
             }
             if (row["outcome"] as String) == "finished" {

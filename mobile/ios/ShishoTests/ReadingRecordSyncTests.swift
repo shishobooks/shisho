@@ -601,6 +601,51 @@ final class ReadingRecordSyncTests: XCTestCase {
         XCTAssertEqual(try history().first?.beginDay, "2027-01-15", "a zone no longer chosen")
     }
 
+    func testAServerThatDoesntSayWhetherTheZoneWasChosenHadAnyZoneButUTCChosen() throws {
+        try saveEmptyStats(zone: "Asia/Tokyo", set: nil)
+        try store.record(.start(book: 1), at: chicagoMorning)
+        XCTAssertEqual(try history().first?.beginDay, "2027-01-16")
+        try saveEmptyStats(zone: "UTC", set: nil)
+        XCTAssertEqual(try history().first?.beginDay, "2027-01-15", "such a server answered UTC when the user chose none")
+    }
+
+    func testAStatusChangeFollowsTheZoneTheNewestCopyOfStatsBrings() throws {
+        try saveEmptyStats(zone: "UTC", set: false, fetchedAt: Date().addingTimeInterval(-120))
+        try saveEmptyStats(zone: "Asia/Tokyo", set: true, year: 2027)
+        try store.record(.start(book: 1), at: chicagoMorning)
+        XCTAssertEqual(try history().first?.beginDay, "2027-01-16", "the user chose Tokyo between the two copies")
+    }
+
+    func testAStatusEventThatCarriesNoDayShowsTheDayTheServerGivesIt() throws {
+        let days = CatalogStore.ServerDays(chosen: nil, reading: try XCTUnwrap(TimeZone(identifier: "UTC")))
+        XCTAssertEqual(days.status(chicagoEvening, ""), "2027-01-15", "the server dates it in UTC")
+        XCTAssertEqual(days.status(chicagoEvening, "2027-01-14"), "2027-01-14")
+    }
+
+    func testAFinishDatedBeforeListeningBeganShowsTheEarlierPassTheServerRecords() throws {
+        try endBeforeListeningBegan(.finish(book: 1), outcome: "finished")
+    }
+
+    func testADidNotFinishDatedBeforeListeningBeganShowsTheEarlierPassTheServerRecords() throws {
+        try endBeforeListeningBegan(.abandon(book: 1), outcome: "abandoned")
+    }
+
+    /// With no zone chosen, listening from a Chicago evening begins a
+    /// Read-through on the next UTC day, so ending it minutes later on the
+    /// phone's day ends an earlier pass, as the server's LateEnd does.
+    private func endBeforeListeningBegan(_ change: ReadingChange, outcome: String) throws {
+        try saveEmptyStats(zone: "UTC", set: false)
+        try listen(finish: false, from: chicagoEvening)
+        try store.record(change, at: chicagoEvening.addingTimeInterval(600))
+        let entries = try history()
+        XCTAssertEqual(entries.count, 2)
+        let underway = try XCTUnwrap(entries.first { $0.outcome == "underway" }, "listening's stays underway")
+        XCTAssertEqual(underway.beginDay, "2027-01-15")
+        let ended = try XCTUnwrap(entries.first { $0.outcome == outcome })
+        XCTAssertNil(ended.beginDay)
+        XCTAssertEqual(ended.endDay, "2027-01-14")
+    }
+
     // MARK: - A Read-through a status choice not sent yet made, which reading carried on
 
     func testDeletingAReadThroughAnUnsentStartBeganAndListeningFinishedStaysDeleted() throws {
@@ -750,13 +795,16 @@ final class ReadingRecordSyncTests: XCTestCase {
     }
 
     /// A copy of Reading Stats with nothing in it, fetched a minute ago,
-    /// from a server that keeps the user's days in zone.
-    private func saveEmptyStats(zone: String = "UTC", set: Bool = false, fetchedAt: Date = Date().addingTimeInterval(-60)) throws {
+    /// from a server that keeps the user's days in zone, and says whether
+    /// the user chose it unless set is nil.
+    private func saveEmptyStats(zone: String = "UTC", set: Bool? = false, year: Int? = nil,
+                                fetchedAt: Date = Date().addingTimeInterval(-60)) throws {
+        let chosen = set.map { "\"time_zone_set\":\($0)," } ?? ""
         try store.saveStats(makeShishoDecoder().decode(Shishoapp.StatsResponse.self, from: Data("""
-        {"year":null,"years":[],"time_zone":"\(zone)","time_zone_set":\(set),"totals":{"finished":0,"rereads":0,"did_not_finish":0,"reading_seconds":0,
-          "listening_seconds":0,"words_read":0,"average_rating":null},"pace":{},"periods":[],"genres":[],"tags":[],"authors":[],
-          "kinds":[],"ratings":[],"places":[]}
-        """.utf8)), year: nil, fetchedAt: fetchedAt)
+        {"year":\(year.map(String.init) ?? "null"),"years":[],"time_zone":"\(zone)",\(chosen)"totals":{"finished":0,"rereads":0,
+          "did_not_finish":0,"reading_seconds":0,"listening_seconds":0,"words_read":0,"average_rating":null},"pace":{},"periods":[],
+          "genres":[],"tags":[],"authors":[],"kinds":[],"ratings":[],"places":[]}
+        """.utf8)), year: year, fetchedAt: fetchedAt)
     }
 
     private func stats() throws -> Shishoapp.StatsResponse {

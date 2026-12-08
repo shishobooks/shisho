@@ -255,4 +255,11 @@ func TestFeed_AReadThroughSaysWhereItsEndChanged(t *testing.T) {
 	require.Len(t, page.Entries, 1)
 	require.NotNil(t, page.Entries[0].ReadThrough.EndSeq)
 	assert.Equal(t, page.Entries[0].Seq, *page.Entries[0].ReadThrough.EndSeq)
+
+	// So does changing only its outcome.
+	f.exec(`UPDATE read_throughs SET outcome = 'abandoned' WHERE id = ?`, found.ID)
+	page = f.changes(f.credential, page.Entries[0].Seq, 500)
+	require.Len(t, page.Entries, 1)
+	require.NotNil(t, page.Entries[0].ReadThrough.EndSeq)
+	assert.Equal(t, page.Entries[0].Seq, *page.Entries[0].ReadThrough.EndSeq)
 }

@@ -36,9 +36,19 @@ func init() {
 		}
 		return nil
 	}
+	// Bun records a migration, and a rollback, after it commits, so a server
+	// stopped between the two runs it again.
+	hasColumn := func(ctx context.Context, tx bun.Tx) (bool, error) {
+		var n int
+		err := tx.NewRaw("SELECT COUNT(*) FROM pragma_table_info('read_throughs') WHERE name = 'end_seq'").Scan(ctx, &n)
+		return n > 0, errors.WithStack(err)
+	}
 
 	up := func(ctx context.Context, db *bun.DB) error {
 		return db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+			if has, err := hasColumn(ctx, tx); err != nil || has {
+				return err
+			}
 			return exec(ctx, tx,
 				`ALTER TABLE read_throughs ADD COLUMN end_seq INTEGER`,
 				`DROP TRIGGER change_log_read_throughs_insert`,
@@ -60,6 +70,9 @@ func init() {
 
 	down := func(ctx context.Context, db *bun.DB) error {
 		return db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+			if has, err := hasColumn(ctx, tx); err != nil || !has {
+				return err
+			}
 			return exec(ctx, tx,
 				`DROP TRIGGER change_log_read_throughs_insert`,
 				`DROP TRIGGER change_log_read_throughs_update`,

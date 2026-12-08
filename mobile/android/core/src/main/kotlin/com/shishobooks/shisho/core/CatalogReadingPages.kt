@@ -480,7 +480,7 @@ fun stats(db: Db, year: Long?, ownDeviceId: String): ReadingStats? {
         if (parts.size != 3 || (year != null && year != parts[0])) return@forEach
         if (!rt.endedHere) {
             val reread = rt.id in rereads
-            if (reread != rt.id in copiedRereads) totals = totals.copy(rereads = totals.rereads + if (reread) 1 else -1)
+            if (reread != rt.id in copiedRereads) totals = totals.copy(rereads = maxOf(0, totals.rereads + if (reread) 1 else -1))
             return@forEach
         }
         if (rt.outcome == "finished") {

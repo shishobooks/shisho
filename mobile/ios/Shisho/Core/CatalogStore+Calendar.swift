@@ -237,14 +237,18 @@ extension CatalogStore {
         try statsZone(db).flatMap(TimeZone.init(identifier:)) ?? .current
     }
 
-    /// The time zone Reading Stats' copy names, as the server wrote it, or
-    /// nil before any copy.
+    /// The time zone the newest copy of Reading Stats names, as the server
+    /// wrote it, or nil before any copy.
     static func statsZone(_ db: Database) throws -> String? {
-        guard let body = try Data.fetchOne(db, sql: "SELECT body FROM stats_cache ORDER BY range_key LIMIT 1"),
-              let stats = try? makeShishoDecoder().decode(Shishoapp.StatsResponse.self, from: body),
-              !stats.timeZone.isEmpty
-        else { return nil }
-        return stats.timeZone
+        guard let zone = try newestStats(db)?.timeZone, !zone.isEmpty else { return nil }
+        return zone
+    }
+
+    /// The copy of Reading Stats fetched last, which says the user's time
+    /// zone as it is now, or nil before any copy.
+    static func newestStats(_ db: Database) throws -> Shishoapp.StatsResponse? {
+        guard let body = try Data.fetchOne(db, sql: "SELECT body FROM stats_cache ORDER BY fetched_at DESC, range_key LIMIT 1") else { return nil }
+        return try? makeShishoDecoder().decode(Shishoapp.StatsResponse.self, from: body)
     }
 
     /// This device's name as the server last said it, in Reading Stats'

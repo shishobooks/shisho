@@ -247,19 +247,23 @@ enum ReadingLayer {
     }
 
     /// Ends the Read-through underway, or for a finish with nothing
-    /// underway, records one with no begin day, as Mark as read does.
+    /// underway, records one with no begin day, as Mark as read does. One
+    /// underway since a later day or moment, as reading starts one dated by
+    /// the server's day, stays: this ended an earlier pass, which gets one
+    /// with no begin day too, as the server's LateEnd records it.
     private static func end(_ book: Int, outcome: String, day: String, at: Double, seq: Int, accepted: Bool = false,
                             in record: inout ReadingRecord) {
-        if let rt = underway(book, in: record) {
+        let current = underway(book, in: record)
+        if let rt = current, !(rt.beginDay.map { day < $0 } ?? false), !(rt.beganAt.map { $0 > at } ?? false) {
             var ended = rt
             ended.outcome = outcome
-            ended.endDay = max(day, rt.beginDay ?? day)
+            ended.endDay = day
             ended.endedAt = at
             ended.paused = false
             ended.pending = true
             ended.endedHere = true
             record.readThroughs[rt.id] = ended
-        } else if outcome == "finished" {
+        } else if current != nil || outcome == "finished" {
             // Taken in, and the feed already brought it, while its page
             // still lays the change over: once is enough.
             if accepted, record.readThroughs.values.contains(where: { $0.id > 0 && $0.bookID == book && $0.outcome == outcome && $0.endDay == day }) {

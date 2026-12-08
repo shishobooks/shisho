@@ -129,7 +129,7 @@ final class CatalogStore: Sendable {
     /// The kinds and fields of the feed this version understands. When an
     /// app update understands more, raise it, and the catalog downloads
     /// again from the start in the background.
-    static let feedVersion = 1
+    static let feedVersion = 2
 
     let pool: DatabasePool
 
