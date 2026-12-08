@@ -120,10 +120,11 @@ func (s *Service) MoveOwn(ctx context.Context, db bun.IDB, kind string, recordID
 	return errors.WithStack(err)
 }
 
-// Last is the seq of the change log's latest entry, or 0 when it has none.
-func (s *Service) Last(ctx context.Context) (int64, error) {
+// LastOwn is the seq of the latest entry of userID's own records, or 0 when
+// there's none: a library scan or another user writing doesn't move it.
+func (s *Service) LastOwn(ctx context.Context, userID int) (int64, error) {
 	var seq int64
-	err := s.db.NewSelect().Model((*Entry)(nil)).ColumnExpr("COALESCE(MAX(seq), 0)").Scan(ctx, &seq)
+	err := s.db.NewSelect().Model((*Entry)(nil)).ColumnExpr("COALESCE(MAX(seq), 0)").Where("user_id = ?", userID).Scan(ctx, &seq)
 	return seq, errors.WithStack(err)
 }
 

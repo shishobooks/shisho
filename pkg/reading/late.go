@@ -277,34 +277,36 @@ func (svc *Service) LateReference(ctx context.Context, e LateEvent, mark bool) e
 // LateDeleteReadThrough deletes one of the user's Read-throughs as
 // DeleteReadThrough does: rtID, or with rtID nil, the one underway in
 // bookID, unless that began after e, a pass the phone never saw. One gone
-// already stays gone.
+// already stays gone. Deleting the one underway resets places, which it
+// reports to e.Made.
 func (svc *Service) LateDeleteReadThrough(ctx context.Context, e LateEvent, rtID *int) error {
-	return svc.runLate(ctx, e.UserID, e.BookID, e.Claim, func(ctx context.Context, tx bun.Tx) error {
+	return svc.runLateMaking(ctx, e, func(ctx context.Context, tx bun.Tx) (Made, error) {
 		var rt *models.ReadThrough
 		if rtID != nil {
 			rt = &models.ReadThrough{}
 			err := tx.NewSelect().Model(rt).Where("rt.id = ? AND rt.user_id = ?", *rtID, e.UserID).Scan(ctx)
 			if errors.Is(err, sql.ErrNoRows) {
-				return nil
+				return Made{}, nil
 			}
 			if err != nil {
-				return errors.WithStack(err)
+				return Made{}, errors.WithStack(err)
 			}
 		} else {
 			underway, err := retrieveUnderway(ctx, tx, e.UserID, e.BookID)
 			if err != nil || underway == nil {
-				return err
+				return Made{}, err
 			}
 			day, err := lateDay(ctx, tx, e)
 			if err != nil {
-				return err
+				return Made{}, err
 			}
 			if underway.BeginDay != nil && *underway.BeginDay > day || underway.Began().After(e.At) {
-				return nil
+				return Made{}, nil
 			}
 			rt = underway
 		}
-		return deleteReadThrough(ctx, tx, rt, e.At)
+		reset, err := deleteReadThrough(ctx, tx, rt, e.At)
+		return Made{ResetPositions: reset}, err
 	})
 }
 

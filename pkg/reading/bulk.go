@@ -80,7 +80,7 @@ func (svc *Service) BulkNotStarted(ctx context.Context, userID int, bookIDs []in
 				result.Skipped++
 				continue
 			}
-			if err := deleteReadThrough(ctx, tx, underway, now); err != nil {
+			if _, err := deleteReadThrough(ctx, tx, underway, now); err != nil {
 				return err
 			}
 			result.Changed++

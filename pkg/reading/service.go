@@ -614,34 +614,35 @@ func (svc *Service) UpdateReadThroughDays(ctx context.Context, rt *models.ReadTh
 // detached Read-through has no Book to take back.
 func (svc *Service) DeleteReadThrough(ctx context.Context, rt *models.ReadThrough) error {
 	return svc.db.RunInTx(ctx, &sql.TxOptions{}, func(ctx context.Context, tx bun.Tx) error {
-		return deleteReadThrough(ctx, tx, rt, svc.now())
+		_, err := deleteReadThrough(ctx, tx, rt, svc.now())
+		return err
 	})
 }
 
-// deleteReadThrough is DeleteReadThrough inside the caller's transaction.
-// rt may have been loaded before another change, such as marking its Book
-// Reference, deleted it, so the Book is taken back only when the delete
-// removed it.
-func deleteReadThrough(ctx context.Context, tx bun.Tx, rt *models.ReadThrough, now time.Time) error {
+// deleteReadThrough is DeleteReadThrough inside the caller's transaction,
+// reporting whether it reset the Book's Reading Positions. rt may have been
+// loaded before another change, such as marking its Book Reference, deleted
+// it, so the Book is taken back only when the delete removed it.
+func deleteReadThrough(ctx context.Context, tx bun.Tx, rt *models.ReadThrough, now time.Time) (bool, error) {
 	res, err := tx.NewDelete().Model(rt).WherePK().Exec(ctx)
 	if err != nil {
-		return errors.WithStack(err)
+		return false, errors.WithStack(err)
 	}
 	if n, err := res.RowsAffected(); err != nil {
-		return errors.WithStack(err)
+		return false, errors.WithStack(err)
 	} else if n == 0 {
-		return nil
+		return false, nil
 	}
 	if rt.Outcome != models.ReadThroughOutcomeUnderway || rt.BookID == nil {
-		return nil
+		return false, nil
 	}
 	if err := resetPositions(ctx, tx, rt.UserID, *rt.BookID, 0, now); err != nil {
-		return err
+		return false, err
 	}
 	if rt.LeftToReadPosition == nil {
-		return nil
+		return true, nil
 	}
-	return returnToRead(ctx, tx, rt.UserID, *rt.BookID, *rt.LeftToReadPosition, now)
+	return true, returnToRead(ctx, tx, rt.UserID, *rt.BookID, *rt.LeftToReadPosition, now)
 }
 
 // EndReadThrough ends rt, which must be underway, with outcome, by the

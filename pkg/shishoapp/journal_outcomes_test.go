@@ -174,3 +174,46 @@ func TestContract_ListsJournalOutcomes(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, contract.Capabilities(Protocol), CapabilityJournalOutcomes)
 }
+
+// Deleting the Read-through underway takes the Book's places back to the
+// start, and the answer says so; deleting a finished one doesn't.
+func TestJournal_ADeleteOfTheOneUnderwaySaysItResetPlaces(t *testing.T) {
+	t.Parallel()
+	f := newReadingFixture(t)
+	f.send(
+		event("start", JournalEventReadThroughStart, f.ago(time.Hour), book(1)),
+		event("read", JournalEventReadThroughFinish, f.ago(time.Hour), book(2)),
+	)
+	byEvent := func(id string) map[string]any { return map[string]any{"made_by": id, "day": "2026-03-01"} }
+	assert.Equal(t, []string{"delStart:true", "delRead:false"}, f.sendResets(
+		event("delStart", JournalEventReadThroughDelete, f.ago(30*time.Minute), byEvent("start")),
+		event("delRead", JournalEventReadThroughDelete, f.ago(30*time.Minute), byEvent("read")),
+	))
+	assert.Equal(t, []string{"delStart:true"}, f.sendResets(
+		event("delStart", JournalEventReadThroughDelete, f.ago(30*time.Minute), byEvent("start")),
+	), "a duplicate says what the first answer did")
+}
+
+// The cursor Reading Stats name is the user's own place in the feed, so a
+// library scan or another user writing meanwhile doesn't keep it from being
+// named.
+func TestStats_FeedCursorIsTheUsersOwn(t *testing.T) {
+	t.Parallel()
+	f := newReadingFixture(t)
+	f.send(event("read", JournalEventReadThroughFinish, f.ago(time.Hour), book(2)))
+	f.exec(`INSERT INTO change_log_entries (kind, record_id, library_id, deleted, changed_at) VALUES ('book', 999, 1, FALSE, ?)`, f.now)
+	var scanned int64
+	require.NoError(t, f.db.QueryRowContext(f.ctx, `SELECT MAX(seq) FROM change_log_entries`).Scan(&scanned))
+	var own int64
+	require.NoError(t, f.db.QueryRowContext(f.ctx, `SELECT MAX(seq) FROM change_log_entries WHERE user_id = ?`, f.userID).Scan(&own))
+
+	rec := f.do(call{path: "/mobile/stats", credential: f.credential})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var resp struct {
+		FeedCursor *int64 `json:"feed_cursor"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	require.NotNil(t, resp.FeedCursor)
+	assert.Equal(t, own, *resp.FeedCursor)
+	assert.Less(t, *resp.FeedCursor, scanned)
+}

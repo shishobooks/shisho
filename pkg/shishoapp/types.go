@@ -776,8 +776,8 @@ type StatsResponse struct {
 	Places   []StatsPlace       `json:"places"`
 	// FeedCursor is the feed's cursor these figures reflect: a Read-through
 	// the feed sent with a Seq at or before it is counted as it was then.
-	// Null when the feed moved on while they were counted, and from a server
-	// before it was sent.
+	// Null when the user's records changed while they were counted, and from
+	// a server before it was sent.
 	FeedCursor *int64 `json:"feed_cursor"`
 }
 
@@ -902,8 +902,8 @@ type StatsCalendarResponse struct {
 	Days []StatsCalendarDay `json:"days"`
 	// FeedCursor is the feed's cursor these figures reflect: a Read-through
 	// the feed sent with a Seq at or before it is counted as it was then.
-	// Null when the feed moved on while they were counted, and from a server
-	// before it was sent.
+	// Null when the user's records changed while they were counted, and from
+	// a server before it was sent.
 	FeedCursor *int64 `json:"feed_cursor"`
 }
 
@@ -951,8 +951,8 @@ type StatsDayResponse struct {
 	Finished []StatsBookRef    `json:"finished"`
 	// FeedCursor is the feed's cursor these figures reflect: a Read-through
 	// the feed sent with a Seq at or before it is counted as it was then.
-	// Null when the feed moved on while they were counted, and from a server
-	// before it was sent.
+	// Null when the user's records changed while they were counted, and from
+	// a server before it was sent.
 	FeedCursor *int64 `json:"feed_cursor"`
 }
 

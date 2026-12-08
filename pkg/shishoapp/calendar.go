@@ -18,21 +18,22 @@ import (
 // naming the cursor.
 const feedTries = 3
 
-// atFeedCursor runs count, which reads Reading Stats or the Calendar, and
-// returns the feed cursor what it read reflects: the change log's latest
-// entry, when it was the same before count and after, so every change the
-// feed sends at or before it was there for count to read, and none after it
-// was. Nil when the log kept moving; count's last run stands.
-func (h *handler) atFeedCursor(ctx context.Context, count func() error) (*int64, error) {
+// atFeedCursor runs count, which reads userID's Reading Stats or Calendar,
+// and returns the feed cursor what it read reflects: the latest entry of the
+// user's own records, when it was the same before count and after, so every
+// change to them the feed sends at or before it was there for count to read,
+// and none after it was. Nil when they kept changing; count's last run
+// stands.
+func (h *handler) atFeedCursor(ctx context.Context, userID int, count func() error) (*int64, error) {
 	for range feedTries {
-		before, err := h.feed.Last(ctx)
+		before, err := h.feed.LastOwn(ctx, userID)
 		if err != nil {
 			return nil, err
 		}
 		if err := count(); err != nil {
 			return nil, err
 		}
-		after, err := h.feed.Last(ctx)
+		after, err := h.feed.LastOwn(ctx, userID)
 		if err != nil {
 			return nil, err
 		}
@@ -78,7 +79,7 @@ func (h *handler) statsCalendar(c echo.Context) error {
 	}
 	ctx := c.Request().Context()
 	var resp *reading.ReadingStatsCalendarResponse
-	cursor, err := h.atFeedCursor(ctx, func() (err error) {
+	cursor, err := h.atFeedCursor(ctx, user.ID, func() (err error) {
 		resp, err = h.reading.StatsCalendar(ctx, user, q.Year, q.Month)
 		return err
 	})
@@ -110,7 +111,7 @@ func (h *handler) statsDay(c echo.Context) error {
 	}
 	ctx := c.Request().Context()
 	var resp *reading.ReadingStatsDayResponse
-	cursor, err := h.atFeedCursor(ctx, func() (err error) {
+	cursor, err := h.atFeedCursor(ctx, user.ID, func() (err error) {
 		resp, err = h.reading.StatsDay(ctx, user, q.Day)
 		return err
 	})
