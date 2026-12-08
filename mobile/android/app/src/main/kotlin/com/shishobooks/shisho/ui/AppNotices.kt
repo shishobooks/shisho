@@ -24,11 +24,11 @@ import com.shishobooks.shisho.core.Format
 import com.shishobooks.shisho.core.journalNotes
 
 /**
- * What the user has to know whichever tab they're on: how far a long
- * download of the library has got, why the device's copy can't be brought up
- * to date, such as the app or the server being too old, changes made on the
- * device the server refused, and accounts signed out. Each tab's first
- * screen shows it at its top.
+ * What the user has to know whichever tab they're on, in the iOS app's
+ * order: how far a long download of the library has got, why the device's
+ * copy can't be brought up to date, such as the app or the server being too
+ * old, accounts signed out or replaced, and changes made on the device the
+ * server refused. Each tab's first screen shows it at its top.
  */
 @Composable
 fun AppNotices(modifier: Modifier = Modifier) {
@@ -41,21 +41,6 @@ fun AppNotices(modifier: Modifier = Modifier) {
     if (progress == null && failed == null && ended == null && notes.isEmpty() && replaced == null) return
     Column(modifier.padding(top = 10.dp), Arrangement.spacedBy(10.dp)) {
         if (progress != null) DownloadProgressBanner(progress)
-        // Signing in found the server set up again from scratch, so the
-        // account here before was removed with the changes it hadn't sent.
-        if (replaced != null) {
-            val count = replaced.removedChanges
-            val text = if (count == null) text(R.string.replaced_account_uncounted) else pluralStringResource(R.plurals.replaced_account, count, count)
-            NoticeCard(text, Lucide.MessageCircleWarning, Modifier.testTag("account.replaced"), Theme.destructive) {
-                TextLink(text(R.string.dismiss), model::dismissReplacedAccountNotice, Modifier.testTag("account.replaced.dismiss"))
-            }
-        }
-        if (notes.isNotEmpty()) {
-            val text = if (notes.size == 1) text(R.string.journal_note, notes[0].reason) else pluralStringResource(R.plurals.journal_notes, notes.size, notes.size, notes.last().reason)
-            NoticeCard(text, Lucide.MessageCircleWarning, Modifier.testTag("journal.notes"), Theme.destructive) {
-                TextLink(text(R.string.dismiss), model::dismissJournalNotes, Modifier.testTag("journal.notes.dismiss"))
-            }
-        }
         // Being offline shows across the app, above the tabs.
         if (failed != null) {
             NoticeCard(
@@ -72,6 +57,21 @@ fun AppNotices(modifier: Modifier = Modifier) {
                     TextLink(text(R.string.sign_in), { model.switchAccount(ended.id) }, Modifier.testTag("signedOut.signIn"))
                     TextLink(text(R.string.dismiss), model::dismissEndedSignIn, Modifier.testTag("signedOut.dismiss"))
                 }
+            }
+        }
+        // Signing in found the server set up again from scratch, so the
+        // account here before was removed with the changes it hadn't sent.
+        if (replaced != null) {
+            val count = replaced.removedChanges
+            val text = if (count == null) text(R.string.replaced_account_uncounted) else pluralStringResource(R.plurals.replaced_account, count, count)
+            NoticeCard(text, Lucide.MessageCircleWarning, Modifier.testTag("account.replaced"), Theme.destructive) {
+                TextLink(text(R.string.dismiss), model::dismissReplacedAccountNotice, Modifier.testTag("account.replaced.dismiss"))
+            }
+        }
+        if (notes.isNotEmpty()) {
+            val text = if (notes.size == 1) text(R.string.journal_note, notes[0].reason) else pluralStringResource(R.plurals.journal_notes, notes.size, notes.size, notes.last().reason)
+            NoticeCard(text, Lucide.MessageCircleWarning, Modifier.testTag("journal.notes"), Theme.destructive) {
+                TextLink(text(R.string.dismiss), model::dismissJournalNotes, Modifier.testTag("journal.notes.dismiss"))
             }
         }
     }

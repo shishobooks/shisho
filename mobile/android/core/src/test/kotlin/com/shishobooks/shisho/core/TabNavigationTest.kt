@@ -76,4 +76,21 @@ class TabNavigationTest {
         val saved = Json.encodeToString(TabNavigation.serializer(), navigation)
         assertEquals(navigation, Json.decodeFromString(TabNavigation.serializer(), saved))
     }
+
+    /**
+     * A Book's page opened from a cover shows what the cover knew until the
+     * full Book loads. It's the same page as one opened by id, and what it
+     * knew isn't kept when the app's state is saved.
+     */
+    @Test
+    fun aBookOpenedFromItsSummaryCarriesIt() {
+        val summary = BookSummary(2, 1, "Dune", "Frank Herbert", "", "book", listOf("epub"))
+        val route = Route.Book(summary)
+        assertEquals(summary, route.initial)
+        assertEquals(Route.Book(2), route)
+        val navigation = TabNavigation().push(route)
+        val restored = Json.decodeFromString(TabNavigation.serializer(), Json.encodeToString(TabNavigation.serializer(), navigation))
+        assertEquals(navigation, restored)
+        assertEquals(null, (restored.path(AppTab.Home).last().route as Route.Book).initial)
+    }
 }

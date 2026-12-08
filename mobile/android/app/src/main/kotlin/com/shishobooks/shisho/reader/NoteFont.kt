@@ -3,9 +3,11 @@ package com.shishobooks.shisho.reader
 import android.content.Context
 import android.graphics.Typeface
 import androidx.compose.ui.text.font.FontFamily
+import com.shishobooks.shisho.core.DecodedFonts
 import com.shishobooks.shisho.core.ImportedFont
 import com.shishobooks.shisho.core.ImportedFontStore
 import com.shishobooks.shisho.core.ReaderFont
+import java.io.File
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -16,7 +18,8 @@ import kotlinx.coroutines.withContext
  * the book's font. A font the book carries itself isn't installed outside
  * the page, so the next family in the list stands in, and a generic one is
  * the font WebView draws for it. A font chosen in the reader's settings is
- * read from its own file instead, when Android can read its format.
+ * read from its own file instead, a WOFF2 one decoded first, as Android
+ * can't read WOFF2.
  */
 object NoteFont {
     /**
@@ -45,9 +48,9 @@ object NoteFont {
 
     /**
      * The chosen font for the card, read from its own file, or null to keep
-     * the book's: for the book's own font, and for a WOFF2 file, which
-     * Android's font loader can't read. Read off the main thread: an imported
-     * font can run to tens of megabytes.
+     * the book's: for the book's own font, and for a file Android can't
+     * read. Read off the main thread: an imported font can run to tens of
+     * megabytes, and a WOFF2 one is decoded the first time.
      */
     suspend fun chosen(font: ReaderFont, context: Context, store: ImportedFontStore): FontFamily? {
         if (font in typefaces) return typefaces[font]
@@ -66,12 +69,19 @@ object NoteFont {
         val typeface = try {
             when (font) {
                 ReaderFont.Book -> null
-                is ReaderFont.Bundled -> font.font.faces.firstOrNull { it.format != "woff2" && it.style == "normal" }
-                    ?.let { Typeface.createFromAsset(context.assets, it.path) }
-                is ReaderFont.Imported -> store.fonts.value.firstOrNull { it.id == font.id }
-                    ?.takeIf { it.format != ImportedFont.Format.Woff2 }
-                    ?.let { store.file(it.id) }
-                    ?.let(Typeface::createFromFile)
+                is ReaderFont.Bundled -> font.font.faces.firstOrNull { it.style == "normal" }?.let { face ->
+                    if (face.format != "woff2") return@let Typeface.createFromAsset(context.assets, face.path)
+                    // Decoded again when the app is installed again, which is when its fonts can change.
+                    val installed = File(context.applicationInfo.sourceDir).lastModified()
+                    decoded(context).file(face.path.substringAfterLast('/').substringBeforeLast('.'), installed.toString()) {
+                        context.assets.open(face.path)
+                    }?.let(Typeface::createFromFile)
+                }
+                is ReaderFont.Imported -> store.fonts.value.firstOrNull { it.id == font.id }?.let { imported ->
+                    val file = store.file(imported.id) ?: return@let null
+                    if (imported.format != ImportedFont.Format.Woff2) return@let Typeface.createFromFile(file)
+                    decoded(context).file(importedName(imported.id), file.lastModified().toString(), file::inputStream)?.let(Typeface::createFromFile)
+                }
             }
         } catch (_: RuntimeException) {
             null
@@ -79,9 +89,18 @@ object NoteFont {
         return typeface?.let(::FontFamily)
     }
 
-    /** Drops a removed font's typeface. */
+    /** WOFF2 fonts decoded for Android, kept in the app's cache. */
+    @Volatile private var decodedFonts: DecodedFonts? = null
+
+    private fun decoded(context: Context): DecodedFonts =
+        decodedFonts ?: DecodedFonts(context.cacheDir.resolve("decoded-fonts")).also { decodedFonts = it }
+
+    private fun importedName(id: Int) = "imported-$id"
+
+    /** Drops a removed font's typeface, and its decoded copy. */
     fun forget(font: ReaderFont) {
         typefaces.remove(font)
+        if (font is ReaderFont.Imported) decodedFonts?.remove(importedName(font.id))
     }
 
     /**

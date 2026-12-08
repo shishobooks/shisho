@@ -58,13 +58,17 @@ fun ReadCard(progress: ReadProgress, modifier: Modifier = Modifier, enabled: Boo
     }
 }
 
-/** A File's read button beside its row on the Book's page, as [FileListenButton] draws its own. */
+/**
+ * A File's read button beside its row on the Book's page, as
+ * [FileListenButton] draws its own. available is whether it can open now,
+ * which takes the server for one not downloaded.
+ */
 @Composable
-fun FileReadButton(fileId: Long, label: String, enabled: Boolean) {
+fun FileReadButton(fileId: Long, label: String, available: Boolean) {
     val model = LocalModel.current
     Control(
-        "file.read.$fileId", text(R.string.read_file, label), { model.read(fileId) }, Modifier.size(44.dp),
-        enabled = enabled, shape = RoundedCornerShape(10.dp),
+        "file.read.$fileId", text(R.string.read_file, label), { model.read(fileId) }, Modifier.size(44.dp).needsConnection(available),
+        enabled = available, shape = RoundedCornerShape(10.dp),
     ) {
         Box(Modifier.size(40.dp).background(Theme.primary.copy(alpha = 0.12f), RoundedCornerShape(10.dp)), Alignment.Center) {
             FixedIcon(Lucide.BookOpen, 18.dp, tint = Theme.primary)

@@ -111,7 +111,25 @@ tags:
           file: subflows/tap_until.yaml
           env:
             TAP_ID: account.acknowledgements
-            UNTIL_ID: acknowledgements.item.FFmpeg
+            UNTIL_ID: acknowledgements.item.Geist Mono
+      - runFlow:
+          file: subflows/tap_until.yaml
+          env:
+            TAP_ID: acknowledgements.item.Geist Mono
+            UNTIL_ID: acknowledgements.text
+      - assertVisible:
+          text: "(?s).*SIL OPEN FONT LICENSE.*"
+      # The list opens at its top again: the fonts come first, then the
+      # icons, then the libraries, FFmpeg among them, as on iOS.
+      - runFlow:
+          file: subflows/tap_until.yaml
+          env:
+            TAP_ID: acknowledgements.back
+            UNTIL_ID: acknowledgements.item.Geist Mono
+      - scrollUntilVisible:
+          element:
+            id: acknowledgements.item.FFmpeg
+          timeout: 30000
       - runFlow:
           file: subflows/tap_until.yaml
           env:
@@ -124,18 +142,6 @@ tags:
           env:
             TAP_ID: acknowledgements.back
             UNTIL_ID: acknowledgements.item.Geist Mono
-      - runFlow:
-          file: subflows/tap_until.yaml
-          env:
-            TAP_ID: acknowledgements.item.Geist Mono
-            UNTIL_ID: acknowledgements.text
-      - assertVisible:
-          text: "(?s).*SIL OPEN FONT LICENSE.*"
-      - runFlow:
-          file: subflows/tap_until.yaml
-          env:
-            TAP_ID: acknowledgements.back
-            UNTIL_ID: acknowledgements.item.FFmpeg
       - scrollUntilVisible:
           element:
             id: acknowledgements.item.okhttp

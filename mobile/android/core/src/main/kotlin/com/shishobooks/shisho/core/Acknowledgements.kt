@@ -10,6 +10,9 @@ import kotlinx.serialization.json.Json
  */
 data class Acknowledgement(val name: String, val version: String?, val license: String, val texts: List<String>)
 
+/** A heading on the Acknowledgements screen, which the app names. */
+enum class AcknowledgementSection { Fonts, Icons, Libraries }
+
 /**
  * What the Acknowledgements screen lists, from what the build bundles rather
  * than a list kept by hand where it can: the libraries the AboutLibraries
@@ -48,12 +51,45 @@ object Acknowledgements {
 
     private val json = Json { ignoreUnknownKeys = true }
 
+    /**
+     * Libraries whose license asks for their copyright line, as MIT does,
+     * which the plugin doesn't record and a license's shared text can't
+     * hold: the name to show, and the line, a path in the assets shown
+     * before the license, by the library's Maven id. A library under such a
+     * license needs one before the build allows the license
+     * (allowedLicenses in app/build.gradle.kts).
+     */
+    private val copyrights = mapOf(
+        "org.brotli:dec" to ("Brotli" to "licenses/brotli/NOTICE"),
+    )
+
+    /** The copyright lines' paths in the assets. */
+    val notices: List<String> get() = copyrights.values.map { it.second }
+
+    /**
+     * Each section the screen shows, in order, as the iOS app has them:
+     * the fonts in fonts, the names in [FONTS]; the icons; and the
+     * libraries, FFmpeg and the reader's among those in generated, the
+     * plugin's aboutlibraries.json, by name.
+     */
+    fun sections(fonts: List<String>, generated: String): List<Pair<AcknowledgementSection, List<Acknowledgement>>> = listOf(
+        AcknowledgementSection.Fonts to fonts(fonts),
+        AcknowledgementSection.Icons to listOf(lucide),
+        AcknowledgementSection.Libraries to (libraries(generated) + ffmpeg + reader).sortedWith(byName),
+    )
+
+    private val byName = compareBy<Acknowledgement, String>(String.CASE_INSENSITIVE_ORDER) { it.name }
+
     /** The libraries in generated, the plugin's aboutlibraries.json, by name. */
     fun libraries(generated: String): List<Acknowledgement> {
         val recorded = json.decodeFromString<Recorded>(generated).libraries.map {
-            Acknowledgement(it.name ?: it.uniqueId, it.artifactVersion, it.licenses.joinToString(", "), it.licenses.map(::text))
+            val copyright = copyrights[it.uniqueId]
+            Acknowledgement(
+                copyright?.first ?: it.name ?: it.uniqueId, it.artifactVersion, it.licenses.joinToString(", "),
+                listOfNotNull(copyright?.second) + it.licenses.map(::text),
+            )
         }
-        return (recorded + publicSuffixList).sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+        return (recorded + publicSuffixList).sortedWith(byName)
     }
 
     /** The fonts whose licenses are in files, the names in [FONTS], named from them. */
@@ -65,7 +101,7 @@ object Acknowledgements {
         val name = BundledFont.entries.firstOrNull { it.displayName.replace(" ", "") == font }?.displayName
             ?: font.replace(Regex("(?<=[a-z])(?=[A-Z])"), " ")
         Acknowledgement(name, null, "OFL-1.1", listOf("$FONTS/$file"))
-    }.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+    }.sortedWith(byName)
 
     /**
      * text with each paragraph's lines joined, since license files break

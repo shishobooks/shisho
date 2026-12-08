@@ -35,11 +35,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.buildAnnotatedString
@@ -51,6 +53,7 @@ import com.shishobooks.shisho.R
 import com.shishobooks.shisho.core.AppTab
 import com.shishobooks.shisho.core.BookDownloads
 import com.shishobooks.shisho.core.BookSummary
+import com.shishobooks.shisho.core.ConnectionRules
 import com.shishobooks.shisho.core.DownloadMenu
 import com.shishobooks.shisho.core.Format
 import com.shishobooks.shisho.core.GridLayout
@@ -104,11 +107,13 @@ fun CoverGrid(
     modifier: Modifier = Modifier, state: LazyGridState = rememberLazyGridState(),
     content: LazyGridScope.(GridLayout) -> Unit,
 ) {
-    // Read once for the grid rather than once a cover, for each Book's mark and menu.
+    // Read once for the grid rather than once a cover, for each Book's
+    // mark and menu, and which Books open offline.
     val downloads by observed("booksDownloads") { booksDownloads(it) }
+    val downloaded = remember(downloads) { downloads?.values?.filter { it.hasDownloaded }?.mapTo(HashSet()) { it.bookId } }
     BoxWithConstraints(modifier) {
         val layout = GridLayout.of(maxWidth.value, Theme.tablet, Theme.largeText)
-        CompositionLocalProvider(LocalBooksDownloads provides downloads.orEmpty()) {
+        CompositionLocalProvider(LocalBooksDownloads provides downloads.orEmpty(), LocalDownloadedBooks provides downloaded) {
             LazyVerticalGrid(
                 GridCells.Fixed(layout.columns), Modifier.fillMaxSize(), state,
                 contentPadding = PaddingValues(start = PageMargin, end = PageMargin, bottom = 32.dp),
@@ -122,6 +127,9 @@ fun CoverGrid(
 /** Each Book with a Download of any of its Files, for the covers of the grid around them. */
 val LocalBooksDownloads = compositionLocalOf<Map<Long, BookDownloads>> { emptyMap() }
 
+/** The Books with a File on the device, for the grid around them, or null until that's known. */
+private val LocalDownloadedBooks = compositionLocalOf<Set<Long>?> { null }
+
 /** Something across every column of a [CoverGrid]. */
 fun LazyGridScope.wide(key: Any, content: @Composable () -> Unit) {
     item(key = key, span = { GridItemSpan(maxLineSpan) }, contentType = "wide") { content() }
@@ -131,7 +139,10 @@ fun LazyGridScope.wide(key: Any, content: @Composable () -> Unit) {
 fun LazyGridScope.books(books: List<BookSummary>, layout: GridLayout, numbers: Map<Long, String> = emptyMap(), prefix: String = "book") {
     items(books, key = { "$prefix.${it.id}" }, contentType = { "book" }) { book ->
         val model = LocalModel.current
-        BookCell(book, layout.cellWidth.dp, numbers[book.id]) { model.push(Route.Book(book.id)) }
+        // Without the server, a Book with nothing downloaded can't be
+        // listened to or read: dimmed, though its page still opens.
+        val dimmed = ConnectionRules.dimmed(book.id, model.connection, LocalDownloadedBooks.current)
+        BookCell(book, layout.cellWidth.dp, numbers[book.id], dimmed = dimmed) { model.push(Route.Book(book)) }
     }
 }
 
@@ -142,18 +153,26 @@ fun LazyGridScope.books(books: List<BookSummary>, layout: GridLayout, numbers: M
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun BookCell(book: BookSummary, width: Dp, seriesNumber: String?, downloads: BookDownloads? = LocalBooksDownloads.current[book.id], open: () -> Unit) {
+fun BookCell(
+    book: BookSummary, width: Dp, seriesNumber: String?, downloads: BookDownloads? = LocalBooksDownloads.current[book.id], dimmed: Boolean = false,
+    open: () -> Unit,
+) {
     // Where its Downloads stand after the rest: "Downloading, 40%", or "Downloaded".
     val spoken = listOfNotNull(spokenBook(book, seriesNumber), bookDownloadWords(downloads)).joinToString(", ")
     var menu by remember { mutableStateOf(false) }
     // Pressed and held, it offers what the Book page's Download button does.
     val hasMenu = DownloadMenu.book(downloads, book.fileTypes).isNotEmpty()
+    val notDownloaded = text(R.string.not_downloaded)
     Box {
         Column(
             Modifier
                 .testTag("book.cell")
                 .pressable(scale = 0.96f, onLongClick = if (hasMenu) ({ menu = true }) else null, longClickLabel = text(R.string.show_download_options), onClick = open)
-                .semantics { contentDescription = spoken },
+                .semantics {
+                    contentDescription = spoken
+                    if (dimmed) stateDescription = notDownloaded
+                }
+                .alpha(if (dimmed) 0.5f else 1f),
             Arrangement.spacedBy(6.dp),
         ) {
             Box(Modifier.padding(bottom = if (book.progress == null) 4.dp else 0.dp)) {

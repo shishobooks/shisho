@@ -255,7 +255,7 @@ private suspend fun PointerInputScope.scrub(tapped: (Offset) -> Unit, held: (Off
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false)
         var tap: Offset? = null
-        val ended = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+        val ended = withTimeoutOrNull(HOLD_MILLIS) {
             while (true) {
                 val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
                 // A scroll took it, or the finger moved before the hold.

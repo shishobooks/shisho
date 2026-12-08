@@ -163,10 +163,12 @@ fun DownloadControl(fileId: Long, label: String, supported: Boolean, row: Downlo
     Box {
         when (status) {
             DownloadStatus.NotDownloaded, is DownloadStatus.Failed -> {
-                val enabled = supported && online()
+                val online = online()
                 Control(
                     tag, if (supported) text(R.string.download_named, label) else text(R.string.cannot_download, label),
-                    { downloads?.download(listOf(fileId)) }, Modifier.size(44.dp), enabled = enabled, shape = RoundedCornerShape(10.dp),
+                    // Downloading needs the server, as listening and reading do.
+                    { downloads?.download(listOf(fileId)) }, Modifier.size(44.dp).needsConnection(!supported || online), enabled = supported && online,
+                    shape = RoundedCornerShape(10.dp),
                 ) {
                     ControlSquare(tinted = supported) { FixedIcon(Lucide.Download, 18.dp, tint = if (supported) Theme.primary else Theme.mutedForeground) }
                 }
@@ -272,7 +274,8 @@ fun FileActions(fileId: Long, label: String, supported: Boolean, row: DownloadRo
         val tagged = width.testTag("file.download")
         when (status) {
             DownloadStatus.NotDownloaded, is DownloadStatus.Failed -> OutlineButton(
-                text(if (supported) R.string.download else R.string.not_supported_short), Lucide.Download, { downloads?.download(listOf(fileId)) }, tagged, enabled = supported && online(),
+                text(if (supported) R.string.download else R.string.not_supported_short), Lucide.Download, { downloads?.download(listOf(fileId)) },
+                tagged.needsConnection(!supported || online()), enabled = supported && online(),
                 description = listOfNotNull(if (supported) text(R.string.download_named, label) else text(R.string.cannot_download, label), value).joinToString(", "),
             )
             is DownloadStatus.Waiting, is DownloadStatus.Running -> OutlineButton(
@@ -329,18 +332,25 @@ fun BookDownloadButton(bookId: Long, modifier: Modifier = Modifier) {
                 files > 1 -> text(R.string.download_all_size, size)
                 else -> text(R.string.download_size, size)
             }
-            BookDownloadRow("book.download", title, { downloads?.downloadBook(bookId) }, modifier, online()) {
+            // Downloading needs the server, as listening and reading do.
+            BookDownloadRow("book.download", title, { downloads?.downloadBook(bookId) }, modifier.needsConnection(online()), online()) {
                 Icon(Lucide.Download, 15.dp)
                 Text(title, style = Type.footnote.medium.tabular)
             }
         }
         is BookDownloads.Phase.Downloading -> {
             // Held, as for Wi-Fi, it says why rather than a percentage that isn't moving.
-            val words = phase.waiting?.let { downloadWords(DownloadStatus.Waiting(it)) }
-                ?: phase.fraction?.let { text(R.string.downloading_percent, Format.percent(it)) } ?: text(R.string.downloading)
+            val waitWords = phase.waiting?.let { downloadWords(DownloadStatus.Waiting(it)) }
+            val words = waitWords ?: phase.fraction?.let { text(R.string.downloading_percent, Format.percent(it)) } ?: text(R.string.downloading)
+            val value = waitWords ?: phase.fraction?.let(Format::percent) ?: text(R.string.downloading)
+            // While only a replaced File's new copy is on its way, stopping
+            // it would leave the old copy, so there's nothing to stop: it
+            // stays at full strength, saying it's downloading, but doesn't
+            // take taps.
             val stoppable = current.cancellable.isNotEmpty()
+            val label = text(if (stoppable) R.string.stop_downloading_book else R.string.downloading)
             BookDownloadRow(
-                "book.download", if (stoppable) "${text(R.string.stop_downloading_book)}, $words" else words, { confirmingStop = true }, modifier, stoppable,
+                "book.download", listOf(label, value).distinct().joinToString(", "), { confirmingStop = true }, modifier, tappable = stoppable,
             ) {
                 DownloadRing(phase.fraction)
                 Text(words, style = Type.footnote.medium.tabular)
@@ -374,13 +384,21 @@ fun BookDownloadButton(bookId: Long, modifier: Modifier = Modifier) {
     }
 }
 
+/** The whole-Book control's outline: dimmed while it's disabled, and only words for TalkBack while it isn't tappable. */
 @Composable
-private fun BookDownloadRow(tag: String, label: String, onClick: () -> Unit, modifier: Modifier, enabled: Boolean = true, content: @Composable () -> Unit) {
-    Control(tag, label, onClick, modifier.fillMaxWidth(), enabled = enabled, scale = 0.98f, shape = Theme.shape) {
+private fun BookDownloadRow(
+    tag: String, label: String, onClick: () -> Unit, modifier: Modifier, enabled: Boolean = true, tappable: Boolean = true, content: @Composable () -> Unit,
+) {
+    val row: @Composable () -> Unit = {
         Row(
             Modifier.fillMaxWidth().heightIn(min = 40.dp).background(Theme.card, Theme.shape).outlined().padding(horizontal = 12.dp, vertical = 8.dp),
             Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), Alignment.CenterVertically,
         ) { content() }
+    }
+    if (tappable) {
+        Control(tag, label, onClick, modifier.fillMaxWidth(), enabled = enabled, scale = 0.98f, shape = Theme.shape) { row() }
+    } else {
+        Box(modifier.fillMaxWidth().testTag(tag).clearAndSetSemantics { contentDescription = label }) { row() }
     }
 }
 
@@ -503,7 +521,10 @@ fun DownloadAllButton(seriesId: Long? = null, listId: Long? = null) {
     if (ids.isEmpty()) return
     val label = if (missing == 0) text(R.string.all_downloaded) else "${text(R.string.download_all)}, ${countOf(R.plurals.files_missing, missing)}"
     // Queued counts too: what's on its way needs nothing more.
-    Control("downloadAll", label, { model.session?.downloads?.download(ids) }, Modifier.size(48.dp), enabled = missing > 0 && online()) {
+    Control(
+        "downloadAll", label, { model.session?.downloads?.download(ids) }, Modifier.size(48.dp).needsConnection(missing == 0 || online()),
+        enabled = missing > 0 && online(),
+    ) {
         FixedIcon(if (missing == 0) Lucide.Check else Lucide.Download, 22.dp, tint = if (missing == 0) Theme.mutedForeground else Theme.foreground)
     }
 }
@@ -514,7 +535,8 @@ fun DownloadAllButton(seriesId: Long? = null, listId: Long? = null) {
  * Shares a File out of the app through the system share sheet, as the
  * server generates it, so the copy carries Shisho's current metadata (ADR
  * 0022). The server builds it first, which can take a while for a large
- * File, so it says it's preparing and can be cancelled.
+ * File, so it says it's preparing and can be cancelled. enabled is false
+ * while the server can't be reached.
  */
 @Composable
 fun ShareFileButton(fileId: Long, label: String, modifier: Modifier = Modifier, enabled: Boolean = true) {
@@ -572,7 +594,7 @@ fun ShareFileButton(fileId: Long, label: String, modifier: Modifier = Modifier, 
             }
         },
         // The server makes the copy it shares; one preparing can still be cancelled.
-        modifier.fillMaxWidth(), enabled = enabled || preparing != null, scale = 0.98f, shape = Theme.controlShape,
+        modifier.fillMaxWidth().needsConnection(enabled || preparing != null), enabled = enabled || preparing != null, scale = 0.98f, shape = Theme.controlShape,
     ) {
         Row(
             Modifier.fillMaxWidth().heightIn(min = 48.dp).background(Theme.card, Theme.controlShape).outlined(Theme.controlShape).padding(horizontal = 16.dp, vertical = 8.dp),
@@ -715,7 +737,7 @@ private fun DownloadRowView(item: StoredDownload) {
     Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
         Box(Modifier.weight(1f)) {
             Control(
-                "downloads.row", listOf(item.book.title, facts, line).joinToString(", "), { model.push(Route.Book(item.book.id)) },
+                "downloads.row", listOf(item.book.title, facts, line).joinToString(", "), { model.push(Route.Book(item.book)) },
                 Modifier.fillMaxWidth(), scale = 0.98f, shape = Theme.shape, hint = text(R.string.opens_book), onLongClick = { menu = true },
             ) {
                 Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {

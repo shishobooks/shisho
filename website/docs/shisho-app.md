@@ -4,7 +4,7 @@ The Shisho app is Shisho's own app for iPhone, iPad, and Android 10 or newer. It
 
 Install it on iPhone or iPad from the [App Store](https://apps.apple.com/app/id6840226801). The Android app isn't available to install yet.
 
-On Android, you can sign in, browse and search offline, switch between accounts, manage your reading record, listen to audiobooks, read EPUB, KePub, MOBI, and AZW3 books, and download and share files. It can't open comics or PDFs yet. What this page says about those and the **Downloaded** filter is for iPhone and iPad.
+On Android, you can sign in, browse and search offline, switch between accounts, manage your reading record, listen to audiobooks, read EPUB, KePub, MOBI, and AZW3 books, and download and share files. It can't open comics or PDFs yet. What this page says about those is for iPhone and iPad.
 
 ## Server Requirements
 
@@ -54,7 +54,7 @@ Covers download as you browse. To have every cover on the device before going of
 
 ### When the Server Can't Be Reached
 
-When the phone has no network, or your server doesn't answer, as with a home server when you're away from home, a bar above the tabs says **Offline** or **Can't reach your server**. Browsing, searching, and your downloads keep working. On iPhone and iPad, books with nothing downloaded look dimmed, and need a connection to open or play.
+When the phone has no network, or your server doesn't answer, as with a home server when you're away from home, a bar above the tabs says **Offline** or **Can't reach your server**. Browsing, searching, and your downloads keep working. Books with nothing downloaded look dimmed, and need a connection to open or play.
 
 ## Your Reading Record
 

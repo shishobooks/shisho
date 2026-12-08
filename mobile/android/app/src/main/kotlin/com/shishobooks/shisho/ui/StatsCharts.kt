@@ -343,8 +343,8 @@ private fun BarChart(
     }
 }
 
-/** How long a finger rests on a chart before it scrubs, as iOS's hold. */
-private const val HOLD_MILLIS = 200L
+/** How long a finger rests on a chart, the Reading Calendar's heatmap included, before it scrubs, as iOS's hold. */
+internal const val HOLD_MILLIS = 200L
 
 /** A count with its thousands grouped, as "1,234". */
 fun grouped(count: Long): String = NumberFormat.getIntegerInstance().format(count)

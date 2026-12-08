@@ -184,7 +184,7 @@ private fun RelatedLine(line: BookRelated.Line, current: Boolean, height: Dp, ta
                 if (current) {
                     Modifier.background(Theme.muted).semantics(mergeDescendants = true) {}
                 } else {
-                    Modifier.testTag("book.related.book").clickable(role = Role.Button) { model.push(Route.Book(line.book.id, tab)) }.semantics { contentDescription = spoken }
+                    Modifier.testTag("book.related.book").clickable(role = Role.Button) { model.push(Route.Book(line.book, tab)) }.semantics { contentDescription = spoken }
                 },
             )
             .fillMaxWidth()

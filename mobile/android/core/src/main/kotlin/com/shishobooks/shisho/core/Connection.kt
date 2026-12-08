@@ -89,6 +89,13 @@ object ConnectionRules {
         connection == Connection.Online || downloaded || playing
 
     /**
+     * Whether a grid dims a Book: without the server, one with nothing
+     * downloaded, and every one until what's downloaded is known.
+     */
+    fun dimmed(bookId: Long, connection: Connection, downloaded: Set<Long>?): Boolean =
+        connection != Connection.Online && downloaded?.contains(bookId) != true
+
+    /**
      * Whether a request's failure says the server can't be reached now,
      * rather than, say, that its certificate isn't trusted.
      */

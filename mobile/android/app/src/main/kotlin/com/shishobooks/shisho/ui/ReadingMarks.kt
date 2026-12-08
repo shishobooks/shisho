@@ -43,6 +43,7 @@ import com.shishobooks.shisho.core.Format
 import com.shishobooks.shisho.core.ListenProgress
 import com.shishobooks.shisho.core.PlayerPlace
 import com.shishobooks.shisho.core.ProgressLeft
+import com.shishobooks.shisho.core.ReadProgress
 
 /** A Reading Status as the web app colors it (`ReadingStatusBookmark`). */
 @Composable
@@ -118,17 +119,18 @@ fun CoverRatingBadge(units: Int, modifier: Modifier = Modifier) {
  * How far through a File the user is, under its facts on its row: a thin
  * bar, the percentage, and the time, pages, or words left, as the web's row
  * has it. An audiobook's follows the player while it has the File, and
- * otherwise the Listen card ([listen]), so the two agree.
+ * otherwise the Listen card ([listen]), and an ebook the Read card ([read])
+ * is about follows the card, pages left exactly, so the two agree.
  */
 @Composable
-fun FileProgressLine(file: BookDetail.File, listen: ListenProgress?, modifier: Modifier = Modifier) {
+fun FileProgressLine(file: BookDetail.File, listen: ListenProgress?, read: ReadProgress?, modifier: Modifier = Modifier) {
     val player = LocalModel.current.session?.player
-    val loaded = player?.file?.takeIf { it.fileId == file.id }
-    val progress = shownProgress(file, listen) ?: return
+    val progress = shownProgress(file, listen, read) ?: return
     // At the speed it plays at, so the time left matches the Listen card's.
     val length = file.durationSeconds?.let { seconds -> player?.let { seconds / maxOf(it.rate(file.id), 0.1) } ?: seconds }
     val percent = Format.percent(progress)
-    val left = ProgressLeft.of(progress, length, file.pageCount, file.wordCount)?.let { resources().progressLeft(it) }
+    val pagesLeft = read?.takeIf { it.fileId == file.id && it.pageCount != null }?.pagesLeft?.toLong()
+    val left = ProgressLeft.of(progress, length, file.pageCount, file.wordCount, pagesLeft)?.let { resources().progressLeft(it) }
     val spoken = if (left == null) percent else text(R.string.progress_left, percent, left)
     Column(modifier.clearAndSetSemantics { contentDescription = spoken }, Arrangement.spacedBy(4.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -140,17 +142,18 @@ fun FileProgressLine(file: BookDetail.File, listen: ListenProgress?, modifier: M
 }
 
 /**
- * How far through a File the user is, as its row shows it: the player's
- * place while it has the File, the Listen card's ([listen]) for the
- * audiobook it's about, or the place saved. Null with none, which is when
- * there's no saved position to clear.
+ * How far through a File the user is, as its row shows it: the Read card's
+ * place ([read]) for the ebook it's about, the player's while it has the
+ * File, the Listen card's ([listen]) for the audiobook it's about, or the
+ * place saved. Null with none, which is when there's no saved position to
+ * clear.
  */
 @Composable
-fun shownProgress(file: BookDetail.File, listen: ListenProgress?): Double? {
+fun shownProgress(file: BookDetail.File, listen: ListenProgress?, read: ReadProgress?): Double? {
     val player = LocalModel.current.session?.player
     val loaded = player?.file?.takeIf { it.fileId == file.id }
     val place = loaded?.let { PlayerPlace(it.fileId, player.position, it.duration) }
-    return FileProgress.shown(file.id, FileTypes.isAudiobook(file.fileType), file.progress, listen, place)
+    return FileProgress.shown(file.id, FileTypes.isAudiobook(file.fileType), file.progress, listen, place, read)
 }
 
 /**

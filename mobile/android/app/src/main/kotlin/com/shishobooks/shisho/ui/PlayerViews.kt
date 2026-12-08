@@ -796,17 +796,21 @@ fun ProgressCard(
     }
 }
 
-/** A File's listen button beside its row on the Book's page: headphones, or the playing indicator while it plays. */
+/**
+ * A File's listen button beside its row on the Book's page: headphones, or
+ * the playing indicator while it plays. available is whether it can play
+ * now, which takes the server for one not downloaded.
+ */
 @Composable
-fun FileListenButton(fileId: Long, label: String, enabled: Boolean, narrators: List<String> = emptyList()) {
+fun FileListenButton(fileId: Long, label: String, available: Boolean, narrators: List<String> = emptyList()) {
     val model = LocalModel.current
     val player = model.session?.player
     val playing = player?.file?.fileId == fileId && player.showsPlaying
     // Names the narrators too, since editions often share a name.
     val spoken = if (narrators.isEmpty()) text(R.string.listen_to, label) else text(R.string.listen_to_narrated, label, narrators.joinToString(", "))
     Control(
-        "file.listen.$fileId", spoken, { model.listen(fileId) }, Modifier.size(44.dp),
-        enabled = enabled, shape = RoundedCornerShape(10.dp),
+        "file.listen.$fileId", spoken, { model.listen(fileId) }, Modifier.size(44.dp).needsConnection(available),
+        enabled = available, shape = RoundedCornerShape(10.dp),
     ) {
         Box(Modifier.size(40.dp).background(Theme.primary.copy(alpha = 0.12f), RoundedCornerShape(10.dp)), Alignment.Center) {
             if (playing) PlayingIndicator(true, 14.dp) else FixedIcon(Lucide.Headphones, 18.dp, tint = Theme.primary)

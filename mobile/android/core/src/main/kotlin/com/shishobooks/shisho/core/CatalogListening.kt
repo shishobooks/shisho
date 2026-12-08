@@ -64,7 +64,9 @@ data class PlayerPlace(val fileId: Long, val seconds: Double, val duration: Doub
  * it's about the File; otherwise the place saved with its percentage.
  */
 object FileProgress {
-    fun shown(fileId: Long, audiobook: Boolean, saved: Double?, listen: ListenProgress?, player: PlayerPlace?): Double? {
+    fun shown(fileId: Long, audiobook: Boolean, saved: Double?, listen: ListenProgress?, player: PlayerPlace?, read: ReadProgress? = null): Double? {
+        // The Read card's place when it's about this File, so both say the same.
+        if (read != null && read.fileId == fileId) return if (read.percentage > 0.001 || saved != null) read.percentage else null
         if (!audiobook) return saved
         if (player != null && player.fileId == fileId && player.duration > 0) return (player.seconds / player.duration).coerceIn(0.0, 1.0)
         if (listen != null && listen.fileId == fileId) return if (listen.seconds > 1) listen.fraction else saved

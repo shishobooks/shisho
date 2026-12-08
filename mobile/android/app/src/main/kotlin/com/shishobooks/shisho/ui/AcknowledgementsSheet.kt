@@ -31,6 +31,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.shishobooks.shisho.R
 import com.shishobooks.shisho.core.Acknowledgement
+import com.shishobooks.shisho.core.AcknowledgementSection as Section
 import com.shishobooks.shisho.core.Acknowledgements
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -39,9 +40,10 @@ import kotlinx.coroutines.withContext
 private class AcknowledgementSection(val title: Int, val items: List<Acknowledgement>)
 
 /**
- * What the app ships under licenses that ask to be passed on: FFmpeg, the
- * fonts, the icons, and the libraries the build records, each opening its license in
- * full. Over the account sheet, as the diagnostics are.
+ * What the app ships under licenses that ask to be passed on: the fonts, the
+ * icons, and the libraries, FFmpeg and the reader's with those the build
+ * records, each opening its license in full, in the iOS app's sections.
+ * Over the account sheet, as the diagnostics are.
  */
 @Composable
 fun AcknowledgementsSheet(dismiss: () -> Unit) {
@@ -114,15 +116,16 @@ private fun LicensePage(item: Acknowledgement, back: () -> Unit) {
     }
 }
 
-/** FFmpeg, the reader, the fonts, the icons, and the libraries, from the files the build bundled. */
+/** The fonts, the icons, and the libraries, FFmpeg and the reader's among them, from the files the build bundled. */
 private fun acknowledgements(context: Context): List<AcknowledgementSection> {
     val libraries = context.resources.openRawResource(R.raw.aboutlibraries).bufferedReader().use { it.readText() }
     val fonts = context.assets.list(Acknowledgements.FONTS).orEmpty().toList()
-    return listOf(
-        AcknowledgementSection(R.string.acknowledgements_audio, listOf(Acknowledgements.ffmpeg)),
-        AcknowledgementSection(R.string.acknowledgements_reader, Acknowledgements.reader),
-        AcknowledgementSection(R.string.acknowledgements_fonts, Acknowledgements.fonts(fonts)),
-        AcknowledgementSection(R.string.acknowledgements_icons, listOf(Acknowledgements.lucide)),
-        AcknowledgementSection(R.string.acknowledgements_libraries, Acknowledgements.libraries(libraries)),
-    )
+    return Acknowledgements.sections(fonts, libraries).map { (section, items) ->
+        val title = when (section) {
+            Section.Fonts -> R.string.acknowledgements_fonts
+            Section.Icons -> R.string.acknowledgements_icons
+            Section.Libraries -> R.string.acknowledgements_libraries
+        }
+        AcknowledgementSection(title, items)
+    }
 }

@@ -4,7 +4,11 @@ import android.view.ViewGroup
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.EaseIn
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -54,6 +58,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -75,8 +80,12 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.PointerInputScope
+import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
@@ -117,8 +126,10 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.shishobooks.shisho.R
 import com.shishobooks.shisho.core.Format
+import com.shishobooks.shisho.core.ImageDismiss
 import com.shishobooks.shisho.core.NotePlacement
 import com.shishobooks.shisho.core.ReaderSettings
+import com.shishobooks.shisho.core.ReaderTitleLayout
 import com.shishobooks.shisho.core.TurnDirection
 import com.shishobooks.shisho.ui.Control
 import com.shishobooks.shisho.ui.FixedIcon
@@ -134,6 +145,8 @@ import com.shishobooks.shisho.ui.semibold
 import com.shishobooks.shisho.ui.tabular
 import com.shishobooks.shisho.ui.text
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 /** The sheet showing over the reader, at most one at a time. */
 private enum class ReaderSheet { Contents, Settings, Search }
@@ -333,32 +346,56 @@ private fun ReaderShortcuts(model: ReaderModel, reading: Boolean, searchActive: 
 private fun ReaderTopBar(model: ReaderModel, close: () -> Unit, open: (ReaderSheet) -> Unit) {
     val reading = model.phase == ReaderModel.Phase.Reading
     Column(Modifier.fillMaxWidth().background(Theme.background)) {
-        Row(
+        Layout(
+            {
+                ReaderCloseButton(close)
+                ReaderTitle(model.chapterTitle, model.file.book.title)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Control("reader.search", text(R.string.reader_search), { open(ReaderSheet.Search) }, Modifier.size(44.dp), enabled = reading) {
+                        FixedIcon(Lucide.Search, 20.dp, tint = Theme.foreground)
+                    }
+                    // A book with no table of contents has no Contents to show.
+                    if (model.contents.isNotEmpty()) {
+                        Control("reader.contents", text(R.string.reader_contents), { open(ReaderSheet.Contents) }, Modifier.size(44.dp), enabled = reading) {
+                            FixedIcon(Lucide.List, 20.dp, tint = Theme.foreground)
+                        }
+                    }
+                    Control("reader.settings", text(R.string.reader_settings), { open(ReaderSheet.Settings) }, Modifier.size(44.dp), enabled = reading) {
+                        FixedIcon(Lucide.Settings, 20.dp, tint = Theme.foreground)
+                    }
+                }
+            },
             Modifier
                 .fillMaxWidth()
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
                 .padding(horizontal = 6.dp, vertical = 2.dp)
                 .heightIn(min = 48.dp),
-            Arrangement.spacedBy(4.dp), Alignment.CenterVertically,
-        ) {
-            ReaderCloseButton(close)
-            ReaderTitle(model.chapterTitle, model.file.book.title, Modifier.weight(1f))
-            Control("reader.search", text(R.string.reader_search), { open(ReaderSheet.Search) }, Modifier.size(44.dp), enabled = reading) {
-                FixedIcon(Lucide.Search, 20.dp, tint = Theme.foreground)
-            }
-            // A book with no table of contents has no Contents to show.
-            if (model.contents.isNotEmpty()) {
-                Control("reader.contents", text(R.string.reader_contents), { open(ReaderSheet.Contents) }, Modifier.size(44.dp), enabled = reading) {
-                    FixedIcon(Lucide.List, 20.dp, tint = Theme.foreground)
-                }
-            }
-            Control("reader.settings", text(R.string.reader_settings), { open(ReaderSheet.Settings) }, Modifier.size(44.dp), enabled = reading) {
-                FixedIcon(Lucide.Settings, 20.dp, tint = Theme.foreground)
+        ) { (closeButton, title, buttons), constraints ->
+            val loose = constraints.copy(minWidth = 0, minHeight = 0)
+            val closePlaced = closeButton.measure(loose)
+            val buttonsPlaced = buttons.measure(loose)
+            val bar = constraints.maxWidth
+            val place = ReaderTitleLayout.of(
+                bar, title.maxIntrinsicWidth(constraints.maxHeight), closePlaced.width, buttonsPlaced.width, TOP_BAR_SIDE.roundToPx(), 4.dp.roundToPx(),
+            )
+            val titlePlaced = title.measure(loose.copy(minWidth = place.width, maxWidth = place.width))
+            val height = maxOf(constraints.minHeight, closePlaced.height, titlePlaced.height, buttonsPlaced.height)
+            layout(bar, height) {
+                closePlaced.placeRelative(0, (height - closePlaced.height) / 2)
+                titlePlaced.placeRelative(place.x, (height - titlePlaced.height) / 2)
+                buttonsPlaced.placeRelative(bar - buttonsPlaced.width, (height - buttonsPlaced.height) / 2)
             }
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(Theme.border))
     }
 }
+
+/**
+ * The room each side of the title keeps for the buttons, so the title stays
+ * centered on the bar (ReaderTitleLayout): the three on the right, which
+ * don't grow with the text size, and are wider than Book on the left.
+ */
+private val TOP_BAR_SIDE = 44.dp * 3
 
 /** Back to the Book's page. */
 @Composable
@@ -385,9 +422,9 @@ private fun ReaderCloseButton(close: () -> Unit) {
 
 /** The chapter and the book over the page, or the book alone. */
 @Composable
-private fun ReaderTitle(chapter: String?, book: String, modifier: Modifier) {
+private fun ReaderTitle(chapter: String?, book: String) {
     val spoken = listOfNotNull(chapter, book).joinToString(", ")
-    Column(modifier.testTag("reader.title").clearAndSetSemantics { contentDescription = spoken; heading() }, horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.testTag("reader.title").clearAndSetSemantics { contentDescription = spoken; heading() }, horizontalAlignment = Alignment.CenterHorizontally) {
         Text(chapter ?: book, style = Type.subheadline.semibold, color = Theme.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (chapter != null) Text(book, style = Type.caption2, color = Theme.mutedForeground, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
@@ -643,7 +680,8 @@ private fun ReaderPullHint(pull: ReaderPull, foreground: Color) {
 
 /**
  * An image from the book on its own, over everything, to pinch or
- * double-tap into; a drag down while it fits closes it, as does Back.
+ * double-tap into; a drag up or down while it fits closes it
+ * (ImageDismiss), as does Back.
  */
 @Composable
 private fun ImageViewer(image: OpenImage, close: () -> Unit) {
@@ -651,6 +689,39 @@ private fun ImageViewer(image: OpenImage, close: () -> Unit) {
     var offset by remember(image) { mutableStateOf(Offset.Zero) }
     var dismissing by remember(image) { mutableStateOf(0f) }
     var size by remember { mutableStateOf(IntSize.Zero) }
+    // Whether the drag under way, while it fits, is one up or down to close
+    // it; null until it has moved.
+    var closingDrag by remember(image) { mutableStateOf<Boolean?>(null) }
+    var leaving by remember(image) { mutableStateOf(false) }
+    // The picture going back into place after a drag, which another stops.
+    var settling by remember(image) { mutableStateOf<Job?>(null) }
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    // Every finger lifted, at speed, in px a second, up or down.
+    val release = { speed: Float ->
+        val drag = with(density) { offset.y.toDp().value }
+        val closing = closingDrag == true
+        closingDrag = null
+        if (scale <= 1f && !leaving) {
+            if (closing && ImageDismiss.closes(drag, with(density) { speed.toDp().value })) {
+                // Off the screen the way it was going, then gone.
+                leaving = true
+                dismissing = 1f
+                scope.launch {
+                    val away = if (offset.y >= 0) size.height.toFloat() else -size.height.toFloat()
+                    animate(offset.y, away, animationSpec = tween(ImageDismiss.LEAVE_MILLIS, easing = EaseIn)) { y, _ -> offset = Offset(0f, y) }
+                    close()
+                }
+            } else if (offset != Offset.Zero) {
+                dismissing = 0f
+                settling = scope.launch {
+                    animate(offset.y, 0f, animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)) { y, _ ->
+                        if (scale <= 1f) offset = Offset(0f, y)
+                    }
+                }
+            }
+        }
+    }
     BackHandler(onBack = close)
     val label = text(R.string.reader_image)
     val zoomIn = text(R.string.reader_zoom_in)
@@ -695,11 +766,17 @@ private fun ImageViewer(image: OpenImage, close: () -> Unit) {
                 }
                 .pointerInput(image) {
                     detectTransformGestures { _, pan, zoom, _ ->
+                        if (leaving) return@detectTransformGestures
                         val next = (scale * zoom).coerceIn(1f, 6f)
                         if (next <= 1f && zoom == 1f) {
-                            // Fitting, a drag down closes it.
-                            offset = Offset(0f, maxOf(0f, offset.y + pan.y))
-                            dismissing = (offset.y / (size.height / 3f)).coerceIn(0f, 1f)
+                            // Fitting, a drag up or down closes it; one
+                            // that starts sideways does nothing.
+                            val closing = closingDrag ?: ImageDismiss.isDismissing(pan.x, pan.y).also { closingDrag = it }
+                            if (closing) {
+                                settling?.cancel()
+                                offset = Offset(0f, offset.y + pan.y)
+                                dismissing = ImageDismiss.fade(with(density) { offset.y.toDp().value })
+                            }
                         } else {
                             scale = next
                             val limitX = size.width * (scale - 1) / 2
@@ -708,16 +785,7 @@ private fun ImageViewer(image: OpenImage, close: () -> Unit) {
                         }
                     }
                 }
-                .pointerInput(image) {
-                    awaitPointerEventScopeEnd {
-                        if (scale <= 1f) {
-                            if (dismissing >= 1f) close() else {
-                                offset = Offset.Zero
-                                dismissing = 0f
-                            }
-                        }
-                    }
-                }
+                .pointerInput(image) { awaitEveryFingerLifted(release) }
                 .graphicsLayer {
                     scaleX = scale
                     scaleY = scale
@@ -743,12 +811,23 @@ private fun CappedTextSize(content: @Composable () -> Unit) {
     CompositionLocalProvider(LocalDensity provides Density(density.density, minOf(density.fontScale, 1.35f)), content = content)
 }
 
-/** Runs onEnd each time every finger has lifted. */
-private suspend fun PointerInputScope.awaitPointerEventScopeEnd(onEnd: () -> Unit) {
+/** Runs onEnd each time every finger has lifted, with how fast the first was moving up or down, in px a second. */
+private suspend fun PointerInputScope.awaitEveryFingerLifted(onEnd: (Float) -> Unit) {
+    val tracker = VelocityTracker()
+    var first: PointerId? = null
     awaitPointerEventScope {
         while (true) {
             val event = awaitPointerEvent(PointerEventPass.Final)
-            if (event.changes.all { !it.pressed }) onEnd()
+            if (first == null) {
+                first = event.changes.firstOrNull { it.changedToDownIgnoreConsumed() }?.id
+                tracker.resetTracking()
+            }
+            event.changes.firstOrNull { it.id == first }?.let { tracker.addPosition(it.uptimeMillis, it.position) }
+            if (event.changes.all { !it.pressed }) {
+                first = null
+                onEnd(tracker.calculateVelocity().y)
+                tracker.resetTracking()
+            }
         }
     }
 }

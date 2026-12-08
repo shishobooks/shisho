@@ -82,7 +82,10 @@ fun FileScreen(bookId: Long, fileId: Long) {
             file != null -> {
                 FileHero(book, file) { tint = it }
                 FileActions(file.id, file.label, FileTypes.isKnown(file.fileType), download, Modifier.padding(top = 20.dp))
-                listen?.value?.let { ListenCard(it, Modifier.padding(top = 22.dp), LocalModel.current.canOpen(it.fileId)) }
+                listen?.value?.let {
+                    val available = LocalModel.current.canOpen(it.fileId)
+                    ListenCard(it, Modifier.padding(top = 22.dp).needsConnection(available), available)
+                }
                 val edition = editionRows(file)
                 if (edition.isNotEmpty()) Rows(edition, Modifier.padding(top = 24.dp))
                 Chapters(file, chapters.orEmpty())
@@ -136,7 +139,7 @@ private fun FileHero(book: BookDetail, file: BookDetail.File, onTint: (Color) ->
         Text(
             linkedText {
                 muted(from)
-                link(book.summary.title, Route.Book(book.summary.id), model::returnTo)
+                link(book.summary.title, Route.Book(book.summary), model::returnTo)
                 // Each author once by name, without roles, as the web's File
                 // page names them.
                 val authors = book.authors.distinctBy { it.personId }

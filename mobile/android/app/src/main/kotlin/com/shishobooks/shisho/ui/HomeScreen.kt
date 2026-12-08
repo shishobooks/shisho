@@ -166,7 +166,7 @@ fun HomeScreen() {
                             Shelf("home.toRead.shelf") {
                                 val width = with(LocalDensity.current) { 112.sp.toDp() }
                                 books.take(SHELF_LIMIT).forEach { book ->
-                                    BookCell(book, width, null, downloads?.get(book.id)) { model.push(Route.Book(book.id)) }
+                                    BookCell(book, width, null, downloads?.get(book.id)) { model.push(Route.Book(book)) }
                                 }
                             }
                         }
@@ -291,7 +291,7 @@ fun ResumeTile(item: ContinueItem, tag: String, downloads: BookDownloads?, modif
     val available = !item.opens || model.canOpen(item.fileId)
     var menu by remember { mutableStateOf(false) }
 
-    val openBook = { model.push(Route.Book(item.book.id)) }
+    val openBook = { model.push(Route.Book(item.book)) }
     val resume = {
         when {
             !item.opens -> openBook()
@@ -304,7 +304,7 @@ fun ResumeTile(item: ContinueItem, tag: String, downloads: BookDownloads?, modif
     val detail = listOfNotNull(
         progress?.let(Format::percent),
         bookDownloadWords(downloads),
-        text(R.string.needs_connection).takeIf { !available },
+        needsConnectionWords(available),
     ).joinToString(", ")
     val openPage = text(R.string.open_book_page)
     val removeLabel = text(R.string.remove_from_recent)
@@ -456,13 +456,25 @@ private fun ResumeDownloadLine(downloads: BookDownloads?, transfers: Map<Long, D
                 Box(Modifier.size(13.dp), Alignment.Center) {
                     Box(Modifier.requiredSize(20.dp).graphicsLayer { scaleX = 0.65f; scaleY = 0.65f }) { DownloadRing(fraction) }
                 }
-                OneLine(fraction?.let { text(R.string.downloading_short, Format.percent(it)) } ?: text(R.string.downloading), color = Theme.mutedForeground, style = style)
+                // The word when it fits, else only the percent, else the ring alone.
+                FirstThatFits(
+                    { Text(fraction?.let { text(R.string.downloading_short, Format.percent(it)) } ?: text(R.string.downloading), color = Theme.mutedForeground, style = style, maxLines = 1, softWrap = false) },
+                    { Text(fraction?.let(Format::percent).orEmpty(), color = Theme.mutedForeground, style = style, maxLines = 1, softWrap = false) },
+                    {},
+                )
             }
         }
-        downloads?.hasDownloaded == true -> Row(modifier.clearAndSetSemantics {}, Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
-            Icon(Lucide.ArrowDownToLine, 10.dp, tint = Theme.mutedForeground)
-            OneLine(text(R.string.downloaded), color = Theme.mutedForeground, style = style)
-        }
+        // The word when it fits beside a narrow cover, else the mark.
+        downloads?.hasDownloaded == true -> FirstThatFits(
+            {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Lucide.ArrowDownToLine, 10.dp, tint = Theme.mutedForeground)
+                    Text(text(R.string.downloaded), color = Theme.mutedForeground, style = style, maxLines = 1, softWrap = false)
+                }
+            },
+            { Icon(Lucide.ArrowDownToLine, 11.dp, tint = Theme.mutedForeground) },
+            modifier = modifier.clearAndSetSemantics {},
+        )
     }
 }
 

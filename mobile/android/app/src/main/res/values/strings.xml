@@ -421,8 +421,6 @@
     <string name="diagnostics">Diagnostics</string>
     <string name="acknowledgements">Acknowledgements</string>
     <string name="acknowledgements_hint">Shisho is made with these open-source projects. Tap one to read its license.</string>
-    <string name="acknowledgements_audio">Audio</string>
-    <string name="acknowledgements_reader">Reader</string>
     <string name="acknowledgements_fonts">Fonts</string>
     <string name="acknowledgements_icons">Icons</string>
     <string name="acknowledgements_libraries">Libraries</string>
@@ -568,6 +566,9 @@
     <string name="download_all_size">Download all · %1$s</string>
     <string name="download_rest_size">Download the rest · %1$s</string>
     <string name="downloaded">Downloaded</string>
+    <string name="not_downloaded">Not downloaded</string>
+    <string name="downloaded_only">Downloaded only</string>
+    <string name="downloaded_only_hint">Books with a file on this device.</string>
     <string name="show_download_options">Show Download options</string>
     <string name="downloaded_size">Downloaded · %1$s</string>
     <string name="downloaded_spoken">Downloaded, %1$s</string>
@@ -616,7 +617,7 @@
     <string name="download_settings">Download Settings</string>
     <string name="wifi_only">Download on Wi-Fi only</string>
     <string name="wifi_only_waiting">Downloads wait until you\'re on Wi-Fi.</string>
-    <string name="wifi_only_hint">Keeps Downloads off mobile data.</string>
+    <string name="wifi_only_hint">Keeps Downloads off mobile data and metered Wi-Fi.</string>
     <string name="remove_when_finished">Remove when finished</string>
     <string name="remove_when_finished_hint">A Download is removed once you listen to or read it to the end.</string>
     <string name="to_read_downloads">Download the top of To Read</string>
@@ -678,6 +679,7 @@
     <string name="reader_shortcuts">Reader</string>
     <string name="reader_search_in_book">Search in Book</string>
     <string name="reader_search_field">Search in book</string>
+    <string name="reader_clear_search">Clear search</string>
     <string name="reader_next_result">Next Result</string>
     <string name="reader_previous_result">Previous Result</string>
     <string name="reader_close_search">Close Search</string>
@@ -702,6 +704,7 @@
     <string name="reader_font_unreadable">%1$s couldn\'t be read.</string>
     <string name="reader_font_not_a_font">%1$s isn\'t a font Shisho can read.</string>
     <string name="reader_font_not_saved">%1$s couldn\'t be saved.</string>
+    <string name="reader_font_import_failed">%1$s couldn\'t be imported.</string>
     <string name="reader_force_font_size">Force font size</string>
     <string name="reader_force_font_size_detail">For books that set their own text sizes and ignore the font size.</string>
     <string name="reader_justify">Justify text</string>

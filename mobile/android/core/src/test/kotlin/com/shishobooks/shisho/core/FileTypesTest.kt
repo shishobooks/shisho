@@ -86,6 +86,13 @@ class ProgressLeftTest {
         assertNull(ProgressLeft.of(1.0, 7200.0, null, null), "nothing is left at the end")
     }
 
+    /** Pages left known exactly, as the Read card knows them, are said rather than an estimate. */
+    @Test
+    fun exactPagesLeftWin() {
+        assertEquals(ProgressLeft.Pages(3), ProgressLeft.of(0.6, null, 10, 100, pagesLeft = 3))
+        assertEquals(ProgressLeft.Words(60_000), ProgressLeft.of(0.4, null, 0, 100_000, pagesLeft = 3), "only a File counted in pages")
+    }
+
     /** A fraction's rounding error doesn't lose a second. */
     @Test
     fun aHairUnderASecondIsTheSecond() {

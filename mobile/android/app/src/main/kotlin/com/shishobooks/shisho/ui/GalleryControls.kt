@@ -135,14 +135,14 @@ private fun ChangedDot(modifier: Modifier) {
 /** What a filter narrows by, with the icon and color the web marks its section and chips with. */
 private enum class FilterKind(val icon: Lucide) {
     ReadingStatus(Lucide.BookOpenCheck), Rating(Lucide.Star), FileType(Lucide.File),
-    Genre(Lucide.Bookmark), Tag(Lucide.Tags), Language(Lucide.Languages);
+    Genre(Lucide.Bookmark), Tag(Lucide.Tags), Language(Lucide.Languages), Downloaded(Lucide.Download);
 
     val color: Color
         @Composable get() = when (this) {
             ReadingStatus -> Theme.chart1
             Rating -> Theme.ratingStrong
             FileType, Language -> Theme.chart5
-            Genre -> Theme.primary
+            Genre, Downloaded -> Theme.primary
             Tag -> Theme.chart2
         }
 }
@@ -217,6 +217,7 @@ fun ActiveFilterChips() {
         filter.language?.let { language ->
             FilterChip(FilterKind.Language, languageName(language)) { model.filter = model.filter.copy(language = null) }
         }
+        if (filter.downloaded) FilterChip(FilterKind.Downloaded, text(R.string.downloaded)) { model.filter = model.filter.copy(downloaded = false) }
         TextLink(
             text(R.string.clear_all_chip), { model.filter = LibraryFilter() }, Modifier.testTag("library.filters.clearAll"),
             Type.caption, Theme.mutedForeground, text(R.string.clear_all_filters),
@@ -435,6 +436,13 @@ private fun FilterSections(options: FilterOptions, done: () -> Unit, pick: (Pick
             Modifier.verticalScroll(rememberScrollState()).sheetEnd().padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 32.dp),
             Arrangement.spacedBy(26.dp),
         ) {
+            // What's on the device first: offline, it's what can be read and listened to.
+            FilterSection(FilterKind.Downloaded, text(R.string.downloads)) {
+                SettingToggle(
+                    text(R.string.downloaded_only), text(R.string.downloaded_only_hint), filter.downloaded,
+                    { model.filter = model.filter.copy(downloaded = it) }, "filters.downloaded", horizontal = 0.dp,
+                )
+            }
             FilterSection(FilterKind.ReadingStatus, text(R.string.reading_status), selectedCount(filter.statuses.size)) {
                 MultiPicker(text(R.string.reading_status), "filters.status", text(R.string.any_status), statuses, filter.statuses, resources::statusName) {
                     model.filter = model.filter.copy(statuses = it)

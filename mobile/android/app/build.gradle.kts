@@ -91,8 +91,10 @@ aboutLibraries {
         // A library under any other license fails the build, so what it
         // asks for is looked at before it ships. One allowed here needs its
         // text in assets/licenses/<id>.txt, which checkLicenseTexts checks.
+        // MIT's text there is its terms alone: each MIT library's copyright
+        // line goes in core's Acknowledgements.copyrights.
         strictMode = com.mikepenz.aboutlibraries.plugin.StrictMode.FAIL
-        allowedLicenses.addAll("Apache-2.0")
+        allowedLicenses.addAll("Apache-2.0", "MIT")
     }
     library {
         duplicationMode = com.mikepenz.aboutlibraries.plugin.DuplicateMode.MERGE

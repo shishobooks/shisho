@@ -321,7 +321,12 @@ private fun NumberSetting(setting: ReaderSettings.Numeric, value: Double, set: (
                 Modifier
                     .weight(1f)
                     .testTag("reader.${setting.identifier}.slider")
-                    .semantics { contentDescription = label },
+                    // Its value as the readout shows it ("16 px"), as
+                    // VoiceOver says it, rather than how far along it is.
+                    .semantics {
+                        contentDescription = label
+                        stateDescription = setting.text(shown)
+                    },
                 valueRange = setting.range.start.toFloat()..setting.range.endInclusive.toFloat(),
                 steps = steps,
                 onValueChangeFinished = {
@@ -477,7 +482,7 @@ private fun ReaderFontList(model: ReaderModel) {
                 throw error
             } catch (error: Exception) {
                 // The file's app may refuse it, or fail as it's read.
-                importError = resources.getString(R.string.reader_font_unreadable, name)
+                importError = resources.getString(R.string.reader_font_import_failed, name)
             }
         }
     }
@@ -667,7 +672,7 @@ fun ReaderSearchSheet(search: ReaderSearch, choose: (Int) -> Unit, step: (Boolea
                     )
                 }
                 if (state.query.isNotEmpty()) {
-                    Control("reader.search.clear", text(R.string.clear_search), {
+                    Control("reader.search.clear", text(R.string.reader_clear_search), {
                         search.changeQuery("")
                         focus.requestFocus()
                     }, Modifier.size(44.dp), shape = RoundedCornerShape(8.dp)) {

@@ -1,7 +1,9 @@
 package com.shishobooks.shisho.core
 
+import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /**
  * The Acknowledgements screen lists what the app ships from the build's own
@@ -41,6 +43,20 @@ class AcknowledgementsTest {
     }
 
     @Test
+    fun showsBrotlisCopyrightBeforeTheMitLicense() {
+        val recorded = """{"libraries": [{"uniqueId": "org.brotli:dec", "artifactVersion": "0.1.2", "name": "org.brotli:dec", "licenses": ["MIT"]}]}"""
+        val brotli = Acknowledgements.libraries(recorded).single { it.name == "Brotli" }
+        // MIT asks for the copyright line, which licenses/MIT.txt, shared by every MIT library, can't hold.
+        assertEquals(Acknowledgement("Brotli", "0.1.2", "MIT", listOf("licenses/brotli/NOTICE", "licenses/MIT.txt")), brotli)
+    }
+
+    @Test
+    fun eachCopyrightNoticeIsInTheAppsAssets() {
+        val assets = File("../app/src/main/assets")
+        for (path in Acknowledgements.notices) assertTrue(assets.resolve(path).readText().isNotBlank(), path)
+    }
+
+    @Test
     fun namesEachFontFromItsLicenseFile() {
         val fonts = Acknowledgements.fonts(listOf("ShishoWordmarkJP-OFL.txt", "Geist-OFL.txt", "GeistMono-OFL.txt", "README.txt"))
         assertEquals(listOf("Geist", "Geist Mono", "Shisho Wordmark JP"), fonts.map { it.name })
@@ -57,6 +73,22 @@ class AcknowledgementsTest {
     @Test
     fun showsLucidesLicenseWithFeathersForTheIcons() {
         assertEquals(Acknowledgement("Lucide", null, "ISC, MIT", listOf("licenses/lucide/LICENSE")), Acknowledgements.lucide)
+    }
+
+    /**
+     * The same three sections as the iOS app, in its order, with FFmpeg and
+     * the reader's libraries among the rest of the libraries, by name.
+     */
+    @Test
+    fun groupsThemAsTheIosAppDoes() {
+        val sections = Acknowledgements.sections(listOf("Geist-OFL.txt"), generated)
+        assertEquals(listOf(AcknowledgementSection.Fonts, AcknowledgementSection.Icons, AcknowledgementSection.Libraries), sections.map { it.first })
+        assertEquals(listOf("Geist"), sections[0].second.map { it.name })
+        assertEquals(listOf(Acknowledgements.lucide), sections[1].second)
+        assertEquals(
+            listOf("Activity", "fflate", "FFmpeg", "foliate-js", "okhttp", "org.example:unnamed", "Public Suffix List", "zip.js"),
+            sections[2].second.map { it.name },
+        )
     }
 
     /** foliate-js and the libraries vendored into it, as the iOS app lists them, each license read where it ships. */

@@ -125,7 +125,7 @@ private fun LazyListScope.section(kind: ResourceKind, found: List<ResourceSummar
 @Composable
 private fun SearchBookRow(book: BookSummary) {
     val model = LocalModel.current
-    Card(Modifier.testTag("search.book").fillMaxWidth(), Theme.rowShape, onClick = { model.push(Route.Book(book.id)) }) {
+    Card(Modifier.testTag("search.book").fillMaxWidth(), Theme.rowShape, onClick = { model.push(Route.Book(book)) }) {
         Row(Modifier.padding(10.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
             Cover(book, 40.dp)
             Column(Modifier.weight(1f), Arrangement.spacedBy(3.dp)) {

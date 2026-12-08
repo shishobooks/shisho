@@ -321,6 +321,8 @@ data class LibraryFilter(
     val tags: Set<String> = emptySet(),
     /** A BCP 47 tag, as the Files have it, or null for every language. */
     val language: String? = null,
+    /** Only Books with a File downloaded to this device. The app's own: the web has no Downloads. */
+    val downloaded: Boolean = false,
 ) {
     val isEmpty: Boolean get() = this == LibraryFilter()
 }

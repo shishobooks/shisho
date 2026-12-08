@@ -57,10 +57,13 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.shishobooks.shisho.R
@@ -173,6 +176,26 @@ fun SeriesNumberBadge(range: String, modifier: Modifier = Modifier) {
 }
 
 // Buttons
+
+/**
+ * What TalkBack says of a control that needs the server while the app can't
+ * reach it, as the iOS app's NeedsConnection hints it, or null when it can.
+ * The control dims and stops taking taps itself; the strip above the tabs
+ * says why.
+ */
+@Composable
+fun needsConnectionWords(available: Boolean): String? = if (available) null else text(R.string.needs_connection)
+
+/**
+ * Says [needsConnectionWords] on the control this modifies, as its state.
+ * Put it outside the control's own semantics, which it joins, and only on a
+ * control that sets no state of its own.
+ */
+@Composable
+fun Modifier.needsConnection(available: Boolean): Modifier {
+    val words = needsConnectionWords(available) ?: return this
+    return semantics { stateDescription = words }
+}
 
 /** The primary button: full width, the primary color. */
 @Composable
@@ -435,6 +458,24 @@ fun CardRow(onClick: () -> Unit, modifier: Modifier = Modifier, label: String? =
             .padding(horizontal = 16.dp, vertical = 8.dp),
         Arrangement.spacedBy(12.dp), Alignment.CenterVertically, content,
     )
+}
+
+/**
+ * The first of options that fits the width it's given, at its natural
+ * width, or else the last, as SwiftUI's ViewThatFits picks: a label's words
+ * where there's room, and less of them where there isn't. Each option is one
+ * thing; the last is cut if even it doesn't fit.
+ */
+@Composable
+fun FirstThatFits(vararg options: @Composable () -> Unit, modifier: Modifier = Modifier) {
+    Layout(options.toList(), modifier) { groups, constraints ->
+        val chosen = groups.indexOfFirst { group -> group.sumOf { it.maxIntrinsicWidth(Constraints.Infinity) } <= constraints.maxWidth }
+            .takeIf { it >= 0 } ?: groups.lastIndex
+        val placeables = groups[chosen].map { it.measure(constraints.copy(minWidth = 0)) }
+        layout(placeables.maxOfOrNull { it.width } ?: 0, placeables.maxOfOrNull { it.height } ?: 0) {
+            placeables.forEach { it.placeRelative(0, 0) }
+        }
+    }
 }
 
 /** One line of a name, cut at its end. */

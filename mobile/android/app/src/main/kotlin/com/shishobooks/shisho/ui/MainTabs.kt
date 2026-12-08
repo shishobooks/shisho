@@ -310,7 +310,7 @@ private fun Page(route: Route) {
             AppTab.Lists -> ListsScreen()
             AppTab.Downloads -> DownloadsScreen()
         }
-        is Route.Book -> BookScreen(route.id, route.relatedTab)
+        is Route.Book -> BookScreen(route.id, route.relatedTab, route.initial)
         is Route.File -> FileScreen(route.bookId, route.fileId)
         is Route.Browse -> BrowseScreen(route.kind)
         is Route.Resource -> ResourceScreen(route.kind, route.id, route.name)

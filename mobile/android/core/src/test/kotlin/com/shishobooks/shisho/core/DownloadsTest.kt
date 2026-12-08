@@ -80,6 +80,24 @@ class DownloadStoreTest {
         assertEquals(emptyList(), store.read(::downloads))
     }
 
+    /**
+     * The Library's Downloaded only filter keeps the Books with a File on
+     * the device, an old copy being replaced included, but not one only on
+     * its way.
+     */
+    @Test
+    fun theDownloadedFilterKeepsBooksWithAFileOnTheDevice() = runTest {
+        val store = store()
+        store.queueDownloads(listOf(10, 20, 30))
+        store.markDownloaded(20, 5)
+        store.markDownloaded(30, 5)
+        store.apply(CatalogFixture.page(listOf(book(3, listOf(Triple(30, "epub", "main")), series = false, sizes = mapOf(30 to 9000))), 5))
+        assertEquals(listOf(30L), store.requeueReplaced())
+        val filtered = store.read { books(it, null, LibraryFilter(downloaded = true)) }.map { it.id }.sorted()
+        assertEquals(listOf(2L, 3L), filtered)
+        assertEquals(listOf(1L, 2L, 3L), store.read { books(it, null) }.map { it.id }.sorted())
+    }
+
     /** A Book's update leaves its Downloads alone; a File gone from it, or the Book gone, orphans them. */
     @Test
     fun downloadsWhoseFileLeftTheCatalogAreOrphaned() = runTest {
