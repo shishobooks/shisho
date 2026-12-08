@@ -81,8 +81,10 @@ final class PagerController: UIViewController, UIGestureRecognizerDelegate {
 
     private(set) var turns = PagerTurns() {
         didSet {
-            let waiting = turns.queued > 0
-            if waiting != (oldValue.queued > 0) { source?.pagerWaiting(waiting) }
+            // Either way: a turn back waits too when the page behind is
+            // still being laid out.
+            let waiting = turns.queued != 0
+            if waiting != (oldValue.queued != 0) { source?.pagerWaiting(waiting) }
         }
     }
     private let stage = PagerStage()

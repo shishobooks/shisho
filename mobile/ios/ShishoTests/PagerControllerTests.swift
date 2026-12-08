@@ -109,7 +109,8 @@ final class PagerControllerTests: XCTestCase {
     }
 
     /// A turn asked for before its page is laid out says it's waiting, so
-    /// the reader can show it's loading, and stops once the page turns.
+    /// the reader can show it's loading, and stops once the page turns,
+    /// either way through the book.
     func testATurnWaitingForItsPageSaysSo() async {
         let book = Book(pageCount: 100, at: 50, layoutDelay: .milliseconds(400))
         show(book)
@@ -121,6 +122,41 @@ final class PagerControllerTests: XCTestCase {
         await wait(1200)
         XCTAssertEqual(book.page, 52)
         XCTAssertEqual(book.waits, [true, false])
+        assertSettled(book)
+
+        // The page behind turns at once; the one behind it is laid out again.
+        book.pager.tap(atFraction: 0.1)
+        await wait(30)
+        book.pager.tap(atFraction: 0.1)
+        XCTAssertEqual(book.waits, [true, false, true])
+        await wait(1200)
+        XCTAssertEqual(book.page, 50)
+        XCTAssertEqual(book.waits, [true, false, true, false])
+        assertSettled(book)
+        hide()
+    }
+
+    /// The quick taps and swipes of the Turn pages quickly flow, both ways,
+    /// while pages are laid out slowly: every one lands, so the run ends
+    /// seven pages on. The flow can't check this, as a CI stall can drop an
+    /// input before it reaches the app. Each kind of input is counted on its
+    /// own, each way, above.
+    func testTheFlowsQuickTurnsBothWaysAllLand() async {
+        let book = Book(pageCount: 100, at: 50, layoutDelay: .milliseconds(150))
+        show(book)
+        for _ in 0..<6 {
+            book.pager.tap(atFraction: 0.9)
+            await wait(30)
+        }
+        for _ in 0..<3 {
+            await flick(book.pager, .forward)
+            await wait(30)
+        }
+        book.pager.tap(atFraction: 0.1)
+        await wait(30)
+        await flick(book.pager, .back)
+        await wait(2500)
+        XCTAssertEqual(book.page, 57)
         assertSettled(book)
         hide()
     }
@@ -134,6 +170,14 @@ final class PagerControllerTests: XCTestCase {
         }
         await wait(2000)
         XCTAssertEqual(book.page, 62)
+        assertSettled(book)
+
+        for _ in 0..<12 {
+            await flick(book.pager, .back)
+            await wait(40)
+        }
+        await wait(2000)
+        XCTAssertEqual(book.page, 50)
         assertSettled(book)
         hide()
     }

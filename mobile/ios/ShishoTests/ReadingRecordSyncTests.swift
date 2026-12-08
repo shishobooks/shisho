@@ -502,63 +502,54 @@ final class ReadingRecordSyncTests: XCTestCase {
 
     // MARK: - A phone in another time zone than the server's days
 
-    /// Runs body with the phone set to zone, as its days are worked out.
-    private func inZone(_ zone: String, _ body: () throws -> Void) throws {
-        let before = NSTimeZone.default
-        NSTimeZone.default = try XCTUnwrap(TimeZone(identifier: zone))
-        defer { NSTimeZone.default = before }
-        try body()
-    }
+    // The phone is in Chicago because the scheme runs the tests with TZ set
+    // to it (project.yml). Setting NSTimeZone.default here wouldn't do: the
+    // app reads TimeZone.current, which doesn't follow it.
 
     /// 22:30 on 2027-01-14 in Chicago, which is 2027-01-15 in UTC.
     private let chicagoEvening = Date(timeIntervalSince1970: 1_799_987_400)
 
     func testDeletingAnEveningListenDeletesTheReadThroughTheServerDatedInUTC() throws {
         // A user with no time zone set, whose days the server keeps in UTC.
-        try inZone("America/Chicago") {
-            XCTAssertEqual(CatalogStore.day(chicagoEvening), "2027-01-14")
-            try listen(from: chicagoEvening)
-            let entry = try XCTUnwrap(history().first)
-            try store.record(.deleteReadThrough(id: entry.id), at: chicagoEvening.addingTimeInterval(30))
-            try sync()
-            try bring(readThrough(11, begin: "2027-01-15", end: "2027-01-15", outcome: "finished"))
-            XCTAssertTrue(try history().isEmpty, "hidden while the sync runs")
-            try caughtUp()
-            XCTAssertTrue(try history().isEmpty, "it doesn't come back")
-            XCTAssertEqual(try deletes().map(\.readThroughId), [11])
-        }
+        XCTAssertEqual(CatalogStore.day(chicagoEvening), "2027-01-14")
+        try listen(from: chicagoEvening)
+        let entry = try XCTUnwrap(history().first)
+        try store.record(.deleteReadThrough(id: entry.id), at: chicagoEvening.addingTimeInterval(30))
+        try sync()
+        try bring(readThrough(11, begin: "2027-01-15", end: "2027-01-15", outcome: "finished"))
+        XCTAssertTrue(try history().isEmpty, "hidden while the sync runs")
+        try caughtUp()
+        XCTAssertTrue(try history().isEmpty, "it doesn't come back")
+        XCTAssertEqual(try deletes().map(\.readThroughId), [11])
     }
 
     func testDeletingAListenDeletesTheReadThroughTheServerDatedInTheUsersTimeZone() throws {
         // The user's setting is Tokyo, where 10:00 in Chicago is the next day.
         try saveEmptyStats(zone: "Asia/Tokyo")
         let morning = Date(timeIntervalSince1970: 1_800_028_800)
-        try inZone("America/Chicago") {
-            XCTAssertEqual(CatalogStore.day(morning), "2027-01-15")
-            try listen(from: morning)
-            let entry = try XCTUnwrap(history().first)
-            try store.record(.deleteReadThrough(id: entry.id), at: morning.addingTimeInterval(30))
-            try sync()
-            try bring(readThrough(11, begin: "2027-01-16", end: "2027-01-16", outcome: "finished"))
-            XCTAssertTrue(try history().isEmpty, "hidden while the sync runs")
-            try caughtUp()
-            XCTAssertTrue(try history().isEmpty, "it doesn't come back")
-            XCTAssertEqual(try deletes().map(\.readThroughId), [11])
-        }
+        XCTAssertEqual(CatalogStore.day(morning), "2027-01-15")
+        try listen(from: morning)
+        let entry = try XCTUnwrap(history().first)
+        try store.record(.deleteReadThrough(id: entry.id), at: morning.addingTimeInterval(30))
+        try sync()
+        try bring(readThrough(11, begin: "2027-01-16", end: "2027-01-16", outcome: "finished"))
+        XCTAssertTrue(try history().isEmpty, "hidden while the sync runs")
+        try caughtUp()
+        XCTAssertTrue(try history().isEmpty, "it doesn't come back")
+        XCTAssertEqual(try deletes().map(\.readThroughId), [11])
     }
 
     func testAWebFinishOnTheServersDayIsntDeletedForAnEveningListen() throws {
-        try inZone("America/Chicago") {
-            try listen(from: chicagoEvening)
-            let entry = try XCTUnwrap(history().first)
-            try store.record(.deleteReadThrough(id: entry.id), at: chicagoEvening.addingTimeInterval(30))
-            try sync()
-            try bring(readThrough(30, begin: nil, end: "2027-01-15", outcome: "finished"))
-            XCTAssertEqual(try history().map(\.id), [30], "a finish with no begin day isn't the listen")
-            try caughtUp()
-            XCTAssertEqual(try history().map(\.id), [30], "the web's finish stays")
-            XCTAssertEqual(try journalTypes(), [])
-        }
+        XCTAssertEqual(CatalogStore.day(chicagoEvening), "2027-01-14")
+        try listen(from: chicagoEvening)
+        let entry = try XCTUnwrap(history().first)
+        try store.record(.deleteReadThrough(id: entry.id), at: chicagoEvening.addingTimeInterval(30))
+        try sync()
+        try bring(readThrough(30, begin: nil, end: "2027-01-15", outcome: "finished"))
+        XCTAssertEqual(try history().map(\.id), [30], "a finish with no begin day isn't the listen")
+        try caughtUp()
+        XCTAssertEqual(try history().map(\.id), [30], "the web's finish stays")
+        XCTAssertEqual(try journalTypes(), [])
     }
 
     // MARK: - A Read-through a status choice not sent yet made, which reading carried on
