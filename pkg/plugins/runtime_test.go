@@ -201,3 +201,29 @@ func TestLoadPlugin_MetadataEnricherFieldValidation(t *testing.T) {
 		})
 	}
 }
+
+// A runtime's code hash covers its manifest and main.js, so new code under
+// the same version gets a new hash.
+func TestLoadPlugin_CodeHash(t *testing.T) {
+	t.Parallel()
+	write := func(mainJS string) string {
+		dir := t.TempDir()
+		manifest := `{"manifestVersion": 1, "id": "hashed", "name": "Hashed", "version": "1.0.0",
+  "capabilities": {"inputConverter": {"sourceTypes": ["pdf"], "targetType": "epub"}}}`
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "manifest.json"), []byte(manifest), 0o644))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "main.js"), []byte(mainJS), 0o644))
+		return dir
+	}
+	load := func(dir string) string {
+		rt, err := LoadPlugin(dir, "test", "hashed")
+		require.NoError(t, err)
+		return rt.CodeHash()
+	}
+	v1 := `var plugin = {inputConverter: {convert: function() { return {success: false}; }}};`
+	v2 := `var plugin = {inputConverter: {convert: function() { return {success: false, reason: "x"}; }}};`
+
+	first := load(write(v1))
+	assert.NotEmpty(t, first)
+	assert.Equal(t, first, load(write(v1)))
+	assert.NotEqual(t, first, load(write(v2)))
+}

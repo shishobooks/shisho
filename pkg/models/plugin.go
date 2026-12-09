@@ -147,11 +147,14 @@ const (
 	// PluginConversionDeclined means the converter returned success false
 	// or no output path.
 	PluginConversionDeclined = "declined"
+	// PluginConversionTimedOut means the converter ran out of time, Timeouts
+	// times in a row.
+	PluginConversionTimedOut = "timed_out"
 )
 
 // PluginConversion remembers one input converter's attempt on one source
 // file, so a scan can skip the source until something that could change the
-// result changes. Errors and timeouts are never recorded.
+// result changes. Errors are never recorded.
 type PluginConversion struct {
 	bun.BaseModel `bun:"table:plugin_conversions,alias:pcv" tstype:"-"`
 
@@ -163,8 +166,15 @@ type PluginConversion struct {
 	SourceModifiedAt time.Time `bun:",notnull" json:"source_modified_at"`
 	PluginVersion    string    `bun:",notnull" json:"plugin_version"`
 	SettingsHash     string    `bun:",notnull" json:"settings_hash"`
-	Outcome          string    `bun:",notnull" json:"outcome"`
-	OutputPath       *string   `json:"output_path"`
-	CreatedAt        time.Time `bun:",nullzero,notnull,default:current_timestamp" json:"created_at"`
-	UpdatedAt        time.Time `bun:",nullzero,notnull,default:current_timestamp" json:"updated_at"`
+	// CodeHash is the plugin's Runtime.CodeHash at the attempt.
+	CodeHash   string  `bun:",notnull" json:"code_hash"`
+	Outcome    string  `bun:",notnull" json:"outcome"`
+	OutputPath *string `json:"output_path"`
+	// Reason is why the converter declined or gave up, for the user: the
+	// plugin's own reason, or Shisho's.
+	Reason *string `json:"reason"`
+	// Timeouts counts the attempts in a row that ran out of time.
+	Timeouts  int       `bun:",notnull" json:"timeouts"`
+	CreatedAt time.Time `bun:",nullzero,notnull,default:current_timestamp" json:"created_at"`
+	UpdatedAt time.Time `bun:",nullzero,notnull,default:current_timestamp" json:"updated_at"`
 }

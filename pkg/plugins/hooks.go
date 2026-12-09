@@ -5,6 +5,7 @@ import (
 	"math"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/dop251/goja"
@@ -82,7 +83,20 @@ func invokeHook(ctx context.Context, rt *Runtime, fn func()) {
 type ConvertResult struct {
 	Success    bool
 	TargetPath string
+	// Reason is why the converter declined, when it said, for the user.
+	Reason string
 }
+
+// InputConverterTimeout is how long an input converter's convert() may run.
+const InputConverterTimeout = 5 * time.Minute
+
+// maxConvertReasonLength is the most characters of a converter's decline
+// reason that are kept.
+const maxConvertReasonLength = 1000
+
+// ErrConverterTimedOut is returned by RunInputConverter when the converter
+// ran past its time limit, rather than being stopped by its caller.
+var ErrConverterTimedOut = errors.New("inputConverter.convert timed out")
 
 // RunInputConverter invokes a plugin's inputConverter.convert() hook.
 func (m *Manager) RunInputConverter(ctx context.Context, rt *Runtime, sourcePath, targetDir string) (*ConvertResult, error) {
@@ -90,8 +104,16 @@ func (m *Manager) RunInputConverter(ctx context.Context, rt *Runtime, sourcePath
 		return nil, errors.New("plugin does not have an inputConverter hook")
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	parent := ctx
+	timeout := m.inputConverterTimeout
+	if timeout == 0 {
+		timeout = InputConverterTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	// The time spent waiting for the runtime counts, so the deadline the
+	// plugin sees is set now.
+	deadline, _ := ctx.Deadline()
 
 	defer rt.lockForHook(ctx)()
 
@@ -117,8 +139,9 @@ func (m *Manager) RunInputConverter(ctx context.Context, rt *Runtime, sourcePath
 
 	// Build the context argument
 	contextObj := rt.vm.NewObject()
-	contextObj.Set("sourcePath", sourcePath) //nolint:errcheck
-	contextObj.Set("targetDir", targetDir)   //nolint:errcheck
+	contextObj.Set("sourcePath", sourcePath)         //nolint:errcheck
+	contextObj.Set("targetDir", targetDir)           //nolint:errcheck
+	contextObj.Set("deadline", deadline.UnixMilli()) //nolint:errcheck
 
 	// Call the hook under a watcher that forwards ctx cancellation into the VM.
 	var result goja.Value
@@ -127,6 +150,9 @@ func (m *Manager) RunInputConverter(ctx context.Context, rt *Runtime, sourcePath
 		result, callErr = safeCallJS(convertFn, goja.Undefined(), rt.vm.ToValue(contextObj))
 	})
 	if callErr != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) && parent.Err() == nil {
+			return nil, errors.Wrapf(ErrConverterTimedOut, "after %s", timeout)
+		}
 		return nil, errors.Wrap(callErr, "inputConverter.convert failed")
 	}
 
@@ -274,6 +300,15 @@ func parseConvertResult(vm *goja.Runtime, val goja.Value) (*ConvertResult, error
 	targetPathVal := obj.Get("targetPath")
 	if targetPathVal != nil && !goja.IsUndefined(targetPathVal) && !goja.IsNull(targetPathVal) {
 		result.TargetPath = targetPathVal.String()
+	}
+
+	reasonVal := obj.Get("reason")
+	if reasonVal != nil && !goja.IsUndefined(reasonVal) && !goja.IsNull(reasonVal) {
+		reason := []rune(strings.TrimSpace(reasonVal.String()))
+		if len(reason) > maxConvertReasonLength {
+			reason = append(reason[:maxConvertReasonLength-1], '…')
+		}
+		result.Reason = string(reason)
 	}
 
 	return result, nil

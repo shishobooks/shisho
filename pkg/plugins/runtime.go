@@ -2,6 +2,9 @@ package plugins
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -57,6 +60,10 @@ type Runtime struct {
 	// HookLog its context carries, or is nil when there is none. Set by
 	// lockForHook while rt.mu is held, cleared before it is released.
 	hookLog *hookLogBuffer
+
+	// codeHash is a hash of the manifest and main.js the runtime was loaded
+	// from.
+	codeHash string
 
 	// loadWarning holds a non-fatal warning from plugin load (e.g., missing fields declaration).
 	// The Manager can check this after successful load and store it in Plugin.LoadError.
@@ -114,6 +121,7 @@ func loadPlugin(dir, scope, pluginID string, prepare func(*Runtime) error) (*Run
 		manifest: manifest,
 		scope:    scope,
 		pluginID: pluginID,
+		codeHash: codeHash(manifestData, mainJS),
 	}
 	if prepare != nil {
 		if err := prepare(rt); err != nil {
@@ -186,6 +194,20 @@ func loadPlugin(dir, scope, pluginID string, prepare func(*Runtime) error) (*Run
 	return rt, nil
 }
 
+// codeHash returns a hash of a plugin's manifest and main.js.
+func codeHash(manifest, mainJS []byte) string {
+	h := sha256.New()
+	// Each part's length goes first, so moving bytes between them changes
+	// the hash.
+	for _, part := range [][]byte{manifest, mainJS} {
+		var size [8]byte
+		binary.BigEndian.PutUint64(size[:], uint64(len(part)))
+		h.Write(size[:])
+		h.Write(part)
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
 // extractHook reads a property from the plugin object and returns the value
 // if it is defined and non-null, otherwise returns nil.
 func extractHook(obj *goja.Object, name string) goja.Value {
@@ -209,6 +231,13 @@ func (rt *Runtime) Scope() string {
 // PluginID returns the plugin's ID (e.g., "goodreads-metadata").
 func (rt *Runtime) PluginID() string {
 	return rt.pluginID
+}
+
+// CodeHash returns a hash of the manifest and main.js the runtime was loaded
+// from, which changes whenever the plugin's code does, even under the same
+// version.
+func (rt *Runtime) CodeHash() string {
+	return rt.codeHash
 }
 
 // LoadWarning returns any non-fatal warning from plugin load.

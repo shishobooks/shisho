@@ -197,7 +197,7 @@ Copy the built artifact to:
 
 The local scan adds only previously unknown directories under the `local` scope. It does not reload an existing plugin. The directory name must equal the manifest `id`. A directory it can't add, such as one with no `manifest.json`, an invalid manifest, or a manifest that names a different ID, is skipped, and the scan shows each skipped directory with the reason. Symlinked folders aren't followed, so copy the plugin folder instead of linking it.
 
-After changing an already discovered plugin, rebuild and recopy it, then, with Config Write, select **Reload plugin from disk** on the `local` plugin's detail page. Reload works only on an active plugin, one with no [status](./overview.md#understand-statuses) badge; turn on **Enabled** to load a disabled one. Reload picks up the new manifest name, version, and description and any hooks the build adds or removes. If loading fails, the error is shown and the previously loaded build keeps running.
+After changing an already discovered plugin, rebuild and recopy it, then, with Config Write, select **Reload plugin from disk** on the `local` plugin's detail page. Reload works only on an active plugin, one with no [status](./overview.md#understand-statuses) badge; turn on **Enabled** to load a disabled one. Reload picks up the new manifest name, version, and description and any hooks the build adds or removes. A converter's new code is offered the files the old build declined on the next scan. If loading fails, the error is shown and the previously loaded build keeps running.
 
 ## Integration Checklist
 
