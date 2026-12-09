@@ -251,13 +251,21 @@ const pageStart = (index, page, pages) => {
   return from + Math.min(1, Math.max(0, within)) * (to - from);
 };
 
-// The first picture on the screen in doc, in the WebView's points as
-// linkRects measures links, or null.
+// The first picture showing in doc, measured in the WebView's points as
+// linkRects measures links, or null. Showing is within foliate's container,
+// which clips the pages beside this one: on a wide screen it's narrower
+// than the WebView, so a photo from the page before can be on the screen
+// but not shown.
 const firstPictureShown = (doc) => {
   const frame = doc?.defaultView?.frameElement;
   if (!frame || !doc.body) return null;
   const fr = frame.getBoundingClientRect();
   const scale = frame.offsetWidth > 0 ? fr.width / frame.offsetWidth : 1;
+  const clip = frame.closest?.("#container")?.getBoundingClientRect();
+  const left = Math.max(0, clip?.left ?? 0);
+  const right = Math.min(innerWidth, clip?.right ?? innerWidth);
+  const top = Math.max(0, clip?.top ?? 0);
+  const bottom = Math.min(innerHeight, clip?.bottom ?? innerHeight);
   for (const el of doc.body.querySelectorAll(
     "img, svg, image, video, canvas, object, embed",
   )) {
@@ -265,8 +273,8 @@ const firstPictureShown = (doc) => {
     const x = fr.left + r.left * scale;
     const y = fr.top + r.top * scale;
     if (r.width === 0 || r.height === 0) continue;
-    if (x + r.width * scale <= 0 || x >= innerWidth) continue;
-    if (y + r.height * scale <= 0 || y >= innerHeight) continue;
+    if (x + r.width * scale <= left || x >= right) continue;
+    if (y + r.height * scale <= top || y >= bottom) continue;
     return el;
   }
   return null;
@@ -1630,12 +1638,17 @@ const openEPUB = async (file, known) => {
   let stylesheets = new Set();
   const prefetch = (hrefs) =>
     ahead.start(hrefs.filter((href) => leaves.has(href) && map.has(href)));
-  // A chapter's text read for its load, which foliate's loader reads next.
-  const loading = new Map();
+  // The chapters loading to show. foliate reads one's text only when it
+  // doesn't hold the chapter already, so reading it is when what it names
+  // is read ahead.
+  const showing = new Set();
   const loadText = (name) => {
-    const early = loading.get(name);
-    loading.delete(name);
-    const text = early ?? readText(name);
+    const text = readText(name);
+    if (showing.delete(name))
+      text.then(
+        (doc) => doc && prefetch(documentHrefs(doc, name)),
+        () => {},
+      );
     if (!stylesheets.has(name)) return text;
     return text.then((css) => {
       if (css)
@@ -1667,34 +1680,14 @@ const openEPUB = async (file, known) => {
   // foliate also reads a chapter's text to search or count it, which loads
   // nothing it names, so a chapter's resources are read ahead only as it
   // loads to show.
-  // A chapter foliate already holds loads from its own copy, reading
-  // nothing, so it isn't read again for its resources.
-  const held = new Map();
-  const release = (id) => held.set(id, Math.max(0, (held.get(id) ?? 0) - 1));
   for (const section of book.sections) {
     const load = section?.load;
     if (!load) continue;
-    const unload = section.unload;
-    if (unload)
-      section.unload = () => {
-        release(section.id);
-        return unload();
-      };
     section.load = () => {
-      if (!held.get(section.id)) {
-        const text = readText(section.id);
-        loading.set(section.id, text);
-        text.then(
-          (doc) => doc && prefetch(documentHrefs(doc, section.id)),
-          () => {},
-        );
-      }
+      showing.add(section.id);
       const loaded = load();
-      if (unload) {
-        held.set(section.id, (held.get(section.id) ?? 0) + 1);
-        // One that fails isn't held, and foliate won't unload it.
-        Promise.resolve(loaded).catch(() => release(section.id));
-      }
+      const done = () => showing.delete(section.id);
+      Promise.resolve(loaded).then(done, done);
       return loaded;
     };
   }

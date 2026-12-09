@@ -17,6 +17,10 @@ final class ByteRangeTests: XCTestCase {
         XCTAssertEqual(ByteRange.parse("bytes=90-500", size: 100), 90..<100)
     }
 
+    func testTheLargestEndIsTheEnd() {
+        XCTAssertEqual(ByteRange.parse("bytes=90-\(Int.max)", size: 100), 90..<100)
+    }
+
     func testTheLastBytes() {
         XCTAssertEqual(ByteRange.parse("bytes=-10", size: 100), 90..<100)
     }

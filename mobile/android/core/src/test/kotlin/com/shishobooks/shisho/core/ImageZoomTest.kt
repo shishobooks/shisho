@@ -47,6 +47,19 @@ class ImageZoomTest {
     }
 
     @Test
+    fun aZoomPartWayStaysWithinThePicturesEdges() {
+        // A 100 px picture in a 400 px view, from 6 times at its edge to 3
+        // times at its edge: halfway, at 4.5 times, the edge is 25 px out,
+        // short of the 50 px halfway between the two offsets.
+        val small = ImageZoom.Size(100f, 100f)
+        val view = ImageZoom.Size(400f, 400f)
+        val from = ImageZoom.Zoom(6f, ImageZoom.limit(400f, 100f, 6f), 0f)
+        val to = ImageZoom.Zoom(3f, 0f, 0f)
+        val halfway = ImageZoom.within(ImageZoom.between(from, to, 0.5f), view, small)
+        assertEquals(ImageZoom.Zoom(4.5f, ImageZoom.limit(400f, 100f, 4.5f), 0f), halfway)
+    }
+
+    @Test
     fun zoomingByAStepStaysBetweenFittedAndTheMost() {
         assertEquals(ImageZoom.Zoom.Fitted, ImageZoom.stepped(ImageZoom.Zoom(1.5f, 40f, 0f), 0.5f, view, view, 6f))
         assertEquals(6f, ImageZoom.stepped(ImageZoom.Zoom(4f, 0f, 0f), 2f, view, view, 6f).scale)

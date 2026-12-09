@@ -71,6 +71,10 @@ export const measureByText = (book, lengths) => {
   return true;
 };
 
+// The text nodes a section's text is counted from, as its textContent has
+// them: CDATA too, which an XHTML section can hold.
+const TEXT = NodeFilter.SHOW_TEXT | NodeFilter.SHOW_CDATA_SECTION;
+
 // The share of a section's text before each target, in one pass: where a
 // chapter starts in its section, for placing it in the book.
 export const sharesBefore = (doc, targets) => {
@@ -81,7 +85,7 @@ export const sharesBefore = (doc, targets) => {
   const pending = [...targets].sort((a, b) =>
     a === b ? 0 : a.compareDocumentPosition(b) & 4 ? -1 : 1,
   );
-  const walker = doc.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+  const walker = doc.createTreeWalker(body, TEXT);
   let before = 0;
   for (let text = walker.nextNode(); text; text = walker.nextNode()) {
     while (
@@ -115,10 +119,7 @@ export const shareBefore = (body, node, offset) => {
     const place = body.ownerDocument.createRange();
     place.setStart(body, 0);
     place.setEnd(node, offset);
-    const walker = body.ownerDocument.createTreeWalker(
-      body,
-      NodeFilter.SHOW_TEXT,
-    );
+    const walker = body.ownerDocument.createTreeWalker(body, TEXT);
     let before = 0;
     for (let text = walker.nextNode(); text; text = walker.nextNode()) {
       if (text === place.endContainer) {

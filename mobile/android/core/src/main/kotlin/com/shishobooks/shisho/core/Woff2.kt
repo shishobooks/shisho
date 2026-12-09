@@ -105,7 +105,11 @@ object Woff2 {
             val start = starts[glyph]
             val end = starts[glyph + 1]
             if (start < 0 || end < start || end > glyf.length) throw Woff2Exception("loca points past glyf")
-            if (end - start < 10) 0 else Reader(data, glyf.offset + start + 2, 2).s16()
+            when {
+                end == start -> 0
+                end - start < 10 -> throw Woff2Exception("a glyph is cut short")
+                else -> Reader(data, glyf.offset + start + 2, 2).s16()
+            }
         }
     }
 
@@ -306,10 +310,10 @@ class DecodedFonts(private val folder: File) {
                     if ((removed[name] ?: 0) != removals || !partial.renameTo(file)) return null
                 }
             } catch (_: Woff2Exception) {
-                synchronized(this) { failed += file.name }
+                failedToDecode(name, file, removals)
                 return null
             } catch (_: OutOfMemoryError) {
-                synchronized(this) { failed += file.name }
+                failedToDecode(name, file, removals)
                 return null
             } catch (_: IOException) {
                 return null
@@ -321,6 +325,12 @@ class DecodedFonts(private val folder: File) {
         }
         kept(name).filter { it != file }.forEach(File::delete)
         return file
+    }
+
+    /** Remembers that file didn't decode, unless its font was removed meanwhile, as one imported again is a new font. */
+    @Synchronized
+    private fun failedToDecode(name: String, file: File, removals: Int) {
+        if ((removed[name] ?: 0) == removals) failed += file.name
     }
 
     /** Drops the font name, at any version. */

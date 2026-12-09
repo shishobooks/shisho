@@ -47,6 +47,17 @@ describe("shareBefore", () => {
     expect(shareBefore(doc.body, doc.body, 1)).toBeLessThanOrEqual(chapter!);
   });
 
+  it("counts CDATA in an XHTML section, as the chapters are measured", () => {
+    const xhtml = new DOMParser().parseFromString(
+      `<html xmlns="http://www.w3.org/1999/xhtml"><head/><body>` +
+        `<p>A<![CDATA[BCDE]]></p><p id="next">FG</p></body></html>`,
+      "application/xhtml+xml",
+    );
+    const next = xhtml.getElementById("next")!;
+    expect(shareBefore(xhtml.body, next.firstChild!, 0)).toBeCloseTo(5 / 7);
+    expect(sharesBefore(xhtml, [next]).get(next)).toBeCloseTo(5 / 7);
+  });
+
   it("is nothing for a section without text", () => {
     const empty = section(`<img src="photo.jpg"/>`);
     expect(shareBefore(empty.body, empty.body, 1)).toBe(0);

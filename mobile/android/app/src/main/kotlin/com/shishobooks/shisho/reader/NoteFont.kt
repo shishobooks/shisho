@@ -105,8 +105,10 @@ object NoteFont {
     /** WOFF2 fonts decoded for Android, kept in the app's cache. */
     @Volatile private var decodedFonts: DecodedFonts? = null
 
-    private fun decoded(context: Context): DecodedFonts =
+    /** One for the app, made once, so every decode shares its lock and what it knows of removed fonts. */
+    private fun decoded(context: Context): DecodedFonts = decodedFonts ?: synchronized(this) {
         decodedFonts ?: DecodedFonts(context.cacheDir.resolve("decoded-fonts")).also { decodedFonts = it }
+    }
 
     private fun importedName(id: Int) = "imported-$id"
 

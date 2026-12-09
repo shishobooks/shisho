@@ -741,7 +741,9 @@ private fun ImageViewer(image: OpenImage, close: () -> Unit) {
         val from = ImageZoom.Zoom(scale, offset.x, offset.y)
         zooming = scope.launch {
             animate(0f, 1f, animationSpec = tween(ImageZoom.ANIMATION_MILLIS, easing = EaseInOut)) { fraction, _ ->
-                val zoom = ImageZoom.between(from, target, fraction)
+                // Within the edges at each step's own scale, so zooming out
+                // from an edge never shows the black past it.
+                val zoom = ImageZoom.within(ImageZoom.between(from, target, fraction), view(), fitted())
                 scale = zoom.scale
                 offset = Offset(zoom.x, zoom.y)
             }

@@ -33,7 +33,8 @@ data class ByteRange(val start: Long, val end: Long) {
             val start = first.toLongOrNull()?.takeIf { it < size } ?: return null
             if (last.isEmpty()) return ByteRange(start, size)
             val end = last.toLongOrNull()?.takeIf { it >= start } ?: return null
-            return ByteRange(start, minOf(size, end + 1))
+            // Up to the last byte before adding one, so the largest end can't overflow.
+            return ByteRange(start, minOf(size - 1, end) + 1)
         }
     }
 }

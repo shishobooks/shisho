@@ -150,6 +150,13 @@ object ImageZoom {
         return speed.coerceIn(-most, most)
     }
 
+    /** zoom with the picture moved no further than its edges allow at its scale, as each step of an animated zoom is. */
+    fun within(zoom: Zoom, view: Size, fitted: Size): Zoom {
+        val limitX = limit(view.width, fitted.width, zoom.scale)
+        val limitY = limit(view.height, fitted.height, zoom.scale)
+        return Zoom(zoom.scale, zoom.x.coerceIn(-limitX, limitX), zoom.y.coerceIn(-limitY, limitY))
+    }
+
     /** The zoom fraction of the way from one to another, scale and place together. */
     fun between(from: Zoom, to: Zoom, fraction: Float): Zoom = when {
         fraction <= 0f -> from

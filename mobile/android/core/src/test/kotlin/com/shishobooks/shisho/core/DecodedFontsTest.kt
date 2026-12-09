@@ -68,6 +68,17 @@ class DecodedFontsTest {
     }
 
     @Test
+    fun aFontRemovedWhileItFailsToDecodeIsTriedAgain() {
+        val fonts = DecodedFonts(folder)
+        assertNull(fonts.file("imported-3", "1") {
+            fonts.remove("imported-3")
+            ByteArrayInputStream(woff2.copyOf(100))
+        })
+        // Imported again under the same name, it's a new font.
+        assertNotNull(fonts.decoded("imported-3", "1"))
+    }
+
+    @Test
     fun aFontTooLargeToDecodeIsntTriedAgain() {
         val fonts = DecodedFonts(folder)
         assertNull(fonts.file("imported-2", "1") { opened += 1; throw OutOfMemoryError() })

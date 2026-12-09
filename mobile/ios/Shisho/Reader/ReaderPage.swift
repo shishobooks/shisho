@@ -129,7 +129,8 @@ enum ByteRange {
         guard let start = Int(first), start < size else { return nil }
         if last.isEmpty { return start..<size }
         guard let end = Int(last), end >= start else { return nil }
-        return start..<min(size, end + 1)
+        // Up to the last byte before adding one, so the largest end can't overflow.
+        return start..<(min(size - 1, end) + 1)
     }
 }
 

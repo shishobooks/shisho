@@ -25,6 +25,11 @@ class ByteRangeTest {
     }
 
     @Test
+    fun theLargestEndIsTheEnd() {
+        assertEquals(ByteRange(90, 100), ByteRange.parse("bytes=90-${Long.MAX_VALUE}", size = 100))
+    }
+
+    @Test
     fun theLastBytes() {
         assertEquals(ByteRange(90, 100), ByteRange.parse("bytes=-10", size = 100))
     }
