@@ -116,7 +116,7 @@ test.describe("Reading", () => {
     ).toBeVisible();
 
     await page.getByRole("link", { name: "Manage reading history" }).click();
-    await page.waitForURL(/\/reading-history/);
+    await page.waitForURL(/\/reading-history\?year=\d{4}$/);
     await page
       .getByRole("button", { name: "Actions for Counted Book" })
       .click();
@@ -126,7 +126,7 @@ test.describe("Reading", () => {
       .getByRole("button", { name: "Delete", exact: true })
       .click();
     await expect(
-      page.getByRole("heading", { name: "No reading history yet" }),
+      page.getByRole("heading", { name: "No matching Read-throughs" }),
     ).toBeVisible();
 
     await page.goBack({ waitUntil: "domcontentloaded" });

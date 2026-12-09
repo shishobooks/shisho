@@ -9,7 +9,7 @@ import {
   RotateCcw,
   Trash2,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 
@@ -70,6 +70,14 @@ import {
 
 const PER_PAGE = 50;
 const ALL_TIME = "all";
+
+// The year in the URL, as Reading Stats reads it: a four-digit year, or
+// null for all time when it's absent or anything else.
+const parseYear = (value: string | null): number | null => {
+  if (!value || !/^\d{4}$/.test(value)) return null;
+  const year = Number(value);
+  return year >= 1000 ? year : null;
+};
 
 const OUTCOME_FILTERS: { value: ReadThroughOutcome | null; label: string }[] = [
   { value: null, label: "All" },
@@ -247,8 +255,8 @@ const ReadingHistoryPage = () => {
   const outcomeParam = searchParams.get("outcome");
   const outcome = isOutcome(outcomeParam) ? outcomeParam : null;
   const unlinked = searchParams.get("unlinked") === "true";
-  const yearParam = Number(searchParams.get("year"));
-  const year = Number.isInteger(yearParam) && yearParam > 0 ? yearParam : null;
+  const yearParam = searchParams.get("year");
+  const year = parseYear(yearParam);
   const offset = (currentPage - 1) * PER_PAGE;
 
   const historyQuery = useReadingHistory({
@@ -264,6 +272,20 @@ const ReadingHistoryPage = () => {
     null,
   );
   const [deleting, setDeleting] = useState<ReadingHistoryEntry | null>(null);
+
+  // A "year" in the URL that isn't one goes at once, so the URL always
+  // names what the page shows.
+  const strayYear = yearParam !== null && year === null;
+  useEffect(() => {
+    if (!strayYear) return;
+    setSearchParams(
+      (params) => {
+        params.delete("year");
+        return params;
+      },
+      { replace: true, preventScrollReset: true },
+    );
+  }, [strayYear, setSearchParams]);
 
   const total = historyQuery.data?.total ?? 0;
   const items = historyQuery.data?.items ?? [];

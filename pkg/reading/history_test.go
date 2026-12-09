@@ -386,7 +386,43 @@ func TestHistory_OffersTheYearsItHas(t *testing.T) {
 	addUnlinked(t, db, user, "Undated", models.ReadThroughOutcomeFinished, nil, nil)
 	assert.Equal(t, []int{2020}, api.history("?outcome=underway").Years)
 
-	thisYear := time.Now().Year()
+	// The user has no time zone, so the service's year is UTC's.
+	thisYear := time.Now().UTC().Year()
 	addUnlinked(t, db, user, "Still Going", models.ReadThroughOutcomeUnderway, strp(fmt.Sprintf("%d-06-01", thisYear-2)), nil)
 	assert.Equal(t, []int{thisYear, thisYear - 1, thisYear - 2, 2020}, api.history("").Years)
+}
+
+// A year counts by the user's own time zone: on New Year's Eve evening in
+// Chicago, already the next year in UTC, nothing is underway in the next
+// year, and a pass underway with no begin day counts from the local day it
+// was recorded.
+func TestHistory_YearsEndAtThisYearInTheUsersZone(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	user := createUser(t, db, "reader", 2)
+	chicago, err := time.LoadLocation("America/Chicago")
+	require.NoError(t, err)
+	zone := "America/Chicago"
+	now := time.Date(2026, time.December, 31, 19, 0, 0, 0, chicago)
+	_, err = db.NewInsert().Model(&models.UserSettings{
+		UserID: user.ID, CreatedAt: now, UpdatedAt: now,
+		ViewerFitMode: models.FitModeHeight, ReflowableTheme: models.ReflowableThemeLight,
+		ReflowableFlow: models.ReflowableFlowPaginated, GallerySize: models.GallerySizeMedium,
+		ViewerPreloadCount: 3, ReflowableFontSize: 100, TimeZone: &zone,
+	}).Exec(context.Background())
+	require.NoError(t, err)
+	addUnlinked(t, db, user, "Still Going", models.ReadThroughOutcomeUnderway, strp("2025-06-01"), nil)
+	undated := addUnlinked(t, db, user, "Undated", models.ReadThroughOutcomeUnderway, nil, nil)
+	_, err = db.NewUpdate().Model(undated).Set("created_at = ?", now.Add(-time.Hour)).WherePK().Exec(context.Background())
+	require.NoError(t, err)
+	svc := newServiceWithClock(db, func() time.Time { return now })
+
+	years, err := svc.HistoryYears(context.Background(), user.ID)
+	require.NoError(t, err)
+	assert.Equal(t, []int{2026, 2025}, years)
+	for year, want := range map[int]int{2025: 1, 2026: 2, 2027: 0} {
+		_, total, err := svc.ListHistory(context.Background(), user.ID, HistoryOptions{Year: &year, Limit: 10})
+		require.NoError(t, err)
+		assert.Equal(t, want, total, "year %d", year)
+	}
 }

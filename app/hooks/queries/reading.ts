@@ -274,7 +274,7 @@ export const useReadThroughSessions = (
   });
 };
 
-// The signed-in user's Read-throughs for all time, a page at a time.
+// The signed-in user's Read-throughs, a page at a time.
 export const useReadingHistory = (
   query: ListReadingHistoryQuery,
   options: Omit<

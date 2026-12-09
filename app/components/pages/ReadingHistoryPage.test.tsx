@@ -7,7 +7,7 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { toast, Toaster } from "sonner";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -79,6 +79,10 @@ const unreachable: ReadingHistoryEntry = {
   can_reread: false,
   session_count: 0,
 };
+
+const LocationDisplay = () => (
+  <output data-testid="location">{useLocation().search}</output>
+);
 
 const renderPage = ({
   entries = [attached, unlinkedUnderway, unreachable],
@@ -172,6 +176,7 @@ const renderPage = ({
             <Routes>
               <Route element={<ReadingHistoryPage />} path="/reading-history" />
             </Routes>
+            <LocationDisplay />
             <Toaster />
           </MemoryRouter>
         </MobileNavProvider>
@@ -277,6 +282,25 @@ describe("ReadingHistoryPage", () => {
       }),
     );
   });
+
+  it.each(["abc", "10000", "999", "0000", "0x7e8"])(
+    "drops year=%s from the URL and shows all time",
+    async (value) => {
+      renderPage({
+        initialEntry: `/reading-history?year=${value}&outcome=finished`,
+      });
+      await screen.findByText("Gone");
+      await waitFor(() =>
+        expect(screen.getByTestId("location")).toHaveTextContent(
+          /^\?outcome=finished$/,
+        ),
+      );
+      expect(historyRequests().every((query) => !("year" in query))).toBe(true);
+      expect(screen.getByRole("combobox", { name: "Year" })).toHaveTextContent(
+        "All time",
+      );
+    },
+  );
 
   it("offers a reread only where the Book can be read again", async () => {
     const { user } = renderPage();

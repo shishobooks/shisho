@@ -284,6 +284,11 @@ func TestAPIContract_StatusCodes(t *testing.T) {
 			status: http.StatusUnprocessableEntity, code: "validation_error", message: `"year" must be greater than or equal to 1`,
 		},
 		{
+			name:   "Reading History for a year that can't exist",
+			method: http.MethodGet, path: "/api/reading/history?year=10000",
+			status: http.StatusUnprocessableEntity, code: "validation_error", message: `"year" must be less than or equal to 9999`,
+		},
+		{
 			name:   "a page of finished Read-throughs too large",
 			method: http.MethodGet, path: "/api/reading/stats/finished?limit=101",
 			status: http.StatusUnprocessableEntity, code: "validation_error", message: `"limit" must be less than or equal to 100`,
