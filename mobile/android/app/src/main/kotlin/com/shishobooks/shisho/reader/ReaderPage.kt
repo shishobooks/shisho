@@ -175,7 +175,8 @@ class ReaderPage(private val context: MutableContextWrapper, private val assets:
             textZoom = 100
             // A book that names no font gets a serif, as in the web reader and
             // the iOS app, whose browsers default to Times. Android's WebView
-            // defaults to sans-serif.
+            // defaults to sans-serif. The page draws such a book in Tinos
+            // (standardfont.js); this serif is only what stands in for it.
             standardFontFamily = "serif"
             setGeolocationEnabled(false)
         }

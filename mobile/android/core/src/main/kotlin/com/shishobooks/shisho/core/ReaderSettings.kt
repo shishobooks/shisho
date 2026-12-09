@@ -154,27 +154,32 @@ data class ReaderSettings(
     /**
      * What the page's script styles the book with, as JSON for its apply:
      * every setting, the theme's colors, and the chosen font's faces, or null
-     * for the book's own fonts.
+     * for the book's own fonts. standardFont, sent by Android only, is the
+     * font the page draws Times and a generic serif in ([StandardFont]).
      */
-    fun script(font: ReaderFontFace?): String {
+    fun script(font: ReaderFontFace?, standardFont: ReaderFontFace? = null): String {
         val colors = theme.colors
-        val fontJson: JsonElement = font?.let { face ->
-            json(
-                "family" to JsonPrimitive(face.family), "fallback" to JsonPrimitive(face.fallback),
-                "faces" to JsonArray(
-                    face.faces.map {
-                        json("src" to JsonPrimitive(it.src), "format" to JsonPrimitive(it.format), "weight" to JsonPrimitive(it.weight), "style" to JsonPrimitive(it.style))
-                    },
-                ),
-            )
-        } ?: JsonNull
+        val fontJson: JsonElement = font?.let(::faceJson) ?: JsonNull
+        val standard = standardFont?.let { listOf("standardFont" to faceJson(it)) }.orEmpty()
         return json(
             "theme" to JsonPrimitive(theme.raw), "layout" to JsonPrimitive(layout.raw), "pages" to JsonPrimitive(pages.raw),
             "fg" to JsonPrimitive(colors.fg), "bg" to JsonPrimitive(colors.bg), "link" to (colors.link?.let(::JsonPrimitive) ?: JsonNull),
             "size" to JsonPrimitive(size), "forceFontSize" to JsonPrimitive(forceFontSize), "lineSpacing" to JsonPrimitive(lineSpacing),
             "horizontalMargin" to JsonPrimitive(horizontalMargin), "verticalMargin" to JsonPrimitive(verticalMargin),
-            "justify" to JsonPrimitive(justify), "font" to fontJson,
+            "justify" to JsonPrimitive(justify), "font" to fontJson, *standard.toTypedArray(),
         ).toString()
+    }
+
+    private fun faceJson(face: ReaderFontFace): JsonObject {
+        val entries = listOf(
+            "family" to JsonPrimitive(face.family), "fallback" to JsonPrimitive(face.fallback),
+            "faces" to JsonArray(
+                face.faces.map {
+                    json("src" to JsonPrimitive(it.src), "format" to JsonPrimitive(it.format), "weight" to JsonPrimitive(it.weight), "style" to JsonPrimitive(it.style))
+                },
+            ),
+        ) + if (face.aliases.isEmpty()) emptyList() else listOf("aliases" to JsonArray(face.aliases.map(::JsonPrimitive)))
+        return json(*entries.toTypedArray())
     }
 
     /**

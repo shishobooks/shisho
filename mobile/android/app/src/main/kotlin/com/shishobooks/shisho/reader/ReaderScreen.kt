@@ -4,11 +4,15 @@ import android.view.ViewGroup
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.AnimationState
 import androidx.compose.animation.core.EaseIn
 import androidx.compose.animation.core.EaseInOut
+import androidx.compose.animation.core.FloatDecayAnimationSpec
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.animateDecay
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.generateDecayAnimationSpec
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -120,6 +124,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.graphics.toColorInt
@@ -171,6 +176,12 @@ fun ReaderScreen(model: ReaderModel, close: () -> Unit) {
     val reading = model.phase == ReaderModel.Phase.Reading
     // A sheet, note, or picture over the page is all TalkBack reaches, as iOS marks them modal.
     val covered = sheet != null || model.note != null || model.image != null
+    // Under the page, the readout and the search bar in its place sit this
+    // far above three buttons, which are drawn right on the system bar's
+    // edge, so they don't look stuck to them; the page leaves them the room.
+    // The gesture handle leaves room of its own, as iOS's home indicator
+    // does, and each dp higher there covers more of the page's last line.
+    val overButtons = if (WindowInsets.tappableElement.getBottom(LocalDensity.current) > 0) 8.dp else 0.dp
 
     val dark = isSystemInDarkTheme()
     LaunchedEffect(dark) { model.appDarkChanged(dark) }
@@ -191,7 +202,7 @@ fun ReaderScreen(model: ReaderModel, close: () -> Unit) {
                     modifier = Modifier
                         .fillMaxSize()
                         .windowInsetsPadding(WindowInsets.safeDrawing)
-                        .padding(top = 8.dp, bottom = 28.dp)
+                        .padding(top = 8.dp, bottom = 28.dp + overButtons)
                         .onGloballyPositioned { pagerBounds = it.boundsInRoot() }
                         .testTag("reader.page")
                         // Hidden pages are still read by TalkBack; under a
@@ -240,23 +251,18 @@ fun ReaderScreen(model: ReaderModel, close: () -> Unit) {
                 AnimatedVisibility(showingSearchBar, enter = fadeIn(tween(180)), exit = fadeOut(tween(180))) {
                     // Over the bottom bar, or in the readout's place clear of
                     // the system's bar and gesture handle, as iOS's safe area keeps it.
-                    // Above three buttons it keeps the gap it keeps over the bottom
-                    // bar, as right on their edge it looks stuck to them. The gesture
-                    // handle leaves room of its own, and each dp higher covers more
-                    // of the page's last line.
-                    val buttons = WindowInsets.tappableElement.getBottom(LocalDensity.current) > 0
                     val clear = if (model.chromeVisible) {
                         Modifier.padding(bottom = 8.dp)
                     } else {
                         Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
-                            .padding(bottom = if (buttons) 8.dp else 0.dp)
+                            .padding(bottom = overButtons)
                     }
                     ReaderSearchBar(model.search, searchState, clear) { sheet = ReaderSheet.Search }
                 }
                 AnimatedVisibility(model.chromeVisible, enter = slideInVertically(tween(180)) { it } + fadeIn(tween(180)), exit = slideOutVertically(tween(180)) { it } + fadeOut(tween(180))) {
                     ReaderBottomBar(model)
                 }
-                if (!model.chromeVisible && !showingSearchBar) ReaderReadout(model, pageForeground)
+                if (!model.chromeVisible && !showingSearchBar) ReaderReadout(model, pageForeground, overButtons)
             }
         }
         }
@@ -568,7 +574,7 @@ private fun ScrubLabel(chapter: String?, percent: String, modifier: Modifier) {
  * bar's does. The chapter gives way first, so the counts always show.
  */
 @Composable
-private fun ReaderReadout(model: ReaderModel, foreground: Color) {
+private fun ReaderReadout(model: ReaderModel, foreground: Color, overButtons: Dp) {
     val percent = Format.percent(model.fraction)
     val pagesLeft = model.pagesLeftLabel(model.pagesLeftInBook)
     val place = model.placeLabel(percent, pagesLeft)
@@ -578,6 +584,7 @@ private fun ReaderReadout(model: ReaderModel, foreground: Color) {
         Modifier
             .fillMaxWidth()
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+            .padding(bottom = overButtons)
             .heightIn(min = 28.dp)
             .testTag("reader.progress")
             .clearAndSetSemantics {
@@ -689,8 +696,9 @@ private fun ReaderPullHint(pull: ReaderPull, foreground: Color) {
 
 /**
  * An image from the book on its own, over everything, to pinch or
- * double-tap into; a drag up or down while it fits closes it
- * (ImageDismiss), as does Back.
+ * double-tap into, then drag and flick around as UIScrollView does
+ * (ImageZoom); a drag up or down while it fits closes it (ImageDismiss), as
+ * does Back.
  */
 @Composable
 private fun ImageViewer(image: OpenImage, close: () -> Unit) {
@@ -706,10 +714,24 @@ private fun ImageViewer(image: OpenImage, close: () -> Unit) {
     var settling by remember(image) { mutableStateOf<Job?>(null) }
     // A double tap's zoom under way, which a pinch or another double tap stops.
     var zooming by remember(image) { mutableStateOf<Job?>(null) }
+    // Whether the fingers down now have pinched, so letting go doesn't fling the picture.
+    var pinched by remember(image) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val view = { ImageZoom.Size(size.width.toFloat(), size.height.toFloat()) }
     val fitted = { ImageZoom.fitted(view(), ImageZoom.Size(image.bitmap.width.toFloat(), image.bitmap.height.toFloat())) }
+    // Zoomed in and let go: on at the speed it was moving, slowing, and back
+    // to an edge it went past, along each side on its own, as UIScrollView does.
+    val glide = { velocity: Velocity ->
+        settling?.cancel()
+        val fit = fitted()
+        val limitX = ImageZoom.limit(size.width.toFloat(), fit.width, scale)
+        val limitY = ImageZoom.limit(size.height.toFloat(), fit.height, scale)
+        settling = scope.launch {
+            launch { glideSide(offset.x, velocity.x, limitX, size.width.toFloat()) { offset = Offset(it, offset.y) } }
+            launch { glideSide(offset.y, velocity.y, limitY, size.height.toFloat()) { offset = Offset(offset.x, it) } }
+        }
+    }
     // Scale and place together, eased in and out as UIScrollView's animated zoom is.
     val zoomTo = { target: ImageZoom.Zoom ->
         zooming?.cancel()
@@ -723,12 +745,18 @@ private fun ImageViewer(image: OpenImage, close: () -> Unit) {
             }
         }
     }
-    // Every finger lifted, at speed, in px a second, up or down.
-    val release = { speed: Float ->
+    // Every finger lifted, at velocity, in px a second.
+    val release = { velocity: Velocity ->
+        val speed = velocity.y
         val drag = with(density) { offset.y.toDp().value }
         val closing = closingDrag == true
         closingDrag = null
-        if (scale <= 1f && !leaving) {
+        val flung = !pinched
+        pinched = false
+        if (scale > 1f && !leaving) {
+            // A double tap's zoom moves it already.
+            if (zooming?.isActive != true) glide(if (flung) velocity else Velocity.Zero)
+        } else if (scale <= 1f && !leaving) {
             if (closing && ImageDismiss.closes(drag, with(density) { speed.toDp().value })) {
                 // Off the screen the way it was going, then gone.
                 leaving = true
@@ -800,15 +828,22 @@ private fun ImageViewer(image: OpenImage, close: () -> Unit) {
                             }
                         } else {
                             scale = next
-                            // Held within the picture's edges, so a zoomed picture never pans into the black around it.
                             val fit = fitted()
                             val limitX = ImageZoom.limit(size.width.toFloat(), fit.width, scale)
                             val limitY = ImageZoom.limit(size.height.toFloat(), fit.height, scale)
-                            offset = Offset((offset.x + pan.x).coerceIn(-limitX, limitX), (offset.y + pan.y).coerceIn(-limitY, limitY))
+                            offset = if (zoom != 1f) {
+                                // A pinch holds it within the picture's edges.
+                                pinched = true
+                                Offset((offset.x + pan.x).coerceIn(-limitX, limitX), (offset.y + pan.y).coerceIn(-limitY, limitY))
+                            } else {
+                                // A drag goes past them on a rubber band, showing the black around it.
+                                Offset(ImageZoom.pan(offset.x, pan.x, limitX, size.width.toFloat()), ImageZoom.pan(offset.y, pan.y, limitY, size.height.toFloat()))
+                            }
                         }
                     }
                 }
-                .pointerInput(image) { awaitEveryFingerLifted(release) }
+                // A touch stops a glide where it is, as UIScrollView's does.
+                .pointerInput(image) { awaitEveryFingerLifted({ if (scale > 1f) settling?.cancel() }, release) }
                 .graphicsLayer {
                     scaleX = scale
                     scaleY = scale
@@ -834,26 +869,82 @@ private fun CappedTextSize(content: @Composable () -> Unit) {
     CompositionLocalProvider(LocalDensity provides Density(density.density, minOf(density.fontScale, 1.35f)), content = content)
 }
 
-/** Runs onEnd each time every finger has lifted, with how fast the first was moving up or down, in px a second. */
-private suspend fun PointerInputScope.awaitEveryFingerLifted(onEnd: (Float) -> Unit) {
+/**
+ * Runs onDown as the first finger touches, and onEnd each time every finger
+ * has lifted, with how fast the last one was moving, in px a second.
+ */
+private suspend fun PointerInputScope.awaitEveryFingerLifted(onDown: () -> Unit, onEnd: (Velocity) -> Unit) {
     val tracker = VelocityTracker()
-    var first: PointerId? = null
+    val fastest = viewConfiguration.maximumFlingVelocity
+    var followed: PointerId? = null
     awaitPointerEventScope {
         while (true) {
             val event = awaitPointerEvent(PointerEventPass.Final)
-            if (first == null) {
-                first = event.changes.firstOrNull { it.changedToDownIgnoreConsumed() }?.id
+            if (followed == null) {
+                followed = event.changes.firstOrNull { it.changedToDownIgnoreConsumed() }?.id
+                if (followed != null) onDown()
                 tracker.resetTracking()
             }
-            event.changes.firstOrNull { it.id == first }?.let { tracker.addPosition(it.uptimeMillis, it.position) }
+            val change = event.changes.firstOrNull { it.id == followed }
+            change?.let { tracker.addPosition(it.uptimeMillis, it.position) }
             if (event.changes.all { !it.pressed }) {
-                first = null
-                onEnd(tracker.calculateVelocity().y)
+                followed = null
+                onEnd(tracker.calculateVelocity(Velocity(fastest, fastest)))
+                tracker.resetTracking()
+            } else if (change != null && !change.pressed) {
+                // Lifted with another finger still down, which moves it from here.
+                followed = event.changes.first { it.pressed }.id
                 tracker.resetTracking()
             }
         }
     }
 }
+
+/**
+ * Along one side of a zoomed picture let go at offset, moving at speed:
+ * gliding on, slowing as UIScrollView does, and carried a little past an
+ * edge it reaches, then back to it on a spring, as from a drag let go past
+ * it. Along a side the picture fits, it stays.
+ */
+private suspend fun glideSide(offset: Float, speed: Float, limit: Float, view: Float, set: (Float) -> Unit) {
+    if (limit <= 0f) return
+    var at = offset
+    var left = speed
+    if (at in -limit..limit) {
+        if (left == 0f) return
+        var reached = false
+        AnimationState(at, left).animateDecay(ZoomGlide) {
+            at = value
+            set(value)
+            if (value !in -limit..limit) {
+                reached = true
+                left = velocity
+                cancelAnimation()
+            }
+        }
+        if (!reached) return
+    }
+    val edge = at.coerceIn(-limit, limit)
+    animate(at, edge, ImageZoom.bounceSpeed(left, view), spring(dampingRatio = 1f, stiffness = ImageZoom.BOUNCE_STIFFNESS)) { value, _ -> set(value) }
+}
+
+/** ImageZoom's glide, UIScrollView's, for Compose's animations. */
+private val ZoomGlide = object : FloatDecayAnimationSpec {
+    override val absVelocityThreshold = ImageZoom.GLIDE_STOP
+
+    private fun seconds(nanos: Long) = nanos / 1_000_000_000f
+
+    override fun getValueFromNanos(playTimeNanos: Long, initialValue: Float, initialVelocity: Float) =
+        initialValue + ImageZoom.glide(initialVelocity, seconds(playTimeNanos))
+
+    override fun getVelocityFromNanos(playTimeNanos: Long, initialValue: Float, initialVelocity: Float) =
+        ImageZoom.glideSpeed(initialVelocity, seconds(playTimeNanos))
+
+    override fun getDurationNanos(initialValue: Float, initialVelocity: Float) = (ImageZoom.glideSeconds(initialVelocity) * 1_000_000_000.0).toLong()
+
+    override fun getTargetValue(initialValue: Float, initialVelocity: Float) =
+        initialValue + ImageZoom.glide(initialVelocity, ImageZoom.glideSeconds(initialVelocity))
+}.generateDecayAnimationSpec<Float>()
 
 // Footnotes
 

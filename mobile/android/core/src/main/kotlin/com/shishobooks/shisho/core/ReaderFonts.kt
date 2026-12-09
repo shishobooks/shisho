@@ -93,10 +93,60 @@ enum class BundledFont(val raw: String, val displayName: String, val fallback: S
         files.zip(listOf("normal", "italic")) { file, style -> Face("fonts/$raw/$file", format, weight, style) }
 }
 
-/** A font other than the book's, as the page declares it: the family to set, what stands in while it loads, and its faces at the reader's own addresses. */
-data class ReaderFontFace(val family: String, val fallback: String, val faces: List<Face>) {
+/**
+ * A font other than the book's, as the page declares it: the family to set,
+ * what stands in while it loads, its faces at the reader's own addresses,
+ * and other names it's declared under.
+ */
+data class ReaderFontFace(val family: String, val fallback: String, val faces: List<Face>, val aliases: List<String> = emptyList()) {
     data class Face(val src: String, val format: String, val weight: String, val style: String)
 }
+
+/**
+ * The serif Android's reader draws a book in where the iOS app and the web
+ * reader draw Times: for a book that names no font, a generic serif, and
+ * Times by name. Android has no Times, and WebView's own serif is Noto
+ * Serif, much wider, so a book drew in a different face and broke its lines
+ * elsewhere. Tinos matches Times New Roman's widths. It's bundled for Android
+ * only (app/fonts in the Android app), under the SIL Open Font License.
+ */
+object StandardFont {
+    const val FAMILY = "Tinos"
+
+    /** The names a book gives Times, which Tinos stands in for. */
+    val aliases = listOf("Times New Roman", "Times")
+
+    /** The faces among the app's assets, under fonts/. */
+    val faces: List<BundledFont.Face> =
+        listOf("Regular" to ("normal" to "normal"), "Italic" to ("normal" to "italic"), "Bold" to ("bold" to "normal"), "BoldItalic" to ("bold" to "italic"))
+            .map { (name, weightStyle) -> BundledFont.Face("fonts/tinos/Tinos-$name.woff2", "woff2", weightStyle.first, weightStyle.second) }
+
+    /** The font as the page declares it, base being where the page loads the app's files from. */
+    fun face(base: String): ReaderFontFace =
+        ReaderFontFace(FAMILY, "serif", faces.map { ReaderFontFace.Face("$base/${it.path}", it.format, it.weight, it.style) }, aliases)
+
+    /**
+     * The family a footnote's card is set in for css, the font-family list
+     * the page computed around the note's reference: the first name the card
+     * can draw. A book's own font isn't installed outside the page, so the
+     * next name stands in; a serif, Times, and a list with nothing the card
+     * can draw are Tinos, as on the page.
+     */
+    fun noteFamily(css: String): NoteFamily {
+        for (name in css.split(',')) {
+            when (name.trim().trim('"', '\'').lowercase()) {
+                "serif", FAMILY.lowercase(), in aliases.map(String::lowercase) -> return NoteFamily.Standard
+                "sans-serif", "system-ui" -> return NoteFamily.SansSerif
+                "monospace" -> return NoteFamily.Monospace
+                "cursive" -> return NoteFamily.Cursive
+            }
+        }
+        return NoteFamily.Standard
+    }
+}
+
+/** The families a footnote's card can be set in, as the app draws them: Tinos, or the system's own for the other generic families. */
+enum class NoteFamily { Standard, SansSerif, Monospace, Cursive }
 
 /** A font imported from the device's files, kept on this device. */
 @Serializable

@@ -1,6 +1,12 @@
+import { deflateRawSync } from "node:zlib";
+
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { localFile } from "../../mobile/ios/Shisho/Reader/ReaderWeb/bookfile.js";
+import {
+  deflatedBytes,
+  inflated,
+  localFile,
+} from "../../mobile/ios/Shisho/Reader/ReaderWeb/bookfile.js";
 
 // The Shisho app's reader reads the book a part at a time from the app,
 // with a Range header each, as the web reader reads one from the server.
@@ -97,5 +103,54 @@ describe("localFile", () => {
     await expect(
       localFile("/book", SIZE).read(300_000, 20_000),
     ).rejects.toThrow("10 of 20000 bytes");
+  });
+});
+
+// A photo is read and inflated in a worker (inflater.js) rather than by
+// zip.js on the page: the worker finds the entry's bytes from its local
+// header, whose name and extra field can differ in length from the
+// central directory's.
+describe("deflatedBytes", () => {
+  const photo = Uint8Array.from({ length: 50_000 }, (_, i) => (i * 7) & 0xff);
+  const deflated = new Uint8Array(deflateRawSync(photo));
+  const name = new TextEncoder().encode("OEBPS/images/photo.jpg");
+  const extra = new Uint8Array(9);
+  const OFFSET = 1234;
+  const zip = new Uint8Array(
+    OFFSET + 30 + name.length + extra.length + deflated.length + 100,
+  );
+  const header = new DataView(zip.buffer, OFFSET, 30);
+  header.setUint32(0, 0x04034b50, true);
+  header.setUint16(8, 8, true);
+  header.setUint32(18, deflated.length, true);
+  header.setUint32(22, photo.length, true);
+  header.setUint16(26, name.length, true);
+  header.setUint16(28, extra.length, true);
+  zip.set(name, OFFSET + 30);
+  zip.set(extra, OFFSET + 30 + name.length);
+  zip.set(deflated, OFFSET + 30 + name.length + extra.length);
+  const file = {
+    size: zip.length,
+    read: async (offset: number, length: number) =>
+      zip.slice(offset, offset + length),
+  };
+
+  it("reads an entry's data past its local header", async () => {
+    expect(await deflatedBytes(file, OFFSET, deflated.length)).toEqual(
+      deflated,
+    );
+  });
+
+  it("refuses an offset that isn't an entry's header", async () => {
+    await expect(deflatedBytes(file, OFFSET + 1, 10)).rejects.toThrow(
+      "no zip entry",
+    );
+  });
+
+  it("inflates them", async () => {
+    const blob = await inflated(
+      await deflatedBytes(file, OFFSET, deflated.length),
+    );
+    expect(new Uint8Array(await blob.arrayBuffer())).toEqual(photo);
   });
 });

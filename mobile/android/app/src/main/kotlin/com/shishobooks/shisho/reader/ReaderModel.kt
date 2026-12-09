@@ -242,6 +242,8 @@ class ReaderModel(
     init {
         indexStarts()
         reload()
+        // A footnote's card in a serif is set in Tinos, as the page is.
+        scope.launch { NoteFont.readStandard(context) }
     }
 
     /** The chapter the reader is in: the last one starting at or before the place. */

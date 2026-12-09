@@ -59,6 +59,7 @@ export const localFile = (url, size) => {
     return data;
   };
   return {
+    url,
     size,
     async read(offset, length) {
       if (length <= 0) return new Uint8Array(0);
@@ -71,3 +72,29 @@ export const localFile = (url, size) => {
     },
   };
 };
+
+// The fixed part of a zip entry's local file header.
+const LOCAL_HEADER = 30;
+const LOCAL_SIGNATURE = 0x04034b50;
+
+// A zip entry's data, read from file past the entry's local header at
+// offset, as zip.js finds it: the local header's own name and extra field
+// lengths say where the data starts, and can differ from the central
+// directory's.
+export const deflatedBytes = async (file, offset, length) => {
+  const head = await file.read(offset, LOCAL_HEADER);
+  const view = new DataView(head.buffer, head.byteOffset, head.byteLength);
+  if (head.length < LOCAL_HEADER || view.getUint32(0, true) !== LOCAL_SIGNATURE)
+    throw new Error(`no zip entry at ${offset}`);
+  const start =
+    offset + LOCAL_HEADER + view.getUint16(26, true) + view.getUint16(28, true);
+  return file.read(start, length);
+};
+
+// An entry's deflated data, inflated.
+export const inflated = (bytes) =>
+  new Response(
+    new Response(bytes).body.pipeThrough(
+      new DecompressionStream("deflate-raw"),
+    ),
+  ).blob();

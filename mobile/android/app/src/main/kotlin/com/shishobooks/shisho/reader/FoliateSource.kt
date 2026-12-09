@@ -13,6 +13,7 @@ import com.shishobooks.shisho.core.PagerZones
 import com.shishobooks.shisho.core.ReaderChapter
 import com.shishobooks.shisho.core.ReaderFonts
 import com.shishobooks.shisho.core.ReaderSettings
+import com.shishobooks.shisho.core.StandardFont
 import com.shishobooks.shisho.core.TurnDirection
 import java.nio.channels.FileChannel
 import kotlinx.coroutines.Job
@@ -167,8 +168,9 @@ class FoliateSource(
     /** The last jump sent: jumps land in turn, and the reader is still jumping until this one has. */
     private var jumpToken = 0
 
-    /** What the page's apply styles the book with: every setting, and the chosen font's faces. */
-    private fun pageScript(settings: ReaderSettings) = settings.script(ReaderFonts.face(settings.font, fonts.fonts.value, ReaderAssets.ORIGIN))
+    /** What the page's apply styles the book with: every setting, the chosen font's faces, and Tinos for Times and a serif. */
+    private fun pageScript(settings: ReaderSettings) =
+        settings.script(ReaderFonts.face(settings.font, fonts.fonts.value, ReaderAssets.ORIGIN), StandardFont.face(ReaderAssets.ORIGIN))
 
     /** Whether a jump hasn't landed yet. */
     val isJumping: Boolean get() = navigating

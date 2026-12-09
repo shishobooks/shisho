@@ -100,6 +100,8 @@ import com.shishobooks.shisho.ui.Lucide
 import com.shishobooks.shisho.ui.OutlineButton
 import com.shishobooks.shisho.ui.SettingToggle
 import com.shishobooks.shisho.ui.Sheet
+import com.shishobooks.shisho.ui.scrollsInPlace
+import com.shishobooks.shisho.ui.sheetBelow
 import com.shishobooks.shisho.ui.Theme
 import com.shishobooks.shisho.ui.Type
 import com.shishobooks.shisho.ui.medium
@@ -232,8 +234,9 @@ fun ReaderSettingsSheet(model: ReaderModel, close: () -> Unit) {
 private fun SettingsList(model: ReaderModel, openFonts: () -> Unit) {
     val settings = model.settings
     val change = model::changeSettings
+    val scroll = rememberScrollState()
     Column(
-        Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(top = 8.dp, bottom = 24.dp).widthIn(max = 560.dp),
+        Modifier.scrollsInPlace(scroll).verticalScroll(scroll).sheetBelow().padding(horizontal = 20.dp).padding(top = 8.dp, bottom = 24.dp).widthIn(max = 560.dp),
         Arrangement.spacedBy(22.dp),
     ) {
         FontRow(model, openFonts)
@@ -488,8 +491,9 @@ private fun ReaderFontList(model: ReaderModel) {
             }
         }
     }
+    val scroll = rememberScrollState()
     Column(
-        Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(top = 8.dp, bottom = 24.dp).widthIn(max = 560.dp),
+        Modifier.scrollsInPlace(scroll).verticalScroll(scroll).sheetBelow().padding(horizontal = 20.dp).padding(top = 8.dp, bottom = 24.dp).widthIn(max = 560.dp),
         Arrangement.spacedBy(20.dp),
     ) {
         FontRows(model, listOf(ReaderFont.Book to text(R.string.reader_books_font)), removable = false)

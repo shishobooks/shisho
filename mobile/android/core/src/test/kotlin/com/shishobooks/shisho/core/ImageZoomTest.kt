@@ -1,7 +1,10 @@
 package com.shishobooks.shisho.core
 
+import kotlin.math.E
+import kotlin.math.sqrt
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /**
  * A double tap on a picture from the book zooms it in, bringing the tapped
@@ -68,5 +71,72 @@ class ImageZoomTest {
         assertEquals(from, ImageZoom.between(from, to, 0f))
         assertEquals(to, ImageZoom.between(from, to, 1f))
         assertEquals(ImageZoom.Zoom(1.75f, 50f, -100f), ImageZoom.between(from, to, 0.5f))
+    }
+
+    @Test
+    fun withinItsEdgesAZoomedPictureMovesWithTheFinger() {
+        assertEquals(150f, ImageZoom.pan(100f, 50f, limit = 300f, view = 400f))
+        assertEquals(-250f, ImageZoom.pan(-200f, -50f, limit = 300f, view = 400f))
+    }
+
+    @Test
+    fun pastAnEdgeItMovesLessTheFurtherItGoes() {
+        // UIScrollView's rubber band: 100 past the edge of a 400 view shows (1 - 1 / (100 * 0.55 / 400 + 1)) * 400.
+        assertEquals(300f + 48.35f, ImageZoom.pan(300f, 100f, limit = 300f, view = 400f), 0.01f)
+        assertEquals(-300f - 48.35f, ImageZoom.pan(-300f, -100f, limit = 300f, view = 400f), 0.01f)
+        val first = ImageZoom.pan(300f, 40f, limit = 300f, view = 400f) - 300f
+        val second = ImageZoom.pan(300f + first, 40f, limit = 300f, view = 400f) - (300f + first)
+        assertTrue(first < 40f && second < first, "$first then $second")
+    }
+
+    @Test
+    fun aDragPastAnEdgeNeverPullsItAViewAway() {
+        var at = 300f
+        repeat(500) { at = ImageZoom.pan(at, 40f, limit = 300f, view = 400f) }
+        assertTrue(at < 300f + 400f, "$at")
+        // And just past the edge it moves about half as far as the finger.
+        assertEquals(ImageZoom.RUBBER_BAND, ImageZoom.pan(300f, 1f, limit = 300f, view = 400f) - 300f, 0.01f)
+    }
+
+    @Test
+    fun aDragThatCrossesAnEdgeMovesFreelyUpToIt() {
+        assertEquals(ImageZoom.pan(300f, 40f, limit = 300f, view = 400f), ImageZoom.pan(280f, 60f, limit = 300f, view = 400f), 0.01f)
+    }
+
+    @Test
+    fun draggingBackRetracesTheSameWay() {
+        val out = ImageZoom.pan(250f, 120f, limit = 300f, view = 400f)
+        assertEquals(250f, ImageZoom.pan(out, -120f, limit = 300f, view = 400f), 0.01f)
+    }
+
+    @Test
+    fun alongASideThatFitsThePictureDoesntMove() {
+        // As UIScrollView bounces only along a side its content overflows.
+        assertEquals(0f, ImageZoom.pan(0f, 50f, limit = 0f, view = 400f))
+        assertEquals(0f, ImageZoom.pan(0f, -50f, limit = 0f, view = 400f))
+    }
+
+    @Test
+    fun aFlickGlidesAsFarAsUIScrollViewsNormalDeceleration() {
+        // Speed falls to 0.998 of itself each millisecond, so it covers
+        // about half a second of the starting speed in all.
+        assertEquals(1000f * 0.998f, ImageZoom.glideSpeed(1000f, 0.001f), 0.01f)
+        assertEquals(499.5f, ImageZoom.glide(1000f, 100f), 0.5f)
+        assertEquals(-499.5f, ImageZoom.glide(-1000f, 100f), 0.5f)
+        assertEquals(0f, ImageZoom.glide(1000f, 0f))
+        // It stops once the speed is too low to see.
+        val seconds = ImageZoom.glideSeconds(1000f)
+        assertTrue(ImageZoom.glideSpeed(1000f, seconds) <= ImageZoom.GLIDE_STOP + 0.01f)
+        assertEquals(0f, ImageZoom.glideSeconds(ImageZoom.GLIDE_STOP / 2))
+    }
+
+    @Test
+    fun aGlideIntoAnEdgeCarriesOnlyALittlePastIt() {
+        // A critically damped spring started at speed s travels at most s / (sqrt(stiffness) * e) past the edge.
+        val past = { speed: Float -> ImageZoom.bounceSpeed(speed, 800f) / (sqrt(ImageZoom.BOUNCE_STIFFNESS) * E.toFloat()) }
+        assertEquals(800f * ImageZoom.MOST_PAST_EDGE, past(100_000f), 0.5f)
+        assertEquals(-800f * ImageZoom.MOST_PAST_EDGE, past(-100_000f), 0.5f)
+        // A slow one carries as far as its speed takes it.
+        assertEquals(200f, ImageZoom.bounceSpeed(200f, 800f))
     }
 }

@@ -15,11 +15,18 @@
 // (app/utils/readerEnd.ts). A change there changes these too.
 import "../foliate/view.js";
 
-import { localFile } from "./bookfile.js";
+import { deflatedBytes, localFile } from "./bookfile.js";
 import { cleanPackage } from "./package.js";
 import { stepPull } from "./pull.js";
+import { documentHrefs, readAhead, stylesheetHrefs } from "./readahead.js";
+import { preferStandardFont, standardFontCSS } from "./standardfont.js";
 import { bookCSS, bookLayout, recordBookAlignment } from "./styles.js";
-import { measureByText, textLength } from "./textlength.js";
+import {
+  measureByText,
+  shareBefore,
+  sharesBefore,
+  textLength,
+} from "./textlength.js";
 
 const post = (msg) =>
   (window.webkit?.messageHandlers?.bridge ?? window.shishoBridge)?.postMessage(
@@ -49,13 +56,21 @@ const css = (s) => `
       html { -webkit-text-size-adjust: 100% !important; }
       ${bookCSS(s)}`;
 
+// The family a section's generic serif goes to, from the settings'
+// standardFont (standardfont.js), which only the Android app sends.
+let standardFamily = null;
+
 // relayout, for the page showing: a neighbor waits for its fonts before it
 // says it's ready, and a late relayout would move it off its page.
 const applyStyles = (s, relayout = true) => {
   document.documentElement.style.background = s.bg;
+  standardFamily = s.standardFont?.family ?? null;
   const renderer = view.renderer;
   if (!renderer) return;
-  renderer.setStyles?.(css(s));
+  // The standard font goes in foliate's style before the book's own.
+  renderer.setStyles?.(
+    s.standardFont ? [standardFontCSS(s.standardFont), css(s)] : css(s),
+  );
   const layout = bookLayout(s);
   // Setting an attribute lays the book out again even when it's unchanged.
   const set = (name, value) => {
@@ -196,7 +211,10 @@ const linkRects = () => {
 
 // Where the page showing starts along the book, from 0 to 1. foliate's
 // fraction is where the page ends, which on a chapter's last page is where
-// the next chapter starts, so the chapter showing is found from this.
+// the next chapter starts, so the chapter showing is found from this. It's
+// measured by the text before the page, as the contents place the chapters
+// (contents, below): by its pages, a section of photos put a recipe's first
+// page under the recipe before, and its pages left in chapter at none.
 const pageStart = (index, page, pages) => {
   const fractions = view.getSectionFractions?.() ?? [];
   if (index == null || fractions[index] === undefined) return null;
@@ -205,7 +223,16 @@ const pageStart = (index, page, pages) => {
   let within = 0;
   try {
     const r = view.renderer;
-    if (r.scrolled) within = r.viewSize > 0 ? r.start / r.viewSize : 0;
+    const range = view.lastLocation?.range;
+    const doc = currentDoc();
+    if (
+      !view.isFixedLayout &&
+      range &&
+      doc?.body &&
+      range.startContainer.ownerDocument === doc
+    )
+      within = shareBefore(doc.body, range.startContainer, range.startOffset);
+    else if (r.scrolled) within = r.viewSize > 0 ? r.start / r.viewSize : 0;
     else if (pages > 2) within = (page - 1) / (pages - 2);
   } catch {
     within = 0;
@@ -878,6 +905,7 @@ view.addEventListener("load", ({ detail: { doc, index } }) => {
   // Before the justification setting applies and before layout, so it
   // reads the book's own alignment.
   recordBookAlignment(doc);
+  if (standardFamily) preferStandardFont(doc, standardFamily);
 });
 
 // MARK: - Neighbors
@@ -1016,30 +1044,6 @@ const fromNavigation = (href, base) => {
   } catch {
     return href;
   }
-};
-
-// The share of a section's text before each target, in one pass.
-const sharesBefore = (doc, targets) => {
-  const shares = new Map();
-  const body = doc.body;
-  const total = body?.textContent?.length ?? 0;
-  if (!body || total === 0) return shares;
-  const pending = [...targets].sort((a, b) =>
-    a === b ? 0 : a.compareDocumentPosition(b) & 4 ? -1 : 1,
-  );
-  const walker = doc.createTreeWalker(body, NodeFilter.SHOW_TEXT);
-  let before = 0;
-  for (let text = walker.nextNode(); text; text = walker.nextNode()) {
-    while (
-      pending.length &&
-      (pending[0].contains(text) ||
-        pending[0].compareDocumentPosition(text) & 4)
-    )
-      shares.set(pending.shift(), before / total);
-    before += text.textContent?.length ?? 0;
-  }
-  for (const target of pending) shares.set(target, before / total);
-  return shares;
 };
 
 // Where each chapter goes and starts along the book, as the web reader
@@ -1526,8 +1530,8 @@ const rangeBlob = (file, start, end) => {
 };
 
 // An EPUB through zip.js, reading each entry as foliate asks for it, as
-// openRangeEPUB in app/libraries/rangeEpub.ts does. Reads are local, so it
-// needs none of the web's fetching ahead.
+// openRangeEPUB in app/libraries/rangeEpub.ts does, and reading a
+// chapter's photos and fonts ahead as it does (readahead.js).
 const openEPUB = async (file, known) => {
   const [
     { EPUB },
@@ -1554,16 +1558,96 @@ const openEPUB = async (file, known) => {
   const map = new Map(entries.map((entry) => [entry.filename, entry]));
   // The package as Shisho's generated copy would have it, near enough:
   // see package.js.
-  const loadText = async (name) => {
+  const readText = async (name) => {
     const text = (await map.get(name)?.getData(new TextWriter())) ?? null;
     return text && name.toLowerCase().endsWith(".opf")
       ? cleanPackage(text)
       : text;
   };
-  const loadBlob = (name, type) =>
-    map.get(name)?.getData(new BlobWriter(type)) ?? null;
+  // A photo's data is read here and inflated by workers. On Android every
+  // page's script shares one thread, and inflating a chapter's photos there
+  // held a jump up for most of a second; zip.js's own workers would need
+  // scripts foliate doesn't vendor. The workers don't read the book
+  // themselves, as a worker's request to the app's scheme on iOS sometimes
+  // waited a second for its answer.
+  inflaters = startInflaters();
+  const readBlob = async (name, type) => {
+    const entry = map.get(name);
+    if (!entry) return null;
+    const offPage =
+      inflaters?.running &&
+      entry.compressionMethod === DEFLATED &&
+      !entry.encrypted &&
+      entry.compressedSize >= OFF_PAGE;
+    // A worker that fails leaves the entry to zip.js, which reports a
+    // broken entry as it always has.
+    return (
+      (offPage
+        ? await deflatedBytes(file, entry.offset, entry.compressedSize)
+            .then((bytes) => inflaters.inflate(bytes))
+            .then((data) => (type ? data.slice(0, data.size, type) : data))
+            .catch(() => null)
+        : null) ?? (await entry.getData(new BlobWriter(type)))
+    );
+  };
+  const ahead = readAhead(readBlob, AHEAD);
+  // What foliate reads whole rather than rewriting (photos, fonts), and
+  // the stylesheets it rewrites, loading what they name; known once the
+  // manifest is.
+  let leaves = new Set();
+  let stylesheets = new Set();
+  const prefetch = (hrefs) =>
+    ahead.start(hrefs.filter((href) => leaves.has(href) && map.has(href)));
+  // A chapter's text read for its load, which foliate's loader reads next.
+  const loading = new Map();
+  const loadText = (name) => {
+    const early = loading.get(name);
+    loading.delete(name);
+    const text = early ?? readText(name);
+    if (!stylesheets.has(name)) return text;
+    return text.then((css) => {
+      if (css)
+        ahead.add(
+          stylesheetHrefs(css, name).filter(
+            (href) => leaves.has(href) && map.has(href),
+          ),
+        );
+      return css;
+    });
+  };
   const getSize = (name) => map.get(name)?.uncompressedSize ?? 0;
-  const book = await new EPUB({ loadText, loadBlob, getSize }).init();
+  const book = await new EPUB({
+    loadText,
+    loadBlob: (name) => ahead.take(name),
+    getSize,
+  }).init();
+  const manifest = book.resources?.manifest ?? [];
+  leaves = new Set(
+    manifest
+      .filter(({ mediaType }) => !REWRITTEN.test(mediaType))
+      .map(({ href }) => href),
+  );
+  stylesheets = new Set(
+    manifest
+      .filter(({ mediaType }) => mediaType === "text/css")
+      .map(({ href }) => href),
+  );
+  // foliate also reads a chapter's text to search or count it, which loads
+  // nothing it names, so a chapter's resources are read ahead only as it
+  // loads to show.
+  for (const section of book.sections) {
+    const load = section?.load;
+    if (!load) continue;
+    section.load = () => {
+      const text = readText(section.id);
+      loading.set(section.id, text);
+      text.then(
+        (doc) => doc && prefetch(documentHrefs(doc, section.id)),
+        () => {},
+      );
+      return load();
+    };
+  }
   // How far through the book a place is goes by each section's text, as the
   // server and the web reader measure it, rather than by its size here
   // (textlength.js). The page that opens the book first counts it; the app
@@ -1574,9 +1658,76 @@ const openEPUB = async (file, known) => {
     known ??
     (book.rendition?.layout === "pre-paginated"
       ? null
-      : await countText(book.sections, loadText));
+      : await countText(book.sections, readText));
   measureByText(book, textLengths);
   return book;
+};
+
+// What foliate rewrites, loading what it names, rather than reading whole
+// (shouldReplace in epub.js's Loader).
+const REWRITTEN =
+  /^(application\/xhtml\+xml|text\/html|text\/css|image\/svg\+xml)$|\/(x-)?(javascript|ecmascript)/;
+// How many of a chapter's resources are read ahead at once: enough to keep
+// the workers busy, few enough that the first photo foliate waits for
+// isn't slowed by the rest.
+const AHEAD = 4;
+// zip's method for deflated data, and the smallest entry worth a worker's
+// round trip.
+const DEFLATED = 8;
+const OFF_PAGE = 64 * 1024;
+
+// Workers inflating entries for the open book (inflater.js),
+// handed out in turn. null where the page can't start a worker; one that
+// fails to start stops them all, and the page reads every entry itself.
+let inflaters = null;
+const stopInflaters = () => inflaters?.stop();
+const startInflaters = (count = 2) => {
+  let workers;
+  try {
+    workers = Array.from(
+      { length: count },
+      () =>
+        new Worker(new URL("./inflater.js", import.meta.url), {
+          type: "module",
+        }),
+    );
+  } catch {
+    return null;
+  }
+  const pending = new Map();
+  let id = 0;
+  const pool = {
+    running: true,
+    stop() {
+      pool.running = false;
+      for (const worker of workers) worker.terminate();
+      for (const { reject } of pending.values())
+        reject(new Error("the book's workers stopped"));
+      pending.clear();
+    },
+    // The bytes go to the worker rather than being copied.
+    inflate: (bytes) =>
+      new Promise((resolve, reject) => {
+        if (!pool.running) {
+          reject(new Error("the book's workers stopped"));
+          return;
+        }
+        const n = ++id;
+        pending.set(n, { resolve, reject });
+        workers[n % count].postMessage({ id: n, bytes }, [bytes.buffer]);
+      }),
+  };
+  for (const worker of workers) {
+    worker.onmessage = ({ data }) => {
+      const job = pending.get(data.id);
+      if (!job) return;
+      pending.delete(data.id);
+      if (data.error) job.reject(new Error(data.error));
+      else job.resolve(data.blob);
+    };
+    worker.onerror = () => pool.stop();
+  }
+  return pool;
 };
 
 // Each section's text, counted by the page that opened the book.
@@ -1622,7 +1773,11 @@ const open = async ({
   language,
   lengths,
 }) => {
+  standardFamily = s.standardFont?.family ?? null;
   const file = localFile(url, size);
+  // A book opened before, in this page, lets its workers go.
+  stopInflaters();
+  inflaters = null;
   const book =
     format === "mobi" ? await openMOBI(file) : await openEPUB(file, lengths);
   // Shisho's normalized language, for the page's lang and direction: a

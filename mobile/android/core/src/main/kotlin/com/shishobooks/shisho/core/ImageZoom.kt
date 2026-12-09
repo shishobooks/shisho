@@ -1,14 +1,23 @@
 package com.shishobooks.shisho.core
 
+import kotlin.math.E
+import kotlin.math.abs
+import kotlin.math.exp
+import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sign
+import kotlin.math.sqrt
 
 /**
  * Zooming a picture from the book, shown on its own, as the iOS app's
  * ZoomView does: fitted to the view at first, a double tap zooms in 2.5
  * times with the point tapped brought to the middle, as far as the
- * picture's edges allow, and another zooms back out. Sizes and offsets are
- * in pixels; an offset moves the zoomed picture from the middle of the view.
+ * picture's edges allow, and another zooms back out. Zoomed in, it moves as
+ * UIScrollView does: past its edges on a rubber band, gliding on after a
+ * flick, and springing back to an edge it went past. Sizes and offsets are
+ * in pixels, speeds in pixels a second; an offset moves the zoomed picture
+ * from the middle of the view.
  */
 object ImageZoom {
     /** How far a pinch zooms in, past the fitted size. */
@@ -49,6 +58,71 @@ object ImageZoom {
             ((view.width / 2 - x) * scale).coerceIn(-limitX, limitX),
             ((view.height / 2 - y) * scale).coerceIn(-limitY, limitY),
         )
+    }
+
+    /** How far a drag just past an edge moves the picture, of the finger's move: UIScrollView's rubber band. */
+    const val RUBBER_BAND = 0.55f
+
+    /** How much of its speed a glide keeps each millisecond: UIScrollView's normal deceleration. */
+    const val DECELERATION = 0.998f
+
+    /** The speed below which a glide has stopped, too slow to see. */
+    const val GLIDE_STOP = 10f
+
+    /**
+     * How stiff the spring is that brings the picture back to an edge it
+     * went past, critically damped: back in about half a second, as
+     * UIScrollView's bounce is.
+     */
+    const val BOUNCE_STIFFNESS = 180f
+
+    /** The furthest a glide carries the picture past an edge, of the view. */
+    const val MOST_PAST_EDGE = 0.12f
+
+    /** How fast a glide's speed falls, per second. */
+    private val decay = -ln(DECELERATION) * 1000f
+
+    /**
+     * Where a drag of delta along one side takes the picture from offset:
+     * with the finger within its edges, and past them less the further it
+     * goes, never a whole view, as if held by a rubber band. Along a side
+     * the picture fits, it stays in the middle, as UIScrollView bounces
+     * only along a side its content overflows.
+     */
+    fun pan(offset: Float, delta: Float, limit: Float, view: Float): Float {
+        if (limit <= 0f || view <= 0f) return 0f
+        return banded(unbanded(offset, limit, view) + delta, limit, view)
+    }
+
+    /** Where the picture shows for where the finger would have taken it with no rubber band: UIScrollView's curve. */
+    private fun banded(free: Float, limit: Float, view: Float): Float {
+        val past = abs(free) - limit
+        if (past <= 0f) return free
+        return sign(free) * (limit + (1f - 1f / (past * RUBBER_BAND / view + 1f)) * view)
+    }
+
+    /** banded's inverse, for where the finger would have taken a picture shown at offset. */
+    private fun unbanded(offset: Float, limit: Float, view: Float): Float {
+        val past = abs(offset) - limit
+        if (past <= 0f) return offset
+        // Short of a whole view past, which no drag reaches.
+        val fraction = min(past / view, 0.999f)
+        return sign(offset) * (limit + fraction * view / (RUBBER_BAND * (1f - fraction)))
+    }
+
+    /** How far a flick at speed has glided after seconds, slowing as UIScrollView's does. */
+    fun glide(speed: Float, seconds: Float): Float = speed / decay * (1f - exp(-decay * seconds))
+
+    /** How fast a flick at speed is still going after seconds. */
+    fun glideSpeed(speed: Float, seconds: Float): Float = speed * exp(-decay * seconds)
+
+    /** How long a flick at speed glides before it's too slow to see. */
+    fun glideSeconds(speed: Float): Float = if (abs(speed) <= GLIDE_STOP) 0f else ln(abs(speed) / GLIDE_STOP) / decay
+
+    /** The speed a glide that reaches an edge at speed carries on past it with, before springing back: never far. */
+    fun bounceSpeed(speed: Float, view: Float): Float {
+        val most = view * MOST_PAST_EDGE * sqrt(BOUNCE_STIFFNESS) * E.toFloat()
+        return speed.coerceIn(-most, most)
     }
 
     /** The zoom fraction of the way from one to another, scale and place together. */

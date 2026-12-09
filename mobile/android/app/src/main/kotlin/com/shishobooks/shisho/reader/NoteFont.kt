@@ -6,7 +6,9 @@ import androidx.compose.ui.text.font.FontFamily
 import com.shishobooks.shisho.core.DecodedFonts
 import com.shishobooks.shisho.core.ImportedFont
 import com.shishobooks.shisho.core.ImportedFontStore
+import com.shishobooks.shisho.core.NoteFamily
 import com.shishobooks.shisho.core.ReaderFont
+import com.shishobooks.shisho.core.StandardFont
 import java.io.File
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
@@ -16,31 +18,40 @@ import kotlinx.coroutines.withContext
  * The font a footnote's card is set in: the one the book sets around the
  * note reference, as the page draws it, as the web reader's popover takes
  * the book's font. A font the book carries itself isn't installed outside
- * the page, so the next family in the list stands in, and a generic one is
- * the font WebView draws for it. A font chosen in the reader's settings is
- * read from its own file instead, a WOFF2 one decoded first, as Android
- * can't read WOFF2.
+ * the page, so the next family in the list stands in: Tinos for a serif and
+ * Times, as the page draws them (StandardFont), and the system's own for the
+ * other generic families. A font chosen in the reader's settings is read
+ * from its own file instead. WOFF2 fonts, Tinos among them, are decoded
+ * first, as Android can't read WOFF2: shipping Tinos as TrueType too would
+ * add its four faces again at nearly three times the size.
  */
 object NoteFont {
     /**
      * The family for css, a computed font-family list as getComputedStyle
-     * gives it. The page's standard font, for a page that names nothing
-     * Android has, is the serif (ReaderPage sets it).
+     * gives it: Tinos for a serif once it's read ([readStandard]), the
+     * system's serif before.
      */
-    fun resolve(css: String): FontFamily {
-        for (name in css.split(',')) {
-            val family = name.trim().trim('"', '\'').lowercase()
-            generic(family)?.let { return it }
-        }
-        return FontFamily.Serif
+    fun resolve(css: String): FontFamily = when (StandardFont.noteFamily(css)) {
+        NoteFamily.Standard -> standard ?: FontFamily.Serif
+        NoteFamily.SansSerif -> FontFamily.SansSerif
+        NoteFamily.Monospace -> FontFamily.Monospace
+        NoteFamily.Cursive -> FontFamily.Cursive
     }
 
-    private fun generic(family: String): FontFamily? = when (family) {
-        "serif" -> FontFamily.Serif
-        "sans-serif", "system-ui" -> FontFamily.SansSerif
-        "monospace" -> FontFamily.Monospace
-        "cursive" -> FontFamily.Cursive
-        else -> null
+    /** Tinos's regular face, once read; the card's text is plain. Only touched on the main thread. */
+    private var standard: FontFamily? = null
+
+    /** Reads Tinos for the cards, as the reader opens, so a note's card has it at once. */
+    suspend fun readStandard(context: Context) {
+        if (standard != null) return
+        val face = StandardFont.faces.first { it.weight == "normal" && it.style == "normal" }
+        standard = withContext(Dispatchers.IO) {
+            try {
+                decodedAsset(context, face.path)?.let(Typeface::createFromFile)?.let(::FontFamily)
+            } catch (_: RuntimeException) {
+                null
+            }
+        }
     }
 
     /** Typefaces read once: imported ids are never reused, so one stays right. Only touched on the main thread. */
@@ -71,11 +82,7 @@ object NoteFont {
                 ReaderFont.Book -> null
                 is ReaderFont.Bundled -> font.font.faces.firstOrNull { it.style == "normal" }?.let { face ->
                     if (face.format != "woff2") return@let Typeface.createFromAsset(context.assets, face.path)
-                    // Decoded again when the app is installed again, which is when its fonts can change.
-                    val installed = File(context.applicationInfo.sourceDir).lastModified()
-                    decoded(context).file(face.path.substringAfterLast('/').substringBeforeLast('.'), installed.toString()) {
-                        context.assets.open(face.path)
-                    }?.let(Typeface::createFromFile)
+                    decodedAsset(context, face.path)?.let(Typeface::createFromFile)
                 }
                 is ReaderFont.Imported -> store.fonts.value.firstOrNull { it.id == font.id }?.let { imported ->
                     val file = store.file(imported.id) ?: return@let null
@@ -87,6 +94,12 @@ object NoteFont {
             null
         }
         return typeface?.let(::FontFamily)
+    }
+
+    /** A WOFF2 font among the app's assets, decoded; again when the app is installed again, which is when its fonts can change. */
+    private fun decodedAsset(context: Context, path: String): File? {
+        val installed = File(context.applicationInfo.sourceDir).lastModified()
+        return decoded(context).file(path.substringAfterLast('/').substringBeforeLast('.'), installed.toString()) { context.assets.open(path) }
     }
 
     /** WOFF2 fonts decoded for Android, kept in the app's cache. */
