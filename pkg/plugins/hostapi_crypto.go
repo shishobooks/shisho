@@ -362,9 +362,9 @@ func pc1(key, data []byte, decrypt bool) []byte {
 	var sum1, sum2 uint16
 	for i, c := range data {
 		var t, x uint16
-		for j := range w {
+		for j := uint16(0); j < uint16(len(w)); j++ {
 			t ^= w[j]
-			sum2 = (sum2+uint16(j))*20021 + sum1
+			sum2 = (sum2+j)*20021 + sum1
 			sum1 = t * 346
 			sum2 += sum1
 			t = t*20021 + 1
