@@ -154,7 +154,8 @@ const (
 
 // PluginConversion remembers one input converter's attempt on one source
 // file, so a scan can skip the source until something that could change the
-// result changes. Errors are never recorded.
+// result changes. Errors are never recorded, though one ends a run of
+// timeouts.
 type PluginConversion struct {
 	bun.BaseModel `bun:"table:plugin_conversions,alias:pcv" tstype:"-"`
 

@@ -430,6 +430,7 @@ func (p *conversionPass) run(ctx context.Context, c *inputConverter, path string
 	}
 	if err != nil {
 		p.log.warn("converter failed", logger.Data{"plugin": pluginID, "path": path, "error": err.Error()})
+		p.endTimeouts(ctx, c, path)
 		return "", false
 	}
 
@@ -539,6 +540,18 @@ func (p *conversionPass) saveTimedOut(ctx context.Context, c *inputConverter, re
 	}
 	p.log.warn("converter timed out", data)
 	p.saveDeclined(ctx, record)
+}
+
+// endTimeouts ends a run of timeouts on path after an attempt that failed
+// some other way. The failure itself isn't recorded.
+func (p *conversionPass) endTimeouts(ctx context.Context, c *inputConverter, path string) {
+	previous := p.records.get(c.key, path)
+	if previous == nil || previous.Outcome != models.PluginConversionTimedOut || previous.Timeouts == 0 {
+		return
+	}
+	record := *previous
+	record.Timeouts = 0
+	p.save(ctx, &record)
 }
 
 // save stores record and adds it to the pass's index. A record that can't
