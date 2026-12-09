@@ -39,9 +39,10 @@ const (
 // optional. Paused means something only while the outcome is underway.
 //
 // A Read-through outlives its Book (ADR 0015): deleting the Book clears
-// BookID and leaves BookTitle and BookAuthors, copied as the Book was then.
-// A detached Read-through belongs to no Book, so nothing that reads a Book's
-// Read-throughs sees it.
+// BookID and leaves BookTitle, BookAuthors, and BookIdentifiers, copied as
+// the Book was then. A Read-through with no Book is an Unlinked
+// Read-through (ADR 0034), which nothing that reads a Book's Read-throughs
+// sees until the user links it to one.
 type ReadThrough struct {
 	bun.BaseModel `bun:"table:read_throughs,alias:rt" tstype:"-"`
 
@@ -50,14 +51,20 @@ type ReadThrough struct {
 	UpdatedAt time.Time `json:"updated_at"`
 	UserID    int       `bun:",nullzero" json:"-"`
 	BookID    *int      `json:"book_id" tstype:"number | null,required"`
-	// BookTitle and BookAuthors are the deleted Book's title and author
-	// names, null while the Book exists.
-	BookTitle   *string  `json:"book_title" tstype:"string | null,required"`
-	BookAuthors []string `bun:",type:json,nullzero" json:"book_authors" tstype:"string[] | null,required"`
-	BeginDay    *string  `json:"begin_day"`
-	EndDay      *string  `json:"end_day"`
-	Outcome     string   `bun:",nullzero" json:"outcome" tstype:"ReadThroughOutcome"`
-	Paused      bool     `bun:",notnull" json:"paused"`
+	// BookTitle, BookAuthors, and BookIdentifiers are the title, author
+	// names, and File identifiers of the Book it was unlinked from, or that it
+	// came with, null while it has a Book.
+	BookTitle       *string                 `json:"book_title" tstype:"string | null,required"`
+	BookAuthors     []string                `bun:",type:json,nullzero" json:"book_authors" tstype:"string[] | null,required"`
+	BookIdentifiers []ReadThroughIdentifier `bun:",type:json,nullzero" json:"book_identifiers" tstype:"ReadThroughIdentifier[] | null,required"`
+	// Rating is an Unlinked Read-through's Rating, in quarter stars from 1 to
+	// 20, which linking it gives the Book when the Book has none. Null while
+	// it has a Book.
+	Rating   *int    `json:"rating_units" tstype:"number | null,required"`
+	BeginDay *string `json:"begin_day"`
+	EndDay   *string `json:"end_day"`
+	Outcome  string  `bun:",nullzero" json:"outcome" tstype:"ReadThroughOutcome"`
+	Paused   bool    `bun:",notnull" json:"paused"`
 	// LeftToReadPosition is the To Read position the Book left when this
 	// Read-through started, which deleting it while underway restores.
 	LeftToReadPosition *int `json:"-"`
@@ -72,6 +79,13 @@ type ReadThrough struct {
 	// changes by.
 	BeganAt        *time.Time `json:"-"`
 	StateChangedAt *time.Time `json:"-"`
+}
+
+// ReadThroughIdentifier is one identifier an Unlinked Read-through keeps,
+// such as an ISBN of a File of the Book it was unlinked from.
+type ReadThroughIdentifier struct {
+	Type  string `json:"type" tstype:"IdentifierType"`
+	Value string `json:"value"`
 }
 
 // Began is when rt began, by when it happened.

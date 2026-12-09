@@ -15,8 +15,11 @@ import {
   PageFlowScrolled,
   type BookReadingResponse,
   type BulkReadingResponse,
+  type ChangeReadThroughBookPayload,
   type FilePositionResponse,
   type FileTextLengthsResponse,
+  type LinkReadThroughPreviewQuery,
+  type LinkReadThroughPreviewResponse,
   type ListReadingHistoryQuery,
   type ListReadingHistoryResponse,
   type ListReadingStatsFinishedQuery,
@@ -135,8 +138,8 @@ const onReadingChanged = (
   invalidateGettingStarted(queryClient);
 };
 
-// A change to a Read-through carries its Book's reading record, unless the
-// Book was deleted or is in a library the user can't reach.
+// A change to a Read-through carries its Book's reading record, unless it's
+// unlinked or its Book is in a library the user can't reach.
 const onReadThroughChanged = (
   queryClient: QueryClient,
   data: ReadThroughChangeResponse,
@@ -285,6 +288,70 @@ export const useReadingHistory = (
     queryKey: [QueryKey.ReadingHistory, query],
     queryFn: ({ signal }) =>
       API.request("GET", "/reading/history", null, query, signal),
+  });
+};
+
+// todayFor is the user's today, in the time zone from the settings the app
+// loads at start.
+const todayFor = (queryClient: QueryClient) =>
+  todayDay(
+    queryClient.getQueryData<UserSettingsResponse>([
+      SettingsQueryKey.UserSettings,
+    ])?.time_zone,
+  );
+
+// What linking a Read-through to a Book would do: whether it combines with
+// one of the Book's, and the choices the link needs. It reads the Book's
+// Read-throughs and Reference mark, which every reading change refetches
+// with Reading History.
+export const useLinkReadThroughPreview = (
+  readThroughId: number,
+  query: Omit<LinkReadThroughPreviewQuery, "today"> | null,
+) => {
+  const queryClient = useQueryClient();
+  return useQuery<LinkReadThroughPreviewResponse, ShishoAPIError>({
+    enabled: useRequires("books:read", query !== null),
+    queryKey: [QueryKey.ReadingHistory, "book-preview", readThroughId, query],
+    queryFn: ({ signal }) =>
+      API.request(
+        "GET",
+        `/reading/read-throughs/${readThroughId}/book-preview`,
+        null,
+        { ...query, today: todayFor(queryClient) },
+        signal,
+      ),
+  });
+};
+
+interface ChangeReadThroughBookVariables {
+  id: number;
+  payload: Omit<ChangeReadThroughBookPayload, "today">;
+}
+
+// Links a Read-through to a Book, moves it to another, or unlinks it. The
+// Book it lands on answers with its record; the Book it left changes status
+// too, so every other Book's record and the listings refetch.
+export const useChangeReadThroughBook = () => {
+  const queryClient = useQueryClient();
+  return useMutation<
+    ReadThroughChangeResponse,
+    ShishoAPIError,
+    ChangeReadThroughBookVariables
+  >({
+    mutationFn: ({ id, payload }) =>
+      API.request(
+        "POST",
+        `/reading/read-throughs/${id}/book`,
+        { ...payload, today: todayFor(queryClient) },
+        null,
+      ),
+    onSuccess: (data) => {
+      onReadThroughChanged(queryClient, data);
+      if (!data.reading) {
+        queryClient.invalidateQueries({ queryKey: [QueryKey.BookReading] });
+        queryClient.invalidateQueries({ queryKey: [BooksQueryKey.ListBooks] });
+      }
+    },
   });
 };
 

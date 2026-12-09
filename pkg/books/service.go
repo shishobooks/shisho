@@ -1910,13 +1910,14 @@ func (svc *Service) DeleteBook(ctx context.Context, bookID int) error {
 
 // DeleteBooksByIDs deletes multiple books and all their associated records.
 // All child records cascade via FK, except users' Read-throughs, which
-// outlive their Book with a copy of its title and authors (ADR 0015).
+// outlive their Book as Unlinked Read-throughs, with a copy of its title,
+// authors, and identifiers (ADRs 0015 and 0034).
 func (svc *Service) DeleteBooksByIDs(ctx context.Context, bookIDs []int) error {
 	if len(bookIDs) == 0 {
 		return nil
 	}
 	return errors.WithStack(svc.db.RunInTx(ctx, &sql.TxOptions{}, func(ctx context.Context, tx bun.Tx) error {
-		if err := reading.DetachBooks(ctx, tx, bookIDs); err != nil {
+		if err := reading.UnlinkBooks(ctx, tx, bookIDs); err != nil {
 			return err
 		}
 		_, err := tx.NewDelete().
@@ -2126,20 +2127,22 @@ func (svc *Service) DeleteFileAndCleanup(ctx context.Context, fileID int, librar
 		return nil, err
 	}
 
-	// Delete file from database
-	if err := svc.DeleteFile(ctx, fileID); err != nil {
-		return nil, err
+	// The File's record is deleted only when its Book stays. When the Book
+	// goes too, deleting it takes its Files, so users' Read-throughs of it
+	// keep the File's identifiers (ADR 0034).
+	deleteRecord := func() error {
+		if err := svc.DeleteFile(ctx, fileID); err != nil {
+			return err
+		}
+		// A book keyed by the deleted file takes a remaining file as its key.
+		return rekeyBooksAwayFromFiles(ctx, svc.db, []*models.File{&file})
 	}
 
-	// A book keyed by the deleted file takes a remaining file as its key.
-	if err := rekeyBooksAwayFromFiles(ctx, svc.db, []*models.File{&file}); err != nil {
-		return nil, err
-	}
-
-	// Check if book has any remaining main files
+	// Check if book has any other main files
 	mainCount, err := svc.db.NewSelect().
 		Model((*models.File)(nil)).
 		Where("book_id = ?", file.BookID).
+		Where("id != ?", fileID).
 		Where("file_role = ?", models.FileRoleMain).
 		Count(ctx)
 	if err != nil {
@@ -2148,6 +2151,9 @@ func (svc *Service) DeleteFileAndCleanup(ctx context.Context, fileID int, librar
 
 	if mainCount > 0 {
 		// Other main files exist, nothing more to do
+		if err := deleteRecord(); err != nil {
+			return nil, err
+		}
 		return result, nil
 	}
 
@@ -2174,6 +2180,9 @@ func (svc *Service) DeleteFileAndCleanup(ctx context.Context, fileID int, librar
 		}
 
 		if toPromote != nil {
+			if err := deleteRecord(); err != nil {
+				return nil, err
+			}
 			// Promote this supplement to main. Clearing its stored mtime
 			// makes the scan that follows read it in full.
 			_, err = svc.db.NewUpdate().
@@ -2189,18 +2198,16 @@ func (svc *Service) DeleteFileAndCleanup(ctx context.Context, fileID int, librar
 			return result, nil
 		}
 
-		// No promotable supplements - delete all remaining files
+		// No promotable supplements - delete all remaining files from disk;
+		// deleting the book deletes their records.
 		for i := range supplements {
 			if err := deleteFileFromDisk(&supplements[i]); err != nil {
-				return nil, err
-			}
-			if err := svc.DeleteFile(ctx, supplements[i].ID); err != nil {
 				return nil, err
 			}
 		}
 	}
 
-	// Delete the book
+	// Delete the book, and with it its files' records
 	if err := svc.DeleteBook(ctx, file.BookID); err != nil {
 		return nil, err
 	}

@@ -107,7 +107,7 @@ A copy of a **File** kept on a **Shisho app** installation so it can be read or 
 _Avoid_: offline copy
 
 **Unrecognized book**:
-A copy on a KOReader **Device** that no server the **KOReader plugin** signs into recognizes, such as one downloaded before Shisho recorded the hashes of what it delivers. Each server holds its reading history against the copy and lists it on the Device's page until the user links it to a **File**, which applies what was held. Dismissing it sets it aside, still held, to restore or link later; deleting a dismissed copy's reading history drops what was held and what comes later (ADR 0017).
+A copy on a KOReader **Device** that no server the **KOReader plugin** signs into recognizes, such as one downloaded before Shisho recorded the hashes of what it delivers. Each server holds its reading history against the copy and lists it on the Device's page until the user links it to a **File**, which applies what was held. Dismissing it sets it aside, still held, to restore or link later, and its **Read-throughs** appear as **Unlinked Read-throughs**, which stay even if another server later links the copy; deleting a dismissed copy's reading history drops what was held and what comes later (ADR 0017).
 _Avoid_: unknown book, orphan, unmatched copy
 
 **Delivery Rules**:
@@ -196,8 +196,12 @@ A **Reading Status** a user chooses for a **Book** they dip into rather than rea
 _Avoid_: dip-in, lookup book, reference as a Book's metadata (it's each user's choice, not a property of the Book)
 
 **Read-through**:
-One pass a user makes through a **Book**, with the day it began if known and, once it ends, the day it ended and whether it was finished or abandoned. Rereading starts a new one; earlier ones stay as history. A Read-through still underway may be paused. It outlives its Book: when the Book is deleted, the Read-through keeps the title and authors it had and still counts in **Reading Stats**, until the user deletes it.
+One pass a user makes through a **Book**, with the day it began if known and, once it ends, the day it ended and whether it was finished or abandoned. Rereading starts a new one; earlier ones stay as history. A Read-through still underway may be paused. It outlives its Book: when the Book is deleted, the Read-through becomes **unlinked**.
 _Avoid_: read (as a noun), session, reading (alone)
+
+**Unlinked Read-through**:
+A **Read-through** that belongs to no **Book**, either because its Book was deleted or because the Book was never in Shisho, such as one recorded in another service before the user came to Shisho. It keeps a title, authors, and any identifiers it came with, still counts in **Reading Stats**, and stays until the user links it to a Book or deletes it. Shisho suggests Books to link it to but never links one on its own. Linking it to a Book that already has a Read-through for the same pass combines the two.
+_Avoid_: detached, removed, orphaned
 
 **To Read**:
 One user's ordered queue of **Books** they intend to read. A book joins at the end, and the user can reorder it so the next books sit at the top. Being on it is not a **Read-through**.
@@ -226,6 +230,10 @@ _Avoid_: clip, marker, highlight (a highlight marks text, not a moment)
 **Reading Session**:
 One stretch of time a user spent reading or listening to a **File**, from when it started to when it ended, and how far through the File it began and finished. Its time is how long the user actually spent, which can be less than the span when they paused within it or when the reader caps the time counted on one page. It belongs to at most one **Read-through**, normally the one underway at the time; time spent in a Book with none underway, such as looking something up in a finished one or a **Reference** one, still counts toward reading time.
 _Avoid_: reading time, sitting, activity
+
+**History Import**:
+One user bringing their reading history from another service's export (Goodreads or StoryGraph) into Shisho: **Read-throughs**, **Ratings**, **To Read**, and shelves as **Lists**. The user reviews every row and the **Book** it matched before anything is applied, and Shisho keeps a record of each applied import. Rows that match no Book become **Unlinked Read-throughs**. Importing the same history again adds only what isn't already there, including anything the user deleted since.
+_Avoid_: sync, migration, onboarding import
 
 ### Stats
 
@@ -264,6 +272,7 @@ _Avoid_: sample library, fixtures (those are test data)
 - A **Book** has many **Share Links**; a **Share Link** belongs to exactly one **Book** and is created by one user
 - A user has at most one **Reading Status** and one **Rating** per **Book**, many **Read-throughs** per Book (at most one underway, and none underway while the Book is **Reference**), and one **To Read** queue
 - A user has at most one **Reading Position** per **File**, and many **Bookmarks** per audiobook File
+- A **Read-through** belongs to at most one **Book**; one that belongs to none is an **Unlinked Read-through**
 - A **Read-through** has many **Reading Sessions**, each on one **File**; a **Reading Session** belongs to at most one Read-through
 - A **Resource** (series, person, genre, tag, publisher) has many **Aliases**
 - An **Alias** belongs to exactly one resource and is unique within its resource type and library

@@ -698,9 +698,11 @@ func (w *Worker) removeFileRecord(ctx context.Context, file *models.File, book *
 	affected := w.searchService.CollectAffected(ctx, search.Affected{BookIDs: []int{book.ID}})
 	defer w.searchService.ReindexAffected(ctx, affected)
 
-	// Delete the file record
-	if err := w.bookService.DeleteFile(ctx, file.ID); err != nil {
-		return nil, errors.Wrap(err, "failed to delete file record")
+	// The file's record is deleted only when its Book stays. When the Book
+	// goes too, deleting it takes its files, so users' Read-throughs of it
+	// keep the file's identifiers (ADR 0034).
+	deleteRecord := func() error {
+		return errors.Wrap(w.bookService.DeleteFile(ctx, file.ID), "failed to delete file record")
 	}
 
 	// Check if any main files remain for this book
@@ -714,6 +716,9 @@ func (w *Worker) removeFileRecord(ctx context.Context, file *models.File, book *
 
 	bookDeleted := false
 	if hasMainFiles {
+		if err := deleteRecord(); err != nil {
+			return nil, err
+		}
 		// Other main files exist, just clean up empty dirs. Only climb from
 		// inside the book's folder: a book keyed by a file or a synthetic
 		// path has no folder to stop at, and the climb would run past it.
@@ -757,14 +762,14 @@ func (w *Worker) removeFileRecord(ctx context.Context, file *models.File, book *
 			}
 		}
 
-		if !promoted {
-			// No promotable supplements - delete remaining supplements and the book
-			bookDeleted = true
-			for _, supp := range supplements {
-				if err := w.bookService.DeleteFile(ctx, supp.ID); err != nil {
-					logWarn("failed to delete supplement file", logger.Data{"file_id": supp.ID, "error": err.Error()})
-				}
+		if promoted {
+			if err := deleteRecord(); err != nil {
+				return nil, err
 			}
+		} else {
+			// No promotable supplements - delete the book, which deletes its
+			// files' records, the supplements' included
+			bookDeleted = true
 		}
 
 		if bookDeleted {

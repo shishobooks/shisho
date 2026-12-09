@@ -232,6 +232,23 @@ const StatsBody = ({
         <p className="mb-2 text-xs text-muted-foreground">
           Select a genre, tag, author, kind, or rating to list those books under
           Finished.
+          {stats.totals.unlinked_finished > 0 && (
+            <>
+              {" "}
+              These breakdowns leave out{" "}
+              <Link
+                className="underline hover:text-foreground"
+                to="/reading-history?unlinked=true&outcome=finished"
+              >
+                {formatCount(
+                  stats.totals.unlinked_finished,
+                  "finished Read-through",
+                )}
+              </Link>{" "}
+              that {stats.totals.unlinked_finished === 1 ? "is" : "are"}{" "}
+              unlinked.
+            </>
+          )}
         </p>
         <div className="grid gap-4 md:grid-cols-2 md:gap-6 xl:grid-cols-3">
           <StatsCard title="Genres">

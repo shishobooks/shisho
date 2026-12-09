@@ -57,7 +57,7 @@ func (h *handler) requireOwnReadThrough(c echo.Context, user *models.User) (*mod
 }
 
 // readThroughBook returns rt's Book when user can reach it, or false when
-// it was deleted or is in a library they no longer have access to.
+// it's unlinked or in a library they no longer have access to.
 func (h *handler) readThroughBook(c echo.Context, user *models.User, rt *models.ReadThrough) (int, bool, error) {
 	if rt.BookID == nil {
 		return 0, false, nil
@@ -73,7 +73,7 @@ func (h *handler) readThroughBook(c echo.Context, user *models.User, rt *models.
 }
 
 // requireReadThrough resolves the caller's own :id Read-through of a Book
-// in a library they can still reach. Anyone else's, or a detached one, is
+// in a library they can still reach. Anyone else's, or an unlinked one, is
 // not found.
 func (h *handler) requireReadThrough(c echo.Context, user *models.User) (*models.ReadThrough, error) {
 	rt, err := h.requireOwnReadThrough(c, user)
@@ -172,6 +172,16 @@ var refusedTransitions = []refusal{
 	{ErrNotReference, "This book isn't Reference."},
 	{ErrUnderwayChanged, "This book was started or finished since you looked. Check its status and try again."},
 	{ErrUndoOnReference, "This finish can't be undone because the book is Reference now."},
+}
+
+// refusedLinks are the Change Book requests rendered as 422 invalid_state.
+var refusedLinks = []refusal{
+	{ErrNeedsReferenceChoice, "This book is Reference. Choose what to do with the Read-through underway."},
+	{ErrNeedsKeepDays, "This book has a Read-through with different dates. Choose which dates to keep."},
+	{ErrNoSessionsToKeep, "This Read-through has no reading sessions to keep."},
+	{ErrAlreadyOnBook, "This Read-through is already on that book."},
+	{ErrAlreadyUnlinked, "This Read-through is already unlinked."},
+	{ErrReferenceChoiceStale, "This book isn't Reference anymore. Check the choices again."},
 }
 
 // rejectedDays are the date edits rendered as 422 validation_error.
@@ -555,6 +565,117 @@ func (h *handler) endReadThrough(c echo.Context, outcome string) error {
 	return h.respondReadThrough(c, user, rt)
 }
 
+// requireLinkTarget resolves bookID as a Book the caller may link a
+// Read-through to.
+func (h *handler) requireLinkTarget(c echo.Context, bookID int) error {
+	libraryID, err := h.readingService.BookLibraryID(c.Request().Context(), bookID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return errcodes.NotFound("Book")
+	}
+	if err != nil {
+		return err
+	}
+	return auth.RequireLibraryAccessFor(c, libraryID)
+}
+
+// changeReadThroughBook links the caller's own :id Read-through to a Book
+// in a library they can reach, or unlinks it.
+func (h *handler) changeReadThroughBook(c echo.Context) error {
+	user, err := auth.RequireUser(c)
+	if err != nil {
+		return err
+	}
+	rt, err := h.requireOwnReadThrough(c, user)
+	if err != nil {
+		return err
+	}
+	params := ChangeReadThroughBookPayload{}
+	if err := c.Bind(&params); err != nil {
+		return errors.WithStack(err)
+	}
+	if err := checkDays(&params.Today); err != nil {
+		return err
+	}
+	ctx := c.Request().Context()
+	if params.BookID == nil {
+		_, reachable, err := h.readThroughBook(c, user, rt)
+		if err != nil {
+			return err
+		}
+		if err := h.readingService.UnlinkReadThrough(ctx, rt, reachable); err != nil {
+			return linkError(err)
+		}
+		return h.respondReadThrough(c, user, rt)
+	}
+	if err := h.requireLinkTarget(c, *params.BookID); err != nil {
+		return err
+	}
+	linked, err := h.readingService.LinkReadThrough(ctx, rt, *params.BookID, LinkChoices{
+		Today:     params.Today,
+		Reference: ptrString(params.Reference),
+		KeepDays:  ptrString(params.KeepDays),
+	})
+	if err != nil {
+		return linkError(err)
+	}
+	// Keeping only its Reading Sessions deletes it, so the Book's record is
+	// what changed.
+	reading, err := h.buildBookReadingResponse(c, user, *params.BookID)
+	if err != nil {
+		return err
+	}
+	return errors.WithStack(c.JSON(http.StatusOK, ReadThroughChangeResponse{ReadThrough: linked, Reading: &reading}))
+}
+
+// previewLink says what linking the caller's own :id Read-through to a
+// Book would do, so the picker can ask for the choices it needs.
+func (h *handler) previewLink(c echo.Context) error {
+	user, err := auth.RequireUser(c)
+	if err != nil {
+		return err
+	}
+	rt, err := h.requireOwnReadThrough(c, user)
+	if err != nil {
+		return err
+	}
+	params := LinkReadThroughPreviewQuery{}
+	if err := c.Bind(&params); err != nil {
+		return errors.WithStack(err)
+	}
+	if err := checkDays(&params.Today); err != nil {
+		return err
+	}
+	if err := h.requireLinkTarget(c, params.BookID); err != nil {
+		return err
+	}
+	plan, err := h.readingService.PlanLink(c.Request().Context(), rt, params.BookID, LinkChoices{
+		Today:     params.Today,
+		Reference: ptrString(params.Reference),
+	})
+	if err != nil {
+		return linkError(err)
+	}
+	resp := LinkReadThroughPreviewResponse{
+		NeedsReferenceChoice: plan.NeedsReferenceChoice,
+		CanKeepSessionsOnly:  plan.CanKeepSessionsOnly,
+		CombinesWith:         plan.CombinesWith,
+		DaysConflict:         plan.Match == PassesConflict,
+	}
+	if resp.DaysConflict {
+		resp.BookDays = &plan.BookDays
+		resp.ReadThroughDays = &plan.ReadThroughDays
+	}
+	return errors.WithStack(c.JSON(http.StatusOK, resp))
+}
+
+// linkError maps a refused Change Book to its 422.
+func linkError(err error) error {
+	if message, ok := refusedMessage(refusedLinks, err); ok {
+		return errcodes.InvalidState(message)
+	}
+	return err
+}
+
 func (h *handler) finishReadThrough(c echo.Context) error {
 	return h.endReadThrough(c, models.ReadThroughOutcomeFinished)
 }
@@ -576,10 +697,10 @@ func (h *handler) listHistory(c echo.Context) error {
 	}
 	ctx := c.Request().Context()
 	readThroughs, total, err := h.readingService.ListHistory(ctx, user.ID, HistoryOptions{
-		Outcome: params.Outcome,
-		Removed: params.Removed,
-		Limit:   params.Limit,
-		Offset:  params.Offset,
+		Outcome:  params.Outcome,
+		Unlinked: params.Unlinked,
+		Limit:    params.Limit,
+		Offset:   params.Offset,
 	})
 	if err != nil {
 		return err

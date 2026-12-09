@@ -1,5 +1,5 @@
 import { Loader2, Plus, Search } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 
 import LoadingSpinner from "@/components/library/LoadingSpinner";
 import QueryError from "@/components/library/QueryError";
@@ -14,8 +14,8 @@ import type { Book } from "@/types";
 import { formatCount } from "@/utils/format";
 
 interface BookSelectionListProps {
-  /** Library ID to fetch books from */
-  libraryId: number;
+  /** Library ID to fetch books from; every library the user can reach when omitted */
+  libraryId?: number;
   /** Book ID to exclude from the list (e.g., source book) */
   excludeBookId?: number;
   /** Currently selected book ID, or "new" for create new book option */
@@ -24,6 +24,8 @@ interface BookSelectionListProps {
   onSelectBook: (bookId: string) => void;
   /** Whether to show the "Create new book" option */
   showCreateNew?: boolean;
+  /** An option other than a book, listed first, such as "Unlinked" */
+  extraOption?: { value: string; label: string; icon: ReactNode };
   /** Whether the parent dialog is open (controls query enabled state) */
   enabled?: boolean;
   /** Id of the visible label that names the radio group */
@@ -36,6 +38,7 @@ export function BookSelectionList({
   selectedBookId,
   onSelectBook,
   showCreateNew = false,
+  extraOption,
   enabled = true,
   labelId,
 }: BookSelectionListProps) {
@@ -91,6 +94,22 @@ export function BookSelectionList({
           </Label>
         )}
 
+        {extraOption && (
+          <Label
+            className="flex items-center space-x-2 p-2 rounded-md hover:bg-muted/50 cursor-pointer"
+            htmlFor={`book-option-${extraOption.value}`}
+            variant="unstyled"
+          >
+            <RadioGroupItem
+              className="shrink-0"
+              id={`book-option-${extraOption.value}`}
+              value={extraOption.value}
+            />
+            {extraOption.icon}
+            <span>{extraOption.label}</span>
+          </Label>
+        )}
+
         {booksQuery.isLoading && <LoadingSpinner />}
 
         {!booksQuery.isLoading &&
@@ -102,7 +121,9 @@ export function BookSelectionList({
                 <div className="text-sm text-muted-foreground text-center py-4">
                   {debouncedSearch
                     ? "No books match your search"
-                    : "No other books in this library"}
+                    : libraryId === undefined
+                      ? "No other books"
+                      : "No other books in this library"}
                 </div>
               ) : (
                 availableBooks.map((book) => (

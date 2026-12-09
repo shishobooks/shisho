@@ -775,7 +775,7 @@ func (svc *Service) UndoAutoFinish(ctx context.Context, rt *models.ReadThrough) 
 		} else if err != nil {
 			return errors.WithStack(err)
 		}
-		// A detached Read-through's finish has no Book to read again.
+		// An Unlinked Read-through's finish has no Book to read again.
 		if rt.Outcome != models.ReadThroughOutcomeFinished || rt.BookID == nil {
 			return ErrNotAutoFinished
 		}

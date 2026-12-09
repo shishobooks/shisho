@@ -12,10 +12,10 @@ import (
 
 // HistoryOptions filters and pages ListHistory.
 type HistoryOptions struct {
-	Outcome *string
-	Removed bool
-	Limit   int
-	Offset  int
+	Outcome  *string
+	Unlinked bool
+	Limit    int
+	Offset   int
 }
 
 // ListHistory returns a page of userID's Read-throughs for all time and how
@@ -29,7 +29,7 @@ func (svc *Service) ListHistory(ctx context.Context, userID int, opts HistoryOpt
 	if opts.Outcome != nil {
 		q = q.Where("rt.outcome = ?", *opts.Outcome)
 	}
-	if opts.Removed {
+	if opts.Unlinked {
 		q = q.Where("rt.book_id IS NULL")
 	}
 	total, err := q.Count(ctx)
@@ -100,7 +100,7 @@ func (svc *Service) BuildHistoryEntries(ctx context.Context, user *models.User, 
 			book = books[*rt.BookID]
 		}
 		if book == nil {
-			entry.Removed = true
+			entry.Unlinked = true
 			if rt.BookTitle != nil {
 				entry.Title = *rt.BookTitle
 			}

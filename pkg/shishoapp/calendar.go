@@ -131,7 +131,7 @@ func (h *handler) statsDay(c echo.Context) error {
 }
 
 func bookRef(in reading.ReadingStatsBookRef) StatsBookRef {
-	out := StatsBookRef{Key: in.Key, Title: in.Title, Removed: in.Removed}
+	out := StatsBookRef{Key: in.Key, Title: in.Title, Removed: in.Unlinked}
 	if in.Book != nil {
 		out.BookID = &in.Book.ID
 	}

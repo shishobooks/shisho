@@ -526,7 +526,7 @@ func insertFinishedReadThrough(ctx context.Context, tx bun.Tx, userID, bookID in
 // zone since, can put that before the begin day, which an end day can't be. With
 // no time zone set yet, it can also be after the user's today.
 func manualEndDay(ctx context.Context, db bun.IDB, rt *models.ReadThrough, today string) (string, error) {
-	// A detached Read-through's Files are gone, so its own log says when it
+	// An Unlinked Read-through's Files are gone, so its own log says when it
 	// was last read.
 	lastRead := fmt.Sprintf(`(SELECT MAX(rpu.occurred_at) FROM reading_position_updates AS rpu
 		WHERE rpu.read_through_id = %d AND NOT rpu.opened)`, rt.ID)
@@ -573,8 +573,12 @@ func retrieveUnderway(ctx context.Context, db bun.IDB, userID, bookID int) (*mod
 // RetrieveReadThrough loads one of userID's Read-throughs, returning
 // ErrReadThroughNotFound when it doesn't exist or belongs to someone else.
 func (svc *Service) RetrieveReadThrough(ctx context.Context, userID, id int) (*models.ReadThrough, error) {
+	return retrieveReadThrough(ctx, svc.db, userID, id)
+}
+
+func retrieveReadThrough(ctx context.Context, db bun.IDB, userID, id int) (*models.ReadThrough, error) {
 	rt := &models.ReadThrough{}
-	err := svc.db.NewSelect().
+	err := db.NewSelect().
 		Model(rt).
 		Where("rt.id = ? AND rt.user_id = ?", id, userID).
 		Scan(ctx)
@@ -610,8 +614,8 @@ func (svc *Service) UpdateReadThroughDays(ctx context.Context, rt *models.ReadTh
 // DeleteReadThrough deletes rt: the Read-through no longer counts. Its
 // position updates and Reading Sessions go with it. Deleting the one
 // underway takes the Book back to before it started: its Reading Positions
-// reset, and a Book that left To Read to start it returns to its place. A
-// detached Read-through has no Book to take back.
+// reset, and a Book that left To Read to start it returns to its place. An
+// Unlinked Read-through has no Book to take back.
 func (svc *Service) DeleteReadThrough(ctx context.Context, rt *models.ReadThrough) error {
 	return svc.db.RunInTx(ctx, &sql.TxOptions{}, func(ctx context.Context, tx bun.Tx) error {
 		_, err := deleteReadThrough(ctx, tx, rt, svc.now())
@@ -621,17 +625,19 @@ func (svc *Service) DeleteReadThrough(ctx context.Context, rt *models.ReadThroug
 
 // deleteReadThrough is DeleteReadThrough inside the caller's transaction,
 // reporting whether it reset the Book's Reading Positions. rt may have been
-// loaded before another change, such as marking its Book Reference, deleted
-// it, so the Book is taken back only when the delete removed it.
+// loaded before another change deleted it, as marking its Book Reference
+// does, or moved it to another Book, as Change Book does, so it's loaded
+// again and the Book it's on now is the one taken back.
 func deleteReadThrough(ctx context.Context, tx bun.Tx, rt *models.ReadThrough, now time.Time) (bool, error) {
-	res, err := tx.NewDelete().Model(rt).WherePK().Exec(ctx)
+	err := tx.NewSelect().Model(rt).WherePK().Scan(ctx)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
 	if err != nil {
 		return false, errors.WithStack(err)
 	}
-	if n, err := res.RowsAffected(); err != nil {
+	if _, err := tx.NewDelete().Model(rt).WherePK().Exec(ctx); err != nil {
 		return false, errors.WithStack(err)
-	} else if n == 0 {
-		return false, nil
 	}
 	if rt.Outcome != models.ReadThroughOutcomeUnderway || rt.BookID == nil {
 		return false, nil
@@ -646,7 +652,7 @@ func deleteReadThrough(ctx context.Context, tx bun.Tx, rt *models.ReadThrough, n
 }
 
 // EndReadThrough ends rt, which must be underway, with outcome, by the
-// rules End follows: dated the day it was last read, or today. A detached
+// rules End follows: dated the day it was last read, or today. An Unlinked
 // Read-through has no Book to take off To Read. It refuses with
 // ErrReadThroughEnded a Read-through that already ended.
 func (svc *Service) EndReadThrough(ctx context.Context, rt *models.ReadThrough, outcome, today string) error {

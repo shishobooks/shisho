@@ -189,6 +189,19 @@ func TestAPIContract_StatusCodes(t *testing.T) {
 			status: http.StatusUnprocessableEntity, code: "invalid_state", message: "This book isn't being read.",
 		},
 		{
+			name:   "linking a Read-through underway to a Reference book with no choice",
+			method: http.MethodPost, path: fmt.Sprintf("/api/reading/read-throughs/%d/book", underway.ReadThroughs[0].ID),
+			body:   fmt.Sprintf(`{"book_id":%d,"today":"2026-03-02"}`, fileBook.ID),
+			status: http.StatusUnprocessableEntity, code: "invalid_state",
+			message: "This book is Reference. Choose what to do with the Read-through underway.",
+		},
+		{
+			name:   "linking a Read-through to the book it's on",
+			method: http.MethodPost, path: fmt.Sprintf("/api/reading/read-throughs/%d/book", finished.ReadThroughs[0].ID),
+			body:   fmt.Sprintf(`{"book_id":%d,"today":"2026-03-02"}`, fileBook.ID),
+			status: http.StatusUnprocessableEntity, code: "invalid_state", message: "This Read-through is already on that book.",
+		},
+		{
 			name:   "starting a book already being read",
 			method: http.MethodPost, path: fmt.Sprintf("/api/reading/books/%d/start", seeded.bookID),
 			body:   `{"today":"2026-03-02"}`,

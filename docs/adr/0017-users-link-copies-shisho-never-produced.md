@@ -17,3 +17,4 @@ ADR 0014 matches a KOReader copy to a File only by hashes of bytes Shisho produc
 - **Deleted reading comes back only from the device.** Held data counts as acknowledged, so after the user restores a copy whose reading was deleted, the plugin sends its history again on request. The server takes each page row once, so sending it again adds nothing it already has and changes no link.
 - **A Reading Position can be a percentage with no locator.** Readers that open a File at such a position go to that percentage.
 - **One copy is linked on one server.** Linking the same copy on a second server means downloading it from that server.
+- **A dismissed copy's Read-throughs show on Reading History as Unlinked Read-throughs**, decided after this ADR in ADR 0034, and they stay even when another server later links the copy. A copy that's only unrecognized is still held out of sight, as above.

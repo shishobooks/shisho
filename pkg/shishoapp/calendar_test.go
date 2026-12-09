@@ -38,7 +38,7 @@ func newCalendarFixture(t *testing.T) *calendarFixture {
 		event("emma", JournalEventReadThroughFinish, start, map[string]any{"book_id": 2, "day": start.Format(time.DateOnly)}),
 	)
 	require.Equal(t, []string{"dune:accepted", "ivanhoe:accepted", "emma:accepted"}, results)
-	require.NoError(t, reading.DetachBooks(f.ctx, f.db, []int{3}))
+	require.NoError(t, reading.UnlinkBooks(f.ctx, f.db, []int{3}))
 	f.exec(`DELETE FROM books WHERE id = 3`)
 	return &calendarFixture{readingFixture: f, start: start}
 }

@@ -1,4 +1,5 @@
 import {
+  ArrowRightLeft,
   BookCheck,
   BookX,
   ChevronDown,
@@ -12,6 +13,7 @@ import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 
+import { ChangeBookDialog } from "@/components/library/ChangeBookDialog";
 import { EditReadThroughDialog } from "@/components/library/EditReadThroughDialog";
 import EmptyState, { NoMatchesState } from "@/components/library/EmptyState";
 import LoadingSpinner from "@/components/library/LoadingSpinner";
@@ -73,10 +75,17 @@ interface HistoryRowProps {
   entry: ReadingHistoryEntry;
   demoMode: boolean;
   onEdit: (rt: ReadThrough) => void;
+  onChangeBook: (entry: ReadingHistoryEntry) => void;
   onDelete: (entry: ReadingHistoryEntry) => void;
 }
 
-const HistoryRow = ({ entry, demoMode, onEdit, onDelete }: HistoryRowProps) => {
+const HistoryRow = ({
+  entry,
+  demoMode,
+  onEdit,
+  onChangeBook,
+  onDelete,
+}: HistoryRowProps) => {
   const rt = entry.read_through;
   const endMutation = useEndReadThrough();
   const transitionMutation = useReadingTransition();
@@ -156,6 +165,10 @@ const HistoryRow = ({ entry, demoMode, onEdit, onDelete }: HistoryRowProps) => {
               <Pencil className="h-4 w-4" />
               Edit dates
             </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => onChangeBook(entry)}>
+              <ArrowRightLeft className="h-4 w-4" />
+              Change book
+            </DropdownMenuItem>
             {underway && (
               <>
                 <DropdownMenuItem
@@ -208,13 +221,14 @@ const deleteDescription = (entry: ReadingHistoryEntry | null): string =>
   entry
     ? readThroughDeleteDescription({
         underway: entry.read_through.outcome === "underway",
-        removed: entry.removed,
+        unlinked: entry.unlinked,
       })
     : "";
 
 // Every Read-through the signed-in user has, across every library and
-// including ones whose Book was deleted, newest first. Each can have its
-// dates edited or be deleted; one underway can be ended here.
+// including Unlinked Read-throughs, newest first. Each can have its dates
+// edited, be linked to another Book or unlinked, or be deleted; one underway
+// can be ended here.
 const ReadingHistoryPage = () => {
   usePageTitle("Reading History");
   const { demoMode } = useAuth();
@@ -222,22 +236,25 @@ const ReadingHistoryPage = () => {
   const currentPage = parsePageParam(searchParams.get("page"));
   const outcomeParam = searchParams.get("outcome");
   const outcome = isOutcome(outcomeParam) ? outcomeParam : null;
-  const removed = searchParams.get("removed") === "true";
+  const unlinked = searchParams.get("unlinked") === "true";
   const offset = (currentPage - 1) * PER_PAGE;
 
   const historyQuery = useReadingHistory({
     limit: PER_PAGE,
     offset,
     ...(outcome ? { outcome } : {}),
-    ...(removed ? { removed: true } : {}),
+    ...(unlinked ? { unlinked: true } : {}),
   });
   const deleteMutation = useDeleteReadThrough();
   const [editing, setEditing] = useState<ReadThrough | null>(null);
+  const [changingBook, setChangingBook] = useState<ReadingHistoryEntry | null>(
+    null,
+  );
   const [deleting, setDeleting] = useState<ReadingHistoryEntry | null>(null);
 
   const total = historyQuery.data?.total ?? 0;
   const items = historyQuery.data?.items ?? [];
-  const filtered = outcome !== null || removed;
+  const filtered = outcome !== null || unlinked;
 
   const updateParams = (change: (params: URLSearchParams) => void) => {
     const params = new URLSearchParams(searchParams);
@@ -252,10 +269,10 @@ const ReadingHistoryPage = () => {
       else params.delete("outcome");
     });
 
-  const toggleRemoved = () =>
+  const toggleUnlinked = () =>
     updateParams((params) => {
-      if (removed) params.delete("removed");
-      else params.set("removed", "true");
+      if (unlinked) params.delete("unlinked");
+      else params.set("unlinked", "true");
     });
 
   const handlePageChange: PageChangeHandler = (page, options) => {
@@ -324,6 +341,7 @@ const ReadingHistoryPage = () => {
               demoMode={demoMode}
               entry={entry}
               key={entry.read_through.id}
+              onChangeBook={setChangingBook}
               onDelete={setDeleting}
               onEdit={setEditing}
             />
@@ -347,9 +365,9 @@ const ReadingHistoryPage = () => {
         <div className="mb-6">
           <h1 className="mb-2 text-2xl font-semibold">Reading History</h1>
           <p className="mb-2 text-sm text-muted-foreground md:text-base">
-            Every time you've read a book, including books since removed from
-            the library. Fix dates here, or delete a Read-through that shouldn't
-            count.
+            Every time you've read a book, including unlinked Read-throughs,
+            which aren't on any book. Fix dates here, link a Read-through to the
+            right book, or delete one that shouldn't count.
           </p>
           {historyQuery.data && (
             <Badge variant="secondary">
@@ -389,13 +407,13 @@ const ReadingHistoryPage = () => {
             })}
           </div>
           <Button
-            aria-pressed={removed}
-            className={cn(removed && "border-primary text-primary")}
-            onClick={toggleRemoved}
+            aria-pressed={unlinked}
+            className={cn(unlinked && "border-primary text-primary")}
+            onClick={toggleUnlinked}
             size="sm"
             variant="outline"
           >
-            Removed from library
+            Unlinked
           </Button>
         </div>
 
@@ -407,6 +425,13 @@ const ReadingHistoryPage = () => {
           onOpenChange={(open) => !open && setEditing(null)}
           open
           readThrough={editing}
+        />
+      )}
+      {changingBook && (
+        <ChangeBookDialog
+          entry={changingBook}
+          onOpenChange={(open) => !open && setChangingBook(null)}
+          open
         />
       )}
       <ConfirmDialog

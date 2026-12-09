@@ -46,12 +46,12 @@ func addAuthor(t *testing.T, db *bun.DB, book *models.Book, name string, sortOrd
 	require.NoError(t, err)
 }
 
-// deleteBook deletes book as every Book delete does: detaching its
+// deleteBook deletes book as every Book delete does: unlinking its
 // Read-throughs first.
 func deleteBook(t *testing.T, db *bun.DB, book *models.Book) {
 	t.Helper()
 	ctx := context.Background()
-	require.NoError(t, DetachBooks(ctx, db, []int{book.ID}))
+	require.NoError(t, UnlinkBooks(ctx, db, []int{book.ID}))
 	_, err := db.NewDelete().Model((*models.Book)(nil)).Where("id = ?", book.ID).Exec(ctx)
 	require.NoError(t, err)
 }
@@ -88,7 +88,7 @@ func TestHistory_ListsEveryReadThroughNewestFirst(t *testing.T) {
 	require.NotNil(t, resp.Items[1].Book)
 	assert.Equal(t, late.ID, resp.Items[1].Book.ID)
 	assert.Equal(t, late.LibraryID, resp.Items[1].Book.LibraryID)
-	assert.False(t, resp.Items[1].Removed)
+	assert.False(t, resp.Items[1].Unlinked)
 	assert.True(t, resp.Items[1].CanReread)
 	assert.False(t, resp.Items[0].CanReread, "a Book underway can't start again")
 
@@ -131,11 +131,11 @@ func TestHistory_ABookInALibraryOutOfReachHasNoLink(t *testing.T) {
 	require.Len(t, resp.Items, 1)
 	assert.Equal(t, "Dune", resp.Items[0].Title)
 	assert.Nil(t, resp.Items[0].Book, "no link or cover for a Book the user can't reach")
-	assert.False(t, resp.Items[0].Removed)
+	assert.False(t, resp.Items[0].Unlinked)
 	assert.False(t, resp.Items[0].CanReread)
 }
 
-func TestHistory_DeletingABookDetachesItsReadThroughs(t *testing.T) {
+func TestHistory_DeletingABookUnlinksItsReadThroughs(t *testing.T) {
 	t.Parallel()
 	db := testdb.New(t)
 	user := createUser(t, db, "reader", 2)
@@ -149,13 +149,13 @@ func TestHistory_DeletingABookDetachesItsReadThroughs(t *testing.T) {
 
 	deleteBook(t, db, book)
 
-	resp := api.history("?removed=true")
+	resp := api.history("?unlinked=true")
 	assert.Equal(t, 1, resp.Total)
 	require.Len(t, resp.Items, 1)
 	entry := resp.Items[0]
 	assert.Equal(t, "Dune", entry.Title)
 	assert.Equal(t, []string{"Frank Herbert", "Brian Herbert"}, entry.Authors)
-	assert.True(t, entry.Removed)
+	assert.True(t, entry.Unlinked)
 	assert.Nil(t, entry.Book)
 	assert.False(t, entry.CanReread, "there's no Book to reread")
 	assert.Nil(t, entry.ReadThrough.BookID)
@@ -164,7 +164,7 @@ func TestHistory_DeletingABookDetachesItsReadThroughs(t *testing.T) {
 	assert.Equal(t, 2, api.history("").Total, "it still counts")
 }
 
-func TestHistory_DetachedReadThroughsCanBeEditedAndDeleted(t *testing.T) {
+func TestHistory_UnlinkedReadThroughsCanBeEditedAndDeleted(t *testing.T) {
 	t.Parallel()
 	db := testdb.New(t)
 	user := createUser(t, db, "reader", 2)
@@ -186,7 +186,7 @@ func TestHistory_DetachedReadThroughsCanBeEditedAndDeleted(t *testing.T) {
 	assert.Equal(t, 0, api.history("").Total)
 }
 
-func TestHistory_ADetachedReadThroughUnderwayStaysUnderwayUntilEnded(t *testing.T) {
+func TestHistory_AnUnlinkedReadThroughUnderwayStaysUnderwayUntilEnded(t *testing.T) {
 	t.Parallel()
 	f := newPositionsFixture(t)
 	api := newReadingAPI(t, f.db, f.user)
@@ -203,14 +203,14 @@ func TestHistory_ADetachedReadThroughUnderwayStaysUnderwayUntilEnded(t *testing.
 	ended := api.readThroughResponse(http.MethodPost, fmt.Sprintf("/read-throughs/%d/abandon", entry.ReadThrough.ID), DayPayload{Today: "2026-10-20"})
 	assert.Equal(t, models.ReadThroughOutcomeAbandoned, ended.Outcome)
 	assert.Equal(t, "2026-10-15", *ended.EndDay)
-	assert.Equal(t, []string{"Dune"}, titles(api.history("?outcome=abandoned&removed=true")))
+	assert.Equal(t, []string{"Dune"}, titles(api.history("?outcome=abandoned&unlinked=true")))
 
 	rec := api.do(http.MethodPost, fmt.Sprintf("/read-throughs/%d/finish", entry.ReadThrough.ID), DayPayload{Today: "2026-10-20"})
 	assert.Equal(t, http.StatusUnprocessableEntity, rec.Code)
 	assert.Contains(t, rec.Body.String(), "invalid_state")
 }
 
-func TestHistory_ADetachedReadThroughWithNoActivityEndsToday(t *testing.T) {
+func TestHistory_AnUnlinkedReadThroughWithNoActivityEndsToday(t *testing.T) {
 	t.Parallel()
 	db := testdb.New(t)
 	user := createUser(t, db, "reader", 2)
@@ -225,7 +225,7 @@ func TestHistory_ADetachedReadThroughWithNoActivityEndsToday(t *testing.T) {
 	assert.Equal(t, "2026-03-09", *ended.EndDay)
 }
 
-func TestHistory_DeletingADetachedReadThroughUnderwaySkipsTheBookReset(t *testing.T) {
+func TestHistory_DeletingAnUnlinkedReadThroughUnderwaySkipsTheBookReset(t *testing.T) {
 	t.Parallel()
 	db := testdb.New(t)
 	user := createUser(t, db, "reader", 2)
@@ -247,9 +247,9 @@ func TestHistory_DeletingADetachedReadThroughUnderwaySkipsTheBookReset(t *testin
 }
 
 // Reading Status, To Read, Currently Reading, and device sync all read a
-// Book's Read-throughs, so a detached one, even underway, never shows in
+// Book's Read-throughs, so an unlinked one, even underway, never shows in
 // them, and never blocks starting or queueing another Book.
-func TestDetachedReadThroughs_AreIgnoredByBookReading(t *testing.T) {
+func TestUnlinkedReadThroughs_AreIgnoredByBookReading(t *testing.T) {
 	t.Parallel()
 	f := newPositionsFixture(t)
 	f.recordSession(f.file, 0.1, 0.3)
@@ -259,7 +259,7 @@ func TestDetachedReadThroughs_AreIgnoredByBookReading(t *testing.T) {
 	next := createBook(t, f.db, "Next")
 	nextFile := f.addFile(next, "next.epub")
 	f.book = next
-	assert.Empty(t, f.status(), "the new Book has no status from the detached Read-through")
+	assert.Empty(t, f.status(), "the new Book has no status from the Unlinked Read-through")
 	f.addToRead()
 	assert.Equal(t, models.ReadingStatusToRead, f.status())
 
@@ -275,7 +275,7 @@ func TestDetachedReadThroughs_AreIgnoredByBookReading(t *testing.T) {
 	assert.Empty(t, underway, "Currently Reading lists nothing")
 
 	// KOReader and Kobo updates reach the same service; either starts the
-	// new Book while the detached Read-through stays underway.
+	// new Book while the Unlinked Read-through stays underway.
 	for _, source := range []string{models.ReadingSourceKOReader, models.ReadingSourceKobo} {
 		f.clock.advance(time.Minute)
 		xpointer := "/body/DocFragment[3]/body/p[1]"
@@ -296,10 +296,10 @@ func TestDetachedReadThroughs_AreIgnoredByBookReading(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []int{next.ID}, underway)
 
-	var detachedUnderway int
+	var unlinkedUnderway int
 	require.NoError(t, f.db.NewSelect().Model((*models.ReadThrough)(nil)).ColumnExpr("COUNT(*)").
-		Where("book_id IS NULL AND outcome = ?", models.ReadThroughOutcomeUnderway).Scan(f.ctx, &detachedUnderway))
-	assert.Equal(t, 1, detachedUnderway)
+		Where("book_id IS NULL AND outcome = ?", models.ReadThroughOutcomeUnderway).Scan(f.ctx, &unlinkedUnderway))
+	assert.Equal(t, 1, unlinkedUnderway)
 }
 
 func TestHistory_DatabaseFailureIs500(t *testing.T) {
@@ -317,7 +317,7 @@ func TestHistory_DatabaseFailureIs500(t *testing.T) {
 		"a failed lookup isn't a missing Read-through")
 }
 
-// A failure while ending a detached Read-through, after it was found, is a
+// A failure while ending an Unlinked Read-through, after it was found, is a
 // server error, not the 422 for one already ended.
 func TestHistory_EndingFailureIs500(t *testing.T) {
 	t.Parallel()
@@ -334,7 +334,7 @@ func TestHistory_EndingFailureIs500(t *testing.T) {
 		api.do(http.MethodPost, fmt.Sprintf("/read-throughs/%d/finish", id), DayPayload{Today: "2026-03-02"}).Code)
 }
 
-// Two requests ending the same detached Read-through: the second finds it
+// Two requests ending the same Unlinked Read-through: the second finds it
 // already ended rather than overwriting the first.
 func TestHistory_EndingTwiceKeepsTheFirstOutcome(t *testing.T) {
 	t.Parallel()

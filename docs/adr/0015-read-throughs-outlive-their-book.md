@@ -13,3 +13,4 @@ ADR 0013 made Read-throughs the reading record. That record still disappeared wh
 - **A detached Read-through still underway stays underway.** It is never ended automatically, because ending it would record a Did Not Finish the user never chose. Its Sessions still count toward time.
 - **Users manage detached Read-throughs on Reading History**, the page that lists every Read-through. They can edit or delete them there like any other. Starting a reread is unavailable, because there is no Book to reread.
 - **Adding the same work again doesn't reattach its history.** Scans keep the same Book when a file moves, so detaching only happens when a Book is actually deleted.
+- **A detached Read-through can now be linked to a Book by hand**, decided after this ADR in ADR 0034, which calls it an Unlinked Read-through. Nothing reattaches one automatically, so the consequence above still holds for scans.

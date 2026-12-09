@@ -46,6 +46,8 @@ const readThrough = (overrides: Partial<ReadThrough>): ReadThrough => ({
   book_id: 7,
   book_title: null,
   book_authors: null,
+  book_identifiers: null,
+  rating_units: null,
   begin_day: undefined,
   end_day: undefined,
   outcome: "finished",

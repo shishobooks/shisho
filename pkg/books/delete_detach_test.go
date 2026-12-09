@@ -15,13 +15,14 @@ import (
 	"github.com/uptrace/bun"
 )
 
-// readThroughFixture is a user who read one Book, by an author, with a
-// Reading Session, a Rating, and a place on To Read.
+// readThroughFixture is a user who read one Book, by an author, whose one
+// File has an ISBN, with a Reading Session, a Rating, and a place on To Read.
 type readThroughFixture struct {
 	db      *bun.DB
 	svc     *Service
 	library *models.Library
 	book    *models.Book
+	file    *models.File
 	rt      *models.ReadThrough
 }
 
@@ -42,6 +43,8 @@ func newReadThroughFixture(t *testing.T) *readThroughFixture {
 	path := filepath.Join(book.Filepath, "book.epub")
 	require.NoError(t, os.WriteFile(path, []byte("epub"), 0o600))
 	file := setupTestFile(t, db, book, models.FileTypeEPUB, path)
+	_, err = db.NewInsert().Model(&models.FileIdentifier{FileID: file.ID, Type: models.IdentifierTypeISBN13, Value: "9780441478125", Source: models.DataSourceManual, CreatedAt: time.Now(), UpdatedAt: time.Now()}).Exec(ctx)
+	require.NoError(t, err)
 
 	now := time.Now()
 	rt := &models.ReadThrough{CreatedAt: now, UpdatedAt: now, UserID: user.ID, BookID: &book.ID, EndDay: strPtr("2026-03-01"), Outcome: models.ReadThroughOutcomeFinished}
@@ -57,12 +60,13 @@ func newReadThroughFixture(t *testing.T) *readThroughFixture {
 	_, err = db.NewInsert().Model(&models.UserBook{UserID: user.ID, BookID: book.ID, CreatedAt: now, UpdatedAt: now, Rating: &rating, ToReadPosition: &place}).Exec(ctx)
 	require.NoError(t, err)
 
-	return &readThroughFixture{db: db, svc: NewService(db, appsettings.NewService(db)), library: library, book: book, rt: rt}
+	return &readThroughFixture{db: db, svc: NewService(db, appsettings.NewService(db)), library: library, book: book, file: file, rt: rt}
 }
 
-// assertDetached checks the Read-through outlived its Book with a copy of
-// its title and authors and kept its Session, while the per-Book record went.
-func (f *readThroughFixture) assertDetached(t *testing.T) {
+// assertUnlinked checks the Read-through outlived its Book with a copy of
+// its title, authors, and identifiers and kept its Session, while the
+// per-Book record went.
+func (f *readThroughFixture) assertUnlinked(t *testing.T) {
 	t.Helper()
 	ctx := context.Background()
 	rt := &models.ReadThrough{}
@@ -71,6 +75,7 @@ func (f *readThroughFixture) assertDetached(t *testing.T) {
 	require.NotNil(t, rt.BookTitle)
 	assert.Equal(t, "Test Book", *rt.BookTitle)
 	assert.Equal(t, []string{"Ursula K. Le Guin"}, rt.BookAuthors)
+	assert.Equal(t, []models.ReadThroughIdentifier{{Type: models.IdentifierTypeISBN13, Value: "9780441478125"}}, rt.BookIdentifiers)
 	assert.Equal(t, "2026-03-01", *rt.EndDay)
 
 	sessions, err := f.db.NewSelect().Model((*models.ReadingSession)(nil)).Where("read_through_id = ?", f.rt.ID).Count(ctx)
@@ -86,7 +91,7 @@ func TestDeleteBookAndFiles_KeepsReadThroughs(t *testing.T) {
 	f := newReadThroughFixture(t)
 	_, err := f.svc.DeleteBookAndFiles(context.Background(), f.book.ID, f.library)
 	require.NoError(t, err)
-	f.assertDetached(t)
+	f.assertUnlinked(t)
 }
 
 func TestDeleteBooksAndFiles_KeepsReadThroughs(t *testing.T) {
@@ -94,12 +99,23 @@ func TestDeleteBooksAndFiles_KeepsReadThroughs(t *testing.T) {
 	f := newReadThroughFixture(t)
 	_, err := f.svc.DeleteBooksAndFiles(context.Background(), []int{f.book.ID}, f.library)
 	require.NoError(t, err)
-	f.assertDetached(t)
+	f.assertUnlinked(t)
 }
 
 func TestDeleteBooksByIDs_KeepsReadThroughs(t *testing.T) {
 	t.Parallel()
 	f := newReadThroughFixture(t)
 	require.NoError(t, f.svc.DeleteBooksByIDs(context.Background(), []int{f.book.ID}))
-	f.assertDetached(t)
+	f.assertUnlinked(t)
+}
+
+// Deleting a Book's last File deletes the Book, and its Read-throughs keep
+// that File's identifiers.
+func TestDeleteFileAndCleanup_LastFileKeepsReadThroughs(t *testing.T) {
+	t.Parallel()
+	f := newReadThroughFixture(t)
+	result, err := f.svc.DeleteFileAndCleanup(context.Background(), f.file.ID, f.library, map[string]struct{}{models.FileTypeEPUB: {}})
+	require.NoError(t, err)
+	assert.True(t, result.BookDeleted)
+	f.assertUnlinked(t)
 }

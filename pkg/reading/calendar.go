@@ -274,7 +274,7 @@ func (svc *Service) StatsDay(ctx context.Context, user *models.User, day string)
 }
 
 // calendarSession is a Reading Session with what names the Book it was in:
-// its Read-through's Book, or the copy kept when that Book was deleted, or,
+// its Read-through's Book, or the copy an Unlinked Read-through keeps, or,
 // with no Read-through, its File's Book.
 type calendarSession struct {
 	ID                int       `bun:"id"`
@@ -328,7 +328,7 @@ func (svc *Service) finishedOn(ctx context.Context, userID int, rng dayRange) ([
 // and links load in one go.
 type bookRefs struct {
 	bookIDs  []int
-	detached map[string]string
+	unlinked map[string]string
 	// unnamed are Sessions whose File and Book are gone with no
 	// Read-through to say what they were. Nothing ties two of them to one
 	// Book, so each stands alone.
@@ -336,7 +336,7 @@ type bookRefs struct {
 }
 
 func newBookRefs() *bookRefs {
-	return &bookRefs{detached: map[string]string{}}
+	return &bookRefs{unlinked: map[string]string{}}
 }
 
 func (r *bookRefs) addBook(id int) string {
@@ -346,9 +346,9 @@ func (r *bookRefs) addBook(id int) string {
 	return "book-" + strconv.Itoa(id)
 }
 
-func (r *bookRefs) addDetached(readThroughID int, title *string) string {
+func (r *bookRefs) addUnlinked(readThroughID int, title *string) string {
 	key := "read-through-" + strconv.Itoa(readThroughID)
-	r.detached[key] = ptrString(title)
+	r.unlinked[key] = ptrString(title)
 	return key
 }
 
@@ -357,7 +357,7 @@ func (r *bookRefs) addSession(s calendarSession) string {
 	case s.ReadThroughID != nil && s.ReadThroughBookID != nil:
 		return r.addBook(*s.ReadThroughBookID)
 	case s.ReadThroughID != nil:
-		return r.addDetached(*s.ReadThroughID, s.ReadThroughTitle)
+		return r.addUnlinked(*s.ReadThroughID, s.ReadThroughTitle)
 	case s.FileBookID != nil:
 		return r.addBook(*s.FileBookID)
 	}
@@ -370,7 +370,7 @@ func (r *bookRefs) addReadThrough(rt *models.ReadThrough) string {
 	if rt.BookID != nil {
 		return r.addBook(*rt.BookID)
 	}
-	return r.addDetached(rt.ID, rt.BookTitle)
+	return r.addUnlinked(rt.ID, rt.BookTitle)
 }
 
 // resolve names every key added, linking each Book user can still reach.
@@ -381,20 +381,20 @@ func (r *bookRefs) resolve(ctx context.Context, svc *Service, user *models.User)
 	}
 	refs := map[string]ReadingStatsBookRef{}
 	for _, key := range r.unnamed {
-		refs[key] = ReadingStatsBookRef{Key: key, Removed: true}
+		refs[key] = ReadingStatsBookRef{Key: key, Unlinked: true}
 	}
 	for _, id := range r.bookIDs {
 		key := "book-" + strconv.Itoa(id)
 		book := books[id]
 		if book == nil {
 			// Deleted since the Sessions were read.
-			refs[key] = ReadingStatsBookRef{Key: key, Removed: true}
+			refs[key] = ReadingStatsBookRef{Key: key, Unlinked: true}
 			continue
 		}
 		refs[key] = ReadingStatsBookRef{Key: key, Title: book.Title, Book: bookLink(user, book)}
 	}
-	for key, title := range r.detached {
-		refs[key] = ReadingStatsBookRef{Key: key, Title: title, Removed: true}
+	for key, title := range r.unlinked {
+		refs[key] = ReadingStatsBookRef{Key: key, Title: title, Unlinked: true}
 	}
 	return refs, nil
 }

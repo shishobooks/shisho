@@ -35,6 +35,8 @@ const readThrough = (
   book_id: id,
   book_title: null,
   book_authors: null,
+  book_identifiers: null,
+  rating_units: null,
   begin_day: "2026-03-01",
   end_day: "2026-03-09",
   outcome: "finished",
@@ -46,13 +48,13 @@ const attached: ReadingHistoryEntry = {
   read_through: readThrough(1),
   title: "Dune",
   authors: ["Frank Herbert"],
-  removed: false,
+  unlinked: false,
   book: { id: 1, library_id: 7, cover_cache_key: "1-1" },
   can_reread: true,
   session_count: 2,
 };
 
-const detachedUnderway: ReadingHistoryEntry = {
+const unlinkedUnderway: ReadingHistoryEntry = {
   read_through: readThrough(2, {
     book_id: null,
     book_title: "Gone",
@@ -62,7 +64,7 @@ const detachedUnderway: ReadingHistoryEntry = {
   }),
   title: "Gone",
   authors: ["Ann Author"],
-  removed: true,
+  unlinked: true,
   book: null,
   can_reread: false,
   session_count: 0,
@@ -72,14 +74,14 @@ const unreachable: ReadingHistoryEntry = {
   read_through: readThrough(3, { outcome: "abandoned" }),
   title: "Elsewhere",
   authors: [],
-  removed: false,
+  unlinked: false,
   book: null,
   can_reread: false,
   session_count: 0,
 };
 
 const renderPage = ({
-  entries = [attached, detachedUnderway, unreachable],
+  entries = [attached, unlinkedUnderway, unreachable],
   initialEntry = "/reading-history",
 }: {
   entries?: ReadingHistoryEntry[];
@@ -196,10 +198,8 @@ describe("ReadingHistoryPage", () => {
     expect(dune).toHaveAttribute("href", "/libraries/7/books/1");
     expect(screen.queryByRole("link", { name: "Gone" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Elsewhere" })).toBeNull();
-    expect(within(row("Gone")).getByText("Removed from library")).toBeVisible();
-    expect(
-      within(row("Elsewhere")).queryByText("Removed from library"),
-    ).toBeNull();
+    expect(within(row("Gone")).getByText("Unlinked")).toBeVisible();
+    expect(within(row("Elsewhere")).queryByText("Unlinked")).toBeNull();
     // A Book out of reach says why it has no link.
     expect(
       within(row("Elsewhere")).getByText("No access to this library"),
@@ -213,7 +213,7 @@ describe("ReadingHistoryPage", () => {
     expect(within(row("Dune")).getByText("Frank Herbert")).toBeVisible();
   });
 
-  it("filters by outcome and by removed Books", async () => {
+  it("filters by outcome and to Unlinked Read-throughs", async () => {
     const { user } = renderPage();
     await screen.findByText("Gone");
 
@@ -229,15 +229,13 @@ describe("ReadingHistoryPage", () => {
       screen.getByRole("button", { name: "Did Not Finish" }),
     ).toHaveAttribute("aria-pressed", "true");
 
-    await user.click(
-      screen.getByRole("button", { name: "Removed from library" }),
-    );
+    await user.click(screen.getByRole("button", { name: "Unlinked" }));
     await waitFor(() =>
       expect(historyRequests()).toContainEqual({
         limit: "50",
         offset: "0",
         outcome: "abandoned",
-        removed: "true",
+        unlinked: "true",
       }),
     );
   });
@@ -261,7 +259,7 @@ describe("ReadingHistoryPage", () => {
     ).toBeNull();
   });
 
-  it("ends an underway Read-through whose Book was removed", async () => {
+  it("ends an Unlinked Read-through underway", async () => {
     const { fetchMock, user } = renderPage();
     await screen.findByText("Gone");
 
@@ -277,6 +275,26 @@ describe("ReadingHistoryPage", () => {
       expect(post?.[0]).toBe("/api/reading/read-throughs/2/abandon");
       expect(JSON.parse(String(post?.[1]?.body))).toHaveProperty("today");
     });
+  });
+
+  it("offers Change book on every row, linked or not", async () => {
+    const { user } = renderPage();
+    await screen.findByText("Gone");
+
+    for (const title of ["Dune", "Gone", "Elsewhere"]) {
+      await user.click(
+        screen.getByRole("button", { name: `Actions for ${title}` }),
+      );
+      await user.click(
+        await screen.findByRole("menuitem", { name: "Change book" }),
+      );
+      const dialog = await screen.findByRole("dialog", {
+        name: "Change book",
+      });
+      expect(dialog).toHaveTextContent(`Read-through of ${title}`);
+      await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    }
   });
 
   it("edits dates with the Book page's dialog", async () => {
@@ -356,7 +374,7 @@ describe("ReadingHistoryPage", () => {
   });
 
   it("says when nothing matches the filters", async () => {
-    renderPage({ entries: [], initialEntry: "/reading-history?removed=true" });
+    renderPage({ entries: [], initialEntry: "/reading-history?unlinked=true" });
 
     expect(await screen.findByText("No matching Read-throughs")).toBeVisible();
   });

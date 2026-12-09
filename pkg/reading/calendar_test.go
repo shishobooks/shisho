@@ -215,7 +215,7 @@ func TestCalendar_ASessionCrossingMidnightLandsOnBothDays(t *testing.T) {
 	require.Len(t, april.Books, 1)
 	assert.Equal(t, bookKey(dune), april.Books[0].Key)
 	assert.Equal(t, "Dune", april.Books[0].Title)
-	assert.False(t, april.Books[0].Removed)
+	assert.False(t, april.Books[0].Unlinked)
 	require.NotNil(t, april.Books[0].Book)
 	assert.Equal(t, dune.ID, april.Books[0].Book.ID)
 
@@ -282,7 +282,7 @@ func TestCalendar_AFinishWithNoSessionsShowsOnlyItsMarker(t *testing.T) {
 	assert.Equal(t, "Dune", detail.Finished[0].Title)
 }
 
-func TestCalendar_ADetachedBookShowsByItsCopiedTitle(t *testing.T) {
+func TestCalendar_AnUnlinkedReadThroughShowsByItsCopiedTitle(t *testing.T) {
 	t.Parallel()
 	f := newStatsFixture(t)
 	dune := createBook(t, f.db, "Dune")
@@ -296,11 +296,11 @@ func TestCalendar_ADetachedBookShowsByItsCopiedTitle(t *testing.T) {
 	feb := f.calendar(2026, 2)
 	assert.Equal(t, []ReadingStatsCalendarDayBook{{Key: key, Seconds: 3600}}, calendarDay(feb, "2026-02-01"))
 	assert.Equal(t, []ReadingStatsCalendarDayBook{{Key: key, Seconds: 1800, Finished: true}}, calendarDay(feb, "2026-02-02"))
-	assert.Equal(t, []ReadingStatsBookRef{{Key: key, Title: "Dune", Removed: true}}, feb.Books)
+	assert.Equal(t, []ReadingStatsBookRef{{Key: key, Title: "Dune", Unlinked: true}}, feb.Books)
 
 	detail := f.day("2026-02-01")
 	require.Len(t, detail.Sessions, 1)
-	assert.Equal(t, ReadingStatsBookRef{Key: key, Title: "Dune", Removed: true}, detail.Sessions[0].Book)
+	assert.Equal(t, ReadingStatsBookRef{Key: key, Title: "Dune", Unlinked: true}, detail.Sessions[0].Book)
 }
 
 func TestCalendar_ABookOutOfReachShowsWithNoLink(t *testing.T) {
@@ -473,7 +473,7 @@ func TestCalendar_SessionsWithNothingLeftToNameThemStayApart(t *testing.T) {
 	require.Len(t, june.Books, 2)
 	for _, ref := range june.Books {
 		assert.Empty(t, ref.Title)
-		assert.True(t, ref.Removed)
+		assert.True(t, ref.Unlinked)
 	}
 	detail := f.day("2026-06-10")
 	require.Len(t, detail.Sessions, 1)
@@ -520,7 +520,7 @@ func TestSessions_AReadThroughListsItsSessionsInOrder(t *testing.T) {
 	assert.Empty(t, empty.Items)
 }
 
-func TestSessions_ADetachedReadThroughStillListsItsSessions(t *testing.T) {
+func TestSessions_AnUnlinkedReadThroughStillListsItsSessions(t *testing.T) {
 	t.Parallel()
 	f := newStatsFixture(t)
 	dune := createBook(t, f.db, "Dune")

@@ -563,7 +563,7 @@ export const ReadingCalendar = ({
 const emptyRef = (key: string): ReadingStatsBookRef => ({
   key,
   title: "",
-  removed: true,
+  unlinked: true,
   book: null,
 });
 
@@ -621,12 +621,12 @@ const BookName = ({
           title
         )}
       </div>
-      {book.removed && book.title && (
+      {book.unlinked && book.title && (
         <Badge className="shrink-0 text-[11px]" variant="outline">
-          Removed from library
+          Unlinked
         </Badge>
       )}
-      {!book.removed && !book.book && (
+      {!book.unlinked && !book.book && (
         <Badge className="shrink-0 text-[11px]" variant="outline">
           No access to this library
         </Badge>
