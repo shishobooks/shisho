@@ -528,6 +528,49 @@ func TestScanConvert_PluginsAreNotOfferedFilesTheyProducedUpTheChain(t *testing.
 	assert.ElementsMatch(t, []string{"book.epub", "book-a.epub", "book-a-b.epub"}, names)
 }
 
+// A converter that declares several types is still offered a file once one
+// of them has been made from it, but an output of a type already made from
+// the file is dropped, like the call a single-type converter is spared.
+func TestScanConvert_OutputOfATypeAlreadyMadeIsDropped(t *testing.T) {
+	t.Parallel()
+	e := newConvertEnv(t)
+	e.installPlugin("copy-a", `{
+  "manifestVersion": 1,
+  "id": "copy-a",
+  "name": "copy-a",
+  "version": "1.0.0",
+  "capabilities": {"inputConverter": {"sourceTypes": ["epub"], "targetTypes": ["epub"]}}
+}`, countingConverterJS(`baseName(ctx.sourcePath) + "-a.epub"`))
+	e.installPlugin("copy-m", `{
+  "manifestVersion": 1,
+  "id": "copy-m",
+  "name": "copy-m",
+  "version": "1.0.0",
+  "capabilities": {"inputConverter": {"sourceTypes": ["epub"], "targetTypes": ["epub", "pdf"]}}
+}`, countingConverterJS(`baseName(ctx.sourcePath) + "-m.epub"`))
+	bookDir := testgen.CreateSubDir(t, e.library, "Book")
+	testgen.GenerateEPUB(t, bookDir, "book.epub", testgen.EPUBOptions{Title: "Book"})
+	source := filepath.Join(bookDir, "book.epub")
+
+	logs := e.runScanWithJob()
+	assert.Equal(t, 1, e.callCount("copy-m", source), "copy-m could still make a PDF from it")
+	assert.Len(t, logsWith(logs, models.LogLevelInfo, "copy-m", "already made", source, "book-m.epub"), 1)
+	require.NoError(t, e.runScan())
+	assert.Equal(t, 1, e.callCount("copy-m", source), "the dropped output is remembered like a decline")
+
+	entries, err := os.ReadDir(bookDir)
+	require.NoError(t, err)
+	var names []string
+	for _, entry := range entries {
+		if strings.HasSuffix(entry.Name(), ".epub") {
+			names = append(names, entry.Name())
+		}
+	}
+	// copy-m still converts copy-a's output, which nothing has made an EPUB
+	// from yet.
+	assert.ElementsMatch(t, []string{"book.epub", "book-a.epub", "book-a-m.epub"}, names)
+}
+
 func TestScanConvert_UndeclaredOutputExtensionIsDropped(t *testing.T) {
 	t.Parallel()
 	e := newConvertEnv(t)

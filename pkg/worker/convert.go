@@ -330,6 +330,13 @@ func (p *conversionPass) claim(source, outputPath string) {
 	p.claimed[source+"\x00"+models.FileTypeForPath(outputPath)] = struct{}{}
 }
 
+// isClaimed reports whether a file of outputPath's type has been made from
+// source already.
+func (p *conversionPass) isClaimed(source, outputPath string) bool {
+	_, ok := p.claimed[source+"\x00"+models.FileTypeForPath(outputPath)]
+	return ok
+}
+
 // allClaimed reports whether every File Type c may produce from source has
 // been made from it already.
 func (p *conversionPass) allClaimed(c *inputConverter, source string) bool {
@@ -475,6 +482,19 @@ func (p *conversionPass) run(ctx context.Context, c *inputConverter, path string
 			"target_types": c.cap.Targets(),
 		})
 		record.Reason = new("The plugin made " + filepath.Base(output) + ", which isn't a type it declares.")
+		p.saveDeclined(ctx, record)
+		return "", false
+	}
+
+	// A converter that declares several types is offered the source until
+	// each is made, so this one may return a type an earlier one made.
+	if p.isClaimed(path, output) {
+		p.log.info("converter output is a type already made from this file, skipping", logger.Data{
+			"plugin": pluginID,
+			"path":   path,
+			"output": filepath.Base(output),
+		})
+		record.Reason = new("The plugin made " + filepath.Base(output) + ", but another plugin already made that type from this file.")
 		p.saveDeclined(ctx, record)
 		return "", false
 	}
