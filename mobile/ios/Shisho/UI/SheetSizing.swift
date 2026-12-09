@@ -272,11 +272,22 @@ private struct DismissAttempts: UIViewControllerRepresentable {
         }
 
         override func responds(to selector: Selector!) -> Bool {
-            super.responds(to: selector) || (original?.responds(to: selector) ?? false)
+            if super.responds(to: selector) { return true }
+            return forwardedOriginal?.responds(to: selector) ?? false
         }
 
         override func forwardingTarget(for selector: Selector!) -> Any? {
-            original
+            forwardedOriginal
+        }
+
+        /// SwiftUI's delegate, for NSObject's forwarding, which is
+        /// nonisolated. UIKit only asks a presentation's delegate on the main
+        /// thread; anywhere else there's nothing to forward to.
+        private nonisolated var forwardedOriginal: (any UIAdaptivePresentationControllerDelegate)? {
+            guard Thread.isMainThread else { return nil }
+            // concurrency-exception: checked to be the main thread just above,
+            // and NSObject's forwarding methods can't be main actor isolated.
+            return MainActor.assumeIsolated { original }
         }
     }
 }
