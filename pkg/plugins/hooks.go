@@ -104,6 +104,10 @@ func (m *Manager) RunInputConverter(ctx context.Context, rt *Runtime, sourcePath
 		return nil, errors.New("plugin does not have an inputConverter hook")
 	}
 
+	// The converter's time starts once it has the runtime, so waiting
+	// behind another hook on the same plugin is never taken for a timeout.
+	defer rt.lockForHook(ctx)()
+
 	parent := ctx
 	timeout := m.inputConverterTimeout
 	if timeout == 0 {
@@ -111,11 +115,7 @@ func (m *Manager) RunInputConverter(ctx context.Context, rt *Runtime, sourcePath
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	// The time spent waiting for the runtime counts, so the deadline the
-	// plugin sees is set now.
 	deadline, _ := ctx.Deadline()
-
-	defer rt.lockForHook(ctx)()
 
 	// Set up FSContext
 	pluginDir := filepath.Join(m.pluginDir, rt.scope, rt.pluginID)
@@ -126,7 +126,35 @@ func (m *Manager) RunInputConverter(ctx context.Context, rt *Runtime, sourcePath
 		fsCtx.Cleanup() //nolint:errcheck
 	}()
 
-	// Get the convert method
+	// Looking up convert and reading its result can run the plugin's
+	// getters, so they run under the watcher too, and a panic from one is
+	// returned as an error.
+	var result *ConvertResult
+	var callErr error
+	invokeHook(ctx, rt, func() {
+		defer func() {
+			if r := recover(); r != nil {
+				if ie, ok := r.(*goja.InterruptedError); ok {
+					callErr = ie
+					return
+				}
+				callErr = errors.Wrapf(errJSPanic, "%v", r)
+			}
+		}()
+		result, callErr = callInputConverter(rt, sourcePath, targetDir, deadline)
+	})
+	if callErr != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) && parent.Err() == nil {
+			return nil, errors.Wrapf(ErrConverterTimedOut, "after %s", timeout)
+		}
+		return nil, callErr
+	}
+	return result, nil
+}
+
+// callInputConverter calls inputConverter.convert() and parses its result.
+// It must run inside invokeHook.
+func callInputConverter(rt *Runtime, sourcePath, targetDir string, deadline time.Time) (*ConvertResult, error) {
 	converterObj := rt.inputConverter.ToObject(rt.vm)
 	convertVal := converterObj.Get("convert")
 	if convertVal == nil || goja.IsUndefined(convertVal) {
@@ -137,26 +165,15 @@ func (m *Manager) RunInputConverter(ctx context.Context, rt *Runtime, sourcePath
 		return nil, errors.New("inputConverter.convert is not a function")
 	}
 
-	// Build the context argument
 	contextObj := rt.vm.NewObject()
 	contextObj.Set("sourcePath", sourcePath)         //nolint:errcheck
 	contextObj.Set("targetDir", targetDir)           //nolint:errcheck
 	contextObj.Set("deadline", deadline.UnixMilli()) //nolint:errcheck
 
-	// Call the hook under a watcher that forwards ctx cancellation into the VM.
-	var result goja.Value
-	var callErr error
-	invokeHook(ctx, rt, func() {
-		result, callErr = safeCallJS(convertFn, goja.Undefined(), rt.vm.ToValue(contextObj))
-	})
-	if callErr != nil {
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) && parent.Err() == nil {
-			return nil, errors.Wrapf(ErrConverterTimedOut, "after %s", timeout)
-		}
-		return nil, errors.Wrap(callErr, "inputConverter.convert failed")
+	result, err := safeCallJS(convertFn, goja.Undefined(), rt.vm.ToValue(contextObj))
+	if err != nil {
+		return nil, errors.Wrap(err, "inputConverter.convert failed")
 	}
-
-	// Parse the result
 	return parseConvertResult(rt.vm, result)
 }
 

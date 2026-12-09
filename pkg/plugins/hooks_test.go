@@ -1009,3 +1009,68 @@ func TestRunInputConverter_TimeoutIsItsOwnError(t *testing.T) {
 	require.Error(t, err)
 	assert.NotErrorIs(t, err, ErrConverterTimedOut)
 }
+
+// A converter's time starts when it gets the runtime, not while it waits
+// behind another hook on the same plugin.
+func TestRunInputConverter_WaitingForTheRuntimeDoesNotCount(t *testing.T) {
+	t.Parallel()
+	mgr, rt := loadInlineConverter(t, "queued", `var plugin = {inputConverter: {convert: function() {
+  shisho.sleep(20);
+  return {success: false, reason: "done"};
+}}};`)
+	mgr.inputConverterTimeout = 200 * time.Millisecond
+
+	rt.mu.Lock()
+	go func() {
+		time.Sleep(400 * time.Millisecond)
+		rt.mu.Unlock()
+	}()
+
+	result, err := mgr.RunInputConverter(context.Background(), rt, "/nonexistent/source.pdf", t.TempDir())
+	require.NoError(t, err)
+	assert.Equal(t, "done", result.Reason)
+}
+
+// Reading the converter's result runs its getters, under the same limit and
+// without crashing the server when one throws.
+func TestRunInputConverter_ResultGettersAreCovered(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		getter  string
+		timeout bool
+	}{
+		"throws": {getter: `throw new Error("no reason")`},
+		"stalls": {getter: `while (true) {}`, timeout: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			mgr, rt := loadInlineConverter(t, "getter-"+name, `var plugin = {inputConverter: {convert: function() {
+  return Object.defineProperty({success: false}, "reason", {get: function() { `+tc.getter+` }});
+}}};`)
+			mgr.inputConverterTimeout = 200 * time.Millisecond
+
+			_, err := mgr.RunInputConverter(context.Background(), rt, "/nonexistent/source.pdf", t.TempDir())
+			require.Error(t, err)
+			if tc.timeout {
+				require.ErrorIs(t, err, ErrConverterTimedOut)
+			} else {
+				assert.Contains(t, err.Error(), "no reason")
+			}
+		})
+	}
+}
+
+// A long reason is cut to maxConvertReasonLength characters.
+func TestRunInputConverter_LongReasonIsTruncated(t *testing.T) {
+	t.Parallel()
+	mgr, rt := loadInlineConverter(t, "wordy", `var plugin = {inputConverter: {convert: function() {
+  return {success: false, reason: "  " + new Array(2001).join("é") + "  "};
+}}};`)
+
+	result, err := mgr.RunInputConverter(context.Background(), rt, "/nonexistent/source.pdf", t.TempDir())
+	require.NoError(t, err)
+	reason := []rune(result.Reason)
+	assert.Len(t, reason, maxConvertReasonLength)
+	assert.Equal(t, '…', reason[len(reason)-1])
+	assert.Equal(t, 'é', reason[0])
+}
