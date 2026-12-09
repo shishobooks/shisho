@@ -173,9 +173,12 @@ func TestCandidateForms(t *testing.T) {
 		input string
 		want  []string // exact expected output (order matters: raw first)
 	}{
-		{"isbn hyphenated", "978-0-316-76948-8", []string{"978-0-316-76948-8", "9780316769488"}},
-		{"isbn clean", "9780316769488", []string{"9780316769488"}},
-		{"isbn with prefix", "ISBN: 978-0-316-76948-8", []string{"ISBN: 978-0-316-76948-8", "9780316769488"}},
+		{"isbn hyphenated", "978-0-316-76948-8", []string{"978-0-316-76948-8", "9780316769488", "0316769487"}},
+		{"isbn clean", "9780316769488", []string{"9780316769488", "0316769487"}},
+		{"isbn with prefix", "ISBN: 978-0-316-76948-8", []string{"ISBN: 978-0-316-76948-8", "9780316769488", "0316769487"}},
+		{"isbn-10 finds its isbn-13", "0-316-76948-7", []string{"0-316-76948-7", "0316769487", "9780316769488"}},
+		{"isbn-10 with x check digit", "080442957X", []string{"080442957X", "9780804429573"}},
+		{"979 isbn-13 has no isbn-10", "9791032305690", []string{"9791032305690"}},
 		{"asin lowercase", "b08n5wrwnw", []string{"b08n5wrwnw", "B08N5WRWNW"}},
 		{"asin already canonical", "B08N5WRWNW", []string{"B08N5WRWNW"}},
 		{"uuid urn prefix mixed case", "URN:UUID:A1B2C3D4-E5F6-7890-ABCD-EF1234567890", []string{
@@ -206,6 +209,44 @@ func TestCandidateForms(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestISBNConversion(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		isbn10 string
+		isbn13 string
+	}{
+		{"0316769487", "9780316769488"},
+		{"080442957X", "9780804429573"},
+		{"0306406152", "9780306406157"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.isbn10, func(t *testing.T) {
+			t.Parallel()
+			got13, ok := ISBN10To13(tt.isbn10)
+			assert.True(t, ok)
+			assert.Equal(t, tt.isbn13, got13)
+			got10, ok := ISBN13To10(tt.isbn13)
+			assert.True(t, ok)
+			assert.Equal(t, tt.isbn10, got10)
+		})
+	}
+
+	t.Run("979 has no isbn-10", func(t *testing.T) {
+		t.Parallel()
+		_, ok := ISBN13To10("9791032305690")
+		assert.False(t, ok)
+	})
+	t.Run("invalid input converts to nothing", func(t *testing.T) {
+		t.Parallel()
+		_, ok := ISBN10To13("0316769480")
+		assert.False(t, ok)
+		_, ok = ISBN13To10("9780316769489")
+		assert.False(t, ok)
+		_, ok = ISBN10To13("978-0-316")
+		assert.False(t, ok)
+	})
 }
 
 // TestKey_FormatContract locks in the exact string format of Key's output.

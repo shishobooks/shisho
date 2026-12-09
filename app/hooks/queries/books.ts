@@ -175,6 +175,8 @@ export const useUpdateFile = () => {
       queryClient.invalidateQueries({
         queryKey: [SearchQueryKey.GlobalSearch],
       });
+      // A File's identifiers decide which Books Reading History suggests.
+      invalidateReadingRecords(queryClient);
     },
   });
 };

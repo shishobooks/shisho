@@ -88,6 +88,22 @@ type ReadThroughIdentifier struct {
 	Value string `json:"value"`
 }
 
+// RejectedSuggestion is a Book a user said "Not this Book" to for an
+// Unlinked Read-through. It keeps the Read-through's identity, its title,
+// authors, and identifiers, so it holds for every Read-through of that
+// identity rather than only the one it was said on.
+type RejectedSuggestion struct {
+	bun.BaseModel `bun:"table:rejected_suggestions,alias:rjs" tstype:"-"`
+
+	ID          int                     `bun:",pk,nullzero" json:"id"`
+	CreatedAt   time.Time               `bun:",nullzero,notnull,default:current_timestamp" json:"created_at"`
+	UserID      int                     `bun:",nullzero" json:"user_id"`
+	BookID      int                     `bun:",nullzero" json:"book_id"`
+	Title       string                  `bun:",notnull" json:"title"`
+	Authors     []string                `bun:",type:json,notnull" json:"authors"`
+	Identifiers []ReadThroughIdentifier `bun:",type:json,notnull" json:"identifiers"`
+}
+
 // Began is when rt began, by when it happened.
 func (rt *ReadThrough) Began() time.Time {
 	if rt.BeganAt != nil {

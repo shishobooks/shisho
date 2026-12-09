@@ -696,17 +696,14 @@ func (h *handler) listHistory(c echo.Context) error {
 		return errors.WithStack(err)
 	}
 	ctx := c.Request().Context()
-	readThroughs, total, err := h.readingService.ListHistory(ctx, user.ID, HistoryOptions{
-		Outcome:  params.Outcome,
-		Unlinked: params.Unlinked,
-		Year:     params.Year,
-		Limit:    params.Limit,
-		Offset:   params.Offset,
+	items, total, err := h.readingService.HistoryPage(ctx, user, HistoryOptions{
+		Outcome:   params.Outcome,
+		Unlinked:  params.Unlinked,
+		Suggested: params.Suggested,
+		Year:      params.Year,
+		Limit:     params.Limit,
+		Offset:    params.Offset,
 	})
-	if err != nil {
-		return err
-	}
-	items, err := h.readingService.BuildHistoryEntries(ctx, user, readThroughs)
 	if err != nil {
 		return err
 	}
@@ -715,6 +712,49 @@ func (h *handler) listHistory(c echo.Context) error {
 		return err
 	}
 	return errors.WithStack(c.JSON(http.StatusOK, ListReadingHistoryResponse{Items: items, Total: total, Years: years}))
+}
+
+// suggestionCount says how many of the caller's Unlinked Read-throughs, by
+// identity, have a Book suggested, for the user menu. It takes no user, so
+// it only ever counts the caller's own.
+func (h *handler) suggestionCount(c echo.Context) error {
+	user, err := auth.RequireUser(c)
+	if err != nil {
+		return err
+	}
+	count, err := h.readingService.SuggestionCount(c.Request().Context(), user)
+	if err != nil {
+		return err
+	}
+	return errors.WithStack(c.JSON(http.StatusOK, ReadingSuggestionCountResponse{Count: count}))
+}
+
+// rejectSuggestion says "Not this Book" to :bookId for the caller's own
+// Unlinked :id Read-through, so it isn't suggested for that identity again.
+func (h *handler) rejectSuggestion(c echo.Context) error {
+	user, err := auth.RequireUser(c)
+	if err != nil {
+		return err
+	}
+	rt, err := h.requireOwnReadThrough(c, user)
+	if err != nil {
+		return err
+	}
+	bookID, err := httputil.ParamID(c, "bookId", "Book")
+	if err != nil {
+		return err
+	}
+	if err := h.requireLinkTarget(c, bookID); err != nil {
+		return err
+	}
+	err = h.readingService.RejectSuggestion(c.Request().Context(), rt, bookID)
+	if errors.Is(err, ErrNotUnlinked) {
+		return errcodes.InvalidState("This Read-through is on a book, so nothing is suggested for it.")
+	}
+	if err != nil {
+		return err
+	}
+	return errors.WithStack(c.NoContent(http.StatusNoContent))
 }
 
 // stats returns the caller's Reading Stats for one year, or all time. It

@@ -33,6 +33,7 @@ import {
   type ReadingStatsHeatmapResponse,
   type ReadingStatsQuery,
   type ReadingStatsResponse,
+  type ReadingSuggestionCountResponse,
   type ReadThroughChangeResponse,
   type ReadThroughSessionsResponse,
   type ReorderToReadPayload,
@@ -288,6 +289,55 @@ export const useReadingHistory = (
     queryKey: [QueryKey.ReadingHistory, query],
     queryFn: ({ signal }) =>
       API.request("GET", "/reading/history", null, query, signal),
+  });
+};
+
+// How many of the user's Unlinked Read-throughs have a Book suggested,
+// counting rereads of one Book once, for the user menu. It sits under the
+// Reading History key, so every reading change and every finished scan,
+// which can add the Book suggested, refetches it.
+export const useReadingSuggestionCount = (
+  options: Omit<
+    UseQueryOptions<ReadingSuggestionCountResponse, ShishoAPIError>,
+    "queryKey" | "queryFn"
+  > = {},
+) => {
+  return useQuery<ReadingSuggestionCountResponse, ShishoAPIError>({
+    ...options,
+    enabled: useRequires("books:read", options.enabled ?? true),
+    queryKey: [QueryKey.ReadingHistory, "suggestion-count"],
+    queryFn: ({ signal }) =>
+      API.request(
+        "GET",
+        "/reading/history/suggestions/count",
+        null,
+        null,
+        signal,
+      ),
+  });
+};
+
+interface RejectSuggestionVariables {
+  readThroughId: number;
+  bookId: number;
+}
+
+// Says "Not this Book" to a Book suggested for an Unlinked Read-through. It
+// goes for every Read-through of that identity, so all of Reading History
+// and the count refetch.
+export const useRejectSuggestion = () => {
+  const queryClient = useQueryClient();
+  return useMutation<void, ShishoAPIError, RejectSuggestionVariables>({
+    mutationFn: ({ readThroughId, bookId }) =>
+      API.request(
+        "DELETE",
+        `/reading/read-throughs/${readThroughId}/suggestions/${bookId}`,
+        null,
+        null,
+      ),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: [QueryKey.ReadingHistory] });
+    },
   });
 };
 

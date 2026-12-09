@@ -257,6 +257,7 @@ func TestNew_DemoModeRoutes(t *testing.T) {
 				"DELETE /api/reading/read-throughs/:id",
 				"POST /api/reading/read-throughs/:id/finish", "POST /api/reading/read-throughs/:id/abandon",
 				"POST /api/reading/read-throughs/:id/book", "GET /api/reading/read-throughs/:id/book-preview",
+				"DELETE /api/reading/read-throughs/:id/suggestions/:bookId", "GET /api/reading/history/suggestions/count",
 				"GET /api/reading/history", "GET /api/reading/stats", "GET /api/reading/stats/finished",
 				"GET /api/reading/stats/heatmap", "GET /api/reading/read-throughs/:id/sessions", "GET /api/reading/stats/calendar", "GET /api/reading/stats/day", "DELETE /api/reading/sessions/:id",
 				"POST /api/reading/books/:id/to-read", "DELETE /api/reading/books/:id/to-read",

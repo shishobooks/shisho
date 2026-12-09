@@ -10,6 +10,7 @@ import type {
   LinkReadThroughPreviewResponse,
   ReadingHistoryEntry,
   ReadThrough,
+  ReadThroughSuggestion,
 } from "@/types";
 
 import { ChangeBookDialog } from "./ChangeBookDialog";
@@ -48,6 +49,7 @@ const unlinked: ReadingHistoryEntry = {
   book: null,
   can_reread: false,
   session_count: 0,
+  suggestions: [],
 };
 
 const linked: ReadingHistoryEntry = {
@@ -81,6 +83,7 @@ interface Posted {
 
 const renderDialog = ({
   entry = unlinked,
+  suggestion,
   preview = () => noPrompts,
   changed = readThrough(5, { book_id: 9 }),
   refuse,
@@ -88,6 +91,7 @@ const renderDialog = ({
   libraries = [{ id: 1, name: "Books" }],
 }: {
   entry?: ReadingHistoryEntry;
+  suggestion?: ReadThroughSuggestion;
   preview?: (query: URLSearchParams) => LinkReadThroughPreviewResponse;
   changed?: ReadThrough;
   refuse?: () => Response | null;
@@ -132,7 +136,12 @@ const renderDialog = ({
   render(
     <QueryClientProvider client={client}>
       <AuthProvider>
-        <ChangeBookDialog entry={entry} onOpenChange={onOpenChange} open />
+        <ChangeBookDialog
+          entry={entry}
+          onOpenChange={onOpenChange}
+          open
+          suggestion={suggestion}
+        />
         <Toaster />
       </AuthProvider>
     </QueryClientProvider>,
@@ -164,6 +173,87 @@ describe("ChangeBookDialog", () => {
     expect(posted[0].body).not.toHaveProperty("reference");
     expect(await screen.findByText("Read-through linked")).toBeVisible();
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    // The Read-through is on the book now, so there's nothing to preview.
+    expect(previews).toHaveLength(1);
+  });
+
+  it("opens from a suggestion with its book chosen, and links it", async () => {
+    const { user, posted, previews } = renderDialog({
+      suggestion: {
+        book: { id: 9, library_id: 1, cover_cache_key: "9-1" },
+        title: "Dune",
+        authors: ["Frank Herbert"],
+        library_name: "Books",
+      },
+    });
+
+    const suggested = await screen.findByRole("radio", {
+      name: "Suggested: Dune, by Frank Herbert",
+    });
+    expect(suggested).toBeChecked();
+    // The suggested book is listed once, first, not again in the list.
+    expect(screen.getAllByRole("radio", { name: /Dune/ })).toHaveLength(1);
+    await waitFor(() => expect(linkButton()).toBeEnabled());
+    expect(previews[0]).toMatchObject({ book_id: "9" });
+
+    await user.click(linkButton());
+
+    await waitFor(() => expect(posted).toHaveLength(1));
+    expect(posted[0].body).toMatchObject({ book_id: 9 });
+    expect(await screen.findByText("Read-through linked")).toBeVisible();
+  });
+
+  it("asks before Cancel drops another book chosen over the suggestion", async () => {
+    const suggestion = {
+      book: { id: 9, library_id: 1, cover_cache_key: "9-1" },
+      title: "Dune",
+      authors: [],
+      library_name: "Books",
+    };
+    const { user, onOpenChange } = renderDialog({ suggestion });
+
+    await screen.findByRole("radio", { name: "Suggested: Dune" });
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    // The suggestion alone is no change, so Cancel just closes.
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+    expect(screen.queryByText("Unsaved Changes")).not.toBeInTheDocument();
+
+    onOpenChange.mockClear();
+    await user.click(await screen.findByRole("radio", { name: /Emma/ }));
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(await screen.findByText("Unsaved Changes")).toBeVisible();
+    expect(onOpenChange).not.toHaveBeenCalled();
+  });
+
+  it("asks for a Reference choice when linking a suggestion needs one", async () => {
+    const { user, posted } = renderDialog({
+      entry: {
+        ...unlinked,
+        read_through: readThrough(5, {
+          outcome: "underway",
+          end_day: undefined,
+        }),
+      },
+      suggestion: {
+        book: { id: 9, library_id: 1, cover_cache_key: "9-1" },
+        title: "Dune",
+        authors: [],
+        library_name: "Books",
+      },
+      // The server keeps asking, whatever was chosen so far.
+      preview: () => ({ ...noPrompts, needs_reference_choice: true }),
+    });
+
+    await screen.findByRole("radio", { name: "Suggested: Dune" });
+    expect(linkButton()).toBeDisabled();
+    await user.click(
+      await screen.findByRole("radio", { name: /Mark it finished/ }),
+    );
+    await waitFor(() => expect(linkButton()).toBeEnabled());
+    await user.click(linkButton());
+
+    await waitFor(() => expect(posted).toHaveLength(1));
+    expect(posted[0].body).toMatchObject({ book_id: 9, reference: "finish" });
   });
 
   it("offers no unlink option for an unlinked Read-through", async () => {

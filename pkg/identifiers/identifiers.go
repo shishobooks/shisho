@@ -3,6 +3,7 @@ package identifiers
 
 import (
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode"
 )
@@ -128,7 +129,9 @@ func Key(identifierType, value string) string {
 //
 //   - ISBN candidate is added only if the raw input consists exclusively of
 //     digits/hyphens/spaces (with optional leading "ISBN"/"ISBN:") AND the
-//     normalized form passes an ISBN-10 or ISBN-13 checksum.
+//     normalized form passes an ISBN-10 or ISBN-13 checksum. Its other form
+//     follows it, so a lookup by either ISBN-10 or ISBN-13 finds the other:
+//     every ISBN-10 has an ISBN-13, and a 978 ISBN-13 has an ISBN-10.
 //   - Uppercased ASIN candidate is added only if the uppercased form matches
 //     the ASIN pattern.
 //   - Lowercased UUID candidate (with `urn:uuid:` prefix stripped) is added
@@ -149,8 +152,15 @@ func CandidateForms(value string) []string {
 	}
 
 	if looksLikeISBN(value) {
-		if normalized := NormalizeISBN(value); (len(normalized) == 13 && ValidateISBN13(normalized)) || (len(normalized) == 10 && ValidateISBN10(normalized)) {
+		normalized := NormalizeISBN(value)
+		if isbn10, ok := ISBN13To10(normalized); ok {
 			addIfNew(normalized)
+			addIfNew(isbn10)
+		} else if len(normalized) == 13 && ValidateISBN13(normalized) {
+			addIfNew(normalized)
+		} else if isbn13, ok := ISBN10To13(normalized); ok {
+			addIfNew(normalized)
+			addIfNew(isbn13)
 		}
 	}
 	if upper := strings.ToUpper(value); asinRegex.MatchString(upper) {
@@ -198,6 +208,44 @@ func NormalizeISBN(value string) string {
 		}
 	}
 	return strings.ToUpper(result.String())
+}
+
+// ISBN10To13 returns the ISBN-13 of isbn10, a normalized ISBN-10, and
+// whether it is one.
+func ISBN10To13(isbn10 string) (string, bool) {
+	if !ValidateISBN10(isbn10) {
+		return "", false
+	}
+	body := "978" + isbn10[:9]
+	var sum int
+	for i, r := range body {
+		digit := int(r - '0')
+		if i%2 == 0 {
+			sum += digit
+		} else {
+			sum += digit * 3
+		}
+	}
+	return body + strconv.Itoa((10-sum%10)%10), true
+}
+
+// ISBN13To10 returns the ISBN-10 of isbn13, a normalized ISBN-13, and
+// whether it has one. Only a valid 978 ISBN-13 does: the 979 range has no
+// ISBN-10.
+func ISBN13To10(isbn13 string) (string, bool) {
+	if !strings.HasPrefix(isbn13, "978") || !ValidateISBN13(isbn13) {
+		return "", false
+	}
+	body := isbn13[3:12]
+	var sum int
+	for i, r := range body {
+		sum += int(r-'0') * (10 - i)
+	}
+	check := (11 - sum%11) % 11
+	if check == 10 {
+		return body + "X", true
+	}
+	return body + strconv.Itoa(check), true
 }
 
 // ValidateISBN10 validates an ISBN-10 checksum.
