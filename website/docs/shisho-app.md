@@ -4,7 +4,7 @@ The Shisho app is Shisho's own app for iPhone, iPad, and Android 10 or newer. It
 
 Install it on iPhone or iPad from the [App Store](https://apps.apple.com/app/id6840226801). The Android app isn't available to install yet.
 
-On Android, you can sign in, browse and search offline, switch between accounts, manage your reading record, listen to audiobooks, read EPUB, KePub, MOBI, and AZW3 books, and download and share files. It can't open comics or PDFs yet. What this page says about those is for iPhone and iPad.
+On Android, you can sign in, browse and search offline, switch between accounts, manage your reading record, listen to audiobooks, read EPUB, KePub, MOBI, AZW3, CBZ, and PDF files, and download and share files.
 
 ## Server Requirements
 

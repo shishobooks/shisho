@@ -561,6 +561,8 @@ suspend fun CatalogStore.applyJournalResults(results: List<JournalResult>, sent:
                     }
                     finishBookmarkChange(db, result.id, duplicate = result.result == JournalResultKind.Duplicate)
                     keepAccepted(db, row, now, duplicate = result.result == JournalResultKind.Duplicate)
+                    // Kept until the feed brings the Book's flow as the server kept it.
+                    db.execute("UPDATE chosen_page_flows SET accepted = 1 WHERE event_id = ?", result.id)
                     val there = db.first("SELECT EXISTS (SELECT 1 FROM journal WHERE event_id = ?)", result.id) { it.long(0) != 0L } ?: false
                     if (there) {
                         db.execute("DELETE FROM journal WHERE event_id = ?", result.id)
@@ -571,6 +573,7 @@ suspend fun CatalogStore.applyJournalResults(results: List<JournalResult>, sent:
                 JournalResultKind.Refused -> {
                     scope.books += restorePlaces(db, listOf(row.seq))
                     undoRefusedBookmarkChange(db, result.id)
+                    db.execute("DELETE FROM chosen_page_flows WHERE event_id = ?", result.id)
                     db.execute("DELETE FROM pending_read_through_deletes WHERE event_id = ?", result.id)
                     db.execute("DELETE FROM journal WHERE event_id = ?", result.id)
                     db.execute("INSERT INTO journal_notes (at, event_type, reason) VALUES (?, ?, ?)", now, type, result.reason)

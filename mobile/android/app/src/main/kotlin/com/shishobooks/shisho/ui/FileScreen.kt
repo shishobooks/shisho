@@ -43,6 +43,7 @@ import com.shishobooks.shisho.core.FileChapter
 import com.shishobooks.shisho.core.FileProgress
 import com.shishobooks.shisho.core.FileTypes
 import com.shishobooks.shisho.core.Format
+import com.shishobooks.shisho.core.ReaderTypes
 import com.shishobooks.shisho.core.ResourceKind
 import com.shishobooks.shisho.core.Route
 import com.shishobooks.shisho.core.book as readBook
@@ -67,7 +68,7 @@ import java.util.Date
 fun FileScreen(bookId: Long, fileId: Long) {
     val found by observed("book", bookId) { Read(readBook(it, bookId)) }
     val chapters by observed("chapters", fileId) { fileChapters(it, fileId) }
-    val download by observed("download", fileId) { readDownload(it, fileId) }
+    val download by observed("download", fileId) { Read(readDownload(it, fileId)) }
     val deviceId = LocalModel.current.session?.account?.deviceId.orEmpty()
     val listen by observed("listen", bookId, fileId, deviceId) { Read(listenProgress(it, bookId, fileId, ownDeviceId = deviceId)) }
     val book = found?.value
@@ -81,13 +82,19 @@ fun FileScreen(bookId: Long, fileId: Long) {
         when {
             file != null -> {
                 FileHero(book, file) { tint = it }
-                FileActions(file.id, file.label, FileTypes.isKnown(file.fileType), download, Modifier.padding(top = 20.dp))
+                FileActions(file.id, file.label, FileTypes.isKnown(file.fileType), download?.value, Modifier.padding(top = 20.dp))
                 listen?.value?.let {
                     val available = LocalModel.current.canOpen(it.fileId)
                     ListenCard(it, Modifier.padding(top = 22.dp).needsConnection(available), available)
                 }
                 val edition = editionRows(file)
                 if (edition.isNotEmpty()) Rows(edition, Modifier.padding(top = 24.dp))
+                val pages = file.pageCount ?: 0
+                if (file.fileType in ReaderTypes.pageBased && pages > 0) {
+                    // Between the edition and the chapters, as the web places it.
+                    Heading(resources().pages(pages.toLong()))
+                    FilePageGrid(file.id, pages.toInt(), download)
+                }
                 Chapters(file, chapters.orEmpty())
                 Heading(text(R.string.on_disk))
                 Rows(diskRows(file), Modifier.testTag("file.disk"))

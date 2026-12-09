@@ -184,6 +184,8 @@ internal fun applyEntry(db: Db, entry: FeedEntry, generation: Long, touched: Tou
                     """,
                     record.bookId, record.rating, record.toReadPosition, record.reference, record.pageFlow?.raw, generation,
                 )
+                // The server's answer to a flow chosen here has arrived.
+                db.execute("DELETE FROM chosen_page_flows WHERE book_id = ? AND accepted", record.bookId)
             }
         }
         FeedKind.List -> {
@@ -295,14 +297,14 @@ private fun upsertBook(db: Db, book: FeedBook, generation: Long) {
             """
             INSERT OR REPLACE INTO book_files (id, book_id, position, file_type, file_role, size_bytes, display_name, release_date,
                 page_count, word_count, duration_seconds, cover_version, publisher_id, publisher, identifiers, codec, bitrate,
-                language, abridged, url, reading_direction, filepath, file_modified_at, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                language, abridged, url, reading_direction, filepath, file_modified_at, created_at, pages)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             file.id, book.id, position, file.fileType.raw, file.fileRole.raw, file.sizeBytes, file.displayName, file.releaseDate,
             file.pageCount, file.wordCount, file.audiobookDurationSeconds, file.coverVersion, file.publisher?.publisherId,
             file.publisher?.name, ShishoJson.encodeToString(ListSerializer(BookDetail.Identifier.serializer()), identifiers),
             file.audiobookCodec, file.audiobookBitrateBps, file.language, file.abridged, file.url, file.readingDirection?.raw,
-            file.filepath, timestamp(file.fileModifiedAt), timestamp(file.createdAt),
+            file.filepath, timestamp(file.fileModifiedAt), timestamp(file.createdAt), namesJson(file.pages),
         )
         file.chapters.forEachIndexed { index, chapter ->
             db.execute(

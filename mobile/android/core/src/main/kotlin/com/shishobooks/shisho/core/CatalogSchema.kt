@@ -15,6 +15,7 @@ internal val catalogMigrations = listOf(
         createBookmarks(db)
         createDownloads(db)
         createReaderState(db)
+        createPageLists(db)
     },
 )
 
@@ -44,7 +45,10 @@ private fun createCatalog(db: Db) {
             -- The download from the start under way is the account's first
             -- copy, and one finished that the Library tab hasn't opened for.
             first_copy INTEGER NOT NULL DEFAULT 0,
-            first_copy_finished INTEGER NOT NULL DEFAULT 0
+            first_copy_finished INTEGER NOT NULL DEFAULT 0,
+            -- The feed was asked to leave CBZs' pages out
+            -- (CatalogStore.feedPagesLeftOut).
+            pages_left_out INTEGER NOT NULL DEFAULT 0
         )
         """,
     )
@@ -143,7 +147,10 @@ private fun createCatalog(db: Db) {
             reading_direction TEXT,
             filepath TEXT NOT NULL,
             file_modified_at REAL,
-            created_at REAL
+            created_at REAL,
+            -- A CBZ's pages as JSON names, in the server's order, when the
+            -- feed sends them; page_lists has them otherwise.
+            pages TEXT NOT NULL DEFAULT '[]'
         )
         """,
     )

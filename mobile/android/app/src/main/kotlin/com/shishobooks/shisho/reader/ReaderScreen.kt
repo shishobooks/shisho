@@ -213,9 +213,9 @@ fun ReaderScreen(model: ReaderModel, close: () -> Unit) {
             }
         }
         // Over the page, in its colors, while the book opens or if it can't.
-        ReaderStatus(model, pageForeground, Color(theme.backgroundArgb()))
+        ReaderStatus(model.phase, model.downloadFraction, pageForeground, Color(theme.backgroundArgb()), model::reload)
         AnimatedVisibility(model.turnWaiting, Modifier.align(Alignment.Center), enter = fadeIn(tween(150)), exit = fadeOut(tween(150))) {
-            val label = text(R.string.reader_loading_next_page)
+            val label = text(R.string.reader_loading_page)
             Box(
                 Modifier
                     .background(Theme.background.copy(alpha = 0.85f), CircleShape)
@@ -302,7 +302,7 @@ fun ReaderScreen(model: ReaderModel, close: () -> Unit) {
  * The bars come back with a swipe from the edge.
  */
 @Composable
-private fun ReaderWindow(reading: Boolean) {
+internal fun ReaderWindow(reading: Boolean) {
     val view = LocalView.current
     val activity = LocalActivity.current
     DisposableEffect(view) {
@@ -360,25 +360,36 @@ private fun ReaderShortcuts(model: ReaderModel, reading: Boolean, searchActive: 
 @Composable
 private fun ReaderTopBar(model: ReaderModel, close: () -> Unit, open: (ReaderSheet) -> Unit) {
     val reading = model.phase == ReaderModel.Phase.Reading
+    ReaderTopBarFrame(model.chapterTitle, model.file.book.title, close, TOP_BAR_SIDE) {
+        Control("reader.search", text(R.string.reader_search), { open(ReaderSheet.Search) }, Modifier.size(44.dp), enabled = reading) {
+            FixedIcon(Lucide.Search, 20.dp, tint = Theme.foreground)
+        }
+        // A book with no table of contents has no Contents to show.
+        if (model.contents.isNotEmpty()) {
+            Control("reader.contents", text(R.string.reader_contents), { open(ReaderSheet.Contents) }, Modifier.size(44.dp), enabled = reading) {
+                FixedIcon(Lucide.List, 20.dp, tint = Theme.foreground)
+            }
+        }
+        Control("reader.settings", text(R.string.reader_settings), { open(ReaderSheet.Settings) }, Modifier.size(44.dp), enabled = reading) {
+            FixedIcon(Lucide.Settings, 20.dp, tint = Theme.foreground)
+        }
+    }
+}
+
+/**
+ * The bar over the page every reader shares: Book on the left, the chapter
+ * and book in the middle, centered while it fits (ReaderTitleLayout), and
+ * the reader's own buttons on the right. sideRoom is the wider side's,
+ * which doesn't grow with the text size.
+ */
+@Composable
+internal fun ReaderTopBarFrame(chapter: String?, book: String, close: () -> Unit, sideRoom: Dp, buttons: @Composable () -> Unit) {
     Column(Modifier.fillMaxWidth().background(Theme.background)) {
         Layout(
             {
                 ReaderCloseButton(close)
-                ReaderTitle(model.chapterTitle, model.file.book.title)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Control("reader.search", text(R.string.reader_search), { open(ReaderSheet.Search) }, Modifier.size(44.dp), enabled = reading) {
-                        FixedIcon(Lucide.Search, 20.dp, tint = Theme.foreground)
-                    }
-                    // A book with no table of contents has no Contents to show.
-                    if (model.contents.isNotEmpty()) {
-                        Control("reader.contents", text(R.string.reader_contents), { open(ReaderSheet.Contents) }, Modifier.size(44.dp), enabled = reading) {
-                            FixedIcon(Lucide.List, 20.dp, tint = Theme.foreground)
-                        }
-                    }
-                    Control("reader.settings", text(R.string.reader_settings), { open(ReaderSheet.Settings) }, Modifier.size(44.dp), enabled = reading) {
-                        FixedIcon(Lucide.Settings, 20.dp, tint = Theme.foreground)
-                    }
-                }
+                ReaderTitle(chapter, book)
+                Row(verticalAlignment = Alignment.CenterVertically) { buttons() }
             },
             Modifier
                 .fillMaxWidth()
@@ -391,7 +402,7 @@ private fun ReaderTopBar(model: ReaderModel, close: () -> Unit, open: (ReaderShe
             val buttonsPlaced = buttons.measure(loose)
             val bar = constraints.maxWidth
             val place = ReaderTitleLayout.of(
-                bar, title.maxIntrinsicWidth(constraints.maxHeight), closePlaced.width, buttonsPlaced.width, TOP_BAR_SIDE.roundToPx(), 4.dp.roundToPx(),
+                bar, title.maxIntrinsicWidth(constraints.maxHeight), closePlaced.width, buttonsPlaced.width, sideRoom.roundToPx(), 4.dp.roundToPx(),
             )
             val titlePlaced = title.measure(loose.copy(minWidth = place.width, maxWidth = place.width))
             val height = maxOf(constraints.minHeight, closePlaced.height, titlePlaced.height, buttonsPlaced.height)
@@ -414,7 +425,7 @@ private val TOP_BAR_SIDE = 44.dp * 3
 
 /** Back to the Book's page. */
 @Composable
-private fun ReaderCloseButton(close: () -> Unit) {
+internal fun ReaderCloseButton(close: () -> Unit) {
     val book = text(R.string.reader_book)
     val hint = text(R.string.reader_closes_the_book)
     Row(
@@ -437,7 +448,7 @@ private fun ReaderCloseButton(close: () -> Unit) {
 
 /** The chapter and the book over the page, or the book alone. */
 @Composable
-private fun ReaderTitle(chapter: String?, book: String) {
+internal fun ReaderTitle(chapter: String?, book: String) {
     val spoken = listOfNotNull(chapter, book).joinToString(", ")
     Column(Modifier.testTag("reader.title").clearAndSetSemantics { contentDescription = spoken; heading() }, horizontalAlignment = Alignment.CenterHorizontally) {
         Text(chapter ?: book, style = Type.subheadline.semibold, color = Theme.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -545,7 +556,7 @@ private fun PlaceRow(model: ReaderModel, showingChapter: Boolean, scrubbing: Dou
  * reader has them: always there, and disabled when there's nowhere to go.
  */
 @Composable
-private fun HistoryButton(icon: Lucide, label: String, enabled: Boolean, tag: String, action: () -> Unit) {
+internal fun HistoryButton(icon: Lucide, label: String, enabled: Boolean, tag: String, action: () -> Unit) {
     Control(tag, label, action, Modifier.size(width = 44.dp, height = 44.dp), enabled = enabled, shape = RoundedCornerShape(8.dp)) {
         FixedIcon(icon, 18.dp, tint = Theme.foreground.copy(alpha = 0.85f))
     }
@@ -619,10 +630,9 @@ private fun ReaderReadout(model: ReaderModel, foreground: Color, overButtons: Dp
  * background.
  */
 @Composable
-private fun ReaderStatus(model: ReaderModel, foreground: Color, background: Color) {
-    when (val phase = model.phase) {
+internal fun ReaderStatus(phase: ReaderModel.Phase, fraction: Double?, foreground: Color, background: Color, retry: () -> Unit) {
+    when (phase) {
         ReaderModel.Phase.Loading -> {
-            val fraction = model.downloadFraction
             val label = text(if (fraction == null) R.string.reader_opening else R.string.reader_downloading_book)
             val value = fraction?.let(Format::percent).orEmpty()
             Box(Modifier.fillMaxSize().background(background).pointerInput(Unit) {}, Alignment.Center) {
@@ -652,7 +662,7 @@ private fun ReaderStatus(model: ReaderModel, foreground: Color, background: Colo
             Column(Modifier.testTag("reader.error").padding(32.dp), Arrangement.spacedBy(14.dp), Alignment.CenterHorizontally) {
                 FixedIcon(Lucide.TriangleAlert, 30.dp, tint = foreground)
                 Text(phase.message, color = foreground, style = Type.body, textAlign = TextAlign.Center)
-                OutlineButton(text(R.string.reader_try_again), Lucide.RotateCcw, model::reload, Modifier.widthIn(max = 200.dp).testTag("reader.retry"))
+                OutlineButton(text(R.string.reader_try_again), Lucide.RotateCcw, retry, Modifier.widthIn(max = 200.dp).testTag("reader.retry"))
             }
         }
         ReaderModel.Phase.Reading -> Unit
@@ -867,7 +877,7 @@ private fun ImageViewer(image: OpenImage, close: () -> Unit) {
 
 /** Text over the reader at most as large as iOS's xxxLarge, about 1.35 times the default, as its bars are there. */
 @Composable
-private fun CappedTextSize(content: @Composable () -> Unit) {
+internal fun CappedTextSize(content: @Composable () -> Unit) {
     val density = LocalDensity.current
     CompositionLocalProvider(LocalDensity provides Density(density.density, minOf(density.fontScale, 1.35f)), content = content)
 }

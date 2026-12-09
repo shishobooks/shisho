@@ -147,6 +147,9 @@ class DownloadManager(
     /** Told when a File's Download arrives or goes, so the player can switch to it or back to streaming. */
     var onChange: ((Long) -> Unit)? = null
 
+    /** Told when Files are newly queued or a Download arrives, so the CBZs among them get their page lists. */
+    var onQueuedOrArrived: (() -> Unit)? = null
+
     /** The Downloads finished, by File and type, kept current from the store, for [localFile]. */
     @Volatile
     private var done: Map<Long, String> = emptyMap()
@@ -269,6 +272,7 @@ class DownloadManager(
         if (queued.isEmpty()) return true
         queued.forEach { failures.remove(it) }
         log("queued ${files(queued)}")
+        onQueuedOrArrived?.invoke()
         pump()
         return true
     }
@@ -747,6 +751,7 @@ class DownloadManager(
             fetchedCopies.remove(row.fileId)
             failures.remove(row.fileId)
             log("file ${row.fileId}: downloaded, ${fetched.bytes} bytes")
+            if (kept) onQueuedOrArrived?.invoke()
             return false
         } catch (error: CancellationException) {
             // Stopped, as by the network or removing it: what's there carries on later.

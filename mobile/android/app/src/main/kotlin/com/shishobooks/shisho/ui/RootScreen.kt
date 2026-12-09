@@ -26,6 +26,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import com.shishobooks.shisho.AppModel
+import com.shishobooks.shisho.reader.OpenReader
+import com.shishobooks.shisho.reader.PageReaderScreen
 import com.shishobooks.shisho.reader.ReaderScreen
 import kotlin.coroutines.cancellation.CancellationException
 
@@ -82,7 +84,10 @@ fun RootScreen(model: AppModel) {
                             clip = backProgress > 0f
                         },
                     ) {
-                        ReaderScreen(shown, model::closeReader)
+                        when (shown) {
+                            is OpenReader.Reflowable -> ReaderScreen(shown.model, model::closeReader)
+                            is OpenReader.Pages -> PageReaderScreen(shown.model, model::closeReader)
+                        }
                     }
                 }
             }

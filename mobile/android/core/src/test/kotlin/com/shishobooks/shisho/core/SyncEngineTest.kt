@@ -80,15 +80,6 @@ class SyncEngineTest {
         assertTrue("cursor=9" in asked.last())
     }
 
-    /** The device keeps no CBZ's pages, so a server that can leaves them out. */
-    @Test
-    fun leavesPagesOutWhenTheServerCan() = runTest {
-        SyncEngine(client, CatalogFixture.store()).run()
-        SyncEngine(client, CatalogFixture.store(), capabilities = { listOf("page_lists") }).run()
-        assertFalse("without_pages" in asked[0])
-        assertTrue("without_pages=true" in asked[1])
-    }
-
     @Test
     fun startsOverWhenTheServerSaysSo() = runTest {
         val store = CatalogFixture.dune()

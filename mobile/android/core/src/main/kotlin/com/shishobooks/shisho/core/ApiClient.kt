@@ -5,6 +5,7 @@ import com.shishobooks.shisho.api.shishoapp.FeedAccess
 import com.shishobooks.shisho.api.shishoapp.FeedResponse
 import com.shishobooks.shisho.api.shishoapp.JournalPayload
 import com.shishobooks.shisho.api.shishoapp.JournalResponse
+import com.shishobooks.shisho.api.shishoapp.PageList
 import com.shishobooks.shisho.api.shishoapp.SignInPayload
 import com.shishobooks.shisho.api.shishoapp.SignInResponse
 import com.shishobooks.shisho.api.shishoapp.StatsBookRef
@@ -370,6 +371,19 @@ class ApiClient(
     suspend fun fileCover(fileId: Long, version: String, size: Int, renderKey: String): ByteArray =
         data("mobile/files/$fileId/cover", query = coverQuery(version, size, renderKey), readsCapabilities = false)
 
+    /**
+     * A CBZ's pages, in the server's order, from a server that lists them
+     * apart from the feed (`page_lists`). Listing a large archive takes the
+     * server a moment, but one that takes longer than a few seconds is
+     * treated as unreachable, so a sync isn't held up by it.
+     */
+    suspend fun pageList(fileId: Long): List<String> =
+        pageListResponse(data("mobile/files/$fileId/pages", timeoutSeconds = PAGE_LIST_TIMEOUT_SECONDS)).pages
+
+    /** A CBZ's or PDF's page at size pixels across, as an image, for the File page's grid of pages before the File is downloaded. */
+    suspend fun pageThumbnail(fileId: Long, page: Int, size: Int): ByteArray =
+        data("mobile/files/$fileId/pages/$page", query = listOf("size" to size.toString()), readsCapabilities = false)
+
     private fun coverQuery(version: String, size: Int, renderKey: String) =
         listOf("v" to version, "size" to size.toString(), "r" to renderKey)
 
@@ -496,6 +510,9 @@ class ApiClient(
     }
 
     @Serializable
+    private data class PageListShape(val pages: List<String>)
+
+    @Serializable
     private data class StatsShape(@SerialName("time_zone") val timeZone: String, val totals: Map<String, Double?>)
 
     @Serializable
@@ -596,6 +613,12 @@ class ApiClient(
                 ?: throw ApiError.ServerPredatesApp
             return parse { ShishoJson.decodeFromString(JournalResponse.serializer(), text) } ?: throw ApiError.ServerPredatesApp
         }
+
+        /** A CBZ's pages, which always come as a list of names. */
+        fun pageListResponse(body: ByteArray): PageList = shaped(body, PageListShape.serializer(), PageList.serializer())
+
+        /** How long a CBZ's pages may take to list before the server counts as unreachable. */
+        const val PAGE_LIST_TIMEOUT_SECONDS = 10L
 
         /** Reading Stats, which always have their time zone and totals. */
         fun statsResponse(body: ByteArray): StatsResponse = shaped(body, StatsShape.serializer(), StatsResponse.serializer())
