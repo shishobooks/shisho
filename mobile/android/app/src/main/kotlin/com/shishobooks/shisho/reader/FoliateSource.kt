@@ -341,10 +341,16 @@ class FoliateSource(
     // Moving
 
     /**
-     * A table of contents or link jump. The neighbors go to the same place
-     * at the same time and step from there, instead of waiting for the
-     * current page to lay out a large section. fallback, how far through the
-     * book, is where to go instead when the target isn't in this copy.
+     * A table of contents or link jump. fallback, how far through the book,
+     * is where to go instead when the target isn't in this copy.
+     *
+     * The neighbors follow once the page lands, from where it landed
+     * ([reconcile]), rather than jumping at the same time as the iOS app's
+     * do. Android's WebViews share one renderer, whose one main thread runs
+     * every page's script, and the book reaches them all through the same
+     * request threads: the neighbors loading their sections at the same
+     * time, each as large as a photo cookbook's chapter of photos, only
+     * slowed the page the reader is waiting for.
      */
     fun jump(target: ReaderTarget, fallback: Double? = null) {
         val fallbackScript = fallback?.toString() ?: "null"
@@ -352,14 +358,6 @@ class FoliateSource(
         jumpToken += 1
         current.call("R.goTo(${target.script}, $fallbackScript, $jumpToken)")
         navigating = true
-        // Scrolled, the neighbors follow once the page lands: they're the
-        // sections beside it, not the pages.
-        if (paginated) {
-            for (page in listOf(forward, back)) {
-                val token = startFlight(page)
-                page.call("R.jump(${target.script}, ${direction(page).step}, $token, $fallbackScript)")
-            }
-        }
         // In case the page never says it landed, as when its renderer ends.
         navigationTimeout?.cancel()
         navigationTimeout = scope.launch {

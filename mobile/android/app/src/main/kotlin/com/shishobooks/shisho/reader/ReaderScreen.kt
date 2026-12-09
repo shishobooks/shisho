@@ -5,6 +5,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.EaseIn
+import androidx.compose.animation.core.EaseInOut
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
@@ -37,6 +38,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.tappableElement
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -127,6 +129,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import com.shishobooks.shisho.R
 import com.shishobooks.shisho.core.Format
 import com.shishobooks.shisho.core.ImageDismiss
+import com.shishobooks.shisho.core.ImageZoom
 import com.shishobooks.shisho.core.NotePlacement
 import com.shishobooks.shisho.core.ReaderSettings
 import com.shishobooks.shisho.core.ReaderTitleLayout
@@ -237,10 +240,16 @@ fun ReaderScreen(model: ReaderModel, close: () -> Unit) {
                 AnimatedVisibility(showingSearchBar, enter = fadeIn(tween(180)), exit = fadeOut(tween(180))) {
                     // Over the bottom bar, or in the readout's place clear of
                     // the system's bar and gesture handle, as iOS's safe area keeps it.
+                    // Above three buttons it keeps the gap it keeps over the bottom
+                    // bar, as right on their edge it looks stuck to them. The gesture
+                    // handle leaves room of its own, and each dp higher covers more
+                    // of the page's last line.
+                    val buttons = WindowInsets.tappableElement.getBottom(LocalDensity.current) > 0
                     val clear = if (model.chromeVisible) {
                         Modifier.padding(bottom = 8.dp)
                     } else {
                         Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+                            .padding(bottom = if (buttons) 8.dp else 0.dp)
                     }
                     ReaderSearchBar(model.search, searchState, clear) { sheet = ReaderSheet.Search }
                 }
@@ -695,8 +704,25 @@ private fun ImageViewer(image: OpenImage, close: () -> Unit) {
     var leaving by remember(image) { mutableStateOf(false) }
     // The picture going back into place after a drag, which another stops.
     var settling by remember(image) { mutableStateOf<Job?>(null) }
+    // A double tap's zoom under way, which a pinch or another double tap stops.
+    var zooming by remember(image) { mutableStateOf<Job?>(null) }
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
+    val view = { ImageZoom.Size(size.width.toFloat(), size.height.toFloat()) }
+    val fitted = { ImageZoom.fitted(view(), ImageZoom.Size(image.bitmap.width.toFloat(), image.bitmap.height.toFloat())) }
+    // Scale and place together, eased in and out as UIScrollView's animated zoom is.
+    val zoomTo = { target: ImageZoom.Zoom ->
+        zooming?.cancel()
+        settling?.cancel()
+        val from = ImageZoom.Zoom(scale, offset.x, offset.y)
+        zooming = scope.launch {
+            animate(0f, 1f, animationSpec = tween(ImageZoom.ANIMATION_MILLIS, easing = EaseInOut)) { fraction, _ ->
+                val zoom = ImageZoom.between(from, target, fraction)
+                scale = zoom.scale
+                offset = Offset(zoom.x, zoom.y)
+            }
+        }
+    }
     // Every finger lifted, at speed, in px a second, up or down.
     val release = { speed: Float ->
         val drag = with(density) { offset.y.toDp().value }
@@ -742,7 +768,7 @@ private fun ImageViewer(image: OpenImage, close: () -> Unit) {
                 .semantics {
                     customActions = listOf(
                         CustomAccessibilityAction(zoomIn) {
-                            scale = (scale * 2f).coerceAtMost(6f)
+                            scale = (scale * 2f).coerceAtMost(ImageZoom.MAX)
                             true
                         },
                         CustomAccessibilityAction(zoomOut) {
@@ -754,20 +780,15 @@ private fun ImageViewer(image: OpenImage, close: () -> Unit) {
                 }
                 .pointerInput(image) {
                     detectTapGestures(onDoubleTap = { at ->
-                        if (scale > 1f) {
-                            scale = 1f
-                            offset = Offset.Zero
-                        } else {
-                            scale = 2.5f
-                            // Toward the tap.
-                            offset = (Offset(size.width / 2f, size.height / 2f) - at) * 1.5f
-                        }
+                        // In with the point tapped brought to the middle, or back out.
+                        if (!leaving) zoomTo(ImageZoom.doubleTap(ImageZoom.Zoom(scale, offset.x, offset.y), at.x, at.y, view(), fitted()))
                     })
                 }
                 .pointerInput(image) {
                     detectTransformGestures { _, pan, zoom, _ ->
                         if (leaving) return@detectTransformGestures
-                        val next = (scale * zoom).coerceIn(1f, 6f)
+                        zooming?.cancel()
+                        val next = (scale * zoom).coerceIn(1f, ImageZoom.MAX)
                         if (next <= 1f && zoom == 1f) {
                             // Fitting, a drag up or down closes it; one
                             // that starts sideways does nothing.
@@ -779,8 +800,10 @@ private fun ImageViewer(image: OpenImage, close: () -> Unit) {
                             }
                         } else {
                             scale = next
-                            val limitX = size.width * (scale - 1) / 2
-                            val limitY = size.height * (scale - 1) / 2
+                            // Held within the picture's edges, so a zoomed picture never pans into the black around it.
+                            val fit = fitted()
+                            val limitX = ImageZoom.limit(size.width.toFloat(), fit.width, scale)
+                            val limitY = ImageZoom.limit(size.height.toFloat(), fit.height, scale)
                             offset = Offset((offset.x + pan.x).coerceIn(-limitX, limitX), (offset.y + pan.y).coerceIn(-limitY, limitY))
                         }
                     }

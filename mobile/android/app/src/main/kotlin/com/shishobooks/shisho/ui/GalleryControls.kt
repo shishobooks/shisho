@@ -66,10 +66,17 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
@@ -267,6 +274,10 @@ fun SortedByChips(sort: GallerySort) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun Sheet(close: () -> Unit, unsaved: Boolean = false, partial: Boolean = false, content: @Composable ColumnScope.(close: () -> Unit) -> Unit) {
+    // Short, as a phone held sideways, half the height holds a row or two,
+    // so it opens full height, as iOS's sheets do there.
+    val short = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() } < 480.dp
+    val partial = partial && !short
     val guarded by rememberUpdatedState(unsaved)
     var leaving by remember { mutableStateOf(false) }
     var asking by rememberSaveable { mutableStateOf(false) }
@@ -301,7 +312,7 @@ fun Sheet(close: () -> Unit, unsaved: Boolean = false, partial: Boolean = false,
         // A sheet is a window of its own, which the root's doesn't reach.
         // Buttons for Back and Home are see-through, so the sheet's content
         // ends above them instead of scrolling under.
-        Column(Modifier.testIds().windowInsetsPadding(WindowInsets.tappableElement.only(WindowInsetsSides.Bottom))) {
+        Column(Modifier.testIds().backdropUnderButtons().windowInsetsPadding(WindowInsets.tappableElement.only(WindowInsetsSides.Bottom))) {
             content(hide)
         }
         if (asking) {
@@ -313,6 +324,23 @@ fun Sheet(close: () -> Unit, unsaved: Boolean = false, partial: Boolean = false,
                 hide()
             }
         }
+    }
+}
+
+/**
+ * The sheet's own color behind see-through Back and Home buttons, wherever
+ * the sheet is: half open, its content runs on past the bottom of the
+ * screen, which would show under the buttons as it does nowhere else.
+ */
+@Composable
+private fun Modifier.backdropUnderButtons(): Modifier {
+    val buttons = WindowInsets.tappableElement.getBottom(LocalDensity.current)
+    val windowHeight = LocalWindowInfo.current.containerSize.height
+    var top by remember { mutableFloatStateOf(0f) }
+    val color = Theme.background
+    return onGloballyPositioned { top = it.positionInWindow().y }.drawWithContent {
+        drawContent()
+        if (buttons > 0) drawRect(color, Offset(0f, windowHeight - top - buttons), Size(size.width, buttons.toFloat()))
     }
 }
 

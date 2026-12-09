@@ -15,6 +15,7 @@
 // (app/utils/readerEnd.ts). A change there changes these too.
 import "../foliate/view.js";
 
+import { localFile } from "./bookfile.js";
 import { cleanPackage } from "./package.js";
 import { stepPull } from "./pull.js";
 import { bookCSS, bookLayout, recordBookAlignment } from "./styles.js";
@@ -1506,60 +1507,6 @@ const landed = () => currentDoc() != null && view.lastLocation != null;
 
 // MARK: - The book, a part at a time
 
-// The book on the device, read a part at a time through the app, as the web
-// reader reads one from the server (app/libraries/rangeFile.ts), so no page
-// holds a whole book: a photo cookbook runs to hundreds of megabytes, and
-// three pages each read it.
-// Reads smaller than this come from a block of BLOCK bytes kept for the next
-// one: foliate's MOBI reader reads four bytes of every resource record at
-// open, hundreds of reads that would each be a round trip.
-const SMALL_READ = 16 * 1024;
-const BLOCK = 256 * 1024;
-const BLOCKS_KEPT = 8;
-
-const localFile = (url, size) => {
-  const fetchRange = async (offset, length) => {
-    const response = await fetch(url, {
-      headers: { Range: `bytes=${offset}-${offset + length - 1}` },
-    });
-    if (response.status !== 206) {
-      throw new Error(`reading the book failed: ${response.status}`);
-    }
-    // A part cut short would parse as the wrong bytes, far from the cause.
-    const data = new Uint8Array(await response.arrayBuffer());
-    const expected = Math.min(length, size - offset);
-    if (data.length !== expected) {
-      throw new Error(
-        `reading the book failed: ${data.length} of ${expected} bytes`,
-      );
-    }
-    return data;
-  };
-  const blocks = new Map();
-  const block = (start) => {
-    let data = blocks.get(start);
-    if (!data) {
-      data = fetchRange(start, Math.min(BLOCK, size - start));
-      data.catch(() => blocks.delete(start));
-      blocks.set(start, data);
-      if (blocks.size > BLOCKS_KEPT) blocks.delete(blocks.keys().next().value);
-    }
-    return data;
-  };
-  return {
-    size,
-    async read(offset, length) {
-      if (length <= 0) return new Uint8Array(0);
-      const start = Math.floor(offset / BLOCK) * BLOCK;
-      if (length <= SMALL_READ && offset + length <= start + BLOCK) {
-        const data = await block(start);
-        return data.slice(offset - start, offset - start + length);
-      }
-      return fetchRange(offset, length);
-    },
-  };
-};
-
 // What foliate's MOBI reader asks of a file: slice(start, end) and its
 // bytes (app/libraries/rangeMobi.ts).
 const rangeBlob = (file, start, end) => {
@@ -1598,9 +1545,10 @@ const openEPUB = async (file, known) => {
       return file.read(offset, length);
     }
   }
-  // An entry's data comes through in reads of chunkSize; zip.js's own 64 KB
-  // would be dozens of round trips for one photo.
-  configure({ useWebWorkers: false, chunkSize: 1024 * 1024 });
+  // An entry's data comes through in reads of chunkSize, each asked for in
+  // parts at once (bookfile.js); zip.js's own 64 KB would be dozens of round
+  // trips for one photo.
+  configure({ useWebWorkers: false, chunkSize: 4 * 1024 * 1024 });
   const reader = new ZipReader(new RangeReader());
   const entries = await reader.getEntries();
   const map = new Map(entries.map((entry) => [entry.filename, entry]));

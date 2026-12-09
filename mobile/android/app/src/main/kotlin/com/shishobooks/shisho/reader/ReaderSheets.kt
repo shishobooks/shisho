@@ -125,7 +125,9 @@ private fun ReaderSheetFrame(
     title: String, doneTag: String, close: () -> Unit, partial: Boolean = false, back: (() -> Unit)? = null,
     content: @Composable ColumnScope.(close: () -> Unit) -> Unit,
 ) {
-    Sheet(close, partial) { hide ->
+    // Named: Sheet's second Boolean is unsaved, which would ask before
+    // each swipe away, though the settings apply as they change.
+    Sheet(close, partial = partial) { hide ->
         Box(Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(min = 44.dp)) {
             if (back != null) {
                 Control("reader.sheet.back", text(R.string.back), back, Modifier.align(Alignment.CenterStart).size(44.dp)) {

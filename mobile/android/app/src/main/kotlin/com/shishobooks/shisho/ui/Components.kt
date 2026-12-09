@@ -63,6 +63,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -418,17 +419,24 @@ fun ProgressBar(value: Float, modifier: Modifier = Modifier) {
  * in smaller text under the name, when it needs saying. The whole row is
  * the control. An emphasized description stands out, as when it says why
  * something waits. horizontal is the room each side, inside the row.
+ *
+ * Its press highlight keeps at least [ToggleHighlightInset] clear of the
+ * words and the switch: a row whose own room is less, as one set straight
+ * in a sheet's margins, draws the highlight out into those margins, rounded,
+ * while the words stay where the room puts them.
  */
 @Composable
 fun SettingToggle(
     title: String, description: String?, on: Boolean, onChange: (Boolean) -> Unit, tag: String, emphasized: Boolean = false, horizontal: Dp = 16.dp,
 ) {
+    val outset = (ToggleHighlightInset - horizontal).coerceAtLeast(0.dp)
     Row(
         Modifier
             .testTag(tag)
+            .then(if (outset > 0.dp) Modifier.bleed(outset).clip(Theme.shape) else Modifier)
             .toggleable(on, role = Role.Switch, onValueChange = onChange)
             .fillMaxWidth()
-            .padding(horizontal = horizontal, vertical = 10.dp)
+            .padding(horizontal = horizontal + outset, vertical = 10.dp)
             .heightIn(min = 44.dp),
         Arrangement.spacedBy(16.dp), Alignment.CenterVertically,
     ) {
@@ -445,6 +453,19 @@ fun SettingToggle(
             ),
         )
     }
+}
+
+/** The least room a toggle's press highlight keeps each side of its words and switch. */
+private val ToggleHighlightInset = 12.dp
+
+/**
+ * Lays out what follows margin wider each side than the slot it's given,
+ * reaching into the margins around it, while taking up only the slot.
+ */
+fun Modifier.bleed(margin: Dp): Modifier = layout { measurable, constraints ->
+    val extra = margin.roundToPx() * 2
+    val placeable = measurable.measure(constraints.copy(minWidth = 0, maxWidth = constraints.maxWidth + extra))
+    layout(constraints.maxWidth, placeable.height) { placeable.place(-extra / 2, 0) }
 }
 
 /** A row of a card: an icon's or avatar's place, words, and what's at its end. */

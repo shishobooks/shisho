@@ -24,15 +24,15 @@ import kotlinx.coroutines.withContext
 object NoteFont {
     /**
      * The family for css, a computed font-family list as getComputedStyle
-     * gives it. WebView's standard font, for a page that names nothing
-     * Android has, is its sans-serif.
+     * gives it. The page's standard font, for a page that names nothing
+     * Android has, is the serif (ReaderPage sets it).
      */
     fun resolve(css: String): FontFamily {
         for (name in css.split(',')) {
             val family = name.trim().trim('"', '\'').lowercase()
             generic(family)?.let { return it }
         }
-        return FontFamily.SansSerif
+        return FontFamily.Serif
     }
 
     private fun generic(family: String): FontFamily? = when (family) {

@@ -173,8 +173,16 @@ class ReaderPage(private val context: MutableContextWrapper, private val assets:
             // The page sizes its text itself; the system's font scale is the
             // reader's own setting here, as on iOS.
             textZoom = 100
+            // A book that names no font gets a serif, as in the web reader and
+            // the iOS app, whose browsers default to Times. Android's WebView
+            // defaults to sans-serif.
+            standardFontFamily = "serif"
             setGeolocationEnabled(false)
         }
+        // The neighbors wait off to the side, and a WebView draws nothing it
+        // hasn't seen: a page turn slid in white, then the page without its
+        // pictures, then the pictures.
+        settings.offscreenPreRaster = true
         webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
                 assets.serve(request) ?: if (request.url.scheme == "blob" || request.url.scheme == "data") null else blocked()
