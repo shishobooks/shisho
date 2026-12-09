@@ -137,10 +137,12 @@ func (h *handler) upload(c echo.Context) error {
 	// hold reports whether data for document, which Shisho doesn't
 	// recognize, is held, noting the copy when it is.
 	held := map[string]bool{}
+	var heldOrder []string
 	hold := func(document string) (bool, error) {
 		if ok, seen := held[document]; seen {
 			return ok, nil
 		}
+		heldOrder = append(heldOrder, document)
 		dropped, err := h.dropped(ctx, device.ID, document)
 		if err != nil {
 			return false, err
@@ -223,6 +225,18 @@ func (h *handler) upload(c echo.Context) error {
 			refused++
 		}
 		acknowledged = append(acknowledged, event.ID)
+	}
+	// A dismissed copy's data, held like any other's, becomes its Unlinked
+	// Read-throughs, which also take what KOReader now knows of it.
+	kept := map[string]bool{}
+	for _, document := range append(heldOrder, unrecognizedDocuments(payload.Unrecognized)...) {
+		if kept[document] {
+			continue
+		}
+		kept[document] = true
+		if err := h.keepDismissed(ctx, user, device, document); err != nil {
+			return err
+		}
 	}
 	if refused > 0 {
 		logger.FromContext(ctx).Warn("koreader plugin times refused", logger.Data{
@@ -421,4 +435,13 @@ func (h *handler) pull(c echo.Context) error {
 		Cursor:      cursor,
 		Unlinked:    unlinked,
 	}))
+}
+
+// unrecognizedDocuments are the documents about describes.
+func unrecognizedDocuments(about []UnrecognizedPayload) []string {
+	documents := make([]string, len(about))
+	for i := range about {
+		documents[i] = about[i].Document
+	}
+	return documents
 }

@@ -220,10 +220,13 @@ func moveToBook(ctx context.Context, tx bun.Tx, rt *models.ReadThrough, bookID i
 	ended := pass.Outcome != rt.Outcome
 	rt.BookID = &bookID
 	rt.BookTitle, rt.BookAuthors, rt.BookIdentifiers, rt.Rating = nil, nil, nil, nil
+	// On a Book, it's no longer a KOReader copy's to land reading on: only
+	// linking the copy to a File syncs it.
+	rt.KOReaderDocument = nil
 	rt.Outcome = pass.Outcome
 	rt.EndDay = pass.EndDay
 	rt.UpdatedAt = now
-	columns := []string{"book_id", "book_title", "book_authors", "book_identifiers", "rating", "outcome", "end_day", "updated_at"}
+	columns := []string{"book_id", "book_title", "book_authors", "book_identifiers", "rating", "koreader_document", "outcome", "end_day", "updated_at"}
 	if ended {
 		rt.Paused = false
 		rt.StateChangedAt = &now

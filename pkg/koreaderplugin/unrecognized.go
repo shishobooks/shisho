@@ -368,7 +368,9 @@ var (
 // sync during it holds what it sends rather than applying it ahead of older
 // held data, and a link that fails partway is finished by trying again.
 // Whatever a sync held while it ran is applied once more after. A dismissed
-// copy links like any other, and is no longer dismissed.
+// copy links like any other, and is no longer dismissed: the Unlinked
+// Read-throughs its reading became are linked to the File's Book first, by
+// the pairing rule, and again after, for any a sync added meanwhile.
 func (h *handler) link(ctx context.Context, user *models.User, device *devices.Device, document string, fileID int) error {
 	book, err := h.currentBook(ctx, user, device, document)
 	if err != nil {
@@ -393,6 +395,9 @@ func (h *handler) link(ctx context.Context, user *models.User, device *devices.D
 		Scan(ctx)
 	if err != nil {
 		return errors.WithStack(err)
+	}
+	if err := h.reading.LinkCopy(ctx, user.ID, document, file.ID); err != nil {
+		return err
 	}
 	var holders []*devices.Device
 	for _, record := range records {
@@ -431,6 +436,11 @@ func (h *handler) link(ctx context.Context, user *models.User, device *devices.D
 		if err != nil {
 			return errors.WithStack(err)
 		}
+	}
+	if err := h.reading.LinkCopy(ctx, user.ID, document, file.ID); err != nil {
+		return err
+	}
+	for _, holder := range holders {
 		if err := h.applyHeld(ctx, user, holder, linked); err != nil {
 			return err
 		}
@@ -548,8 +558,8 @@ func (h *handler) pendingBook(ctx context.Context, user *models.User, device *de
 }
 
 // dismiss sets document on device aside: it's no longer listed to link,
-// and what was held for it, and the copy's data from then on, stay held to
-// link later.
+// and what was held for it, and the copy's data from then on, become
+// Unlinked Read-throughs (keepDismissed), to link later.
 func (h *handler) dismiss(ctx context.Context, user *models.User, device *devices.Device, document string) error {
 	book, err := h.pendingBook(ctx, user, device, document)
 	if err != nil {
@@ -565,7 +575,10 @@ func (h *handler) dismiss(ctx context.Context, user *models.User, device *device
 		Set("updated_at = ?", now).
 		Where("device_id = ? AND document = ?", device.ID, document).
 		Exec(ctx)
-	return errors.WithStack(err)
+	if err != nil {
+		return errors.WithStack(err)
+	}
+	return h.keepDismissed(ctx, user, device, document)
 }
 
 // dismissAll dismisses each of documents on device still to link, as
@@ -576,16 +589,31 @@ func (h *handler) dismissAll(ctx context.Context, user *models.User, device *dev
 	const batch = 500
 	for start := 0; start < len(documents); start += batch {
 		chunk := documents[start:min(start+batch, len(documents))]
+		var dismissed []string
+		err := h.db.NewSelect().
+			Model((*models.KOReaderUnrecognizedBook)(nil)).
+			Column("kub.document").
+			Where("kub.device_id = ? AND kub.user_id = ? AND kub.document IN (?)", device.ID, user.ID, bun.List(chunk)).
+			Where("kub.dismissed_at IS NULL AND kub.reading_deleted_at IS NULL AND kub.linked_at IS NULL").
+			Scan(ctx, &dismissed)
+		if err != nil || len(dismissed) == 0 {
+			return errors.WithStack(err)
+		}
 		now := time.Now()
-		_, err := h.db.NewUpdate().
+		_, err = h.db.NewUpdate().
 			Model((*models.KOReaderUnrecognizedBook)(nil)).
 			Set("dismissed_at = ?", now).
 			Set("updated_at = ?", now).
-			Where("device_id = ? AND user_id = ? AND document IN (?)", device.ID, user.ID, bun.List(chunk)).
+			Where("device_id = ? AND user_id = ? AND document IN (?)", device.ID, user.ID, bun.List(dismissed)).
 			Where("dismissed_at IS NULL AND reading_deleted_at IS NULL AND linked_at IS NULL").
 			Exec(ctx)
 		if err != nil {
 			return errors.WithStack(err)
+		}
+		for _, document := range dismissed {
+			if err := h.keepDismissed(ctx, user, device, document); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -593,7 +621,9 @@ func (h *handler) dismissAll(ctx context.Context, user *models.User, device *dev
 
 // restore puts document on device, dismissed or with its reading deleted,
 // back to link. A copy whose reading was deleted holds its data again from
-// then on, including what the plugin sends again (ADR 0017).
+// then on, including what the plugin sends again (ADR 0017). The Unlinked
+// Read-throughs a dismissed copy's reading became stay, and the copy's
+// data from then on is held out of sight again.
 func (h *handler) restore(ctx context.Context, user *models.User, device *devices.Device, document string) error {
 	book, err := h.currentBook(ctx, user, device, document)
 	if err != nil {
@@ -613,9 +643,10 @@ func (h *handler) restore(ctx context.Context, user *models.User, device *device
 }
 
 // deleteReading deletes the reading history held for document on device, a
-// dismissed copy, and drops the copy's data from then on, as for a copy from
-// another server's library that this one should never hold. The copy stays
-// listed as dismissed, so it can be restored.
+// dismissed copy, with the Unlinked Read-throughs it became, and drops the
+// copy's data from then on, as for a copy from another server's library
+// that this one should never hold. The copy stays listed as dismissed, so
+// it can be restored.
 func (h *handler) deleteReading(ctx context.Context, user *models.User, device *devices.Device, document string) error {
 	book, err := h.pendingBook(ctx, user, device, document)
 	if err != nil {
@@ -623,6 +654,9 @@ func (h *handler) deleteReading(ctx context.Context, user *models.User, device *
 	}
 	if book.DismissedAt == nil {
 		return errCopyNotFound
+	}
+	if err := h.reading.DeleteCopyReading(ctx, user.ID, device.ID, document); err != nil {
+		return err
 	}
 	return h.db.RunInTx(ctx, &sql.TxOptions{}, func(ctx context.Context, tx bun.Tx) error {
 		if err := dropHeld(ctx, tx, device.ID, []string{document}); err != nil {

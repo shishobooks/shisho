@@ -78,28 +78,59 @@ func (svc *Service) RecordPageRows(ctx context.Context, userID int, deviceID str
 		if fileID == nil || len(added) == 0 {
 			return nil
 		}
-		return groupRows(ctx, tx, userID, deviceID, *fileID, added, history, now)
+		return groupRows(ctx, tx, userID, deviceID, rowScope{fileID: *fileID}, added, history, now)
 	})
 }
 
-// groupRows groups rows, new to fileID, into measured Reading Sessions, as
+// rowScope is what page rows are grouped for: a File (fileID), or, with
+// copy set, a KOReader copy the user dismissed, whose Reading Sessions have
+// no File and land on its Unlinked Read-throughs.
+type rowScope struct {
+	fileID int
+	copy   *DismissedCopy
+}
+
+// rows narrows q, over koreader_page_rows as kpr, to rows of the scope.
+func (s rowScope) rows(q *bun.SelectQuery) *bun.SelectQuery {
+	if s.copy != nil {
+		return q.Where("kpr.file_id IS NULL AND kpr.document = ?", s.copy.Document)
+	}
+	return q.Where("kpr.file_id = ?", s.fileID)
+}
+
+// sessions narrows q, over reading_sessions as rs, to sessions of the
+// scope deviceID recorded: for a copy, the ones its rows were grouped into.
+func (s rowScope) sessions(q *bun.SelectQuery, deviceID string) *bun.SelectQuery {
+	if s.copy != nil {
+		return q.Where("rs.file_id IS NULL AND rs.id IN (SELECT kpr.reading_session_id FROM koreader_page_rows AS kpr WHERE kpr.device_id = ? AND kpr.document = ? AND kpr.file_id IS NULL)",
+			deviceID, s.copy.Document)
+	}
+	return q.Where("rs.file_id = ?", s.fileID)
+}
+
+// groupRows groups rows, new to scope, into measured Reading Sessions, as
 // RecordPageRows describes.
-func groupRows(ctx context.Context, tx bun.Tx, userID int, deviceID string, fileID int, rows []*models.KOReaderPageRow, history bool, now time.Time) error {
+func groupRows(ctx context.Context, tx bun.Tx, userID int, deviceID string, scope rowScope, rows []*models.KOReaderPageRow, history bool, now time.Time) error {
 	var sessions []*models.ReadingSession
 	for _, cluster := range clusterRows(rows) {
-		session, err := groupCluster(ctx, tx, userID, deviceID, fileID, cluster, !history, now)
+		session, err := groupCluster(ctx, tx, userID, deviceID, scope, cluster, !history, now)
 		if err != nil {
 			return err
 		}
 		if session == nil {
 			continue
 		}
-		if err := replaceEstimates(ctx, tx, userID, deviceID, fileID, session); err != nil {
-			return err
+		if scope.copy == nil {
+			if err := replaceEstimates(ctx, tx, userID, deviceID, scope.fileID, session); err != nil {
+				return err
+			}
 		}
 		sessions = append(sessions, session)
 	}
-	return placeUnattached(ctx, tx, userID, fileID, sessions)
+	if scope.copy != nil {
+		return placeCopySessions(ctx, tx, *scope.copy)
+	}
+	return placeUnattached(ctx, tx, userID, scope.fileID, sessions)
 }
 
 // GroupHeldRows makes the rows deviceID sent for a document Shisho didn't
@@ -133,7 +164,7 @@ func (svc *Service) GroupHeldRows(ctx context.Context, userID int, deviceID, doc
 		if err != nil {
 			return errors.WithStack(err)
 		}
-		return groupRows(ctx, tx, userID, deviceID, fileID, rows, history, svc.now())
+		return groupRows(ctx, tx, userID, deviceID, rowScope{fileID: fileID}, rows, history, svc.now())
 	})
 }
 
@@ -207,13 +238,13 @@ func clusterRows(rows []*models.KOReaderPageRow) [][]*models.KOReaderPageRow {
 }
 
 // groupCluster makes cluster, new rows with no long gap between them, part
-// of a measured session: the earliest one from deviceID in fileID within
+// of a measured session: the earliest one from deviceID in scope within
 // SessionGap of it, or a new one. Sessions the cluster joins become one. A
 // cluster within SessionGap of a session the user deleted is the rest of
 // that sitting, so it's taken in as deleted too. A new session may start a
 // Read-through only when startsRead. It returns the session, or nil for a
 // deleted one.
-func groupCluster(ctx context.Context, tx bun.Tx, userID int, deviceID string, fileID int, cluster []*models.KOReaderPageRow, startsRead bool, now time.Time) (*models.ReadingSession, error) {
+func groupCluster(ctx context.Context, tx bun.Tx, userID int, deviceID string, scope rowScope, cluster []*models.KOReaderPageRow, startsRead bool, now time.Time) (*models.ReadingSession, error) {
 	start, end := cluster[0].StartedAt, cluster[0].EndedAt()
 	ids := make([]int, 0, len(cluster))
 	for _, row := range cluster {
@@ -223,7 +254,7 @@ func groupCluster(ctx context.Context, tx bun.Tx, userID int, deviceID string, f
 		ids = append(ids, row.ID)
 	}
 
-	deleted, err := nearDeletedSession(ctx, tx, deviceID, fileID, start, end)
+	deleted, err := nearDeletedSession(ctx, tx, deviceID, scope, start, end)
 	if err != nil {
 		return nil, err
 	}
@@ -237,9 +268,8 @@ func groupCluster(ctx context.Context, tx bun.Tx, userID int, deviceID string, f
 	}
 
 	var near []*models.ReadingSession
-	err = tx.NewSelect().
-		Model(&near).
-		Where("rs.user_id = ? AND rs.file_id = ? AND rs.source_device_id = ?", userID, fileID, deviceID).
+	err = scope.sessions(tx.NewSelect().Model(&near), deviceID).
+		Where("rs.user_id = ? AND rs.source_device_id = ?", userID, deviceID).
 		Where("rs.measured AND rs.source = ?", models.ReadingSourceKOReader).
 		Where("rs.started_at <= ? AND rs.ended_at >= ?", end.Add(SessionGap), start.Add(-SessionGap)).
 		OrderExpr("rs.started_at ASC, rs.id ASC").
@@ -250,7 +280,11 @@ func groupCluster(ctx context.Context, tx bun.Tx, userID int, deviceID string, f
 
 	var session *models.ReadingSession
 	if len(near) == 0 {
-		session, err = newMeasuredSession(ctx, tx, userID, deviceID, fileID, cluster, start, startsRead, now)
+		if scope.copy != nil {
+			session, err = newCopySession(ctx, tx, *scope.copy, deviceID, cluster, start, startsRead, now)
+		} else {
+			session, err = newMeasuredSession(ctx, tx, userID, deviceID, scope.fileID, cluster, start, startsRead, now)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -285,16 +319,15 @@ func groupCluster(ctx context.Context, tx bun.Tx, userID int, deviceID string, f
 	return session, measureSession(ctx, tx, session)
 }
 
-// nearDeletedSession reports whether rows from deviceID in fileID that
+// nearDeletedSession reports whether rows from deviceID in scope that
 // belonged to a session the user deleted lie within SessionGap of the span
 // from start to end.
-func nearDeletedSession(ctx context.Context, tx bun.Tx, deviceID string, fileID int, start, end time.Time) (bool, error) {
+func nearDeletedSession(ctx context.Context, tx bun.Tx, deviceID string, scope rowScope, start, end time.Time) (bool, error) {
 	var rows []*models.KOReaderPageRow
 	// A row's end is its start plus its duration, so rows are looked for
 	// from a day before, the longest a page visit can last.
-	err := tx.NewSelect().
-		Model(&rows).
-		Where("kpr.device_id = ? AND kpr.file_id = ? AND kpr.grouped AND kpr.reading_session_id IS NULL", deviceID, fileID).
+	err := scope.rows(tx.NewSelect().Model(&rows)).
+		Where("kpr.device_id = ? AND kpr.grouped AND kpr.reading_session_id IS NULL", deviceID).
 		Where("kpr.started_at >= ? AND kpr.started_at <= ?", start.Add(-SessionGap-maxRowDuration), end.Add(SessionGap)).
 		Scan(ctx)
 	if err != nil {

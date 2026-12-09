@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -21,6 +22,7 @@ import (
 	"github.com/shishobooks/shisho/pkg/auth"
 	"github.com/shishobooks/shisho/pkg/koreaderplugin"
 	"github.com/shishobooks/shisho/pkg/models"
+	"github.com/shishobooks/shisho/pkg/reading"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -406,4 +408,70 @@ func TestPluginOffersSendHistoryAgainOnlyWhereTheServerTakesIt(t *testing.T) {
 
 	old.Store(true)
 	assert.NotContains(t, menuAfterSync(), again, "a rollback takes it away at the next sync")
+}
+
+// unlinkedHistory is the Unlinked Read-throughs on Reading History for s's
+// user, as the web page asks for them.
+func (s *scenario) unlinkedHistory() reading.ListReadingHistoryResponse {
+	s.t.Helper()
+	req, err := http.NewRequestWithContext(s.ctx, http.MethodGet, s.url+"/api/reading/history?unlinked=true", nil)
+	require.NoError(s.t, err)
+	for _, cookie := range s.web() {
+		req.AddCookie(cookie)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(s.t, err)
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(s.t, err)
+	require.Equal(s.t, http.StatusOK, resp.StatusCode, string(body))
+	var history reading.ListReadingHistoryResponse
+	require.NoError(s.t, json.Unmarshal(body, &history))
+	return history
+}
+
+// A copy no server recognizes stays off Reading History until it's
+// dismissed. Then its reading shows there as an Unlinked Read-through, named
+// as KOReader knows the copy, and what KOReader sends for it later lands on
+// the same one. Linking the copy on another server drops what's held here,
+// but not the Read-through the user chose to keep.
+func TestPluginDismissedCopyShowsOnReadingHistory(t *testing.T) {
+	a := newScenario(t)
+	b := newScenario(t)
+	start := time.Now().UTC().Add(-3 * time.Hour)
+	a.signInPluginToBoth(b, start.Add(-24*time.Hour))
+	a.run(Args{Command: "plugin-sync", Online: true, SyncNow: true, Stats: []StatRow{
+		{Document: oldCopy, Page: 2, TotalPages: 100, StartTime: start.Unix(), Duration: 60},
+		{Document: oldCopy, Page: 3, TotalPages: 100, StartTime: start.Add(time.Minute).Unix(), Duration: 60},
+	}})
+	require.Equal(t, []string{oldCopy}, b.unrecognized())
+	assert.Zero(t, b.unlinkedHistory().Total, "a copy that's only unrecognized stays out of sight")
+
+	b.onCopy(oldCopy, "dismiss")
+	history := b.unlinkedHistory()
+	require.Equal(t, 1, history.Total)
+	entry := history.Items[0]
+	assert.True(t, entry.Unlinked)
+	assert.Equal(t, "Book "+oldCopy, entry.Title)
+	assert.Equal(t, []string{"Harness"}, entry.Authors)
+	assert.Equal(t, models.ReadThroughOutcomeUnderway, entry.ReadThrough.Outcome)
+	assert.Equal(t, 1, entry.SessionCount)
+	assert.Zero(t, b.held(oldCopy))
+
+	later := start.Add(time.Hour)
+	a.run(Args{Command: "plugin-sync", Online: true, SyncNow: true, Stats: []StatRow{
+		{Document: oldCopy, Page: 4, TotalPages: 100, StartTime: later.Unix(), Duration: 60},
+		{Document: oldCopy, Page: 5, TotalPages: 100, StartTime: later.Add(time.Minute).Unix(), Duration: 60},
+	}})
+	history = b.unlinkedHistory()
+	require.Equal(t, 1, history.Total, "later reading lands on the same Read-through")
+	assert.Equal(t, 2, history.Items[0].SessionCount)
+	assert.Zero(t, b.held(oldCopy))
+
+	a.link(oldCopy, a.file(models.FileTypeEPUB))
+	a.run(Args{Command: "plugin-sync", Online: true, SyncNow: true})
+	assert.Empty(t, b.unrecognized())
+	history = b.unlinkedHistory()
+	require.Equal(t, 1, history.Total, "B keeps the Read-through A's link doesn't reach")
+	assert.Equal(t, 2, history.Items[0].SessionCount)
 }

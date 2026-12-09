@@ -48,6 +48,20 @@ const copyName = (book: UnrecognizedBook) =>
 const bookPath = (candidate: LinkCandidate) =>
   `/libraries/${candidate.library_id}/books/${candidate.book_id}`;
 
+// Where a dismissed book's Read-throughs show, as Unlinked Read-throughs
+// (ADR 0034).
+const UNLINKED_HISTORY_PATH = "/reading-history?unlinked=true";
+
+const ReadingHistoryLink = ({ onClick }: { onClick?: () => void }) => (
+  <Link
+    className="text-foreground underline underline-offset-2"
+    onClick={onClick}
+    to={UNLINKED_HISTORY_PATH}
+  >
+    Reading History
+  </Link>
+);
+
 // What tells two candidates apart: authors, File Type, and library.
 const candidateDetails = (candidate: LinkCandidate) =>
   [
@@ -198,8 +212,9 @@ const details = (book: UnrecognizedBook) =>
 
 // ToLinkRow is a copy still to link, kept to a few lines: its best match,
 // if it has one, linked in one click, Dismiss, and More for the other
-// suggestions and a search. Dismissing only sets the copy aside, so it asks
-// nothing first and offers Undo instead.
+// suggestions and a search. Dismissing sets the copy aside and puts its
+// Read-throughs on Reading History, unlinked, so it asks nothing first and
+// offers Undo instead. Undo leaves those Read-throughs where they are.
 const ToLinkRow = ({
   deviceId,
   book,
@@ -243,21 +258,27 @@ const ToLinkRow = ({
     toast.success(`Dismissed ${name}`, {
       id,
       description: (
-        <div className="mt-1 flex justify-end">
-          <Button
-            onClick={() => {
-              toast.dismiss(id);
-              restore
-                .mutateAsync(copy)
-                .catch((error) =>
-                  toastRequestError(error, "Failed to restore the book"),
-                );
-            }}
-            size="sm"
-            variant="outline"
-          >
-            Undo
-          </Button>
+        <div className="mt-1 space-y-2">
+          <p>
+            Its Read-throughs are now on{" "}
+            <ReadingHistoryLink onClick={() => toast.dismiss(id)} />.
+          </p>
+          <div className="flex justify-end">
+            <Button
+              onClick={() => {
+                toast.dismiss(id);
+                restore
+                  .mutateAsync(copy)
+                  .catch((error) =>
+                    toastRequestError(error, "Failed to restore the book"),
+                  );
+              }}
+              size="sm"
+              variant="outline"
+            >
+              Undo
+            </Button>
+          </div>
         </div>
       ),
     });
@@ -365,10 +386,11 @@ const skipDeleteConfirm = () => {
   }
 };
 
-// DismissedRow is a copy set aside, on one line: Restore puts it back to
-// link, and Delete history drops the reading history held for it, as for a
-// book from another server's library this one should never hold. One whose
-// history was deleted can only be restored.
+// DismissedRow is a copy set aside, in a few lines: what KOReader knows of
+// it, where its Read-throughs show, Restore to put it back to link, and
+// Delete history to delete its reading history, Read-throughs included, as
+// for a book from another server's library this one should never hold. One
+// whose history was deleted can only be restored.
 const DismissedRow = ({
   deviceId,
   book,
@@ -430,6 +452,11 @@ const DismissedRow = ({
             {about}
           </p>
         )}
+        {!book.reading_deleted && (
+          <p className="text-muted-foreground">
+            Its Read-throughs are on <ReadingHistoryLink />.
+          </p>
+        )}
       </div>
       <div className="flex shrink-0 items-center gap-1">
         <Button
@@ -462,7 +489,7 @@ const DismissedRow = ({
       </div>
       <ConfirmDialog
         confirmLabel="Delete"
-        description={`The reading history held for "${name}", its reading sessions, status, and Rating, is deleted from this server, and reading sessions KOReader sends for it later are dropped. Use this for a book from another server's library. KOReader keeps its own record on the e-reader: restore the book and choose Send reading history again in the plugin's menu to bring the history back.`}
+        description={`The reading history of "${name}", its Read-throughs on Reading History with their reading sessions, and its Rating, is deleted from this server, and reading sessions KOReader sends for it later are dropped. Use this for a book from another server's library. KOReader keeps its own record on the e-reader: restore the book and choose Send reading history again in the plugin's menu to bring the history back.`}
         isPending={deleteReading.isPending}
         onConfirm={handleDelete}
         onOpenChange={setConfirmOpen}
@@ -598,6 +625,16 @@ const KOReaderUnrecognizedBooks = ({ device }: { device: DeviceResponse }) => {
         documents: toLink.map((book) => book.document),
       });
       setConfirmDismissAll(false);
+      const id = "koreader-dismissed-all";
+      toast.success(`Dismissed ${formatCount(toLink.length, "book")}`, {
+        id,
+        description: (
+          <p className="mt-1">
+            Their Read-throughs are now on{" "}
+            <ReadingHistoryLink onClick={() => toast.dismiss(id)} />.
+          </p>
+        ),
+      });
     } catch (error) {
       // Demo Mode already toasted the rejection; nothing will change, so
       // there is nothing left to confirm.
@@ -622,7 +659,7 @@ const KOReaderUnrecognizedBooks = ({ device }: { device: DeviceResponse }) => {
 
   return (
     <DeviceSection
-      description="Books KOReader has reading data for that Shisho doesn't recognize, such as copies downloaded before Shisho v0.7.0 or from somewhere else. Link each to its book to bring its reading history in, or dismiss it to link later."
+      description="Books KOReader has reading data for that Shisho doesn't recognize, such as copies downloaded before Shisho v0.7.0 or from somewhere else. Link each to its book to bring its reading history in, or dismiss it to show its Read-throughs on Reading History, unlinked, and link it later."
       id="unrecognized-heading"
       title="Unrecognized Books"
     >
@@ -644,7 +681,7 @@ const KOReaderUnrecognizedBooks = ({ device }: { device: DeviceResponse }) => {
           </div>
           <ConfirmDialog
             confirmLabel="Dismiss all"
-            description={`All ${formatCount(toLink.length, "book")} still to link move to Dismissed. Their reading history stays held, so you can restore and link any of them later, such as once you add the book to your library. Linked books stay.`}
+            description={`All ${formatCount(toLink.length, "book")} still to link move to Dismissed. Their Read-throughs show on Reading History, unlinked, and you can still link any of them later, such as once you add the book to your library. Linked books stay.`}
             isPending={dismissAll.isPending}
             onConfirm={handleDismissAll}
             onOpenChange={setConfirmDismissAll}
@@ -695,9 +732,9 @@ const KOReaderUnrecognizedBooks = ({ device }: { device: DeviceResponse }) => {
           title={`Dismissed (${dismissed.length.toLocaleString()})`}
         >
           <p className="text-sm text-muted-foreground">
-            A dismissed book keeps its reading history, so you can restore it
-            and link it once the book is in your library. Delete the history of
-            a book that belongs to another server.
+            A dismissed book's Read-throughs show on Reading History, unlinked.
+            Link the book once it's in your library to bring them to it, or
+            delete the history of a book that belongs to another server.
           </p>
           <ul aria-label="Dismissed books" className="divide-y divide-border">
             {dismissed.map((book) => (

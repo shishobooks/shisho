@@ -401,7 +401,8 @@ interface UnrecognizedCopyVariables {
   document: string;
 }
 
-// A change to one unrecognized book that only its Device's list shows.
+// A change to one unrecognized book. Dismissing puts its Read-throughs on
+// Reading History, and deleting its history deletes them, so both refetch.
 const useUnrecognizedCopyAction = (action: string) => {
   const queryClient = useQueryClient();
   return useMutation<void, ShishoAPIError, UnrecognizedCopyVariables>({
@@ -417,12 +418,13 @@ const useUnrecognizedCopyAction = (action: string) => {
       // Devices count the books waiting to be linked.
       queryClient.invalidateQueries({ queryKey: [QueryKey.ListDevices] });
       queryClient.invalidateQueries({ queryKey: [QueryKey.RetrieveDevice] });
+      invalidateReadingRecords(queryClient);
     },
   });
 };
 
-// Dismisses an unrecognized book: it's set aside, and the reading data held
-// for it stays, to link later.
+// Dismisses an unrecognized book: it's set aside, and its reading becomes
+// Unlinked Read-throughs on Reading History, to link later.
 export const useDismissKOReaderUnrecognized = () =>
   useUnrecognizedCopyAction("dismiss");
 
@@ -430,8 +432,9 @@ export const useDismissKOReaderUnrecognized = () =>
 export const useRestoreKOReaderUnrecognized = () =>
   useUnrecognizedCopyAction("restore");
 
-// Deletes the reading data held for an unrecognized book, and drops what
-// KOReader sends for it until it's restored.
+// Deletes the reading history of a dismissed book, its Unlinked
+// Read-throughs included, and drops what KOReader sends for it until it's
+// restored.
 export const useDeleteKOReaderUnrecognizedReading = () =>
   useUnrecognizedCopyAction("delete-reading");
 
@@ -461,8 +464,8 @@ export const useUnlinkKOReaderUnrecognized = () => {
   });
 };
 
-// Dismisses the books on a Device still to link that its page listed. The
-// reading data held for them stays. Linked books stay linked.
+// Dismisses the books on a Device still to link that its page listed. Their
+// reading becomes Unlinked Read-throughs. Linked books stay linked.
 export const useDismissAllKOReaderUnrecognized = () => {
   const queryClient = useQueryClient();
   return useMutation<
@@ -483,6 +486,7 @@ export const useDismissAllKOReaderUnrecognized = () => {
       // Devices count the books waiting to be linked.
       queryClient.invalidateQueries({ queryKey: [QueryKey.ListDevices] });
       queryClient.invalidateQueries({ queryKey: [QueryKey.RetrieveDevice] });
+      invalidateReadingRecords(queryClient);
     },
   });
 };

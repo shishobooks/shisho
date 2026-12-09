@@ -196,11 +196,11 @@ The plugin can bring in a copy Shisho doesn't [recognize](#which-books-sync), su
 
 For each book, the page suggests books from your libraries, those with a matching identifier, such as an ISBN, first, then those whose title and author match. Suggestions and search cover only the books the Device [reaches](./users-and-permissions.md#which-books), and never audiobooks. A link is yours alone: another user with an identical copy links their own.
 
-- **Link** links the copy to the file you choose, from a suggestion or a search. Everything held for it is added at once: its reading sessions, its status, its Rating, and its place. [History](#send-your-existing-reading-history) you sent for it fills in only what Shisho has none of. From then on, the copy syncs like any other book.
+- **Link** links the copy to the file you choose, from a suggestion or a search. Everything held for it is added at once: its reading sessions, its status, its Rating, and its place. [History](#send-your-existing-reading-history) you sent for it fills in only what Shisho has none of. A dismissed copy's Read-throughs move to the book, combined with any the book already has for the same read. From then on, the copy syncs like any other book.
 - **Unlink**, on a linked book, undoes a link made to the wrong book, after you confirm. The copy stops syncing with that book on all your Devices and is listed to link again. What the link already added stays, so delete any wrong [reading sessions](./reading-stats.md#calendar) or Read-throughs, and change the book's status, Rating, or place, by hand.
-- **Dismiss** sets the copy aside under **Dismissed**, such as a book you haven't added to your library yet. Its reading history stays held, and so do the reading sessions KOReader sends for it later, so nothing is lost. **Dismiss all**, above the list, does the same for every book still to link, after you confirm.
-- **Restore**, on a dismissed book, lists it to link again, such as once you've added the book.
-- **Delete history**, on a dismissed book, deletes the reading history held for the copy, and the reading sessions KOReader sends for it later are dropped. Use it for a book from another server's library that shouldn't be kept on this one. KOReader keeps its own record on the e-reader: to bring the history back, **Restore** the book, then choose [Send reading history again](#send-your-existing-reading-history) in the plugin's menu.
+- **Dismiss** sets the copy aside under **Dismissed**, such as a book you haven't added to your library yet. Its reading history shows on [Reading History](./reading-tracking.md#reading-history-page) as **Unlinked** Read-throughs, which count in [Reading Stats](./reading-stats.md), and the reading sessions and status KOReader sends for it later land on them. Its place waits for a link. **Dismiss all**, above the list, does the same for every book still to link, after you confirm.
+- **Restore**, on a dismissed book, lists it to link again, such as once you've added the book. Its Read-throughs stay on Reading History, and what KOReader sends for it from then on is held until you link or dismiss it.
+- **Delete history**, on a dismissed book, deletes the reading history held for the copy, its Read-throughs on Reading History included, and the reading sessions KOReader sends for it later are dropped. Use it for a book from another server's library that shouldn't be kept on this one. KOReader keeps its own record on the e-reader: to bring the history back, **Restore** the book, then choose [Send reading history again](#send-your-existing-reading-history) in the plugin's menu.
 
 A linked copy keeps the reading sessions, status, and Rating of any other book, but its place syncs as a percentage only, since its file isn't the one in your library. KOReader's built-in progress sync gets no place for it. To sync your exact place, download the book again from Shisho.
 
@@ -209,7 +209,7 @@ If the file a copy is linked to is later deleted, or falls outside your librarie
 With [several servers](#several-servers):
 
 - A book is listed only when none of your servers recognizes it, and only once every enabled server has answered. A server marked [Needs login](#needs-login) hasn't answered, so such books wait for you to sign in to it again.
-- Linking a book on one server removes it from the others' lists at the plugin's next sync, along with the reading history they held for it, so you link it once. To link the same copy on a second server, download the book from that server instead.
+- Linking a book on one server removes it from the others' lists at the plugin's next sync, along with the reading history they held for it, so you link it once. A server where you dismissed it keeps its Read-throughs on Reading History. To link the same copy on a second server, download the book from that server instead.
 
 ## Browse Over OPDS
 

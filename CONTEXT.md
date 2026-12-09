@@ -107,7 +107,7 @@ A copy of a **File** kept on a **Shisho app** installation so it can be read or 
 _Avoid_: offline copy
 
 **Unrecognized book**:
-A copy on a KOReader **Device** that no server the **KOReader plugin** signs into recognizes, such as one downloaded before Shisho recorded the hashes of what it delivers. Each server holds its reading history against the copy and lists it on the Device's page until the user links it to a **File**, which applies what was held. Dismissing it sets it aside, still held, to restore or link later, and its **Read-throughs** appear as **Unlinked Read-throughs**, which stay even if another server later links the copy; deleting a dismissed copy's reading history drops what was held and what comes later (ADR 0017).
+A copy on a KOReader **Device** that no server the **KOReader plugin** signs into recognizes, such as one downloaded before Shisho recorded the hashes of what it delivers. Each server holds its reading history against the copy and lists it on the Device's page until the user links it to a **File**, which applies what was held. Dismissing it sets it aside, to restore or link later, and its **Read-throughs** appear as **Unlinked Read-throughs**, which take what arrives for it later and stay even if another server later links the copy; only its place stays held, for a link. Deleting a dismissed copy's reading history drops what was held, its Unlinked Read-throughs, and what comes later (ADRs 0017 and 0034).
 _Avoid_: unknown book, orphan, unmatched copy
 
 **Delivery Rules**:

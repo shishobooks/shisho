@@ -377,10 +377,18 @@ describe("KOReaderUnrecognizedBooks", () => {
       expect.anything(),
     );
 
-    // Undo, the app's own button in the message, restores it.
+    // The message says where its Read-throughs went, with a link there.
     const calls = toastSuccess.mock.calls;
     const [, options] = calls[calls.length - 1];
-    const message = render(<>{options.description}</>);
+    const message = render(<MemoryRouter>{options.description}</MemoryRouter>);
+    expect(message.container).toHaveTextContent(
+      "Its Read-throughs are now on Reading History.",
+    );
+    expect(
+      within(message.container).getByRole("link", { name: "Reading History" }),
+    ).toHaveAttribute("href", "/reading-history?unlinked=true");
+
+    // Undo, the app's own button in the message, restores it.
     await user.click(
       within(message.container).getByRole("button", { name: "Undo" }),
     );
@@ -401,6 +409,10 @@ describe("KOReaderUnrecognizedBooks", () => {
     const list = screen.getByRole("list", { name: "Dismissed books" });
     expect(list).toHaveTextContent("Left Hand of Darkness");
     expect(list).toHaveTextContent("3h 25m read in KOReader");
+    expect(list).toHaveTextContent("Its Read-throughs are on Reading History.");
+    expect(
+      within(list).getByRole("link", { name: "Reading History" }),
+    ).toHaveAttribute("href", "/reading-history?unlinked=true");
 
     await user.click(
       within(list).getByRole("button", {
@@ -639,7 +651,7 @@ describe("KOReaderUnrecognizedBooks", () => {
     );
     const dialog = await screen.findByRole("dialog");
     expect(dialog).toHaveTextContent(
-      "All 2 books still to link move to Dismissed. Their reading history stays held",
+      "All 2 books still to link move to Dismissed. Their Read-throughs show on Reading History",
     );
     expect(dialog).toHaveTextContent("Linked books stay.");
     await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
@@ -670,6 +682,19 @@ describe("KOReaderUnrecognizedBooks", () => {
     expect(
       screen.getByRole("button", { name: "Dismissed (2)" }),
     ).toBeInTheDocument();
+    expect(toastSuccess).toHaveBeenCalledWith(
+      "Dismissed 2 books",
+      expect.anything(),
+    );
+    const calls = toastSuccess.mock.calls;
+    const [, options] = calls[calls.length - 1];
+    const message = render(<MemoryRouter>{options.description}</MemoryRouter>);
+    expect(message.container).toHaveTextContent(
+      "Their Read-throughs are now on Reading History.",
+    );
+    expect(
+      within(message.container).getByRole("link", { name: "Reading History" }),
+    ).toHaveAttribute("href", "/reading-history?unlinked=true");
   });
 
   it("keeps the linked books open while unlinking them", async () => {
