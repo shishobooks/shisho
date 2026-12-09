@@ -791,8 +791,9 @@ func TestScanConvert_SurvivingOutputKeepsItsWholeChain(t *testing.T) {
 
 // pickyConverterJS is a converter from qaw to epub that logs each call to
 // calls.log, declines a file starting with "skip" with a reason, runs
-// forever on one starting with "hang" or "flaky" (except that it throws on
-// a flaky file's third call), and copies anything else.
+// forever on one starting with "hang", "flaky", or "lost" (except that on
+// the third call it throws for a flaky file and names a missing output for a
+// lost one), and copies anything else.
 const pickyConverterJS = `var plugin = (function() {
   return {
     inputConverter: {
@@ -807,10 +808,14 @@ const pickyConverterJS = `var plugin = (function() {
         if (text.indexOf("hang") === 0) {
           while (true) {}
         }
-        if (text.indexOf("flaky") === 0) {
-          // Throws on its third call and runs forever on the rest.
+        if (text.indexOf("flaky") === 0 || text.indexOf("lost") === 0) {
+          // On its third call it throws, or names an output it never
+          // wrote, and it runs forever on the rest.
           if ((previous + ctx.sourcePath + "\n").split(ctx.sourcePath + "\n").length - 1 === 3) {
-            throw new Error("flaky failure");
+            if (text.indexOf("flaky") === 0) {
+              throw new Error("flaky failure");
+            }
+            return { success: true, targetPath: ctx.targetDir + "/missing.epub" };
           }
           while (true) {}
         }
@@ -925,25 +930,33 @@ func TestScanConvert_TimeoutsAreRememberedAfterThreeInARow(t *testing.T) {
 	assert.Equal(t, 1, e.conversionFor("picky", hang).Timeouts, "and the count starts over")
 }
 
-// An error between timeouts ends the run of timeouts, so a file is only
-// skipped after three in a row.
-func TestScanConvert_AnErrorEndsARunOfTimeouts(t *testing.T) {
+// An attempt that fails another way between timeouts ends the run of
+// timeouts, so a file is only skipped after three in a row.
+func TestScanConvert_AnotherFailureEndsARunOfTimeouts(t *testing.T) {
 	t.Parallel()
-	e := newConvertEnv(t)
-	e.worker.pluginManager.SetInputConverterTimeout(100 * time.Millisecond)
-	e.installPlugin("picky", pickyManifest, pickyConverterJS)
-	flaky := e.writeFile("Flaky/flaky.qaw", "flaky file")
+	for name, tc := range map[string]struct{ text, warning string }{
+		"error":          {"flaky file", "converter failed"},
+		"missing output": {"lost file", "converter output is not a file in its target directory, skipping"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newConvertEnv(t)
+			e.worker.pluginManager.SetInputConverterTimeout(100 * time.Millisecond)
+			e.installPlugin("picky", pickyManifest, pickyConverterJS)
+			path := e.writeFile("Book/book.qaw", tc.text)
 
-	for i := 1; i <= 2; i++ {
-		require.NoError(t, e.runScan())
-		assert.Equal(t, i, e.conversionFor("picky", flaky).Timeouts)
+			for i := 1; i <= 2; i++ {
+				require.NoError(t, e.runScan())
+				assert.Equal(t, i, e.conversionFor("picky", path).Timeouts)
+			}
+			logs := e.runScanWithJob()
+			assert.Len(t, logsWith(logs, models.LogLevelWarn, "picky", tc.warning, path), 1)
+			assert.Equal(t, 0, e.conversionFor("picky", path).Timeouts)
+
+			require.NoError(t, e.runScan())
+			assert.Equal(t, 1, e.conversionFor("picky", path).Timeouts)
+			require.NoError(t, e.runScan())
+			assert.Equal(t, 5, e.callCount("picky", path), "two timeouts after the failure don't skip the file")
+		})
 	}
-	logs := e.runScanWithJob()
-	assert.Len(t, logsWith(logs, models.LogLevelWarn, "picky", "converter failed", flaky), 1)
-	assert.Equal(t, 0, e.conversionFor("picky", flaky).Timeouts)
-
-	require.NoError(t, e.runScan())
-	assert.Equal(t, 1, e.conversionFor("picky", flaky).Timeouts)
-	require.NoError(t, e.runScan())
-	assert.Equal(t, 5, e.callCount("picky", flaky), "two timeouts after the error don't skip the file")
 }

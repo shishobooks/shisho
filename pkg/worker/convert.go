@@ -463,6 +463,7 @@ func (p *conversionPass) run(ctx context.Context, c *inputConverter, path string
 			"path":   path,
 			"output": result.TargetPath,
 		})
+		p.endTimeouts(ctx, c, path)
 		return "", false
 	}
 
@@ -499,6 +500,7 @@ func (p *conversionPass) run(ctx context.Context, c *inputConverter, path string
 			"dest":   destPath,
 			"error":  err.Error(),
 		})
+		p.endTimeouts(ctx, c, path)
 		return "", false
 	}
 
