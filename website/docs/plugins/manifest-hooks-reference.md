@@ -243,7 +243,7 @@ An input converter must complete within five minutes. `deadline` is when it will
 interface InputConverterContext {
   sourcePath: string;
   targetDir: string;
-  deadline: number;
+  deadline?: number;
 }
 
 interface ConvertResult {

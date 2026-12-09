@@ -10,7 +10,7 @@ export interface InputConverterContext {
    * When the call will be stopped, in milliseconds since the epoch, the
    * same clock as Date.now(). Undefined before Shisho 0.13.0.
    */
-  deadline: number;
+  deadline?: number;
 }
 
 /** Result returned from inputConverter.convert(). */
