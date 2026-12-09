@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dop251/goja"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	pkcs12 "software.sslmate.com/src/go-pkcs12"
@@ -306,6 +307,22 @@ func TestCryptoRC4(t *testing.T) {
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "shisho.crypto.rc4.encrypt: key must be 1 to 256 bytes, got 0")
 	})
+}
+
+// PC1 runs in Go, where the VM's interrupt can't reach, so a long call stops
+// itself once its hook's time is up.
+func TestCryptoPC1_StopsWithItsHook(t *testing.T) {
+	t.Parallel()
+	rt := newHostAPIRuntime(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	rt.hookCtx = ctx
+	setHex(t, rt.vm, "key", "00102030405060708090a0b0c0d0e0f0")
+	setBytes(t, rt.vm, "data", make([]byte, 4<<20))
+
+	_, err := rt.vm.RunString(`shisho.crypto.pc1.decrypt(key, data); "finished"`)
+	var interrupted *goja.InterruptedError
+	require.ErrorAs(t, err, &interrupted)
 }
 
 func TestCryptoPC1(t *testing.T) {
