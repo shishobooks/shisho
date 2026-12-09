@@ -101,6 +101,7 @@ import androidx.compose.ui.unit.sp
 import com.shishobooks.shisho.R
 import com.shishobooks.shisho.core.AudioChapters
 import com.shishobooks.shisho.core.Bookmark
+import com.shishobooks.shisho.core.ChapterListScroll
 import com.shishobooks.shisho.core.Format
 import com.shishobooks.shisho.core.ListeningFile
 import com.shishobooks.shisho.core.PlaybackSpeed
@@ -765,7 +766,7 @@ fun <T> SegmentedChoice(options: List<Triple<T, String, String>>, selection: T, 
 private fun ChapterList(player: AudioPlayer, go: (Double) -> Unit) {
     val model = LocalModel.current
     val file = player.file ?: return
-    val list = rememberLazyListState(initialFirstVisibleItemIndex = maxOf(0, (player.chapterIndex ?: 0) - 3))
+    val list = rememberLazyListState(initialFirstVisibleItemIndex = ChapterListScroll.firstRow(showing = player.chapterIndex ?: 0))
     LazyColumn(
         Modifier
             .fillMaxWidth()

@@ -5,8 +5,8 @@ import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 
 /**
- * A single range from an HTTP Range header, as the reader's page asks for
- * part of the book: from start up to, not including, end.
+ * A single range, in an HTTP Range header's form, as the reader's page
+ * asks for part of the book: from start up to, not including, end.
  */
 data class ByteRange(val start: Long, val end: Long) {
     val length: Long get() = end - start
@@ -39,17 +39,14 @@ data class ByteRange(val start: Long, val end: Long) {
 }
 
 /**
- * The book up to the end of range, for WebView to serve range from. WebView
- * applies a request's Range header itself: it skips the stream to the
- * range's start, then reads to the stream's end (AndroidStreamReaderURLLoader).
- * So the stream starts at the file's start, and skipping moves a position
- * rather than reading. Reads are at a position, which several requests
- * share safely.
+ * The part of the book in range, for WebView to serve. The page names the
+ * part in the URL rather than a Range header (bookfile.js), so WebView
+ * reads the stream as it is. Reads are at a position, which several
+ * requests share safely.
  */
 class BookStream(private val channel: FileChannel, range: ByteRange) : InputStream() {
     private val end = range.end
-    private val start = range.start
-    private var position = 0L
+    private var position = range.start
 
     override fun skip(n: Long): Long {
         if (n <= 0) return 0
@@ -58,12 +55,8 @@ class BookStream(private val channel: FileChannel, range: ByteRange) : InputStre
         return skipped
     }
 
-    /**
-     * Nothing until WebView has skipped to the range: it checks the range
-     * against what's available, as if that were the whole file, and an Int
-     * can't hold a book past 2 GB.
-     */
-    override fun available(): Int = if (position < start) 0 else (end - position).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+    /** What's left of the part, at most what an Int holds. */
+    override fun available(): Int = (end - position).coerceIn(0, Int.MAX_VALUE.toLong()).toInt()
 
     override fun read(): Int {
         val one = ByteArray(1)

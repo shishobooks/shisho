@@ -55,6 +55,48 @@ class DecodedFontsTest {
     }
 
     @Test
+    fun aFontRemovedWhileDecodingIsntKept() {
+        val fonts = DecodedFonts(folder)
+        val file = fonts.file("imported-1", "1") {
+            fonts.remove("imported-1")
+            ByteArrayInputStream(woff2)
+        }
+        assertNull(file)
+        assertEquals(emptyList(), folder.list()!!.toList())
+        // Imported again, it decodes as any font does.
+        assertNotNull(fonts.decoded("imported-1", "1"))
+    }
+
+    @Test
+    fun aFontTooLargeToDecodeIsntTriedAgain() {
+        val fonts = DecodedFonts(folder)
+        assertNull(fonts.file("imported-2", "1") { opened += 1; throw OutOfMemoryError() })
+        assertNull(fonts.file("imported-2", "1") { opened += 1; ByteArrayInputStream(woff2) })
+        assertEquals(1, opened)
+        assertEquals(emptyList(), folder.list()!!.toList())
+    }
+
+    @Test
+    fun decodesOneFontAtATime() {
+        val fonts = DecodedFonts(folder)
+        var decoding = 0
+        var most = 0
+        val threads = (1..4).map { n ->
+            Thread {
+                fonts.file("font-$n", "1") {
+                    synchronized(this) { decoding += 1; most = maxOf(most, decoding) }
+                    Thread.sleep(50)
+                    synchronized(this) { decoding -= 1 }
+                    ByteArrayInputStream(woff2)
+                }
+            }.apply { start() }
+        }
+        threads.forEach(Thread::join)
+        assertEquals(1, most)
+        assertEquals(4, folder.list()!!.size)
+    }
+
+    @Test
     fun aFontThatDoesNotDecodeIsNull() {
         val fonts = DecodedFonts(folder)
         assertNull(fonts.decoded("broken", "1", woff2.copyOf(100)))

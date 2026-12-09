@@ -225,10 +225,21 @@ const pageStart = (index, page, pages) => {
     const r = view.renderer;
     const range = view.lastLocation?.range;
     const doc = currentDoc();
-    if (
-      !view.isFixedLayout &&
+    // foliate's range is empty at the body's start when nothing on the
+    // page is wholly in view, as a photo too large for one page: the page
+    // starts at the first picture showing, or failing one, goes by its
+    // place among the pages, not at the section's start.
+    const empty =
+      range?.collapsed &&
+      range.startContainer === doc?.body &&
+      range.startOffset === 0;
+    const byText = !view.isFixedLayout && doc?.body;
+    const shown = byText && empty ? firstPictureShown(doc) : null;
+    if (shown) within = shareBefore(doc.body, shown, 0);
+    else if (
+      byText &&
       range &&
-      doc?.body &&
+      !empty &&
       range.startContainer.ownerDocument === doc
     )
       within = shareBefore(doc.body, range.startContainer, range.startOffset);
@@ -238,6 +249,27 @@ const pageStart = (index, page, pages) => {
     within = 0;
   }
   return from + Math.min(1, Math.max(0, within)) * (to - from);
+};
+
+// The first picture on the screen in doc, in the WebView's points as
+// linkRects measures links, or null.
+const firstPictureShown = (doc) => {
+  const frame = doc?.defaultView?.frameElement;
+  if (!frame || !doc.body) return null;
+  const fr = frame.getBoundingClientRect();
+  const scale = frame.offsetWidth > 0 ? fr.width / frame.offsetWidth : 1;
+  for (const el of doc.body.querySelectorAll(
+    "img, svg, image, video, canvas, object, embed",
+  )) {
+    const r = el.getBoundingClientRect();
+    const x = fr.left + r.left * scale;
+    const y = fr.top + r.top * scale;
+    if (r.width === 0 || r.height === 0) continue;
+    if (x + r.width * scale <= 0 || x >= innerWidth) continue;
+    if (y + r.height * scale <= 0 || y >= innerHeight) continue;
+    return el;
+  }
+  return null;
 };
 
 // The section showing as a share of the book, and the page showing in it
@@ -1635,17 +1667,35 @@ const openEPUB = async (file, known) => {
   // foliate also reads a chapter's text to search or count it, which loads
   // nothing it names, so a chapter's resources are read ahead only as it
   // loads to show.
+  // A chapter foliate already holds loads from its own copy, reading
+  // nothing, so it isn't read again for its resources.
+  const held = new Map();
+  const release = (id) => held.set(id, Math.max(0, (held.get(id) ?? 0) - 1));
   for (const section of book.sections) {
     const load = section?.load;
     if (!load) continue;
+    const unload = section.unload;
+    if (unload)
+      section.unload = () => {
+        release(section.id);
+        return unload();
+      };
     section.load = () => {
-      const text = readText(section.id);
-      loading.set(section.id, text);
-      text.then(
-        (doc) => doc && prefetch(documentHrefs(doc, section.id)),
-        () => {},
-      );
-      return load();
+      if (!held.get(section.id)) {
+        const text = readText(section.id);
+        loading.set(section.id, text);
+        text.then(
+          (doc) => doc && prefetch(documentHrefs(doc, section.id)),
+          () => {},
+        );
+      }
+      const loaded = load();
+      if (unload) {
+        held.set(section.id, (held.get(section.id) ?? 0) + 1);
+        // One that fails isn't held, and foliate won't unload it.
+        Promise.resolve(loaded).catch(() => release(section.id));
+      }
+      return loaded;
     };
   }
   // How far through the book a place is goes by each section's text, as the

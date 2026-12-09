@@ -38,8 +38,8 @@ import com.shishobooks.shisho.core.LibraryChoice
 import com.shishobooks.shisho.core.LibraryFilter
 import com.shishobooks.shisho.core.OpenBookSyncRules
 import com.shishobooks.shisho.core.PlayerSettings
-import com.shishobooks.shisho.core.Route
 import com.shishobooks.shisho.core.ReadingChange
+import com.shishobooks.shisho.core.Route
 import com.shishobooks.shisho.core.ServerAddress
 import com.shishobooks.shisho.core.SyncRunner
 import com.shishobooks.shisho.core.TabNavigation
@@ -64,8 +64,6 @@ import com.shishobooks.shisho.reader.ReaderModel
 import com.shishobooks.shisho.reader.ReaderPagePool
 import com.shishobooks.shisho.reader.ReaderShared
 import com.shishobooks.shisho.reader.readsAsFont
-import java.util.UUID
-import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -81,6 +79,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import java.util.UUID
+import kotlin.time.Duration.Companion.seconds
 
 /** What the last sync found, shown above the Library until the next one finishes. */
 sealed interface SyncStatus {

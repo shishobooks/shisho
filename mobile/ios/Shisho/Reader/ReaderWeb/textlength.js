@@ -99,15 +99,36 @@ export const sharesBefore = (doc, targets) => {
 // The share of body's text before a place in it, node and offset as a
 // range's start: where the page showing starts, measured as sharesBefore
 // measures the chapters, so the two compare. By its pages instead, a
-// section of photos put a page a chapter or more from its text.
+// section of photos put a page a chapter or more from its text. It runs on
+// every turn, so it counts the text nodes before the place rather than
+// copying the text, and a section's total is counted once: a MOBI can be
+// one section of megabytes.
+const totals = new WeakMap();
 export const shareBefore = (body, node, offset) => {
-  const total = body.textContent?.length ?? 0;
+  let total = totals.get(body);
+  if (total === undefined) {
+    total = body.textContent?.length ?? 0;
+    totals.set(body, total);
+  }
   if (total === 0) return 0;
   try {
-    const range = body.ownerDocument.createRange();
-    range.setStart(body, 0);
-    range.setEnd(node, offset);
-    return Math.min(1, range.toString().length / total);
+    const place = body.ownerDocument.createRange();
+    place.setStart(body, 0);
+    place.setEnd(node, offset);
+    const walker = body.ownerDocument.createTreeWalker(
+      body,
+      NodeFilter.SHOW_TEXT,
+    );
+    let before = 0;
+    for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+      if (text === place.endContainer) {
+        before += place.endOffset;
+        break;
+      }
+      if (place.comparePoint(text, 0) > 0) break;
+      before += text.length;
+    }
+    return Math.min(1, before / total);
   } catch {
     // A place outside the body, as before it.
     return 0;

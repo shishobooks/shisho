@@ -333,7 +333,7 @@
 
     <!-- Search -->
     <string name="search_prompt">Books, series, people</string>
-    <string name="clear_search">Clear</string>
+    <string name="clear_search">Clear search</string>
     <string name="search_intro">Search your Libraries</string>
     <string name="search_intro_hint">Find Books by title, author, narrator, series, or ISBN, and find series, people, genres, tags, and publishers. It works offline.</string>
     <string name="search_none">No Results for “%1$s”</string>
@@ -679,7 +679,6 @@
     <string name="reader_shortcuts">Reader</string>
     <string name="reader_search_in_book">Search in Book</string>
     <string name="reader_search_field">Search in book</string>
-    <string name="reader_clear_search">Clear search</string>
     <string name="reader_next_result">Next Result</string>
     <string name="reader_previous_result">Previous Result</string>
     <string name="reader_close_search">Close Search</string>

@@ -55,9 +55,9 @@ object Acknowledgements {
      * Libraries whose license asks for their copyright line, as MIT does,
      * which the plugin doesn't record and a license's shared text can't
      * hold: the name to show, and the line, a path in the assets shown
-     * before the license, by the library's Maven id. A library under such a
-     * license needs one before the build allows the license
-     * (allowedLicenses in app/build.gradle.kts).
+     * before the license, by the library's Maven id. The build allows such a
+     * license only for the libraries named with it (allowedLicensesMap in
+     * app/build.gradle.kts), each of which needs one here.
      */
     private val copyrights = mapOf(
         "org.brotli:dec" to ("Brotli" to "licenses/brotli/NOTICE"),

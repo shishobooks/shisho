@@ -20,8 +20,33 @@ import kotlin.math.sqrt
  * from the middle of the view.
  */
 object ImageZoom {
-    /** How far a pinch zooms in, past the fitted size. */
+    /** How far a pinch zooms in, past the fitted size, for a picture no larger than six views. */
     const val MAX = 6f
+
+    /**
+     * How far a pinch zooms in, past the fitted size: [MAX], or the
+     * picture's own size when that's further, as iOS's maximum zoom of
+     * max(fit * 6, 1) is.
+     */
+    fun most(view: Size, image: Size): Float {
+        if (image.width <= 0f || image.height <= 0f || view.width <= 0f || view.height <= 0f) return MAX
+        val fit = min(view.width / image.width, view.height / image.height)
+        return max(MAX, 1f / fit)
+    }
+
+    /**
+     * zoom scaled by factor, between fitted and most, keeping what shows in
+     * the middle of the view there and the picture within its edges, as
+     * UIScrollView's setZoomScale does: TalkBack's zoom in and out.
+     */
+    fun stepped(zoom: Zoom, factor: Float, view: Size, fitted: Size, most: Float): Zoom {
+        val scale = (zoom.scale * factor).coerceIn(1f, most)
+        if (scale <= 1f) return Zoom.Fitted
+        val limitX = limit(view.width, fitted.width, scale)
+        val limitY = limit(view.height, fitted.height, scale)
+        val grown = scale / zoom.scale
+        return Zoom(scale, (zoom.x * grown).coerceIn(-limitX, limitX), (zoom.y * grown).coerceIn(-limitY, limitY))
+    }
 
     /** How far a double tap zooms in. */
     const val DOUBLE_TAP = 2.5f

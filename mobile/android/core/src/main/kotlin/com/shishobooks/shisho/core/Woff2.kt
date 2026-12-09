@@ -1,12 +1,12 @@
 package com.shishobooks.shisho.core
 
+import org.brotli.dec.BrotliInputStream
 import java.io.ByteArrayOutputStream
 import java.io.EOFException
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
-import org.brotli.dec.BrotliInputStream
 
 /** A WOFF2 file that doesn't decode: cut short, malformed, or larger than [Woff2.LARGEST]. */
 class Woff2Exception(message: String, cause: Throwable? = null) : IOException(message, cause)
@@ -72,7 +72,7 @@ object Woff2 {
             xMins = glyphs.xMins
         }
         tables.firstOrNull { it.tag == HMTX && it.transformed }?.let { hmtx ->
-            val mins = xMins ?: throw Woff2Exception("a transformed hmtx without a transformed glyf")
+            val mins = xMins ?: untransformedXMins(tables, data) ?: throw Woff2Exception("a transformed hmtx without glyf")
             val hhea = tables.firstOrNull { it.tag == HHEA && !it.transformed } ?: throw Woff2Exception("a transformed hmtx without hhea")
             if (hhea.length < 36) throw Woff2Exception("hhea is cut short")
             val metrics = Reader(data, hhea.offset + 34, 2).u16()
@@ -82,6 +82,32 @@ object Woff2 {
     }
 
     private class Table(val tag: Int, val length: Int, val transformed: Boolean, val offset: Int, val stored: Int)
+
+    /**
+     * Each glyph's xMin from a glyf and loca kept as they were (the null
+     * transform), which a transformed hmtx can leave its bearings to too:
+     * loca's format from head, the glyph count from maxp, and an empty
+     * glyph's xMin 0. Null without the tables.
+     */
+    private fun untransformedXMins(tables: List<Table>, data: ByteArray): IntArray? {
+        fun table(tag: Int) = tables.firstOrNull { it.tag == tag && !it.transformed }
+        val glyf = table(GLYF) ?: return null
+        val loca = table(LOCA) ?: return null
+        val head = table(HEAD) ?: return null
+        val maxp = table(MAXP) ?: return null
+        if (head.length < 54) throw Woff2Exception("head is cut short")
+        if (maxp.length < 6) throw Woff2Exception("maxp is cut short")
+        val longOffsets = Reader(data, head.offset + 50, 2).s16() != 0
+        val glyphs = Reader(data, maxp.offset + 4, 2).u16()
+        val offsets = Reader(data, loca.offset, loca.length)
+        val starts = IntArray(glyphs + 1) { if (longOffsets) offsets.u32().toInt() else offsets.u16() * 2 }
+        return IntArray(glyphs) { glyph ->
+            val start = starts[glyph]
+            val end = starts[glyph + 1]
+            if (start < 0 || end < start || end > glyf.length) throw Woff2Exception("loca points past glyf")
+            if (end - start < 10) 0 else Reader(data, glyf.offset + start + 2, 2).s16()
+        }
+    }
 
     /** The tables' data, Brotli-compressed into compressed bytes of input, decompressed to exactly size bytes. */
     private fun decompress(input: InputStream, compressed: Long, size: Int): ByteArray {
@@ -199,6 +225,7 @@ object Woff2 {
     private val HMTX = tagOf("hmtx")
     private val HHEA = tagOf("hhea")
     private val HEAD = tagOf("head")
+    private val MAXP = tagOf("maxp")
 
     /** The tags a table's flags can name by index, in the spec's order; 63 means the tag follows. */
     private val KNOWN_TAGS = listOf(
@@ -254,35 +281,64 @@ class DecodedFonts(private val folder: File) {
     /**
      * The font name at version, decoded from the WOFF2 file open reads when
      * it isn't kept yet, or null when it doesn't decode. Safe to call at
-     * once from several threads, even for one font.
+     * once from several threads, even for one font: fonts decode one at a
+     * time, as the font list asks for every font at once and each decode
+     * holds its font's tables in memory. One that doesn't decode, or runs
+     * out of memory, isn't tried again while the app runs.
      */
     fun file(name: String, version: String, open: () -> InputStream): File? {
         val file = File(folder, "$name$SEPARATOR$version.ttf")
         if (file.isFile) return file
-        val partial = try {
-            folder.mkdirs()
-            File.createTempFile("decoding", ".partial", folder)
-        } catch (_: IOException) {
-            return null
-        }
-        try {
-            open().buffered().use { input -> partial.outputStream().buffered().use { Woff2.decode(input, it) } }
-            if (!partial.renameTo(file)) return null
-        } catch (_: IOException) {
-            return null
-        } catch (_: SecurityException) {
-            return null
-        } finally {
-            partial.delete()
+        synchronized(decoding) {
+            if (file.isFile) return file
+            if (synchronized(this) { file.name in failed }) return null
+            val removals = synchronized(this) { removed[name] ?: 0 }
+            val partial = try {
+                folder.mkdirs()
+                File.createTempFile("decoding", ".partial", folder)
+            } catch (_: IOException) {
+                return null
+            }
+            try {
+                open().buffered().use { input -> partial.outputStream().buffered().use { Woff2.decode(input, it) } }
+                // A font removed while it decoded stays removed.
+                synchronized(this) {
+                    if ((removed[name] ?: 0) != removals || !partial.renameTo(file)) return null
+                }
+            } catch (_: Woff2Exception) {
+                synchronized(this) { failed += file.name }
+                return null
+            } catch (_: OutOfMemoryError) {
+                synchronized(this) { failed += file.name }
+                return null
+            } catch (_: IOException) {
+                return null
+            } catch (_: SecurityException) {
+                return null
+            } finally {
+                partial.delete()
+            }
         }
         kept(name).filter { it != file }.forEach(File::delete)
         return file
     }
 
     /** Drops the font name, at any version. */
+    @Synchronized
     fun remove(name: String) {
+        removed[name] = (removed[name] ?: 0) + 1
+        failed.removeAll { it.startsWith("$name$SEPARATOR") }
         kept(name).forEach(File::delete)
     }
+
+    /** How many times each font has been removed, so a decode already under way when it was doesn't keep it. */
+    private val removed = mutableMapOf<String, Int>()
+
+    /** The files, by name, of fonts that didn't decode. */
+    private val failed = mutableSetOf<String>()
+
+    /** Held while a font decodes. */
+    private val decoding = Any()
 
     private fun kept(name: String): List<File> = folder.listFiles { _, file -> file.startsWith("$name$SEPARATOR") }.orEmpty().toList()
 

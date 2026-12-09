@@ -42,8 +42,8 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.tappableElement
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.tappableElement
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -89,8 +89,8 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
-import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -152,9 +152,9 @@ import com.shishobooks.shisho.ui.medium
 import com.shishobooks.shisho.ui.semibold
 import com.shishobooks.shisho.ui.tabular
 import com.shishobooks.shisho.ui.text
-import kotlin.math.roundToInt
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 /** The sheet showing over the reader, at most one at a time. */
 private enum class ReaderSheet { Contents, Settings, Search }
@@ -719,7 +719,9 @@ private fun ImageViewer(image: OpenImage, close: () -> Unit) {
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val view = { ImageZoom.Size(size.width.toFloat(), size.height.toFloat()) }
-    val fitted = { ImageZoom.fitted(view(), ImageZoom.Size(image.bitmap.width.toFloat(), image.bitmap.height.toFloat())) }
+    val picture = ImageZoom.Size(image.bitmap.width.toFloat(), image.bitmap.height.toFloat())
+    val fitted = { ImageZoom.fitted(view(), picture) }
+    val most = { ImageZoom.most(view(), picture) }
     // Zoomed in and let go: on at the speed it was moving, slowing, and back
     // to an edge it went past, along each side on its own, as UIScrollView does.
     val glide = { velocity: Velocity ->
@@ -796,12 +798,11 @@ private fun ImageViewer(image: OpenImage, close: () -> Unit) {
                 .semantics {
                     customActions = listOf(
                         CustomAccessibilityAction(zoomIn) {
-                            scale = (scale * 2f).coerceAtMost(ImageZoom.MAX)
+                            if (!leaving) zoomTo(ImageZoom.stepped(ImageZoom.Zoom(scale, offset.x, offset.y), 2f, view(), fitted(), most()))
                             true
                         },
                         CustomAccessibilityAction(zoomOut) {
-                            scale = (scale / 2f).coerceAtLeast(1f)
-                            if (scale == 1f) offset = Offset.Zero
+                            if (!leaving) zoomTo(ImageZoom.stepped(ImageZoom.Zoom(scale, offset.x, offset.y), 0.5f, view(), fitted(), most()))
                             true
                         },
                     )
@@ -816,7 +817,7 @@ private fun ImageViewer(image: OpenImage, close: () -> Unit) {
                     detectTransformGestures { _, pan, zoom, _ ->
                         if (leaving) return@detectTransformGestures
                         zooming?.cancel()
-                        val next = (scale * zoom).coerceIn(1f, ImageZoom.MAX)
+                        val next = (scale * zoom).coerceIn(1f, most())
                         if (next <= 1f && zoom == 1f) {
                             // Fitting, a drag up or down closes it; one
                             // that starts sideways does nothing.

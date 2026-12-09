@@ -9,7 +9,9 @@ import {
 } from "../../mobile/ios/Shisho/Reader/ReaderWeb/bookfile.js";
 
 // The Shisho app's reader reads the book a part at a time from the app,
-// with a Range header each, as the web reader reads one from the server.
+// as the web reader reads one from the server. The part goes in the URL,
+// not a Range header: Android's WebView applies a request's Range header to
+// the app's answer itself, which would cut the part again.
 const SIZE = 3 * 1024 * 1024 + 123;
 const book = Uint8Array.from(
   { length: SIZE },
@@ -24,10 +26,9 @@ const serve = () => {
   let release = false;
   vi.stubGlobal(
     "fetch",
-    (_url: string, init: { headers: { Range: string } }) => {
-      const [, from, to] = /bytes=(\d+)-(\d+)/
-        .exec(init.headers.Range)!
-        .map(Number);
+    (url: string, init?: { headers?: Record<string, string> }) => {
+      expect(init?.headers?.Range).toBeUndefined();
+      const [, from, to] = /[?&]bytes=(\d+)-(\d+)$/.exec(url)!.map(Number);
       ranges.push([from, to]);
       const answer = {
         status: 206,

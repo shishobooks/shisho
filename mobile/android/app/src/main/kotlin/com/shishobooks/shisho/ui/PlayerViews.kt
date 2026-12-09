@@ -110,13 +110,13 @@ import com.shishobooks.shisho.core.Route
 import com.shishobooks.shisho.core.ServerPlace
 import com.shishobooks.shisho.player.AudioPlayer
 import com.shishobooks.shisho.player.PlayerProblem
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 // Pieces
 
@@ -539,7 +539,7 @@ private fun BookmarkToast(added: Bookmark?, modifier: Modifier, gone: () -> Unit
 private fun Header(player: AudioPlayer, file: ListeningFile, close: () -> Unit, showBookmarks: () -> Unit, open: (Route) -> Unit) {
     Box(Modifier.fillMaxWidth().padding(top = 6.dp), Alignment.Center) {
         Control(
-            "player.book", text(R.string.go_to_book, file.book.title), { open(Route.Book(file.book.id)) },
+            "player.book", text(R.string.go_to_book, file.book.title), { open(Route.Book(file.book)) },
             Modifier.padding(horizontal = 96.dp), scale = 0.96f, shape = Theme.controlShape,
         ) {
             Row(Modifier.heightIn(min = 40.dp).padding(horizontal = 10.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {

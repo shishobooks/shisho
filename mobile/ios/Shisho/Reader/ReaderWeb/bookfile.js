@@ -14,11 +14,16 @@ const BLOCKS_KEPT = 8;
 // quarter each running side by side.
 const PART = 256 * 1024;
 
+// The part asked for goes in the URL, as bytes=first-last, rather than a
+// Range header: Android's WebView applies a request's Range header to the
+// app's answer itself, so the app would have to answer with the whole book
+// and count on WebView cutting it.
 export const localFile = (url, size) => {
+  const separator = url.includes("?") ? "&" : "?";
   const fetchRange = async (offset, length) => {
-    const response = await fetch(url, {
-      headers: { Range: `bytes=${offset}-${offset + length - 1}` },
-    });
+    const response = await fetch(
+      `${url}${separator}bytes=${offset}-${offset + length - 1}`,
+    );
     if (response.status !== 206) {
       throw new Error(`reading the book failed: ${response.status}`);
     }

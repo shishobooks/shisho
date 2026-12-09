@@ -19,15 +19,15 @@ import com.shishobooks.shisho.core.ByteRange
 import com.shishobooks.shisho.core.ImportedFontStore
 import com.shishobooks.shisho.core.PageLocation
 import com.shishobooks.shisho.core.ReaderLinks
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.IOException
 import java.nio.channels.FileChannel
 import kotlin.coroutines.resume
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonPrimitive
 
 /**
  * Serves the reader's pages over one origin: the reader's own page and
@@ -48,7 +48,9 @@ class ReaderAssets(private val context: Context, private val fonts: ImportedFont
         val url = request.url
         if (url.host != HOST) return null
         val path = url.path.orEmpty()
-        if (path == "/book") return serveBook(request.requestHeaders["Range"] ?: request.requestHeaders["range"])
+        // The part the page asks for is in the URL (bookfile.js): WebView
+        // would apply a Range header to the answer itself.
+        if (path == "/book") return serveBook(url.getQueryParameter("bytes")?.let { "bytes=$it" })
         // A font imported from the device, by id (ImportedFontStore).
         val segments = url.pathSegments
         if (segments.size == 2 && segments[0] == "imported-fonts") {
@@ -68,7 +70,7 @@ class ReaderAssets(private val context: Context, private val fonts: ImportedFont
     }
 
     /**
-     * The part of the book the page asked for with a Range header, as the
+     * The part of the book the page asked for, as bytes=first-last, as the
      * web reader reads one from the server (app/libraries/rangeFile.ts), so
      * no WebView holds a whole book: a photo cookbook runs to hundreds of
      * megabytes, and three WebViews each read it.

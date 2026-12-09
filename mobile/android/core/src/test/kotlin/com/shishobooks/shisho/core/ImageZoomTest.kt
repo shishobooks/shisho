@@ -23,6 +23,36 @@ class ImageZoomTest {
     }
 
     @Test
+    fun aPinchZoomsToSixTimesTheFittedSizeOrToTheFullPicture() {
+        assertEquals(6f, ImageZoom.most(view, ImageZoom.Size(1000f, 500f)))
+        // A picture over six views wide goes on to its own size, as iOS's
+        // maximum zoom of max(fit * 6, 1) lets it.
+        assertEquals(10f, ImageZoom.most(view, ImageZoom.Size(4000f, 2000f)))
+        assertEquals(6f, ImageZoom.most(view, ImageZoom.Size(40f, 80f)))
+    }
+
+    @Test
+    fun zoomingByAStepKeepsTheMiddleOfTheViewWhereItWas() {
+        val zoomed = ImageZoom.stepped(ImageZoom.Zoom(2f, 50f, 100f), 2f, view, view, 6f)
+        assertEquals(ImageZoom.Zoom(4f, 100f, 200f), zoomed)
+    }
+
+    @Test
+    fun zoomingOutByAStepKeepsThePictureWithinItsEdges() {
+        // At 6 times, pushed to an edge; at 3 times that offset would show
+        // past the picture's edge, so it comes in to the edge.
+        val atEdge = ImageZoom.Zoom(6f, ImageZoom.limit(400f, 400f, 6f), -ImageZoom.limit(800f, 800f, 6f))
+        val out = ImageZoom.stepped(atEdge, 0.5f, view, view, 6f)
+        assertEquals(ImageZoom.Zoom(3f, ImageZoom.limit(400f, 400f, 3f), -ImageZoom.limit(800f, 800f, 3f)), out)
+    }
+
+    @Test
+    fun zoomingByAStepStaysBetweenFittedAndTheMost() {
+        assertEquals(ImageZoom.Zoom.Fitted, ImageZoom.stepped(ImageZoom.Zoom(1.5f, 40f, 0f), 0.5f, view, view, 6f))
+        assertEquals(6f, ImageZoom.stepped(ImageZoom.Zoom(4f, 0f, 0f), 2f, view, view, 6f).scale)
+    }
+
+    @Test
     fun aDoubleTapInTheMiddleZoomsInWithoutMoving() {
         assertEquals(ImageZoom.Zoom(2.5f, 0f, 0f), ImageZoom.doubleTap(ImageZoom.Zoom.Fitted, 200f, 400f, view, view))
     }

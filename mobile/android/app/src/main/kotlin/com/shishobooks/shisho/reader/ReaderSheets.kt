@@ -1,9 +1,5 @@
 package com.shishobooks.shisho.reader
 
-import androidx.compose.foundation.layout.windowInsetsBottomHeight
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.Spacer
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -19,13 +15,17 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -87,6 +87,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.shishobooks.shisho.R
 import com.shishobooks.shisho.core.BundledFont
+import com.shishobooks.shisho.core.ChapterListScroll
 import com.shishobooks.shisho.core.FontImportError
 import com.shishobooks.shisho.core.Format
 import com.shishobooks.shisho.core.ReaderFont
@@ -100,20 +101,20 @@ import com.shishobooks.shisho.ui.Lucide
 import com.shishobooks.shisho.ui.OutlineButton
 import com.shishobooks.shisho.ui.SettingToggle
 import com.shishobooks.shisho.ui.Sheet
-import com.shishobooks.shisho.ui.scrollsInPlace
-import com.shishobooks.shisho.ui.sheetBelow
 import com.shishobooks.shisho.ui.Theme
 import com.shishobooks.shisho.ui.Type
 import com.shishobooks.shisho.ui.medium
 import com.shishobooks.shisho.ui.resources
+import com.shishobooks.shisho.ui.scrollsInPlace
 import com.shishobooks.shisho.ui.semibold
+import com.shishobooks.shisho.ui.sheetBelow
 import com.shishobooks.shisho.ui.tabular
 import com.shishobooks.shisho.ui.text
-import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.IOException
 
 /**
  * A sheet over the reader in the app's colors, headed as iOS's sheets are:
@@ -162,7 +163,7 @@ fun ContentsSheet(entries: List<ContentsEntry>, currentId: Int?, close: () -> Un
         val list = rememberLazyListState()
         LaunchedEffect(Unit) {
             val index = entries.indexOfFirst { it.id == currentId }
-            if (index > 0) list.scrollToItem(maxOf(0, index - 3))
+            if (index > 0) list.scrollToItem(ChapterListScroll.firstRow(showing = index))
         }
         val untitled = text(R.string.reader_untitled)
         LazyColumn(
@@ -680,7 +681,7 @@ fun ReaderSearchSheet(search: ReaderSearch, choose: (Int) -> Unit, step: (Boolea
                     )
                 }
                 if (state.query.isNotEmpty()) {
-                    Control("reader.search.clear", text(R.string.reader_clear_search), {
+                    Control("reader.search.clear", text(R.string.clear_search), {
                         search.changeQuery("")
                         focus.requestFocus()
                     }, Modifier.size(44.dp), shape = RoundedCornerShape(8.dp)) {

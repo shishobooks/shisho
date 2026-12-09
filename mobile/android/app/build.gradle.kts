@@ -91,10 +91,12 @@ aboutLibraries {
         // A library under any other license fails the build, so what it
         // asks for is looked at before it ships. One allowed here needs its
         // text in assets/licenses/<id>.txt, which checkLicenseTexts checks.
-        // MIT's text there is its terms alone: each MIT library's copyright
-        // line goes in core's Acknowledgements.copyrights.
+        // MIT is allowed library by library: its text there is its terms
+        // alone, and each MIT library's copyright line goes in core's
+        // Acknowledgements.copyrights, which nothing else would check.
         strictMode = com.mikepenz.aboutlibraries.plugin.StrictMode.FAIL
-        allowedLicenses.addAll("Apache-2.0", "MIT")
+        allowedLicenses.addAll("Apache-2.0")
+        allowedLicensesMap.put("MIT", listOf("org.brotli:dec"))
     }
     library {
         duplicationMode = com.mikepenz.aboutlibraries.plugin.DuplicateMode.MERGE
@@ -121,7 +123,7 @@ abstract class CheckLicenseTexts : DefaultTask() {
 }
 
 val checkLicenseTexts = tasks.register<CheckLicenseTexts>("checkLicenseTexts") {
-    licenses.set(aboutLibraries.license.allowedLicenses)
+    licenses.set(aboutLibraries.license.allowedLicenses.zip(aboutLibraries.license.allowedLicensesMap) { all, some -> all + some.keys })
     texts.set(layout.projectDirectory.dir("src/main/assets/licenses"))
 }
 tasks.named("preBuild") { dependsOn(checkLicenseTexts) }

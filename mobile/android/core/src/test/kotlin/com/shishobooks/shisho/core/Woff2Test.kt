@@ -119,6 +119,21 @@ class Woff2Test {
     }
 
     @Test
+    fun rebuildsATransformedHmtxFromAGlyfLeftAsItWas() {
+        // "HmtxNoBearings" again, its glyf and loca kept whole (the null
+        // transform) and only hmtx transformed, as fontTools makes it with
+        // transform_tables={"hmtx"}: the bearings come from the glyphs' own xMin.
+        val file = "NotoSans-Subset-HmtxOnly.woff2"
+        checkDecodes(
+            decode(resource(file)),
+            Reference(
+                file, 24, "GDEF GPOS GSUB OS/2 STAT cmap gasp glyf head hhea hmtx loca maxp name post prep",
+                "288f05eb87029ba925479351b5f2fa53772bed9db739a3ba08f778e5deb60bc1", "1a93c1368a3a0db6be4794f194c876b92574c6f4e76dd9b07c3ba39e97044f5a",
+            ),
+        )
+    }
+
+    @Test
     fun refusesAFileThatIsNotWoff2() {
         val font = bundled.resolve("noto-sans/NotoSans-Variable.ttf").readBytes()
         assertFailsWith<Woff2Exception> { decode(font) }
