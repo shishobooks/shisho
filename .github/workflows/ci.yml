@@ -493,7 +493,11 @@ jobs:
   # The Android app's tests and lint, and the Maestro flows it has the
   # features for, against a seeded server. They run here on every pull
   # request: Linux runners start an emulator in a minute, so they need no
-  # signoff. The unit tests and flows get a runner each, as iOS's do.
+  # signoff. The unit tests and flows get a runner each, as iOS's do, and
+  # the flows are split across two jobs by each flow's time (`android
+  # -shard`, flowSeconds in tools/appharness/shard.go), since the whole
+  # suite no longer fits one job's deadline. GitHub adds the shard to the
+  # job's name.
   app-android:
     name: Android tests
     needs: app-changes
@@ -512,6 +516,10 @@ jobs:
     if: needs.app-changes.outputs.changed == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@v7
       - uses: jdx/mise-action@v5
@@ -547,12 +555,12 @@ jobs:
       # the harness output below.
       - name: Run the Maestro flows
         timeout-minutes: 35
-        run: mise android:harness -- -out "$RUNNER_TEMP/harness"
+        run: mise android:harness -- -out "$RUNNER_TEMP/harness" -shard ${{ matrix.shard }}/2
       - name: Keep the harness output
         if: failure() || cancelled()
         uses: actions/upload-artifact@v7
         with:
-          name: android-harness-output
+          name: android-harness-output-${{ matrix.shard }}
           path: ${{ runner.temp }}/harness
           if-no-files-found: ignore
           retention-days: 7

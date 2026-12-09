@@ -30,6 +30,7 @@ func runAndroid(ctx context.Context, args []string) error {
 	flows := flags.String("flows", defaultFlowsDir, "folder of Maestro flows to run")
 	flags.BoolVar(&run.keep, "keep", false, "keep the run's folder (server log, database, Maestro output) for debugging")
 	flags.StringVar(&run.out, "out", "", "make the run's folder here, and keep it")
+	flags.StringVar(&run.shard, "shard", "", "run only this shard of the flows, as i/n (CI's parallel jobs)")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
