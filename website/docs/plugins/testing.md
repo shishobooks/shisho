@@ -67,7 +67,7 @@ An unmatched HTTP URL or missing filesystem path throws a descriptive error that
 | `html` | Working parse and CSS selector query implementation. |
 | `yaml` | Working parse and stringify implementation. |
 | `encoding` | Working base64, hex, and UTF-8 implementation. |
-| `crypto` | Working hashes, HMAC, random bytes, AES, RC4, RSA, and certificate public keys, backed by Node's `crypto` module (Node.js 20.16 or later), with the server's options, defaults, and error messages. `generateKey` throws for the few sizes Node can't make exactly, such as 2049 bits. `decodePKCS12` throws; see below. |
+| `crypto` | Working hashes, HMAC, random bytes, AES, RC4, PC1, RSA, and certificate public keys. All but PC1 are backed by Node's `crypto` module (Node.js 20.16 or later), with the server's options, defaults, and error messages. `generateKey` throws for the few sizes Node can't make exactly, such as 2049 bits. `decodePKCS12` throws; see below. |
 | `compress` | Working raw deflate and zlib, backed by Node's `zlib` module (Node.js 20.16 or later), including the `maxOutputSize` limit. Compressed bytes can differ from Shisho's, so test round trips rather than exact output. For corrupt input, the error message after the API name can differ too. |
 
 URL, HTML, and YAML mocks use JavaScript libraries and aim to match Shisho's public shapes. Parser edge cases can still differ, so confirm subtle behavior in Shisho.
@@ -197,7 +197,7 @@ Copy the built artifact to:
 
 The local scan adds only previously unknown directories under the `local` scope. It does not reload an existing plugin. The directory name must equal the manifest `id`. A directory it can't add, such as one with no `manifest.json`, an invalid manifest, or a manifest that names a different ID, is skipped, and the scan shows each skipped directory with the reason. Symlinked folders aren't followed, so copy the plugin folder instead of linking it.
 
-After changing an already discovered plugin, rebuild and recopy it, then, with Config Write, select **Reload plugin from disk** on the `local` plugin's detail page. Reload works only on an active plugin, one with no [status](./overview.md#understand-statuses) badge; turn on **Enabled** to load a disabled one. Reload picks up the new manifest name, version, and description and any hooks the build adds or removes. A converter's new code is offered the files the old build declined on the next scan. If loading fails, the error is shown and the previously loaded build keeps running.
+After changing an already discovered plugin, rebuild and recopy it, then, with Config Write, select **Reload plugin from disk** on the `local` plugin's detail page. Reload works only on an active plugin, one with no [status](./overview.md#understand-statuses) badge; turn on **Enabled** to load a disabled one. Reload picks up the new manifest name, version, and description and any hooks the build adds or removes. A converter's new code is offered the files the old build declined on the next scan, as [Remembered Conversions](./manifest-hooks-reference.md#remembered-conversions) describes. If loading fails, the error is shown and the previously loaded build keeps running.
 
 ## Integration Checklist
 

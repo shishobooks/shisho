@@ -237,7 +237,7 @@ At runtime every value is a string, so parse booleans and numbers yourself; see 
 
 ## Input Converter Hook
 
-An input converter must complete within five minutes. `deadline` is when it will be stopped, in milliseconds like `Date.now()`, so a converter can decline a file it can't finish in time.
+An input converter must complete within five minutes. `deadline` is when it will be stopped, in milliseconds like `Date.now()`, so a converter can decline a file it can't finish in time. `deadline` needs Shisho 0.13.0 or later.
 
 ```typescript
 interface InputConverterContext {
@@ -248,7 +248,7 @@ interface InputConverterContext {
 
 interface ConvertResult {
   success: boolean;
-  targetPath?: string;
+  targetPath: string;
   reason?: string;
 }
 ```
