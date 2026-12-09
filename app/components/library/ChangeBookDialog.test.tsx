@@ -66,9 +66,9 @@ const noPrompts: LinkReadThroughPreviewResponse = {
   read_through_days: null,
 };
 
-const book = (id: number, title: string) => ({
+const book = (id: number, title: string, libraryId = 1) => ({
   id,
-  library_id: 1,
+  library_id: libraryId,
   title,
   authors: [],
   files: [],
@@ -84,11 +84,15 @@ const renderDialog = ({
   preview = () => noPrompts,
   changed = readThrough(5, { book_id: 9 }),
   refuse,
+  books = [book(3, "Current"), book(9, "Dune"), book(10, "Emma")],
+  libraries = [{ id: 1, name: "Books" }],
 }: {
   entry?: ReadingHistoryEntry;
   preview?: (query: URLSearchParams) => LinkReadThroughPreviewResponse;
   changed?: ReadThrough;
   refuse?: () => Response | null;
+  books?: ReturnType<typeof book>[];
+  libraries?: { id: number; name: string }[];
 } = {}) => {
   mockCoverDimensions();
   vi.stubGlobal("__APP_VERSION__", "test");
@@ -107,10 +111,8 @@ const renderDialog = ({
         role_name: "viewer",
       });
     if (path === "/api/books")
-      return Response.json({
-        items: [book(3, "Current"), book(9, "Dune"), book(10, "Emma")],
-        total: 3,
-      });
+      return Response.json({ items: books, total: books.length });
+    if (path === "/api/user/libraries") return Response.json(libraries);
     if (path === "/api/reading/read-throughs/5/book-preview") {
       previews.push(Object.fromEntries(url.searchParams));
       return Response.json(preview(url.searchParams));
@@ -421,5 +423,29 @@ describe("ChangeBookDialog", () => {
     );
     expect(linkButton()).toBeDisabled();
     expect(posted).toHaveLength(1);
+  });
+
+  it("names each book's library when the user reaches several", async () => {
+    renderDialog({
+      books: [book(9, "Dune", 1), book(11, "Dune", 2)],
+      libraries: [
+        { id: 1, name: "Ebooks" },
+        { id: 2, name: "Audiobooks" },
+      ],
+    });
+
+    expect(
+      await screen.findByRole("radio", { name: /Dune.*Ebooks/ }),
+    ).toBeVisible();
+    expect(
+      await screen.findByRole("radio", { name: /Dune.*Audiobooks/ }),
+    ).toBeVisible();
+  });
+
+  it("leaves out the library when the user reaches only one", async () => {
+    renderDialog({ libraries: [{ id: 1, name: "Ebooks" }] });
+
+    await screen.findByRole("radio", { name: /Dune/ });
+    expect(screen.queryByText("Ebooks")).toBeNull();
   });
 });

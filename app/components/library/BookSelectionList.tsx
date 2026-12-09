@@ -8,6 +8,7 @@ import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { useBooks } from "@/hooks/queries/books";
+import { useUserLibraries } from "@/hooks/queries/libraries";
 import { useDebounce } from "@/hooks/useDebounce";
 import { cn } from "@/libraries/utils";
 import type { Book } from "@/types";
@@ -56,6 +57,17 @@ export function BookSelectionList({
 
   const availableBooks =
     booksQuery.data?.items?.filter((book) => book.id !== excludeBookId) ?? [];
+
+  // Listing every library, a row names its book's library, so copies of one
+  // title in two libraries can be told apart. One library needs no names.
+  const librariesQuery = useUserLibraries({
+    enabled: enabled && libraryId === undefined,
+  });
+  const libraries = librariesQuery.data ?? [];
+  const libraryName = (book: Book) =>
+    libraryId === undefined && libraries.length > 1
+      ? libraries.find((library) => library.id === book.library_id)?.name
+      : undefined;
 
   // The search input sits outside the radio group, so arrow keys in the
   // group move between books and the group holds only its options.
@@ -131,6 +143,7 @@ export function BookSelectionList({
                     book={book}
                     isSelected={String(book.id) === selectedBookId}
                     key={book.id}
+                    libraryName={libraryName(book)}
                   />
                 ))
               )}
@@ -144,9 +157,14 @@ export function BookSelectionList({
 interface BookSelectionItemProps {
   book: Book;
   isSelected: boolean;
+  libraryName?: string;
 }
 
-function BookSelectionItem({ book, isSelected }: BookSelectionItemProps) {
+function BookSelectionItem({
+  book,
+  isSelected,
+  libraryName,
+}: BookSelectionItemProps) {
   const authorsText = [
     ...new Set(book.authors?.map((a) => a.person?.name).filter(Boolean)),
   ].join(", ");
@@ -172,6 +190,14 @@ function BookSelectionItem({ book, isSelected }: BookSelectionItemProps) {
           {book.title}
         </div>
         <div className="flex items-center gap-1 text-sm text-muted-foreground">
+          {libraryName && (
+            <>
+              <span className="max-w-[40%] truncate" title={libraryName}>
+                {libraryName}
+              </span>
+              <span className="shrink-0 text-muted-foreground/50">·</span>
+            </>
+          )}
           <span className="shrink-0">
             {formatCount(book.files?.length ?? 0, "file")}
           </span>

@@ -1780,9 +1780,6 @@
     "Remove when finished" : {
 
     },
-    "Removed from library" : {
-
-    },
     "Rename" : {
 
     },
@@ -2285,6 +2282,9 @@
 
     },
     "Unknown Book" : {
+
+    },
+    "Unlinked" : {
 
     },
     "Unsaved Changes" : {

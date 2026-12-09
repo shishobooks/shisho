@@ -23,6 +23,10 @@ vi.mock("@/hooks/queries/books", () => ({
   useMergeBooks: () => ({ mutateAsync: vi.fn(), isPending: mergePending }),
 }));
 
+vi.mock("@/hooks/queries/libraries", () => ({
+  useUserLibraries: () => ({ data: undefined }),
+}));
+
 const library = {
   id: 1,
   name: "Books",

@@ -687,7 +687,7 @@
     <string name="calendar_at">at %1$s</string>
     <string name="calendar_day_and_time">%1$s, %2$s</string>
     <string name="calendar_estimated">%1$s (estimated)</string>
-    <string name="calendar_removed">Removed from library</string>
+    <string name="calendar_unlinked">Unlinked</string>
     <string name="calendar_no_access">No access to this library</string>
     <!-- Reading Stats -->
     <string name="stats_view">View</string>
