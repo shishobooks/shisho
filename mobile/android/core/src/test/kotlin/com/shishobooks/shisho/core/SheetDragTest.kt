@@ -7,8 +7,8 @@ import kotlin.test.assertEquals
 /**
  * A drag on a half-height sheet's content scrolls the content in place, as
  * iOS's sheets do with `.presentationContentInteraction(.scrolls)`, rather
- * than first growing the sheet: only a pull down from the content's top
- * moves the sheet, to shrink or close it.
+ * than first growing the sheet: only a pull down that starts at the
+ * content's top moves the sheet, to shrink or close it.
  */
 class SheetDragTest {
     /** Content scrolled at, from 0 to end; a finger moving down scrolls it back toward its top. */
@@ -33,7 +33,7 @@ class SheetDragTest {
     }
 
     private fun drag(content: Content, sheet: FakeSheet, vararg moves: Float): SheetDrag {
-        val drag = SheetDrag()
+        val drag = SheetDrag(atTop = content.at == 0f)
         moves.forEach { drag.move(it, content::scroll, sheet::move) }
         return drag
     }
@@ -49,13 +49,34 @@ class SheetDragTest {
     }
 
     @Test
-    fun aDragDownScrollsBackToTheTopThenPullsTheSheet() {
+    fun aDragDownFromTheTopPullsTheSheet() {
+        val content = Content(at = 0f, end = 500f)
+        val sheet = FakeSheet()
+        val pull = drag(content, sheet, 100f, 100f)
+        assertEquals(200f, sheet.at)
+        assertEquals(200f, pull.pulled)
+        assertEquals(true, pull.pulling)
+    }
+
+    @Test
+    fun aDragDownThatStartsScrolledStopsAtTheTop() {
+        // Scrolling back to the top of a long list never closes the sheet
+        // on the way: only a new pull from the top moves it.
         val content = Content(at = 120f, end = 500f)
         val sheet = FakeSheet()
         val pull = drag(content, sheet, 100f, 100f)
         assertEquals(0f, content.at)
-        assertEquals(80f, sheet.at)
-        assertEquals(80f, pull.pulled)
+        assertEquals(0f, sheet.at)
+        assertEquals(false, pull.pulling)
+    }
+
+    @Test
+    fun aDragFromTheTopThatScrollsAndComesBackPullsTheSheet() {
+        val content = Content(at = 0f, end = 500f)
+        val sheet = FakeSheet()
+        drag(content, sheet, -100f, 150f)
+        assertEquals(0f, content.at)
+        assertEquals(50f, sheet.at)
     }
 
     @Test
@@ -86,7 +107,7 @@ class SheetDragTest {
         // moves the sheet, and once it's full the content scrolls.
         val content = Content(at = 0f, end = 500f)
         val sheet = TallestSheet(tallest = -300f)
-        val drag = SheetDrag(grows = true)
+        val drag = SheetDrag(atTop = true, growsFromTop = true)
         listOf(-200f, -200f).forEach { drag.move(it, content::scroll, sheet::move) }
         assertEquals(-300f, sheet.at)
         assertEquals(100f, content.at)
@@ -98,7 +119,7 @@ class SheetDragTest {
     fun aGrownSheetFollowsTheFingerBackDown() {
         val content = Content(at = 0f, end = 500f)
         val sheet = TallestSheet(tallest = -300f)
-        val drag = SheetDrag(grows = true)
+        val drag = SheetDrag(atTop = true, growsFromTop = true)
         listOf(-150f, 100f).forEach { drag.move(it, content::scroll, sheet::move) }
         assertEquals(-50f, sheet.at)
         assertEquals(0f, content.at)
@@ -110,7 +131,7 @@ class SheetDragTest {
         // Started with the content scrolled, the sheet stays put.
         val content = Content(at = 200f, end = 500f)
         val sheet = TallestSheet(tallest = -300f)
-        val drag = SheetDrag(grows = false)
+        val drag = SheetDrag(atTop = false, growsFromTop = true)
         drag.move(-100f, content::scroll, sheet::move)
         assertEquals(0f, sheet.at)
         assertEquals(300f, content.at)
@@ -121,7 +142,7 @@ class SheetDragTest {
     fun aSheetThatStopsShortKeepsCount() {
         // Pulled down only as far as the sheet goes.
         val content = Content(at = 0f, end = 0f)
-        val drag = SheetDrag()
+        val drag = SheetDrag(atTop = true)
         drag.move(100f, content::scroll) { dy -> max(0f, minOf(dy, 30f)) }
         assertEquals(30f, drag.pulled)
     }

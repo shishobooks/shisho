@@ -178,8 +178,8 @@ fun Modifier.sheetBelow(): Modifier {
  * A drag on a half-open Sheet's content scrolls it where the sheet is, as
  * iOS's sheets do with `.presentationContentInteraction(.scrolls)`, rather
  * than growing the sheet first, as Material's do (SheetDrag): the sheet
- * grows by its top, and a pull down from the content's top still shrinks or
- * closes it. Goes on the content ahead of its verticalScroll, or on a
+ * grows by its top, and a pull down that starts at the content's top still
+ * shrinks or closes it, where one that starts scrolled stops there. Goes on the content ahead of its verticalScroll, or on a
  * LazyColumn, so it has each drag first; the content's own scrolling stays,
  * for TalkBack and a mouse wheel. The content ends with sheetBelow.
  *
@@ -217,7 +217,7 @@ fun Modifier.scrollsInPlace(state: ScrollableState, growsFromTop: Boolean = fals
                     break
                 }
             }
-            val drag = SheetDrag(grows = growsFromTop && !state.canScrollBackward)
+            val drag = SheetDrag(atTop = !state.canScrollBackward, growsFromTop = growsFromTop)
             val move = { dy: Float ->
                 drag.move(
                     dy,

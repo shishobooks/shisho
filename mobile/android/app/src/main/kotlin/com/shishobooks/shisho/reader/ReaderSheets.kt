@@ -166,6 +166,7 @@ fun ContentsSheet(entries: List<ContentsEntry>, currentId: Int?, close: () -> Un
             if (index > 0) list.scrollToItem(ChapterListScroll.firstRow(showing = index))
         }
         val untitled = text(R.string.reader_untitled)
+        val selectedWord = text(R.string.selected_state)
         LazyColumn(
             Modifier
                 .fillMaxWidth()
@@ -188,11 +189,16 @@ fun ContentsSheet(entries: List<ContentsEntry>, currentId: Int?, close: () -> Un
                         .background(if (current) Theme.primary.copy(alpha = 0.1f) else Color.Transparent)
                         // One node, found by its title, with how far in as its
                         // state; one the reader hasn't found yet can't be chosen.
+                        // A button, as iOS's is: Android takes the tap away from
+                        // a selected tab, and this one goes back to the chapter's
+                        // start. Selected is said in the state, which ours replaces.
                         .clearAndSetSemantics {
                             contentDescription = title
-                            percent?.let { stateDescription = it }
-                            role = Role.Tab
-                            selected = current
+                            listOfNotNull(selectedWord.takeIf { current }, percent).takeIf { it.isNotEmpty() }?.let {
+                                stateDescription = it.joinToString(", ")
+                            }
+                            role = Role.Button
+                            if (current) selected = true
                             if (enabled) onClick { select(entry); true } else disabled()
                         }
                         .clickable(enabled = enabled) { select(entry) }
