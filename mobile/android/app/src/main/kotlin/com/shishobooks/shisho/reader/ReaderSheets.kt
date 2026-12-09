@@ -170,7 +170,8 @@ fun ContentsSheet(entries: List<ContentsEntry>, currentId: Int?, close: () -> Un
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 24.dp)
-                .border(1.dp, Theme.border, Theme.shape),
+                .border(1.dp, Theme.border, Theme.shape)
+                .scrollsInPlace(list, growsFromTop = true),
             list,
         ) {
             itemsIndexed(entries, key = { _, entry -> entry.id }) { index, entry ->
@@ -211,6 +212,7 @@ fun ContentsSheet(entries: List<ContentsEntry>, currentId: Int?, close: () -> Un
                     percent?.let { Text(it, color = if (current) Theme.primary else Theme.mutedForeground, style = Type.caption.tabular) }
                 }
             }
+            item(contentType = "below") { Box(Modifier.fillMaxWidth().sheetBelow()) }
         }
     }
 }

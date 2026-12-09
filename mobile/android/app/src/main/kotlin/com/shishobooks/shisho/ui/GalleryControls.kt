@@ -389,9 +389,13 @@ fun Modifier.sheetBelow(): Modifier {
  * closes it. Goes on the content ahead of its verticalScroll, or on a
  * LazyColumn, so it has each drag first; the content's own scrolling stays,
  * for TalkBack and a mouse wheel. The content ends with sheetBelow.
+ *
+ * growsFromTop is iOS's default sheet instead, as its Contents has: a drag
+ * that starts with the content at its top grows the sheet first, while one
+ * that starts with it scrolled still scrolls it in place.
  */
 @Composable
-fun Modifier.scrollsInPlace(state: ScrollableState): Modifier {
+fun Modifier.scrollsInPlace(state: ScrollableState, growsFromTop: Boolean = false): Modifier {
     // The sheet gets the pull down as Material's scrolling content gives it.
     val dispatcher = remember { NestedScrollDispatcher() }
     val connection = remember { object : NestedScrollConnection {} }
@@ -420,7 +424,7 @@ fun Modifier.scrollsInPlace(state: ScrollableState): Modifier {
                     break
                 }
             }
-            val drag = SheetDrag()
+            val drag = SheetDrag(grows = growsFromTop && !state.canScrollBackward)
             val move = { dy: Float ->
                 drag.move(
                     dy,

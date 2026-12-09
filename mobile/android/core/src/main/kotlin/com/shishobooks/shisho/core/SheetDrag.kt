@@ -1,36 +1,46 @@
 package com.shishobooks.shisho.core
 
+import kotlin.math.abs
+
 /**
  * One drag on a half-height sheet's content, which scrolls the content in
  * place, as iOS's sheets do with `.presentationContentInteraction(.scrolls)`,
- * rather than first growing the sheet as Material's do: the sheet grows only
- * by its top. A pull down from the content's top still moves the sheet, to
- * shrink or close it. Moves are in pixels, positive as the finger goes down.
+ * rather than first growing the sheet as Material's do. A pull down from the
+ * content's top still moves the sheet, to shrink or close it.
+ *
+ * grows is iOS's default instead, for a drag that starts with the content at
+ * its top: it moves the sheet up, and once the sheet stops the content
+ * scrolls. A drag that starts with the content scrolled scrolls it in place
+ * either way. Moves are in pixels, positive as the finger goes down.
  */
-class SheetDrag {
-    /** How far this drag has pulled the sheet down from where it rested. */
+class SheetDrag(private val grows: Boolean = false) {
+    /** How far this drag has moved the sheet from where it rested: down positive, up negative. */
     var pulled = 0f
         private set
 
     /** Whether letting go leaves the sheet to settle, rather than the content to glide. */
-    val pulling: Boolean get() = pulled > 0.5f
+    val pulling: Boolean get() = abs(pulled) > 0.5f
 
     /**
      * Splits a move of the finger, dy, between the content and the sheet.
      * scroll scrolls the content and moveSheet moves the sheet, each
-     * returning how much of the move it took. Down, the content scrolls back
-     * to its top, then the sheet follows; up, a pulled sheet goes back to
-     * where it rested, then the content scrolls, and what's past its end
-     * goes nowhere, so the sheet never grows.
+     * returning how much of the move it took. A moved sheet goes back toward
+     * where it rested first. Down, the content scrolls back to its top, then
+     * the sheet follows; up, a growing drag grows the sheet as far as it
+     * goes, then the content scrolls, and what's past its end goes nowhere.
      */
     fun move(dy: Float, scroll: (Float) -> Float, moveSheet: (Float) -> Float) {
         var left = dy
-        if (left < 0f && pulled > 0f) {
-            val moved = moveSheet(maxOf(left, -pulled))
-            pulled += moved
-            left -= moved
-        }
+        if (left < 0f && pulled > 0f) left -= sheet(maxOf(left, -pulled), moveSheet)
+        if (left > 0f && pulled < 0f) left -= sheet(minOf(left, -pulled), moveSheet)
+        if (left < 0f && grows) left -= sheet(left, moveSheet)
         if (left != 0f && pulled <= 0f) left -= scroll(left)
-        if (left > 0f) pulled += moveSheet(left)
+        if (left > 0f) sheet(left, moveSheet)
+    }
+
+    private fun sheet(dy: Float, moveSheet: (Float) -> Float): Float {
+        val moved = moveSheet(dy)
+        pulled += moved
+        return moved
     }
 }

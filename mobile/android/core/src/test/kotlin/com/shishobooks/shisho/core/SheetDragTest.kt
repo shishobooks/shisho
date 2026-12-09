@@ -69,6 +69,54 @@ class SheetDragTest {
         assertEquals(0f, pull.pulled)
     }
 
+    /** A sheet that grows only so far up, as one opened at half height stops at full. */
+    private class TallestSheet(val tallest: Float) {
+        var at = 0f
+        fun move(dy: Float): Float {
+            val to = maxOf(at + dy, tallest)
+            val moved = to - at
+            at = to
+            return moved
+        }
+    }
+
+    @Test
+    fun aGrowingDragUpGrowsTheSheetThenScrollsTheContent() {
+        // iOS's default: a drag that starts with the content at its top
+        // moves the sheet, and once it's full the content scrolls.
+        val content = Content(at = 0f, end = 500f)
+        val sheet = TallestSheet(tallest = -300f)
+        val drag = SheetDrag(grows = true)
+        listOf(-200f, -200f).forEach { drag.move(it, content::scroll, sheet::move) }
+        assertEquals(-300f, sheet.at)
+        assertEquals(100f, content.at)
+        assertEquals(-300f, drag.pulled)
+        assertEquals(true, drag.pulling)
+    }
+
+    @Test
+    fun aGrownSheetFollowsTheFingerBackDown() {
+        val content = Content(at = 0f, end = 500f)
+        val sheet = TallestSheet(tallest = -300f)
+        val drag = SheetDrag(grows = true)
+        listOf(-150f, 100f).forEach { drag.move(it, content::scroll, sheet::move) }
+        assertEquals(-50f, sheet.at)
+        assertEquals(0f, content.at)
+        assertEquals(-50f, drag.pulled)
+    }
+
+    @Test
+    fun aDragThatDoesntGrowLeavesTheSheetWhereItIs() {
+        // Started with the content scrolled, the sheet stays put.
+        val content = Content(at = 200f, end = 500f)
+        val sheet = TallestSheet(tallest = -300f)
+        val drag = SheetDrag(grows = false)
+        drag.move(-100f, content::scroll, sheet::move)
+        assertEquals(0f, sheet.at)
+        assertEquals(300f, content.at)
+        assertEquals(false, drag.pulling)
+    }
+
     @Test
     fun aSheetThatStopsShortKeepsCount() {
         // Pulled down only as far as the sheet goes.
