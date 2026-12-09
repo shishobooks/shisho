@@ -50,6 +50,7 @@ func runAndroid(ctx context.Context, args []string) error {
 		return err
 	}
 	sweepLeftoverRunDirs()
+	pruneOtherWorktreeEmulators(run.root)
 	return runFlows(ctx, run)
 }
 

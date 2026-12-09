@@ -386,11 +386,11 @@ func discardWorktreeSimulator(root, purpose string) error {
 	return nil
 }
 
-// runCleanup deletes the simulators of the worktree at root, and of
-// worktrees that are gone, and the simulators, emulators, and temp folders
-// of runs that were killed (screenshots.go, emulator.go, rundir.go), for
-// when a worktree is put away (`mise cleanup`). It leaves
-// the fixture cache, which worktrees share.
+// runCleanup deletes the simulators and emulator of the worktree at root,
+// and of worktrees that are gone, and the simulators, emulators, and temp
+// folders of runs that were killed (screenshots.go, worktreeemulator.go,
+// emulator.go, rundir.go), for when a worktree is put away (`mise cleanup`).
+// It leaves the fixture cache, which worktrees share.
 func runCleanup(ctx context.Context, root string) error {
 	for _, purpose := range worktreePurposes {
 		err := discardWorktreeSimulator(root, purpose)
@@ -402,11 +402,18 @@ func runCleanup(ctx context.Context, root string) error {
 			return err
 		}
 	}
+	err := discardWorktreeEmulator(root)
+	if errors.Is(err, errSimulatorBusy) {
+		fmt.Fprintln(os.Stderr, "appharness: this worktree's emulator is starting; left it")
+	} else if err != nil {
+		return err
+	}
 	dir, err := simulatorStateDir()
 	if err != nil {
 		return err
 	}
 	pruneWorktreeSimulators(ctx, dir, "")
+	pruneOtherWorktreeEmulators("")
 	sweepLeftoverEmulators()
 	removeAbandonedScreenshotSimulators(ctx)
 	sweepLeftoverRunDirs()
