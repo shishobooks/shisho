@@ -75,10 +75,14 @@ export const useUpdateUserSettings = () => {
       },
       onSuccess: (data, payload) => {
         queryClient.setQueryData([QueryKey.UserSettings], data);
-        // Reading Stats groups reading time into days in the time zone.
+        // Reading Stats groups reading time into days in the time zone, and
+        // Reading History counts its years in it.
         if (payload.time_zone !== undefined) {
           queryClient.invalidateQueries({
             queryKey: [ReadingQueryKey.ReadingStats],
+          });
+          queryClient.invalidateQueries({
+            queryKey: [ReadingQueryKey.ReadingHistory],
           });
         }
       },
