@@ -135,48 +135,24 @@ func loadPlugin(dir, scope, pluginID string, prepare func(*Runtime) error, timeo
 		}
 	}
 
-	// 4. Execute main.js
+	// 4. Run main.js and read its exports, under one time limit. Reading
+	// the exports can run the plugin's code too, through getters.
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	invokeHook(ctx, rt, func() {
-		_, err = vm.RunString(string(mainJS))
+		err = runTopLevel(rt, mainJS)
 	})
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, errors.Errorf("main.js took longer than %s to run", timeout)
 		}
-		return nil, errors.Wrap(err, "failed to execute main.js")
+		return nil, err
 	}
 
-	// 5. Read `plugin` global from VM
-	pluginVal := vm.Get("plugin")
-
-	// 6. Verify it's a non-null object
-	if pluginVal == nil || goja.IsUndefined(pluginVal) || goja.IsNull(pluginVal) {
-		return nil, errors.New("main.js did not define a 'plugin' global")
-	}
-
-	pluginObj := pluginVal.ToObject(vm)
-	if pluginObj == nil {
-		return nil, errors.New("'plugin' global is not an object")
-	}
-
-	// 7. Extract hook references
-	rt.inputConverter = extractHook(pluginObj, "inputConverter")
-	rt.fileParser = extractHook(pluginObj, "fileParser")
-	rt.metadataEnricher = extractHook(pluginObj, "metadataEnricher")
-
-	// Extract optional lifecycle hook (no manifest capability needed)
-	if val := pluginObj.Get("onUninstalling"); val != nil && !goja.IsUndefined(val) && !goja.IsNull(val) {
-		if fn, ok := goja.AssertFunction(val); ok {
-			rt.onUninstalling = fn
-		}
-	}
-
-	// 8. Validate: If manifest declares a capability but JS doesn't export it -> warning (don't fail)
+	// 5. Validate: If manifest declares a capability but JS doesn't export it -> warning (don't fail)
 	// (Warnings are silent for now; could be logged in the future)
 
-	// 9. Validate: If JS exports a hook but manifest doesn't declare it -> error (fail load)
+	// 6. Validate: If JS exports a hook but manifest doesn't declare it -> error (fail load)
 	if rt.inputConverter != nil && manifest.Capabilities.InputConverter == nil {
 		return nil, errors.New("plugin exports 'inputConverter' but manifest does not declare it in capabilities")
 	}
@@ -187,7 +163,7 @@ func loadPlugin(dir, scope, pluginID string, prepare func(*Runtime) error, timeo
 		return nil, errors.New("plugin exports 'metadataEnricher' but manifest does not declare it in capabilities")
 	}
 
-	// 10. Validate metadataEnricher fields (if declared)
+	// 7. Validate metadataEnricher fields (if declared)
 	if manifest.Capabilities.MetadataEnricher != nil {
 		enricherCap := manifest.Capabilities.MetadataEnricher
 		if len(enricherCap.Fields) == 0 {
@@ -205,6 +181,47 @@ func loadPlugin(dir, scope, pluginID string, prepare func(*Runtime) error, timeo
 	}
 
 	return rt, nil
+}
+
+// runTopLevel runs main.js and takes the hooks from the `plugin` global it
+// defines. A panic in it, such as an exception thrown by a getter on
+// `plugin`, is returned as an error, so a plugin can't crash the server.
+func runTopLevel(rt *Runtime, mainJS []byte) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			if ie, ok := r.(*goja.InterruptedError); ok {
+				err = ie
+				return
+			}
+			err = errors.Wrapf(errJSPanic, "%v", r)
+		}
+	}()
+
+	vm := rt.vm
+	if _, err := vm.RunString(string(mainJS)); err != nil {
+		return errors.Wrap(err, "failed to execute main.js")
+	}
+
+	pluginVal := vm.Get("plugin")
+	if pluginVal == nil || goja.IsUndefined(pluginVal) || goja.IsNull(pluginVal) {
+		return errors.New("main.js did not define a 'plugin' global")
+	}
+	pluginObj := pluginVal.ToObject(vm)
+	if pluginObj == nil {
+		return errors.New("'plugin' global is not an object")
+	}
+
+	rt.inputConverter = extractHook(pluginObj, "inputConverter")
+	rt.fileParser = extractHook(pluginObj, "fileParser")
+	rt.metadataEnricher = extractHook(pluginObj, "metadataEnricher")
+
+	// The lifecycle hook needs no manifest capability.
+	if val := pluginObj.Get("onUninstalling"); val != nil && !goja.IsUndefined(val) && !goja.IsNull(val) {
+		if fn, ok := goja.AssertFunction(val); ok {
+			rt.onUninstalling = fn
+		}
+	}
+	return nil
 }
 
 // codeHash returns a hash of a plugin's manifest and main.js.

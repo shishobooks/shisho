@@ -1,9 +1,11 @@
 package plugins
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -226,4 +228,71 @@ func TestLoadPlugin_CodeHash(t *testing.T) {
 	assert.NotEmpty(t, first)
 	assert.Equal(t, first, load(write(v1)))
 	assert.NotEqual(t, first, load(write(v2)))
+}
+
+// writeParserPlugin writes a plugin that declares a fileParser and runs
+// mainJS, returning its directory.
+func writeParserPlugin(t *testing.T, mainJS string) string {
+	t.Helper()
+	dir := t.TempDir()
+	manifest := `{"manifestVersion": 1, "id": "loader", "name": "Loader", "version": "1.0.0",
+  "capabilities": {"fileParser": {"types": ["txt"]}}}`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "manifest.json"), []byte(manifest), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "main.js"), []byte(mainJS), 0o644))
+	return dir
+}
+
+func TestLoadPlugin_PanicInTopLevelCodeIsAnError(t *testing.T) {
+	t.Parallel()
+	dir := writeParserPlugin(t, `boom(); var plugin = {};`)
+	prepare := func(rt *Runtime) error {
+		return rt.vm.Set("boom", func() { panic("native failure") })
+	}
+
+	_, err := loadPlugin(dir, "test", "loader", prepare, time.Minute)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "native failure")
+}
+
+func TestLoadPlugin_PluginGetterIsCovered(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		getter string
+		want   string
+	}{
+		"throws": {`throw new Error("no plugin today")`, "no plugin today"},
+		"stalls": {`while (true) {}`, "took longer than"},
+		"hook throws": {
+			`return Object.defineProperty({}, "fileParser", {get: function() { throw new Error("no parser") }})`,
+			"no parser",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := writeParserPlugin(t, `Object.defineProperty(globalThis, "plugin", {get: function() { `+tc.getter+` }});`)
+
+			_, err := loadPlugin(dir, "test", "loader", nil, 200*time.Millisecond)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.want)
+		})
+	}
+}
+
+// A prepare failure is the server's, kept apart from the plugin's own load
+// errors, and main.js doesn't run after it.
+func TestLoadPlugin_PrepareFailureIsAPrepareError(t *testing.T) {
+	t.Parallel()
+	dir := writeParserPlugin(t, `ran = true; var plugin = {};`)
+	var rt *Runtime
+	prepare := func(r *Runtime) error {
+		rt = r
+		return errors.New("no host APIs")
+	}
+
+	_, err := loadPlugin(dir, "test", "loader", prepare, time.Minute)
+	var prepErr *prepareError
+	require.ErrorAs(t, err, &prepErr)
+	assert.Contains(t, err.Error(), "no host APIs")
+	require.NotNil(t, rt)
+	assert.Nil(t, rt.vm.Get("ran"), "main.js didn't run")
 }
