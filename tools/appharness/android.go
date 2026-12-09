@@ -50,6 +50,9 @@ func runAndroid(ctx context.Context, args []string) error {
 		return err
 	}
 	sweepLeftoverRunDirs()
+	// The run uses an emulator of its own, so the worktree's idle one goes
+	// too.
+	pruneWorktreeEmulatorsExcept("")
 	return runFlows(ctx, run)
 }
 

@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -20,6 +21,43 @@ func TestEmulatorBaseNameFollowsWhatItsMadeFrom(t *testing.T) {
 	arm, intel := emulatorBaseName("system-images;android-36;google_apis;arm64-v8a"), emulatorBaseName("system-images;android-36;google_apis;x86_64")
 	assert.Regexp(t, `^shisho-harness-[0-9a-f]{8}$`, arm)
 	assert.NotEqual(t, arm, intel)
+}
+
+// A base replaced by a newer one goes once it's gone unused long enough,
+// even when the newer one was made before then.
+func TestReadyBaseRemovesStaleBases(t *testing.T) {
+	t.Parallel()
+	dir, avds := t.TempDir(), t.TempDir()
+	makeBase := func(name string, lastUsed time.Time) {
+		require.NoError(t, os.MkdirAll(filepath.Join(avds, name+".avd", "snapshots", emulatorSnapshot), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(avds, name+".ini"), nil, 0o600))
+		ready := filepath.Join(dir, name+".ready")
+		require.NoError(t, os.WriteFile(ready, nil, 0o600))
+		require.NoError(t, os.Chtimes(ready, lastUsed, lastUsed))
+	}
+	makeBase("shisho-harness-current", time.Now().Add(-time.Hour))
+	makeBase("shisho-harness-stale", time.Now().Add(-staleEmulatorBase-time.Hour))
+	makeBase("shisho-harness-recent", time.Now().Add(-time.Hour))
+
+	assert.True(t, readyBase(dir, avds, "shisho-harness-current"))
+	assert.NoDirExists(t, filepath.Join(avds, "shisho-harness-stale.avd"))
+	assert.NoFileExists(t, filepath.Join(avds, "shisho-harness-stale.ini"))
+	assert.NoFileExists(t, filepath.Join(dir, "shisho-harness-stale.ready"))
+	// Another worktree may still use it.
+	assert.DirExists(t, filepath.Join(avds, "shisho-harness-recent.avd"))
+	assert.DirExists(t, filepath.Join(avds, "shisho-harness-current.avd"))
+
+	assert.False(t, readyBase(dir, avds, "shisho-harness-unmade"))
+
+	// One that can't be removed keeps its marker, so a later call tries
+	// again.
+	makeBase("shisho-harness-stuck", time.Now().Add(-staleEmulatorBase-time.Hour))
+	stuck := filepath.Join(avds, "shisho-harness-stuck.avd")
+	require.NoError(t, os.WriteFile(filepath.Join(stuck, "userdata-qemu.img"), nil, 0o600))
+	require.NoError(t, os.Chmod(stuck, 0o500))
+	t.Cleanup(func() { _ = os.Chmod(stuck, 0o755) })
+	assert.True(t, readyBase(dir, avds, "shisho-harness-current"))
+	assert.FileExists(t, filepath.Join(dir, "shisho-harness-stuck.ready"))
 }
 
 // Only the harness's own emulators are ever ended, and only by port.
