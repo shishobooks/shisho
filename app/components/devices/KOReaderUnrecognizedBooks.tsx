@@ -388,7 +388,8 @@ const skipDeleteConfirm = () => {
 };
 
 // DismissedRow is a copy set aside, in a few lines: what KOReader knows of
-// it, where its Read-throughs show, Restore to put it back to link, and
+// it, where its Read-throughs show while it has some (one linked to a Book
+// with Change Book is the Book's), Restore to put it back to link, and
 // Delete history to delete its reading history, Read-throughs included, as
 // for a book from another server's library this one should never hold. One
 // whose history was deleted can only be restored.
@@ -453,9 +454,12 @@ const DismissedRow = ({
             {about}
           </p>
         )}
-        {!book.reading_deleted && (
+        {!book.reading_deleted && book.unlinked_read_throughs > 0 && (
           <p className="text-muted-foreground">
-            Its Read-throughs are on <ReadingHistoryLink />.
+            {book.unlinked_read_throughs === 1
+              ? "Its Read-through is on "
+              : "Its Read-throughs are on "}
+            <ReadingHistoryLink />.
           </p>
         )}
       </div>
@@ -660,7 +664,7 @@ const KOReaderUnrecognizedBooks = ({ device }: { device: DeviceResponse }) => {
 
   return (
     <DeviceSection
-      description="Books KOReader has reading data for that Shisho doesn't recognize, such as copies downloaded before Shisho v0.7.0 or from somewhere else. Link each to its book to bring its reading history in, or dismiss it to show its Read-throughs on Reading History, unlinked, and link it later."
+      description="Books KOReader has reading data for that Shisho doesn't recognize, such as copies downloaded before Shisho v0.7.0 or from somewhere else. Link each to its book to bring its reading history in, or dismiss it to show its Read-throughs on Reading History, unlinked. To link a dismissed book later, restore it first."
       id="unrecognized-heading"
       title="Unrecognized Books"
     >
@@ -682,7 +686,7 @@ const KOReaderUnrecognizedBooks = ({ device }: { device: DeviceResponse }) => {
           </div>
           <ConfirmDialog
             confirmLabel="Dismiss all"
-            description={`All ${formatCount(toLink.length, "book")} still to link move to Dismissed. Their Read-throughs show on Reading History, unlinked, and you can still link any of them later, such as once you add the book to your library. Linked books stay.`}
+            description={`All ${formatCount(toLink.length, "book")} still to link move to Dismissed. Their Read-throughs show on Reading History, unlinked. To link any of them later, such as once you add the book to your library, restore it first. Linked books stay.`}
             isPending={dismissAll.isPending}
             onConfirm={handleDismissAll}
             onOpenChange={setConfirmDismissAll}
@@ -734,8 +738,9 @@ const KOReaderUnrecognizedBooks = ({ device }: { device: DeviceResponse }) => {
         >
           <p className="text-sm text-muted-foreground">
             A dismissed book's Read-throughs show on Reading History, unlinked.
-            Link the book once it's in your library to bring them to it, or
-            delete the history of a book that belongs to another server.
+            Once the book is in your library, restore it, then link it to bring
+            them to it. Delete the history of a book that belongs to another
+            server.
           </p>
           <ul aria-label="Dismissed books" className="divide-y divide-border">
             {dismissed.map((book) => (

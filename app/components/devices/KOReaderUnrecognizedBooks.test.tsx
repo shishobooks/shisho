@@ -51,6 +51,7 @@ const unrecognized = (
   reading_seconds: 3 * 3600 + 25 * 60,
   last_read_at: new Date(Date.now() - 2 * 3600 * 1000).toISOString(),
   reading_deleted: false,
+  unlinked_read_throughs: 0,
   suggestions: [
     candidate(),
     candidate({
@@ -398,7 +399,11 @@ describe("KOReaderUnrecognizedBooks", () => {
 
   it("restores a dismissed book to link, and deletes its reading only once confirmed", async () => {
     const request = stubAPI([
-      unrecognized({ suggestions: [], dismissed_at: "2026-11-01T00:00:00Z" }),
+      unrecognized({
+        suggestions: [],
+        dismissed_at: "2026-11-01T00:00:00Z",
+        unlinked_read_throughs: 2,
+      }),
     ]);
     const user = setupUser();
     renderSection();
@@ -413,6 +418,10 @@ describe("KOReaderUnrecognizedBooks", () => {
     expect(
       within(list).getByRole("link", { name: "Reading History" }),
     ).toHaveAttribute("href", "/reading-history?unlinked=true");
+    // Linking a dismissed book takes restoring it first.
+    expect(
+      screen.getByText(/restore it, then link it/, { exact: false }),
+    ).toBeVisible();
 
     await user.click(
       within(list).getByRole("button", {
@@ -461,6 +470,38 @@ describe("KOReaderUnrecognizedBooks", () => {
     expect(lastPost(request)).toEqual(["POST", `${LIST}/${DOCUMENT}/restore`]);
     await screen.findByRole("list", { name: "Unrecognized books" });
     expect(screen.queryByRole("button", { name: /^Dismissed/ })).toBeNull();
+  });
+
+  it("says where a dismissed book's Read-throughs are only while it has some", async () => {
+    stubAPI([
+      unrecognized({
+        document: "a".repeat(32),
+        title: "One Read",
+        suggestions: [],
+        dismissed_at: "2026-11-01T00:00:00Z",
+        unlinked_read_throughs: 1,
+      }),
+      // Its Read-through was linked to a Book with Change Book.
+      unrecognized({
+        document: "b".repeat(32),
+        title: "Moved",
+        suggestions: [],
+        dismissed_at: "2026-11-01T00:00:00Z",
+        unlinked_read_throughs: 0,
+      }),
+    ]);
+    const user = setupUser();
+    renderSection();
+
+    await user.click(
+      await screen.findByRole("button", { name: "Dismissed (2)" }),
+    );
+    const list = screen.getByRole("list", { name: "Dismissed books" });
+    const one = within(list).getByRole("listitem", { name: "One Read" });
+    expect(one).toHaveTextContent("Its Read-through is on Reading History.");
+    const moved = within(list).getByRole("listitem", { name: "Moved" });
+    expect(moved).not.toHaveTextContent("Reading History");
+    expect(within(moved).queryByRole("link")).toBeNull();
   });
 
   it("deletes reading history without asking once told not to ask again", async () => {

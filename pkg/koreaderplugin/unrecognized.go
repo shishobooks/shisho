@@ -739,6 +739,10 @@ func (h *handler) listUnrecognized(ctx context.Context, user *models.User, devic
 	if err != nil {
 		return nil, err
 	}
+	unlinked, err := h.unlinkedReadThroughs(ctx, user, records)
+	if err != nil {
+		return nil, err
+	}
 	books := []UnrecognizedBook{}
 	for _, record := range records {
 		book := UnrecognizedBook{
@@ -746,7 +750,8 @@ func (h *handler) listUnrecognized(ctx context.Context, user *models.User, devic
 			Language: record.Language, FileType: record.FileType, ReadingSeconds: record.ReadingSeconds,
 			FirstReadAt: record.FirstReadAt, LastReadAt: record.LastReadAt, LinkedAt: record.LinkedAt,
 			DismissedAt: record.DismissedAt, ReadingDeleted: record.ReadingDeletedAt != nil,
-			Suggestions: []LinkCandidate{},
+			UnlinkedReadThroughs: unlinked[record.Document],
+			Suggestions:          []LinkCandidate{},
 		}
 		if book.Authors == nil {
 			book.Authors = []string{}
@@ -773,6 +778,39 @@ func (h *handler) listUnrecognized(ctx context.Context, user *models.User, devic
 		books = append(books, book)
 	}
 	return books, nil
+}
+
+// unlinkedReadThroughs counts the user's Unlinked Read-throughs of each of
+// records' copies that's dismissed, by document.
+func (h *handler) unlinkedReadThroughs(ctx context.Context, user *models.User, records []*models.KOReaderUnrecognizedBook) (map[string]int, error) {
+	counts := map[string]int{}
+	var documents []string
+	for _, record := range records {
+		if record.DismissedAt != nil && record.ReadingDeletedAt == nil {
+			documents = append(documents, record.Document)
+		}
+	}
+	// In batches, under SQLite's limit on bound values.
+	const batch = 500
+	for start := 0; start < len(documents); start += batch {
+		var rows []struct {
+			Document string `bun:"koreader_document"`
+			Count    int    `bun:"count"`
+		}
+		err := h.db.NewSelect().
+			Model((*models.ReadThrough)(nil)).
+			ColumnExpr("rt.koreader_document, COUNT(*) AS count").
+			Where("rt.user_id = ? AND rt.koreader_document IN (?)", user.ID, bun.List(documents[start:min(start+batch, len(documents))])).
+			GroupExpr("rt.koreader_document").
+			Scan(ctx, &rows)
+		if err != nil {
+			return nil, errors.WithStack(err)
+		}
+		for _, row := range rows {
+			counts[row.Document] = row.Count
+		}
+	}
+	return counts, nil
 }
 
 // pullLinked returns the documents device linked since since, whose

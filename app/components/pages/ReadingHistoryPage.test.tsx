@@ -60,6 +60,7 @@ const unlinkedUnderway: ReadingHistoryEntry = {
     book_id: null,
     book_title: "Gone",
     book_authors: ["Ann Author"],
+    rating_units: 14,
     end_day: undefined,
     outcome: "underway",
   }),
@@ -244,6 +245,15 @@ describe("ReadingHistoryPage", () => {
       within(row("Dune")).queryByText("No access to this library"),
     ).toBeNull();
     expect(within(row("Dune")).getByText("Frank Herbert")).toBeVisible();
+  });
+
+  it("shows the Rating an Unlinked Read-through holds", async () => {
+    renderPage();
+
+    await screen.findByRole("link", { name: "Dune" });
+    expect(within(row("Gone")).getByLabelText("Rated 3.5 stars")).toBeVisible();
+    // A Book's Rating is on the Book, not its Read-throughs.
+    expect(within(row("Dune")).queryByLabelText(/^Rated/)).toBeNull();
   });
 
   it("filters by outcome and to Unlinked Read-throughs", async () => {

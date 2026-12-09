@@ -65,6 +65,7 @@ func TestDismiss_TurnsTheCopysReadingIntoUnlinkedReadThroughs(t *testing.T) {
 	books := f.listUnrecognized()
 	require.Len(t, books, 1)
 	assert.NotNil(t, books[0].DismissedAt)
+	assert.Equal(t, 1, books[0].UnlinkedReadThroughs, "the Device's page says where they are")
 
 	// Reading History and Reading Stats count it.
 	history, total, err := f.reading.ListHistory(f.ctx, f.user.ID, reading.HistoryOptions{Unlinked: true, Limit: 10})
@@ -285,6 +286,7 @@ func TestChangeBook_LinkingOneOfItsReadThroughsLeavesTheCopy(t *testing.T) {
 	require.Len(t, books, 1)
 	assert.Nil(t, books[0].LinkedAt, "sync needs a File, which only linking the copy gives")
 	assert.NotNil(t, books[0].DismissedAt)
+	assert.Zero(t, books[0].UnlinkedReadThroughs, "its Read-through is the Book's now")
 	assert.Equal(t, DocumentHeld, f.lookupAs(f.device, oldCopy)[oldCopy])
 	require.Len(t, f.readThroughs(file), 1)
 
