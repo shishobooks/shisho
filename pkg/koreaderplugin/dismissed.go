@@ -3,6 +3,7 @@ package koreaderplugin
 import (
 	"context"
 	"strings"
+	"time"
 
 	"github.com/pkg/errors"
 	"github.com/shishobooks/shisho/pkg/devices"
@@ -24,9 +25,11 @@ import (
 // applies it (applyHeld): history's page rows, then its statuses and
 // Ratings, then the rest of the rows, then the rest of the statuses and
 // Ratings. Each event is deleted once kept, so a failure partway is
-// finished by the next sync or dismissal. A Rating that arrives before
-// there's a Read-through to hold it stays held.
-func (h *handler) keepDismissed(ctx context.Context, user *models.User, device *devices.Device, document string) error {
+// finished by the next sync. A Rating that arrives before there's a
+// Read-through to hold it stays held. before is what the copy's
+// Read-throughs said before the sync that brought the events (copiesBefore),
+// nil when nothing did.
+func (h *handler) keepDismissed(ctx context.Context, user *models.User, device *devices.Device, document string, before map[string]*reading.CopyState) error {
 	book, err := h.unrecognizedBook(ctx, device.ID, document)
 	if err != nil || book == nil || book.UserID != user.ID ||
 		book.DismissedAt == nil || book.ReadingDeletedAt != nil || book.LinkedAt != nil {
@@ -48,7 +51,21 @@ func (h *handler) keepDismissed(ctx context.Context, user *models.User, device *
 			return errors.WithStack(err)
 		}
 		for _, event := range events {
-			kept, err := h.keepHeldEvent(ctx, c, event)
+			// A link running meanwhile applies held events to the File's Book
+			// instead, so each is kept only while the copy is still dismissed
+			// and the event still held.
+			if current, err := h.unrecognizedBook(ctx, device.ID, document); err != nil {
+				return err
+			} else if current == nil || current.DismissedAt == nil || current.LinkedAt != nil || current.ReadingDeletedAt != nil {
+				return nil
+			}
+			if exists, err := h.db.NewSelect().Model(event).WherePK().Exists(ctx); err != nil {
+				return errors.WithStack(err)
+			} else if !exists {
+				continue
+			}
+			prior, ok := before[document]
+			kept, err := h.keepHeldEvent(ctx, c, event, prior, ok)
 			if err != nil {
 				return err
 			}
@@ -64,17 +81,31 @@ func (h *handler) keepDismissed(ctx context.Context, user *models.User, device *
 }
 
 // keepHeldEvent applies a held status or Rating to c's Unlinked
-// Read-throughs, as applyChangeTo and applyHistoryTo apply one to a Book.
-// It returns false for a Rating with no Read-through to hold it yet.
-func (h *handler) keepHeldEvent(ctx context.Context, c reading.DismissedCopy, held *models.KOReaderHeldEvent) (bool, error) {
+// Read-throughs, as applyChangeTo and applyHistoryTo apply one to a Book,
+// judging a status change against prior, when known, as applyChangeTo
+// judges one against the Book's status before the sync. It returns false
+// for a Rating, or a clear of one, with no Read-through to hold it yet,
+// which stays held, so it reaches the Book if the copy is linked first.
+func (h *handler) keepHeldEvent(ctx context.Context, c reading.DismissedCopy, held *models.KOReaderHeldEvent, prior *reading.CopyState, priorKnown bool) (bool, error) {
 	if held.ChangedDay == nil {
 		return true, nil
 	}
-	status, rating, err := h.reading.CopyStatus(ctx, c.UserID, c.Document)
+	current, err := h.reading.CopyStatus(ctx, c.UserID, c.Document)
 	if err != nil {
 		return false, err
 	}
+	if !priorKnown {
+		prior = current
+	}
+	var status *string
+	var rating *int
+	if current != nil {
+		status, rating = &current.Status, current.RatingUnits
+	}
 	if held.Type == PluginEventRating {
+		if current == nil {
+			return false, nil
+		}
 		if held.History {
 			units := quarterStars(held.Rating)
 			if units == nil {
@@ -96,12 +127,68 @@ func (h *handler) keepHeldEvent(ctx context.Context, c reading.DismissedCopy, he
 	if *held.Status == koreaderStatus(status) {
 		return true, nil
 	}
+	// As applyChangeTo: the device's change loses to one Shisho made the
+	// same day or later to a status the device didn't know.
+	previous := KOReaderStatusReading
+	if held.PreviousStatus != nil && *held.PreviousStatus != "" {
+		previous = *held.PreviousStatus
+	}
+	if prior != nil && prior.ChangedAt != nil {
+		loc, err := h.reading.Location(ctx, c.UserID)
+		if err != nil {
+			return false, err
+		}
+		if prev := koreaderStatus(&prior.Status); prev != previous && prior.ChangedAt.In(loc).Format(time.DateOnly) >= *held.ChangedDay {
+			return true, nil
+		}
+	}
 	return true, h.reading.SetCopyStatus(ctx, c, readingStatus(*held.Status), *held.ChangedDay)
+}
+
+// copiesBefore is what the user's dismissed copies' Read-throughs say of
+// each copy a status or Rating in events is about, before the sync applies
+// any of them, as statesBefore is for Books: a nil entry for a copy with
+// none.
+func (h *handler) copiesBefore(ctx context.Context, user *models.User, events []EventPayload) (map[string]*reading.CopyState, error) {
+	before := map[string]*reading.CopyState{}
+	for _, event := range events {
+		if event.Type != PluginEventStatus && event.Type != PluginEventRating {
+			continue
+		}
+		if _, seen := before[event.Document]; seen {
+			continue
+		}
+		state, err := h.reading.CopyStatus(ctx, user.ID, event.Document)
+		if err != nil {
+			return nil, err
+		}
+		before[event.Document] = state
+	}
+	return before, nil
+}
+
+// pendingDismissed are the documents of the user's copies dismissed on
+// device that still hold page rows or a status or Rating to keep.
+func (h *handler) pendingDismissed(ctx context.Context, user *models.User, device *devices.Device) ([]string, error) {
+	var documents []string
+	err := h.db.NewSelect().
+		Model((*models.KOReaderUnrecognizedBook)(nil)).
+		Column("kub.document").
+		Where("kub.device_id = ? AND kub.user_id = ?", device.ID, user.ID).
+		Where("kub.dismissed_at IS NOT NULL AND kub.reading_deleted_at IS NULL AND kub.linked_at IS NULL").
+		Where(`EXISTS (SELECT 1 FROM koreader_page_rows AS kpr WHERE kpr.device_id = kub.device_id AND kpr.document = kub.document
+				AND kpr.file_id IS NULL AND NOT kpr.grouped)
+			OR EXISTS (SELECT 1 FROM koreader_held_events AS khe WHERE khe.device_id = kub.device_id AND khe.document = kub.document
+				AND khe.type IN (?, ?))`, PluginEventStatus, PluginEventRating).
+		OrderExpr("kub.document").
+		Scan(ctx, &documents)
+	return documents, errors.WithStack(err)
 }
 
 // dismissedCopy is book as its Unlinked Read-throughs carry it. One
 // KOReader knows no title for goes by the start of its hash, as the
-// Device's page names it, until KOReader describes it.
+// Device's page names it (copyName in KOReaderUnrecognizedBooks.tsx), until
+// KOReader describes it.
 func dismissedCopy(book *models.KOReaderUnrecognizedBook) reading.DismissedCopy {
 	title := book.Title
 	if title == nil {

@@ -228,8 +228,6 @@ var columnsNotCompared = map[string]string{
 	"read_throughs.id":                    reasonPrimaryKey,
 	"read_throughs.created_at":            reasonBookkeep,
 	"read_throughs.updated_at":            reasonBookkeep,
-	"read_throughs.book_title":            "set or cleared only with book_id, in the same write, when it's unlinked or linked",
-	"read_throughs.book_authors":          "set or cleared only with book_id, in the same write, when it's unlinked or linked",
 	"read_throughs.book_identifiers":      "kept for linking an Unlinked Read-through on the web, which the app doesn't show",
 	"read_throughs.rating":                "given to the Book on the server when it's linked, which the app doesn't show",
 	"read_throughs.koreader_document":     "ties a dismissed KOReader copy's reading to it on the server, which the app doesn't read",

@@ -126,8 +126,12 @@ func (h *handler) upload(c echo.Context) error {
 	if err != nil {
 		return err
 	}
+	copiesBefore, err := h.copiesBefore(ctx, user, payload.Events)
+	if err != nil {
+		return err
+	}
 
-	if err := h.dropClaimed(ctx, device.ID, payload.Claimed); err != nil {
+	if err := h.dropClaimed(ctx, user, device, payload.Claimed); err != nil {
 		return err
 	}
 	about := map[string]*UnrecognizedPayload{}
@@ -227,14 +231,20 @@ func (h *handler) upload(c echo.Context) error {
 		acknowledged = append(acknowledged, event.ID)
 	}
 	// A dismissed copy's data, held like any other's, becomes its Unlinked
-	// Read-throughs, which also take what KOReader now knows of it.
+	// Read-throughs, which also take what KOReader now knows of it. So does
+	// what an earlier sync or dismissal left held, as one that failed partway
+	// does, or one from before dismissing did this.
+	pending, err := h.pendingDismissed(ctx, user, device)
+	if err != nil {
+		return err
+	}
 	kept := map[string]bool{}
-	for _, document := range append(heldOrder, unrecognizedDocuments(payload.Unrecognized)...) {
+	for _, document := range append(append(heldOrder, unrecognizedDocuments(payload.Unrecognized)...), pending...) {
 		if kept[document] {
 			continue
 		}
 		kept[document] = true
-		if err := h.keepDismissed(ctx, user, device, document); err != nil {
+		if err := h.keepDismissed(ctx, user, device, document, copiesBefore); err != nil {
 			return err
 		}
 	}

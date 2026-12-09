@@ -1,6 +1,7 @@
 package koreaderplugin
 
 import (
+	"fmt"
 	"net/http"
 	"testing"
 	"time"
@@ -15,7 +16,7 @@ import (
 // A dismissed copy's reading shows on Reading History as Unlinked
 // Read-throughs, tied to the copy (ADR 0034).
 
-// unlinkedOf is the user's Unlinked Read-throughs, oldest first.
+// unlinked is the user's Unlinked Read-throughs, oldest first.
 func (f *syncFixture) unlinked() []*models.ReadThrough {
 	f.t.Helper()
 	var rts []*models.ReadThrough
@@ -355,4 +356,212 @@ func TestDismiss_AnotherUsersCopyIsTheirOwn(t *testing.T) {
 	require.NoError(t, err)
 	assert.Zero(t, theirs)
 	assert.Len(t, f.unlinked(), 1)
+}
+
+// dismissedBeforeKeeping marks oldCopy dismissed on device the way a copy
+// dismissed before its reading became Unlinked Read-throughs is, its data
+// still held.
+func (f *syncFixture) dismissedBeforeKeeping(device *devices.Device) {
+	f.t.Helper()
+	_, err := f.db.NewUpdate().Model((*models.KOReaderUnrecognizedBook)(nil)).
+		Set("dismissed_at = ?", time.Now()).
+		Where("device_id = ? AND document = ?", device.ID, oldCopy).
+		Exec(f.ctx)
+	require.NoError(f.t, err)
+}
+
+func TestDismissed_ANewTitleReachesTheAppsFeed(t *testing.T) {
+	t.Parallel()
+	f := newSyncFixture(t)
+	f.upload(UploadPayload{Pages: pages(oldCopy, 1, 30, f.day1)})
+	require.NoError(t, f.dismissAs(f.user, f.device))
+	rt := f.unlinked()[0]
+	seq := func() int64 {
+		var seq int64
+		require.NoError(t, f.db.NewSelect().Table("change_log_entries").Column("seq").
+			Where("kind = 'read_through' AND record_id = ?", rt.ID).Scan(f.ctx, &seq))
+		return seq
+	}
+	before := seq()
+
+	f.upload(UploadPayload{Unrecognized: []UnrecognizedPayload{unrecognizedAbout()}})
+	described := seq()
+	assert.Greater(t, described, before, "the Shisho app learns its name")
+
+	f.upload(UploadPayload{Unrecognized: []UnrecognizedPayload{unrecognizedAbout()}})
+	assert.Equal(t, described, seq(), "the same details again change nothing")
+}
+
+func TestDismissAll_ABatchWithNothingLeftToDismissDoesntStopTheRest(t *testing.T) {
+	t.Parallel()
+	f := newSyncFixture(t)
+	f.heldOldCopy()
+	now := time.Now()
+	documents := make([]string, 0, 501)
+	records := make([]*models.KOReaderUnrecognizedBook, 0, 500)
+	for i := range 500 {
+		document := fmt.Sprintf("%032x", i+1)
+		documents = append(documents, document)
+		records = append(records, &models.KOReaderUnrecognizedBook{
+			DeviceID: f.device.ID, Document: document, UserID: f.user.ID, CreatedAt: now, UpdatedAt: now,
+			Authors: []string{}, Identifiers: []string{}, DismissedAt: &now,
+		})
+	}
+	_, err := f.db.NewInsert().Model(&records).Exec(f.ctx)
+	require.NoError(t, err)
+
+	require.NoError(t, f.dismissAllAs(f.user, f.device, append(documents, oldCopy)...))
+
+	assert.Len(t, f.unlinked(), 1)
+}
+
+func TestUpload_KeepsWhatACopyDismissedBeforeStillHolds(t *testing.T) {
+	t.Parallel()
+	f := newSyncFixture(t)
+	f.heldOldCopy()
+	f.dismissedBeforeKeeping(f.device)
+	require.Empty(t, f.unlinked())
+
+	// Reading anything else brings it along.
+	f.upload(UploadPayload{Pages: pages("eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", 1, 3, f.day1.Add(2*time.Hour))})
+
+	rts := f.unlinked()
+	require.Len(t, rts, 1)
+	assert.Equal(t, models.ReadThroughOutcomeFinished, rts[0].Outcome)
+	assert.Equal(t, ptr(16), rts[0].Rating)
+	assert.Len(t, f.sessionsOn(rts[0]), 1)
+	assert.Zero(t, f.heldRows())
+	assert.Equal(t, 1, f.heldEvents(), "only the place is held, for a link")
+}
+
+func TestClaimed_KeepsWhatADismissedCopyStillHeld(t *testing.T) {
+	t.Parallel()
+	f := newSyncFixture(t)
+	f.heldOldCopy()
+	f.dismissedBeforeKeeping(f.device)
+
+	f.upload(UploadPayload{Claimed: []string{oldCopy}})
+
+	rts := f.unlinked()
+	require.Len(t, rts, 1, "it was the user's, dismissed, before the other server claimed it")
+	assert.Len(t, f.sessionsOn(rts[0]), 1)
+	assert.Zero(t, f.heldEvents())
+	assert.Empty(t, f.listUnrecognized())
+}
+
+func TestDismissed_ARatingClearedBeforeAnyReadThroughReachesTheBook(t *testing.T) {
+	t.Parallel()
+	f := newSyncFixture(t)
+	at := f.day1.Add(time.Hour)
+	f.upload(UploadPayload{
+		Events: []EventPayload{
+			{ID: "rated", Type: PluginEventRating, Document: oldCopy, At: at.Unix(), Rating: 4},
+			{ID: "cleared", Type: PluginEventRating, Document: oldCopy, At: at.Add(time.Minute).Unix(), Rating: 0, PreviousRating: 4},
+		},
+		Unrecognized: []UnrecognizedPayload{unrecognizedAbout()},
+	})
+	require.NoError(t, f.dismissAs(f.user, f.device))
+	require.Empty(t, f.unlinked())
+	assert.Equal(t, 2, f.heldEvents(), "both wait for a Read-through, or a link")
+
+	file := f.addBook(f.lib, "The Left Hand of Darkness", "Ursula K. Le Guin", models.FileTypeEPUB)
+	require.NoError(t, f.linkAs(f.user, f.device, file.ID))
+
+	assert.Nil(t, f.ratingUnits(file), "the clear came last")
+}
+
+func TestDismissed_ShishosLaterStatusWins(t *testing.T) {
+	t.Parallel()
+	f := newSyncFixture(t)
+	f.upload(UploadPayload{Pages: pages(oldCopy, 1, 30, f.day1), Unrecognized: []UnrecognizedPayload{unrecognizedAbout()}})
+	require.NoError(t, f.dismissAs(f.user, f.device))
+	rt := f.unlinked()[0]
+	// The user finished it on Reading History today.
+	now := time.Now()
+	today := day(now)
+	rt.Outcome, rt.EndDay, rt.StateChangedAt = models.ReadThroughOutcomeFinished, &today, &now
+	_, err := f.db.NewUpdate().Model(rt).Column("outcome", "end_day", "state_changed_at").WherePK().Exec(f.ctx)
+	require.NoError(t, err)
+
+	// The device, which still had it reading, puts it on hold.
+	f.upload(UploadPayload{Events: []EventPayload{
+		{ID: "on-hold", Type: PluginEventStatus, Document: oldCopy, At: now.Add(-time.Minute).Unix(),
+			Status: KOReaderStatusOnHold, PreviousStatus: KOReaderStatusReading},
+	}})
+
+	rts := f.unlinked()
+	require.Len(t, rts, 1, "the device's change loses")
+	assert.Equal(t, models.ReadThroughOutcomeFinished, rts[0].Outcome)
+}
+
+func TestLink_EachOfADismissedCopysPassesPairsWithOneOfTheBooks(t *testing.T) {
+	t.Parallel()
+	f := newSyncFixture(t)
+	f.heldOldCopy()
+	require.NoError(t, f.dismissAs(f.user, f.device))
+	now := time.Now()
+	// A second pass through the copy, two days on.
+	begin, end := day(f.day1.AddDate(0, 0, 1)), day(f.day1.AddDate(0, 0, 2))
+	document := oldCopy
+	_, err := f.db.NewInsert().Model(&models.ReadThrough{
+		CreatedAt: now, UpdatedAt: now, UserID: f.user.ID, KOReaderDocument: &document,
+		BookTitle: ptr("The Left Hand of Darkness"), BookAuthors: []string{}, BookIdentifiers: []models.ReadThroughIdentifier{},
+		BeginDay: &begin, EndDay: &end, Outcome: models.ReadThroughOutcomeFinished,
+	}).Exec(f.ctx)
+	require.NoError(t, err)
+	file := f.addBook(f.lib, "The Left Hand of Darkness", "Ursula K. Le Guin", models.FileTypeEPUB)
+	// The Book has one pass, overlapping both.
+	first := day(f.day1)
+	_, err = f.db.NewInsert().Model(&models.ReadThrough{
+		CreatedAt: now, UpdatedAt: now, UserID: f.user.ID, BookID: &file.BookID,
+		BeginDay: &first, EndDay: &end, Outcome: models.ReadThroughOutcomeFinished,
+	}).Exec(f.ctx)
+	require.NoError(t, err)
+
+	require.NoError(t, f.linkAs(f.user, f.device, file.ID))
+
+	assert.Len(t, f.readThroughs(file), 2, "the Book's pass takes the first, and the second stays its own")
+	assert.Empty(t, f.unlinked())
+}
+
+func TestDeleteReading_LeavesAnotherDevicesReadingOfTheCopy(t *testing.T) {
+	t.Parallel()
+	f := newSyncFixture(t)
+	f.heldOldCopy()
+	other := f.addDevice(f.user, devices.DeviceTypeKOReader)
+	f.backdate(other, time.Now().AddDate(0, -1, 0))
+	rec := f.uploadAs(other, UploadPayload{Pages: pages(oldCopy, 31, 40, f.day1.Add(3*time.Hour)), Unrecognized: []UnrecognizedPayload{unrecognizedAbout()}})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.NoError(t, f.dismissAs(f.user, f.device))
+	require.NoError(t, f.dismissAs(f.user, other))
+	rts := f.unlinked()
+	require.Len(t, rts, 1)
+	require.Len(t, f.sessionsOn(rts[0]), 2)
+
+	require.NoError(t, f.deleteReadingAs(f.user, f.device))
+
+	rts = f.unlinked()
+	require.Len(t, rts, 1, "the other Device's reading keeps it")
+	sessions := f.sessionsOn(rts[0])
+	require.Len(t, sessions, 1)
+	assert.Equal(t, &other.ID, sessions[0].SourceDeviceID)
+}
+
+func TestChangeBook_LaterReadingInTheCopyLeavesTheBooksSessions(t *testing.T) {
+	t.Parallel()
+	f := newSyncFixture(t)
+	f.heldOldCopy()
+	require.NoError(t, f.dismissAs(f.user, f.device))
+	file := f.addBook(f.lib, "The Left Hand of Darkness", "Ursula K. Le Guin", models.FileTypeEPUB)
+	rt := f.unlinked()[0]
+	linked, err := f.reading.LinkReadThrough(f.ctx, rt, file.BookID, reading.LinkChoices{Today: day(time.Now())})
+	require.NoError(t, err)
+
+	// More reading in the copy, right after the session now on the Book.
+	f.upload(UploadPayload{Pages: pages(oldCopy, 31, 35, f.day1.Add(32*time.Minute)), Unrecognized: []UnrecognizedPayload{unrecognizedAbout()}})
+
+	sessions := f.sessionsOn(linked)
+	require.Len(t, sessions, 1)
+	assert.Equal(t, 30*60, sessions[0].Duration, "the copy's reading no longer extends it")
+	assert.Len(t, f.sessions(f.user), 2)
 }

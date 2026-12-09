@@ -41,7 +41,8 @@ import { fileTypeLabel, formatCount, formatDuration } from "@/utils/format";
 import { formatLastRead } from "@/utils/readingProgress";
 
 // The name a copy goes by: KOReader's title, or the start of its hash when
-// KOReader knows none.
+// KOReader knows none, as its Unlinked Read-throughs are named once it's
+// dismissed (dismissedCopy in pkg/koreaderplugin).
 const copyName = (book: UnrecognizedBook) =>
   book.title?.trim() || `Untitled (${book.document.slice(0, 8)})`;
 

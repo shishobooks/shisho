@@ -32,6 +32,9 @@ type LinkChoices struct {
 	Today     string
 	Reference string
 	KeepDays  string
+	// passed are the Book's Read-throughs a link of several passes at once
+	// already paired, for the rest to leave (LinkCopy).
+	passed []int
 }
 
 // LinkPlan is what linking a Read-through to a Book would do.
@@ -99,6 +102,12 @@ func planLink(ctx context.Context, db bun.IDB, rt *models.ReadThrough, bookID in
 	err := db.NewSelect().
 		Model(&existing).
 		Where("rt.user_id = ? AND rt.book_id = ? AND rt.id != ?", rt.UserID, bookID, rt.ID).
+		Apply(func(q *bun.SelectQuery) *bun.SelectQuery {
+			if len(choices.passed) == 0 {
+				return q
+			}
+			return q.Where("rt.id NOT IN (?)", bun.List(choices.passed))
+		}).
 		OrderExpr("rt.id").
 		Scan(ctx)
 	if err != nil {
@@ -168,6 +177,9 @@ func linkReadThrough(ctx context.Context, tx bun.Tx, userID, rtID, bookID int, c
 			if err := giveRating(ctx, tx, rt, bookID, now); err != nil {
 				return nil, err
 			}
+			if err := untieSessions(ctx, tx, rt.ID); err != nil {
+				return nil, err
+			}
 			return rt, dissolveReadThrough(ctx, tx, rt.ID)
 		case ReferenceChoiceRemoveReference:
 			if err := chooseStatus(ctx, tx, userID, bookID, false, now); err != nil {
@@ -179,6 +191,9 @@ func linkReadThrough(ctx context.Context, tx bun.Tx, userID, rtID, bookID int, c
 		return nil, ErrNeedsKeepDays
 	}
 	if err := giveRating(ctx, tx, rt, bookID, now); err != nil {
+		return nil, err
+	}
+	if err := untieSessions(ctx, tx, rt.ID); err != nil {
 		return nil, err
 	}
 	// A finish the reader made on another Book's File can't be undone from
@@ -213,6 +228,18 @@ func linkReadThrough(ctx context.Context, tx bun.Tx, userID, rtID, bookID int, c
 		return nil, err
 	}
 	return linked, chooseStatus(ctx, tx, userID, bookID, false, now)
+}
+
+// untieSessions unties rtID's Reading Sessions from the KOReader copy they
+// were read in, as the Read-through goes to a Book: they're no longer the
+// copy's to extend, since only linking the copy to a File syncs it.
+func untieSessions(ctx context.Context, tx bun.Tx, rtID int) error {
+	_, err := tx.NewUpdate().
+		Model((*models.ReadingSession)(nil)).
+		Set("koreader_document = NULL").
+		Where("read_through_id = ? AND koreader_document IS NOT NULL", rtID).
+		Exec(ctx)
+	return errors.WithStack(err)
 }
 
 // moveToBook puts rt on bookID as pass, a Read-through of its own there.

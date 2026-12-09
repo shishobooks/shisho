@@ -202,8 +202,11 @@ func dropHeld(ctx context.Context, db bun.IDB, deviceID string, documents []stri
 // dropClaimed forgets each of documents that another server the plugin
 // signed in to now recognizes: what device held for it and its record,
 // unless the user linked it here. A deletion stays, so the copy's data stays
-// dropped here if the other server stops recognizing it.
-func (h *handler) dropClaimed(ctx context.Context, deviceID string, documents []string) error {
+// dropped here if the other server stops recognizing it. The Unlinked
+// Read-throughs a dismissed copy's reading became stay, with what it still
+// held for them, as a sync that kept it all would have left them.
+func (h *handler) dropClaimed(ctx context.Context, user *models.User, device *devices.Device, documents []string) error {
+	deviceID := device.ID
 	for _, document := range documents {
 		book, err := h.unrecognizedBook(ctx, deviceID, document)
 		if err != nil {
@@ -211,6 +214,9 @@ func (h *handler) dropClaimed(ctx context.Context, deviceID string, documents []
 		}
 		if book != nil && book.LinkedAt != nil {
 			continue
+		}
+		if err := h.keepDismissed(ctx, user, device, document, nil); err != nil {
+			return err
 		}
 		if err := dropHeld(ctx, h.db, deviceID, []string{document}); err != nil {
 			return err
@@ -578,7 +584,7 @@ func (h *handler) dismiss(ctx context.Context, user *models.User, device *device
 	if err != nil {
 		return errors.WithStack(err)
 	}
-	return h.keepDismissed(ctx, user, device, document)
+	return h.keepDismissed(ctx, user, device, document, nil)
 }
 
 // dismissAll dismisses each of documents on device still to link, as
@@ -596,8 +602,11 @@ func (h *handler) dismissAll(ctx context.Context, user *models.User, device *dev
 			Where("kub.device_id = ? AND kub.user_id = ? AND kub.document IN (?)", device.ID, user.ID, bun.List(chunk)).
 			Where("kub.dismissed_at IS NULL AND kub.reading_deleted_at IS NULL AND kub.linked_at IS NULL").
 			Scan(ctx, &dismissed)
-		if err != nil || len(dismissed) == 0 {
+		if err != nil {
 			return errors.WithStack(err)
+		}
+		if len(dismissed) == 0 {
+			continue
 		}
 		now := time.Now()
 		_, err = h.db.NewUpdate().
@@ -611,7 +620,7 @@ func (h *handler) dismissAll(ctx context.Context, user *models.User, device *dev
 			return errors.WithStack(err)
 		}
 		for _, document := range dismissed {
-			if err := h.keepDismissed(ctx, user, device, document); err != nil {
+			if err := h.keepDismissed(ctx, user, device, document, nil); err != nil {
 				return err
 			}
 		}

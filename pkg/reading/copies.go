@@ -36,12 +36,9 @@ func copyReadThroughs(q *bun.SelectQuery, userID int, document string) *bun.Sele
 }
 
 // copySessions narrows q, over reading_sessions as rs, to the user's
-// Reading Sessions of document that have no File: the ones its rows were
-// grouped into.
+// Reading Sessions of document, which have no File.
 func copySessions(q *bun.SelectQuery, userID int, document string) *bun.SelectQuery {
-	return q.Where("rs.user_id = ? AND rs.file_id IS NULL", userID).
-		Where("rs.id IN (SELECT kpr.reading_session_id FROM koreader_page_rows AS kpr WHERE kpr.user_id = ? AND kpr.document = ? AND kpr.file_id IS NULL)",
-			userID, document)
+	return q.Where("rs.user_id = ? AND rs.koreader_document = ?", userID, document)
 }
 
 // GroupCopyRows groups the page rows deviceID sent for c, held ungrouped,
@@ -92,15 +89,16 @@ func newCopySession(ctx context.Context, tx bun.Tx, c DismissedCopy, deviceID st
 		}
 	}
 	session := &models.ReadingSession{
-		CreatedAt:      now,
-		UserID:         c.UserID,
-		ReadThroughID:  readThroughID(rt),
-		Source:         models.ReadingSourceKOReader,
-		StartedAt:      start,
-		EndedAt:        start,
-		Measured:       true,
-		Kind:           models.ReadingKindReading,
-		SourceDeviceID: &deviceID,
+		CreatedAt:        now,
+		UserID:           c.UserID,
+		ReadThroughID:    readThroughID(rt),
+		Source:           models.ReadingSourceKOReader,
+		StartedAt:        start,
+		EndedAt:          start,
+		Measured:         true,
+		Kind:             models.ReadingKindReading,
+		SourceDeviceID:   &deviceID,
+		KOReaderDocument: &c.Document,
 	}
 	if _, err := tx.NewInsert().Model(session).Exec(ctx); err != nil {
 		return nil, errors.WithStack(err)
@@ -211,20 +209,29 @@ func placeCopySessions(ctx context.Context, tx bun.Tx, c DismissedCopy) error {
 	return nil
 }
 
-// CopyStatus is the Reading Status c's Read-throughs give it, as a Book's
-// give a Book its own (StatusExpr), nil for none, and the Rating they
-// hold, in quarter stars.
-func (svc *Service) CopyStatus(ctx context.Context, userID int, document string) (*string, *int, error) {
+// CopyState is what a dismissed copy's Unlinked Read-throughs say of it,
+// as a StatusSummary says of a Book: the Reading Status they give it, the
+// Rating they hold, in quarter stars, and when the status last changed.
+type CopyState struct {
+	Status      string
+	RatingUnits *int
+	ChangedAt   *time.Time
+}
+
+// CopyStatus is the state the user's Read-throughs of document give the
+// copy, as a Book's give a Book its status (StatusExpr), or nil when it has
+// none.
+func (svc *Service) CopyStatus(ctx context.Context, userID int, document string) (*CopyState, error) {
 	var rts []*models.ReadThrough
 	err := copyReadThroughs(svc.db.NewSelect().Model(&rts), userID, document).
 		OrderExpr("rt.outcome = ? DESC", models.ReadThroughOutcomeUnderway).
 		OrderExpr("rt.end_day IS NULL, rt.end_day DESC, rt.id DESC").
 		Scan(ctx)
 	if err != nil {
-		return nil, nil, errors.WithStack(err)
+		return nil, errors.WithStack(err)
 	}
 	if len(rts) == 0 {
-		return nil, nil, nil
+		return nil, nil
 	}
 	var rating *int
 	for _, rt := range rts {
@@ -244,7 +251,7 @@ func (svc *Service) CopyStatus(ctx context.Context, userID int, document string)
 	default:
 		status = models.ReadingStatusRead
 	}
-	return &status, rating, nil
+	return &CopyState{Status: status, RatingUnits: rating, ChangedAt: rts[0].StateChangedAt}, nil
 }
 
 // SetCopyStatus applies a status the device set on purpose to c's
@@ -407,6 +414,7 @@ func (svc *Service) DescribeCopy(ctx context.Context, c DismissedCopy) error {
 		Set("book_authors = ?", authors).
 		Set("book_identifiers = ?", identifiers).
 		Where("user_id = ? AND koreader_document = ?", c.UserID, c.Document).
+		Where("book_title IS NOT ? OR book_authors IS NOT ? OR book_identifiers IS NOT ?", c.Title, authors, identifiers).
 		Exec(ctx)
 	return errors.WithStack(err)
 }
@@ -429,17 +437,12 @@ func (svc *Service) LinkCopy(ctx context.Context, userID int, document string, f
 		return errors.WithStack(err)
 	}
 	err = svc.db.RunInTx(ctx, &sql.TxOptions{}, func(ctx context.Context, tx bun.Tx) error {
-		// The copy's sessions are on its Read-throughs or on none. Rows of a
-		// File since deleted have no File either, but their sessions stay on
-		// that File's Book, so they stay as they are. The rows move first,
-		// as they're how the sessions are found.
+		// The rows move first, as the sessions are how they're found.
 		_, err := tx.NewUpdate().
 			Model((*models.KOReaderPageRow)(nil)).
 			Set("file_id = ?", file.ID).
 			Where("user_id = ? AND document = ? AND file_id IS NULL", userID, document).
-			Where(`reading_session_id IN (SELECT rs.id FROM reading_sessions AS rs WHERE rs.user_id = ? AND rs.file_id IS NULL
-				AND (rs.read_through_id IS NULL OR rs.read_through_id IN (SELECT rt.id FROM read_throughs AS rt WHERE rt.user_id = ? AND rt.koreader_document = ?)))`,
-				userID, userID, document).
+			Where("reading_session_id IN (SELECT rs.id FROM reading_sessions AS rs WHERE rs.user_id = ? AND rs.koreader_document = ?)", userID, document).
 			Exec(ctx)
 		if err != nil {
 			return errors.WithStack(err)
@@ -448,8 +451,8 @@ func (svc *Service) LinkCopy(ctx context.Context, userID int, document string, f
 			Model((*models.ReadingSession)(nil)).
 			Set("file_id = ?", file.ID).
 			Set("kind = ?", models.ReadingKindForFileType(file.FileType)).
-			Where("user_id = ? AND file_id IS NULL", userID).
-			Where("id IN (SELECT reading_session_id FROM koreader_page_rows WHERE user_id = ? AND document = ? AND file_id = ?)", userID, document, file.ID).
+			Set("koreader_document = NULL").
+			Where("user_id = ? AND koreader_document = ?", userID, document).
 			Exec(ctx)
 		return errors.WithStack(err)
 	})
@@ -464,14 +467,18 @@ func (svc *Service) LinkCopy(ctx context.Context, userID int, document string, f
 	if err != nil {
 		return errors.WithStack(err)
 	}
+	// The copy's passes pair with the Book's one to one, as they would all
+	// at once (PairPasses): a Book's pass one of them landed on, or became,
+	// isn't another's to combine with.
+	var landed []int
 	for _, rt := range rts {
 		err := svc.db.RunInTx(ctx, &sql.TxOptions{}, func(ctx context.Context, tx bun.Tx) error {
 			now := svc.now()
-			plan, err := planLink(ctx, tx, rt, file.BookID, LinkChoices{})
+			plan, err := planLink(ctx, tx, rt, file.BookID, LinkChoices{passed: landed})
 			if err != nil {
 				return err
 			}
-			choices := LinkChoices{KeepDays: KeepDaysBook}
+			choices := LinkChoices{KeepDays: KeepDaysBook, passed: landed}
 			if plan.NeedsReferenceChoice {
 				if !plan.CanKeepSessionsOnly {
 					if err := giveRating(ctx, tx, rt, file.BookID, now); err != nil {
@@ -481,8 +488,15 @@ func (svc *Service) LinkCopy(ctx context.Context, userID int, document string, f
 				}
 				choices.Reference = ReferenceChoiceSessionsOnly
 			}
-			_, err = linkReadThrough(ctx, tx, userID, rt.ID, file.BookID, choices, now)
-			return err
+			linked, err := linkReadThrough(ctx, tx, userID, rt.ID, file.BookID, choices, now)
+			if err != nil {
+				return err
+			}
+			if plan.NeedsReferenceChoice {
+				return nil
+			}
+			landed = append(landed, linked.ID)
+			return nil
 		})
 		if err != nil {
 			return err
@@ -497,31 +511,32 @@ func (svc *Service) LinkCopy(ctx context.Context, userID int, document string, f
 	})
 }
 
-// DeleteCopyReading deletes the user's Unlinked Read-throughs of document,
-// with their Reading Sessions, and deviceID's sessions and page rows of it
-// on none, as deleting a dismissed copy's reading history does. The rows go
-// too, so KOReader sending the history again after a restore brings it
-// back.
+// DeleteCopyReading deletes deviceID's Reading Sessions and page rows of
+// the user's copy document, as deleting a dismissed copy's reading history
+// does, and then the copy's Unlinked Read-throughs left with no sessions,
+// so another Device's reading of the same copy stays. The rows go too, so KOReader sending the history again
+// after a restore brings it back.
 func (svc *Service) DeleteCopyReading(ctx context.Context, userID int, deviceID, document string) error {
 	return svc.db.RunInTx(ctx, &sql.TxOptions{}, func(ctx context.Context, tx bun.Tx) error {
 		_, err := tx.NewDelete().
-			Model((*models.ReadThrough)(nil)).
-			Where("user_id = ? AND koreader_document = ?", userID, document).
+			Model((*models.KOReaderPageRow)(nil)).
+			Where("device_id = ? AND document = ? AND file_id IS NULL", deviceID, document).
+			Where("reading_session_id IS NULL OR reading_session_id IN (SELECT id FROM reading_sessions WHERE user_id = ? AND koreader_document = ?)", userID, document).
 			Exec(ctx)
 		if err != nil {
 			return errors.WithStack(err)
 		}
 		_, err = tx.NewDelete().
 			Model((*models.ReadingSession)(nil)).
-			Where("user_id = ? AND file_id IS NULL AND read_through_id IS NULL", userID).
-			Where("id IN (SELECT reading_session_id FROM koreader_page_rows WHERE device_id = ? AND document = ? AND file_id IS NULL)", deviceID, document).
+			Where("user_id = ? AND koreader_document = ? AND source_device_id = ?", userID, document, deviceID).
 			Exec(ctx)
 		if err != nil {
 			return errors.WithStack(err)
 		}
 		_, err = tx.NewDelete().
-			Model((*models.KOReaderPageRow)(nil)).
-			Where("device_id = ? AND document = ? AND file_id IS NULL", deviceID, document).
+			Model((*models.ReadThrough)(nil)).
+			Where("user_id = ? AND koreader_document = ?", userID, document).
+			Where("NOT EXISTS (SELECT 1 FROM reading_sessions AS rs WHERE rs.read_through_id = rt.id)").
 			Exec(ctx)
 		return errors.WithStack(err)
 	})

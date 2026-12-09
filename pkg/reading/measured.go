@@ -99,11 +99,10 @@ func (s rowScope) rows(q *bun.SelectQuery) *bun.SelectQuery {
 }
 
 // sessions narrows q, over reading_sessions as rs, to sessions of the
-// scope deviceID recorded: for a copy, the ones its rows were grouped into.
-func (s rowScope) sessions(q *bun.SelectQuery, deviceID string) *bun.SelectQuery {
+// scope.
+func (s rowScope) sessions(q *bun.SelectQuery) *bun.SelectQuery {
 	if s.copy != nil {
-		return q.Where("rs.file_id IS NULL AND rs.id IN (SELECT kpr.reading_session_id FROM koreader_page_rows AS kpr WHERE kpr.device_id = ? AND kpr.document = ? AND kpr.file_id IS NULL)",
-			deviceID, s.copy.Document)
+		return q.Where("rs.koreader_document = ?", s.copy.Document)
 	}
 	return q.Where("rs.file_id = ?", s.fileID)
 }
@@ -268,7 +267,7 @@ func groupCluster(ctx context.Context, tx bun.Tx, userID int, deviceID string, s
 	}
 
 	var near []*models.ReadingSession
-	err = scope.sessions(tx.NewSelect().Model(&near), deviceID).
+	err = scope.sessions(tx.NewSelect().Model(&near)).
 		Where("rs.user_id = ? AND rs.source_device_id = ?", userID, deviceID).
 		Where("rs.measured AND rs.source = ?", models.ReadingSourceKOReader).
 		Where("rs.started_at <= ? AND rs.ended_at >= ?", end.Add(SessionGap), start.Add(-SessionGap)).

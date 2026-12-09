@@ -402,7 +402,19 @@ interface UnrecognizedCopyVariables {
 }
 
 // A change to one unrecognized book. Dismissing puts its Read-throughs on
-// Reading History, and deleting its history deletes them, so both refetch.
+// Reading History, and deleting its history deletes them, so what counts
+// them refetches: Reading History and Reading Stats, the server's stats,
+// and Getting Started's Read-through step.
+const invalidateCopyReading = (queryClient: QueryClient) => {
+  invalidateReadingRecords(queryClient);
+  queryClient.invalidateQueries({
+    queryKey: [ServerStatsQueryKey.ServerStats],
+  });
+  invalidateGettingStarted(queryClient);
+};
+
+// A change to one unrecognized book: dismissing, restoring, or deleting its
+// history.
 const useUnrecognizedCopyAction = (action: string) => {
   const queryClient = useQueryClient();
   return useMutation<void, ShishoAPIError, UnrecognizedCopyVariables>({
@@ -418,7 +430,7 @@ const useUnrecognizedCopyAction = (action: string) => {
       // Devices count the books waiting to be linked.
       queryClient.invalidateQueries({ queryKey: [QueryKey.ListDevices] });
       queryClient.invalidateQueries({ queryKey: [QueryKey.RetrieveDevice] });
-      invalidateReadingRecords(queryClient);
+      invalidateCopyReading(queryClient);
     },
   });
 };
@@ -486,7 +498,7 @@ export const useDismissAllKOReaderUnrecognized = () => {
       // Devices count the books waiting to be linked.
       queryClient.invalidateQueries({ queryKey: [QueryKey.ListDevices] });
       queryClient.invalidateQueries({ queryKey: [QueryKey.RetrieveDevice] });
-      invalidateReadingRecords(queryClient);
+      invalidateCopyReading(queryClient);
     },
   });
 };
