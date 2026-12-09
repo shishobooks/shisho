@@ -6,6 +6,11 @@ export interface InputConverterContext {
   sourcePath: string;
   /** Directory where the converted output should be written. */
   targetDir: string;
+  /**
+   * When the call will be stopped, in milliseconds since the epoch, the
+   * same clock as Date.now(). Undefined before Shisho 0.13.0.
+   */
+  deadline?: number;
 }
 
 /** Result returned from inputConverter.convert(). */
@@ -14,6 +19,11 @@ export interface ConvertResult {
   success: boolean;
   /** Path to the converted output file. */
   targetPath: string;
+  /**
+   * Why the converter declined, for the user, such as a setting it needs.
+   * Kept with the decline; at most 1000 characters.
+   */
+  reason?: string;
 }
 
 /** Context passed to fileParser.parse(). */

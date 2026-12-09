@@ -5,6 +5,7 @@ import (
 	"math"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/dop251/goja"
@@ -29,18 +30,45 @@ var errJSPanic = errors.New("JS runtime panicked")
 func safeCallJS(fn goja.Callable, this goja.Value, args ...goja.Value) (result goja.Value, err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			// Belt-and-braces: in case goja ever panics with an
-			// *InterruptedError instead of returning it, surface the typed
-			// error so the caller can still distinguish cancellation from a
-			// real JS panic.
-			if ie, ok := r.(*goja.InterruptedError); ok {
-				err = ie
-				return
-			}
-			err = errors.Wrapf(errJSPanic, "%v", r)
+			err = recoveredError(r)
 		}
 	}()
-	return fn(this, args...)
+	result, err = fn(this, args...)
+	return result, ownError(err)
+}
+
+// recoveredError turns a value recovered from a panic in plugin code into an
+// error. An *InterruptedError stays as it is, so the caller can still tell
+// cancellation from a real JS panic.
+func recoveredError(r any) error {
+	switch v := r.(type) {
+	case *goja.InterruptedError:
+		return v
+	case *goja.Exception:
+		return ownError(v)
+	default:
+		return errors.Wrapf(errJSPanic, "%v", r)
+	}
+}
+
+// ownError returns err with the message of any JS exception in it read now.
+// Reading it runs the thrown value's toString, which is plugin code, so it
+// has to happen while the hook still holds the runtime and is watched.
+func ownError(err error) (out error) {
+	var exc *goja.Exception
+	if !errors.As(err, &exc) {
+		return err
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			if ie, ok := r.(*goja.InterruptedError); ok {
+				out = ie
+				return
+			}
+			out = errors.New("the plugin threw a value whose message can't be read")
+		}
+	}()
+	return errors.New(err.Error())
 }
 
 // invokeHook runs fn while watching ctx for cancellation. If ctx becomes Done
@@ -82,7 +110,20 @@ func invokeHook(ctx context.Context, rt *Runtime, fn func()) {
 type ConvertResult struct {
 	Success    bool
 	TargetPath string
+	// Reason is why the converter declined, when it said, for the user.
+	Reason string
 }
+
+// InputConverterTimeout is how long an input converter's convert() may run.
+const InputConverterTimeout = 5 * time.Minute
+
+// maxConvertReasonLength is the most characters of a converter's decline
+// reason that are kept.
+const maxConvertReasonLength = 1000
+
+// ErrConverterTimedOut is returned by RunInputConverter when the converter
+// ran past its time limit, rather than being stopped by its caller.
+var ErrConverterTimedOut = errors.New("inputConverter.convert timed out")
 
 // RunInputConverter invokes a plugin's inputConverter.convert() hook.
 func (m *Manager) RunInputConverter(ctx context.Context, rt *Runtime, sourcePath, targetDir string) (*ConvertResult, error) {
@@ -90,10 +131,21 @@ func (m *Manager) RunInputConverter(ctx context.Context, rt *Runtime, sourcePath
 		return nil, errors.New("plugin does not have an inputConverter hook")
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
-	defer cancel()
-
+	// The converter's time starts once it has the runtime, so waiting
+	// behind another hook on the same plugin is never taken for a timeout.
 	defer rt.lockForHook(ctx)()
+	if err := ctx.Err(); err != nil {
+		return nil, errors.WithStack(err)
+	}
+
+	parent := ctx
+	timeout := m.inputConverterTimeout
+	if timeout == 0 {
+		timeout = InputConverterTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	deadline, _ := ctx.Deadline()
 
 	// Set up FSContext
 	pluginDir := filepath.Join(m.pluginDir, rt.scope, rt.pluginID)
@@ -104,7 +156,31 @@ func (m *Manager) RunInputConverter(ctx context.Context, rt *Runtime, sourcePath
 		fsCtx.Cleanup() //nolint:errcheck
 	}()
 
-	// Get the convert method
+	// Looking up convert and reading its result can run the plugin's
+	// getters, so they run under the watcher too, and a panic from one is
+	// returned as an error.
+	var result *ConvertResult
+	var callErr error
+	invokeHook(ctx, rt, func() {
+		defer func() {
+			if r := recover(); r != nil {
+				callErr = recoveredError(r)
+			}
+		}()
+		result, callErr = callInputConverter(rt, sourcePath, targetDir, deadline)
+	})
+	if callErr != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) && parent.Err() == nil {
+			return nil, errors.Wrapf(ErrConverterTimedOut, "after %s", timeout)
+		}
+		return nil, callErr
+	}
+	return result, nil
+}
+
+// callInputConverter calls inputConverter.convert() and parses its result.
+// It must run inside invokeHook.
+func callInputConverter(rt *Runtime, sourcePath, targetDir string, deadline time.Time) (*ConvertResult, error) {
 	converterObj := rt.inputConverter.ToObject(rt.vm)
 	convertVal := converterObj.Get("convert")
 	if convertVal == nil || goja.IsUndefined(convertVal) {
@@ -115,22 +191,15 @@ func (m *Manager) RunInputConverter(ctx context.Context, rt *Runtime, sourcePath
 		return nil, errors.New("inputConverter.convert is not a function")
 	}
 
-	// Build the context argument
 	contextObj := rt.vm.NewObject()
-	contextObj.Set("sourcePath", sourcePath) //nolint:errcheck
-	contextObj.Set("targetDir", targetDir)   //nolint:errcheck
+	contextObj.Set("sourcePath", sourcePath)         //nolint:errcheck
+	contextObj.Set("targetDir", targetDir)           //nolint:errcheck
+	contextObj.Set("deadline", deadline.UnixMilli()) //nolint:errcheck
 
-	// Call the hook under a watcher that forwards ctx cancellation into the VM.
-	var result goja.Value
-	var callErr error
-	invokeHook(ctx, rt, func() {
-		result, callErr = safeCallJS(convertFn, goja.Undefined(), rt.vm.ToValue(contextObj))
-	})
-	if callErr != nil {
-		return nil, errors.Wrap(callErr, "inputConverter.convert failed")
+	result, err := safeCallJS(convertFn, goja.Undefined(), rt.vm.ToValue(contextObj))
+	if err != nil {
+		return nil, errors.Wrap(err, "inputConverter.convert failed")
 	}
-
-	// Parse the result
 	return parseConvertResult(rt.vm, result)
 }
 
@@ -274,6 +343,15 @@ func parseConvertResult(vm *goja.Runtime, val goja.Value) (*ConvertResult, error
 	targetPathVal := obj.Get("targetPath")
 	if targetPathVal != nil && !goja.IsUndefined(targetPathVal) && !goja.IsNull(targetPathVal) {
 		result.TargetPath = targetPathVal.String()
+	}
+
+	reasonVal := obj.Get("reason")
+	if reasonVal != nil && !goja.IsUndefined(reasonVal) && !goja.IsNull(reasonVal) {
+		reason := []rune(strings.TrimSpace(reasonVal.String()))
+		if len(reason) > maxConvertReasonLength {
+			reason = append(reason[:maxConvertReasonLength-1], '…')
+		}
+		result.Reason = string(reason)
 	}
 
 	return result, nil

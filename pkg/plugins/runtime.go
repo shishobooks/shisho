@@ -2,11 +2,15 @@ package plugins
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"sync"
+	"time"
 
 	"github.com/dop251/goja"
 	"github.com/pkg/errors"
@@ -58,14 +62,37 @@ type Runtime struct {
 	// lockForHook while rt.mu is held, cleared before it is released.
 	hookLog *hookLogBuffer
 
+	// codeHash is a hash of the manifest and main.js the runtime was loaded
+	// from.
+	codeHash string
+
 	// loadWarning holds a non-fatal warning from plugin load (e.g., missing fields declaration).
 	// The Manager can check this after successful load and store it in Plugin.LoadError.
 	loadWarning string
 }
 
+// PluginLoadTimeout is how long a plugin's main.js may run when it loads.
+const PluginLoadTimeout = time.Minute
+
 // LoadPlugin creates a new Runtime by reading manifest.json and executing main.js
-// from the given plugin directory.
+// from the given plugin directory, without host APIs.
 func LoadPlugin(dir, scope, pluginID string) (*Runtime, error) {
+	return loadPlugin(dir, scope, pluginID, nil, PluginLoadTimeout)
+}
+
+// prepareError is a failure of loadPlugin's prepare step, which is the
+// server's fault rather than the plugin's.
+type prepareError struct{ err error }
+
+func (e *prepareError) Error() string { return e.err.Error() }
+func (e *prepareError) Unwrap() error { return e.err }
+
+// loadPlugin is LoadPlugin, calling prepare, when set, on the new Runtime
+// before main.js runs, so the bundle's top-level code can use what it sets
+// up. A prepare failure is returned as a *prepareError. main.js runs under
+// timeout, as a hook does, so a loop or a host API that waits can't hold the
+// load, and the plugin's lock, forever.
+func loadPlugin(dir, scope, pluginID string, prepare func(*Runtime) error, timeout time.Duration) (*Runtime, error) {
 	// 1. Read and parse manifest.json
 	manifestPath := filepath.Join(dir, "manifest.json")
 	manifestData, err := os.ReadFile(manifestPath)
@@ -95,49 +122,37 @@ func LoadPlugin(dir, scope, pluginID string) (*Runtime, error) {
 
 	// 3. Create new goja runtime
 	vm := goja.New()
-
-	// 4. Execute main.js
-	_, err = vm.RunString(string(mainJS))
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to execute main.js")
-	}
-
-	// 5. Read `plugin` global from VM
-	pluginVal := vm.Get("plugin")
-
-	// 6. Verify it's a non-null object
-	if pluginVal == nil || goja.IsUndefined(pluginVal) || goja.IsNull(pluginVal) {
-		return nil, errors.New("main.js did not define a 'plugin' global")
-	}
-
-	pluginObj := pluginVal.ToObject(vm)
-	if pluginObj == nil {
-		return nil, errors.New("'plugin' global is not an object")
-	}
-
-	// 7. Extract hook references
 	rt := &Runtime{
 		vm:       vm,
 		manifest: manifest,
 		scope:    scope,
 		pluginID: pluginID,
+		codeHash: codeHash(manifestData, mainJS),
 	}
-
-	rt.inputConverter = extractHook(pluginObj, "inputConverter")
-	rt.fileParser = extractHook(pluginObj, "fileParser")
-	rt.metadataEnricher = extractHook(pluginObj, "metadataEnricher")
-
-	// Extract optional lifecycle hook (no manifest capability needed)
-	if val := pluginObj.Get("onUninstalling"); val != nil && !goja.IsUndefined(val) && !goja.IsNull(val) {
-		if fn, ok := goja.AssertFunction(val); ok {
-			rt.onUninstalling = fn
+	if prepare != nil {
+		if err := prepare(rt); err != nil {
+			return nil, &prepareError{err: err}
 		}
 	}
 
-	// 8. Validate: If manifest declares a capability but JS doesn't export it -> warning (don't fail)
+	// 4. Run main.js and read its exports, under one time limit. Reading
+	// the exports can run the plugin's code too, through getters.
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	invokeHook(ctx, rt, func() {
+		err = runTopLevel(rt, mainJS)
+	})
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, errors.Errorf("main.js took longer than %s to run", timeout)
+		}
+		return nil, err
+	}
+
+	// 5. Validate: If manifest declares a capability but JS doesn't export it -> warning (don't fail)
 	// (Warnings are silent for now; could be logged in the future)
 
-	// 9. Validate: If JS exports a hook but manifest doesn't declare it -> error (fail load)
+	// 6. Validate: If JS exports a hook but manifest doesn't declare it -> error (fail load)
 	if rt.inputConverter != nil && manifest.Capabilities.InputConverter == nil {
 		return nil, errors.New("plugin exports 'inputConverter' but manifest does not declare it in capabilities")
 	}
@@ -148,7 +163,7 @@ func LoadPlugin(dir, scope, pluginID string) (*Runtime, error) {
 		return nil, errors.New("plugin exports 'metadataEnricher' but manifest does not declare it in capabilities")
 	}
 
-	// 10. Validate metadataEnricher fields (if declared)
+	// 7. Validate metadataEnricher fields (if declared)
 	if manifest.Capabilities.MetadataEnricher != nil {
 		enricherCap := manifest.Capabilities.MetadataEnricher
 		if len(enricherCap.Fields) == 0 {
@@ -166,6 +181,58 @@ func LoadPlugin(dir, scope, pluginID string) (*Runtime, error) {
 	}
 
 	return rt, nil
+}
+
+// runTopLevel runs main.js and takes the hooks from the `plugin` global it
+// defines. A panic in it, such as an exception thrown by a getter on
+// `plugin`, is returned as an error, so a plugin can't crash the server. It
+// must run inside invokeHook.
+func runTopLevel(rt *Runtime, mainJS []byte) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = recoveredError(r)
+		}
+	}()
+
+	vm := rt.vm
+	if _, err := vm.RunString(string(mainJS)); err != nil {
+		return errors.Wrap(ownError(err), "failed to execute main.js")
+	}
+
+	pluginVal := vm.Get("plugin")
+	if pluginVal == nil || goja.IsUndefined(pluginVal) || goja.IsNull(pluginVal) {
+		return errors.New("main.js did not define a 'plugin' global")
+	}
+	pluginObj := pluginVal.ToObject(vm)
+	if pluginObj == nil {
+		return errors.New("'plugin' global is not an object")
+	}
+
+	rt.inputConverter = extractHook(pluginObj, "inputConverter")
+	rt.fileParser = extractHook(pluginObj, "fileParser")
+	rt.metadataEnricher = extractHook(pluginObj, "metadataEnricher")
+
+	// The lifecycle hook needs no manifest capability.
+	if val := pluginObj.Get("onUninstalling"); val != nil && !goja.IsUndefined(val) && !goja.IsNull(val) {
+		if fn, ok := goja.AssertFunction(val); ok {
+			rt.onUninstalling = fn
+		}
+	}
+	return nil
+}
+
+// codeHash returns a hash of a plugin's manifest and main.js.
+func codeHash(manifest, mainJS []byte) string {
+	h := sha256.New()
+	// Each part's length goes first, so moving bytes between them changes
+	// the hash.
+	for _, part := range [][]byte{manifest, mainJS} {
+		var size [8]byte
+		binary.BigEndian.PutUint64(size[:], uint64(len(part)))
+		h.Write(size[:])
+		h.Write(part)
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 // extractHook reads a property from the plugin object and returns the value
@@ -191,6 +258,13 @@ func (rt *Runtime) Scope() string {
 // PluginID returns the plugin's ID (e.g., "goodreads-metadata").
 func (rt *Runtime) PluginID() string {
 	return rt.pluginID
+}
+
+// CodeHash returns a hash of the manifest and main.js the runtime was loaded
+// from, which changes whenever the plugin's code does, even under the same
+// version.
+func (rt *Runtime) CodeHash() string {
+	return rt.codeHash
 }
 
 // LoadWarning returns any non-fatal warning from plugin load.

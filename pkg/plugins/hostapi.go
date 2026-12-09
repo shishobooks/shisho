@@ -51,7 +51,7 @@ func InjectHostAPIs(rt *Runtime, configGetter ConfigGetter) error {
 	}
 
 	// Set up config namespace
-	if err := injectConfigNamespace(vm, shishoObj, rt.scope, rt.pluginID, configGetter); err != nil {
+	if err := injectConfigNamespace(vm, shishoObj, rt, configGetter); err != nil {
 		return err
 	}
 
@@ -243,7 +243,16 @@ func injectLogNamespace(vm *goja.Runtime, shishoObj *goja.Object, rt *Runtime, p
 }
 
 // injectConfigNamespace sets up shisho.config with get/getAll methods.
-func injectConfigNamespace(vm *goja.Runtime, shishoObj *goja.Object, scope, pluginID string, configGetter ConfigGetter) error {
+func injectConfigNamespace(vm *goja.Runtime, shishoObj *goja.Object, rt *Runtime, configGetter ConfigGetter) error {
+	scope, pluginID := rt.scope, rt.pluginID
+	// A read waits for the database, so it stops with the hook, or with
+	// the load limit at the top level.
+	readCtx := func() context.Context {
+		if rt.hookCtx != nil {
+			return rt.hookCtx
+		}
+		return context.Background()
+	}
 	configObj := vm.NewObject()
 	if err := shishoObj.Set("config", configObj); err != nil {
 		return fmt.Errorf("failed to set shisho.config: %w", err)
@@ -251,7 +260,7 @@ func injectConfigNamespace(vm *goja.Runtime, shishoObj *goja.Object, scope, plug
 
 	configObj.Set("get", func(call goja.FunctionCall) goja.Value { //nolint:errcheck
 		key := call.Argument(0).String()
-		ctx := context.Background()
+		ctx := readCtx()
 		val, err := configGetter.GetConfigRaw(ctx, scope, pluginID, key)
 		if err != nil {
 			throwf(vm, "shisho.config.get", "%v", err)
@@ -263,7 +272,7 @@ func injectConfigNamespace(vm *goja.Runtime, shishoObj *goja.Object, scope, plug
 	})
 
 	configObj.Set("getAll", func(_ goja.FunctionCall) goja.Value { //nolint:errcheck
-		ctx := context.Background()
+		ctx := readCtx()
 		all, err := configGetter.GetAllConfigRaw(ctx, scope, pluginID)
 		if err != nil {
 			throwf(vm, "shisho.config.getAll", "%v", err)
