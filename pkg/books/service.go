@@ -2139,22 +2139,33 @@ func (svc *Service) DeleteFileAndCleanup(ctx context.Context, fileID int, librar
 	}
 
 	// Check if book has any other main files
-	mainCount, err := svc.db.NewSelect().
-		Model((*models.File)(nil)).
-		Where("book_id = ?", file.BookID).
-		Where("id != ?", fileID).
-		Where("file_role = ?", models.FileRoleMain).
-		Count(ctx)
+	countOtherMains := func() (int, error) {
+		n, err := svc.db.NewSelect().
+			Model((*models.File)(nil)).
+			Where("book_id = ?", file.BookID).
+			Where("id != ?", fileID).
+			Where("file_role = ?", models.FileRoleMain).
+			Count(ctx)
+		return int(n), errors.WithStack(err)
+	}
+	mainCount, err := countOtherMains()
 	if err != nil {
-		return nil, errors.WithStack(err)
+		return nil, err
 	}
 
 	if mainCount > 0 {
-		// Other main files exist, nothing more to do
 		if err := deleteRecord(); err != nil {
 			return nil, err
 		}
-		return result, nil
+		// Another delete may have counted this file and taken the others
+		// meanwhile, which makes this one the last after all.
+		if mainCount, err = countOtherMains(); err != nil {
+			return nil, err
+		}
+		if mainCount > 0 {
+			// Other main files exist, nothing more to do
+			return result, nil
+		}
 	}
 
 	// No main files remain - check if we can promote a supplement
@@ -2162,6 +2173,7 @@ func (svc *Service) DeleteFileAndCleanup(ctx context.Context, fileID int, librar
 	err = svc.db.NewSelect().
 		Model(&supplements).
 		Where("book_id = ?", file.BookID).
+		Where("id != ?", fileID).
 		Where("file_role = ?", models.FileRoleSupplement).
 		Order("created_at ASC"). // Oldest first
 		Scan(ctx)

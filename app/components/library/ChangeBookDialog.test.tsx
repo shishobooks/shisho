@@ -379,4 +379,47 @@ describe("ChangeBookDialog", () => {
     await waitFor(() => expect(posted).toHaveLength(2));
     expect(posted[1].body).toMatchObject({ keep_days: "book" });
   });
+
+  it("drops a choice the book stops offering", async () => {
+    let sessions = true;
+    const { user, posted } = renderDialog({
+      preview: () => ({
+        ...noPrompts,
+        needs_reference_choice: true,
+        can_keep_sessions_only: sessions,
+      }),
+      refuse: () => {
+        sessions = false;
+        return Response.json(
+          {
+            error: {
+              code: "invalid_state",
+              message: "This Read-through has no reading sessions to keep.",
+            },
+          },
+          { status: 422 },
+        );
+      },
+    });
+
+    await user.click(await screen.findByRole("radio", { name: /Dune/ }));
+    await user.click(
+      await screen.findByRole("radio", {
+        name: /Keep only its reading sessions/,
+      }),
+    );
+    await waitFor(() => expect(linkButton()).toBeEnabled());
+    await user.click(linkButton());
+
+    expect(
+      await screen.findByText(/no reading sessions to keep/),
+    ).toBeVisible();
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("radio", { name: /Keep only its reading sessions/ }),
+      ).toBeNull(),
+    );
+    expect(linkButton()).toBeDisabled();
+    expect(posted).toHaveLength(1);
+  });
 });

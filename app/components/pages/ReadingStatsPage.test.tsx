@@ -548,14 +548,14 @@ describe("ReadingStatsPage", () => {
     });
 
     const link = await screen.findByRole("link", {
-      name: "2 finished Read-throughs",
+      name: "2 unlinked finished Read-throughs",
     });
     expect(link).toHaveAttribute(
       "href",
       "/reading-history?unlinked=true&outcome=finished",
     );
     expect(link.closest("p")).toHaveTextContent(
-      "These breakdowns leave out 2 finished Read-throughs that are unlinked.",
+      "These breakdowns leave out 2 unlinked finished Read-throughs.",
     );
   });
 

@@ -34,6 +34,8 @@ func newReadThroughFixture(t *testing.T) *readThroughFixture {
 	user := &models.User{Username: "reader", PasswordHash: "x", RoleID: 2, IsActive: true}
 	_, err := db.NewInsert().Model(user).Exec(ctx)
 	require.NoError(t, err)
+	_, err = db.NewInsert().Model(&models.UserLibraryAccess{UserID: user.ID}).Exec(ctx)
+	require.NoError(t, err)
 
 	person := &models.Person{LibraryID: library.ID, Name: "Ursula K. Le Guin", SortName: "Le Guin, Ursula K.", SortNameSource: models.DataSourceFilepath}
 	_, err = db.NewInsert().Model(person).Exec(ctx)
@@ -117,5 +119,21 @@ func TestDeleteFileAndCleanup_LastFileKeepsReadThroughs(t *testing.T) {
 	result, err := f.svc.DeleteFileAndCleanup(context.Background(), f.file.ID, f.library, map[string]struct{}{models.FileTypeEPUB: {}})
 	require.NoError(t, err)
 	assert.True(t, result.BookDeleted)
+	f.assertUnlinked(t)
+}
+
+// Deleting a Book's only File, made a supplement, doesn't promote that same
+// File: the Book has nothing left and goes.
+func TestDeleteFileAndCleanup_OnlyFileAsSupplementDeletesTheBook(t *testing.T) {
+	t.Parallel()
+	f := newReadThroughFixture(t)
+	_, err := f.db.NewUpdate().Model(f.file).Set("file_role = ?", models.FileRoleSupplement).WherePK().Exec(context.Background())
+	require.NoError(t, err)
+
+	result, err := f.svc.DeleteFileAndCleanup(context.Background(), f.file.ID, f.library, map[string]struct{}{models.FileTypeEPUB: {}})
+	require.NoError(t, err)
+
+	assert.True(t, result.BookDeleted)
+	assert.Nil(t, result.PromotedFileID)
 	f.assertUnlinked(t)
 }

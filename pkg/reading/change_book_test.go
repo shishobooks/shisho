@@ -186,17 +186,38 @@ func TestChangeBook_UnlinksCopyingTheBooksTitleAuthorsAndIdentifiers(t *testing.
 	assert.Equal(t, []string{"Frank Herbert"}, entry.Authors)
 }
 
+// grantLibraries stores user's library access, which createUser only sets
+// on the struct, for code that reads it from the database.
+func grantLibraries(t *testing.T, db *bun.DB, user *models.User, libraryID *int) {
+	t.Helper()
+	_, err := db.NewInsert().Model(&models.UserLibraryAccess{UserID: user.ID, LibraryID: libraryID}).Exec(context.Background())
+	require.NoError(t, err)
+}
+
+// Deleting a Book keeps its File identifiers on the Read-throughs of users
+// who can reach it, and not on those of a user who no longer can.
 func TestChangeBook_DeletingABookKeepsItsFileIdentifiers(t *testing.T) {
 	t.Parallel()
 	f := newPositionsFixture(t)
+	grantLibraries(t, f.db, f.user, nil)
 	api := newReadingAPI(t, f.db, f.user)
+	outsider := createUser(t, f.db, "outsider", 2)
+	elsewhere := createBook(t, f.db, "Elsewhere")
+	require.NotEqual(t, f.book.LibraryID, elsewhere.LibraryID)
+	grantLibraries(t, f.db, outsider, &elsewhere.LibraryID)
+	outsiderAPI := newReadingAPI(t, f.db, outsider)
 	addIdentifier(t, f.db, f.file, models.IdentifierTypeGoodreads, "234225")
 	api.mustTransition(f.book.ID, "finish", "2026-03-01")
+	outsiderAPI.mustTransition(f.book.ID, "finish", "2026-04-01")
 
 	deleteBook(t, f.db, f.book)
 
 	rt := api.history("?unlinked=true").Items[0].ReadThrough
 	assert.Equal(t, []models.ReadThroughIdentifier{{Type: models.IdentifierTypeGoodreads, Value: "234225"}}, rt.BookIdentifiers)
+	theirs := outsiderAPI.history("?unlinked=true").Items[0].ReadThrough
+	require.NotNil(t, theirs.BookTitle)
+	assert.Equal(t, "Dune", *theirs.BookTitle)
+	assert.Empty(t, theirs.BookIdentifiers)
 }
 
 // The pairing rule (ADR 0034): a pass the Book already has combines with

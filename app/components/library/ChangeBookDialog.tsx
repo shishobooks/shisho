@@ -1,3 +1,4 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { Info, Loader2, Unlink } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -17,6 +18,7 @@ import { FormDialog } from "@/components/ui/form-dialog";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import {
+  QueryKey as ReadingQueryKey,
   useChangeReadThroughBook,
   useLinkReadThroughPreview,
 } from "@/hooks/queries/reading";
@@ -117,6 +119,7 @@ export const ChangeBookDialog = ({
 }: ChangeBookDialogProps) => {
   const rt = entry.read_through;
   const linked = rt.book_id !== null;
+  const queryClient = useQueryClient();
   const changeMutation = useChangeReadThroughBook();
   const [target, setTarget] = useState("");
   const [reference, setReference] = useState<ReferenceChoice | "">("");
@@ -144,6 +147,12 @@ export const ChangeBookDialog = ({
       : null,
   );
   const preview = previewQuery.data;
+  // A choice the book no longer offers, such as keeping the sessions of a
+  // Read-through whose last session was deleted since, isn't one.
+  const chosenReference =
+    reference === "sessions_only" && preview && !preview.can_keep_sessions_only
+      ? ""
+      : reference;
 
   const hasChanges = !changesSaved && target !== "";
   const { requestClose } = useFormDialogClose(open, onOpenChange, hasChanges);
@@ -160,12 +169,14 @@ export const ChangeBookDialog = ({
     (bookId !== null &&
       !!preview &&
       !previewQuery.isFetching &&
-      (!preview.needs_reference_choice || reference !== ""));
+      (!preview.needs_reference_choice || chosenReference !== ""));
 
   const handleSave = async () => {
     setError(null);
     const referenceChoice =
-      preview?.needs_reference_choice && reference ? reference : undefined;
+      preview?.needs_reference_choice && chosenReference
+        ? chosenReference
+        : undefined;
     try {
       const result = await changeMutation.mutateAsync({
         id: rt.id,
@@ -192,7 +203,9 @@ export const ChangeBookDialog = ({
       setError(requestErrorMessage(err, "Failed to change the book"));
       // The book's Read-throughs or Reference may have changed since the
       // preview, so ask again for what the link needs now.
-      if (bookId !== null) void previewQuery.refetch();
+      void queryClient.invalidateQueries({
+        queryKey: [ReadingQueryKey.ReadingHistory, "book-preview", rt.id],
+      });
     }
   };
 
@@ -241,7 +254,7 @@ export const ChangeBookDialog = ({
             id="change-book-reference"
             label="That book is Reference, so it can't have a Read-through underway. What should happen to this one?"
             onChange={setReference}
-            value={reference}
+            value={chosenReference}
           />
         )}
         {combined && preview.days_conflict && (

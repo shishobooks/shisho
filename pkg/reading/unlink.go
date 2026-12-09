@@ -32,6 +32,9 @@ func UnlinkBooks(ctx context.Context, db bun.IDB, bookIDs []int) error {
 	if err != nil {
 		return errors.WithStack(err)
 	}
+	if len(withReadThroughs) == 0 {
+		return nil
+	}
 	copies, err := bookCopies(ctx, db, withReadThroughs)
 	if err != nil {
 		return err
@@ -45,7 +48,16 @@ func UnlinkBooks(ctx context.Context, db bun.IDB, bookIDs []int) error {
 			return errors.WithStack(err)
 		}
 	}
-	return nil
+	// A user who can no longer reach a Book keeps its title and authors,
+	// which Reading History already shows them, but not its Files'
+	// identifiers, as unlinking one by hand does.
+	_, err = db.NewUpdate().
+		Model((*models.ReadThrough)(nil)).
+		Set("book_identifiers = '[]'").
+		Where("book_id IN (?)", bun.List(withReadThroughs)).
+		Where("NOT EXISTS (SELECT 1 FROM user_library_access AS ula JOIN books AS b ON b.id = rt.book_id WHERE ula.user_id = rt.user_id AND (ula.library_id IS NULL OR ula.library_id = b.library_id))").
+		Exec(ctx)
+	return errors.WithStack(err)
 }
 
 // UnlinkLibraryBooks is UnlinkBooks for every Book in libraryID, for a

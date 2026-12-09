@@ -78,6 +78,8 @@ func TestScanFileByID_MissingLastFile_KeepsIdentifiersOnReadThroughs(t *testing.
 	user := &models.User{Username: "reader", PasswordHash: "x", RoleID: 2, IsActive: true}
 	_, err := tc.db.NewInsert().Model(user).Exec(tc.ctx)
 	require.NoError(t, err)
+	_, err = tc.db.NewInsert().Model(&models.UserLibraryAccess{UserID: user.ID}).Exec(tc.ctx)
+	require.NoError(t, err)
 	now := time.Now()
 	endDay := "2026-03-01"
 	rt := &models.ReadThrough{CreatedAt: now, UpdatedAt: now, UserID: user.ID, BookID: &books[0].ID, EndDay: &endDay, Outcome: models.ReadThroughOutcomeFinished}

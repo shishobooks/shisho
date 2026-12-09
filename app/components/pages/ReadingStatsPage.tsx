@@ -242,11 +242,10 @@ const StatsBody = ({
               >
                 {formatCount(
                   stats.totals.unlinked_finished,
-                  "finished Read-through",
+                  "unlinked finished Read-through",
                 )}
-              </Link>{" "}
-              that {stats.totals.unlinked_finished === 1 ? "is" : "are"}{" "}
-              unlinked.
+              </Link>
+              .
             </>
           )}
         </p>

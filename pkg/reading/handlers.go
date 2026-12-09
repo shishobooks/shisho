@@ -181,7 +181,7 @@ var refusedLinks = []refusal{
 	{ErrNoSessionsToKeep, "This Read-through has no reading sessions to keep."},
 	{ErrAlreadyOnBook, "This Read-through is already on that book."},
 	{ErrAlreadyUnlinked, "This Read-through is already unlinked."},
-	{ErrReferenceChoiceStale, "This book isn't Reference anymore. Check the choices again."},
+	{ErrReferenceChoiceStale, "This book or Read-through changed since you chose. Check the choices again."},
 }
 
 // rejectedDays are the date edits rendered as 422 validation_error.
