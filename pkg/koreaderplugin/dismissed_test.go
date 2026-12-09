@@ -612,3 +612,23 @@ func TestDeleteReading_LeavesAStatusAnotherDeviceSent(t *testing.T) {
 
 	assert.Len(t, f.unlinked(), 1, "the other Device's finish stays")
 }
+
+func TestDismiss_ItsUnlinkedReadThroughsGetBooksSuggested(t *testing.T) {
+	t.Parallel()
+	f := newSyncFixture(t)
+	f.heldOldCopy()
+	// Only the ISBN KOReader knows of the copy ties it to this Book.
+	f.addBook(f.lib, "An Ambassador on Gethen", "Someone Else", models.FileTypeEPUB, "9780441478125")
+	// As a request loads the user, with the libraries they reach.
+	user := *f.user
+	user.LibraryAccess = []*models.UserLibraryAccess{{UserID: user.ID, LibraryID: &f.lib.ID}}
+	count, err := f.reading.SuggestionCount(f.ctx, &user)
+	require.NoError(t, err)
+	require.Zero(t, count)
+
+	require.NoError(t, f.dismissAs(f.user, f.device))
+
+	count, err = f.reading.SuggestionCount(f.ctx, &user)
+	require.NoError(t, err)
+	assert.Equal(t, 1, count)
+}
