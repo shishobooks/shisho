@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sort"
 	"sync"
+	"time"
 
 	"github.com/dop251/goja"
 	"github.com/pkg/errors"
@@ -70,10 +71,13 @@ type Runtime struct {
 	loadWarning string
 }
 
+// PluginLoadTimeout is how long a plugin's main.js may run when it loads.
+const PluginLoadTimeout = time.Minute
+
 // LoadPlugin creates a new Runtime by reading manifest.json and executing main.js
 // from the given plugin directory, without host APIs.
 func LoadPlugin(dir, scope, pluginID string) (*Runtime, error) {
-	return loadPlugin(dir, scope, pluginID, nil)
+	return loadPlugin(dir, scope, pluginID, nil, PluginLoadTimeout)
 }
 
 // prepareError is a failure of loadPlugin's prepare step, which is the
@@ -85,8 +89,10 @@ func (e *prepareError) Unwrap() error { return e.err }
 
 // loadPlugin is LoadPlugin, calling prepare, when set, on the new Runtime
 // before main.js runs, so the bundle's top-level code can use what it sets
-// up. A prepare failure is returned as a *prepareError.
-func loadPlugin(dir, scope, pluginID string, prepare func(*Runtime) error) (*Runtime, error) {
+// up. A prepare failure is returned as a *prepareError. main.js runs under
+// timeout, as a hook does, so a loop or a host API that waits can't hold the
+// load, and the plugin's lock, forever.
+func loadPlugin(dir, scope, pluginID string, prepare func(*Runtime) error, timeout time.Duration) (*Runtime, error) {
 	// 1. Read and parse manifest.json
 	manifestPath := filepath.Join(dir, "manifest.json")
 	manifestData, err := os.ReadFile(manifestPath)
@@ -130,8 +136,15 @@ func loadPlugin(dir, scope, pluginID string, prepare func(*Runtime) error) (*Run
 	}
 
 	// 4. Execute main.js
-	_, err = vm.RunString(string(mainJS))
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	invokeHook(ctx, rt, func() {
+		_, err = vm.RunString(string(mainJS))
+	})
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil, errors.Errorf("main.js took longer than %s to run", timeout)
+		}
 		return nil, errors.Wrap(err, "failed to execute main.js")
 	}
 

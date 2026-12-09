@@ -104,10 +104,14 @@ func (m *Manager) liveDir(scope, id string) string {
 func (m *Manager) loadRuntime(dir, scope, id string) (*Runtime, error) {
 	// The host APIs go in before main.js runs, so its top-level code can
 	// use shisho.
+	timeout := m.loadTimeout
+	if timeout == 0 {
+		timeout = PluginLoadTimeout
+	}
 	rt, err := loadPlugin(dir, scope, id, func(rt *Runtime) error {
 		rt.dataDir = filepath.Join(m.pluginDataDir, scope, id)
 		return InjectHostAPIs(rt, m.service)
-	})
+	}, timeout)
 	var prepErr *prepareError
 	if errors.As(err, &prepErr) {
 		return nil, errors.Wrapf(prepErr.err, "failed to inject host APIs for %s/%s", scope, id)

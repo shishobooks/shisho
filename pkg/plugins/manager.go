@@ -39,6 +39,10 @@ type Manager struct {
 	// Defaults to FetchRepository; tests can override this.
 	fetchRepo func(url string) (*RepositoryManifest, error)
 
+	// loadTimeout, when set, replaces PluginLoadTimeout. Tests set it to
+	// time out quickly.
+	loadTimeout time.Duration
+
 	// inputConverterTimeout, when set, replaces InputConverterTimeout.
 	// Tests set it with SetInputConverterTimeout to time out quickly.
 	inputConverterTimeout time.Duration

@@ -1094,3 +1094,36 @@ var plugin = {fileParser: {parse: function() { return {title: magic}; }}};`,
 	require.NotNil(t, rt)
 	assert.Equal(t, "504b", rt.vm.Get("magic").String())
 }
+
+// A bundle whose top-level code runs past the load limit fails to load
+// instead of holding the plugin's lock, whether it loops or waits in a host
+// API.
+func TestLoadPlugin_TopLevelCodeHasATimeLimit(t *testing.T) {
+	t.Parallel()
+	for name, mainJS := range map[string]string{
+		"loop":  `while (true) {}`,
+		"sleep": `shisho.sleep(60000);`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newLifecycleEnv(t)
+			e.mgr.loadTimeout = 100 * time.Millisecond
+			spec := lifecycleSpec{id: "stuck", version: "1.0.0", parser: true, extraFiles: map[string]string{
+				"main.js": mainJS + "\nvar plugin = {fileParser: {parse: function() { return {}; }}};",
+			}}
+			writeLive(t, e.pluginDir, spec)
+			require.NoError(t, e.svc.InstallPlugin(context.Background(), &models.Plugin{
+				Scope: "test", ID: "stuck", Name: "Stuck", Version: "1.0.0",
+				Status: models.PluginStatusActive, InstalledAt: time.Now(),
+			}))
+
+			start := time.Now()
+			err := e.mgr.LoadPlugin(context.Background(), "test", "stuck")
+			require.Error(t, err)
+			var loadErr *LoadError
+			require.ErrorAs(t, err, &loadErr)
+			assert.Contains(t, err.Error(), "took longer than")
+			assert.Less(t, time.Since(start), 10*time.Second)
+		})
+	}
+}
