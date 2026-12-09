@@ -43,9 +43,9 @@ var digests = map[string]crypto.Hash{
 }
 
 // injectCryptoNamespace sets up shisho.crypto with hashes, HMAC, secure
-// random bytes, AES, RC4, RSA, X.509 public keys, and PKCS#12 bundles. Plugins
-// would otherwise bundle pure-JavaScript versions, which Goja runs too slowly
-// for large inputs and whose random numbers aren't safe for keys.
+// random bytes, AES, RC4, PC1, RSA, X.509 public keys, and PKCS#12 bundles.
+// Plugins would otherwise bundle pure-JavaScript versions, which Goja runs
+// too slowly for large inputs and whose random numbers aren't safe for keys.
 func injectCryptoNamespace(vm *goja.Runtime, shishoObj *goja.Object, rt *Runtime) error {
 	cryptoObj := vm.NewObject()
 	if err := shishoObj.Set("crypto", cryptoObj); err != nil {
@@ -171,6 +171,13 @@ func injectCryptoNamespace(vm *goja.Runtime, shishoObj *goja.Object, rt *Runtime
 	rc4Obj.Set("decrypt", rc4Func(vm, "shisho.crypto.rc4.decrypt")) //nolint:errcheck
 	if err := cryptoObj.Set("rc4", rc4Obj); err != nil {
 		return fmt.Errorf("failed to set shisho.crypto.rc4: %w", err)
+	}
+
+	pc1Obj := vm.NewObject()
+	pc1Obj.Set("encrypt", pc1Func(vm, "shisho.crypto.pc1.encrypt", false)) //nolint:errcheck
+	pc1Obj.Set("decrypt", pc1Func(vm, "shisho.crypto.pc1.decrypt", true))  //nolint:errcheck
+	if err := cryptoObj.Set("pc1", pc1Obj); err != nil {
+		return fmt.Errorf("failed to set shisho.crypto.pc1: %w", err)
 	}
 
 	rsaObj := vm.NewObject()
@@ -325,6 +332,56 @@ func rc4Func(vm *goja.Runtime, api string) func(goja.FunctionCall) goja.Value {
 		c.XORKeyStream(out, data)
 		return vm.ToValue(vm.NewArrayBuffer(out))
 	}
+}
+
+// pc1Func returns shisho.crypto.pc1.encrypt or decrypt, which take
+// (key, data). Plugins need PC1 to read legacy formats that still use it.
+func pc1Func(vm *goja.Runtime, api string, decrypt bool) func(goja.FunctionCall) goja.Value {
+	return func(call goja.FunctionCall) goja.Value {
+		key := bytesArg(vm, call, 0, api, "key")
+		data := bytesArg(vm, call, 1, api, "data")
+		if len(key) != pc1KeySize {
+			throwf(vm, api, "key must be %d bytes, got %d", pc1KeySize, len(key))
+		}
+		return vm.ToValue(vm.NewArrayBuffer(pc1(key, data, decrypt)))
+	}
+}
+
+// pc1KeySize is the size of a PC1 key: 128 bits.
+const pc1KeySize = 16
+
+// pc1 runs the PC1 (Pukall) stream cipher with a 128-bit key over data and
+// returns the result. Its keystream depends on the plaintext, so encrypting
+// and decrypting differ.
+func pc1(key, data []byte, decrypt bool) []byte {
+	var w [8]uint16
+	for i := range w {
+		w[i] = uint16(key[2*i])<<8 | uint16(key[2*i+1])
+	}
+	out := make([]byte, len(data))
+	var sum1, sum2 uint16
+	for i, c := range data {
+		var t, x uint16
+		for j := range w {
+			t ^= w[j]
+			sum2 = (sum2+uint16(j))*20021 + sum1
+			sum1 = t * 346
+			sum2 += sum1
+			t = t*20021 + 1
+			x ^= t ^ sum2
+		}
+		p := c ^ byte(x>>8) ^ byte(x)
+		plain := c
+		if decrypt {
+			plain = p
+		}
+		k := uint16(plain) * 257
+		for j := range w {
+			w[j] ^= k
+		}
+		out[i] = p
+	}
+	return out
 }
 
 // injectRSAFunctions sets up shisho.crypto.rsa.
