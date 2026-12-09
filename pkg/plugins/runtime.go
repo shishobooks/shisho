@@ -185,21 +185,18 @@ func loadPlugin(dir, scope, pluginID string, prepare func(*Runtime) error, timeo
 
 // runTopLevel runs main.js and takes the hooks from the `plugin` global it
 // defines. A panic in it, such as an exception thrown by a getter on
-// `plugin`, is returned as an error, so a plugin can't crash the server.
+// `plugin`, is returned as an error, so a plugin can't crash the server. It
+// must run inside invokeHook.
 func runTopLevel(rt *Runtime, mainJS []byte) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			if ie, ok := r.(*goja.InterruptedError); ok {
-				err = ie
-				return
-			}
-			err = errors.Wrapf(errJSPanic, "%v", r)
+			err = recoveredError(r)
 		}
 	}()
 
 	vm := rt.vm
 	if _, err := vm.RunString(string(mainJS)); err != nil {
-		return errors.Wrap(err, "failed to execute main.js")
+		return errors.Wrap(ownError(err), "failed to execute main.js")
 	}
 
 	pluginVal := vm.Get("plugin")

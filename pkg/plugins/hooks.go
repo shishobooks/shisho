@@ -30,18 +30,45 @@ var errJSPanic = errors.New("JS runtime panicked")
 func safeCallJS(fn goja.Callable, this goja.Value, args ...goja.Value) (result goja.Value, err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			// Belt-and-braces: in case goja ever panics with an
-			// *InterruptedError instead of returning it, surface the typed
-			// error so the caller can still distinguish cancellation from a
-			// real JS panic.
-			if ie, ok := r.(*goja.InterruptedError); ok {
-				err = ie
-				return
-			}
-			err = errors.Wrapf(errJSPanic, "%v", r)
+			err = recoveredError(r)
 		}
 	}()
-	return fn(this, args...)
+	result, err = fn(this, args...)
+	return result, ownError(err)
+}
+
+// recoveredError turns a value recovered from a panic in plugin code into an
+// error. An *InterruptedError stays as it is, so the caller can still tell
+// cancellation from a real JS panic.
+func recoveredError(r any) error {
+	switch v := r.(type) {
+	case *goja.InterruptedError:
+		return v
+	case *goja.Exception:
+		return ownError(v)
+	default:
+		return errors.Wrapf(errJSPanic, "%v", r)
+	}
+}
+
+// ownError returns err with the message of any JS exception in it read now.
+// Reading it runs the thrown value's toString, which is plugin code, so it
+// has to happen while the hook still holds the runtime and is watched.
+func ownError(err error) (out error) {
+	var exc *goja.Exception
+	if !errors.As(err, &exc) {
+		return err
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			if ie, ok := r.(*goja.InterruptedError); ok {
+				out = ie
+				return
+			}
+			out = errors.New("the plugin threw a value whose message can't be read")
+		}
+	}()
+	return errors.New(err.Error())
 }
 
 // invokeHook runs fn while watching ctx for cancellation. If ctx becomes Done
@@ -107,6 +134,9 @@ func (m *Manager) RunInputConverter(ctx context.Context, rt *Runtime, sourcePath
 	// The converter's time starts once it has the runtime, so waiting
 	// behind another hook on the same plugin is never taken for a timeout.
 	defer rt.lockForHook(ctx)()
+	if err := ctx.Err(); err != nil {
+		return nil, errors.WithStack(err)
+	}
 
 	parent := ctx
 	timeout := m.inputConverterTimeout
@@ -134,11 +164,7 @@ func (m *Manager) RunInputConverter(ctx context.Context, rt *Runtime, sourcePath
 	invokeHook(ctx, rt, func() {
 		defer func() {
 			if r := recover(); r != nil {
-				if ie, ok := r.(*goja.InterruptedError); ok {
-					callErr = ie
-					return
-				}
-				callErr = errors.Wrapf(errJSPanic, "%v", r)
+				callErr = recoveredError(r)
 			}
 		}()
 		result, callErr = callInputConverter(rt, sourcePath, targetDir, deadline)

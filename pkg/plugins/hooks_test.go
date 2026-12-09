@@ -1019,6 +1019,7 @@ func TestRunInputConverter_WaitingForTheRuntimeDoesNotCount(t *testing.T) {
   return {success: false, reason: "done"};
 }}};`)
 	mgr.inputConverterTimeout = 200 * time.Millisecond
+	targetDir := t.TempDir()
 
 	rt.mu.Lock()
 	go func() {
@@ -1026,7 +1027,7 @@ func TestRunInputConverter_WaitingForTheRuntimeDoesNotCount(t *testing.T) {
 		rt.mu.Unlock()
 	}()
 
-	result, err := mgr.RunInputConverter(context.Background(), rt, "/nonexistent/source.pdf", t.TempDir())
+	result, err := mgr.RunInputConverter(context.Background(), rt, "/nonexistent/source.pdf", targetDir)
 	require.NoError(t, err)
 	assert.Equal(t, "done", result.Reason)
 }
@@ -1073,4 +1074,44 @@ func TestRunInputConverter_LongReasonIsTruncated(t *testing.T) {
 	assert.Len(t, reason, maxConvertReasonLength)
 	assert.Equal(t, '…', reason[len(reason)-1])
 	assert.Equal(t, 'é', reason[0])
+}
+
+// A converter whose caller gave up while it waited for the runtime doesn't
+// run.
+func TestRunInputConverter_CanceledWhileWaitingDoesNotRun(t *testing.T) {
+	t.Parallel()
+	mgr, rt := loadInlineConverter(t, "abandoned", `var ran = false;
+var plugin = {inputConverter: {convert: function() {
+  ran = true;
+  return {success: false};
+}}};`)
+	targetDir := t.TempDir()
+	ctx, cancel := context.WithCancel(context.Background())
+
+	rt.mu.Lock()
+	go func() {
+		cancel()
+		time.Sleep(100 * time.Millisecond)
+		rt.mu.Unlock()
+	}()
+
+	_, err := mgr.RunInputConverter(ctx, rt, "/nonexistent/source.pdf", targetDir)
+	require.ErrorIs(t, err, context.Canceled)
+	require.NotErrorIs(t, err, ErrConverterTimedOut)
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	assert.False(t, rt.vm.Get("ran").ToBoolean())
+}
+
+// Describing a thrown value runs its toString, which is plugin code, so it
+// happens within the converter's time and while it holds the runtime.
+func TestRunInputConverter_ThrownValueIsDescribedWithinTheLimit(t *testing.T) {
+	t.Parallel()
+	mgr, rt := loadInlineConverter(t, "thrower", `var plugin = {inputConverter: {convert: function() {
+  throw {toString: function() { while (true) {} }};
+}}};`)
+	mgr.inputConverterTimeout = 200 * time.Millisecond
+
+	_, err := mgr.RunInputConverter(context.Background(), rt, "/nonexistent/source.pdf", t.TempDir())
+	require.ErrorIs(t, err, ErrConverterTimedOut)
 }

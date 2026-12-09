@@ -1,6 +1,7 @@
 package plugins
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -295,4 +296,44 @@ func TestLoadPlugin_PrepareFailureIsAPrepareError(t *testing.T) {
 	assert.Contains(t, err.Error(), "no host APIs")
 	require.NotNil(t, rt)
 	assert.Nil(t, rt.vm.Get("ran"), "main.js didn't run")
+}
+
+// Describing a thrown value runs its toString, which is plugin code, so it
+// happens within the limit too.
+func TestLoadPlugin_ThrownValueIsDescribedWithinTheLimit(t *testing.T) {
+	t.Parallel()
+	dir := writeParserPlugin(t, `throw {toString: function() { while (true) {} }};`)
+
+	_, err := loadPlugin(dir, "test", "loader", nil, 200*time.Millisecond)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "took longer than")
+}
+
+// blockingConfig answers no config read until its context ends, like a
+// read waiting for the database.
+type blockingConfig struct{}
+
+func (blockingConfig) GetConfigRaw(ctx context.Context, _, _, _ string) (*string, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func (blockingConfig) GetAllConfigRaw(ctx context.Context, _, _ string) (map[string]*string, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func TestLoadPlugin_ConfigReadsStopAtTheLimit(t *testing.T) {
+	t.Parallel()
+	for name, call := range map[string]string{"get": `shisho.config.get("key")`, "getAll": `shisho.config.getAll()`} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := writeParserPlugin(t, call+`; var plugin = {};`)
+			prepare := func(rt *Runtime) error { return InjectHostAPIs(rt, blockingConfig{}) }
+
+			_, err := loadPlugin(dir, "test", "loader", prepare, 200*time.Millisecond)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "took longer than")
+		})
+	}
 }
