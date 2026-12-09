@@ -447,7 +447,7 @@ const ReadingHistoryPage = () => {
           </div>
           {/* Unlinked narrows whichever outcome is chosen, so it's a switch
               of its own rather than one more outcome. */}
-          <div className="flex items-center gap-2 border-l pl-3">
+          <div className="flex items-center gap-2 md:border-l md:pl-3">
             <Switch
               checked={unlinked}
               id="reading-history-unlinked"
