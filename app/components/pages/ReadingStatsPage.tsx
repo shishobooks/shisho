@@ -614,7 +614,14 @@ const ReadingStatsPage = () => {
               </Select>
             )}
             <Button asChild size="sm" variant="outline">
-              <Link aria-label="Manage reading history" to="/reading-history">
+              <Link
+                aria-label="Manage reading history"
+                to={
+                  tab === "overview" && year !== null
+                    ? `/reading-history?year=${year}`
+                    : "/reading-history"
+                }
+              >
                 <History className="h-4 w-4" />
                 <span className="hidden sm:inline">Manage reading history</span>
               </Link>

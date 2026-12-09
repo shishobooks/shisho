@@ -257,7 +257,7 @@ describe("ReadingHistoryPage", () => {
     const options = screen
       .getAllByRole("option")
       .map((option) => option.textContent);
-    expect(options).toEqual(["All years", "2026", "2024", "2019"]);
+    expect(options).toEqual(["2026", "2024", "2019", "All time"]);
 
     await user.click(screen.getByRole("option", { name: "2024" }));
     await waitFor(() =>
@@ -269,7 +269,7 @@ describe("ReadingHistoryPage", () => {
     );
 
     await user.click(screen.getByRole("combobox", { name: "Year" }));
-    await user.click(screen.getByRole("option", { name: "All years" }));
+    await user.click(screen.getByRole("option", { name: "All time" }));
     await waitFor(() =>
       expect(historyRequests()[historyRequests().length - 1]).toEqual({
         limit: "50",

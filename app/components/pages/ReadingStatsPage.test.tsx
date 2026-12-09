@@ -368,6 +368,16 @@ describe("ReadingStatsPage", () => {
     expect(screen.getByText("Bedside Kobo")).toBeInTheDocument();
     expect(screen.getByText("KOReader")).toBeInTheDocument();
     expect(screen.getByText(/time from them is estimated/)).toBeInTheDocument();
+    // It opens Reading History on the year in view.
+    expect(
+      screen.getByRole("link", { name: "Manage reading history" }),
+    ).toHaveAttribute("href", "/reading-history?year=2026");
+  });
+
+  it("opens all of Reading History from all time", async () => {
+    renderPage({ initialEntry: "/reading-stats?year=all" });
+    await screen.findByText("Did Not Finish");
+
     expect(
       screen.getByRole("link", { name: "Manage reading history" }),
     ).toHaveAttribute("href", "/reading-history");

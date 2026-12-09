@@ -69,7 +69,7 @@ import {
 } from "@/utils/readingStatus";
 
 const PER_PAGE = 50;
-const ALL_YEARS = "all";
+const ALL_TIME = "all";
 
 const OUTCOME_FILTERS: { value: ReadThroughOutcome | null; label: string }[] = [
   { value: null, label: "All" },
@@ -294,7 +294,7 @@ const ReadingHistoryPage = () => {
 
   const setYear = (value: string) =>
     updateParams((params) => {
-      if (value === ALL_YEARS) params.delete("year");
+      if (value === ALL_TIME) params.delete("year");
       else params.set("year", value);
     });
 
@@ -407,18 +407,18 @@ const ReadingHistoryPage = () => {
         <div className="mb-4 flex flex-wrap items-center gap-2">
           <Select
             onValueChange={setYear}
-            value={year === null ? ALL_YEARS : String(year)}
+            value={year === null ? ALL_TIME : String(year)}
           >
             <SelectTrigger aria-label="Year" className="h-8 w-32">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value={ALL_YEARS}>All years</SelectItem>
               {years.map((y) => (
                 <SelectItem key={y} value={String(y)}>
                   {y}
                 </SelectItem>
               ))}
+              <SelectItem value={ALL_TIME}>All time</SelectItem>
             </SelectContent>
           </Select>
           <div
