@@ -503,12 +503,14 @@ dir = "mobile/android"
 run = "./gradlew :app:assembleDebug --console=plain --quiet"
 
 [tasks."android:run"]
-description = "Build the Android app and run it on this worktree's own emulator, which it starts and leaves running, or on the device or emulator named"
+description = "Build the Android app and run it on this worktree's own emulator, which it starts with no window and leaves running, or on the device or emulator named"
 usage = '''
-flag "--device <serial>" help="The device to run it on instead, from adb devices, such as a phone"
+flag "--device <serial>" help="The device to run it on instead, from adb devices, such as a phone, which isn't picked on its own"
 flag "--emulator <name>" help="The emulator to run it on instead, from emulator -list-avds, started with a window if it isn't running"
 '''
-depends = ["android:build", "android:emulator"]
+# Not android:emulator: a phone or an emulator named doesn't need the base,
+# and `emulator -worktree` makes it when it has to.
+depends = ["android:build"]
 env = { ANDROID_HOME = "{{ vars.android_sdk }}" }
 # Java for avdmanager, when the harness's base emulator has to be made.
 tools = { java = "temurin-21.0.13+9.0.LTS" }

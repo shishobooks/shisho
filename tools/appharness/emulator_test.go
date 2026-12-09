@@ -48,6 +48,16 @@ func TestReadyBaseRemovesStaleBases(t *testing.T) {
 	assert.DirExists(t, filepath.Join(avds, "shisho-harness-current.avd"))
 
 	assert.False(t, readyBase(dir, avds, "shisho-harness-unmade"))
+
+	// One that can't be removed keeps its marker, so a later call tries
+	// again.
+	makeBase("shisho-harness-stuck", time.Now().Add(-staleEmulatorBase-time.Hour))
+	stuck := filepath.Join(avds, "shisho-harness-stuck.avd")
+	require.NoError(t, os.WriteFile(filepath.Join(stuck, "userdata-qemu.img"), nil, 0o600))
+	require.NoError(t, os.Chmod(stuck, 0o500))
+	t.Cleanup(func() { _ = os.Chmod(stuck, 0o755) })
+	assert.True(t, readyBase(dir, avds, "shisho-harness-current"))
+	assert.FileExists(t, filepath.Join(dir, "shisho-harness-stuck.ready"))
 }
 
 // Only the harness's own emulators are ever ended, and only by port.

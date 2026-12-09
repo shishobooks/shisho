@@ -207,7 +207,7 @@ func baseEmulator(ctx context.Context) (string, error) {
 	}
 	fmt.Fprintln(logOut(ctx), "appharness: making the harness's base emulator, once")
 	if err := makeBaseEmulator(ctx, avds, name); err != nil {
-		removeAVD(avds, name)
+		_ = removeAVD(avds, name)
 		return "", errors.Wrap(err, "make the base emulator")
 	}
 	return name, errors.WithStack(os.WriteFile(filepath.Join(dir, name+".ready"), nil, 0o600))
@@ -311,15 +311,22 @@ func removeStaleEmulatorBases(dir, avds, current string) {
 		if name == current || err != nil || time.Since(info.ModTime()) < staleEmulatorBase {
 			continue
 		}
-		removeAVD(avds, name)
-		_ = os.Remove(marker)
+		// The marker stays until the files go, so a later call tries again.
+		if removeAVD(avds, name) == nil {
+			_ = os.Remove(marker)
+		}
 	}
 }
 
-// removeAVD deletes the AVD name's files.
-func removeAVD(avds, name string) {
-	_ = os.RemoveAll(filepath.Join(avds, name+".avd"))
-	_ = os.Remove(filepath.Join(avds, name+".ini"))
+// removeAVD deletes the AVD name's files, and a copy of it left half made
+// (worktreeemulator.go).
+func removeAVD(avds, name string) error {
+	for _, path := range []string{name + ".avd", name + ".avd.new", name + ".ini"} {
+		if err := os.RemoveAll(filepath.Join(avds, path)); err != nil {
+			return errors.WithStack(err)
+		}
+	}
+	return nil
 }
 
 // emulator is a running emulator. Stop it when the run ends.

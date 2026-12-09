@@ -2,13 +2,13 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -17,9 +17,13 @@ import (
 )
 
 // worktreeEmulatorPrefix names each worktree's own emulator, which `mise
-// android:run` runs the app on for QA. It mustn't start with emulatorPrefix,
-// whose AVDs the base's upkeep deletes.
+// android:run` runs the app on for QA, followed by worktreeHash. It mustn't
+// start with emulatorPrefix, whose AVDs the base's upkeep deletes.
 const worktreeEmulatorPrefix = "shisho-worktree-"
+
+// worktreeEmulatorNameRE matches the harness's own worktree emulators, and
+// no AVD someone else named with the same prefix.
+var worktreeEmulatorNameRE = regexp.MustCompile(`^` + worktreeEmulatorPrefix + `[0-9a-f]{12}$`)
 
 // idleEmulatorShutdown is how long another worktree's emulator stays running
 // after its last `mise android:run` before the upkeep shuts it down. It's
@@ -37,8 +41,8 @@ var worktreeEmulatorConfig = []string{
 }
 
 // cloneLeftovers are what the base's runs leave in its folder that a copy
-// mustn't start with: its saved state, and the files of an emulator running
-// on it.
+// mustn't start with: its saved state, gigabytes that no copy can load, and
+// the files of an emulator running on it, as do its *.lock files.
 var cloneLeftovers = []string{"snapshots", "tmpAdbCmds", "bootcompleted.ini", "emu-launch-params.txt", "read-snapshot.txt", "snapshot.trace", "emulator-user.ini"}
 
 // worktreeEmulatorState is what the harness keeps of a worktree's emulator,
@@ -66,26 +70,40 @@ func worktreeEmulatorFilesFor(dir, hash string) worktreeEmulatorFiles {
 	return worktreeEmulatorFiles{state: id + ".json", lock: id + ".lock", log: id + ".log", name: worktreeEmulatorPrefix + hash}
 }
 
-func readEmulatorState(path string) worktreeEmulatorState {
-	var state worktreeEmulatorState
-	if data, err := os.ReadFile(path); err == nil { //nolint:gosec // The harness's own state folder.
-		_ = json.Unmarshal(data, &state)
-	}
-	return state
+// avdControl copies, starts, checks, and stops emulators, so tests can
+// stand in for the SDK.
+type avdControl struct {
+	running func(name string) bool
+	stop    func(name string) error
+	clone   func(ctx context.Context, base, name string) error
+	// start starts the stopped AVD name, writing to log, and wait waits for
+	// one already running; each returns its serial once it has booted.
+	start func(ctx context.Context, name, log string) (string, error)
+	wait  func(ctx context.Context, name string) (string, error)
 }
 
-// writeEmulatorState writes an emulator's state file whole, so a reader never
-// finds it half written.
-func writeEmulatorState(path string, state worktreeEmulatorState) error {
-	data, err := json.Marshal(state)
-	if err != nil {
-		return errors.WithStack(err)
+// sdkControl is the avdControl of the SDK's own tools, for AVDs in avds and
+// the harness's state in dir.
+func sdkControl(dir, avds string) avdControl {
+	serial := func(e *emulator, err error) (string, error) {
+		if err != nil {
+			return "", err
+		}
+		return e.serial, nil
 	}
-	pending := path + ".new"
-	if err := os.WriteFile(pending, data, 0o600); err != nil {
-		return errors.WithStack(err)
+	return avdControl{
+		running: avdRunning,
+		stop:    stopAVD,
+		clone: func(ctx context.Context, base, name string) error {
+			return cloneEmulatorBase(ctx, dir, avds, base, name)
+		},
+		start: func(ctx context.Context, name, log string) (string, error) {
+			return serial(startDetachedEmulator(ctx, name, log, "-no-window", "-no-audio", "-gpu", emulatorGPU, "-no-snapshot"))
+		},
+		wait: func(ctx context.Context, name string) (string, error) {
+			return serial(waitForAVD(ctx, name, nil))
+		},
 	}
-	return errors.WithStack(os.Rename(pending, path))
 }
 
 // worktreeEmulator returns the serial of the worktree's own emulator, booted,
@@ -107,48 +125,78 @@ func worktreeEmulator(ctx context.Context, root string) (string, error) {
 		return "", err
 	}
 	defer unlock()
-	pruneWorktreeEmulators(dir, avds, root, sdkAVDControl)
+	control := sdkControl(dir, avds)
+	pruneWorktreeEmulators(dir, avds, root, control)
 
 	base, err := baseEmulator(ctx)
 	if err != nil {
 		return "", err
 	}
-	state := readEmulatorState(paths.state)
-	running := avdRunning(paths.name)
-	if !running && (state.Base != base || !avdMade(avds, paths.name)) {
-		fmt.Fprintln(logOut(ctx), "appharness: making this worktree's emulator from the harness's base")
-		if err := cloneEmulatorBase(ctx, dir, avds, base, paths.name); err != nil {
+	return readyWorktreeEmulator(ctx, avds, paths, root, base, control)
+}
+
+// readyWorktreeEmulator returns the serial of the emulator paths names,
+// booted, copying base for it when needsClone says to. One that fails to
+// start or boot is stopped and replaced with a fresh copy once, so a broken
+// one doesn't fail every later run; that loses what QA kept on it, which a
+// broken one can't give back anyway.
+func readyWorktreeEmulator(ctx context.Context, avds string, paths worktreeEmulatorFiles, root, base string, control avdControl) (string, error) {
+	state := readStateFile[worktreeEmulatorState](paths.state)
+	attempt := func(replace bool) (string, error) {
+		running := control.running(paths.name)
+		if replace && running {
+			if err := control.stop(paths.name); err != nil {
+				return "", err
+			}
+			running = false
+		}
+		if replace || needsClone(state, base, running, avdMade(avds, paths.name)) {
+			fmt.Fprintln(logOut(ctx), "appharness: making this worktree's emulator from the harness's base")
+			if err := control.clone(ctx, base, paths.name); err != nil {
+				return "", err
+			}
+			state = worktreeEmulatorState{Base: base, Root: root}
+		}
+		if state.Root == "" {
+			// Running with no state file, so started by hand after one was
+			// lost; the next start replaces it, its base unknown.
+			state.Root = root
+		}
+		// Written each time, as its last use, for the upkeep.
+		if err := writeStateFile(paths.state, state); err != nil {
 			return "", err
 		}
-		state = worktreeEmulatorState{Base: base, Root: root}
-	}
-	if state.Root == "" {
-		// Running with no state file, so started by hand after one was
-		// lost; the next start replaces it, its base unknown.
-		state.Root = root
-	}
-	if err := writeEmulatorState(paths.state, state); err != nil {
-		return "", err
-	}
-
-	var e *emulator
-	if running {
-		e, err = waitForAVD(ctx, paths.name, nil)
-	} else {
+		if running {
+			return control.wait(ctx, paths.name)
+		}
 		fmt.Fprintln(logOut(ctx), "appharness: starting this worktree's emulator, which stays running for QA")
-		e, err = startDetachedEmulator(ctx, paths.name, paths.log, "-no-window", "-no-audio", "-gpu", emulatorGPU, "-no-snapshot")
+		return control.start(ctx, paths.name, paths.log)
 	}
-	if err != nil {
-		return "", err
+	serial, err := attempt(false)
+	if err != nil && ctx.Err() == nil {
+		fmt.Fprintf(logOut(ctx), "appharness: this worktree's emulator failed (%v); replacing it with a fresh copy of the base\n", err)
+		serial, err = attempt(true)
 	}
-	return e.serial, nil
+	return serial, err
+}
+
+// needsClone says whether a worktree's emulator needs a fresh copy of base:
+// the first time, once its files are gone, and after the base changes. Never
+// while it runs, since QA may be using it.
+func needsClone(state worktreeEmulatorState, base string, running, made bool) bool {
+	return !running && (state.Base != base || !made)
+}
+
+// harnessAVD says whether name is one of the harness's own AVDs, which
+// aren't for running the app on by hand.
+func harnessAVD(name string) bool {
+	return strings.HasPrefix(name, emulatorPrefix) || strings.HasPrefix(name, worktreeEmulatorPrefix)
 }
 
 // namedEmulator returns the serial of the AVD name, booted, starting it with
-// a window when it isn't running, for `mise android:run --emulator`. The
-// harness's own AVDs aren't for running the app on by hand.
+// a window when it isn't running, for `mise android:run --emulator`.
 func namedEmulator(ctx context.Context, name string) (string, error) {
-	if strings.HasPrefix(name, emulatorPrefix) || strings.HasPrefix(name, worktreeEmulatorPrefix) {
+	if harnessAVD(name) {
 		return "", errors.Errorf("%s is the harness's own emulator; leave out --emulator to use this worktree's", name)
 	}
 	var e *emulator
@@ -181,57 +229,76 @@ func cloneEmulatorBase(ctx context.Context, dir, avds, base, name string) error 
 }
 
 // cloneAVD makes the AVD name a copy of base, replacing any name there was.
-// The copy shares the base's blocks where the filesystem allows, so it takes
-// space only as the emulator writes to it.
+// It's made beside it first and swapped in once whole, so a copy that fails
+// leaves the old one. The copy shares the base's blocks where the filesystem
+// allows, so it takes space only as the emulator writes to it.
 func cloneAVD(avds, base, name string) error {
-	removeAVD(avds, name)
-	from, to := filepath.Join(avds, base+".avd"), filepath.Join(avds, name+".avd")
-	err := copyAVD(from, to)
+	to := filepath.Join(avds, name+".avd")
+	staging := to + ".new"
+	if err := os.RemoveAll(staging); err != nil {
+		return errors.WithStack(err)
+	}
+	err := copyAVD(filepath.Join(avds, base+".avd"), staging)
 	if err == nil {
-		err = finishClone(avds, base, name)
+		err = configureClone(staging, base, name)
+	}
+	if err == nil {
+		err = errors.WithStack(os.RemoveAll(to))
+	}
+	if err == nil {
+		err = errors.WithStack(os.Rename(staging, to))
+	}
+	if err == nil {
+		var ini []byte
+		if ini, err = os.ReadFile(filepath.Join(avds, base+".ini")); err == nil { //nolint:gosec // The base's own.
+			err = os.WriteFile(filepath.Join(avds, name+".ini"), []byte(strings.ReplaceAll(string(ini), base, name)), 0o600)
+		}
+		err = errors.WithStack(err)
 	}
 	if err != nil {
-		removeAVD(avds, name)
+		_ = os.RemoveAll(staging)
 	}
 	return err
 }
 
-// copyAVD copies the folder from to to, as clones of its files where the
-// filesystem can: an AVD's disk is gigabytes.
+// copyAVD copies the AVD folder from to the new folder to, but for
+// cloneLeftovers, as clones of its files where the filesystem can: an AVD's
+// disk is gigabytes.
 func copyAVD(from, to string) error {
-	args := []string{"-R", "--reflink=auto", from, to}
-	if runtime.GOOS == "darwin" {
-		args = []string{"-c", "-R", from, to}
+	entries, err := os.ReadDir(from)
+	if err != nil {
+		return errors.Wrap(err, "copy the base emulator")
 	}
-	if out, err := exec.Command("cp", args...).CombinedOutput(); err != nil { //nolint:noctx,gosec // A local copy of the harness's own AVD.
-		return errors.Wrapf(err, "copy the base emulator: %s", strings.TrimSpace(string(out)))
+	if err := os.Mkdir(to, 0o755); err != nil {
+		return errors.WithStack(err)
+	}
+	for _, entry := range entries {
+		if slices.Contains(cloneLeftovers, entry.Name()) || strings.HasSuffix(entry.Name(), ".lock") {
+			continue
+		}
+		args := []string{"-R", "--reflink=auto"}
+		if runtime.GOOS == "darwin" {
+			args = []string{"-c", "-R"}
+		}
+		args = append(args, filepath.Join(from, entry.Name()), filepath.Join(to, entry.Name()))
+		if out, err := exec.Command("cp", args...).CombinedOutput(); err != nil { //nolint:noctx,gosec // A local copy of the harness's own AVD.
+			return errors.Wrapf(err, "copy the base emulator: %s", strings.TrimSpace(string(out)))
+		}
 	}
 	return nil
 }
 
-func finishClone(avds, base, name string) error {
-	folder := filepath.Join(avds, name+".avd")
-	locks, _ := filepath.Glob(filepath.Join(folder, "*.lock"))
-	for _, left := range append(locks, cloneLeftovers...) {
-		if err := os.RemoveAll(filepath.Join(folder, filepath.Base(left))); err != nil {
-			return errors.WithStack(err)
-		}
-	}
+// configureClone sets the copy of base in folder to name, and to boot cold.
+func configureClone(folder, base, name string) error {
 	config := filepath.Join(folder, "config.ini")
 	data, err := os.ReadFile(config) //nolint:gosec // The AVD just copied.
 	if err != nil {
 		return errors.WithStack(err)
 	}
-	if err := os.WriteFile(config, []byte(withConfig(strings.ReplaceAll(string(data), base, name), worktreeEmulatorConfig)), 0o600); err != nil {
-		return errors.WithStack(err)
-	}
-	ini, err := os.ReadFile(filepath.Join(avds, base+".ini")) //nolint:gosec // The base's own.
-	if err != nil {
-		return errors.WithStack(err)
-	}
-	return errors.WithStack(os.WriteFile(filepath.Join(avds, name+".ini"), []byte(strings.ReplaceAll(string(ini), base, name)), 0o600))
+	return errors.WithStack(os.WriteFile(config, []byte(withConfig(strings.ReplaceAll(string(data), base, name), worktreeEmulatorConfig)), 0o600))
 }
 
+// avdMade says whether the AVD name has both its .ini and its folder.
 func avdMade(avds, name string) bool {
 	_, iniErr := os.Stat(filepath.Join(avds, name+".ini"))
 	_, configErr := os.Stat(filepath.Join(avds, name+".avd", "config.ini"))
@@ -240,7 +307,8 @@ func avdMade(avds, name string) bool {
 
 // startDetachedEmulator starts the AVD name with args, in a process group of
 // its own that outlives the harness, writing to log, and waits until it has
-// booted.
+// booted. One that doesn't boot is ended, so the next run doesn't wait on it
+// again.
 func startDetachedEmulator(ctx context.Context, name, log string, args ...string) (*emulator, error) {
 	tool, err := sdkTool("emulator/emulator")
 	if err != nil {
@@ -267,6 +335,11 @@ func startDetachedEmulator(ctx context.Context, name, log string, args ...string
 	}()
 	e, err := waitForAVD(ctx, name, exited)
 	if err != nil {
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		select {
+		case <-exited:
+		case <-time.After(10 * time.Second):
+		}
 		return nil, errors.Wrapf(err, "the emulator's log is %s", log)
 	}
 	return e, nil
@@ -292,18 +365,24 @@ func waitForAVD(ctx context.Context, name string, exited chan struct{}) (*emulat
 	}
 }
 
-// avdSerial is the adb serial of the running AVD name, or "".
+// avdSerial is the adb serial of the running AVD name, or "". It asks each
+// emulator's console its name, briefly, so one that doesn't answer doesn't
+// hold up the rest.
 func avdSerial(ctx context.Context, name string) string {
 	adb, err := sdkTool("platform-tools/adb")
 	if err != nil {
 		return ""
 	}
-	out, err := exec.CommandContext(ctx, adb, "devices").Output() //nolint:gosec // The SDK's own tool.
+	listCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	out, err := exec.CommandContext(listCtx, adb, "devices").Output() //nolint:gosec // The SDK's own tool.
+	cancel()
 	if err != nil {
 		return ""
 	}
 	for _, serial := range emulatorSerials(string(out)) {
-		avd, err := (&emulator{serial: serial}).adb(ctx, "emu", "avd", "name")
+		probe, cancel := context.WithTimeout(ctx, 5*time.Second)
+		avd, err := (&emulator{serial: serial}).adb(probe, "emu", "avd", "name")
+		cancel()
 		if err != nil {
 			continue
 		}
@@ -326,13 +405,17 @@ func emulatorSerials(devices string) []string {
 	return serials
 }
 
-var avdFlagRE = regexp.MustCompile(`(?:^|/)(?:qemu-system-\S+|emulator) (?:.* )?-avd (\S+)(?: |$)`)
+// avdCommandRE matches the command of an emulator process and names its AVD,
+// given as `-avd NAME` or `@NAME`. The emulator comes first, as a bare name or
+// an absolute path, which may hold spaces but not a space before a dash, so a
+// shell that only mentions an emulator in its arguments never matches.
+var avdCommandRE = regexp.MustCompile(`^(?:/(?:[^ "']| [^ "'-])*/)?(?:qemu-system-\S+|emulator) (?:.* )?(?:-avd |@)(\S+)(?: |$)`)
 
 // avdProcesses are the emulator processes in running of the AVD name.
 func avdProcesses(running []process, name string) []process {
 	var found []process
 	for _, p := range running {
-		if match := avdFlagRE.FindStringSubmatch(p.Command); match != nil && match[1] == name {
+		if match := avdCommandRE.FindStringSubmatch(p.Command); match != nil && match[1] == name {
 			found = append(found, p)
 		}
 	}
@@ -345,40 +428,43 @@ func avdRunning(name string) bool {
 }
 
 // stopAVD shuts the running AVD name down, asking first so it removes the
-// files it ran on, then ending what's left.
-func stopAVD(name string) {
+// files it ran on, then ending what's left, and fails if it still runs.
+func stopAVD(name string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	if serial := avdSerial(ctx, name); serial != "" {
 		_, _ = (&emulator{serial: serial}).adb(ctx, "emu", "kill")
 	}
-	for range 30 {
-		if !avdRunning(name) {
-			return
-		}
-		time.Sleep(time.Second)
+	if avdStopped(name, 30*time.Second) {
+		return nil
 	}
 	if running, err := listProcesses(); err == nil {
 		for _, p := range avdProcesses(running, name) {
 			killProcess(p.PID)
 		}
 	}
+	if avdStopped(name, 10*time.Second) {
+		return nil
+	}
+	return errors.Errorf("the emulator %s didn't stop", name)
 }
 
-// avdControl checks and stops the worktrees' emulators, so tests can stand
-// in for the SDK.
-type avdControl struct {
-	running func(name string) bool
-	stop    func(name string)
+// avdStopped waits up to wait for the AVD name to stop running, and says
+// whether it did.
+func avdStopped(name string, wait time.Duration) bool {
+	for deadline := time.Now().Add(wait); time.Now().Before(deadline); time.Sleep(time.Second) {
+		if !avdRunning(name) {
+			return true
+		}
+	}
+	return !avdRunning(name)
 }
-
-var sdkAVDControl = avdControl{running: avdRunning, stop: stopAVD}
 
 // pruneWorktreeEmulators deletes the emulators of worktrees that are gone,
-// and those no state file names, such as one whose state was lost while it
-// was copied, and shuts down those unused for idleEmulatorShutdown. It skips
-// any whose lock a start holds, and the worktree at except, which is about to
-// use its own.
+// and shuts down those unused for idleEmulatorShutdown, skipping any whose
+// lock a start holds and the worktree at except, which is about to use its
+// own. One whose state file doesn't name its worktree stays, since it might
+// be anyone's.
 func pruneWorktreeEmulators(dir, avds, except string, control avdControl) {
 	own := ""
 	if except != "" {
@@ -396,54 +482,70 @@ func pruneWorktreeEmulators(dir, avds, except string, control avdControl) {
 			continue
 		}
 		info, err := os.Stat(paths.state)
-		state := readEmulatorState(paths.state)
+		state := readStateFile[worktreeEmulatorState](paths.state)
 		switch {
-		case err != nil:
+		case err != nil || state.Root == "":
 		case worktreeGone(state.Root):
-			discardEmulator(avds, paths, control)
+			_ = discardEmulator(avds, paths, control)
 		case time.Since(info.ModTime()) >= idleEmulatorShutdown && control.running(paths.name):
-			control.stop(paths.name)
+			_ = control.stop(paths.name)
 		}
 		unlockFile(lock)
 	}
-	// By its .ini or its folder: a stopping emulator can write to its folder
-	// after both went.
+	removeOrphanEmulators(dir, avds, control)
+}
+
+// removeOrphanEmulators deletes the worktree emulators no state file names,
+// such as one whose start was killed while it copied the base, or the folder
+// a stopping emulator wrote to after it was deleted. Each is checked under
+// its worktree's lock, which a start holds from copying the base until its
+// state file names the copy, and which a start in progress holds too.
+func removeOrphanEmulators(dir, avds string, control avdControl) {
 	names := map[string]bool{}
 	files, _ := filepath.Glob(filepath.Join(avds, worktreeEmulatorPrefix+"*"))
 	for _, file := range files {
-		names[strings.TrimSuffix(strings.TrimSuffix(filepath.Base(file), ".ini"), ".avd")] = true
+		name := filepath.Base(file)
+		for _, suffix := range []string{".new", ".ini", ".avd"} {
+			name = strings.TrimSuffix(name, suffix)
+		}
+		if worktreeEmulatorNameRE.MatchString(name) {
+			names[name] = true
+		}
 	}
 	for name := range names {
 		paths := worktreeEmulatorFilesFor(dir, strings.TrimPrefix(name, worktreeEmulatorPrefix))
-		if paths.name == own {
-			continue
-		}
 		lock, err := lockFile(paths.lock)
 		if err != nil {
 			continue
 		}
-		// Checked under the lock, which a start holds from copying the base
-		// until its state file names the copy.
 		if _, err := os.Stat(paths.state); os.IsNotExist(err) {
-			discardEmulator(avds, paths, control)
+			_ = discardEmulator(avds, paths, control)
 		}
 		unlockFile(lock)
 	}
 }
 
 // discardEmulator stops and deletes a worktree's emulator and its files, but
-// for its lock, which whoever holds it unlocks.
-func discardEmulator(avds string, paths worktreeEmulatorFiles, control avdControl) {
+// for its lock, which whoever holds it unlocks. Its state goes last, so one
+// that fails to go is tried again.
+func discardEmulator(avds string, paths worktreeEmulatorFiles, control avdControl) error {
 	if control.running(paths.name) {
-		control.stop(paths.name)
+		if err := control.stop(paths.name); err != nil {
+			return err
+		}
 	}
-	removeAVD(avds, paths.name)
-	_ = os.Remove(paths.state)
+	if err := removeAVD(avds, paths.name); err != nil {
+		return err
+	}
 	_ = os.Remove(paths.log)
+	if err := os.Remove(paths.state); err != nil && !os.IsNotExist(err) {
+		return errors.WithStack(err)
+	}
+	return nil
 }
 
 // discardWorktreeEmulator deletes the worktree's emulator, stopping it first,
-// unless a start holds it (errSimulatorBusy).
+// unless a start holds it (errBusy), for `mise cleanup`.
 func discardWorktreeEmulator(root string) error {
 	dir, err := emulatorStateDir()
 	if err != nil {
@@ -453,6 +555,10 @@ func discardWorktreeEmulator(root string) error {
 	if err != nil {
 		return err
 	}
+	return discardWorktreeEmulatorIn(dir, avds, root, sdkControl(dir, avds))
+}
+
+func discardWorktreeEmulatorIn(dir, avds, root string, control avdControl) error {
 	paths := worktreeEmulatorPaths(dir, root)
 	// A worktree that never ran the app has nothing to discard.
 	if _, err := os.Stat(paths.state); os.IsNotExist(err) && !avdMade(avds, paths.name) {
@@ -463,13 +569,12 @@ func discardWorktreeEmulator(root string) error {
 		return err
 	}
 	defer unlockFile(lock)
-	discardEmulator(avds, paths, sdkAVDControl)
-	return nil
+	return discardEmulator(avds, paths, control)
 }
 
-// pruneOtherWorktreeEmulators runs the upkeep for every worktree's emulator
-// but root's.
-func pruneOtherWorktreeEmulators(root string) {
+// pruneWorktreeEmulatorsExcept runs the upkeep for every worktree's
+// emulator, but root's when root isn't "".
+func pruneWorktreeEmulatorsExcept(root string) {
 	dir, err := emulatorStateDir()
 	if err != nil {
 		return
@@ -478,5 +583,5 @@ func pruneOtherWorktreeEmulators(root string) {
 	if err != nil {
 		return
 	}
-	pruneWorktreeEmulators(dir, avds, root, sdkAVDControl)
+	pruneWorktreeEmulators(dir, avds, root, sdkControl(dir, avds))
 }

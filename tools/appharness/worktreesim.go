@@ -40,8 +40,8 @@ const idleSimulatorShutdown = time.Hour
 // minute.
 const readyTimeout = 5 * time.Minute
 
-// errSimulatorBusy says a run holds the simulator's lock.
-var errSimulatorBusy = errors.New("the simulator is in use")
+// errBusy says a run holds the lock of a simulator or emulator.
+var errBusy = errors.New("in use")
 
 // runSimulator is the booted simulator a run uses, its UDID in UDID. Release
 // it when the run ends.
@@ -83,12 +83,12 @@ func simulatorForRun(ctx context.Context, root, purpose, bundleID string) (*runS
 	switch {
 	case disposableRunner():
 	case freshRun():
-		if err := discardWorktreeSimulator(root, purpose); err != nil && !errors.Is(err, errSimulatorBusy) {
+		if err := discardWorktreeSimulator(root, purpose); err != nil && !errors.Is(err, errBusy) {
 			return nil, err
 		}
 	default:
 		sim, err := worktreeSimulator(ctx, root, purpose, bundleID)
-		if !errors.Is(err, errSimulatorBusy) {
+		if !errors.Is(err, errBusy) {
 			return sim, err
 		}
 		fmt.Fprintln(logOut(ctx), "appharness: another run in this worktree is using its simulator; using a disposable one")
@@ -143,7 +143,13 @@ func worktreeSimulatorPaths(dir, root, purpose string) worktreeSimulatorFiles {
 }
 
 func readSimulatorState(path string) worktreeSimulatorState {
-	var state worktreeSimulatorState
+	return readStateFile[worktreeSimulatorState](path)
+}
+
+// readStateFile reads a state file the harness wrote with writeStateFile, or
+// returns the zero state when there's none or it can't be read.
+func readStateFile[T any](path string) T {
+	var state T
 	if data, err := os.ReadFile(path); err == nil { //nolint:gosec // The harness's own state folder.
 		_ = json.Unmarshal(data, &state)
 	}
@@ -178,9 +184,13 @@ func worktreeSimulatorBases(dir string) (map[string]bool, error) {
 	return bases, nil
 }
 
-// writeSimulatorState writes a simulator's state file whole, so a reader
-// never finds it half written.
 func writeSimulatorState(path string, state worktreeSimulatorState) error {
+	return writeStateFile(path, state)
+}
+
+// writeStateFile writes a state file whole, so a reader never finds it half
+// written.
+func writeStateFile(path string, state any) error {
 	data, err := json.Marshal(state)
 	if err != nil {
 		return errors.WithStack(err)
@@ -203,7 +213,7 @@ func lockFile(path string) (*os.File, error) {
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		_ = f.Close()
 		if errors.Is(err, syscall.EWOULDBLOCK) {
-			return nil, errSimulatorBusy
+			return nil, errBusy
 		}
 		return nil, errors.Wrapf(err, "lock %s", path)
 	}
@@ -337,8 +347,6 @@ func resetSimulator(ctx context.Context, udid, bundleID string) error {
 	return err
 }
 
-// discardWorktreeSimulator deletes the worktree's simulator for purpose,
-// unless a run holds it (errSimulatorBusy).
 // shutdownWorktreeSimulator shuts down the worktree's simulator for purpose,
 // unless a run holds it; the next run boots it again.
 func shutdownWorktreeSimulator(ctx context.Context, root, purpose string) {
@@ -362,6 +370,8 @@ func shutdownWorktreeSimulator(ctx context.Context, root, purpose string) {
 	}
 }
 
+// discardWorktreeSimulator deletes the worktree's simulator for purpose,
+// unless a run holds it (errBusy).
 func discardWorktreeSimulator(root, purpose string) error {
 	dir, err := simulatorStateDir()
 	if err != nil {
@@ -394,7 +404,7 @@ func discardWorktreeSimulator(root, purpose string) error {
 func runCleanup(ctx context.Context, root string) error {
 	for _, purpose := range worktreePurposes {
 		err := discardWorktreeSimulator(root, purpose)
-		if errors.Is(err, errSimulatorBusy) {
+		if errors.Is(err, errBusy) {
 			fmt.Fprintf(os.Stderr, "appharness: a run is using this worktree's %s simulator; left it\n", purpose)
 			continue
 		}
@@ -403,7 +413,7 @@ func runCleanup(ctx context.Context, root string) error {
 		}
 	}
 	err := discardWorktreeEmulator(root)
-	if errors.Is(err, errSimulatorBusy) {
+	if errors.Is(err, errBusy) {
 		fmt.Fprintln(os.Stderr, "appharness: this worktree's emulator is starting; left it")
 	} else if err != nil {
 		return err
@@ -413,7 +423,7 @@ func runCleanup(ctx context.Context, root string) error {
 		return err
 	}
 	pruneWorktreeSimulators(ctx, dir, "")
-	pruneOtherWorktreeEmulators("")
+	pruneWorktreeEmulatorsExcept("")
 	sweepLeftoverEmulators()
 	removeAbandonedScreenshotSimulators(ctx)
 	sweepLeftoverRunDirs()

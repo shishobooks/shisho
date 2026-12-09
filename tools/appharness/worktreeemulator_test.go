@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -56,6 +58,7 @@ func TestCloneAVD(t *testing.T) {
 	require.NoError(t, cloneAVD(avds, base, name))
 
 	cloneDir := filepath.Join(avds, name+".avd")
+	assert.NoDirExists(t, cloneDir+".new")
 	disk, err := os.ReadFile(filepath.Join(cloneDir, "userdata-qemu.img.qcow2"))
 	require.NoError(t, err)
 	assert.Equal(t, "the disk", string(disk))
@@ -96,12 +99,17 @@ func TestAVDProcesses(t *testing.T) {
 		{PID: 4, Command: "/sdk/emulator/qemu/darwin-aarch64/qemu-system-aarch64 -avd shisho-proto"},
 		{PID: 5, Command: "vim -avd shisho-worktree-0123456789ab"},
 		{PID: 6, Command: "/sdk/emulator/emulator -avd=shisho-worktree-0123456789ab -no-window"},
+		{PID: 7, Command: "/Users/me/Android Sdk/emulator/emulator @shisho-worktree-0123456789ab -no-window"},
+		{PID: 8, Command: "emulator -no-window -avd shisho-worktree-0123456789ab"},
+		// A shell that only mentions it is never ended in its place.
+		{PID: 9, Command: "/bin/sh -c /sdk/emulator/emulator -avd shisho-worktree-0123456789ab"},
+		{PID: 10, Command: "bash -c emulator -avd shisho-worktree-0123456789ab"},
 	}
 	var pids []int
 	for _, p := range avdProcesses(running, "shisho-worktree-0123456789ab") {
 		pids = append(pids, p.PID)
 	}
-	assert.Equal(t, []int{1, 2}, pids)
+	assert.Equal(t, []int{1, 2, 7, 8}, pids)
 }
 
 func TestEmulatorSerials(t *testing.T) {
@@ -120,9 +128,10 @@ func TestPruneWorktreeEmulators(t *testing.T) {
 	var stopped []string
 	control := avdControl{
 		running: func(name string) bool { return running[name] },
-		stop: func(name string) {
+		stop: func(name string) error {
 			stopped = append(stopped, name)
 			running[name] = false
+			return nil
 		},
 	}
 	idle := time.Now().Add(-idleEmulatorShutdown - time.Minute)
@@ -134,7 +143,7 @@ func TestPruneWorktreeEmulators(t *testing.T) {
 		paths := worktreeEmulatorPaths(dir, root)
 		require.NoError(t, os.MkdirAll(filepath.Join(avds, paths.name+".avd"), 0o755))
 		require.NoError(t, os.WriteFile(filepath.Join(avds, paths.name+".ini"), nil, 0o600))
-		require.NoError(t, writeEmulatorState(paths.state, worktreeEmulatorState{Base: "shisho-harness-1a2b3c4d", Root: root}))
+		require.NoError(t, writeStateFile(paths.state, worktreeEmulatorState{Base: "shisho-harness-1a2b3c4d", Root: root}))
 		require.NoError(t, os.WriteFile(paths.log, nil, 0o600))
 		require.NoError(t, os.Chtimes(paths.state, lastUsed, lastUsed))
 		running[paths.name] = isRunning
@@ -153,6 +162,17 @@ func TestPruneWorktreeEmulators(t *testing.T) {
 	// What a stopping emulator writes after its AVD was deleted.
 	folderOnly := worktreeEmulatorPaths(dir, filepath.Join(worktrees, "folder-only"))
 	require.NoError(t, os.MkdirAll(filepath.Join(avds, folderOnly.name+".avd", "snapshots"), 0o755))
+	// A copy a killed start left half made.
+	staged := worktreeEmulatorPaths(dir, filepath.Join(worktrees, "staged"))
+	require.NoError(t, os.MkdirAll(filepath.Join(avds, staged.name+".avd.new"), 0o755))
+	// A state file that doesn't say whose it is might be anyone's.
+	rootless := worktreeEmulatorPaths(dir, filepath.Join(worktrees, "rootless"))
+	require.NoError(t, os.MkdirAll(filepath.Join(avds, rootless.name+".avd"), 0o755))
+	require.NoError(t, os.WriteFile(rootless.state, []byte("{}"), 0o600))
+	running[rootless.name] = true
+	// Not one of the harness's own.
+	other := filepath.Join(avds, worktreeEmulatorPrefix+"mine.avd")
+	require.NoError(t, os.MkdirAll(other, 0o755))
 
 	held, err := lockFile(goneHeld.lock)
 	require.NoError(t, err)
@@ -161,16 +181,207 @@ func TestPruneWorktreeEmulators(t *testing.T) {
 	pruneWorktreeEmulators(dir, avds, filepath.Join(worktrees, "own"), control)
 
 	assert.ElementsMatch(t, []string{gone.name, idleRunning.name, orphan.name}, stopped)
-	for _, removed := range []worktreeEmulatorFiles{gone, orphan, folderOnly} {
+	for _, removed := range []worktreeEmulatorFiles{gone, orphan, folderOnly, staged} {
 		assert.NoDirExists(t, filepath.Join(avds, removed.name+".avd"))
+		assert.NoDirExists(t, filepath.Join(avds, removed.name+".avd.new"))
 		assert.NoFileExists(t, filepath.Join(avds, removed.name+".ini"))
 		assert.NoFileExists(t, removed.state)
 		assert.NoFileExists(t, removed.log)
 	}
-	for _, kept := range []worktreeEmulatorFiles{goneHeld, idleRunning, idleStopped, recent, own} {
+	for _, kept := range []worktreeEmulatorFiles{goneHeld, idleRunning, idleStopped, recent, own, rootless} {
 		assert.DirExists(t, filepath.Join(avds, kept.name+".avd"))
 		assert.FileExists(t, kept.state)
 	}
+	assert.DirExists(t, other)
 	assert.True(t, running[recent.name])
 	assert.True(t, running[own.name])
+	assert.True(t, running[rootless.name])
+
+	// A harness run in the worktree, which doesn't use its emulator, shuts
+	// its own idle one down too.
+	pruneWorktreeEmulators(dir, avds, "", control)
+	assert.Contains(t, stopped, own.name)
+	assert.DirExists(t, filepath.Join(avds, own.name+".avd"))
+}
+
+// A copy that fails leaves the emulator there was, so a full disk doesn't
+// cost the QA it holds.
+func TestCloneAVDKeepsTheOldOneWhenTheCopyFails(t *testing.T) {
+	t.Parallel()
+	avds := t.TempDir()
+	name := "shisho-worktree-0123456789ab"
+	disk := filepath.Join(avds, name+".avd", "userdata-qemu.img.qcow2")
+	require.NoError(t, os.MkdirAll(filepath.Dir(disk), 0o755))
+	require.NoError(t, os.WriteFile(disk, []byte("signed in"), 0o600))
+
+	require.Error(t, cloneAVD(avds, "shisho-harness-missing", name))
+	assert.FileExists(t, disk)
+	assert.NoDirExists(t, filepath.Join(avds, name+".avd.new"))
+}
+
+func TestNeedsClone(t *testing.T) {
+	t.Parallel()
+	base := "shisho-harness-new"
+	current := worktreeEmulatorState{Base: base, Root: "/code/one"}
+	older := worktreeEmulatorState{Base: "shisho-harness-old", Root: "/code/one"}
+	assert.True(t, needsClone(worktreeEmulatorState{}, base, false, false), "the first time")
+	assert.False(t, needsClone(current, base, false, true), "made from this base")
+	assert.True(t, needsClone(current, base, false, false), "its files are gone")
+	assert.True(t, needsClone(older, base, false, true), "made from a base since replaced")
+	// Never under a running emulator, which QA may be using.
+	assert.False(t, needsClone(older, base, true, true))
+	assert.False(t, needsClone(worktreeEmulatorState{}, base, true, false))
+}
+
+func TestHarnessAVD(t *testing.T) {
+	t.Parallel()
+	assert.True(t, harnessAVD("shisho-harness-1a2b3c4d"))
+	assert.True(t, harnessAVD("shisho-worktree-0123456789ab"))
+	assert.False(t, harnessAVD("Pixel_9"))
+	assert.False(t, harnessAVD("shisho-proto"))
+}
+
+// fakeEmulators stands in for the SDK in readyWorktreeEmulator's tests.
+type fakeEmulators struct {
+	running              bool
+	failStarts, failWait int
+	clones, starts       int
+	stops                int
+}
+
+func (f *fakeEmulators) control() avdControl {
+	return avdControl{
+		running: func(string) bool { return f.running },
+		stop: func(string) error {
+			f.stops++
+			f.running = false
+			return nil
+		},
+		clone: func(context.Context, string, string) error {
+			f.clones++
+			return nil
+		},
+		start: func(context.Context, string, string) (string, error) {
+			f.starts++
+			if f.starts <= f.failStarts {
+				return "", errors.New("the emulator stopped")
+			}
+			f.running = true
+			return "emulator-5554", nil
+		},
+		wait: func(context.Context, string) (string, error) {
+			if f.failWait > 0 {
+				f.failWait--
+				return "", errors.New("wait for the emulator to boot")
+			}
+			return "emulator-5554", nil
+		},
+	}
+}
+
+func TestReadyWorktreeEmulator(t *testing.T) {
+	t.Parallel()
+	ready := func(t *testing.T, f *fakeEmulators, state *worktreeEmulatorState, made bool) (worktreeEmulatorFiles, string, error) {
+		t.Helper()
+		dir, avds := t.TempDir(), t.TempDir()
+		paths := worktreeEmulatorPaths(dir, "/code/one")
+		if made {
+			require.NoError(t, os.MkdirAll(filepath.Join(avds, paths.name+".avd"), 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(avds, paths.name+".avd", "config.ini"), nil, 0o600))
+			require.NoError(t, os.WriteFile(filepath.Join(avds, paths.name+".ini"), nil, 0o600))
+		}
+		if state != nil {
+			require.NoError(t, writeStateFile(paths.state, *state))
+		}
+		serial, err := readyWorktreeEmulator(context.Background(), avds, paths, "/code/one", "shisho-harness-new", f.control())
+		return paths, serial, err
+	}
+
+	t.Run("the first time it copies the base and starts it", func(t *testing.T) {
+		t.Parallel()
+		f := &fakeEmulators{}
+		paths, serial, err := ready(t, f, nil, false)
+		require.NoError(t, err)
+		assert.Equal(t, "emulator-5554", serial)
+		assert.Equal(t, 1, f.clones)
+		assert.Equal(t, 1, f.starts)
+		assert.Equal(t, worktreeEmulatorState{Base: "shisho-harness-new", Root: "/code/one"}, readStateFile[worktreeEmulatorState](paths.state))
+	})
+
+	t.Run("a running one is kept, even from a replaced base", func(t *testing.T) {
+		t.Parallel()
+		f := &fakeEmulators{running: true}
+		paths, serial, err := ready(t, f, &worktreeEmulatorState{Base: "shisho-harness-old", Root: "/code/one"}, true)
+		require.NoError(t, err)
+		assert.Equal(t, "emulator-5554", serial)
+		assert.Zero(t, f.clones)
+		assert.Zero(t, f.starts)
+		assert.Equal(t, "shisho-harness-old", readStateFile[worktreeEmulatorState](paths.state).Base)
+	})
+
+	t.Run("one that fails to start is replaced once", func(t *testing.T) {
+		t.Parallel()
+		f := &fakeEmulators{failStarts: 1}
+		_, serial, err := ready(t, f, &worktreeEmulatorState{Base: "shisho-harness-new", Root: "/code/one"}, true)
+		require.NoError(t, err)
+		assert.Equal(t, "emulator-5554", serial)
+		assert.Equal(t, 1, f.clones)
+		assert.Equal(t, 2, f.starts)
+	})
+
+	t.Run("a running one that never boots is stopped and replaced", func(t *testing.T) {
+		t.Parallel()
+		f := &fakeEmulators{running: true, failWait: 1}
+		_, serial, err := ready(t, f, &worktreeEmulatorState{Base: "shisho-harness-new", Root: "/code/one"}, true)
+		require.NoError(t, err)
+		assert.Equal(t, "emulator-5554", serial)
+		assert.Equal(t, 1, f.stops)
+		assert.Equal(t, 1, f.clones)
+		assert.Equal(t, 1, f.starts)
+	})
+
+	t.Run("it gives up after the replacement fails too", func(t *testing.T) {
+		t.Parallel()
+		f := &fakeEmulators{failStarts: 2}
+		_, _, err := ready(t, f, nil, false)
+		require.ErrorContains(t, err, "the emulator stopped")
+		assert.Equal(t, 2, f.starts)
+	})
+}
+
+func TestDiscardWorktreeEmulator(t *testing.T) {
+	t.Parallel()
+	dir, avds := t.TempDir(), t.TempDir()
+	running := true
+	stops := 0
+	control := avdControl{
+		running: func(string) bool { return running },
+		stop: func(string) error {
+			stops++
+			running = false
+			return nil
+		},
+	}
+	require.NoError(t, discardWorktreeEmulatorIn(dir, avds, "/code/never-ran", control), "nothing to discard")
+	assert.Zero(t, stops)
+
+	paths := worktreeEmulatorPaths(dir, "/code/one")
+	require.NoError(t, os.MkdirAll(filepath.Join(avds, paths.name+".avd"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(avds, paths.name+".avd", "config.ini"), nil, 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(avds, paths.name+".ini"), nil, 0o600))
+	require.NoError(t, writeStateFile(paths.state, worktreeEmulatorState{Base: "shisho-harness-new", Root: "/code/one"}))
+	require.NoError(t, os.WriteFile(paths.log, nil, 0o600))
+
+	held, err := lockFile(paths.lock)
+	require.NoError(t, err)
+	require.ErrorIs(t, discardWorktreeEmulatorIn(dir, avds, "/code/one", control), errBusy)
+	assert.Zero(t, stops)
+	unlockFile(held)
+
+	require.NoError(t, discardWorktreeEmulatorIn(dir, avds, "/code/one", control))
+	assert.Equal(t, 1, stops)
+	assert.NoDirExists(t, filepath.Join(avds, paths.name+".avd"))
+	assert.NoFileExists(t, filepath.Join(avds, paths.name+".ini"))
+	assert.NoFileExists(t, paths.state)
+	assert.NoFileExists(t, paths.log)
 }
