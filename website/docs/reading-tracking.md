@@ -170,6 +170,8 @@ Each time you read a book is a **Read-through**: when it started, when it ended,
 
 **Change book** links a Read-through to a book in any library you can access, moves it to another book, or unlinks it. Linking a Read-through you've ended leaves the book's place on To Read and where its files open as they are. If the book already has the same Read-through, the two become one.
 
+When a book turns up that an unlinked Read-through might be of, one with the same ISBN, ASIN, or Goodreads ID, or failing that the same title and an author in common, Reading History suggests it under that Read-through. Shisho never links one on its own. **Not this book** stops suggesting that book for good, for every Read-through of the same book.
+
 A Read-through with recorded time shows how many sessions it has. Select it to list each one, with where you read it. A book's page lists them the same way under **Reading history**. Deleting a session can't be undone: its time stops counting toward your [Reading Stats](./reading-stats.md).
 
 A book in a library you no longer have access to shows its title with no link or cover, marked **No access to this library**. Its Read-throughs still count, and you can still edit or delete them.
@@ -186,4 +188,4 @@ When [merging books](./managing-books-and-files.md#merging-books) removes a book
 
 Moving only some of a book's files moves no reading data. A user who loses access to a library keeps their reading data, and sees it again if their access returns.
 
-Deleting a book, or the library it's in, keeps every user's Read-throughs of it, with the book's title and authors as they were. They stay on [Reading History](#reading-history-page) marked **Unlinked** and keep counting until the user deletes them. Ratings and places on To Read are deleted with the book. Adding the same book again starts it with no history; to give it back its Read-throughs, use **Change book** on each one.
+Deleting a book, or the library it's in, keeps every user's Read-throughs of it, with the book's title and authors as they were. They stay on [Reading History](#reading-history-page) marked **Unlinked** and keep counting until the user deletes them. Ratings and places on To Read are deleted with the book. Adding the same book again starts it with no history; Reading History suggests it for those Read-throughs, and linking each one gives them back.

@@ -22,9 +22,39 @@ type HistoryOptions struct {
 	// before, through the current year in the user's time zone. One underway
 	// with no begin day began the local day it was recorded; any other with
 	// no days is in no year.
-	Year   *int
-	Limit  int
-	Offset int
+	Year *int
+	// Suggested keeps only Unlinked Read-throughs with a Book suggested.
+	// HistoryPage applies it.
+	Suggested bool
+	// OnlyIDs, when not nil, keeps only the Read-throughs with these ids:
+	// none at all when it's empty.
+	OnlyIDs []int
+	Limit   int
+	Offset  int
+}
+
+// HistoryPage returns a page of user's Reading History, described as the
+// page shows it, and how many Read-throughs match opts.
+func (svc *Service) HistoryPage(ctx context.Context, user *models.User, opts HistoryOptions) ([]*ReadingHistoryEntry, int, error) {
+	set, err := svc.suggest(ctx, user)
+	if err != nil {
+		return nil, 0, err
+	}
+	if opts.Suggested {
+		// A Read-through linked since the suggestions were worked out drops
+		// out too.
+		opts.Unlinked = true
+		opts.OnlyIDs = make([]int, 0, len(set.byReadThrough))
+		for id := range set.byReadThrough {
+			opts.OnlyIDs = append(opts.OnlyIDs, id)
+		}
+	}
+	readThroughs, total, err := svc.ListHistory(ctx, user.ID, opts)
+	if err != nil {
+		return nil, 0, err
+	}
+	entries, err := svc.buildHistoryEntries(ctx, user, readThroughs, set)
+	return entries, total, err
 }
 
 // ListHistory returns a page of userID's Read-throughs and how many match, newest first: the ones underway, then by end day, then by
@@ -39,6 +69,12 @@ func (svc *Service) ListHistory(ctx context.Context, userID int, opts HistoryOpt
 	}
 	if opts.Unlinked {
 		q = q.Where("rt.book_id IS NULL")
+	}
+	if opts.OnlyIDs != nil {
+		if len(opts.OnlyIDs) == 0 {
+			return readThroughs, 0, nil
+		}
+		q = q.Where("rt.id IN (?)", bun.List(opts.OnlyIDs))
 	}
 	if opts.Year != nil {
 		loc, err := userLocation(ctx, svc.db, userID)
@@ -131,6 +167,19 @@ func (svc *Service) HistoryYears(ctx context.Context, userID int) ([]int, error)
 // History shows it. A Book in a library user can't reach shows only its
 // title and authors.
 func (svc *Service) BuildHistoryEntries(ctx context.Context, user *models.User, readThroughs []*models.ReadThrough) ([]*ReadingHistoryEntry, error) {
+	set := suggestionSet{}
+	if slices.ContainsFunc(readThroughs, func(rt *models.ReadThrough) bool { return rt.BookID == nil }) {
+		var err error
+		if set, err = svc.suggest(ctx, user); err != nil {
+			return nil, err
+		}
+	}
+	return svc.buildHistoryEntries(ctx, user, readThroughs, set)
+}
+
+// buildHistoryEntries is BuildHistoryEntries with what's suggested already
+// worked out.
+func (svc *Service) buildHistoryEntries(ctx context.Context, user *models.User, readThroughs []*models.ReadThrough, set suggestionSet) ([]*ReadingHistoryEntry, error) {
 	entries := make([]*ReadingHistoryEntry, 0, len(readThroughs))
 	var bookIDs []int
 	for _, rt := range readThroughs {
@@ -168,11 +217,16 @@ func (svc *Service) BuildHistoryEntries(ctx context.Context, user *models.User, 
 	if err != nil {
 		return nil, err
 	}
+	suggestions, err := svc.describeSuggestions(ctx, user, readThroughs, set)
+	if err != nil {
+		return nil, err
+	}
 
 	for _, rt := range readThroughs {
 		entry := &ReadingHistoryEntry{
 			ReadThroughEntry: ReadThroughEntry{ReadThrough: rt, Authors: []string{}},
 			SessionCount:     sessionCounts[rt.ID],
+			Suggestions:      suggestions[rt.ID],
 		}
 		book := (*models.Book)(nil)
 		if rt.BookID != nil {

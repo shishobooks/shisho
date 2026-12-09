@@ -100,7 +100,7 @@ func setBookCopy(q *bun.UpdateQuery, c bookCopy) (*bun.UpdateQuery, error) {
 }
 
 // bookCopies is the copy an Unlinked Read-through keeps of each of bookIDs
-// that exists, by id: its title, its author names in order, and the
+// that exists, by id: its title and subtitle, its author names in order, and the
 // distinct identifiers of its Files, in the order they were added.
 func bookCopies(ctx context.Context, db bun.IDB, bookIDs []int) (map[int]bookCopy, error) {
 	copies := make(map[int]bookCopy, len(bookIDs))
@@ -108,12 +108,13 @@ func bookCopies(ctx context.Context, db bun.IDB, bookIDs []int) (map[int]bookCop
 		return copies, nil
 	}
 	var books []struct {
-		ID    int    `bun:"id"`
-		Title string `bun:"title"`
+		ID       int     `bun:"id"`
+		Title    string  `bun:"title"`
+		Subtitle *string `bun:"subtitle"`
 	}
 	err := db.NewSelect().
 		TableExpr("books AS b").
-		Column("b.id", "b.title").
+		Column("b.id", "b.title", "b.subtitle").
 		Where("b.id IN (?)", bun.List(bookIDs)).
 		Scan(ctx, &books)
 	if err != nil {
@@ -152,7 +153,9 @@ func bookCopies(ctx context.Context, db bun.IDB, bookIDs []int) (map[int]bookCop
 		byBook[row.BookID] = append(byBook[row.BookID], id)
 	}
 	for _, b := range books {
-		copies[b.ID] = bookCopy{Title: b.Title, Authors: authors[b.ID], Identifiers: byBook[b.ID]}
+		// The subtitle is kept after a colon, as other services write it,
+		// since it often says which volume of a series the Book was.
+		copies[b.ID] = bookCopy{Title: fullTitle(b.Title, b.Subtitle), Authors: authors[b.ID], Identifiers: byBook[b.ID]}
 	}
 	return copies, nil
 }

@@ -319,6 +319,7 @@ var tablesNotInFeed = map[string]string{
 	"user_delivery_rules":           "Delivery Rules, which the Shisho app doesn't follow",
 	"user_settings":                 "web display settings",
 	"reading_sessions":              reasonUserNext,
+	"rejected_suggestions":          "suggestions for Unlinked Read-throughs, which only the web shows",
 	"books_fts":                     reasonFTS,
 	"genres_fts":                    reasonFTS,
 	"persons_fts":                   reasonFTS,

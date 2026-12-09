@@ -6,7 +6,7 @@ import {
   MemoryRouter,
   RouterProvider,
 } from "react-router-dom";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { GettingStartedPanelProvider } from "@/contexts/GettingStarted";
 import { auth, setAuth } from "@/testing/auth";
@@ -38,6 +38,10 @@ const administration = () =>
 
 describe("UserMenu", () => {
   beforeEach(() => setAuth());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
 
   it("links to Administration when an administration page is permitted", async () => {
     setAuth({ permissions: ["books:read", "libraries:read"] });
@@ -64,6 +68,41 @@ describe("UserMenu", () => {
       screen.getByRole("menuitem", { name: "Preferences" }),
     ).toBeInTheDocument();
     expect(administration()).toBeNull();
+  });
+
+  it("counts Unlinked Read-throughs with a suggested book on Reading History", async () => {
+    vi.stubGlobal("__APP_VERSION__", "test");
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) =>
+      String(input).startsWith("/api/reading/history/suggestions/count")
+        ? Response.json({ count: 2 })
+        : Response.json({}),
+    );
+    setAuth({ permissions: ["books:read"] });
+    await openMenu();
+
+    const item = await screen.findByRole("menuitem", {
+      name: "Reading History, 2 with a suggested book",
+    });
+    expect(item).toHaveAttribute("href", "/reading-history");
+    expect(item).toHaveTextContent("2");
+    // Nothing shows on the menu button itself.
+    expect(
+      screen.getByRole("button", { name: "Account menu", hidden: true }),
+    ).not.toHaveTextContent("2");
+  });
+
+  it("shows no count when nothing is suggested", async () => {
+    vi.stubGlobal("__APP_VERSION__", "test");
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      Response.json({ count: 0 }),
+    );
+    setAuth({ permissions: ["books:read"] });
+    await openMenu();
+
+    await waitFor(() => expect(globalThis.fetch).toHaveBeenCalled());
+    expect(
+      screen.getByRole("menuitem", { name: "Reading History" }),
+    ).toHaveTextContent(/^Reading History$/);
   });
 
   // Signing out re-renders the signed-in page as signed out, and its route
