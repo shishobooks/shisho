@@ -18,6 +18,8 @@ const rt = (overrides: Partial<ReadThrough>): ReadThrough => ({
   book_id: 1,
   book_title: null,
   book_authors: null,
+  book_identifiers: null,
+  rating_units: null,
   begin_day: undefined,
   end_day: undefined,
   outcome: "finished",
@@ -141,9 +143,9 @@ describe("formatProgress", () => {
 
 describe("readThroughDeleteDescription", () => {
   it("says the reading time recorded during it goes too", () => {
-    for (const removed of [false, true]) {
+    for (const unlinked of [false, true]) {
       for (const underway of [false, true]) {
-        expect(readThroughDeleteDescription({ underway, removed })).toMatch(
+        expect(readThroughDeleteDescription({ underway, unlinked })).toMatch(
           /reading time recorded during it is deleted too/,
         );
       }
@@ -152,16 +154,16 @@ describe("readThroughDeleteDescription", () => {
 
   it("warns that deleting the read underway sends its book back to the start", () => {
     expect(
-      readThroughDeleteDescription({ underway: true, removed: false }),
+      readThroughDeleteDescription({ underway: true, unlinked: false }),
     ).toMatch(/Every file opens at the start again/);
     expect(
-      readThroughDeleteDescription({ underway: true, removed: true }),
+      readThroughDeleteDescription({ underway: true, unlinked: true }),
     ).not.toMatch(/Every file opens/);
   });
 
-  it("speaks of the reading history, not the book, once the book is gone", () => {
+  it("speaks of the reading history, not the book, once it's unlinked", () => {
     expect(
-      readThroughDeleteDescription({ underway: false, removed: true }),
+      readThroughDeleteDescription({ underway: false, unlinked: true }),
     ).toMatch(/^It won't count in your reading history anymore/);
   });
 });

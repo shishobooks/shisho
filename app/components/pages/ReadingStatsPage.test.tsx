@@ -52,6 +52,8 @@ const readThrough = (
   book_id: id,
   book_title: null,
   book_authors: null,
+  book_identifiers: null,
+  rating_units: null,
   begin_day: "2026-03-01",
   end_day: "2026-03-09",
   outcome: "finished",
@@ -67,7 +69,7 @@ const finishedRow = (
   read_through: readThrough(id),
   title,
   authors: [],
-  removed: false,
+  unlinked: false,
   book: { id, library_id: 7, cover_cache_key: "" },
   days_taken: 9,
   seconds: 5400,
@@ -84,6 +86,7 @@ const emptyStats = (year: number | null): ReadingStatsResponse => ({
     finished: 0,
     rereads: 0,
     finished_books: 0,
+    unlinked_finished: 0,
     did_not_finish: 0,
     reading_seconds: 0,
     listening_seconds: 0,
@@ -112,6 +115,7 @@ const busyStats = (year: number | null): ReadingStatsResponse => ({
     finished: 3,
     rereads: 1,
     finished_books: 2,
+    unlinked_finished: 0,
     did_not_finish: 1,
     reading_seconds: 7200,
     listening_seconds: 1800,
@@ -163,7 +167,7 @@ const finishedRows = [
   finishedRow(1, "Dune", { rating: 4.5 }),
   finishedRow(2, "Gone", {
     read_through: readThrough(2, { book_id: null, book_title: "Gone" }),
-    removed: true,
+    unlinked: true,
     book: null,
     seconds: null,
   }),
@@ -364,6 +368,16 @@ describe("ReadingStatsPage", () => {
     expect(screen.getByText("Bedside Kobo")).toBeInTheDocument();
     expect(screen.getByText("KOReader")).toBeInTheDocument();
     expect(screen.getByText(/time from them is estimated/)).toBeInTheDocument();
+    // It opens Reading History on the year in view.
+    expect(
+      screen.getByRole("link", { name: "Manage reading history" }),
+    ).toHaveAttribute("href", "/reading-history?year=2026");
+  });
+
+  it("opens all of Reading History from all time", async () => {
+    renderPage({ initialEntry: "/reading-stats?year=all" });
+    await screen.findByText("Did Not Finish");
+
     expect(
       screen.getByRole("link", { name: "Manage reading history" }),
     ).toHaveAttribute("href", "/reading-history");
@@ -460,9 +474,7 @@ describe("ReadingStatsPage", () => {
 
     expect(within(rows[1]).queryByRole("link")).not.toBeInTheDocument();
     expect(within(rows[1]).getByText("Gone")).toBeInTheDocument();
-    expect(
-      within(rows[1]).getByText("Removed from library"),
-    ).toBeInTheDocument();
+    expect(within(rows[1]).getByText("Unlinked")).toBeInTheDocument();
 
     expect(within(rows[2]).queryByRole("link")).not.toBeInTheDocument();
     expect(
@@ -535,6 +547,33 @@ describe("ReadingStatsPage", () => {
     renderPage({ initialEntry: `/reading-stats?year=${value}` });
     await screen.findByText("Did Not Finish");
     expect(screen.getByTestId("location")).toHaveTextContent(`?year=${value}`);
+  });
+
+  it("says how many unlinked finished Read-throughs the breakdowns leave out", async () => {
+    renderPage({
+      stats: (year) => ({
+        ...busyStats(year),
+        totals: { ...busyStats(year).totals, unlinked_finished: 2 },
+      }),
+    });
+
+    const link = await screen.findByRole("link", {
+      name: "2 unlinked finished Read-throughs",
+    });
+    expect(link).toHaveAttribute(
+      "href",
+      "/reading-history?unlinked=true&outcome=finished&year=2026",
+    );
+    expect(link.closest("p")).toHaveTextContent(
+      "These breakdowns leave out 2 unlinked finished Read-throughs.",
+    );
+  });
+
+  it("leaves out the unlinked note when every finished book is linked", async () => {
+    renderPage();
+
+    await screen.findByText("Did Not Finish");
+    expect(screen.queryByText(/breakdowns leave out/)).toBeNull();
   });
 
   it("notes that device time is estimated only when there is some", async () => {
@@ -811,14 +850,14 @@ describe("ReadingStatsPage", () => {
     const dune = {
       key: "book-1",
       title: "Dune",
-      removed: false,
+      unlinked: false,
       book: { id: 1, library_id: 7, cover_cache_key: "" },
     };
-    const emma = { key: "book-2", title: "Emma", removed: false, book: null };
+    const emma = { key: "book-2", title: "Emma", unlinked: false, book: null };
     const gone = {
       key: "read-through-9",
       title: "Gone",
-      removed: true,
+      unlinked: true,
       book: null,
     };
     const entry = (key: string, seconds: number, finished = false) => ({

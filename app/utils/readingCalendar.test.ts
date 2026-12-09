@@ -283,7 +283,7 @@ describe("dayLanes", () => {
     seconds: number,
   ): ReadingStatsDaySession => ({
     id,
-    book: { key, title: key, removed: false, book: null },
+    book: { key, title: key, unlinked: false, book: null },
     started_at,
     ended_at,
     seconds,

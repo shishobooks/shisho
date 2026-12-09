@@ -125,13 +125,13 @@ export const readThroughDatesLabel = (
 // start and, when starting it took the Book off To Read, puts it back.
 export const readThroughDeleteDescription = ({
   underway,
-  removed,
+  unlinked,
 }: {
   underway: boolean;
-  removed: boolean;
+  unlinked: boolean;
 }): string => {
   const time = "The reading time recorded during it is deleted too.";
-  if (removed) {
+  if (unlinked) {
     return `It won't count in your reading history anymore. ${time}`;
   }
   const base = `It won't count toward this book's history or its Reading Status. ${time}`;

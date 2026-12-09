@@ -7,7 +7,7 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { toast, Toaster } from "sonner";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -35,6 +35,8 @@ const readThrough = (
   book_id: id,
   book_title: null,
   book_authors: null,
+  book_identifiers: null,
+  rating_units: null,
   begin_day: "2026-03-01",
   end_day: "2026-03-09",
   outcome: "finished",
@@ -46,13 +48,13 @@ const attached: ReadingHistoryEntry = {
   read_through: readThrough(1),
   title: "Dune",
   authors: ["Frank Herbert"],
-  removed: false,
+  unlinked: false,
   book: { id: 1, library_id: 7, cover_cache_key: "1-1" },
   can_reread: true,
   session_count: 2,
 };
 
-const detachedUnderway: ReadingHistoryEntry = {
+const unlinkedUnderway: ReadingHistoryEntry = {
   read_through: readThrough(2, {
     book_id: null,
     book_title: "Gone",
@@ -62,7 +64,7 @@ const detachedUnderway: ReadingHistoryEntry = {
   }),
   title: "Gone",
   authors: ["Ann Author"],
-  removed: true,
+  unlinked: true,
   book: null,
   can_reread: false,
   session_count: 0,
@@ -72,14 +74,18 @@ const unreachable: ReadingHistoryEntry = {
   read_through: readThrough(3, { outcome: "abandoned" }),
   title: "Elsewhere",
   authors: [],
-  removed: false,
+  unlinked: false,
   book: null,
   can_reread: false,
   session_count: 0,
 };
 
+const LocationDisplay = () => (
+  <output data-testid="location">{useLocation().search}</output>
+);
+
 const renderPage = ({
-  entries = [attached, detachedUnderway, unreachable],
+  entries = [attached, unlinkedUnderway, unreachable],
   initialEntry = "/reading-history",
 }: {
   entries?: ReadingHistoryEntry[];
@@ -110,7 +116,11 @@ const renderPage = ({
         });
       if (path === "/api/user/libraries") return Response.json([]);
       if (path === "/api/reading/history")
-        return Response.json({ items: entries, total: entries.length });
+        return Response.json({
+          items: entries,
+          total: entries.length,
+          years: [2026, 2024],
+        });
       if (path === "/api/reading/read-throughs/1/sessions")
         return Response.json({
           time_zone: "America/Chicago",
@@ -166,6 +176,7 @@ const renderPage = ({
             <Routes>
               <Route element={<ReadingHistoryPage />} path="/reading-history" />
             </Routes>
+            <LocationDisplay />
             <Toaster />
           </MemoryRouter>
         </MobileNavProvider>
@@ -196,10 +207,8 @@ describe("ReadingHistoryPage", () => {
     expect(dune).toHaveAttribute("href", "/libraries/7/books/1");
     expect(screen.queryByRole("link", { name: "Gone" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Elsewhere" })).toBeNull();
-    expect(within(row("Gone")).getByText("Removed from library")).toBeVisible();
-    expect(
-      within(row("Elsewhere")).queryByText("Removed from library"),
-    ).toBeNull();
+    expect(within(row("Gone")).getByText("Unlinked")).toBeVisible();
+    expect(within(row("Elsewhere")).queryByText("Unlinked")).toBeNull();
     // A Book out of reach says why it has no link.
     expect(
       within(row("Elsewhere")).getByText("No access to this library"),
@@ -213,7 +222,7 @@ describe("ReadingHistoryPage", () => {
     expect(within(row("Dune")).getByText("Frank Herbert")).toBeVisible();
   });
 
-  it("filters by outcome and by removed Books", async () => {
+  it("filters by outcome and to Unlinked Read-throughs", async () => {
     const { user } = renderPage();
     await screen.findByText("Gone");
 
@@ -229,18 +238,69 @@ describe("ReadingHistoryPage", () => {
       screen.getByRole("button", { name: "Did Not Finish" }),
     ).toHaveAttribute("aria-pressed", "true");
 
-    await user.click(
-      screen.getByRole("button", { name: "Removed from library" }),
-    );
+    // Unlinked narrows the outcome chosen, so it's a switch, not another
+    // outcome button.
+    expect(screen.queryByRole("button", { name: /Unlinked/ })).toBeNull();
+    await user.click(screen.getByRole("switch", { name: "Unlinked only" }));
     await waitFor(() =>
       expect(historyRequests()).toContainEqual({
         limit: "50",
         offset: "0",
         outcome: "abandoned",
-        removed: "true",
+        unlinked: "true",
+      }),
+    );
+    expect(screen.getByRole("switch", { name: "Unlinked only" })).toBeChecked();
+  });
+
+  it("filters by the years it has, and opens a year from the URL", async () => {
+    const { user } = renderPage({ initialEntry: "/reading-history?year=2019" });
+    await screen.findByText("Gone");
+    expect(historyRequests()[0]).toMatchObject({ year: "2019" });
+
+    await user.click(screen.getByRole("combobox", { name: "Year" }));
+    const options = screen
+      .getAllByRole("option")
+      .map((option) => option.textContent);
+    expect(options).toEqual(["2026", "2024", "2019", "All time"]);
+
+    await user.click(screen.getByRole("option", { name: "2024" }));
+    await waitFor(() =>
+      expect(historyRequests()).toContainEqual({
+        limit: "50",
+        offset: "0",
+        year: "2024",
+      }),
+    );
+
+    await user.click(screen.getByRole("combobox", { name: "Year" }));
+    await user.click(screen.getByRole("option", { name: "All time" }));
+    await waitFor(() =>
+      expect(historyRequests()[historyRequests().length - 1]).toEqual({
+        limit: "50",
+        offset: "0",
       }),
     );
   });
+
+  it.each(["abc", "10000", "999", "0000", "0x7e8"])(
+    "drops year=%s from the URL and shows all time",
+    async (value) => {
+      renderPage({
+        initialEntry: `/reading-history?year=${value}&outcome=finished`,
+      });
+      await screen.findByText("Gone");
+      await waitFor(() =>
+        expect(screen.getByTestId("location")).toHaveTextContent(
+          /^\?outcome=finished$/,
+        ),
+      );
+      expect(historyRequests().every((query) => !("year" in query))).toBe(true);
+      expect(screen.getByRole("combobox", { name: "Year" })).toHaveTextContent(
+        "All time",
+      );
+    },
+  );
 
   it("offers a reread only where the Book can be read again", async () => {
     const { user } = renderPage();
@@ -261,7 +321,7 @@ describe("ReadingHistoryPage", () => {
     ).toBeNull();
   });
 
-  it("ends an underway Read-through whose Book was removed", async () => {
+  it("ends an Unlinked Read-through underway", async () => {
     const { fetchMock, user } = renderPage();
     await screen.findByText("Gone");
 
@@ -277,6 +337,26 @@ describe("ReadingHistoryPage", () => {
       expect(post?.[0]).toBe("/api/reading/read-throughs/2/abandon");
       expect(JSON.parse(String(post?.[1]?.body))).toHaveProperty("today");
     });
+  });
+
+  it("offers Change book on every row, linked or not", async () => {
+    const { user } = renderPage();
+    await screen.findByText("Gone");
+
+    for (const title of ["Dune", "Gone", "Elsewhere"]) {
+      await user.click(
+        screen.getByRole("button", { name: `Actions for ${title}` }),
+      );
+      await user.click(
+        await screen.findByRole("menuitem", { name: "Change book" }),
+      );
+      const dialog = await screen.findByRole("dialog", {
+        name: "Change book",
+      });
+      expect(dialog).toHaveTextContent(`Read-through of ${title}`);
+      await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    }
   });
 
   it("edits dates with the Book page's dialog", async () => {
@@ -356,7 +436,7 @@ describe("ReadingHistoryPage", () => {
   });
 
   it("says when nothing matches the filters", async () => {
-    renderPage({ entries: [], initialEntry: "/reading-history?removed=true" });
+    renderPage({ entries: [], initialEntry: "/reading-history?unlinked=true" });
 
     expect(await screen.findByText("No matching Read-throughs")).toBeVisible();
   });

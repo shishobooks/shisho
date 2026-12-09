@@ -34,8 +34,8 @@ type BookReadingResponse struct {
 
 // ReadThroughChangeResponse answers a change to one of the user's
 // Read-throughs: the Read-through as the change left it (as it was, for a
-// delete), and its Book's reading record, which is null when the Book was
-// deleted or is in a library the user can no longer reach.
+// delete), and its Book's reading record, which is null when it's unlinked
+// or its Book is in a library the user can no longer reach.
 type ReadThroughChangeResponse struct {
 	ReadThrough *models.ReadThrough  `json:"read_through" tstype:"ReadThrough,required"`
 	Reading     *BookReadingResponse `json:"reading" tstype:"BookReadingResponse | null,required"`
@@ -53,6 +53,71 @@ type DayPayload struct {
 type UpdateReadThroughPayload struct {
 	BeginDay *string `json:"begin_day" validate:"omitempty,date" tstype:"string | null"`
 	EndDay   *string `json:"end_day" validate:"omitempty,date" tstype:"string | null"`
+}
+
+// What to do with a Read-through underway linked to a Book the user marked
+// Reference, which can't have one underway (ADR 0028): end it as finished or
+// Did Not Finish, remove Reference, or keep only its Reading Sessions, as
+// choosing Reference does with one.
+const (
+	//tygo:emit export type ReferenceChoice = typeof ReferenceChoiceFinish | typeof ReferenceChoiceAbandon | typeof ReferenceChoiceRemoveReference | typeof ReferenceChoiceSessionsOnly;
+	ReferenceChoiceFinish          = "finish"
+	ReferenceChoiceAbandon         = "abandon"
+	ReferenceChoiceRemoveReference = "remove_reference"
+	ReferenceChoiceSessionsOnly    = "sessions_only"
+)
+
+// Whose days a Read-through combined with the Book's keeps when their days
+// conflict: the Book's own, or those of the Read-through linked to it.
+const (
+	//tygo:emit export type KeepDays = typeof KeepDaysBook | typeof KeepDaysReadThrough;
+	KeepDaysBook        = "book"
+	KeepDaysReadThrough = "read_through"
+)
+
+// ChangeReadThroughBookPayload links a Read-through to BookID, or unlinks it
+// when BookID is null. Linking combines it with a pass the Book already
+// has, by the pairing rule (ADR 0034): KeepDays is needed when their days
+// conflict, and Reference when it's underway and the Book is Reference.
+// Today is the user's local date, which dates a pass that choice ends.
+type ChangeReadThroughBookPayload struct {
+	BookID    *int    `json:"book_id" validate:"omitempty,min=1" tstype:"number | null,required"`
+	Today     string  `json:"today" validate:"required,date"`
+	KeepDays  *string `json:"keep_days,omitempty" validate:"omitempty,oneof=book read_through" tstype:"KeepDays"`
+	Reference *string `json:"reference,omitempty" validate:"omitempty,oneof=finish abandon remove_reference sessions_only" tstype:"ReferenceChoice"`
+}
+
+// LinkReadThroughPreviewQuery asks what linking a Read-through to BookID
+// would do, with the Reference choice the user made so far, if any.
+type LinkReadThroughPreviewQuery struct {
+	BookID    int     `query:"book_id" json:"book_id" validate:"required,min=1"`
+	Today     string  `query:"today" json:"today" validate:"required,date"`
+	Reference *string `query:"reference" json:"reference,omitempty" validate:"omitempty,oneof=finish abandon remove_reference sessions_only" tstype:"ReferenceChoice"`
+}
+
+// LinkReadThroughPreviewResponse is what linking a Read-through to a Book
+// would do, so the picker can ask for the choices it needs.
+type LinkReadThroughPreviewResponse struct {
+	// NeedsReferenceChoice is true for a Read-through underway and a Book
+	// marked Reference, and CanKeepSessionsOnly when the Read-through has
+	// Reading Sessions to keep. Until a choice is made, the rest is unknown.
+	NeedsReferenceChoice bool `json:"needs_reference_choice"`
+	CanKeepSessionsOnly  bool `json:"can_keep_sessions_only"`
+	// CombinesWith is the Book's Read-through it would combine with, or null
+	// when it would be a pass of its own.
+	CombinesWith *models.ReadThrough `json:"combines_with" tstype:"ReadThrough | null,required"`
+	// DaysConflict is true when the two passes' days conflict, and BookDays
+	// and ReadThroughDays are the days the combined pass gets for keeping the
+	// Book's days or the linked Read-through's.
+	DaysConflict    bool      `json:"days_conflict"`
+	BookDays        *PassDays `json:"book_days" tstype:"PassDays | null,required"`
+	ReadThroughDays *PassDays `json:"read_through_days" tstype:"PassDays | null,required"`
+}
+
+// PassDays are a Read-through's begin and end days, either unknown.
+type PassDays struct {
+	BeginDay *string `json:"begin_day" tstype:"string | null,required"`
+	EndDay   *string `json:"end_day" tstype:"string | null,required"`
 }
 
 // SetRatingPayload sets the Rating in stars, in quarter steps from 0.25 to
@@ -194,18 +259,23 @@ type FileTextLengthsResponse struct {
 
 // ListReadingHistoryQuery pages through the signed-in user's Read-throughs
 // for all time. Outcome keeps only Read-throughs with that outcome, and
-// Removed only those whose Book was deleted.
+// Unlinked only Unlinked Read-throughs.
 type ListReadingHistoryQuery struct {
-	Limit   int     `query:"limit" json:"limit,omitempty" default:"50" validate:"min=1,max=100"`
-	Offset  int     `query:"offset" json:"offset,omitempty" validate:"min=0"`
-	Outcome *string `query:"outcome" json:"outcome,omitempty" validate:"omitempty,oneof=underway finished abandoned" tstype:"ReadThroughOutcome"`
-	Removed bool    `query:"removed" json:"removed,omitempty"`
+	Limit    int     `query:"limit" json:"limit,omitempty" default:"50" validate:"min=1,max=100"`
+	Offset   int     `query:"offset" json:"offset,omitempty" validate:"min=0"`
+	Outcome  *string `query:"outcome" json:"outcome,omitempty" validate:"omitempty,oneof=underway finished abandoned" tstype:"ReadThroughOutcome"`
+	Unlinked bool    `query:"unlinked" json:"unlinked,omitempty"`
+	// Year lists the Read-throughs that ended in it, or began in it when
+	// they have no end, and those underway that began in it or before.
+	Year *int `query:"year" json:"year,omitempty" validate:"omitempty,min=1,max=9999"`
 }
 
-// ListReadingHistoryResponse is a page of Reading History, newest first.
+// ListReadingHistoryResponse is a page of Reading History, newest first,
+// with Years, every year it can be filtered to, newest first.
 type ListReadingHistoryResponse struct {
 	Items []*ReadingHistoryEntry `json:"items" tstype:"ReadingHistoryEntry[]"`
 	Total int                    `json:"total"`
+	Years []int                  `json:"years"`
 }
 
 // ReadingHistoryEntry is one Read-through on Reading History, with what it
@@ -254,13 +324,14 @@ type ReadThroughSession struct {
 // show it, wherever Read-throughs are listed.
 type ReadThroughEntry struct {
 	ReadThrough *models.ReadThrough `json:"read_through" tstype:"ReadThrough,required"`
-	// Title and Authors are the Book's, or the copy kept when it was deleted.
+	// Title and Authors are the Book's, or for an Unlinked Read-through the
+	// copy it keeps.
 	Title   string   `json:"title"`
 	Authors []string `json:"authors"`
-	// Removed is true when the Book was deleted.
-	Removed bool `json:"removed"`
-	// Book is the Book when the user can still reach it: null when it was
-	// deleted or sits in a library they no longer have access to.
+	// Unlinked is true for an Unlinked Read-through, which has no Book.
+	Unlinked bool `json:"unlinked"`
+	// Book is the Book when the user can still reach it: null when it's
+	// unlinked or sits in a library they no longer have access to.
 	Book *ReadingHistoryBook `json:"book" tstype:"ReadingHistoryBook | null,required"`
 }
 
@@ -313,9 +384,9 @@ type ReadingStatsResponse struct {
 	// first with activity to the last.
 	Periods []ReadingStatsPeriod `json:"periods"`
 	// Genres, Tags, and Authors count the distinct finished Books under each
-	// name. A Book whose Read-through was detached from it isn't counted; one
-	// in a library the user can no longer reach is, as Reading History still
-	// shows its title and authors.
+	// name. An Unlinked Read-through isn't counted (Totals.UnlinkedFinished
+	// says how many); a Book in a library the user can no longer reach is, as
+	// Reading History still shows its title and authors.
 	// Each lists every name, most Books first, then by name.
 	Genres  []ReadingStatsCount     `json:"genres"`
 	Tags    []ReadingStatsCount     `json:"tags"`
@@ -340,9 +411,13 @@ type ReadingStatsTotals struct {
 	Rereads  int `json:"rereads"`
 	// FinishedBooks is how many distinct Books the breakdowns (Genres, Tags,
 	// Authors, Kinds, Ratings) count from: each finished Book once, leaving
-	// out detached Read-throughs. Each breakdown row's share is of this.
+	// out Unlinked Read-throughs. Each breakdown row's share is of this.
 	FinishedBooks int `json:"finished_books"`
-	DidNotFinish  int `json:"did_not_finish"`
+	// UnlinkedFinished counts the finished Unlinked Read-throughs, which have
+	// no Book for the breakdowns to describe, so the page can say how many
+	// finished books they leave out.
+	UnlinkedFinished int `json:"unlinked_finished"`
+	DidNotFinish     int `json:"did_not_finish"`
 	// ReadingSeconds and ListeningSeconds are Session time, estimated
 	// Sessions included.
 	ReadingSeconds   int `json:"reading_seconds"`
@@ -435,7 +510,7 @@ type ReadingStatsPlace struct {
 // Reading Stats: those that ended in Year, or for all time when it's
 // omitted. The other filters narrow it to what one row of a breakdown
 // counts, and combine: a Genre, Tag, or author name (in any case), a kind,
-// or a current Rating in stars. A detached Read-through has no Book to
+// or a current Rating in stars. An Unlinked Read-through has no Book to
 // match any of them.
 type ListReadingStatsFinishedQuery struct {
 	Year   *int     `query:"year" json:"year,omitempty" validate:"omitempty,min=1,max=9999"`
@@ -465,7 +540,7 @@ type ReadingStatsFinishedBook struct {
 	// Seconds is the Read-through's Session time; null with no Sessions.
 	Seconds *int `json:"seconds" tstype:"number | null,required"`
 	// Rating is the Book's current Rating in stars; null when unrated or
-	// the Book was deleted.
+	// unlinked.
 	Rating *float64 `json:"rating" tstype:"number | null,required"`
 }
 
@@ -555,15 +630,16 @@ type ReadingStatsCalendarDayBook struct {
 //nolint:revive // named for the Reading Stats page, as generated TS types are global
 type ReadingStatsBookRef struct {
 	// Key stays the same for a Book in every month, so it can pick the
-	// Book's colour: "book-<id>"; once the Book is deleted, which keeps no
-	// link to it, "read-through-<id>" for each Read-through of it, or
-	// "session-<id>" for a Session with no Read-through to name it.
+	// Book's colour: "book-<id>"; for an Unlinked Read-through, which keeps no
+	// link to a Book, "read-through-<id>", or "session-<id>" for a Session of
+	// a deleted Book with no Read-through to name it.
 	Key   string `json:"key"`
 	Title string `json:"title"`
-	// Removed is true when the Book was deleted.
-	Removed bool `json:"removed"`
-	// Book is the Book when the user can still reach it: null when it was
-	// deleted or sits in a library they no longer have access to.
+	// Unlinked is true for an Unlinked Read-through, or a Session of a
+	// deleted Book.
+	Unlinked bool `json:"unlinked"`
+	// Book is the Book when the user can still reach it: null when it's
+	// unlinked or sits in a library they no longer have access to.
 	Book *ReadingHistoryBook `json:"book" tstype:"ReadingHistoryBook | null,required"`
 }
 

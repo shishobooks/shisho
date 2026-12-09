@@ -189,6 +189,19 @@ func TestAPIContract_StatusCodes(t *testing.T) {
 			status: http.StatusUnprocessableEntity, code: "invalid_state", message: "This book isn't being read.",
 		},
 		{
+			name:   "linking a Read-through underway to a Reference book with no choice",
+			method: http.MethodPost, path: fmt.Sprintf("/api/reading/read-throughs/%d/book", underway.ReadThroughs[0].ID),
+			body:   fmt.Sprintf(`{"book_id":%d,"today":"2026-03-02"}`, fileBook.ID),
+			status: http.StatusUnprocessableEntity, code: "invalid_state",
+			message: "This book is Reference. Choose what to do with the Read-through underway.",
+		},
+		{
+			name:   "linking a Read-through to the book it's on",
+			method: http.MethodPost, path: fmt.Sprintf("/api/reading/read-throughs/%d/book", finished.ReadThroughs[0].ID),
+			body:   fmt.Sprintf(`{"book_id":%d,"today":"2026-03-02"}`, fileBook.ID),
+			status: http.StatusUnprocessableEntity, code: "invalid_state", message: "This Read-through is already on that book.",
+		},
+		{
 			name:   "starting a book already being read",
 			method: http.MethodPost, path: fmt.Sprintf("/api/reading/books/%d/start", seeded.bookID),
 			body:   `{"today":"2026-03-02"}`,
@@ -269,6 +282,11 @@ func TestAPIContract_StatusCodes(t *testing.T) {
 			name:   "Reading Stats for a year that can't exist",
 			method: http.MethodGet, path: "/api/reading/stats?year=0",
 			status: http.StatusUnprocessableEntity, code: "validation_error", message: `"year" must be greater than or equal to 1`,
+		},
+		{
+			name:   "Reading History for a year that can't exist",
+			method: http.MethodGet, path: "/api/reading/history?year=10000",
+			status: http.StatusUnprocessableEntity, code: "validation_error", message: `"year" must be less than or equal to 9999`,
 		},
 		{
 			name:   "a page of finished Read-throughs too large",

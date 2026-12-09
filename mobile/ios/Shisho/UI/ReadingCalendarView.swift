@@ -1216,7 +1216,7 @@ private struct DayDetail: View {
                 .accessibilityHidden(true)
             BookLink(summary: summary, title: CalendarText.title(ref))
             if ref.removed, !ref.title.isEmpty {
-                badge(String(localized: "Removed from library"))
+                badge(String(localized: "Unlinked"))
             } else if !ref.removed, ref.bookId == nil {
                 badge(String(localized: "No access to this library"))
             }

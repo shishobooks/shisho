@@ -166,7 +166,9 @@ Each time you read a book is a **Read-through**: when it started, when it ended,
 
 ### Reading History Page
 
-**Reading History**, in the user menu, lists every Read-through you have, across every library. Filter by **Finished**, **Did Not Finish**, or **Underway**, and with **Removed from library** to see only Read-throughs of books that were deleted. Each row's menu offers **Edit dates** and **Delete**, as on the book's page, and ways to start a reread or end a Read-through you're still on.
+**Reading History**, in the user menu, lists every Read-through you have, across every library. Filter by year, by **Finished**, **Did Not Finish**, or **Underway**, and with **Unlinked only** to see only Read-throughs that aren't on a book, such as those of books that were deleted. A year lists what you finished or didn't finish in it, or began in it when there's no end date, and what you were still reading. Each row's menu offers **Edit dates** and **Delete**, as on the book's page, **Change book**, and ways to start a reread or end a Read-through you're still on.
+
+**Change book** links a Read-through to a book in any library you can access, moves it to another book, or unlinks it. Linking a Read-through you've ended leaves the book's place on To Read and where its files open as they are. If the book already has the same Read-through, the two become one.
 
 A Read-through with recorded time shows how many sessions it has. Select it to list each one, with where you read it. A book's page lists them the same way under **Reading history**. Deleting a session can't be undone: its time stops counting toward your [Reading Stats](./reading-stats.md).
 
@@ -184,4 +186,4 @@ When [merging books](./managing-books-and-files.md#merging-books) removes a book
 
 Moving only some of a book's files moves no reading data. A user who loses access to a library keeps their reading data, and sees it again if their access returns.
 
-Deleting a book, or the library it's in, keeps every user's Read-throughs of it, with the book's title and authors as they were. They stay on [Reading History](#reading-history-page) marked **Removed from library** and keep counting until the user deletes them. Ratings and places on To Read are deleted with the book. Adding the same book again starts it with no history.
+Deleting a book, or the library it's in, keeps every user's Read-throughs of it, with the book's title and authors as they were. They stay on [Reading History](#reading-history-page) marked **Unlinked** and keep counting until the user deletes them. Ratings and places on To Read are deleted with the book. Adding the same book again starts it with no history; to give it back its Read-throughs, use **Change book** on each one.

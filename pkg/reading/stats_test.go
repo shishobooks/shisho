@@ -564,7 +564,7 @@ func TestStats_RatingsCountEachFinishedBookOnceAtItsCurrentRating(t *testing.T) 
 	assert.Nil(t, f.stats("?year=2024").Totals.AverageRating)
 }
 
-func TestStats_DetachedReadThroughsCountButAreLeftOutOfBreakdowns(t *testing.T) {
+func TestStats_UnlinkedReadThroughsCountButAreLeftOutOfBreakdowns(t *testing.T) {
 	t.Parallel()
 	f := newStatsFixture(t)
 	dune := createBook(t, f.db, "Dune")
@@ -578,7 +578,8 @@ func TestStats_DetachedReadThroughsCountButAreLeftOutOfBreakdowns(t *testing.T) 
 
 	resp := f.stats("?year=2026")
 	assert.Equal(t, 1, resp.Totals.Finished)
-	assert.Equal(t, 0, resp.Totals.FinishedBooks, "a detached Read-through has no Book for the breakdowns")
+	assert.Equal(t, 0, resp.Totals.FinishedBooks, "an Unlinked Read-through has no Book for the breakdowns")
+	assert.Equal(t, 1, resp.Totals.UnlinkedFinished, "the page says how many it leaves out")
 	assert.Equal(t, 3600, resp.Totals.ReadingSeconds)
 	assert.Empty(t, resp.Genres)
 	assert.Empty(t, resp.Authors)
@@ -589,10 +590,16 @@ func TestStats_DetachedReadThroughsCountButAreLeftOutOfBreakdowns(t *testing.T) 
 	row := finished[0]
 	assert.Equal(t, "Dune", row.Title)
 	assert.Equal(t, []string{"Frank Herbert"}, row.Authors)
-	assert.True(t, row.Removed)
-	assert.Nil(t, row.Book, "a removed Book has no link")
+	assert.True(t, row.Unlinked)
+	assert.Nil(t, row.Book, "an Unlinked Read-through has no link")
 	require.NotNil(t, row.Seconds)
 	assert.Equal(t, 3600, *row.Seconds)
+
+	assert.Equal(t, 0, f.stats("?year=2025").Totals.UnlinkedFinished, "only the period's")
+	goneToo := createBook(t, f.db, "Gone too")
+	seedReadThrough(t, f.db, f.user, goneToo, "2026-02-01", "2026-02-10", models.ReadThroughOutcomeAbandoned)
+	deleteBook(t, f.db, goneToo)
+	assert.Equal(t, 1, f.stats("?year=2026").Totals.UnlinkedFinished, "only finished ones")
 }
 
 func TestStats_ABookInALibraryOutOfReachStillCountsWithNoLink(t *testing.T) {
@@ -609,7 +616,7 @@ func TestStats_ABookInALibraryOutOfReachStillCountsWithNoLink(t *testing.T) {
 	finished := finishedListFor(t, newReadingAPI(t, f.db, f.user), "?year=2026").Items
 	require.Len(t, finished, 1)
 	assert.Equal(t, "Dune", finished[0].Title)
-	assert.False(t, finished[0].Removed)
+	assert.False(t, finished[0].Unlinked)
 	assert.Nil(t, finished[0].Book, "no link to a Book the user can't reach")
 }
 

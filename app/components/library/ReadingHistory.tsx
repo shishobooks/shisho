@@ -147,7 +147,7 @@ const ReadingHistory = ({ bookId, title }: ReadingHistoryProps) => {
         confirmLabel="Delete"
         description={readThroughDeleteDescription({
           underway: deleting?.outcome === "underway",
-          removed: false,
+          unlinked: false,
         })}
         isPending={deleteMutation.isPending}
         onConfirm={handleDelete}

@@ -259,7 +259,7 @@ func (svc *Service) UpdateLibrary(ctx context.Context, library *models.Library, 
 //  2. Purge FTS rows (books_fts, series_fts, persons_fts, genres_fts, tags_fts,
 //     publishers_fts) for this library. FTS purge must happen before the
 //     CASCADE so rows are still resolvable.
-//  3. Detach users' Read-throughs of its Books.
+//  3. Unlink users' Read-throughs of its Books.
 //  4. Delete the library row; SQLite cascades the rest.
 //
 // Returns errcodes.NotFound if the library does not exist.
@@ -304,7 +304,7 @@ func (svc *Service) DeleteLibrary(ctx context.Context, id int) error {
 
 		// 3. Keep users' Read-throughs of its Books, which outlive them
 		//    with a copy of each Book's title and authors (ADR 0015).
-		if err := reading.DetachLibraryBooks(ctx, tx, id); err != nil {
+		if err := reading.UnlinkLibraryBooks(ctx, tx, id); err != nil {
 			return err
 		}
 

@@ -505,8 +505,10 @@ type FeedReadThrough struct {
 	// it (reading.LastReadExpr): no place a link opened, and no supplement.
 	// Null before any.
 	LastReadAt *time.Time `json:"last_read_at"`
-	// BookTitle and BookAuthors are the deleted Book's title and author
-	// names, for Reading History, and null while the Book exists.
+	// BookTitle and BookAuthors are an Unlinked Read-through's title and
+	// author names, for Reading History, and null while it has a Book. They
+	// are the Book's when it was unlinked, by its delete or by the user on the
+	// web, or what it came with, such as from another service.
 	BookTitle   *string  `json:"book_title"`
 	BookAuthors []string `json:"book_authors" tstype:"string[] | null"`
 	// EndSeq is the feed's seq when its outcome or end day last changed. Its
@@ -938,10 +940,11 @@ type StatsBookRef struct {
 	// color the way the web's calendar does.
 	Key   string `json:"key"`
 	Title string `json:"title"`
-	// Removed is true when the Book was deleted.
+	// Removed is true for an Unlinked Read-through, or a Session of a
+	// deleted Book.
 	Removed bool `json:"removed"`
 	// BookID is the Book when the user can still reach it, which the app
-	// finds in its own catalog: null when it was deleted or sits in a
+	// finds in its own catalog: null when it's unlinked or sits in a
 	// library they no longer have access to.
 	BookID *int `json:"book_id"`
 }

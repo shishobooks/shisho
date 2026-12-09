@@ -22,6 +22,8 @@ const readThrough = (id: number, end_day: string): ReadThrough => ({
   book_id: 7,
   book_title: null,
   book_authors: null,
+  book_identifiers: null,
+  rating_units: null,
   begin_day: "2026-03-01",
   end_day,
   outcome: "finished",

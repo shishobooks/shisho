@@ -40,12 +40,12 @@ const ReadThroughDetails = ({
       )}
       <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
         {children}
-        {entry.removed && (
+        {entry.unlinked && (
           <Badge className="text-[11px]" variant="outline">
-            Removed from library
+            Unlinked
           </Badge>
         )}
-        {!entry.removed && !entry.book && (
+        {!entry.unlinked && !entry.book && (
           <Badge className="text-[11px]" variant="outline">
             No access to this library
           </Badge>

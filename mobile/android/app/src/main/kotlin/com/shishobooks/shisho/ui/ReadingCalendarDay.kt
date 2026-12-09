@@ -170,7 +170,7 @@ private fun BookName(ref: StatsBookRef, colors: Map<String, String>, books: Map<
         Box(Modifier.size(10.dp).drawBehind { drawRoundRect(bookColor(colors, ref.key), cornerRadius = CornerRadius(2.dp.toPx())) })
         val style = Type.subheadline.medium
         val badge = when {
-            ref.removed && ref.title.isNotEmpty() -> text(R.string.calendar_removed)
+            ref.removed && ref.title.isNotEmpty() -> text(R.string.calendar_unlinked)
             !ref.removed && ref.bookId == null -> text(R.string.calendar_no_access)
             else -> null
         }

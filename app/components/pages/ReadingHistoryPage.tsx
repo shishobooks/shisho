@@ -1,4 +1,5 @@
 import {
+  ArrowRightLeft,
   BookCheck,
   BookX,
   ChevronDown,
@@ -8,10 +9,11 @@ import {
   RotateCcw,
   Trash2,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 
+import { ChangeBookDialog } from "@/components/library/ChangeBookDialog";
 import { EditReadThroughDialog } from "@/components/library/EditReadThroughDialog";
 import EmptyState, { NoMatchesState } from "@/components/library/EmptyState";
 import LoadingSpinner from "@/components/library/LoadingSpinner";
@@ -33,6 +35,15 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
 import { ContentWidth } from "@/contexts/ContentWidth";
 import {
   useDeleteReadThrough,
@@ -58,6 +69,15 @@ import {
 } from "@/utils/readingStatus";
 
 const PER_PAGE = 50;
+const ALL_TIME = "all";
+
+// The year in the URL, as Reading Stats reads it: a four-digit year, or
+// null for all time when it's absent or anything else.
+const parseYear = (value: string | null): number | null => {
+  if (!value || !/^\d{4}$/.test(value)) return null;
+  const year = Number(value);
+  return year >= 1000 ? year : null;
+};
 
 const OUTCOME_FILTERS: { value: ReadThroughOutcome | null; label: string }[] = [
   { value: null, label: "All" },
@@ -73,10 +93,17 @@ interface HistoryRowProps {
   entry: ReadingHistoryEntry;
   demoMode: boolean;
   onEdit: (rt: ReadThrough) => void;
+  onChangeBook: (entry: ReadingHistoryEntry) => void;
   onDelete: (entry: ReadingHistoryEntry) => void;
 }
 
-const HistoryRow = ({ entry, demoMode, onEdit, onDelete }: HistoryRowProps) => {
+const HistoryRow = ({
+  entry,
+  demoMode,
+  onEdit,
+  onChangeBook,
+  onDelete,
+}: HistoryRowProps) => {
   const rt = entry.read_through;
   const endMutation = useEndReadThrough();
   const transitionMutation = useReadingTransition();
@@ -156,6 +183,10 @@ const HistoryRow = ({ entry, demoMode, onEdit, onDelete }: HistoryRowProps) => {
               <Pencil className="h-4 w-4" />
               Edit dates
             </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => onChangeBook(entry)}>
+              <ArrowRightLeft className="h-4 w-4" />
+              Change book
+            </DropdownMenuItem>
             {underway && (
               <>
                 <DropdownMenuItem
@@ -208,13 +239,14 @@ const deleteDescription = (entry: ReadingHistoryEntry | null): string =>
   entry
     ? readThroughDeleteDescription({
         underway: entry.read_through.outcome === "underway",
-        removed: entry.removed,
+        unlinked: entry.unlinked,
       })
     : "";
 
 // Every Read-through the signed-in user has, across every library and
-// including ones whose Book was deleted, newest first. Each can have its
-// dates edited or be deleted; one underway can be ended here.
+// including Unlinked Read-throughs, newest first. Each can have its dates
+// edited, be linked to another Book or unlinked, or be deleted; one underway
+// can be ended here.
 const ReadingHistoryPage = () => {
   usePageTitle("Reading History");
   const { demoMode } = useAuth();
@@ -222,22 +254,46 @@ const ReadingHistoryPage = () => {
   const currentPage = parsePageParam(searchParams.get("page"));
   const outcomeParam = searchParams.get("outcome");
   const outcome = isOutcome(outcomeParam) ? outcomeParam : null;
-  const removed = searchParams.get("removed") === "true";
+  const unlinked = searchParams.get("unlinked") === "true";
+  const yearParam = searchParams.get("year");
+  const year = parseYear(yearParam);
   const offset = (currentPage - 1) * PER_PAGE;
 
   const historyQuery = useReadingHistory({
     limit: PER_PAGE,
     offset,
     ...(outcome ? { outcome } : {}),
-    ...(removed ? { removed: true } : {}),
+    ...(unlinked ? { unlinked: true } : {}),
+    ...(year ? { year } : {}),
   });
   const deleteMutation = useDeleteReadThrough();
   const [editing, setEditing] = useState<ReadThrough | null>(null);
+  const [changingBook, setChangingBook] = useState<ReadingHistoryEntry | null>(
+    null,
+  );
   const [deleting, setDeleting] = useState<ReadingHistoryEntry | null>(null);
+
+  // A "year" in the URL that isn't one goes at once, so the URL always
+  // names what the page shows.
+  const strayYear = yearParam !== null && year === null;
+  useEffect(() => {
+    if (!strayYear) return;
+    setSearchParams(
+      (params) => {
+        params.delete("year");
+        return params;
+      },
+      { replace: true, preventScrollReset: true },
+    );
+  }, [strayYear, setSearchParams]);
 
   const total = historyQuery.data?.total ?? 0;
   const items = historyQuery.data?.items ?? [];
-  const filtered = outcome !== null || removed;
+  const filtered = outcome !== null || unlinked || year !== null;
+  // The year in view is offered even before the list says it has one.
+  const years = [
+    ...new Set([...(year ? [year] : []), ...(historyQuery.data?.years ?? [])]),
+  ].sort((a, b) => b - a);
 
   const updateParams = (change: (params: URLSearchParams) => void) => {
     const params = new URLSearchParams(searchParams);
@@ -252,10 +308,16 @@ const ReadingHistoryPage = () => {
       else params.delete("outcome");
     });
 
-  const toggleRemoved = () =>
+  const setUnlinked = (value: boolean) =>
     updateParams((params) => {
-      if (removed) params.delete("removed");
-      else params.set("removed", "true");
+      if (value) params.set("unlinked", "true");
+      else params.delete("unlinked");
+    });
+
+  const setYear = (value: string) =>
+    updateParams((params) => {
+      if (value === ALL_TIME) params.delete("year");
+      else params.set("year", value);
     });
 
   const handlePageChange: PageChangeHandler = (page, options) => {
@@ -324,6 +386,7 @@ const ReadingHistoryPage = () => {
               demoMode={demoMode}
               entry={entry}
               key={entry.read_through.id}
+              onChangeBook={setChangingBook}
               onDelete={setDeleting}
               onEdit={setEditing}
             />
@@ -347,9 +410,9 @@ const ReadingHistoryPage = () => {
         <div className="mb-6">
           <h1 className="mb-2 text-2xl font-semibold">Reading History</h1>
           <p className="mb-2 text-sm text-muted-foreground md:text-base">
-            Every time you've read a book, including books since removed from
-            the library. Fix dates here, or delete a Read-through that shouldn't
-            count.
+            Every time you've read a book, including unlinked Read-throughs,
+            which aren't on any book. Fix dates here, link a Read-through to the
+            right book, or delete one that shouldn't count.
           </p>
           {historyQuery.data && (
             <Badge variant="secondary">
@@ -364,6 +427,22 @@ const ReadingHistoryPage = () => {
         </div>
 
         <div className="mb-4 flex flex-wrap items-center gap-2">
+          <Select
+            onValueChange={setYear}
+            value={year === null ? ALL_TIME : String(year)}
+          >
+            <SelectTrigger aria-label="Year" className="h-8 w-32">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {years.map((y) => (
+                <SelectItem key={y} value={String(y)}>
+                  {y}
+                </SelectItem>
+              ))}
+              <SelectItem value={ALL_TIME}>All time</SelectItem>
+            </SelectContent>
+          </Select>
           <div
             aria-labelledby="reading-history-outcome-label"
             className="flex flex-wrap gap-1"
@@ -388,15 +467,16 @@ const ReadingHistoryPage = () => {
               );
             })}
           </div>
-          <Button
-            aria-pressed={removed}
-            className={cn(removed && "border-primary text-primary")}
-            onClick={toggleRemoved}
-            size="sm"
-            variant="outline"
-          >
-            Removed from library
-          </Button>
+          {/* Unlinked narrows whichever outcome is chosen, so it's a switch
+              of its own rather than one more outcome. */}
+          <div className="flex items-center gap-2 md:border-l md:pl-3">
+            <Switch
+              checked={unlinked}
+              id="reading-history-unlinked"
+              onCheckedChange={setUnlinked}
+            />
+            <Label htmlFor="reading-history-unlinked">Unlinked only</Label>
+          </div>
         </div>
 
         {renderList()}
@@ -407,6 +487,13 @@ const ReadingHistoryPage = () => {
           onOpenChange={(open) => !open && setEditing(null)}
           open
           readThrough={editing}
+        />
+      )}
+      {changingBook && (
+        <ChangeBookDialog
+          entry={changingBook}
+          onOpenChange={(open) => !open && setChangingBook(null)}
+          open
         />
       )}
       <ConfirmDialog

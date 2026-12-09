@@ -75,6 +75,9 @@ func (svc *Service) Stats(ctx context.Context, user *models.User, year *int) (*R
 		}
 		finished = append(finished, rt)
 		resp.Totals.Finished++
+		if rt.BookID == nil {
+			resp.Totals.UnlinkedFinished++
+		}
 		if rereads[rt.ID] {
 			resp.Totals.Rereads++
 		}
@@ -376,8 +379,8 @@ func ptrString(s *string) string {
 
 // rereadIDs are the finished Read-throughs of a Book the user had already
 // finished: every one after the first, in the order they were read. A
-// detached Read-through keeps no link to the other reads of its deleted
-// Book, so it is never counted as a reread.
+// Read-through with no Book has nothing tying it to its Book's others,
+// so it is never counted as a reread.
 func rereadIDs(readThroughs []*models.ReadThrough) map[int]bool {
 	byBook := map[int][]*models.ReadThrough{}
 	for _, rt := range readThroughs {
@@ -560,7 +563,7 @@ func (svc *Service) StatsFinished(ctx context.Context, user *models.User, opts S
 }
 
 // addBreakdowns counts the distinct Books behind the finished Read-throughs
-// by Genre, Tag, author, kind, and Rating. A detached Read-through has no
+// by Genre, Tag, author, kind, and Rating. An Unlinked Read-through has no
 // Book to describe, so it's left out.
 func (svc *Service) addBreakdowns(ctx context.Context, resp *ReadingStatsResponse, userID int, finished []*models.ReadThrough) error {
 	var bookIDs []int

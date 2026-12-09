@@ -232,6 +232,24 @@ const StatsBody = ({
         <p className="mb-2 text-xs text-muted-foreground">
           Select a genre, tag, author, kind, or rating to list those books under
           Finished.
+          {stats.totals.unlinked_finished > 0 && (
+            <>
+              {" "}
+              These breakdowns leave out{" "}
+              <Link
+                className="underline hover:text-foreground"
+                to={`/reading-history?unlinked=true&outcome=finished${
+                  stats.year === null ? "" : `&year=${stats.year}`
+                }`}
+              >
+                {formatCount(
+                  stats.totals.unlinked_finished,
+                  "unlinked finished Read-through",
+                )}
+              </Link>
+              .
+            </>
+          )}
         </p>
         <div className="grid gap-4 md:grid-cols-2 md:gap-6 xl:grid-cols-3">
           <StatsCard title="Genres">
@@ -596,7 +614,14 @@ const ReadingStatsPage = () => {
               </Select>
             )}
             <Button asChild size="sm" variant="outline">
-              <Link aria-label="Manage reading history" to="/reading-history">
+              <Link
+                aria-label="Manage reading history"
+                to={
+                  tab === "overview" && year !== null
+                    ? `/reading-history?year=${year}`
+                    : "/reading-history"
+                }
+              >
                 <History className="h-4 w-4" />
                 <span className="hidden sm:inline">Manage reading history</span>
               </Link>

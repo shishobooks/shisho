@@ -233,7 +233,7 @@ func TestFeed_AReadThroughSaysWhereItsEndChanged(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &stats))
 	require.NotNil(t, stats.FeedCursor)
 
-	// The Book is deleted, which detaches its Read-throughs.
+	// The Book is deleted, which unlinks its Read-throughs.
 	f.exec(`UPDATE read_throughs SET book_id = NULL, book_title = 'Gone' WHERE user_id = ? AND book_id = 2`, f.userID)
 
 	var found *FeedEntry
@@ -245,7 +245,7 @@ func TestFeed_AReadThroughSaysWhereItsEndChanged(t *testing.T) {
 	}
 	require.NotNil(t, found)
 	assert.Nil(t, found.ReadThrough.BookID)
-	assert.Greater(t, found.Seq, *stats.FeedCursor, "the detach moved the entry")
+	assert.Greater(t, found.Seq, *stats.FeedCursor, "unlinking moved the entry")
 	require.NotNil(t, found.ReadThrough.EndSeq)
 	assert.LessOrEqual(t, *found.ReadThrough.EndSeq, *stats.FeedCursor)
 

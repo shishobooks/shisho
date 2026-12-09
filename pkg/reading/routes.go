@@ -38,6 +38,8 @@ func RegisterRoutes(g *echo.Group, db *bun.DB) {
 	g.GET("/read-throughs/:id/sessions", h.listReadThroughSessions)
 	g.POST("/read-throughs/:id/finish", h.finishReadThrough)
 	g.POST("/read-throughs/:id/abandon", h.abandonReadThrough)
+	g.POST("/read-throughs/:id/book", h.changeReadThroughBook)
+	g.GET("/read-throughs/:id/book-preview", h.previewLink)
 	g.GET("/history", h.listHistory)
 	g.GET("/stats", h.stats)
 	g.GET("/stats/finished", h.listStatsFinished)

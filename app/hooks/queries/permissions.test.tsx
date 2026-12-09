@@ -119,6 +119,7 @@ const QUERY_HOOKS: Record<string, HookCase> = {
   useReadingStatsDay: requires("books:read", [{ day: "2026-06-01" }]),
   useReadingStatsHeatmap: requires("books:read", [{}]),
   useReadThroughSessions: requires("books:read", [1]),
+  useLinkReadThroughPreview: requires("books:read", [1, { book_id: 2 }]),
   // entity-search
   usePeopleSearch: requires("people:read", [1, true, "a"]),
   useAuthorSearch: requires("people:read", [1, true, "a"]),

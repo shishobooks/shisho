@@ -1,8 +1,11 @@
 package reading
 
 import (
+	"cmp"
 	"context"
 	"slices"
+	"strconv"
+	"time"
 
 	"github.com/pkg/errors"
 	"github.com/shishobooks/shisho/pkg/covers"
@@ -12,14 +15,19 @@ import (
 
 // HistoryOptions filters and pages ListHistory.
 type HistoryOptions struct {
-	Outcome *string
-	Removed bool
-	Limit   int
-	Offset  int
+	Outcome  *string
+	Unlinked bool
+	// Year, when set, keeps the Read-throughs that ended in it, or began in
+	// it when they have no end, and those underway that began in it or
+	// before, through the current year in the user's time zone. One underway
+	// with no begin day began the local day it was recorded; any other with
+	// no days is in no year.
+	Year   *int
+	Limit  int
+	Offset int
 }
 
-// ListHistory returns a page of userID's Read-throughs for all time and how
-// many match, newest first: the ones underway, then by end day, then by
+// ListHistory returns a page of userID's Read-throughs and how many match, newest first: the ones underway, then by end day, then by
 // begin day, undated days last, then the latest recorded.
 func (svc *Service) ListHistory(ctx context.Context, userID int, opts HistoryOptions) ([]*models.ReadThrough, int, error) {
 	readThroughs := []*models.ReadThrough{}
@@ -29,8 +37,26 @@ func (svc *Service) ListHistory(ctx context.Context, userID int, opts HistoryOpt
 	if opts.Outcome != nil {
 		q = q.Where("rt.outcome = ?", *opts.Outcome)
 	}
-	if opts.Removed {
+	if opts.Unlinked {
 		q = q.Where("rt.book_id IS NULL")
+	}
+	if opts.Year != nil {
+		loc, err := userLocation(ctx, svc.db, userID)
+		if err != nil {
+			return nil, 0, err
+		}
+		rng := yearRange(opts.Year)
+		underway := svc.now().In(loc).Year() >= *opts.Year
+		nextYear := time.Date(*opts.Year+1, time.January, 1, 0, 0, 0, 0, loc)
+		q = q.WhereGroup(" AND ", func(q *bun.SelectQuery) *bun.SelectQuery {
+			q = q.Where("rt.outcome != ? AND COALESCE(rt.end_day, rt.begin_day) BETWEEN ? AND ?",
+				models.ReadThroughOutcomeUnderway, rng.From, rng.To)
+			if underway {
+				q = q.WhereOr("rt.outcome = ? AND (rt.begin_day <= ? OR (rt.begin_day IS NULL AND rt.created_at < ?))",
+					models.ReadThroughOutcomeUnderway, rng.To, nextYear)
+			}
+			return q
+		})
 	}
 	total, err := q.Count(ctx)
 	if err != nil {
@@ -46,6 +72,59 @@ func (svc *Service) ListHistory(ctx context.Context, userID int, opts HistoryOpt
 		return nil, 0, errors.WithStack(err)
 	}
 	return readThroughs, int(total), nil
+}
+
+// HistoryYears are the years, newest first, that userID's Reading History
+// lists anything in by HistoryOptions.Year: up to the current year in their
+// time zone while a Read-through is underway.
+func (svc *Service) HistoryYears(ctx context.Context, userID int) ([]int, error) {
+	var passes []struct {
+		Outcome   string    `bun:"outcome"`
+		Day       *string   `bun:"day"`
+		CreatedAt time.Time `bun:"created_at"`
+	}
+	err := svc.db.NewSelect().
+		TableExpr("read_throughs AS rt").
+		ColumnExpr("rt.outcome").
+		ColumnExpr("CASE WHEN rt.outcome = ? THEN rt.begin_day ELSE COALESCE(rt.end_day, rt.begin_day) END AS day", models.ReadThroughOutcomeUnderway).
+		ColumnExpr("rt.created_at").
+		Where("rt.user_id = ?", userID).
+		Scan(ctx, &passes)
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+	loc, _, err := userZone(ctx, svc.db, userID)
+	if err != nil {
+		return nil, err
+	}
+	thisYear := svc.now().In(loc).Year()
+	seen := map[int]bool{}
+	for _, p := range passes {
+		var year int
+		switch {
+		case p.Day != nil && len(*p.Day) >= 4:
+			if year, err = strconv.Atoi((*p.Day)[:4]); err != nil {
+				continue
+			}
+		case p.Outcome == models.ReadThroughOutcomeUnderway:
+			year = p.CreatedAt.In(loc).Year()
+		default:
+			continue
+		}
+		if p.Outcome != models.ReadThroughOutcomeUnderway {
+			seen[year] = true
+			continue
+		}
+		for y := year; y <= thisYear; y++ {
+			seen[y] = true
+		}
+	}
+	years := make([]int, 0, len(seen))
+	for y := range seen {
+		years = append(years, y)
+	}
+	slices.SortFunc(years, func(a, b int) int { return cmp.Compare(b, a) })
+	return years, nil
 }
 
 // BuildHistoryEntries describes each of user's readThroughs as Reading
@@ -100,7 +179,7 @@ func (svc *Service) BuildHistoryEntries(ctx context.Context, user *models.User, 
 			book = books[*rt.BookID]
 		}
 		if book == nil {
-			entry.Removed = true
+			entry.Unlinked = true
 			if rt.BookTitle != nil {
 				entry.Title = *rt.BookTitle
 			}
