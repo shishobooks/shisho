@@ -486,6 +486,16 @@ export interface ShishoCryptoRC4 {
   decrypt(key: ArrayBuffer, data: ArrayBuffer): ArrayBuffer;
 }
 
+/**
+ * PC1 (Pukall) stream cipher, for legacy formats that still use it. Keys are
+ * 16 bytes. The keystream depends on the plaintext, so encrypt and decrypt
+ * differ.
+ */
+export interface ShishoCryptoPC1 {
+  encrypt(key: ArrayBuffer, data: ArrayBuffer): ArrayBuffer;
+  decrypt(key: ArrayBuffer, data: ArrayBuffer): ArrayBuffer;
+}
+
 /** An RSA key pair from shisho.crypto.rsa.generateKey(). */
 export interface RSAKeyPair {
   /** Private key as PKCS#8 DER. */
@@ -580,6 +590,7 @@ export interface ShishoCrypto {
   randomBytes(length: number): ArrayBuffer;
   aes: ShishoCryptoAES;
   rc4: ShishoCryptoRC4;
+  pc1: ShishoCryptoPC1;
   rsa: ShishoCryptoRSA;
   /** Read the public key from a DER X.509 certificate, as SPKI DER. */
   publicKeyFromCertificate(certificate: ArrayBuffer): ArrayBuffer;

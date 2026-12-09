@@ -788,3 +788,175 @@ func TestScanConvert_SurvivingOutputKeepsItsWholeChain(t *testing.T) {
 	assert.Zero(t, e.callCount("first", end), "first made the file x.qx2 came from")
 	assertNotExists(t, filepath.Join(e.library, "Chain", "x.qx3"))
 }
+
+// pickyConverterJS is a converter from qaw to epub that logs each call to
+// calls.log, declines a file starting with "skip" with a reason, runs
+// forever on one starting with "hang", "flaky", or "lost" (except that on
+// the third call it throws for a flaky file and names a missing output for a
+// lost one), and copies anything else.
+const pickyConverterJS = `var plugin = (function() {
+  return {
+    inputConverter: {
+      convert: function(ctx) {
+        var logPath = shisho.dataDir + "/calls.log";
+        var previous = shisho.fs.exists(logPath) ? shisho.fs.readTextFile(logPath) : "";
+        shisho.fs.writeTextFile(logPath, previous + ctx.sourcePath + "\n");
+        var text = shisho.fs.readTextFile(ctx.sourcePath);
+        if (text.indexOf("skip") === 0) {
+          return { success: false, reason: "This file starts with skip." };
+        }
+        if (text.indexOf("hang") === 0) {
+          while (true) {}
+        }
+        if (text.indexOf("flaky") === 0 || text.indexOf("lost") === 0) {
+          // On its third call it throws, or names an output it never
+          // wrote, and it runs forever on the rest.
+          if ((previous + ctx.sourcePath + "\n").split(ctx.sourcePath + "\n").length - 1 === 3) {
+            if (text.indexOf("flaky") === 0) {
+              throw new Error("flaky failure");
+            }
+            return { success: true, targetPath: ctx.targetDir + "/missing.epub" };
+          }
+          while (true) {}
+        }
+        var targetPath = ctx.targetDir + "/out.epub";
+        shisho.fs.writeFile(targetPath, shisho.fs.readFile(ctx.sourcePath));
+        return { success: true, targetPath: targetPath };
+      }
+    }
+  };
+})();`
+
+const pickyManifest = `{
+  "manifestVersion": 1,
+  "id": "picky",
+  "name": "picky",
+  "version": "1.0.0",
+  "capabilities": {
+    "inputConverter": {"sourceTypes": ["qaw"], "targetType": "epub"}
+  }
+}`
+
+// conversionFor returns the stored record of plugin's attempt on source.
+func (e *convertEnv) conversionFor(plugin, source string) *models.PluginConversion {
+	e.t.Helper()
+	record := &models.PluginConversion{}
+	require.NoError(e.t, e.db.NewSelect().Model(record).
+		Where("scope = ? AND plugin_id = ? AND source_path = ?", convertTestScope, plugin, source).
+		Scan(e.ctx))
+	return record
+}
+
+func TestScanConvert_DeclinedRunsAgainAfterReloadWithNewCode(t *testing.T) {
+	t.Parallel()
+	e := newConvertEnv(t)
+	e.installPlugin("picky", pickyManifest, pickyConverterJS)
+	skip := e.writeFile("Skip/skip.qaw", "skip this one")
+
+	require.NoError(t, e.runScan())
+	require.NoError(t, e.runScan())
+	assert.Equal(t, 1, e.callCount("picky", skip))
+
+	// New code under the same version, as Reload plugin from disk loads.
+	mainPath := filepath.Join(e.pluginDir, convertTestScope, "picky", "main.js")
+	require.NoError(t, os.WriteFile(mainPath, []byte(pickyConverterJS+"\n// fixed\n"), 0644))
+	require.NoError(t, e.worker.pluginManager.ReloadPlugin(e.ctx, convertTestScope, "picky"))
+
+	require.NoError(t, e.runScan())
+	assert.Equal(t, 2, e.callCount("picky", skip), "a declined file runs again after new code is loaded")
+	require.NoError(t, e.runScan())
+	assert.Equal(t, 2, e.callCount("picky", skip))
+}
+
+func TestScanConvert_DeclineReasonIsStoredAndLogged(t *testing.T) {
+	t.Parallel()
+	e := newConvertEnv(t)
+	e.installPlugin("picky", pickyManifest, pickyConverterJS)
+	skip := e.writeFile("Skip/skip.qaw", "skip this one")
+
+	logs := e.runScanWithJob()
+	record := e.conversionFor("picky", skip)
+	assert.Equal(t, models.PluginConversionDeclined, record.Outcome)
+	require.NotNil(t, record.Reason)
+	assert.Equal(t, "This file starts with skip.", *record.Reason)
+	assert.Len(t, logsWith(logs, models.LogLevelInfo, "picky", "converter declined file", skip, "This file starts with skip."), 1)
+}
+
+func TestScanConvert_MIMETypeDeclineStoresItsReason(t *testing.T) {
+	t.Parallel()
+	e := newConvertEnv(t)
+	e.installPlugin("epub-only", `{
+  "manifestVersion": 1,
+  "id": "epub-only",
+  "name": "epub-only",
+  "version": "1.0.0",
+  "capabilities": {
+    "inputConverter": {"sourceTypes": ["qaw"], "mimeTypes": ["application/epub+zip"], "targetType": "epub"}
+  }
+}`, countingConverterJS(`baseName(ctx.sourcePath) + ".epub"`))
+	text := e.writeFile("Text/text.qaw", "plain text")
+
+	require.NoError(t, e.runScan())
+	record := e.conversionFor("epub-only", text)
+	require.NotNil(t, record.Reason)
+	assert.Contains(t, *record.Reason, "text/plain")
+}
+
+func TestScanConvert_TimeoutsAreRememberedAfterThreeInARow(t *testing.T) {
+	t.Parallel()
+	e := newConvertEnv(t)
+	e.worker.pluginManager.SetInputConverterTimeout(100 * time.Millisecond)
+	e.installPlugin("picky", pickyManifest, pickyConverterJS)
+	hang := e.writeFile("Hang/hang.qaw", "hang forever")
+
+	for i := 1; i <= 3; i++ {
+		logs := e.runScanWithJob()
+		assert.Len(t, logsWith(logs, models.LogLevelWarn, "picky", "converter timed out", hang), 1)
+		assert.Equal(t, i, e.callCount("picky", hang))
+		assert.Equal(t, i, e.conversionFor("picky", hang).Timeouts)
+	}
+	record := e.conversionFor("picky", hang)
+	assert.Equal(t, models.PluginConversionTimedOut, record.Outcome)
+	require.NotNil(t, record.Reason)
+	assert.Contains(t, *record.Reason, "ran out of time")
+
+	logs := e.runScanWithJob()
+	assert.Equal(t, 3, e.callCount("picky", hang), "a file that timed out three times in a row isn't tried again")
+	assert.Empty(t, logsWith(logs, "", "", "", hang))
+
+	require.NoError(t, e.worker.pluginService.SetConfig(e.ctx, convertTestScope, "picky", "note", "changed"))
+	require.NoError(t, e.runScan())
+	assert.Equal(t, 4, e.callCount("picky", hang), "it runs again after a settings change")
+	assert.Equal(t, 1, e.conversionFor("picky", hang).Timeouts, "and the count starts over")
+}
+
+// An attempt that fails another way between timeouts ends the run of
+// timeouts, so a file is only skipped after three in a row.
+func TestScanConvert_AnotherFailureEndsARunOfTimeouts(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct{ text, warning string }{
+		"error":          {"flaky file", "converter failed"},
+		"missing output": {"lost file", "converter output is not a file in its target directory, skipping"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newConvertEnv(t)
+			e.worker.pluginManager.SetInputConverterTimeout(100 * time.Millisecond)
+			e.installPlugin("picky", pickyManifest, pickyConverterJS)
+			path := e.writeFile("Book/book.qaw", tc.text)
+
+			for i := 1; i <= 2; i++ {
+				require.NoError(t, e.runScan())
+				assert.Equal(t, i, e.conversionFor("picky", path).Timeouts)
+			}
+			logs := e.runScanWithJob()
+			assert.Len(t, logsWith(logs, models.LogLevelWarn, "picky", tc.warning, path), 1)
+			assert.Equal(t, 0, e.conversionFor("picky", path).Timeouts)
+
+			require.NoError(t, e.runScan())
+			assert.Equal(t, 1, e.conversionFor("picky", path).Timeouts)
+			require.NoError(t, e.runScan())
+			assert.Equal(t, 5, e.callCount("picky", path), "two timeouts after the failure don't skip the file")
+		})
+	}
+}

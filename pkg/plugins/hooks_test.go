@@ -932,3 +932,186 @@ func TestRunFileParser_InterruptsLongSleep(t *testing.T) {
 	var ie *goja.InterruptedError
 	assert.True(t, errors.As(err, &ie), "expected *goja.InterruptedError in chain, got %T: %v", err, err)
 }
+
+// loadInlineConverter installs and loads an input converter from pdf to
+// epub whose main.js is mainJS.
+func loadInlineConverter(t *testing.T, id, mainJS string) (*Manager, *Runtime) {
+	t.Helper()
+	db := testdb.New(t)
+	service := NewService(db)
+	pluginDir := t.TempDir()
+	destDir := filepath.Join(pluginDir, "test", id)
+	require.NoError(t, os.MkdirAll(destDir, 0755))
+	manifest := `{"manifestVersion": 1, "id": "` + id + `", "name": "Converter", "version": "1.0.0",
+  "capabilities": {"inputConverter": {"sourceTypes": ["pdf"], "targetType": "epub"}}}`
+	require.NoError(t, os.WriteFile(filepath.Join(destDir, "manifest.json"), []byte(manifest), 0644))
+	require.NoError(t, os.WriteFile(filepath.Join(destDir, "main.js"), []byte(mainJS), 0644))
+
+	manager := NewManager(service, pluginDir, "")
+	ctx := context.Background()
+	require.NoError(t, service.InstallPlugin(ctx, &models.Plugin{
+		Scope: "test", ID: id, Name: "Converter", Version: "1.0.0",
+		Status: models.PluginStatusActive, InstalledAt: time.Now(),
+	}))
+	require.NoError(t, manager.LoadPlugin(ctx, "test", id))
+	rt := manager.GetRuntime("test", id)
+	require.NotNil(t, rt)
+	return manager, rt
+}
+
+// The converter's context says when the call will be stopped, in the same
+// milliseconds as Date.now().
+func TestRunInputConverter_ContextHasDeadline(t *testing.T) {
+	t.Parallel()
+	mgr, rt := loadInlineConverter(t, "deadline", `var seen;
+var plugin = {inputConverter: {convert: function(context) {
+  seen = context.deadline;
+  return {success: false};
+}}};`)
+
+	before := time.Now()
+	_, err := mgr.RunInputConverter(context.Background(), rt, "/nonexistent/source.pdf", t.TempDir())
+	require.NoError(t, err)
+
+	deadline := time.UnixMilli(rt.vm.Get("seen").ToInteger())
+	assert.WithinDuration(t, before.Add(InputConverterTimeout), deadline, 5*time.Second)
+}
+
+// A converter's decline can say why, for the user to see.
+func TestRunInputConverter_DeclineCarriesReason(t *testing.T) {
+	t.Parallel()
+	mgr, rt := loadInlineConverter(t, "reason", `var plugin = {inputConverter: {convert: function() {
+  return {success: false, reason: "  This book needs a key the settings don't have.  "};
+}}};`)
+
+	result, err := mgr.RunInputConverter(context.Background(), rt, "/nonexistent/source.pdf", t.TempDir())
+	require.NoError(t, err)
+	assert.False(t, result.Success)
+	assert.Equal(t, "This book needs a key the settings don't have.", result.Reason)
+}
+
+// A converter that runs past its time limit fails with ErrConverterTimedOut,
+// but one stopped because the caller gave up doesn't.
+func TestRunInputConverter_TimeoutIsItsOwnError(t *testing.T) {
+	t.Parallel()
+	mgr, rt := loadInlineConverter(t, "slow", `var plugin = {inputConverter: {convert: function() {
+  while (true) {}
+}}};`)
+	mgr.inputConverterTimeout = 50 * time.Millisecond
+
+	_, err := mgr.RunInputConverter(context.Background(), rt, "/nonexistent/source.pdf", t.TempDir())
+	require.ErrorIs(t, err, ErrConverterTimedOut)
+
+	mgr.inputConverterTimeout = time.Minute
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	_, err = mgr.RunInputConverter(ctx, rt, "/nonexistent/source.pdf", t.TempDir())
+	require.Error(t, err)
+	assert.NotErrorIs(t, err, ErrConverterTimedOut)
+}
+
+// A converter's time starts when it gets the runtime, not while it waits
+// behind another hook on the same plugin.
+func TestRunInputConverter_WaitingForTheRuntimeDoesNotCount(t *testing.T) {
+	t.Parallel()
+	mgr, rt := loadInlineConverter(t, "queued", `var plugin = {inputConverter: {convert: function() {
+  shisho.sleep(20);
+  return {success: false, reason: "done"};
+}}};`)
+	mgr.inputConverterTimeout = 200 * time.Millisecond
+	targetDir := t.TempDir()
+
+	rt.mu.Lock()
+	go func() {
+		time.Sleep(400 * time.Millisecond)
+		rt.mu.Unlock()
+	}()
+
+	result, err := mgr.RunInputConverter(context.Background(), rt, "/nonexistent/source.pdf", targetDir)
+	require.NoError(t, err)
+	assert.Equal(t, "done", result.Reason)
+}
+
+// Reading the converter's result runs its getters, under the same limit and
+// without crashing the server when one throws.
+func TestRunInputConverter_ResultGettersAreCovered(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		getter  string
+		timeout bool
+	}{
+		"throws": {getter: `throw new Error("no reason")`},
+		"stalls": {getter: `while (true) {}`, timeout: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			mgr, rt := loadInlineConverter(t, "getter-"+name, `var plugin = {inputConverter: {convert: function() {
+  return Object.defineProperty({success: false}, "reason", {get: function() { `+tc.getter+` }});
+}}};`)
+			mgr.inputConverterTimeout = 200 * time.Millisecond
+
+			_, err := mgr.RunInputConverter(context.Background(), rt, "/nonexistent/source.pdf", t.TempDir())
+			require.Error(t, err)
+			if tc.timeout {
+				require.ErrorIs(t, err, ErrConverterTimedOut)
+			} else {
+				assert.Contains(t, err.Error(), "no reason")
+			}
+		})
+	}
+}
+
+// A long reason is cut to maxConvertReasonLength characters.
+func TestRunInputConverter_LongReasonIsTruncated(t *testing.T) {
+	t.Parallel()
+	mgr, rt := loadInlineConverter(t, "wordy", `var plugin = {inputConverter: {convert: function() {
+  return {success: false, reason: "  " + new Array(2001).join("é") + "  "};
+}}};`)
+
+	result, err := mgr.RunInputConverter(context.Background(), rt, "/nonexistent/source.pdf", t.TempDir())
+	require.NoError(t, err)
+	reason := []rune(result.Reason)
+	assert.Len(t, reason, maxConvertReasonLength)
+	assert.Equal(t, '…', reason[len(reason)-1])
+	assert.Equal(t, 'é', reason[0])
+}
+
+// A converter whose caller gave up while it waited for the runtime doesn't
+// run.
+func TestRunInputConverter_CanceledWhileWaitingDoesNotRun(t *testing.T) {
+	t.Parallel()
+	mgr, rt := loadInlineConverter(t, "abandoned", `var ran = false;
+var plugin = {inputConverter: {convert: function() {
+  ran = true;
+  return {success: false};
+}}};`)
+	targetDir := t.TempDir()
+	ctx, cancel := context.WithCancel(context.Background())
+
+	rt.mu.Lock()
+	go func() {
+		cancel()
+		time.Sleep(100 * time.Millisecond)
+		rt.mu.Unlock()
+	}()
+
+	_, err := mgr.RunInputConverter(ctx, rt, "/nonexistent/source.pdf", targetDir)
+	require.ErrorIs(t, err, context.Canceled)
+	require.NotErrorIs(t, err, ErrConverterTimedOut)
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	assert.False(t, rt.vm.Get("ran").ToBoolean())
+}
+
+// Describing a thrown value runs its toString, which is plugin code, so it
+// happens within the converter's time and while it holds the runtime.
+func TestRunInputConverter_ThrownValueIsDescribedWithinTheLimit(t *testing.T) {
+	t.Parallel()
+	mgr, rt := loadInlineConverter(t, "thrower", `var plugin = {inputConverter: {convert: function() {
+  throw {toString: function() { while (true) {} }};
+}}};`)
+	mgr.inputConverterTimeout = 200 * time.Millisecond
+
+	_, err := mgr.RunInputConverter(context.Background(), rt, "/nonexistent/source.pdf", t.TempDir())
+	require.ErrorIs(t, err, ErrConverterTimedOut)
+}

@@ -72,8 +72,11 @@ func (s *Service) SaveConversion(ctx context.Context, record *models.PluginConve
 		Set("source_modified_at = EXCLUDED.source_modified_at").
 		Set("plugin_version = EXCLUDED.plugin_version").
 		Set("settings_hash = EXCLUDED.settings_hash").
+		Set("code_hash = EXCLUDED.code_hash").
 		Set("outcome = EXCLUDED.outcome").
 		Set("output_path = EXCLUDED.output_path").
+		Set("reason = EXCLUDED.reason").
+		Set("timeouts = EXCLUDED.timeouts").
 		Set("updated_at = EXCLUDED.updated_at").
 		Returning("id").
 		Exec(ctx)

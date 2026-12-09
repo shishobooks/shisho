@@ -102,16 +102,25 @@ func (m *Manager) liveDir(scope, id string) string {
 // that names another id, is a *LoadError; failing to inject the host APIs
 // is a server fault.
 func (m *Manager) loadRuntime(dir, scope, id string) (*Runtime, error) {
-	rt, err := LoadPlugin(dir, scope, id)
+	// The host APIs go in before main.js runs, so its top-level code can
+	// use shisho.
+	timeout := m.loadTimeout
+	if timeout == 0 {
+		timeout = PluginLoadTimeout
+	}
+	rt, err := loadPlugin(dir, scope, id, func(rt *Runtime) error {
+		rt.dataDir = filepath.Join(m.pluginDataDir, scope, id)
+		return InjectHostAPIs(rt, m.service)
+	}, timeout)
+	var prepErr *prepareError
+	if errors.As(err, &prepErr) {
+		return nil, errors.Wrapf(prepErr.err, "failed to inject host APIs for %s/%s", scope, id)
+	}
 	if err != nil {
 		return nil, &LoadError{Err: errors.Wrapf(err, "failed to load plugin %s/%s", scope, id)}
 	}
 	if rt.manifest.ID != id {
 		return nil, &LoadError{Err: errors.Errorf("failed to load plugin %s/%s: manifest id %q does not match", scope, id, rt.manifest.ID)}
-	}
-	rt.dataDir = filepath.Join(m.pluginDataDir, scope, id)
-	if err := InjectHostAPIs(rt, m.service); err != nil {
-		return nil, errors.Wrapf(err, "failed to inject host APIs for %s/%s", scope, id)
 	}
 	return rt, nil
 }

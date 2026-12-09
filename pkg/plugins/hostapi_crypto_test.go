@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dop251/goja"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	pkcs12 "software.sslmate.com/src/go-pkcs12"
@@ -57,7 +58,9 @@ func TestCrypto_DoesNotChangeInput(t *testing.T) {
 		shisho.crypto.aes.decrypt("cbc", key, iv, data, { padding: false });
 		shisho.crypto.aes.encrypt("ecb", key, null, data, { padding: false });
 		shisho.crypto.aes.decrypt("ecb", key, null, data, { padding: false });
-		shisho.crypto.rc4.encrypt(key, data);`)
+		shisho.crypto.rc4.encrypt(key, data);
+		shisho.crypto.pc1.encrypt(key, data);
+		shisho.crypto.pc1.decrypt(key, data);`)
 	require.NoError(t, err)
 	assert.Equal(t, plain, runBytes(t, vm, `data`))
 }
@@ -303,6 +306,62 @@ func TestCryptoRC4(t *testing.T) {
 		_, err := vm.RunString(`shisho.crypto.rc4.encrypt(new ArrayBuffer(0), new ArrayBuffer(4))`)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "shisho.crypto.rc4.encrypt: key must be 1 to 256 bytes, got 0")
+	})
+}
+
+// PC1 runs in Go, where the VM's interrupt can't reach, so a long call stops
+// itself once its hook's time is up.
+func TestCryptoPC1_StopsWithItsHook(t *testing.T) {
+	t.Parallel()
+	rt := newHostAPIRuntime(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	rt.hookCtx = ctx
+	setHex(t, rt.vm, "key", "00102030405060708090a0b0c0d0e0f0")
+	setBytes(t, rt.vm, "data", make([]byte, 4<<20))
+
+	_, err := rt.vm.RunString(`shisho.crypto.pc1.decrypt(key, data); "finished"`)
+	var interrupted *goja.InterruptedError
+	require.ErrorAs(t, err, &interrupted)
+}
+
+func TestCryptoPC1(t *testing.T) {
+	t.Parallel()
+	// Known answers from the reference implementation of the Pukall cipher.
+	tests := []struct{ name, keyHex, plaintext, ciphertext string }{
+		{"stepped key", "00102030405060708090a0b0c0d0e0f0", "The Gift of the Magi", "5b552890d76d2203ebd91f9a9c47a3060eda50bb"},
+		{"ascii key", "30313233343536373839616263646566", "Attack at dawn", "df570cd585e86573b7176db90e71"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			vm := newHostAPIVM(t)
+			setHex(t, vm, "key", tt.keyHex)
+			setBytes(t, vm, "plaintext", []byte(tt.plaintext))
+			setHex(t, vm, "ciphertext", tt.ciphertext)
+			assert.Equal(t, tt.ciphertext, runHex(t, vm, `shisho.crypto.pc1.encrypt(key, plaintext)`))
+			assert.Equal(t, tt.plaintext, string(runBytes(t, vm, `shisho.crypto.pc1.decrypt(key, ciphertext)`)))
+		})
+	}
+
+	t.Run("round trip", func(t *testing.T) {
+		t.Parallel()
+		vm := newHostAPIVM(t)
+		data := make([]byte, 5000)
+		for i := range data {
+			data[i] = byte(i * 7)
+		}
+		setHex(t, vm, "key", "00102030405060708090a0b0c0d0e0f0")
+		setBytes(t, vm, "data", data)
+		assert.Equal(t, data, runBytes(t, vm, `shisho.crypto.pc1.decrypt(key, shisho.crypto.pc1.encrypt(key, data))`))
+	})
+
+	t.Run("key that isn't 16 bytes", func(t *testing.T) {
+		t.Parallel()
+		vm := newHostAPIVM(t)
+		_, err := vm.RunString(`shisho.crypto.pc1.decrypt(new ArrayBuffer(8), new ArrayBuffer(1))`)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "shisho.crypto.pc1.decrypt: key must be 16 bytes, got 8")
 	})
 }
 
