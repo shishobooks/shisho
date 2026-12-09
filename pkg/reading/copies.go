@@ -3,6 +3,7 @@ package reading
 import (
 	"context"
 	"database/sql"
+	"strings"
 	"time"
 
 	"github.com/pkg/errors"
@@ -28,6 +29,16 @@ type DismissedCopy struct {
 	Title       *string
 	Authors     []string
 	Identifiers []models.ReadThroughIdentifier
+}
+
+// CopyTitle is what a KOReader copy goes by: title, what KOReader knows it
+// as, or, when it knows none, the start of document, its hash, as the
+// Device's page names it (copyName in KOReaderUnrecognizedBooks.tsx).
+func CopyTitle(document string, title *string) string {
+	if title != nil && strings.TrimSpace(*title) != "" {
+		return *title
+	}
+	return "Untitled (" + document[:min(8, len(document))] + ")"
 }
 
 // copyReadThroughs narrows q, over read_throughs as rt, to c's Read-throughs.

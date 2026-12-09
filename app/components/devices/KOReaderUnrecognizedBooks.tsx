@@ -34,6 +34,7 @@ import { cn } from "@/libraries/utils";
 import type { DeviceResponse } from "@/types/generated/devices";
 import {
   LinkMatchIdentifier,
+  type DismissResponse,
   type LinkCandidate,
   type UnrecognizedBook,
 } from "@/types/generated/koreaderplugin";
@@ -42,7 +43,7 @@ import { formatLastRead } from "@/utils/readingProgress";
 
 // The name a copy goes by: KOReader's title, or the start of its hash when
 // KOReader knows none, as its Unlinked Read-throughs are named once it's
-// dismissed (dismissedCopy in pkg/koreaderplugin).
+// dismissed (CopyTitle in pkg/reading).
 const copyName = (book: UnrecognizedBook) =>
   book.title?.trim() || `Untitled (${book.document.slice(0, 8)})`;
 
@@ -62,6 +63,49 @@ const ReadingHistoryLink = ({ onClick }: { onClick?: () => void }) => (
     Reading History
   </Link>
 );
+
+// DismissedMessage says where dismissed books' reading went: their
+// Read-throughs to Reading History, or, with none, as for history's pages
+// with no status, their reading sessions to Reading Stats, or nothing when
+// they had neither, such as a book with only a Rating. onNavigate closes
+// the toast it's in.
+const DismissedMessage = ({
+  dismissed,
+  plural,
+  onNavigate,
+}: {
+  dismissed: DismissResponse;
+  plural: boolean;
+  onNavigate: () => void;
+}) => {
+  const whose = plural ? "Their" : "Its";
+  if (dismissed.unlinked_read_throughs > 0) {
+    return (
+      <p>
+        {dismissed.unlinked_read_throughs === 1
+          ? `${whose} Read-through is now on `
+          : `${whose} Read-throughs are now on `}
+        <ReadingHistoryLink onClick={onNavigate} />.
+      </p>
+    );
+  }
+  if (dismissed.reading_sessions > 0) {
+    return (
+      <p>
+        {whose} reading sessions count in{" "}
+        <Link
+          className="text-foreground underline underline-offset-2"
+          onClick={onNavigate}
+          to="/reading-stats"
+        >
+          Reading Stats
+        </Link>
+        .
+      </p>
+    );
+  }
+  return null;
+};
 
 // What tells two candidates apart: authors, File Type, and library.
 const candidateDetails = (candidate: LinkCandidate) =>
@@ -247,8 +291,9 @@ const ToLinkRow = ({
 
   const handleDismiss = async () => {
     const copy = { deviceId, document: book.document };
+    let dismissed: DismissResponse;
     try {
-      await dismiss.mutateAsync(copy);
+      dismissed = await dismiss.mutateAsync(copy);
     } catch (error) {
       toastRequestError(error, "Failed to dismiss the book");
       return;
@@ -260,10 +305,11 @@ const ToLinkRow = ({
       id,
       description: (
         <div className="mt-1 space-y-2">
-          <p>
-            Its Read-throughs are now on{" "}
-            <ReadingHistoryLink onClick={() => toast.dismiss(id)} />.
-          </p>
+          <DismissedMessage
+            dismissed={dismissed}
+            onNavigate={() => toast.dismiss(id)}
+            plural={false}
+          />
           <div className="flex justify-end">
             <Button
               onClick={() => {
@@ -625,7 +671,7 @@ const KOReaderUnrecognizedBooks = ({ device }: { device: DeviceResponse }) => {
     try {
       // Only the books listed, so one that arrived since isn't dismissed
       // unseen.
-      await dismissAll.mutateAsync({
+      const dismissed = await dismissAll.mutateAsync({
         deviceId: device.id,
         documents: toLink.map((book) => book.document),
       });
@@ -634,10 +680,13 @@ const KOReaderUnrecognizedBooks = ({ device }: { device: DeviceResponse }) => {
       toast.success(`Dismissed ${formatCount(toLink.length, "book")}`, {
         id,
         description: (
-          <p className="mt-1">
-            Their Read-throughs are now on{" "}
-            <ReadingHistoryLink onClick={() => toast.dismiss(id)} />.
-          </p>
+          <div className="mt-1">
+            <DismissedMessage
+              dismissed={dismissed}
+              onNavigate={() => toast.dismiss(id)}
+              plural
+            />
+          </div>
         ),
       });
     } catch (error) {

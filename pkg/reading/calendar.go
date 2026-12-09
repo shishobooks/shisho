@@ -291,6 +291,10 @@ type calendarSession struct {
 	ReadThroughTitle  *string   `bun:"rt_book_title"`
 	FileBookID        *int      `bun:"file_book_id"`
 	SourceDeviceID    *string   `bun:"source_device_id"`
+	// KOReaderDocument and CopyTitle are the dismissed KOReader copy a
+	// Session with no File was read in, and what KOReader knows it as.
+	KOReaderDocument *string `bun:"koreader_document"`
+	CopyTitle        *string `bun:"copy_title"`
 }
 
 // calendarSessions loads userID's Sessions that may touch rng in any time
@@ -303,6 +307,9 @@ func (svc *Service) calendarSessions(ctx context.Context, userID int, rng dayRan
 		ColumnExpr("rs.id, rs.started_at, rs.ended_at, rs.duration, rs.kind, rs.source, rs.measured").
 		ColumnExpr("rs.start_percentage, rs.end_percentage, rs.read_through_id, rs.source_device_id").
 		ColumnExpr("rt.book_id AS rt_book_id, rt.book_title AS rt_book_title, f.book_id AS file_book_id").
+		ColumnExpr("rs.koreader_document").
+		ColumnExpr(`CASE WHEN rs.koreader_document IS NULL THEN NULL ELSE (SELECT MAX(kub.title) FROM koreader_unrecognized_books AS kub
+			WHERE kub.user_id = rs.user_id AND kub.document = rs.koreader_document) END AS copy_title`).
 		Join("LEFT JOIN read_throughs AS rt ON rt.id = rs.read_through_id").
 		Join("LEFT JOIN files AS f ON f.id = rs.file_id").
 		Where("rs.user_id = ?", userID).
@@ -329,6 +336,10 @@ func (svc *Service) finishedOn(ctx context.Context, userID int, rng dayRange) ([
 type bookRefs struct {
 	bookIDs  []int
 	unlinked map[string]string
+	// copies are the dismissed KOReader copies whose Sessions have no
+	// Read-through, as history's pages with no status don't, by key, named
+	// as the copy.
+	copies map[string]string
 	// unnamed are Sessions whose File and Book are gone with no
 	// Read-through to say what they were. Nothing ties two of them to one
 	// Book, so each stands alone.
@@ -336,7 +347,7 @@ type bookRefs struct {
 }
 
 func newBookRefs() *bookRefs {
-	return &bookRefs{unlinked: map[string]string{}}
+	return &bookRefs{unlinked: map[string]string{}, copies: map[string]string{}}
 }
 
 func (r *bookRefs) addBook(id int) string {
@@ -360,6 +371,10 @@ func (r *bookRefs) addSession(s calendarSession) string {
 		return r.addUnlinked(*s.ReadThroughID, s.ReadThroughTitle)
 	case s.FileBookID != nil:
 		return r.addBook(*s.FileBookID)
+	case s.KOReaderDocument != nil:
+		key := "copy-" + *s.KOReaderDocument
+		r.copies[key] = CopyTitle(*s.KOReaderDocument, s.CopyTitle)
+		return key
 	}
 	key := "session-" + strconv.Itoa(s.ID)
 	r.unnamed = append(r.unnamed, key)
@@ -394,6 +409,9 @@ func (r *bookRefs) resolve(ctx context.Context, svc *Service, user *models.User)
 		refs[key] = ReadingStatsBookRef{Key: key, Title: book.Title, Book: bookLink(user, book)}
 	}
 	for key, title := range r.unlinked {
+		refs[key] = ReadingStatsBookRef{Key: key, Title: title, Unlinked: true}
+	}
+	for key, title := range r.copies {
 		refs[key] = ReadingStatsBookRef{Key: key, Title: title, Unlinked: true}
 	}
 	return refs, nil

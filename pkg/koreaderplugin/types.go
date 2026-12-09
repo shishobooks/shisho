@@ -333,6 +333,15 @@ type DismissAllPayload struct {
 	Documents []string `json:"documents" validate:"required,min=1,max=10000,dive,required,max=64"`
 }
 
+// DismissResponse is what dismissing copies made of their reading: how many
+// Unlinked Read-throughs it's on, which show on Reading History, and how
+// many Reading Sessions, which count in Reading Stats even with no
+// Read-through, as history's pages with no status have none.
+type DismissResponse struct {
+	UnlinkedReadThroughs int `json:"unlinked_read_throughs"`
+	ReadingSessions      int `json:"reading_sessions"`
+}
+
 // LinkPayload links an unrecognized copy to a File.
 type LinkPayload struct {
 	FileID int `json:"file_id" validate:"required,min=1"`

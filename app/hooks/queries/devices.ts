@@ -25,6 +25,7 @@ import type {
 } from "@/types/generated/devices";
 import type {
   DismissAllPayload,
+  DismissResponse,
   LinkCandidate,
   LinkCandidatesQuery,
   LinkPayload,
@@ -414,12 +415,12 @@ const invalidateCopyReading = (queryClient: QueryClient) => {
 };
 
 // A change to one unrecognized book: dismissing, restoring, or deleting its
-// history.
-const useUnrecognizedCopyAction = (action: string) => {
+// history. Dismissing answers what it made of the book's reading.
+const useUnrecognizedCopyAction = <TData = void>(action: string) => {
   const queryClient = useQueryClient();
-  return useMutation<void, ShishoAPIError, UnrecognizedCopyVariables>({
+  return useMutation<TData, ShishoAPIError, UnrecognizedCopyVariables>({
     mutationFn: ({ deviceId, document }) =>
-      API.request(
+      API.request<TData>(
         "POST",
         `/user/devices/${deviceId}/koreader-unrecognized/${document}/${action}`,
       ),
@@ -438,7 +439,7 @@ const useUnrecognizedCopyAction = (action: string) => {
 // Dismisses an unrecognized book: it's set aside, and its reading becomes
 // Unlinked Read-throughs on Reading History, to link later.
 export const useDismissKOReaderUnrecognized = () =>
-  useUnrecognizedCopyAction("dismiss");
+  useUnrecognizedCopyAction<DismissResponse>("dismiss");
 
 // Puts a dismissed book back on the list to link.
 export const useRestoreKOReaderUnrecognized = () =>
@@ -481,12 +482,12 @@ export const useUnlinkKOReaderUnrecognized = () => {
 export const useDismissAllKOReaderUnrecognized = () => {
   const queryClient = useQueryClient();
   return useMutation<
-    void,
+    DismissResponse,
     ShishoAPIError,
     { deviceId: string; documents: string[] }
   >({
     mutationFn: ({ deviceId, documents }) =>
-      API.request<void, DismissAllPayload>(
+      API.request<DismissResponse, DismissAllPayload>(
         "POST",
         `/user/devices/${deviceId}/koreader-unrecognized/dismiss-all`,
         { documents },

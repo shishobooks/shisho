@@ -161,10 +161,22 @@ func (h *handler) dismissAllUnrecognized(c echo.Context) error {
 	if err := c.Bind(&payload); err != nil {
 		return errors.WithStack(err)
 	}
-	if err := h.dismissAll(c.Request().Context(), user, device, payload.Documents); err != nil {
+	ctx := c.Request().Context()
+	dismissed, err := h.dismissAll(ctx, user, device, payload.Documents)
+	if err != nil {
 		return err
 	}
-	return errors.WithStack(c.NoContent(http.StatusNoContent))
+	return h.respondDismissed(c, user, dismissed)
+}
+
+// respondDismissed tells the page what dismissing documents made of their
+// reading.
+func (h *handler) respondDismissed(c echo.Context, user *models.User, documents []string) error {
+	response, err := h.dismissedReading(c.Request().Context(), user, documents)
+	if err != nil {
+		return err
+	}
+	return errors.WithStack(c.JSON(http.StatusOK, response))
 }
 
 // copyAction runs action on the copy the request's :document names, on the
@@ -184,9 +196,22 @@ func (h *handler) copyAction(c echo.Context, action func(context.Context, *model
 	return errors.WithStack(c.NoContent(http.StatusNoContent))
 }
 
-// dismissUnrecognized sets an unrecognized copy aside, still held.
+// dismissUnrecognized sets an unrecognized copy aside, its reading made
+// Unlinked Read-throughs.
 func (h *handler) dismissUnrecognized(c echo.Context) error {
-	return h.copyAction(c, h.dismiss)
+	user, device, err := h.ownDevice(c)
+	if err != nil {
+		return err
+	}
+	document := c.Param("document")
+	err = h.dismiss(c.Request().Context(), user, device, document)
+	if errors.Is(err, errCopyNotFound) {
+		return errcodes.NotFound("Unrecognized book")
+	}
+	if err != nil {
+		return err
+	}
+	return h.respondDismissed(c, user, []string{document})
 }
 
 // restoreUnrecognized puts a dismissed copy back to link.

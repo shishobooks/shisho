@@ -192,20 +192,14 @@ func (h *handler) pendingDismissed(ctx context.Context, user *models.User, devic
 	return documents, errors.WithStack(err)
 }
 
-// dismissedCopy is book as its Unlinked Read-throughs carry it. One
-// KOReader knows no title for goes by the start of its hash, as the
-// Device's page names it (copyName in KOReaderUnrecognizedBooks.tsx), until
-// KOReader describes it.
+// dismissedCopy is book as its Unlinked Read-throughs carry it, named by
+// CopyTitle until KOReader describes it.
 func dismissedCopy(book *models.KOReaderUnrecognizedBook) reading.DismissedCopy {
-	title := book.Title
-	if title == nil {
-		untitled := "Untitled (" + book.Document[:min(8, len(book.Document))] + ")"
-		title = &untitled
-	}
+	title := reading.CopyTitle(book.Document, book.Title)
 	return reading.DismissedCopy{
 		UserID:      book.UserID,
 		Document:    book.Document,
-		Title:       title,
+		Title:       &title,
 		Authors:     book.Authors,
 		Identifiers: readThroughIdentifiers(book.Identifiers),
 	}

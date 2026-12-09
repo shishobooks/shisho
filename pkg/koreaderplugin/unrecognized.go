@@ -592,8 +592,10 @@ func (h *handler) dismiss(ctx context.Context, user *models.User, device *device
 // dismiss does one. Linked and dismissed copies, and copies the page didn't
 // list, stay as they are. It runs in batches, under SQLite's limit on bound
 // values.
-func (h *handler) dismissAll(ctx context.Context, user *models.User, device *devices.Device, documents []string) error {
+// It returns the documents it dismissed.
+func (h *handler) dismissAll(ctx context.Context, user *models.User, device *devices.Device, documents []string) ([]string, error) {
 	const batch = 500
+	all := []string{}
 	for start := 0; start < len(documents); start += batch {
 		chunk := documents[start:min(start+batch, len(documents))]
 		var dismissed []string
@@ -604,7 +606,7 @@ func (h *handler) dismissAll(ctx context.Context, user *models.User, device *dev
 			Where("kub.dismissed_at IS NULL AND kub.reading_deleted_at IS NULL AND kub.linked_at IS NULL").
 			Scan(ctx, &dismissed)
 		if err != nil {
-			return errors.WithStack(err)
+			return nil, errors.WithStack(err)
 		}
 		if len(dismissed) == 0 {
 			continue
@@ -618,15 +620,44 @@ func (h *handler) dismissAll(ctx context.Context, user *models.User, device *dev
 			Where("dismissed_at IS NULL AND reading_deleted_at IS NULL AND linked_at IS NULL").
 			Exec(ctx)
 		if err != nil {
-			return errors.WithStack(err)
+			return nil, errors.WithStack(err)
 		}
 		for _, document := range dismissed {
 			if err := h.keepDismissed(ctx, user, device, document, nil); err != nil {
-				return err
+				return nil, err
 			}
 		}
+		all = append(all, dismissed...)
 	}
-	return nil
+	return all, nil
+}
+
+// dismissedReading counts what the user's dismissed copies of documents
+// made of their reading: Unlinked Read-throughs and Reading Sessions.
+func (h *handler) dismissedReading(ctx context.Context, user *models.User, documents []string) (DismissResponse, error) {
+	var response DismissResponse
+	// In batches, under SQLite's limit on bound values.
+	const batch = 500
+	for start := 0; start < len(documents); start += batch {
+		chunk := bun.List(documents[start:min(start+batch, len(documents))])
+		readThroughs, err := h.db.NewSelect().
+			Model((*models.ReadThrough)(nil)).
+			Where("rt.user_id = ? AND rt.koreader_document IN (?)", user.ID, chunk).
+			Count(ctx)
+		if err != nil {
+			return response, errors.WithStack(err)
+		}
+		sessions, err := h.db.NewSelect().
+			Model((*models.ReadingSession)(nil)).
+			Where("rs.user_id = ? AND rs.koreader_document IN (?)", user.ID, chunk).
+			Count(ctx)
+		if err != nil {
+			return response, errors.WithStack(err)
+		}
+		response.UnlinkedReadThroughs += int(readThroughs)
+		response.ReadingSessions += int(sessions)
+	}
+	return response, nil
 }
 
 // restore puts document on device, dismissed or with its reading deleted,

@@ -1,6 +1,7 @@
 package koreaderplugin
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"testing"
@@ -631,4 +632,79 @@ func TestDismiss_ItsUnlinkedReadThroughsGetBooksSuggested(t *testing.T) {
 	count, err = f.reading.SuggestionCount(f.ctx, &user)
 	require.NoError(t, err)
 	assert.Equal(t, 1, count)
+}
+
+// dismissedAs dismisses oldCopy on device and returns what the page is
+// told dismissing made.
+func (f *syncFixture) dismissedAs(user *models.User, device *devices.Device) DismissResponse {
+	f.t.Helper()
+	rec, err := f.web(f.h.dismissUnrecognized, http.MethodPost, "/", user, "", "id", device.ID, "document", oldCopy)
+	require.NoError(f.t, err)
+	require.Equal(f.t, http.StatusOK, rec.Code, rec.Body.String())
+	var response DismissResponse
+	require.NoError(f.t, json.Unmarshal(rec.Body.Bytes(), &response))
+	return response
+}
+
+func TestDismiss_SaysWhatItsReadingBecame(t *testing.T) {
+	t.Parallel()
+
+	t.Run("Read-throughs", func(t *testing.T) {
+		t.Parallel()
+		f := newSyncFixture(t)
+		f.heldOldCopy()
+		assert.Equal(t, DismissResponse{UnlinkedReadThroughs: 1, ReadingSessions: 1}, f.dismissedAs(f.user, f.device))
+	})
+
+	t.Run("history's pages with no status start no Read-through", func(t *testing.T) {
+		t.Parallel()
+		f := newSyncFixture(t)
+		f.backfill(UploadPayload{Pages: pages(oldCopy, 1, 30, f.day1), Unrecognized: []UnrecognizedPayload{unrecognizedAbout()}})
+		assert.Equal(t, DismissResponse{UnlinkedReadThroughs: 0, ReadingSessions: 1}, f.dismissedAs(f.user, f.device))
+	})
+
+	t.Run("a Rating alone waits for a Read-through", func(t *testing.T) {
+		t.Parallel()
+		f := newSyncFixture(t)
+		f.upload(UploadPayload{
+			Events:       []EventPayload{{ID: "rated", Type: PluginEventRating, Document: oldCopy, At: f.day1.Unix(), Rating: 4}},
+			Unrecognized: []UnrecognizedPayload{unrecognizedAbout()},
+		})
+		assert.Equal(t, DismissResponse{}, f.dismissedAs(f.user, f.device))
+	})
+}
+
+func TestDismissAll_SaysWhatTheirReadingBecame(t *testing.T) {
+	t.Parallel()
+	f := newSyncFixture(t)
+	f.heldOldCopy()
+	another := unrecognizedAbout()
+	another.Document = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+	f.backfill(UploadPayload{Pages: pages(another.Document, 1, 30, f.day1.Add(2*time.Hour)), Unrecognized: []UnrecognizedPayload{another}})
+	body, err := json.Marshal(DismissAllPayload{Documents: []string{oldCopy, another.Document}})
+	require.NoError(t, err)
+
+	rec, err := f.web(f.h.dismissAllUnrecognized, http.MethodPost, "/", f.user, string(body), "id", f.device.ID)
+
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var response DismissResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &response))
+	assert.Equal(t, DismissResponse{UnlinkedReadThroughs: 1, ReadingSessions: 2}, response)
+}
+
+func TestDismissed_SessionsWithNoReadThroughAreNamedOnTheCalendar(t *testing.T) {
+	t.Parallel()
+	f := newSyncFixture(t)
+	f.backfill(UploadPayload{Pages: append(pages(oldCopy, 1, 10, f.day1), pages(oldCopy, 11, 20, f.day1.Add(5*time.Hour))...),
+		Unrecognized: []UnrecognizedPayload{unrecognizedAbout()}})
+	require.NoError(t, f.dismissAs(f.user, f.device))
+	require.Empty(t, f.unlinked())
+
+	calendar, err := f.reading.StatsCalendar(f.ctx, f.user, f.day1.Year(), int(f.day1.Month()))
+	require.NoError(t, err)
+
+	require.Len(t, calendar.Books, 1, "both sessions are the copy's")
+	assert.Equal(t, "The Left Hand of Darkness", calendar.Books[0].Title)
+	assert.True(t, calendar.Books[0].Unlinked)
 }

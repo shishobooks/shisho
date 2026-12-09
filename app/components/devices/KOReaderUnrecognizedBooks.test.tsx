@@ -8,6 +8,7 @@ import { API } from "@/libraries/api";
 import { setAuth } from "@/testing/auth";
 import type { DeviceResponse } from "@/types/generated/devices";
 import type {
+  DismissResponse,
   LinkCandidate,
   UnrecognizedBook,
 } from "@/types/generated/koreaderplugin";
@@ -68,10 +69,14 @@ const unrecognized = (
 
 // stubAPI answers the unrecognized books routes from an in-memory list,
 // applying each link, unlink, dismiss, restore, and deletion, and records
-// every request.
+// every request. A dismissal answers dismissed.
 const stubAPI = (
   initial: UnrecognizedBook[],
   searchResults: LinkCandidate[] = [],
+  dismissed: DismissResponse = {
+    unlinked_read_throughs: 2,
+    reading_sessions: 3,
+  },
 ) => {
   let books = initial;
   return vi
@@ -113,7 +118,7 @@ const stubAPI = (
             ? { ...b, suggestions: [], dismissed_at: new Date().toISOString() }
             : b,
         );
-        return undefined;
+        return dismissed;
       }
       const copy = path.match(
         /\/koreader-unrecognized\/(\w+)\/(dismiss|restore|delete-reading)$/,
@@ -132,7 +137,7 @@ const stubAPI = (
             reading_deleted: action === "delete-reading",
           };
         });
-        return undefined;
+        return action === "dismiss" ? dismissed : undefined;
       }
       throw new Error(`unexpected request ${method} ${path}`);
     });
@@ -395,6 +400,58 @@ describe("KOReaderUnrecognizedBooks", () => {
     );
     expect(lastPost(request)).toEqual(["POST", `${LIST}/${DOCUMENT}/restore`]);
     await screen.findByRole("list", { name: "Unrecognized books" });
+  });
+
+  it("says where a dismissed book's reading went when it made no Read-through", async () => {
+    stubAPI([unrecognized()], [], {
+      unlinked_read_throughs: 0,
+      reading_sessions: 2,
+    });
+    const user = setupUser();
+    renderSection();
+
+    await user.click(
+      await screen.findByRole("button", {
+        name: "Dismiss Left Hand of Darkness",
+      }),
+    );
+
+    await waitFor(() => expect(toastSuccess).toHaveBeenCalled());
+    const calls = toastSuccess.mock.calls;
+    const [, options] = calls[calls.length - 1];
+    const message = render(<MemoryRouter>{options.description}</MemoryRouter>);
+    expect(message.container).toHaveTextContent(
+      "Its reading sessions count in Reading Stats.",
+    );
+    expect(
+      within(message.container).getByRole("link", { name: "Reading Stats" }),
+    ).toHaveAttribute("href", "/reading-stats");
+    expect(message.container).not.toHaveTextContent("Reading History");
+  });
+
+  it("says nothing of where a dismissed book's reading went when it had none", async () => {
+    stubAPI([unrecognized()], [], {
+      unlinked_read_throughs: 0,
+      reading_sessions: 0,
+    });
+    const user = setupUser();
+    renderSection();
+
+    await user.click(
+      await screen.findByRole("button", {
+        name: "Dismiss Left Hand of Darkness",
+      }),
+    );
+
+    await waitFor(() => expect(toastSuccess).toHaveBeenCalled());
+    const calls = toastSuccess.mock.calls;
+    const [, options] = calls[calls.length - 1];
+    const message = render(<MemoryRouter>{options.description}</MemoryRouter>);
+    expect(message.container).not.toHaveTextContent("Reading History");
+    expect(message.container).not.toHaveTextContent("Reading Stats");
+    expect(
+      within(message.container).getByRole("button", { name: "Undo" }),
+    ).toBeVisible();
   });
 
   it("restores a dismissed book to link, and deletes its reading only once confirmed", async () => {

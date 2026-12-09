@@ -655,12 +655,14 @@ type ReadingStatsCalendarDayBook struct {
 type ReadingStatsBookRef struct {
 	// Key stays the same for a Book in every month, so it can pick the
 	// Book's colour: "book-<id>"; for an Unlinked Read-through, which keeps no
-	// link to a Book, "read-through-<id>", or "session-<id>" for a Session of
-	// a deleted Book with no Read-through to name it.
+	// link to a Book, "read-through-<id>", "copy-<document>" for the
+	// Sessions with no Read-through of a KOReader copy the user dismissed,
+	// or "session-<id>" for a Session of a deleted Book with no Read-through
+	// to name it.
 	Key   string `json:"key"`
 	Title string `json:"title"`
-	// Unlinked is true for an Unlinked Read-through, or a Session of a
-	// deleted Book.
+	// Unlinked is true for an Unlinked Read-through, a dismissed KOReader
+	// copy's Sessions, or a Session of a deleted Book.
 	Unlinked bool `json:"unlinked"`
 	// Book is the Book when the user can still reach it: null when it's
 	// unlinked or sits in a library they no longer have access to.
