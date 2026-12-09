@@ -35,6 +35,15 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
 import { ContentWidth } from "@/contexts/ContentWidth";
 import {
   useDeleteReadThrough,
@@ -60,6 +69,7 @@ import {
 } from "@/utils/readingStatus";
 
 const PER_PAGE = 50;
+const ALL_YEARS = "all";
 
 const OUTCOME_FILTERS: { value: ReadThroughOutcome | null; label: string }[] = [
   { value: null, label: "All" },
@@ -237,6 +247,8 @@ const ReadingHistoryPage = () => {
   const outcomeParam = searchParams.get("outcome");
   const outcome = isOutcome(outcomeParam) ? outcomeParam : null;
   const unlinked = searchParams.get("unlinked") === "true";
+  const yearParam = Number(searchParams.get("year"));
+  const year = Number.isInteger(yearParam) && yearParam > 0 ? yearParam : null;
   const offset = (currentPage - 1) * PER_PAGE;
 
   const historyQuery = useReadingHistory({
@@ -244,6 +256,7 @@ const ReadingHistoryPage = () => {
     offset,
     ...(outcome ? { outcome } : {}),
     ...(unlinked ? { unlinked: true } : {}),
+    ...(year ? { year } : {}),
   });
   const deleteMutation = useDeleteReadThrough();
   const [editing, setEditing] = useState<ReadThrough | null>(null);
@@ -254,7 +267,11 @@ const ReadingHistoryPage = () => {
 
   const total = historyQuery.data?.total ?? 0;
   const items = historyQuery.data?.items ?? [];
-  const filtered = outcome !== null || unlinked;
+  const filtered = outcome !== null || unlinked || year !== null;
+  // The year in view is offered even before the list says it has one.
+  const years = [
+    ...new Set([...(year ? [year] : []), ...(historyQuery.data?.years ?? [])]),
+  ].sort((a, b) => b - a);
 
   const updateParams = (change: (params: URLSearchParams) => void) => {
     const params = new URLSearchParams(searchParams);
@@ -269,10 +286,16 @@ const ReadingHistoryPage = () => {
       else params.delete("outcome");
     });
 
-  const toggleUnlinked = () =>
+  const setUnlinked = (value: boolean) =>
     updateParams((params) => {
-      if (unlinked) params.delete("unlinked");
-      else params.set("unlinked", "true");
+      if (value) params.set("unlinked", "true");
+      else params.delete("unlinked");
+    });
+
+  const setYear = (value: string) =>
+    updateParams((params) => {
+      if (value === ALL_YEARS) params.delete("year");
+      else params.set("year", value);
     });
 
   const handlePageChange: PageChangeHandler = (page, options) => {
@@ -382,6 +405,22 @@ const ReadingHistoryPage = () => {
         </div>
 
         <div className="mb-4 flex flex-wrap items-center gap-2">
+          <Select
+            onValueChange={setYear}
+            value={year === null ? ALL_YEARS : String(year)}
+          >
+            <SelectTrigger aria-label="Year" className="h-8 w-32">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={ALL_YEARS}>All years</SelectItem>
+              {years.map((y) => (
+                <SelectItem key={y} value={String(y)}>
+                  {y}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
           <div
             aria-labelledby="reading-history-outcome-label"
             className="flex flex-wrap gap-1"
@@ -406,15 +445,16 @@ const ReadingHistoryPage = () => {
               );
             })}
           </div>
-          <Button
-            aria-pressed={unlinked}
-            className={cn(unlinked && "border-primary text-primary")}
-            onClick={toggleUnlinked}
-            size="sm"
-            variant="outline"
-          >
-            Unlinked
-          </Button>
+          {/* Unlinked narrows whichever outcome is chosen, so it's a switch
+              of its own rather than one more outcome. */}
+          <div className="flex items-center gap-2 border-l pl-3">
+            <Switch
+              checked={unlinked}
+              id="reading-history-unlinked"
+              onCheckedChange={setUnlinked}
+            />
+            <Label htmlFor="reading-history-unlinked">Unlinked only</Label>
+          </div>
         </div>
 
         {renderList()}

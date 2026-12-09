@@ -238,7 +238,9 @@ const StatsBody = ({
               These breakdowns leave out{" "}
               <Link
                 className="underline hover:text-foreground"
-                to="/reading-history?unlinked=true&outcome=finished"
+                to={`/reading-history?unlinked=true&outcome=finished${
+                  stats.year === null ? "" : `&year=${stats.year}`
+                }`}
               >
                 {formatCount(
                   stats.totals.unlinked_finished,

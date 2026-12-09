@@ -265,12 +265,17 @@ type ListReadingHistoryQuery struct {
 	Offset   int     `query:"offset" json:"offset,omitempty" validate:"min=0"`
 	Outcome  *string `query:"outcome" json:"outcome,omitempty" validate:"omitempty,oneof=underway finished abandoned" tstype:"ReadThroughOutcome"`
 	Unlinked bool    `query:"unlinked" json:"unlinked,omitempty"`
+	// Year lists the Read-throughs that ended in it, or began in it when
+	// they have no end, and those underway that began in it or before.
+	Year *int `query:"year" json:"year,omitempty" validate:"omitempty,min=1,max=9999"`
 }
 
-// ListReadingHistoryResponse is a page of Reading History, newest first.
+// ListReadingHistoryResponse is a page of Reading History, newest first,
+// with Years, every year it can be filtered to, newest first.
 type ListReadingHistoryResponse struct {
 	Items []*ReadingHistoryEntry `json:"items" tstype:"ReadingHistoryEntry[]"`
 	Total int                    `json:"total"`
+	Years []int                  `json:"years"`
 }
 
 // ReadingHistoryEntry is one Read-through on Reading History, with what it

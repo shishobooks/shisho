@@ -552,7 +552,7 @@ describe("ReadingStatsPage", () => {
     });
     expect(link).toHaveAttribute(
       "href",
-      "/reading-history?unlinked=true&outcome=finished",
+      "/reading-history?unlinked=true&outcome=finished&year=2026",
     );
     expect(link.closest("p")).toHaveTextContent(
       "These breakdowns leave out 2 unlinked finished Read-throughs.",

@@ -112,7 +112,11 @@ const renderPage = ({
         });
       if (path === "/api/user/libraries") return Response.json([]);
       if (path === "/api/reading/history")
-        return Response.json({ items: entries, total: entries.length });
+        return Response.json({
+          items: entries,
+          total: entries.length,
+          years: [2026, 2024],
+        });
       if (path === "/api/reading/read-throughs/1/sessions")
         return Response.json({
           time_zone: "America/Chicago",
@@ -229,13 +233,47 @@ describe("ReadingHistoryPage", () => {
       screen.getByRole("button", { name: "Did Not Finish" }),
     ).toHaveAttribute("aria-pressed", "true");
 
-    await user.click(screen.getByRole("button", { name: "Unlinked" }));
+    // Unlinked narrows the outcome chosen, so it's a switch, not another
+    // outcome button.
+    expect(screen.queryByRole("button", { name: /Unlinked/ })).toBeNull();
+    await user.click(screen.getByRole("switch", { name: "Unlinked only" }));
     await waitFor(() =>
       expect(historyRequests()).toContainEqual({
         limit: "50",
         offset: "0",
         outcome: "abandoned",
         unlinked: "true",
+      }),
+    );
+    expect(screen.getByRole("switch", { name: "Unlinked only" })).toBeChecked();
+  });
+
+  it("filters by the years it has, and opens a year from the URL", async () => {
+    const { user } = renderPage({ initialEntry: "/reading-history?year=2019" });
+    await screen.findByText("Gone");
+    expect(historyRequests()[0]).toMatchObject({ year: "2019" });
+
+    await user.click(screen.getByRole("combobox", { name: "Year" }));
+    const options = screen
+      .getAllByRole("option")
+      .map((option) => option.textContent);
+    expect(options).toEqual(["All years", "2026", "2024", "2019"]);
+
+    await user.click(screen.getByRole("option", { name: "2024" }));
+    await waitFor(() =>
+      expect(historyRequests()).toContainEqual({
+        limit: "50",
+        offset: "0",
+        year: "2024",
+      }),
+    );
+
+    await user.click(screen.getByRole("combobox", { name: "Year" }));
+    await user.click(screen.getByRole("option", { name: "All years" }));
+    await waitFor(() =>
+      expect(historyRequests()[historyRequests().length - 1]).toEqual({
+        limit: "50",
+        offset: "0",
       }),
     );
   });

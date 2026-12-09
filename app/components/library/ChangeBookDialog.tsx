@@ -347,7 +347,7 @@ export const ChangeBookDialog = ({
             {changeMutation.isPending && (
               <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />
             )}
-            {target === UNLINKED ? "Unlink" : "Link"}
+            {target === UNLINKED ? "Unlink" : linked ? "Move" : "Link"}
           </Button>
         </DialogFooter>
       </DialogContent>

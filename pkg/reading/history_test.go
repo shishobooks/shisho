@@ -353,3 +353,40 @@ func TestHistory_EndingTwiceKeepsTheFirstOutcome(t *testing.T) {
 	require.ErrorIs(t, svc.EndReadThrough(context.Background(), &staleCopy, models.ReadThroughOutcomeAbandoned, "2026-03-02"), ErrReadThroughEnded)
 	assert.Equal(t, models.ReadThroughOutcomeFinished, api.history("").Items[0].ReadThrough.Outcome)
 }
+
+// A year lists the Read-throughs that ended in it, as Reading Stats counts
+// them, or began in it when they have no end; one underway, every year from
+// the one it began; and one with no days, none.
+func TestHistory_FiltersByYear(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	user := createUser(t, db, "reader", 2)
+	api := newReadingAPI(t, db, user)
+	addUnlinked(t, db, user, "Across New Year", models.ReadThroughOutcomeFinished, strp("2023-12-20"), strp("2024-01-05"))
+	addUnlinked(t, db, user, "No End", models.ReadThroughOutcomeFinished, strp("2022-05-01"), nil)
+	addUnlinked(t, db, user, "Abandoned", models.ReadThroughOutcomeAbandoned, strp("2023-03-01"), strp("2023-03-10"))
+	addUnlinked(t, db, user, "Still Going", models.ReadThroughOutcomeUnderway, strp("2023-06-01"), nil)
+	addUnlinked(t, db, user, "Undated", models.ReadThroughOutcomeFinished, nil, nil)
+
+	assert.Equal(t, []string{"No End"}, titles(api.history("?year=2022")))
+	assert.Equal(t, []string{"Still Going", "Abandoned"}, titles(api.history("?year=2023")))
+	assert.Equal(t, []string{"Still Going", "Across New Year"}, titles(api.history("?year=2024")))
+	assert.Equal(t, 1, api.history("?year=2024&outcome=finished").Total)
+	assert.Equal(t, 5, api.history("").Total)
+}
+
+// Reading History offers every year it can list something in, newest
+// first, whatever else is filtered: up to this year while one is underway.
+func TestHistory_OffersTheYearsItHas(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	user := createUser(t, db, "reader", 2)
+	api := newReadingAPI(t, db, user)
+	addUnlinked(t, db, user, "Across New Year", models.ReadThroughOutcomeFinished, strp("2019-12-20"), strp("2020-01-05"))
+	addUnlinked(t, db, user, "Undated", models.ReadThroughOutcomeFinished, nil, nil)
+	assert.Equal(t, []int{2020}, api.history("?outcome=underway").Years)
+
+	thisYear := time.Now().Year()
+	addUnlinked(t, db, user, "Still Going", models.ReadThroughOutcomeUnderway, strp(fmt.Sprintf("%d-06-01", thisYear-2)), nil)
+	assert.Equal(t, []int{thisYear, thisYear - 1, thisYear - 2, 2020}, api.history("").Years)
+}

@@ -699,6 +699,7 @@ func (h *handler) listHistory(c echo.Context) error {
 	readThroughs, total, err := h.readingService.ListHistory(ctx, user.ID, HistoryOptions{
 		Outcome:  params.Outcome,
 		Unlinked: params.Unlinked,
+		Year:     params.Year,
 		Limit:    params.Limit,
 		Offset:   params.Offset,
 	})
@@ -709,7 +710,11 @@ func (h *handler) listHistory(c echo.Context) error {
 	if err != nil {
 		return err
 	}
-	return errors.WithStack(c.JSON(http.StatusOK, ListReadingHistoryResponse{Items: items, Total: total}))
+	years, err := h.readingService.HistoryYears(ctx, user.ID)
+	if err != nil {
+		return err
+	}
+	return errors.WithStack(c.JSON(http.StatusOK, ListReadingHistoryResponse{Items: items, Total: total, Years: years}))
 }
 
 // stats returns the caller's Reading Stats for one year, or all time. It

@@ -448,4 +448,15 @@ describe("ChangeBookDialog", () => {
     await screen.findByRole("radio", { name: /Dune/ });
     expect(screen.queryByText("Ebooks")).toBeNull();
   });
+
+  it("calls it a move for a Read-through already on a book", async () => {
+    const { user } = renderDialog({ entry: linked });
+
+    await user.click(await screen.findByRole("radio", { name: /Dune/ }));
+
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Move" })).toBeEnabled(),
+    );
+    expect(screen.queryByRole("button", { name: "Link" })).toBeNull();
+  });
 });

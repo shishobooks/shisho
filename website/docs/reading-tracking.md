@@ -166,7 +166,7 @@ Each time you read a book is a **Read-through**: when it started, when it ended,
 
 ### Reading History Page
 
-**Reading History**, in the user menu, lists every Read-through you have, across every library. Filter by **Finished**, **Did Not Finish**, or **Underway**, and with **Unlinked** to see only Read-throughs that aren't on a book, such as those of books that were deleted. Each row's menu offers **Edit dates** and **Delete**, as on the book's page, **Change book**, and ways to start a reread or end a Read-through you're still on.
+**Reading History**, in the user menu, lists every Read-through you have, across every library. Filter by year, by **Finished**, **Did Not Finish**, or **Underway**, and with **Unlinked only** to see only Read-throughs that aren't on a book, such as those of books that were deleted. A year lists what you finished or stopped in it, as [Reading Stats](./reading-stats.md) counts it, and what you were still reading. Each row's menu offers **Edit dates** and **Delete**, as on the book's page, **Change book**, and ways to start a reread or end a Read-through you're still on.
 
 **Change book** links a Read-through to a book in any library you can access, moves it to another book, or unlinks it. Linking a Read-through you've ended leaves the book's place on To Read and where its files open as they are. If the book already has the same Read-through, the two become one.
 
