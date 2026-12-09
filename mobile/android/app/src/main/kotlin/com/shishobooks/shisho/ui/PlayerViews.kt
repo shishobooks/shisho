@@ -46,7 +46,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.BottomSheetDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
@@ -89,7 +88,6 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
@@ -112,13 +110,13 @@ import com.shishobooks.shisho.core.Route
 import com.shishobooks.shisho.core.ServerPlace
 import com.shishobooks.shisho.player.AudioPlayer
 import com.shishobooks.shisho.player.PlayerProblem
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 // Pieces
 
@@ -129,7 +127,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun Control(
     tag: String, label: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, scale: Float = 0.9f,
-    shape: Shape = CircleShape, hint: String? = null, selected: Boolean = false, onLongClick: (() -> Unit)? = null,
+    shape: Shape = CircleShape, hint: String? = null, selected: Boolean = false, role: Role = Role.Button, onLongClick: (() -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
     Box(
@@ -137,7 +135,8 @@ fun Control(
             .testTag(tag)
             .clearAndSetSemantics {
                 contentDescription = label
-                role = Role.Button
+                this.role = role
+                // Android reports selected as selected only on a tab, and as checked otherwise.
                 if (selected) this.selected = true
                 if (!enabled) disabled()
                 onClick(hint) {
@@ -540,7 +539,7 @@ private fun BookmarkToast(added: Bookmark?, modifier: Modifier, gone: () -> Unit
 private fun Header(player: AudioPlayer, file: ListeningFile, close: () -> Unit, showBookmarks: () -> Unit, open: (Route) -> Unit) {
     Box(Modifier.fillMaxWidth().padding(top = 6.dp), Alignment.Center) {
         Control(
-            "player.book", text(R.string.go_to_book, file.book.title), { open(Route.Book(file.book.id)) },
+            "player.book", text(R.string.go_to_book, file.book.title), { open(Route.Book(file.book)) },
             Modifier.padding(horizontal = 96.dp), scale = 0.96f, shape = Theme.controlShape,
         ) {
             Row(Modifier.heightIn(min = 40.dp).padding(horizontal = 10.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
@@ -635,17 +634,37 @@ private fun Transport(player: AudioPlayer, modifier: Modifier = Modifier) {
     }
 }
 
-/** Offers another device's place without jumping to it (#912). */
+/**
+ * Offers another device's place without jumping to it (#912), in the
+ * player, or in the reader when reading. Its tags start with the same
+ * prefix on every platform.
+ */
 @Composable
-fun PlaceOfferBanner(offer: ServerPlace, accept: () -> Unit, dismiss: () -> Unit, modifier: Modifier = Modifier) {
-    val time = Format.clock(offer.seconds)
+fun PlaceOfferBanner(offer: ServerPlace, accept: () -> Unit, dismiss: () -> Unit, modifier: Modifier = Modifier, reading: Boolean = false) {
+    val web = offer.source == "web_reader"
     val device = offer.deviceName?.trim()?.takeIf(String::isNotEmpty)
-    val message = when {
-        offer.source == "web_reader" -> text(R.string.offer_web, time)
-        device != null -> text(R.string.offer_device, time, device)
-        else -> text(R.string.offer_other, time)
+    val message = if (reading) {
+        val percent = Format.percent(offer.percentage)
+        when {
+            web -> text(R.string.offer_read_web, percent)
+            device != null -> text(R.string.offer_read_device, percent, device)
+            else -> text(R.string.offer_read_other, percent)
+        }
+    } else {
+        val time = Format.clock(offer.seconds)
+        when {
+            web -> text(R.string.offer_web, time)
+            device != null -> text(R.string.offer_device, time, device)
+            else -> text(R.string.offer_other, time)
+        }
     }
-    Card(modifier.fillMaxWidth().testTag("player.offer")) {
+    OfferBanner(message, if (reading) "reader.offer" else "player.offer", accept, dismiss, modifier)
+}
+
+/** An offer to go to another place, with Go There and Stay Here. tag names the banner, and its buttons by suffix. */
+@Composable
+private fun OfferBanner(message: String, tag: String, accept: () -> Unit, dismiss: () -> Unit, modifier: Modifier) {
+    Card(modifier.fillMaxWidth().testTag(tag)) {
         Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
             Icon(Lucide.Refresh, 18.dp, tint = Theme.primary)
             Text(message, Modifier.weight(1f), style = Type.subheadline)
@@ -653,14 +672,14 @@ fun PlaceOfferBanner(offer: ServerPlace, accept: () -> Unit, dismiss: () -> Unit
             Text(
                 goThere,
                 Modifier
-                    .testTag("player.offer.accept")
+                    .testTag("$tag.accept")
                     .clickable(role = Role.Button, onClick = accept)
                     .heightIn(min = 44.dp)
                     .padding(horizontal = 4.dp)
                     .wrapContentHeight(Alignment.CenterVertically),
                 Theme.primary, style = Type.subheadline.semibold,
             )
-            Control("player.offer.dismiss", text(R.string.stay_here), dismiss, Modifier.size(44.dp)) { FixedIcon(Lucide.X, 16.dp, tint = Theme.mutedForeground) }
+            Control("$tag.dismiss", text(R.string.stay_here), dismiss, Modifier.size(44.dp)) { FixedIcon(Lucide.X, 16.dp, tint = Theme.mutedForeground) }
         }
     }
 }
@@ -709,11 +728,28 @@ fun ListenCard(progress: ListenProgress, modifier: Modifier = Modifier, enabled:
     }
     val percent = Format.percent(fraction)
     val spoken = listOf(title) + whichFile + listOfNotNull(chapter) + listOf(if (seconds > 1) "$percent, $detail" else detail)
-    val stacked = Theme.largeText
-    Control(
-        "book.listen", spoken.joinToString(", "), { model.listen(progress.fileId) }, modifier.fillMaxWidth(), enabled = enabled, scale = 0.98f,
-        shape = RoundedCornerShape(14.dp),
+    ProgressCard(
+        "book.listen", spoken.joinToString(", "), { model.listen(progress.fileId) }, modifier, enabled,
+        fill = if (finished) 0.0 else fraction, title = title, lines = whichFile.map { it to 2 } + listOfNotNull(chapter?.let { it to 1 }),
+        detail = detail, percent = percent.takeIf { seconds > 1 && !finished },
     ) {
+        if (playing) PlayingIndicator(true, 14.dp, Theme.primaryForeground) else FixedIcon(if (finished) Lucide.RotateCcw else Lucide.Headphones, 22.dp, tint = Theme.primaryForeground)
+    }
+}
+
+/**
+ * Variant E's bars on a Book's page, the listen bar and the read bar: the
+ * title, lines naming the File and the chapter (each with its most lines),
+ * a detail line, how far through, and the card filled as far as fill. At
+ * large text sizes the parts stack, so no word breaks.
+ */
+@Composable
+fun ProgressCard(
+    tag: String, spoken: String, onClick: () -> Unit, modifier: Modifier, enabled: Boolean, fill: Double, title: String,
+    lines: List<Pair<String, Int>>, detail: String?, percent: String?, icon: @Composable () -> Unit,
+) {
+    val stacked = Theme.largeText
+    Control(tag, spoken, onClick, modifier.fillMaxWidth(), enabled = enabled, scale = 0.98f, shape = RoundedCornerShape(14.dp)) {
         val shape = RoundedCornerShape(14.dp)
         Box(
             Modifier
@@ -726,54 +762,55 @@ fun ListenCard(progress: ListenProgress, modifier: Modifier = Modifier, enabled:
         ) {
             // The card is its own progress bar, filled as far as the user is.
             Box(Modifier.matchParentSize()) {
-                Box(Modifier.fillMaxHeight().fillMaxWidth(if (finished) 0f else fraction.toFloat()).background(Theme.primary))
+                Box(Modifier.fillMaxHeight().fillMaxWidth(fill.toFloat().coerceIn(0f, 1f)).background(Theme.primary))
             }
             val content: @Composable () -> Unit = {
                 Column(if (stacked) Modifier.fillMaxWidth() else Modifier, Arrangement.spacedBy(2.dp)) {
                     if (!stacked) Text(title, style = Type.callout.bold, color = Theme.primaryForeground)
-                    whichFile.forEach { Text(it, color = Theme.primaryForeground, style = Type.caption.medium, maxLines = 2) }
-                    chapter?.let { Text(it, color = Theme.primaryForeground, style = Type.caption.medium, maxLines = if (stacked) Int.MAX_VALUE else 1, overflow = TextOverflow.Ellipsis) }
-                    Text(detail, Modifier.alpha(0.8f), Theme.primaryForeground, style = Type.caption, maxLines = if (stacked) Int.MAX_VALUE else 1, overflow = TextOverflow.Ellipsis)
+                    lines.forEach { (line, most) ->
+                        Text(line, color = Theme.primaryForeground, style = Type.caption.medium, maxLines = if (stacked) Int.MAX_VALUE else most, overflow = TextOverflow.Ellipsis)
+                    }
+                    detail?.let {
+                        Text(it, Modifier.alpha(0.8f), Theme.primaryForeground, style = Type.caption, maxLines = if (stacked) Int.MAX_VALUE else 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
             }
-            val icon: @Composable () -> Unit = {
-                Box(Modifier.width(24.dp), Alignment.Center) {
-                    if (playing) PlayingIndicator(true, 14.dp, Theme.primaryForeground) else FixedIcon(if (finished) Lucide.RotateCcw else Lucide.Headphones, 22.dp, tint = Theme.primaryForeground)
-                }
-            }
+            val iconSlot: @Composable () -> Unit = { Box(Modifier.width(24.dp), Alignment.Center) { icon() } }
             if (stacked) {
                 Column(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 16.dp, vertical = 12.dp), Arrangement.spacedBy(6.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        icon()
+                        iconSlot()
                         Text(title, style = Type.callout.bold, color = Theme.primaryForeground)
                     }
                     content()
-                    if (seconds > 1 && !finished) Text(percent, color = Theme.primaryForeground, style = Type.title3.copy(fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.4).sp).tabular)
+                    percent?.let { Text(it, color = Theme.primaryForeground, style = Type.title3.copy(fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.4).sp).tabular) }
                 }
             } else {
                 Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 16.dp, vertical = 12.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-                    icon()
+                    iconSlot()
                     Box(Modifier.weight(1f)) { content() }
-                    if (seconds > 1 && !finished) {
-                        Text(percent, color = Theme.primaryForeground, style = Type.title3.copy(fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.4).sp).tabular)
-                    }
+                    percent?.let { Text(it, color = Theme.primaryForeground, style = Type.title3.copy(fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.4).sp).tabular) }
                 }
             }
         }
     }
 }
 
-/** A File's listen button beside its row on the Book's page: headphones, or the playing indicator while it plays. */
+/**
+ * A File's listen button beside its row on the Book's page: headphones, or
+ * the playing indicator while it plays. available is whether it can play
+ * now, which takes the server for one not downloaded.
+ */
 @Composable
-fun FileListenButton(fileId: Long, label: String, enabled: Boolean, narrators: List<String> = emptyList()) {
+fun FileListenButton(fileId: Long, label: String, available: Boolean, narrators: List<String> = emptyList()) {
     val model = LocalModel.current
     val player = model.session?.player
     val playing = player?.file?.fileId == fileId && player.showsPlaying
     // Names the narrators too, since editions often share a name.
     val spoken = if (narrators.isEmpty()) text(R.string.listen_to, label) else text(R.string.listen_to_narrated, label, narrators.joinToString(", "))
     Control(
-        "file.listen.$fileId", spoken, { model.listen(fileId) }, Modifier.size(44.dp),
-        enabled = enabled, shape = RoundedCornerShape(10.dp),
+        "file.listen.$fileId", spoken, { model.listen(fileId) }, Modifier.size(44.dp).needsConnection(available),
+        enabled = available, shape = RoundedCornerShape(10.dp),
     ) {
         Box(Modifier.size(40.dp).background(Theme.primary.copy(alpha = 0.12f), RoundedCornerShape(10.dp)), Alignment.Center) {
             if (playing) PlayingIndicator(true, 14.dp) else FixedIcon(Lucide.Headphones, 18.dp, tint = Theme.primary)

@@ -14,6 +14,7 @@ internal val catalogMigrations = listOf(
         createJournal(db)
         createBookmarks(db)
         createDownloads(db)
+        createReaderState(db)
     },
 )
 
@@ -159,6 +160,9 @@ private fun createCatalog(db: Db) {
             title TEXT NOT NULL,
             start_ms INTEGER,
             start_page INTEGER,
+            -- Where it starts, as the book's navigation document wrote it,
+            -- for the reader's table of contents.
+            href TEXT,
             PRIMARY KEY (file_id, position)
         )
         """,
@@ -628,7 +632,10 @@ private fun createDownloads(db: Db) {
             error TEXT,
             -- Queued again for a replaced File, its old copy still here.
             replacing INTEGER NOT NULL DEFAULT 0,
-            requested_at REAL NOT NULL
+            requested_at REAL NOT NULL,
+            -- Finished while the reader still had it open, so it goes once
+            -- the reader lets go of it, or at the next launch.
+            remove_pending INTEGER NOT NULL DEFAULT 0
         )
         """,
     )

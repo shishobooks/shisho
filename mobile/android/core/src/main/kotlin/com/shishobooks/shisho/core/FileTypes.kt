@@ -26,10 +26,11 @@ object FileTypes {
     fun isAudiobook(fileType: String): Boolean = fileType == "m4b"
 
     /**
-     * The File Types this version opens: only audiobooks, in the player,
-     * until it has a reader. Home's cards go on in a File of one of these.
+     * The File Types this version opens: audiobooks in the player, and
+     * Reflowable ebooks in the reader, until comics and PDFs have their
+     * pager. Home's cards go on in a File of one of these.
      */
-    val openable: Set<String> = setOf("m4b")
+    val openable: Set<String> get() = setOf("m4b") + ReaderTypes.reflowable
 }
 
 /** The shape of a cover: its width over its height. */
@@ -89,8 +90,12 @@ sealed interface ProgressLeft {
     data class Words(val count: Long) : ProgressLeft
 
     companion object {
-        /** Null at the end, or with nothing to count it by. */
-        fun of(progress: Double, durationSeconds: Double?, pageCount: Long?, wordCount: Long?): ProgressLeft? {
+        /**
+         * Null at the end, or with nothing to count it by. pagesLeft, when
+         * known exactly, as the Read card knows it, is said rather than an
+         * estimate from the percentage.
+         */
+        fun of(progress: Double, durationSeconds: Double?, pageCount: Long?, wordCount: Long?, pagesLeft: Long? = null): ProgressLeft? {
             val rest = 1 - progress.coerceIn(0.0, 1.0)
             return when {
                 rest <= 0 -> null
@@ -102,7 +107,7 @@ sealed interface ProgressLeft {
                     val whole = Math.round(exact).toDouble()
                     Time(if (kotlin.math.abs(exact - whole) < 0.000001) whole else exact)
                 }
-                pageCount != null && pageCount > 0 -> Pages(Math.round(pageCount * rest))
+                pageCount != null && pageCount > 0 -> Pages(pagesLeft ?: Math.round(pageCount * rest))
                 wordCount != null && wordCount > 0 -> Words(Math.round(wordCount * rest))
                 else -> null
             }

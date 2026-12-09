@@ -4,7 +4,7 @@ The Shisho app is Shisho's own app for iPhone, iPad, and Android 10 or newer. It
 
 Install it on iPhone or iPad from the [App Store](https://apps.apple.com/app/id6840226801). The Android app isn't available to install yet.
 
-On Android, you can sign in, browse and search offline, switch between accounts, manage your reading record, listen to audiobooks, and download and share files. It can't open ebooks, comics, or PDFs yet. What this page says about those and the **Downloaded** filter is for iPhone and iPad.
+On Android, you can sign in, browse and search offline, switch between accounts, manage your reading record, listen to audiobooks, read EPUB, KePub, MOBI, and AZW3 books, and download and share files. It can't open comics or PDFs yet. What this page says about those is for iPhone and iPad.
 
 ## Server Requirements
 
@@ -54,7 +54,7 @@ Covers download as you browse. To have every cover on the device before going of
 
 ### When the Server Can't Be Reached
 
-When the phone has no network, or your server doesn't answer, as with a home server when you're away from home, a bar above the tabs says **Offline** or **Can't reach your server**. Browsing, searching, and your downloads keep working. On iPhone and iPad, books with nothing downloaded look dimmed, and need a connection to open or play.
+When the phone has no network, or your server doesn't answer, as with a home server when you're away from home, a bar above the tabs says **Offline** or **Can't reach your server**. Browsing, searching, and your downloads keep working. Books with nothing downloaded look dimmed, and need a connection to open or play.
 
 ## Your Reading Record
 
@@ -119,7 +119,7 @@ The car doesn't need the app open on the phone, and it works offline for downloa
 
 Books with an EPUB, KePub, MOBI, AZW3, CBZ, or PDF file have a **Read** button. A book with several such files has a read button on each in its list of files, and **Read** opens the one you read last. The reader needs the whole book before it can show a page, so opening a book that isn't on the phone [downloads](#downloads) it, and it stays on the phone, opening without a connection, until you remove it. If you close the reader before the book arrives, it keeps downloading in **Downloads**.
 
-A tap on the left or right third of the page turns it, and a tap in the middle shows or hides the controls. A tap on a footnote reference opens the note in a card beside it, and a tap on a picture in the middle of the page opens it on its own. Press and hold to select text and use **Copy**, **Look Up**, and the rest of the system's menu.
+A tap on the left or right third of the page turns it, and a tap in the middle shows or hides the controls. A tap on a footnote reference opens the note in a card beside it, and a tap on a picture in the middle of the page opens it on its own. Press and hold to select text and use **Copy** and the rest of the system's menu.
 
 In **Scrolled** layout, swipe left or right to go to the next or previous chapter.
 
@@ -127,10 +127,10 @@ The controls have:
 
 - **Contents**, the book's chapters. For EPUB and KePub books these are the chapters Shisho has for the file, so [editing them](./metadata.md#chapters) changes them in the app too. MOBI and AZW3 books use the table of contents inside the file.
 - A bar across the bottom to move through the book, with [back and forward](./reading-and-playback.md#going-back-after-a-jump) at its ends to where you were before a jump. In the app, going to another device's place is a jump too.
-- **Search**, which finds a word or phrase anywhere in the book, as [search in the Shisho reader](./reading-and-playback.md#searching-inside-a-book) does. With a keyboard, Command-F opens search, Command-G and Shift-Command-G step through the results, and Escape closes it.
+- **Search**, which finds a word or phrase anywhere in the book, as [search in the Shisho reader](./reading-and-playback.md#searching-inside-a-book) does. With a keyboard, Command-F opens search, Command-G and Shift-Command-G step through the results, and Escape closes it. On Android, use Ctrl in place of Command.
 - **Settings**: the Shisho reader's [display settings](./reading-and-playback.md#display-settings). Settings are kept on each phone or tablet, so an iPad can read at a different size than a phone, and they apply to every book and account on it.
 
-To read in your own font, open **Font** in the settings and tap **Import Font** to choose a TTF, OTF, or WOFF2 file from Files. The font stays on the phone or tablet, never on your server, and every account on it can use it.
+To read in your own font, open **Font** in the settings and tap **Import Font** to choose a TTF, OTF, or WOFF2 file from Files, or on Android from the file picker. The font stays on the phone or tablet, never on your server, and every account on it can use it.
 
 In Paginated layout, tap the pages left in the chapter, under the page, to count the pages left in the book instead.
 

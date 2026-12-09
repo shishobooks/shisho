@@ -1,10 +1,10 @@
 package com.shishobooks.shisho.core
 
-import kotlinx.serialization.Serializable
 import java.util.Locale
 import java.util.UUID
 import kotlin.math.abs
 import kotlin.math.roundToLong
+import kotlinx.serialization.Serializable
 
 // Times here are seconds since 1970, as the account database keeps them.
 
@@ -195,6 +195,70 @@ object PlaceRules {
     }
 
     /**
+     * Where an ebook opens: a CFI in a Reflowable File, a 0-based page in a
+     * Page-based one, or how far through the book when the place has only a
+     * percentage.
+     */
+    sealed interface EbookStart {
+        data class Cfi(val cfi: String) : EbookStart
+
+        data class Page(val page: Long) : EbookStart
+
+        data class Fraction(val fraction: Double) : EbookStart
+    }
+
+    data class EbookChoice(
+        /** Where it opens, or null for the start. */
+        val start: EbookStart?,
+        /** How far through the book start is, which is where it opens when this copy of the book can't find the CFI. */
+        val percentage: Double,
+        val offer: ServerPlace?,
+    )
+
+    /** A place in an ebook: its CFI, when the reader that left it gave one, and how far through the book it is. */
+    data class EbookPlace(val cfi: String?, val percentage: Double)
+
+    /** The same rules for an ebook, whose places are CFIs, or pages in a Page-based File. */
+    fun openEbook(local: LocalPlace?, server: ServerPlace?, ownDeviceId: String): EbookChoice {
+        val (useServer, offer) = decide(local, server, ownDeviceId) { s, l ->
+            ebookPlacesDiffer(EbookPlace(s.cfi, s.percentage), EbookPlace(l.cfi, l.percentage), s.page to l.page)
+        }
+        if (useServer && server != null) {
+            return EbookChoice(start(server.cfi, server.page, server.percentage), server.percentage, offer)
+        }
+        if (local == null) return EbookChoice(null, 0.0, offer)
+        return EbookChoice(start(local.cfi, local.page, local.percentage), local.percentage, offer)
+    }
+
+    private fun start(cfi: String?, page: Long?, percentage: Double): EbookStart = when {
+        page != null -> EbookStart.Page(page)
+        cfi != null -> EbookStart.Cfi(cfi)
+        else -> EbookStart.Fraction(percentage)
+    }
+
+    /** Ebook places this close are the same place, when either has no CFI to compare. */
+    const val EBOOK_SAME_WITHIN = 0.005
+
+    /**
+     * pages are each place's page in a Page-based File: two pages are the
+     * same place only when they're the same page. Two places in a Reflowable
+     * File are the same when one is on the other's page, as a reader saves
+     * its page as a range: going there wouldn't move the reader. Readers
+     * measure how far through a book they are each in their own way
+     * (KOReader counts its pages), so percentages are only the last resort,
+     * for a place without a CFI.
+     */
+    fun ebookPlacesDiffer(a: EbookPlace, b: EbookPlace, pages: Pair<Long?, Long?> = null to null): Boolean {
+        val (first, second) = pages
+        if (first != null && second != null) return first != second
+        if (a.cfi != null && a.cfi == b.cfi) return false
+        val spanA = a.cfi?.let(CfiSpan::parse)
+        val spanB = b.cfi?.let(CfiSpan::parse)
+        if (spanA != null && spanB != null) return !spanA.overlaps(spanB)
+        return abs(a.percentage - b.percentage) >= EBOOK_SAME_WITHIN
+    }
+
+    /**
      * Which side's place a File opens at, and the other device's place to
      * offer instead. differs says whether a server place and a local one are
      * different places.
@@ -222,6 +286,38 @@ object PlaceRules {
         server?.takeIf {
             it.deviceId != ownDeviceId && it.occurredAt > (known ?: Double.NEGATIVE_INFINITY) && abs(it.seconds - at) > SAME_WITHIN
         }
+
+    /**
+     * The same for an ebook, where the reader is at a CFI, or at page in a
+     * Page-based File. sentTo is the place the reader was sent to, opening
+     * the book or from the offer, while they haven't moved from it: the
+     * screen can land a few lines past it, as a scrolled book does, and this
+     * device's own place, come back from a device that went there, would
+     * otherwise be offered back.
+     */
+    fun offerWhileReading(
+        server: ServerPlace?, at: EbookPlace, page: Long? = null, sentTo: String? = null, known: Double?, ownDeviceId: String,
+    ): ServerPlace? = server?.takeIf {
+        it.deviceId != ownDeviceId && it.occurredAt > (known ?: Double.NEGATIVE_INFINITY) &&
+            ebookPlacesDiffer(EbookPlace(it.cfi, it.percentage), at, it.page to page) && !overlap(it.cfi, sentTo)
+    }
+
+    /** Whether two CFIs share some of the book: a point on a page, or two pages that overlap. False when either isn't a CFI. */
+    private fun overlap(a: String?, b: String?): Boolean {
+        val first = a?.let(CfiSpan::parse) ?: return false
+        val second = b?.let(CfiSpan::parse) ?: return false
+        return first.overlaps(second)
+    }
+
+    /**
+     * The place to save for page, a reader's page as a range CFI, after a
+     * jump to another device's place target: target itself while the page
+     * holds it. Saved as the page, the place would go back to the other
+     * device as the top of this page, a little before its own, and the
+     * readers would move each other back a little at each handoff. Null once
+     * the page doesn't hold it, as after a turn.
+     */
+    fun arrived(page: String?, goingTo: String): String? = goingTo.takeIf { overlap(page, goingTo) }
 }
 
 /** A chapter of an audiobook, from Shisho's chapter list (ADR 0022). */

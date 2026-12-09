@@ -180,7 +180,7 @@ private fun BookName(ref: StatsBookRef, colors: Map<String, String>, books: Map<
                 title,
                 titleModifier
                     .testTag("calendar.book.${summary.id}")
-                    .clickableIn(Theme.shape, remember { MutableInteractionSource() }, null) { model.push(Route.Book(summary.id)) }
+                    .clickableIn(Theme.shape, remember { MutableInteractionSource() }, null) { model.push(Route.Book(summary)) }
                     .heightIn(min = 44.dp)
                     .wrapContentHeight(Alignment.CenterVertically),
                 Theme.foreground, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis,

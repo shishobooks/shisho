@@ -32,6 +32,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -55,9 +56,12 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -69,6 +73,8 @@ import com.shishobooks.shisho.core.CoverShape
 import com.shishobooks.shisho.core.FileTypes
 import com.shishobooks.shisho.core.Format
 import com.shishobooks.shisho.core.ListenProgress
+import com.shishobooks.shisho.core.ReadProgress
+import com.shishobooks.shisho.core.ReaderTypes
 import com.shishobooks.shisho.core.ResourceKind
 import com.shishobooks.shisho.core.Route
 import com.shishobooks.shisho.core.TagNamespaces
@@ -76,41 +82,62 @@ import com.shishobooks.shisho.core.book as readBook
 import com.shishobooks.shisho.core.download as readDownload
 import com.shishobooks.shisho.core.listenProgress
 import com.shishobooks.shisho.core.plainText
+import com.shishobooks.shisho.core.readProgress
 import com.shishobooks.shisho.core.related as readRelated
 import com.shishobooks.shisho.core.standing as readStanding
 import kotlinx.coroutines.launch
 
 /**
  * A Book from the device's copy of the catalog: its cover, with the cover's
- * color washed behind it, its title and authors, and its Files.
+ * color washed behind it, its title and authors, and its Files. initial is
+ * what the page it was opened from knew, shown until the full Book loads.
  */
 @Composable
-fun BookScreen(id: Long, relatedTab: String?) {
+fun BookScreen(id: Long, relatedTab: String?, initial: BookSummary? = null) {
     // Read is null until it's read, and its book null when it's gone.
     val found by observed("book", id) { Read(readBook(it, id)) }
     val standing by observed("standing", id) { readStanding(it, id) }
     val related by observed("related", id) { Read(readRelated(it, id)) }
     val deviceId = LocalModel.current.session?.account?.deviceId.orEmpty()
     val listen by observed("listen", id, deviceId) { Read(listenProgress(it, id, ownDeviceId = deviceId)) }
+    // Comics and PDFs open in the reader once it has their pager (#927).
+    val reading by observed("read", id, deviceId) { Read(readProgress(it, id, ownDeviceId = deviceId, types = ReaderTypes.reflowable)) }
     var tab by rememberSaveable { mutableStateOf(relatedTab) }
     val scroll = rememberScrollState()
     var tint by remember { mutableStateOf<Color?>(null) }
     val book = found?.value
+    val summary = book?.summary ?: initial.takeIf { found == null }
 
-    CoverPage(book?.summary?.title.orEmpty(), scroll, tint) {
+    CoverPage(summary?.title.orEmpty(), scroll, tint) {
         when {
-            book != null -> {
-                BookHero(book, standing) { tint = it }
+            summary != null -> {
+                BookHero(summary, book, standing) { tint = it }
                 val progress = listen?.value
+                val read = reading?.value
                 Column(Modifier.widthIn(max = 520.dp).fillMaxWidth().align(Alignment.CenterHorizontally)) {
-                    if (progress != null) ListenCard(progress, Modifier.padding(top = 22.dp), LocalModel.current.canOpen(progress.fileId))
-                    BookDownloadButton(id, Modifier.padding(top = if (progress == null) 22.dp else 10.dp))
+                    if (progress != null) {
+                        val available = LocalModel.current.canOpen(progress.fileId)
+                        ListenCard(progress, Modifier.padding(top = 22.dp).needsConnection(available), available)
+                    }
+                    if (read != null) {
+                        val pool = LocalModel.current.readerPages
+                        val readerOpen = LocalModel.current.reader != null
+                        // The reader opens on pages booted while the Book's
+                        // page shows, and boots more once it closes. Not while
+                        // it's open, as when the window changes under it.
+                        LaunchedEffect(pool, readerOpen) { if (!readerOpen) pool.prewarm() }
+                        val available = LocalModel.current.canOpen(read.fileId)
+                        ReadCard(read, Modifier.padding(top = if (progress == null) 22.dp else 10.dp).needsConnection(available), available)
+                    }
+                    BookDownloadButton(id, Modifier.padding(top = if (progress == null && read == null) 22.dp else 10.dp))
                 }
-                Details(book, progress)
-                val near = related?.value
-                // The Books near this one, at the bottom as the web's phone
-                // layout has its Related panel.
-                if (near != null && !near.isEmpty) RelatedPanel(id, near, tab, { tab = it }, Modifier.padding(top = 32.dp))
+                if (book != null) {
+                    Details(book, progress, read)
+                    val near = related?.value
+                    // The Books near this one, at the bottom as the web's
+                    // phone layout has its Related panel.
+                    if (near != null && !near.isEmpty) RelatedPanel(id, near, tab, { tab = it }, Modifier.padding(top = 32.dp))
+                }
             }
             found != null -> EmptyNotice(text(R.string.book_gone), Lucide.Book, Modifier.padding(top = 80.dp))
         }
@@ -163,18 +190,25 @@ fun HeroCover(book: BookSummary, width: Dp, shape: Float, modifier: Modifier = M
     Cover(book, width, modifier, file, shape, large = true) { image: ImageBitmap -> scope.launch { onTint(averageColor(image)) } }
 }
 
+/**
+ * The cover, Series, title, subtitle, and creators: from summary alone, what
+ * the page was opened with, until the full Book loads.
+ */
 @Composable
-private fun BookHero(book: BookDetail, standing: BookStanding?, onTint: (Color) -> Unit) {
+private fun BookHero(summary: BookSummary, book: BookDetail?, standing: BookStanding?, onTint: (Color) -> Unit) {
     val model = LocalModel.current
     val resources = resources()
-    val summary = book.summary
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         Box {
-            val shape = CoverShape.own(summary.coverAspectRatio, book.files.filter { it.fileRole != "supplement" }.map { CoverShape.Source(it.fileType, it.coverVersion.isNotEmpty()) })
+            // The cover's own shape, from which main Files have a cover once
+            // the Book has loaded, and from their kinds alone until then.
+            val sources = book?.files?.filter { it.fileRole != "supplement" }?.map { CoverShape.Source(it.fileType, it.coverVersion.isNotEmpty()) }
+                ?: summary.fileTypes.map { CoverShape.Source(it, false) }
+            val shape = CoverShape.own(summary.coverAspectRatio, sources)
             HeroCover(summary, if (Theme.tablet) 260.dp else 200.dp, shape, onTint = onTint)
             standing?.status?.let { ReadingStatusRibbon(it, summary.progress, Modifier.padding(start = 10.dp), 1.25f) }
         }
-        book.series.firstOrNull()?.let { series ->
+        book?.series?.firstOrNull()?.let { series ->
             val range = series.number?.let { Format.seriesRange(it, series.numberEnd) }
             val spoken = listOfNotNull(range?.let { spokenNumber(it, resources) }, series.name).joinToString(", ")
             Row(
@@ -195,17 +229,27 @@ private fun BookHero(book: BookDetail, standing: BookStanding?, onTint: (Color) 
             summary.title, Modifier.padding(top = 10.dp).testTag("book.detail.title").semantics { heading() },
             style = Type.geist(30.sp).bold.copy(letterSpacing = (-0.4).sp, lineHeight = 36.sp), textAlign = TextAlign.Center,
         )
-        book.subtitle?.takeIf(String::isNotEmpty)?.let {
+        book?.subtitle?.takeIf(String::isNotEmpty)?.let {
             Text(it, Modifier.padding(top = 6.dp), Theme.mutedForeground, style = Type.callout, textAlign = TextAlign.Center)
         }
-        if (book.authors.isNotEmpty()) {
-            val by = text(R.string.by_links)
+        val by = text(R.string.by_links)
+        if (book != null && book.authors.isNotEmpty()) {
             Text(
                 linkedText {
                     muted(by)
                     byline(book.authors, resources)
                 },
                 Modifier.padding(top = 10.dp).testTag("book.detail.authors"), style = Type.callout, textAlign = TextAlign.Center,
+            )
+        } else if (book == null && summary.authors.isNotEmpty()) {
+            // Until the Book loads, its creators unlinked, as the grid names them.
+            val muted = Theme.mutedForeground
+            Text(
+                buildAnnotatedString {
+                    withStyle(SpanStyle(color = muted)) { append(by) }
+                    append(summary.authors)
+                },
+                Modifier.padding(top = 10.dp), style = Type.callout, textAlign = TextAlign.Center,
             )
         }
     }
@@ -223,7 +267,7 @@ private fun LinkedText.byline(authors: List<BookDetail.Author>, resources: Resou
 }
 
 @Composable
-private fun Details(book: BookDetail, listen: ListenProgress?) {
+private fun Details(book: BookDetail, listen: ListenProgress?, read: ReadProgress?) {
     // The user's Reading Status and Rating, changed here online or not,
     // between its Download button and its facts, where iOS's Book page has
     // them.
@@ -265,7 +309,7 @@ private fun Details(book: BookDetail, listen: ListenProgress?) {
             countOf(R.plurals.files, book.files.size), Modifier.padding(top = 32.dp, bottom = 10.dp).semantics { heading() },
             Theme.mutedForeground, style = Type.subheadline,
         )
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) { book.files.forEach { FileCard(it, book.summary, listen) } }
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) { book.files.forEach { FileCard(it, book.summary, listen, read) } }
     }
 }
 
@@ -309,16 +353,17 @@ private const val CHIPS = 12
 /**
  * One of a Book's Files, as the web app's file row shows it: its cover,
  * name, format, a quiet line of facts, its narrators, and how far through it
- * the user is. Tapping it opens the File's own page.
+ * the user is, as the Listen or Read card says when it's about the File
+ * ([listen], [read]). Tapping it opens the File's own page.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun FileCard(file: BookDetail.File, book: BookSummary, listen: ListenProgress?) {
+private fun FileCard(file: BookDetail.File, book: BookSummary, listen: ListenProgress?, read: ReadProgress?) {
     val model = LocalModel.current
     val download by observed("download.${file.id}", file.id) { readDownload(it, file.id) }
     val supported = FileTypes.isKnown(file.fileType)
     // The File has a saved place to clear.
-    val canClear = shownProgress(file, listen) != null
+    val canClear = shownProgress(file, listen, read) != null
     val hasMenu = canClear || hasFileDownloadItems(supported, download)
     var menu by remember { mutableStateOf(false) }
     var clearing by rememberSaveable { mutableStateOf(false) }
@@ -368,7 +413,7 @@ private fun FileCard(file: BookDetail.File, book: BookSummary, listen: ListenPro
                         } else {
                             Facts(file, fileFacts(file))
                             Narrators(file, Modifier.testTag("book.detail.narrator"), Type.footnote)
-                            FileProgressLine(file, listen, Modifier.padding(top = 3.dp))
+                            FileProgressLine(file, listen, read, Modifier.padding(top = 3.dp))
                             DownloadStatusLine(file.id, download)
                         }
                     }
@@ -390,6 +435,9 @@ private fun FileCard(file: BookDetail.File, book: BookSummary, listen: ListenPro
             // Every audiobook File plays from here; Listen above plays the
             // one listened to last.
             if (FileTypes.isAudiobook(file.fileType)) FileListenButton(file.id, file.label, model.canOpen(file.id), file.narrators.map { it.name })
+            // Every ebook File opens from here; Read above opens the one read
+            // last. Comics and PDFs wait for their pager (#927).
+            if (file.fileType in ReaderTypes.reflowable) FileReadButton(file.id, file.label, model.canOpen(file.id))
             // Every File downloads on its own, so the space goes only to
             // what the user wants offline.
             DownloadControl(file.id, file.label, supported, download)

@@ -8,11 +8,11 @@ import com.shishobooks.shisho.api.shishoapp.JournalReadThroughDeletePayload
 import com.shishobooks.shisho.api.shishoapp.JournalResult
 import com.shishobooks.shisho.api.shishoapp.JournalResultKind
 import com.shishobooks.shisho.api.shishoapp.JournalSessionPayload
-import kotlinx.serialization.json.Json
 import java.time.Instant
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import java.util.UUID
+import kotlinx.serialization.json.Json
 
 /** An audiobook File as the player needs it, from the device's copy of the catalog. */
 data class ListeningFile(
@@ -64,7 +64,9 @@ data class PlayerPlace(val fileId: Long, val seconds: Double, val duration: Doub
  * it's about the File; otherwise the place saved with its percentage.
  */
 object FileProgress {
-    fun shown(fileId: Long, audiobook: Boolean, saved: Double?, listen: ListenProgress?, player: PlayerPlace?): Double? {
+    fun shown(fileId: Long, audiobook: Boolean, saved: Double?, listen: ListenProgress?, player: PlayerPlace?, read: ReadProgress? = null): Double? {
+        // The Read card's place when it's about this File, so both say the same.
+        if (read != null && read.fileId == fileId) return if (read.percentage > 0.001 || saved != null) read.percentage else null
         if (!audiobook) return saved
         if (player != null && player.fileId == fileId && player.duration > 0) return (player.seconds / player.duration).coerceIn(0.0, 1.0)
         if (listen != null && listen.fileId == fileId) return if (listen.seconds > 1) listen.fraction else saved
@@ -351,7 +353,10 @@ private fun positionKey(fileId: Long, sitting: ListeningSitting?) = "position:$f
  * in one write. Moves of one sitting replace each other until sent.
  */
 suspend fun CatalogStore.recordListening(fileId: Long, seconds: Double, percentage: Double, at: Double, sitting: ListeningSitting) = write { db ->
-    writePosition(db, fileId, seconds, percentage, at, positionPayload(fileId, seconds, percentage, at, false, sitting), positionKey(fileId, sitting))
+    writePosition(
+        db, fileId, seconds, cfi = null, page = null, percentage, at, positionPayload(fileId, seconds, percentage, at, false, sitting),
+        positionKey(fileId, sitting),
+    )
     keepSitting(db, sitting)
 }
 
@@ -364,29 +369,32 @@ suspend fun CatalogStore.recordPosition(
     fileId: Long, seconds: Double, percentage: Double, at: Double, atEnd: Boolean, sitting: ListeningSitting?,
 ) = write { db ->
     writePosition(
-        db, fileId, seconds, percentage, at, positionPayload(fileId, seconds, percentage, at, atEnd, sitting),
+        db, fileId, seconds, cfi = null, page = null, percentage, at, positionPayload(fileId, seconds, percentage, at, atEnd, sitting),
         if (atEnd) null else positionKey(fileId, sitting),
     )
 }
 
 /**
- * Saves a place locally and queues its event, in the caller's transaction.
+ * Saves a place locally and queues its event, in the caller's transaction:
+ * seconds in an audiobook, a CFI or a 0-based page in an ebook.
  * coalesceKey names moves that replace each other until sent; null is
  * always sent. One sent stays until answered, as it may be what started a
  * Read-through on the server, which a delete names by its event
  * ([deleteOnceKnown]).
  */
-private fun writePosition(db: Db, fileId: Long, seconds: Double, percentage: Double, at: Double, payload: String, coalesceKey: String?) {
+internal fun writePosition(
+    db: Db, fileId: Long, seconds: Double, cfi: String?, page: Long?, percentage: Double, at: Double, payload: String, coalesceKey: String?,
+) {
     val pending = hasPendingMoves(db, fileId)
     val serverAt = db.first("SELECT occurred_at FROM reading_positions WHERE file_id = ?", fileId) { it.double(0) }
     db.execute(
         """
-        INSERT INTO local_positions (file_id, seconds, percentage, updated_at, base_occurred_at) VALUES (?, ?, ?, ?, ?)
-        ON CONFLICT (file_id) DO UPDATE SET seconds = excluded.seconds, cfi = NULL, page = NULL, percentage = excluded.percentage,
-            updated_at = excluded.updated_at,
+        INSERT INTO local_positions (file_id, seconds, cfi, page, percentage, updated_at, base_occurred_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (file_id) DO UPDATE SET seconds = excluded.seconds, cfi = excluded.cfi, page = excluded.page,
+            percentage = excluded.percentage, updated_at = excluded.updated_at,
             base_occurred_at = CASE WHEN ? THEN local_positions.base_occurred_at ELSE excluded.base_occurred_at END
         """,
-        fileId, seconds, percentage, at, serverAt, pending,
+        fileId, seconds, cfi, page, percentage, at, serverAt, pending,
     )
     keepLocalProgress(db, fileId)
     if (coalesceKey != null) db.execute("DELETE FROM journal WHERE coalesce_key = ? AND held_for IS NULL AND sent_at IS NULL", coalesceKey)
@@ -413,7 +421,7 @@ private fun keepSitting(db: Db, sitting: ListeningSitting) = db.execute(
  * later snapshot of a session replaces one not yet sent; the server keeps
  * the latest anyway.
  */
-private fun appendSession(db: Db, session: FinishedSession) {
+internal fun appendSession(db: Db, session: FinishedSession) {
     val payload = journalJson.encodeToString(
         JournalSessionPayload.serializer(),
         JournalSessionPayload(

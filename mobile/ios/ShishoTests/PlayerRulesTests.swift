@@ -115,4 +115,23 @@ final class PlayerRulesTests: XCTestCase {
         XCTAssertEqual(AudioChapters.name(of: 1, in: chapters), "Chapter 2")
         XCTAssertEqual(AudioChapters.name(of: 2, in: chapters), "Chapter 3")
     }
+
+    /// A Bookmark names its chapter as the chapter list does: by its number
+    /// when it has no title, never a blank before the time it was made.
+    func testABookmarkNamesAnUntitledChapterByItsNumber() {
+        let chapters = [AudioChapter(title: "Introduction", start: 0), AudioChapter(title: " ", start: 60)]
+        XCTAssertEqual(PlayerListSheet.detail(seconds: 30, made: "Dec 8", chapters: chapters), "Introduction · Dec 8")
+        XCTAssertEqual(PlayerListSheet.detail(seconds: 90, made: "Dec 8", chapters: chapters), "Chapter 2 · Dec 8")
+        XCTAssertEqual(PlayerListSheet.detail(seconds: 90, made: "Dec 8", chapters: []), "Dec 8")
+        XCTAssertEqual(PlayerListSheet.detail(seconds: 90, made: "Dec 8", chapters: nil), "Dec 8")
+    }
+
+    /// The chapter list and the reader's Contents open with the current
+    /// chapter three rows down, so the chapters before it show too.
+    func testAChapterListOpensThreeRowsAboveTheCurrentChapter() {
+        XCTAssertEqual(ChapterListScroll.firstRow(showing: 10), 7)
+        XCTAssertEqual(ChapterListScroll.firstRow(showing: 3), 0)
+        XCTAssertEqual(ChapterListScroll.firstRow(showing: 1), 0)
+        XCTAssertEqual(ChapterListScroll.firstRow(showing: 0), 0)
+    }
 }

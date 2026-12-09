@@ -1,6 +1,7 @@
 package com.shishobooks.shisho.core
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 
 /** The app's tabs, Home first: signing in lands on it. */
 @Serializable
@@ -15,7 +16,21 @@ sealed interface Route {
 
     /** relatedTab is the Related tab to open on, as the web carries it along the panel's links. */
     @Serializable
-    data class Book(val id: Long, val relatedTab: String? = null) : Route
+    data class Book(val id: Long, val relatedTab: String? = null) : Route {
+        /**
+         * What the cover or row it was opened from knew, shown until the
+         * full Book loads, as the iOS app's route carries it. It isn't part
+         * of which page this is, and isn't kept when the app's state is
+         * saved, so a page put back shows once the Book loads.
+         */
+        @Transient
+        var initial: BookSummary? = null
+            private set
+
+        constructor(summary: BookSummary, relatedTab: String? = null) : this(summary.id, relatedTab) {
+            initial = summary
+        }
+    }
 
     /** One of a Book's Files, on its own page. */
     @Serializable

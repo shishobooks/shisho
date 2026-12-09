@@ -342,4 +342,16 @@ class FileProgressTest {
         // An ebook's is what was saved.
         assertEquals(0.2, FileProgress.shown(3, audiobook = false, saved = 0.2, listen = listen(3, 300.0), player = playing))
     }
+
+    /** An ebook's row on the Book page says what the Read card says when the card is about it. */
+    @Test
+    fun anEbooksRowFollowsTheReadCard() {
+        fun read(fileId: Long, percentage: Double) = ReadProgress(fileId, percentage, underway = true)
+        assertEquals(0.4, FileProgress.shown(3, audiobook = false, saved = 0.2, listen = null, player = null, read = read(3, 0.4)))
+        // Another File says what was saved with it.
+        assertEquals(0.2, FileProgress.shown(3, audiobook = false, saved = 0.2, listen = null, player = null, read = read(4, 0.4)))
+        // A card at the start says nothing, unless a place was saved.
+        assertNull(FileProgress.shown(3, audiobook = false, saved = null, listen = null, player = null, read = read(3, 0.0)))
+        assertEquals(0.0, FileProgress.shown(3, audiobook = false, saved = 0.3, listen = null, player = null, read = read(3, 0.0)))
+    }
 }

@@ -9,3 +9,12 @@ export declare const measureByText: (
   book: { sections?: MeasuredSection[] } | null | undefined,
   lengths: Record<string, number> | null | undefined,
 ) => boolean;
+export declare const sharesBefore: (
+  doc: Document,
+  targets: Element[],
+) => Map<Element, number>;
+export declare const shareBefore: (
+  body: HTMLElement,
+  node: Node,
+  offset: number,
+) => number;

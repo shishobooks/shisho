@@ -2,16 +2,23 @@ package com.shishobooks.shisho.core
 
 import java.math.BigDecimal
 import java.math.RoundingMode
+import java.text.NumberFormat
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.time.format.DateTimeParseException
 import java.util.Locale
 
-/** Numbers as the web writes them, for the words around them (res/values) to hold. */
+/** Numbers as the web writes them, for the words around them (res/values) to hold. Fractions follow the device's locale. */
 object Format {
-    /** A number with at most two decimals, and none it doesn't need: "1", "1.5". */
-    fun number(value: Double): String =
-        BigDecimal.valueOf(value).setScale(2, RoundingMode.HALF_EVEN).stripTrailingZeros().toPlainString()
+    /**
+     * A number with at most two decimals, and none it doesn't need, as the
+     * device's locale writes it, as the iOS app does: "1", "1.5", or "1,5"
+     * in German.
+     */
+    fun number(value: Double): String = NumberFormat.getNumberInstance(Locale.getDefault()).apply {
+        maximumFractionDigits = 2
+        roundingMode = RoundingMode.HALF_EVEN
+    }.format(BigDecimal.valueOf(value))
 
     /** Stars from quarter-star units, as "4.25". */
     fun rating(units: Int): String = number(units / 4.0)

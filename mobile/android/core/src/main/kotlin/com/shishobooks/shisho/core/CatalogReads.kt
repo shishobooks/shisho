@@ -161,6 +161,9 @@ private fun conditions(libraryId: Long?, filter: LibraryFilter): Pair<List<Strin
         arguments += it
         arguments += "$it-%"
     }
+    if (filter.downloaded) {
+        sql += "EXISTS (SELECT 1 FROM downloads d JOIN book_files f ON f.id = d.file_id WHERE f.book_id = b.id AND (d.state = 'done' OR d.replacing))"
+    }
     return sql to arguments
 }
 

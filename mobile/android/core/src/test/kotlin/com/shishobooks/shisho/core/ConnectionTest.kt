@@ -74,4 +74,13 @@ class ConnectionTest {
         assertFalse(ConnectionRules.canOpen(Connection.Offline, downloaded = false, playing = false))
         assertFalse(ConnectionRules.canOpen(Connection.Unreachable, downloaded = false, playing = false))
     }
+
+    /** Without the server, a grid dims a Book with nothing downloaded, and every Book until what's downloaded is known. */
+    @Test
+    fun aBookWithNothingDownloadedLooksDimmedOffline() {
+        assertFalse(ConnectionRules.dimmed(1, Connection.Online, downloaded = null))
+        assertTrue(ConnectionRules.dimmed(1, Connection.Offline, downloaded = null), "not known yet")
+        assertTrue(ConnectionRules.dimmed(1, Connection.Unreachable, downloaded = setOf(2)))
+        assertFalse(ConnectionRules.dimmed(2, Connection.Unreachable, downloaded = setOf(2)))
+    }
 }

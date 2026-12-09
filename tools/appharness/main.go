@@ -3,7 +3,7 @@
 // Shisho server seeded with small fixtures made for the run.
 //
 //	go run ./tools/appharness ios [-app Shisho.app] [-flows dir] [-keep] [-server checkout|release] [-shard i/n | -parallel 2]
-//	go run ./tools/appharness android [-apks folder] [-flows dir] [-keep]
+//	go run ./tools/appharness android [-apks folder] [-flows dir] [-keep] [-shard i/n]
 //	go run ./tools/appharness emulator [-image]
 //	go run ./tools/appharness signoff [-keep] [-parallel n]
 //	go run ./tools/appharness rerun-ci-ok SHA

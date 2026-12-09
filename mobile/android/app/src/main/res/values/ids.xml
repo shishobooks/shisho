@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The reader page's TalkBack actions (PagerView). -->
+    <item name="reader_action_forward" type="id" />
+    <item name="reader_action_back" type="id" />
+    <item name="reader_action_controls" type="id" />
+</resources>

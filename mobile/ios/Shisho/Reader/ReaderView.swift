@@ -728,7 +728,7 @@ private struct ZoomingImage: UIViewRepresentable {
             imageView.frame = CGRect(origin: .zero, size: size)
             contentSize = size
             let fit = min(bounds.width / size.width, bounds.height / size.height)
-            maximumZoomScale = max(fit * 4, 1)
+            maximumZoomScale = max(fit * 6, 1)
             minimumZoomScale = fit
             zoomScale = fit
             center()
@@ -796,7 +796,9 @@ struct ContentsSheet: View {
                     .padding(.bottom, 24)
                 }
                 .onAppear {
-                    if let currentID { scroller.scrollTo(currentID, anchor: .center) }
+                    if let current = entries.firstIndex(where: { $0.id == currentID }) {
+                        scroller.scrollTo(entries[ChapterListScroll.firstRow(showing: current)].id, anchor: .top)
+                    }
                 }
             }
         }

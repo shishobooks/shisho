@@ -25,15 +25,19 @@ import com.shishobooks.shisho.core.DownloadStatus
 import com.shishobooks.shisho.core.Settings
 import com.shishobooks.shisho.core.ToReadDownloads
 import com.shishobooks.shisho.core.bookDownloads
+import com.shishobooks.shisho.core.clearRemovePending
 import com.shishobooks.shisho.core.deleteDownloads
 import com.shishobooks.shisho.core.describe
+import com.shishobooks.shisho.core.download
 import com.shishobooks.shisho.core.downloads
 import com.shishobooks.shisho.core.isSupplement
 import com.shishobooks.shisho.core.markDownloadFailed
 import com.shishobooks.shisho.core.markDownloaded
+import com.shishobooks.shisho.core.markRemovePending
 import com.shishobooks.shisho.core.orphanedDownloads
 import com.shishobooks.shisho.core.pendingAccess
 import com.shishobooks.shisho.core.queueDownloads
+import com.shishobooks.shisho.core.removePending
 import com.shishobooks.shisho.core.requeueDownloads
 import com.shishobooks.shisho.core.requeueReplaced
 import com.shishobooks.shisho.core.syncState
@@ -196,6 +200,8 @@ class DownloadManager(
                 watchToRead()
                 return@launch
             }
+            // A book finished while the reader held it goes now.
+            store.read(::removePending).takeIf { it.isNotEmpty() }?.let(::remove)
             val missing = rows.filter { it.state == DownloadState.Done && !location(it.fileId, it.fileType).exists() }
             store.requeueDownloads(missing.map { it.fileId })
             sweep()
@@ -296,6 +302,7 @@ class DownloadManager(
             transfers[fileId]?.cancelAndJoin()
             progress.remove(fileId)
             failures.remove(fileId)
+            fetchedCopies.remove(fileId)
             val row = rows.firstOrNull { it.fileId == fileId }
             withContext(Dispatchers.IO) {
                 row?.let { location(fileId, it.fileType).delete() }
@@ -377,13 +384,186 @@ class DownloadManager(
     }
 
     /** A File was listened to or read to its end: its Download goes when the user asked for that. */
-    override fun finished(fileId: Long) {
+    override fun finished(fileId: Long) = finished(fileId, holding = false)
+
+    /**
+     * A File was listened to or read to its end, which finishes its
+     * Read-through: its Download goes when the user asked for that. One
+     * still open, as in the reader, which reads it as pages open, is marked
+     * to go once it's let go ([released]), or at the next launch.
+     */
+    fun finished(fileId: Long, holding: Boolean) {
         if (!settings.removeWhenFinished || localFile(fileId) == null) return
-        scope.launch {
-            if (store.read { isSupplement(it, fileId) }) return@launch
+        inOrder {
+            if (store.read { isSupplement(it, fileId) }) return@inOrder
+            if (holding) {
+                store.markRemovePending(fileId)
+                return@inOrder
+            }
             log("file $fileId: finished, so its Download is removed")
             remove(listOf(fileId))
         }
+    }
+
+    /** The reader went back from the end, which undoes an automatic finish, so a removal waiting for it to let go is called off. */
+    fun unfinished(fileId: Long) {
+        inOrder { store.clearRemovePending(fileId) }
+    }
+
+    /** The reader let go of a File: a Download finished meanwhile goes now. */
+    fun released(fileId: Long) {
+        inOrder {
+            if (fileId !in store.read(::removePending)) return@inOrder
+            log("file $fileId: finished, so its Download is removed")
+            remove(listOf(fileId))
+        }
+    }
+
+    /**
+     * Finishing, undoing it, and letting go, run one at a time in the order
+     * they came: each reads what the one before wrote, as a release right
+     * after the last page must see the finish.
+     */
+    private val finishes = Channel<suspend () -> Unit>(Channel.UNLIMITED).also { queue ->
+        scope.launch {
+            for (step in queue) {
+                try {
+                    step()
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    log("couldn't note a finish: ${describe(error)}")
+                }
+            }
+        }
+    }
+
+    private fun inOrder(step: suspend () -> Unit) {
+        finishes.trySend(step)
+    }
+
+    // Opening a File now
+
+    /** A File on the device for the reader, and the copy [fetchNow] put there, which only it may [discard], or null for one it found. */
+    class Fetched(val file: File, val copy: String?)
+
+    /** The copies [fetchNow] put on the device, by File, until a transfer or a removal replaces them. */
+    private val fetchedCopies = ConcurrentHashMap<Long, String>()
+
+    /** Files [fetchNow] is transferring itself, which the worker leaves alone. */
+    private val fetching: MutableSet<Long> = ConcurrentHashMap.newKeySet()
+
+    /**
+     * Downloads a File now, in front of the user, as opening an ebook that
+     * isn't on the device does: the reader needs all of it before it can
+     * show a page. It becomes a Download like any other, listed, removed by
+     * the user, and by Remove when finished, and it goes whatever Wi-Fi only
+     * says, as the user is waiting on it. report hears how far it has got,
+     * from 0 to 1. Canceled, as when the reader closes first, it carries on
+     * as a Download, from where it got to. One already transferring is
+     * waited for rather than started over.
+     */
+    suspend fun fetchNow(fileId: Long, report: (Double) -> Unit = {}): Fetched {
+        localFile(fileId)?.let { return Fetched(it, null) }
+        // Queued first, so it's listed while it comes, and a removal finds it.
+        val existed = store.read { download(it, fileId) }
+        store.queueDownloads(listOf(fileId))
+        val row = store.read { download(it, fileId) } ?: throw ApiError.Server(404, "")
+        if (row.state == DownloadState.Done) localFile(fileId)?.let { return Fetched(it, null) }
+        // Claimed under the lock the worker starts transfers under, so the
+        // two never write the same partial file: one the worker has just
+        // started is waited for instead.
+        while (true) {
+            awaitTransfer(fileId, report)?.let { return Fetched(it, null) }
+            val started = claims.withLock {
+                val active = transfers[fileId]?.takeIf { it.isActive }
+                if (active == null) {
+                    fetching += fileId
+                    running = running + fileId
+                }
+                active
+            } ?: break
+            started.join()
+            localFile(fileId)?.let { return Fetched(it, null) }
+        }
+        val partial = File(folder, DownloadRules.partialName(fileId))
+        val copy = java.util.UUID.randomUUID().toString()
+        try {
+            val fetched = client.download(fileId, partial) { fraction ->
+                if (fraction != null) {
+                    report(fraction)
+                    scope.launch { if (fileId in running) progress[fileId] = fraction }
+                }
+            }
+            val location = location(fileId, row.fileType)
+            val kept = store.markDownloaded(fileId, fetched.bytes) {
+                if (!partial.renameTo(location)) throw IOException("couldn't keep file $fileId")
+            }
+            if (!kept) {
+                partial.delete()
+                // Not a cancel: the reader waiting on it says it failed.
+                throw RemovedWhileFetching(fileId)
+            }
+            failures.remove(fileId)
+            fetchedCopies[fileId] = copy
+            log("file $fileId: downloaded to open it, ${fetched.bytes} bytes")
+            withContext(Dispatchers.Main) { onChange?.invoke(fileId) }
+            return Fetched(location, copy)
+        } catch (error: CancellationException) {
+            // The reader closed before the File arrived: it carries on as a
+            // Download, from what's there, so the wait isn't lost.
+            log("file $fileId: the reader closed while it downloaded, so it carries on as a Download")
+            throw error
+        } catch (error: RemovedWhileFetching) {
+            // Its row is gone, or queued again since: neither is this fetch's to undo.
+            log("file $fileId: removed while it downloaded to open it")
+            throw error
+        } catch (error: Exception) {
+            log("file $fileId: couldn't download it to open it: ${describe(error)}")
+            // Asked for only to open it: no Download is left behind for it.
+            if (existed == null || existed.state == DownloadState.Failed) {
+                partial.delete()
+                ApiClient.validatorFile(partial).delete()
+                if (existed == null) store.deleteDownloads(listOf(fileId)) else store.markDownloadFailed(fileId, existed.error)
+            }
+            throw error
+        } finally {
+            fetching -= fileId
+            withContext(kotlinx.coroutines.NonCancellable + Dispatchers.Main) {
+                running = running - fileId
+                progress.remove(fileId)
+            }
+            // What's still queued, as this File after a cancel, goes on.
+            pump()
+        }
+    }
+
+    /**
+     * Waits for a transfer of fileId running already, reporting how far it
+     * has got, and returns its Download once it's on the device, or null
+     * when it stopped without one, or isn't running, to fetch it here.
+     * Canceling leaves it going.
+     */
+    private suspend fun awaitTransfer(fileId: Long, report: (Double) -> Unit): File? {
+        if (fileId !in running || wait != null) return null
+        log("file $fileId: already downloading, so the reader waits for it")
+        while (true) {
+            localFile(fileId)?.let { return it }
+            if (fileId !in running || wait != null) return localFile(fileId)
+            progress[fileId]?.let(report)
+            kotlinx.coroutines.delay(250)
+        }
+    }
+
+    /**
+     * Removes a copy [fetchNow] downloaded that won't open, so Try Again
+     * downloads it again. Only that copy: one a transfer put in its place
+     * meanwhile stays.
+     */
+    fun discard(fileId: Long, copy: String) {
+        if (!fetchedCopies.remove(fileId, copy)) return
+        log("file $fileId: its copy won't open, so its Download is removed")
+        remove(listOf(fileId))
     }
 
     /**
@@ -475,7 +655,7 @@ class DownloadManager(
         while (left == null) {
             val askedBefore = asked
             val queued = store.read(::downloads).filter { it.state == DownloadState.Queued }
-            val starts = DownloadRules.starts(queued.map { it.fileId }, jobs.keys, later + removing)
+            val starts = DownloadRules.starts(queued.map { it.fileId }, jobs.keys, later + removing + fetching)
             // What's left once the transfers running end, when no more may start.
             var halted: Boolean? = null
             if (starts.isNotEmpty()) {
@@ -496,7 +676,7 @@ class DownloadManager(
                     // Started only if still queued: a removal may have come
                     // while the worker came to the foreground.
                     claims.withLock {
-                        val still = store.read(::downloads).filter { it.state == DownloadState.Queued }.map { it.fileId }.toSet() - removing
+                        val still = store.read(::downloads).filter { it.state == DownloadState.Queued }.map { it.fileId }.toSet() - removing - fetching
                         for (row in queued.filter { it.fileId in starts && it.fileId in still }) {
                             var stopped = false
                             val job = launch {
@@ -564,6 +744,7 @@ class DownloadManager(
                 if (!partial.renameTo(location(row.fileId, row.fileType))) throw IOException("couldn't keep file ${row.fileId}")
             }
             if (!kept) partial.delete()
+            fetchedCopies.remove(row.fileId)
             failures.remove(row.fileId)
             log("file ${row.fileId}: downloaded, ${fetched.bytes} bytes")
             return false
@@ -616,3 +797,6 @@ class DownloadManager(
 
     }
 }
+
+/** The File was removed while it downloaded for the reader, which says it couldn't be downloaded. */
+private class RemovedWhileFetching(fileId: Long) : IOException("file $fileId was removed while it downloaded")

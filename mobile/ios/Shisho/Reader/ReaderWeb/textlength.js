@@ -70,3 +70,68 @@ export const measureByText = (book, lengths) => {
   for (const section of sections) section.size = lengths[section.id];
   return true;
 };
+
+// The text nodes a section's text is counted from, as its textContent has
+// them: CDATA too, which an XHTML section can hold.
+const TEXT = NodeFilter.SHOW_TEXT | NodeFilter.SHOW_CDATA_SECTION;
+
+// The share of a section's text before each target, in one pass: where a
+// chapter starts in its section, for placing it in the book.
+export const sharesBefore = (doc, targets) => {
+  const shares = new Map();
+  const body = doc.body;
+  const total = body?.textContent?.length ?? 0;
+  if (!body || total === 0) return shares;
+  const pending = [...targets].sort((a, b) =>
+    a === b ? 0 : a.compareDocumentPosition(b) & 4 ? -1 : 1,
+  );
+  const walker = doc.createTreeWalker(body, TEXT);
+  let before = 0;
+  for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+    while (
+      pending.length &&
+      (pending[0].contains(text) ||
+        pending[0].compareDocumentPosition(text) & 4)
+    )
+      shares.set(pending.shift(), before / total);
+    before += text.textContent?.length ?? 0;
+  }
+  for (const target of pending) shares.set(target, before / total);
+  return shares;
+};
+
+// The share of body's text before a place in it, node and offset as a
+// range's start: where the page showing starts, measured as sharesBefore
+// measures the chapters, so the two compare. By its pages instead, a
+// section of photos put a page a chapter or more from its text. It runs on
+// every turn, so it counts the text nodes before the place rather than
+// copying the text, and a section's total is counted once: a MOBI can be
+// one section of megabytes.
+const totals = new WeakMap();
+export const shareBefore = (body, node, offset) => {
+  let total = totals.get(body);
+  if (total === undefined) {
+    total = body.textContent?.length ?? 0;
+    totals.set(body, total);
+  }
+  if (total === 0) return 0;
+  try {
+    const place = body.ownerDocument.createRange();
+    place.setStart(body, 0);
+    place.setEnd(node, offset);
+    const walker = body.ownerDocument.createTreeWalker(body, TEXT);
+    let before = 0;
+    for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+      if (text === place.endContainer) {
+        before += place.endOffset;
+        break;
+      }
+      if (place.comparePoint(text, 0) > 0) break;
+      before += text.length;
+    }
+    return Math.min(1, before / total);
+  } catch {
+    // A place outside the body, as before it.
+    return 0;
+  }
+};

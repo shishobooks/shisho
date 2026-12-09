@@ -56,7 +56,7 @@ final class ReaderSchemeHandler: NSObject, WKURLSchemeHandler {
         respond(task, url: url, status: 200, data: data, headers: ["Content-Type": types[file.pathExtension] ?? "application/octet-stream"])
     }
 
-    /// The part of the book the page asked for with a Range header, as the
+    /// The part of the book the page asked for, as bytes=first-last, as the
     /// web reader reads one from the server (app/libraries/rangeFile.ts), so
     /// no WebView holds a whole book: a photo cookbook runs to hundreds of
     /// megabytes, and three WebViews each read it.
@@ -68,7 +68,11 @@ final class ReaderSchemeHandler: NSObject, WKURLSchemeHandler {
             task.didFailWithError(URLError(.fileDoesNotExist))
             return
         }
-        guard let range = ByteRange.parse(task.request.value(forHTTPHeaderField: "Range"), size: book.count) else {
+        // The part the page asks for is in the URL (bookfile.js), as
+        // Android's WebView would apply a Range header to the answer itself.
+        let asked = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
+            .first { $0.name == "bytes" }?.value.map { "bytes=\($0)" }
+        guard let range = ByteRange.parse(asked, size: book.count) else {
             respond(task, url: url, status: 416, data: Data(), headers: ["Content-Range": "bytes */\(book.count)"])
             return
         }
@@ -108,7 +112,7 @@ final class ReaderSchemeHandler: NSObject, WKURLSchemeHandler {
     }
 }
 
-/// A single range from an HTTP Range header, as the reader's page asks for
+/// A single range, in an HTTP Range header's form, as the reader's page asks for
 /// part of the book.
 enum ByteRange {
     /// The bytes header asks for of a file of size bytes, or nil for one
@@ -125,7 +129,8 @@ enum ByteRange {
         guard let start = Int(first), start < size else { return nil }
         if last.isEmpty { return start..<size }
         guard let end = Int(last), end >= start else { return nil }
-        return start..<min(size, end + 1)
+        // Up to the last byte before adding one, so the largest end can't overflow.
+        return start..<(min(size - 1, end) + 1)
     }
 }
 

@@ -5,7 +5,14 @@ import com.shishobooks.shisho.api.shishoapp.FeedAccess
 import com.shishobooks.shisho.api.shishoapp.FeedResponse
 import java.time.OffsetDateTime
 import java.time.format.DateTimeParseException
+import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.launch
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
@@ -20,13 +27,60 @@ import kotlinx.serialization.builtins.serializer
 class CatalogStore(path: String, eraseOnSchemaChange: Boolean = false) {
     private val database = Database(path, catalogMigrations, eraseOnSchemaChange)
 
-    suspend fun <T> read(block: (Db) -> T): T = database.read(block)
+    /** Runs the writes [writeQueued] makes, one after another. */
+    private val queue = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val queueLock = Any()
+
+    /** The last write queued, which every write queued before it has finished ahead of. */
+    private var lastQueued: Job? = null
+
+    /** Reads after the writes queued before it, so it sees them. */
+    suspend fun <T> read(block: (Db) -> T): T {
+        settleQueued()
+        return database.read(block)
+    }
 
     fun <T> observe(block: (Db) -> T): Flow<T> = database.observe(block)
 
-    internal suspend fun <T> write(block: (Db) -> T): T = database.write(block)
+    /** Writes after the writes queued before it, so they land in the order made. */
+    internal suspend fun <T> write(block: (Db) -> T): T {
+        settleQueued()
+        return database.write(block)
+    }
 
-    suspend fun close() = database.close()
+    /**
+     * Writes without waiting, after every write queued before it, for saves
+     * made while the reader moves, so a commit, and every screen it wakes,
+     * never holds up a turn or a scroll. A [read] or [write] made after it
+     * waits for it, so a sync after one sees it. A failure goes to
+     * onFailure, as nothing waits to hear it.
+     */
+    fun writeQueued(onFailure: (Throwable) -> Unit, block: (Db) -> Unit) {
+        synchronized(queueLock) {
+            val before = lastQueued
+            lastQueued = queue.launch {
+                before?.join()
+                try {
+                    database.write(block)
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    onFailure(error)
+                }
+            }
+        }
+    }
+
+    /** Waits for every write queued so far to land. */
+    suspend fun settleQueued() {
+        synchronized(queueLock) { lastQueued }?.join()
+    }
+
+    suspend fun close() {
+        settleQueued()
+        queue.cancel()
+        database.close()
+    }
 
     // Sync state
 

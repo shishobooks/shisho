@@ -105,7 +105,7 @@ private fun ToReadRow(book: BookSummary, place: Int, order: DragOrder<*>, remove
     var menu by remember { mutableStateOf(false) }
     val reorder = order.order
     val dragging = reorder.dragged == book.id
-    val open = { model.push(Route.Book(book.id)) }
+    val open = { model.push(Route.Book(book)) }
     val spoken = text(R.string.to_read_row_spoken, place, listOfNotNull(book.title, book.authors.takeIf(String::isNotEmpty)).joinToString(", "))
     val up = text(R.string.move_up)
     val down = text(R.string.move_down)
@@ -261,7 +261,7 @@ private fun HistoryListRow(entry: HistoryEntry, delete: () -> Unit) {
     val model = LocalModel.current
     var menu by remember { mutableStateOf(false) }
     val book = entry.book
-    val open = { if (book != null) model.push(Route.Book(book.id)) }
+    val open = { if (book != null) model.push(Route.Book(book)) }
     val spoken = historySpoken(entry)
     val deleteLabel = text(R.string.delete_read_through)
     Box(Modifier.widthIn(max = ListWidth).fillMaxWidth()) {

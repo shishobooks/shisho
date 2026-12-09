@@ -306,8 +306,8 @@ private fun upsertBook(db: Db, book: FeedBook, generation: Long) {
         )
         file.chapters.forEachIndexed { index, chapter ->
             db.execute(
-                "INSERT INTO book_file_chapters (file_id, position, chapter_id, parent_id, title, start_ms, start_page) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                file.id, index, chapter.id, chapter.parentId, chapter.title, chapter.startTimestampMs, chapter.startPage,
+                "INSERT INTO book_file_chapters (file_id, position, chapter_id, parent_id, title, start_ms, start_page, href) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                file.id, index, chapter.id, chapter.parentId, chapter.title, chapter.startTimestampMs, chapter.startPage, chapter.href,
             )
         }
         file.narrators.forEachIndexed { index, narrator ->

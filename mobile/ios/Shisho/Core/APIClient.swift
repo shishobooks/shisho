@@ -33,6 +33,8 @@ enum APIError: Error, Equatable {
     /// iOS keeps the app off the local network, where the server is: its
     /// Local Network permission is off, or still being asked for.
     case localNetworkDenied
+    /// The server's certificate isn't one the device trusts.
+    case untrustedCertificate
     /// Anything else the server said.
     case server(status: Int, message: String)
 }
@@ -639,6 +641,15 @@ final class APIClient: Sendable {
         if let path = (error as NSError).userInfo["_NSURLErrorNWPathKey"] as? NWPath,
            path.unsatisfiedReason == .localNetworkDenied {
             return .localNetworkDenied
+        }
+        if let error = error as? URLError {
+            switch error.code {
+            case .serverCertificateUntrusted, .serverCertificateHasUnknownRoot, .serverCertificateHasBadDate,
+                 .serverCertificateNotYetValid:
+                return .untrustedCertificate
+            default:
+                break
+            }
         }
         return .unreachable(error.localizedDescription)
     }

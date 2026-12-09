@@ -635,24 +635,32 @@ class ReadingRecordTest {
     /**
      * Every Book being read has a card, one the app can't open yet included,
      * which shows its progress but can't go on in it. A Book with a File the
-     * app opens goes on in that one.
+     * app opens goes on in that one: an audiobook in the player, or a
+     * Reflowable ebook in the reader.
      */
     @Test
     fun continueCardsKeepBooksTheAppCantOpenYet() = runTest {
         val store = store()
-        val epub = """{"id":40,"file_type":"epub","file_role":"main","size_bytes":10}"""
-        val both = """{"id":50,"file_type":"epub","file_role":"main","size_bytes":10},{"id":51,"file_type":"m4b","file_role":"main","size_bytes":10}"""
-        store.apply(CatalogFixture.page(listOf(CatalogFixture.bookWithFiles(4, epub), CatalogFixture.bookWithFiles(5, both)), cursor = 3))
-        store.record(ReadingChange.Start(4), now)
-        store.record(ReadingChange.Start(5), now)
-        store.record(ReadingChange.Start(1), now)
+        val cbz = """{"id":40,"file_type":"cbz","file_role":"main","size_bytes":10}"""
+        val both = """{"id":50,"file_type":"cbz","file_role":"main","size_bytes":10},{"id":51,"file_type":"m4b","file_role":"main","size_bytes":10}"""
+        val epub = """{"id":60,"file_type":"cbz","file_role":"main","size_bytes":10},{"id":61,"file_type":"epub","file_role":"main","size_bytes":10}"""
+        store.apply(
+            CatalogFixture.page(
+                listOf(CatalogFixture.bookWithFiles(4, cbz), CatalogFixture.bookWithFiles(5, both), CatalogFixture.bookWithFiles(6, epub)),
+                cursor = 3,
+            ),
+        )
+        for (book in listOf(4L, 5L, 6L, 1L)) store.record(ReadingChange.Start(book), now)
         val items = store.read(::continueItems).associateBy { it.book.id }
-        assertEquals(setOf(1L, 4L, 5L), items.keys)
+        assertEquals(setOf(1L, 4L, 5L, 6L), items.keys)
         assertEquals(40L, items.getValue(4).fileId)
-        assertEquals(false, items.getValue(4).opens, "no reader yet")
+        assertEquals(false, items.getValue(4).opens, "no comic pager yet")
         assertEquals(false, items.getValue(4).listens)
-        assertEquals(51L, items.getValue(5).fileId, "the audiobook it can open, though the ebook comes first")
+        assertEquals(51L, items.getValue(5).fileId, "the audiobook it can open, though the comic comes first")
         assertEquals(true, items.getValue(5).opens)
+        assertEquals(61L, items.getValue(6).fileId, "the ebook it can open, though the comic comes first")
+        assertEquals(true, items.getValue(6).opens)
+        assertEquals(false, items.getValue(6).listens)
         assertEquals(true, items.getValue(1).opens)
     }
 

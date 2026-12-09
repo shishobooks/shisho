@@ -50,6 +50,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -57,10 +59,12 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.shishobooks.shisho.R
@@ -173,6 +177,26 @@ fun SeriesNumberBadge(range: String, modifier: Modifier = Modifier) {
 }
 
 // Buttons
+
+/**
+ * What TalkBack says of a control that needs the server while the app can't
+ * reach it, as the iOS app's NeedsConnection hints it, or null when it can.
+ * The control dims and stops taking taps itself; the strip above the tabs
+ * says why.
+ */
+@Composable
+fun needsConnectionWords(available: Boolean): String? = if (available) null else text(R.string.needs_connection)
+
+/**
+ * Says [needsConnectionWords] on the control this modifies, as its state.
+ * Put it outside the control's own semantics, which it joins, and only on a
+ * control that sets no state of its own.
+ */
+@Composable
+fun Modifier.needsConnection(available: Boolean): Modifier {
+    val words = needsConnectionWords(available) ?: return this
+    return semantics { stateDescription = words }
+}
 
 /** The primary button: full width, the primary color. */
 @Composable
@@ -392,23 +416,33 @@ fun ProgressBar(value: Float, modifier: Modifier = Modifier) {
 
 /**
  * A setting that's on or off: its name beside its switch, with what it does
- * in smaller text under the name. The whole row is the control. An
- * emphasized description stands out, as when it says why something waits.
+ * in smaller text under the name, when it needs saying. The whole row is
+ * the control. An emphasized description stands out, as when it says why
+ * something waits. horizontal is the room each side, inside the row.
+ *
+ * Its press highlight keeps at least [ToggleHighlightInset] clear of the
+ * words and the switch: a row whose own room is less, as one set straight
+ * in a sheet's margins, draws the highlight out into those margins, rounded,
+ * while the words stay where the room puts them.
  */
 @Composable
-fun SettingToggle(title: String, description: String, on: Boolean, onChange: (Boolean) -> Unit, tag: String, emphasized: Boolean = false) {
+fun SettingToggle(
+    title: String, description: String?, on: Boolean, onChange: (Boolean) -> Unit, tag: String, emphasized: Boolean = false, horizontal: Dp = 16.dp,
+) {
+    val outset = (ToggleHighlightInset - horizontal).coerceAtLeast(0.dp)
     Row(
         Modifier
             .testTag(tag)
+            .then(if (outset > 0.dp) Modifier.bleed(outset).clip(Theme.shape) else Modifier)
             .toggleable(on, role = Role.Switch, onValueChange = onChange)
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .padding(horizontal = horizontal + outset, vertical = 10.dp)
             .heightIn(min = 44.dp),
         Arrangement.spacedBy(16.dp), Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
             Text(title, style = Type.subheadline.medium)
-            Text(description, color = if (emphasized) Theme.foreground else Theme.mutedForeground, style = Type.footnote)
+            description?.let { Text(it, color = if (emphasized) Theme.foreground else Theme.mutedForeground, style = Type.footnote) }
         }
         // Drawn only; the row is the control.
         Switch(
@@ -419,6 +453,19 @@ fun SettingToggle(title: String, description: String, on: Boolean, onChange: (Bo
             ),
         )
     }
+}
+
+/** The least room a toggle's press highlight keeps each side of its words and switch. */
+private val ToggleHighlightInset = 12.dp
+
+/**
+ * Lays out what follows margin wider each side than the slot it's given,
+ * reaching into the margins around it, while taking up only the slot.
+ */
+fun Modifier.bleed(margin: Dp): Modifier = layout { measurable, constraints ->
+    val extra = margin.roundToPx() * 2
+    val placeable = measurable.measure(constraints.copy(minWidth = 0, maxWidth = constraints.maxWidth + extra))
+    layout(constraints.maxWidth, placeable.height) { placeable.place(-extra / 2, 0) }
 }
 
 /** A row of a card: an icon's or avatar's place, words, and what's at its end. */
@@ -432,6 +479,24 @@ fun CardRow(onClick: () -> Unit, modifier: Modifier = Modifier, label: String? =
             .padding(horizontal = 16.dp, vertical = 8.dp),
         Arrangement.spacedBy(12.dp), Alignment.CenterVertically, content,
     )
+}
+
+/**
+ * The first of options that fits the width it's given, at its natural
+ * width, or else the last, as SwiftUI's ViewThatFits picks: a label's words
+ * where there's room, and less of them where there isn't. Each option is one
+ * thing; the last is cut if even it doesn't fit.
+ */
+@Composable
+fun FirstThatFits(vararg options: @Composable () -> Unit, modifier: Modifier = Modifier) {
+    Layout(options.toList(), modifier) { groups, constraints ->
+        val chosen = groups.indexOfFirst { group -> group.sumOf { it.maxIntrinsicWidth(Constraints.Infinity) } <= constraints.maxWidth }
+            .takeIf { it >= 0 } ?: groups.lastIndex
+        val placeables = groups[chosen].map { it.measure(constraints.copy(minWidth = 0)) }
+        layout(placeables.maxOfOrNull { it.width } ?: 0, placeables.maxOfOrNull { it.height } ?: 0) {
+            placeables.forEach { it.placeRelative(0, 0) }
+        }
+    }
 }
 
 /** One line of a name, cut at its end. */

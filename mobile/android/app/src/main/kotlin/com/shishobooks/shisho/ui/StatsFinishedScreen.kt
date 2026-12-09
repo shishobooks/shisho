@@ -64,7 +64,7 @@ fun StatsFinishedScreen(filter: StatsFinishedFilter, year: Int?) {
                 }
                 items(shown.orEmpty(), key = { it.id }) { entry ->
                     Column {
-                        FinishedRow(entry, Modifier.testTag("stats.finishedPage.row"), entry.book?.let { book -> { model.push(Route.Book(book.id)) } })
+                        FinishedRow(entry, Modifier.testTag("stats.finishedPage.row"), entry.book?.let { book -> { model.push(Route.Book(book)) } })
                         Hairline()
                     }
                 }

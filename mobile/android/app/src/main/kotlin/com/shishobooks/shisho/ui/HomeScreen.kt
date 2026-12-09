@@ -166,7 +166,7 @@ fun HomeScreen() {
                             Shelf("home.toRead.shelf") {
                                 val width = with(LocalDensity.current) { 112.sp.toDp() }
                                 books.take(SHELF_LIMIT).forEach { book ->
-                                    BookCell(book, width, null, downloads?.get(book.id)) { model.push(Route.Book(book.id)) }
+                                    BookCell(book, width, null, downloads?.get(book.id)) { model.push(Route.Book(book)) }
                                 }
                             }
                         }
@@ -271,7 +271,7 @@ private fun Shelf(tag: String, content: @Composable RowScope.() -> Unit) {
  * card rather than a Library cell, since a tap here doesn't open the Book's
  * page: a small cover beside the title, and a Listen or Read button that
  * fills as far as the user is. A Book the app has nothing to open in yet,
- * such as an ebook before Android has a reader, still says Read, as iOS
+ * such as a comic before Android has a pager, still says Read, as iOS
  * does, but a tap opens its page. Pressing and holding offers the
  * Book's page, its Downloads, and for a Recent Reference Book, taking it off
  * the shelf it's on. modifier sets its width.
@@ -291,11 +291,12 @@ fun ResumeTile(item: ContinueItem, tag: String, downloads: BookDownloads?, modif
     val available = !item.opens || model.canOpen(item.fileId)
     var menu by remember { mutableStateOf(false) }
 
-    val openBook = { model.push(Route.Book(item.book.id)) }
+    val openBook = { model.push(Route.Book(item.book)) }
     val resume = {
         when {
             !item.opens -> openBook()
             item.listens -> model.listen(item.fileId)
+            else -> model.read(item.fileId)
         }
     }
     val label = if (item.listens) text(R.string.listen_to, item.book.title) else text(R.string.read_named, item.book.title)
@@ -303,7 +304,7 @@ fun ResumeTile(item: ContinueItem, tag: String, downloads: BookDownloads?, modif
     val detail = listOfNotNull(
         progress?.let(Format::percent),
         bookDownloadWords(downloads),
-        text(R.string.needs_connection).takeIf { !available },
+        needsConnectionWords(available),
     ).joinToString(", ")
     val openPage = text(R.string.open_book_page)
     val removeLabel = text(R.string.remove_from_recent)
@@ -455,13 +456,25 @@ private fun ResumeDownloadLine(downloads: BookDownloads?, transfers: Map<Long, D
                 Box(Modifier.size(13.dp), Alignment.Center) {
                     Box(Modifier.requiredSize(20.dp).graphicsLayer { scaleX = 0.65f; scaleY = 0.65f }) { DownloadRing(fraction) }
                 }
-                OneLine(fraction?.let { text(R.string.downloading_short, Format.percent(it)) } ?: text(R.string.downloading), color = Theme.mutedForeground, style = style)
+                // The word when it fits, else only the percent, else the ring alone.
+                FirstThatFits(
+                    { Text(fraction?.let { text(R.string.downloading_short, Format.percent(it)) } ?: text(R.string.downloading), color = Theme.mutedForeground, style = style, maxLines = 1, softWrap = false) },
+                    { Text(fraction?.let(Format::percent).orEmpty(), color = Theme.mutedForeground, style = style, maxLines = 1, softWrap = false) },
+                    {},
+                )
             }
         }
-        downloads?.hasDownloaded == true -> Row(modifier.clearAndSetSemantics {}, Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
-            Icon(Lucide.ArrowDownToLine, 10.dp, tint = Theme.mutedForeground)
-            OneLine(text(R.string.downloaded), color = Theme.mutedForeground, style = style)
-        }
+        // The word when it fits beside a narrow cover, else the mark.
+        downloads?.hasDownloaded == true -> FirstThatFits(
+            {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Lucide.ArrowDownToLine, 10.dp, tint = Theme.mutedForeground)
+                    Text(text(R.string.downloaded), color = Theme.mutedForeground, style = style, maxLines = 1, softWrap = false)
+                }
+            },
+            { Icon(Lucide.ArrowDownToLine, 11.dp, tint = Theme.mutedForeground) },
+            modifier = modifier.clearAndSetSemantics {},
+        )
     }
 }
 

@@ -61,6 +61,8 @@ object Theme {
     val chartSeries1: Color @Composable @ReadOnlyComposable get() = colors.chartSeries1
     val chartSeries2: Color @Composable @ReadOnlyComposable get() = colors.chartSeries2
     val chartSeries3: Color @Composable @ReadOnlyComposable get() = colors.chartSeries3
+    /** What the web reader's search marks a match with: Tailwind yellow-300, or yellow-700 in Dark Mode. */
+    val searchMatch: Color @Composable @ReadOnlyComposable get() = if (colors == dark) Color(0xFFA16207) else Color(0xFFFDE047)
 
     /** The web app's Rating stars, the same in light and dark. */
     val rating = Color(0xFFFBBF24)

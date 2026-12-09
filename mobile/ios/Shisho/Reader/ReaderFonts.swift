@@ -147,6 +147,13 @@ struct ImportedFont: Codable, Equatable, Identifiable, Sendable {
 struct FontImportError: LocalizedError, Equatable {
     let message: String
     var errorDescription: String? { message }
+
+    /// What the alert says when importing url failed with error: its own
+    /// message, or for a failure of any other kind, the file by its name, as
+    /// the others name it.
+    static func message(for error: Error, importing url: URL) -> String {
+        (error as? FontImportError)?.message ?? String(localized: "\(url.lastPathComponent) couldn't be imported.")
+    }
 }
 
 enum ReaderFonts {

@@ -7,7 +7,8 @@
 # A comic goes through the same kill: its pages are the server's list of the
 # archive's entries, read from the downloaded File, and it reopens at the
 # page it was on, which the server has as a 0-based page; the flow chosen
-# for it is saved on the server for the Book (#921).
+# for it is saved on the server for the Book (#921). Only on iOS until the
+# Android app reads comics (#927).
 appId: ${APP_ID}
 name: Read an EPUB and a comic, kill, reopen at the same places, and send a Reading Session
 tags:
@@ -19,60 +20,66 @@ tags:
       CONTROL: ${CONTROL}
 - runFlow: subflows/launch_signed_in.yaml
 
-# No other flow reads the comic, so it opens at its first page.
+# Android opens comics once it has their pager (#927).
 - runFlow:
-    file: subflows/read.yaml
-    env:
-      TITLE: Harness Comic
-- extendedWaitUntil:
-    visible:
-      id: reader.progress
-      text: ".*Page 1 of 8.*"
-    timeout: 30000
-- repeat:
-    times: 3
+    when:
+      platform: iOS
     commands:
-      - swipe:
-          direction: LEFT
-# The page is read once no turn waits for its page: a turn stuck in the
-# queue fails here, and so do swipes that went too far. That each quick swipe
-# lands is the pager's unit tests' to check: a CI simulator's stall can
-# drop one, so the comic is turned on to Page 4 a page at a time.
-- runFlow: subflows/settled_place.yaml
-- extendedWaitUntil:
-    notVisible:
-      id: reader.turnLoading
-    timeout: 30000
-- runFlow: subflows/settled_place.yaml
-- evalScript: ${output.comicPage = parseInt(output.settledPlace.match(/Page (\d+) of/)[1])}
-- assertTrue:
-    condition: ${output.comicPage >= 2 && output.comicPage <= 4}
-    label: The swipes moved the comic on, at most three pages
-- repeat:
-    while:
-      true: ${!output.settledPlace.includes('Page 4 of 8')}
-    times: 2
-    commands:
+      # No other flow reads the comic, so it opens at its first page.
       - runFlow:
-          file: subflows/turn_page.yaml
+          file: subflows/read.yaml
           env:
-            POINT: "92%,50%"
-- extendedWaitUntil:
-    visible:
-      id: reader.progress
-      text: ".*Page 4 of 8.*"
-    timeout: 30000
-- runFlow: subflows/show_reader_controls.yaml
-- runFlow:
-    file: subflows/tap_until.yaml
-    env:
-      TAP_ID: reader.close
-      UNTIL_ID: book.read
-- runFlow:
-    file: subflows/tap_until.yaml
-    env:
-      TAP_ID: tab.library
-      UNTIL_ID: library.grid
+            TITLE: Harness Comic
+      - extendedWaitUntil:
+          visible:
+            id: reader.progress
+            text: ".*Page 1 of 8.*"
+          timeout: 30000
+      - repeat:
+          times: 3
+          commands:
+            - swipe:
+                direction: LEFT
+      # The page is read once no turn waits for its page: a turn stuck in
+      # the queue fails here, and so do swipes that went too far. That each
+      # quick swipe lands is the pager's unit tests' to check: a CI
+      # simulator's stall can drop one, so the comic is turned on to Page 4
+      # a page at a time.
+      - runFlow: subflows/settled_place.yaml
+      - extendedWaitUntil:
+          notVisible:
+            id: reader.turnLoading
+          timeout: 30000
+      - runFlow: subflows/settled_place.yaml
+      - evalScript: ${output.comicPage = parseInt(output.settledPlace.match(/Page (\d+) of/)[1])}
+      - assertTrue:
+          condition: ${output.comicPage >= 2 && output.comicPage <= 4}
+          label: The swipes moved the comic on, at most three pages
+      - repeat:
+          while:
+            true: ${!output.settledPlace.includes('Page 4 of 8')}
+          times: 2
+          commands:
+            - runFlow:
+                file: subflows/turn_page.yaml
+                env:
+                  POINT: "92%,50%"
+      - extendedWaitUntil:
+          visible:
+            id: reader.progress
+            text: ".*Page 4 of 8.*"
+          timeout: 30000
+      - runFlow: subflows/show_reader_controls.yaml
+      - runFlow:
+          file: subflows/tap_until.yaml
+          env:
+            TAP_ID: reader.close
+            UNTIL_ID: book.read
+      - runFlow:
+          file: subflows/tap_until.yaml
+          env:
+            TAP_ID: tab.library
+            UNTIL_ID: library.grid
 
 - runFlow:
     file: subflows/read.yaml
@@ -203,51 +210,56 @@ tags:
     condition: ${output.serverCheck == "ok"}
     label: The server check passed
 
-# The comic reopens at its page after the kill, and the server has the
-# place as a 0-based page.
+# Android opens comics once it has their pager (#927).
 - runFlow:
-    file: subflows/tap_until.yaml
-    env:
-      TAP_ID: tab.library
-      UNTIL_ID: library.grid
-- runFlow:
-    file: subflows/read.yaml
-    env:
-      TITLE: Harness Comic
-- extendedWaitUntil:
-    visible:
-      id: reader.progress
-      text: ".*Page 4 of 8.*"
-    timeout: 30000
-- runScript:
-    file: scripts/assert_page_position.js
-    env:
-      CONTROL: ${CONTROL}
-      TITLE: Harness Comic
-      PAGE: "Page 4 of 8"
-- assertTrue:
-    condition: ${output.serverCheck == "ok"}
-    label: The server has the comic's page
-# The flow chosen here is the Book's, on the server, so the web reads it
-# that way too.
-- runFlow: subflows/open_reader_settings.yaml
-- runFlow:
-    file: subflows/tap_until.yaml
-    env:
-      TAP_ID: reader.flow.scrolled
-      UNTIL_TEXT: Saved for this book.
-- runFlow:
-    file: subflows/tap_until.yaml
-    env:
-      TAP_ID: reader.settings.done
-      UNTIL_ID: reader.settings.done
-      UNTIL_GONE: "true"
-- runScript:
-    file: scripts/assert_page_flow.js
-    env:
-      CONTROL: ${CONTROL}
-      TITLE: Harness Comic
-      FLOW: scrolled
-- assertTrue:
-    condition: ${output.serverCheck == "ok"}
-    label: The server keeps the flow
+    when:
+      platform: iOS
+    commands:
+      # The comic reopens at its page after the kill, and the server has the
+      # place as a 0-based page.
+      - runFlow:
+          file: subflows/tap_until.yaml
+          env:
+            TAP_ID: tab.library
+            UNTIL_ID: library.grid
+      - runFlow:
+          file: subflows/read.yaml
+          env:
+            TITLE: Harness Comic
+      - extendedWaitUntil:
+          visible:
+            id: reader.progress
+            text: ".*Page 4 of 8.*"
+          timeout: 30000
+      - runScript:
+          file: scripts/assert_page_position.js
+          env:
+            CONTROL: ${CONTROL}
+            TITLE: Harness Comic
+            PAGE: "Page 4 of 8"
+      - assertTrue:
+          condition: ${output.serverCheck == "ok"}
+          label: The server has the comic's page
+      # The flow chosen here is the Book's, on the server, so the web reads it
+      # that way too.
+      - runFlow: subflows/open_reader_settings.yaml
+      - runFlow:
+          file: subflows/tap_until.yaml
+          env:
+            TAP_ID: reader.flow.scrolled
+            UNTIL_TEXT: Saved for this book.
+      - runFlow:
+          file: subflows/tap_until.yaml
+          env:
+            TAP_ID: reader.settings.done
+            UNTIL_ID: reader.settings.done
+            UNTIL_GONE: "true"
+      - runScript:
+          file: scripts/assert_page_flow.js
+          env:
+            CONTROL: ${CONTROL}
+            TITLE: Harness Comic
+            FLOW: scrolled
+      - assertTrue:
+          condition: ${output.serverCheck == "ok"}
+          label: The server keeps the flow

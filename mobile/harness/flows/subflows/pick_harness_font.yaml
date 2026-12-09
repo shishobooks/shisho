@@ -1,7 +1,6 @@
 # Picks "Harness Font.ttf", which the harness puts in the device's files
 # first (tools/appharness/files.go), in the system's document picker. Each
-# platform's picker is its own; the Android app adds its steps here. Not a
-# flow of its own.
+# platform's picker is its own. Not a flow of its own.
 appId: ${APP_ID}
 ---
 - runFlow:
@@ -34,4 +33,16 @@ appId: ${APP_ID}
           env:
             TAP_TEXT: "Harness Font\\.ttf, .*"
             UNTIL_TEXT: "Harness Font\\.ttf, .*"
+            UNTIL_GONE: "true"
+# Android's opens in Downloads, where the harness put the file; chosen, it
+# closes the picker.
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - runFlow:
+          file: tap_until.yaml
+          env:
+            TAP_TEXT: "Harness Font\\.ttf"
+            UNTIL_TEXT: "Harness Font\\.ttf"
             UNTIL_GONE: "true"

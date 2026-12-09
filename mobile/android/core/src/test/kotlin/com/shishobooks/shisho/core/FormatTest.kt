@@ -19,12 +19,25 @@ class FormatTest {
     }
 
     @Test
-    fun numbersHaveNoDecimalsTheyDontNeed() {
+    fun numbersHaveNoDecimalsTheyDontNeed() = inLocale("en-US") {
         assertEquals("1", Format.number(1.0))
         assertEquals("1.5", Format.number(1.5))
         assertEquals("4.25", Format.rating(17))
         assertEquals("5-7", Format.seriesRange(5.0, 7.0))
         assertEquals("100", Format.number(100.0))
+        assertEquals("2.12", Format.number(2.125), "two decimals at most, halves to even")
+    }
+
+    /** Ratings, Series Numbers, and the Reading Stats' numbers are written as the device's locale writes them, as the iOS app's are. */
+    @Test
+    fun numbersFollowTheDevicesLocale() {
+        inLocale("de-DE") {
+            assertEquals("4,25", Format.rating(17))
+            assertEquals("1,5-2", Format.seriesRange(1.5, 2.0))
+            assertEquals("1", Format.number(1.0))
+            assertEquals("1.200", Format.number(1200.0), "grouped, as iOS groups them")
+        }
+        inLocale("fr-FR") { assertEquals("3,5", Format.number(3.5)) }
     }
 
     @Test

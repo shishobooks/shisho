@@ -30,6 +30,8 @@ dependencies {
     // SQLite built with the app: Android 10's lacks FTS5, UPSERT, window
     // functions, and JSON. On the JVM, the tests run on the same SQLite.
     api(libs.sqlite.bundled)
+    // Brotli, inside WOFF2 fonts (Woff2).
+    implementation(libs.brotli.dec)
     testImplementation(kotlin("test"))
     testImplementation(libs.coroutines.test)
     testImplementation(libs.mockwebserver)

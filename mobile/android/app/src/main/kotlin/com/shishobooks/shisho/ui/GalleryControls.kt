@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -33,9 +32,7 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.tappableElement
 import androidx.compose.foundation.layout.windowInsetsBottomHeight
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -44,14 +41,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.RangeSlider
 import androidx.compose.material3.RangeSliderState
-import androidx.compose.material3.SheetValue
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -59,7 +52,6 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -81,6 +73,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.offset
 import androidx.compose.ui.zIndex
 import com.shishobooks.shisho.R
 import com.shishobooks.shisho.core.FileTypes
@@ -96,7 +89,6 @@ import com.shishobooks.shisho.core.filterOptions
 import com.shishobooks.shisho.core.languageName
 import com.shishobooks.shisho.core.nocase
 import kotlin.math.roundToInt
-import kotlinx.coroutines.launch
 
 /**
  * The Library's Filter and Sort buttons, as the web gallery has them over
@@ -134,14 +126,14 @@ private fun ChangedDot(modifier: Modifier) {
 /** What a filter narrows by, with the icon and color the web marks its section and chips with. */
 private enum class FilterKind(val icon: Lucide) {
     ReadingStatus(Lucide.BookOpenCheck), Rating(Lucide.Star), FileType(Lucide.File),
-    Genre(Lucide.Bookmark), Tag(Lucide.Tags), Language(Lucide.Languages);
+    Genre(Lucide.Bookmark), Tag(Lucide.Tags), Language(Lucide.Languages), Downloaded(Lucide.Download);
 
     val color: Color
         @Composable get() = when (this) {
             ReadingStatus -> Theme.chart1
             Rating -> Theme.ratingStrong
             FileType, Language -> Theme.chart5
-            Genre -> Theme.primary
+            Genre, Downloaded -> Theme.primary
             Tag -> Theme.chart2
         }
 }
@@ -216,6 +208,7 @@ fun ActiveFilterChips() {
         filter.language?.let { language ->
             FilterChip(FilterKind.Language, languageName(language)) { model.filter = model.filter.copy(language = null) }
         }
+        if (filter.downloaded) FilterChip(FilterKind.Downloaded, text(R.string.downloaded)) { model.filter = model.filter.copy(downloaded = false) }
         TextLink(
             text(R.string.clear_all_chip), { model.filter = LibraryFilter() }, Modifier.testTag("library.filters.clearAll"),
             Type.caption, Theme.mutedForeground, text(R.string.clear_all_filters),
@@ -250,80 +243,6 @@ fun SortedByChips(sort: GallerySort) {
             text(R.string.reset_to_default), { model.pickSort(null) }, Modifier.testTag("library.sort.reset"),
             Type.caption, Theme.mutedForeground, text(R.string.reset_to_saved),
         )
-    }
-}
-
-// Sheets
-
-/**
- * A bottom sheet in the app's colors, as tall as its content, without
- * Material's stop at half the screen. Its content closes it through its
- * argument, which slides it away. While unsaved holds, swiping it away,
- * tapping outside it, or Back asks first, as the web's forms do; closing
- * through the argument never asks, so Cancel and Save just close.
- */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun Sheet(close: () -> Unit, unsaved: Boolean = false, content: @Composable ColumnScope.(close: () -> Unit) -> Unit) {
-    val guarded by rememberUpdatedState(unsaved)
-    var leaving by remember { mutableStateOf(false) }
-    var asking by rememberSaveable { mutableStateOf(false) }
-    val state = rememberModalBottomSheetState(
-        skipPartiallyExpanded = true,
-        confirmValueChange = { target ->
-            val held = target == SheetValue.Hidden && guarded && !leaving
-            if (held) asking = true
-            !held
-        },
-    )
-    val scope = rememberCoroutineScope()
-    val hide = {
-        leaving = true
-        scope.launch { state.hide() }.invokeOnCompletion { close() }
-        Unit
-    }
-    val holding = unsaved && !leaving
-    ModalBottomSheet(
-        { if (guarded && !leaving) asking = true else close() }, Modifier, state, containerColor = Theme.background, contentColor = Theme.foreground,
-        tonalElevation = 0.dp, shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-        contentWindowInsets = { WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal) },
-        // While it holds, Back asks here rather than through the sheet's
-        // own predictive Back, which shrinks the sheet as it goes and,
-        // refused at the end, leaves it shrunk behind the question.
-        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = !holding),
-    ) {
-        BackHandler(enabled = holding) { asking = true }
-        // A sheet is a window of its own, which the root's doesn't reach.
-        // Buttons for Back and Home are see-through, so the sheet's content
-        // ends above them instead of scrolling under.
-        Column(Modifier.testIds().windowInsetsPadding(WindowInsets.tappableElement.only(WindowInsetsSides.Bottom))) {
-            content(hide)
-        }
-        if (asking) {
-            ConfirmDialog(
-                text(R.string.unsaved_changes), text(R.string.discard_changes), "unsaved.discard", { asking = false },
-                text(R.string.unsaved_changes_message), cancelTag = "unsaved.stay", cancelLabel = text(R.string.stay),
-            ) {
-                asking = false
-                hide()
-            }
-        }
-    }
-}
-
-/** Keeps a sheet's end clear of the system's bar and the keyboard: inside what scrolls, so it scrolls under them. */
-@Composable
-fun Modifier.sheetEnd(): Modifier = windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
-
-/** A sheet's heading as the web's drawers have it: the title on the left, its actions on the right. */
-@Composable
-fun SheetHeading(title: String, modifier: Modifier = Modifier, actions: @Composable RowScope.() -> Unit) {
-    Row(
-        modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 12.dp),
-        Arrangement.spacedBy(14.dp), Alignment.CenterVertically,
-    ) {
-        Text(title, Modifier.weight(1f).semantics { heading() }, style = Type.title3.semibold)
-        actions()
     }
 }
 
@@ -431,6 +350,13 @@ private fun FilterSections(options: FilterOptions, done: () -> Unit, pick: (Pick
             Modifier.verticalScroll(rememberScrollState()).sheetEnd().padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 32.dp),
             Arrangement.spacedBy(26.dp),
         ) {
+            // What's on the device first: offline, it's what can be read and listened to.
+            FilterSection(FilterKind.Downloaded, text(R.string.downloads)) {
+                SettingToggle(
+                    text(R.string.downloaded_only), text(R.string.downloaded_only_hint), filter.downloaded,
+                    { model.filter = model.filter.copy(downloaded = it) }, "filters.downloaded", horizontal = 0.dp,
+                )
+            }
             FilterSection(FilterKind.ReadingStatus, text(R.string.reading_status), selectedCount(filter.statuses.size)) {
                 MultiPicker(text(R.string.reading_status), "filters.status", text(R.string.any_status), statuses, filter.statuses, resources::statusName) {
                     model.filter = model.filter.copy(statuses = it)

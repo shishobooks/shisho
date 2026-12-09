@@ -176,13 +176,6 @@ private fun Modifier.closer(): Modifier = layout { measurable, constraints ->
     layout(placeable.width, (placeable.height - up).coerceAtLeast(0)) { placeable.place(0, 0) }
 }
 
-/** Lets a row that scrolls sideways run to the page's edges. */
-private fun Modifier.bleed(margin: Dp): Modifier = layout { measurable, constraints ->
-    val extra = margin.roundToPx() * 2
-    val placeable = measurable.measure(constraints.copy(minWidth = 0, maxWidth = constraints.maxWidth + extra))
-    layout(constraints.maxWidth, placeable.height) { placeable.place(-extra / 2, 0) }
-}
-
 /** A Series as the web app's grid shows one: its first cover, its name, and how many Books it has. */
 @Composable
 private fun SeriesCard(item: ResourceSummary, width: Dp) {
