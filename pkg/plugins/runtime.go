@@ -64,8 +64,22 @@ type Runtime struct {
 }
 
 // LoadPlugin creates a new Runtime by reading manifest.json and executing main.js
-// from the given plugin directory.
+// from the given plugin directory, without host APIs.
 func LoadPlugin(dir, scope, pluginID string) (*Runtime, error) {
+	return loadPlugin(dir, scope, pluginID, nil)
+}
+
+// prepareError is a failure of loadPlugin's prepare step, which is the
+// server's fault rather than the plugin's.
+type prepareError struct{ err error }
+
+func (e *prepareError) Error() string { return e.err.Error() }
+func (e *prepareError) Unwrap() error { return e.err }
+
+// loadPlugin is LoadPlugin, calling prepare, when set, on the new Runtime
+// before main.js runs, so the bundle's top-level code can use what it sets
+// up. A prepare failure is returned as a *prepareError.
+func loadPlugin(dir, scope, pluginID string, prepare func(*Runtime) error) (*Runtime, error) {
 	// 1. Read and parse manifest.json
 	manifestPath := filepath.Join(dir, "manifest.json")
 	manifestData, err := os.ReadFile(manifestPath)
@@ -95,6 +109,17 @@ func LoadPlugin(dir, scope, pluginID string) (*Runtime, error) {
 
 	// 3. Create new goja runtime
 	vm := goja.New()
+	rt := &Runtime{
+		vm:       vm,
+		manifest: manifest,
+		scope:    scope,
+		pluginID: pluginID,
+	}
+	if prepare != nil {
+		if err := prepare(rt); err != nil {
+			return nil, &prepareError{err: err}
+		}
+	}
 
 	// 4. Execute main.js
 	_, err = vm.RunString(string(mainJS))
@@ -116,13 +141,6 @@ func LoadPlugin(dir, scope, pluginID string) (*Runtime, error) {
 	}
 
 	// 7. Extract hook references
-	rt := &Runtime{
-		vm:       vm,
-		manifest: manifest,
-		scope:    scope,
-		pluginID: pluginID,
-	}
-
 	rt.inputConverter = extractHook(pluginObj, "inputConverter")
 	rt.fileParser = extractHook(pluginObj, "fileParser")
 	rt.metadataEnricher = extractHook(pluginObj, "metadataEnricher")

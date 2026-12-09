@@ -1077,3 +1077,20 @@ func TestInstallStaged_IgnoresRemovedOutputGeneratorHook(t *testing.T) {
 		})
 	}
 }
+
+// A bundle's top-level code runs with the host APIs already in place, so a
+// module constant can be built with shisho.
+func TestLoadPlugin_HostAPIsAreThereForTopLevelCode(t *testing.T) {
+	t.Parallel()
+	e := newLifecycleEnv(t)
+	spec := lifecycleSpec{id: "toplevel", version: "1.0.0", parser: true, extraFiles: map[string]string{
+		"main.js": `var magic = shisho.encoding.hexEncode(shisho.encoding.utf8Encode("PK"));
+var plugin = {fileParser: {parse: function() { return {title: magic}; }}};`,
+	}}
+
+	e.install(t, spec, models.PluginStatusActive, "")
+
+	rt := e.mgr.GetRuntime("test", "toplevel")
+	require.NotNil(t, rt)
+	assert.Equal(t, "504b", rt.vm.Get("magic").String())
+}
