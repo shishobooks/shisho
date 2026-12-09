@@ -332,7 +332,12 @@ func (s *scenario) onCopy(document, action string) {
 	require.NoError(s.t, err)
 	body, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
-	require.Equal(s.t, http.StatusNoContent, resp.StatusCode, string(body))
+	// Dismissing answers what it made of the copy's reading.
+	want := http.StatusNoContent
+	if action == "dismiss" {
+		want = http.StatusOK
+	}
+	require.Equal(s.t, want, resp.StatusCode, string(body))
 }
 
 // Sync now says how many books wait to be linked. A copy whose reading was
