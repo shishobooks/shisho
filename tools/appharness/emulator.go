@@ -318,10 +318,10 @@ func removeStaleEmulatorBases(dir, avds, current string) {
 	}
 }
 
-// removeAVD deletes the AVD name's files, and a copy of it left half made
+// removeAVD deletes the AVD name's files, and the copies of it a swap left
 // (worktreeemulator.go).
 func removeAVD(avds, name string) error {
-	for _, path := range []string{name + ".avd", name + ".avd.new", name + ".ini"} {
+	for _, path := range []string{name + ".avd", name + ".avd.new", name + ".avd.old", name + ".ini"} {
 		if err := os.RemoveAll(filepath.Join(avds, path)); err != nil {
 			return errors.WithStack(err)
 		}

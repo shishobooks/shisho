@@ -88,10 +88,25 @@ func TestCloneAVD(t *testing.T) {
 	assert.Contains(t, string(baseConfig), "AvdId="+base)
 }
 
-// An emulator is found by its AVD's whole name, never another's that starts
-// the same.
+// An emulator is found by its AVD's whole name, and only in a process whose
+// executable is an emulator's, never a command that only mentions one.
 func TestAVDProcesses(t *testing.T) {
 	t.Parallel()
+	emulators := emulatorPIDs(strings.Join([]string{
+		"    1 /sdk/emulator/qemu/darwin-aarch64/qemu-system-aarch64-headless",
+		"    2 /sdk/emulator/emulator",
+		"    3 /sdk/emulator/qemu/darwin-aarch64/qemu-system-aarch64",
+		"    4 /sdk/emulator/qemu/darwin-aarch64/qemu-system-aarch64",
+		"    5 /usr/bin/vim",
+		"    6 /sdk/emulator/emulator",
+		"    7 /Volumes/SDK - Android/emulator/emulator",
+		"    8 emulator",
+		"    9 /bin/sh",
+		"   10 /bin/bash",
+		// Linux cuts a command's name to 15 characters.
+		"   11 qemu-system-x86",
+		"",
+	}, "\n"))
 	running := []process{
 		{PID: 1, Command: "/sdk/emulator/qemu/darwin-aarch64/qemu-system-aarch64-headless -avd shisho-worktree-0123456789ab -no-window -gpu swiftshader_indirect"},
 		{PID: 2, Command: "/sdk/emulator/emulator -avd shisho-worktree-0123456789ab"},
@@ -99,17 +114,17 @@ func TestAVDProcesses(t *testing.T) {
 		{PID: 4, Command: "/sdk/emulator/qemu/darwin-aarch64/qemu-system-aarch64 -avd shisho-proto"},
 		{PID: 5, Command: "vim -avd shisho-worktree-0123456789ab"},
 		{PID: 6, Command: "/sdk/emulator/emulator -avd=shisho-worktree-0123456789ab -no-window"},
-		{PID: 7, Command: "/Users/me/Android Sdk/emulator/emulator @shisho-worktree-0123456789ab -no-window"},
+		{PID: 7, Command: "/Volumes/SDK - Android/emulator/emulator @shisho-worktree-0123456789ab -no-window"},
 		{PID: 8, Command: "emulator -no-window -avd shisho-worktree-0123456789ab"},
-		// A shell that only mentions it is never ended in its place.
 		{PID: 9, Command: "/bin/sh -c /sdk/emulator/emulator -avd shisho-worktree-0123456789ab"},
-		{PID: 10, Command: "bash -c emulator -avd shisho-worktree-0123456789ab"},
+		{PID: 10, Command: "/bin/bash /home/dev/bin/android-review /sdk/emulator/emulator @shisho-worktree-0123456789ab"},
+		{PID: 11, Command: "/opt/sdk/emulator/qemu/linux-x86_64/qemu-system-x86_64 -avd shisho-worktree-0123456789ab"},
 	}
 	var pids []int
-	for _, p := range avdProcesses(running, "shisho-worktree-0123456789ab") {
+	for _, p := range avdProcesses(running, emulators, "shisho-worktree-0123456789ab") {
 		pids = append(pids, p.PID)
 	}
-	assert.Equal(t, []int{1, 2, 7, 8}, pids)
+	assert.Equal(t, []int{1, 2, 7, 8, 11}, pids)
 }
 
 func TestEmulatorSerials(t *testing.T) {
@@ -165,6 +180,8 @@ func TestPruneWorktreeEmulators(t *testing.T) {
 	// A copy a killed start left half made.
 	staged := worktreeEmulatorPaths(dir, filepath.Join(worktrees, "staged"))
 	require.NoError(t, os.MkdirAll(filepath.Join(avds, staged.name+".avd.new"), 0o755))
+	// A replacement copy a killed start left beside a worktree's emulator.
+	require.NoError(t, os.MkdirAll(filepath.Join(avds, idleStopped.name+".avd.new"), 0o755))
 	// A state file that doesn't say whose it is might be anyone's.
 	rootless := worktreeEmulatorPaths(dir, filepath.Join(worktrees, "rootless"))
 	require.NoError(t, os.MkdirAll(filepath.Join(avds, rootless.name+".avd"), 0o755))
@@ -193,6 +210,7 @@ func TestPruneWorktreeEmulators(t *testing.T) {
 		assert.FileExists(t, kept.state)
 	}
 	assert.DirExists(t, other)
+	assert.NoDirExists(t, filepath.Join(avds, idleStopped.name+".avd.new"))
 	assert.True(t, running[recent.name])
 	assert.True(t, running[own.name])
 	assert.True(t, running[rootless.name])
@@ -245,8 +263,10 @@ func TestHarnessAVD(t *testing.T) {
 type fakeEmulators struct {
 	running              bool
 	failStarts, failWait int
+	failClone, cancel    bool
 	clones, starts       int
 	stops                int
+	cancelRun            context.CancelFunc
 }
 
 func (f *fakeEmulators) control() avdControl {
@@ -258,12 +278,18 @@ func (f *fakeEmulators) control() avdControl {
 			return nil
 		},
 		clone: func(context.Context, string, string) error {
+			if f.failClone {
+				return errors.New("copy the base emulator: no space left on device")
+			}
 			f.clones++
 			return nil
 		},
 		start: func(context.Context, string, string) (string, error) {
 			f.starts++
 			if f.starts <= f.failStarts {
+				if f.cancel {
+					f.cancelRun()
+				}
 				return "", errors.New("the emulator stopped")
 			}
 			f.running = true
@@ -293,7 +319,10 @@ func TestReadyWorktreeEmulator(t *testing.T) {
 		if state != nil {
 			require.NoError(t, writeStateFile(paths.state, *state))
 		}
-		serial, err := readyWorktreeEmulator(context.Background(), avds, paths, "/code/one", "shisho-harness-new", f.control())
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		f.cancelRun = cancel
+		serial, err := readyWorktreeEmulator(ctx, avds, paths, "/code/one", "shisho-harness-new", f.control())
 		return paths, serial, err
 	}
 
@@ -329,14 +358,42 @@ func TestReadyWorktreeEmulator(t *testing.T) {
 		assert.Equal(t, 2, f.starts)
 	})
 
-	t.Run("a running one that never boots is stopped and replaced", func(t *testing.T) {
+	t.Run("a running one that never boots starts again on its own disk", func(t *testing.T) {
 		t.Parallel()
 		f := &fakeEmulators{running: true, failWait: 1}
 		_, serial, err := ready(t, f, &worktreeEmulatorState{Base: "shisho-harness-new", Root: "/code/one"}, true)
 		require.NoError(t, err)
 		assert.Equal(t, "emulator-5554", serial)
 		assert.Equal(t, 1, f.stops)
+		assert.Zero(t, f.clones)
+		assert.Equal(t, 1, f.starts)
+	})
+
+	t.Run("and is replaced when it then fails to start", func(t *testing.T) {
+		t.Parallel()
+		f := &fakeEmulators{running: true, failWait: 1, failStarts: 1}
+		_, serial, err := ready(t, f, &worktreeEmulatorState{Base: "shisho-harness-new", Root: "/code/one"}, true)
+		require.NoError(t, err)
+		assert.Equal(t, "emulator-5554", serial)
+		assert.Equal(t, 1, f.stops)
 		assert.Equal(t, 1, f.clones)
+		assert.Equal(t, 2, f.starts)
+	})
+
+	t.Run("a copy that fails isn't retried", func(t *testing.T) {
+		t.Parallel()
+		f := &fakeEmulators{failClone: true}
+		_, _, err := ready(t, f, nil, false)
+		require.ErrorContains(t, err, "no space left")
+		assert.Zero(t, f.starts)
+	})
+
+	t.Run("a canceled start isn't replaced", func(t *testing.T) {
+		t.Parallel()
+		f := &fakeEmulators{failStarts: 1, cancel: true}
+		_, _, err := ready(t, f, &worktreeEmulatorState{Base: "shisho-harness-new", Root: "/code/one"}, true)
+		require.Error(t, err)
+		assert.Zero(t, f.clones)
 		assert.Equal(t, 1, f.starts)
 	})
 
