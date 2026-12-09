@@ -378,6 +378,7 @@ var (
 // Read-throughs its reading became are linked to the File's Book first, by
 // the pairing rule, and again after, for any a sync added meanwhile.
 func (h *handler) link(ctx context.Context, user *models.User, device *devices.Device, document string, fileID int) error {
+	defer lockCopy(user.ID, document)()
 	book, err := h.currentBook(ctx, user, device, document)
 	if err != nil {
 		return err
@@ -634,6 +635,7 @@ func (h *handler) dismissAll(ctx context.Context, user *models.User, device *dev
 // Read-throughs a dismissed copy's reading became stay, and the copy's
 // data from then on is held out of sight again.
 func (h *handler) restore(ctx context.Context, user *models.User, device *devices.Device, document string) error {
+	defer lockCopy(user.ID, document)()
 	book, err := h.currentBook(ctx, user, device, document)
 	if err != nil {
 		return err
@@ -657,6 +659,7 @@ func (h *handler) restore(ctx context.Context, user *models.User, device *device
 // that this one should never hold. The copy stays listed as dismissed, so
 // it can be restored.
 func (h *handler) deleteReading(ctx context.Context, user *models.User, device *devices.Device, document string) error {
+	defer lockCopy(user.ID, document)()
 	book, err := h.pendingBook(ctx, user, device, document)
 	if err != nil {
 		return err
@@ -664,7 +667,16 @@ func (h *handler) deleteReading(ctx context.Context, user *models.User, device *
 	if book.DismissedAt == nil {
 		return errCopyNotFound
 	}
-	if err := h.reading.DeleteCopyReading(ctx, user.ID, device.ID, document); err != nil {
+	// Another Device that still keeps the copy dismissed keeps its reading.
+	shared, err := h.db.NewSelect().
+		Model((*models.KOReaderUnrecognizedBook)(nil)).
+		Where("kub.user_id = ? AND kub.document = ? AND kub.device_id != ?", user.ID, document, device.ID).
+		Where("kub.dismissed_at IS NOT NULL AND kub.reading_deleted_at IS NULL AND kub.linked_at IS NULL").
+		Exists(ctx)
+	if err != nil {
+		return errors.WithStack(err)
+	}
+	if err := h.reading.DeleteCopyReading(ctx, user.ID, device.ID, document, shared); err != nil {
 		return err
 	}
 	return h.db.RunInTx(ctx, &sql.TxOptions{}, func(ctx context.Context, tx bun.Tx) error {

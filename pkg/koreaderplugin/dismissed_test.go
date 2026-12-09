@@ -565,3 +565,48 @@ func TestChangeBook_LaterReadingInTheCopyLeavesTheBooksSessions(t *testing.T) {
 	assert.Equal(t, 30*60, sessions[0].Duration, "the copy's reading no longer extends it")
 	assert.Len(t, f.sessions(f.user), 2)
 }
+
+func TestDismiss_KeepsAStatusTheCopysOwnReadingDidntChange(t *testing.T) {
+	t.Parallel()
+	f := newSyncFixture(t)
+	f.upload(UploadPayload{
+		Pages: pages(oldCopy, 1, 30, f.day1),
+		Events: []EventPayload{
+			{ID: "on-hold", Type: PluginEventStatus, Document: oldCopy, At: f.day1.Add(40 * time.Minute).Unix(),
+				Status: KOReaderStatusOnHold, PreviousStatus: KOReaderStatusFinished},
+		},
+		Unrecognized: []UnrecognizedPayload{unrecognizedAbout()},
+	})
+
+	require.NoError(t, f.dismissAs(f.user, f.device))
+
+	rts := f.unlinked()
+	require.Len(t, rts, 1)
+	assert.Equal(t, models.ReadThroughOutcomeUnderway, rts[0].Outcome)
+	assert.True(t, rts[0].Paused, "the pass its pages started is no change of Shisho's")
+	assert.Zero(t, f.heldEvents())
+}
+
+func TestDeleteReading_LeavesAStatusAnotherDeviceSent(t *testing.T) {
+	t.Parallel()
+	f := newSyncFixture(t)
+	at := f.day1.Add(time.Hour)
+	f.upload(UploadPayload{
+		Events:       []EventPayload{{ID: "place", Type: PluginEventPosition, Document: oldCopy, At: at.Unix(), Progress: xpointerA, Percentage: ptr(0.3)}},
+		Unrecognized: []UnrecognizedPayload{unrecognizedAbout()},
+	})
+	other := f.addDevice(f.user, devices.DeviceTypeKOReader)
+	f.backdate(other, time.Now().AddDate(0, -1, 0))
+	rec := f.uploadAs(other, UploadPayload{
+		Events:       []EventPayload{{ID: "finished", Type: PluginEventStatus, Document: oldCopy, At: at.Unix(), Status: KOReaderStatusFinished}},
+		Unrecognized: []UnrecognizedPayload{unrecognizedAbout()},
+	})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.NoError(t, f.dismissAs(f.user, f.device))
+	require.NoError(t, f.dismissAs(f.user, other))
+	require.Len(t, f.unlinked(), 1)
+
+	require.NoError(t, f.deleteReadingAs(f.user, f.device))
+
+	assert.Len(t, f.unlinked(), 1, "the other Device's finish stays")
+}

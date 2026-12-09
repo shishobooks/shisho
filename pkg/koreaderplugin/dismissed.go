@@ -2,7 +2,9 @@ package koreaderplugin
 
 import (
 	"context"
+	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/pkg/errors"
@@ -26,16 +28,24 @@ import (
 // Ratings, then the rest of the rows, then the rest of the statuses and
 // Ratings. Each event is deleted once kept, so a failure partway is
 // finished by the next sync. A Rating that arrives before there's a
-// Read-through to hold it stays held. before is what the copy's
-// Read-throughs said before the sync that brought the events (copiesBefore),
-// nil when nothing did.
+// Read-through to hold it stays held. Its statuses are judged against what
+// the copy's Read-throughs said before: before the sync that brought them
+// (copiesBefore), when before has the copy, or else before its rows here
+// are grouped.
 func (h *handler) keepDismissed(ctx context.Context, user *models.User, device *devices.Device, document string, before map[string]*reading.CopyState) error {
+	defer lockCopy(user.ID, document)()
 	book, err := h.unrecognizedBook(ctx, device.ID, document)
 	if err != nil || book == nil || book.UserID != user.ID ||
 		book.DismissedAt == nil || book.ReadingDeletedAt != nil || book.LinkedAt != nil {
 		return err
 	}
 	c := dismissedCopy(book)
+	prior, known := before[document]
+	if !known {
+		if prior, err = h.reading.CopyStatus(ctx, user.ID, document); err != nil {
+			return err
+		}
+	}
 	for _, history := range []bool{true, false} {
 		if err := h.reading.GroupCopyRows(ctx, c, device.ID, history); err != nil {
 			return err
@@ -51,21 +61,7 @@ func (h *handler) keepDismissed(ctx context.Context, user *models.User, device *
 			return errors.WithStack(err)
 		}
 		for _, event := range events {
-			// A link running meanwhile applies held events to the File's Book
-			// instead, so each is kept only while the copy is still dismissed
-			// and the event still held.
-			if current, err := h.unrecognizedBook(ctx, device.ID, document); err != nil {
-				return err
-			} else if current == nil || current.DismissedAt == nil || current.LinkedAt != nil || current.ReadingDeletedAt != nil {
-				return nil
-			}
-			if exists, err := h.db.NewSelect().Model(event).WherePK().Exists(ctx); err != nil {
-				return errors.WithStack(err)
-			} else if !exists {
-				continue
-			}
-			prior, ok := before[document]
-			kept, err := h.keepHeldEvent(ctx, c, event, prior, ok)
+			kept, err := h.keepHeldEvent(ctx, c, event, prior)
 			if err != nil {
 				return err
 			}
@@ -82,20 +78,17 @@ func (h *handler) keepDismissed(ctx context.Context, user *models.User, device *
 
 // keepHeldEvent applies a held status or Rating to c's Unlinked
 // Read-throughs, as applyChangeTo and applyHistoryTo apply one to a Book,
-// judging a status change against prior, when known, as applyChangeTo
-// judges one against the Book's status before the sync. It returns false
+// judging a status change against prior, as applyChangeTo judges one
+// against the Book's status before the sync. It returns false
 // for a Rating, or a clear of one, with no Read-through to hold it yet,
 // which stays held, so it reaches the Book if the copy is linked first.
-func (h *handler) keepHeldEvent(ctx context.Context, c reading.DismissedCopy, held *models.KOReaderHeldEvent, prior *reading.CopyState, priorKnown bool) (bool, error) {
+func (h *handler) keepHeldEvent(ctx context.Context, c reading.DismissedCopy, held *models.KOReaderHeldEvent, prior *reading.CopyState) (bool, error) {
 	if held.ChangedDay == nil {
 		return true, nil
 	}
 	current, err := h.reading.CopyStatus(ctx, c.UserID, c.Document)
 	if err != nil {
 		return false, err
-	}
-	if !priorKnown {
-		prior = current
 	}
 	var status *string
 	var rating *int
@@ -165,6 +158,20 @@ func (h *handler) copiesBefore(ctx context.Context, user *models.User, events []
 		before[event.Document] = state
 	}
 	return before, nil
+}
+
+// copyLocks holds a lock for each of a user's copies, by "user:document",
+// across both of the package's handlers.
+var copyLocks sync.Map // map[string]*sync.Mutex
+
+// lockCopy locks the user's copy document, returning the unlock, so keeping
+// a dismissed copy's data and linking, restoring, or deleting the copy's
+// history run one at a time: a link takes what's held to the Book, and an
+// upload keeping it meanwhile would make Unlinked Read-throughs of it too.
+func lockCopy(userID int, document string) func() {
+	mu, _ := copyLocks.LoadOrStore(fmt.Sprintf("%d:%s", userID, document), &sync.Mutex{})
+	mu.(*sync.Mutex).Lock()
+	return mu.(*sync.Mutex).Unlock
 }
 
 // pendingDismissed are the documents of the user's copies dismissed on

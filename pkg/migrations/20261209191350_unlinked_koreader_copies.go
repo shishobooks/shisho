@@ -65,6 +65,8 @@ func init() {
 				`CREATE INDEX ix_read_throughs_koreader_document ON read_throughs (user_id, koreader_document) WHERE koreader_document IS NOT NULL`,
 				`ALTER TABLE reading_sessions ADD COLUMN koreader_document TEXT`,
 				`CREATE INDEX ix_reading_sessions_koreader_document ON reading_sessions (user_id, koreader_document) WHERE koreader_document IS NOT NULL`,
+				// Every upload looks for a dismissed copy's rows still to group.
+				`CREATE INDEX ix_koreader_page_rows_held ON koreader_page_rows (device_id, document) WHERE file_id IS NULL AND NOT grouped`,
 				`DROP TRIGGER change_log_read_throughs_update`,
 				updateTrigger(append(compared, "book_title", "book_authors")...),
 			)
@@ -79,6 +81,7 @@ func init() {
 			return exec(ctx, tx,
 				`DROP TRIGGER change_log_read_throughs_update`,
 				updateTrigger(compared...),
+				`DROP INDEX IF EXISTS ix_koreader_page_rows_held`,
 				`DROP INDEX IF EXISTS ix_reading_sessions_koreader_document`,
 				`ALTER TABLE reading_sessions DROP COLUMN koreader_document`,
 				`DROP INDEX IF EXISTS ix_read_throughs_koreader_document`,
