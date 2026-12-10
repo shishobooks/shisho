@@ -1,0 +1,577 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import { toast, Toaster } from "sonner";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { AuthProvider } from "@/components/contexts/Auth";
+import { MobileNavProvider } from "@/contexts/MobileNav";
+import { mockCoverDimensions } from "@/testing/coverDimensions";
+import type {
+  HistoryImportCombine,
+  HistoryImportResponse,
+  HistoryImportRowPlan,
+  HistoryImportRowResponse,
+  ReadThroughSuggestion,
+} from "@/types";
+
+import HistoryImportPage from "./HistoryImportPage";
+
+afterEach(() => {
+  toast.dismiss();
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+const suggestion = (
+  id: number,
+  title: string,
+  libraryName = "Novels",
+): ReadThroughSuggestion => ({
+  book: { id, library_id: 7, cover_cache_key: "" },
+  title,
+  authors: ["Ann Author"],
+  library_name: libraryName,
+});
+
+const plan = (overrides: Partial<HistoryImportRowPlan> = {}) => ({
+  creates: [
+    {
+      outcome: "finished" as const,
+      begin_day: null,
+      end_day: "2026-03-09",
+      paused: false,
+    },
+  ],
+  combines: [],
+  duplicates: [],
+  links: 0,
+  joins: 0,
+  rating_applies: true,
+  needs_reference_choice: false,
+  underway_after_ended: false,
+  ...overrides,
+});
+
+const importRow = (
+  id: number,
+  title: string,
+  overrides: Partial<HistoryImportRowResponse> = {},
+): HistoryImportRowResponse => ({
+  id,
+  position: id,
+  data: {
+    title,
+    authors: ["Ann Author"],
+    identifiers: [],
+    format: "",
+    status: "read",
+    passes: [
+      {
+        outcome: "finished",
+        begin_day: null,
+        end_day: "2026-03-09",
+        paused: false,
+      },
+    ],
+    read_count: 1,
+    rating_units: 18,
+    shelves: [],
+    to_read_order: null,
+  },
+  group: "confident",
+  candidates: [suggestion(id, title)],
+  target: "book",
+  book: suggestion(id, title),
+  unlinked: null,
+  confirmed: false,
+  keep_days: "book",
+  duplicate: "separate",
+  reference: null,
+  plan: plan(),
+  ...overrides,
+});
+
+const conflict: HistoryImportCombine = {
+  existing: {
+    outcome: "finished",
+    begin_day: "2026-03-01",
+    end_day: "2026-03-10",
+    paused: false,
+  },
+  imported: {
+    outcome: "finished",
+    begin_day: null,
+    end_day: "2026-03-09",
+    paused: false,
+  },
+  conflict: true,
+  shisho_days: { begin_day: "2026-03-01", end_day: "2026-03-10" },
+  imported_days: { begin_day: "2026-03-01", end_day: "2026-03-09" },
+};
+
+const draftOf = (rows: HistoryImportRowResponse[]): HistoryImportResponse => ({
+  id: 1,
+  created_at: "2026-03-01T00:00:00Z",
+  updated_at: "2026-03-01T00:00:00Z",
+  service: "goodreads",
+  applied_at: null,
+  read_throughs_created: 0,
+  unlinked_created: 0,
+  read_throughs_updated: 0,
+  read_throughs_linked: 0,
+  ratings_set: 0,
+  rows_skipped: 0,
+  rows,
+  undecided: rows.filter((r) => !r.confirmed && r.target !== "skip").length,
+});
+
+const reviewRows = [
+  importRow(1, "Twin Tide", {
+    group: "needs_choice",
+    candidates: [
+      suggestion(1, "Twin Tide"),
+      suggestion(2, "Twin Tide", "Comics"),
+    ],
+    target: null,
+    book: null,
+    plan: null,
+  }),
+  importRow(3, "Lantern Season", { group: "suggested" }),
+  importRow(4, "Glass Orchard", {
+    plan: plan({ creates: [], combines: [conflict] }),
+  }),
+  importRow(5, "Northbound", {
+    group: "unlinked",
+    candidates: [],
+    target: "unlinked",
+    book: null,
+  }),
+];
+
+interface Served {
+  method: string;
+  path: string;
+  body: unknown;
+}
+
+const last = (served: Served[]) => served[served.length - 1];
+
+const LocationDisplay = () => (
+  <output data-testid="location">{useLocation().pathname}</output>
+);
+
+const renderPage = ({
+  draft = null,
+  demoMode = false,
+  respond,
+}: {
+  draft?: HistoryImportResponse | null;
+  demoMode?: boolean;
+  // respond answers a write, or undefined for the draft as it stands.
+  respond?: (request: Served) => Response | undefined;
+} = {}) => {
+  mockCoverDimensions();
+  vi.stubGlobal("__APP_VERSION__", "test");
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn(() => ({
+      matches: false,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    })),
+  );
+  const served: Served[] = [];
+  let current = draft;
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const path = String(input).split("?")[0];
+    const method = init?.method ?? "GET";
+    if (path === "/api/auth/status")
+      return Response.json({ needs_setup: false, demo_mode: demoMode });
+    if (path === "/api/auth/me")
+      return Response.json({
+        id: 1,
+        username: "reader",
+        permissions: ["books:read"],
+        role_name: "viewer",
+      });
+    if (path === "/api/user/libraries") return Response.json([]);
+    if (path === "/api/reading/imports/draft" && method === "GET") {
+      return current
+        ? Response.json(current)
+        : Response.json(
+            { error: { code: "not_found", message: "Import not found." } },
+            { status: 404 },
+          );
+    }
+    if (path.startsWith("/api/reading/imports")) {
+      const body =
+        init?.body instanceof FormData
+          ? Object.fromEntries(init.body.entries())
+          : init?.body
+            ? JSON.parse(String(init.body))
+            : null;
+      const request = { method, path, body };
+      served.push(request);
+      const answer = respond?.(request);
+      if (answer) {
+        if (answer.ok && path === "/api/reading/imports/draft/apply") {
+          current = null;
+        }
+        return answer;
+      }
+      if (method === "DELETE") {
+        current = null;
+        return new Response(null, { status: 204 });
+      }
+      return Response.json(current);
+    }
+    if (path === "/api/books") return Response.json({ items: [], total: 0 });
+    return Response.json({});
+  });
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <AuthProvider>
+        <MobileNavProvider>
+          <MemoryRouter initialEntries={["/reading-history/import"]}>
+            <Routes>
+              <Route
+                element={<HistoryImportPage />}
+                path="/reading-history/import"
+              />
+              <Route element={<p>Reading History</p>} path="/reading-history" />
+            </Routes>
+            <LocationDisplay />
+            <Toaster />
+          </MemoryRouter>
+        </MobileNavProvider>
+      </AuthProvider>
+    </QueryClientProvider>,
+  );
+  return {
+    served,
+    user: userEvent.setup({ advanceTimers: vi.advanceTimersByTime }),
+  };
+};
+
+const section = (name: string) =>
+  screen.getByRole("region", { name: new RegExp(`^${name}`) });
+
+const rowOf = (title: string) =>
+  screen.getAllByText(title)[0].closest("li") as HTMLElement;
+
+const chooseFile = async (
+  user: ReturnType<typeof userEvent.setup>,
+  name = "goodreads_library_export.csv",
+) => {
+  await screen.findByRole("button", { name: "Upload export" });
+  const input = screen.getByLabelText("Export file");
+  await user.upload(
+    input,
+    new File(["Book Id,Title"], name, { type: "text/csv" }),
+  );
+};
+
+describe("HistoryImportPage", () => {
+  it("uploads an export, then reviews it in its four groups", async () => {
+    const { served, user } = renderPage({
+      respond: ({ method }) =>
+        method === "POST"
+          ? Response.json(draftOf(reviewRows), { status: 201 })
+          : undefined,
+    });
+
+    expect(
+      await screen.findByRole("heading", { name: "Import reading history" }),
+    ).toBeVisible();
+    await chooseFile(user);
+
+    expect(
+      await screen.findByRole("heading", { name: "Import from Goodreads" }),
+    ).toBeVisible();
+    const upload = served.find((r) => r.method === "POST");
+    expect(upload?.path).toBe("/api/reading/imports");
+    expect(upload?.body).toMatchObject({ today: expect.any(String) });
+    expect(
+      screen
+        .getAllByRole("heading", { level: 2 })
+        .map((h) => h.textContent?.replace(/\d+ books?$/, "").trim()),
+    ).toEqual([
+      "Needs a choice",
+      "Suggested matches",
+      "Matched",
+      "Staying unlinked",
+    ]);
+    expect(
+      within(section("Needs a choice")).getByText(
+        "Matched 2 books: choose one",
+      ),
+    ).toBeVisible();
+    expect(within(rowOf("Northbound")).getByText("Unlinked")).toBeVisible();
+    expect(screen.getByText("4 books left to confirm or skip.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Apply" })).toBeDisabled();
+  });
+
+  it("says what to upload when the file isn't an export", async () => {
+    const { user } = renderPage({
+      respond: () =>
+        Response.json(
+          {
+            error: {
+              code: "validation_error",
+              message: "This file isn't a Goodreads or StoryGraph export.",
+            },
+          },
+          { status: 422 },
+        ),
+    });
+
+    await screen.findByRole("heading", { name: "Import reading history" });
+    await chooseFile(user, "notes.csv");
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "This file isn't a Goodreads or StoryGraph export.",
+    );
+  });
+
+  it("refuses the upload in Demo Mode with the demo's message", async () => {
+    const { user } = renderPage({
+      demoMode: true,
+      respond: () =>
+        Response.json(
+          {
+            error: {
+              code: "demo_mode",
+              message: "This action is unavailable in the demo.",
+            },
+          },
+          { status: 403 },
+        ),
+    });
+
+    await screen.findByRole("heading", { name: "Import reading history" });
+    await chooseFile(user);
+
+    expect(
+      await screen.findAllByText("This action is unavailable in the demo."),
+    ).not.toHaveLength(0);
+    // The toast says it; there's no inline error besides.
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("resumes a draft, confirms a group, and applies once every row is decided", async () => {
+    const decided = reviewRows.map((r) =>
+      r.target === null
+        ? { ...r, target: "skip" as const }
+        : { ...r, confirmed: true },
+    );
+    const { served, user } = renderPage({
+      draft: draftOf(reviewRows),
+      respond: ({ path }) => {
+        if (path.endsWith("/bulk")) return Response.json(draftOf(decided));
+        if (path.endsWith("/apply"))
+          return Response.json({
+            ...draftOf([]),
+            applied_at: "2026-03-10T00:00:00Z",
+            read_throughs_created: 3,
+          });
+        return undefined;
+      },
+    });
+
+    await screen.findByRole("heading", { name: "Import from Goodreads" });
+    await user.click(
+      within(section("Matched")).getByRole("button", {
+        name: "Confirm all Matched",
+      }),
+    );
+
+    const bulk = served.find((r) => r.path.endsWith("/bulk"));
+    expect(bulk?.body).toMatchObject({ group: "confident", confirm: true });
+    expect(await screen.findByText("Every book is decided.")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+
+    await waitFor(() =>
+      expect(screen.getByTestId("location")).toHaveTextContent(
+        "/reading-history",
+      ),
+    );
+    expect(
+      await screen.findByText("Imported 3 Read-throughs from Goodreads"),
+    ).toBeVisible();
+  });
+
+  it("chooses whose dates a conflict keeps, one row or every row", async () => {
+    const { served, user } = renderPage({ draft: draftOf(reviewRows) });
+
+    await screen.findByRole("heading", { name: "Import from Goodreads" });
+    const row = within(rowOf("Glass Orchard"));
+    expect(
+      row.getByRole("radio", { name: /Keep Shisho's dates/ }),
+    ).toBeChecked();
+    await user.click(row.getByRole("radio", { name: /Use Goodreads's dates/ }));
+
+    expect(last(served)).toMatchObject({
+      method: "PATCH",
+      path: "/api/reading/imports/draft/rows/4",
+      body: { keep_days: "read_through" },
+    });
+
+    await user.click(
+      screen.getByRole("button", { name: "Use Goodreads's dates for all" }),
+    );
+    expect(last(served)).toMatchObject({
+      method: "POST",
+      path: "/api/reading/imports/draft/rows/bulk",
+      body: { keep_days: "read_through" },
+    });
+  });
+
+  it("asks what a pass underway on a Reference Book becomes before it can be confirmed", async () => {
+    const { served, user } = renderPage({
+      draft: draftOf([
+        importRow(6, "Quiet Engines", {
+          group: "needs_choice",
+          plan: plan({ needs_reference_choice: true }),
+        }),
+      ]),
+    });
+
+    await screen.findByRole("heading", { name: "Import from Goodreads" });
+    const row = within(rowOf("Quiet Engines"));
+    expect(
+      row.queryByRole("button", { name: "Confirm Quiet Engines" }),
+    ).toBeNull();
+    await user.click(row.getByRole("radio", { name: /Remove Reference/ }));
+
+    expect(last(served)).toMatchObject({
+      method: "PATCH",
+      path: "/api/reading/imports/draft/rows/6",
+      body: { reference: "remove_reference" },
+    });
+  });
+
+  it("asks whether a possible duplicate is the same Read-through", async () => {
+    const { served, user } = renderPage({
+      draft: draftOf([
+        importRow(7, "Ember Tide", {
+          plan: plan({ duplicates: [{ ...conflict, conflict: false }] }),
+        }),
+      ]),
+    });
+
+    await screen.findByRole("heading", { name: "Import from Goodreads" });
+    const row = within(rowOf("Ember Tide"));
+    expect(row.getByRole("radio", { name: /They're separate/ })).toBeChecked();
+    await user.click(
+      row.getByRole("radio", { name: /Same one, use Goodreads's dates/ }),
+    );
+
+    expect(last(served)?.body).toMatchObject({
+      duplicate: "same_imported_days",
+    });
+  });
+
+  it("points a row at one of the Books it matched, or skips it", async () => {
+    const { served, user } = renderPage({ draft: draftOf(reviewRows) });
+
+    await screen.findByRole("heading", { name: "Import from Goodreads" });
+    await user.click(
+      within(rowOf("Twin Tide")).getByRole("button", {
+        name: "Change where Twin Tide goes",
+      }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    const matches = within(dialog).getByRole("radiogroup", {
+      name: "Books it matched",
+    });
+    await user.click(within(matches).getAllByRole("radio")[1]);
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(last(served)).toMatchObject({
+        method: "PATCH",
+        path: "/api/reading/imports/draft/rows/1",
+        body: { target: "book", book_id: 2 },
+      }),
+    );
+
+    await user.click(
+      within(rowOf("Lantern Season")).getByRole("button", {
+        name: "Skip Lantern Season",
+      }),
+    );
+    expect(last(served)).toMatchObject({
+      path: "/api/reading/imports/draft/rows/3",
+      body: { target: "skip" },
+    });
+  });
+
+  it("points a row at an Unlinked Read-through the user has", async () => {
+    const { served, user } = renderPage({
+      draft: draftOf(reviewRows),
+      respond: ({ path, method }) =>
+        method === "GET" && path === "/api/reading/imports/unlinked"
+          ? Response.json([
+              {
+                read_through_id: 40,
+                title: "Northbound (Abridged)",
+                authors: ["Ann Author"],
+                count: 2,
+              },
+            ])
+          : undefined,
+    });
+
+    await screen.findByRole("heading", { name: "Import from Goodreads" });
+    await user.click(
+      within(rowOf("Northbound")).getByRole("button", {
+        name: "Change where Northbound goes",
+      }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: "Unlinked" }));
+    await user.click(
+      await within(dialog).findByRole("radio", {
+        name: /With Northbound \(Abridged\)/,
+      }),
+    );
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(last(served)).toMatchObject({
+        method: "PATCH",
+        path: "/api/reading/imports/draft/rows/5",
+        body: { target: "unlinked", read_through_id: 40 },
+      }),
+    );
+  });
+
+  it("discards the draft after confirming", async () => {
+    const { served, user } = renderPage({ draft: draftOf(reviewRows) });
+
+    await screen.findByRole("heading", { name: "Import from Goodreads" });
+    await user.click(screen.getByRole("button", { name: "Discard" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: "Discard" }));
+
+    expect(
+      await screen.findByRole("heading", { name: "Import reading history" }),
+    ).toBeVisible();
+    expect(last(served)).toMatchObject({
+      method: "DELETE",
+      path: "/api/reading/imports/draft",
+    });
+  });
+});

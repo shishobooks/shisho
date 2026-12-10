@@ -1,0 +1,786 @@
+import {
+  AlertTriangle,
+  ArrowLeft,
+  CircleCheck,
+  Loader2,
+  Unlink,
+  Upload,
+} from "lucide-react";
+import { useRef, useState, type ChangeEvent } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import { toast } from "sonner";
+
+import { ChoiceGroup, type Choice } from "@/components/library/ChoiceGroup";
+import { ImportTargetDialog } from "@/components/library/ImportTargetDialog";
+import LoadingSpinner from "@/components/library/LoadingSpinner";
+import QueryError from "@/components/library/QueryError";
+import { RatingValue } from "@/components/library/ReadingStatsSections";
+import ReadThroughCover from "@/components/library/ReadThroughCover";
+import TopNav from "@/components/library/TopNav";
+import TruncatedText from "@/components/library/TruncatedText";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { ContentWidth } from "@/contexts/ContentWidth";
+import {
+  useApplyHistoryImport,
+  useDiscardHistoryImport,
+  useHistoryImportDraft,
+  useUpdateHistoryImportRow,
+  useUpdateHistoryImportRows,
+  useUploadHistoryImport,
+} from "@/hooks/queries/historyImport";
+import { useAuth } from "@/hooks/useAuth";
+import { usePageTitle } from "@/hooks/usePageTitle";
+import {
+  DEMO_MODE_MESSAGE,
+  isDemoModeError,
+  requestErrorMessage,
+  toastRequestError,
+} from "@/libraries/api";
+import type {
+  HistoryImportCombine,
+  HistoryImportDuplicate,
+  HistoryImportGroup,
+  HistoryImportPass,
+  HistoryImportResponse,
+  HistoryImportRowResponse,
+  KeepDays,
+  PassDays,
+  ReadThroughOutcome,
+  ReferenceChoice,
+} from "@/types";
+import { formatCount } from "@/utils/format";
+import { SERVICE_NAMES } from "@/utils/historyImport";
+import {
+  readThroughDatesLabel,
+  readThroughOutcomeLabel,
+} from "@/utils/readingStatus";
+
+interface GroupCopy {
+  title: string;
+  description: string;
+}
+
+// The review lists rows by how sure their match is, the least sure first.
+const GROUPS: { key: HistoryImportGroup; copy: GroupCopy }[] = [
+  {
+    key: "needs_choice",
+    copy: {
+      title: "Needs a choice",
+      description:
+        "These matched more than one book, or need you to decide something before they come in.",
+    },
+  },
+  {
+    key: "suggested",
+    copy: {
+      title: "Suggested matches",
+      description:
+        "These matched a book by title and author. Check each is the right book.",
+    },
+  },
+  {
+    key: "confident",
+    copy: {
+      title: "Matched",
+      description: "These matched a book by its ISBN or another identifier.",
+    },
+  },
+  {
+    key: "unlinked",
+    copy: {
+      title: "Staying unlinked",
+      description:
+        "No book in your libraries matched these. They come in as unlinked Read-throughs, which you can link to a book later from Reading History.",
+    },
+  },
+];
+
+const passLabel = (pass: HistoryImportPass) =>
+  `${readThroughOutcomeLabel(pass)}, ${readThroughDatesLabel({
+    outcome: pass.outcome,
+    begin_day: pass.begin_day ?? undefined,
+    end_day: pass.end_day ?? undefined,
+  })}`;
+
+const daysLabel = (outcome: ReadThroughOutcome, days: PassDays) =>
+  readThroughDatesLabel({
+    outcome,
+    begin_day: days.begin_day ?? undefined,
+    end_day: days.end_day ?? undefined,
+  });
+
+const byLine = (authors: string[]) =>
+  authors.length > 0 ? `by ${authors.join(", ")}` : "";
+
+// What applying a row does, in a line.
+const planSummary = (row: HistoryImportRowResponse): string[] => {
+  const plan = row.plan;
+  if (!plan) return [];
+  const lines: string[] = [];
+  if (row.target === "unlinked") {
+    lines.push(
+      plan.joins > 0
+        ? `Adds ${formatCount(plan.creates.length, "unlinked Read-through")}, beside the ${formatCount(plan.joins, "one", "ones")} you have`
+        : `Adds ${formatCount(plan.creates.length, "unlinked Read-through")}`,
+    );
+  } else if (plan.creates.length > 0) {
+    lines.push(`Adds ${formatCount(plan.creates.length, "Read-through")}`);
+  }
+  if (plan.combines.length > 0) {
+    lines.push(
+      `Combines with ${formatCount(plan.combines.length, "Read-through")} you have`,
+    );
+  }
+  if (plan.links > 0) {
+    lines.push(
+      `Links ${formatCount(plan.links, "unlinked Read-through")} of it to the book`,
+    );
+  }
+  if (row.data.rating_units !== null) {
+    lines.push(
+      plan.rating_applies
+        ? "Brings in its Rating"
+        : "Keeps the Rating you have",
+    );
+  }
+  if (lines.length === 0) lines.push("Nothing new to bring in");
+  return lines;
+};
+
+// A row is ready to confirm once it has somewhere to go and every choice
+// it needs is made.
+const canConfirm = (row: HistoryImportRowResponse) =>
+  !!row.plan &&
+  row.target !== "skip" &&
+  !(row.plan.needs_reference_choice && !row.reference);
+
+const REFERENCE_CHOICES: Choice<ReferenceChoice>[] = [
+  {
+    value: "finish",
+    label: "Mark it finished",
+    description: "It ends today. The book stays Reference.",
+  },
+  {
+    value: "abandon",
+    label: "Mark it Did Not Finish",
+    description: "It ends today. The book stays Reference.",
+  },
+  {
+    value: "remove_reference",
+    label: "Remove Reference",
+    description: "The book shows as Currently Reading.",
+  },
+];
+
+interface RowChoicesProps {
+  row: HistoryImportRowResponse;
+  service: string;
+  disabled: boolean;
+  onChange: (
+    payload: Partial<{
+      keep_days: KeepDays;
+      duplicate: HistoryImportDuplicate;
+      reference: ReferenceChoice;
+    }>,
+  ) => void;
+}
+
+// The choices a row's plan asks for: whose days a conflict keeps, whether
+// a possible duplicate is the same pass, and what a pass underway on a
+// Reference Book becomes. Each is saved as it's made.
+const RowChoices = ({ row, service, disabled, onChange }: RowChoicesProps) => {
+  const plan = row.plan;
+  if (!plan) return null;
+  const conflict = plan.combines.find((c) => c.conflict);
+  const duplicate: HistoryImportCombine | undefined = plan.duplicates[0];
+  const id = `import-row-${row.id}`;
+  return (
+    <div className="mt-3 space-y-3 sm:ml-14">
+      {conflict && (
+        <ChoiceGroup
+          choices={[
+            {
+              value: "book",
+              label: "Keep Shisho's dates",
+              description: daysLabel(
+                conflict.existing.outcome,
+                conflict.shisho_days,
+              ),
+            },
+            {
+              value: "read_through",
+              label: `Use ${service}'s dates`,
+              description: daysLabel(
+                conflict.existing.outcome,
+                conflict.imported_days,
+              ),
+            },
+          ]}
+          disabled={disabled}
+          id={`${id}-days`}
+          label={
+            plan.combines.filter((c) => c.conflict).length > 1
+              ? `Shisho has these Read-throughs with other dates than ${service}. Which dates should they keep?`
+              : `Shisho has this Read-through with other dates than ${service}. Which dates should it keep?`
+          }
+          onChange={(value) => onChange({ keep_days: value })}
+          value={row.keep_days}
+        />
+      )}
+      {duplicate && (
+        <ChoiceGroup
+          choices={[
+            {
+              value: "separate",
+              label: "They're separate",
+              description: `Adds ${passLabel(duplicate.imported)} as another Read-through.`,
+            },
+            {
+              value: "same_book_days",
+              label: "Same one, keep Shisho's dates",
+              description: daysLabel(
+                duplicate.existing.outcome,
+                duplicate.shisho_days,
+              ),
+            },
+            {
+              value: "same_imported_days",
+              label: `Same one, use ${service}'s dates`,
+              description: daysLabel(
+                duplicate.existing.outcome,
+                duplicate.imported_days,
+              ),
+            },
+          ]}
+          disabled={disabled}
+          id={`${id}-duplicate`}
+          label={`This book already has a Read-through (${passLabel(duplicate.existing)}) that might be the one ${service} has (${passLabel(duplicate.imported)}). Are they the same?`}
+          onChange={(value) => onChange({ duplicate: value })}
+          value={row.duplicate}
+        />
+      )}
+      {plan.needs_reference_choice && (
+        <ChoiceGroup
+          choices={REFERENCE_CHOICES}
+          disabled={disabled}
+          id={`${id}-reference`}
+          label={`That book is Reference, so it can't have a Read-through underway. What should happen to the one ${service} says you're reading?`}
+          onChange={(value) => onChange({ reference: value })}
+          value={row.reference ?? ""}
+        />
+      )}
+      {plan.underway_after_ended && (
+        <p className="flex items-start gap-2 text-sm text-amber-700 dark:text-amber-400">
+          <AlertTriangle
+            aria-hidden="true"
+            className="mt-0.5 h-4 w-4 shrink-0"
+          />
+          {service} says you're reading this, but Shisho has you finishing or
+          stopping it since. Bringing it in starts it again. Skip it if{" "}
+          {service} is out of date.
+        </p>
+      )}
+    </div>
+  );
+};
+
+interface ImportRowProps {
+  row: HistoryImportRowResponse;
+  service: string;
+  onChoose: (row: HistoryImportRowResponse) => void;
+}
+
+const ImportRow = ({ row, service, onChoose }: ImportRowProps) => {
+  const updateMutation = useUpdateHistoryImportRow();
+  const skipped = row.target === "skip";
+
+  const update = async (
+    payload: Parameters<typeof updateMutation.mutateAsync>[0]["payload"],
+    fallback: string,
+  ) => {
+    try {
+      await updateMutation.mutateAsync({ rowId: row.id, payload });
+    } catch (error) {
+      toastRequestError(error, fallback);
+    }
+  };
+
+  const renderTarget = () => {
+    if (skipped) {
+      return <span className="text-muted-foreground">Skipped</span>;
+    }
+    if (row.target === "book" && row.book) {
+      const book = row.book;
+      return (
+        <span className="min-w-0">
+          To{" "}
+          <Link
+            className="font-medium hover:underline"
+            to={`/libraries/${book.book.library_id}/books/${book.book.id}`}
+          >
+            {book.title}
+          </Link>
+          {book.library_name && (
+            <span className="text-muted-foreground">
+              {" "}
+              in {book.library_name}
+            </span>
+          )}
+        </span>
+      );
+    }
+    if (row.target === "unlinked") {
+      return (
+        <span className="flex min-w-0 items-center gap-1 text-muted-foreground">
+          <Unlink aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+          {row.unlinked
+            ? `Unlinked, with your Read-throughs of ${row.unlinked.title}`
+            : "Unlinked"}
+        </span>
+      );
+    }
+    const ambiguous = row.candidates.length > 1;
+    return (
+      <span className="font-medium text-amber-700 dark:text-amber-400">
+        {ambiguous
+          ? `Matched ${formatCount(row.candidates.length, "book")}: choose one`
+          : "Choose where this goes"}
+      </span>
+    );
+  };
+
+  return (
+    <li className="px-3 py-3">
+      <div className="flex flex-wrap items-start gap-3 sm:flex-nowrap">
+        <div className="flex min-w-0 grow basis-full gap-3 sm:basis-0">
+          <ReadThroughCover
+            book={row.target === "book" ? (row.book?.book ?? null) : null}
+          />
+          <div className="min-w-0 space-y-0.5 text-sm">
+            <TruncatedText className="truncate font-medium">
+              {row.data.title}
+            </TruncatedText>
+            {row.data.authors.length > 0 && (
+              <p className="truncate text-xs text-muted-foreground">
+                {byLine(row.data.authors)}
+              </p>
+            )}
+            <ul className="text-xs text-muted-foreground">
+              {row.data.passes.map((pass, i) => (
+                <li key={i}>{passLabel(pass)}</li>
+              ))}
+              {row.data.rating_units !== null && (
+                <li>
+                  <RatingValue
+                    starClassName="h-3 w-3"
+                    stars={row.data.rating_units / 4}
+                  />
+                </li>
+              )}
+            </ul>
+            <div className="flex flex-wrap items-center gap-x-2">
+              {renderTarget()}
+            </div>
+            {!skipped && row.plan && (
+              <p className="text-xs text-muted-foreground">
+                {planSummary(row).join(" · ")}
+              </p>
+            )}
+          </div>
+        </div>
+        <div className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-2">
+          {row.confirmed && (
+            <Badge className="gap-1" variant="secondary">
+              <CircleCheck aria-hidden="true" className="h-3.5 w-3.5" />
+              Confirmed
+            </Badge>
+          )}
+          {!row.confirmed && canConfirm(row) && (
+            <Button
+              disabled={updateMutation.isPending}
+              onClick={() =>
+                update({ confirmed: true }, "Failed to confirm the book")
+              }
+              size="sm"
+              variant="outline"
+            >
+              Confirm <span className="sr-only">{row.data.title}</span>
+            </Button>
+          )}
+          <Button onClick={() => onChoose(row)} size="sm" variant="outline">
+            Change <span className="sr-only">where {row.data.title} goes</span>
+          </Button>
+          {!skipped && (
+            <Button
+              disabled={updateMutation.isPending}
+              onClick={() =>
+                update({ target: "skip" }, "Failed to skip the book")
+              }
+              size="sm"
+              variant="ghost"
+            >
+              Skip <span className="sr-only">{row.data.title}</span>
+            </Button>
+          )}
+        </div>
+      </div>
+      {!skipped && (
+        <RowChoices
+          disabled={updateMutation.isPending}
+          onChange={(payload) => update(payload, "Failed to save the choice")}
+          row={row}
+          service={service}
+        />
+      )}
+    </li>
+  );
+};
+
+interface GroupSectionProps {
+  group: (typeof GROUPS)[number];
+  rows: HistoryImportRowResponse[];
+  service: string;
+  onChoose: (row: HistoryImportRowResponse) => void;
+}
+
+const GroupSection = ({
+  group,
+  rows,
+  service,
+  onChoose,
+}: GroupSectionProps) => {
+  const bulkMutation = useUpdateHistoryImportRows();
+  const headingId = `import-group-${group.key}`;
+  const confirmable = rows.filter((row) => !row.confirmed && canConfirm(row));
+
+  const confirmAll = async () => {
+    try {
+      await bulkMutation.mutateAsync({ group: group.key, confirm: true });
+    } catch (error) {
+      toastRequestError(error, "Failed to confirm the books");
+    }
+  };
+
+  return (
+    <section aria-labelledby={headingId} className="space-y-3">
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+        <div className="min-w-0">
+          <h2 className="text-lg font-semibold" id={headingId}>
+            {group.copy.title}{" "}
+            <span className="text-sm font-normal text-muted-foreground">
+              {formatCount(rows.length, "book")}
+            </span>
+          </h2>
+          <p className="text-sm text-muted-foreground">
+            {group.copy.description}
+          </p>
+        </div>
+        <Button
+          className="shrink-0"
+          disabled={confirmable.length === 0 || bulkMutation.isPending}
+          onClick={confirmAll}
+          size="sm"
+          variant="outline"
+        >
+          {bulkMutation.isPending && (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          )}
+          Confirm all <span className="sr-only">{group.copy.title}</span>
+        </Button>
+      </div>
+      <ul className="divide-y divide-border rounded-md border border-border">
+        {rows.map((row) => (
+          <ImportRow
+            key={row.id}
+            onChoose={onChoose}
+            row={row}
+            service={service}
+          />
+        ))}
+      </ul>
+    </section>
+  );
+};
+
+const DayConflicts = ({ draft }: { draft: HistoryImportResponse }) => {
+  const bulkMutation = useUpdateHistoryImportRows();
+  const service = SERVICE_NAMES[draft.service];
+  const conflicted = draft.rows.filter(
+    (row) =>
+      row.target !== "skip" && row.plan?.combines.some((c) => c.conflict),
+  );
+  if (conflicted.length === 0) return null;
+  const imported = conflicted.filter(
+    (row) => row.keep_days === "read_through",
+  ).length;
+
+  const setAll = async (keepDays: KeepDays) => {
+    try {
+      await bulkMutation.mutateAsync({ keep_days: keepDays });
+    } catch (error) {
+      toastRequestError(error, "Failed to save the choice");
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-2 rounded-md border p-3 text-sm sm:flex-row sm:items-center sm:justify-between">
+      <p>
+        Shisho and {service} date some Read-throughs differently, in{" "}
+        {formatCount(conflicted.length, "book")}. Shisho's dates are kept unless
+        you choose otherwise
+        {imported > 0 && ` (${formatCount(imported, "book")} use ${service}'s)`}
+        .
+      </p>
+      <div className="flex shrink-0 flex-wrap gap-2">
+        <Button
+          disabled={bulkMutation.isPending || imported === conflicted.length}
+          onClick={() => setAll("read_through")}
+          size="sm"
+          variant="outline"
+        >
+          Use {service}'s dates for all
+        </Button>
+        <Button
+          disabled={bulkMutation.isPending || imported === 0}
+          onClick={() => setAll("book")}
+          size="sm"
+          variant="ghost"
+        >
+          Keep Shisho's dates for all
+        </Button>
+      </div>
+    </div>
+  );
+};
+
+const Review = ({ draft }: { draft: HistoryImportResponse }) => {
+  const navigate = useNavigate();
+  const applyMutation = useApplyHistoryImport();
+  const discardMutation = useDiscardHistoryImport();
+  const [choosing, setChoosing] = useState<HistoryImportRowResponse | null>(
+    null,
+  );
+  const [discarding, setDiscarding] = useState(false);
+  const service = SERVICE_NAMES[draft.service];
+  // The dialog follows the row as the draft changes under it.
+  const choosingRow = choosing
+    ? (draft.rows.find((row) => row.id === choosing.id) ?? choosing)
+    : null;
+
+  const handleApply = async () => {
+    try {
+      const applied = await applyMutation.mutateAsync();
+      toast.success(
+        `Imported ${formatCount(applied.read_throughs_created, "Read-through")} from ${service}`,
+      );
+      navigate("/reading-history");
+    } catch (error) {
+      toastRequestError(error, "Failed to apply the import");
+    }
+  };
+
+  const handleDiscard = async () => {
+    try {
+      await discardMutation.mutateAsync();
+      toast.success("Import discarded");
+      setDiscarding(false);
+    } catch (error) {
+      toastRequestError(error, "Failed to discard the import");
+    }
+  };
+
+  return (
+    <div className="space-y-8">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div className="min-w-0">
+          <p className="text-sm text-muted-foreground md:text-base">
+            Your {service} export has {formatCount(draft.rows.length, "book")}.
+            Check where each one goes, then apply. Your choices are saved as you
+            make them, so you can come back to this later.
+          </p>
+          <p className="mt-1 text-sm font-medium">
+            {draft.undecided === 0
+              ? "Every book is decided."
+              : `${formatCount(draft.undecided, "book")} left to confirm or skip.`}
+          </p>
+        </div>
+        <div className="flex shrink-0 gap-2">
+          <Button
+            onClick={() => setDiscarding(true)}
+            size="sm"
+            variant="outline"
+          >
+            Discard
+          </Button>
+          <Button
+            disabled={draft.undecided > 0 || applyMutation.isPending}
+            onClick={handleApply}
+            size="sm"
+          >
+            {applyMutation.isPending && (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            )}
+            Apply
+          </Button>
+        </div>
+      </div>
+      <DayConflicts draft={draft} />
+      {GROUPS.map((group) => {
+        const rows = draft.rows.filter((row) => row.group === group.key);
+        if (rows.length === 0) return null;
+        return (
+          <GroupSection
+            group={group}
+            key={group.key}
+            onChoose={setChoosing}
+            rows={rows}
+            service={service}
+          />
+        );
+      })}
+      {choosingRow && (
+        <ImportTargetDialog
+          onOpenChange={(open) => !open && setChoosing(null)}
+          open
+          row={choosingRow}
+        />
+      )}
+      <ConfirmDialog
+        confirmLabel="Discard"
+        description="Nothing from it has been brought in, and the choices you've made are lost."
+        isPending={discardMutation.isPending}
+        onConfirm={handleDiscard}
+        onOpenChange={setDiscarding}
+        open={discarding}
+        title="Discard this import?"
+        variant="destructive"
+      />
+    </div>
+  );
+};
+
+const UploadPanel = () => {
+  const uploadMutation = useUploadHistoryImport();
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const handleFile = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setError(null);
+    try {
+      await uploadMutation.mutateAsync(file);
+    } catch (err) {
+      // checkStatus has already toasted a Demo Mode rejection.
+      if (isDemoModeError(err)) return;
+      setError(requestErrorMessage(err, "Failed to upload the export"));
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <p className="text-sm text-muted-foreground md:text-base">
+        Bring in the books you've read from Goodreads or StoryGraph. You'll
+        review where each one goes before anything is added. Shisho reads the
+        file and doesn't keep it.
+      </p>
+      <div className="grid gap-4 md:grid-cols-2">
+        <div className="rounded-md border p-4">
+          <h2 className="font-semibold">From Goodreads</h2>
+          <p className="mt-1 text-sm text-muted-foreground">
+            On Goodreads, open My Books, choose Import and export, then Export
+            Library, and download the file once it's ready. Goodreads keeps only
+            the day you finished a book, not the day you started.
+          </p>
+        </div>
+        <div className="rounded-md border p-4">
+          <h2 className="font-semibold">From StoryGraph</h2>
+          <p className="mt-1 text-sm text-muted-foreground">
+            On StoryGraph, open Manage Account, choose Export StoryGraph
+            Library, then Generate export, and download the file once it's
+            ready.
+          </p>
+        </div>
+      </div>
+      <div>
+        <input
+          accept=".csv,text/csv"
+          aria-label="Export file"
+          className="hidden"
+          onChange={handleFile}
+          ref={fileInputRef}
+          type="file"
+        />
+        <Button
+          disabled={uploadMutation.isPending}
+          onClick={() => fileInputRef.current?.click()}
+        >
+          {uploadMutation.isPending ? (
+            <Loader2 className="h-4 w-4 animate-spin" />
+          ) : (
+            <Upload className="h-4 w-4" />
+          )}
+          Upload export
+        </Button>
+        {error && (
+          <p className="mt-2 text-sm text-destructive" role="alert">
+            {error}
+          </p>
+        )}
+      </div>
+    </div>
+  );
+};
+
+// Imports Read-throughs and Ratings from a Goodreads or StoryGraph export:
+// the upload, then the review of the user's draft, which they can leave and
+// come back to until they apply or discard it.
+const HistoryImportPage = () => {
+  usePageTitle("Import Reading History");
+  const { demoMode } = useAuth();
+  const draftQuery = useHistoryImportDraft();
+  const draft = draftQuery.data;
+
+  const renderBody = () => {
+    if (draftQuery.error && draft === undefined) {
+      return (
+        <QueryError fallback="Failed to load the import" query={draftQuery} />
+      );
+    }
+    if (draft === undefined) return <LoadingSpinner />;
+    if (draft === null) return <UploadPanel />;
+    return <Review draft={draft} />;
+  };
+
+  return (
+    <div>
+      <TopNav />
+      <ContentWidth className="px-4 py-4 md:px-6 md:py-8">
+        <div className="mb-6">
+          <Button asChild className="mb-2 -ml-2" size="sm" variant="ghost">
+            <Link to="/reading-history">
+              <ArrowLeft className="h-4 w-4" />
+              Reading History
+            </Link>
+          </Button>
+          <h1 className="text-2xl font-semibold">
+            {draft
+              ? `Import from ${SERVICE_NAMES[draft.service]}`
+              : "Import reading history"}
+          </h1>
+          {demoMode && (
+            <p className="mt-2 text-xs text-muted-foreground">
+              {DEMO_MODE_MESSAGE}
+            </p>
+          )}
+        </div>
+        {renderBody()}
+      </ContentWidth>
+    </div>
+  );
+};
+
+export default HistoryImportPage;

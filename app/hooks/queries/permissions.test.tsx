@@ -121,6 +121,10 @@ const QUERY_HOOKS: Record<string, HookCase> = {
   useReadThroughSessions: requires("books:read", [1]),
   useLinkReadThroughPreview: requires("books:read", [1, { book_id: 2 }]),
   useReadingSuggestionCount: requires("books:read", []),
+  // historyImport
+  useHistoryImportDraft: requires("books:read", []),
+  useHistoryImports: requires("books:read", []),
+  useHistoryImportUnlinked: requires("books:read", ["a", true]),
   // entity-search
   usePeopleSearch: requires("people:read", [1, true, "a"]),
   useAuthorSearch: requires("people:read", [1, true, "a"]),
