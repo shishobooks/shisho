@@ -610,7 +610,8 @@ run = [
 
 # === Other ===
 
-# What a worktree keeps outside its folder that's worth removing with it.
+# What a worktree keeps outside its folder that's worth removing with it,
+# and its iOS build, whose package clones keep tools from removing it.
 # Shared caches stay, since other worktrees use them.
 [tasks.cleanup]
 description = "Delete this worktree's simulators, emulator, and iOS build (unless it's the main checkout), the simulators and emulators of worktrees already gone, and the temp folders and emulators of harness runs that were killed; run it before removing a worktree"

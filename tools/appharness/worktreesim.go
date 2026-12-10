@@ -419,12 +419,6 @@ func runCleanup(ctx context.Context, root string) error {
 	} else if err != nil {
 		return err
 	}
-	err = removeWorktreeBuild(ctx, root)
-	if errors.Is(err, errBusy) {
-		fmt.Fprintf(os.Stderr, "appharness: a run is using this worktree's iOS build; left %s\n", iosBuildDir)
-	} else if err != nil {
-		return err
-	}
 	dir, err := simulatorStateDir()
 	if err != nil {
 		return err
@@ -434,7 +428,13 @@ func runCleanup(ctx context.Context, root string) error {
 	sweepLeftoverEmulators()
 	removeAbandonedScreenshotSimulators(ctx)
 	sweepLeftoverRunDirs()
-	return nil
+	// Last, so a checkout git can't read still gets everything above.
+	err = removeWorktreeBuild(ctx, dir, root)
+	if errors.Is(err, errBusy) {
+		fmt.Fprintf(os.Stderr, "appharness: a run is using this worktree's iOS build; left %s\n", iosBuildDir)
+		return nil
+	}
+	return err
 }
 
 // pruneWorktreeSimulators deletes the simulators of worktrees that are gone,

@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/pkg/errors"
@@ -18,18 +20,11 @@ const iosBuildDir = "mobile/ios/build"
 // tool that removes worktrees may refuse one holding a nested repository,
 // keeping its gigabytes forever. Everything in it is made again by the next
 // build.
-func removeWorktreeBuild(ctx context.Context, root string) error {
-	dir, err := simulatorStateDir()
-	if err != nil {
-		return err
-	}
-	return removeWorktreeBuildIn(ctx, dir, root)
-}
-
-// removeWorktreeBuildIn removes root's iOS build when root is a linked
-// worktree, never the main checkout's, and not while a run holds one of the
-// worktree's simulators, whose locks are in dir (errBusy).
-func removeWorktreeBuildIn(ctx context.Context, dir, root string) error {
+//
+// It leaves the main checkout's, and returns errBusy while a run holds one
+// of the worktree's simulators, whose locks are in dir. A build itself
+// takes no lock, so cleanup is for a worktree nothing is building in.
+func removeWorktreeBuild(ctx context.Context, dir, root string) error {
 	linked, err := linkedWorktree(ctx, root)
 	if err != nil || !linked {
 		return err
@@ -50,15 +45,27 @@ func removeWorktreeBuildIn(ctx context.Context, dir, root string) error {
 }
 
 // linkedWorktree says whether root is a worktree added to another checkout,
-// whose git folder is apart from the repository's own.
+// whose git folder is apart from the repository's own. It asks git about
+// root alone: GIT_DIR and the like, as a hook sets, could otherwise describe
+// another checkout, and root must be its checkout's top.
 func linkedWorktree(ctx context.Context, root string) (bool, error) {
-	out, err := git(ctx, root, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir")
+	cmd := exec.CommandContext(ctx, "git", "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-dir", "--git-common-dir")
+	cmd.Dir = root
+	cmd.Env = slices.DeleteFunc(os.Environ(), func(v string) bool { return strings.HasPrefix(v, "GIT_") })
+	out, err := cmd.Output()
 	if err != nil {
-		return false, err
+		return false, errors.Wrap(err, "git rev-parse")
 	}
-	dirs := strings.Split(strings.TrimSpace(out), "\n")
-	if len(dirs) != 2 {
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	if len(lines) != 3 {
 		return false, errors.Errorf("git rev-parse printed %q", out)
 	}
-	return dirs[0] != dirs[1], nil
+	top, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return false, errors.WithStack(err)
+	}
+	if lines[0] != top {
+		return false, errors.Errorf("%s isn't the top of its checkout, %s", root, lines[0])
+	}
+	return lines[1] != lines[2], nil
 }
