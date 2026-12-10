@@ -1355,6 +1355,8 @@ const markResult = (cfi) => {
 
 // MARK: - Native calls
 
+let accessibilityRefresh = 0;
+
 window.R = {
   // Opens the book. The current page (neighborDir 0) shows start; a
   // neighbor opens there at the same time, then steps one page itself. An
@@ -1508,6 +1510,21 @@ window.R = {
   },
   preloadNotes() {
     preloadNotes();
+  },
+  // Android's WebView can keep a page's accessibility tree as it was before
+  // the book opened, an empty view, while the page shows a section: TalkBack
+  // then reads nothing. Changing the native view's importance for
+  // accessibility doesn't bring it up to date, but a change on the view does.
+  // aria-busy is that change because it leaves nothing behind: for a moment
+  // TalkBack holds off on the view, then reads it as it is. The Android app
+  // calls this as a page becomes the one TalkBack can read.
+  refreshAccessibility() {
+    clearTimeout(accessibilityRefresh);
+    view.setAttribute("aria-busy", "true");
+    accessibilityRefresh = setTimeout(
+      () => view.removeAttribute("aria-busy"),
+      100,
+    );
   },
   // The section the reader opened in, the same for every page, whichever
   // is showing.

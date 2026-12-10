@@ -418,6 +418,13 @@ class FoliateSource(
         for (page in listOf(back, current, forward)) page.call(script)
     }
 
+    /**
+     * Brings the showing page's accessibility tree up to date: WebView can
+     * keep a page's tree from before the book opened, which TalkBack reads
+     * as nothing. Called as the page becomes one TalkBack can read.
+     */
+    fun refreshAccessibility() = current.call("R.refreshAccessibility()")
+
     /** Shisho's chapters changed, as when they were edited on the server. */
     fun updateChapters(chapters: List<ReaderChapter>) {
         if (!chaptersFromShisho) return
@@ -535,6 +542,7 @@ class FoliateSource(
                 openedSection = openedSection ?: message.loc?.index
                 openedSection?.let { section -> for (each in listOf(back, current, forward)) each.call("R.setOpenedSection($section)") }
                 lastCfi = message.loc?.cfi ?: lastCfi
+                refreshAccessibility()
                 delegate?.foliateShowed(current.location)
                 openNeighbors()
                 requestContents()
@@ -670,6 +678,7 @@ class FoliateSource(
         lastCfi = current.location.cfi ?: lastCfi
         delegate?.foliateMoved(current.location)
         current.call("R.preloadNotes()")
+        refreshAccessibility()
         if (paginated) {
             // The old page is one page from the new one: it's where it was.
             states[old] = PageState(base = currentBase)
