@@ -60,6 +60,8 @@ import com.shishobooks.shisho.core.sendableCount
 import com.shishobooks.shisho.core.titles
 import com.shishobooks.shisho.player.Playback
 import com.shishobooks.shisho.player.PlaybackService
+import com.shishobooks.shisho.reader.OpenReader
+import com.shishobooks.shisho.reader.PageReaderModel
 import com.shishobooks.shisho.reader.ReaderModel
 import com.shishobooks.shisho.reader.ReaderPagePool
 import com.shishobooks.shisho.reader.ReaderShared
@@ -67,6 +69,7 @@ import com.shishobooks.shisho.reader.readsAsFont
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -135,6 +138,9 @@ sealed class SignInProblem(cause: Throwable? = null) : Exception(cause) {
  */
 class AppModel(private val context: Context) {
     private val scope = MainScope()
+
+    /** The app's own scope, for work that outlives a screen, as closing what it opened. */
+    val appScope: CoroutineScope get() = scope
     private val settings = PreferenceSettings(context.getSharedPreferences("settings", Context.MODE_PRIVATE))
     private val credentials = KeystoreCredentials(context)
     private val diagnostics = Diagnostics(context.filesDir.resolve("diagnostics"))
@@ -278,12 +284,12 @@ class AppModel(private val context: Context) {
 
     private val readerShared = ReaderShared(context, settings, readerFonts, readerPages, { connection }, scope) { log(Diagnostics.Category.Reader, it) }
 
-    /** The ebook open in the reader, which records reading whatever the screen does, as the player records listening. */
-    var reader: ReaderModel? by mutableStateOf(null)
+    /** The ebook, comic or PDF open in its reader, which records reading whatever the screen does, as the player records listening. */
+    var reader: OpenReader? by mutableStateOf(null)
         private set
 
-    /** Opens an ebook File in the reader, closing Now Playing over it. */
-    fun read(fileId: Long) {
+    /** Opens an ebook, comic or PDF File in its reader, closing Now Playing over it; page opens a comic or PDF there rather than at its place. */
+    fun read(fileId: Long, page: Int? = null) {
         val session = session ?: return
         scope.launch {
             val file = try {
@@ -297,7 +303,12 @@ class AppModel(private val context: Context) {
             if (file == null || session !== this@AppModel.session) return@launch
             closeReader()
             showPlayer(false)
-            reader = ReaderModel(file, session, readerShared, requestSync = { scope.launch { syncNow() } }, onGone = ::closeReader)
+            val requestSync = { scope.launch { syncNow() }; Unit }
+            reader = if (file.isPageBased) {
+                OpenReader.Pages(PageReaderModel(file, session, readerShared, page, requestSync, onGone = ::closeReader))
+            } else {
+                OpenReader.Reflowable(ReaderModel(file, session, readerShared, requestSync = requestSync, onGone = ::closeReader))
+            }
             bookOpenChanged()
         }
     }

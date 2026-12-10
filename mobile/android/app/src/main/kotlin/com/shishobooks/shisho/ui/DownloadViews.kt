@@ -53,6 +53,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.LocalPinnableContainer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -550,6 +551,14 @@ fun ShareFileButton(fileId: Long, label: String, modifier: Modifier = Modifier, 
     // A share still preparing when the page goes, or another account takes
     // over, is dropped rather than shown over another screen.
     DisposableEffect(Unit) { onDispose { preparing?.cancel() } }
+    // Not when it's only scrolled away: in a lazy list, as the File page's,
+    // its item stays built while it prepares, and while it says why it failed.
+    val pinnable = LocalPinnableContainer.current
+    val busy = preparing != null || failure != null
+    DisposableEffect(pinnable, busy) {
+        val pin = if (busy) pinnable?.pin() else null
+        onDispose { pin?.release() }
+    }
     val spoken = if (preparing != null) text(R.string.preparing_to_share, label) else text(R.string.share_named, label)
     Control(
         "file.share", spoken,

@@ -29,6 +29,12 @@ data class ReadingFile(
     val language: String? = null,
     /** The File's Reading Direction, "rtl" or "ltr", or null for left to right. */
     val readingDirection: String? = null,
+    /**
+     * A CBZ's pages, as the names of its archive entries in the order the
+     * server sent them (ADR 0025), never sorted here: its list fetched for
+     * the copy the catalog has, or the ones the feed sent.
+     */
+    val pages: List<String> = emptyList(),
 ) {
     /** Read in the image pager (ADR 0025) rather than with foliate. */
     val isPageBased: Boolean get() = fileType in ReaderTypes.pageBased
@@ -97,7 +103,7 @@ object ReaderTypes {
 /**
  * What the reader keeps for a File's Book page: the chapter and pages left
  * the reader last showed in a File, which the Book's page can't work out
- * without the book.
+ * without the book; and the Page flow the user chose for a Book here.
  */
 internal fun createReaderState(db: Db) {
     db.run(
@@ -110,6 +116,22 @@ internal fun createReaderState(db: Db) {
         )
         """,
     )
+    // The Page flow the user chose for a Book comes with their record of
+    // it, and one chosen here shows until the feed brings it back.
+    db.run(
+        """
+        CREATE TABLE chosen_page_flows (
+            book_id INTEGER PRIMARY KEY,
+            page_flow TEXT NOT NULL,
+            -- The journal event sending it.
+            event_id TEXT,
+            -- The server took it in: it goes once the feed brings the Book's
+            -- record back, so the choice never flickers back to the old one
+            -- in between.
+            accepted INTEGER NOT NULL DEFAULT 0
+        )
+        """,
+    )
 }
 
 // Reading
@@ -119,11 +141,11 @@ fun readingFile(db: Db, fileId: Long): ReadingFile? {
         ?: return null
     val book = book(db, bookId) ?: return null
     val chapters = readerChapters(db, fileId)
-    return db.first("SELECT file_type, display_name, size_bytes, language, reading_direction FROM book_files WHERE id = ?", fileId) {
+    return db.first("SELECT file_type, display_name, size_bytes, language, reading_direction, $PAGES_COLUMN AS pages FROM book_files WHERE id = ?", fileId) {
         ReadingFile(
             fileId = fileId, book = book.summary, fileType = it.string("file_type"), displayName = it.string("display_name"),
             sizeBytes = it.long("size_bytes"), chapters = chapters, language = it.stringOrNull("language"),
-            readingDirection = it.stringOrNull("reading_direction"),
+            readingDirection = it.stringOrNull("reading_direction"), pages = names(it.stringOrNull("pages")),
         )
     }
 }
@@ -149,32 +171,37 @@ fun ebookOpening(db: Db, fileId: Long, ownDeviceId: String): PlaceRules.EbookCho
  * The ebook File of bookId the Read button opens: the one read most recently
  * on any device, or else the first, or null when the Book has none.
  */
-fun ebookFileId(db: Db, bookId: Long, types: Set<String> = ReaderTypes.readable): Long? = db.first(
+fun ebookFileId(db: Db, bookId: Long): Long? = db.first(
     """
     SELECT f.id FROM book_files f
     LEFT JOIN local_positions l ON l.file_id = f.id
     LEFT JOIN reading_positions p ON p.file_id = f.id
-    WHERE f.book_id = ? AND f.file_type IN (${ReaderTypes.sql(types)}) AND f.file_role != 'supplement'
+    WHERE f.book_id = ? AND f.file_type IN (${ReaderTypes.sql(ReaderTypes.readable)}) AND f.file_role != 'supplement'
     ORDER BY MAX(COALESCE(l.updated_at, 0), COALESCE(p.occurred_at, 0)) DESC, f.position
     LIMIT 1
     """,
     bookId,
 ) { it.long(0) }
 
-/** The Book's ebook progress, or null when it has no ebook. types are the File Types the reader opens, as Android's opens no CBZ or PDF yet (#927). */
-fun readProgress(db: Db, bookId: Long, ownDeviceId: String, types: Set<String> = ReaderTypes.readable): ReadProgress? {
-    val fileId = ebookFileId(db, bookId, types) ?: return null
+/** The Book's ebook progress, or null when it has no ebook. */
+fun readProgress(db: Db, bookId: Long, ownDeviceId: String): ReadProgress? {
+    val fileId = ebookFileId(db, bookId) ?: return null
     val choice = ebookOpening(db, fileId, ownDeviceId)
     val percentage = choice.percentage
     val underway = db.first("SELECT EXISTS (SELECT 1 FROM read_throughs WHERE book_id = ? AND outcome = 'underway')", bookId) {
         it.long(0) != 0L
     } ?: false
     val ebooks = db.first(
-        "SELECT COUNT(*) FROM book_files WHERE book_id = ? AND file_type IN (${ReaderTypes.sql(types)}) AND file_role != 'supplement'", bookId,
+        "SELECT COUNT(*) FROM book_files WHERE book_id = ? AND file_type IN (${ReaderTypes.sql(ReaderTypes.readable)}) AND file_role != 'supplement'", bookId,
     ) { it.int(0) } ?: 1
     data class File(val name: String, val words: Long?, val size: Long, val type: String, val pages: Long?)
-    val file = db.first("SELECT display_name, word_count, size_bytes, file_type, page_count FROM book_files WHERE id = ?", fileId) {
-        File(it.string("display_name"), it.longOrNull("word_count"), it.long("size_bytes"), it.string("file_type"), it.longOrNull("page_count"))
+    val file = db.first("SELECT display_name, word_count, size_bytes, file_type, page_count, $PAGES_COLUMN AS pages FROM book_files WHERE id = ?", fileId) {
+        // A CBZ's own page list is the count the reader pages through.
+        val listed = names(it.stringOrNull("pages")).size
+        File(
+            it.string("display_name"), it.longOrNull("word_count"), it.long("size_bytes"), it.string("file_type"),
+            if (listed > 0) listed.toLong() else it.longOrNull("page_count"),
+        )
     }
     val progress = ReadProgress(
         fileId = fileId, percentage = percentage.coerceIn(0.0, 1.0), underway = underway, fileName = file?.name ?: "", ebookCount = ebooks,
@@ -266,6 +293,14 @@ fun CatalogStore.recordReadingQueued(session: FinishedSession, onFailure: (Throw
  * down, or to an older place of this device's.
  */
 suspend fun CatalogStore.stayHere(fileId: Long, cfi: String?, page: Long? = null, percentage: Double, at: Double) = write { db ->
+    keepHere(db, fileId, cfi, page, percentage, at)
+}
+
+/** The same, without waiting ([CatalogStore.writeQueued]), so a reader closed and opened again straight after reads it. */
+fun CatalogStore.stayHereQueued(fileId: Long, cfi: String?, page: Long?, percentage: Double, at: Double, onFailure: (Throwable) -> Unit) =
+    writeQueued(onFailure) { db -> keepHere(db, fileId, cfi, page, percentage, at) }
+
+private fun keepHere(db: Db, fileId: Long, cfi: String?, page: Long?, percentage: Double, at: Double) {
     val serverAt = db.first("SELECT occurred_at FROM reading_positions WHERE file_id = ?", fileId) { it.double(0) }
     db.execute(
         """

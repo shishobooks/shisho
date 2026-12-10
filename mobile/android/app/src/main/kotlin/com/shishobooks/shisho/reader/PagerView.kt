@@ -13,6 +13,7 @@ import android.view.ViewConfiguration
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.FrameLayout
 import com.shishobooks.shisho.R
+import com.shishobooks.shisho.core.PagerTaps
 import com.shishobooks.shisho.core.PagerTurns
 import com.shishobooks.shisho.core.PagerZones
 import com.shishobooks.shisho.core.TurnDirection
@@ -51,6 +52,21 @@ interface PagerSource {
 
     /** A turn was asked for whose page isn't laid out yet, or the last one waiting turned or was dropped. */
     fun pagerWaiting(waiting: Boolean)
+
+    /** The pages zoom, so a double tap anywhere zooms rather than being two taps: a single tap waits a moment to see. */
+    val pagerZooms: Boolean get() = false
+
+    /** The page showing is zoomed in, so a tap at its side shows the controls rather than turning. */
+    val pagerIsZoomed: Boolean get() = false
+
+    /** A double tap at (x, y), in the pager's pixels. */
+    fun pagerDoubleTapped(x: Float, y: Float) {}
+
+    /** Whether a sideways drag moving by dx is the pager's to turn with, rather than a zoomed page's to pan. */
+    fun pagerAllowsDrag(dx: Float): Boolean = true
+
+    /** Whether the tap ending now only stopped a moving column, which is no tap. Asked once a tap. */
+    fun pagerTapOnlyStoppedScroll(): Boolean = false
 }
 
 /**
@@ -89,6 +105,12 @@ class PagerView(context: Context) : FrameLayout(context) {
         }
 
     val turns = PagerTurns()
+
+    /** Taps on pages that zoom, judged for double taps. */
+    private val taps = PagerTaps()
+
+    /** A tap waiting to see whether a second makes it a double tap. */
+    private var tapWait: Runnable? = null
     private val backdrop = View(context).apply {
         visibility = GONE
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -161,6 +183,7 @@ class PagerView(context: Context) : FrameLayout(context) {
     /** A jump, a reflow, or a layout change: anything moving stops, and both neighbors are laid out again. */
     fun reset() {
         finishAnimation()
+        dropWaitingTap()
         turns.reset()
         tellWaiting()
         settle()
@@ -371,7 +394,8 @@ class PagerView(context: Context) : FrameLayout(context) {
                 // A press held still this long is the page's: selection.
                 val held = event.eventTime - downAt >= ViewConfiguration.getLongPressTimeout()
                 val sideways = if (paging) abs(dx) > abs(dy) else abs(dx) > abs(dy) * 2
-                if (held || !sideways || source?.pagerBlocksDrag == true) {
+                // A zoomed page pans to its edge before a drag turns.
+                if (held || !sideways || source?.pagerBlocksDrag == true || source?.pagerAllowsDrag(dx) == false) {
                     pageOwnsTouch = true
                     return false
                 }
@@ -395,7 +419,7 @@ class PagerView(context: Context) : FrameLayout(context) {
                 val tapped = !pageOwnsTouch && event.eventTime - downAt < ViewConfiguration.getLongPressTimeout()
                 if (tapped) {
                     source?.pagerSawInput()
-                    single(event.x, event.y)
+                    tapped(event.x, event.y)
                 }
                 return false
             }
@@ -413,6 +437,61 @@ class PagerView(context: Context) : FrameLayout(context) {
         velocity = null
     }
 
+    /**
+     * A tap at (x, y), in the pager's pixels. On pages that zoom, a double
+     * tap zooms anywhere on the page, so a tap that may be the first of one
+     * waits a moment; taps in a run of turns don't.
+     */
+    private fun tapped(x: Float, y: Float) {
+        val source = source ?: return
+        // Judged now, for this touch: a later one can't change it, nor can it make half of a double tap.
+        if (source.pagerTapOnlyStoppedScroll()) return
+        if (!source.pagerZooms) {
+            single(x, y)
+            return
+        }
+        val turnsPage = paging && !source.pagerIsZoomed && PagerZones.tap(x / maxOf(1, width), rightToLeft) != PagerZones.Tap.Chrome
+        // In dp, as the rule's reach is written for iOS's points.
+        val density = resources.displayMetrics.density
+        val result = taps.tap(now(), PagerTaps.Point(x / density, y / density), turnsPage)
+        result.flush?.let { single(it.x * density, it.y * density) }
+        when (result.decision) {
+            PagerTaps.Decision.Single -> single(x, y)
+            PagerTaps.Decision.Double -> {
+                tapWait?.let(::removeCallbacks)
+                tapWait = null
+                source.pagerDoubleTapped(x, y)
+            }
+            PagerTaps.Decision.Wait -> {
+                tapWait?.let(::removeCallbacks)
+                val wait = Runnable {
+                    tapWait = null
+                    taps.expired()?.let { single(it.x * density, it.y * density) }
+                }
+                tapWait = wait
+                postDelayed(wait, (PagerTaps.DOUBLE_TAP_WINDOW * 1000).toLong())
+            }
+        }
+    }
+
+    /** Forgets a tap waiting to see whether it's a double tap, which meant the page before a jump. */
+    private fun dropWaitingTap() {
+        tapWait?.let(::removeCallbacks)
+        tapWait = null
+        taps.expired()
+    }
+
+    /** A tap still waiting to see whether it's a double tap acts now, as a drag starting came after it. */
+    private fun flushWaitingTap() {
+        val waiting = taps.expired() ?: return
+        tapWait?.let(::removeCallbacks)
+        tapWait = null
+        val density = resources.displayMetrics.density
+        single(waiting.x * density, waiting.y * density)
+    }
+
+    private fun now(): Double = android.os.SystemClock.uptimeMillis() / 1000.0
+
     /** A single tap at (x, y), in the pager's pixels: the page's own, as a link, or a turn or the controls by where it lands. */
     private fun single(x: Float, y: Float) {
         if (source?.pagerTakesTap(x, y, isResting) == true) return
@@ -426,12 +505,19 @@ class PagerView(context: Context) : FrameLayout(context) {
     /** A tap at fraction of the width: the outer thirds turn, the middle shows the controls. */
     fun tap(fraction: Float) {
         when (val zone = PagerZones.tap(fraction, rightToLeft)) {
-            is PagerZones.Tap.Turn -> turn(zone.direction)
+            is PagerZones.Tap.Turn -> {
+                // A run of taps through the pages, which then turn at once.
+                // Not a swipe's turn, nor a tap at the book's end, which
+                // turns nothing: a double tap there still zooms.
+                if (turns.state(zone.direction) != PagerTurns.Neighbor.Edge) taps.turned(now())
+                turn(zone.direction)
+            }
             PagerZones.Tap.Chrome -> source?.pagerToggleChrome()
         }
     }
 
     private fun dragBegan() {
+        flushWaitingTap()
         isDragging = true
         finishAnimation()
         turns.dragBegan()
@@ -501,6 +587,7 @@ class PagerView(context: Context) : FrameLayout(context) {
 
     /** Lets the pages go, as the reader closes. */
     fun detach() {
+        dropWaitingTap()
         animator?.cancel()
         animator = null
         removeAllViews()

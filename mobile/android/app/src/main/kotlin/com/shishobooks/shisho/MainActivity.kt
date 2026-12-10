@@ -11,6 +11,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import com.shishobooks.shisho.core.TabNavigation
+import com.shishobooks.shisho.reader.OpenReader
 import com.shishobooks.shisho.reader.ReaderShortcut
 import com.shishobooks.shisho.ui.RootScreen
 import com.shishobooks.shisho.ui.ShishoTheme
@@ -40,12 +41,12 @@ class MainActivity : ComponentActivity() {
      * ComponentActivity only marks its override as internal to androidx.
      */
     @SuppressLint("RestrictedApi")
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean = model.reader?.onKey?.invoke(event) == true || super.dispatchKeyEvent(event)
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean = (model.reader as? OpenReader.Reflowable)?.model?.onKey?.invoke(event) == true || super.dispatchKeyEvent(event)
 
     /** The reader's shortcuts in the system's list of them, as iOS lists its key commands. */
     override fun onProvideKeyboardShortcuts(data: MutableList<KeyboardShortcutGroup>, menu: Menu?, deviceId: Int) {
         super.onProvideKeyboardShortcuts(data, menu, deviceId)
-        val reader = model.reader ?: return
+        val reader = (model.reader as? OpenReader.Reflowable)?.model ?: return
         val searching = reader.search.state.value.active
         val shortcuts = ReaderShortcut.entries.filter { !it.inSearch || searching }.map { KeyboardShortcutInfo(getString(it.label), it.keyCode, it.meta) }
         data += KeyboardShortcutGroup(getString(R.string.reader_shortcuts), shortcuts)

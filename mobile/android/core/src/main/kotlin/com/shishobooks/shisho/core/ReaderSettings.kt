@@ -209,6 +209,9 @@ data class ReaderSettings(
         /** Where they're kept, the same for every account on the installation. */
         const val KEY = "reader.settings"
 
+        /** Whether both readers' readouts count the book's pages left rather than the chapter's, kept for every account on the device. */
+        const val PAGES_LEFT_IN_BOOK_KEY = "reader.pagesLeftInBook"
+
         fun load(settings: Settings): ReaderSettings = decode(settings.string(KEY))
 
         /**

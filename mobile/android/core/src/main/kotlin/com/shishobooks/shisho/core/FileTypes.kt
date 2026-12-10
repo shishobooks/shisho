@@ -27,10 +27,10 @@ object FileTypes {
 
     /**
      * The File Types this version opens: audiobooks in the player, and
-     * Reflowable ebooks in the reader, until comics and PDFs have their
-     * pager. Home's cards go on in a File of one of these.
+     * ebooks, comics and PDFs in the reader. Home's cards go on in a File of
+     * one of these.
      */
-    val openable: Set<String> get() = setOf("m4b") + ReaderTypes.reflowable
+    val openable: Set<String> get() = setOf("m4b") + ReaderTypes.readable
 }
 
 /** The shape of a cover: its width over its height. */

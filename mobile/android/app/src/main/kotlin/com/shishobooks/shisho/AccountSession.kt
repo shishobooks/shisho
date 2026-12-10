@@ -8,10 +8,16 @@ import com.shishobooks.shisho.core.CatalogStore
 import com.shishobooks.shisho.core.CoverFiles
 import com.shishobooks.shisho.core.FeedProgress
 import com.shishobooks.shisho.core.Installation
+import com.shishobooks.shisho.core.PageLists
 import com.shishobooks.shisho.core.Settings
 import com.shishobooks.shisho.core.SyncEngine
 import com.shishobooks.shisho.player.AudioPlayer
 import com.shishobooks.shisho.player.Playback
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 
 /** What every account's session shares: the app's player, settings, and logs. */
 class SessionContext(
@@ -60,7 +66,12 @@ class AccountSession(
     // without a migration.
     val store: CatalogStore = data.folder.mkdirs().let { CatalogStore(data.catalog.path, eraseOnSchemaChange = BuildConfig.DEBUG) }
 
-    val sync = SyncEngine(client, store, { capabilities }, deviceId = account.deviceId, log = shared.logSync, onProgress = onFeedProgress)
+    /** Fetches the pages of the CBZs the user downloads, so the reader opens them offline. */
+    val pageLists = PageLists(client, store, { capabilities }, shared.logDownloads)
+
+    val sync = SyncEngine(
+        client, store, { capabilities }, deviceId = account.deviceId, log = shared.logSync, onProgress = onFeedProgress, pageLists = pageLists,
+    )
 
     val covers = CoverCache(CoverFiles(client, data.covers, account.thumbnailRenderKey))
 
@@ -73,6 +84,17 @@ class AccountSession(
         shared.chapterName, requestSync, shared.logPlayer,
     ).also { player -> downloads.onChange = player::downloadChanged }
 
+    /** Work the session starts on its own, stopped when it closes. */
+    private val work = SupervisorJob()
+    private val scope = CoroutineScope(work + Dispatchers.Default)
+
+    init {
+        // A CBZ queued gets its pages while the connection that queued it is
+        // likely still there, and again once it arrives if that failed, so
+        // it opens offline.
+        downloads.onQueuedOrArrived = { scope.launch { pageLists.fetchMissing() } }
+    }
+
     /** Starts the player and the transfers, once the account shows. */
     fun start() {
         downloads.start()
@@ -83,6 +105,7 @@ class AccountSession(
     suspend fun close() {
         player.stop()
         downloads.stop()
+        work.cancelAndJoin()
         store.close()
     }
 }

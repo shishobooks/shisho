@@ -124,7 +124,7 @@ import java.io.IOException
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ReaderSheetFrame(
+internal fun ReaderSheetFrame(
     title: String, doneTag: String, close: () -> Unit, partial: Boolean = false, back: (() -> Unit)? = null,
     content: @Composable ColumnScope.(close: () -> Unit) -> Unit,
 ) {
@@ -413,7 +413,7 @@ private fun numericEnds(setting: ReaderSettings.Numeric): Pair<String, String>? 
  * as at large text sizes.
  */
 @Composable
-private fun <T> ChoiceSet(
+internal fun <T> ChoiceSet(
     title: String, options: List<T>, selection: T, raw: (T) -> String, label: @Composable (T) -> String, tag: String,
     disabledReason: String? = null, hint: String? = null, choose: (T) -> Unit,
 ) {

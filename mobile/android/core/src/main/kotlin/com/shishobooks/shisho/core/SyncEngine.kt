@@ -31,6 +31,11 @@ class SyncEngine(
     private val onProgress: suspend (FeedProgress?) -> Unit = {},
     /** This year, for the Reading Stats every sync fetches. */
     private val thisYear: () -> Long = { LocalDate.now().year.toLong() },
+    /**
+     * Fetches the pages of downloaded CBZs from a server that lists them
+     * apart from the feed, which then leaves them out.
+     */
+    private val pageLists: PageLists? = null,
 ) {
     /**
      * Years of Reading Stats a screen asked for that have no copy yet,
@@ -67,6 +72,9 @@ class SyncEngine(
             sendJournal()
             released = pullFeedAndConfirm()
         }
+        // Downloaded CBZs the feed left the pages out of, or whose File was
+        // replaced. One that fails is tried again next sync.
+        pageLists?.fetchMissing()
         // Stats that fail to come keep the copy, which still counts this
         // device's reading on top; the rest of the sync stands.
         try {
@@ -219,8 +227,8 @@ class SyncEngine(
      * first.
      */
     private suspend fun pullFeed(): Boolean {
-        // The app keeps no CBZ's pages, so a server that can leaves them out.
-        val withoutPages = "page_lists" in capabilities()
+        val withoutPages = pageLists?.offered == true
+        store.feedPagesLeftOut(withoutPages)
         store.startOverIfNeeded()
         var restarts = 0
         val progress = FeedProgressCounter()

@@ -8,9 +8,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -43,6 +44,7 @@ import com.shishobooks.shisho.core.FileChapter
 import com.shishobooks.shisho.core.FileProgress
 import com.shishobooks.shisho.core.FileTypes
 import com.shishobooks.shisho.core.Format
+import com.shishobooks.shisho.core.ReaderTypes
 import com.shishobooks.shisho.core.ResourceKind
 import com.shishobooks.shisho.core.Route
 import com.shishobooks.shisho.core.book as readBook
@@ -67,7 +69,7 @@ import java.util.Date
 fun FileScreen(bookId: Long, fileId: Long) {
     val found by observed("book", bookId) { Read(readBook(it, bookId)) }
     val chapters by observed("chapters", fileId) { fileChapters(it, fileId) }
-    val download by observed("download", fileId) { readDownload(it, fileId) }
+    val download by observed("download", fileId) { Read(readDownload(it, fileId)) }
     val deviceId = LocalModel.current.session?.account?.deviceId.orEmpty()
     val listen by observed("listen", bookId, fileId, deviceId) { Read(listenProgress(it, bookId, fileId, ownDeviceId = deviceId)) }
     val book = found?.value
@@ -77,22 +79,36 @@ fun FileScreen(bookId: Long, fileId: Long) {
 
     // Its menu clears the saved place, when there's one to clear.
     val canClear = file != null && FileProgress.hasSavedPlace(file.id, file.progress, listen?.value)
-    CoverPage(file?.label.orEmpty(), rememberScrollState(), tint, { if (canClear) FileMenu { clearing = true } }) {
+    val pages = file?.pageCount?.toInt() ?: 0
+    val grid = if (file != null && file.fileType in ReaderTypes.pageBased && pages > 0) rememberFilePageGrid(fileId, pages, download) else null
+    val list = rememberLazyListState()
+    LazyCoverPage(file?.label.orEmpty(), list, tint, { if (canClear) FileMenu { clearing = true } }) { width ->
         when {
             file != null -> {
-                FileHero(book, file) { tint = it }
-                FileActions(file.id, file.label, FileTypes.isKnown(file.fileType), download, Modifier.padding(top = 20.dp))
-                listen?.value?.let {
-                    val available = LocalModel.current.canOpen(it.fileId)
-                    ListenCard(it, Modifier.padding(top = 22.dp).needsConnection(available), available)
+                item("file.top") {
+                    Column(Modifier.width(width)) {
+                        FileHero(book, file) { tint = it }
+                        FileActions(file.id, file.label, FileTypes.isKnown(file.fileType), download?.value, Modifier.padding(top = 20.dp))
+                        listen?.value?.let {
+                            val available = LocalModel.current.canOpen(it.fileId)
+                            ListenCard(it, Modifier.padding(top = 22.dp).needsConnection(available), available)
+                        }
+                        val edition = editionRows(file)
+                        if (edition.isNotEmpty()) Rows(edition, Modifier.padding(top = 24.dp))
+                        // Between the edition and the chapters, as the web places it.
+                        if (grid != null) Heading(resources().pages(pages.toLong()))
+                    }
                 }
-                val edition = editionRows(file)
-                if (edition.isNotEmpty()) Rows(edition, Modifier.padding(top = 24.dp))
-                Chapters(file, chapters.orEmpty())
-                Heading(text(R.string.on_disk))
-                Rows(diskRows(file), Modifier.testTag("file.disk"))
+                grid?.let { filePageGrid(it, width, list) }
+                item("file.rest") {
+                    Column(Modifier.width(width)) {
+                        Chapters(file, chapters.orEmpty())
+                        Heading(text(R.string.on_disk))
+                        Rows(diskRows(file), Modifier.testTag("file.disk"))
+                    }
+                }
             }
-            found != null -> EmptyNotice(text(R.string.file_gone), Lucide.FileX, Modifier.padding(top = 80.dp))
+            found != null -> item("file.gone") { EmptyNotice(text(R.string.file_gone), Lucide.FileX, Modifier.width(width).padding(top = 80.dp)) }
         }
     }
     if (clearing && file != null) ClearPositionDialog(file.id, file.label) { clearing = false }

@@ -371,13 +371,9 @@ class ReadingStoreTest {
         assertEquals(8, store.read { ebookFileId(it, 1) })
     }
 
-    /**
-     * A reader that opens only some File Types, as Android's opens no PDF
-     * yet, shows the card for the ebook it opens, though a PDF was read
-     * more recently elsewhere.
-     */
+    /** The Read card is for the File read most recently elsewhere, a PDF as much as an EPUB, and counts both. */
     @Test
-    fun theBookPageCardsOnlyAnEbookTheReaderOpens() = runTest {
+    fun theBookPageCardsTheFileReadMostRecently() = runTest {
         val store = CatalogFixture.store().apply {
             startOverIfNeeded()
             apply(
@@ -394,10 +390,9 @@ class ReadingStoreTest {
             )
         }
         store.serverPosition(null, 0.5, "2026-05-01T10:00:00Z", device = null, file = 10, page = 1)
-        assertEquals(10, store.read { readProgress(it, 1, "me") }?.fileId)
-        val epub = assertNotNull(store.read { readProgress(it, 1, "me", ReaderTypes.reflowable) })
-        assertEquals(8, epub.fileId)
-        assertEquals(1, epub.ebookCount)
+        val progress = assertNotNull(store.read { readProgress(it, 1, "me") })
+        assertEquals(10, progress.fileId)
+        assertEquals(2, progress.ebookCount)
     }
 
     /**

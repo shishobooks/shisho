@@ -651,7 +651,6 @@
     <string name="reader_search">Search</string>
     <string name="reader_contents">Contents</string>
     <string name="reader_settings">Settings</string>
-    <string name="reader_loading_next_page">Loading the next page</string>
     <string name="reader_back_location">Back to previous location</string>
     <string name="reader_forward_location">Forward to next location</string>
     <string name="reader_place_in_book">Place in the book</string>
@@ -738,6 +737,18 @@
     <string name="reader_increase_line_spacing">Increase line spacing</string>
     <string name="reader_increase_horizontal_margins">Increase horizontal margins</string>
     <string name="reader_increase_vertical_margins">Increase vertical margins</string>
+    <string name="reader_page_of">Page %1$d of %2$d</string>
+    <string name="reader_pages_of">Pages %1$d–%2$d of %3$d</string>
+    <string name="reader_no_pages">This book has no pages.</string>
+    <string name="reader_loading_page">Loading the page</string>
+    <string name="reader_flow">Flow</string>
+    <string name="reader_flow_picked">Picked from the page shapes until you choose.</string>
+    <string name="reader_flow_saved">Saved for this book.</string>
+    <string name="reader_follow_direction">Follow Reading Direction</string>
+    <string name="reader_follow_direction_on">Right to left books turn the other way. Saved on this device.</string>
+    <string name="reader_follow_direction_off">Every book turns left to right. Saved on this device.</string>
+    <string name="file_pages_show_all">Show all %1$s</string>
+    <string name="file_pages_show_fewer">Show fewer</string>
     <plurals name="downloads_count">
         <item quantity="one">%d download</item>
         <item quantity="other">%d downloads</item>

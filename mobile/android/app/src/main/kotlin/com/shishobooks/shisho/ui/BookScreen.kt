@@ -8,12 +8,15 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -24,6 +27,9 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -100,8 +106,7 @@ fun BookScreen(id: Long, relatedTab: String?, initial: BookSummary? = null) {
     val related by observed("related", id) { Read(readRelated(it, id)) }
     val deviceId = LocalModel.current.session?.account?.deviceId.orEmpty()
     val listen by observed("listen", id, deviceId) { Read(listenProgress(it, id, ownDeviceId = deviceId)) }
-    // Comics and PDFs open in the reader once it has their pager (#927).
-    val reading by observed("read", id, deviceId) { Read(readProgress(it, id, ownDeviceId = deviceId, types = ReaderTypes.reflowable)) }
+    val reading by observed("read", id, deviceId) { Read(readProgress(it, id, ownDeviceId = deviceId)) }
     var tab by rememberSaveable { mutableStateOf(relatedTab) }
     val scroll = rememberScrollState()
     var tint by remember { mutableStateOf<Color?>(null) }
@@ -151,28 +156,64 @@ data class Read<T>(val value: T?)
  * A page led by a cover, whose color washes it from the top. Its bar is
  * clear until the cover has scrolled away, then shows the page's title.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CoverPage(title: String, scroll: ScrollState, tint: Color?, actions: @Composable () -> Unit = {}, content: @Composable ColumnScope.() -> Unit) {
+    CoverFrame(title, { scroll.value }, tint, actions) {
+        Column(Modifier.fillMaxSize().verticalScroll(scroll), horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(
+                Modifier
+                    .windowInsetsPadding(WindowInsets.statusBars)
+                    .widthIn(max = PAGE_WIDTH)
+                    .fillMaxWidth()
+                    .padding(start = PAGE_MARGIN, end = PAGE_MARGIN, top = 68.dp, bottom = 40.dp),
+                content = content,
+            )
+        }
+    }
+}
+
+/**
+ * A [CoverPage] whose content is a lazy list, for a page that can run long,
+ * as a File's page grid does: only what's near the screen is built. content
+ * is given its items' width, which each item takes, as the page's column.
+ */
+@Composable
+fun LazyCoverPage(title: String, list: LazyListState, tint: Color?, actions: @Composable () -> Unit = {}, content: LazyListScope.(width: Dp) -> Unit) {
+    // How far it's scrolled: past the items above the first on screen, by
+    // their heights as last measured, so the wash under short ones scrolls
+    // on rather than jumping away. One never measured is far enough down
+    // that the cover is long gone.
+    val heights = remember(list) { HashMap<Int, Int>() }
+    val scrolled: () -> Int = scrolled@{
+        list.layoutInfo.visibleItemsInfo.forEach { heights[it.index] = it.size }
+        var above = 0
+        for (index in 0 until list.firstVisibleItemIndex) above += heights[index] ?: return@scrolled Int.MAX_VALUE
+        above + list.firstVisibleItemScrollOffset
+    }
+    CoverFrame(title, scrolled, tint, actions) {
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val width = minOf(maxWidth, PAGE_WIDTH) - PAGE_MARGIN * 2
+            val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 68.dp
+            LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(top = top, bottom = 40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                content(width)
+            }
+        }
+    }
+}
+
+/** A cover page's wash and bar, over its scrolling content, from how far down it's scrolled. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CoverFrame(title: String, scrolled: () -> Int, tint: Color?, actions: @Composable () -> Unit, content: @Composable () -> Unit) {
     val model = LocalModel.current
     val collapseAfter = with(LocalDensity.current) { 210.dp.roundToPx() }
-    val collapsed by remember { derivedStateOf { scroll.value > collapseAfter } }
+    val washHeight = 640.dp
+    val collapsed by remember { derivedStateOf { scrolled() > collapseAfter } }
     val shown by animateFloatAsState(if (collapsed) 1f else 0f, label = "bar")
     Box(Modifier.fillMaxSize()) {
         // Scrolls away with the page it washes.
-        Box(Modifier.fillMaxWidth().height(640.dp).graphicsLayer { translationY = -scroll.value.toFloat() }.background(coverWash(tint)))
-        Refreshable {
-            Column(Modifier.fillMaxSize().verticalScroll(scroll), horizontalAlignment = Alignment.CenterHorizontally) {
-                Column(
-                    Modifier
-                        .windowInsetsPadding(WindowInsets.statusBars)
-                        .widthIn(max = 680.dp)
-                        .fillMaxWidth()
-                        .padding(start = 20.dp, end = 20.dp, top = 68.dp, bottom = 40.dp),
-                    content = content,
-                )
-            }
-        }
+        Box(Modifier.fillMaxWidth().height(washHeight).graphicsLayer { translationY = -minOf(scrolled().toFloat(), washHeight.toPx()) }.background(coverWash(tint)))
+        Refreshable { content() }
         CenterAlignedTopAppBar(
             title = { Text(title, Modifier.alpha(shown).then(if (collapsed) Modifier.semantics { heading() } else Modifier.clearAndSetSemantics {}), style = Type.headline.semibold, maxLines = 1, overflow = TextOverflow.Ellipsis) },
             navigationIcon = { BarButton(Lucide.ChevronLeft, text(R.string.back), model::back, Modifier.testTag("back")) },
@@ -182,6 +223,10 @@ fun CoverPage(title: String, scroll: ScrollState, tint: Color?, actions: @Compos
         )
     }
 }
+
+/** A cover page's column: no wider than this, with this margin either side. */
+private val PAGE_WIDTH = 680.dp
+private val PAGE_MARGIN = 20.dp
 
 /** A large cover over a page's title, which washes the page with its color. */
 @Composable
@@ -370,77 +415,93 @@ private fun FileCard(file: BookDetail.File, book: BookSummary, listen: ListenPro
     val clearLabel = text(R.string.clear_saved_position)
     val opensPage = text(R.string.opens_file_page)
     val narrators = file.narrators.map { Route.Resource(ResourceKind.Person, it.personId, it.name) to text(R.string.open_named, it.name) }
-    Card(Modifier.fillMaxWidth()) {
-        // One line: the File, then its actions. How far through it the user
-        // is sits under its facts, as on the web's row.
-        Row(Modifier.padding(12.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-            Box(Modifier.weight(1f)) {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .testTag("file.open.${file.id}")
-                        .semantics(mergeDescendants = true) {
-                            role = Role.Button
-                            // Each narrator's page, since the row's one
-                            // press opens the File's.
-                            customActions = narrators.map { (route, label) ->
-                                CustomAccessibilityAction(label) {
-                                    model.push(route)
-                                    true
-                                }
-                            } + listOfNotNull(
-                                CustomAccessibilityAction(clearLabel) {
-                                    clearing = true
-                                    true
-                                }.takeIf { canClear },
-                            )
-                        }
-                        // Pressed and held, its menu clears its saved place and
-                        // downloads, cancels, or removes it.
-                        .combinedClickable(onClickLabel = opensPage, onLongClick = if (hasMenu) ({ menu = true }) else null) { model.push(Route.File(book.id, file.id)) },
-                    Arrangement.spacedBy(12.dp),
-                ) {
-                    FileCover(file.id, file.fileType, file.coverVersion, book)
-                    Column(Modifier.weight(1f).heightIn(min = COVER_SLOT), Arrangement.spacedBy(5.dp, Alignment.CenterVertically)) {
-                        // Each File by its own label, as the web app's file list
-                        // does; the Book's title would name every File the same.
-                        Text(file.label, style = Type.subheadline.semibold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        if (!supported) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Lucide.CircleAlert, 14.dp, tint = Theme.mutedForeground)
-                                Text(text(R.string.not_supported), color = Theme.mutedForeground, style = Type.footnote)
+    // The File, which opens its page, with its menu.
+    val details: @Composable (Modifier) -> Unit = { modifier ->
+        Box(modifier) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .testTag("file.open.${file.id}")
+                    .semantics(mergeDescendants = true) {
+                        role = Role.Button
+                        // Each narrator's page, since the row's one
+                        // press opens the File's.
+                        customActions = narrators.map { (route, label) ->
+                            CustomAccessibilityAction(label) {
+                                model.push(route)
+                                true
                             }
-                        } else {
-                            Facts(file, fileFacts(file))
-                            Narrators(file, Modifier.testTag("book.detail.narrator"), Type.footnote)
-                            FileProgressLine(file, listen, read, Modifier.padding(top = 3.dp))
-                            DownloadStatusLine(file.id, download)
-                        }
-                    }
-                }
-                ChoiceMenu(menu, { menu = false }) {
-                    if (canClear) {
-                        MenuItem(
-                            clearLabel, "file.clearPosition.${file.id}",
-                            {
-                                menu = false
+                        } + listOfNotNull(
+                            CustomAccessibilityAction(clearLabel) {
                                 clearing = true
-                            },
-                            Lucide.RotateCcw,
+                                true
+                            }.takeIf { canClear },
                         )
                     }
-                    FileDownloadMenuItems(file.id, supported, download) { menu = false }
+                    // Pressed and held, its menu clears its saved place and
+                    // downloads, cancels, or removes it.
+                    .combinedClickable(onClickLabel = opensPage, onLongClick = if (hasMenu) ({ menu = true }) else null) { model.push(Route.File(book.id, file.id)) },
+                Arrangement.spacedBy(12.dp),
+            ) {
+                FileCover(file.id, file.fileType, file.coverVersion, book)
+                Column(Modifier.weight(1f).heightIn(min = COVER_SLOT), Arrangement.spacedBy(5.dp, Alignment.CenterVertically)) {
+                    // Each File by its own label, as the web app's file list
+                    // does; the Book's title would name every File the same.
+                    Text(file.label, style = Type.subheadline.semibold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    if (!supported) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Lucide.CircleAlert, 14.dp, tint = Theme.mutedForeground)
+                            Text(text(R.string.not_supported), color = Theme.mutedForeground, style = Type.footnote)
+                        }
+                    } else {
+                        Facts(file, fileFacts(file))
+                        Narrators(file, Modifier.testTag("book.detail.narrator"), Type.footnote)
+                        FileProgressLine(file, listen, read, Modifier.padding(top = 3.dp))
+                        DownloadStatusLine(file.id, download)
+                    }
                 }
             }
-            // Every audiobook File plays from here; Listen above plays the
-            // one listened to last.
-            if (FileTypes.isAudiobook(file.fileType)) FileListenButton(file.id, file.label, model.canOpen(file.id), file.narrators.map { it.name })
-            // Every ebook File opens from here; Read above opens the one read
-            // last. Comics and PDFs wait for their pager (#927).
-            if (file.fileType in ReaderTypes.reflowable) FileReadButton(file.id, file.label, model.canOpen(file.id))
-            // Every File downloads on its own, so the space goes only to
-            // what the user wants offline.
-            DownloadControl(file.id, file.label, supported, download)
+            ChoiceMenu(menu, { menu = false }) {
+                if (canClear) {
+                    MenuItem(
+                        clearLabel, "file.clearPosition.${file.id}",
+                        {
+                            menu = false
+                            clearing = true
+                        },
+                        Lucide.RotateCcw,
+                    )
+                }
+                FileDownloadMenuItems(file.id, supported, download) { menu = false }
+            }
+        }
+    }
+    val actions: @Composable () -> Unit = {
+        // Every audiobook File plays from here; Listen above plays the
+        // one listened to last.
+        if (FileTypes.isAudiobook(file.fileType)) FileListenButton(file.id, file.label, model.canOpen(file.id), file.narrators.map { it.name })
+        // Every ebook, comic and PDF File opens from here; Read above
+        // opens the one read last.
+        if (file.fileType in ReaderTypes.readable) FileReadButton(file.id, file.label, model.canOpen(file.id))
+        // Every File downloads on its own, so the space goes only to
+        // what the user wants offline.
+        DownloadControl(file.id, file.label, supported, download)
+    }
+    Card(Modifier.fillMaxWidth()) {
+        // One line: the File, then its actions. How far through it the user
+        // is sits under its facts, as on the web's row. At large text sizes
+        // the actions go under it instead, so its words keep the card's
+        // width rather than breaking mid-word beside the buttons.
+        if (Theme.largeText) {
+            Column(Modifier.padding(12.dp), Arrangement.spacedBy(10.dp)) {
+                details(Modifier.fillMaxWidth())
+                Row(Modifier.align(Alignment.End), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) { actions() }
+            }
+        } else {
+            Row(Modifier.padding(12.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+                details(Modifier.weight(1f))
+                actions()
+            }
         }
     }
     if (clearing) ClearPositionDialog(file.id, file.label) { clearing = false }

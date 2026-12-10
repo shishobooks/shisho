@@ -17,6 +17,7 @@ import androidx.core.graphics.createBitmap
 import androidx.core.net.toUri
 import com.shishobooks.shisho.AccountSession
 import com.shishobooks.shisho.R
+import com.shishobooks.shisho.core.AdjustmentRun
 import com.shishobooks.shisho.core.Connection
 import com.shishobooks.shisho.core.ImportedFontStore
 import com.shishobooks.shisho.core.LocationHistory
@@ -40,10 +41,6 @@ import com.shishobooks.shisho.core.readingFile
 import com.shishobooks.shisho.core.resolveOffer
 import com.shishobooks.shisho.core.serverPlace
 import com.shishobooks.shisho.core.stayHere
-import java.io.IOException
-import java.io.RandomAccessFile
-import java.util.UUID
-import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -54,6 +51,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.IOException
+import java.io.RandomAccessFile
+import java.util.UUID
+import kotlin.math.roundToInt
 
 /** What every reader shares: the app's context, where settings are kept, the imported fonts, the booted pages, and the log. */
 class ReaderShared(
@@ -185,12 +186,12 @@ class ReaderModel(
     val search = ReaderSearch(this, scope)
 
     /** Pages left count to the end of the book rather than the chapter, kept for every reader, as Now Playing keeps its time left. */
-    var pagesLeftInBook by mutableStateOf(shared.settings.string(PAGES_LEFT_IN_BOOK) == "1")
+    var pagesLeftInBook by mutableStateOf(shared.settings.string(ReaderSettings.PAGES_LEFT_IN_BOOK_KEY) == "1")
         private set
 
     fun togglePagesLeftInBook() {
         pagesLeftInBook = !pagesLeftInBook
-        shared.settings.set(PAGES_LEFT_IN_BOOK, if (pagesLeftInBook) "1" else null)
+        shared.settings.set(ReaderSettings.PAGES_LEFT_IN_BOOK_KEY, if (pagesLeftInBook) "1" else null)
     }
 
     /** The reader screen's keyboard shortcuts, which the activity hands each key press first. */
@@ -463,7 +464,7 @@ class ReaderModel(
      * have it (app/libraries/locationHistory.ts).
      */
     private var unmovedCheck: Pair<LocationHistory, String>? = null
-    private var lastAdjustment: Long? = null
+    private val adjustments = AdjustmentRun()
 
     /**
      * Notes where the reader is before a jump, so they can come back. A jump
@@ -472,7 +473,7 @@ class ReaderModel(
      */
     private fun recordJump(group: Int? = null) {
         // Any jump ends a run of the scrubber's adjustments; one of those sets it again after.
-        lastAdjustment = null
+        adjustments.end()
         arrivingAt = null
         if (source?.isJumping == true) return
         val cfi = location?.cfi ?: return
@@ -495,7 +496,7 @@ class ReaderModel(
         val target = next.back(cfi)
         history = next
         if (target == null) return
-        lastAdjustment = null
+        adjustments.end()
         arrivingAt = null
         unmovedCheck = null
         source?.jump(ReaderTarget.Cfi(target))
@@ -509,7 +510,7 @@ class ReaderModel(
         val target = next.forward(cfi)
         history = next
         if (target == null) return
-        lastAdjustment = null
+        adjustments.end()
         arrivingAt = null
         unmovedCheck = null
         source?.jump(ReaderTarget.Cfi(target))
@@ -541,8 +542,11 @@ class ReaderModel(
      */
     fun goToFraction(value: Double, adjusting: Boolean = false) {
         val now = System.currentTimeMillis()
-        if (!adjusting || lastAdjustment?.let { now - it > 3000 } != false) recordJump()
-        if (adjusting) lastAdjustment = now
+        if (adjustments.starts(adjusting, now)) {
+            recordJump()
+            // Recording a jump ends any run, so this adjustment starts it again.
+            if (adjusting) adjustments.starts(adjusting = true, now = now)
+        }
         source?.jump(ReaderTarget.Fraction(value))
     }
 
@@ -897,9 +901,6 @@ class ReaderModel(
     private fun log(message: String) = shared.log("file ${file.fileId}: $message")
 
     companion object {
-        /** The same key iOS keeps it under. */
-        private const val PAGES_LEFT_IN_BOOK = "reader.pagesLeftInBook"
-
         private fun entries(chapters: List<ReaderChapter>): List<ContentsEntry> =
             chapters.mapIndexed { index, chapter -> ContentsEntry(index, chapter.title, chapter.depth) }
 

@@ -2,7 +2,7 @@
 # File, then take the server offline and relaunch the app, so nothing
 # streamed is left in memory: the audiobook plays from its Download to its
 # end, which removes the Download with Remove when finished on, and the
-# comic and the ebook open from their Downloads (#915, #921).
+# comic and the ebook open from their Downloads (#915, #921, #923, #927).
 appId: ${APP_ID}
 name: Download, share, then listen and read offline
 ---
@@ -106,43 +106,80 @@ name: Download, share, then listen and read offline
     env:
       TAP_ID: "file\\.open\\.[0-9]+"
       UNTIL_ID: file.share
-# A second tap while the File is still preparing cancels the share, and a
-# tap once the sheet (ActivityListView) is up finds Share covered. So it's
-# tapped again only when, three minutes on, the sheet isn't up and Share
-# reads Share, not Preparing. The tap is optional because the sheet can
-# still come up just before it lands. The sheet's actions, such as Save to
-# Files, are drawn by a separate system process that can take well over a
-# minute to start on a cold CI simulator. With no tap between waits, the
-# first wait is all the time they get (mobile/AGENTS.md). Share is checked
-# first, so a selector that stops matching fails here, not three minutes on.
-- assertVisible:
-    id: file.share
-    text: "Share.*"
-- evalScript: ${output.shareShown = false}
-- repeat:
-    while:
-      true: ${!output.shareShown}
-    times: 3
+# Each system's share sheet is its own.
+- runFlow:
+    when:
+      platform: iOS
     commands:
-      - runFlow:
-          when:
-            notVisible:
-              id: ActivityListView
+      # A second tap while the File is still preparing cancels the share, and a
+      # tap once the sheet (ActivityListView) is up finds Share covered. So it's
+      # tapped again only when, three minutes on, the sheet isn't up and Share
+      # reads Share, not Preparing. The tap is optional because the sheet can
+      # still come up just before it lands. The sheet's actions, such as Save to
+      # Files, are drawn by a separate system process that can take well over a
+      # minute to start on a cold CI simulator. With no tap between waits, the
+      # first wait is all the time they get (mobile/AGENTS.md). Share is checked
+      # first, so a selector that stops matching fails here, not three minutes on.
+      - assertVisible:
+          id: file.share
+          text: "Share.*"
+      - evalScript: ${output.shareShown = false}
+      - repeat:
+          while:
+            true: ${!output.shareShown}
+          times: 3
           commands:
-            - tapOn:
-                id: file.share
-                text: "Share.*"
+            - runFlow:
+                when:
+                  notVisible:
+                    id: ActivityListView
+                commands:
+                  - tapOn:
+                      id: file.share
+                      text: "Share.*"
+                      optional: true
+            - extendedWaitUntil:
+                visible: Save to Files
+                timeout: 180000
                 optional: true
-      - extendedWaitUntil:
-          visible: Save to Files
-          timeout: 180000
-          optional: true
-      - runFlow:
-          when:
-            visible: Save to Files
+            - runFlow:
+                when:
+                  visible: Save to Files
+                commands:
+                  - evalScript: ${output.shareShown = true}
+      - assertVisible: Save to Files
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      # A second tap while the File is still preparing cancels the share, so
+      # it's tapped again only when, a minute on, the sheet hasn't come and the
+      # File isn't preparing.
+      - evalScript: ${output.shareShown = false}
+      - repeat:
+          while:
+            true: ${!output.shareShown}
+          times: 3
           commands:
-            - evalScript: ${output.shareShown = true}
-- assertVisible: Save to Files
+            - runFlow:
+                when:
+                  notVisible:
+                    id: file.share
+                    text: "Preparing .*"
+                commands:
+                  - tapOn:
+                      id: file.share
+            - extendedWaitUntil:
+                visible: Sharing 1 file
+                timeout: 60000
+                optional: true
+            - runFlow:
+                when:
+                  visible: Sharing 1 file
+                commands:
+                  - evalScript: ${output.shareShown = true}
+      - assertVisible: Sharing 1 file
+      - pressKey: Back
 
 - stopApp
 - runScript:
