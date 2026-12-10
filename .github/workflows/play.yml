@@ -1,0 +1,147 @@
+name: Google Play
+
+# Uploads a build of the Android app to Google Play's internal test when
+# master has changed the app since the last upload
+# (`scripts/upload-changes.sh android` decides), and on a manual run. The
+# internal test needs no review, like TestFlight's internal group; a
+# build reaches the closed test when the maintainer promotes it in Play
+# Console. A manual run can be a dry run, which builds and signs the bundle
+# and the APK without uploading them. Every run keeps both as its artifacts.
+# docs/agents/releases.md covers it.
+#
+# Only master's pushes and manual runs on master, never pull requests or
+# other branches: the job holds the upload key and Play's service account
+# key, and what it uploads goes straight to the testers' phones. Forks have
+# no secrets, so it skips them too.
+#
+# The run number is the version code, so keep this file's name: a renamed
+# workflow counts from 1 again, below the builds already uploaded.
+
+# A dry run is named so the next run can tell it shipped nothing. An empty
+# name leaves GitHub's own.
+run-name: ${{ inputs.dry-run && 'Google Play dry run' || '' }}
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: Build and sign, and keep the bundle and APK as artifacts, without uploading
+        type: boolean
+        default: false
+
+# One run at a time, in the order they started, so version codes reach Play
+# rising. A run waiting behind another is replaced by a newer one, which
+# needs no record of it: each run compares master with the last successful
+# upload's commit, so a replaced, cancelled, or failed run's change goes out
+# with the next run. By ref, so a run started on another branch, which does
+# nothing, never replaces one of master's. Dry runs wait in a group of their
+# own, so one never replaces an upload that's waiting.
+concurrency:
+  group: play-${{ github.ref }}${{ inputs.dry-run && '-dry-run' || '' }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    name: Android app changes
+    if: github.repository == 'shishobooks/shisho' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      changed: ${{ steps.changes.outputs.changed }}
+    steps:
+      # A rerun keeps its run number, which is the version code, so it
+      # could land below a newer upload or repeat one, which Play refuses.
+      # It fails rather than skips: a skipped run would pass for a
+      # successful one that shipped its commit.
+      - name: Refuse a rerun
+        if: github.run_attempt != 1
+        run: |
+          echo "::error::A rerun keeps its version code. Start a new run from the Actions tab instead."
+          exit 1
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: jdx/mise-action@v5
+        with:
+          install_args: go
+      - id: changes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          last=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow play.yml --branch master \
+            --status success --limit 50 --json headSha,displayTitle \
+            --jq '[.[] | select(.displayTitle != "Google Play dry run")][0].headSha // empty')
+          if [ -z "$last" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed=$(scripts/upload-changes.sh android "$last")
+          echo "changed=$changed" >> "$GITHUB_OUTPUT"
+
+  upload:
+    name: ${{ inputs.dry-run && 'Build for Google Play' || 'Upload to Google Play' }}
+    needs: changes
+    if: needs.changes.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      # Rerunning only this job skips the check above.
+      - name: Refuse a rerun
+        if: github.run_attempt != 1
+        run: |
+          echo "::error::A rerun keeps its version code. Start a new run from the Actions tab instead."
+          exit 1
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v5
+      - uses: ./.github/actions/setup-android
+      - name: Build and sign
+        env:
+          SHISHO_ANDROID_KEYSTORE_BASE64: ${{ secrets.SHISHO_ANDROID_KEYSTORE_BASE64 }}
+          SHISHO_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.SHISHO_ANDROID_KEYSTORE_PASSWORD }}
+          SHISHO_ANDROID_KEY_ALIAS: ${{ secrets.SHISHO_ANDROID_KEY_ALIAS }}
+          SHISHO_ANDROID_KEY_PASSWORD: ${{ secrets.SHISHO_ANDROID_KEY_PASSWORD }}
+        run: |
+          export SHISHO_ANDROID_KEYSTORE="$RUNNER_TEMP/upload.jks"
+          printf '%s' "$SHISHO_ANDROID_KEYSTORE_BASE64" | base64 --decode > "$SHISHO_ANDROID_KEYSTORE"
+          mise android:bundle --version-code "$GITHUB_RUN_NUMBER"
+          # Both, since the artifact step below only fails when neither is
+          # there.
+          test -s mobile/android/app/build/outputs/bundle/release/app-release.aab
+          test -s mobile/android/app/build/outputs/apk/release/app-release.apk
+      - name: Keep the bundle and APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: shisho-android-${{ github.run_number }}
+          path: |
+            mobile/android/app/build/outputs/bundle/release/app-release.aab
+            mobile/android/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 30
+      - name: Upload
+        if: ${{ !inputs.dry-run }}
+        env:
+          GOOGLE_PLAY_SERVICE_ACCOUNT_KEY: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_KEY }}
+        run: |
+          export GOOGLE_PLAY_KEY_PATH="$RUNNER_TEMP/play.json"
+          printf '%s\n' "$GOOGLE_PLAY_SERVICE_ACCOUNT_KEY" > "$GOOGLE_PLAY_KEY_PATH"
+          mise android:upload
+      - name: Summarize
+        env:
+          DRY_RUN: ${{ inputs.dry-run }}
+        run: |
+          if [ "$DRY_RUN" = true ]; then
+            echo "Built version code $GITHUB_RUN_NUMBER without uploading it. The bundle and APK are this run's artifacts." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Uploaded version code $GITHUB_RUN_NUMBER to Google Play's internal test, which offers it within minutes. Promote it in Play Console to send it to the closed test." >> "$GITHUB_STEP_SUMMARY"
+          fi

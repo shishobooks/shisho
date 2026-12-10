@@ -1,7 +1,7 @@
 name: TestFlight
 
 # Uploads a build of the iOS app to TestFlight when master has changed the
-# app since the last upload (scripts/testflight-changes.sh decides), and on
+# app since the last upload (scripts/upload-changes.sh decides), and on
 # a manual run. App Store Connect hands each processed build to the
 # internal testing group, which needs no Beta App Review.
 # docs/agents/releases.md covers it.
@@ -72,7 +72,7 @@ jobs:
             echo "changed=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          changed=$(scripts/testflight-changes.sh "$last")
+          changed=$(scripts/upload-changes.sh ios "$last")
           echo "changed=$changed" >> "$GITHUB_OUTPUT"
 
   upload:
