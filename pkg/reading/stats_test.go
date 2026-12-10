@@ -695,6 +695,23 @@ func TestStats_RejectsAnInvalidYear(t *testing.T) {
 	assert.Equal(t, http.StatusUnprocessableEntity, f.api.do(http.MethodGet, "/stats/finished?limit=101", nil).Code)
 }
 
+func TestStats_FinishedShowsTheRatingAnUnlinkedReadThroughHolds(t *testing.T) {
+	t.Parallel()
+	f := newStatsFixture(t)
+	gone := createBook(t, f.db, "Gone")
+	rt := f.finished(gone, "2026-01-01", "2026-01-10")
+	deleteBook(t, f.db, gone)
+	_, err := f.db.NewUpdate().Model((*models.ReadThrough)(nil)).
+		Set("rating = 14").Where("id = ?", rt.ID).Exec(context.Background())
+	require.NoError(t, err)
+
+	finished := f.finishedList("?year=2026").Items
+	require.Len(t, finished, 1)
+	require.NotNil(t, finished[0].Rating)
+	assert.InDelta(t, 3.5, *finished[0].Rating, 0)
+	assert.Empty(t, f.stats("?year=2026").Ratings, "still no Book for the breakdowns")
+}
+
 func TestStats_FinishedPagesLatestFirst(t *testing.T) {
 	t.Parallel()
 	f := newStatsFixture(t)

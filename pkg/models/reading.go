@@ -72,6 +72,12 @@ type ReadThrough struct {
 	// a later Reference choice (ADR 0028): it shows in Reading History and
 	// counts as ended, but never takes Reading Sessions.
 	HistoryOnly bool `bun:",notnull" json:"-"`
+	// KOReaderDocument is the document hash of the KOReader copy whose
+	// reading this Unlinked Read-through holds, a copy the user dismissed
+	// (ADR 0034): what KOReader sends for the copy later lands on it, and
+	// linking the copy to a File links it. Nil for any other, and once it
+	// has a Book.
+	KOReaderDocument *string `bun:"koreader_document" json:"-"`
 	// BeganAt and StateChangedAt are when the pass began, and when it last
 	// paused, resumed, or ended, by when that happened, which orders the
 	// Shisho app's late changes (ADR 0024); nil is CreatedAt and UpdatedAt.
@@ -302,4 +308,10 @@ type ReadingSession struct {
 	// SourceDeviceID is the Device that reported the Session, when a Device
 	// did and still exists. A browser isn't a Device.
 	SourceDeviceID *string `json:"-"`
+	// KOReaderDocument is the document hash of the KOReader copy the user
+	// dismissed that this Session, with no File, was read in (ADR 0034), so
+	// later reading in the copy extends it and linking the copy gives it the
+	// File. Nil for any other, and once it has a File or its Read-through a
+	// Book.
+	KOReaderDocument *string `bun:"koreader_document" json:"-"`
 }

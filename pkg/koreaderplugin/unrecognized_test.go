@@ -285,15 +285,13 @@ func TestLink_AppliesHeldHistoryByHistorysRules(t *testing.T) {
 	assert.Len(t, f.sessionsOf(file), 3)
 }
 
-func TestDismiss_SetsTheCopyAsideAndKeepsHoldingItsReading(t *testing.T) {
+func TestDismiss_SetsTheCopyAside(t *testing.T) {
 	t.Parallel()
 	f := newSyncFixture(t)
 	f.heldOldCopy()
 
 	require.NoError(t, f.dismissAs(f.user, f.device))
 
-	assert.Equal(t, 30, f.heldRows())
-	assert.Equal(t, 3, f.heldEvents())
 	books := f.listUnrecognized()
 	require.Len(t, books, 1)
 	assert.NotNil(t, books[0].DismissedAt)
@@ -301,12 +299,6 @@ func TestDismiss_SetsTheCopyAsideAndKeepsHoldingItsReading(t *testing.T) {
 	assert.Empty(t, books[0].Suggestions, "a dismissed copy isn't matched")
 	assert.Equal(t, DocumentHeld, f.lookupAs(f.device, oldCopy)[oldCopy])
 
-	// Its later reading is held too.
-	f.upload(UploadPayload{
-		Pages:        pages(oldCopy, 31, 40, f.day1.Add(time.Hour)),
-		Unrecognized: []UnrecognizedPayload{unrecognizedAbout()},
-	})
-	assert.Equal(t, 40, f.heldRows())
 	requireStatus(t, f.dismissAs(f.user, f.device), http.StatusNotFound)
 }
 
@@ -341,7 +333,6 @@ func TestRestore_PutsADismissedCopyBackToLink(t *testing.T) {
 	require.Len(t, books, 1)
 	assert.Nil(t, books[0].DismissedAt)
 	assert.NotEmpty(t, books[0].Suggestions)
-	assert.Equal(t, 30, f.heldRows())
 }
 
 func TestDeleteReading_DeletesHeldDataAndDropsMore(t *testing.T) {
@@ -971,8 +962,8 @@ func TestDismissAll_DismissesEveryBookStillToLink(t *testing.T) {
 	held, err := f.db.NewSelect().Model((*models.KOReaderPageRow)(nil)).
 		Where("device_id = ? AND file_id IS NULL AND document != ?", f.device.ID, later.Document).Count(f.ctx)
 	require.NoError(t, err)
-	assert.EqualValues(t, 33, held, "what was held for them stays held")
-	assert.Equal(t, 3, f.heldEventsOn(f.device))
+	assert.EqualValues(t, 33, held, "their rows stay with no File, grouped into sessions")
+	assert.Equal(t, 1, f.heldEventsOn(f.device), "only a place stays held, for a link")
 	otherBooks, err := f.listUnrecognizedAs(f.user, other)
 	require.NoError(t, err)
 	assert.Len(t, otherBooks, 1)

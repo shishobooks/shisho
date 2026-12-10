@@ -556,6 +556,9 @@ func (svc *Service) StatsFinished(ctx context.Context, user *models.User, opts S
 			if stars, ok := ratings[*bookID]; ok {
 				row.Rating = &stars
 			}
+		} else {
+			// An Unlinked Read-through holds its own until it's linked.
+			row.Rating = RatingStars(entry.ReadThrough.Rating)
 		}
 		resp.Items = append(resp.Items, row)
 	}

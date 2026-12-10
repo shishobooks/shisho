@@ -202,8 +202,11 @@ func dropHeld(ctx context.Context, db bun.IDB, deviceID string, documents []stri
 // dropClaimed forgets each of documents that another server the plugin
 // signed in to now recognizes: what device held for it and its record,
 // unless the user linked it here. A deletion stays, so the copy's data stays
-// dropped here if the other server stops recognizing it.
-func (h *handler) dropClaimed(ctx context.Context, deviceID string, documents []string) error {
+// dropped here if the other server stops recognizing it. The Unlinked
+// Read-throughs a dismissed copy's reading became stay, with what it still
+// held for them, as a sync that kept it all would have left them.
+func (h *handler) dropClaimed(ctx context.Context, user *models.User, device *devices.Device, documents []string) error {
+	deviceID := device.ID
 	for _, document := range documents {
 		book, err := h.unrecognizedBook(ctx, deviceID, document)
 		if err != nil {
@@ -211,6 +214,9 @@ func (h *handler) dropClaimed(ctx context.Context, deviceID string, documents []
 		}
 		if book != nil && book.LinkedAt != nil {
 			continue
+		}
+		if err := h.keepDismissed(ctx, user, device, document, nil); err != nil {
+			return err
 		}
 		if err := dropHeld(ctx, h.db, deviceID, []string{document}); err != nil {
 			return err
@@ -368,8 +374,11 @@ var (
 // sync during it holds what it sends rather than applying it ahead of older
 // held data, and a link that fails partway is finished by trying again.
 // Whatever a sync held while it ran is applied once more after. A dismissed
-// copy links like any other, and is no longer dismissed.
+// copy links like any other, and is no longer dismissed: the Unlinked
+// Read-throughs its reading became are linked to the File's Book first, by
+// the pairing rule, and again after, for any a sync added meanwhile.
 func (h *handler) link(ctx context.Context, user *models.User, device *devices.Device, document string, fileID int) error {
+	defer lockCopy(user.ID, document)()
 	book, err := h.currentBook(ctx, user, device, document)
 	if err != nil {
 		return err
@@ -393,6 +402,9 @@ func (h *handler) link(ctx context.Context, user *models.User, device *devices.D
 		Scan(ctx)
 	if err != nil {
 		return errors.WithStack(err)
+	}
+	if err := h.reading.LinkCopy(ctx, user.ID, document, file.ID); err != nil {
+		return err
 	}
 	var holders []*devices.Device
 	for _, record := range records {
@@ -431,6 +443,11 @@ func (h *handler) link(ctx context.Context, user *models.User, device *devices.D
 		if err != nil {
 			return errors.WithStack(err)
 		}
+	}
+	if err := h.reading.LinkCopy(ctx, user.ID, document, file.ID); err != nil {
+		return err
+	}
+	for _, holder := range holders {
 		if err := h.applyHeld(ctx, user, holder, linked); err != nil {
 			return err
 		}
@@ -548,8 +565,8 @@ func (h *handler) pendingBook(ctx context.Context, user *models.User, device *de
 }
 
 // dismiss sets document on device aside: it's no longer listed to link,
-// and what was held for it, and the copy's data from then on, stay held to
-// link later.
+// and what was held for it, and the copy's data from then on, become
+// Unlinked Read-throughs (keepDismissed), to link later.
 func (h *handler) dismiss(ctx context.Context, user *models.User, device *devices.Device, document string) error {
 	book, err := h.pendingBook(ctx, user, device, document)
 	if err != nil {
@@ -565,36 +582,114 @@ func (h *handler) dismiss(ctx context.Context, user *models.User, device *device
 		Set("updated_at = ?", now).
 		Where("device_id = ? AND document = ?", device.ID, document).
 		Exec(ctx)
-	return errors.WithStack(err)
+	if err != nil {
+		return errors.WithStack(err)
+	}
+	return h.keepDismissed(ctx, user, device, document, nil)
 }
 
 // dismissAll dismisses each of documents on device still to link, as
 // dismiss does one. Linked and dismissed copies, and copies the page didn't
 // list, stay as they are. It runs in batches, under SQLite's limit on bound
 // values.
-func (h *handler) dismissAll(ctx context.Context, user *models.User, device *devices.Device, documents []string) error {
+// It returns the documents it dismissed.
+func (h *handler) dismissAll(ctx context.Context, user *models.User, device *devices.Device, documents []string) ([]string, error) {
 	const batch = 500
+	all := []string{}
 	for start := 0; start < len(documents); start += batch {
 		chunk := documents[start:min(start+batch, len(documents))]
+		// Only those it changed, so one linked meanwhile isn't counted.
+		var dismissed []string
 		now := time.Now()
-		_, err := h.db.NewUpdate().
+		err := h.db.NewUpdate().
 			Model((*models.KOReaderUnrecognizedBook)(nil)).
 			Set("dismissed_at = ?", now).
 			Set("updated_at = ?", now).
 			Where("device_id = ? AND user_id = ? AND document IN (?)", device.ID, user.ID, bun.List(chunk)).
 			Where("dismissed_at IS NULL AND reading_deleted_at IS NULL AND linked_at IS NULL").
-			Exec(ctx)
+			Returning("document").
+			Scan(ctx, &dismissed)
 		if err != nil {
-			return errors.WithStack(err)
+			return nil, errors.WithStack(err)
+		}
+		for _, document := range dismissed {
+			if err := h.keepDismissed(ctx, user, device, document, nil); err != nil {
+				return nil, err
+			}
+		}
+		all = append(all, dismissed...)
+	}
+	return all, nil
+}
+
+// dismissedReading counts what the user's dismissed copies of documents
+// made of their reading, all told.
+func (h *handler) dismissedReading(ctx context.Context, user *models.User, documents []string) (DismissResponse, error) {
+	var response DismissResponse
+	counts, err := h.copyReading(ctx, user, documents)
+	if err != nil {
+		return response, err
+	}
+	for _, count := range counts {
+		response.UnlinkedReadThroughs += count.UnlinkedReadThroughs
+		response.ReadingSessions += count.ReadingSessions
+	}
+	return response, nil
+}
+
+// copyReading counts, by document, the Unlinked Read-throughs and Reading
+// Sessions tied to the user's dismissed copies of documents. Those linked
+// to a Book with Change Book are the Book's, untied, so they don't count.
+func (h *handler) copyReading(ctx context.Context, user *models.User, documents []string) (map[string]DismissResponse, error) {
+	counts := map[string]DismissResponse{}
+	type row struct {
+		Document string `bun:"koreader_document"`
+		Count    int    `bun:"count"`
+	}
+	// In batches, under SQLite's limit on bound values.
+	const batch = 500
+	for start := 0; start < len(documents); start += batch {
+		chunk := bun.List(documents[start:min(start+batch, len(documents))])
+		var readThroughs, sessions []row
+		err := h.db.NewSelect().
+			Model((*models.ReadThrough)(nil)).
+			ColumnExpr("rt.koreader_document, COUNT(*) AS count").
+			Where("rt.user_id = ? AND rt.koreader_document IN (?)", user.ID, chunk).
+			GroupExpr("rt.koreader_document").
+			Scan(ctx, &readThroughs)
+		if err != nil {
+			return nil, errors.WithStack(err)
+		}
+		err = h.db.NewSelect().
+			Model((*models.ReadingSession)(nil)).
+			ColumnExpr("rs.koreader_document, COUNT(*) AS count").
+			Where("rs.user_id = ? AND rs.koreader_document IN (?)", user.ID, chunk).
+			GroupExpr("rs.koreader_document").
+			Scan(ctx, &sessions)
+		if err != nil {
+			return nil, errors.WithStack(err)
+		}
+		for _, r := range readThroughs {
+			count := counts[r.Document]
+			count.UnlinkedReadThroughs = r.Count
+			counts[r.Document] = count
+		}
+		for _, r := range sessions {
+			count := counts[r.Document]
+			count.ReadingSessions = r.Count
+			counts[r.Document] = count
 		}
 	}
-	return nil
+	return counts, nil
 }
 
 // restore puts document on device, dismissed or with its reading deleted,
 // back to link. A copy whose reading was deleted holds its data again from
-// then on, including what the plugin sends again (ADR 0017).
+// then on, including what the plugin sends again (ADR 0017). The Unlinked
+// Read-throughs a dismissed copy's reading became stay, and the copy's
+// data from then on is held out of sight again.
 func (h *handler) restore(ctx context.Context, user *models.User, device *devices.Device, document string) error {
+	defer lockCopy(user.ID, document)()
 	book, err := h.currentBook(ctx, user, device, document)
 	if err != nil {
 		return err
@@ -613,16 +708,30 @@ func (h *handler) restore(ctx context.Context, user *models.User, device *device
 }
 
 // deleteReading deletes the reading history held for document on device, a
-// dismissed copy, and drops the copy's data from then on, as for a copy from
-// another server's library that this one should never hold. The copy stays
-// listed as dismissed, so it can be restored.
+// dismissed copy, with the Unlinked Read-throughs it became, and drops the
+// copy's data from then on, as for a copy from another server's library
+// that this one should never hold. The copy stays listed as dismissed, so
+// it can be restored.
 func (h *handler) deleteReading(ctx context.Context, user *models.User, device *devices.Device, document string) error {
+	defer lockCopy(user.ID, document)()
 	book, err := h.pendingBook(ctx, user, device, document)
 	if err != nil {
 		return err
 	}
 	if book.DismissedAt == nil {
 		return errCopyNotFound
+	}
+	// Another Device that still keeps the copy dismissed keeps its reading.
+	shared, err := h.db.NewSelect().
+		Model((*models.KOReaderUnrecognizedBook)(nil)).
+		Where("kub.user_id = ? AND kub.document = ? AND kub.device_id != ?", user.ID, document, device.ID).
+		Where("kub.dismissed_at IS NOT NULL AND kub.reading_deleted_at IS NULL AND kub.linked_at IS NULL").
+		Exists(ctx)
+	if err != nil {
+		return errors.WithStack(err)
+	}
+	if err := h.reading.DeleteCopyReading(ctx, user.ID, device.ID, document, shared); err != nil {
+		return err
 	}
 	return h.db.RunInTx(ctx, &sql.TxOptions{}, func(ctx context.Context, tx bun.Tx) error {
 		if err := dropHeld(ctx, tx, device.ID, []string{document}); err != nil {
@@ -684,6 +793,16 @@ func (h *handler) listUnrecognized(ctx context.Context, user *models.User, devic
 	if err != nil {
 		return nil, err
 	}
+	var dismissed []string
+	for _, record := range records {
+		if record.DismissedAt != nil && record.ReadingDeletedAt == nil {
+			dismissed = append(dismissed, record.Document)
+		}
+	}
+	reading, err := h.copyReading(ctx, user, dismissed)
+	if err != nil {
+		return nil, err
+	}
 	books := []UnrecognizedBook{}
 	for _, record := range records {
 		book := UnrecognizedBook{
@@ -691,7 +810,9 @@ func (h *handler) listUnrecognized(ctx context.Context, user *models.User, devic
 			Language: record.Language, FileType: record.FileType, ReadingSeconds: record.ReadingSeconds,
 			FirstReadAt: record.FirstReadAt, LastReadAt: record.LastReadAt, LinkedAt: record.LinkedAt,
 			DismissedAt: record.DismissedAt, ReadingDeleted: record.ReadingDeletedAt != nil,
-			Suggestions: []LinkCandidate{},
+			UnlinkedReadThroughs: reading[record.Document].UnlinkedReadThroughs,
+			ReadingSessions:      reading[record.Document].ReadingSessions,
+			Suggestions:          []LinkCandidate{},
 		}
 		if book.Authors == nil {
 			book.Authors = []string{}

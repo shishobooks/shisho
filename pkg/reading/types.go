@@ -563,8 +563,8 @@ type ReadingStatsFinishedBook struct {
 	DaysTaken *int `json:"days_taken" tstype:"number | null,required"`
 	// Seconds is the Read-through's Session time; null with no Sessions.
 	Seconds *int `json:"seconds" tstype:"number | null,required"`
-	// Rating is the Book's current Rating in stars; null when unrated or
-	// unlinked.
+	// Rating is the Book's current Rating in stars, or an Unlinked
+	// Read-through's own; null when unrated.
 	Rating *float64 `json:"rating" tstype:"number | null,required"`
 }
 
@@ -655,12 +655,14 @@ type ReadingStatsCalendarDayBook struct {
 type ReadingStatsBookRef struct {
 	// Key stays the same for a Book in every month, so it can pick the
 	// Book's colour: "book-<id>"; for an Unlinked Read-through, which keeps no
-	// link to a Book, "read-through-<id>", or "session-<id>" for a Session of
-	// a deleted Book with no Read-through to name it.
+	// link to a Book, "read-through-<id>", which a dismissed KOReader copy's
+	// Sessions with no Read-through go by too, its first; "copy-<document>"
+	// for those of a copy with no Read-through at all; or "session-<id>" for
+	// a Session of a deleted Book with no Read-through to name it.
 	Key   string `json:"key"`
 	Title string `json:"title"`
-	// Unlinked is true for an Unlinked Read-through, or a Session of a
-	// deleted Book.
+	// Unlinked is true for an Unlinked Read-through, a dismissed KOReader
+	// copy, or a Session of a deleted Book.
 	Unlinked bool `json:"unlinked"`
 	// Book is the Book when the user can still reach it: null when it's
 	// unlinked or sits in a library they no longer have access to.

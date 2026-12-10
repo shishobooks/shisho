@@ -296,6 +296,12 @@ type UnrecognizedBook struct {
 	// dropped until it's restored.
 	DismissedAt    *time.Time `json:"dismissed_at" tstype:"string | null"`
 	ReadingDeleted bool       `json:"reading_deleted"`
+	// UnlinkedReadThroughs and ReadingSessions are how many of the user's
+	// Unlinked Read-throughs and Reading Sessions a dismissed copy's reading
+	// is on, 0 for any other copy. Those the user linked to a Book with
+	// Change Book no longer count.
+	UnlinkedReadThroughs int `json:"unlinked_read_throughs"`
+	ReadingSessions      int `json:"reading_sessions"`
 }
 
 // How a candidate File for a link was found.
@@ -327,6 +333,15 @@ type LinkCandidatesQuery struct {
 // page listed. One that arrived since isn't dismissed unseen.
 type DismissAllPayload struct {
 	Documents []string `json:"documents" validate:"required,min=1,max=10000,dive,required,max=64"`
+}
+
+// DismissResponse is what dismissing copies made of their reading: how many
+// Unlinked Read-throughs it's on, which show on Reading History, and how
+// many Reading Sessions, which count in Reading Stats even with no
+// Read-through, as history's pages with no status have none.
+type DismissResponse struct {
+	UnlinkedReadThroughs int `json:"unlinked_read_throughs"`
+	ReadingSessions      int `json:"reading_sessions"`
 }
 
 // LinkPayload links an unrecognized copy to a File.
