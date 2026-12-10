@@ -26,14 +26,14 @@ struct MiniPlayer: View {
                 .accessibilityAddTraits(.isButton)
                 .accessibilityIdentifier("miniplayer.open")
             Button { player.skipBack() } label: {
-                SkipIcon(forward: false, seconds: player.backInterval, size: 26).frame(width: 40, height: 40)
+                SkipIcon(forward: false, seconds: player.backInterval, size: 26).frame(width: 44, height: 44)
             }
             .buttonStyle(PlayerControlStyle())
             .accessibilityLabel("Back \(Int(player.backInterval)) Seconds")
             .accessibilityIdentifier("miniplayer.skipBack")
             Button { player.togglePlay() } label: {
                 Icon(player.isPlaying ? .pauseFill : .playFill, size: 22, relativeTo: nil)
-                    .frame(width: 40, height: 40)
+                    .frame(width: 44, height: 44)
             }
             .buttonStyle(PlayerControlStyle())
             .accessibilityLabel(player.isPlaying ? "Pause" : "Play")
