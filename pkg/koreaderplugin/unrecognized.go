@@ -598,27 +598,17 @@ func (h *handler) dismissAll(ctx context.Context, user *models.User, device *dev
 	all := []string{}
 	for start := 0; start < len(documents); start += batch {
 		chunk := documents[start:min(start+batch, len(documents))]
+		// Only those it changed, so one linked meanwhile isn't counted.
 		var dismissed []string
-		err := h.db.NewSelect().
-			Model((*models.KOReaderUnrecognizedBook)(nil)).
-			Column("kub.document").
-			Where("kub.device_id = ? AND kub.user_id = ? AND kub.document IN (?)", device.ID, user.ID, bun.List(chunk)).
-			Where("kub.dismissed_at IS NULL AND kub.reading_deleted_at IS NULL AND kub.linked_at IS NULL").
-			Scan(ctx, &dismissed)
-		if err != nil {
-			return nil, errors.WithStack(err)
-		}
-		if len(dismissed) == 0 {
-			continue
-		}
 		now := time.Now()
-		_, err = h.db.NewUpdate().
+		err := h.db.NewUpdate().
 			Model((*models.KOReaderUnrecognizedBook)(nil)).
 			Set("dismissed_at = ?", now).
 			Set("updated_at = ?", now).
-			Where("device_id = ? AND user_id = ? AND document IN (?)", device.ID, user.ID, bun.List(dismissed)).
+			Where("device_id = ? AND user_id = ? AND document IN (?)", device.ID, user.ID, bun.List(chunk)).
 			Where("dismissed_at IS NULL AND reading_deleted_at IS NULL AND linked_at IS NULL").
-			Exec(ctx)
+			Returning("document").
+			Scan(ctx, &dismissed)
 		if err != nil {
 			return nil, errors.WithStack(err)
 		}
@@ -633,31 +623,64 @@ func (h *handler) dismissAll(ctx context.Context, user *models.User, device *dev
 }
 
 // dismissedReading counts what the user's dismissed copies of documents
-// made of their reading: Unlinked Read-throughs and Reading Sessions.
+// made of their reading, all told.
 func (h *handler) dismissedReading(ctx context.Context, user *models.User, documents []string) (DismissResponse, error) {
 	var response DismissResponse
+	counts, err := h.copyReading(ctx, user, documents)
+	if err != nil {
+		return response, err
+	}
+	for _, count := range counts {
+		response.UnlinkedReadThroughs += count.UnlinkedReadThroughs
+		response.ReadingSessions += count.ReadingSessions
+	}
+	return response, nil
+}
+
+// copyReading counts, by document, the Unlinked Read-throughs and Reading
+// Sessions tied to the user's dismissed copies of documents. Those linked
+// to a Book with Change Book are the Book's, untied, so they don't count.
+func (h *handler) copyReading(ctx context.Context, user *models.User, documents []string) (map[string]DismissResponse, error) {
+	counts := map[string]DismissResponse{}
+	type row struct {
+		Document string `bun:"koreader_document"`
+		Count    int    `bun:"count"`
+	}
 	// In batches, under SQLite's limit on bound values.
 	const batch = 500
 	for start := 0; start < len(documents); start += batch {
 		chunk := bun.List(documents[start:min(start+batch, len(documents))])
-		readThroughs, err := h.db.NewSelect().
+		var readThroughs, sessions []row
+		err := h.db.NewSelect().
 			Model((*models.ReadThrough)(nil)).
+			ColumnExpr("rt.koreader_document, COUNT(*) AS count").
 			Where("rt.user_id = ? AND rt.koreader_document IN (?)", user.ID, chunk).
-			Count(ctx)
+			GroupExpr("rt.koreader_document").
+			Scan(ctx, &readThroughs)
 		if err != nil {
-			return response, errors.WithStack(err)
+			return nil, errors.WithStack(err)
 		}
-		sessions, err := h.db.NewSelect().
+		err = h.db.NewSelect().
 			Model((*models.ReadingSession)(nil)).
+			ColumnExpr("rs.koreader_document, COUNT(*) AS count").
 			Where("rs.user_id = ? AND rs.koreader_document IN (?)", user.ID, chunk).
-			Count(ctx)
+			GroupExpr("rs.koreader_document").
+			Scan(ctx, &sessions)
 		if err != nil {
-			return response, errors.WithStack(err)
+			return nil, errors.WithStack(err)
 		}
-		response.UnlinkedReadThroughs += int(readThroughs)
-		response.ReadingSessions += int(sessions)
+		for _, r := range readThroughs {
+			count := counts[r.Document]
+			count.UnlinkedReadThroughs = r.Count
+			counts[r.Document] = count
+		}
+		for _, r := range sessions {
+			count := counts[r.Document]
+			count.ReadingSessions = r.Count
+			counts[r.Document] = count
+		}
 	}
-	return response, nil
+	return counts, nil
 }
 
 // restore puts document on device, dismissed or with its reading deleted,
@@ -770,7 +793,13 @@ func (h *handler) listUnrecognized(ctx context.Context, user *models.User, devic
 	if err != nil {
 		return nil, err
 	}
-	unlinked, err := h.unlinkedReadThroughs(ctx, user, records)
+	var dismissed []string
+	for _, record := range records {
+		if record.DismissedAt != nil && record.ReadingDeletedAt == nil {
+			dismissed = append(dismissed, record.Document)
+		}
+	}
+	reading, err := h.copyReading(ctx, user, dismissed)
 	if err != nil {
 		return nil, err
 	}
@@ -781,7 +810,8 @@ func (h *handler) listUnrecognized(ctx context.Context, user *models.User, devic
 			Language: record.Language, FileType: record.FileType, ReadingSeconds: record.ReadingSeconds,
 			FirstReadAt: record.FirstReadAt, LastReadAt: record.LastReadAt, LinkedAt: record.LinkedAt,
 			DismissedAt: record.DismissedAt, ReadingDeleted: record.ReadingDeletedAt != nil,
-			UnlinkedReadThroughs: unlinked[record.Document],
+			UnlinkedReadThroughs: reading[record.Document].UnlinkedReadThroughs,
+			ReadingSessions:      reading[record.Document].ReadingSessions,
 			Suggestions:          []LinkCandidate{},
 		}
 		if book.Authors == nil {
@@ -809,39 +839,6 @@ func (h *handler) listUnrecognized(ctx context.Context, user *models.User, devic
 		books = append(books, book)
 	}
 	return books, nil
-}
-
-// unlinkedReadThroughs counts the user's Unlinked Read-throughs of each of
-// records' copies that's dismissed, by document.
-func (h *handler) unlinkedReadThroughs(ctx context.Context, user *models.User, records []*models.KOReaderUnrecognizedBook) (map[string]int, error) {
-	counts := map[string]int{}
-	var documents []string
-	for _, record := range records {
-		if record.DismissedAt != nil && record.ReadingDeletedAt == nil {
-			documents = append(documents, record.Document)
-		}
-	}
-	// In batches, under SQLite's limit on bound values.
-	const batch = 500
-	for start := 0; start < len(documents); start += batch {
-		var rows []struct {
-			Document string `bun:"koreader_document"`
-			Count    int    `bun:"count"`
-		}
-		err := h.db.NewSelect().
-			Model((*models.ReadThrough)(nil)).
-			ColumnExpr("rt.koreader_document, COUNT(*) AS count").
-			Where("rt.user_id = ? AND rt.koreader_document IN (?)", user.ID, bun.List(documents[start:min(start+batch, len(documents))])).
-			GroupExpr("rt.koreader_document").
-			Scan(ctx, &rows)
-		if err != nil {
-			return nil, errors.WithStack(err)
-		}
-		for _, row := range rows {
-			counts[row.Document] = row.Count
-		}
-	}
-	return counts, nil
 }
 
 // pullLinked returns the documents device linked since since, whose

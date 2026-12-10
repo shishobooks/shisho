@@ -60,7 +60,7 @@ The **Calendar** tab isn't tied to the range picker.
 
 **Reading by day** is a heatmap of the last 12 months, or of a calendar year you pick beside it. Select a square to open that day in the calendar below.
 
-The calendar shows one month, with a bar for every book you read each day and a check on the day you finished a book. A Read-through you logged by hand, with no recorded time, shows only its check. A book deleted from Shisho still shows, by the title it had.
+The calendar shows one month, with a bar for every book you read each day and a check on the day you finished a book. A Read-through you logged by hand, with no recorded time, shows only its check. A book deleted from Shisho still shows, by the title it had. So does a book you [dismissed](./koreader.md#books-shisho-doesnt-recognize) on a KOReader Device's page, by the title KOReader knows it by, until you link it.
 
 Select a day to see each session: when it started and ended in your time zone, how far through the book it took you, and where you read it.
 

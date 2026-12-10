@@ -64,35 +64,52 @@ const ReadingHistoryLink = ({ onClick }: { onClick?: () => void }) => (
   </Link>
 );
 
-// DismissedMessage says where dismissed books' reading went: their
-// Read-throughs to Reading History, or, with none, as for history's pages
-// with no status, their reading sessions to Reading Stats, or nothing when
-// they had neither, such as a book with only a Rating. onNavigate closes
-// the toast it's in.
-const DismissedMessage = ({
-  dismissed,
-  plural,
+// DismissedReading says where dismissed books' reading is: their
+// Read-throughs on Reading History, or, with none, as for history's pages
+// with no status, their reading sessions in Reading Stats, or nothing when
+// they have neither, such as a book with only a Rating. One book's says
+// "Its"; several's count them. now says it's just happened, for a toast,
+// and onNavigate closes that toast.
+const DismissedReading = ({
+  counts,
+  several = false,
+  now = false,
+  className,
   onNavigate,
 }: {
-  dismissed: DismissResponse;
-  plural: boolean;
-  onNavigate: () => void;
+  counts: DismissResponse;
+  several?: boolean;
+  now?: boolean;
+  className?: string;
+  onNavigate?: () => void;
 }) => {
-  const whose = plural ? "Their" : "Its";
-  if (dismissed.unlinked_read_throughs > 0) {
+  const readThroughs = counts.unlinked_read_throughs;
+  const sessions = counts.reading_sessions;
+  // The verb agrees with the count, which formatCount doesn't cover.
+  if (readThroughs > 0) {
+    const one = readThroughs === 1;
+    const what = several
+      ? `${formatCount(readThroughs, "Read-through")} ${one ? "is" : "are"}`
+      : one
+        ? "Its Read-through is"
+        : "Its Read-throughs are";
     return (
-      <p>
-        {dismissed.unlinked_read_throughs === 1
-          ? `${whose} Read-through is now on `
-          : `${whose} Read-throughs are now on `}
+      <p className={className}>
+        {`${what} ${now ? "now " : ""}on `}
         <ReadingHistoryLink onClick={onNavigate} />.
       </p>
     );
   }
-  if (dismissed.reading_sessions > 0) {
+  if (sessions > 0) {
+    const one = sessions === 1;
+    const what = several
+      ? `${formatCount(sessions, "reading session")} ${one ? "counts" : "count"}`
+      : one
+        ? "Its reading session counts"
+        : "Its reading sessions count";
     return (
-      <p>
-        {whose} reading sessions count in{" "}
+      <p className={className}>
+        {`${what} in `}
         <Link
           className="text-foreground underline underline-offset-2"
           onClick={onNavigate}
@@ -305,10 +322,10 @@ const ToLinkRow = ({
       id,
       description: (
         <div className="mt-1 space-y-2">
-          <DismissedMessage
-            dismissed={dismissed}
+          <DismissedReading
+            counts={dismissed}
+            now
             onNavigate={() => toast.dismiss(id)}
-            plural={false}
           />
           <div className="flex justify-end">
             <Button
@@ -434,8 +451,8 @@ const skipDeleteConfirm = () => {
 };
 
 // DismissedRow is a copy set aside, in a few lines: what KOReader knows of
-// it, where its Read-throughs show while it has some (one linked to a Book
-// with Change Book is the Book's), Restore to put it back to link, and
+// it, where its reading is while it has some (one linked to a Book with
+// Change Book is the Book's), Restore to put it back to link, and
 // Delete history to delete its reading history, Read-throughs included, as
 // for a book from another server's library this one should never hold. One
 // whose history was deleted can only be restored.
@@ -500,13 +517,8 @@ const DismissedRow = ({
             {about}
           </p>
         )}
-        {!book.reading_deleted && book.unlinked_read_throughs > 0 && (
-          <p className="text-muted-foreground">
-            {book.unlinked_read_throughs === 1
-              ? "Its Read-through is on "
-              : "Its Read-throughs are on "}
-            <ReadingHistoryLink />.
-          </p>
+        {!book.reading_deleted && (
+          <DismissedReading className="text-muted-foreground" counts={book} />
         )}
       </div>
       <div className="flex shrink-0 items-center gap-1">
@@ -681,10 +693,11 @@ const KOReaderUnrecognizedBooks = ({ device }: { device: DeviceResponse }) => {
         id,
         description: (
           <div className="mt-1">
-            <DismissedMessage
-              dismissed={dismissed}
+            <DismissedReading
+              counts={dismissed}
+              now
               onNavigate={() => toast.dismiss(id)}
-              plural
+              several
             />
           </div>
         ),
@@ -788,8 +801,8 @@ const KOReaderUnrecognizedBooks = ({ device }: { device: DeviceResponse }) => {
           <p className="text-sm text-muted-foreground">
             A dismissed book's Read-throughs show on Reading History, unlinked.
             Once the book is in your library, restore it, then link it to bring
-            them to it. Delete the history of a book that belongs to another
-            server.
+            them to it. For a book that belongs to another server, delete its
+            history instead.
           </p>
           <ul aria-label="Dismissed books" className="divide-y divide-border">
             {dismissed.map((book) => (

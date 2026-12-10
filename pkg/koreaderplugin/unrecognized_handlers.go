@@ -6,6 +6,7 @@ import (
 
 	"github.com/labstack/echo/v4"
 	"github.com/pkg/errors"
+	"github.com/robinjoseph08/golib/logger"
 	"github.com/shishobooks/shisho/pkg/auth"
 	"github.com/shishobooks/shisho/pkg/devices"
 	"github.com/shishobooks/shisho/pkg/errcodes"
@@ -171,56 +172,61 @@ func (h *handler) dismissAllUnrecognized(c echo.Context) error {
 
 // respondDismissed tells the page what dismissing documents made of their
 // reading.
+// The copies are dismissed by then, so a failed count is logged and
+// answered as none rather than as a failed dismiss.
 func (h *handler) respondDismissed(c echo.Context, user *models.User, documents []string) error {
-	response, err := h.dismissedReading(c.Request().Context(), user, documents)
+	ctx := c.Request().Context()
+	response, err := h.dismissedReading(ctx, user, documents)
 	if err != nil {
-		return err
+		logger.FromContext(ctx).Err(err).Warn("koreader dismissed reading not counted", logger.Data{"documents": len(documents)})
+		response = DismissResponse{}
 	}
 	return errors.WithStack(c.JSON(http.StatusOK, response))
 }
 
 // copyAction runs action on the copy the request's :document names, on the
-// user's own Device, answering not found for a copy it doesn't apply to.
-func (h *handler) copyAction(c echo.Context, action func(context.Context, *models.User, *devices.Device, string) error) error {
+// user's own Device, answering not found for a copy it doesn't apply to,
+// and respond's answer otherwise.
+func (h *handler) copyAction(
+	c echo.Context,
+	action func(context.Context, *models.User, *devices.Device, string) error,
+	respond func(echo.Context, *models.User, string) error,
+) error {
 	user, device, err := h.ownDevice(c)
 	if err != nil {
 		return err
 	}
-	err = action(c.Request().Context(), user, device, c.Param("document"))
+	document := c.Param("document")
+	err = action(c.Request().Context(), user, device, document)
 	if errors.Is(err, errCopyNotFound) {
 		return errcodes.NotFound("Unrecognized book")
 	}
 	if err != nil {
 		return err
 	}
+	return respond(c, user, document)
+}
+
+// noContent answers a copy action with nothing to say.
+func noContent(c echo.Context, _ *models.User, _ string) error {
 	return errors.WithStack(c.NoContent(http.StatusNoContent))
 }
 
 // dismissUnrecognized sets an unrecognized copy aside, its reading made
 // Unlinked Read-throughs.
 func (h *handler) dismissUnrecognized(c echo.Context) error {
-	user, device, err := h.ownDevice(c)
-	if err != nil {
-		return err
-	}
-	document := c.Param("document")
-	err = h.dismiss(c.Request().Context(), user, device, document)
-	if errors.Is(err, errCopyNotFound) {
-		return errcodes.NotFound("Unrecognized book")
-	}
-	if err != nil {
-		return err
-	}
-	return h.respondDismissed(c, user, []string{document})
+	return h.copyAction(c, h.dismiss, func(c echo.Context, user *models.User, document string) error {
+		return h.respondDismissed(c, user, []string{document})
+	})
 }
 
 // restoreUnrecognized puts a dismissed copy back to link.
 func (h *handler) restoreUnrecognized(c echo.Context) error {
-	return h.copyAction(c, h.restore)
+	return h.copyAction(c, h.restore, noContent)
 }
 
 // deleteUnrecognizedReading deletes what was held for an unrecognized copy
 // and drops its data from then on.
 func (h *handler) deleteUnrecognizedReading(c echo.Context) error {
-	return h.copyAction(c, h.deleteReading)
+	return h.copyAction(c, h.deleteReading, noContent)
 }

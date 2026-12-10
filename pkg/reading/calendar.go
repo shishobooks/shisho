@@ -291,10 +291,12 @@ type calendarSession struct {
 	ReadThroughTitle  *string   `bun:"rt_book_title"`
 	FileBookID        *int      `bun:"file_book_id"`
 	SourceDeviceID    *string   `bun:"source_device_id"`
-	// KOReaderDocument and CopyTitle are the dismissed KOReader copy a
-	// Session with no File was read in, and what KOReader knows it as.
-	KOReaderDocument *string `bun:"koreader_document"`
-	CopyTitle        *string `bun:"copy_title"`
+	// ReadThroughDocument is the dismissed KOReader copy an Unlinked
+	// Read-through is of. KOReaderDocument and CopyTitle are the copy a
+	// Session with no File was read in, and what it's named.
+	ReadThroughDocument *string `bun:"rt_koreader_document"`
+	KOReaderDocument    *string `bun:"koreader_document"`
+	CopyTitle           *string `bun:"copy_title"`
 }
 
 // calendarSessions loads userID's Sessions that may touch rng in any time
@@ -307,9 +309,13 @@ func (svc *Service) calendarSessions(ctx context.Context, userID int, rng dayRan
 		ColumnExpr("rs.id, rs.started_at, rs.ended_at, rs.duration, rs.kind, rs.source, rs.measured").
 		ColumnExpr("rs.start_percentage, rs.end_percentage, rs.read_through_id, rs.source_device_id").
 		ColumnExpr("rt.book_id AS rt_book_id, rt.book_title AS rt_book_title, f.book_id AS file_book_id").
-		ColumnExpr("rs.koreader_document").
-		ColumnExpr(`CASE WHEN rs.koreader_document IS NULL THEN NULL ELSE (SELECT MAX(kub.title) FROM koreader_unrecognized_books AS kub
-			WHERE kub.user_id = rs.user_id AND kub.document = rs.koreader_document) END AS copy_title`).
+		ColumnExpr("rt.koreader_document AS rt_koreader_document, rs.koreader_document").
+		// Named as the copy's Read-throughs are, so the two agree, or, with
+		// none, as KOReader knows it.
+		ColumnExpr(`COALESCE(
+			(SELECT MAX(crt.book_title) FROM read_throughs AS crt WHERE crt.user_id = rs.user_id AND crt.koreader_document = rs.koreader_document),
+			(SELECT MAX(kub.title) FROM koreader_unrecognized_books AS kub WHERE kub.user_id = rs.user_id AND kub.document = rs.koreader_document)
+		) AS copy_title`).
 		Join("LEFT JOIN read_throughs AS rt ON rt.id = rs.read_through_id").
 		Join("LEFT JOIN files AS f ON f.id = rs.file_id").
 		Where("rs.user_id = ?", userID).
@@ -336,9 +342,10 @@ func (svc *Service) finishedOn(ctx context.Context, userID int, rng dayRange) ([
 type bookRefs struct {
 	bookIDs  []int
 	unlinked map[string]string
-	// copies are the dismissed KOReader copies whose Sessions have no
-	// Read-through, as history's pages with no status don't, by key, named
-	// as the copy.
+	// copies are the dismissed KOReader copies, by key, named as the copy.
+	// A copy's Unlinked Read-throughs and its Sessions with none, as
+	// history's pages with no status have none, are one book, as a Book's
+	// are.
 	copies map[string]string
 	// unnamed are Sessions whose File and Book are gone with no
 	// Read-through to say what they were. Nothing ties two of them to one
@@ -363,18 +370,26 @@ func (r *bookRefs) addUnlinked(readThroughID int, title *string) string {
 	return key
 }
 
+func (r *bookRefs) addCopy(document string, title *string) string {
+	key := "copy-" + document
+	if _, ok := r.copies[key]; !ok {
+		r.copies[key] = CopyTitle(document, title)
+	}
+	return key
+}
+
 func (r *bookRefs) addSession(s calendarSession) string {
 	switch {
 	case s.ReadThroughID != nil && s.ReadThroughBookID != nil:
 		return r.addBook(*s.ReadThroughBookID)
+	case s.ReadThroughID != nil && s.ReadThroughDocument != nil:
+		return r.addCopy(*s.ReadThroughDocument, s.ReadThroughTitle)
 	case s.ReadThroughID != nil:
 		return r.addUnlinked(*s.ReadThroughID, s.ReadThroughTitle)
 	case s.FileBookID != nil:
 		return r.addBook(*s.FileBookID)
 	case s.KOReaderDocument != nil:
-		key := "copy-" + *s.KOReaderDocument
-		r.copies[key] = CopyTitle(*s.KOReaderDocument, s.CopyTitle)
-		return key
+		return r.addCopy(*s.KOReaderDocument, s.CopyTitle)
 	}
 	key := "session-" + strconv.Itoa(s.ID)
 	r.unnamed = append(r.unnamed, key)
@@ -384,6 +399,9 @@ func (r *bookRefs) addSession(s calendarSession) string {
 func (r *bookRefs) addReadThrough(rt *models.ReadThrough) string {
 	if rt.BookID != nil {
 		return r.addBook(*rt.BookID)
+	}
+	if rt.KOReaderDocument != nil {
+		return r.addCopy(*rt.KOReaderDocument, rt.BookTitle)
 	}
 	return r.addUnlinked(rt.ID, rt.BookTitle)
 }

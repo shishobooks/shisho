@@ -53,6 +53,7 @@ const unrecognized = (
   last_read_at: new Date(Date.now() - 2 * 3600 * 1000).toISOString(),
   reading_deleted: false,
   unlinked_read_throughs: 0,
+  reading_sessions: 0,
   suggestions: [
     candidate(),
     candidate({
@@ -405,7 +406,7 @@ describe("KOReaderUnrecognizedBooks", () => {
   it("says where a dismissed book's reading went when it made no Read-through", async () => {
     stubAPI([unrecognized()], [], {
       unlinked_read_throughs: 0,
-      reading_sessions: 2,
+      reading_sessions: 1,
     });
     const user = setupUser();
     renderSection();
@@ -421,7 +422,7 @@ describe("KOReaderUnrecognizedBooks", () => {
     const [, options] = calls[calls.length - 1];
     const message = render(<MemoryRouter>{options.description}</MemoryRouter>);
     expect(message.container).toHaveTextContent(
-      "Its reading sessions count in Reading Stats.",
+      "Its reading session counts in Reading Stats.",
     );
     expect(
       within(message.container).getByRole("link", { name: "Reading Stats" }),
@@ -529,7 +530,7 @@ describe("KOReaderUnrecognizedBooks", () => {
     expect(screen.queryByRole("button", { name: /^Dismissed/ })).toBeNull();
   });
 
-  it("says where a dismissed book's Read-throughs are only while it has some", async () => {
+  it("says where a dismissed book's reading is only while it has some", async () => {
     stubAPI([
       unrecognized({
         document: "a".repeat(32),
@@ -537,8 +538,18 @@ describe("KOReaderUnrecognizedBooks", () => {
         suggestions: [],
         dismissed_at: "2026-11-01T00:00:00Z",
         unlinked_read_throughs: 1,
+        reading_sessions: 2,
       }),
-      // Its Read-through was linked to a Book with Change Book.
+      // History's pages with no status make no Read-through.
+      unrecognized({
+        document: "c".repeat(32),
+        title: "Sessions Only",
+        suggestions: [],
+        dismissed_at: "2026-11-01T00:00:00Z",
+        reading_sessions: 2,
+      }),
+      // Its Read-through was linked to a Book with Change Book, its
+      // sessions with it.
       unrecognized({
         document: "b".repeat(32),
         title: "Moved",
@@ -551,11 +562,21 @@ describe("KOReaderUnrecognizedBooks", () => {
     renderSection();
 
     await user.click(
-      await screen.findByRole("button", { name: "Dismissed (2)" }),
+      await screen.findByRole("button", { name: "Dismissed (3)" }),
     );
     const list = screen.getByRole("list", { name: "Dismissed books" });
     const one = within(list).getByRole("listitem", { name: "One Read" });
     expect(one).toHaveTextContent("Its Read-through is on Reading History.");
+    expect(one).not.toHaveTextContent("Reading Stats");
+    const sessions = within(list).getByRole("listitem", {
+      name: "Sessions Only",
+    });
+    expect(sessions).toHaveTextContent(
+      "Its reading sessions count in Reading Stats.",
+    );
+    expect(
+      within(sessions).getByRole("link", { name: "Reading Stats" }),
+    ).toHaveAttribute("href", "/reading-stats");
     const moved = within(list).getByRole("listitem", { name: "Moved" });
     expect(moved).not.toHaveTextContent("Reading History");
     expect(within(moved).queryByRole("link")).toBeNull();
@@ -788,11 +809,42 @@ describe("KOReaderUnrecognizedBooks", () => {
     const [, options] = calls[calls.length - 1];
     const message = render(<MemoryRouter>{options.description}</MemoryRouter>);
     expect(message.container).toHaveTextContent(
-      "Their Read-throughs are now on Reading History.",
+      "2 Read-throughs are now on Reading History.",
     );
     expect(
       within(message.container).getByRole("link", { name: "Reading History" }),
     ).toHaveAttribute("href", "/reading-history?unlinked=true");
+  });
+
+  it("counts what Dismiss all made of reading with no Read-throughs", async () => {
+    stubAPI(
+      [
+        unrecognized(),
+        unrecognized({ document: "e".repeat(32), title: "Another Copy" }),
+      ],
+      [],
+      { unlinked_read_throughs: 0, reading_sessions: 1 },
+    );
+    const user = setupUser();
+    renderSection();
+
+    await user.click(
+      await screen.findByRole("button", { name: "Dismiss all" }),
+    );
+    await user.click(
+      within(await screen.findByRole("dialog")).getByRole("button", {
+        name: "Dismiss all",
+      }),
+    );
+
+    await waitFor(() => expect(toastSuccess).toHaveBeenCalled());
+    const calls = toastSuccess.mock.calls;
+    const [, options] = calls[calls.length - 1];
+    const message = render(<MemoryRouter>{options.description}</MemoryRouter>);
+    expect(message.container).toHaveTextContent(
+      "1 reading session counts in Reading Stats.",
+    );
+    expect(message.container).not.toHaveTextContent("Reading History");
   });
 
   it("keeps the linked books open while unlinking them", async () => {

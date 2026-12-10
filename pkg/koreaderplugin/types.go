@@ -296,10 +296,12 @@ type UnrecognizedBook struct {
 	// dropped until it's restored.
 	DismissedAt    *time.Time `json:"dismissed_at" tstype:"string | null"`
 	ReadingDeleted bool       `json:"reading_deleted"`
-	// UnlinkedReadThroughs is how many of the user's Unlinked Read-throughs
-	// a dismissed copy's reading is on, 0 for any other copy. One the user
-	// linked to a Book with Change Book no longer counts.
+	// UnlinkedReadThroughs and ReadingSessions are how many of the user's
+	// Unlinked Read-throughs and Reading Sessions a dismissed copy's reading
+	// is on, 0 for any other copy. Those the user linked to a Book with
+	// Change Book no longer count.
 	UnlinkedReadThroughs int `json:"unlinked_read_throughs"`
+	ReadingSessions      int `json:"reading_sessions"`
 }
 
 // How a candidate File for a link was found.

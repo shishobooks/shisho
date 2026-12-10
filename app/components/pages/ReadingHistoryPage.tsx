@@ -22,6 +22,7 @@ import PaginationFooter, {
   type PageChangeHandler,
 } from "@/components/library/PaginationFooter";
 import QueryError from "@/components/library/QueryError";
+import { RatingValue } from "@/components/library/ReadingStatsSections";
 import ReadThroughCover from "@/components/library/ReadThroughCover";
 import ReadThroughDetails from "@/components/library/ReadThroughDetails";
 import ReadThroughSessions from "@/components/library/ReadThroughSessions";
@@ -271,6 +272,16 @@ const HistoryRow = ({
                 )}
               />
             </Button>
+          )}
+          {/* An Unlinked Read-through holds its Rating, in quarter stars,
+              until it's linked; a Book's Rating is on the Book. */}
+          {entry.unlinked && rt.rating_units !== null && (
+            <span className="text-muted-foreground">
+              <RatingValue
+                starClassName="h-3 w-3"
+                stars={rt.rating_units / 4}
+              />
+            </span>
           )}
         </ReadThroughDetails>
         <DropdownMenu>

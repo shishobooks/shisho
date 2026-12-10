@@ -36,7 +36,7 @@ type DismissedCopy struct {
 // Device's page names it (copyName in KOReaderUnrecognizedBooks.tsx).
 func CopyTitle(document string, title *string) string {
 	if title != nil && strings.TrimSpace(*title) != "" {
-		return *title
+		return strings.TrimSpace(*title)
 	}
 	return "Untitled (" + document[:min(8, len(document))] + ")"
 }

@@ -67,6 +67,7 @@ func TestDismiss_TurnsTheCopysReadingIntoUnlinkedReadThroughs(t *testing.T) {
 	require.Len(t, books, 1)
 	assert.NotNil(t, books[0].DismissedAt)
 	assert.Equal(t, 1, books[0].UnlinkedReadThroughs, "the Device's page says where they are")
+	assert.Equal(t, 1, books[0].ReadingSessions)
 
 	// Reading History and Reading Stats count it.
 	history, total, err := f.reading.ListHistory(f.ctx, f.user.ID, reading.HistoryOptions{Unlinked: true, Limit: 10})
@@ -288,6 +289,7 @@ func TestChangeBook_LinkingOneOfItsReadThroughsLeavesTheCopy(t *testing.T) {
 	assert.Nil(t, books[0].LinkedAt, "sync needs a File, which only linking the copy gives")
 	assert.NotNil(t, books[0].DismissedAt)
 	assert.Zero(t, books[0].UnlinkedReadThroughs, "its Read-through is the Book's now")
+	assert.Zero(t, books[0].ReadingSessions, "its sessions moved with it")
 	assert.Equal(t, DocumentHeld, f.lookupAs(f.device, oldCopy)[oldCopy])
 	require.Len(t, f.readThroughs(file), 1)
 
@@ -661,6 +663,10 @@ func TestDismiss_SaysWhatItsReadingBecame(t *testing.T) {
 		f := newSyncFixture(t)
 		f.backfill(UploadPayload{Pages: pages(oldCopy, 1, 30, f.day1), Unrecognized: []UnrecognizedPayload{unrecognizedAbout()}})
 		assert.Equal(t, DismissResponse{UnlinkedReadThroughs: 0, ReadingSessions: 1}, f.dismissedAs(f.user, f.device))
+		books := f.listUnrecognized()
+		require.Len(t, books, 1)
+		assert.Zero(t, books[0].UnlinkedReadThroughs)
+		assert.Equal(t, 1, books[0].ReadingSessions, "the Device's page says where they count")
 	})
 
 	t.Run("a Rating alone waits for a Read-through", func(t *testing.T) {
@@ -701,10 +707,56 @@ func TestDismissed_SessionsWithNoReadThroughAreNamedOnTheCalendar(t *testing.T) 
 	require.NoError(t, f.dismissAs(f.user, f.device))
 	require.Empty(t, f.unlinked())
 
+	require.Len(t, f.sessions(f.user), 2)
+
 	calendar, err := f.reading.StatsCalendar(f.ctx, f.user, f.day1.Year(), int(f.day1.Month()))
 	require.NoError(t, err)
-
 	require.Len(t, calendar.Books, 1, "both sessions are the copy's")
 	assert.Equal(t, "The Left Hand of Darkness", calendar.Books[0].Title)
 	assert.True(t, calendar.Books[0].Unlinked)
+
+	onDay, err := f.reading.StatsDay(f.ctx, f.user, day(f.day1))
+	require.NoError(t, err)
+	require.Len(t, onDay.Sessions, 2)
+	for _, session := range onDay.Sessions {
+		assert.Equal(t, calendar.Books[0].Key, session.Book.Key)
+	}
+}
+
+func TestDismissed_ACopysReadThroughAndItsSessionsWithNoneAreOneBookOnTheCalendar(t *testing.T) {
+	t.Parallel()
+	f := newSyncFixture(t)
+	// History with no status makes no Read-through; reading on the next
+	// day starts one, which history from before it isn't on.
+	f.backfill(UploadPayload{Pages: pages(oldCopy, 1, 10, f.day1), Unrecognized: []UnrecognizedPayload{unrecognizedAbout()}})
+	require.NoError(t, f.dismissAs(f.user, f.device))
+	require.Empty(t, f.unlinked())
+	later := f.day1.AddDate(0, 0, 1)
+	f.upload(UploadPayload{Pages: pages(oldCopy, 11, 20, later)})
+	require.Len(t, f.unlinked(), 1)
+
+	keys := map[string]string{}
+	for _, at := range []time.Time{f.day1, later} {
+		calendar, err := f.reading.StatsCalendar(f.ctx, f.user, at.Year(), int(at.Month()))
+		require.NoError(t, err)
+		for _, book := range calendar.Books {
+			keys[book.Key] = book.Title
+		}
+	}
+	assert.Equal(t, map[string]string{"copy-" + oldCopy: "The Left Hand of Darkness"}, keys,
+		"one book, as a Book's Read-throughs and Sessions are")
+}
+
+func TestDismissed_SessionsOfACopyWithNoTitleAreNamedByItsHash(t *testing.T) {
+	t.Parallel()
+	f := newSyncFixture(t)
+	about := unrecognizedAbout()
+	about.Title = ""
+	f.backfill(UploadPayload{Pages: pages(oldCopy, 1, 10, f.day1), Unrecognized: []UnrecognizedPayload{about}})
+	require.NoError(t, f.dismissAs(f.user, f.device))
+
+	calendar, err := f.reading.StatsCalendar(f.ctx, f.user, f.day1.Year(), int(f.day1.Month()))
+	require.NoError(t, err)
+	require.Len(t, calendar.Books, 1)
+	assert.Equal(t, "Untitled ("+oldCopy[:8]+")", calendar.Books[0].Title)
 }
