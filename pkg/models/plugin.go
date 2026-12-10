@@ -150,6 +150,9 @@ const (
 	// PluginConversionTimedOut means the converter ran out of time, Timeouts
 	// times in a row.
 	PluginConversionTimedOut = "timed_out"
+	// PluginConversionDuplicate means the converter made a type another
+	// converter had already made from the source, so its output was dropped.
+	PluginConversionDuplicate = "duplicate"
 )
 
 // PluginConversion remembers one input converter's attempt on one source

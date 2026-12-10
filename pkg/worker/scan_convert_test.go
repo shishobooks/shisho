@@ -555,8 +555,12 @@ func TestScanConvert_OutputOfATypeAlreadyMadeIsDropped(t *testing.T) {
 	logs := e.runScanWithJob()
 	assert.Equal(t, 1, e.callCount("copy-m", source), "copy-m could still make a PDF from it")
 	assert.Len(t, logsWith(logs, models.LogLevelInfo, "copy-m", "already made", source, "book-m.epub"), 1)
+	record := e.conversionFor("copy-m", source)
+	assert.Equal(t, models.PluginConversionDuplicate, record.Outcome)
+	require.NotNil(t, record.Reason)
+	assert.Contains(t, *record.Reason, "book-m.epub")
 	require.NoError(t, e.runScan())
-	assert.Equal(t, 1, e.callCount("copy-m", source), "the dropped output is remembered like a decline")
+	assert.Equal(t, 1, e.callCount("copy-m", source), "the dropped output is remembered while copy-a's EPUB stands")
 
 	entries, err := os.ReadDir(bookDir)
 	require.NoError(t, err)
@@ -569,6 +573,59 @@ func TestScanConvert_OutputOfATypeAlreadyMadeIsDropped(t *testing.T) {
 	// copy-m still converts copy-a's output, which nothing has made an EPUB
 	// from yet.
 	assert.ElementsMatch(t, []string{"book.epub", "book-a.epub", "book-a-m.epub"}, names)
+
+	// Once nothing has made an EPUB from it, copy-m is called again, as a
+	// converter that only makes EPUBs would be.
+	e.uninstallPlugin("copy-a")
+	require.NoError(t, e.runScan())
+	assert.Equal(t, 2, e.callCount("copy-m", source))
+	assertExists(t, filepath.Join(bookDir, "book-m.epub"))
+}
+
+// A converter's remembered output counts toward what has been made from a
+// file even when a converter ahead of it now makes one of its declared
+// types, so a converter after it doesn't make the same type again.
+func TestScanConvert_RememberedOutputStillCountsAfterAnEarlierConverter(t *testing.T) {
+	t.Parallel()
+	e := newConvertEnv(t)
+	// copy-k declares epub and makes a KePub, which "epub" allows.
+	e.installPlugin("copy-k", `{
+  "manifestVersion": 1,
+  "id": "copy-k",
+  "name": "copy-k",
+  "version": "1.0.0",
+  "capabilities": {"inputConverter": {"sourceTypes": ["epub"], "targetTypes": ["epub"]}}
+}`, countingConverterJS(`baseName(ctx.sourcePath) + "-k.kepub.epub"`))
+	bookDir := testgen.CreateSubDir(t, e.library, "Book")
+	testgen.GenerateEPUB(t, bookDir, "book.epub", testgen.EPUBOptions{Title: "Book"})
+	source := filepath.Join(bookDir, "book.epub")
+	require.NoError(t, e.runScan())
+	assertExists(t, filepath.Join(bookDir, "book-k.kepub.epub"))
+
+	e.installPlugin("copy-a", `{
+  "manifestVersion": 1,
+  "id": "copy-a",
+  "name": "copy-a",
+  "version": "1.0.0",
+  "capabilities": {"inputConverter": {"sourceTypes": ["epub"], "targetTypes": ["epub"]}}
+}`, countingConverterJS(`baseName(ctx.sourcePath) + "-a.epub"`))
+	e.installPlugin("copy-c", `{
+  "manifestVersion": 1,
+  "id": "copy-c",
+  "name": "copy-c",
+  "version": "1.0.0",
+  "capabilities": {"inputConverter": {"sourceTypes": ["epub"], "targetTypes": ["kepub"]}}
+}`, countingConverterJS(`baseName(ctx.sourcePath) + "-c.kepub.epub"`))
+	require.NoError(t, e.worker.pluginService.SetOrder(e.ctx, models.PluginHookInputConverter, []models.PluginHookConfig{
+		{Scope: convertTestScope, PluginID: "copy-a"},
+		{Scope: convertTestScope, PluginID: "copy-k"},
+		{Scope: convertTestScope, PluginID: "copy-c"},
+	}))
+
+	require.NoError(t, e.runScan())
+	assertExists(t, filepath.Join(bookDir, "book-a.epub"))
+	assert.Zero(t, e.callCount("copy-c", source), "copy-k already made a KePub from book.epub")
+	assertNotExists(t, filepath.Join(bookDir, "book-c.kepub.epub"))
 }
 
 func TestScanConvert_UndeclaredOutputExtensionIsDropped(t *testing.T) {
@@ -1002,4 +1059,34 @@ func TestScanConvert_AnotherFailureEndsARunOfTimeouts(t *testing.T) {
 			assert.Equal(t, 5, e.callCount("picky", path), "two timeouts after the failure don't skip the file")
 		})
 	}
+}
+
+// A dropped KePub from a converter that declares epub, which allows a KePub,
+// stays remembered while a KePub is made from the file.
+func TestScanConvert_DroppedKePubIsRemembered(t *testing.T) {
+	t.Parallel()
+	e := newConvertEnv(t)
+	e.installPlugin("copy-k", `{
+  "manifestVersion": 1,
+  "id": "copy-k",
+  "name": "copy-k",
+  "version": "1.0.0",
+  "capabilities": {"inputConverter": {"sourceTypes": ["epub"], "targetTypes": ["kepub"]}}
+}`, countingConverterJS(`baseName(ctx.sourcePath) + "-k.kepub.epub"`))
+	e.installPlugin("copy-m", `{
+  "manifestVersion": 1,
+  "id": "copy-m",
+  "name": "copy-m",
+  "version": "1.0.0",
+  "capabilities": {"inputConverter": {"sourceTypes": ["epub"], "targetTypes": ["epub", "pdf"]}}
+}`, countingConverterJS(`baseName(ctx.sourcePath) + "-m.kepub.epub"`))
+	bookDir := testgen.CreateSubDir(t, e.library, "Book")
+	testgen.GenerateEPUB(t, bookDir, "book.epub", testgen.EPUBOptions{Title: "Book"})
+	source := filepath.Join(bookDir, "book.epub")
+
+	require.NoError(t, e.runScan())
+	assertNotExists(t, filepath.Join(bookDir, "book-m.kepub.epub"))
+	assert.Equal(t, models.PluginConversionDuplicate, e.conversionFor("copy-m", source).Outcome)
+	require.NoError(t, e.runScan())
+	assert.Equal(t, 1, e.callCount("copy-m", source))
 }

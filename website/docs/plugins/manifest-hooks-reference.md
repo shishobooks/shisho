@@ -286,7 +286,7 @@ Uninstalling a plugin forgets its conversions.
 
 A file a converter produces is offered to the converters again in the same scan, so one converter can unpack or fetch a file that another then converts. A chain stops after four steps; files from the last step are imported and continue the chain on the next scan.
 
-A converter is never offered a file it produced, or a file made from one it produced. Once a converter has made a type from a file, later converters in the plugin order don't add another file of that type from it: one that only makes that type isn't called, and that type's output from one that makes several is dropped, like a decline.
+A converter is never offered a file it produced, or a file made from one it produced. Once a converter has made a type from a file, later converters in the plugin order don't add another file of that type from it: one that only makes that type isn't called, and that type's output from one that makes several is dropped. The drop is remembered like a decline, but only while that type is still made from the file.
 
 Shisho tracks sources and outputs by path, and follows the moves its own file organization makes. If you move or rename a folder holding a source and its output yourself, the source is converted again, and a converter that keeps the File Type is offered its old output as a new source. Have such a converter also decline files that already carry its output name.
 
