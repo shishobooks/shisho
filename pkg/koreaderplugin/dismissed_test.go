@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strconv"
 	"testing"
 	"time"
 
@@ -733,7 +734,8 @@ func TestDismissed_ACopysReadThroughAndItsSessionsWithNoneAreOneBookOnTheCalenda
 	require.Empty(t, f.unlinked())
 	later := f.day1.AddDate(0, 0, 1)
 	f.upload(UploadPayload{Pages: pages(oldCopy, 11, 20, later)})
-	require.Len(t, f.unlinked(), 1)
+	unlinked := f.unlinked()
+	require.Len(t, unlinked, 1)
 
 	keys := map[string]string{}
 	for _, at := range []time.Time{f.day1, later} {
@@ -743,7 +745,9 @@ func TestDismissed_ACopysReadThroughAndItsSessionsWithNoneAreOneBookOnTheCalenda
 			keys[book.Key] = book.Title
 		}
 	}
-	assert.Equal(t, map[string]string{"copy-" + oldCopy: "The Left Hand of Darkness"}, keys,
+	// Under the Read-through's own key, which the app matches a finish it
+	// deleted offline by.
+	assert.Equal(t, map[string]string{"read-through-" + strconv.Itoa(unlinked[0].ID): "The Left Hand of Darkness"}, keys,
 		"one book, as a Book's Read-throughs and Sessions are")
 }
 

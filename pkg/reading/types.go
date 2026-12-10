@@ -654,11 +654,11 @@ type ReadingStatsCalendarDayBook struct {
 //nolint:revive // named for the Reading Stats page, as generated TS types are global
 type ReadingStatsBookRef struct {
 	// Key stays the same for a Book in every month, so it can pick the
-	// Book's colour: "book-<id>"; "copy-<document>" for a KOReader copy the
-	// user dismissed, its Unlinked Read-throughs and its Sessions with none;
-	// for any other Unlinked Read-through, which keeps no link to a Book,
-	// "read-through-<id>"; or "session-<id>" for a Session of a deleted Book
-	// with no Read-through to name it.
+	// Book's colour: "book-<id>"; for an Unlinked Read-through, which keeps no
+	// link to a Book, "read-through-<id>", which a dismissed KOReader copy's
+	// Sessions with no Read-through go by too, its first; "copy-<document>"
+	// for those of a copy with no Read-through at all; or "session-<id>" for
+	// a Session of a deleted Book with no Read-through to name it.
 	Key   string `json:"key"`
 	Title string `json:"title"`
 	// Unlinked is true for an Unlinked Read-through, a dismissed KOReader
