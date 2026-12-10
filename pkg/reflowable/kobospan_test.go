@@ -18,10 +18,10 @@ func TestTranslateForKoboLandsInTheSameParagraph(t *testing.T) {
 	ctx := context.Background()
 	words := loadJSON[harnessWord](t, "handoff-xpointers.json")
 	epubPath, kepubPath := buildFixture(t, "handoff")
-	plain, err := Open(ctx, epubPath, false)
+	plain, err := Open(ctx, epubPath, models.FileTypeEPUB, models.FileTypeEPUB)
 	require.NoError(t, err)
 	// The KePub a Kobo holds, read with its own span markup.
-	delivered, err := Open(ctx, kepubPath, true)
+	delivered, err := Open(ctx, kepubPath, models.FileTypeKePub, models.FileTypeKePub)
 	require.NoError(t, err)
 
 	for _, word := range words["epub"] {
@@ -48,9 +48,9 @@ func TestTranslateFromKoboSpan(t *testing.T) {
 	ctx := context.Background()
 	words := loadJSON[harnessWord](t, "handoff-xpointers.json")
 	epubPath, kepubPath := buildFixture(t, "handoff")
-	plain, err := Open(ctx, epubPath, false)
+	plain, err := Open(ctx, epubPath, models.FileTypeEPUB, models.FileTypeEPUB)
 	require.NoError(t, err)
-	kobo, err := Open(ctx, kepubPath, true)
+	kobo, err := Open(ctx, kepubPath, models.FileTypeKePub, models.FileTypeKePub)
 	require.NoError(t, err)
 	kepubType := models.FileTypeKePub
 
@@ -78,7 +78,7 @@ func TestTranslateFromKoboSpan(t *testing.T) {
 				locator, err := Translate(ctx, file.path, file.fileType, position, file.fileType, FormCFI)
 				require.NoError(t, err)
 				require.NotNil(t, locator.CFI)
-				web, err := Open(ctx, file.path, file.fileType == models.FileTypeKePub)
+				web, err := Open(ctx, file.path, file.fileType, file.fileType)
 				require.NoError(t, err)
 				landed, err := web.FromCFI(*locator.CFI)
 				require.NoError(t, err)
@@ -94,7 +94,7 @@ func TestTranslateFromKoboSpan(t *testing.T) {
 // the book doesn't have at the percentage through the book.
 func TestLocateKoboSpanFallsBackToTheEstimate(t *testing.T) {
 	t.Parallel()
-	books := variants(t)
+	books := handoffCopies(t)
 	kobo := books["kepub"]["KePub as itself"]
 	half := 0.5
 
@@ -117,7 +117,7 @@ func TestLocateKoboSpanFallsBackToTheEstimate(t *testing.T) {
 // the archive's root.
 func TestLocateKoboSpanMatchesARelativeSource(t *testing.T) {
 	t.Parallel()
-	books := variants(t)
+	books := handoffCopies(t)
 	kobo := books["kepub"]["KePub as itself"]
 
 	exact, err := kobo.FromKoboSpan(KoboSpan{Source: "OEBPS/text/one.xhtml", ID: "kobo.2.1"})
@@ -148,9 +148,9 @@ func TestPrefixedBookTranslatesForKobo(t *testing.T) {
 	ctx := context.Background()
 	words := loadJSON[harnessWord](t, "prefixed-xpointers.json")
 	epubPath, kepubPath := buildFixture(t, "prefixed")
-	plain, err := Open(ctx, epubPath, false)
+	plain, err := Open(ctx, epubPath, models.FileTypeEPUB, models.FileTypeEPUB)
 	require.NoError(t, err)
-	delivered, err := Open(ctx, kepubPath, true)
+	delivered, err := Open(ctx, kepubPath, models.FileTypeKePub, models.FileTypeKePub)
 	require.NoError(t, err)
 	kepubType := models.FileTypeKePub
 

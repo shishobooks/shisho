@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/shishobooks/shisho/internal/testgen"
+	"github.com/shishobooks/shisho/pkg/models"
 	"github.com/shishobooks/shisho/pkg/reflowable"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -168,7 +169,7 @@ func TestFeed_OtherReadersPositionsComeAsCFIs(t *testing.T) {
 	credential := f.signIn()
 
 	xp := "/body/DocFragment[2]/body/div/div/section/p[1]/span[3]/text().0"
-	kepub, err := reflowable.Open(f.ctx, path, true)
+	kepub, err := reflowable.Open(f.ctx, path, models.FileTypeEPUB, models.FileTypeKePub)
 	require.NoError(t, err)
 	place, err := kepub.FromXPointer(xp)
 	require.NoError(t, err)

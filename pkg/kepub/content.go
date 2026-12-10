@@ -286,7 +286,7 @@ func findKoboMarkup(data []byte) (koboMarkup, error) {
 		}
 		name, attrs := TokenAttrs(z)
 		switch {
-		case IsBookWrapper(name, attrs):
+		case isBookWrapper(name, attrs):
 			has.wrappers = true
 		case isKoboStyleHacks(name, attrs):
 			has.styleHacks = true

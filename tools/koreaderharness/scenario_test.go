@@ -511,9 +511,9 @@ func TestHandoffs(t *testing.T) {
 	s := newScenario(t)
 	epub := s.file(models.FileTypeEPUB)
 	cbz := s.file(models.FileTypeCBZ)
-	book, err := reflowable.Open(s.ctx, epub.Filepath, false)
+	book, err := reflowable.Open(s.ctx, epub.Filepath, models.FileTypeEPUB, models.FileTypeEPUB)
 	require.NoError(t, err)
-	kobo, err := reflowable.Open(s.ctx, epub.Filepath, true)
+	kobo, err := reflowable.Open(s.ctx, epub.Filepath, models.FileTypeEPUB, models.FileTypeKePub)
 	require.NoError(t, err)
 
 	s.downloadOPDS("Long Book", "long.epub")

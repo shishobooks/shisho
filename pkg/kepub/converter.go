@@ -6,9 +6,11 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/xml"
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 
@@ -130,25 +132,14 @@ const lookahead = 4
 // content documents and the OPF are transformed, other replaced entries
 // are compressed, and every other entry is copied without recompressing.
 func (c *Converter) WriteEPUB(ctx context.Context, w io.Writer, entries []Entry) error {
-	contentFiles := make(map[string]bool)
-	opfPath := ""
+	opfPath, contentFiles, err := contentDocuments(entries)
+	if err != nil {
+		return err
+	}
 	hasKoboJS := false
 	for _, e := range entries {
 		if e.Name == "kobo.js" {
 			hasKoboJS = true
-		}
-		if opfPath != "" || filepath.Ext(e.Name) != ".opf" {
-			continue
-		}
-		opfPath = e.Name
-		data, err := e.Data()
-		if err != nil {
-			return errors.Wrap(err, "failed to parse OPF manifest")
-		}
-		for _, item := range extractManifestItems(data) {
-			if isContentFile(item.MediaType) {
-				contentFiles[manifestEntryPath(opfPath, item.Href)] = true
-			}
 		}
 	}
 
@@ -164,14 +155,11 @@ func (c *Converter) WriteEPUB(ctx context.Context, w io.Writer, entries []Entry)
 			if err != nil {
 				return nil, errors.Wrapf(err, "failed to transform content file: %s", e.Name)
 			}
-			// Create a new span counter for each file (per-file counters, starting at 1)
-			// This matches Kobo's expected format for progress tracking
-			var buf bytes.Buffer
-			err = TransformContentWithOptions(bytes.NewReader(data), &buf, NewSpanCounter(), computeRelativeScriptPath(e.Name))
+			out, err := convertContent(e.Name, data)
 			if err != nil {
-				return nil, errors.Wrapf(err, "failed to transform content file: %s", e.Name)
+				return nil, err
 			}
-			return ziputil.Compress(e.Name, zip.Deflate, buf.Bytes())
+			return ziputil.Compress(e.Name, zip.Deflate, out)
 		case e.Name == opfPath:
 			data, err := e.Data()
 			if err != nil {
@@ -198,6 +186,85 @@ func (c *Converter) WriteEPUB(ctx context.Context, w io.Writer, entries []Entry)
 		lead = append(lead, leadEntry{name: koboJSPath, method: zip.Deflate, content: []byte(koboJS)})
 	}
 	return writeZip(ctx, w, lead, body, convert)
+}
+
+// contentDocuments returns the path of the OPF among entries and the
+// content documents its manifest lists, the entries a conversion transforms:
+// those of an XHTML or HTML media type.
+func contentDocuments(entries []Entry) (string, map[string]bool, error) {
+	contentFiles := map[string]bool{}
+	for _, e := range entries {
+		if filepath.Ext(e.Name) != ".opf" {
+			continue
+		}
+		data, err := e.Data()
+		if err != nil {
+			return "", nil, errors.Wrap(err, "failed to parse OPF manifest")
+		}
+		for _, item := range extractManifestItems(data) {
+			if isContentFile(item.MediaType) {
+				contentFiles[manifestEntryPath(e.Name, item.Href)] = true
+			}
+		}
+		return e.Name, contentFiles, nil
+	}
+	return "", contentFiles, nil
+}
+
+// convertContent transforms the content document called name. Each gets its
+// own span counter, starting at 1, as Kobo's progress tracking expects.
+func convertContent(name string, data []byte) ([]byte, error) {
+	var buf bytes.Buffer
+	if err := TransformContentWithOptions(bytes.NewReader(data), &buf, NewSpanCounter(), computeRelativeScriptPath(name)); err != nil {
+		return nil, errors.Wrapf(err, "failed to transform content file: %s", name)
+	}
+	return buf.Bytes(), nil
+}
+
+// Converted is the KePub WriteEPUB makes of an EPUB's entries, read one
+// entry at a time without writing it.
+type Converted struct {
+	entries      map[string]Entry
+	contentFiles map[string]bool
+}
+
+// PrepareConvert reads what converting the EPUB made of entries needs to
+// know about the whole book: which of its entries are content documents.
+func PrepareConvert(entries []Entry) (*Converted, error) {
+	_, contentFiles, err := contentDocuments(entries)
+	if err != nil {
+		return nil, err
+	}
+	return &Converted{entries: entriesByName(entries), contentFiles: contentFiles}, nil
+}
+
+// Document returns the entry called name as the KePub holds it: a content
+// document converted, and any other entry as it is. A reader of the KePub an
+// EPUB is delivered as reads these, so pkg/reflowable models that copy from
+// them. It returns an error for an entry the EPUB doesn't have.
+func (c *Converted) Document(name string) ([]byte, error) {
+	e, ok := c.entries[name]
+	if !ok {
+		return nil, errors.Errorf("%s is missing", name)
+	}
+	data, err := e.Data()
+	if err != nil {
+		return nil, errors.Wrapf(err, "failed to read %s", name)
+	}
+	if c.contentFiles[name] {
+		return convertContent(name, data)
+	}
+	return data, nil
+}
+
+// entriesByName indexes entries by name. A name an archive holds twice is
+// the last entry of that name, as a reader of the zip opens it.
+func entriesByName(entries []Entry) map[string]Entry {
+	byName := make(map[string]Entry, len(entries))
+	for _, e := range entries {
+		byName[e.Name] = e
+	}
+	return byName
 }
 
 // leadEntry is an entry written ahead of the converted ones.
@@ -367,14 +434,37 @@ func readZipFile(f *zip.File) ([]byte, error) {
 
 // manifestItem represents an item from the OPF manifest.
 type manifestItem struct {
-	ID        string
-	Href      string
-	MediaType string
+	ID        string `xml:"id,attr"`
+	Href      string `xml:"href,attr"`
+	MediaType string `xml:"media-type,attr"`
 }
 
-// extractManifestItems extracts manifest items from OPF XML data.
-// Uses simple string parsing to avoid XML parsing issues with namespaces.
+// extractManifestItems extracts manifest items from OPF XML data, as an XML
+// parser reads them: values with their references decoded, an attribute
+// known by its local name whatever its prefix, and nothing read from inside
+// another attribute's value. pkg/filegen reads and rewrites the OPF that
+// way before a conversion, so a model of a delivered copy that reads the
+// source OPF finds the same content documents. An OPF that doesn't parse
+// is read from its item tags as written.
 func extractManifestItems(data []byte) []manifestItem {
+	var pkg struct {
+		Items []manifestItem `xml:"manifest>item"`
+	}
+	if err := xml.Unmarshal(data, &pkg); err != nil {
+		return extractManifestItemTags(data)
+	}
+	items := make([]manifestItem, 0, len(pkg.Items))
+	for _, item := range pkg.Items {
+		if item.Href != "" {
+			items = append(items, item)
+		}
+	}
+	return items
+}
+
+// extractManifestItemTags extracts manifest items from the item tags of OPF
+// data as written, for an OPF an XML parser can't read.
+func extractManifestItemTags(data []byte) []manifestItem {
 	content := string(data)
 	var items []manifestItem
 
@@ -403,23 +493,29 @@ func extractManifestItems(data []byte) []manifestItem {
 	return items
 }
 
-// extractAttribute extracts an attribute value from an XML tag string.
+// attributePatterns holds a compiled pattern for each attribute name
+// extractAttribute has been asked for.
+var attributePatterns sync.Map
+
+// extractAttribute extracts an attribute value from an XML tag string, as
+// written: XML allows spaces around the equals sign and either quote, and a
+// name ends where another's starts, so data-id isn't id. Shisho's own OPF
+// rewrite drops the spaces, so a conversion reads a manifest the same way
+// before and after it.
 func extractAttribute(tag, attr string) string {
-	// Try both single and double quotes
-	for _, quote := range []string{"\"", "'"} {
-		search := attr + "=" + quote
-		start := strings.Index(tag, search)
-		if start == -1 {
-			continue
-		}
-		start += len(search)
-		end := strings.Index(tag[start:], quote)
-		if end == -1 {
-			continue
-		}
-		return tag[start : start+end]
+	pattern, ok := attributePatterns.Load(attr)
+	if !ok {
+		pattern, _ = attributePatterns.LoadOrStore(attr,
+			regexp.MustCompile(`\s`+regexp.QuoteMeta(attr)+`\s*=\s*(?:"([^"]*)"|'([^']*)')`))
 	}
-	return ""
+	m := pattern.(*regexp.Regexp).FindStringSubmatch(tag)
+	if m == nil {
+		return ""
+	}
+	if m[1] != "" {
+		return m[1]
+	}
+	return m[2]
 }
 
 // koboJS is the JavaScript file content that handles pagination and progress tracking

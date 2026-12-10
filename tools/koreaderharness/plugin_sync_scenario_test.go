@@ -427,7 +427,7 @@ func TestPluginLeavesAPlaceOnThePageShowing(t *testing.T) {
 	s := newScenario(t)
 	s.downloadOPDS("Long Book", "long.epub")
 	epub := s.file(models.FileTypeEPUB)
-	book, err := reflowable.Open(s.ctx, epub.Filepath, false)
+	book, err := reflowable.Open(s.ctx, epub.Filepath, models.FileTypeEPUB, models.FileTypeEPUB)
 	require.NoError(t, err)
 	s.signInPlugin(time.Now().Add(-time.Hour))
 

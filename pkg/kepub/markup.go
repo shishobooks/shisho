@@ -59,9 +59,9 @@ func isKoboStyleHacks(name string, attrs map[string]string) bool {
 	return name == "style" && attrs["id"] == koboStyleHacksID
 }
 
-// IsBookWrapper reports whether a tag is either of the book-columns and
+// isBookWrapper reports whether a tag is either of the book-columns and
 // book-inner divs a KePub wraps the body's content in.
-func IsBookWrapper(name string, attrs map[string]string) bool {
+func isBookWrapper(name string, attrs map[string]string) bool {
 	return name == "div" && (attrs["id"] == bookColumnsID || attrs["id"] == bookInnerID)
 }
 

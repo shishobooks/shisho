@@ -100,7 +100,7 @@ func TestImagesSideBySideAreToldApart(t *testing.T) {
 // with whitespace before the image.
 func TestKoboSpansAndEstimatesAtAnImage(t *testing.T) {
 	t.Parallel()
-	books := variants(t)
+	books := handoffCopies(t)
 	plain, kobo := books["epub"]["EPUB as itself"], books["kepub"]["EPUB as a KePub"]
 	for _, xp := range []string{"/body/DocFragment[5]/body/div[1]/img.0", "/body/DocFragment[5]/body/div[1]"} {
 		image, err := plain.FromXPointer(xp)
@@ -212,7 +212,7 @@ func TestReplacedElementsCoverFoliates(t *testing.T) {
 // spread), goes to chapter three's start, and turns pages with view.next().
 func TestWebReaderRangesStartingAtAPlate(t *testing.T) {
 	t.Parallel()
-	books := variants(t)
+	books := handoffCopies(t)
 	for _, c := range []struct{ form, book, cfi, xpointer string }{
 		{"epub", "EPUB as itself", "epubcfi(/6/10!/4/12,,/2)", "/body/DocFragment[5]/body/div[1]/img.0"},
 		{"epub", "EPUB as itself", "epubcfi(/6/10!/4/24,,/2[plate-two])", "/body/DocFragment[5]/body/p[10]/img.0"},

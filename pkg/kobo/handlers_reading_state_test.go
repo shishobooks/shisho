@@ -223,7 +223,7 @@ func TestKoboReadingState_StoresTheBookmark(t *testing.T) {
 	f := newReadingStateFixture(t)
 	kepubPath := filepath.Join(t.TempDir(), "handoff.kepub.epub")
 	require.NoError(t, kepub.NewConverter().ConvertEPUB(f.ctx, f.fileA.Filepath, kepubPath))
-	delivered, err := reflowable.Open(f.ctx, kepubPath, true)
+	delivered, err := reflowable.Open(f.ctx, kepubPath, models.FileTypeKePub, models.FileTypeKePub)
 	require.NoError(t, err)
 	span := reflowable.KoboSpan{Source: "OEBPS/text/two.xhtml", ID: "kobo.6.2"}
 	want, err := delivered.FromKoboSpan(span)
@@ -240,7 +240,7 @@ func TestKoboReadingState_StoresTheBookmark(t *testing.T) {
 	web, err := f.reading.RetrieveWebReaderPosition(f.ctx, f.user.ID, f.fileA.ID)
 	require.NoError(t, err)
 	require.NotNil(t, web.CFI)
-	plain, err := reflowable.Open(f.ctx, f.fileA.Filepath, false)
+	plain, err := reflowable.Open(f.ctx, f.fileA.Filepath, models.FileTypeEPUB, models.FileTypeEPUB)
 	require.NoError(t, err)
 	landed, err := plain.FromCFI(*web.CFI)
 	require.NoError(t, err)
@@ -396,7 +396,7 @@ func TestKoboReadingState_StoreBooksGoToTheStore(t *testing.T) {
 func TestKoboReadingState_SyncSendsAWebReaderUpdate(t *testing.T) {
 	t.Parallel()
 	f := newReadingStateFixture(t)
-	plain, err := reflowable.Open(f.ctx, f.fileA.Filepath, false)
+	plain, err := reflowable.Open(f.ctx, f.fileA.Filepath, models.FileTypeEPUB, models.FileTypeEPUB)
 	require.NoError(t, err)
 	start, err := plain.FromXPointer("/body/DocFragment[4]/body/section/p[3]/text().20")
 	require.NoError(t, err)
@@ -422,7 +422,7 @@ func TestKoboReadingState_SyncSendsAWebReaderUpdate(t *testing.T) {
 
 	kepubPath := filepath.Join(t.TempDir(), "handoff.kepub.epub")
 	require.NoError(t, kepub.NewConverter().ConvertEPUB(f.ctx, f.fileA.Filepath, kepubPath))
-	delivered, err := reflowable.Open(f.ctx, kepubPath, true)
+	delivered, err := reflowable.Open(f.ctx, kepubPath, models.FileTypeKePub, models.FileTypeKePub)
 	require.NoError(t, err)
 	landed, err := delivered.FromKoboSpan(reflowable.KoboSpan{Source: location.Source, ID: location.Value})
 	require.NoError(t, err)
