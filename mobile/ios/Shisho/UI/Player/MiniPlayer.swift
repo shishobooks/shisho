@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// What's playing, docked above the bottom of every screen: tinted by the
-/// cover, with the playing indicator, play and pause, and a skip. Tapping it
+/// cover, with the playing indicator, a skip back, and play and pause. Tapping it
 /// opens Now Playing.
 struct MiniPlayer: View {
     @Environment(AppModel.self) private var model
@@ -25,19 +25,19 @@ struct MiniPlayer: View {
                 .accessibilityHint("Opens the player")
                 .accessibilityAddTraits(.isButton)
                 .accessibilityIdentifier("miniplayer.open")
+            Button { player.skipBack() } label: {
+                SkipIcon(forward: false, seconds: player.backInterval, size: 26).frame(width: 44, height: 44)
+            }
+            .buttonStyle(PlayerControlStyle())
+            .accessibilityLabel("Back \(Int(player.backInterval)) Seconds")
+            .accessibilityIdentifier("miniplayer.skipBack")
             Button { player.togglePlay() } label: {
                 Icon(player.isPlaying ? .pauseFill : .playFill, size: 22, relativeTo: nil)
-                    .frame(width: 40, height: 40)
+                    .frame(width: 44, height: 44)
             }
             .buttonStyle(PlayerControlStyle())
             .accessibilityLabel(player.isPlaying ? "Pause" : "Play")
             .accessibilityIdentifier("miniplayer.playPause")
-            Button { player.skipForward() } label: {
-                SkipIcon(forward: true, seconds: player.forwardInterval, size: 26).frame(width: 40, height: 40)
-            }
-            .buttonStyle(PlayerControlStyle())
-            .accessibilityLabel("Forward \(Int(player.forwardInterval)) Seconds")
-            .accessibilityIdentifier("miniplayer.skipForward")
         }
         .foregroundStyle(Theme.foreground)
         .padding(.leading, 9)

@@ -204,7 +204,7 @@ private fun rememberTint(): Pair<Color?, (ImageBitmap) -> Unit> {
 
 /**
  * What's playing, docked above the tabs: tinted by the cover, with the
- * playing indicator, play and pause, and a skip. Tapping it opens Now
+ * playing indicator, a skip back, and play and pause. Tapping it opens Now
  * Playing; paused, it swipes down out of the way.
  */
 @Composable
@@ -262,11 +262,11 @@ private fun MiniPlayerBar(player: AudioPlayer, file: ListeningFile) {
                     }
                 }
             }
+            Control("miniplayer.skipBack", countOf(R.plurals.back_seconds, player.backInterval.toInt()), player::skipBack, Modifier.size(44.dp)) {
+                SkipIcon(false, player.backInterval, 26.dp)
+            }
             Control("miniplayer.playPause", text(if (player.showsPlaying) R.string.pause else R.string.play), player::togglePlay, Modifier.size(44.dp)) {
                 FixedIcon(if (player.showsPlaying) Lucide.PauseFill else Lucide.PlayFill, 22.dp)
-            }
-            Control("miniplayer.skipForward", countOf(R.plurals.forward_seconds, player.forwardInterval.toInt()), player::skipForward, Modifier.size(44.dp)) {
-                SkipIcon(true, player.forwardInterval, 26.dp)
             }
         }
         // How far through the File playback is.
