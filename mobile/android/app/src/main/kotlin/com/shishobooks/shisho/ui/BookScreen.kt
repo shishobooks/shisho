@@ -179,20 +179,16 @@ fun CoverPage(title: String, scroll: ScrollState, tint: Color?, actions: @Compos
  */
 @Composable
 fun LazyCoverPage(title: String, list: LazyListState, tint: Color?, actions: @Composable () -> Unit = {}, content: LazyListScope.(width: Dp) -> Unit) {
-    // How far it's scrolled: past the first item, by that item's height, as
-    // last measured, so the wash under a short one scrolls on rather than
-    // jumping away. Further down, the cover is long gone.
-    val firstHeight = remember(list) { intArrayOf(0) }
-    val scrolled = {
-        val offset = list.firstVisibleItemScrollOffset
-        when (list.firstVisibleItemIndex) {
-            0 -> {
-                list.layoutInfo.visibleItemsInfo.firstOrNull()?.let { firstHeight[0] = it.size }
-                offset
-            }
-            1 -> if (firstHeight[0] > 0) firstHeight[0] + offset else Int.MAX_VALUE
-            else -> Int.MAX_VALUE
-        }
+    // How far it's scrolled: past the items above the first on screen, by
+    // their heights as last measured, so the wash under short ones scrolls
+    // on rather than jumping away. One never measured is far enough down
+    // that the cover is long gone.
+    val heights = remember(list) { HashMap<Int, Int>() }
+    val scrolled: () -> Int = scrolled@{
+        list.layoutInfo.visibleItemsInfo.forEach { heights[it.index] = it.size }
+        var above = 0
+        for (index in 0 until list.firstVisibleItemIndex) above += heights[index] ?: return@scrolled Int.MAX_VALUE
+        above + list.firstVisibleItemScrollOffset
     }
     CoverFrame(title, scrolled, tint, actions) {
         BoxWithConstraints(Modifier.fillMaxSize()) {

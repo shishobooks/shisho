@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -131,7 +132,7 @@ fun rememberFilePageGrid(fileId: Long, pageCount: Int, download: Read<DownloadRo
 }
 
 /** The page grid's rows, and its Show all, as items of the File page's list, each width wide. */
-fun LazyListScope.filePageGrid(grid: FilePageGridState, width: Dp) {
+fun LazyListScope.filePageGrid(grid: FilePageGridState, width: Dp, list: LazyListState) {
     val layout = PageGridLayout.of(width.value, grid.pageCount, grid.expanded)
     if (layout.overflows && !grid.expanded) {
         // The two rows fade out together above Show all.
@@ -148,14 +149,18 @@ fun LazyListScope.filePageGrid(grid: FilePageGridState, width: Dp) {
         }
     }
     if (layout.overflows || grid.expanded) {
-        // Keyed by its place, not by name: a list keeps the first item on
-        // screen where it was, so with Show all there, a named key would
-        // keep it there and put the rows it reveals above the screen. As on
-        // iOS, they come in below instead.
-        item {
+        item("file.pages.toggle") {
             Box(Modifier.width(width).padding(top = 4.dp)) {
                 val label = if (grid.expanded) text(R.string.file_pages_show_fewer) else text(R.string.file_pages_show_all, resources().pages(grid.pageCount.toLong()))
-                Control("file.pages.toggle", label, { grid.expanded = !grid.expanded }, Modifier.heightIn(min = 44.dp), scale = 0.97f, shape = Theme.shape) {
+                val toggle = {
+                    // A list keeps its first item on screen where it was: with
+                    // Show all there, that would put the rows it reveals above
+                    // the screen. As on iOS, they come in below it instead,
+                    // while Show fewer stays where it was.
+                    if (!grid.expanded) list.requestScrollToItem(list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset)
+                    grid.expanded = !grid.expanded
+                }
+                Control("file.pages.toggle", label, toggle, Modifier.heightIn(min = 44.dp), scale = 0.97f, shape = Theme.shape) {
                     Row(Modifier.heightIn(min = 44.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
                         Text(label, color = Theme.primary, style = Type.subheadline.medium)
                         FixedIcon(if (grid.expanded) Lucide.ChevronUp else Lucide.ChevronDown, 16.dp, tint = Theme.primary)

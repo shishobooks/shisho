@@ -81,7 +81,8 @@ fun FileScreen(bookId: Long, fileId: Long) {
     val canClear = file != null && FileProgress.hasSavedPlace(file.id, file.progress, listen?.value)
     val pages = file?.pageCount?.toInt() ?: 0
     val grid = if (file != null && file.fileType in ReaderTypes.pageBased && pages > 0) rememberFilePageGrid(fileId, pages, download) else null
-    LazyCoverPage(file?.label.orEmpty(), rememberLazyListState(), tint, { if (canClear) FileMenu { clearing = true } }) { width ->
+    val list = rememberLazyListState()
+    LazyCoverPage(file?.label.orEmpty(), list, tint, { if (canClear) FileMenu { clearing = true } }) { width ->
         when {
             file != null -> {
                 item("file.top") {
@@ -98,7 +99,7 @@ fun FileScreen(bookId: Long, fileId: Long) {
                         if (grid != null) Heading(resources().pages(pages.toLong()))
                     }
                 }
-                grid?.let { filePageGrid(it, width) }
+                grid?.let { filePageGrid(it, width, list) }
                 item("file.rest") {
                     Column(Modifier.width(width)) {
                         Chapters(file, chapters.orEmpty())

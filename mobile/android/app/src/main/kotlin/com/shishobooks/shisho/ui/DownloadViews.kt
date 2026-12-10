@@ -552,11 +552,11 @@ fun ShareFileButton(fileId: Long, label: String, modifier: Modifier = Modifier, 
     // over, is dropped rather than shown over another screen.
     DisposableEffect(Unit) { onDispose { preparing?.cancel() } }
     // Not when it's only scrolled away: in a lazy list, as the File page's,
-    // its item stays built while it prepares.
+    // its item stays built while it prepares, and while it says why it failed.
     val pinnable = LocalPinnableContainer.current
-    val isPreparing = preparing != null
-    DisposableEffect(pinnable, isPreparing) {
-        val pin = if (isPreparing) pinnable?.pin() else null
+    val busy = preparing != null || failure != null
+    DisposableEffect(pinnable, busy) {
+        val pin = if (busy) pinnable?.pin() else null
         onDispose { pin?.release() }
     }
     val spoken = if (preparing != null) text(R.string.preparing_to_share, label) else text(R.string.share_named, label)
