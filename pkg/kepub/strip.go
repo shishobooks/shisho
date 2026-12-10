@@ -23,7 +23,9 @@ import (
 // book-inner divs, the kobostylehacks style, kobo.js, and the scripted
 // property kobo.js gave the content documents.
 type Strip struct {
-	entries      []Entry
+	entries []Entry
+	// byName indexes entries by name, for Document.
+	byName       map[string]Entry
 	opfPath      string
 	ncxPath      string
 	contentFiles map[string]bool
@@ -48,6 +50,7 @@ type Strip struct {
 func PrepareStrip(ctx context.Context, entries []Entry) (*Strip, error) {
 	s := &Strip{
 		entries:      entries,
+		byName:       entriesByName(entries),
 		contentFiles: map[string]bool{},
 		// The KePub writer puts kobo.js at the root of the zip.
 		koboJS:     map[string]bool{koboJSPath: true},
@@ -154,13 +157,9 @@ func (s *Strip) Write(ctx context.Context, w io.Writer) error {
 		}
 		switch {
 		case s.contentFiles[e.Name]:
-			data, err := e.Data()
+			out, err := s.stripContent(e)
 			if err != nil {
-				return nil, errors.Wrapf(err, "failed to strip content file: %s", e.Name)
-			}
-			out, _, err := stripDocument(data, s.targets[e.Name], s.linkRewriter(e.Name))
-			if err != nil {
-				return nil, errors.Wrapf(err, "failed to strip content file: %s", e.Name)
+				return nil, err
 			}
 			return ziputil.Compress(e.Name, zip.Deflate, out)
 		case e.Name == s.opfPath:
@@ -192,6 +191,39 @@ func (s *Strip) Write(ctx context.Context, w io.Writer) error {
 	}
 	lead := []leadEntry{{name: "mimetype", method: zip.Store, content: []byte("application/epub+zip")}}
 	return writeZip(ctx, w, lead, body, convert)
+}
+
+// Document returns the entry called name as the EPUB holds it: a content
+// document stripped, with its links pointed away from removed spans, and any
+// other entry as it is. A reader of the EPUB a KePub is delivered as reads
+// these, so pkg/reflowable models that copy from them. It returns an error
+// for an entry the KePub doesn't have.
+func (s *Strip) Document(name string) ([]byte, error) {
+	e, ok := s.byName[name]
+	if !ok {
+		return nil, errors.Errorf("%s is missing", name)
+	}
+	if s.contentFiles[name] {
+		return s.stripContent(e)
+	}
+	data, err := e.Data()
+	if err != nil {
+		return nil, errors.Wrapf(err, "failed to read %s", name)
+	}
+	return data, nil
+}
+
+// stripContent strips the content document e.
+func (s *Strip) stripContent(e Entry) ([]byte, error) {
+	data, err := e.Data()
+	if err != nil {
+		return nil, errors.Wrapf(err, "failed to strip content file: %s", e.Name)
+	}
+	out, _, err := stripDocument(data, s.targets[e.Name], s.linkRewriter(e.Name))
+	if err != nil {
+		return nil, errors.Wrapf(err, "failed to strip content file: %s", e.Name)
+	}
+	return out, nil
 }
 
 // linkRewriter returns the function that points a link in the document at
@@ -442,7 +474,7 @@ func kepubTagAction(name string, attrs map[string]string, raw []byte) (tagAction
 	switch {
 	case isKoboScript(name, attrs), isKoboStyleHacks(name, attrs):
 		return actionDrop, raw
-	case IsBookWrapper(name, attrs):
+	case isBookWrapper(name, attrs):
 		return actionUnwrap, raw
 	case IsKoboSpan(name, attrs):
 		tag, remaining := editTag(raw, func(attr, value string) (string, bool) {

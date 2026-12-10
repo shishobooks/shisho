@@ -60,11 +60,11 @@ func translate(ctx context.Context, path, fileType string, position *models.Read
 	if !reflowablePosition || !translatable(fileType) || !translatable(fromType) || !translatable(toType) {
 		return nil, Place{}, ErrNotTranslatable
 	}
-	from, err := Open(ctx, path, fromType == models.FileTypeKePub)
+	from, err := Open(ctx, path, fileType, fromType)
 	if err != nil {
 		return nil, Place{}, err
 	}
-	to, err := Open(ctx, path, toType == models.FileTypeKePub)
+	to, err := Open(ctx, path, fileType, toType)
 	if err != nil {
 		return nil, Place{}, err
 	}

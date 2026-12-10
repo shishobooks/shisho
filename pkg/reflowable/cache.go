@@ -6,9 +6,10 @@ import (
 	"time"
 )
 
-// cachedBooks is how many parsed Books Open keeps. Parsing a long KePub
-// variant takes tens of milliseconds and tens of megabytes, and a pull or a
-// reader opening reads the same few books again and again. A Book holds its
+// cachedBooks is how many parsed Books Open keeps. Reading a long book takes
+// hundreds of milliseconds and hundreds of megabytes of allocation, and up to
+// a few seconds for a KePub's EPUB copy, which strips the whole book; a pull
+// or a reader opening reads the same few books again and again. A Book holds its
 // text and markup, a few times its content documents' size, so the cache
 // holds at most that much for the 8 books read last.
 const cachedBooks = 8
@@ -17,7 +18,7 @@ type cacheKey struct {
 	path     string
 	size     int64
 	modified time.Time
-	kobo     bool
+	markup   markup
 }
 
 // bookCache keeps the Books read most recently.

@@ -851,7 +851,7 @@ func (svc *Service) RetrieveTextLengths(ctx context.Context, fileID int) (map[st
 	if file.FileType != models.FileTypeEPUB && file.FileType != models.FileTypeKePub {
 		return nil, nil
 	}
-	book, err := reflowable.Open(ctx, file.Filepath, false)
+	book, err := reflowable.Open(ctx, file.Filepath, file.FileType, file.FileType)
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return nil, errors.WithStack(ctxErr)
 	}

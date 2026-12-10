@@ -392,10 +392,10 @@ func TestConverter_ConvertEPUB(t *testing.T) {
 func TestExtractManifestItems(t *testing.T) {
 	t.Parallel()
 	t.Run("extracts items from manifest", func(t *testing.T) {
-		opf := `<manifest>
+		opf := `<package xmlns="http://www.idpf.org/2007/opf"><manifest>
 			<item id="chapter1" href="chapter1.xhtml" media-type="application/xhtml+xml"/>
 			<item id="cover" href="cover.jpg" media-type="image/jpeg"/>
-		</manifest>`
+		</manifest></package>`
 
 		items := extractManifestItems([]byte(opf))
 
@@ -403,6 +403,30 @@ func TestExtractManifestItems(t *testing.T) {
 		assert.Equal(t, "chapter1", items[0].ID)
 		assert.Equal(t, "chapter1.xhtml", items[0].Href)
 		assert.Equal(t, "application/xhtml+xml", items[0].MediaType)
+	})
+
+	t.Run("reads attributes as an XML parser does", func(t *testing.T) {
+		opf := `<package xmlns="http://www.idpf.org/2007/opf" xmlns:opf="http://www.idpf.org/2007/opf" xmlns:ex="urn:example"><manifest>
+			<item ex:note="unlike href = 'b.xhtml'" id="a" href="a.xhtml" media-type="application/xhtml+xml"/>
+			<item id="b" href="b.xhtml" media-type="application/xhtml&#43;xml"/>
+			<opf:item id="c" href="c&amp;d.xhtml" opf:media-type="application/xhtml+xml"/>
+		</manifest></package>`
+
+		assert.Equal(t, []manifestItem{
+			{ID: "a", Href: "a.xhtml", MediaType: "application/xhtml+xml"},
+			{ID: "b", Href: "b.xhtml", MediaType: "application/xhtml+xml"},
+			{ID: "c", Href: "c&d.xhtml", MediaType: "application/xhtml+xml"},
+		}, extractManifestItems([]byte(opf)))
+	})
+
+	t.Run("reads the item tags of an OPF that doesn't parse", func(t *testing.T) {
+		opf := `<package><manifest>
+			<item id="a" href="a.xhtml" media-type="application/xhtml+xml"/>
+		</manifest>`
+
+		assert.Equal(t, []manifestItem{
+			{ID: "a", Href: "a.xhtml", MediaType: "application/xhtml+xml"},
+		}, extractManifestItems([]byte(opf)))
 	})
 
 	t.Run("handles empty manifest", func(t *testing.T) {
@@ -453,4 +477,13 @@ func TestIsContentFile(t *testing.T) {
 			assert.Equal(t, tt.expected, result)
 		})
 	}
+}
+
+// XML allows spaces around an attribute's equals sign, and an attribute name
+// ends where another's starts: data-id isn't id.
+func TestExtractAttributeReadsXMLSpacing(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, "application/xhtml+xml", extractAttribute(`<item media-type = "application/xhtml+xml"/>`, "media-type"))
+	assert.Equal(t, "a.xhtml", extractAttribute("<item\n\thref\n=\n'a.xhtml'/>", "href"))
+	assert.Equal(t, "real", extractAttribute(`<item data-id="other" id="real"/>`, "id"))
 }

@@ -11,8 +11,38 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// bookOf reads an EPUB of the given content documents, in spine order.
+// bookOf reads an EPUB of the given content documents, in spine order, as
+// itself.
 func bookOf(t *testing.T, docs ...string) *Book {
+	t.Helper()
+	data := epubBytes(t, docs...)
+	r, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	require.NoError(t, err)
+	b, err := read(context.Background(), r, keepMarkup)
+	require.NoError(t, err)
+	return b
+}
+
+// epubBytes writes an EPUB 3 of the given content documents, in spine order.
+func epubBytes(t *testing.T, docs ...string) []byte {
+	t.Helper()
+	typed := make([]spineDoc, len(docs))
+	for i, doc := range docs {
+		typed[i] = spineDoc{mediaType: "application/xhtml+xml", content: doc}
+	}
+	return epubOf(t, typed...)
+}
+
+// spineDoc is a spine item's content, and the media type the manifest gives
+// it. An item, when set, is the manifest item as written, in place of the
+// one epubOf writes; the item for the nth spine item has the id and the
+// .html name of the nth letter.
+type spineDoc struct {
+	mediaType, content, item string
+}
+
+// epubOf writes an EPUB 3 of the given spine items, in spine order.
+func epubOf(t *testing.T, docs ...spineDoc) []byte {
 	t.Helper()
 	var buf bytes.Buffer
 	z := zip.NewWriter(&buf)
@@ -26,18 +56,18 @@ func bookOf(t *testing.T, docs ...string) *Book {
 	var manifest, spine strings.Builder
 	for i, doc := range docs {
 		id := string(rune('a' + i))
-		manifest.WriteString(`<item id="` + id + `" href="` + id + `.html" media-type="application/xhtml+xml"/>`)
+		if doc.item != "" {
+			manifest.WriteString(doc.item)
+		} else {
+			manifest.WriteString(`<item id="` + id + `" href="` + id + `.html" media-type="` + doc.mediaType + `"/>`)
+		}
 		spine.WriteString(`<itemref idref="` + id + `"/>`)
-		add(id+".html", doc)
+		add(id+".html", doc.content)
 	}
 	add("content.opf", `<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata/><manifest>`+
 		manifest.String()+`</manifest><spine>`+spine.String()+`</spine></package>`)
 	require.NoError(t, z.Close())
-	r, err := zip.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
-	require.NoError(t, err)
-	b, err := read(context.Background(), r, false)
-	require.NoError(t, err)
-	return b
+	return buf.Bytes()
 }
 
 // KOReader names the start of a chapter that opens with an empty element,

@@ -1,8 +1,6 @@
 package reflowable
 
 import (
-	"bytes"
-	"slices"
 	"unicode"
 	"unicode/utf8"
 
@@ -23,10 +21,6 @@ type node struct {
 	children []*node
 	// text is a text node's text, decoded, as the browser's DOM holds it.
 	text []rune
-	// separate marks a text node crengine keeps apart from the text before
-	// it: CDATA, and text after a comment or CDATA. The browser keeps them
-	// as nodes too, but a CFI counts them as one stretch of text.
-	separate bool
 	// start and end are where the node's text starts and ends in its
 	// document's body, in code points.
 	start, end int
@@ -50,10 +44,6 @@ func (n *node) id() string { return n.attrs["id"] }
 
 // isKoboSpan reports whether n is one of the spans a KePub wraps text in.
 func (n *node) isKoboSpan() bool { return kepub.IsKoboSpan(n.name, n.attrs) }
-
-// isBookWrapper reports whether n is one of the divs a KePub wraps the
-// body's content in.
-func (n *node) isBookWrapper() bool { return kepub.IsBookWrapper(n.name, n.attrs) }
 
 // elements returns n's element children.
 func (n *node) elements() []*node {
@@ -171,13 +161,9 @@ func (n *node) walk(visit func(*node)) {
 func parse(data []byte) (*node, error) {
 	root := &node{name: "#document"}
 	current := root
-	// boundary is set after a comment or CDATA, where crengine starts a new
-	// text node.
-	boundary := false
 	err := kepub.EachToken(data, func(z *html.Tokenizer, tt html.TokenType) {
 		switch tt {
 		case html.StartTagToken, html.SelfClosingTagToken:
-			boundary = false
 			name, attrs := kepub.TokenAttrs(z)
 			el := &node{name: name, parent: current, attrs: attrs}
 			current.children = append(current.children, el)
@@ -185,7 +171,6 @@ func parse(data []byte) (*node, error) {
 				current = el
 			}
 		case html.EndTagToken:
-			boundary = false
 			name := kepub.TagName(z)
 			for open := current; open != root; open = open.parent {
 				if open.name == name {
@@ -194,15 +179,11 @@ func parse(data []byte) (*node, error) {
 				}
 			}
 		case html.TextToken:
-			cdata := bytes.HasPrefix(z.Raw(), []byte("<![CDATA["))
 			text := []rune(string(z.Text()))
 			if len(text) > 0 {
-				current.children = append(current.children, &node{parent: current, text: text, separate: cdata || boundary})
+				current.children = append(current.children, &node{parent: current, text: text})
 			}
-			boundary = cdata
-		case html.CommentToken:
-			boundary = true
-		case html.DoctypeToken, html.ErrorToken:
+		case html.CommentToken, html.DoctypeToken, html.ErrorToken:
 			// EachToken never passes an ErrorToken: it returns the error.
 		}
 	})
@@ -210,38 +191,6 @@ func parse(data []byte) (*node, error) {
 		return nil, err
 	}
 	return root, nil
-}
-
-// unwrapKobo removes a KePub's spans and wrapper divs under n, leaving their
-// content in their place, as stripping a KePub to EPUB does. Text that ends
-// up beside text joins it, as it would reading the stripped document.
-func unwrapKobo(n *node) {
-	var children []*node
-	add := func(c *node) {
-		c.parent = n
-		if last := len(children) - 1; last >= 0 && c.isText() && children[last].isText() && !c.separate {
-			joined := *children[last]
-			joined.text = append(slices.Clone(joined.text), c.text...)
-			children[last] = &joined
-			return
-		}
-		children = append(children, c)
-	}
-	for _, c := range n.children {
-		if c.isText() {
-			add(c)
-			continue
-		}
-		unwrapKobo(c)
-		if c.isKoboSpan() || c.isBookWrapper() {
-			for _, grandchild := range c.children {
-				add(grandchild)
-			}
-			continue
-		}
-		add(c)
-	}
-	n.children = children
 }
 
 // measure sets where each node under n starts and ends in the text, starting

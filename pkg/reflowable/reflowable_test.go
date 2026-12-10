@@ -46,33 +46,36 @@ func loadJSON[T any](t *testing.T, name string) map[string][]T {
 	return out
 }
 
-// variants opens the handoff fixture every way a File can be delivered, as
-// fixtureVariants does.
-func variants(t *testing.T) map[string]map[string]*Book {
+// handoffCopies opens the handoff fixture every way a File can be delivered, as
+// fixtureCopies does.
+func handoffCopies(t *testing.T) map[string]map[string]*Book {
 	t.Helper()
-	return fixtureVariants(t, "handoff")
+	return fixtureCopies(t, "handoff")
 }
 
-// fixtureVariants opens the fixture called name every way a File can be
-// delivered: an EPUB as itself and as a KePub, and a KePub as itself and
-// stripped to EPUB. The key says which reader data applies: "epub" or
-// "kepub".
-func fixtureVariants(t *testing.T, name string) map[string]map[string]*Book {
+// fixtureCopies opens the fixture called name every way a File can be
+// delivered: an EPUB as itself and as a KePub, a KePub as itself and
+// stripped to EPUB, and an EPUB that already carries Kobo's markup, as the
+// fixture's KePub does, as itself and as a KePub. The key says which reader
+// data applies: "epub" or "kepub".
+func fixtureCopies(t *testing.T, name string) map[string]map[string]*Book {
 	t.Helper()
 	epubPath, kepubPath := buildFixture(t, name)
-	open := func(path string, kobo bool) *Book {
-		book, err := Open(context.Background(), path, kobo)
+	open := func(path, fileType, copyType string) *Book {
+		book, err := Open(context.Background(), path, fileType, copyType)
 		require.NoError(t, err)
 		return book
 	}
 	return map[string]map[string]*Book{
 		"epub": {
-			"EPUB as itself":   open(epubPath, false),
-			"KePub as an EPUB": open(kepubPath, false),
+			"EPUB as itself":   open(epubPath, models.FileTypeEPUB, models.FileTypeEPUB),
+			"KePub as an EPUB": open(kepubPath, models.FileTypeKePub, models.FileTypeEPUB),
 		},
 		"kepub": {
-			"EPUB as a KePub": open(epubPath, true),
-			"KePub as itself": open(kepubPath, true),
+			"EPUB as a KePub":                  open(epubPath, models.FileTypeEPUB, models.FileTypeKePub),
+			"KePub as itself":                  open(kepubPath, models.FileTypeKePub, models.FileTypeKePub),
+			"EPUB with Kobo markup as itself":  open(kepubPath, models.FileTypeEPUB, models.FileTypeEPUB),
+			"EPUB with Kobo markup as a KePub": open(kepubPath, models.FileTypeEPUB, models.FileTypeKePub),
 		},
 	}
 }
@@ -92,7 +95,7 @@ func TestXPointersMatchKOReader(t *testing.T) {
 	t.Parallel()
 	for fixture := range fixtures {
 		words := loadJSON[harnessWord](t, fixture+"-xpointers.json")
-		for form, books := range fixtureVariants(t, fixture) {
+		for form, books := range fixtureCopies(t, fixture) {
 			for name, book := range books {
 				t.Run(fixture+" "+name, func(t *testing.T) {
 					t.Parallel()
@@ -117,7 +120,7 @@ func TestCFIsMatchFoliate(t *testing.T) {
 	t.Parallel()
 	for fixture := range fixtures {
 		places := loadJSON[foliatePlace](t, fixture+"-cfis.json")
-		for form, books := range fixtureVariants(t, fixture) {
+		for form, books := range fixtureCopies(t, fixture) {
 			for name, book := range books {
 				t.Run(fixture+" "+name, func(t *testing.T) {
 					t.Parallel()
@@ -176,7 +179,7 @@ func TestPageTopsMatchKOReader(t *testing.T) {
 	t.Parallel()
 	for fixture := range fixtures {
 		pages := loadJSON[harnessPage](t, fixture+"-pages.json")
-		for form, books := range fixtureVariants(t, fixture) {
+		for form, books := range fixtureCopies(t, fixture) {
 			for name, book := range books {
 				t.Run(fixture+" "+name, func(t *testing.T) {
 					t.Parallel()
@@ -209,7 +212,7 @@ func TestImagePlacesBetweenReaders(t *testing.T) {
 	for fixture := range fixtures {
 		pages := loadJSON[harnessPage](t, fixture+"-pages.json")
 		cfis := loadJSON[foliatePlace](t, fixture+"-cfis.json")
-		books := fixtureVariants(t, fixture)
+		books := fixtureCopies(t, fixture)
 		for _, webForm := range []string{"epub", "kepub"} {
 			for _, koreaderForm := range []string{"epub", "kepub"} {
 				web := books[webForm]["EPUB as itself"]
@@ -259,7 +262,7 @@ func TestImagePlacesBetweenReaders(t *testing.T) {
 func TestCFIToXPointerToCFI(t *testing.T) {
 	t.Parallel()
 	words := loadJSON[harnessWord](t, "handoff-xpointers.json")
-	books := variants(t)
+	books := handoffCopies(t)
 	for _, webName := range []string{"EPUB as itself", "KePub as itself"} {
 		for _, koreaderForm := range []string{"epub", "kepub"} {
 			web := books["epub"][webName]
@@ -294,7 +297,7 @@ func TestCFIToXPointerToCFI(t *testing.T) {
 func TestEstimateBetweenEveryForm(t *testing.T) {
 	t.Parallel()
 	words := loadJSON[harnessWord](t, "handoff-xpointers.json")
-	books := variants(t)
+	books := handoffCopies(t)
 	plain, kobo := books["epub"]["EPUB as itself"], books["kepub"]["EPUB as a KePub"]
 
 	type form struct {
@@ -369,7 +372,7 @@ func TestEstimateBetweenEveryForm(t *testing.T) {
 // from another edition, falls back to the estimate.
 func TestFallbackOnMismatchedDocument(t *testing.T) {
 	t.Parallel()
-	books := variants(t)
+	books := handoffCopies(t)
 	plain, kobo := books["epub"]["EPUB as itself"], books["kepub"]["EPUB as a KePub"]
 
 	section, err := plain.FromXPointer("/body/DocFragment[2]/body/section")
@@ -438,7 +441,7 @@ func TestFallbackOnMismatchedDocument(t *testing.T) {
 // the next, whose start is past the whitespace between them.
 func TestXPointerAtTheEndOfAParagraph(t *testing.T) {
 	t.Parallel()
-	books := variants(t)
+	books := handoffCopies(t)
 	plain, kobo := books["epub"]["EPUB as itself"], books["kepub"]["EPUB as a KePub"]
 	end, err := plain.FromXPointer("/body/DocFragment[2]/body/section/p[1]/text().103")
 	require.NoError(t, err)
@@ -481,9 +484,9 @@ func TestTextLengths(t *testing.T) {
 		"prefixed": {"OEBPS/text/one.xhtml": 167, "OEBPS/text/two.xhtml": 1313},
 	}
 	for name, lengths := range want {
-		for _, books := range fixtureVariants(t, name) {
-			for variant, book := range books {
-				assert.Equal(t, lengths, book.TextLengths(), "%s, %s", name, variant)
+		for _, books := range fixtureCopies(t, name) {
+			for copyName, book := range books {
+				assert.Equal(t, lengths, book.TextLengths(), "%s, %s", name, copyName)
 			}
 		}
 	}

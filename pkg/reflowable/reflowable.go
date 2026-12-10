@@ -2,7 +2,6 @@ package reflowable
 
 import (
 	"archive/zip"
-	"bytes"
 	"context"
 	"io"
 	"math"
@@ -22,11 +21,11 @@ import (
 // spine item it doesn't have, or a form it can't read.
 var ErrNotFound = errors.New("position not found in the book")
 
-// Book is one variant of a reflowable File, its content documents as one
-// reader sees them: an EPUB as itself, or with a KePub's span markup.
+// Book is one copy of a reflowable File, its content documents as Shisho
+// delivers that copy, which is how its reader sees them.
 //
-// Variants of a File hold the same text, since a KePub only wraps it, so a
-// Place's offset means the same in each.
+// Copies of a File hold the same text, since Kobo's markup only wraps it, so
+// a Place's offset means the same in each.
 type Book struct {
 	items []*item
 	// spineSteps is the CFI path to the OPF's spine, and itemSteps each
@@ -59,7 +58,7 @@ func (it *item) length() int {
 // when it's at an image, which image there.
 //
 // An Exact place is where a position resolved to. An estimated place is only
-// as precise as its fraction, which other variants and other forms read.
+// as precise as its fraction, which other copies and other forms read.
 type Place struct {
 	// Spine is the 0-based index of the spine item.
 	Spine int
@@ -78,21 +77,60 @@ type Place struct {
 }
 
 // Estimate is p as a spine item and a fraction through its text, which
-// every form can be made from, in any variant.
+// every form can be made from, in any copy.
 func (p Place) Estimate() Place {
 	return Place{Spine: p.Spine, Offset: -1, Fraction: p.Fraction}
 }
 
-// Open reads the EPUB or KePub at path as the variant kobo picks: with a
-// KePub's span markup, or without. A Book is never changed once read, so the
-// few read most recently are kept for the next pull or reader opening the
-// same file, until its size or modification time changes.
-func Open(ctx context.Context, path string, kobo bool) (*Book, error) {
+// markup is what a copy of a File does to the Kobo markup in its content
+// documents, as pkg/filegen delivers the copy. Each is done by pkg/kepub's own
+// code, never a model of it here, so a Book can't drift from what its reader
+// reads (TestCopiesMatchWhatShishoDelivers).
+type markup int
+
+const (
+	// keepMarkup is a File delivered as its own File Type: its content
+	// documents as they are, with whatever markup they carry.
+	keepMarkup markup = iota
+	// addMarkup is an EPUB delivered as a KePub: pkg/kepub's conversion adds
+	// the markup each document lacks.
+	addMarkup
+	// stripMarkup is a KePub delivered as an EPUB: pkg/kepub's Strip removes
+	// it.
+	stripMarkup
+)
+
+// copyMarkup is what the copy of a File of fileType delivered as copyType
+// does to its markup. It returns ErrNotTranslatable for a pair that isn't
+// two of EPUB and KePub.
+func copyMarkup(fileType, copyType string) (markup, error) {
+	switch {
+	case !translatable(fileType) || !translatable(copyType):
+		return 0, ErrNotTranslatable
+	case fileType == copyType:
+		return keepMarkup, nil
+	case copyType == models.FileTypeKePub:
+		return addMarkup, nil
+	default:
+		return stripMarkup, nil
+	}
+}
+
+// Open reads the copy of the EPUB or KePub File at path, of fileType, that is
+// delivered as copyType: a KOReader's copy, a Kobo's, or, as the web reader
+// and the Shisho app read it, the File's own. A Book is never changed once
+// read, so the few read most recently are kept for the next pull or reader
+// opening the same file, until its size or modification time changes.
+func Open(ctx context.Context, path, fileType, copyType string) (*Book, error) {
+	m, err := copyMarkup(fileType, copyType)
+	if err != nil {
+		return nil, err
+	}
 	info, err := os.Stat(path)
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}
-	key := cacheKey{path: path, size: info.Size(), modified: info.ModTime(), kobo: kobo}
+	key := cacheKey{path: path, size: info.Size(), modified: info.ModTime(), markup: m}
 	if book := books.get(key); book != nil {
 		return book, nil
 	}
@@ -101,7 +139,7 @@ func Open(ctx context.Context, path string, kobo bool) (*Book, error) {
 		return nil, errors.WithStack(err)
 	}
 	defer archive.Close()
-	book, err := read(ctx, &archive.Reader, kobo)
+	book, err := read(ctx, &archive.Reader, m)
 	if err != nil {
 		return nil, err
 	}
@@ -109,30 +147,37 @@ func Open(ctx context.Context, path string, kobo bool) (*Book, error) {
 	return book, nil
 }
 
-func read(ctx context.Context, archive *zip.Reader, kobo bool) (*Book, error) {
+func read(ctx context.Context, archive *zip.Reader, m markup) (*Book, error) {
 	files := map[string]*zip.File{}
 	for _, f := range archive.File {
 		files[f.Name] = f
 	}
-	entry := func(name string) (*node, []byte, error) {
+	raw := func(name string) ([]byte, error) {
 		f, ok := files[name]
 		if !ok {
-			return nil, nil, errors.Errorf("%s is missing", name)
+			return nil, errors.Errorf("%s is missing", name)
 		}
 		r, err := f.Open()
 		if err != nil {
-			return nil, nil, errors.WithStack(err)
+			return nil, errors.WithStack(err)
 		}
 		defer r.Close()
 		data, err := io.ReadAll(r)
+		return data, errors.WithStack(err)
+	}
+	entry := func(name string) (*node, error) {
+		data, err := raw(name)
 		if err != nil {
-			return nil, nil, errors.WithStack(err)
+			return nil, err
 		}
-		tree, err := parse(data)
-		return tree, data, err
+		return parse(data)
+	}
+	content, err := copyContent(ctx, archive, m, raw)
+	if err != nil {
+		return nil, err
 	}
 
-	container, _, err := entry("META-INF/container.xml")
+	container, err := entry("META-INF/container.xml")
 	if err != nil {
 		return nil, err
 	}
@@ -141,7 +186,7 @@ func read(ctx context.Context, archive *zip.Reader, kobo bool) (*Book, error) {
 		return nil, errors.New("container.xml names no package document")
 	}
 	opfPath := rootfile.attrs["full-path"]
-	opfRoot, _, err := entry(opfPath)
+	opfRoot, err := entry(opfPath)
 	if err != nil {
 		return nil, err
 	}
@@ -176,31 +221,21 @@ func read(ctx context.Context, archive *zip.Reader, kobo bool) (*Book, error) {
 		}
 		it := &item{path: path.Join(path.Dir(opfPath), strings.SplitN(href, "#", 2)[0])}
 		b.items = append(b.items, it)
-		doc, data, err := entry(it.path)
+		// A spine item that's missing or can't be read, such as one whose
+		// zip entry is damaged, still counts, as crengine and foliate count
+		// it; it just has no text, and the rest of the book still reads.
+		if files[it.path] == nil {
+			continue
+		}
+		data, err := content(it.path)
 		if err != nil {
-			// A spine item that's missing still counts, as crengine and
-			// foliate count it; it just has no text.
+			continue
+		}
+		doc, err := parse(data)
+		if err != nil {
 			continue
 		}
 		it.html, it.body = documentParts(doc)
-		if kobo && !hasKoboMarkup(doc) {
-			// Kobo markup goes on as Shisho's KePub conversion adds it.
-			var converted bytes.Buffer
-			if err := kepub.TransformContentWithOptions(bytes.NewReader(data), &converted, kepub.NewSpanCounter(), ""); err != nil {
-				return nil, err
-			}
-			if doc, err = parse(converted.Bytes()); err != nil {
-				return nil, err
-			}
-			it.html, it.body = documentParts(doc)
-		}
-	}
-	if !kobo {
-		for _, it := range b.items {
-			if it.body != nil {
-				unwrapKobo(it.body)
-			}
-		}
 	}
 	for _, it := range b.items {
 		if it.body != nil {
@@ -218,8 +253,37 @@ func documentParts(doc *node) (htmlEl, body *node) {
 	return htmlEl, htmlEl.find(func(n *node) bool { return n.name == "body" })
 }
 
-func hasKoboMarkup(doc *node) bool {
-	return doc.find((*node).isKoboSpan) != nil
+// copyContent returns what reads a content document as the copy m names
+// holds it, given raw, which reads it as the File holds it.
+func copyContent(ctx context.Context, archive *zip.Reader, m markup, raw func(string) ([]byte, error)) (func(string) ([]byte, error), error) {
+	switch m {
+	case addMarkup:
+		// Which documents a conversion transforms is the manifest's say.
+		converted, err := kepub.PrepareConvert(zipEntries(archive))
+		if err != nil {
+			return nil, err
+		}
+		return converted.Document, nil
+	case stripMarkup:
+		// Stripping a document needs the whole book: which of its spans
+		// links elsewhere go to, whose ids move to what's left.
+		strip, err := kepub.PrepareStrip(ctx, zipEntries(archive))
+		if err != nil {
+			return nil, err
+		}
+		return strip.Document, nil
+	case keepMarkup:
+	}
+	return raw, nil
+}
+
+// zipEntries is archive's entries, as pkg/kepub reads a book.
+func zipEntries(archive *zip.Reader) []kepub.Entry {
+	entries := make([]kepub.Entry, 0, len(archive.File))
+	for _, f := range archive.File {
+		entries = append(entries, kepub.Entry{Name: f.Name, File: f})
+	}
+	return entries
 }
 
 // place makes the Place at offset in spine item i.
