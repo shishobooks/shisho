@@ -8,9 +8,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -78,28 +79,37 @@ fun FileScreen(bookId: Long, fileId: Long) {
 
     // Its menu clears the saved place, when there's one to clear.
     val canClear = file != null && FileProgress.hasSavedPlace(file.id, file.progress, listen?.value)
-    CoverPage(file?.label.orEmpty(), rememberScrollState(), tint, { if (canClear) FileMenu { clearing = true } }) {
+    val pages = file?.pageCount?.toInt() ?: 0
+    val hasGrid = file != null && file.fileType in ReaderTypes.pageBased && pages > 0
+    val grid = rememberFilePageGrid(fileId, pages, download, hasGrid)
+    // Lazy, so a long File's page grid builds only the rows near the screen.
+    LazyCoverPage(file?.label.orEmpty(), rememberLazyListState(), tint, { if (canClear) FileMenu { clearing = true } }) { width ->
         when {
             file != null -> {
-                FileHero(book, file) { tint = it }
-                FileActions(file.id, file.label, FileTypes.isKnown(file.fileType), download?.value, Modifier.padding(top = 20.dp))
-                listen?.value?.let {
-                    val available = LocalModel.current.canOpen(it.fileId)
-                    ListenCard(it, Modifier.padding(top = 22.dp).needsConnection(available), available)
+                item("file.top") {
+                    Column(Modifier.width(width)) {
+                        FileHero(book, file) { tint = it }
+                        FileActions(file.id, file.label, FileTypes.isKnown(file.fileType), download?.value, Modifier.padding(top = 20.dp))
+                        listen?.value?.let {
+                            val available = LocalModel.current.canOpen(it.fileId)
+                            ListenCard(it, Modifier.padding(top = 22.dp).needsConnection(available), available)
+                        }
+                        val edition = editionRows(file)
+                        if (edition.isNotEmpty()) Rows(edition, Modifier.padding(top = 24.dp))
+                        // Between the edition and the chapters, as the web places it.
+                        if (hasGrid) Heading(resources().pages(pages.toLong()))
+                    }
                 }
-                val edition = editionRows(file)
-                if (edition.isNotEmpty()) Rows(edition, Modifier.padding(top = 24.dp))
-                val pages = file.pageCount ?: 0
-                if (file.fileType in ReaderTypes.pageBased && pages > 0) {
-                    // Between the edition and the chapters, as the web places it.
-                    Heading(resources().pages(pages.toLong()))
-                    FilePageGrid(file.id, pages.toInt(), download)
+                if (hasGrid) filePageGrid(grid, width)
+                item("file.rest") {
+                    Column(Modifier.width(width)) {
+                        Chapters(file, chapters.orEmpty())
+                        Heading(text(R.string.on_disk))
+                        Rows(diskRows(file), Modifier.testTag("file.disk"))
+                    }
                 }
-                Chapters(file, chapters.orEmpty())
-                Heading(text(R.string.on_disk))
-                Rows(diskRows(file), Modifier.testTag("file.disk"))
             }
-            found != null -> EmptyNotice(text(R.string.file_gone), Lucide.FileX, Modifier.padding(top = 80.dp))
+            found != null -> item("file.gone") { EmptyNotice(text(R.string.file_gone), Lucide.FileX, Modifier.padding(top = 80.dp)) }
         }
     }
     if (clearing && file != null) ClearPositionDialog(file.id, file.label) { clearing = false }

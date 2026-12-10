@@ -8,7 +8,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -16,11 +15,18 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,9 +44,8 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.boundsInWindow
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.shishobooks.shisho.AccountSession
 import com.shishobooks.shisho.R
@@ -70,69 +75,109 @@ import kotlinx.coroutines.withContext
  * while the server can be reached; without it, each tile shows its number.
  * Showing the File page never downloads the File.
  *
+ * The grid is rows of the File page's lazy list ([filePageGrid]), as
+ * iOS's is a lazy grid, so Show all on a long File builds only the rows
+ * near the screen. This holds what they share.
+ */
+@Stable
+class FilePageGridState internal constructor(
+    val fileId: Long,
+    val pageCount: Int,
+    private val expandedState: MutableState<Boolean>,
+    private val pagesState: State<TilePages?>,
+) {
+    var expanded: Boolean
+        get() = expandedState.value
+        set(value) {
+            expandedState.value = value
+        }
+
+    internal val pages: TilePages? get() = pagesState.value
+}
+
+/**
+ * The page grid's state for a File page. shown says whether the File has a
+ * grid, a CBZ's or PDF's with pages; without one it opens nothing.
+ *
  * download is the File's Download as its page has it: null until that's
  * known, so a downloaded File doesn't first fetch from the server.
  */
 @Composable
-fun FilePageGrid(fileId: Long, pageCount: Int, download: Read<DownloadRow>?, modifier: Modifier = Modifier) {
+fun rememberFilePageGrid(fileId: Long, pageCount: Int, download: Read<DownloadRow>?, shown: Boolean): FilePageGridState {
     val model = LocalModel.current
     val session = model.session
-    var expanded by rememberSaveable(fileId) { mutableStateOf(false) }
+    val expanded = rememberSaveable(fileId) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     // Where the tiles come from now: changes as the File downloads or the server comes and goes.
     val row = download?.value
     val source: TileSource = when {
-        download == null || session == null -> TileSource.None
+        !shown || download == null || session == null -> TileSource.None
         // A replaced File's old copy still opens while the new one downloads; the new one, once there, is another copy to open.
         row != null && (row.state == DownloadState.Done || row.replacing) -> TileSource.Downloaded("${row.state}-${row.replacing}-${row.sizeBytes}")
         model.connection == Connection.Online -> TileSource.Server
         else -> TileSource.None
     }
-    var pages by remember(fileId) { mutableStateOf<TilePages?>(null) }
+    val pages = remember(fileId) { mutableStateOf<TilePages?>(null) }
     LaunchedEffect(source, session) {
         // Server thumbnails already shown stay when the connection goes, rather than turning back into numbers.
-        if (source == TileSource.None && pages?.fromServer == true) return@LaunchedEffect
+        if (shown && source == TileSource.None && pages.value?.fromServer == true) return@LaunchedEffect
         val opened = when (source) {
             TileSource.None -> null
             TileSource.Server -> session?.let { TilePages.Server(it.client, fileId) }
             is TileSource.Downloaded -> session?.let { openDevicePages(it, fileId, scope, model.appScope) }
         }
-        pages?.close()
-        pages = opened
+        pages.value?.close()
+        pages.value = opened
     }
-    DisposableEffect(fileId) { onDispose { pages?.close() } }
+    DisposableEffect(fileId) { onDispose { pages.value?.close() } }
+    return remember(fileId, pageCount) { FilePageGridState(fileId, pageCount, expanded, pages) }
+}
 
-    val available = model.canOpen(fileId)
-    BoxWithConstraints(modifier.fillMaxWidth()) {
-        val columns = maxOf(1, ((maxWidth + GAP) / (TILE_MINIMUM + GAP)).toInt())
-        val overflows = pageCount > columns * COLLAPSED_ROWS
-        val shown = if (expanded) pageCount else minOf(pageCount, columns * COLLAPSED_ROWS)
-        Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(4.dp)) {
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .testTag("file.pages")
-                    .needsConnection(available)
-                    .then(if (overflows && !expanded) Modifier.fadedOut() else Modifier),
-                Arrangement.spacedBy(GAP),
-            ) {
-                for (row in (0 until shown).chunked(columns)) {
-                    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(GAP)) {
-                        for (page in row) PageTile(page, pages, available, Modifier.weight(1f)) { model.read(fileId, page) }
-                        repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
-                    }
-                }
+/** The page grid's rows, and its Show all, as items of the File page's list, each width wide. */
+fun LazyListScope.filePageGrid(grid: FilePageGridState, width: Dp) {
+    val columns = maxOf(1, ((width + GAP) / (TILE_MINIMUM + GAP)).toInt())
+    val overflows = grid.pageCount > columns * COLLAPSED_ROWS
+    val expanded = grid.expanded
+    val shown = if (expanded) grid.pageCount else minOf(grid.pageCount, columns * COLLAPSED_ROWS)
+    val rows = (shown + columns - 1) / columns
+    if (overflows && !expanded) {
+        // The two rows fade out together above Show all.
+        item("file.pages") {
+            Column(Modifier.width(width).testTag("file.pages").fadedOut(), Arrangement.spacedBy(GAP)) {
+                for (index in 0 until rows) PageRow(grid, index, columns, shown, Modifier.fillMaxWidth())
             }
-            if (overflows || expanded) {
-                val label = if (expanded) text(R.string.file_pages_show_fewer) else text(R.string.file_pages_show_all, resources().pages(pageCount.toLong()))
-                Control("file.pages.toggle", label, { expanded = !expanded }, Modifier.heightIn(min = 44.dp), scale = 0.97f, shape = Theme.shape) {
+        }
+    } else {
+        items(rows, key = { "file.pages.$it" }) { index ->
+            PageRow(grid, index, columns, shown, Modifier.width(width).testTag("file.pages").padding(top = if (index > 0) GAP else 0.dp))
+        }
+    }
+    if (overflows || expanded) {
+        item("file.pages.toggle") {
+            Box(Modifier.width(width).padding(top = 4.dp)) {
+                val label = if (grid.expanded) text(R.string.file_pages_show_fewer) else text(R.string.file_pages_show_all, resources().pages(grid.pageCount.toLong()))
+                Control("file.pages.toggle", label, { grid.expanded = !grid.expanded }, Modifier.heightIn(min = 44.dp), scale = 0.97f, shape = Theme.shape) {
                     Row(Modifier.heightIn(min = 44.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
                         Text(label, color = Theme.primary, style = Type.subheadline.medium)
-                        FixedIcon(if (expanded) Lucide.ChevronUp else Lucide.ChevronDown, 16.dp, tint = Theme.primary)
+                        FixedIcon(if (grid.expanded) Lucide.ChevronUp else Lucide.ChevronDown, 16.dp, tint = Theme.primary)
                     }
                 }
             }
         }
+    }
+}
+
+/** One row of the grid's tiles: the row-th of the shown pages, a few columns across. */
+@Composable
+private fun PageRow(grid: FilePageGridState, row: Int, columns: Int, shown: Int, modifier: Modifier) {
+    val model = LocalModel.current
+    // Opening a page downloads the File, which needs the server.
+    val available = model.canOpen(grid.fileId)
+    val first = row * columns
+    val end = minOf(shown, first + columns)
+    Row(modifier.needsConnection(available), Arrangement.spacedBy(GAP)) {
+        for (page in first until end) PageTile(page, grid.pages, available, Modifier.weight(1f)) { model.read(grid.fileId, page) }
+        repeat(columns - (end - first)) { Spacer(Modifier.weight(1f)) }
     }
 }
 
@@ -181,7 +226,7 @@ private suspend fun openDevicePages(session: AccountSession, fileId: Long, scope
  * megabytes, so a tile scrolled back to doesn't decode or fetch again, and
  * Show all on a long File doesn't hold every page.
  */
-private sealed class TilePages {
+internal sealed class TilePages {
     abstract val fromServer: Boolean
 
     abstract suspend fun image(page: Int): Bitmap?
@@ -237,19 +282,17 @@ private sealed class TilePages {
 @Composable
 private fun PageTile(page: Int, pages: TilePages?, enabled: Boolean, modifier: Modifier, open: () -> Unit) {
     var image by remember(pages) { mutableStateOf<Bitmap?>(null) }
-    // Only a tile on screen fetches or decodes its picture, and one scrolled away stops.
-    var onScreen by remember { mutableStateOf(false) }
-    LaunchedEffect(pages, onScreen) {
-        // A tile scrolled away lets go of its picture, which the bounded cache
-        // keeps or not, so Show all on a long File doesn't hold every page.
-        if (!onScreen) image = null
-        if (pages == null || !onScreen || image != null) return@LaunchedEffect
-        image = pages.image(page)
+    // A tile is only built near the screen, its row being a lazy list's
+    // item, so it fetches or decodes its picture then, and one scrolled away
+    // lets go of it, which the bounded cache keeps or not: Show all on a long
+    // File doesn't hold every page.
+    LaunchedEffect(pages) {
+        if (pages != null) image = pages.image(page)
     }
     val label = text(R.string.page_number, page + 1)
     Control(
         "file.page.$page", label, open,
-        modifier.onGloballyPositioned { onScreen = it.boundsInWindow().height > 0f },
+        modifier,
         enabled = enabled, scale = 0.97f, shape = RoundedCornerShape(4.dp),
     ) {
         Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(4.dp), Alignment.CenterHorizontally) {
