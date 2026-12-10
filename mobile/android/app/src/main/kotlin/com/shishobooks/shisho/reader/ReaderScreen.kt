@@ -191,6 +191,10 @@ fun ReaderScreen(model: ReaderModel, close: () -> Unit) {
     Box(Modifier.fillMaxSize().background(Color(theme.backgroundArgb())).semantics { paneTitle = model.file.book.title }) {
         model.source?.let { source ->
             val activity = LocalContext.current
+            // The page's text may have changed while TalkBack couldn't read
+            // it, under the opening overlay or a sheet.
+            val readable = reading && !covered
+            LaunchedEffect(source, readable) { if (readable) source.refreshAccessibility() }
             // Try Again makes a new source, with new pages.
             key(source) {
                 AndroidView(
