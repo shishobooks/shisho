@@ -166,8 +166,11 @@ func (r *conversionRecords) producedBy(path, key string) bool {
 // remembered reports whether record says the converter needn't be called
 // again for a source with stat: the source is unchanged, and it was
 // converted, or declined or timed out maxConversionTimeouts times in a row
-// by the same plugin code with the same settings.
-func (c *inputConverter) remembered(record *models.PluginConversion, stat os.FileInfo) bool {
+// by the same plugin code with the same settings. An output dropped as a
+// duplicate is remembered the same way, but only while its type is still
+// made from the source (duplicateClaimed), as a converter that only makes
+// that type is called again once it isn't.
+func (c *inputConverter) remembered(record *models.PluginConversion, stat os.FileInfo, duplicateClaimed bool) bool {
 	if !sameSource(record, stat) {
 		return false
 	}
@@ -176,6 +179,8 @@ func (c *inputConverter) remembered(record *models.PluginConversion, stat os.Fil
 		return true
 	case models.PluginConversionDeclined:
 		return c.sameAttempt(record)
+	case models.PluginConversionDuplicate:
+		return c.sameAttempt(record) && duplicateClaimed
 	case models.PluginConversionTimedOut:
 		return c.sameAttempt(record) && record.Timeouts >= maxConversionTimeouts
 	default:
@@ -213,7 +218,9 @@ func fileExtension(path string) string {
 // Every attempt that returns is recorded, so a later pass skips a source
 // whose size and modification time are unchanged when it was converted, or
 // when it was declined and the plugin's code and settings are unchanged. An
-// output of a type the plugin doesn't declare counts as declined. A timeout
+// output of a type the plugin doesn't declare counts as declined. So does an
+// output of a type another converter already made from the source, while
+// one of the plugin's types still is (see remembered). A timeout
 // is recorded too, and after maxConversionTimeouts in a row it counts as
 // declined. Other errors and failed moves are not recorded, so they are
 // retried. Skipped sources log nothing.
@@ -330,6 +337,13 @@ func (p *conversionPass) claim(source, outputPath string) {
 	p.claimed[source+"\x00"+models.FileTypeForPath(outputPath)] = struct{}{}
 }
 
+// typeClaimed reports whether a file of fileType has been made from source
+// already.
+func (p *conversionPass) typeClaimed(source, fileType string) bool {
+	_, ok := p.claimed[source+"\x00"+fileType]
+	return ok
+}
+
 // allClaimed reports whether every File Type c may produce from source has
 // been made from it already.
 func (p *conversionPass) allClaimed(c *inputConverter, source string) bool {
@@ -348,7 +362,7 @@ func (p *conversionPass) convert(ctx context.Context, path string) []string {
 	var stat os.FileInfo
 	var produced []string
 	for _, c := range p.converters {
-		if !c.handles(ext) || p.allClaimed(c, path) || p.records.producedBy(path, c.key) {
+		if !c.handles(ext) || p.records.producedBy(path, c.key) {
 			continue
 		}
 		if stat == nil {
@@ -359,11 +373,18 @@ func (p *conversionPass) convert(ctx context.Context, path string) []string {
 				return produced
 			}
 		}
+		// A remembered output is claimed before the converter is skipped
+		// for its types being made, since what it made may be a type it
+		// doesn't name, such as a KePub from a converter that declares epub.
 		record := p.records.get(c.key, path)
-		if c.remembered(record, stat) {
+		duplicateClaimed := record != nil && record.DuplicateType != nil && p.typeClaimed(path, *record.DuplicateType)
+		if c.remembered(record, stat, duplicateClaimed) {
 			if record.Outcome == models.PluginConversionConverted && record.OutputPath != nil {
 				p.claim(path, *record.OutputPath)
 			}
+			continue
+		}
+		if p.allClaimed(c, path) {
 			continue
 		}
 		if out, ok := p.run(ctx, c, path, stat); ok {
@@ -475,6 +496,21 @@ func (p *conversionPass) run(ctx context.Context, c *inputConverter, path string
 			"target_types": c.cap.Targets(),
 		})
 		record.Reason = new("The plugin made " + filepath.Base(output) + ", which isn't a type it declares.")
+		p.saveDeclined(ctx, record)
+		return "", false
+	}
+
+	// A converter that declares several types is offered the source until
+	// each is made, so this one may return a type an earlier one made.
+	if outputType := models.FileTypeForPath(output); p.typeClaimed(path, outputType) {
+		p.log.info("converter output is a type already made from this file, skipping", logger.Data{
+			"plugin": pluginID,
+			"path":   path,
+			"output": filepath.Base(output),
+		})
+		record.Outcome = models.PluginConversionDuplicate
+		record.DuplicateType = &outputType
+		record.Reason = new("The plugin made " + filepath.Base(output) + ", but another plugin already made that type from this file.")
 		p.saveDeclined(ctx, record)
 		return "", false
 	}
