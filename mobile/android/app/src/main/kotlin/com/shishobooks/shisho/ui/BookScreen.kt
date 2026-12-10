@@ -369,77 +369,93 @@ private fun FileCard(file: BookDetail.File, book: BookSummary, listen: ListenPro
     val clearLabel = text(R.string.clear_saved_position)
     val opensPage = text(R.string.opens_file_page)
     val narrators = file.narrators.map { Route.Resource(ResourceKind.Person, it.personId, it.name) to text(R.string.open_named, it.name) }
-    Card(Modifier.fillMaxWidth()) {
-        // One line: the File, then its actions. How far through it the user
-        // is sits under its facts, as on the web's row.
-        Row(Modifier.padding(12.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-            Box(Modifier.weight(1f)) {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .testTag("file.open.${file.id}")
-                        .semantics(mergeDescendants = true) {
-                            role = Role.Button
-                            // Each narrator's page, since the row's one
-                            // press opens the File's.
-                            customActions = narrators.map { (route, label) ->
-                                CustomAccessibilityAction(label) {
-                                    model.push(route)
-                                    true
-                                }
-                            } + listOfNotNull(
-                                CustomAccessibilityAction(clearLabel) {
-                                    clearing = true
-                                    true
-                                }.takeIf { canClear },
-                            )
-                        }
-                        // Pressed and held, its menu clears its saved place and
-                        // downloads, cancels, or removes it.
-                        .combinedClickable(onClickLabel = opensPage, onLongClick = if (hasMenu) ({ menu = true }) else null) { model.push(Route.File(book.id, file.id)) },
-                    Arrangement.spacedBy(12.dp),
-                ) {
-                    FileCover(file.id, file.fileType, file.coverVersion, book)
-                    Column(Modifier.weight(1f).heightIn(min = COVER_SLOT), Arrangement.spacedBy(5.dp, Alignment.CenterVertically)) {
-                        // Each File by its own label, as the web app's file list
-                        // does; the Book's title would name every File the same.
-                        Text(file.label, style = Type.subheadline.semibold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        if (!supported) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Lucide.CircleAlert, 14.dp, tint = Theme.mutedForeground)
-                                Text(text(R.string.not_supported), color = Theme.mutedForeground, style = Type.footnote)
+    // The File, which opens its page, with its menu.
+    val details: @Composable (Modifier) -> Unit = { modifier ->
+        Box(modifier) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .testTag("file.open.${file.id}")
+                    .semantics(mergeDescendants = true) {
+                        role = Role.Button
+                        // Each narrator's page, since the row's one
+                        // press opens the File's.
+                        customActions = narrators.map { (route, label) ->
+                            CustomAccessibilityAction(label) {
+                                model.push(route)
+                                true
                             }
-                        } else {
-                            Facts(file, fileFacts(file))
-                            Narrators(file, Modifier.testTag("book.detail.narrator"), Type.footnote)
-                            FileProgressLine(file, listen, read, Modifier.padding(top = 3.dp))
-                            DownloadStatusLine(file.id, download)
-                        }
-                    }
-                }
-                ChoiceMenu(menu, { menu = false }) {
-                    if (canClear) {
-                        MenuItem(
-                            clearLabel, "file.clearPosition.${file.id}",
-                            {
-                                menu = false
+                        } + listOfNotNull(
+                            CustomAccessibilityAction(clearLabel) {
                                 clearing = true
-                            },
-                            Lucide.RotateCcw,
+                                true
+                            }.takeIf { canClear },
                         )
                     }
-                    FileDownloadMenuItems(file.id, supported, download) { menu = false }
+                    // Pressed and held, its menu clears its saved place and
+                    // downloads, cancels, or removes it.
+                    .combinedClickable(onClickLabel = opensPage, onLongClick = if (hasMenu) ({ menu = true }) else null) { model.push(Route.File(book.id, file.id)) },
+                Arrangement.spacedBy(12.dp),
+            ) {
+                FileCover(file.id, file.fileType, file.coverVersion, book)
+                Column(Modifier.weight(1f).heightIn(min = COVER_SLOT), Arrangement.spacedBy(5.dp, Alignment.CenterVertically)) {
+                    // Each File by its own label, as the web app's file list
+                    // does; the Book's title would name every File the same.
+                    Text(file.label, style = Type.subheadline.semibold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    if (!supported) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Lucide.CircleAlert, 14.dp, tint = Theme.mutedForeground)
+                            Text(text(R.string.not_supported), color = Theme.mutedForeground, style = Type.footnote)
+                        }
+                    } else {
+                        Facts(file, fileFacts(file))
+                        Narrators(file, Modifier.testTag("book.detail.narrator"), Type.footnote)
+                        FileProgressLine(file, listen, read, Modifier.padding(top = 3.dp))
+                        DownloadStatusLine(file.id, download)
+                    }
                 }
             }
-            // Every audiobook File plays from here; Listen above plays the
-            // one listened to last.
-            if (FileTypes.isAudiobook(file.fileType)) FileListenButton(file.id, file.label, model.canOpen(file.id), file.narrators.map { it.name })
-            // Every ebook, comic and PDF File opens from here; Read above
-            // opens the one read last.
-            if (file.fileType in ReaderTypes.readable) FileReadButton(file.id, file.label, model.canOpen(file.id))
-            // Every File downloads on its own, so the space goes only to
-            // what the user wants offline.
-            DownloadControl(file.id, file.label, supported, download)
+            ChoiceMenu(menu, { menu = false }) {
+                if (canClear) {
+                    MenuItem(
+                        clearLabel, "file.clearPosition.${file.id}",
+                        {
+                            menu = false
+                            clearing = true
+                        },
+                        Lucide.RotateCcw,
+                    )
+                }
+                FileDownloadMenuItems(file.id, supported, download) { menu = false }
+            }
+        }
+    }
+    val actions: @Composable () -> Unit = {
+        // Every audiobook File plays from here; Listen above plays the
+        // one listened to last.
+        if (FileTypes.isAudiobook(file.fileType)) FileListenButton(file.id, file.label, model.canOpen(file.id), file.narrators.map { it.name })
+        // Every ebook, comic and PDF File opens from here; Read above
+        // opens the one read last.
+        if (file.fileType in ReaderTypes.readable) FileReadButton(file.id, file.label, model.canOpen(file.id))
+        // Every File downloads on its own, so the space goes only to
+        // what the user wants offline.
+        DownloadControl(file.id, file.label, supported, download)
+    }
+    Card(Modifier.fillMaxWidth()) {
+        // One line: the File, then its actions. How far through it the user
+        // is sits under its facts, as on the web's row. At large text sizes
+        // the actions go under it instead, so its words keep the card's
+        // width rather than breaking mid-word beside the buttons.
+        if (Theme.largeText) {
+            Column(Modifier.padding(12.dp), Arrangement.spacedBy(10.dp)) {
+                details(Modifier.fillMaxWidth())
+                Row(Modifier.align(Alignment.End), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) { actions() }
+            }
+        } else {
+            Row(Modifier.padding(12.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+                details(Modifier.weight(1f))
+                actions()
+            }
         }
     }
     if (clearing) ClearPositionDialog(file.id, file.label) { clearing = false }
