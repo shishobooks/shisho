@@ -26,7 +26,11 @@ android {
         applicationId = "com.shishobooks.shisho"
         minSdk = 29
         targetSdk = 36
-        versionCode = 1
+        // Google Play's upload workflow sets the version code to its run
+        // number (.github/workflows/play.yml), so every upload is higher
+        // than the last, as Play requires. Local builds keep 1.
+        versionCode = providers.gradleProperty("shisho.versionCode").map(String::toInt).getOrElse(1)
+        // The version in development, which Google Play's builds carry.
         versionName = "0.1.0"
     }
 
@@ -288,6 +292,10 @@ abstract class CopyReaderAssets : DefaultTask() {
 
 androidComponents {
     onVariants { variant ->
+        // Every file copied below from outside mobile/android, the brand's
+        // and the reader's, also goes in the paths scripts/upload-changes.sh
+        // counts as the app's, or changing it uploads no build to Google
+        // Play.
         val ios = layout.projectDirectory.dir("../../ios/Shisho/Resources")
         val logo = if (variant.buildType == "debug") "LogoDev" else "Logo"
         val files = mapOf(

@@ -170,7 +170,7 @@ func (r repo) lastRelease(ctx context.Context) (string, error) {
 }
 
 // changes are the app's commits since a tag, subjects and bodies. The paths
-// are the ones scripts/testflight-changes.sh builds for.
+// are the ones `scripts/upload-changes.sh ios` builds for.
 func (r repo) changes(ctx context.Context, since string) (string, error) {
 	return r.git(ctx, "log", "--format=%s%n%n%b%n---", since+"..HEAD", "--",
 		"mobile/ios", ":!mobile/ios/ShishoTests", ":!mobile/ios/ShishoAPI/Tests", "app/libraries/foliate", "app/assets/fonts")
@@ -179,7 +179,7 @@ func (r repo) changes(ctx context.Context, since string) (string, error) {
 // appChangedSince says whether the app differs between a commit and HEAD, as
 // TestFlight decides it.
 func (r repo) appChangedSince(ctx context.Context, commit string) (bool, error) {
-	cmd := exec.CommandContext(ctx, r.path("scripts/testflight-changes.sh"), commit) //nolint:gosec // This repository's script.
+	cmd := exec.CommandContext(ctx, r.path("scripts/upload-changes.sh"), "ios", commit) //nolint:gosec // This repository's script.
 	cmd.Dir = r.root
 	cmd.Stderr = os.Stderr
 	out, err := cmd.Output()

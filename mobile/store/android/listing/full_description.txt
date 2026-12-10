@@ -1,0 +1,41 @@
+REQUIRES A SHISHO SERVER
+This app is for people who run their own Shisho server. It doesn't sell or come with any books: it opens the ebooks, audiobooks, and comics on your server. Shisho is free and open source, and you set it up on your own computer or server. Start at shishobooks.com, then sign in here with your server's address.
+
+Once you're signed in, read and listen anywhere, with or without an Internet connection, on Android phones and tablets, and in the car.
+
+YOUR WHOLE LIBRARY, ONLINE OR OFF
+- A copy of your catalog stays on your device, so you can browse, search, and filter it anywhere.
+- Browse by series, author, narrator, genre, tag, and publisher. Filter by status, rating, file type, language, and more, and sort by several fields at once.
+- Download a book, or a whole series or list at once. Have the top of your To Read list download by itself, over Wi-Fi only if you like, and remove books once you finish them.
+- Changes you make offline, from statuses and ratings to bookmarks and lists, sync once you're back online.
+
+READ
+- EPUB, KePub, MOBI, and AZW3 books.
+- Six bundled fonts, including Literata, Atkinson Hyperlegible, and OpenDyslexic, or the book's own. You can also add your own TTF, OTF, or WOFF2 fonts.
+- Set the size, line spacing, margins, and justification, in light, sepia, dark, or black.
+- Turn pages or scroll, with two pages side by side on wide screens.
+- Search inside a book, open footnotes in place, jump between chapters, and go back after following a link.
+
+COMICS AND PDFS
+- CBZ comics and PDFs, with pinch and double-tap zoom.
+- Turn pages in each book's direction, right to left for manga, or scroll through webtoons in one long column.
+- Two-page spreads when you turn your device sideways.
+
+LISTEN
+- M4B audiobooks, streamed from your server or downloaded.
+- Chapters, bookmarks with notes, and speeds from 0.5x to 4x in steps of 0.1x, remembered for each book.
+- A sleep timer that fades out, can stop at the end of a chapter, and restarts with a shake.
+- Choose how far to skip back and forward, and rewind a few seconds when you resume after a pause.
+- Listen in Android Auto, with controls on the lock screen, in the notification, and on your headphones.
+
+KEEP YOUR PLACE
+- Pick up where you left off on another device.
+- Mark books as started, paused, finished, or did not finish, and rate them in quarter stars.
+- Keep a To Read list and lists of your own, in the order you choose.
+- Reading Stats show books finished, time spent reading and listening, words read, and your average rating, with a calendar of the days you read or listened.
+
+PRIVATE
+- No ads, no analytics, and no tracking. The app talks only to your own servers.
+- Use several servers and accounts, and switch between them instantly.
+
+Screenshots show works in the public domain and works under Creative Commons licenses, credited at github.com/shishobooks/demo-corpus. Among them is Pepper&Carrot by David Revoy (peppercarrot.com), licensed CC BY 4.0.

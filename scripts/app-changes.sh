@@ -30,7 +30,7 @@ while IFS= read -r path || [ -n "$path" ]; do
         app/* | public/* | assets/* | website/* | docs/* | e2e/* | demo/* | eslint-rules/* | \
             koreader-plugin/* | tools/koreaderharness/* | packages/plugin-sdk/* | \
             tools/checkdocrefs/* | tools/checkversions/* | tools/gotestsplit/* | \
-            tools/koreaderpluginzip/* | tools/appstore/* | mobile/store/* | tools/ruleguard/* | scripts/* | \
+            tools/koreaderpluginzip/* | tools/appstore/* | tools/playstore/* | mobile/store/* | tools/ruleguard/* | scripts/* | \
             .github/actions/setup-js/* | .github/actions/setup-playwright/* | \
             .golangci.yml | .air.toml | .wktr.yaml | .npmrc | .idea/* | eslint.config.js | shisho.dev.yaml | \
             .claude/* | .agents/* | .codex/* | .cursor/* | *.md | LICENSE | \
@@ -38,7 +38,7 @@ while IFS= read -r path || [ -n "$path" ]; do
             vite.config.ts | vitest.config.ts | vitest.setup.ts | playwright.config.ts | \
             website.playwright.config.ts | tsconfig*.json | .prettierrc | .prettierignore | \
             Dockerfile | .dockerignore | docker-compose.yml | .goreleaser.yaml | shisho.example.yaml | \
-            .github/workflows/docs.yml | .github/workflows/demo.yml | .github/workflows/testflight.yml) ;;
+            .github/workflows/docs.yml | .github/workflows/demo.yml | .github/workflows/testflight.yml | .github/workflows/play.yml) ;;
         "") ;;
         *) changed=true ;;
     esac

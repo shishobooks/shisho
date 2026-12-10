@@ -159,8 +159,8 @@ description = "Run JS unit tests"
 run = "pnpm test:unit"
 
 [tasks."test:scripts"]
-description = "Run the script tests (changelog generation, em-dash check, Swift concurrency check, the app checks' and TestFlight's path filters, doc reference check, tool version check)"
-run = ["./scripts/changelog_test.sh", "./scripts/check-emdash_test.sh", "./scripts/app-changes_test.sh", "./scripts/testflight-changes_test.sh", "./scripts/check-swift-concurrency_test.sh", "go test ./tools/checkdocrefs ./tools/checkversions"]
+description = "Run the script tests (changelog generation, em-dash check, Swift concurrency check, the app checks' and store uploads' path filters, doc reference check, tool version check)"
+run = ["./scripts/changelog_test.sh", "./scripts/check-emdash_test.sh", "./scripts/app-changes_test.sh", "./scripts/upload-changes_test.sh", "./scripts/check-swift-concurrency_test.sh", "go test ./tools/checkdocrefs ./tools/checkversions"]
 
 [tasks."test:e2e"]
 description = "Run E2E tests"
@@ -501,6 +501,40 @@ tools = { java = "temurin-21.0.13+9.0.LTS" }
 env = { ANDROID_HOME = "{{ vars.android_sdk }}" }
 dir = "mobile/android"
 run = "./gradlew :app:assembleDebug --console=plain --quiet"
+
+# Google Play's builds (.github/workflows/play.yml). The key is the upload
+# key: Play App Signing re-signs what reaches phones from Play with the app
+# signing key, which Google keeps. The APK keeps the upload key's signature,
+# so it's for trying the release build, not for handing out.
+[tasks."android:bundle"]
+description = "Build the release Android app, signed with the upload key the SHISHO_ANDROID_KEYSTORE variables name, as a Play bundle and an APK under mobile/android/app/build/outputs"
+usage = '''
+flag "--version-code <number>" help="The version code. Omit it to keep the project's."
+'''
+depends = ["tygo", "android:ffmpeg"]
+tools = { java = "temurin-21.0.13+9.0.LTS" }
+env = { ANDROID_HOME = "{{ vars.android_sdk }}" }
+dir = "mobile/android"
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+: "${SHISHO_ANDROID_KEYSTORE:?Set it to the absolute path of the keystore holding the upload key}"
+: "${SHISHO_ANDROID_KEYSTORE_PASSWORD:?Set it to the keystore password}"
+: "${SHISHO_ANDROID_KEY_ALIAS:?Set it to the alias of the upload key}"
+: "${SHISHO_ANDROID_KEY_PASSWORD:?Set it to the password of the upload key}"
+case "$SHISHO_ANDROID_KEYSTORE" in
+  /*) ;;
+  *) echo "SHISHO_ANDROID_KEYSTORE must be an absolute path" >&2; exit 1 ;;
+esac
+./gradlew :app:bundleRelease :app:assembleRelease ${usage_version_code:+-Pshisho.versionCode="$usage_version_code"} \
+  --console=plain --quiet
+'''
+
+# The service account needs only the app's testing-release permissions in
+# Play Console (docs/agents/releases.md).
+[tasks."android:upload"]
+description = "Upload the bundle from android:bundle to Google Play's internal test, with the service account key GOOGLE_PLAY_KEY_PATH names"
+run = "go run ./tools/playstore upload"
 
 [tasks."android:run"]
 description = "Build the Android app and run it on this worktree's own emulator, which it starts with no window and leaves running, or on the device or emulator named"
