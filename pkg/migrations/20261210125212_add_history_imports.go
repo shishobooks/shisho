@@ -48,6 +48,10 @@ func init() {
 				target TEXT,
 				target_book_id INTEGER REFERENCES books (id) ON DELETE SET NULL,
 				target_read_through_id INTEGER REFERENCES read_throughs (id) ON DELETE SET NULL,
+				-- joins_unlinked keeps that the row was pointed at an Unlinked
+				-- Read-through, which a delete clearing target_read_through_id
+				-- would otherwise lose.
+				joins_unlinked BOOLEAN NOT NULL DEFAULT FALSE,
 				confirmed BOOLEAN NOT NULL DEFAULT FALSE,
 				keep_days TEXT NOT NULL DEFAULT 'book',
 				duplicate TEXT NOT NULL DEFAULT 'separate',

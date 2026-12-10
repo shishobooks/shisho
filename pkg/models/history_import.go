@@ -94,11 +94,15 @@ type HistoryImportRow struct {
 	TargetBookID *int `json:"-"`
 	// TargetReadThroughID is an Unlinked Read-through whose identity an
 	// unlinked row joins, nil for the row's own identity.
-	TargetReadThroughID *int    `json:"-"`
-	Confirmed           bool    `bun:",notnull" json:"-"`
-	KeepDays            string  `bun:",nullzero" json:"-"`
-	Duplicate           string  `bun:",nullzero" json:"-"`
-	Reference           *string `json:"-"`
+	TargetReadThroughID *int `json:"-"`
+	// JoinsUnlinked is whether the row was pointed at an Unlinked
+	// Read-through, which stays true when deleting that Read-through clears
+	// TargetReadThroughID, so the row waits for a new choice.
+	JoinsUnlinked bool    `bun:",notnull" json:"-"`
+	Confirmed     bool    `bun:",notnull" json:"-"`
+	KeepDays      string  `bun:",nullzero" json:"-"`
+	Duplicate     string  `bun:",nullzero" json:"-"`
+	Reference     *string `json:"-"`
 }
 
 // HistoryImportRowData is one book of an export as Shisho reads it,

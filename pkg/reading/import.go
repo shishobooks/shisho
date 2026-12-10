@@ -24,6 +24,10 @@ import (
 // underway on a Reference Book with no Reference choice made.
 var ErrImportNeedsReferenceChoice = errors.New("a row needs a reference choice")
 
+// ErrImportTargetGone refuses applying an item whose chosen Unlinked
+// Read-through has been linked or deleted since it was planned.
+var ErrImportTargetGone = errors.New("an item's unlinked read-through is gone")
+
 // ImportItem is one row of a History Import as the reading service plans
 // and applies it.
 type ImportItem struct {
@@ -155,6 +159,11 @@ func (svc *Service) ApplyImport(ctx context.Context, userID int, items []ImportI
 		run, err := newImportRun(ctx, tx, userID, items, today, svc.now())
 		if err != nil {
 			return err
+		}
+		for _, item := range items {
+			if item.ReadThroughID != nil && !slices.ContainsFunc(run.unlinked, func(rt *models.ReadThrough) bool { return rt.ID == *item.ReadThroughID }) {
+				return ErrImportTargetGone
+			}
 		}
 		for i := range items {
 			if err := run.apply(ctx, tx, i, &counts); err != nil {

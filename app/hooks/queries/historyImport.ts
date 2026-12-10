@@ -1,4 +1,5 @@
 import {
+  QueryClient,
   useMutation,
   useQuery,
   useQueryClient,
@@ -87,6 +88,18 @@ export const useHistoryImportUnlinked = (search: string, enabled: boolean) =>
 // a later one, and none can bring back a draft discarded after it.
 const DRAFT_SCOPE = { id: "history-import-draft" };
 
+// A draft refetch already in flight, as from a window refocus, would
+// otherwise land after a mutation and put back the draft it replaced.
+const setDraft = async (
+  queryClient: QueryClient,
+  draft: HistoryImportResponse | null,
+) => {
+  await queryClient.cancelQueries({
+    queryKey: [QueryKey.HistoryImportDraft],
+  });
+  queryClient.setQueryData([QueryKey.HistoryImportDraft], draft);
+};
+
 const useDraftMutation = <TVariables>(
   request: (
     variables: TVariables,
@@ -97,8 +110,7 @@ const useDraftMutation = <TVariables>(
   return useMutation<HistoryImportResponse, ShishoAPIError, TVariables>({
     scope: DRAFT_SCOPE,
     mutationFn: (variables) => request(variables, todayFor(queryClient)),
-    onSuccess: (data) =>
-      queryClient.setQueryData([QueryKey.HistoryImportDraft], data),
+    onSuccess: (data) => setDraft(queryClient, data),
   });
 };
 
@@ -164,8 +176,8 @@ export const useApplyHistoryImport = () => {
         { id, today: todayFor(queryClient) },
         null,
       ),
-    onSuccess: () => {
-      queryClient.setQueryData([QueryKey.HistoryImportDraft], null);
+    onSuccess: async () => {
+      await setDraft(queryClient, null);
       queryClient.invalidateQueries({ queryKey: [QueryKey.HistoryImports] });
       queryClient.invalidateQueries({
         queryKey: [QueryKey.HistoryImportUnlinked],
@@ -190,7 +202,6 @@ export const useDiscardHistoryImport = () => {
     scope: DRAFT_SCOPE,
     mutationFn: () =>
       API.request("DELETE", "/reading/imports/draft", null, null),
-    onSuccess: () =>
-      queryClient.setQueryData([QueryKey.HistoryImportDraft], null),
+    onSuccess: () => setDraft(queryClient, null),
   });
 };

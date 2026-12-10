@@ -11,6 +11,7 @@ import (
 	"github.com/shishobooks/shisho/pkg/testutils/testdb"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/uptrace/bun"
 )
 
 // fixtureBooks are the library the fixture exports are read against.
@@ -700,16 +701,20 @@ func TestImport_ReadsAnExportThatStartsWithAByteOrderMarkAndQuotedHeaders(t *tes
 	assert.Len(t, draft.Rows, 1)
 }
 
-// A read count no one reads to adds at most a hundred passes, so a small
-// upload can't hold millions.
-func TestImport_CapsTheReadCount(t *testing.T) {
+// A read count no one reads to is refused, naming the book, rather than
+// bringing in fewer than the export says or holding millions of passes.
+func TestImport_RefusesAReadCountNoOneReadsTo(t *testing.T) {
 	t.Parallel()
 	db := testdb.New(t)
 	api := newImportAPI(t, db, newUser(t, db, "reader"))
 
 	content := goodreads(t, map[string]string{"Book Id": "1", "Title": "Northbound", "Author": "Asha Kell", "Exclusive Shelf": "read", "Read Count": "2000000000"})
-	draft := api.mustUpload(content)
-	assert.Len(t, draft.Rows[0].Data.Passes, 100)
+	rec := api.upload(content)
+	assert.Equal(t, http.StatusUnprocessableEntity, rec.Code)
+	assert.Contains(t, rec.Body.String(), `\"Northbound\" has a Read Count of 2000000000`)
+
+	content = goodreads(t, map[string]string{"Book Id": "1", "Title": "Northbound", "Author": "Asha Kell", "Exclusive Shelf": "read", "Read Count": "100"})
+	assert.Len(t, api.mustUpload(content).Rows[0].Data.Passes, 100, "a hundred is still brought in whole")
 }
 
 // A database failure while checking a row's chosen Book or Unlinked
@@ -730,4 +735,90 @@ func TestImport_DatabaseFailureCheckingATargetIs500(t *testing.T) {
 	assert.Equal(t, http.StatusInternalServerError, rec.Code, rec.Body.String())
 	rec = api.updateRow(row.ID, UpdateHistoryImportRowPayload{Target: strp(models.HistoryImportTargetUnlinked), ReadThroughID: &id})
 	assert.Equal(t, http.StatusInternalServerError, rec.Code, rec.Body.String())
+}
+
+// A row pointed at an Unlinked Read-through that's then deleted waits for
+// a new choice, though the delete clears which one it was.
+func TestImport_ARowPointedAtAnUnlinkedReadThroughDeletedSinceIsUndecided(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	api := newImportAPI(t, db, newUser(t, db, "reader"))
+	lib := newLibrary(t, db)
+	gone := lib.add("Philosopher's Stone", []string{"J. K. Rowling"}, models.FileTypeEPUB)
+	api.transition(gone.ID, "finish")
+	rtID := api.book(gone.ID).ReadThroughs[0].ID
+	_, err := db.ExecContext(context.Background(), `DELETE FROM books WHERE id = ?`, gone.ID)
+	require.NoError(t, err)
+
+	content := storyGraph(t, map[string]string{"Title": "Sorcerer's Stone", "Authors": "J.K. Rowling", "Read Status": "read", "Dates Read": "2020/01/01-2020/01/09"})
+	row := api.mustUpload(content).Rows[0]
+	require.True(t, api.mustUpdateRow(row.ID, UpdateHistoryImportRowPayload{Target: strp(models.HistoryImportTargetUnlinked), ReadThroughID: &rtID}).Rows[0].Confirmed)
+	require.Equal(t, http.StatusOK, api.do(http.MethodDelete, fmt.Sprintf("/read-throughs/%d", rtID), nil).Code)
+
+	draft := api.draft()
+	assert.Equal(t, 1, draft.Undecided)
+	assert.Equal(t, http.StatusUnprocessableEntity, api.apply().Code)
+	assert.Empty(t, api.unlinked(), "nothing comes in under the export's own title")
+}
+
+// Apply reads the draft before its transaction; a row changed in between,
+// as from another tab, makes it refuse and apply nothing.
+func TestImport_ApplyRefusesRowsChangedWhileApplying(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	user := newUser(t, db, "reader")
+	svc := NewService(db)
+	content := goodreads(t,
+		map[string]string{"Book Id": "1", "Title": "Nowhere", "Author": "Ann Vale", "Exclusive Shelf": "read"},
+		map[string]string{"Book Id": "2", "Title": "Elsewhere", "Author": "Ann Vale", "Exclusive Shelf": "read"},
+	)
+	api := newImportAPI(t, db, user)
+	draft := api.mustUpload(content)
+	api.confirmAll()
+	ctx := context.Background()
+	v, err := svc.view(ctx, user, today)
+	require.NoError(t, err)
+
+	_, err = db.NewUpdate().Model((*models.HistoryImportRow)(nil)).
+		Set("target = ?", models.HistoryImportTargetSkip).Set("confirmed = FALSE").
+		Where("id = ?", draft.Rows[0].ID).Exec(ctx)
+	require.NoError(t, err)
+	err = svc.requireUnchanged(ctx, mustTx(t, db), v.imp.ID, v.rows)
+	assert.ErrorIs(t, err, ErrRowsChanged)
+}
+
+func mustTx(t *testing.T, db *bun.DB) bun.Tx {
+	t.Helper()
+	tx, err := db.BeginTx(context.Background(), nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = tx.Rollback() })
+	return tx
+}
+
+// A bulk day choice that read a row before it was confirmed doesn't undo
+// the confirmation when it writes.
+func TestImport_BulkDayChoicesKeepAConfirmationMadeMeanwhile(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	user := newUser(t, db, "reader")
+	api := newImportAPI(t, db, user)
+	lib := newLibrary(t, db)
+	glass := lib.add("The Glass Orchard", []string{"Mara Quill"}, models.FileTypeEPUB)
+	api.transition(glass.ID, "finish")
+	api.patchReadThrough(api.book(glass.ID).ReadThroughs[0].ID, strp("2021-03-01"), strp("2021-03-12"))
+	content := goodreads(t, map[string]string{"Book Id": "1", "Title": "The Glass Orchard", "Author": "Mara Quill", "Exclusive Shelf": "read", "Date Read": "2021/03/10"})
+	row := api.mustUpload(content).Rows[0]
+	require.False(t, row.Confirmed)
+
+	// The bulk write runs against rows read before the confirmation.
+	svc := NewService(db)
+	ctx := context.Background()
+	v, err := svc.view(ctx, user, today)
+	require.NoError(t, err)
+	api.mustUpdateRow(row.ID, UpdateHistoryImportRowPayload{Confirmed: ptr(true)})
+	require.NoError(t, svc.writeRows(ctx, v, UpdateHistoryImportRowsPayload{KeepDays: strp(reading.KeepDaysReadThrough), Today: today}))
+
+	got := api.draft().Rows[0]
+	assert.True(t, got.Confirmed)
+	assert.Equal(t, reading.KeepDaysReadThrough, got.KeepDays)
 }

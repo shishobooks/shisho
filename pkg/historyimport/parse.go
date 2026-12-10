@@ -3,6 +3,7 @@ package historyimport
 import (
 	"bufio"
 	"encoding/csv"
+	"fmt"
 	"io"
 	"math"
 	"regexp"
@@ -19,6 +20,22 @@ import (
 // ErrNotAnExport refuses a file that isn't a Goodreads or StoryGraph
 // export, by its header row.
 var ErrNotAnExport = errors.New("not a goodreads or storygraph export")
+
+// ErrTooManyPasses refuses an export whose rows stand for more
+// Read-throughs than any reader's history holds, so an upload of a few
+// bytes can't make the server hold millions.
+var ErrTooManyPasses = errors.New("the export stands for too many read-throughs")
+
+// ReadCountError refuses an export with a book whose read count is more
+// times than anyone reads one book, rather than bringing in fewer.
+type ReadCountError struct {
+	Title string
+	Count int
+}
+
+func (e *ReadCountError) Error() string {
+	return fmt.Sprintf("%q has a read count of %d", e.Title, e.Count)
+}
 
 // export is a parsed export: the service it came from and its rows, one
 // per book, in the file's order.
@@ -106,6 +123,7 @@ func parseExport(r io.Reader) (*export, error) {
 	}
 	out := &export{service: p.service}
 	var recs []record
+	total := 0
 	for {
 		values, err := reader.Read()
 		if errors.Is(err, io.EOF) {
@@ -115,9 +133,16 @@ func parseExport(r io.Reader) (*export, error) {
 			return nil, csvError(err)
 		}
 		rec := record{columns: columns, values: values}
+		if count := atoi(rec.get("Read Count")); count > maxReadCount {
+			return nil, &ReadCountError{Title: rec.get("Title"), Count: count}
+		}
 		row := p.row(rec)
 		if row.Title == "" {
 			continue
+		}
+		total += len(row.Passes)
+		if total > maxPasses {
+			return nil, ErrTooManyPasses
 		}
 		out.rows = append(out.rows, row)
 		recs = append(recs, rec)
@@ -386,9 +411,12 @@ func day(s string) *string {
 	return nil
 }
 
-// maxReadCount caps the passes one row's read count adds, so a count no
-// one reads to can't make an upload of a few bytes hold millions of passes.
-const maxReadCount = 100
+// maxReadCount is the most times an export may say a book was read, and
+// maxPasses the most Read-throughs a whole export may stand for.
+const (
+	maxReadCount = 100
+	maxPasses    = 100_000
+)
 
 func undated(outcome string, n int) []models.HistoryImportPass {
 	n = min(max(n, 0), maxReadCount)

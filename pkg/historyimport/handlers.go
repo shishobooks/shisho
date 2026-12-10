@@ -2,6 +2,7 @@ package historyimport
 
 import (
 	"context"
+	"fmt"
 	"io/fs"
 	"net/http"
 
@@ -24,7 +25,12 @@ type handler struct {
 
 // refused maps the service's refusals to what the handlers answer.
 func refused(err error) error {
+	var readCount *ReadCountError
 	switch {
+	case errors.As(err, &readCount):
+		return errcodes.ValidationError(fmt.Sprintf("%q has a Read Count of %d, more than the %d times Shisho imports for one book. Correct it where you exported from, then export again.", readCount.Title, readCount.Count, maxReadCount))
+	case errors.Is(err, ErrTooManyPasses):
+		return errcodes.ValidationError(fmt.Sprintf("This export stands for more than %d Read-throughs, more than Shisho imports at once.", maxPasses))
 	case errors.Is(err, ErrNotAnExport):
 		return errcodes.ValidationError("This file isn't a Goodreads or StoryGraph export. Upload the CSV from Goodreads' \"Import and export\" page, or from StoryGraph's \"Export StoryGraph Library\".")
 	case errors.Is(err, ErrDraftExists):
@@ -45,6 +51,8 @@ func refused(err error) error {
 		return errcodes.LibraryAccessDenied()
 	case errors.Is(err, ErrNotUnlinked):
 		return errcodes.NotFound("Read-through")
+	case errors.Is(err, ErrRowsChanged):
+		return errcodes.Conflict("The import changed while it was being applied, so nothing was applied. Check it and apply again.")
 	case errors.Is(err, ErrDraftChanged):
 		return errcodes.Conflict("This import was discarded and another uploaded since this page loaded. Check the new one before applying it.")
 	}
