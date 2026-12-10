@@ -144,8 +144,6 @@ func TestUploadPutsTheBundleOnEachTrack(t *testing.T) {
 	assert.Equal(t, "uploadType=media", bundle.query)
 	assert.Equal(t, "application/octet-stream", bundle.contentType)
 	assert.Equal(t, "the bundle", string(bundle.body))
-	// A known length, so the transport can send the body again after a
-	// dropped connection.
 	assert.Equal(t, int64(len("the bundle")), bundle.length)
 
 	// Never cancels a review in progress, such as a release promoted to the
@@ -287,4 +285,25 @@ func TestTracksAreNamed(t *testing.T) {
 	tracks, err := parseTracks("internal, alpha")
 	require.NoError(t, err)
 	assert.Equal(t, []string{"internal", "alpha"}, tracks)
+}
+
+func TestTheBundleIsSentAgainWhenPlayRedirects(t *testing.T) {
+	t.Parallel()
+	c, _, requests := fakePlay(t, func(w http.ResponseWriter, r request) {
+		if strings.HasSuffix(r.path, "/bundles") && !strings.Contains(r.query, "again") {
+			w.Header().Set("Location", r.path+"?uploadType=media&again=1")
+			w.WriteHeader(http.StatusTemporaryRedirect)
+			return
+		}
+		play(w, r)
+	})
+	_, err := upload(context.Background(), c, writeBundle(t), []string{"internal"})
+	require.NoError(t, err)
+	var sent []string
+	for _, r := range requests() {
+		if strings.HasSuffix(r.path, "/bundles") {
+			sent = append(sent, string(r.body))
+		}
+	}
+	assert.Equal(t, []string{"the bundle", "the bundle"}, sent)
 }
