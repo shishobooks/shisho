@@ -5,7 +5,6 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.test.runTest
 import java.io.File
-import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -14,7 +13,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class CoverFilesTest {
-    private val folder: File = Files.createTempDirectory("covers").toFile()
+    private val folder: File = TempFiles.folder("covers")
     private val fetched = mutableListOf<String>()
     private var offline = false
     private val covers = CoverFiles(folder, renderKey = "1") { owner, version, size ->

@@ -1,6 +1,5 @@
 package com.shishobooks.shisho.core
 
-import java.nio.file.Files
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -425,15 +424,18 @@ class FileTransferTest {
 
     private val client get() = ApiClient(server.url("/").toString().trimEnd('/'), "c", testInstallation)
 
+    /** Where a transfer writes, in a folder of its own, as it keeps a file beside it. */
+    private fun into() = TempFiles.folder("dl").resolve("5.partial")
+
     /** What a transfer stopped partway leaves: the start of the File, and the name of the copy it came from. */
-    private fun partial(size: Int) = Files.createTempFile("partial", ".bin").toFile().apply {
+    private fun partial(size: Int) = into().apply {
         writeBytes(bytes.copyOfRange(0, size))
         ApiClient.validatorFile(this).writeText("\"v1\"")
     }
 
     @Test
     fun downloadsAWholeFile() = runTest {
-        val into = Files.createTempDirectory("dl").resolve("5.partial").toFile()
+        val into = into()
         val heard = mutableListOf<Double?>()
         val fetched = client.download(5, into) { heard += it }
         assertEquals(1000L, fetched.bytes)
@@ -510,7 +512,7 @@ class FileTransferTest {
 
     @Test
     fun aFileGoneFromTheServerIsAnError() = runTest {
-        val into = Files.createTempFile("partial", ".bin").toFile()
+        val into = into()
         val error = assertFailsWith<ApiError.Server> { client.download(9, into) }
         assertEquals(404, error.status)
     }

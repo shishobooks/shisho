@@ -10,7 +10,7 @@ final class CatalogBrowseTests: XCTestCase {
     private var store: CatalogStore!
 
     override func setUpWithError() throws {
-        store = try CatalogStore(path: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".sqlite").path)
+        store = try temporaryStore()
         try store.startOverIfNeeded()
     }
 
@@ -218,7 +218,7 @@ final class CatalogBrowseTests: XCTestCase {
     /// 0.10.0 or a TestFlight build that ran "v2", gets them in its index
     /// when it updates, without downloading again.
     func testAnUpdateIndexesThePublishersAlreadyOnTheDevice() throws {
-        let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".sqlite").path
+        let path = try temporaryDatabasePath()
         let queue = try DatabaseQueue(path: path)
         try CatalogStore.migrator.migrate(queue, upTo: "v2")
         try queue.write { db in
@@ -229,7 +229,7 @@ final class CatalogBrowseTests: XCTestCase {
         }
         try queue.close()
 
-        let updated = try CatalogStore(path: path)
+        let updated = try temporaryStore(path: path)
         let found = try updated.pool.read { try Int.fetchAll($0, sql: "SELECT publisher_id FROM publishers_fts WHERE publishers_fts MATCH ?",
                                                              arguments: ["\"Books\"*"]) }
         XCTAssertEqual(found, [1])
@@ -354,7 +354,7 @@ final class CatalogBrowseTests: XCTestCase {
     /// A device that synced Lists before their Books were kept by Book keeps
     /// each List's order when it updates, without downloading again.
     func testAnUpdateKeepsTheOrderOfTheListsOnTheDevice() throws {
-        let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".sqlite").path
+        let path = try temporaryDatabasePath()
         let queue = try DatabaseQueue(path: path)
         try CatalogStore.migrator.migrate(queue, upTo: "v3")
         try queue.write { db in
@@ -371,7 +371,7 @@ final class CatalogBrowseTests: XCTestCase {
         }
         try queue.close()
 
-        store = try CatalogStore(path: path)
+        store = try temporaryStore(path: path)
         try catalog(access: Shishoapp.FeedAccess(libraryIds: [1], listIds: [8]))
         XCTAssertEqual(try store.pool.read { try CatalogStore.listBooks($0, listID: 8) }.map(\.id), [2, 1])
         let rows = "SELECT book_id || ':' || tiebreak FROM list_books ORDER BY book_id"

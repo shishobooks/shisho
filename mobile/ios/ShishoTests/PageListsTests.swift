@@ -40,7 +40,7 @@ final class PageListsTests: XCTestCase {
 
     override func setUpWithError() throws {
         StubPageServer.reset()
-        store = try CatalogStore(path: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".sqlite").path)
+        store = try temporaryStore()
         client = APIClient(baseURL: URL(string: "https://shisho.test")!, credential: "c", protocolClasses: [StubPageServer.self])
         let comic = { (id: Int) in
             """

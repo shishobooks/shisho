@@ -19,7 +19,7 @@ final class DownloadStoreTests: XCTestCase {
     private var store: CatalogStore!
 
     override func setUpWithError() throws {
-        store = try CatalogStore(path: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".sqlite").path)
+        store = try temporaryStore()
         try store.startOverIfNeeded()
         try store.apply(page(#"{"entries":[\#(library),\#(book(1, files: [(10, "m4b", "main"), (11, "epub", "main"), (12, "pdf", "supplement")])),\#(book(2, files: [(20, "epub", "main"), (21, "cbr", "main")])),\#(book(3, files: [(30, "epub", "main")], series: false))],"cursor":3}"#))
     }
@@ -377,7 +377,7 @@ final class DownloadManagerTests: XCTestCase {
     /// A file a transfer, or an open's download, leaves, to put in a File's
     /// place.
     private func transferred(_ text: String) throws -> URL {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let url = try temporaryFolder().appendingPathComponent("transferred")
         try Data(text.utf8).write(to: url)
         return url
     }

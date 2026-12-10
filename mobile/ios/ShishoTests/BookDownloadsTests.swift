@@ -125,7 +125,7 @@ final class BookDownloadsStoreTests: XCTestCase {
     private var store: CatalogStore!
 
     override func setUpWithError() throws {
-        store = try CatalogStore(path: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".sqlite").path)
+        store = try temporaryStore()
         try store.startOverIfNeeded()
         try store.apply(page(#"{"entries":[\#(library),\#(book(1, files: [(10, "m4b", "main"), (11, "epub", "main"), (12, "pdf", "supplement")])),\#(book(2, files: [(20, "epub", "main"), (21, "cbr", "main")])),\#(book(3, files: [(30, "epub", "main")]))],"cursor":3}"#))
     }

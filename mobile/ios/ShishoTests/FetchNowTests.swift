@@ -28,7 +28,7 @@ final class FetchNowTests: XCTestCase {
         let account = Account(id: accountID, serverURL: URL(string: "https://shisho.test")!, username: "u", userID: 1, deviceID: "d",
                               serverVersion: "0.10.0", thumbnailRenderKey: "", capabilities: [], signedOut: false, instanceID: "i")
         defer { AccountData(accountID: accountID).remove() }
-        let store = try CatalogStore(path: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".sqlite").path)
+        let store = try temporaryStore()
         try store.startOverIfNeeded()
         try store.apply(try makeShishoDecoder().decode(Shishoapp.FeedResponse.self, from: Data("""
             {"entries":[{"kind":"library","id":1,"library_id":1,"library":{"id":1,"name":"Comics","cover_aspect_ratio":"book"}},

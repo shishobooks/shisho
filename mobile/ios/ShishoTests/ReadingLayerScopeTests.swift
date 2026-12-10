@@ -98,7 +98,7 @@ final class ReadingLayerScopeTests: XCTestCase {
     }
 
     override func setUpWithError() throws {
-        store = try CatalogStore(path: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".sqlite").path)
+        store = try temporaryStore()
         try store.startOverIfNeeded()
         let books = (1...14).map { audiobook($0) }.joined(separator: ",")
         try page(

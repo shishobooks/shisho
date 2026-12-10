@@ -20,9 +20,7 @@ final class ReaderFontsTests: XCTestCase {
     /// another name, as a reader's would be.
     private func fontFile(named name: String, from bundled: String = "fonts/libron/Libron-Regular.woff2") throws -> URL {
         let source = try XCTUnwrap(Bundle(for: ImportedFontStore.self).resourceURL?.appendingPathComponent(bundled))
-        let picked = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: picked, withIntermediateDirectories: true)
-        let file = picked.appendingPathComponent(name)
+        let file = try temporaryFolder().appendingPathComponent(name)
         try FileManager.default.copyItem(at: source, to: file)
         return file
     }

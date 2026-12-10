@@ -1,13 +1,12 @@
 package com.shishobooks.shisho.core
 
-import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class DiagnosticsTest {
-    private val diagnostics = Diagnostics(Files.createTempDirectory("diagnostics").toFile())
+    private val diagnostics = Diagnostics(TempFiles.folder("diagnostics"))
 
     @Test
     fun theExportNamesNoServerOrCredential() {

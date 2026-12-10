@@ -39,4 +39,17 @@ dependencies {
 
 tasks.test {
     useJUnitPlatform()
+    // The tests' temp folder, in the build rather than the system's, which
+    // has to be empty once they pass: a test deletes what it makes, through
+    // TempFiles. Emptied first, in case a run was killed partway.
+    val temp = layout.buildDirectory.dir("test-temp").get().asFile
+    systemProperty("java.io.tmpdir", temp.path)
+    doFirst {
+        temp.deleteRecursively()
+        temp.mkdirs()
+    }
+    doLast {
+        val left = temp.list().orEmpty().sorted()
+        check(left.isEmpty()) { "Tests left these in their temp folder, $temp, rather than deleting them through TempFiles: $left" }
+    }
 }

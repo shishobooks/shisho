@@ -3,12 +3,10 @@ package com.shishobooks.shisho.core
 import com.shishobooks.shisho.api.ShishoJson
 import com.shishobooks.shisho.api.shishoapp.FeedAccess
 import com.shishobooks.shisho.api.shishoapp.FeedResponse
-import java.nio.file.Files
-import kotlin.io.path.absolutePathString
 
 /** A fresh copy of a catalog, and feed entries to put in it. */
 internal object CatalogFixture {
-    fun store(): CatalogStore = CatalogStore(Files.createTempDirectory("catalog").resolve("catalog.sqlite").absolutePathString())
+    fun store(): CatalogStore = TempFiles.store()
 
     fun page(json: String): FeedResponse = ShishoJson.decodeFromString(FeedResponse.serializer(), json)
 

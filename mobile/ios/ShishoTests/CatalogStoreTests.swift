@@ -6,11 +6,7 @@ final class CatalogStoreTests: XCTestCase {
     private var store: CatalogStore!
 
     override func setUpWithError() throws {
-        store = try CatalogStore(path: Self.freshPath())
-    }
-
-    private static func freshPath() -> String {
-        FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".sqlite").path
+        store = try temporaryStore()
     }
 
     private func page(_ json: String) throws -> Shishoapp.FeedResponse {
@@ -268,7 +264,7 @@ final class CatalogStoreTests: XCTestCase {
 
     /// The order of books in a fresh copy whose Library has spec.
     private func order(_ spec: String, _ books: [String]) throws -> [Int] {
-        store = try CatalogStore(path: Self.freshPath())
+        store = try temporaryStore()
         try store.startOverIfNeeded()
         try store.apply(page(#"{"entries":[\#(sortedLibrary(spec)),\#(books.joined(separator: ","))],"cursor":99}"#))
         return try store.books(libraryID: 2).map(\.id)
