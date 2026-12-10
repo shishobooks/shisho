@@ -27,6 +27,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useGettingStartedPanel } from "@/contexts/GettingStarted";
 import { useRestoreGettingStarted } from "@/hooks/queries/gettingStarted";
+import { useReadingSuggestionCount } from "@/hooks/queries/reading";
 import { useAuth } from "@/hooks/useAuth";
 import { toastRequestError } from "@/libraries/api";
 import { anyOf, ROUTE_PERMISSIONS } from "@/utils/permissions";
@@ -62,6 +63,10 @@ const UserMenu = () => {
   const canGetStarted =
     !demoMode &&
     can(anyOf("books:read", "libraries:write", "users:write", "config:write"));
+
+  // How many Unlinked Read-throughs have a Book suggested, quietly on the
+  // Reading History entry: nothing shows on the menu button itself.
+  const suggestionCount = useReadingSuggestionCount().data?.count ?? 0;
 
   // Administration opens the first administration page the role may see.
   const canAccessAdmin = useAdminNavItems().some((item) => item.show);
@@ -153,6 +158,19 @@ const UserMenu = () => {
             <Link to="/reading-history">
               <History className="h-4 w-4" />
               Reading History
+              {suggestionCount > 0 && (
+                <>
+                  <span
+                    aria-hidden
+                    className="ml-auto rounded-full bg-primary/15 px-1.5 text-xs font-medium tabular-nums text-primary"
+                  >
+                    {suggestionCount.toLocaleString()}
+                  </span>
+                  <span className="sr-only">
+                    , {suggestionCount.toLocaleString()} with a suggested book
+                  </span>
+                </>
+              )}
             </Link>
           </DropdownMenuItem>
         )}

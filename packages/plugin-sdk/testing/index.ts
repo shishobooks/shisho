@@ -22,6 +22,7 @@ import type {
   ShishoConfig,
   ShishoCrypto,
   ShishoCryptoAES,
+  ShishoCryptoPC1,
   ShishoCryptoRC4,
   ShishoCryptoRSA,
   ShishoEncoding,
@@ -1205,6 +1206,48 @@ function createRC4Impl(): ShishoCryptoRC4 {
   };
 }
 
+function createPC1Impl(): ShishoCryptoPC1 {
+  // Node has no PC1, so this is the textbook cipher.
+  const run =
+    (api: string, decrypt: boolean) =>
+    (key: ArrayBuffer, data: ArrayBuffer): ArrayBuffer => {
+      const keyBytes = bytesOf(api, key, "key");
+      const input = bytesOf(api, data);
+      if (keyBytes.length !== 16) {
+        fail(api, `key must be 16 bytes, got ${keyBytes.length}`);
+      }
+      const w = new Uint16Array(8);
+      for (let i = 0; i < 8; i++) {
+        w[i] = (keyBytes[2 * i] << 8) | keyBytes[2 * i + 1];
+      }
+      const out = new Uint8Array(input.length);
+      let sum1 = 0;
+      let sum2 = 0;
+      for (let n = 0; n < input.length; n++) {
+        let t = 0;
+        let x = 0;
+        for (let j = 0; j < 8; j++) {
+          t ^= w[j];
+          sum2 = ((sum2 + j) * 20021 + sum1) & 0xffff;
+          sum1 = (t * 346) & 0xffff;
+          sum2 = (sum2 + sum1) & 0xffff;
+          t = (t * 20021 + 1) & 0xffff;
+          x ^= t ^ sum2;
+        }
+        const c = input[n];
+        const p = (c ^ (x >> 8) ^ x) & 0xff;
+        const k = (decrypt ? p : c) * 257;
+        for (let j = 0; j < 8; j++) w[j] ^= k;
+        out[n] = p;
+      }
+      return bufferOf(out);
+    };
+  return {
+    encrypt: run("shisho.crypto.pc1.encrypt", false),
+    decrypt: run("shisho.crypto.pc1.decrypt", true),
+  };
+}
+
 /**
  * Reports whether der is exactly one DER value. OpenSSL ignores bytes after
  * the value; Go refuses them for every encoding but PKCS#8.
@@ -1653,6 +1696,7 @@ function createCryptoImpl(): ShishoCrypto {
     },
     aes: createAESImpl(),
     rc4: createRC4Impl(),
+    pc1: createPC1Impl(),
     rsa: createRSAImpl(),
     publicKeyFromCertificate(certificate: ArrayBuffer): ArrayBuffer {
       const api = "shisho.crypto.publicKeyFromCertificate";

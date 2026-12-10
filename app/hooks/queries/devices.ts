@@ -25,6 +25,7 @@ import type {
 } from "@/types/generated/devices";
 import type {
   DismissAllPayload,
+  DismissResponse,
   LinkCandidate,
   LinkCandidatesQuery,
   LinkPayload,
@@ -401,12 +402,25 @@ interface UnrecognizedCopyVariables {
   document: string;
 }
 
-// A change to one unrecognized book that only its Device's list shows.
-const useUnrecognizedCopyAction = (action: string) => {
+// A change to one unrecognized book. Dismissing puts its Read-throughs on
+// Reading History, and deleting its history deletes them, so what counts
+// them refetches: Reading History and Reading Stats, the server's stats,
+// and Getting Started's Read-through step.
+const invalidateCopyReading = (queryClient: QueryClient) => {
+  invalidateReadingRecords(queryClient);
+  queryClient.invalidateQueries({
+    queryKey: [ServerStatsQueryKey.ServerStats],
+  });
+  invalidateGettingStarted(queryClient);
+};
+
+// A change to one unrecognized book: dismissing, restoring, or deleting its
+// history. Dismissing answers what it made of the book's reading.
+const useUnrecognizedCopyAction = <TData = void>(action: string) => {
   const queryClient = useQueryClient();
-  return useMutation<void, ShishoAPIError, UnrecognizedCopyVariables>({
+  return useMutation<TData, ShishoAPIError, UnrecognizedCopyVariables>({
     mutationFn: ({ deviceId, document }) =>
-      API.request(
+      API.request<TData>(
         "POST",
         `/user/devices/${deviceId}/koreader-unrecognized/${document}/${action}`,
       ),
@@ -417,21 +431,23 @@ const useUnrecognizedCopyAction = (action: string) => {
       // Devices count the books waiting to be linked.
       queryClient.invalidateQueries({ queryKey: [QueryKey.ListDevices] });
       queryClient.invalidateQueries({ queryKey: [QueryKey.RetrieveDevice] });
+      invalidateCopyReading(queryClient);
     },
   });
 };
 
-// Dismisses an unrecognized book: it's set aside, and the reading data held
-// for it stays, to link later.
+// Dismisses an unrecognized book: it's set aside, and its reading becomes
+// Unlinked Read-throughs on Reading History, to link later.
 export const useDismissKOReaderUnrecognized = () =>
-  useUnrecognizedCopyAction("dismiss");
+  useUnrecognizedCopyAction<DismissResponse>("dismiss");
 
 // Puts a dismissed book back on the list to link.
 export const useRestoreKOReaderUnrecognized = () =>
   useUnrecognizedCopyAction("restore");
 
-// Deletes the reading data held for an unrecognized book, and drops what
-// KOReader sends for it until it's restored.
+// Deletes the reading history of a dismissed book, its Unlinked
+// Read-throughs included, and drops what KOReader sends for it until it's
+// restored.
 export const useDeleteKOReaderUnrecognizedReading = () =>
   useUnrecognizedCopyAction("delete-reading");
 
@@ -461,17 +477,17 @@ export const useUnlinkKOReaderUnrecognized = () => {
   });
 };
 
-// Dismisses the books on a Device still to link that its page listed. The
-// reading data held for them stays. Linked books stay linked.
+// Dismisses the books on a Device still to link that its page listed. Their
+// reading becomes Unlinked Read-throughs. Linked books stay linked.
 export const useDismissAllKOReaderUnrecognized = () => {
   const queryClient = useQueryClient();
   return useMutation<
-    void,
+    DismissResponse,
     ShishoAPIError,
     { deviceId: string; documents: string[] }
   >({
     mutationFn: ({ deviceId, documents }) =>
-      API.request<void, DismissAllPayload>(
+      API.request<DismissResponse, DismissAllPayload>(
         "POST",
         `/user/devices/${deviceId}/koreader-unrecognized/dismiss-all`,
         { documents },
@@ -483,6 +499,7 @@ export const useDismissAllKOReaderUnrecognized = () => {
       // Devices count the books waiting to be linked.
       queryClient.invalidateQueries({ queryKey: [QueryKey.ListDevices] });
       queryClient.invalidateQueries({ queryKey: [QueryKey.RetrieveDevice] });
+      invalidateCopyReading(queryClient);
     },
   });
 };

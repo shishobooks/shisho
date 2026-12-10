@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/pkg/errors"
 	"github.com/robinjoseph08/golib/logger"
@@ -38,6 +39,14 @@ type Manager struct {
 	// Defaults to FetchRepository; tests can override this.
 	fetchRepo func(url string) (*RepositoryManifest, error)
 
+	// loadTimeout, when set, replaces PluginLoadTimeout. Tests set it to
+	// time out quickly.
+	loadTimeout time.Duration
+
+	// inputConverterTimeout, when set, replaces InputConverterTimeout.
+	// Tests set it with SetInputConverterTimeout to time out quickly.
+	inputConverterTimeout time.Duration
+
 	// onEvent is called when a plugin lifecycle event occurs.
 	// Set via SetEventCallback. May be nil.
 	onEvent PluginEventCallback
@@ -52,6 +61,12 @@ func NewManager(service *Service, pluginDir, pluginDataDir string) *Manager {
 		pluginDataDir: pluginDataDir,
 		fetchRepo:     FetchRepository,
 	}
+}
+
+// SetInputConverterTimeout replaces InputConverterTimeout for this manager.
+// Tests use it to time out quickly; call it before any hook runs.
+func (m *Manager) SetInputConverterTimeout(d time.Duration) {
+	m.inputConverterTimeout = d
 }
 
 // SetEventCallback registers a callback for plugin lifecycle events.

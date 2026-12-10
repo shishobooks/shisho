@@ -258,13 +258,15 @@ type FileTextLengthsResponse struct {
 }
 
 // ListReadingHistoryQuery pages through the signed-in user's Read-throughs
-// for all time. Outcome keeps only Read-throughs with that outcome, and
-// Unlinked only Unlinked Read-throughs.
+// for all time. Outcome keeps only Read-throughs with that outcome,
+// Unlinked only Unlinked Read-throughs, and Suggested only Unlinked
+// Read-throughs with a Book suggested for them.
 type ListReadingHistoryQuery struct {
-	Limit    int     `query:"limit" json:"limit,omitempty" default:"50" validate:"min=1,max=100"`
-	Offset   int     `query:"offset" json:"offset,omitempty" validate:"min=0"`
-	Outcome  *string `query:"outcome" json:"outcome,omitempty" validate:"omitempty,oneof=underway finished abandoned" tstype:"ReadThroughOutcome"`
-	Unlinked bool    `query:"unlinked" json:"unlinked,omitempty"`
+	Limit     int     `query:"limit" json:"limit,omitempty" default:"50" validate:"min=1,max=100"`
+	Offset    int     `query:"offset" json:"offset,omitempty" validate:"min=0"`
+	Outcome   *string `query:"outcome" json:"outcome,omitempty" validate:"omitempty,oneof=underway finished abandoned" tstype:"ReadThroughOutcome"`
+	Unlinked  bool    `query:"unlinked" json:"unlinked,omitempty"`
+	Suggested bool    `query:"suggested" json:"suggested,omitempty"`
 	// Year lists the Read-throughs that ended in it, or began in it when
 	// they have no end, and those underway that began in it or before.
 	Year *int `query:"year" json:"year,omitempty" validate:"omitempty,min=1,max=9999"`
@@ -289,6 +291,28 @@ type ReadingHistoryEntry struct {
 	CanReread bool `json:"can_reread"`
 	// SessionCount is how many Reading Sessions the Read-through has.
 	SessionCount int `json:"session_count"`
+	// Suggestions are the Books an Unlinked Read-through might be of, in
+	// libraries the user can reach, leaving out those they rejected, up to
+	// five. Empty for a Read-through with a Book.
+	Suggestions []*ReadThroughSuggestion `json:"suggestions" tstype:"ReadThroughSuggestion[]"`
+}
+
+// ReadThroughSuggestion is a Book suggested for an Unlinked Read-through: one
+// with an identifier it kept, or the same title and an author.
+type ReadThroughSuggestion struct {
+	Book        ReadingHistoryBook `json:"book"`
+	Title       string             `json:"title"`
+	Authors     []string           `json:"authors"`
+	LibraryName string             `json:"library_name"`
+}
+
+// ReadingSuggestionCountResponse is how many of the user's Unlinked
+// Read-throughs have a Book suggested, counting each identity once, so
+// rereads of one Book count as one.
+//
+//nolint:revive // named for the Reading History page, as generated TS types are global
+type ReadingSuggestionCountResponse struct {
+	Count int `json:"count"`
 }
 
 // ReadThroughSessionsResponse is every Reading Session of one of the
@@ -539,8 +563,8 @@ type ReadingStatsFinishedBook struct {
 	DaysTaken *int `json:"days_taken" tstype:"number | null,required"`
 	// Seconds is the Read-through's Session time; null with no Sessions.
 	Seconds *int `json:"seconds" tstype:"number | null,required"`
-	// Rating is the Book's current Rating in stars; null when unrated or
-	// unlinked.
+	// Rating is the Book's current Rating in stars, or an Unlinked
+	// Read-through's own; null when unrated.
 	Rating *float64 `json:"rating" tstype:"number | null,required"`
 }
 
@@ -631,12 +655,14 @@ type ReadingStatsCalendarDayBook struct {
 type ReadingStatsBookRef struct {
 	// Key stays the same for a Book in every month, so it can pick the
 	// Book's colour: "book-<id>"; for an Unlinked Read-through, which keeps no
-	// link to a Book, "read-through-<id>", or "session-<id>" for a Session of
-	// a deleted Book with no Read-through to name it.
+	// link to a Book, "read-through-<id>", which a dismissed KOReader copy's
+	// Sessions with no Read-through go by too, its first; "copy-<document>"
+	// for those of a copy with no Read-through at all; or "session-<id>" for
+	// a Session of a deleted Book with no Read-through to name it.
 	Key   string `json:"key"`
 	Title string `json:"title"`
-	// Unlinked is true for an Unlinked Read-through, or a Session of a
-	// deleted Book.
+	// Unlinked is true for an Unlinked Read-through, a dismissed KOReader
+	// copy, or a Session of a deleted Book.
 	Unlinked bool `json:"unlinked"`
 	// Book is the Book when the user can still reach it: null when it's
 	// unlinked or sits in a library they no longer have access to.

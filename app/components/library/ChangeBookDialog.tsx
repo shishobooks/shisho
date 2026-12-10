@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Info, Loader2, Unlink } from "lucide-react";
+import { Info, Loader2, Sparkles, Unlink } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
@@ -8,6 +8,7 @@ import QueryError from "@/components/library/QueryError";
 import { Button } from "@/components/ui/button";
 import {
   DialogBody,
+  DialogClose,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -29,6 +30,7 @@ import type {
   PassDays,
   ReadingHistoryEntry,
   ReadThroughOutcome,
+  ReadThroughSuggestion,
   ReferenceChoice,
 } from "@/types";
 import { readThroughDatesLabel } from "@/utils/readingStatus";
@@ -101,8 +103,16 @@ const daysLabel = (outcome: ReadThroughOutcome, days: PassDays | null) =>
       })
     : "";
 
+const suggestionLabel = (suggestion: ReadThroughSuggestion) =>
+  suggestion.authors.length > 0
+    ? `Suggested: ${suggestion.title}, by ${suggestion.authors.join(", ")}`
+    : `Suggested: ${suggestion.title}`;
+
 interface ChangeBookDialogProps {
   entry: ReadingHistoryEntry;
+  // suggestion is a Book suggested for an Unlinked Read-through, which the
+  // dialog opens with chosen and lists first.
+  suggestion?: ReadThroughSuggestion;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }
@@ -111,14 +121,17 @@ interface ChangeBookDialogProps {
 // can reach, moves it to another, or unlinks it. Before linking it asks what
 // the server says the link needs: whose dates to keep when the Book already
 // has the same Read-through with other dates, and what to do with one
-// underway when the Book is Reference.
+// underway when the Book is Reference. Opened from a suggestion, it starts
+// with the suggested Book chosen.
 export const ChangeBookDialog = ({
   entry,
+  suggestion,
   open,
   onOpenChange,
 }: ChangeBookDialogProps) => {
   const rt = entry.read_through;
   const linked = rt.book_id !== null;
+  const suggested = !linked && suggestion ? String(suggestion.book.id) : "";
   const queryClient = useQueryClient();
   const changeMutation = useChangeReadThroughBook();
   const [target, setTarget] = useState("");
@@ -132,17 +145,20 @@ export const ChangeBookDialog = ({
     const justOpened = open && !prevOpenRef.current;
     prevOpenRef.current = open;
     if (!justOpened) return;
-    setTarget("");
+    setTarget(suggested);
     setReference("");
     setKeepDays("book");
     setChangesSaved(false);
     setError(null);
-  }, [open]);
+  }, [open, suggested]);
 
   const bookId = target && target !== UNLINKED ? Number(target) : null;
+  // Saving refreshes reading queries, this one included, but once saved the
+  // Read-through is on its book and a preview of linking it again would be
+  // refused. So it's off from the save on, and back if the save fails.
   const previewQuery = useLinkReadThroughPreview(
     rt.id,
-    open && bookId !== null
+    open && !changeMutation.isPending && !changesSaved && bookId !== null
       ? { book_id: bookId, ...(reference ? { reference } : {}) }
       : null,
   );
@@ -154,7 +170,9 @@ export const ChangeBookDialog = ({
       ? ""
       : reference;
 
-  const hasChanges = !changesSaved && target !== "";
+  const hasChanges =
+    !changesSaved &&
+    (target !== suggested || reference !== "" || keepDays !== "book");
   const { requestClose } = useFormDialogClose(open, onOpenChange, hasChanges);
 
   const selectTarget = (value: string) => {
@@ -308,7 +326,9 @@ export const ChangeBookDialog = ({
             <Label id="change-book-target-label">Book</Label>
             <BookSelectionList
               enabled={open}
-              excludeBookId={rt.book_id ?? undefined}
+              excludeBookId={
+                rt.book_id ?? (suggestion ? suggestion.book.id : undefined)
+              }
               extraOption={
                 linked
                   ? {
@@ -316,7 +336,13 @@ export const ChangeBookDialog = ({
                       label: "Unlinked, with no book",
                       icon: <Unlink className="h-4 w-4 shrink-0" />,
                     }
-                  : undefined
+                  : suggestion
+                    ? {
+                        value: suggested,
+                        label: suggestionLabel(suggestion),
+                        icon: <Sparkles className="h-4 w-4 shrink-0" />,
+                      }
+                    : undefined
               }
               key={open ? "open" : "closed"}
               labelId="change-book-target-label"
@@ -332,13 +358,11 @@ export const ChangeBookDialog = ({
           )}
         </DialogBody>
         <DialogFooter>
-          <Button
-            onClick={() => onOpenChange(false)}
-            size="sm"
-            variant="outline"
-          >
-            Cancel
-          </Button>
+          <DialogClose asChild>
+            <Button size="sm" variant="outline">
+              Cancel
+            </Button>
+          </DialogClose>
           <Button
             disabled={changeMutation.isPending || !ready}
             onClick={handleSave}

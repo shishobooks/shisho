@@ -503,50 +503,37 @@ dir = "mobile/android"
 run = "./gradlew :app:assembleDebug --console=plain --quiet"
 
 [tasks."android:run"]
-description = "Build the Android app and run it on the connected phone, tablet, or emulator, or on an emulator it starts"
+description = "Build the Android app and run it on this worktree's own emulator, which it starts with no window and leaves running, or on the device or emulator named"
 usage = '''
-flag "--device <serial>" help="The device to run it on, from adb devices. Omit it with one connected."
-flag "--emulator <name>" help="The emulator to start when no device is connected, from emulator -list-avds. Omit it to use the first."
+flag "--device <serial>" help="The device to run it on instead, from adb devices, such as a phone, which isn't picked on its own"
+flag "--emulator <name>" help="The emulator to run it on instead, from emulator -list-avds, started with a window if it isn't running"
 '''
+# Not android:emulator: a phone or an emulator named doesn't need the base,
+# and `emulator -worktree` makes it when it has to.
 depends = ["android:build"]
 env = { ANDROID_HOME = "{{ vars.android_sdk }}" }
+# Java for avdmanager, when the harness's base emulator has to be made.
+tools = { java = "temurin-21.0.13+9.0.LTS" }
 run = '''
 #!/usr/bin/env bash
 set -euo pipefail
 # A properties file escapes spaces and colons.
 sdk=$(sed -n 's/^ *sdk\.dir *= *//p' mobile/android/local.properties 2>/dev/null | tail -1 | sed 's/\\\(.\)/\1/g' || true)
 sdk=${sdk:-$ANDROID_HOME}
-export ANDROID_HOME="$sdk" ANDROID_SDK_ROOT="$sdk"
 adb="$sdk/platform-tools/adb"
-# The harness's emulators, whose ports and names tools/appharness/emulator.go
-# sets, aren't for running it on.
-connected() { "$adb" devices | awk '$2 == "device" && $1 !~ /^emulator-56/ { print $1 }'; }
+# Never a device that just happens to be connected: it may be another
+# worktree's emulator, or someone's phone.
 serial="${usage_device:-}"
-if [ -z "$serial" ]; then
-  serial=$(connected)
-  if [ "$(wc -w <<<"$serial")" -gt 1 ]; then
-    echo "More than one device is connected; pick one with --device:" $serial >&2
-    exit 1
-  fi
+if [ -z "$serial" ] && [ -n "${usage_emulator:-}" ]; then
+  serial=$(go run ./tools/appharness emulator -avd "$usage_emulator")
 fi
 if [ -z "$serial" ]; then
-  emulator="${usage_emulator:-$("$sdk/emulator/emulator" -list-avds | grep -v '^shisho-harness-' | head -1)}"
-  if [ -z "$emulator" ]; then
-    echo "No device is connected and there's no emulator to start; make one in Android Studio or with avdmanager." >&2
-    exit 1
-  fi
-  echo "Starting the emulator $emulator"
-  nohup "$sdk/emulator/emulator" -avd "$emulator" >/dev/null 2>&1 &
-  for _ in $(seq 120); do
-    serial=$(connected)
-    [ -z "$serial" ] || break
-    sleep 1
-  done
-  [ -n "$serial" ] || { echo "The emulator didn't start" >&2; exit 1; }
+  serial=$(go run ./tools/appharness emulator -worktree)
 fi
 "$adb" -s "$serial" shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done'
 "$adb" -s "$serial" install -r mobile/android/app/build/outputs/apk/debug/app-debug.apk
 "$adb" -s "$serial" shell am start -n com.shishobooks.shisho.dev/com.shishobooks.shisho.MainActivity
+echo "The app is running on $serial"
 '''
 
 [tasks."android:test"]
@@ -592,7 +579,7 @@ run = [
 # What a worktree keeps outside its folder that's worth removing with it.
 # Shared caches stay, since other worktrees use them.
 [tasks.cleanup]
-description = "Delete this worktree's simulators, those of worktrees already gone, and the temp folders and emulators of harness runs that were killed; run it before removing a worktree"
+description = "Delete this worktree's simulators and emulator, those of worktrees already gone, and the temp folders and emulators of harness runs that were killed; run it before removing a worktree"
 run = "go run ./tools/appharness cleanup"
 
 [tasks.docker]

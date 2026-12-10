@@ -621,6 +621,11 @@ describe("GettingStarted", () => {
     expect(
       screen.queryByRole("button", { name: /^Getting Started/ }),
     ).toBeNull();
-    expect(request).not.toHaveBeenCalled();
+    // The menu still reads other things, such as Reading History's count.
+    expect(
+      request.mock.calls.filter(([, endpoint]) =>
+        String(endpoint).startsWith("/getting-started"),
+      ),
+    ).toEqual([]);
   });
 });

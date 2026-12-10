@@ -52,6 +52,7 @@ const attached: ReadingHistoryEntry = {
   book: { id: 1, library_id: 7, cover_cache_key: "1-1" },
   can_reread: true,
   session_count: 2,
+  suggestions: [],
 };
 
 const unlinkedUnderway: ReadingHistoryEntry = {
@@ -59,6 +60,7 @@ const unlinkedUnderway: ReadingHistoryEntry = {
     book_id: null,
     book_title: "Gone",
     book_authors: ["Ann Author"],
+    rating_units: 14,
     end_day: undefined,
     outcome: "underway",
   }),
@@ -68,6 +70,7 @@ const unlinkedUnderway: ReadingHistoryEntry = {
   book: null,
   can_reread: false,
   session_count: 0,
+  suggestions: [],
 };
 
 const unreachable: ReadingHistoryEntry = {
@@ -78,6 +81,26 @@ const unreachable: ReadingHistoryEntry = {
   book: null,
   can_reread: false,
   session_count: 0,
+  suggestions: [],
+};
+
+const withSuggestion: ReadingHistoryEntry = {
+  ...unlinkedUnderway,
+  read_through: readThrough(4, {
+    book_id: null,
+    book_title: "Dune [Illustrated]",
+    book_authors: ["Frank Herbert"],
+  }),
+  title: "Dune [Illustrated]",
+  authors: ["Frank Herbert"],
+  suggestions: [
+    {
+      book: { id: 9, library_id: 3, cover_cache_key: "9-1" },
+      title: "Dune",
+      authors: ["Frank Herbert"],
+      library_name: "Novels",
+    },
+  ],
 };
 
 const LocationDisplay = () => (
@@ -87,9 +110,11 @@ const LocationDisplay = () => (
 const renderPage = ({
   entries = [attached, unlinkedUnderway, unreachable],
   initialEntry = "/reading-history",
+  demoMode = false,
 }: {
   entries?: ReadingHistoryEntry[];
   initialEntry?: string;
+  demoMode?: boolean;
 } = {}) => {
   mockCoverDimensions();
   vi.stubGlobal("__APP_VERSION__", "test");
@@ -106,7 +131,7 @@ const renderPage = ({
     .mockImplementation(async (input, init) => {
       const path = String(input).split("?")[0];
       if (path === "/api/auth/status")
-        return Response.json({ needs_setup: false, demo_mode: false });
+        return Response.json({ needs_setup: false, demo_mode: demoMode });
       if (path === "/api/auth/me")
         return Response.json({
           id: 1,
@@ -193,7 +218,7 @@ const historyRequests = () =>
   vi
     .mocked(globalThis.fetch)
     .mock.calls.map(([input]) => String(input))
-    .filter((url) => url.startsWith("/api/reading/history"))
+    .filter((url) => url.split("?")[0] === "/api/reading/history")
     .map((url) => Object.fromEntries(new URL(url, "http://x").searchParams));
 
 const row = (title: string) =>
@@ -220,6 +245,15 @@ describe("ReadingHistoryPage", () => {
       within(row("Dune")).queryByText("No access to this library"),
     ).toBeNull();
     expect(within(row("Dune")).getByText("Frank Herbert")).toBeVisible();
+  });
+
+  it("shows the Rating an Unlinked Read-through holds", async () => {
+    renderPage();
+
+    await screen.findByRole("link", { name: "Dune" });
+    expect(within(row("Gone")).getByLabelText("Rated 3.5 stars")).toBeVisible();
+    // A Book's Rating is on the Book, not its Read-throughs.
+    expect(within(row("Dune")).queryByLabelText(/^Rated/)).toBeNull();
   });
 
   it("filters by outcome and to Unlinked Read-throughs", async () => {
@@ -433,6 +467,93 @@ describe("ReadingHistoryPage", () => {
       );
       expect(del?.[0]).toBe("/api/reading/sessions/12");
     });
+  });
+
+  it("suggests a Book for an Unlinked Read-through, and links it through Change book", async () => {
+    const { user } = renderPage({ entries: [attached, withSuggestion] });
+    await screen.findByText("Dune [Illustrated]");
+
+    const suggested = within(row("Dune [Illustrated]"));
+    expect(
+      await suggested.findByText("This might be a book in your library"),
+    ).toBeVisible();
+    expect(suggested.getByRole("link", { name: "Dune" })).toHaveAttribute(
+      "href",
+      "/libraries/3/books/9",
+    );
+    // Only the unlinked row has one.
+    expect(screen.getAllByText(/This might be/)).toHaveLength(1);
+
+    await user.click(suggested.getByRole("button", { name: "Link to Dune" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "Change book" });
+    expect(
+      within(dialog).getByRole("radio", {
+        name: "Suggested: Dune, by Frank Herbert",
+      }),
+    ).toBeChecked();
+  });
+
+  it("rejects a suggestion with Not this book", async () => {
+    const { user, fetchMock } = renderPage({
+      entries: [withSuggestion],
+    });
+    await screen.findByText("Dune [Illustrated]");
+
+    await user.click(
+      screen.getByRole("button", { name: "Not this book: Dune" }),
+    );
+
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/reading/read-throughs/4/suggestions/9",
+        expect.objectContaining({ method: "DELETE" }),
+      ),
+    );
+    expect(await screen.findByText("Suggestion removed")).toBeVisible();
+  });
+
+  it("disables a suggestion's writes in Demo Mode", async () => {
+    renderPage({ entries: [withSuggestion], demoMode: true });
+    await screen.findByText("Dune [Illustrated]");
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Not this book: Dune" }),
+      ).toBeDisabled(),
+    );
+    expect(screen.getByRole("button", { name: "Link to Dune" })).toBeDisabled();
+  });
+
+  it("filters to Read-throughs with a suggested book", async () => {
+    const { user } = renderPage();
+    await screen.findByText("Gone");
+
+    await user.click(
+      screen.getByRole("switch", { name: "With a suggested book" }),
+    );
+
+    await waitFor(() =>
+      expect(historyRequests()).toContainEqual({
+        limit: "50",
+        offset: "0",
+        suggested: "true",
+      }),
+    );
+    expect(
+      screen.getByRole("switch", { name: "With a suggested book" }),
+    ).toBeChecked();
+  });
+
+  it("names a suggestion's library only when the user reaches more than one", async () => {
+    renderPage({ entries: [withSuggestion] });
+    await screen.findByText("Dune [Illustrated]");
+    const suggestion = within(
+      screen.getByRole("link", { name: "Dune" }).closest("li") as HTMLElement,
+    );
+
+    expect(suggestion.getByText("Frank Herbert")).toBeVisible();
+    expect(suggestion.queryByText(/Novels/)).toBeNull();
   });
 
   it("says when nothing matches the filters", async () => {

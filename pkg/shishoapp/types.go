@@ -493,7 +493,8 @@ type FeedReadingPosition struct {
 }
 
 // FeedReadThrough is one of the user's passes through a Book (ADR 0013).
-// BookID is null once its Book was deleted.
+// BookID is null for an Unlinked Read-through: one whose Book was deleted,
+// one moved off its Book, or one from a KOReader copy the user dismissed.
 type FeedReadThrough struct {
 	ID       int     `json:"id"`
 	BookID   *int    `json:"book_id"`

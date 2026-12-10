@@ -1,6 +1,6 @@
 # Host API Reference
 
-Plugin code receives a global `shisho: ShishoHostAPI`. Calls are synchronous. There is no Node.js runtime, native `fetch`, Promise-based host API, or timer API. Use `shisho.http.fetch` for HTTP and `shisho.sleep` for blocking retry delays. A host API that fails throws an `Error` whose message starts with the API's name, such as `shisho.fs.readTextFile: ...`. Before Shisho 0.13.0 it threw the message as a string, so code that should run on older servers can handle both with `err instanceof Error ? err.message : String(err)`.
+Plugin code receives a global `shisho: ShishoHostAPI`, available from the first line of `main.js` in Shisho 0.13.0 or later. Before that it exists only inside hooks, so set `minShishoVersion` when top-level code uses it. Top-level code runs once when the plugin loads and must finish within one minute, or the plugin fails to load. `shisho.fs` and `shisho.archive` work only inside a hook. Saving a plugin's settings doesn't reload it, so read `shisho.config` inside hooks rather than keeping a value read at load. Calls are synchronous. There is no Node.js runtime, native `fetch`, Promise-based host API, or timer API. Use `shisho.http.fetch` for HTTP and `shisho.sleep` for blocking retry delays. A host API that fails throws an `Error` whose message starts with the API's name, such as `shisho.fs.readTextFile: ...`. Before Shisho 0.13.0 it threw the message as a string, so code that should run on older servers can handle both with `err instanceof Error ? err.message : String(err)`.
 
 The complete TypeScript contract is in [`host-api.d.ts`](https://github.com/shishobooks/shisho/blob/master/packages/plugin-sdk/host-api.d.ts). Install it with `npm install --save-dev @shisho/plugin-sdk`.
 
@@ -22,7 +22,7 @@ Declare only what the plugin needs. Administrators review the capabilities in yo
 readonly shisho.dataDir: string;
 ```
 
-`dataDir` is a persistent directory dedicated to the plugin and created when first accessed. It is always readable and writable through `shisho.fs`. Use it for plugin-managed caches or state that should survive restarts and updates. Do not use it as a substitute for Shisho configuration.
+`dataDir` is a persistent directory dedicated to the plugin and created when first accessed. Inside a hook, it is always readable and writable through `shisho.fs`. Use it for plugin-managed caches or state that should survive restarts and updates. Do not use it as a substitute for Shisho configuration.
 
 ## Logging
 
@@ -382,7 +382,7 @@ var challenge = shisho.encoding.base64Encode(
 );
 ```
 
-### AES and RC4
+### AES, RC4, and PC1
 
 ```typescript
 shisho.crypto.aes.encrypt(
@@ -396,9 +396,12 @@ shisho.crypto.aes.decrypt(/* same arguments */): ArrayBuffer;
 
 shisho.crypto.rc4.encrypt(key: ArrayBuffer, data: ArrayBuffer): ArrayBuffer;
 shisho.crypto.rc4.decrypt(key: ArrayBuffer, data: ArrayBuffer): ArrayBuffer;
+
+shisho.crypto.pc1.encrypt(key: ArrayBuffer, data: ArrayBuffer): ArrayBuffer;
+shisho.crypto.pc1.decrypt(key: ArrayBuffer, data: ArrayBuffer): ArrayBuffer;
 ```
 
-AES keys are 16, 24, or 32 bytes, and RC4 keys 1 to 256 bytes. CBC takes a 16-byte IV, GCM takes a nonce of 1 to 128 bytes (12 bytes is standard), and ECB takes `null`. CBC and ECB add and remove PKCS#7 padding unless `padding` is `false`, in which case the data must be a multiple of 16 bytes. GCM output is the ciphertext followed by the 16-byte tag, and decryption expects the same layout; `additionalData` is authenticated but not encrypted.
+AES keys are 16, 24, or 32 bytes, RC4 keys 1 to 256 bytes, and PC1 (Pukall) keys 16 bytes. CBC takes a 16-byte IV, GCM takes a nonce of 1 to 128 bytes (12 bytes is standard), and ECB takes `null`. CBC and ECB add and remove PKCS#7 padding unless `padding` is `false`, in which case the data must be a multiple of 16 bytes. GCM output is the ciphertext followed by the 16-byte tag, and decryption expects the same layout; `additionalData` is authenticated but not encrypted.
 
 ```javascript
 var key = shisho.crypto.randomBytes(32);

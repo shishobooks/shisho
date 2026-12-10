@@ -7,6 +7,7 @@ import {
   MoreHorizontal,
   Pencil,
   RotateCcw,
+  Sparkles,
   Trash2,
 } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -21,10 +22,12 @@ import PaginationFooter, {
   type PageChangeHandler,
 } from "@/components/library/PaginationFooter";
 import QueryError from "@/components/library/QueryError";
+import { RatingValue } from "@/components/library/ReadingStatsSections";
 import ReadThroughCover from "@/components/library/ReadThroughCover";
 import ReadThroughDetails from "@/components/library/ReadThroughDetails";
 import ReadThroughSessions from "@/components/library/ReadThroughSessions";
 import TopNav from "@/components/library/TopNav";
+import TruncatedText from "@/components/library/TruncatedText";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -45,11 +48,13 @@ import {
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { ContentWidth } from "@/contexts/ContentWidth";
+import { useUserLibraries } from "@/hooks/queries/libraries";
 import {
   useDeleteReadThrough,
   useEndReadThrough,
   useReadingHistory,
   useReadingTransition,
+  useRejectSuggestion,
 } from "@/hooks/queries/reading";
 import { useAuth } from "@/hooks/useAuth";
 import { usePageTitle } from "@/hooks/usePageTitle";
@@ -60,6 +65,7 @@ import type {
   ReadingHistoryEntry,
   ReadThrough,
   ReadThroughOutcome,
+  ReadThroughSuggestion,
 } from "@/types";
 import { formatCount, formatShowingRange } from "@/utils/format";
 import {
@@ -89,17 +95,121 @@ const OUTCOME_FILTERS: { value: ReadThroughOutcome | null; label: string }[] = [
 const isOutcome = (value: string | null): value is ReadThroughOutcome =>
   value === "finished" || value === "abandoned" || value === "underway";
 
+interface ChangingBook {
+  entry: ReadingHistoryEntry;
+  suggestion?: ReadThroughSuggestion;
+}
+
+interface SuggestionsProps {
+  entry: ReadingHistoryEntry;
+  demoMode: boolean;
+  showLibrary: boolean;
+  onLink: (suggestion: ReadThroughSuggestion) => void;
+}
+
+// The Books that might be the one an Unlinked Read-through is of. Linking one
+// goes through Change book; "Not this book" stops suggesting it for good.
+// Both are writes, so Demo Mode disables them, as it does the row's menu.
+const Suggestions = ({
+  entry,
+  demoMode,
+  showLibrary,
+  onLink,
+}: SuggestionsProps) => {
+  const rejectMutation = useRejectSuggestion();
+
+  const handleReject = async (suggestion: ReadThroughSuggestion) => {
+    try {
+      await rejectMutation.mutateAsync({
+        readThroughId: entry.read_through.id,
+        bookId: suggestion.book.id,
+      });
+      toast.success("Suggestion removed");
+    } catch (error) {
+      toastRequestError(error, "Failed to remove the suggestion");
+    }
+  };
+
+  return (
+    // Lined up under the title, past the cover.
+    <div className="mt-2 rounded-md border border-dashed p-2 sm:ml-14">
+      <p className="mb-2 flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+        <Sparkles className="h-3.5 w-3.5" />
+        {entry.suggestions.length === 1
+          ? "This might be a book in your library"
+          : "This might be one of these books in your library"}
+      </p>
+      <ul className="space-y-2">
+        {entry.suggestions.map((suggestion) => {
+          const details = [
+            suggestion.authors.join(", "),
+            showLibrary ? suggestion.library_name : "",
+          ].filter(Boolean);
+          return (
+            <li
+              className="flex flex-wrap items-center gap-x-3 gap-y-2"
+              key={suggestion.book.id}
+            >
+              {/* The whole row on phones, so the buttons wrap below rather
+                  than squeezing the title. */}
+              <div className="flex min-w-0 grow basis-full items-center gap-3 sm:basis-0">
+                <ReadThroughCover book={suggestion.book} />
+                <div className="min-w-0 text-sm">
+                  <Link
+                    className="block min-w-0 font-medium hover:underline"
+                    to={`/libraries/${suggestion.book.library_id}/books/${suggestion.book.id}`}
+                  >
+                    <TruncatedText className="truncate">
+                      {suggestion.title}
+                    </TruncatedText>
+                  </Link>
+                  {details.length > 0 && (
+                    <p className="truncate text-xs text-muted-foreground">
+                      {details.join(" · ")}
+                    </p>
+                  )}
+                </div>
+              </div>
+              <div className="ml-auto flex gap-2">
+                <Button
+                  disabled={demoMode}
+                  onClick={() => onLink(suggestion)}
+                  size="sm"
+                  variant="outline"
+                >
+                  Link <span className="sr-only">to {suggestion.title}</span>
+                </Button>
+                <Button
+                  disabled={demoMode || rejectMutation.isPending}
+                  onClick={() => handleReject(suggestion)}
+                  size="sm"
+                  variant="ghost"
+                >
+                  Not this book
+                  <span className="sr-only">: {suggestion.title}</span>
+                </Button>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+};
+
 interface HistoryRowProps {
   entry: ReadingHistoryEntry;
   demoMode: boolean;
+  showLibrary: boolean;
   onEdit: (rt: ReadThrough) => void;
-  onChangeBook: (entry: ReadingHistoryEntry) => void;
+  onChangeBook: (changing: ChangingBook) => void;
   onDelete: (entry: ReadingHistoryEntry) => void;
 }
 
 const HistoryRow = ({
   entry,
   demoMode,
+  showLibrary,
   onEdit,
   onChangeBook,
   onDelete,
@@ -163,6 +273,16 @@ const HistoryRow = ({
               />
             </Button>
           )}
+          {/* An Unlinked Read-through holds its Rating, in quarter stars,
+              until it's linked; a Book's Rating is on the Book. */}
+          {entry.unlinked && rt.rating_units !== null && (
+            <span className="text-muted-foreground">
+              <RatingValue
+                starClassName="h-3 w-3"
+                stars={rt.rating_units / 4}
+              />
+            </span>
+          )}
         </ReadThroughDetails>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
@@ -183,7 +303,7 @@ const HistoryRow = ({
               <Pencil className="h-4 w-4" />
               Edit dates
             </DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => onChangeBook(entry)}>
+            <DropdownMenuItem onSelect={() => onChangeBook({ entry })}>
               <ArrowRightLeft className="h-4 w-4" />
               Change book
             </DropdownMenuItem>
@@ -225,6 +345,14 @@ const HistoryRow = ({
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
+      {entry.suggestions.length > 0 && (
+        <Suggestions
+          demoMode={demoMode}
+          entry={entry}
+          onLink={(suggestion) => onChangeBook({ entry, suggestion })}
+          showLibrary={showLibrary}
+        />
+      )}
       {showSessions && (
         // Lined up under the title, past the cover.
         <div className="mt-2 sm:pl-14" id={sessionsId}>
@@ -255,6 +383,7 @@ const ReadingHistoryPage = () => {
   const outcomeParam = searchParams.get("outcome");
   const outcome = isOutcome(outcomeParam) ? outcomeParam : null;
   const unlinked = searchParams.get("unlinked") === "true";
+  const suggested = searchParams.get("suggested") === "true";
   const yearParam = searchParams.get("year");
   const year = parseYear(yearParam);
   const offset = (currentPage - 1) * PER_PAGE;
@@ -264,13 +393,15 @@ const ReadingHistoryPage = () => {
     offset,
     ...(outcome ? { outcome } : {}),
     ...(unlinked ? { unlinked: true } : {}),
+    ...(suggested ? { suggested: true } : {}),
     ...(year ? { year } : {}),
   });
+  // A suggestion names its Book's library when the user reaches more than
+  // one, so copies of a title in two libraries can be told apart.
+  const showLibrary = (useUserLibraries().data?.length ?? 0) > 1;
   const deleteMutation = useDeleteReadThrough();
   const [editing, setEditing] = useState<ReadThrough | null>(null);
-  const [changingBook, setChangingBook] = useState<ReadingHistoryEntry | null>(
-    null,
-  );
+  const [changingBook, setChangingBook] = useState<ChangingBook | null>(null);
   const [deleting, setDeleting] = useState<ReadingHistoryEntry | null>(null);
 
   // A "year" in the URL that isn't one goes at once, so the URL always
@@ -289,7 +420,7 @@ const ReadingHistoryPage = () => {
 
   const total = historyQuery.data?.total ?? 0;
   const items = historyQuery.data?.items ?? [];
-  const filtered = outcome !== null || unlinked || year !== null;
+  const filtered = outcome !== null || unlinked || suggested || year !== null;
   // The year in view is offered even before the list says it has one.
   const years = [
     ...new Set([...(year ? [year] : []), ...(historyQuery.data?.years ?? [])]),
@@ -312,6 +443,12 @@ const ReadingHistoryPage = () => {
     updateParams((params) => {
       if (value) params.set("unlinked", "true");
       else params.delete("unlinked");
+    });
+
+  const setSuggested = (value: boolean) =>
+    updateParams((params) => {
+      if (value) params.set("suggested", "true");
+      else params.delete("suggested");
     });
 
   const setYear = (value: string) =>
@@ -389,6 +526,7 @@ const ReadingHistoryPage = () => {
               onChangeBook={setChangingBook}
               onDelete={setDeleting}
               onEdit={setEditing}
+              showLibrary={showLibrary}
             />
           ))}
         </ul>
@@ -412,7 +550,8 @@ const ReadingHistoryPage = () => {
           <p className="mb-2 text-sm text-muted-foreground md:text-base">
             Every time you've read a book, including unlinked Read-throughs,
             which aren't on any book. Fix dates here, link a Read-through to the
-            right book, or delete one that shouldn't count.
+            right book, or delete one that shouldn't count. When a book turns up
+            that an unlinked Read-through might be of, it's suggested here.
           </p>
           {historyQuery.data && (
             <Badge variant="secondary">
@@ -477,6 +616,16 @@ const ReadingHistoryPage = () => {
             />
             <Label htmlFor="reading-history-unlinked">Unlinked only</Label>
           </div>
+          <div className="flex items-center gap-2">
+            <Switch
+              checked={suggested}
+              id="reading-history-suggested"
+              onCheckedChange={setSuggested}
+            />
+            <Label htmlFor="reading-history-suggested">
+              With a suggested book
+            </Label>
+          </div>
         </div>
 
         {renderList()}
@@ -491,9 +640,10 @@ const ReadingHistoryPage = () => {
       )}
       {changingBook && (
         <ChangeBookDialog
-          entry={changingBook}
+          entry={changingBook.entry}
           onOpenChange={(open) => !open && setChangingBook(null)}
           open
+          suggestion={changingBook.suggestion}
         />
       )}
       <ConfirmDialog

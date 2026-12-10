@@ -120,6 +120,7 @@ const QUERY_HOOKS: Record<string, HookCase> = {
   useReadingStatsHeatmap: requires("books:read", [{}]),
   useReadThroughSessions: requires("books:read", [1]),
   useLinkReadThroughPreview: requires("books:read", [1, { book_id: 2 }]),
+  useReadingSuggestionCount: requires("books:read", []),
   // entity-search
   usePeopleSearch: requires("people:read", [1, true, "a"]),
   useAuthorSearch: requires("people:read", [1, true, "a"]),

@@ -72,6 +72,12 @@ type ReadThrough struct {
 	// a later Reference choice (ADR 0028): it shows in Reading History and
 	// counts as ended, but never takes Reading Sessions.
 	HistoryOnly bool `bun:",notnull" json:"-"`
+	// KOReaderDocument is the document hash of the KOReader copy whose
+	// reading this Unlinked Read-through holds, a copy the user dismissed
+	// (ADR 0034): what KOReader sends for the copy later lands on it, and
+	// linking the copy to a File links it. Nil for any other, and once it
+	// has a Book.
+	KOReaderDocument *string `bun:"koreader_document" json:"-"`
 	// BeganAt and StateChangedAt are when the pass began, and when it last
 	// paused, resumed, or ended, by when that happened, which orders the
 	// Shisho app's late changes (ADR 0024); nil is CreatedAt and UpdatedAt.
@@ -86,6 +92,22 @@ type ReadThrough struct {
 type ReadThroughIdentifier struct {
 	Type  string `json:"type" tstype:"IdentifierType"`
 	Value string `json:"value"`
+}
+
+// RejectedSuggestion is a Book a user said "Not this Book" to for an
+// Unlinked Read-through. It keeps the Read-through's identity, its title,
+// authors, and identifiers, so it holds for every Read-through of that
+// identity rather than only the one it was said on.
+type RejectedSuggestion struct {
+	bun.BaseModel `bun:"table:rejected_suggestions,alias:rjs" tstype:"-"`
+
+	ID          int                     `bun:",pk,nullzero" json:"id"`
+	CreatedAt   time.Time               `bun:",nullzero,notnull,default:current_timestamp" json:"created_at"`
+	UserID      int                     `bun:",nullzero" json:"user_id"`
+	BookID      int                     `bun:",nullzero" json:"book_id"`
+	Title       string                  `bun:",notnull" json:"title"`
+	Authors     []string                `bun:",type:json,notnull" json:"authors"`
+	Identifiers []ReadThroughIdentifier `bun:",type:json,notnull" json:"identifiers"`
 }
 
 // Began is when rt began, by when it happened.
@@ -286,4 +308,10 @@ type ReadingSession struct {
 	// SourceDeviceID is the Device that reported the Session, when a Device
 	// did and still exists. A browser isn't a Device.
 	SourceDeviceID *string `json:"-"`
+	// KOReaderDocument is the document hash of the KOReader copy the user
+	// dismissed that this Session, with no File, was read in (ADR 0034), so
+	// later reading in the copy extends it and linking the copy gives it the
+	// File. Nil for any other, and once it has a File or its Read-through a
+	// Book.
+	KOReaderDocument *string `bun:"koreader_document" json:"-"`
 }

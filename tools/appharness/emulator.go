@@ -22,7 +22,7 @@ import (
 
 // emulatorPrefix names the base emulator image every run's emulator starts
 // from, read-only, followed by a hash of what it's made from. `mise
-// android:run` leaves emulators with it alone, and those on the ports below.
+// android:run --emulator` refuses it.
 const emulatorPrefix = "shisho-harness-"
 
 // emulatorSnapshot is the base's saved state, booted and settled, that a
@@ -198,22 +198,31 @@ func baseEmulator(ctx context.Context) (string, error) {
 	// One a killed run left may be running on the base about to be made.
 	sweepLeftoverEmulators()
 	name := emulatorBaseName(emulatorImage())
-	ready := filepath.Join(dir, name+".ready")
 	avds, err := avdHome()
 	if err != nil {
 		return "", err
 	}
-	now := time.Now()
-	if _, err := os.Stat(filepath.Join(avds, name+".avd", "snapshots", emulatorSnapshot)); err == nil && os.Chtimes(ready, now, now) == nil {
+	if readyBase(dir, avds, name) {
 		return name, nil
 	}
-	removeStaleEmulatorBases(dir, avds, name)
 	fmt.Fprintln(logOut(ctx), "appharness: making the harness's base emulator, once")
 	if err := makeBaseEmulator(ctx, avds, name); err != nil {
-		removeEmulatorBase(avds, name)
+		_ = removeAVD(avds, name)
 		return "", errors.Wrap(err, "make the base emulator")
 	}
-	return name, errors.WithStack(os.WriteFile(ready, nil, 0o600))
+	return name, errors.WithStack(os.WriteFile(filepath.Join(dir, name+".ready"), nil, 0o600))
+}
+
+// readyBase says whether the base name is made, marking it used, and removes
+// the bases it replaced. They go on every call, not only when one is made:
+// the base a new one replaces was in use moments before, so it's never
+// stale yet then.
+func readyBase(dir, avds, name string) bool {
+	removeStaleEmulatorBases(dir, avds, name)
+	ready := filepath.Join(dir, name+".ready")
+	now := time.Now()
+	_, err := os.Stat(filepath.Join(avds, name+".avd", "snapshots", emulatorSnapshot))
+	return err == nil && os.Chtimes(ready, now, now) == nil
 }
 
 func makeBaseEmulator(ctx context.Context, avds, name string) error {
@@ -302,14 +311,22 @@ func removeStaleEmulatorBases(dir, avds, current string) {
 		if name == current || err != nil || time.Since(info.ModTime()) < staleEmulatorBase {
 			continue
 		}
-		removeEmulatorBase(avds, name)
-		_ = os.Remove(marker)
+		// The marker stays until the files go, so a later call tries again.
+		if removeAVD(avds, name) == nil {
+			_ = os.Remove(marker)
+		}
 	}
 }
 
-func removeEmulatorBase(avds, name string) {
-	_ = os.RemoveAll(filepath.Join(avds, name+".avd"))
-	_ = os.Remove(filepath.Join(avds, name+".ini"))
+// removeAVD deletes the AVD name's files, and the copies of it a swap left
+// (worktreeemulator.go).
+func removeAVD(avds, name string) error {
+	for _, path := range []string{name + ".avd", name + ".avd.new", name + ".avd.old", name + ".ini"} {
+		if err := os.RemoveAll(filepath.Join(avds, path)); err != nil {
+			return errors.WithStack(err)
+		}
+	}
+	return nil
 }
 
 // emulator is a running emulator. Stop it when the run ends.

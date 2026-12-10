@@ -388,6 +388,36 @@ describe("createMockShisho crypto.rc4", () => {
   });
 });
 
+describe("createMockShisho crypto.pc1", () => {
+  // Known answers from the reference implementation of the Pukall cipher,
+  // shared with TestCryptoPC1.
+  it.each([
+    [
+      "00102030405060708090a0b0c0d0e0f0",
+      "The Gift of the Magi",
+      "5b552890d76d2203ebd91f9a9c47a3060eda50bb",
+    ],
+    [
+      "30313233343536373839616263646566",
+      "Attack at dawn",
+      "df570cd585e86573b7176db90e71",
+    ],
+  ])("encrypts with key %s", (key, plaintext, ciphertext) => {
+    expect(hex(shisho.crypto.pc1.encrypt(fromHex(key), utf8(plaintext)))).toBe(
+      ciphertext,
+    );
+    expect(
+      text(shisho.crypto.pc1.decrypt(fromHex(key), fromHex(ciphertext))),
+    ).toBe(plaintext);
+  });
+
+  it("refuses a key that isn't 16 bytes", () => {
+    expect(() =>
+      shisho.crypto.pc1.decrypt(new ArrayBuffer(8), utf8("data")),
+    ).toThrow("shisho.crypto.pc1.decrypt: key must be 16 bytes, got 8");
+  });
+});
+
 describe("createMockShisho crypto.rsa", () => {
   // A 1024-bit PKCS#1 key and outputs made with it by Go's crypto/rsa, the
   // server's implementation.
