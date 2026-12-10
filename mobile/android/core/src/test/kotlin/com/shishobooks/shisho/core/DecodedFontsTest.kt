@@ -11,8 +11,8 @@ import kotlin.test.assertTrue
 
 /** WOFF2 fonts are decoded once and kept, so a preview doesn't decode them again. */
 class DecodedFontsTest {
-    private val folder: File = TempFiles.folder("decoded")
     private val woff2 = javaClass.getResourceAsStream("/woff2/NotoSans-Subset-HmtxNoBearings.woff2")!!.use { it.readBytes() }
+    private val folder: File = TempFiles.folder("decoded")
     private var opened = 0
 
     private fun DecodedFonts.decoded(name: String, version: String, bytes: ByteArray = woff2) = file(name, version) {
