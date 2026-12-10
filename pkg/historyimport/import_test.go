@@ -1,0 +1,591 @@
+package historyimport
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"testing"
+
+	"github.com/shishobooks/shisho/pkg/models"
+	"github.com/shishobooks/shisho/pkg/reading"
+	"github.com/shishobooks/shisho/pkg/testutils/testdb"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// fixtureBooks are the library the fixture exports are read against.
+type fixtureBooks struct {
+	glassOrchard, lanternSeason, emberTide, quietEngines, northbound, hymnsAudio, hymnsEbook *models.Book
+}
+
+func addFixtureBooks(lib *library) fixtureBooks {
+	return fixtureBooks{
+		// The File carries the ISBN-10 of the ISBN-13 the exports have.
+		glassOrchard:  lib.add("The Glass Orchard", []string{"Mara Quill"}, models.FileTypeEPUB, models.IdentifierTypeISBN10, "1841950017"),
+		lanternSeason: lib.add("Lantern Season", []string{"Ida Brook"}, models.FileTypeEPUB),
+		emberTide:     lib.add("Ember Tide", []string{"Tomás Reyes"}, models.FileTypeEPUB),
+		quietEngines:  lib.add("Quiet Engines", []string{"Liu Wen"}, models.FileTypeEPUB),
+		northbound:    lib.add("Northbound", []string{"Asha Kell"}, models.FileTypeM4B, models.IdentifierTypeASIN, "B0NORTH001"),
+		hymnsAudio:    lib.add("Saltwater Hymns", []string{"Ines Okafor"}, models.FileTypeM4B),
+		hymnsEbook:    lib.add("Saltwater Hymns", []string{"Ines Okafor"}, models.FileTypeEPUB),
+	}
+}
+
+// A reader imports Goodreads, then StoryGraph, which knows some of the
+// same books, and then each again.
+func TestImport_GoodreadsThenStoryGraph(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	user := newUser(t, db, "reader")
+	api := newImportAPI(t, db, user)
+	books := addFixtureBooks(newLibrary(t, db))
+
+	// Goodreads.
+	draft := api.mustUpload(fixture(t, "goodreads.csv"))
+	assert.Equal(t, models.HistoryImportServiceGoodreads, draft.Service)
+	assert.Equal(t, map[string][]string{
+		// The ISBN-13 in its ="…" wrapper finds the File's ISBN-10.
+		models.HistoryImportGroupConfident: {"The\u200b Glass Orchard"},
+		// The zero-width space, the series suffix and edition tag, and
+		// authors written another way don't stop a title match.
+		models.HistoryImportGroupSuggested: {"Ember Tide (The Salt Roads, #2)", "Lan\u200btern Season", "Quiet Engines [10th Anniversary Edition]"},
+		models.HistoryImportGroupUnlinked:  {"Harry Potter and the Philosopher's Stone (Harry Potter, #1)", "The Hollow Crown of Ashes"},
+	}, groups(draft))
+	assert.Equal(t, 6, draft.Undecided, "nothing is confirmed until the user says so")
+
+	rows := rowsByTitle(draft)
+	glass := rows["The\u200b Glass Orchard"]
+	require.NotNil(t, glass.Book)
+	assert.Equal(t, books.glassOrchard.ID, glass.Book.Book.ID)
+	assert.Equal(t, []models.ReadThroughIdentifier{
+		{Type: models.IdentifierTypeGoodreads, Value: "9000001"},
+		{Type: models.IdentifierTypeISBN13, Value: "9781841950013"},
+	}, glass.Data.Identifiers, "the ISBN wrappers are stripped, and the empty ISBN-10 left out")
+	assert.Equal(t, 16, *glass.Data.RatingUnits)
+	assert.Equal(t, models.HistoryImportFormatEbook, glass.Data.Format)
+	assert.Equal(t, []string{"favorites"}, glass.Data.Shelves)
+
+	ember := rows["Ember Tide (The Salt Roads, #2)"]
+	assert.Nil(t, ember.Data.RatingUnits, "a Goodreads rating of 0 is unrated")
+	require.NotNil(t, ember.Plan)
+	assert.Equal(t, []string{"finished ?..2019-08-01", "finished ?..?", "finished ?..?"}, planPasses(ember.Plan.Creates),
+		"a read count of 3 with one date is one dated finish and two undated")
+
+	quiet := rows["Quiet Engines [10th Anniversary Edition]"]
+	assert.Equal(t, []string{"underway ?..?"}, planPasses(quiet.Plan.Creates), "Goodreads has no start dates")
+
+	hollow := rows["The Hollow Crown of Ashes"]
+	assert.Equal(t, models.ReadingStatusToRead, hollow.Data.Status)
+	assert.Equal(t, 1, *hollow.Data.ToReadOrder)
+	assert.Empty(t, hollow.Plan.Creates, "To Read comes in with Lists, and needs a Book")
+
+	api.confirmAll()
+	applied := api.mustApply()
+	assert.Equal(t, 7, applied.ReadThroughsCreated)
+	assert.Equal(t, 1, applied.UnlinkedCreated)
+	assert.Equal(t, 3, applied.RatingsSet, "Glass Orchard, Lantern Season, and Philosopher's Stone")
+	require.NotNil(t, applied.AppliedAt)
+
+	assert.Equal(t, []string{"finished ?..2021-03-10"}, passes(api.book(books.glassOrchard.ID).ReadThroughs))
+	assert.InDelta(t, 4.0, *api.book(books.glassOrchard.ID).Rating, 0.001)
+	assert.Len(t, api.book(books.emberTide.ID).ReadThroughs, 3)
+	assert.Nil(t, api.book(books.emberTide.ID).Rating)
+	assert.Equal(t, models.ReadingStatusCurrentlyReading, *api.book(books.quietEngines.ID).Status)
+	unlinked := api.unlinked()
+	require.Len(t, unlinked, 1)
+	philosopher := unlinked[0]
+	assert.Equal(t, "Harry Potter and the Philosopher's Stone (Harry Potter, #1)", philosopher.Title)
+	assert.Equal(t, []string{"J.K. Rowling"}, philosopher.Authors)
+	assert.Equal(t, 20, *philosopher.ReadThrough.Rating, "an unlinked row keeps its Rating on its Read-through")
+
+	// StoryGraph.
+	draft = api.mustUpload(fixture(t, "storygraph.csv"))
+	assert.Equal(t, models.HistoryImportServiceStoryGraph, draft.Service)
+	assert.Equal(t, map[string][]string{
+		// The B0… UID is an ASIN.
+		models.HistoryImportGroupConfident: {"Northbound", "The Glass Orchard"},
+		// A listen picks the audiobook of the two Saltwater Hymns.
+		models.HistoryImportGroupSuggested: {"Ember Tide", "Quiet Engines", "Saltwater Hymns"},
+		models.HistoryImportGroupUnlinked:  {"Harry Potter and the Sorcerer's Stone", "Wintering Light"},
+	}, groups(draft))
+	rows = rowsByTitle(draft)
+	assert.Equal(t, books.hymnsAudio.ID, rows["Saltwater Hymns"].Book.Book.ID)
+	assert.Equal(t, []string{"abandoned 2024-04-01..2024-04-20"}, planPasses(rows["Saltwater Hymns"].Plan.Creates))
+	assert.Equal(t, []string{"finished 2020-02-01..2020-02-09", "finished 2023-06-01..2023-06-05"}, planPasses(rows["Northbound"].Plan.Creates))
+	assert.Equal(t, 15, *rows["Northbound"].Data.RatingUnits, "3.75 stars")
+	assert.Equal(t, 18, *rows["The Glass Orchard"].Data.RatingUnits, "4.5 stars")
+	assert.False(t, rows["The Glass Orchard"].Plan.RatingApplies, "the Book has a Rating already")
+	require.Len(t, rows["The Glass Orchard"].Plan.Combines, 1, "the same pass, with a begin day Goodreads didn't have")
+	assert.False(t, rows["The Glass Orchard"].Plan.Combines[0].Conflict)
+	assert.Empty(t, rows["The Glass Orchard"].Plan.Creates)
+
+	// Philosopher's and Sorcerer's Stone are one book under two titles: the
+	// reader points the row at the Unlinked Read-through Goodreads left.
+	sorcerer := rows["Harry Potter and the Sorcerer's Stone"]
+	assert.Equal(t, 0, sorcerer.Plan.Joins, "no identity of its own yet")
+	draft = api.mustUpdateRow(sorcerer.ID, UpdateHistoryImportRowPayload{
+		Target: strp(models.HistoryImportTargetUnlinked), ReadThroughID: &philosopher.ReadThrough.ID,
+	})
+	sorcerer = rowsByTitle(draft)["Harry Potter and the Sorcerer's Stone"]
+	assert.True(t, sorcerer.Confirmed, "choosing a target confirms the row")
+	require.NotNil(t, sorcerer.Unlinked)
+	assert.Equal(t, "Harry Potter and the Philosopher's Stone (Harry Potter, #1)", sorcerer.Unlinked.Title)
+	assert.Equal(t, 1, sorcerer.Plan.Joins)
+	assert.Len(t, sorcerer.Plan.Combines, 1)
+
+	api.confirmAll()
+	applied = api.mustApply()
+	assert.Equal(t, 3, applied.ReadThroughsCreated, "Northbound's two passes and Saltwater Hymns")
+	assert.Equal(t, 0, applied.UnlinkedCreated)
+	assert.Equal(t, 4, applied.ReadThroughsUpdated, "begin days for Glass Orchard, Ember Tide, Quiet Engines, and the Stone")
+	assert.Equal(t, 1, applied.RatingsSet, "only Northbound had none")
+
+	assert.Equal(t, []string{"finished 2021-03-01..2021-03-10"}, passes(api.book(books.glassOrchard.ID).ReadThroughs))
+	assert.Equal(t, []string{"finished 2019-07-20..2019-08-01", "finished ?..?", "finished ?..?"}, passes(api.book(books.emberTide.ID).ReadThroughs))
+	assert.Equal(t, []string{"underway 2026-11-20..?"}, passes(api.book(books.quietEngines.ID).ReadThroughs))
+	assert.Equal(t, models.ReadingStatusDidNotFinish, *api.book(books.hymnsAudio.ID).Status)
+	assert.Nil(t, api.book(books.hymnsEbook.ID).Status)
+	unlinked = api.unlinked()
+	require.Len(t, unlinked, 1, "one book under two titles is one Unlinked Read-through")
+	assert.Equal(t, "2005-07-10", *unlinked[0].ReadThrough.BeginDay)
+
+	// Each again creates nothing.
+	applied = api.importAll(fixture(t, "goodreads.csv"))
+	assert.Zero(t, applied.ReadThroughsCreated)
+	assert.Zero(t, applied.ReadThroughsUpdated)
+	assert.Zero(t, applied.RatingsSet)
+	draft = api.mustUpload(fixture(t, "storygraph.csv"))
+	assert.Equal(t, models.HistoryImportGroupUnlinked, rowsByTitle(draft)["Harry Potter and the Sorcerer's Stone"].Group)
+	assert.Equal(t, 1, rowsByTitle(draft)["Harry Potter and the Sorcerer's Stone"].Plan.Joins,
+		"the Stone took the Sorcerer's ISBN, so it's found this time")
+	api.confirmAll()
+	applied = api.mustApply()
+	assert.Zero(t, applied.ReadThroughsCreated)
+	assert.Zero(t, applied.ReadThroughsUpdated)
+	assert.Len(t, api.history("").Items, 10)
+
+	// A Read-through deleted since comes back.
+	undated := api.book(books.emberTide.ID).ReadThroughs
+	var gone int
+	for _, rt := range undated {
+		if rt.EndDay == nil {
+			gone = rt.ID
+		}
+	}
+	rec := api.do(http.MethodDelete, fmt.Sprintf("/read-throughs/%d", gone), nil)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Len(t, api.book(books.emberTide.ID).ReadThroughs, 2)
+	applied = api.importAll(fixture(t, "goodreads.csv"))
+	assert.Equal(t, 1, applied.ReadThroughsCreated)
+	assert.Len(t, api.book(books.emberTide.ID).ReadThroughs, 3)
+
+	// Reading History lists each applied import.
+	rec = api.do(http.MethodGet, "/imports", nil)
+	require.Equal(t, http.StatusOK, rec.Code)
+	records := decode[[]models.HistoryImport](t, rec)
+	require.Len(t, records, 5)
+	assert.Equal(t, models.HistoryImportServiceGoodreads, records[0].Service, "latest first")
+	assert.Equal(t, 1, records[0].ReadThroughsCreated)
+}
+
+func planPasses(list []models.HistoryImportPass) []string {
+	rts := make([]*models.ReadThrough, len(list))
+	for i, p := range list {
+		rts[i] = &models.ReadThrough{Outcome: p.Outcome, BeginDay: p.BeginDay, EndDay: p.EndDay}
+	}
+	return passes(rts)
+}
+
+func TestImport_RefusesAFileThatIsntAnExport(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	api := newImportAPI(t, db, newUser(t, db, "reader"))
+
+	for name, content := range map[string]string{
+		"another CSV":  "Name,Amount\nRent,1200\n",
+		"empty":        "",
+		"not CSV":      "\x00\x01\x02 binary",
+		"half a match": "Title,Author,My Rating\nDune,Frank Herbert,5\n",
+	} {
+		rec := api.upload(content)
+		assert.Equal(t, http.StatusUnprocessableEntity, rec.Code, name)
+		assert.Contains(t, rec.Body.String(), "isn't a Goodreads or StoryGraph export", name)
+	}
+	rec := api.do(http.MethodGet, "/imports/draft?today="+today, nil)
+	assert.Equal(t, http.StatusNotFound, rec.Code, "a refused file leaves no draft")
+}
+
+func TestImport_EachUserHasAtMostOneDraft(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	api := newImportAPI(t, db, newUser(t, db, "reader"))
+	other := newImportAPI(t, db, newUser(t, db, "other"))
+
+	api.mustUpload(fixture(t, "goodreads.csv"))
+	rec := api.upload(fixture(t, "storygraph.csv"))
+	assert.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
+	assert.Equal(t, models.HistoryImportServiceGoodreads, api.draft().Service)
+
+	// Another user's draft is theirs.
+	other.mustUpload(fixture(t, "storygraph.csv"))
+
+	rec = api.do(http.MethodDelete, "/imports/draft", nil)
+	require.Equal(t, http.StatusNoContent, rec.Code)
+	rec = api.do(http.MethodGet, "/imports/draft?today="+today, nil)
+	assert.Equal(t, http.StatusNotFound, rec.Code, "Discard deletes the draft")
+	assert.Equal(t, models.HistoryImportServiceStoryGraph, other.draft().Service)
+	api.mustUpload(fixture(t, "storygraph.csv"))
+}
+
+func TestImport_ApplyWaitsForEveryRow(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	user := newUser(t, db, "reader")
+	api := newImportAPI(t, db, user)
+	lib := newLibrary(t, db)
+	lib.add("Lantern Season", []string{"Ida Brook"}, models.FileTypeEPUB)
+	// Two Books of one title and author leave the row a choice to make.
+	twinA := lib.add("Ember Tide", []string{"Tomas Reyes"}, models.FileTypeEPUB)
+	lib.add("Ember Tide", []string{"Tomas Reyes"}, models.FileTypePDF)
+
+	draft := api.mustUpload(fixture(t, "goodreads.csv"))
+	rows := rowsByTitle(draft)
+	ember := rows["Ember Tide (The Salt Roads, #2)"]
+	assert.Equal(t, models.HistoryImportGroupNeedsChoice, ember.Group)
+	assert.Nil(t, ember.Target)
+	assert.Len(t, ember.Candidates, 2)
+	assert.Nil(t, ember.Plan)
+
+	rec := api.apply()
+	assert.Equal(t, http.StatusUnprocessableEntity, rec.Code)
+	assert.Contains(t, rec.Body.String(), "Confirm or skip every row")
+
+	// Confirming every group confirms all but the row with no Book chosen.
+	draft = api.confirmAll()
+	assert.Equal(t, 1, draft.Undecided)
+	rec = api.updateRow(ember.ID, UpdateHistoryImportRowPayload{Confirmed: ptr(true)})
+	assert.Equal(t, http.StatusUnprocessableEntity, rec.Code, "a row with no Book can't be confirmed")
+	assert.Equal(t, http.StatusUnprocessableEntity, api.apply().Code)
+
+	// Leaving and coming back keeps every choice.
+	draft = api.mustUpdateRow(ember.ID, UpdateHistoryImportRowPayload{Target: strp(models.HistoryImportTargetBook), BookID: &twinA.ID})
+	assert.Zero(t, draft.Undecided)
+	again := rowsByTitle(api.draft())["Ember Tide (The Salt Roads, #2)"]
+	assert.True(t, again.Confirmed)
+	assert.Equal(t, twinA.ID, again.Book.Book.ID)
+
+	// A skipped row is decided, and brings nothing.
+	hollow := rowsByTitle(api.draft())["The Hollow Crown of Ashes"]
+	draft = api.mustUpdateRow(hollow.ID, UpdateHistoryImportRowPayload{Target: strp(models.HistoryImportTargetSkip)})
+	assert.Zero(t, draft.Undecided)
+
+	applied := api.mustApply()
+	assert.Equal(t, 1, applied.RowsSkipped)
+	assert.Len(t, api.book(twinA.ID).ReadThroughs, 3)
+	rec = api.do(http.MethodGet, "/imports/draft?today="+today, nil)
+	assert.Equal(t, http.StatusNotFound, rec.Code, "applying leaves no draft")
+}
+
+func TestImport_OnlyBooksTheUserCanReachAreCandidates(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	user := newUser(t, db, "reader")
+	lib := newLibrary(t, db)
+	hidden := newLibrary(t, db)
+	user.LibraryAccess = []*models.UserLibraryAccess{{UserID: user.ID, LibraryID: &lib.id}}
+	api := newImportAPI(t, db, user)
+	out := hidden.add("Lantern Season", []string{"Ida Brook"}, models.FileTypeEPUB)
+
+	row := rowsByTitle(api.mustUpload(fixture(t, "goodreads.csv")))["Lan\u200btern Season"]
+	assert.Equal(t, models.HistoryImportGroupUnlinked, row.Group)
+	rec := api.updateRow(row.ID, UpdateHistoryImportRowPayload{Target: strp(models.HistoryImportTargetBook), BookID: &out.ID})
+	assert.Equal(t, http.StatusUnprocessableEntity, rec.Code, "a Book out of reach can't be chosen")
+}
+
+// A Book deleted and added back: its Unlinked Read-through matches the row
+// by identifier, and linking the row to the Book brings it along.
+func TestImport_ARowLinkedToABookBringsItsEarlierUnlinkedReadThroughs(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	user := newUser(t, db, "reader")
+	api := newImportAPI(t, db, user)
+	lib := newLibrary(t, db)
+	gone := lib.add("The Glass Orchard", []string{"Mara Quill"}, models.FileTypeEPUB, models.IdentifierTypeISBN13, "9781841950013")
+	api.transition(gone.ID, "finish")
+	ctx := context.Background()
+	require.NoError(t, reading.UnlinkBooks(ctx, db, []int{gone.ID}))
+	_, err := db.NewDelete().Model((*models.Book)(nil)).Where("id = ?", gone.ID).Exec(ctx)
+	require.NoError(t, err)
+	require.Len(t, api.unlinked(), 1)
+
+	back := lib.add("The Glass Orchard", []string{"Mara Quill"}, models.FileTypeEPUB, models.IdentifierTypeISBN13, "9781841950013")
+	row := rowsByTitle(api.mustUpload(fixture(t, "goodreads.csv")))["The\u200b Glass Orchard"]
+	assert.Equal(t, back.ID, row.Book.Book.ID)
+	assert.Equal(t, 1, row.Plan.Links)
+
+	api.confirmAll()
+	applied := api.mustApply()
+	assert.Equal(t, 1, applied.ReadThroughsLinked)
+	for _, entry := range api.unlinked() {
+		assert.NotEqual(t, "The Glass Orchard", entry.Title)
+	}
+	assert.Equal(t, []string{"finished ?..2021-03-10", "finished ?.." + today}, passes(api.book(back.ID).ReadThroughs))
+}
+
+// A reader who hit Mark as read on the day they set Shisho up says the
+// finish Goodreads has from years before is the same pass.
+func TestImport_APossibleDuplicateCanBeTheSamePass(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	user := newUser(t, db, "reader")
+	api := newImportAPI(t, db, user)
+	lib := newLibrary(t, db)
+	book := lib.add("Lantern Season", []string{"Ida Brook"}, models.FileTypeEPUB)
+	other := lib.add("The Glass Orchard", []string{"Mara Quill"}, models.FileTypeEPUB)
+	api.transition(book.ID, "finish")
+	api.transition(other.ID, "finish")
+
+	rows := rowsByTitle(api.mustUpload(fixture(t, "goodreads.csv")))
+	lantern := rows["Lan\u200btern Season"]
+	require.Len(t, lantern.Plan.Duplicates, 1)
+	duplicate := lantern.Plan.Duplicates[0]
+	assert.Equal(t, "2022-01-05", *duplicate.Imported.EndDay)
+	assert.Equal(t, today, *duplicate.Existing.EndDay)
+	assert.Equal(t, []string{"finished ?..2022-01-05"}, planPasses(lantern.Plan.Creates), "separate unless the reader says otherwise")
+
+	draft := api.mustUpdateRow(lantern.ID, UpdateHistoryImportRowPayload{Duplicate: strp(models.HistoryImportDuplicateSameImportedDays)})
+	lantern = rowsByTitle(draft)["Lan\u200btern Season"]
+	assert.Empty(t, lantern.Plan.Creates)
+	assert.False(t, lantern.Confirmed, "a duplicate choice alone doesn't confirm the row")
+
+	api.confirmAll()
+	api.mustApply()
+	assert.Equal(t, []string{"finished ?..2022-01-05"}, passes(api.book(book.ID).ReadThroughs))
+	assert.Equal(t, []string{"finished ?..2021-03-10", "finished ?.." + today}, passes(api.book(other.ID).ReadThroughs),
+		"the other duplicate stayed separate")
+}
+
+func TestImport_DayConflictsKeepShishosDaysUnlessChosen(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	user := newUser(t, db, "reader")
+	api := newImportAPI(t, db, user)
+	lib := newLibrary(t, db)
+	glass := lib.add("The Glass Orchard", []string{"Mara Quill"}, models.FileTypeEPUB, models.IdentifierTypeISBN13, "9781841950013")
+	northbound := lib.add("Northbound", []string{"Asha Kell"}, models.FileTypeM4B, models.IdentifierTypeASIN, "B0NORTH001")
+	// Shisho has each finishing on a later day than StoryGraph says.
+	for _, book := range []*models.Book{glass, northbound} {
+		api.transition(book.ID, "finish")
+	}
+	api.patchReadThrough(api.book(glass.ID).ReadThroughs[0].ID, strp("2021-03-01"), strp("2021-03-12"))
+	api.patchReadThrough(api.book(northbound.ID).ReadThroughs[0].ID, strp("2020-02-01"), strp("2020-02-11"))
+
+	rows := rowsByTitle(api.mustUpload(fixture(t, "storygraph.csv")))
+	conflict := rows["The Glass Orchard"].Plan.Combines[0]
+	assert.True(t, conflict.Conflict)
+	assert.Equal(t, "2021-03-12", *conflict.ShishoDays.EndDay)
+	assert.Equal(t, "2021-03-10", *conflict.ImportedDays.EndDay)
+	assert.Equal(t, reading.KeepDaysBook, rows["The Glass Orchard"].KeepDays)
+
+	// "Use imported days" for every row, then back to Shisho's for one.
+	api.bulk(UpdateHistoryImportRowsPayload{KeepDays: strp(reading.KeepDaysReadThrough)})
+	api.mustUpdateRow(rows["The Glass Orchard"].ID, UpdateHistoryImportRowPayload{KeepDays: strp(reading.KeepDaysBook)})
+	api.confirmAll()
+	api.mustApply()
+	assert.Equal(t, []string{"finished 2021-03-01..2021-03-12"}, passes(api.book(glass.ID).ReadThroughs))
+	assert.Equal(t, []string{"finished 2020-02-01..2020-02-09", "finished 2023-06-01..2023-06-05"}, passes(api.book(northbound.ID).ReadThroughs))
+}
+
+func TestImport_CurrentlyReadingOnABookUnderwayOnlyFillsDays(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	user := newUser(t, db, "reader")
+	api := newImportAPI(t, db, user)
+	lib := newLibrary(t, db)
+	book := lib.add("Quiet Engines", []string{"Liu Wen"}, models.FileTypeEPUB)
+	api.transition(book.ID, "start")
+	underway := api.book(book.ID).ReadThroughs[0]
+	api.patchReadThrough(underway.ID, nil, nil)
+
+	content := storyGraph(t, map[string]string{
+		"Title": "Quiet Engines", "Authors": "Liu Wen", "Read Status": "currently-reading",
+		"Dates Read": "2026/11/20-", "Format": "paperback",
+	})
+	row := api.mustUpload(content).Rows[0]
+	require.Len(t, row.Plan.Combines, 1)
+	assert.Empty(t, row.Plan.Creates)
+	api.confirmAll()
+	api.mustApply()
+	rts := api.book(book.ID).ReadThroughs
+	require.Len(t, rts, 1)
+	assert.Equal(t, underway.ID, rts[0].ID)
+	assert.Equal(t, "2026-11-20", *rts[0].BeginDay)
+}
+
+func TestImport_CurrentlyReadingAfterAFinishIsFlagged(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	user := newUser(t, db, "reader")
+	api := newImportAPI(t, db, user)
+	lib := newLibrary(t, db)
+	book := lib.add("Quiet Engines", []string{"Liu Wen"}, models.FileTypeEPUB)
+	api.transition(book.ID, "finish")
+	api.patchReadThrough(api.book(book.ID).ReadThroughs[0].ID, nil, strp("2026-11-25"))
+
+	dated := storyGraph(t, map[string]string{
+		"Title": "Quiet Engines", "Authors": "Liu Wen", "Read Status": "currently-reading", "Dates Read": "2026/11/20-",
+	})
+	assert.True(t, api.mustUpload(dated).Rows[0].Plan.UnderwayAfterEnded, "it ended after the imported pass began")
+	require.Equal(t, http.StatusNoContent, api.do(http.MethodDelete, "/imports/draft", nil).Code)
+
+	before := storyGraph(t, map[string]string{
+		"Title": "Quiet Engines", "Authors": "Liu Wen", "Read Status": "currently-reading", "Dates Read": "2026/11/30-",
+	})
+	assert.False(t, api.mustUpload(before).Rows[0].Plan.UnderwayAfterEnded)
+	require.Equal(t, http.StatusNoContent, api.do(http.MethodDelete, "/imports/draft", nil).Code)
+
+	undated := goodreads(t, map[string]string{
+		"Book Id": "1", "Title": "Quiet Engines", "Author": "Liu Wen", "Exclusive Shelf": "currently-reading",
+	})
+	assert.True(t, api.mustUpload(undated).Rows[0].Plan.UnderwayAfterEnded, "any finish, when the pass has no begin day")
+}
+
+func TestImport_CurrentlyReadingOnAReferenceBookNeedsAChoice(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	user := newUser(t, db, "reader")
+	api := newImportAPI(t, db, user)
+	lib := newLibrary(t, db)
+	book := lib.add("Quiet Engines", []string{"Liu Wen"}, models.FileTypeEPUB)
+	rec := api.do(http.MethodPost, fmt.Sprintf("/books/%d/reference", book.ID), reading.MarkReferencePayload{})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	content := storyGraph(t, map[string]string{
+		"Title": "Quiet Engines", "Authors": "Liu Wen", "Read Status": "currently-reading", "Dates Read": "2026/11/20-",
+	})
+	row := api.mustUpload(content).Rows[0]
+	assert.Equal(t, models.HistoryImportGroupNeedsChoice, row.Group)
+	assert.True(t, row.Plan.NeedsReferenceChoice)
+	assert.Equal(t, 1, api.confirmAll().Undecided, "confirm all leaves a row that needs a choice")
+	assert.Equal(t, http.StatusUnprocessableEntity, api.updateRow(row.ID, UpdateHistoryImportRowPayload{Confirmed: ptr(true)}).Code)
+
+	draft := api.mustUpdateRow(row.ID, UpdateHistoryImportRowPayload{Reference: strp(reading.ReferenceChoiceFinish)})
+	assert.Zero(t, draft.Undecided, "making the choice confirms the row")
+	assert.Equal(t, []string{"finished 2026-11-20.." + today}, planPasses(draft.Rows[0].Plan.Creates))
+	api.mustApply()
+	resp := api.book(book.ID)
+	assert.Equal(t, models.ReadingStatusReference, *resp.Status)
+	assert.Equal(t, []string{"finished 2026-11-20.." + today}, passes(resp.ReadThroughs))
+}
+
+func TestImport_ARatingFillsOnlyBooksWithNone(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	user := newUser(t, db, "reader")
+	api := newImportAPI(t, db, user)
+	lib := newLibrary(t, db)
+	glass := lib.add("The Glass Orchard", []string{"Mara Quill"}, models.FileTypeEPUB, models.IdentifierTypeISBN13, "9781841950013")
+	lantern := lib.add("Lantern Season", []string{"Ida Brook"}, models.FileTypeEPUB)
+	rec := api.do(http.MethodPut, fmt.Sprintf("/books/%d/rating", glass.ID), reading.SetRatingPayload{Rating: ptr(2.5)})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	applied := api.importAll(fixture(t, "goodreads.csv"))
+	assert.Equal(t, 2, applied.RatingsSet, "Lantern Season and the unlinked Stone")
+	assert.InDelta(t, 2.5, *api.book(glass.ID).Rating, 0.001)
+	assert.InDelta(t, 3.0, *api.book(lantern.ID).Rating, 0.001)
+}
+
+func TestImport_ParsesEachServicesQuirks(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	user := newUser(t, db, "reader")
+	api := newImportAPI(t, db, user)
+
+	content := goodreads(t,
+		map[string]string{
+			"Book Id": "1", "Title": "Unrated Twice", "Author": "Ann Vale", "Additional Authors": "Bo Lind, Cy Moss",
+			"Exclusive Shelf": "read", "Read Count": "2", "My Rating": "0", "ISBN": `="0306406152"`, "ISBN13": `=""`,
+			"Bookshelves": "read, favorites, book-club", "Binding": "Audible Audio",
+		},
+		map[string]string{"Book Id": "2", "Title": "Read Undated", "Author": "Ann Vale", "Exclusive Shelf": "read", "My Rating": "4.5"},
+		map[string]string{"Book Id": "3", "Title": "Gave Up", "Author": "Ann Vale", "Exclusive Shelf": "did-not-finish", "Date Read": "2020/01/02"},
+	)
+	rows := rowsByTitle(api.mustUpload(content))
+	twice := rows["Unrated Twice"]
+	assert.Equal(t, []string{"Ann Vale", "Bo Lind", "Cy Moss"}, twice.Data.Authors)
+	assert.Nil(t, twice.Data.RatingUnits)
+	assert.Equal(t, models.HistoryImportFormatAudio, twice.Data.Format)
+	assert.Equal(t, []string{"favorites", "book-club"}, twice.Data.Shelves)
+	assert.Equal(t, []models.ReadThroughIdentifier{
+		{Type: models.IdentifierTypeGoodreads, Value: "1"},
+		{Type: models.IdentifierTypeISBN10, Value: "0306406152"},
+	}, twice.Data.Identifiers)
+	assert.Equal(t, []string{"finished ?..?", "finished ?..?"}, planPasses(twice.Data.Passes))
+	assert.Equal(t, 18, *rows["Read Undated"].Data.RatingUnits, "fractional ratings are kept")
+	assert.Equal(t, []string{"finished ?..?"}, planPasses(rows["Read Undated"].Data.Passes), "read with no date or count is one undated finish")
+	assert.Equal(t, []string{"abandoned ?..2020-01-02"}, planPasses(rows["Gave Up"].Data.Passes))
+	require.Equal(t, http.StatusNoContent, api.do(http.MethodDelete, "/imports/draft", nil).Code)
+
+	content = storyGraph(t,
+		map[string]string{
+			"Title": "Many Ranges", "Authors": "Ann Vale, Bo Lind", "Read Status": "read", "Read Count": "4",
+			"Dates Read": "2023/06/01-2023/06/05, 2020/02/01-2020/02/09,  2021/01/01", "Star Rating": "2.25", "Format": "digital",
+		},
+		map[string]string{"Title": "Undated Read", "Authors": "Ann Vale", "Read Status": "read", "Last Date Read": "2022/02/02"},
+		map[string]string{"Title": "Gave Up Too", "Authors": "Ann Vale", "Read Status": "did-not-finish"},
+		map[string]string{"Title": "On Hold", "Authors": "Ann Vale", "Read Status": "paused", "Dates Read": "2019/01/01-2019/01/09, 2026/10/01-"},
+		map[string]string{"Title": "Later", "Authors": "Ann Vale", "Read Status": "to-read", "Date Added": "2024/05/05"},
+		map[string]string{"Title": "Sooner", "Authors": "Ann Vale", "Read Status": "to-read", "Date Added": "2023/05/05"},
+	)
+	rows = rowsByTitle(api.mustUpload(content))
+	many := rows["Many Ranges"]
+	assert.Equal(t, []string{"Ann Vale", "Bo Lind"}, many.Data.Authors)
+	assert.Equal(t, 9, *many.Data.RatingUnits)
+	assert.Equal(t, []string{"finished 2020-02-01..2020-02-09", "finished 2023-06-01..2023-06-05", "finished ?..2021-01-01", "finished ?..?"}, planPasses(many.Data.Passes),
+		"each range is a pass, and a read count above them adds undated ones")
+	assert.Equal(t, []string{"finished ?..2022-02-02"}, planPasses(rows["Undated Read"].Data.Passes))
+	assert.Equal(t, []string{"abandoned ?..?"}, planPasses(rows["Gave Up Too"].Data.Passes))
+	onHold := rows["On Hold"].Data.Passes
+	assert.Equal(t, []string{"finished 2019-01-01..2019-01-09", "underway 2026-10-01..?"}, planPasses(onHold))
+	assert.True(t, onHold[len(onHold)-1].Paused)
+	assert.Equal(t, 2, *rows["Later"].Data.ToReadOrder)
+	assert.Equal(t, 1, *rows["Sooner"].Data.ToReadOrder)
+}
+
+func TestImport_SearchesUnlinkedReadThroughsByIdentity(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	user := newUser(t, db, "reader")
+	api := newImportAPI(t, db, user)
+	content := goodreads(t,
+		map[string]string{"Book Id": "1", "Title": "Paper Moons", "Author": "Odile Varn", "Exclusive Shelf": "read", "Read Count": "2"},
+		map[string]string{"Book Id": "2", "Title": "Iron Choir", "Author": "Pell Arden", "Exclusive Shelf": "read"},
+	)
+	api.importAll(content)
+
+	rec := api.do(http.MethodGet, "/imports/unlinked?search=varn", nil)
+	require.Equal(t, http.StatusOK, rec.Code)
+	found := decode[[]HistoryImportUnlinked](t, rec)
+	require.Len(t, found, 1)
+	assert.Equal(t, "Paper Moons", found[0].Title)
+	assert.Equal(t, 2, found[0].Count, "rereads are one identity")
+	rec = api.do(http.MethodGet, "/imports/unlinked", nil)
+	assert.Len(t, decode[[]HistoryImportUnlinked](t, rec), 2)
+}
+
+// A database failure is a server error, not one of the refusals.
+func TestImport_DatabaseFailureIs500(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	api := newImportAPI(t, db, newUser(t, db, "reader"))
+	_, err := db.ExecContext(context.Background(), `DROP TABLE history_import_rows`)
+	require.NoError(t, err)
+	_, err = db.ExecContext(context.Background(), `DROP TABLE history_imports`)
+	require.NoError(t, err)
+
+	assert.Equal(t, http.StatusInternalServerError, api.upload(fixture(t, "goodreads.csv")).Code)
+	assert.Equal(t, http.StatusInternalServerError, api.do(http.MethodGet, "/imports/draft?today="+today, nil).Code)
+	assert.Equal(t, http.StatusInternalServerError, api.apply().Code)
+	assert.Equal(t, http.StatusInternalServerError, api.do(http.MethodDelete, "/imports/draft", nil).Code)
+	assert.Equal(t, http.StatusInternalServerError, api.updateRow(1, UpdateHistoryImportRowPayload{Confirmed: ptr(true)}).Code)
+}

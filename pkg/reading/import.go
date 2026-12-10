@@ -1,0 +1,801 @@
+package reading
+
+import (
+	"context"
+	"database/sql"
+	"slices"
+	"time"
+
+	"github.com/pkg/errors"
+	"github.com/shishobooks/shisho/pkg/bookmatch"
+	"github.com/shishobooks/shisho/pkg/models"
+	"github.com/uptrace/bun"
+)
+
+// A History Import brings Read-throughs and Ratings from another service's
+// export (ADR 0034). Each row of it goes to a Book, or stays unlinked with
+// the user's Unlinked Read-throughs of the same identity, and its passes
+// pair with the Read-throughs already there by the pairing rule, so
+// importing the same history again adds only what isn't there. The History
+// Import module parses, matches, and keeps the user's decisions; planning
+// and applying a row is here, so the reading rules stay in one place.
+
+// ErrImportNeedsReferenceChoice refuses applying a row that lands a pass
+// underway on a Reference Book with no Reference choice made.
+var ErrImportNeedsReferenceChoice = errors.New("a row needs a reference choice")
+
+// ImportItem is one row of a History Import as the reading service plans
+// and applies it.
+type ImportItem struct {
+	Title       string
+	Authors     []string
+	Identifiers []models.ReadThroughIdentifier
+	Passes      []models.HistoryImportPass
+	RatingUnits *int
+	// BookID is the Book the row goes to. Without one, the row stays
+	// unlinked, with the identity of ReadThroughID, an Unlinked
+	// Read-through the user chose, or, when that's nil, its own.
+	BookID        *int
+	ReadThroughID *int
+	// KeepDays is whose days a pass whose days conflict keeps: the
+	// Read-through Shisho has (KeepDaysBook, the default) or the imported
+	// pass (KeepDaysReadThrough).
+	KeepDays string
+	// Duplicate is what a pass does with a pass the Book has of the same
+	// outcome whose days don't overlap (a models.HistoryImportDuplicate),
+	// separate by default.
+	Duplicate string
+	// Reference is the choice for a pass underway landing on a Reference
+	// Book: finish, abandon, or remove_reference.
+	Reference string
+}
+
+// ImportCombine is an imported pass that combines with a Read-through the
+// user has.
+type ImportCombine struct {
+	// ReadThrough is the Read-through it combines with.
+	ReadThrough *models.ReadThrough
+	Imported    Pass
+	// Conflict is true when a day both know differs.
+	Conflict bool
+	// ShishoDays and ImportedDays are the combined pass's days keeping the
+	// Read-through's or the imported pass's, each with any missing filled
+	// in from the other.
+	ShishoDays   PassDays
+	ImportedDays PassDays
+}
+
+// changes reports whether combining with keep changes the Read-through's
+// days.
+func (c ImportCombine) changes(keepImported bool) bool {
+	days := c.days(keepImported)
+	return !sameDay(days.BeginDay, c.ReadThrough.BeginDay) || !sameDay(days.EndDay, c.ReadThrough.EndDay)
+}
+
+func (c ImportCombine) days(keepImported bool) PassDays {
+	if keepImported {
+		return c.ImportedDays
+	}
+	return c.ShishoDays
+}
+
+func sameDay(a, b *string) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
+// ImportPlan is what applying a row would do.
+type ImportPlan struct {
+	// Creates are the passes that become Read-throughs of their own.
+	Creates []Pass
+	// Combines are the passes that combine with one the user has by the
+	// pairing rule.
+	Combines []ImportCombine
+	// Duplicates are passes the pairing rule keeps separate from one of
+	// the Book's with the same outcome, which the user may say are the
+	// same pass. They're also in Creates while the row keeps them
+	// separate.
+	Duplicates []ImportCombine
+	// Links are the user's Unlinked Read-throughs of the row's identity
+	// that linking it to a Book links too.
+	Links []*models.ReadThrough
+	// Joins are the Unlinked Read-throughs of the identity an unlinked row
+	// joins.
+	Joins []*models.ReadThrough
+	// RatingApplies is whether the row's Rating goes to the Book, or to its
+	// Unlinked Read-throughs: they have none.
+	RatingApplies bool
+	// NeedsReferenceChoice is a pass underway landing on a Reference Book.
+	NeedsReferenceChoice bool
+	// UnderwayAfterEnded flags a pass underway on a Book with a Read-through
+	// that ended after it began, or with any that ended when it has no
+	// begin day: the services disagree about whether it's underway.
+	UnderwayAfterEnded bool
+}
+
+// ImportCounts are what applying a History Import did.
+type ImportCounts struct {
+	Created         int
+	UnlinkedCreated int
+	Updated         int
+	Linked          int
+	Ratings         int
+}
+
+// PlanImport works out what applying each of items for user would do,
+// without doing it, each on its own against what the user has now. The
+// caller checks the user can reach each item's Book. today is the user's
+// date, which a Reference choice that ends a pass ends it on.
+func (svc *Service) PlanImport(ctx context.Context, userID int, items []ImportItem, today string) ([]ImportPlan, error) {
+	run, err := newImportRun(ctx, svc.db, userID, items, today, svc.now())
+	if err != nil {
+		return nil, err
+	}
+	plans := make([]ImportPlan, len(items))
+	for i := range items {
+		if plans[i], err = run.plan(ctx, svc.db, i); err != nil {
+			return nil, err
+		}
+	}
+	return plans, nil
+}
+
+// ApplyImport applies items for user, in order, in one transaction, and
+// then runs finish in it with what it did, so the caller can record the
+// import with the rest. The caller checks the user can reach each item's
+// Book. Each item goes through the pairing rule against what the user has
+// by then, earlier items included, so applying the same items again
+// creates nothing.
+func (svc *Service) ApplyImport(ctx context.Context, userID int, items []ImportItem, today string, finish func(ctx context.Context, tx bun.Tx, counts ImportCounts) error) (ImportCounts, error) {
+	var counts ImportCounts
+	err := svc.db.RunInTx(ctx, &sql.TxOptions{}, func(ctx context.Context, tx bun.Tx) error {
+		counts = ImportCounts{}
+		run, err := newImportRun(ctx, tx, userID, items, today, svc.now())
+		if err != nil {
+			return err
+		}
+		for i := range items {
+			if err := run.apply(ctx, tx, i, &counts); err != nil {
+				return err
+			}
+		}
+		return finish(ctx, tx, counts)
+	})
+	return counts, err
+}
+
+// importRun is what planning or applying items needs to know of the
+// user's Unlinked Read-throughs: which identity each is, by
+// bookmatch.Group, along with the items' own.
+type importRun struct {
+	userID int
+	items  []ImportItem
+	today  string
+	now    time.Time
+	// unlinked are the user's Unlinked Read-throughs when the run began,
+	// and groups their identities, then the items'.
+	unlinked []*models.ReadThrough
+	groups   []int
+	// created are the Unlinked Read-throughs applying made, by identity.
+	created map[int][]int
+}
+
+func newImportRun(ctx context.Context, db bun.IDB, userID int, items []ImportItem, today string, now time.Time) (*importRun, error) {
+	run := &importRun{userID: userID, items: items, today: today, now: now, created: map[int][]int{}}
+	err := db.NewSelect().Model(&run.unlinked).Where("rt.user_id = ? AND rt.book_id IS NULL", userID).OrderExpr("rt.id").Scan(ctx)
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+	keys := make([]bookmatch.Key, 0, len(run.unlinked)+len(items))
+	for _, rt := range run.unlinked {
+		keys = append(keys, readThroughKey(rt))
+	}
+	for _, item := range items {
+		keys = append(keys, bookmatch.Prepare(identityOf(item.Title, item.Authors, item.Identifiers)))
+	}
+	run.groups = bookmatch.Group(keys)
+	return run, nil
+}
+
+// itemGroup is the identity of item i.
+func (run *importRun) itemGroup(i int) int {
+	return run.groups[len(run.unlinked)+i]
+}
+
+// targetGroup is the identity unlinked item i joins: its chosen Unlinked
+// Read-through's, or its own when it chose none or that one has since been
+// linked or deleted.
+func (run *importRun) targetGroup(i int) int {
+	if id := run.items[i].ReadThroughID; id != nil {
+		for j, rt := range run.unlinked {
+			if rt.ID == *id {
+				return run.groups[j]
+			}
+		}
+	}
+	return run.itemGroup(i)
+}
+
+// members are the user's Unlinked Read-throughs of identity group now,
+// earliest first: those there when the run began that still are, and
+// those it made.
+func (run *importRun) members(ctx context.Context, db bun.IDB, group int) ([]*models.ReadThrough, error) {
+	ids := slices.Clone(run.created[group])
+	for j, rt := range run.unlinked {
+		if run.groups[j] == group {
+			ids = append(ids, rt.ID)
+		}
+	}
+	var rts []*models.ReadThrough
+	if len(ids) == 0 {
+		return rts, nil
+	}
+	err := db.NewSelect().
+		Model(&rts).
+		Where("rt.user_id = ? AND rt.book_id IS NULL AND rt.id IN (?)", run.userID, bun.List(ids)).
+		OrderExpr("COALESCE(rt.begin_day, rt.end_day) IS NULL, COALESCE(rt.begin_day, rt.end_day), rt.id").
+		Scan(ctx)
+	return rts, errors.WithStack(err)
+}
+
+// bookReadThroughs are the user's Read-throughs of bookID, oldest
+// recorded first.
+func (run *importRun) bookReadThroughs(ctx context.Context, db bun.IDB, bookID int) ([]*models.ReadThrough, error) {
+	var rts []*models.ReadThrough
+	err := db.NewSelect().Model(&rts).Where("rt.user_id = ? AND rt.book_id = ?", run.userID, bookID).OrderExpr("rt.id").Scan(ctx)
+	return rts, errors.WithStack(err)
+}
+
+// userBook is the user's record of bookID, zero when there's none.
+func (run *importRun) userBook(ctx context.Context, db bun.IDB, bookID int) (*models.UserBook, error) {
+	ub := &models.UserBook{}
+	err := db.NewSelect().Model(ub).Where("ub.user_id = ? AND ub.book_id = ?", run.userID, bookID).Scan(ctx)
+	if errors.Is(err, sql.ErrNoRows) {
+		return &models.UserBook{}, nil
+	}
+	return ub, errors.WithStack(err)
+}
+
+// plan works out what applying item i would do now.
+func (run *importRun) plan(ctx context.Context, db bun.IDB, i int) (ImportPlan, error) {
+	item := run.items[i]
+	if item.BookID == nil {
+		group, err := run.members(ctx, db, run.targetGroup(i))
+		if err != nil {
+			return ImportPlan{}, err
+		}
+		return planUnlinked(group, item), nil
+	}
+	existing, err := run.bookReadThroughs(ctx, db, *item.BookID)
+	if err != nil {
+		return ImportPlan{}, err
+	}
+	earlier, err := run.members(ctx, db, run.itemGroup(i))
+	if err != nil {
+		return ImportPlan{}, err
+	}
+	ub, err := run.userBook(ctx, db, *item.BookID)
+	if err != nil {
+		return ImportPlan{}, err
+	}
+	return planBook(existing, earlier, item, ub, run.today), nil
+}
+
+// incomingPasses are item's passes as they'd land on a Book, after its
+// Reference choice when the Book is Reference.
+func incomingPasses(item ImportItem, reference bool, today string) []Pass {
+	passes := make([]Pass, len(item.Passes))
+	for i, p := range item.Passes {
+		passes[i] = Pass{Outcome: p.Outcome, BeginDay: p.BeginDay, EndDay: p.EndDay}
+		if reference {
+			passes[i] = referencePass(passes[i], item.Reference, today)
+		}
+	}
+	return passes
+}
+
+// referencePass is p, landing on a Reference Book, after choice: a pass
+// underway the user chose to end ends on today, or on its begin day when
+// that's later.
+func referencePass(p Pass, choice, today string) Pass {
+	if p.Outcome != models.ReadThroughOutcomeUnderway {
+		return p
+	}
+	switch choice {
+	case ReferenceChoiceFinish, ReferenceChoiceAbandon:
+		end := today
+		// Days are YYYY-MM-DD, so they compare as strings.
+		if p.BeginDay != nil && *p.BeginDay > end {
+			end = *p.BeginDay
+		}
+		p.Outcome = models.ReadThroughOutcomeFinished
+		if choice == ReferenceChoiceAbandon {
+			p.Outcome = models.ReadThroughOutcomeAbandoned
+		}
+		p.EndDay = &end
+	}
+	return p
+}
+
+// planBook is what applying item to its Book would do: earlier, the
+// user's Unlinked Read-throughs of its identity, link to the Book first by
+// the pairing rule, keeping the Book's days, as linking a KOReader copy
+// does, and then its passes pair with what the Book has.
+func planBook(existing, earlier []*models.ReadThrough, item ImportItem, ub *models.UserBook, today string) ImportPlan {
+	plan := ImportPlan{Links: earlier}
+	reference := ub.Reference
+	for _, p := range item.Passes {
+		if p.Outcome == models.ReadThroughOutcomeUnderway {
+			plan.NeedsReferenceChoice = reference
+		}
+	}
+	for _, rt := range earlier {
+		if rt.Outcome == models.ReadThroughOutcomeUnderway {
+			plan.NeedsReferenceChoice = reference
+		}
+	}
+	if item.Reference == ReferenceChoiceRemoveReference {
+		reference = false
+	}
+
+	// The Book's passes once earlier ones are linked: each earlier one
+	// combines with a pass of the Book's it pairs with, or lands as its
+	// own. A combined pass stands for the Book's Read-through.
+	type bookPass struct {
+		rt   *models.ReadThrough
+		pass Pass
+	}
+	passes := make([]bookPass, 0, len(existing)+len(earlier))
+	for _, rt := range existing {
+		passes = append(passes, bookPass{rt: rt, pass: PassOf(rt)})
+	}
+	landed := map[int]bool{}
+	for _, rt := range earlier {
+		pass := PassOf(rt)
+		if reference {
+			pass = referencePass(pass, item.Reference, today)
+		}
+		var open []Pass
+		var at []int
+		for j, p := range passes {
+			if !landed[j] {
+				open = append(open, p.pass)
+				at = append(at, j)
+			}
+		}
+		pairing := PairPasses(open, []Pass{pass})[0]
+		if pairing.Existing >= 0 {
+			j := at[pairing.Existing]
+			days := CombinedDays(passes[j].pass, pass)
+			passes[j].pass.BeginDay, passes[j].pass.EndDay = days.BeginDay, days.EndDay
+			landed[j] = true
+			continue
+		}
+		passes = append(passes, bookPass{rt: rt, pass: pass})
+		landed[len(passes)-1] = true
+	}
+
+	current := make([]Pass, len(passes))
+	for j, p := range passes {
+		current[j] = p.pass
+	}
+	incoming := incomingPasses(item, reference, today)
+	pairings := PairPasses(current, incoming)
+	paired := make([]bool, len(passes))
+	var unpaired []int
+	for k, pairing := range pairings {
+		if pairing.Existing < 0 {
+			unpaired = append(unpaired, k)
+			continue
+		}
+		paired[pairing.Existing] = true
+		p := passes[pairing.Existing]
+		plan.Combines = append(plan.Combines, combineOf(p.rt, p.pass, incoming[k], pairing.Match == PassesConflict))
+	}
+
+	// A pass the rule keeps separate, next to one of the Book's of the same
+	// outcome that nothing paired with, may be the same pass, as a Mark as
+	// read on the day Shisho was set up is of a finish years before.
+	var spare []Pass
+	var spareAt []int
+	for j, p := range passes {
+		if !paired[j] && p.pass.Outcome != models.ReadThroughOutcomeUnderway {
+			spare = append(spare, p.pass)
+			spareAt = append(spareAt, j)
+		}
+	}
+	taken := map[int]bool{}
+	for _, k := range unpaired {
+		duplicate := false
+		for s, pass := range spare {
+			if taken[s] || pass.Outcome != incoming[k].Outcome {
+				continue
+			}
+			taken[s] = true
+			p := passes[spareAt[s]]
+			plan.Duplicates = append(plan.Duplicates, combineOf(p.rt, p.pass, incoming[k], true))
+			duplicate = true
+			break
+		}
+		if !duplicate || item.Duplicate == "" || item.Duplicate == models.HistoryImportDuplicateSeparate {
+			plan.Creates = append(plan.Creates, incoming[k])
+		}
+	}
+
+	for _, in := range incoming {
+		if in.Outcome != models.ReadThroughOutcomeUnderway {
+			continue
+		}
+		for _, p := range passes {
+			if p.pass.Outcome == models.ReadThroughOutcomeUnderway || p.pass.EndDay == nil && in.BeginDay != nil {
+				continue
+			}
+			if in.BeginDay == nil || *p.pass.EndDay > *in.BeginDay {
+				plan.UnderwayAfterEnded = true
+			}
+		}
+	}
+
+	hasRating := ub.Rating != nil
+	for _, rt := range earlier {
+		hasRating = hasRating || rt.Rating != nil
+	}
+	plan.RatingApplies = item.RatingUnits != nil && !hasRating
+	return plan
+}
+
+// combineOf is incoming combining with rt, whose pass is now pass.
+func combineOf(rt *models.ReadThrough, pass, incoming Pass, conflict bool) ImportCombine {
+	return ImportCombine{
+		ReadThrough:  rt,
+		Imported:     incoming,
+		Conflict:     conflict,
+		ShishoDays:   CombinedDays(pass, incoming),
+		ImportedDays: CombinedDays(incoming, pass),
+	}
+}
+
+// planUnlinked is what applying item, staying unlinked, would do: its
+// passes pair with group, the Unlinked Read-throughs of the identity it
+// joins.
+func planUnlinked(group []*models.ReadThrough, item ImportItem) ImportPlan {
+	plan := ImportPlan{Joins: group}
+	current := make([]Pass, len(group))
+	hasRating := false
+	for j, rt := range group {
+		current[j] = PassOf(rt)
+		hasRating = hasRating || rt.Rating != nil
+	}
+	incoming := incomingPasses(item, false, "")
+	for k, pairing := range PairPasses(current, incoming) {
+		if pairing.Existing < 0 {
+			plan.Creates = append(plan.Creates, incoming[k])
+			continue
+		}
+		plan.Combines = append(plan.Combines, combineOf(group[pairing.Existing], current[pairing.Existing], incoming[k], pairing.Match == PassesConflict))
+	}
+	plan.RatingApplies = item.RatingUnits != nil && !hasRating && (len(group) > 0 || len(plan.Creates) > 0)
+	return plan
+}
+
+// apply applies item i in tx, adding what it did to counts.
+func (run *importRun) apply(ctx context.Context, tx bun.Tx, i int, counts *ImportCounts) error {
+	item := run.items[i]
+	if item.BookID == nil {
+		return run.applyUnlinked(ctx, tx, i, counts)
+	}
+	bookID := *item.BookID
+	existing, err := run.bookReadThroughs(ctx, tx, bookID)
+	if err != nil {
+		return err
+	}
+	earlier, err := run.members(ctx, tx, run.itemGroup(i))
+	if err != nil {
+		return err
+	}
+	ub, err := run.userBook(ctx, tx, bookID)
+	if err != nil {
+		return err
+	}
+	plan := planBook(existing, earlier, item, ub, run.today)
+	if plan.NeedsReferenceChoice {
+		switch item.Reference {
+		case ReferenceChoiceFinish, ReferenceChoiceAbandon:
+		case ReferenceChoiceRemoveReference:
+			if err := chooseStatus(ctx, tx, run.userID, bookID, false, run.now); err != nil {
+				return err
+			}
+		default:
+			return ErrImportNeedsReferenceChoice
+		}
+	}
+
+	// Earlier Unlinked Read-throughs of the row link first, as linking a
+	// KOReader copy links its own (LinkCopy).
+	var landed []int
+	for _, rt := range earlier {
+		choices := LinkChoices{Today: run.today, KeepDays: KeepDaysBook, passed: landed}
+		linkPlan, err := planLink(ctx, tx, rt, bookID, choices)
+		if err != nil {
+			return err
+		}
+		if linkPlan.NeedsReferenceChoice {
+			choices.Reference = item.Reference
+		}
+		linked, err := linkReadThrough(ctx, tx, run.userID, rt.ID, bookID, choices, run.now)
+		if err != nil {
+			return err
+		}
+		landed = append(landed, linked.ID)
+		counts.Linked++
+	}
+
+	if len(earlier) > 0 {
+		if existing, err = run.bookReadThroughs(ctx, tx, bookID); err != nil {
+			return err
+		}
+		if ub, err = run.userBook(ctx, tx, bookID); err != nil {
+			return err
+		}
+		plan = planBook(existing, nil, item, ub, run.today)
+	}
+	for _, c := range plan.Combines {
+		if err := run.combine(ctx, tx, c, c.Conflict && item.KeepDays == KeepDaysReadThrough, counts); err != nil {
+			return err
+		}
+	}
+	switch item.Duplicate {
+	case models.HistoryImportDuplicateSameBookDays, models.HistoryImportDuplicateSameImportedDays:
+		for _, c := range plan.Duplicates {
+			if err := run.combine(ctx, tx, c, item.Duplicate == models.HistoryImportDuplicateSameImportedDays, counts); err != nil {
+				return err
+			}
+		}
+	}
+	for _, pass := range plan.Creates {
+		if err := run.createOnBook(ctx, tx, bookID, pass, item, counts); err != nil {
+			return err
+		}
+	}
+	if plan.RatingApplies {
+		if err := setRating(ctx, tx, run.userID, bookID, item.RatingUnits, run.now); err != nil {
+			return err
+		}
+		counts.Ratings++
+	}
+	return nil
+}
+
+// combine gives c's Read-through the combined days, keeping the imported
+// pass's with keepImported.
+func (run *importRun) combine(ctx context.Context, tx bun.Tx, c ImportCombine, keepImported bool, counts *ImportCounts) error {
+	if !c.changes(keepImported) {
+		return nil
+	}
+	days := c.days(keepImported)
+	rt := c.ReadThrough
+	rt.BeginDay, rt.EndDay, rt.UpdatedAt = days.BeginDay, days.EndDay, run.now
+	if _, err := tx.NewUpdate().Model(rt).Column("begin_day", "end_day", "updated_at").WherePK().Exec(ctx); err != nil {
+		return errors.WithStack(err)
+	}
+	counts.Updated++
+	return nil
+}
+
+// createOnBook records pass as a Read-through of bookID. A pass underway
+// takes the Book off To Read, as starting one does, and leaves the Reading
+// Positions where they are.
+func (run *importRun) createOnBook(ctx context.Context, tx bun.Tx, bookID int, pass Pass, item ImportItem, counts *ImportCounts) error {
+	rt := &models.ReadThrough{
+		CreatedAt: run.now,
+		UpdatedAt: run.now,
+		UserID:    run.userID,
+		BookID:    &bookID,
+		BeginDay:  pass.BeginDay,
+		EndDay:    pass.EndDay,
+		Outcome:   pass.Outcome,
+	}
+	underway := pass.Outcome == models.ReadThroughOutcomeUnderway
+	if underway {
+		ub, err := run.userBook(ctx, tx, bookID)
+		if err != nil {
+			return err
+		}
+		rt.LeftToReadPosition = ub.ToReadPosition
+		rt.Paused = importPaused(item)
+		rt.BeganAt = &run.now
+		rt.StateChangedAt = &run.now
+	}
+	if _, err := tx.NewInsert().Model(rt).Exec(ctx); err != nil {
+		return errors.WithStack(err)
+	}
+	counts.Created++
+	if !underway {
+		return nil
+	}
+	if err := leaveToRead(ctx, tx, run.userID, bookID, run.now); err != nil {
+		return err
+	}
+	return chooseStatus(ctx, tx, run.userID, bookID, false, run.now)
+}
+
+// importPaused is whether item's pass underway is paused.
+func importPaused(item ImportItem) bool {
+	for _, p := range item.Passes {
+		if p.Outcome == models.ReadThroughOutcomeUnderway {
+			return p.Paused
+		}
+	}
+	return false
+}
+
+// applyUnlinked applies unlinked item i: its passes pair with the Unlinked
+// Read-throughs of the identity it joins, which take its identifiers, so a
+// later import of the row finds them, and its Rating when none has one.
+func (run *importRun) applyUnlinked(ctx context.Context, tx bun.Tx, i int, counts *ImportCounts) error {
+	item := run.items[i]
+	groupID := run.targetGroup(i)
+	group, err := run.members(ctx, tx, groupID)
+	if err != nil {
+		return err
+	}
+	plan := planUnlinked(group, item)
+	for _, c := range plan.Combines {
+		if err := run.combine(ctx, tx, c, c.Conflict && item.KeepDays == KeepDaysReadThrough, counts); err != nil {
+			return err
+		}
+	}
+
+	title, authors, identifiers := item.Title, item.Authors, item.Identifiers
+	if len(group) > 0 {
+		first := group[0]
+		if first.BookTitle != nil {
+			title = *first.BookTitle
+		}
+		authors = first.BookAuthors
+		identifiers = unionIdentifiers(first.BookIdentifiers, item.Identifiers)
+	}
+	for _, rt := range group {
+		merged := unionIdentifiers(rt.BookIdentifiers, item.Identifiers)
+		changed := len(merged) != len(rt.BookIdentifiers)
+		if plan.RatingApplies {
+			rt.Rating = item.RatingUnits
+			changed = true
+		}
+		if !changed {
+			continue
+		}
+		rt.BookIdentifiers = merged
+		rt.UpdatedAt = run.now
+		if _, err := tx.NewUpdate().Model(rt).Column("book_identifiers", "rating", "updated_at").WherePK().Exec(ctx); err != nil {
+			return errors.WithStack(err)
+		}
+	}
+	if plan.RatingApplies {
+		counts.Ratings++
+	}
+
+	for _, pass := range plan.Creates {
+		rt := &models.ReadThrough{
+			CreatedAt:       run.now,
+			UpdatedAt:       run.now,
+			UserID:          run.userID,
+			BookTitle:       &title,
+			BookAuthors:     nonNil(authors),
+			BookIdentifiers: nonNil(identifiers),
+			BeginDay:        pass.BeginDay,
+			EndDay:          pass.EndDay,
+			Outcome:         pass.Outcome,
+		}
+		if len(group) > 0 && group[0].Rating != nil && !plan.RatingApplies {
+			rt.Rating = group[0].Rating
+		} else if plan.RatingApplies {
+			rt.Rating = item.RatingUnits
+		}
+		if pass.Outcome == models.ReadThroughOutcomeUnderway {
+			rt.Paused = importPaused(item)
+			rt.BeganAt = &run.now
+			rt.StateChangedAt = &run.now
+		}
+		if _, err := tx.NewInsert().Model(rt).Exec(ctx); err != nil {
+			return errors.WithStack(err)
+		}
+		run.created[groupID] = append(run.created[groupID], rt.ID)
+		counts.Created++
+		counts.UnlinkedCreated++
+	}
+	return nil
+}
+
+// unionIdentifiers is have with those of more it lacks added.
+func unionIdentifiers(have, more []models.ReadThroughIdentifier) []models.ReadThroughIdentifier {
+	out := slices.Clone(have)
+	for _, id := range more {
+		if !slices.Contains(out, id) {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+func nonNil[T any](list []T) []T {
+	if list == nil {
+		return []T{}
+	}
+	return list
+}
+
+// DescribeBooks describes each of bookIDs that user can reach as Reading
+// History shows a suggested Book, by id.
+func (svc *Service) DescribeBooks(ctx context.Context, user *models.User, bookIDs []int) (map[int]*ReadThroughSuggestion, error) {
+	described := map[int]*ReadThroughSuggestion{}
+	if len(bookIDs) == 0 {
+		return described, nil
+	}
+	books, err := svc.loadBooks(ctx, bookIDs)
+	if err != nil {
+		return nil, err
+	}
+	authors, err := authorNames(ctx, svc.db, bookIDs)
+	if err != nil {
+		return nil, err
+	}
+	for id, book := range books {
+		link := bookLink(user, book)
+		if link == nil {
+			continue
+		}
+		s := &ReadThroughSuggestion{Book: *link, Title: fullTitle(book.Title, book.Subtitle), Authors: nonNil(authors[id])}
+		if book.Library != nil {
+			s.LibraryName = book.Library.Name
+		}
+		described[id] = s
+	}
+	return described, nil
+}
+
+// UnlinkedIdentity is one identity among a user's Unlinked Read-throughs:
+// the Read-throughs of one book, by bookmatch.Group, named by the earliest.
+type UnlinkedIdentity struct {
+	ReadThroughIDs []int
+	Title          string
+	Authors        []string
+}
+
+// UnlinkedIdentities are userID's Unlinked Read-throughs, by identity, in
+// the order their earliest was recorded.
+func (svc *Service) UnlinkedIdentities(ctx context.Context, userID int) ([]UnlinkedIdentity, error) {
+	rts, err := svc.unlinkedReadThroughs(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	keys := make([]bookmatch.Key, len(rts))
+	for i, rt := range rts {
+		keys[i] = readThroughKey(rt)
+	}
+	groups := bookmatch.Group(keys)
+	at := map[int]int{}
+	var identities []UnlinkedIdentity
+	for i, rt := range rts {
+		j, ok := at[groups[i]]
+		if !ok {
+			title := ""
+			if rt.BookTitle != nil {
+				title = *rt.BookTitle
+			}
+			j = len(identities)
+			at[groups[i]] = j
+			identities = append(identities, UnlinkedIdentity{Title: title, Authors: nonNil(rt.BookAuthors)})
+		}
+		identities[j].ReadThroughIDs = append(identities[j].ReadThroughIDs, rt.ID)
+	}
+	return identities, nil
+}
+
+// CheckDay refuses day unless it's a calendar day (YYYY-MM-DD) no later
+// than today anywhere, with a validation error.
+func CheckDay(day string) error {
+	return checkDays(&day)
+}

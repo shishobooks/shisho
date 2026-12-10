@@ -486,6 +486,28 @@ func TestAPIContract_StatusCodes(t *testing.T) {
 			status: http.StatusNotFound, code: "not_found", message: "Read-through not found.",
 		},
 		{
+			name:   "an import draft when there is none",
+			method: http.MethodGet, path: "/api/reading/imports/draft?today=2026-03-02",
+			status: http.StatusNotFound, code: "not_found", message: "Import not found.",
+		},
+		{
+			name:   "applying an import draft when there is none",
+			method: http.MethodPost, path: "/api/reading/imports/draft/apply",
+			body:   `{"today":"2026-03-02"}`,
+			status: http.StatusNotFound, code: "not_found", message: "Import not found.",
+		},
+		{
+			name:   "discarding an import draft when there is none",
+			method: http.MethodDelete, path: "/api/reading/imports/draft",
+			status: http.StatusNotFound, code: "not_found", message: "Import not found.",
+		},
+		{
+			name:   "an import row with no draft",
+			method: http.MethodPatch, path: "/api/reading/imports/draft/rows/999999",
+			body:   `{"confirmed":true,"today":"2026-03-02"}`,
+			status: http.StatusNotFound, code: "not_found", message: "Import not found.",
+		},
+		{
 			name:   "reading session that does not exist",
 			method: http.MethodDelete, path: "/api/reading/sessions/999999",
 			status: http.StatusNotFound, code: "not_found", message: "Reading Session not found.",

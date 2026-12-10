@@ -27,6 +27,7 @@ type_mappings:
   # Models referenced by name in list envelopes (`tstype:"User[]"` etc.) need a
   # mapping so the generated type resolves to the bare interface, not `any`.
   models.User: "User"
+  models.HistoryImport: "HistoryImport"
   models.Role: "Role"
 
 packages:
@@ -196,6 +197,12 @@ packages:
     output_path: "app/types/generated/reading.ts"
     frontmatter: |
       import { PageFlow, ReadThrough, ReadThroughOutcome, ReadingKind, ReadingPosition, ReadingSource, ReadingStatus } from "@/types";
+    include_files:
+      - types.go
+  - path: "github.com/shishobooks/shisho/pkg/historyimport"
+    output_path: "app/types/generated/historyimport.ts"
+    frontmatter: |
+      import { HistoryImport, HistoryImportDuplicate, HistoryImportGroup, HistoryImportPass, HistoryImportRowData, HistoryImportTarget, KeepDays, PassDays, ReadThroughSuggestion, ReferenceChoice } from "@/types";
     include_files:
       - types.go
   - path: "github.com/shishobooks/shisho/pkg/bookmarks"

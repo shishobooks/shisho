@@ -38,6 +38,7 @@ import (
 	"github.com/shishobooks/shisho/pkg/frontend"
 	"github.com/shishobooks/shisho/pkg/genres"
 	"github.com/shishobooks/shisho/pkg/gettingstarted"
+	"github.com/shishobooks/shisho/pkg/historyimport"
 	"github.com/shishobooks/shisho/pkg/invitelinks"
 	"github.com/shishobooks/shisho/pkg/joblogs"
 	"github.com/shishobooks/shisho/pkg/jobs"
@@ -452,6 +453,7 @@ func registerProtectedRoutes(e *echo.Group, db *bun.DB, cfg *config.Config, auth
 	readingGroup.Use(authMiddleware.Authenticate)
 	readingGroup.Use(authMiddleware.RequirePermission(models.ResourceBooks, models.OperationRead))
 	reading.RegisterRoutes(readingGroup, db)
+	historyimport.RegisterRoutes(readingGroup, db)
 	bookmarks.RegisterRoutes(readingGroup, db)
 
 	// Genres routes
