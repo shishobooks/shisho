@@ -35,7 +35,8 @@
 // commit status this repository's pull requests merge on (signoff.go), and
 // `rerun-ci-ok` reruns a CI OK that gave up waiting for it, for
 // ios-on-github.yml. `fixtures -key` prints the cache's key, and `cleanup`
-// deletes the worktree's simulators and emulator (`mise cleanup`). `ios`,
+// deletes the worktree's simulators, emulator, and iOS build (`mise
+// cleanup`). `ios`,
 // `android`, `serve`, and `cleanup` remove the temp folders of runs that were
 // killed outright (rundir.go), and `android`, `emulator`, and `cleanup` end
 // their emulators.
