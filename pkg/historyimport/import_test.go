@@ -299,7 +299,14 @@ func TestImport_OnlyBooksTheUserCanReachAreCandidates(t *testing.T) {
 	row := rowsByTitle(api.mustUpload(fixture(t, "goodreads.csv")))["Lan\u200btern Season"]
 	assert.Equal(t, models.HistoryImportGroupUnlinked, row.Group)
 	rec := api.updateRow(row.ID, UpdateHistoryImportRowPayload{Target: strp(models.HistoryImportTargetBook), BookID: &out.ID})
-	assert.Equal(t, http.StatusUnprocessableEntity, rec.Code, "a Book out of reach can't be chosen")
+	assert.Equal(t, http.StatusForbidden, rec.Code, "a Book out of reach can't be chosen")
+	missing := out.ID + 1000
+	rec = api.updateRow(row.ID, UpdateHistoryImportRowPayload{Target: strp(models.HistoryImportTargetBook), BookID: &missing})
+	assert.Equal(t, http.StatusNotFound, rec.Code, "nor a Book that doesn't exist")
+	rec = api.updateRow(row.ID, UpdateHistoryImportRowPayload{Target: strp(models.HistoryImportTargetBook)})
+	assert.Equal(t, http.StatusUnprocessableEntity, rec.Code, "a book target names its Book")
+	rec = api.updateRow(row.ID, UpdateHistoryImportRowPayload{Target: strp(models.HistoryImportTargetUnlinked), ReadThroughID: &missing})
+	assert.Equal(t, http.StatusNotFound, rec.Code, "nor a Read-through that isn't the user's unlinked one")
 }
 
 // A Book deleted and added back: its Unlinked Read-through matches the row
@@ -585,7 +592,142 @@ func TestImport_DatabaseFailureIs500(t *testing.T) {
 
 	assert.Equal(t, http.StatusInternalServerError, api.upload(fixture(t, "goodreads.csv")).Code)
 	assert.Equal(t, http.StatusInternalServerError, api.do(http.MethodGet, "/imports/draft?today="+today, nil).Code)
-	assert.Equal(t, http.StatusInternalServerError, api.apply().Code)
+	assert.Equal(t, http.StatusInternalServerError, api.applyID(1).Code)
 	assert.Equal(t, http.StatusInternalServerError, api.do(http.MethodDelete, "/imports/draft", nil).Code)
 	assert.Equal(t, http.StatusInternalServerError, api.updateRow(1, UpdateHistoryImportRowPayload{Confirmed: ptr(true)}).Code)
+}
+
+// A confirmed row whose Book goes before the import is applied is undecided
+// again, rather than leaving Apply to fail on it.
+func TestImport_AConfirmedRowWhoseBookGoesIsUndecidedAgain(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	api := newImportAPI(t, db, newUser(t, db, "reader"))
+	lib := newLibrary(t, db)
+	book := lib.add("Northbound", []string{"Asha Kell"}, models.FileTypeEPUB)
+
+	content := goodreads(t, map[string]string{"Book Id": "1", "Title": "Northbound", "Author": "Asha Kell", "Exclusive Shelf": "read"})
+	api.mustUpload(content)
+	require.Zero(t, api.confirmAll().Undecided)
+	_, err := db.ExecContext(context.Background(), `DELETE FROM books WHERE id = ?`, book.ID)
+	require.NoError(t, err)
+
+	draft := api.draft()
+	assert.Equal(t, 1, draft.Undecided)
+	assert.False(t, draft.Rows[0].Confirmed)
+	assert.False(t, draft.Rows[0].Ready)
+	assert.Equal(t, http.StatusUnprocessableEntity, api.apply().Code)
+}
+
+// A row pointed at an Unlinked Read-through that's linked meanwhile waits
+// for a new choice, rather than coming in under the row's own title.
+func TestImport_ARowPointedAtAnUnlinkedReadThroughLinkedSinceIsUndecided(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	api := newImportAPI(t, db, newUser(t, db, "reader"))
+	lib := newLibrary(t, db)
+	gone := lib.add("Philosopher's Stone", []string{"J. K. Rowling"}, models.FileTypeEPUB)
+	api.transition(gone.ID, "finish")
+	rtID := api.book(gone.ID).ReadThroughs[0].ID
+	_, err := db.ExecContext(context.Background(), `DELETE FROM books WHERE id = ?`, gone.ID)
+	require.NoError(t, err)
+
+	content := storyGraph(t, map[string]string{"Title": "Sorcerer's Stone", "Authors": "J.K. Rowling", "Read Status": "read", "Dates Read": "2020/01/01-2020/01/09"})
+	row := api.mustUpload(content).Rows[0]
+	draft := api.mustUpdateRow(row.ID, UpdateHistoryImportRowPayload{Target: strp(models.HistoryImportTargetUnlinked), ReadThroughID: &rtID})
+	require.True(t, draft.Rows[0].Confirmed)
+
+	back := lib.add("Philosopher's Stone", []string{"J. K. Rowling"}, models.FileTypeEPUB)
+	rec := api.do(http.MethodPost, fmt.Sprintf("/read-throughs/%d/book", rtID), reading.ChangeReadThroughBookPayload{BookID: &back.ID, Today: today})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	draft = api.draft()
+	assert.Equal(t, 1, draft.Undecided)
+	assert.Nil(t, draft.Rows[0].Plan)
+}
+
+func TestImport_ApplyRefusesADraftOtherThanTheOneReviewed(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	api := newImportAPI(t, db, newUser(t, db, "reader"))
+	content := goodreads(t, map[string]string{"Book Id": "1", "Title": "Nowhere", "Author": "Ann Vale", "Exclusive Shelf": "read"})
+
+	reviewed := api.mustUpload(content).ID
+	require.Equal(t, http.StatusNoContent, api.do(http.MethodDelete, "/imports/draft", nil).Code)
+	api.mustUpload(content)
+	api.confirmAll()
+
+	assert.Equal(t, http.StatusConflict, api.applyID(reviewed).Code)
+	assert.Empty(t, api.unlinked(), "nothing is applied")
+}
+
+// "Use imported days" for every row touches only rows with a day conflict,
+// and pointing a row elsewhere drops the choices made for its old target.
+func TestImport_DayChoicesFollowTheirConflicts(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	api := newImportAPI(t, db, newUser(t, db, "reader"))
+	lib := newLibrary(t, db)
+	glass := lib.add("The Glass Orchard", []string{"Mara Quill"}, models.FileTypeEPUB)
+	lib.add("Northbound", []string{"Asha Kell"}, models.FileTypeEPUB)
+	other := lib.add("Northbound Again", []string{"Asha Kell"}, models.FileTypeEPUB)
+	api.transition(glass.ID, "finish")
+	api.patchReadThrough(api.book(glass.ID).ReadThroughs[0].ID, strp("2021-03-01"), strp("2021-03-12"))
+
+	content := goodreads(t,
+		map[string]string{"Book Id": "1", "Title": "The Glass Orchard", "Author": "Mara Quill", "Exclusive Shelf": "read", "Date Read": "2021/03/10"},
+		map[string]string{"Book Id": "2", "Title": "Northbound", "Author": "Asha Kell", "Exclusive Shelf": "read", "Date Read": "2022/05/01"},
+	)
+	api.mustUpload(content)
+	rows := rowsByTitle(api.bulk(UpdateHistoryImportRowsPayload{KeepDays: strp(reading.KeepDaysReadThrough)}))
+	assert.Equal(t, reading.KeepDaysReadThrough, rows["The Glass Orchard"].KeepDays)
+	assert.Equal(t, reading.KeepDaysBook, rows["Northbound"].KeepDays, "a row with no conflict keeps the default")
+
+	api.mustUpdateRow(rows["The Glass Orchard"].ID, UpdateHistoryImportRowPayload{Duplicate: strp(models.HistoryImportDuplicateSameImportedDays)})
+	rows = rowsByTitle(api.mustUpdateRow(rows["The Glass Orchard"].ID, UpdateHistoryImportRowPayload{Target: strp(models.HistoryImportTargetBook), BookID: &other.ID}))
+	assert.Equal(t, reading.KeepDaysBook, rows["The Glass Orchard"].KeepDays)
+	assert.Equal(t, models.HistoryImportDuplicateSeparate, rows["The Glass Orchard"].Duplicate)
+}
+
+func TestImport_ReadsAnExportThatStartsWithAByteOrderMarkAndQuotedHeaders(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	api := newImportAPI(t, db, newUser(t, db, "reader"))
+
+	content := "\ufeff\"Book Id\",\"Title\",\"Author\",\"Exclusive Shelf\",\"My Rating\",\"Date Read\"\n1,Northbound,Asha Kell,read,4,2022/05/01\n"
+	draft := api.mustUpload(content)
+	assert.Equal(t, models.HistoryImportServiceGoodreads, draft.Service)
+	assert.Len(t, draft.Rows, 1)
+}
+
+// A read count no one reads to adds at most a hundred passes, so a small
+// upload can't hold millions.
+func TestImport_CapsTheReadCount(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	api := newImportAPI(t, db, newUser(t, db, "reader"))
+
+	content := goodreads(t, map[string]string{"Book Id": "1", "Title": "Northbound", "Author": "Asha Kell", "Exclusive Shelf": "read", "Read Count": "2000000000"})
+	draft := api.mustUpload(content)
+	assert.Len(t, draft.Rows[0].Data.Passes, 100)
+}
+
+// A database failure while checking a row's chosen Book or Unlinked
+// Read-through is the server's, not a missing one.
+func TestImport_DatabaseFailureCheckingATargetIs500(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	api := newImportAPI(t, db, newUser(t, db, "reader"))
+	content := goodreads(t, map[string]string{"Book Id": "1", "Title": "Nowhere", "Author": "Ann Vale", "Exclusive Shelf": "read"})
+	row := api.mustUpload(content).Rows[0]
+	_, err := db.ExecContext(context.Background(), `ALTER TABLE books RENAME TO books_gone`)
+	require.NoError(t, err)
+	_, err = db.ExecContext(context.Background(), `ALTER TABLE read_throughs RENAME TO read_throughs_gone`)
+	require.NoError(t, err)
+
+	id := 1
+	rec := api.updateRow(row.ID, UpdateHistoryImportRowPayload{Target: strp(models.HistoryImportTargetBook), BookID: &id})
+	assert.Equal(t, http.StatusInternalServerError, rec.Code, rec.Body.String())
+	rec = api.updateRow(row.ID, UpdateHistoryImportRowPayload{Target: strp(models.HistoryImportTargetUnlinked), ReadThroughID: &id})
+	assert.Equal(t, http.StatusInternalServerError, rec.Code, rec.Body.String())
 }

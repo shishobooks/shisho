@@ -118,15 +118,15 @@ const byLine = (authors: string[]) =>
 const planSummary = (row: HistoryImportRowResponse): string[] => {
   const plan = row.plan;
   if (!plan) return [];
+  const unlinked = row.target === "unlinked";
   const lines: string[] = [];
-  if (row.target === "unlinked") {
+  if (plan.creates.length > 0) {
+    const noun = unlinked ? "unlinked Read-through" : "Read-through";
     lines.push(
       plan.joins > 0
-        ? `Adds ${formatCount(plan.creates.length, "unlinked Read-through")}, beside the ${formatCount(plan.joins, "one", "ones")} you have`
-        : `Adds ${formatCount(plan.creates.length, "unlinked Read-through")}`,
+        ? `Adds ${formatCount(plan.creates.length, noun)}, beside the ${plan.joins.toLocaleString()} you have`
+        : `Adds ${formatCount(plan.creates.length, noun)}`,
     );
-  } else if (plan.creates.length > 0) {
-    lines.push(`Adds ${formatCount(plan.creates.length, "Read-through")}`);
   }
   if (plan.combines.length > 0) {
     lines.push(
@@ -139,22 +139,20 @@ const planSummary = (row: HistoryImportRowResponse): string[] => {
     );
   }
   if (row.data.rating_units !== null) {
+    // An unlinked row's Rating rides on its Read-throughs, so with none
+    // to hold it, it's left out.
+    const nowhere = unlinked && plan.creates.length === 0 && plan.joins === 0;
     lines.push(
-      plan.rating_applies
-        ? "Brings in its Rating"
-        : "Keeps the Rating you have",
+      nowhere
+        ? "Leaves out its Rating, with no Read-through to keep it"
+        : plan.rating_applies
+          ? "Brings in its Rating"
+          : "Keeps the Rating you have",
     );
   }
   if (lines.length === 0) lines.push("Nothing new to bring in");
   return lines;
 };
-
-// A row is ready to confirm once it has somewhere to go and every choice
-// it needs is made.
-const canConfirm = (row: HistoryImportRowResponse) =>
-  !!row.plan &&
-  row.target !== "skip" &&
-  !(row.plan.needs_reference_choice && !row.reference);
 
 const REFERENCE_CHOICES: Choice<ReferenceChoice>[] = [
   {
@@ -194,7 +192,9 @@ const RowChoices = ({ row, service, disabled, onChange }: RowChoicesProps) => {
   const plan = row.plan;
   if (!plan) return null;
   const conflict = plan.combines.find((c) => c.conflict);
-  const duplicate: HistoryImportCombine | undefined = plan.duplicates[0];
+  const duplicates = plan.duplicates;
+  const duplicate: HistoryImportCombine | undefined = duplicates[0];
+  const several = duplicates.length > 1;
   const id = `import-row-${row.id}`;
   return (
     <div className="mt-3 space-y-3 sm:ml-14">
@@ -234,29 +234,45 @@ const RowChoices = ({ row, service, disabled, onChange }: RowChoicesProps) => {
           choices={[
             {
               value: "separate",
-              label: "They're separate",
-              description: `Adds ${passLabel(duplicate.imported)} as another Read-through.`,
+              label: several ? "They're all separate" : "They're separate",
+              description: several
+                ? `Adds ${service}'s as more Read-throughs.`
+                : `Adds ${passLabel(duplicate.imported)} as another Read-through.`,
             },
             {
               value: "same_book_days",
-              label: "Same one, keep Shisho's dates",
-              description: daysLabel(
-                duplicate.existing.outcome,
-                duplicate.shisho_days,
-              ),
+              label: several
+                ? "Each is the same, keep Shisho's dates"
+                : "Same one, keep Shisho's dates",
+              description: several
+                ? "Each pair becomes one Read-through."
+                : daysLabel(duplicate.existing.outcome, duplicate.shisho_days),
             },
             {
               value: "same_imported_days",
-              label: `Same one, use ${service}'s dates`,
-              description: daysLabel(
-                duplicate.existing.outcome,
-                duplicate.imported_days,
-              ),
+              label: several
+                ? `Each is the same, use ${service}'s dates`
+                : `Same one, use ${service}'s dates`,
+              description: several
+                ? "Each pair becomes one Read-through."
+                : daysLabel(
+                    duplicate.existing.outcome,
+                    duplicate.imported_days,
+                  ),
             },
           ]}
           disabled={disabled}
           id={`${id}-duplicate`}
-          label={`This book already has a Read-through (${passLabel(duplicate.existing)}) that might be the one ${service} has (${passLabel(duplicate.imported)}). Are they the same?`}
+          label={
+            several
+              ? `This book already has Read-throughs that might be the ones ${service} has: ${duplicates
+                  .map(
+                    (pair) =>
+                      `${passLabel(pair.existing)} and ${passLabel(pair.imported)}`,
+                  )
+                  .join("; ")}. Are they the same?`
+              : `This book already has a Read-through (${passLabel(duplicate.existing)}) that might be the one ${service} has (${passLabel(duplicate.imported)}). Are they the same?`
+          }
           onChange={(value) => onChange({ duplicate: value })}
           value={row.duplicate}
         />
@@ -397,7 +413,7 @@ const ImportRow = ({ row, service, onChoose }: ImportRowProps) => {
               Confirmed
             </Badge>
           )}
-          {!row.confirmed && canConfirm(row) && (
+          {!row.confirmed && row.ready && (
             <Button
               disabled={updateMutation.isPending}
               onClick={() =>
@@ -453,7 +469,7 @@ const GroupSection = ({
 }: GroupSectionProps) => {
   const bulkMutation = useUpdateHistoryImportRows();
   const headingId = `import-group-${group.key}`;
-  const confirmable = rows.filter((row) => !row.confirmed && canConfirm(row));
+  const confirmable = rows.filter((row) => !row.confirmed && row.ready);
 
   const confirmAll = async () => {
     try {
@@ -571,7 +587,7 @@ const Review = ({ draft }: { draft: HistoryImportResponse }) => {
 
   const handleApply = async () => {
     try {
-      const applied = await applyMutation.mutateAsync();
+      const applied = await applyMutation.mutateAsync(draft.id);
       toast.success(
         `Imported ${formatCount(applied.read_throughs_created, "Read-through")} from ${service}`,
       );

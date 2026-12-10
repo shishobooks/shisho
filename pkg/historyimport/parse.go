@@ -1,6 +1,7 @@
 package historyimport
 
 import (
+	"bufio"
 	"encoding/csv"
 	"io"
 	"math"
@@ -70,17 +71,25 @@ func (r record) get(name string) string {
 // parseExport reads r as a Goodreads or StoryGraph export, telling which by
 // its header row, and refuses anything else with ErrNotAnExport.
 func parseExport(r io.Reader) (*export, error) {
-	reader := csv.NewReader(r)
+	// A byte order mark goes before the CSV reader sees it, so a quoted
+	// first header still reads as its name.
+	buffered := bufio.NewReader(r)
+	if bom, err := buffered.Peek(len(utf8BOM)); err == nil && string(bom) == utf8BOM {
+		if _, err := buffered.Discard(len(utf8BOM)); err != nil {
+			return nil, errors.WithStack(err)
+		}
+	}
+	reader := csv.NewReader(buffered)
 	reader.FieldsPerRecord = -1
 	reader.LazyQuotes = true
 	header, err := reader.Read()
 	if err != nil {
 		// An empty file, or one that isn't CSV, isn't an export.
-		return nil, ErrNotAnExport
+		return nil, csvError(err)
 	}
 	columns := make(map[string]int, len(header))
 	for i, name := range header {
-		name = strings.TrimSpace(strings.TrimPrefix(name, "\ufeff"))
+		name = strings.TrimSpace(name)
 		if _, seen := columns[name]; !seen {
 			columns[name] = i
 		}
@@ -103,7 +112,7 @@ func parseExport(r io.Reader) (*export, error) {
 			break
 		}
 		if err != nil {
-			return nil, ErrNotAnExport
+			return nil, csvError(err)
 		}
 		rec := record{columns: columns, values: values}
 		row := p.row(rec)
@@ -117,6 +126,19 @@ func parseExport(r io.Reader) (*export, error) {
 		p.finish(out.rows, recs)
 	}
 	return out, nil
+}
+
+const utf8BOM = "\ufeff"
+
+// csvError is what a failure to read the export means: a file that ends
+// before its header or isn't CSV isn't an export, and a failure to read the
+// upload itself is the server's.
+func csvError(err error) error {
+	var parseErr *csv.ParseError
+	if errors.Is(err, io.EOF) || errors.As(err, &parseErr) {
+		return ErrNotAnExport
+	}
+	return errors.WithStack(err)
 }
 
 func hasColumns(columns map[string]int, names []string) bool {
@@ -364,9 +386,14 @@ func day(s string) *string {
 	return nil
 }
 
+// maxReadCount caps the passes one row's read count adds, so a count no
+// one reads to can't make an upload of a few bytes hold millions of passes.
+const maxReadCount = 100
+
 func undated(outcome string, n int) []models.HistoryImportPass {
-	passes := make([]models.HistoryImportPass, 0, max(n, 0))
-	for range max(n, 0) {
+	n = min(max(n, 0), maxReadCount)
+	passes := make([]models.HistoryImportPass, 0, n)
+	for range n {
 		passes = append(passes, models.HistoryImportPass{Outcome: outcome})
 	}
 	return passes

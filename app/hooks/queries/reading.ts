@@ -343,7 +343,7 @@ export const useRejectSuggestion = () => {
 
 // todayFor is the user's today, in the time zone from the settings the app
 // loads at start.
-const todayFor = (queryClient: QueryClient) =>
+export const todayFor = (queryClient: QueryClient) =>
   todayDay(
     queryClient.getQueryData<UserSettingsResponse>([
       SettingsQueryKey.UserSettings,

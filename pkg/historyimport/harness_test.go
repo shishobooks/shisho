@@ -135,9 +135,16 @@ func (a *importAPI) confirmAll() HistoryImportResponse {
 	return a.bulk(UpdateHistoryImportRowsPayload{Confirm: true})
 }
 
+// apply applies the draft the user has, as the review page does with the
+// draft it shows.
 func (a *importAPI) apply() *httptest.ResponseRecorder {
 	a.t.Helper()
-	return a.do(http.MethodPost, "/imports/draft/apply", ApplyHistoryImportPayload{Today: today})
+	return a.applyID(a.draft().ID)
+}
+
+func (a *importAPI) applyID(id int) *httptest.ResponseRecorder {
+	a.t.Helper()
+	return a.do(http.MethodPost, "/imports/draft/apply", ApplyHistoryImportPayload{ID: id, Today: today})
 }
 
 func (a *importAPI) mustApply() models.HistoryImport {

@@ -215,6 +215,12 @@ var furthestAheadZone = time.FixedZone("UTC+14", 14*60*60)
 // checkDays rejects a day that isn't a real calendar day, such as
 // 2026-02-30, which the binder's date format check lets through, and a day
 // that hasn't begun anywhere yet: reading can't start or end in the future.
+// CheckDay refuses day unless it's a calendar day (YYYY-MM-DD) no later
+// than today anywhere, with a validation error.
+func CheckDay(day string) error {
+	return checkDays(&day)
+}
+
 func checkDays(days ...*string) error {
 	latest := time.Now().In(furthestAheadZone).Format(time.DateOnly)
 	for _, day := range days {

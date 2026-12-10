@@ -93,6 +93,7 @@ const importRow = (
   book: suggestion(id, title),
   unlinked: null,
   confirmed: false,
+  ready: true,
   keep_days: "book",
   duplicate: "separate",
   reference: null,
@@ -144,6 +145,7 @@ const reviewRows = [
     target: null,
     book: null,
     plan: null,
+    ready: false,
   }),
   importRow(3, "Lantern Season", { group: "suggested" }),
   importRow(4, "Glass Orchard", {
@@ -172,10 +174,14 @@ const LocationDisplay = () => (
 const renderPage = ({
   draft = null,
   demoMode = false,
+  proxyNotFound = false,
   respond,
 }: {
   draft?: HistoryImportResponse | null;
   demoMode?: boolean;
+  // proxyNotFound answers the draft with a 404 from something in front of
+  // the server, with no Shisho error body.
+  proxyNotFound?: boolean;
   // respond answers a write, or undefined for the draft as it stands.
   respond?: (request: Served) => Response | undefined;
 } = {}) => {
@@ -205,6 +211,9 @@ const renderPage = ({
       });
     if (path === "/api/user/libraries") return Response.json([]);
     if (path === "/api/reading/imports/draft" && method === "GET") {
+      if (proxyNotFound) {
+        return new Response("<html>Not Found</html>", { status: 404 });
+      }
       return current
         ? Response.json(current)
         : Response.json(
@@ -407,6 +416,10 @@ describe("HistoryImportPage", () => {
         "/reading-history",
       ),
     );
+    // It applies the draft the page showed, by its id.
+    expect(served.find((r) => r.path.endsWith("/apply"))?.body).toMatchObject({
+      id: 1,
+    });
     expect(
       await screen.findByText("Imported 3 Read-throughs from Goodreads"),
     ).toBeVisible();
@@ -444,6 +457,7 @@ describe("HistoryImportPage", () => {
         importRow(6, "Quiet Engines", {
           group: "needs_choice",
           plan: plan({ needs_reference_choice: true }),
+          ready: false,
         }),
       ]),
     });
@@ -573,5 +587,14 @@ describe("HistoryImportPage", () => {
       method: "DELETE",
       path: "/api/reading/imports/draft",
     });
+  });
+
+  it("says the import failed to load when a proxy answers 404, rather than offering an upload", async () => {
+    renderPage({ proxyNotFound: true });
+
+    expect(
+      await screen.findByText(/Failed to load the import|Not Found/),
+    ).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Upload export" })).toBeNull();
   });
 });

@@ -394,6 +394,15 @@ const importCounts = (imp: HistoryImport): string => {
 // The user's applied History Imports, latest first, under the header.
 const ImportRecords = () => {
   const importsQuery = useHistoryImports();
+  if (importsQuery.error && !importsQuery.data) {
+    return (
+      <QueryError
+        className="mt-3"
+        fallback="Failed to load your imports"
+        query={importsQuery}
+      />
+    );
+  }
   const imports = importsQuery.data ?? [];
   if (imports.length === 0) return null;
   return (

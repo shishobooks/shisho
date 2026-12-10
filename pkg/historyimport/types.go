@@ -34,11 +34,16 @@ type HistoryImportRowResponse struct {
 	Book *reading.ReadThroughSuggestion `json:"book" tstype:"ReadThroughSuggestion | null,required"`
 	// Unlinked is the Unlinked Read-through whose identity an unlinked row
 	// was pointed at, null for the row's own identity.
-	Unlinked  *HistoryImportUnlinked `json:"unlinked" tstype:"HistoryImportUnlinked | null,required"`
-	Confirmed bool                   `json:"confirmed"`
-	KeepDays  string                 `json:"keep_days" tstype:"KeepDays"`
-	Duplicate string                 `json:"duplicate" tstype:"HistoryImportDuplicate"`
-	Reference *string                `json:"reference" tstype:"ReferenceChoice | null,required"`
+	Unlinked *HistoryImportUnlinked `json:"unlinked" tstype:"HistoryImportUnlinked | null,required"`
+	// Confirmed is whether the row is confirmed and still ready: one whose
+	// Book has since gone, or that now needs a Reference choice, isn't.
+	Confirmed bool `json:"confirmed"`
+	// Ready is whether the row can be confirmed now: it has somewhere to
+	// go, and needs no choice the user hasn't made.
+	Ready     bool    `json:"ready"`
+	KeepDays  string  `json:"keep_days" tstype:"KeepDays"`
+	Duplicate string  `json:"duplicate" tstype:"HistoryImportDuplicate"`
+	Reference *string `json:"reference" tstype:"ReferenceChoice | null,required"`
 	// Plan is what applying the row would do now, null for a row that's
 	// skipped or has no target.
 	Plan *HistoryImportRowPlan `json:"plan" tstype:"HistoryImportRowPlan | null,required"`
@@ -142,11 +147,14 @@ type RetrieveHistoryImportQuery struct {
 	Today string `query:"today" json:"today" validate:"required"`
 }
 
-// ApplyHistoryImportPayload applies the draft. Today is the user's date,
-// which a Reference choice that ends a pass ends it on.
+// ApplyHistoryImportPayload applies the draft the user reviewed, named by
+// ID, so a page left open on a draft discarded since can't apply another.
+// Today is the user's date, which a Reference choice that ends a pass ends
+// it on.
 //
 //nolint:revive // named for History Import, as generated TS types are global
 type ApplyHistoryImportPayload struct {
+	ID    int    `json:"id" validate:"required"`
 	Today string `json:"today" validate:"required"`
 }
 

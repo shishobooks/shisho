@@ -2,7 +2,6 @@ import {
   useMutation,
   useQuery,
   useQueryClient,
-  type QueryClient,
 } from "@tanstack/react-query";
 
 import { API, isNotFoundError, ShishoAPIError } from "@/libraries/api";
@@ -12,9 +11,7 @@ import type {
   HistoryImportUnlinked,
   UpdateHistoryImportRowPayload,
   UpdateHistoryImportRowsPayload,
-  UserSettingsResponse,
 } from "@/types";
-import { todayDay } from "@/utils/readingStatus";
 
 import { QueryKey as BooksQueryKey } from "./books";
 import { invalidateGettingStarted } from "./gettingStarted";
@@ -22,24 +19,14 @@ import { useRequires } from "./permissions";
 import {
   invalidateReadingRecords,
   QueryKey as ReadingQueryKey,
+  todayFor,
 } from "./reading";
-import { QueryKey as SettingsQueryKey } from "./settings";
 
 export enum QueryKey {
   HistoryImportDraft = "HistoryImportDraft",
   HistoryImports = "HistoryImports",
   HistoryImportUnlinked = "HistoryImportUnlinked",
 }
-
-// The user's today, in the time zone from the settings the app loads at
-// start. A Reference choice that ends a pass underway ends it on this day,
-// so the plans the draft shows and applying it both need it.
-const todayFor = (queryClient: QueryClient) =>
-  todayDay(
-    queryClient.getQueryData<UserSettingsResponse>([
-      SettingsQueryKey.UserSettings,
-    ])?.time_zone,
-  );
 
 // The user's draft History Import, or null when there is none. A user has
 // at most one, so the import page shows it if it's there and the upload
@@ -59,7 +46,9 @@ export const useHistoryImportDraft = () => {
           signal,
         );
       } catch (error) {
-        if (isNotFoundError(error)) {
+        // Only the server's own "Import not found" means there's no draft;
+        // a 404 from a proxy in front of it is a failure to load.
+        if (isNotFoundError(error) && error.code === "not_found") {
           return null;
         }
         throw error;
@@ -93,17 +82,21 @@ export const useHistoryImportUnlinked = (search: string, enabled: boolean) =>
   });
 
 // Every change to the draft answers with the whole draft, plans worked out
-// again, which replaces the cached one.
+// again, which replaces the cached one. The changes run one at a time, in
+// the order made, so a slower answer to an earlier change can't overwrite
+// a later one, and none can bring back a draft discarded after it.
+const DRAFT_SCOPE = { id: "history-import-draft" };
+
 const useDraftMutation = <TVariables>(
-  request: (variables: TVariables, today: string) => Promise<unknown>,
+  request: (
+    variables: TVariables,
+    today: string,
+  ) => Promise<HistoryImportResponse>,
 ) => {
   const queryClient = useQueryClient();
   return useMutation<HistoryImportResponse, ShishoAPIError, TVariables>({
-    mutationFn: (variables) =>
-      request(
-        variables,
-        todayFor(queryClient),
-      ) as Promise<HistoryImportResponse>,
+    scope: DRAFT_SCOPE,
+    mutationFn: (variables) => request(variables, todayFor(queryClient)),
     onSuccess: (data) =>
       queryClient.setQueryData([QueryKey.HistoryImportDraft], data),
   });
@@ -160,12 +153,15 @@ export const useUpdateHistoryImportRows = () =>
 // and Getting Started's import step refetch, and the draft is gone.
 export const useApplyHistoryImport = () => {
   const queryClient = useQueryClient();
-  return useMutation<HistoryImport, ShishoAPIError, void>({
-    mutationFn: () =>
+  return useMutation<HistoryImport, ShishoAPIError, number>({
+    scope: DRAFT_SCOPE,
+    // The draft the page shows, so a draft discarded and replaced in
+    // another tab isn't applied unseen.
+    mutationFn: (id) =>
       API.request(
         "POST",
         "/reading/imports/draft/apply",
-        { today: todayFor(queryClient) },
+        { id, today: todayFor(queryClient) },
         null,
       ),
     onSuccess: () => {
@@ -191,6 +187,7 @@ export const useApplyHistoryImport = () => {
 export const useDiscardHistoryImport = () => {
   const queryClient = useQueryClient();
   return useMutation<void, ShishoAPIError, void>({
+    scope: DRAFT_SCOPE,
     mutationFn: () =>
       API.request("DELETE", "/reading/imports/draft", null, null),
     onSuccess: () =>

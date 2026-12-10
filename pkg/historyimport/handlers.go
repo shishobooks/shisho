@@ -1,7 +1,8 @@
 package historyimport
 
 import (
-	"io"
+	"context"
+	"io/fs"
 	"net/http"
 
 	"github.com/labstack/echo/v4"
@@ -12,8 +13,9 @@ import (
 	"github.com/shishobooks/shisho/pkg/reading"
 )
 
-// maxUploadBytes is the largest export accepted. Goodreads and StoryGraph
-// exports of thousands of books are a few megabytes.
+// maxUploadBytes is the largest upload accepted, the export and the form
+// around it. Goodreads and StoryGraph exports of thousands of books are a
+// few megabytes.
 const maxUploadBytes = 50 << 20
 
 type handler struct {
@@ -35,10 +37,16 @@ func refused(err error) error {
 		return errcodes.InvalidState("Confirm or skip every row before applying the import.")
 	case errors.Is(err, ErrRowNotReady):
 		return errcodes.InvalidState("This row needs a choice first: a book, or what to do about a Reference book.")
-	case errors.Is(err, ErrBookUnreachable):
-		return errcodes.InvalidState("That book isn't in a library you can reach. Choose another book for the row.")
+	case errors.Is(err, ErrBookRequired):
+		return errcodes.ValidationError("Choose a book for the row.")
+	case errors.Is(err, ErrBookNotFound):
+		return errcodes.NotFound("Book")
+	case errors.Is(err, ErrBookNoAccess):
+		return errcodes.LibraryAccessDenied()
 	case errors.Is(err, ErrNotUnlinked):
-		return errcodes.InvalidState("That Read-through isn't one of your unlinked Read-throughs.")
+		return errcodes.NotFound("Read-through")
+	case errors.Is(err, ErrDraftChanged):
+		return errcodes.Conflict("This import was discarded and another uploaded since this page loaded. Check the new one before applying it.")
 	}
 	return err
 }
@@ -50,24 +58,25 @@ func (h *handler) upload(c echo.Context) error {
 	if err != nil {
 		return err
 	}
+	// The whole request is bounded before Echo parses it, so an oversized
+	// upload is refused rather than spooled to disk or cut short.
+	req := c.Request()
+	req.Body = http.MaxBytesReader(c.Response(), req.Body, maxUploadBytes)
+	header, err := c.FormFile("file")
+	if err != nil {
+		return uploadError(err)
+	}
 	today := c.FormValue("today")
 	if err := reading.CheckDay(today); err != nil {
 		return err
-	}
-	header, err := c.FormFile("file")
-	if errors.Is(err, http.ErrMissingFile) {
-		return errcodes.ValidationError("Choose a Goodreads or StoryGraph export to upload.")
-	}
-	if err != nil {
-		return errors.WithStack(err)
 	}
 	file, err := header.Open()
 	if err != nil {
 		return errors.WithStack(err)
 	}
 	defer file.Close()
-	ctx := c.Request().Context()
-	if _, err := h.service.Upload(ctx, user, io.LimitReader(file, maxUploadBytes)); err != nil {
+	ctx := req.Context()
+	if _, err := h.service.Upload(ctx, user, file); err != nil {
 		return refused(err)
 	}
 	resp, err := h.service.Draft(ctx, user, today)
@@ -75,6 +84,24 @@ func (h *handler) upload(c echo.Context) error {
 		return refused(err)
 	}
 	return errors.WithStack(c.JSON(http.StatusCreated, resp))
+}
+
+// uploadError maps a failure to read the upload's file part: a missing part
+// or a request that isn't multipart is the caller's to fix, an oversized one
+// is refused with the limit, a canceled request or a failure to spool the
+// file is the server's, and anything else is a malformed body.
+func uploadError(err error) error {
+	var tooLarge *http.MaxBytesError
+	var pathErr *fs.PathError
+	switch {
+	case errors.As(err, &tooLarge):
+		return errcodes.ValidationError("This file is too large to be an export. Exports are at most 50 MB.")
+	case errors.Is(err, http.ErrMissingFile), errors.Is(err, http.ErrNotMultipart), errors.Is(err, http.ErrMissingBoundary):
+		return errcodes.ValidationError("Choose a Goodreads or StoryGraph export to upload.")
+	case errors.Is(err, context.Canceled), errors.As(err, &pathErr):
+		return errors.WithStack(err)
+	}
+	return errcodes.MalformedPayload()
 }
 
 // retrieve returns the caller's draft, its plans worked out now.
@@ -156,7 +183,7 @@ func (h *handler) apply(c echo.Context) error {
 	if err := reading.CheckDay(params.Today); err != nil {
 		return err
 	}
-	imp, err := h.service.Apply(c.Request().Context(), user, params.Today)
+	imp, err := h.service.Apply(c.Request().Context(), user, params)
 	if err != nil {
 		return refused(err)
 	}

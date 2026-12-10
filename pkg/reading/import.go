@@ -793,9 +793,3 @@ func (svc *Service) UnlinkedIdentities(ctx context.Context, userID int) ([]Unlin
 	}
 	return identities, nil
 }
-
-// CheckDay refuses day unless it's a calendar day (YYYY-MM-DD) no later
-// than today anywhere, with a validation error.
-func CheckDay(day string) error {
-	return checkDays(&day)
-}
