@@ -54,6 +54,7 @@ import com.shishobooks.shisho.core.Connection
 import com.shishobooks.shisho.core.DecodeQueue
 import com.shishobooks.shisho.core.DownloadRow
 import com.shishobooks.shisho.core.DownloadState
+import com.shishobooks.shisho.core.PageGridLayout
 import com.shishobooks.shisho.core.PageImageCache
 import com.shishobooks.shisho.core.readingFile
 import com.shishobooks.shisho.reader.PageBitmaps
@@ -77,33 +78,29 @@ import kotlinx.coroutines.withContext
  *
  * The grid is rows of the File page's lazy list ([filePageGrid]), as
  * iOS's is a lazy grid, so Show all on a long File builds only the rows
- * near the screen. This holds what they share.
+ * near the screen. This holds whether it's expanded and where its tiles'
+ * pictures come from.
  */
 @Stable
 class FilePageGridState internal constructor(
     val fileId: Long,
     val pageCount: Int,
-    private val expandedState: MutableState<Boolean>,
-    private val pagesState: State<TilePages?>,
+    expandedState: MutableState<Boolean>,
+    pagesState: State<TilePages?>,
 ) {
-    var expanded: Boolean
-        get() = expandedState.value
-        set(value) {
-            expandedState.value = value
-        }
+    var expanded by expandedState
 
-    internal val pages: TilePages? get() = pagesState.value
+    internal val pages by pagesState
 }
 
 /**
- * The page grid's state for a File page. shown says whether the File has a
- * grid, a CBZ's or PDF's with pages; without one it opens nothing.
+ * The page grid's state for a File page, for a CBZ or PDF with pages.
  *
  * download is the File's Download as its page has it: null until that's
  * known, so a downloaded File doesn't first fetch from the server.
  */
 @Composable
-fun rememberFilePageGrid(fileId: Long, pageCount: Int, download: Read<DownloadRow>?, shown: Boolean): FilePageGridState {
+fun rememberFilePageGrid(fileId: Long, pageCount: Int, download: Read<DownloadRow>?): FilePageGridState {
     val model = LocalModel.current
     val session = model.session
     val expanded = rememberSaveable(fileId) { mutableStateOf(false) }
@@ -111,7 +108,7 @@ fun rememberFilePageGrid(fileId: Long, pageCount: Int, download: Read<DownloadRo
     // Where the tiles come from now: changes as the File downloads or the server comes and goes.
     val row = download?.value
     val source: TileSource = when {
-        !shown || download == null || session == null -> TileSource.None
+        download == null || session == null -> TileSource.None
         // A replaced File's old copy still opens while the new one downloads; the new one, once there, is another copy to open.
         row != null && (row.state == DownloadState.Done || row.replacing) -> TileSource.Downloaded("${row.state}-${row.replacing}-${row.sizeBytes}")
         model.connection == Connection.Online -> TileSource.Server
@@ -120,7 +117,7 @@ fun rememberFilePageGrid(fileId: Long, pageCount: Int, download: Read<DownloadRo
     val pages = remember(fileId) { mutableStateOf<TilePages?>(null) }
     LaunchedEffect(source, session) {
         // Server thumbnails already shown stay when the connection goes, rather than turning back into numbers.
-        if (shown && source == TileSource.None && pages.value?.fromServer == true) return@LaunchedEffect
+        if (source == TileSource.None && pages.value?.fromServer == true) return@LaunchedEffect
         val opened = when (source) {
             TileSource.None -> null
             TileSource.Server -> session?.let { TilePages.Server(it.client, fileId) }
@@ -135,25 +132,27 @@ fun rememberFilePageGrid(fileId: Long, pageCount: Int, download: Read<DownloadRo
 
 /** The page grid's rows, and its Show all, as items of the File page's list, each width wide. */
 fun LazyListScope.filePageGrid(grid: FilePageGridState, width: Dp) {
-    val columns = maxOf(1, ((width + GAP) / (TILE_MINIMUM + GAP)).toInt())
-    val overflows = grid.pageCount > columns * COLLAPSED_ROWS
-    val expanded = grid.expanded
-    val shown = if (expanded) grid.pageCount else minOf(grid.pageCount, columns * COLLAPSED_ROWS)
-    val rows = (shown + columns - 1) / columns
-    if (overflows && !expanded) {
+    val layout = PageGridLayout.of(width.value, grid.pageCount, grid.expanded)
+    if (layout.overflows && !grid.expanded) {
         // The two rows fade out together above Show all.
         item("file.pages") {
             Column(Modifier.width(width).testTag("file.pages").fadedOut(), Arrangement.spacedBy(GAP)) {
-                for (index in 0 until rows) PageRow(grid, index, columns, shown, Modifier.fillMaxWidth())
+                for (row in 0 until layout.rows) PageRow(grid, layout.pages(row), layout.columns, Modifier.fillMaxWidth())
             }
         }
     } else {
-        items(rows, key = { "file.pages.$it" }) { index ->
-            PageRow(grid, index, columns, shown, Modifier.width(width).testTag("file.pages").padding(top = if (index > 0) GAP else 0.dp))
+        // Each row is its own item, so each carries the grid's id: a lazy
+        // list has no node around them all, as iOS's grid has.
+        items(layout.rows, key = { "file.pages.$it" }) { row ->
+            PageRow(grid, layout.pages(row), layout.columns, Modifier.width(width).testTag("file.pages").padding(top = if (row > 0) GAP else 0.dp))
         }
     }
-    if (overflows || expanded) {
-        item("file.pages.toggle") {
+    if (layout.overflows || grid.expanded) {
+        // Keyed by its place, not by name: a list keeps the first item on
+        // screen where it was, so with Show all there, a named key would
+        // keep it there and put the rows it reveals above the screen. As on
+        // iOS, they come in below instead.
+        item {
             Box(Modifier.width(width).padding(top = 4.dp)) {
                 val label = if (grid.expanded) text(R.string.file_pages_show_fewer) else text(R.string.file_pages_show_all, resources().pages(grid.pageCount.toLong()))
                 Control("file.pages.toggle", label, { grid.expanded = !grid.expanded }, Modifier.heightIn(min = 44.dp), scale = 0.97f, shape = Theme.shape) {
@@ -167,17 +166,15 @@ fun LazyListScope.filePageGrid(grid: FilePageGridState, width: Dp) {
     }
 }
 
-/** One row of the grid's tiles: the row-th of the shown pages, a few columns across. */
+/** One row of the grid's tiles, a few columns across: a full row, or the last one's rest. */
 @Composable
-private fun PageRow(grid: FilePageGridState, row: Int, columns: Int, shown: Int, modifier: Modifier) {
+private fun PageRow(grid: FilePageGridState, pages: IntRange, columns: Int, modifier: Modifier) {
     val model = LocalModel.current
     // Opening a page downloads the File, which needs the server.
     val available = model.canOpen(grid.fileId)
-    val first = row * columns
-    val end = minOf(shown, first + columns)
     Row(modifier.needsConnection(available), Arrangement.spacedBy(GAP)) {
-        for (page in first until end) PageTile(page, grid.pages, available, Modifier.weight(1f)) { model.read(grid.fileId, page) }
-        repeat(columns - (end - first)) { Spacer(Modifier.weight(1f)) }
+        for (page in pages) PageTile(page, grid.pages, available, Modifier.weight(1f)) { model.read(grid.fileId, page) }
+        repeat(columns - pages.count()) { Spacer(Modifier.weight(1f)) }
     }
 }
 
@@ -187,9 +184,7 @@ private fun Modifier.fadedOut(): Modifier = graphicsLayer { compositingStrategy 
     drawRect(Brush.verticalGradient(0.6f to Color.Black, 1f to Color.Transparent), blendMode = BlendMode.DstIn)
 }
 
-private val TILE_MINIMUM = 96.dp
-private val GAP = 12.dp
-private const val COLLAPSED_ROWS = 2
+private val GAP = PageGridLayout.GAP.dp
 
 private sealed interface TileSource {
     data object None : TileSource
@@ -281,12 +276,13 @@ internal sealed class TilePages {
 /** One page's tile: its thumbnail, or a blank page without one, with its number under it. */
 @Composable
 private fun PageTile(page: Int, pages: TilePages?, enabled: Boolean, modifier: Modifier, open: () -> Unit) {
-    var image by remember(pages) { mutableStateOf<Bitmap?>(null) }
+    // A window resized across a column count gives a row's tiles other pages.
+    var image by remember(pages, page) { mutableStateOf<Bitmap?>(null) }
     // A tile is only built near the screen, its row being a lazy list's
     // item, so it fetches or decodes its picture then, and one scrolled away
     // lets go of it, which the bounded cache keeps or not: Show all on a long
     // File doesn't hold every page.
-    LaunchedEffect(pages) {
+    LaunchedEffect(pages, page) {
         if (pages != null) image = pages.image(page)
     }
     val label = text(R.string.page_number, page + 1)

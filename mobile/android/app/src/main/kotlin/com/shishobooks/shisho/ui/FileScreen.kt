@@ -80,9 +80,7 @@ fun FileScreen(bookId: Long, fileId: Long) {
     // Its menu clears the saved place, when there's one to clear.
     val canClear = file != null && FileProgress.hasSavedPlace(file.id, file.progress, listen?.value)
     val pages = file?.pageCount?.toInt() ?: 0
-    val hasGrid = file != null && file.fileType in ReaderTypes.pageBased && pages > 0
-    val grid = rememberFilePageGrid(fileId, pages, download, hasGrid)
-    // Lazy, so a long File's page grid builds only the rows near the screen.
+    val grid = if (file != null && file.fileType in ReaderTypes.pageBased && pages > 0) rememberFilePageGrid(fileId, pages, download) else null
     LazyCoverPage(file?.label.orEmpty(), rememberLazyListState(), tint, { if (canClear) FileMenu { clearing = true } }) { width ->
         when {
             file != null -> {
@@ -97,10 +95,10 @@ fun FileScreen(bookId: Long, fileId: Long) {
                         val edition = editionRows(file)
                         if (edition.isNotEmpty()) Rows(edition, Modifier.padding(top = 24.dp))
                         // Between the edition and the chapters, as the web places it.
-                        if (hasGrid) Heading(resources().pages(pages.toLong()))
+                        if (grid != null) Heading(resources().pages(pages.toLong()))
                     }
                 }
-                if (hasGrid) filePageGrid(grid, width)
+                grid?.let { filePageGrid(it, width) }
                 item("file.rest") {
                     Column(Modifier.width(width)) {
                         Chapters(file, chapters.orEmpty())
@@ -109,7 +107,7 @@ fun FileScreen(bookId: Long, fileId: Long) {
                     }
                 }
             }
-            found != null -> item("file.gone") { EmptyNotice(text(R.string.file_gone), Lucide.FileX, Modifier.padding(top = 80.dp)) }
+            found != null -> item("file.gone") { EmptyNotice(text(R.string.file_gone), Lucide.FileX, Modifier.width(width).padding(top = 80.dp)) }
         }
     }
     if (clearing && file != null) ClearPositionDialog(file.id, file.label) { clearing = false }
