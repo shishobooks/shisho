@@ -100,6 +100,11 @@ const setDraft = async (
   queryClient.setQueryData([QueryKey.HistoryImportDraft], draft);
 };
 
+// A refused change may be one to a draft another tab discarded, replaced,
+// or applied, so the page shows the draft as it now is.
+const refetchDraft = (queryClient: QueryClient) =>
+  queryClient.invalidateQueries({ queryKey: [QueryKey.HistoryImportDraft] });
+
 const useDraftMutation = <TVariables>(
   request: (
     variables: TVariables,
@@ -111,6 +116,7 @@ const useDraftMutation = <TVariables>(
     scope: DRAFT_SCOPE,
     mutationFn: (variables) => request(variables, todayFor(queryClient)),
     onSuccess: (data) => setDraft(queryClient, data),
+    onError: () => refetchDraft(queryClient),
   });
 };
 
@@ -176,6 +182,7 @@ export const useApplyHistoryImport = () => {
         { id, today: todayFor(queryClient) },
         null,
       ),
+    onError: () => refetchDraft(queryClient),
     onSuccess: async () => {
       await setDraft(queryClient, null);
       queryClient.invalidateQueries({ queryKey: [QueryKey.HistoryImports] });
@@ -203,5 +210,6 @@ export const useDiscardHistoryImport = () => {
     mutationFn: () =>
       API.request("DELETE", "/reading/imports/draft", null, null),
     onSuccess: () => setDraft(queryClient, null),
+    onError: () => refetchDraft(queryClient),
   });
 };

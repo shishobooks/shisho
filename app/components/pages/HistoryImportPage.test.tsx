@@ -182,8 +182,12 @@ const renderPage = ({
   // proxyNotFound answers the draft with a 404 from something in front of
   // the server, with no Shisho error body.
   proxyNotFound?: boolean;
-  // respond answers a write, or undefined for the draft as it stands.
-  respond?: (request: Served) => Response | undefined;
+  // respond answers a write, or undefined for the draft as it stands. It
+  // can replace the draft, as another tab would.
+  respond?: (
+    request: Served,
+    replace: (draft: HistoryImportResponse | null) => void,
+  ) => Response | undefined;
 } = {}) => {
   mockCoverDimensions();
   vi.stubGlobal("__APP_VERSION__", "test");
@@ -230,7 +234,9 @@ const renderPage = ({
             : null;
       const request = { method, path, body };
       served.push(request);
-      const answer = respond?.(request);
+      const answer = respond?.(request, (next) => {
+        current = next;
+      });
       if (answer) {
         if (answer.ok && path === "/api/reading/imports/draft/apply") {
           current = null;
@@ -596,5 +602,159 @@ describe("HistoryImportPage", () => {
       await screen.findByText(/Failed to load the import|Not Found/),
     ).toBeVisible();
     expect(screen.queryByRole("button", { name: "Upload export" })).toBeNull();
+  });
+
+  it("says how many books use the export's dates in a conflict", async () => {
+    renderPage({
+      draft: draftOf([
+        importRow(4, "Glass Orchard", {
+          keep_days: "read_through",
+          plan: plan({ creates: [], combines: [conflict] }),
+        }),
+      ]),
+    });
+
+    expect(
+      await screen.findByText(/\(Goodreads's dates for 1 book\)/),
+    ).toBeVisible();
+  });
+
+  it("leaves no Confirm all on the rows that each need a choice", async () => {
+    renderPage({ draft: draftOf(reviewRows) });
+
+    await screen.findByRole("heading", { name: "Import from Goodreads" });
+    expect(
+      within(section("Needs a choice")).queryByRole("button", {
+        name: /Confirm all/,
+      }),
+    ).toBeNull();
+  });
+
+  it("undoes a skip, back to what the row matched", async () => {
+    const { served, user } = renderPage({
+      draft: draftOf([
+        importRow(1, "Twin Tide", {
+          group: "needs_choice",
+          candidates: [
+            suggestion(1, "Twin Tide"),
+            suggestion(2, "Twin Tide", "Comics"),
+          ],
+          target: "skip",
+          book: null,
+          plan: null,
+          ready: false,
+        }),
+        importRow(3, "Lantern Season", {
+          group: "suggested",
+          target: "skip",
+          book: null,
+        }),
+        importRow(5, "Northbound", {
+          group: "unlinked",
+          candidates: [],
+          target: "skip",
+          book: null,
+        }),
+      ]),
+    });
+
+    await screen.findByRole("heading", { name: "Import from Goodreads" });
+    await user.click(
+      within(rowOf("Lantern Season")).getByRole("button", {
+        name: "Undo skip Lantern Season",
+      }),
+    );
+    expect(last(served)).toMatchObject({
+      method: "PATCH",
+      path: "/api/reading/imports/draft/rows/3",
+      body: { target: "book", book_id: 3, confirmed: false },
+    });
+
+    await user.click(
+      within(rowOf("Northbound")).getByRole("button", {
+        name: "Undo skip Northbound",
+      }),
+    );
+    expect(last(served)).toMatchObject({
+      path: "/api/reading/imports/draft/rows/5",
+      body: { target: "unlinked", confirmed: false },
+    });
+
+    // A row that matched several Books asks which one.
+    await user.click(
+      within(rowOf("Twin Tide")).getByRole("button", {
+        name: "Undo skip Twin Tide",
+      }),
+    );
+    expect(
+      await screen.findByRole("dialog", { name: "Where does this go?" }),
+    ).toBeVisible();
+  });
+
+  it("says when the unlinked Read-throughs a row was going with are gone", async () => {
+    renderPage({
+      draft: draftOf([
+        importRow(5, "Northbound", {
+          group: "unlinked",
+          candidates: [],
+          target: "unlinked",
+          book: null,
+          confirmed: false,
+          plan: null,
+          ready: false,
+        }),
+      ]),
+    });
+
+    await screen.findByRole("heading", { name: "Import from Goodreads" });
+    expect(
+      within(rowOf("Northbound")).getByText(
+        "The unlinked Read-throughs this was going with are gone. Choose where it goes.",
+      ),
+    ).toBeVisible();
+  });
+
+  it("shows the draft that replaced this one when Apply is refused for it", async () => {
+    const decided = reviewRows.map((r) =>
+      r.target === null
+        ? { ...r, target: "skip" as const }
+        : { ...r, confirmed: true },
+    );
+    const { user } = renderPage({
+      draft: draftOf(decided),
+      respond: ({ path }, replace) => {
+        if (!path.endsWith("/apply")) return undefined;
+        replace({
+          ...draftOf([importRow(9, "Wintering Light")]),
+          id: 2,
+        });
+        return Response.json(
+          {
+            error: {
+              code: "conflict",
+              message: "This import was discarded and another uploaded.",
+            },
+          },
+          { status: 409 },
+        );
+      },
+    });
+
+    await screen.findByText("Every book is decided.");
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+
+    expect(
+      await screen.findByText(
+        "This import was discarded and another uploaded.",
+      ),
+    ).toBeVisible();
+    expect(
+      await screen.findByRole("button", {
+        name: "Change where Wintering Light goes",
+      }),
+    ).toBeVisible();
+    expect(screen.getByTestId("location")).toHaveTextContent(
+      "/reading-history/import",
+    );
   });
 });

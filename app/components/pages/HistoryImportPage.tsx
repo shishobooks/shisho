@@ -63,9 +63,16 @@ interface GroupCopy {
 }
 
 // The review lists rows by how sure their match is, the least sure first.
-const GROUPS: { key: HistoryImportGroup; copy: GroupCopy }[] = [
+// Each row needing a choice is confirmed as its choice is made, so that
+// group has no Confirm all.
+const GROUPS: {
+  key: HistoryImportGroup;
+  copy: GroupCopy;
+  confirmAll: boolean;
+}[] = [
   {
     key: "needs_choice",
+    confirmAll: false,
     copy: {
       title: "Needs a choice",
       description:
@@ -74,6 +81,7 @@ const GROUPS: { key: HistoryImportGroup; copy: GroupCopy }[] = [
   },
   {
     key: "suggested",
+    confirmAll: true,
     copy: {
       title: "Suggested matches",
       description:
@@ -82,6 +90,7 @@ const GROUPS: { key: HistoryImportGroup; copy: GroupCopy }[] = [
   },
   {
     key: "confident",
+    confirmAll: true,
     copy: {
       title: "Matched",
       description: "These matched a book by its ISBN or another identifier.",
@@ -89,6 +98,7 @@ const GROUPS: { key: HistoryImportGroup; copy: GroupCopy }[] = [
   },
   {
     key: "unlinked",
+    confirmAll: true,
     copy: {
       title: "Staying unlinked",
       description:
@@ -323,6 +333,28 @@ const ImportRow = ({ row, service, onChoose }: ImportRowProps) => {
     }
   };
 
+  // Undoing a skip puts the row back where it matched, still to be
+  // confirmed; one that matched several Books asks which.
+  const undoSkip = () => {
+    if (row.group === "unlinked") {
+      update(
+        { target: "unlinked", confirmed: false },
+        "Failed to undo the skip",
+      );
+    } else if (row.candidates.length === 1) {
+      update(
+        {
+          target: "book",
+          book_id: row.candidates[0].book.id,
+          confirmed: false,
+        },
+        "Failed to undo the skip",
+      );
+    } else {
+      onChoose(row);
+    }
+  };
+
   const renderTarget = () => {
     if (skipped) {
       return <span className="text-muted-foreground">Skipped</span>;
@@ -344,6 +376,15 @@ const ImportRow = ({ row, service, onChoose }: ImportRowProps) => {
               in {book.library_name}
             </span>
           )}
+        </span>
+      );
+    }
+    if (row.target === "unlinked" && !row.plan) {
+      // The Unlinked Read-through it joined was linked or deleted since.
+      return (
+        <span className="font-medium text-amber-700 dark:text-amber-400">
+          The unlinked Read-throughs this was going with are gone. Choose where
+          it goes.
         </span>
       );
     }
@@ -428,7 +469,16 @@ const ImportRow = ({ row, service, onChoose }: ImportRowProps) => {
           <Button onClick={() => onChoose(row)} size="sm" variant="outline">
             Change <span className="sr-only">where {row.data.title} goes</span>
           </Button>
-          {!skipped && (
+          {skipped ? (
+            <Button
+              disabled={updateMutation.isPending}
+              onClick={undoSkip}
+              size="sm"
+              variant="ghost"
+            >
+              Undo skip <span className="sr-only">{row.data.title}</span>
+            </Button>
+          ) : (
             <Button
               disabled={updateMutation.isPending}
               onClick={() =>
@@ -493,18 +543,20 @@ const GroupSection = ({
             {group.copy.description}
           </p>
         </div>
-        <Button
-          className="shrink-0"
-          disabled={confirmable.length === 0 || bulkMutation.isPending}
-          onClick={confirmAll}
-          size="sm"
-          variant="outline"
-        >
-          {bulkMutation.isPending && (
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-          )}
-          Confirm all <span className="sr-only">{group.copy.title}</span>
-        </Button>
+        {group.confirmAll && (
+          <Button
+            className="shrink-0"
+            disabled={confirmable.length === 0 || bulkMutation.isPending}
+            onClick={confirmAll}
+            size="sm"
+            variant="outline"
+          >
+            {bulkMutation.isPending && (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            )}
+            Confirm all <span className="sr-only">{group.copy.title}</span>
+          </Button>
+        )}
       </div>
       <ul className="divide-y divide-border rounded-md border border-border">
         {rows.map((row) => (
@@ -546,7 +598,8 @@ const DayConflicts = ({ draft }: { draft: HistoryImportResponse }) => {
         Shisho and {service} date some Read-throughs differently, in{" "}
         {formatCount(conflicted.length, "book")}. Shisho's dates are kept unless
         you choose otherwise
-        {imported > 0 && ` (${formatCount(imported, "book")} use ${service}'s)`}
+        {imported > 0 &&
+          ` (${service}'s dates for ${formatCount(imported, "book")})`}
         .
       </p>
       <div className="flex shrink-0 flex-wrap gap-2">
@@ -630,10 +683,13 @@ const Review = ({ draft }: { draft: HistoryImportResponse }) => {
           >
             Discard
           </Button>
+          {/* The primary button's disabled look reads as enabled on the
+              dark theme, so it's the primary only once it can apply. */}
           <Button
             disabled={draft.undecided > 0 || applyMutation.isPending}
             onClick={handleApply}
             size="sm"
+            variant={draft.undecided > 0 ? "outline" : "default"}
           >
             {applyMutation.isPending && (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
