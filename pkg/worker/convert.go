@@ -167,10 +167,10 @@ func (r *conversionRecords) producedBy(path, key string) bool {
 // again for a source with stat: the source is unchanged, and it was
 // converted, or declined or timed out maxConversionTimeouts times in a row
 // by the same plugin code with the same settings. An output dropped as a
-// duplicate is remembered the same way, but only while a type the converter
-// declares is still made from the source (claimed), as a converter that
-// only makes that type is called again once it isn't.
-func (c *inputConverter) remembered(record *models.PluginConversion, stat os.FileInfo, claimed bool) bool {
+// duplicate is remembered the same way, but only while its type is still
+// made from the source (duplicateClaimed), as a converter that only makes
+// that type is called again once it isn't.
+func (c *inputConverter) remembered(record *models.PluginConversion, stat os.FileInfo, duplicateClaimed bool) bool {
 	if !sameSource(record, stat) {
 		return false
 	}
@@ -180,7 +180,7 @@ func (c *inputConverter) remembered(record *models.PluginConversion, stat os.Fil
 	case models.PluginConversionDeclined:
 		return c.sameAttempt(record)
 	case models.PluginConversionDuplicate:
-		return c.sameAttempt(record) && claimed
+		return c.sameAttempt(record) && duplicateClaimed
 	case models.PluginConversionTimedOut:
 		return c.sameAttempt(record) && record.Timeouts >= maxConversionTimeouts
 	default:
@@ -337,29 +337,11 @@ func (p *conversionPass) claim(source, outputPath string) {
 	p.claimed[source+"\x00"+models.FileTypeForPath(outputPath)] = struct{}{}
 }
 
-// isClaimed reports whether a file of outputPath's type has been made from
-// source already.
-func (p *conversionPass) isClaimed(source, outputPath string) bool {
-	_, ok := p.claimed[source+"\x00"+models.FileTypeForPath(outputPath)]
+// typeClaimed reports whether a file of fileType has been made from source
+// already.
+func (p *conversionPass) typeClaimed(source, fileType string) bool {
+	_, ok := p.claimed[source+"\x00"+fileType]
 	return ok
-}
-
-// anyClaimed reports whether a File Type c may produce has been made from
-// source already. That includes KePub for a converter that declares epub,
-// since producesType lets it make one.
-func (p *conversionPass) anyClaimed(c *inputConverter, source string) bool {
-	for t := range c.targetTypes {
-		types := []string{fileTypeOfExtension(t)}
-		if t == models.FileTypeEPUB {
-			types = append(types, models.FileTypeKePub)
-		}
-		for _, fileType := range types {
-			if _, ok := p.claimed[source+"\x00"+fileType]; ok {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // allClaimed reports whether every File Type c may produce from source has
@@ -395,7 +377,8 @@ func (p *conversionPass) convert(ctx context.Context, path string) []string {
 		// for its types being made, since what it made may be a type it
 		// doesn't name, such as a KePub from a converter that declares epub.
 		record := p.records.get(c.key, path)
-		if c.remembered(record, stat, p.anyClaimed(c, path)) {
+		duplicateClaimed := record != nil && record.DuplicateType != nil && p.typeClaimed(path, *record.DuplicateType)
+		if c.remembered(record, stat, duplicateClaimed) {
 			if record.Outcome == models.PluginConversionConverted && record.OutputPath != nil {
 				p.claim(path, *record.OutputPath)
 			}
@@ -519,13 +502,14 @@ func (p *conversionPass) run(ctx context.Context, c *inputConverter, path string
 
 	// A converter that declares several types is offered the source until
 	// each is made, so this one may return a type an earlier one made.
-	if p.isClaimed(path, output) {
+	if outputType := models.FileTypeForPath(output); p.typeClaimed(path, outputType) {
 		p.log.info("converter output is a type already made from this file, skipping", logger.Data{
 			"plugin": pluginID,
 			"path":   path,
 			"output": filepath.Base(output),
 		})
 		record.Outcome = models.PluginConversionDuplicate
+		record.DuplicateType = &outputType
 		record.Reason = new("The plugin made " + filepath.Base(output) + ", but another plugin already made that type from this file.")
 		p.saveDeclined(ctx, record)
 		return "", false

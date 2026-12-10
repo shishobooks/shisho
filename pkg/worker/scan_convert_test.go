@@ -1090,3 +1090,47 @@ func TestScanConvert_DroppedKePubIsRemembered(t *testing.T) {
 	require.NoError(t, e.runScan())
 	assert.Equal(t, 1, e.callCount("copy-m", source))
 }
+
+// A drop is remembered while its own type is made from the file, not while
+// any type the converter declares is.
+func TestScanConvert_DropIsRememberedOnlyForItsOwnType(t *testing.T) {
+	t.Parallel()
+	e := newConvertEnv(t)
+	e.installPlugin("copy-a", `{
+  "manifestVersion": 1,
+  "id": "copy-a",
+  "name": "copy-a",
+  "version": "1.0.0",
+  "capabilities": {"inputConverter": {"sourceTypes": ["epub"], "targetTypes": ["epub"]}}
+}`, countingConverterJS(`baseName(ctx.sourcePath) + "-a.epub"`))
+	e.installPlugin("copy-m", `{
+  "manifestVersion": 1,
+  "id": "copy-m",
+  "name": "copy-m",
+  "version": "1.0.0",
+  "capabilities": {"inputConverter": {"sourceTypes": ["epub"], "targetTypes": ["epub", "pdf"]}}
+}`, countingConverterJS(`baseName(ctx.sourcePath) + "-m.epub"`))
+	bookDir := testgen.CreateSubDir(t, e.library, "Book")
+	testgen.GenerateEPUB(t, bookDir, "book.epub", testgen.EPUBOptions{Title: "Book"})
+	source := filepath.Join(bookDir, "book.epub")
+	require.NoError(t, e.runScan())
+	require.Equal(t, models.PluginConversionDuplicate, e.conversionFor("copy-m", source).Outcome)
+
+	// A PDF maker ahead of copy-m replaces copy-a.
+	e.uninstallPlugin("copy-a")
+	e.installPlugin("copy-p", `{
+  "manifestVersion": 1,
+  "id": "copy-p",
+  "name": "copy-p",
+  "version": "1.0.0",
+  "capabilities": {"inputConverter": {"sourceTypes": ["epub"], "targetTypes": ["pdf"]}}
+}`, countingConverterJS(`baseName(ctx.sourcePath) + "-p.pdf"`))
+	require.NoError(t, e.worker.pluginService.SetOrder(e.ctx, models.PluginHookInputConverter, []models.PluginHookConfig{
+		{Scope: convertTestScope, PluginID: "copy-p"},
+		{Scope: convertTestScope, PluginID: "copy-m"},
+	}))
+
+	require.NoError(t, e.runScan())
+	assert.Equal(t, 2, e.callCount("copy-m", source), "nothing makes an EPUB from it any more")
+	assertExists(t, filepath.Join(bookDir, "book-m.epub"))
+}

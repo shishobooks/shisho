@@ -152,6 +152,7 @@ const (
 	PluginConversionTimedOut = "timed_out"
 	// PluginConversionDuplicate means the converter made a type another
 	// converter had already made from the source, so its output was dropped.
+	// DuplicateType holds the type.
 	PluginConversionDuplicate = "duplicate"
 )
 
@@ -177,6 +178,9 @@ type PluginConversion struct {
 	// Reason is why the converter declined or gave up, for the user: the
 	// plugin's own reason, or Shisho's.
 	Reason *string `json:"reason"`
+	// DuplicateType is the File Type of an output dropped as a duplicate
+	// (PluginConversionDuplicate).
+	DuplicateType *string `json:"duplicate_type"`
 	// Timeouts counts the attempts in a row that ran out of time.
 	Timeouts  int       `bun:",notnull" json:"timeouts"`
 	CreatedAt time.Time `bun:",nullzero,notnull,default:current_timestamp" json:"created_at"`
