@@ -7,6 +7,67 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-10
+
+### Breaking Changes
+- **Plugin SDK mock crypto and compress, direct installs from any HTTPS host, and Error objects from host APIs (#1052)**
+  - Plugin host APIs throw `Error` objects instead of strings. The message
+    is the same, starting with the API's name, except `shisho.config.get`
+    and `getAll` (now `shisho.config.get: ...`), `shisho.html.querySelector`
+    and `querySelectorAll` (now named instead of `shisho.html`), and
+    `response.json()` (now `shisho.http.fetch: response.json(): ...`).
+    Plugin code that checks `typeof e === "string"`, or compares `String(e)`
+    to an exact message, must handle an `Error`: `e instanceof Error ?
+    e.message : String(e)` works on every Shisho version. The official
+    plugins and the plugins known to us already do this.
+
+### Features
+- Read comics and PDFs in the Android app, as the iOS app does (#1079)
+- Show a dismissed KOReader copy's Read-throughs on Reading History (#1076)
+- Suggest Books for Unlinked Read-throughs, with a count on Reading History (#1075)
+- Extend the plugin API with load-time host APIs, converter deadlines and reasons, and PC1 (#1073)
+- Keep a deleted Book's Read-throughs as Unlinked Read-throughs and link them with Change Book (#1072)
+- Read EPUB, KePub, MOBI and AZW3 books in the Android app, and match the two apps (#1070)
+- Have the server say what each Shisho app journal event made, so the app stops guessing (#1063)
+- Add the reading record to the Shisho app for Android, and fix the offline reading record on both apps (#1060)
+- Add Acknowledgements to the iOS app, and fail the build when either app ships something unacknowledged (#1057)
+- Show an enricher's fields and a plugin's identifier types in the capability review (#1056)
+- Plugin SDK mock crypto and compress, direct installs from any HTTPS host, and Error objects from host APIs (#1052)
+- Bring the Android app's player to the iOS app's, and add Android Auto (#1053)
+- Plugin HTTP to any public host, and plugin repositories on any HTTPS host (#1050)
+- Add crypto, compression, and encoding host APIs for plugins (#1047)
+- Remember and chain input converter conversions, run them from the watcher, and add targetTypes (#1044)
+- Add listening and Downloads to the Shisho app for Android (#1035)
+- Add the Shisho app for Android: sign in, browse, search, and accounts (#1033)
+
+### Bug Fixes
+- Keep Kobo markup when translating places in an EPUB that already carries it (#1080)
+- Drop a converter's output of a type another converter already made from the file (#1078)
+- Bring an Android reader page's accessibility tree up to date as it shows (#1077)
+- Give each worktree its own Android emulator for QA, and remove replaced harness bases (#1074)
+- Run the iOS unit tests in one time zone, and stop two reader flows flaking on a dropped input (#1062)
+- Log each scan step line to the server once (#1061)
+- Plugin and job follow-ups to plugin capabilities (#1058)
+- Stop chapter dialogs flashing on Apply and explain chapters past the end of the file (#1051)
+- Parse a coverless file once per rescan instead of twice (#1045)
+- Turn down DRM-protected EPUB and PDF files like MOBI and KePub (#1043)
+- Show every control in the Shisho app's full player on iPad (#1032)
+
+### Documentation
+- Drop the list of what the Android app can do from the Shisho App page (#1081)
+- Note in ADRs 0020 and 0030 that the app ships without editing screens for now (#1049)
+- Point to the Shisho app on the App Store (#1048)
+- Record DRM detection for every File Type and plugin repositories on any HTTPS host (#1042)
+
+### Testing
+- Wait out a slow share sheet in the iOS download flow (#1054)
+
+### CI/CD
+- Release the Shisho app on the App Store from mise tasks (#1041)
+
+### Other
+- Upgrade Go to 1.26.11 everywhere (#1046)
+
 ## [0.12.0] - 2026-12-01
 
 ### Features
