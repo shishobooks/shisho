@@ -684,6 +684,7 @@ const GroupSection = ({
         onOpenChange={setSkipping}
         open={skipping}
         title={`Skip ${formatCount(skippable.length, "book")}?`}
+        variant="default"
       />
       <ul className="space-y-3">
         {rows.map((row) => (
