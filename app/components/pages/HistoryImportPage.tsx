@@ -300,7 +300,7 @@ const RowChoices = ({ row, service, disabled, onChange }: RowChoicesProps) => {
           disabled={disabled}
           id={`${id}-reference`}
           inline
-          label={`${service} says you’re reading this book. It’s marked Reference in Shisho, so it can’t be in progress. What should change?`}
+          label={`${service} says you're reading this book. It's marked Reference in Shisho, so it can't be in progress. What should change?`}
           onChange={(value) => onChange({ reference: value })}
           value={row.reference ?? ""}
         />
@@ -825,7 +825,7 @@ const UploadPanel = () => {
             Upload export
           </Button>
           <span className="text-xs text-muted-foreground">
-            Shisho doesn’t keep the file.
+            Shisho doesn't keep the file.
           </span>
         </div>
         {error && (
@@ -842,7 +842,7 @@ const UploadPanel = () => {
             <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm text-muted-foreground">
               <li>Open My Books and choose Import and export.</li>
               <li>Choose Export Library.</li>
-              <li>Download the CSV when it’s ready.</li>
+              <li>Download the CSV when it's ready.</li>
             </ol>
             <p className="mt-3 text-sm text-muted-foreground">
               Goodreads includes finish dates only.
@@ -853,7 +853,7 @@ const UploadPanel = () => {
             <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm text-muted-foreground">
               <li>Open Manage Account.</li>
               <li>Choose Export StoryGraph Library, then Generate export.</li>
-              <li>Download the CSV when it’s ready.</li>
+              <li>Download the CSV when it's ready.</li>
             </ol>
           </div>
         </div>
