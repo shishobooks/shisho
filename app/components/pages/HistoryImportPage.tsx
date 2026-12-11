@@ -1,7 +1,10 @@
 import {
   AlertTriangle,
   ArrowLeft,
+  ArrowRight,
+  CalendarDays,
   CircleCheck,
+  FileSpreadsheet,
   Loader2,
   Unlink,
   Upload,
@@ -17,10 +20,10 @@ import QueryError from "@/components/library/QueryError";
 import { RatingValue } from "@/components/library/ReadingStatsSections";
 import ReadThroughCover from "@/components/library/ReadThroughCover";
 import TopNav from "@/components/library/TopNav";
-import TruncatedText from "@/components/library/TruncatedText";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { Progress } from "@/components/ui/progress";
 import { ContentWidth } from "@/contexts/ContentWidth";
 import {
   useApplyHistoryImport,
@@ -38,6 +41,7 @@ import {
   requestErrorMessage,
   toastRequestError,
 } from "@/libraries/api";
+import { cn } from "@/libraries/utils";
 import type {
   HistoryImportCombine,
   HistoryImportDuplicate,
@@ -76,7 +80,7 @@ const GROUPS: {
     copy: {
       title: "Needs a choice",
       description:
-        "These matched more than one book, or need you to decide something before they come in.",
+        "Choose a match or answer the question below each book to confirm it.",
     },
   },
   {
@@ -84,8 +88,7 @@ const GROUPS: {
     confirmAll: true,
     copy: {
       title: "Suggested matches",
-      description:
-        "These matched a book by title and author. Check each is the right book.",
+      description: "Check the matches Shisho found by title and author.",
     },
   },
   {
@@ -102,7 +105,7 @@ const GROUPS: {
     copy: {
       title: "Staying unlinked",
       description:
-        "No book in your libraries matched these. They come in as unlinked Read-throughs, which you can link to a book later from Reading History.",
+        "Shisho found no match. You can link these Read-throughs to books later in Reading History.",
     },
   },
 ];
@@ -201,39 +204,42 @@ interface RowChoicesProps {
 const RowChoices = ({ row, service, disabled, onChange }: RowChoicesProps) => {
   const plan = row.plan;
   if (!plan) return null;
-  const conflict = plan.combines.find((c) => c.conflict);
+  const conflicts = plan.combines.filter((c) => c.conflict);
   const duplicates = plan.duplicates;
   const duplicate: HistoryImportCombine | undefined = duplicates[0];
   const several = duplicates.length > 1;
   const id = `import-row-${row.id}`;
   return (
-    <div className="mt-3 space-y-3 sm:ml-14">
-      {conflict && (
+    <div className="space-y-4 border-t bg-muted/40 p-4 empty:hidden">
+      {conflicts.length > 0 && (
         <ChoiceGroup
           choices={[
             {
               value: "book",
               label: "Keep Shisho's dates",
-              description: daysLabel(
-                conflict.existing.outcome,
-                conflict.shisho_days,
-              ),
+              description: conflicts
+                .map((conflict) =>
+                  daysLabel(conflict.existing.outcome, conflict.shisho_days),
+                )
+                .join(" · "),
             },
             {
               value: "read_through",
               label: `Use ${service}'s dates`,
-              description: daysLabel(
-                conflict.existing.outcome,
-                conflict.imported_days,
-              ),
+              description: conflicts
+                .map((conflict) =>
+                  daysLabel(conflict.existing.outcome, conflict.imported_days),
+                )
+                .join(" · "),
             },
           ]}
           disabled={disabled}
           id={`${id}-days`}
+          inline
           label={
-            plan.combines.filter((c) => c.conflict).length > 1
-              ? `Shisho has these Read-throughs with other dates than ${service}. Which dates should they keep?`
-              : `Shisho has this Read-through with other dates than ${service}. Which dates should it keep?`
+            conflicts.length > 1
+              ? "Which dates should Shisho keep for all these Read-throughs?"
+              : "Which dates should Shisho keep?"
           }
           onChange={(value) => onChange({ keep_days: value })}
           value={row.keep_days}
@@ -247,7 +253,7 @@ const RowChoices = ({ row, service, disabled, onChange }: RowChoicesProps) => {
               label: several ? "They're all separate" : "They're separate",
               description: several
                 ? `Adds ${service}'s as more Read-throughs.`
-                : `Adds ${passLabel(duplicate.imported)} as another Read-through.`,
+                : `Adds another Read-through (${passLabel(duplicate.imported)}).`,
             },
             {
               value: "same_book_days",
@@ -273,6 +279,7 @@ const RowChoices = ({ row, service, disabled, onChange }: RowChoicesProps) => {
           ]}
           disabled={disabled}
           id={`${id}-duplicate`}
+          inline
           label={
             several
               ? `This book already has Read-throughs that might be the ones ${service} has: ${duplicates
@@ -281,7 +288,7 @@ const RowChoices = ({ row, service, disabled, onChange }: RowChoicesProps) => {
                       `${passLabel(pair.existing)} and ${passLabel(pair.imported)}`,
                   )
                   .join("; ")}. Are they the same?`
-              : `This book already has a Read-through (${passLabel(duplicate.existing)}) that might be the one ${service} has (${passLabel(duplicate.imported)}). Are they the same?`
+              : `Shisho already has a Read-through (${passLabel(duplicate.existing)}). Is it the same one?`
           }
           onChange={(value) => onChange({ duplicate: value })}
           value={row.duplicate}
@@ -292,7 +299,8 @@ const RowChoices = ({ row, service, disabled, onChange }: RowChoicesProps) => {
           choices={REFERENCE_CHOICES}
           disabled={disabled}
           id={`${id}-reference`}
-          label={`That book is Reference, so it can't have a Read-through underway. What should happen to the one ${service} says you're reading?`}
+          inline
+          label={`${service} says you’re reading this book. It’s marked Reference in Shisho, so it can’t be in progress. What should change?`}
           onChange={(value) => onChange({ reference: value })}
           value={row.reference ?? ""}
         />
@@ -363,17 +371,15 @@ const ImportRow = ({ row, service, onChoose }: ImportRowProps) => {
       const book = row.book;
       return (
         <span className="min-w-0">
-          To{" "}
           <Link
-            className="font-medium hover:underline"
+            className="font-semibold hover:underline"
             to={`/libraries/${book.book.library_id}/books/${book.book.id}`}
           >
             {book.title}
           </Link>
           {book.library_name && (
-            <span className="text-muted-foreground">
-              {" "}
-              in {book.library_name}
+            <span className="block text-muted-foreground">
+              {book.library_name}
             </span>
           )}
         </span>
@@ -409,47 +415,55 @@ const ImportRow = ({ row, service, onChoose }: ImportRowProps) => {
   };
 
   return (
-    <li className="px-3 py-3">
-      <div className="flex flex-wrap items-start gap-3 sm:flex-nowrap">
-        <div className="flex min-w-0 grow basis-full gap-3 sm:basis-0">
-          <ReadThroughCover
-            book={row.target === "book" ? (row.book?.book ?? null) : null}
-          />
-          <div className="min-w-0 space-y-0.5 text-sm">
-            <TruncatedText className="truncate font-medium">
-              {row.data.title}
-            </TruncatedText>
-            {row.data.authors.length > 0 && (
-              <p className="truncate text-xs text-muted-foreground">
-                {byLine(row.data.authors)}
-              </p>
+    <li className="rounded-lg border bg-card text-sm wrap-anywhere">
+      <div className="grid gap-4 p-4 md:grid-cols-[1fr_auto_1fr] lg:grid-cols-[1fr_auto_1fr_15rem]">
+        <div className="min-w-0">
+          <p className="mb-1 text-xs font-medium text-muted-foreground">
+            From {service}
+          </p>
+          <h3 className="font-semibold">{row.data.title}</h3>
+          {row.data.authors.length > 0 && (
+            <p className="text-muted-foreground">{byLine(row.data.authors)}</p>
+          )}
+          <ul className="mt-1 space-y-1 text-muted-foreground">
+            {row.data.passes.map((pass, i) => (
+              <li key={i}>{passLabel(pass)}</li>
+            ))}
+            {row.data.rating_units !== null && (
+              <li>
+                <RatingValue
+                  starClassName="h-3 w-3"
+                  stars={row.data.rating_units / 4}
+                />
+              </li>
             )}
-            <ul className="text-xs text-muted-foreground">
-              {row.data.passes.map((pass, i) => (
-                <li key={i}>{passLabel(pass)}</li>
-              ))}
-              {row.data.rating_units !== null && (
-                <li>
-                  <RatingValue
-                    starClassName="h-3 w-3"
-                    stars={row.data.rating_units / 4}
-                  />
-                </li>
-              )}
-            </ul>
-            <div className="flex flex-wrap items-center gap-x-2">
+          </ul>
+        </div>
+        <ArrowRight
+          aria-hidden="true"
+          className="mt-6 hidden size-5 text-muted-foreground md:block"
+        />
+        <div className="border-t pt-3 md:border-0 md:pt-0">
+          <p className="mb-1 text-xs font-medium text-primary">In Shisho</p>
+          <div className="flex gap-3">
+            {row.target === "book" && row.book && (
+              <ReadThroughCover book={row.book.book} />
+            )}
+            <div className="min-w-0">
               {renderTarget()}
+              {!skipped && row.plan && (
+                <ul className="mt-2 space-y-0.5 border-l-2 border-primary/50 pl-2 text-sm">
+                  {planSummary(row).map((line) => (
+                    <li key={line}>{line}</li>
+                  ))}
+                </ul>
+              )}
             </div>
-            {!skipped && row.plan && (
-              <p className="text-xs text-muted-foreground">
-                {planSummary(row).join(" · ")}
-              </p>
-            )}
           </div>
         </div>
-        <div className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-2">
-          {row.confirmed && (
-            <Badge className="gap-1" variant="secondary">
+        <div className="flex flex-wrap items-center justify-end gap-2 self-start md:col-span-full lg:col-span-1">
+          {row.confirmed && !skipped && (
+            <Badge variant="success">
               <CircleCheck aria-hidden="true" className="h-3.5 w-3.5" />
               Confirmed
             </Badge>
@@ -461,7 +475,7 @@ const ImportRow = ({ row, service, onChoose }: ImportRowProps) => {
                 update({ confirmed: true }, "Failed to confirm the book")
               }
               size="sm"
-              variant="outline"
+              variant="secondary"
             >
               Confirm <span className="sr-only">{row.data.title}</span>
             </Button>
@@ -530,14 +544,14 @@ const GroupSection = ({
   };
 
   return (
-    <section aria-labelledby={headingId} className="space-y-3">
+    <section aria-labelledby={headingId} className="mt-4 space-y-3">
       <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
         <div className="min-w-0">
-          <h2 className="text-lg font-semibold" id={headingId}>
+          <h2 className="text-xl font-semibold" id={headingId}>
             {group.copy.title}{" "}
-            <span className="text-sm font-normal text-muted-foreground">
+            <Badge variant="secondary">
               {formatCount(rows.length, "book")}
-            </span>
+            </Badge>
           </h2>
           <p className="text-sm text-muted-foreground">
             {group.copy.description}
@@ -558,7 +572,7 @@ const GroupSection = ({
           </Button>
         )}
       </div>
-      <ul className="divide-y divide-border rounded-md border border-border">
+      <ul className="space-y-3">
         {rows.map((row) => (
           <ImportRow
             key={row.id}
@@ -593,15 +607,25 @@ const DayConflicts = ({ draft }: { draft: HistoryImportResponse }) => {
   };
 
   return (
-    <div className="flex flex-col gap-2 rounded-md border p-3 text-sm sm:flex-row sm:items-center sm:justify-between">
-      <p>
-        Shisho and {service} date some Read-throughs differently, in{" "}
-        {formatCount(conflicted.length, "book")}. Shisho's dates are kept unless
-        you choose otherwise
-        {imported > 0 &&
-          ` (${service}'s dates for ${formatCount(imported, "book")})`}
-        .
-      </p>
+    <div className="flex flex-col gap-3 border-b pb-4 text-sm lg:flex-row lg:items-center lg:justify-between">
+      <div className="flex items-start gap-2">
+        <CalendarDays
+          aria-hidden="true"
+          className="mt-0.5 size-4 shrink-0 text-muted-foreground"
+        />
+        <div>
+          <p className="font-medium">
+            Dates differ for {formatCount(conflicted.length, "book")}
+          </p>
+          <p className="text-muted-foreground">
+            Shisho keeps its dates by default. Change them below or for all
+            books here
+            {imported > 0 &&
+              ` (${service}'s dates for ${formatCount(imported, "book")})`}
+            .
+          </p>
+        </div>
+      </div>
       <div className="flex shrink-0 flex-wrap gap-2">
         <Button
           disabled={bulkMutation.isPending || imported === conflicted.length}
@@ -633,6 +657,7 @@ const Review = ({ draft }: { draft: HistoryImportResponse }) => {
   );
   const [discarding, setDiscarding] = useState(false);
   const service = SERVICE_NAMES[draft.service];
+  const reviewed = draft.rows.length - draft.undecided;
   // The dialog follows the row as the draft changes under it.
   const choosingRow = choosing
     ? (draft.rows.find((row) => row.id === choosing.id) ?? choosing)
@@ -661,26 +686,34 @@ const Review = ({ draft }: { draft: HistoryImportResponse }) => {
   };
 
   return (
-    <div className="space-y-8">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <div className="min-w-0">
-          <p className="text-sm text-muted-foreground md:text-base">
-            Your {service} export has {formatCount(draft.rows.length, "book")}.
-            Check where each one goes, then apply. Your choices are saved as you
-            make them, so you can come back to this later.
-          </p>
-          <p className="mt-1 text-sm font-medium">
-            {draft.undecided === 0
-              ? "Every book is decided."
-              : `${formatCount(draft.undecided, "book")} left to confirm or skip.`}
-          </p>
+    <div className="flex flex-col gap-4">
+      <p className="text-sm text-muted-foreground">
+        Check each match before you apply the import. Shisho saves your choices
+        so you can return later.
+      </p>
+      <div className="sticky top-[calc(var(--banner-height,0px)+3.5rem+1px)] z-20 flex items-center justify-between gap-3 rounded-lg border bg-card p-3 shadow-sm md:top-[calc(var(--banner-height,0px)+4rem+1px)] md:p-4">
+        <div className="min-w-0 grow space-y-2">
+          <div className="flex flex-wrap items-baseline justify-between gap-x-3 text-sm">
+            <p aria-live="polite" className="font-semibold">
+              {draft.undecided === 0
+                ? "Every book is decided."
+                : `${formatCount(draft.undecided, "book")} left to confirm or skip.`}
+            </p>
+            <span className="text-xs text-muted-foreground">
+              {reviewed.toLocaleString()} of{" "}
+              {formatCount(draft.rows.length, "book")} reviewed
+            </span>
+          </div>
+          <Progress
+            aria-label="Books reviewed"
+            className="h-1.5"
+            value={
+              draft.rows.length ? (100 * reviewed) / draft.rows.length : 100
+            }
+          />
         </div>
-        <div className="flex shrink-0 gap-2">
-          <Button
-            onClick={() => setDiscarding(true)}
-            size="sm"
-            variant="outline"
-          >
+        <div className="flex shrink-0 gap-1 sm:ml-4">
+          <Button onClick={() => setDiscarding(true)} size="sm" variant="ghost">
             Discard
           </Button>
           {/* The primary button's disabled look reads as enabled on the
@@ -721,7 +754,7 @@ const Review = ({ draft }: { draft: HistoryImportResponse }) => {
       )}
       <ConfirmDialog
         confirmLabel="Discard"
-        description="Nothing from it has been brought in, and the choices you've made are lost."
+        description="This deletes your saved choices. Your reading history will stay unchanged."
         isPending={discardMutation.isPending}
         onConfirm={handleDiscard}
         onOpenChange={setDiscarding}
@@ -753,55 +786,77 @@ const UploadPanel = () => {
   };
 
   return (
-    <div className="space-y-6">
-      <p className="text-sm text-muted-foreground md:text-base">
-        Bring in the books you've read from Goodreads or StoryGraph. You'll
-        review where each one goes before anything is added. Shisho reads the
-        file and doesn't keep it.
-      </p>
-      <div className="grid gap-4 md:grid-cols-2">
-        <div className="rounded-md border p-4">
-          <h2 className="font-semibold">From Goodreads</h2>
-          <p className="mt-1 text-sm text-muted-foreground">
-            On Goodreads, open My Books, choose Import and export, then Export
-            Library, and download the file once it's ready. Goodreads keeps only
-            the day you finished a book, not the day you started.
-          </p>
+    <div className="space-y-8">
+      <div className="rounded-lg border bg-card p-5 sm:p-6">
+        <div className="flex items-start gap-4">
+          <FileSpreadsheet
+            aria-hidden="true"
+            className="size-8 shrink-0 text-primary"
+          />
+          <div>
+            <h2 className="text-lg font-semibold">
+              Upload a Goodreads or StoryGraph CSV
+            </h2>
+            <p className="mt-1 max-w-prose text-sm text-muted-foreground">
+              Review each book before adding Read-throughs and Ratings to
+              Shisho. You can keep history for books outside your libraries,
+              too.
+            </p>
+          </div>
         </div>
-        <div className="rounded-md border p-4">
-          <h2 className="font-semibold">From StoryGraph</h2>
-          <p className="mt-1 text-sm text-muted-foreground">
-            On StoryGraph, open Manage Account, choose Export StoryGraph
-            Library, then Generate export, and download the file once it's
-            ready.
-          </p>
+        <div className="mt-5 flex flex-wrap items-center gap-3 sm:ml-12">
+          <input
+            accept=".csv,text/csv"
+            aria-label="Export file"
+            className="hidden"
+            onChange={handleFile}
+            ref={fileInputRef}
+            type="file"
+          />
+          <Button
+            disabled={uploadMutation.isPending}
+            onClick={() => fileInputRef.current?.click()}
+          >
+            {uploadMutation.isPending ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <Upload className="h-4 w-4" />
+            )}
+            Upload export
+          </Button>
+          <span className="text-xs text-muted-foreground">
+            Shisho doesn’t keep the file.
+          </span>
         </div>
-      </div>
-      <div>
-        <input
-          accept=".csv,text/csv"
-          aria-label="Export file"
-          className="hidden"
-          onChange={handleFile}
-          ref={fileInputRef}
-          type="file"
-        />
-        <Button
-          disabled={uploadMutation.isPending}
-          onClick={() => fileInputRef.current?.click()}
-        >
-          {uploadMutation.isPending ? (
-            <Loader2 className="h-4 w-4 animate-spin" />
-          ) : (
-            <Upload className="h-4 w-4" />
-          )}
-          Upload export
-        </Button>
         {error && (
           <p className="mt-2 text-sm text-destructive" role="alert">
             {error}
           </p>
         )}
+      </div>
+      <div>
+        <h2 className="text-lg font-semibold">How to get your CSV</h2>
+        <div className="mt-4 grid gap-6 sm:grid-cols-2">
+          <div>
+            <h3 className="font-medium">Goodreads</h3>
+            <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm text-muted-foreground">
+              <li>Open My Books and choose Import and export.</li>
+              <li>Choose Export Library.</li>
+              <li>Download the CSV when it’s ready.</li>
+            </ol>
+            <p className="mt-3 text-sm text-muted-foreground">
+              Goodreads includes finish dates only.
+            </p>
+          </div>
+          <div>
+            <h3 className="font-medium">StoryGraph</h3>
+            <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm text-muted-foreground">
+              <li>Open Manage Account.</li>
+              <li>Choose Export StoryGraph Library, then Generate export.</li>
+              <li>Download the CSV when it’s ready.</li>
+            </ol>
+          </div>
+        </div>
       </div>
     </div>
   );
@@ -830,8 +885,13 @@ const HistoryImportPage = () => {
   return (
     <div>
       <TopNav />
-      <ContentWidth className="px-4 py-4 md:px-6 md:py-8">
-        <div className="mb-6">
+      <ContentWidth
+        className={cn(
+          "mx-auto px-4 py-4 md:px-6 md:py-8",
+          draft ? "max-w-6xl" : "max-w-4xl",
+        )}
+      >
+        <div className="mb-3">
           <Button asChild className="mb-2 -ml-2" size="sm" variant="ghost">
             <Link to="/reading-history">
               <ArrowLeft className="h-4 w-4" />

@@ -335,6 +335,9 @@ describe("HistoryImportPage", () => {
     ).toBeVisible();
     expect(within(rowOf("Northbound")).getByText("Unlinked")).toBeVisible();
     expect(screen.getByText("4 books left to confirm or skip.")).toBeVisible();
+    expect(
+      screen.getByRole("progressbar", { name: "Books reviewed" }),
+    ).toHaveAttribute("aria-valuenow", "0");
     expect(screen.getByRole("button", { name: "Apply" })).toBeDisabled();
   });
 
@@ -415,6 +418,9 @@ describe("HistoryImportPage", () => {
     const bulk = served.find((r) => r.path.endsWith("/bulk"));
     expect(bulk?.body).toMatchObject({ group: "confident", confirm: true });
     expect(await screen.findByText("Every book is decided.")).toBeVisible();
+    expect(
+      screen.getByRole("progressbar", { name: "Books reviewed" }),
+    ).toHaveAttribute("aria-valuenow", "100");
     await user.click(screen.getByRole("button", { name: "Apply" }));
 
     await waitFor(() =>

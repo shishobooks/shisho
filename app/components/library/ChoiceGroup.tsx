@@ -14,6 +14,7 @@ interface ChoiceGroupProps<T extends string> {
   value: T | "";
   onChange: (value: T) => void;
   disabled?: boolean;
+  inline?: boolean;
 }
 
 // ChoiceGroup is one question a change needs answered, as radio cards.
@@ -24,6 +25,7 @@ export const ChoiceGroup = <T extends string>({
   value,
   onChange,
   disabled,
+  inline,
 }: ChoiceGroupProps<T>) => (
   <div className="space-y-2">
     <p className="text-sm font-medium" id={`${id}-label`}>
@@ -31,7 +33,7 @@ export const ChoiceGroup = <T extends string>({
     </p>
     <RadioGroup
       aria-labelledby={`${id}-label`}
-      className="gap-2"
+      className={inline ? "md:grid-flow-col md:auto-cols-fr" : undefined}
       disabled={disabled}
       onValueChange={(next) => onChange(next as T)}
       value={value}
