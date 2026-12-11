@@ -898,10 +898,12 @@ const Review = ({ draft }: { draft: HistoryImportResponse }) => {
         const rows = draft.rows.filter((row) => row.group === group.key);
         if (rows.length === 0) return null;
         return (
+          // Keyed by the draft too, so a draft replaced from another tab
+          // closes a Skip all dialog left open on the old one.
           <GroupSection
             draftId={draft.id}
             group={group}
-            key={group.key}
+            key={`${draft.id}-${group.key}`}
             onChoose={setChoosing}
             rows={rows}
             service={service}

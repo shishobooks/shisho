@@ -692,6 +692,27 @@ func (s *Service) UpdateRows(ctx context.Context, user *models.User, payload Upd
 // writeRows writes what payload changes of the rows of v, read before.
 func (s *Service) writeRows(ctx context.Context, v *view, payload UpdateHistoryImportRowsPayload) error {
 	return s.db.RunInTx(ctx, &sql.TxOptions{}, func(ctx context.Context, tx bun.Tx) error {
+		// The Books an unskipped row can go back to, checked in tx: one
+		// deleted since v was read would fail the write.
+		reachable := map[int]bool{}
+		if payload.Unskip {
+			var ids []int
+			for id, book := range v.books {
+				if book != nil {
+					ids = append(ids, id)
+				}
+			}
+			if len(ids) > 0 {
+				var present []int
+				err := tx.NewSelect().Model((*models.Book)(nil)).Column("id").Where("id IN (?)", bun.List(ids)).Scan(ctx, &present)
+				if err != nil {
+					return errors.WithStack(err)
+				}
+				for _, id := range present {
+					reachable[id] = true
+				}
+			}
+		}
 		for i, row := range v.rows {
 			if payload.Group != nil && row.Group != *payload.Group {
 				continue
@@ -711,7 +732,7 @@ func (s *Service) writeRows(ctx context.Context, v *view, payload UpdateHistoryI
 				}
 				// Only the candidates the user can still reach: one deleted
 				// since leaves the row to be chosen again.
-				ids := slices.DeleteFunc(slices.Clone(row.CandidateBookIDs), func(id int) bool { return v.books[id] == nil })
+				ids := slices.DeleteFunc(slices.Clone(row.CandidateBookIDs), func(id int) bool { return !reachable[id] })
 				target, bookID := matchedTarget(ids)
 				if len(ids) == 0 && len(row.CandidateBookIDs) > 0 {
 					target = nil

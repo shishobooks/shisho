@@ -597,6 +597,8 @@ func TestImport_DatabaseFailureIs500(t *testing.T) {
 	assert.Equal(t, http.StatusInternalServerError, api.applyID(1).Code)
 	assert.Equal(t, http.StatusInternalServerError, api.do(http.MethodDelete, "/imports/draft", nil).Code)
 	assert.Equal(t, http.StatusInternalServerError, api.updateRow(1, UpdateHistoryImportRowPayload{Confirmed: ptr(true)}).Code)
+	assert.Equal(t, http.StatusInternalServerError,
+		api.do(http.MethodPost, "/imports/draft/rows/bulk", UpdateHistoryImportRowsPayload{ID: 1, Skip: true, Today: today}).Code)
 }
 
 // A confirmed row whose Book goes before the import is applied is undecided
@@ -1088,3 +1090,107 @@ func (h *skipBeforeWrite) BeforeQuery(ctx context.Context, e *bun.QueryEvent) co
 }
 
 func (h *skipBeforeWrite) AfterQuery(context.Context, *bun.QueryEvent) {}
+
+// Undo skip all rechecks the matched Books as it writes, so one deleted
+// after the draft was read leaves its row to be chosen rather than failing
+// the whole group.
+func TestImport_UndoSkipAllRechecksBooksAsItWrites(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	user := newUser(t, db, "reader")
+	api := newImportAPI(t, db, user)
+	lib := newLibrary(t, db)
+	glass := lib.add("The Glass Orchard", []string{"Mara Quill"}, models.FileTypeEPUB)
+	lib.add("Lantern Season", []string{"Ida Brook"}, models.FileTypeEPUB)
+	content := goodreads(t,
+		map[string]string{"Book Id": "1", "Title": "The Glass Orchard", "Author": "Mara Quill", "Exclusive Shelf": "read"},
+		map[string]string{"Book Id": "2", "Title": "Lantern Season", "Author": "Ida Brook", "Exclusive Shelf": "read"},
+	)
+	draft := api.mustUpload(content)
+	group := draft.Rows[0].Group
+	api.bulk(UpdateHistoryImportRowsPayload{Group: strp(group), Skip: true})
+
+	svc := NewService(db)
+	ctx := context.Background()
+	v, err := svc.view(ctx, user, today)
+	require.NoError(t, err)
+	_, err = db.NewDelete().Model((*models.Book)(nil)).Where("id = ?", glass.ID).Exec(ctx)
+	require.NoError(t, err)
+	require.NoError(t, svc.writeRows(ctx, v, UpdateHistoryImportRowsPayload{ID: draft.ID, Group: strp(group), Unskip: true, Today: today}))
+
+	rows := rowsByTitle(api.draft())
+	assert.Nil(t, rows["The Glass Orchard"].Target)
+	assert.NotNil(t, rows["Lantern Season"].Book)
+}
+
+// The plan pairs a Book's Read-throughs and the Unlinked ones linking to it
+// in the order they're recorded, as Apply reads them once linked, so the
+// pass a duplicate choice says is the same is the one Apply changes.
+func TestImport_PlanPairsLinkedReadThroughsInTheOrderApplyDoes(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	user := newUser(t, db, "reader")
+	api := newImportAPI(t, db, user)
+	lib := newLibrary(t, db)
+	ctx := context.Background()
+	gone := lib.add("The Glass Orchard", []string{"Mara Quill"}, models.FileTypeEPUB)
+	api.transition(gone.ID, "finish")
+	api.patchReadThrough(api.book(gone.ID).ReadThroughs[0].ID, strp("2020-05-01"), strp("2020-05-10"))
+	require.NoError(t, reading.UnlinkBooks(ctx, db, []int{gone.ID}))
+	_, err := db.NewDelete().Model((*models.Book)(nil)).Where("id = ?", gone.ID).Exec(ctx)
+	require.NoError(t, err)
+
+	book := lib.add("The Glass Orchard", []string{"Mara Quill"}, models.FileTypeEPUB)
+	api.transition(book.ID, "start")
+	api.transition(book.ID, "abandon")
+	api.patchReadThrough(api.book(book.ID).ReadThroughs[0].ID, strp("2024-01-01"), strp("2024-02-01"))
+	api.transition(book.ID, "finish")
+	finished := api.book(book.ID).ReadThroughs
+	require.Len(t, finished, 2)
+	for _, rt := range finished {
+		if rt.Outcome == models.ReadThroughOutcomeFinished {
+			api.patchReadThrough(rt.ID, strp("2025-01-01"), strp("2025-02-01"))
+		}
+	}
+
+	content := goodreads(t, map[string]string{"Book Id": "1", "Title": "The Glass Orchard", "Author": "Mara Quill", "Exclusive Shelf": "read", "Date Read": "2019/03/10"})
+	row := api.mustUpload(content).Rows[0]
+	row = rowsByTitle(api.mustUpdateRow(row.ID, UpdateHistoryImportRowPayload{Duplicate: strp(models.HistoryImportDuplicateSameImportedDays)}))["The Glass Orchard"]
+	require.NotNil(t, row.Plan)
+	require.Len(t, row.Plan.Duplicates, 1)
+	assert.Equal(t, "2020-05-10", *row.Plan.Duplicates[0].Existing.EndDay, "the linked finish, recorded first")
+	require.NotNil(t, row.Plan.StatusAfter)
+
+	api.confirmAll()
+	api.mustApply()
+	after := api.book(book.ID)
+	require.NotNil(t, after.Status)
+	assert.Equal(t, *row.Plan.StatusAfter, *after.Status)
+	assert.Contains(t, passes(after.ReadThroughs), "finished 2025-01-01..2025-02-01")
+}
+
+// A Remove Reference choice left on a row that no longer needs one, as
+// when the pass underway that needed it is gone, changes nothing, in the
+// plan as in Apply.
+func TestImport_AStaleRemoveReferenceChoiceChangesNothing(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	api := newImportAPI(t, db, newUser(t, db, "reader"))
+	lib := newLibrary(t, db)
+	book := lib.add("Salt Roads", []string{"Ann Vale"}, models.FileTypeEPUB)
+	rec := api.do(http.MethodPost, fmt.Sprintf("/books/%d/reference", book.ID), reading.MarkReferencePayload{})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	content := goodreads(t, map[string]string{"Book Id": "1", "Title": "Salt Roads", "Author": "Ann Vale", "Exclusive Shelf": "read", "Date Read": "2021/03/10"})
+	row := api.mustUpload(content).Rows[0]
+	row = api.mustUpdateRow(row.ID, UpdateHistoryImportRowPayload{Reference: strp(reading.ReferenceChoiceRemoveReference)}).Rows[0]
+	require.NotNil(t, row.Plan)
+	require.False(t, row.Plan.NeedsReferenceChoice)
+	require.NotNil(t, row.Plan.StatusAfter)
+	assert.Equal(t, models.ReadingStatusReference, *row.Plan.StatusAfter)
+
+	api.confirmAll()
+	api.mustApply()
+	status := api.book(book.ID).Status
+	require.NotNil(t, status)
+	assert.Equal(t, models.ReadingStatusReference, *status)
+}

@@ -534,19 +534,16 @@ var (
 	triggerRowPattern  = regexp.MustCompile(`\b(NEW|OLD)\.\w+`)
 	// A plan line reading change_log_entries names the table, or under an
 	// alias, one of its indexes.
-	changeLogScan = regexp.MustCompile(`\b(SCAN|SEARCH)\b.*\bchange_log_entries`)
+	changeLogScan = regexp.MustCompile(`\b(SCAN|SEARCH)\b.*change_log_entries`)
+	// An alias would hide a full scan of the table from the plan.
+	changeLogAlias = regexp.MustCompile(`(?i)\bchange_log_entries\s+(?:AS\s+)?([a-z_]\w*)`)
 )
 
-// TestChangeLog_TriggersFindEntriesByTheRecordIndex checks every lookup of
-// change_log_entries in a trigger body finds the entry by
-// ux_change_log_entries_record. A user's own entries are matched as
-// IFNULL(user_id, 0), the index's expression: SQLite takes a plain
-// user_id = ? to ix_change_log_entries_user_id instead and reads every
-// entry the user has, so each write costs more the more the user has.
-func TestChangeLog_TriggersFindEntriesByTheRecordIndex(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	db := testdb.New(t)
+// checkChangeLogLookups returns one message per lookup of
+// change_log_entries in a change log trigger that doesn't find the entry by
+// ux_change_log_entries_record, or that aliases the table.
+func checkChangeLogLookups(ctx context.Context, t *testing.T, db *bun.DB) []string {
+	t.Helper()
 	var problems []string
 	for _, tr := range listChangeLogTriggers(ctx, t, db) {
 		body := triggerBodyPattern.FindStringSubmatch(tr.sql)
@@ -555,6 +552,12 @@ func TestChangeLog_TriggersFindEntriesByTheRecordIndex(t *testing.T) {
 			stmt = strings.TrimSpace(triggerRowPattern.ReplaceAllString(stmt, "1"))
 			if stmt == "" || !strings.Contains(stmt, "change_log_entries") {
 				continue
+			}
+			for _, match := range changeLogAlias.FindAllStringSubmatch(stmt, -1) {
+				if !strings.EqualFold(match[1], "WHERE") {
+					problems = append(problems, fmt.Sprintf(
+						"trigger %s names change_log_entries %s: use the table's own name, so its plan shows whether the lookup scans it", tr.name, match[1]))
+				}
 			}
 			rows, err := db.QueryContext(ctx, "EXPLAIN QUERY PLAN "+stmt)
 			require.NoError(t, err, "%s: %s", tr.name, stmt)
@@ -569,10 +572,60 @@ func TestChangeLog_TriggersFindEntriesByTheRecordIndex(t *testing.T) {
 				}
 			}
 			require.NoError(t, rows.Err())
-			rows.Close()
+			require.NoError(t, rows.Close())
 		}
 	}
+	return problems
+}
+
+// TestChangeLog_TriggersFindEntriesByTheRecordIndex checks every lookup of
+// change_log_entries in a trigger body finds the entry by
+// ux_change_log_entries_record. A user's own entries are matched as
+// IFNULL(user_id, 0), the index's expression: SQLite takes a plain
+// user_id = ? to ix_change_log_entries_user_id instead and reads every
+// entry the user has, so each write costs more the more the user has.
+func TestChangeLog_TriggersFindEntriesByTheRecordIndex(t *testing.T) {
+	t.Parallel()
+	problems := checkChangeLogLookups(context.Background(), t, testdb.New(t))
 	assert.Empty(t, problems, strings.Join(problems, "\n"))
+}
+
+func TestChangeLogLookupChecker_CatchesViolations(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	connector, err := sqliteconn.NewConnector(":memory:", "PRAGMA foreign_keys=ON")
+	require.NoError(t, err)
+	sqldb := sql.OpenDB(connector)
+	sqldb.SetMaxOpenConns(1)
+	db := bun.NewDB(sqldb, sqliteconn.NewDialect())
+	t.Cleanup(func() { _ = db.Close() })
+
+	for _, stmt := range []string{
+		`CREATE TABLE change_log_entries (seq INTEGER PRIMARY KEY, kind TEXT, record_id INTEGER, user_id INTEGER, library_id INTEGER)`,
+		`CREATE UNIQUE INDEX ux_change_log_entries_record ON change_log_entries
+			(kind, record_id, IFNULL(user_id, 0), CASE WHEN kind = 'book_left' THEN library_id ELSE 0 END)`,
+		`CREATE INDEX ix_change_log_entries_user_id ON change_log_entries (user_id) WHERE user_id IS NOT NULL`,
+		`CREATE TABLE widgets (id INTEGER PRIMARY KEY, user_id INTEGER)`,
+		// Matches the user as a plain column, which SQLite answers from the
+		// user_id index.
+		`CREATE TRIGGER change_log_widgets_insert AFTER INSERT ON widgets BEGIN
+			DELETE FROM change_log_entries WHERE kind = 'widget' AND record_id = NEW.id AND user_id = NEW.user_id; END`,
+		// Aliases the table.
+		`CREATE TRIGGER change_log_widgets_update AFTER UPDATE ON widgets BEGIN
+			SELECT seq FROM change_log_entries AS e WHERE e.kind = 'widget'; END`,
+		// Finds the entry by the unique index.
+		`CREATE TRIGGER change_log_widgets_delete AFTER DELETE ON widgets BEGIN
+			DELETE FROM change_log_entries WHERE kind = 'widget' AND record_id = OLD.id AND IFNULL(user_id, 0) = OLD.user_id; END`,
+	} {
+		_, err := db.ExecContext(ctx, stmt)
+		require.NoError(t, err, stmt)
+	}
+
+	problems := checkChangeLogLookups(ctx, t, db)
+	joined := strings.Join(problems, "\n")
+	assert.Contains(t, joined, "trigger change_log_widgets_insert reads change_log_entries with \"SEARCH change_log_entries USING INDEX ix_change_log_entries_user_id")
+	assert.Contains(t, joined, "trigger change_log_widgets_update names change_log_entries e")
+	assert.NotContains(t, joined, "change_log_widgets_delete")
 }
 
 func TestChangeLogCoverageChecker_CatchesViolations(t *testing.T) {

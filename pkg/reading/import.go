@@ -359,7 +359,9 @@ func planBook(existing, earlier []*models.ReadThrough, item ImportItem, ub *mode
 			plan.NeedsReferenceChoice = reference
 		}
 	}
-	if item.Reference == ReferenceChoiceRemoveReference {
+	// Apply acts on the choice only while the row needs it, so a choice
+	// left from before changes nothing.
+	if plan.NeedsReferenceChoice && item.Reference == ReferenceChoiceRemoveReference {
 		reference = false
 	}
 
@@ -399,6 +401,9 @@ func planBook(existing, earlier []*models.ReadThrough, item ImportItem, ub *mode
 		passes = append(passes, bookPass{rt: rt, pass: pass})
 		landed[len(passes)-1] = true
 	}
+	// Once linked, Apply reads the Book's Read-throughs in the order they
+	// were recorded, which decides which pass a duplicate is taken to be.
+	slices.SortStableFunc(passes, func(a, b bookPass) int { return a.rt.ID - b.rt.ID })
 
 	current := make([]Pass, len(passes))
 	for j, p := range passes {

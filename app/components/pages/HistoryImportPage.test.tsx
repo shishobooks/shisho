@@ -983,6 +983,46 @@ describe("HistoryImportPage", () => {
     );
   });
 
+  it("closes a Skip all left open on a draft another tab replaced", async () => {
+    const unlinkedRow = (id: number, title: string) =>
+      importRow(id, title, {
+        group: "unlinked",
+        candidates: [],
+        target: "unlinked",
+        book: null,
+      });
+    const { user } = renderPage({
+      draft: draftOf([unlinkedRow(3, "Nowhere")]),
+      respond: ({ path }, replace) => {
+        if (!path.endsWith("/rows/bulk")) return undefined;
+        replace({ ...draftOf([unlinkedRow(9, "Elsewhere")]), id: 2 });
+        return Response.json(
+          {
+            error: {
+              code: "conflict",
+              message: "This import was discarded and another uploaded.",
+            },
+          },
+          { status: 409 },
+        );
+      },
+    });
+
+    await screen.findByRole("heading", { name: "Import from Goodreads" });
+    await user.click(
+      screen.getByRole("button", { name: /Skip all Staying unlinked/ }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: /Skip/ }));
+
+    expect(
+      await screen.findByRole("button", {
+        name: "Change where Elsewhere goes",
+      }),
+    ).toBeVisible();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
   it("says what skipping a book does", async () => {
     renderPage({
       draft: draftOf([
