@@ -679,6 +679,19 @@ func (s *Service) writeRows(ctx context.Context, v *view, payload UpdateHistoryI
 					Where("target_read_through_id IS ?", row.TargetReadThroughID).
 					Where("reference IS ?", row.Reference)
 			}
+			if payload.Skip {
+				if skipped(row) {
+					continue
+				}
+				q := tx.NewUpdate().Model((*models.HistoryImportRow)(nil)).
+					Set("target = ?", models.HistoryImportTargetSkip).
+					Set("target_book_id = NULL, target_read_through_id = NULL, joins_unlinked = FALSE").
+					Set("reference = NULL, confirmed = FALSE")
+				if _, err := guard(q).Exec(ctx); err != nil {
+					return errors.WithStack(err)
+				}
+				continue
+			}
 			if payload.Confirm && !row.Confirmed && v.ready(i) {
 				q := tx.NewUpdate().Model((*models.HistoryImportRow)(nil)).Set("confirmed = TRUE")
 				if _, err := guard(q).Exec(ctx); err != nil {

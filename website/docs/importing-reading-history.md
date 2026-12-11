@@ -28,6 +28,8 @@ Your to-read shelf, other shelves and tags, reviews, and notes aren't imported.
 
 Shisho looks for each book in every library you can access, and groups the export by how sure each match is. Check the matches, choose a book where it found more than one, and confirm or skip every book before you apply. Your choices are saved as you make them, so you can leave the review and come back to it from **Import**. You can have one import in review at a time.
 
+Skipping a book leaves it out of this import: nothing from the export comes in for it, and nothing Shisho already has for it changes. **Skip all** skips every book in a group, such as the books Shisho doesn't have, and **Undo skip** puts a book back.
+
 When Shisho already has a Read-through that's the same as one in the export, the two become one. Where their dates differ, Shisho's are kept unless you choose the export's.
 
 ## Books Shisho Doesn't Have

@@ -916,4 +916,47 @@ describe("HistoryImportPage", () => {
       "Marks it finished today and keeps it Reference",
     );
   });
+
+  it("says what skipping a book does", async () => {
+    renderPage({
+      draft: draftOf([
+        importRow(3, "Lantern Season", {
+          group: "suggested",
+          target: "skip",
+          book: null,
+        }),
+      ]),
+    });
+
+    await screen.findByRole("heading", { name: "Import from Goodreads" });
+    expect(
+      within(rowOf("Lantern Season")).getByText(
+        "Skipped: nothing from Goodreads comes in for this book, and what Shisho has stays as it is.",
+      ),
+    ).toBeVisible();
+  });
+
+  it("skips every book of a group after asking", async () => {
+    const { served, user } = renderPage({ draft: draftOf(reviewRows) });
+
+    await screen.findByRole("heading", { name: "Import from Goodreads" });
+    await user.click(
+      within(section("Staying unlinked")).getByRole("button", {
+        name: "Skip all Staying unlinked",
+      }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent(
+      "Nothing from the 1 book in Staying unlinked comes in. You can undo each skip.",
+    );
+    await user.click(within(dialog).getByRole("button", { name: "Skip all" }));
+
+    await waitFor(() =>
+      expect(last(served)).toMatchObject({
+        method: "POST",
+        path: "/api/reading/imports/draft/rows/bulk",
+        body: { group: "unlinked", skip: true },
+      }),
+    );
+  });
 });

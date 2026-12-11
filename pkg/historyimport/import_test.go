@@ -822,3 +822,33 @@ func TestImport_BulkDayChoicesKeepAConfirmationMadeMeanwhile(t *testing.T) {
 	assert.True(t, got.Confirmed)
 	assert.Equal(t, reading.KeepDaysReadThrough, got.KeepDays)
 }
+
+// Skip all skips every row of a group, and only that group: those rows
+// bring in nothing, and what Shisho has stays as it is.
+func TestImport_SkipAllSkipsAGroup(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	api := newImportAPI(t, db, newUser(t, db, "reader"))
+	lib := newLibrary(t, db)
+	lib.add("The Glass Orchard", []string{"Mara Quill"}, models.FileTypeEPUB)
+	content := goodreads(t,
+		map[string]string{"Book Id": "1", "Title": "The Glass Orchard", "Author": "Mara Quill", "Exclusive Shelf": "read", "Date Read": "2021/03/10"},
+		map[string]string{"Book Id": "2", "Title": "Nowhere", "Author": "Ann Vale", "Exclusive Shelf": "read", "My Rating": "4"},
+		map[string]string{"Book Id": "3", "Title": "Elsewhere", "Author": "Ann Vale", "Exclusive Shelf": "read"},
+	)
+	api.mustUpload(content)
+
+	rows := rowsByTitle(api.bulk(UpdateHistoryImportRowsPayload{Group: strp(models.HistoryImportGroupUnlinked), Skip: true}))
+	for _, title := range []string{"Nowhere", "Elsewhere"} {
+		require.NotNil(t, rows[title].Target)
+		assert.Equal(t, models.HistoryImportTargetSkip, *rows[title].Target, title)
+		assert.False(t, rows[title].Confirmed, title)
+	}
+	assert.Equal(t, models.HistoryImportTargetBook, *rows["The Glass Orchard"].Target, "another group is left alone")
+
+	api.confirmAll()
+	applied := api.mustApply()
+	assert.Equal(t, 2, applied.RowsSkipped)
+	assert.Equal(t, 1, applied.ReadThroughsCreated)
+	assert.Empty(t, api.unlinked())
+}

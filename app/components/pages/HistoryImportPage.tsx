@@ -440,7 +440,14 @@ const ImportRow = ({ row, service, onChoose }: ImportRowProps) => {
 
   const renderTarget = () => {
     if (skipped) {
-      return <span className="text-muted-foreground">Skipped</span>;
+      // Skipping only leaves the book out of this import; nothing in
+      // Shisho is deleted, and importing again asks about it again.
+      return (
+        <span className="text-muted-foreground">
+          Skipped: nothing from {service} comes in for this book, and what
+          Shisho has stays as it is.
+        </span>
+      );
     }
     if (row.target === "book" && row.book) {
       const book = row.book;
@@ -607,8 +614,19 @@ const GroupSection = ({
   onChoose,
 }: GroupSectionProps) => {
   const bulkMutation = useUpdateHistoryImportRows();
+  const [skipping, setSkipping] = useState(false);
   const headingId = `import-group-${group.key}`;
   const confirmable = rows.filter((row) => !row.confirmed && row.ready);
+  const skippable = rows.filter((row) => row.target !== "skip");
+
+  const skipAll = async () => {
+    try {
+      await bulkMutation.mutateAsync({ group: group.key, skip: true });
+      setSkipping(false);
+    } catch (error) {
+      toastRequestError(error, "Failed to skip the books");
+    }
+  };
 
   const confirmAll = async () => {
     try {
@@ -632,21 +650,41 @@ const GroupSection = ({
             {group.copy.description}
           </p>
         </div>
-        {group.confirmAll && (
+        <div className="flex shrink-0 gap-2">
+          {group.confirmAll && (
+            <Button
+              className="shrink-0"
+              disabled={confirmable.length === 0 || bulkMutation.isPending}
+              onClick={confirmAll}
+              size="sm"
+              variant="outline"
+            >
+              {bulkMutation.isPending && (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              )}
+              Confirm all <span className="sr-only">{group.copy.title}</span>
+            </Button>
+          )}
           <Button
             className="shrink-0"
-            disabled={confirmable.length === 0 || bulkMutation.isPending}
-            onClick={confirmAll}
+            disabled={skippable.length === 0 || bulkMutation.isPending}
+            onClick={() => setSkipping(true)}
             size="sm"
-            variant="outline"
+            variant="ghost"
           >
-            {bulkMutation.isPending && (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            )}
-            Confirm all <span className="sr-only">{group.copy.title}</span>
+            Skip all <span className="sr-only">{group.copy.title}</span>
           </Button>
-        )}
+        </div>
       </div>
+      <ConfirmDialog
+        confirmLabel="Skip all"
+        description={`Nothing from the ${formatCount(skippable.length, "book")} in ${group.copy.title} comes in. You can undo each skip.`}
+        isPending={bulkMutation.isPending}
+        onConfirm={skipAll}
+        onOpenChange={setSkipping}
+        open={skipping}
+        title={`Skip ${formatCount(skippable.length, "book")}?`}
+      />
       <ul className="space-y-3">
         {rows.map((row) => (
           <ImportRow
