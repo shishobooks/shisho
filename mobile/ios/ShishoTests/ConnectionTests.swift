@@ -77,7 +77,7 @@ final class ConnectionTests: XCTestCase {
         StubRecordingServer.reset()
         let client = APIClient(baseURL: URL(string: "https://shisho.test")!, credential: "c",
                                protocolClasses: [StubRecordingServer.self])
-        let store = try CatalogStore(path: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".sqlite").path)
+        let store = try temporaryStore()
         try store.startOverIfNeeded()
         _ = try await store.pool.write { db in
             try CatalogStore.append(db, type: .readingPosition, at: Date(), payload: Data(#"{"file_id":1,"seconds":1,"percentage":0.1}"#.utf8),

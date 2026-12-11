@@ -73,6 +73,8 @@ The mise tasks are the way in: `mise tasks | grep -E '^(ios|android|mobile)'` li
 
 The app's unit tests (`ShishoTests`) run in one time zone on every machine, the scheme's `TZ` in `ios/project.yml`, since the signoff's Mac and GitHub's runners are otherwise in different zones. A test can't move the phone to another zone with `NSTimeZone.default`: the app reads `TimeZone.current`, which doesn't follow it. To test days that differ between the phone and the server, pick a moment that falls on different days in the scheme's zone and the server's.
 
+A unit test makes its folders and databases through `temporaryFolder()` and `temporaryStore()` (`ios/ShishoTests/TemporaryFiles.swift`) or Android's `TempFiles`, which close and delete them when it ends; left behind, they fill the Mac's disk. Android's `:core` test task fails a run that leaves anything in its temp folder.
+
 ## The signoff
 
 Pull requests from this repository's own branches, other than Dependabot's, don't run the iOS unit tests or flows on GitHub's macOS runners, which take several times longer. `CI OK` waits instead for a commit status that `mise ios:signoff` posts from a Mac once every unit test and flow passes on the commit; `scripts/app-changes.sh` decides which pull requests need it: any that change something other than the web app, docs, and the few other paths it rules out.

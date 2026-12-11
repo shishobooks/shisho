@@ -9,10 +9,8 @@ import com.shishobooks.shisho.api.shishoapp.StatsCalendarResponse
 import com.shishobooks.shisho.api.shishoapp.StatsDayResponse
 import com.shishobooks.shisho.api.shishoapp.StatsResponse
 import kotlinx.coroutines.test.runTest
-import java.nio.file.Files
 import java.time.ZoneOffset
 import java.util.TimeZone
-import kotlin.io.path.absolutePathString
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -26,8 +24,8 @@ import kotlin.test.assertTrue
  */
 class ReadingRecordSyncTest {
     private val now = 1_800_000_000.0
-    private val path = Files.createTempDirectory("catalog").resolve("catalog.sqlite").absolutePathString()
-    private var store = CatalogStore(path)
+    private val path = TempFiles.folder("catalog").resolve("catalog.sqlite").path
+    private var store = TempFiles.store(path)
     private var cursor = 2L
     private val today = day(now)
 
@@ -50,7 +48,7 @@ class ReadingRecordSyncTest {
 
     /** Opens the account's database again, as a relaunch does. */
     private fun relaunch() {
-        store = CatalogStore(path)
+        store = TempFiles.store(path)
     }
 
     /** A feed page with entries. */

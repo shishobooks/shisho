@@ -3,7 +3,6 @@ package com.shishobooks.shisho.core
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.IOException
-import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -20,7 +19,7 @@ import kotlin.test.assertTrue
  */
 class ReaderFontsTest {
     private val base = "https://reader.shisho"
-    private val folder: File = Files.createTempDirectory("fonts").toFile()
+    private val folder: File = TempFiles.folder("fonts")
 
     /** Bytes a font file of each format starts with, and some after. */
     private fun font(format: ImportedFont.Format): ByteArray = when (format) {

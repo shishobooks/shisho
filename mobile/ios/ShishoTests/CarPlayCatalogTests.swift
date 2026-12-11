@@ -11,7 +11,7 @@ final class CarPlayCatalogTests: XCTestCase {
     private let duration = 1000.0
 
     override func setUpWithError() throws {
-        store = try CatalogStore(path: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".sqlite").path)
+        store = try temporaryStore()
         try store.startOverIfNeeded()
         try store.apply(page(#"""
             {"entries":[\#(library(1, "Fiction")),\#(library(2, "Comics")),

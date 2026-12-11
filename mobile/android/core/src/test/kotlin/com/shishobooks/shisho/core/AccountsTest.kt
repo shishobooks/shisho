@@ -1,7 +1,6 @@
 package com.shishobooks.shisho.core
 
 import java.io.File
-import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -65,7 +64,7 @@ class AccountMatchingTest {
 }
 
 class AccountStoreTest {
-    private val root: File = Files.createTempDirectory("accounts").toFile()
+    private val root: File = TempFiles.folder("accounts")
     private val credentials = MemoryCredentials()
     private val settings = MemorySettings()
     private val background = mutableListOf<() -> Unit>()

@@ -11,7 +11,7 @@ final class ReadingTrackerTests: XCTestCase {
     private var syncs = 0
 
     override func setUp() async throws {
-        store = try CatalogStore(path: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".sqlite").path)
+        store = try temporaryStore()
     }
 
     private func tracker() -> ReadingTracker {

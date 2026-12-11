@@ -10,7 +10,7 @@ final class JournalStoreTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
 
     override func setUpWithError() throws {
-        store = try CatalogStore(path: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".sqlite").path)
+        store = try temporaryStore()
         try store.startOverIfNeeded()
         try store.apply(page("""
         {"entries":[{"kind":"library","id":1,"library_id":1,"library":{"id":1,"name":"Audio","cover_aspect_ratio":"audiobook"}},
@@ -362,8 +362,7 @@ final class DiagnosticsTests: XCTestCase {
     }
 
     func testTheLogIsKeptAndNamesIDs() async throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let diagnostics = Diagnostics(folder: folder)
+        let diagnostics = try Diagnostics(folder: temporaryFolder())
         await diagnostics.log(.player, "file 12: couldn't play")
         await diagnostics.log(.sync, "book 3 moved")
         let ids = await diagnostics.mentionedIDs()

@@ -1,6 +1,5 @@
 package com.shishobooks.shisho.core
 
-import java.io.File
 import java.io.InputStream
 import java.io.RandomAccessFile
 import kotlin.test.Test
@@ -48,7 +47,7 @@ class BookStreamTest {
     }
 
     private fun file(): RandomAccessFile {
-        val file = File.createTempFile("book", ".azw3").apply { deleteOnExit() }
+        val file = TempFiles.folder("book").resolve("book.azw3")
         file.writeBytes(book)
         return RandomAccessFile(file, "r")
     }

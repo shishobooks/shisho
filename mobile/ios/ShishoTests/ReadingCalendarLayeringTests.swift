@@ -281,7 +281,7 @@ final class ReadingCalendarStoreTests: XCTestCase {
     private let start = Date(timeIntervalSince1970: 1_800_000_000) // 2027-01-15T08:00:00Z
 
     override func setUpWithError() throws {
-        store = try CatalogStore(path: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".sqlite").path)
+        store = try temporaryStore()
         try store.startOverIfNeeded()
         let books = (1...2).map { id in
             """

@@ -119,8 +119,8 @@ final class ReadingRecordSyncTests: XCTestCase {
     private var cursor = 2
 
     override func setUpWithError() throws {
-        path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".sqlite").path
-        store = try CatalogStore(path: path)
+        path = try temporaryDatabasePath()
+        store = try temporaryStore(path: path)
         try store.startOverIfNeeded()
         try bringCatalog()
     }
@@ -141,7 +141,7 @@ final class ReadingRecordSyncTests: XCTestCase {
 
     /// Opens the account's database again, as a relaunch does.
     private func relaunch() throws {
-        store = try CatalogStore(path: path)
+        store = try temporaryStore(path: path)
     }
 
     /// A feed page with entries.
@@ -702,7 +702,7 @@ final class ReadingRecordSyncTests: XCTestCase {
     /// A Start sent before the update whose answer never came may have made
     /// its Read-through on the server, so deleting it waits for the feed.
     func testAnUpdateTreatsTheJournalAsSent() throws {
-        let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".sqlite").path
+        let path = try temporaryDatabasePath()
         let queue = try DatabaseQueue(path: path)
         try CatalogStore.migrator.migrate(queue, upTo: "v3")
         try queue.write { db in
@@ -712,7 +712,7 @@ final class ReadingRecordSyncTests: XCTestCase {
         }
         try queue.close()
 
-        store = try CatalogStore(path: path)
+        store = try temporaryStore(path: path)
         try store.pool.write { try CatalogStore.rebuildLayer($0) }
         let entry = try XCTUnwrap(history().first)
         try store.record(.deleteReadThrough(id: entry.id), at: now)
@@ -739,7 +739,7 @@ final class ReadingRecordSyncTests: XCTestCase {
     /// here, after the update; killedAfterV4 when the app was killed once
     /// "v4" ran, before anything after it.
     private func openUpdated(killedAfterV4: Bool) throws {
-        let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".sqlite").path
+        let path = try temporaryDatabasePath()
         let queue = try DatabaseQueue(path: path)
         try CatalogStore.migrator.migrate(queue, upTo: "v3")
         try queue.write { db in
@@ -756,7 +756,7 @@ final class ReadingRecordSyncTests: XCTestCase {
             try CatalogStore.migrator.migrate(queue, upTo: "v4")
         }
         try queue.close()
-        store = try CatalogStore(path: path)
+        store = try temporaryStore(path: path)
     }
 
     func testReadingAgainAfterDeletingAListenUnderwayIsAReadThroughOfItsOwn() throws {
