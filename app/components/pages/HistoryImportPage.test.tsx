@@ -174,11 +174,14 @@ const LocationDisplay = () => (
 const renderPage = ({
   draft = null,
   demoMode = false,
+  libraries = 1,
   proxyNotFound = false,
   respond,
 }: {
   draft?: HistoryImportResponse | null;
   demoMode?: boolean;
+  // libraries is how many libraries the user can access.
+  libraries?: number;
   // proxyNotFound answers the draft with a 404 from something in front of
   // the server, with no Shisho error body.
   proxyNotFound?: boolean;
@@ -213,7 +216,13 @@ const renderPage = ({
         permissions: ["books:read"],
         role_name: "viewer",
       });
-    if (path === "/api/user/libraries") return Response.json([]);
+    if (path === "/api/user/libraries")
+      return Response.json(
+        Array.from({ length: libraries }, (_, i) => ({
+          id: i + 1,
+          name: `Library ${i + 1}`,
+        })),
+      );
     if (path === "/api/reading/imports/draft" && method === "GET") {
       if (proxyNotFound) {
         return new Response("<html>Not Found</html>", { status: 404 });
@@ -761,6 +770,150 @@ describe("HistoryImportPage", () => {
     ).toBeVisible();
     expect(screen.getByTestId("location")).toHaveTextContent(
       "/reading-history/import",
+    );
+  });
+
+  it("names each book's library only when the user has more than one", async () => {
+    renderPage({ draft: draftOf(reviewRows) });
+
+    await screen.findByRole("heading", { name: "Import from Goodreads" });
+    expect(within(rowOf("Lantern Season")).queryByText("Novels")).toBeNull();
+    cleanup();
+
+    const { user } = renderPage({ draft: draftOf(reviewRows), libraries: 2 });
+    await screen.findByRole("heading", { name: "Import from Goodreads" });
+    expect(
+      await within(rowOf("Lantern Season")).findByText("Novels"),
+    ).toBeVisible();
+    await user.click(
+      within(rowOf("Twin Tide")).getByRole("button", {
+        name: "Change where Twin Tide goes",
+      }),
+    );
+    expect(
+      await within(await screen.findByRole("dialog")).findByText(
+        "Ann Author · Comics",
+      ),
+    ).toBeVisible();
+  });
+
+  it("leaves out the library in the dialog when there's only one", async () => {
+    const { user } = renderPage({ draft: draftOf(reviewRows) });
+
+    await screen.findByRole("heading", { name: "Import from Goodreads" });
+    await user.click(
+      within(rowOf("Twin Tide")).getByRole("button", {
+        name: "Change where Twin Tide goes",
+      }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getAllByText("Ann Author")).not.toHaveLength(0);
+    expect(within(dialog).queryByText(/Comics/)).toBeNull();
+  });
+
+  it("says in each book's summary everything applying it does", async () => {
+    const underway = {
+      outcome: "underway" as const,
+      begin_day: "2026-03-01",
+      end_day: null,
+      paused: false,
+    };
+    const finished = {
+      outcome: "finished" as const,
+      begin_day: "2026-03-01",
+      end_day: "2026-03-10",
+      paused: false,
+    };
+    const matching = {
+      existing: finished,
+      imported: { ...finished, begin_day: null },
+      conflict: false,
+      shisho_days: { begin_day: "2026-03-01", end_day: "2026-03-10" },
+      imported_days: { begin_day: "2026-03-01", end_day: "2026-03-10" },
+    };
+    const filling = {
+      ...matching,
+      existing: { ...finished, begin_day: null },
+      imported: finished,
+    };
+    renderPage({
+      draft: draftOf([
+        importRow(1, "Started", { plan: plan({ creates: [underway] }) }),
+        importRow(2, "Paused One", {
+          plan: plan({ creates: [{ ...underway, paused: true }] }),
+        }),
+        importRow(3, "Their Dates", {
+          keep_days: "read_through",
+          plan: plan({ creates: [], combines: [conflict] }),
+        }),
+        importRow(4, "Our Dates", {
+          plan: plan({ creates: [], combines: [conflict] }),
+        }),
+        importRow(5, "Gaps", {
+          plan: plan({ creates: [], combines: [filling] }),
+        }),
+        importRow(6, "Same Days", {
+          plan: plan({ creates: [], combines: [matching] }),
+        }),
+        importRow(7, "Same One", {
+          duplicate: "same_imported_days",
+          plan: plan({ creates: [], duplicates: [conflict] }),
+        }),
+        importRow(8, "Unread", {
+          data: {
+            ...importRow(8, "Unread").data,
+            status: "to_read",
+            passes: [],
+            rating_units: null,
+          },
+          plan: plan({ creates: [], rating_applies: false }),
+        }),
+        importRow(9, "Was Reference", {
+          group: "needs_choice",
+          reference: "remove_reference",
+          plan: plan({ creates: [underway], needs_reference_choice: true }),
+        }),
+        importRow(10, "Stays Reference", {
+          group: "needs_choice",
+          reference: "finish",
+          plan: plan({ creates: [finished], needs_reference_choice: true }),
+        }),
+      ]),
+    });
+
+    await screen.findByRole("heading", { name: "Import from Goodreads" });
+    const summary = (title: string) =>
+      within(rowOf(title))
+        .getAllByRole("listitem")
+        .map((item) => item.textContent);
+    expect(summary("Started")).toContain("Marks it Currently Reading");
+    expect(summary("Paused One")).toContain("Marks it Paused");
+    expect(summary("Their Dates")).toContain(
+      "Uses Goodreads's dates for 1 Read-through you have",
+    );
+    expect(summary("Our Dates")).toContain(
+      "Keeps Shisho's dates for 1 Read-through you have",
+    );
+    expect(summary("Gaps")).toContain(
+      "Fills in missing dates on 1 Read-through you have",
+    );
+    expect(summary("Same Days")).toContain(
+      "Matches 1 Read-through you have, which stays as it is",
+    );
+    expect(summary("Same One")).toContain(
+      "Uses Goodreads's dates for 1 Read-through you have",
+    );
+    expect(summary("Unread")).toContain(
+      "On your Goodreads To Read, which this import doesn't bring in",
+    );
+    expect(summary("Was Reference")).toContain(
+      "Removes Reference and marks it Currently Reading",
+    );
+    expect(summary("Was Reference")).not.toContain(
+      "Marks it Currently Reading",
+    );
+    expect(summary("Stays Reference")).toContain(
+      "Marks it finished today and keeps it Reference",
     );
   });
 });

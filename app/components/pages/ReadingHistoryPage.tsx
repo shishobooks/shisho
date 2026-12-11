@@ -282,13 +282,13 @@ const HistoryRow = ({
               />
             </Button>
           )}
-          {/* An Unlinked Read-through holds its Rating, in quarter stars,
-              until it's linked; a Book's Rating is on the Book. */}
-          {entry.unlinked && rt.rating_units !== null && (
+          {/* The Book's Rating, or an Unlinked Read-through's own, in
+              quarter stars. */}
+          {entry.rating_units !== null && (
             <span className="text-muted-foreground">
               <RatingValue
                 starClassName="h-3 w-3"
-                stars={rt.rating_units / 4}
+                stars={entry.rating_units / 4}
               />
             </span>
           )}

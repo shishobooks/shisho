@@ -52,6 +52,7 @@ const attached: ReadingHistoryEntry = {
   book: { id: 1, library_id: 7, cover_cache_key: "1-1" },
   can_reread: true,
   session_count: 2,
+  rating_units: 18,
   suggestions: [],
 };
 
@@ -70,6 +71,7 @@ const unlinkedUnderway: ReadingHistoryEntry = {
   book: null,
   can_reread: false,
   session_count: 0,
+  rating_units: 14,
   suggestions: [],
 };
 
@@ -81,6 +83,7 @@ const unreachable: ReadingHistoryEntry = {
   book: null,
   can_reread: false,
   session_count: 0,
+  rating_units: null,
   suggestions: [],
 };
 
@@ -250,13 +253,13 @@ describe("ReadingHistoryPage", () => {
     expect(within(row("Dune")).getByText("Frank Herbert")).toBeVisible();
   });
 
-  it("shows the Rating an Unlinked Read-through holds", async () => {
+  it("shows the Rating of every row that has one", async () => {
     renderPage();
 
     await screen.findByRole("link", { name: "Dune" });
+    expect(within(row("Dune")).getByLabelText("Rated 4.5 stars")).toBeVisible();
     expect(within(row("Gone")).getByLabelText("Rated 3.5 stars")).toBeVisible();
-    // A Book's Rating is on the Book, not its Read-throughs.
-    expect(within(row("Dune")).queryByLabelText(/^Rated/)).toBeNull();
+    expect(within(row("Elsewhere")).queryByLabelText(/^Rated/)).toBeNull();
   });
 
   it("filters by outcome and to Unlinked Read-throughs", async () => {

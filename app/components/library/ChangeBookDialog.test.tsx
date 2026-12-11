@@ -49,6 +49,7 @@ const unlinked: ReadingHistoryEntry = {
   book: null,
   can_reread: false,
   session_count: 0,
+  rating_units: null,
   suggestions: [],
 };
 

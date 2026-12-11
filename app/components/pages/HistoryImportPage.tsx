@@ -33,6 +33,7 @@ import {
   useUpdateHistoryImportRows,
   useUploadHistoryImport,
 } from "@/hooks/queries/historyImport";
+import { useUserLibraries } from "@/hooks/queries/libraries";
 import { useAuth } from "@/hooks/useAuth";
 import { usePageTitle } from "@/hooks/usePageTitle";
 import {
@@ -128,7 +129,42 @@ const byLine = (authors: string[]) =>
   authors.length > 0 ? `by ${authors.join(", ")}` : "";
 
 // What applying a row does, in a line.
-const planSummary = (row: HistoryImportRowResponse): string[] => {
+const sameDays = (a: PassDays, b: HistoryImportPass) =>
+  (a.begin_day ?? null) === (b.begin_day ?? null) &&
+  (a.end_day ?? null) === (b.end_day ?? null);
+
+// What applying the row does to each Read-through the user has that one of
+// its passes is the same as: the row's day choice decides a conflict, and
+// its duplicate choice a possible duplicate it says is the same.
+const combineEffects = (row: HistoryImportRowResponse) => {
+  const plan = row.plan;
+  const effects = { theirs: 0, fills: 0, ours: 0, unchanged: 0 };
+  if (!plan) return effects;
+  const tally = (combine: HistoryImportCombine, keepImported: boolean) => {
+    const days = keepImported ? combine.imported_days : combine.shisho_days;
+    const changes = !sameDays(days, combine.existing);
+    if (keepImported && changes) effects.theirs++;
+    else if (changes) effects.fills++;
+    else if (combine.conflict) effects.ours++;
+    else effects.unchanged++;
+  };
+  for (const combine of plan.combines) {
+    tally(combine, combine.conflict && row.keep_days === "read_through");
+  }
+  if (row.duplicate !== "separate") {
+    for (const combine of plan.duplicates) {
+      tally(combine, row.duplicate === "same_imported_days");
+    }
+  }
+  return effects;
+};
+
+// planSummary is every change applying the row makes, one per line, so the
+// summary is the one place to check what an import does.
+const planSummary = (
+  row: HistoryImportRowResponse,
+  service: string,
+): string[] => {
   const plan = row.plan;
   if (!plan) return [];
   const unlinked = row.target === "unlinked";
@@ -141,9 +177,39 @@ const planSummary = (row: HistoryImportRowResponse): string[] => {
         : `Adds ${formatCount(plan.creates.length, noun)}`,
     );
   }
-  if (plan.combines.length > 0) {
+  if (!unlinked) {
+    const underway = plan.creates.find((pass) => pass.outcome === "underway");
+    if (plan.needs_reference_choice && row.reference === "remove_reference") {
+      lines.push("Removes Reference and marks it Currently Reading");
+    } else if (plan.needs_reference_choice && row.reference === "finish") {
+      lines.push("Marks it finished today and keeps it Reference");
+    } else if (plan.needs_reference_choice && row.reference === "abandon") {
+      lines.push("Marks it Did Not Finish today and keeps it Reference");
+    } else if (underway) {
+      lines.push(
+        underway.paused ? "Marks it Paused" : "Marks it Currently Reading",
+      );
+    }
+  }
+  const effects = combineEffects(row);
+  if (effects.theirs > 0) {
     lines.push(
-      `Combines with ${formatCount(plan.combines.length, "Read-through")} you have`,
+      `Uses ${service}'s dates for ${formatCount(effects.theirs, "Read-through")} you have`,
+    );
+  }
+  if (effects.fills > 0) {
+    lines.push(
+      `Fills in missing dates on ${formatCount(effects.fills, "Read-through")} you have`,
+    );
+  }
+  if (effects.ours > 0) {
+    lines.push(
+      `Keeps Shisho's dates for ${formatCount(effects.ours, "Read-through")} you have`,
+    );
+  }
+  if (effects.unchanged > 0) {
+    lines.push(
+      `Matches ${formatCount(effects.unchanged, "Read-through")} you have, which stays as it is`,
     );
   }
   if (plan.links > 0) {
@@ -161,6 +227,13 @@ const planSummary = (row: HistoryImportRowResponse): string[] => {
         : plan.rating_applies
           ? "Brings in its Rating"
           : "Keeps the Rating you have",
+    );
+  }
+  // To Read isn't imported yet, so a row only on it would otherwise read as
+  // doing nothing without saying why.
+  if (row.data.status === "to_read" && row.data.passes.length === 0) {
+    lines.push(
+      `On your ${service} To Read, which this import doesn't bring in`,
     );
   }
   if (lines.length === 0) lines.push("Nothing new to bring in");
@@ -328,6 +401,8 @@ interface ImportRowProps {
 
 const ImportRow = ({ row, service, onChoose }: ImportRowProps) => {
   const updateMutation = useUpdateHistoryImportRow();
+  // The library tells copies apart only when the user has more than one.
+  const showLibrary = (useUserLibraries().data?.length ?? 0) > 1;
   const skipped = row.target === "skip";
 
   const update = async (
@@ -377,7 +452,7 @@ const ImportRow = ({ row, service, onChoose }: ImportRowProps) => {
           >
             {book.title}
           </Link>
-          {book.library_name && (
+          {showLibrary && book.library_name && (
             <span className="block text-muted-foreground">
               {book.library_name}
             </span>
@@ -453,7 +528,7 @@ const ImportRow = ({ row, service, onChoose }: ImportRowProps) => {
               {renderTarget()}
               {!skipped && row.plan && (
                 <ul className="mt-2 space-y-0.5 border-l-2 border-primary/50 pl-2 text-sm">
-                  {planSummary(row).map((line) => (
+                  {planSummary(row, service).map((line) => (
                     <li key={line}>{line}</li>
                   ))}
                 </ul>

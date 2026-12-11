@@ -426,3 +426,31 @@ func TestHistory_YearsEndAtThisYearInTheUsersZone(t *testing.T) {
 		assert.Equal(t, want, total, "year %d", year)
 	}
 }
+
+// Every row carries the user's Rating when there is one: the Book's for a
+// Read-through on a Book, its own for an Unlinked Read-through.
+func TestHistory_CarriesTheRating(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	api := newReadingAPI(t, db, createUser(t, db, "reader", 2))
+	rated := createBook(t, db, "Rated")
+	unrated := createBook(t, db, "Unrated")
+	gone := createBook(t, db, "Gone")
+	api.mustTransition(rated.ID, "finish", "2026-03-01")
+	api.mustTransition(unrated.ID, "finish", "2026-03-02")
+	api.mustTransition(gone.ID, "finish", "2026-03-03")
+	require.Equal(t, http.StatusOK, api.setRating(rated.ID, floatp(4.5)).Code)
+	deleteBook(t, db, gone)
+	// An import gives an Unlinked Read-through its own Rating.
+	_, err := db.NewUpdate().Model((*models.ReadThrough)(nil)).
+		Set("rating = 12").Where("book_title = ?", "Gone").Exec(context.Background())
+	require.NoError(t, err)
+
+	ratings := map[string]*int{}
+	for _, item := range api.history("").Items {
+		ratings[item.Title] = item.RatingUnits
+	}
+	assert.Equal(t, intp(18), ratings["Rated"])
+	assert.Nil(t, ratings["Unrated"])
+	assert.Equal(t, intp(12), ratings["Gone"], "an Unlinked Read-through keeps the Rating")
+}

@@ -21,6 +21,7 @@ import {
   useHistoryImportUnlinked,
   useUpdateHistoryImportRow,
 } from "@/hooks/queries/historyImport";
+import { useUserLibraries } from "@/hooks/queries/libraries";
 import { useDebounce } from "@/hooks/useDebounce";
 import { useFormDialogClose } from "@/hooks/useFormDialogClose";
 import { isDemoModeError, requestErrorMessage } from "@/libraries/api";
@@ -38,8 +39,12 @@ const OWN = "own";
 const byLine = (title: string, authors: string[]) =>
   authors.length > 0 ? `${title}, by ${authors.join(", ")}` : title;
 
-const candidateDetails = (candidate: ReadThroughSuggestion) =>
-  [candidate.authors.join(", "), candidate.library_name]
+// The library tells copies apart only when the user has more than one.
+const candidateDetails = (
+  candidate: ReadThroughSuggestion,
+  showLibrary: boolean,
+) =>
+  [candidate.authors.join(", "), showLibrary ? candidate.library_name : ""]
     .filter(Boolean)
     .join(" · ");
 
@@ -58,6 +63,7 @@ export const ImportTargetDialog = ({
   onOpenChange,
 }: ImportTargetDialogProps) => {
   const updateMutation = useUpdateHistoryImportRow();
+  const showLibrary = (useUserLibraries().data?.length ?? 0) > 1;
   const initialMode: Mode = row.target === "unlinked" ? "unlinked" : "book";
   const initialBook =
     row.target === "book" && row.book ? String(row.book.book.id) : "";
@@ -155,7 +161,7 @@ export const ImportTargetDialog = ({
                       {candidate.title}
                     </div>
                     <div className="truncate text-xs font-normal text-muted-foreground">
-                      {candidateDetails(candidate)}
+                      {candidateDetails(candidate, showLibrary)}
                     </div>
                   </div>
                 </Label>
