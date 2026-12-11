@@ -209,20 +209,9 @@ func (svc *Service) buildHistoryEntries(ctx context.Context, user *models.User, 
 			underway[id] = true
 		}
 	}
-	ratings := map[int]*int{}
-	if len(bookIDs) > 0 {
-		var rated []*models.UserBook
-		err := svc.db.NewSelect().
-			Model(&rated).
-			Column("book_id", "rating").
-			Where("user_id = ? AND rating IS NOT NULL AND book_id IN (?)", user.ID, bun.List(bookIDs)).
-			Scan(ctx)
-		if err != nil {
-			return nil, errors.WithStack(err)
-		}
-		for _, ub := range rated {
-			ratings[ub.BookID] = ub.Rating
-		}
+	ratings, err := svc.ratingUnits(ctx, user.ID, bookIDs)
+	if err != nil {
+		return nil, err
 	}
 	sessionCounts, err := svc.sessionCounts(ctx, readThroughs)
 	if err != nil {
@@ -260,7 +249,9 @@ func (svc *Service) buildHistoryEntries(ctx context.Context, user *models.User, 
 			continue
 		}
 		entry.Title = book.Title
-		entry.RatingUnits = ratings[book.ID]
+		if units, ok := ratings[book.ID]; ok {
+			entry.RatingUnits = &units
+		}
 		if names := authors[book.ID]; names != nil {
 			entry.Authors = names
 		}

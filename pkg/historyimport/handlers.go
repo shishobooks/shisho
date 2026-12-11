@@ -54,7 +54,9 @@ func refused(err error) error {
 	case errors.Is(err, ErrRowsChanged):
 		return errcodes.Conflict("The import changed while it was being applied, so nothing was applied. Check it and apply again.")
 	case errors.Is(err, ErrDraftChanged):
-		return errcodes.Conflict("This import was discarded and another uploaded since this page loaded. Check the new one before applying it.")
+		return errcodes.Conflict("This import was discarded and another uploaded since this page loaded, so nothing changed. Check the new one.")
+	case errors.Is(err, ErrRowChanged):
+		return errcodes.Conflict("This book changed somewhere else since the page loaded, so your choice wasn't saved. Check it and choose again.")
 	}
 	return err
 }

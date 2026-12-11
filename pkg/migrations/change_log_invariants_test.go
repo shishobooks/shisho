@@ -532,7 +532,9 @@ func TestChangeLog_WritesThatChangeNothingRecordNothing(t *testing.T) {
 var (
 	triggerBodyPattern = regexp.MustCompile(`(?is)\bBEGIN\b(.*)\bEND\s*$`)
 	triggerRowPattern  = regexp.MustCompile(`\b(NEW|OLD)\.\w+`)
-	changeLogScan      = regexp.MustCompile(`\b(SCAN|SEARCH) change_log_entries\b`)
+	// A plan line reading change_log_entries names the table, or under an
+	// alias, one of its indexes.
+	changeLogScan = regexp.MustCompile(`\b(SCAN|SEARCH)\b.*\bchange_log_entries`)
 )
 
 // TestChangeLog_TriggersFindEntriesByTheRecordIndex checks every lookup of
@@ -561,7 +563,9 @@ func TestChangeLog_TriggersFindEntriesByTheRecordIndex(t *testing.T) {
 				var detail string
 				require.NoError(t, rows.Scan(&id, &parent, &notUsed, &detail))
 				if changeLogScan.MatchString(detail) && !strings.Contains(detail, "INDEX ux_change_log_entries_record ") {
-					problems = append(problems, fmt.Sprintf("%s: %s", tr.name, detail))
+					problems = append(problems, fmt.Sprintf(
+						"trigger %s reads change_log_entries with %q: compare kind and record_id, and IFNULL(user_id, 0) or the book_left library_id expression as ux_change_log_entries_record has them, in a new migration that recreates the trigger",
+						tr.name, detail))
 				}
 			}
 			require.NoError(t, rows.Err())

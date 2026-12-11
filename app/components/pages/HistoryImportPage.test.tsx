@@ -56,6 +56,9 @@ const plan = (overrides: Partial<HistoryImportRowPlan> = {}) => ({
   links: 0,
   joins: 0,
   rating_applies: true,
+  links_rating: false,
+  status: null,
+  status_after: null,
   needs_reference_choice: false,
   underway_after_ended: false,
   ...overrides,
@@ -468,7 +471,7 @@ describe("HistoryImportPage", () => {
     expect(last(served)).toMatchObject({
       method: "POST",
       path: "/api/reading/imports/draft/rows/bulk",
-      body: { keep_days: "read_through" },
+      body: { id: 1, keep_days: "read_through" },
     });
   });
 
@@ -838,9 +841,49 @@ describe("HistoryImportPage", () => {
     };
     renderPage({
       draft: draftOf([
-        importRow(1, "Started", { plan: plan({ creates: [underway] }) }),
+        importRow(1, "Started", {
+          plan: plan({
+            creates: [underway],
+            status_after: "currently_reading",
+          }),
+        }),
         importRow(2, "Paused One", {
-          plan: plan({ creates: [{ ...underway, paused: true }] }),
+          plan: plan({ creates: [underway], status_after: "paused" }),
+        }),
+        importRow(11, "Finished Fresh", {
+          plan: plan({ creates: [finished], status_after: "read" }),
+        }),
+        importRow(12, "Older Finish", {
+          plan: plan({
+            creates: [finished],
+            status: "did_not_finish",
+            status_after: "did_not_finish",
+          }),
+        }),
+        importRow(13, "Choice Pending", {
+          group: "needs_choice",
+          plan: plan({
+            creates: [underway],
+            needs_reference_choice: true,
+            status: "reference",
+            status_after: "reference",
+          }),
+        }),
+        importRow(14, "Kept And Filled", {
+          plan: plan({
+            creates: [],
+            combines: [
+              {
+                ...conflict,
+                existing: { ...conflict.existing, begin_day: null },
+                imported: { ...conflict.imported, begin_day: "2026-02-28" },
+                shisho_days: { begin_day: "2026-02-28", end_day: "2026-03-10" },
+              },
+            ],
+          }),
+        }),
+        importRow(15, "Rated Unlinked", {
+          plan: plan({ links: 1, links_rating: true, rating_applies: false }),
         }),
         importRow(3, "Their Dates", {
           keep_days: "read_through",
@@ -871,7 +914,12 @@ describe("HistoryImportPage", () => {
         importRow(9, "Was Reference", {
           group: "needs_choice",
           reference: "remove_reference",
-          plan: plan({ creates: [underway], needs_reference_choice: true }),
+          plan: plan({
+            creates: [underway],
+            needs_reference_choice: true,
+            status: "reference",
+            status_after: "paused",
+          }),
         }),
         importRow(10, "Stays Reference", {
           group: "needs_choice",
@@ -888,6 +936,26 @@ describe("HistoryImportPage", () => {
         .map((item) => item.textContent);
     expect(summary("Started")).toContain("Marks it Currently Reading");
     expect(summary("Paused One")).toContain("Marks it Paused");
+    expect(summary("Finished Fresh")).toContain("Marks it Read");
+    expect(
+      summary("Older Finish").some((line) => line?.startsWith("Marks it")),
+    ).toBe(false);
+    expect(
+      summary("Choice Pending").some((line) => line?.startsWith("Marks it")),
+      "the status waits on the Reference choice",
+    ).toBe(false);
+    expect(summary("Kept And Filled")).toEqual(
+      expect.arrayContaining([
+        "Fills in missing dates on 1 Read-through you have",
+        "Keeps Shisho's dates for 1 Read-through you have",
+      ]),
+    );
+    expect(summary("Rated Unlinked")).toContain(
+      "Gives the book the Rating its unlinked Read-throughs have",
+    );
+    expect(summary("Rated Unlinked")).not.toContain(
+      "Keeps the Rating you have",
+    );
     expect(summary("Their Dates")).toContain(
       "Uses Goodreads's dates for 1 Read-through you have",
     );
@@ -907,11 +975,9 @@ describe("HistoryImportPage", () => {
       "On your Goodreads To Read, which this import doesn't bring in",
     );
     expect(summary("Was Reference")).toContain(
-      "Removes Reference and marks it Currently Reading",
+      "Removes Reference and marks it Paused",
     );
-    expect(summary("Was Reference")).not.toContain(
-      "Marks it Currently Reading",
-    );
+    expect(summary("Was Reference")).not.toContain("Marks it Paused");
     expect(summary("Stays Reference")).toContain(
       "Marks it finished today and keeps it Reference",
     );
@@ -931,7 +997,7 @@ describe("HistoryImportPage", () => {
     await screen.findByRole("heading", { name: "Import from Goodreads" });
     expect(
       within(rowOf("Lantern Season")).getByText(
-        "Skipped: nothing from Goodreads comes in for this book, and what Shisho has stays as it is.",
+        "Skipped: nothing from Goodreads comes in for this book in this import, and what Shisho has stays as it is.",
       ),
     ).toBeVisible();
   });
@@ -947,7 +1013,7 @@ describe("HistoryImportPage", () => {
     );
     const dialog = await screen.findByRole("dialog");
     expect(dialog).toHaveTextContent(
-      "Nothing from the 1 book in Staying unlinked comes in. You can undo each skip.",
+      "Nothing from the 1 book in Staying unlinked comes in with this import. You can undo the skips.",
     );
     await user.click(within(dialog).getByRole("button", { name: "Skip all" }));
 
@@ -955,7 +1021,7 @@ describe("HistoryImportPage", () => {
       expect(last(served)).toMatchObject({
         method: "POST",
         path: "/api/reading/imports/draft/rows/bulk",
-        body: { group: "unlinked", skip: true },
+        body: { id: 1, group: "unlinked", skip: true },
       }),
     );
   });
@@ -993,7 +1059,7 @@ describe("HistoryImportPage", () => {
     expect(last(served)).toMatchObject({
       method: "POST",
       path: "/api/reading/imports/draft/rows/bulk",
-      body: { group: "unlinked", unskip: true },
+      body: { id: 1, group: "unlinked", unskip: true },
     });
   });
 });

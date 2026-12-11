@@ -81,6 +81,14 @@ type HistoryImportRowPlan struct {
 	// RatingApplies is whether the row's Rating is brought in: the Book,
 	// or the identity, has none.
 	RatingApplies bool `json:"rating_applies"`
+	// LinksRating is whether linking the Unlinked Read-throughs gives the
+	// Book their Rating: the user hasn't rated the Book.
+	LinksRating bool `json:"links_rating"`
+	// Status and StatusAfter are the Book's Reading Status now and once the
+	// row is applied, null for none and for an unlinked row. StatusAfter
+	// assumes the Reference choice made, if one is needed.
+	Status      *string `json:"status" tstype:"ReadingStatus | null"`
+	StatusAfter *string `json:"status_after" tstype:"ReadingStatus | null"`
 	// NeedsReferenceChoice is a pass underway landing on a Reference Book.
 	NeedsReferenceChoice bool `json:"needs_reference_choice"`
 	// UnderwayAfterEnded flags a pass underway on a Book whose Read-through
@@ -133,6 +141,9 @@ type UpdateHistoryImportRowPayload struct {
 //
 //nolint:revive // named for History Import, as generated TS types are global
 type UpdateHistoryImportRowsPayload struct {
+	// ID is the draft the user reviewed, so a page left open on a draft
+	// discarded since can't change another.
+	ID      int     `json:"id" validate:"required"`
 	Group   *string `json:"group,omitempty" validate:"omitempty,oneof=needs_choice suggested confident unlinked" tstype:"HistoryImportGroup"`
 	Confirm bool    `json:"confirm,omitempty"`
 	// Skip skips every row not skipped yet, leaving each out of the import.

@@ -202,7 +202,7 @@ packages:
   - path: "github.com/shishobooks/shisho/pkg/historyimport"
     output_path: "app/types/generated/historyimport.ts"
     frontmatter: |
-      import { HistoryImport, HistoryImportDuplicate, HistoryImportGroup, HistoryImportPass, HistoryImportRowData, HistoryImportTarget, KeepDays, PassDays, ReadThroughSuggestion, ReferenceChoice } from "@/types";
+      import { HistoryImport, HistoryImportDuplicate, HistoryImportGroup, HistoryImportPass, HistoryImportRowData, HistoryImportTarget, KeepDays, PassDays, ReadThroughSuggestion, ReadingStatus, ReferenceChoice } from "@/types";
     include_files:
       - types.go
   - path: "github.com/shishobooks/shisho/pkg/bookmarks"

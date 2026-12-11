@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/shishobooks/shisho/pkg/models"
@@ -904,3 +905,186 @@ func TestImport_UndoSkipAllPutsAGroupBack(t *testing.T) {
 		assert.False(t, row.Confirmed, title)
 	}
 }
+
+// Each row's plan says the Reading Status its Book has now and the one
+// applying it leaves, as Shisho derives it: a paused pass leaves it
+// Paused, a finish makes a Book with no status Read, a finish older than
+// the latest ending changes nothing, and To Read outranks an ended pass.
+func TestImport_PlanSaysTheStatusApplyingLeaves(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	api := newImportAPI(t, db, newUser(t, db, "reader"))
+	lib := newLibrary(t, db)
+	paused := lib.add("Quiet Engines", []string{"Liu Wen"}, models.FileTypeEPUB)
+	fresh := lib.add("The Glass Orchard", []string{"Mara Quill"}, models.FileTypeEPUB)
+	older := lib.add("Lantern Season", []string{"Ida Brook"}, models.FileTypeEPUB)
+	api.transition(older.ID, "start")
+	api.transition(older.ID, "abandon")
+	queued := lib.add("Salt Roads", []string{"Ann Vale"}, models.FileTypeEPUB)
+	api.transition(queued.ID, "to-read")
+	content := storyGraph(t,
+		map[string]string{"Title": "Quiet Engines", "Authors": "Liu Wen", "Read Status": "paused", "Dates Read": "2026/11/20-"},
+		map[string]string{"Title": "The Glass Orchard", "Authors": "Mara Quill", "Read Status": "read", "Dates Read": "2021/03/10"},
+		map[string]string{"Title": "Lantern Season", "Authors": "Ida Brook", "Read Status": "read", "Dates Read": "2020/01/05"},
+		map[string]string{"Title": "Salt Roads", "Authors": "Ann Vale", "Read Status": "read", "Dates Read": "2019/06/01"},
+	)
+	rows := rowsByTitle(api.mustUpload(content))
+	status := func(s *string) string {
+		if s == nil {
+			return "none"
+		}
+		return *s
+	}
+	want := map[string][2]string{
+		"Quiet Engines":     {"none", models.ReadingStatusPaused},
+		"The Glass Orchard": {"none", models.ReadingStatusRead},
+		"Lantern Season":    {models.ReadingStatusDidNotFinish, models.ReadingStatusDidNotFinish},
+		"Salt Roads":        {models.ReadingStatusToRead, models.ReadingStatusToRead},
+	}
+	for title, w := range want {
+		plan := rows[title].Plan
+		require.NotNil(t, plan, title)
+		got := [2]string{status(plan.Status), status(plan.StatusAfter)}
+		assert.Equal(t, w, got, title)
+	}
+
+	api.confirmAll()
+	api.mustApply()
+	for title, book := range map[string]*models.Book{"Quiet Engines": paused, "The Glass Orchard": fresh, "Lantern Season": older, "Salt Roads": queued} {
+		assert.Equal(t, want[title][1], status(api.book(book.ID).Status), "%s: the plan said what applying did", title)
+	}
+}
+
+// Linking an Unlinked Read-through that has a Rating gives its Book that
+// Rating when the user hasn't rated the Book, and the plan says so.
+func TestImport_PlanSaysLinkingBringsTheUnlinkedRating(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	user := newUser(t, db, "reader")
+	api := newImportAPI(t, db, user)
+	lib := newLibrary(t, db)
+	gone := lib.add("The Glass Orchard", []string{"Mara Quill"}, models.FileTypeEPUB)
+	api.transition(gone.ID, "finish")
+	ctx := context.Background()
+	require.NoError(t, reading.UnlinkBooks(ctx, db, []int{gone.ID}))
+	_, err := db.NewDelete().Model((*models.Book)(nil)).Where("id = ?", gone.ID).Exec(ctx)
+	require.NoError(t, err)
+	_, err = db.NewUpdate().Model((*models.ReadThrough)(nil)).Set("rating = 12").Where("user_id = ? AND book_id IS NULL", user.ID).Exec(ctx)
+	require.NoError(t, err)
+
+	back := lib.add("The Glass Orchard", []string{"Mara Quill"}, models.FileTypeEPUB)
+	content := goodreads(t, map[string]string{"Book Id": "1", "Title": "The Glass Orchard", "Author": "Mara Quill", "Exclusive Shelf": "read", "Date Read": "2021/03/10"})
+	row := api.mustUpload(content).Rows[0]
+	require.NotNil(t, row.Plan)
+	assert.Equal(t, 1, row.Plan.Links)
+	assert.True(t, row.Plan.LinksRating)
+
+	api.confirmAll()
+	api.mustApply()
+	rating := api.book(back.ID).Rating
+	require.NotNil(t, rating)
+	assert.InDelta(t, 3.0, *rating, 0.001)
+}
+
+// Undo skip all leaves a row whose matched Book has been deleted since to
+// be chosen again, and puts the rest of the group back.
+func TestImport_UndoSkipAllLeavesARowWhoseBookIsGoneToBeChosen(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	api := newImportAPI(t, db, newUser(t, db, "reader"))
+	lib := newLibrary(t, db)
+	glass := lib.add("The Glass Orchard", []string{"Mara Quill"}, models.FileTypeEPUB)
+	lantern := lib.add("Lantern Season", []string{"Ida Brook"}, models.FileTypeEPUB)
+	content := goodreads(t,
+		map[string]string{"Book Id": "1", "Title": "The Glass Orchard", "Author": "Mara Quill", "Exclusive Shelf": "read"},
+		map[string]string{"Book Id": "2", "Title": "Lantern Season", "Author": "Ida Brook", "Exclusive Shelf": "read"},
+	)
+	group := rowsByTitle(api.mustUpload(content))["The Glass Orchard"].Group
+	api.bulk(UpdateHistoryImportRowsPayload{Group: strp(group), Skip: true})
+	_, err := db.NewDelete().Model((*models.Book)(nil)).Where("id = ?", glass.ID).Exec(context.Background())
+	require.NoError(t, err)
+
+	rows := rowsByTitle(api.bulk(UpdateHistoryImportRowsPayload{Group: strp(group), Unskip: true}))
+	assert.Nil(t, rows["The Glass Orchard"].Target, "its Book is gone, so it waits for a choice")
+	require.NotNil(t, rows["Lantern Season"].Book)
+	assert.Equal(t, lantern.ID, rows["Lantern Season"].Book.Book.ID)
+}
+
+// The choices a row's plan asked for were about the Book it went to, so
+// skipping it and undoing the skip starts it from the defaults, as moving
+// it to another Book does.
+func TestImport_SkipAllForgetsChoicesMadeForTheOldTarget(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	api := newImportAPI(t, db, newUser(t, db, "reader"))
+	lib := newLibrary(t, db)
+	lib.add("The Glass Orchard", []string{"Mara Quill"}, models.FileTypeEPUB)
+	other := lib.add("Lantern Season", []string{"Ida Brook"}, models.FileTypeEPUB)
+	content := goodreads(t, map[string]string{"Book Id": "1", "Title": "The Glass Orchard", "Author": "Mara Quill", "Exclusive Shelf": "read"})
+	row := api.mustUpload(content).Rows[0]
+	api.mustUpdateRow(row.ID, UpdateHistoryImportRowPayload{Target: strp(models.HistoryImportTargetBook), BookID: &other.ID})
+	api.mustUpdateRow(row.ID, UpdateHistoryImportRowPayload{
+		KeepDays: strp(reading.KeepDaysReadThrough), Duplicate: strp(models.HistoryImportDuplicateSameImportedDays),
+	})
+
+	api.bulk(UpdateHistoryImportRowsPayload{Group: strp(row.Group), Skip: true})
+	got := api.bulk(UpdateHistoryImportRowsPayload{Group: strp(row.Group), Unskip: true}).Rows[0]
+	assert.Equal(t, reading.KeepDaysBook, got.KeepDays)
+	assert.Equal(t, models.HistoryImportDuplicateSeparate, got.Duplicate)
+}
+
+// A bulk change names the draft the page shows, so a page left open on a
+// draft discarded since can't change another.
+func TestImport_BulkRefusesADraftOtherThanTheOneReviewed(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	api := newImportAPI(t, db, newUser(t, db, "reader"))
+	content := goodreads(t, map[string]string{"Book Id": "1", "Title": "Nowhere", "Author": "Ann Vale", "Exclusive Shelf": "read"})
+	stale := api.mustUpload(content).ID
+	require.Equal(t, http.StatusNoContent, api.do(http.MethodDelete, "/imports/draft", nil).Code)
+	api.mustUpload(content)
+
+	rec := api.do(http.MethodPost, "/imports/draft/rows/bulk", UpdateHistoryImportRowsPayload{ID: stale, Skip: true, Today: today})
+	assert.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
+	assert.False(t, skipped(&models.HistoryImportRow{Target: api.draft().Rows[0].Target}))
+}
+
+// An edit of one row that read it before another change to it, such as a
+// Skip all from another tab, is refused rather than undoing that change.
+func TestImport_ARowEditRefusesAChangeMadeMeanwhile(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	api := newImportAPI(t, db, newUser(t, db, "reader"))
+	lib := newLibrary(t, db)
+	lib.add("The Glass Orchard", []string{"Mara Quill"}, models.FileTypeEPUB)
+	content := goodreads(t, map[string]string{"Book Id": "1", "Title": "The Glass Orchard", "Author": "Mara Quill", "Exclusive Shelf": "read"})
+	row := api.mustUpload(content).Rows[0]
+
+	// Between the edit's read and its write, the row is skipped.
+	hook := &skipBeforeWrite{db: db, rowID: row.ID}
+	testdb.AddQueryHook(t, db, hook)
+	rec := api.updateRow(row.ID, UpdateHistoryImportRowPayload{Confirmed: ptr(true)})
+	require.True(t, hook.done)
+	assert.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
+	assert.True(t, skipped(&models.HistoryImportRow{Target: api.draft().Rows[0].Target}))
+}
+
+type skipBeforeWrite struct {
+	db    *bun.DB
+	rowID int
+	done  bool
+}
+
+func (h *skipBeforeWrite) BeforeQuery(ctx context.Context, e *bun.QueryEvent) context.Context {
+	if h.done || !strings.HasPrefix(e.Query, `UPDATE "history_import_rows"`) {
+		return ctx
+	}
+	h.done = true
+	_, err := h.db.ExecContext(ctx, `UPDATE history_import_rows SET target = 'skip', target_book_id = NULL, confirmed = FALSE WHERE id = ?`, h.rowID)
+	if err != nil {
+		panic(err)
+	}
+	return ctx
+}
+
+func (h *skipBeforeWrite) AfterQuery(context.Context, *bun.QueryEvent) {}

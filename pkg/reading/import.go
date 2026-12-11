@@ -3,6 +3,7 @@ package reading
 import (
 	"context"
 	"database/sql"
+	"math"
 	"slices"
 	"time"
 
@@ -111,6 +112,14 @@ type ImportPlan struct {
 	// RatingApplies is whether the row's Rating goes to the Book, or to its
 	// Unlinked Read-throughs: they have none.
 	RatingApplies bool
+	// LinksRating is whether linking Links gives the Book the Rating of one
+	// of them: the user hasn't rated the Book.
+	LinksRating bool
+	// Status and StatusAfter are the Book's Reading Status now and once the
+	// row is applied, nil for none and for a row staying unlinked.
+	// StatusAfter takes the row's Reference choice as made.
+	Status      *string
+	StatusAfter *string
 	// NeedsReferenceChoice is a pass underway landing on a Reference Book.
 	NeedsReferenceChoice bool
 	// UnderwayAfterEnded flags a pass underway on a Book with a Read-through
@@ -334,6 +343,11 @@ func referencePass(p Pass, choice, today string) Pass {
 // does, and then its passes pair with what the Book has.
 func planBook(existing, earlier []*models.ReadThrough, item ImportItem, ub *models.UserBook, today string) ImportPlan {
 	plan := ImportPlan{Links: earlier}
+	before := make([]statusPass, len(existing))
+	for j, rt := range existing {
+		before[j] = statusPass{pass: PassOf(rt), paused: rt.Paused, order: rt.ID}
+	}
+	plan.Status = readingStatus(before, ub.ToReadPosition != nil, ub.Reference)
 	reference := ub.Reference
 	for _, p := range item.Passes {
 		if p.Outcome == models.ReadThroughOutcomeUnderway {
@@ -449,10 +463,98 @@ func planBook(existing, earlier []*models.ReadThrough, item ImportItem, ub *mode
 
 	hasRating := ub.Rating != nil
 	for _, rt := range earlier {
+		plan.LinksRating = plan.LinksRating || ub.Rating == nil && rt.Rating != nil
 		hasRating = hasRating || rt.Rating != nil
 	}
 	plan.RatingApplies = item.RatingUnits != nil && !hasRating
+
+	// The Book's passes once applied: its own and the linked ones with the
+	// days the combines give them, then the new ones, recorded last.
+	after := make([]statusPass, 0, len(passes)+len(plan.Creates))
+	for _, p := range passes {
+		after = append(after, statusPass{pass: p.pass, paused: p.rt.Paused, order: p.rt.ID})
+	}
+	settle := func(c ImportCombine, keepImported bool) {
+		for j := range after {
+			if after[j].order == c.ReadThrough.ID && c.changes(keepImported) {
+				days := c.days(keepImported)
+				after[j].pass.BeginDay, after[j].pass.EndDay = days.BeginDay, days.EndDay
+			}
+		}
+	}
+	for _, c := range plan.Combines {
+		settle(c, c.Conflict && item.KeepDays == KeepDaysReadThrough)
+	}
+	switch item.Duplicate {
+	case models.HistoryImportDuplicateSameBookDays, models.HistoryImportDuplicateSameImportedDays:
+		for _, c := range plan.Duplicates {
+			settle(c, item.Duplicate == models.HistoryImportDuplicateSameImportedDays)
+		}
+	}
+	for k, pass := range plan.Creates {
+		after = append(after, statusPass{pass: pass, paused: importPaused(item), order: math.MaxInt - len(plan.Creates) + k})
+	}
+	plan.StatusAfter = readingStatus(after, ub.ToReadPosition != nil, reference)
 	return plan
+}
+
+// statusPass is a pass as the Reading Status reads it, order saying which
+// was recorded last.
+type statusPass struct {
+	pass   Pass
+	paused bool
+	order  int
+}
+
+// readingStatus is the Reading Status a Book with passes has, as
+// StatusExpr derives it, nil for none.
+func readingStatus(passes []statusPass, toRead, reference bool) *string {
+	status := func(s string) *string { return &s }
+	for _, p := range passes {
+		if p.pass.Outcome == models.ReadThroughOutcomeUnderway && !p.paused {
+			return status(models.ReadingStatusCurrentlyReading)
+		}
+	}
+	for _, p := range passes {
+		if p.pass.Outcome == models.ReadThroughOutcomeUnderway {
+			return status(models.ReadingStatusPaused)
+		}
+	}
+	switch {
+	case toRead:
+		return status(models.ReadingStatusToRead)
+	case reference:
+		return status(models.ReadingStatusReference)
+	}
+	var latest *statusPass
+	for i := range passes {
+		p := &passes[i]
+		if latest == nil || laterEnd(p, latest) {
+			latest = p
+		}
+	}
+	switch {
+	case latest == nil:
+		return nil
+	case latest.pass.Outcome == models.ReadThroughOutcomeFinished:
+		return status(models.ReadingStatusRead)
+	default:
+		return status(models.ReadingStatusDidNotFinish)
+	}
+}
+
+// laterEnd reports whether a ended after b: the later end day, a dated
+// one before an undated one, and on a tie the one recorded last.
+func laterEnd(a, b *statusPass) bool {
+	switch {
+	case (a.pass.EndDay == nil) != (b.pass.EndDay == nil):
+		return a.pass.EndDay != nil
+	case a.pass.EndDay != nil && *a.pass.EndDay != *b.pass.EndDay:
+		// Days are YYYY-MM-DD, so they compare as strings.
+		return *a.pass.EndDay > *b.pass.EndDay
+	default:
+		return a.order > b.order
+	}
 }
 
 // combineOf is incoming combining with rt, whose pass is now pass.

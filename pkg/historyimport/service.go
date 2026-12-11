@@ -28,6 +28,7 @@ var (
 	ErrNoDraft       = errors.New("no draft import")
 	ErrDraftExists   = errors.New("a draft import exists")
 	ErrDraftChanged  = errors.New("the draft isn't the one reviewed")
+	ErrRowChanged    = errors.New("the row changed since it was read")
 	ErrRowsChanged   = errors.New("the draft's rows changed while it was applied")
 	ErrRowNotFound   = errors.New("import row not found")
 	ErrUndecidedRows = errors.New("rows are undecided")
@@ -468,6 +469,9 @@ func planResponse(plan *reading.ImportPlan) *HistoryImportRowPlan {
 		Links:                len(plan.Links),
 		Joins:                len(plan.Joins),
 		RatingApplies:        plan.RatingApplies,
+		LinksRating:          plan.LinksRating,
+		Status:               plan.Status,
+		StatusAfter:          plan.StatusAfter,
 		NeedsReferenceChoice: plan.NeedsReferenceChoice,
 		UnderwayAfterEnded:   plan.UnderwayAfterEnded,
 	}
@@ -510,6 +514,7 @@ func (s *Service) UpdateRow(ctx context.Context, user *models.User, rowID int, p
 		return ErrRowNotFound
 	}
 	row := rows[i]
+	read := *row
 	confirm := row.Confirmed
 	if payload.Target != nil {
 		before := *row
@@ -573,11 +578,30 @@ func (s *Service) UpdateRow(ctx context.Context, user *models.User, rowID int, p
 		}
 	}
 	row.Confirmed = confirm
-	_, err = s.db.NewUpdate().Model(row).
+	// Planning the row takes several statements, between which another
+	// request can change it, such as a Skip all from another tab. The write
+	// holds only while the row is as it was read, so it can't undo that.
+	res, err := s.db.NewUpdate().Model(row).
 		Column("target", "target_book_id", "target_read_through_id", "joins_unlinked", "confirmed", "keep_days", "duplicate", "reference").
 		WherePK().
+		Where("target IS ?", read.Target).
+		Where("target_book_id IS ?", read.TargetBookID).
+		Where("target_read_through_id IS ?", read.TargetReadThroughID).
+		Where("joins_unlinked = ?", read.JoinsUnlinked).
+		Where("confirmed = ?", read.Confirmed).
+		Where("keep_days = ?", read.KeepDays).
+		Where("duplicate = ?", read.Duplicate).
+		Where("reference IS ?", read.Reference).
 		Exec(ctx)
-	return errors.WithStack(err)
+	if err != nil {
+		return errors.WithStack(err)
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return errors.WithStack(err)
+	} else if n == 0 {
+		return ErrRowChanged
+	}
+	return nil
 }
 
 // sameTarget reports whether a and b go to the same place.
@@ -650,13 +674,17 @@ func (s *Service) requireUnlinked(ctx context.Context, userID, id int) error {
 
 // UpdateRows changes the decisions of every row of user's draft in group,
 // or of every row when group is nil: confirm confirms each that's ready,
-// and keepDays sets whose days each row with a day conflict keeps. Each
-// write holds only while the row still goes where the plan it was decided
-// on said, so a row changed meanwhile keeps that change.
+// keepDays sets whose days each row with a day conflict keeps, skip skips
+// each, and unskip puts each skipped one back where it matched. Each write
+// holds only while the row still goes where the plan it was decided on
+// said, so a row changed meanwhile keeps that change.
 func (s *Service) UpdateRows(ctx context.Context, user *models.User, payload UpdateHistoryImportRowsPayload) error {
 	v, err := s.view(ctx, user, payload.Today)
 	if err != nil {
 		return err
+	}
+	if v.imp.ID != payload.ID {
+		return ErrDraftChanged
 	}
 	return s.writeRows(ctx, v, payload)
 }
@@ -668,8 +696,8 @@ func (s *Service) writeRows(ctx context.Context, v *view, payload UpdateHistoryI
 			if payload.Group != nil && row.Group != *payload.Group {
 				continue
 			}
-			// Each change writes only its own column, guarded on what it was
-			// decided from, so a row changed meanwhile keeps that change.
+			// Each change is guarded on what it was decided from, so a row
+			// changed meanwhile keeps that change.
 			guard := func(q *bun.UpdateQuery) *bun.UpdateQuery {
 				return q.Where("id = ?", row.ID).
 					Where("target IS ?", row.Target).
@@ -681,11 +709,21 @@ func (s *Service) writeRows(ctx context.Context, v *view, payload UpdateHistoryI
 				if !skipped(row) {
 					continue
 				}
-				target, bookID := matchedTarget(row.CandidateBookIDs)
+				// Only the candidates the user can still reach: one deleted
+				// since leaves the row to be chosen again.
+				ids := slices.DeleteFunc(slices.Clone(row.CandidateBookIDs), func(id int) bool { return v.books[id] == nil })
+				target, bookID := matchedTarget(ids)
+				if len(ids) == 0 && len(row.CandidateBookIDs) > 0 {
+					target = nil
+				}
+				// The choices a plan asked for were about the target the row
+				// had before, so the one it goes back to starts from the
+				// defaults, as UpdateRow does.
 				q := tx.NewUpdate().Model((*models.HistoryImportRow)(nil)).
 					Set("target = ?", target).
 					Set("target_book_id = ?", bookID).
-					Set("confirmed = FALSE")
+					Set("keep_days = ?, duplicate = ?", reading.KeepDaysBook, models.HistoryImportDuplicateSeparate).
+					Set("reference = NULL, confirmed = FALSE")
 				if _, err := guard(q).Exec(ctx); err != nil {
 					return errors.WithStack(err)
 				}
@@ -698,6 +736,7 @@ func (s *Service) writeRows(ctx context.Context, v *view, payload UpdateHistoryI
 				q := tx.NewUpdate().Model((*models.HistoryImportRow)(nil)).
 					Set("target = ?", models.HistoryImportTargetSkip).
 					Set("target_book_id = NULL, target_read_through_id = NULL, joins_unlinked = FALSE").
+					Set("keep_days = ?, duplicate = ?", reading.KeepDaysBook, models.HistoryImportDuplicateSeparate).
 					Set("reference = NULL, confirmed = FALSE")
 				if _, err := guard(q).Exec(ctx); err != nil {
 					return errors.WithStack(err)

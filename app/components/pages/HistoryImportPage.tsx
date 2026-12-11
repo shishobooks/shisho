@@ -58,6 +58,7 @@ import type {
 import { formatCount } from "@/utils/format";
 import { SERVICE_NAMES } from "@/utils/historyImport";
 import {
+  readingStatusLabel,
   readThroughDatesLabel,
   readThroughOutcomeLabel,
 } from "@/utils/readingStatus";
@@ -144,8 +145,11 @@ const combineEffects = (row: HistoryImportRowResponse) => {
     const days = keepImported ? combine.imported_days : combine.shisho_days;
     const changes = !sameDays(days, combine.existing);
     if (keepImported && changes) effects.theirs++;
-    else if (changes) effects.fills++;
-    else if (combine.conflict) effects.ours++;
+    else if (changes) {
+      effects.fills++;
+      // Shisho's days won where the two differ, as well as filling gaps.
+      if (combine.conflict) effects.ours++;
+    } else if (combine.conflict) effects.ours++;
     else effects.unchanged++;
   };
   for (const combine of plan.combines) {
@@ -178,17 +182,25 @@ const planSummary = (
     );
   }
   if (!unlinked) {
-    const underway = plan.creates.find((pass) => pass.outcome === "underway");
+    const after = plan.status_after ?? null;
     if (plan.needs_reference_choice && row.reference === "remove_reference") {
-      lines.push("Removes Reference and marks it Currently Reading");
+      lines.push(
+        after && after !== "reference"
+          ? `Removes Reference and marks it ${readingStatusLabel(after)}`
+          : "Removes Reference",
+      );
     } else if (plan.needs_reference_choice && row.reference === "finish") {
       lines.push("Marks it finished today and keeps it Reference");
     } else if (plan.needs_reference_choice && row.reference === "abandon") {
       lines.push("Marks it Did Not Finish today and keeps it Reference");
-    } else if (underway) {
-      lines.push(
-        underway.paused ? "Marks it Paused" : "Marks it Currently Reading",
-      );
+    } else if (
+      // Until the Reference choice is made, the status it leaves isn't
+      // known.
+      !plan.needs_reference_choice &&
+      after &&
+      after !== (plan.status ?? null)
+    ) {
+      lines.push(`Marks it ${readingStatusLabel(after)}`);
     }
   }
   const effects = combineEffects(row);
@@ -217,7 +229,9 @@ const planSummary = (
       `Links ${formatCount(plan.links, "unlinked Read-through")} of it to the book`,
     );
   }
-  if (row.data.rating_units !== null) {
+  if (plan.links_rating) {
+    lines.push("Gives the book the Rating its unlinked Read-throughs have");
+  } else if (row.data.rating_units !== null) {
     // An unlinked row's Rating rides on its Read-throughs, so with none
     // to hold it, it's left out.
     const nowhere = unlinked && plan.creates.length === 0 && plan.joins === 0;
@@ -444,8 +458,8 @@ const ImportRow = ({ row, service, onChoose }: ImportRowProps) => {
       // Shisho is deleted, and importing again asks about it again.
       return (
         <span className="text-muted-foreground">
-          Skipped: nothing from {service} comes in for this book, and what
-          Shisho has stays as it is.
+          Skipped: nothing from {service} comes in for this book in this import,
+          and what Shisho has stays as it is.
         </span>
       );
     }
@@ -497,7 +511,7 @@ const ImportRow = ({ row, service, onChoose }: ImportRowProps) => {
   };
 
   return (
-    <li className="rounded-lg border bg-card text-sm wrap-anywhere">
+    <li className="rounded-md border bg-card text-sm wrap-anywhere">
       <div className="grid gap-4 p-4 md:grid-cols-[1fr_auto_1fr] lg:grid-cols-[1fr_auto_1fr_15rem]">
         <div className="min-w-0">
           <p className="mb-1 text-xs font-medium text-muted-foreground">
@@ -601,6 +615,7 @@ const ImportRow = ({ row, service, onChoose }: ImportRowProps) => {
 };
 
 interface GroupSectionProps {
+  draftId: number;
   group: (typeof GROUPS)[number];
   rows: HistoryImportRowResponse[];
   service: string;
@@ -608,6 +623,7 @@ interface GroupSectionProps {
 }
 
 const GroupSection = ({
+  draftId,
   group,
   rows,
   service,
@@ -621,7 +637,11 @@ const GroupSection = ({
 
   const undoSkipAll = async () => {
     try {
-      await bulkMutation.mutateAsync({ group: group.key, unskip: true });
+      await bulkMutation.mutateAsync({
+        id: draftId,
+        group: group.key,
+        unskip: true,
+      });
     } catch (error) {
       toastRequestError(error, "Failed to undo the skips");
     }
@@ -629,7 +649,11 @@ const GroupSection = ({
 
   const skipAll = async () => {
     try {
-      await bulkMutation.mutateAsync({ group: group.key, skip: true });
+      await bulkMutation.mutateAsync({
+        id: draftId,
+        group: group.key,
+        skip: true,
+      });
       setSkipping(false);
     } catch (error) {
       toastRequestError(error, "Failed to skip the books");
@@ -638,7 +662,11 @@ const GroupSection = ({
 
   const confirmAll = async () => {
     try {
-      await bulkMutation.mutateAsync({ group: group.key, confirm: true });
+      await bulkMutation.mutateAsync({
+        id: draftId,
+        group: group.key,
+        confirm: true,
+      });
     } catch (error) {
       toastRequestError(error, "Failed to confirm the books");
     }
@@ -686,7 +714,7 @@ const GroupSection = ({
           ) : (
             <Button
               className="shrink-0"
-              disabled={skippable.length === 0 || bulkMutation.isPending}
+              disabled={bulkMutation.isPending}
               onClick={() => setSkipping(true)}
               size="sm"
               variant="ghost"
@@ -698,7 +726,7 @@ const GroupSection = ({
       </div>
       <ConfirmDialog
         confirmLabel="Skip all"
-        description={`Nothing from the ${formatCount(skippable.length, "book")} in ${group.copy.title} comes in. You can undo each skip.`}
+        description={`Nothing from the ${formatCount(skippable.length, "book")} in ${group.copy.title} comes in with this import. You can undo the skips.`}
         isPending={bulkMutation.isPending}
         onConfirm={skipAll}
         onOpenChange={setSkipping}
@@ -734,7 +762,7 @@ const DayConflicts = ({ draft }: { draft: HistoryImportResponse }) => {
 
   const setAll = async (keepDays: KeepDays) => {
     try {
-      await bulkMutation.mutateAsync({ keep_days: keepDays });
+      await bulkMutation.mutateAsync({ id: draft.id, keep_days: keepDays });
     } catch (error) {
       toastRequestError(error, "Failed to save the choice");
     }
@@ -825,7 +853,7 @@ const Review = ({ draft }: { draft: HistoryImportResponse }) => {
         Check each match before you apply the import. Shisho saves your choices
         so you can return later.
       </p>
-      <div className="sticky top-[calc(var(--banner-height,0px)+3.5rem+1px)] z-20 flex items-center justify-between gap-3 rounded-lg border bg-card p-3 shadow-sm md:top-[calc(var(--banner-height,0px)+4rem+1px)] md:p-4">
+      <div className="sticky top-[calc(var(--banner-height,0px)+3.5rem+1px)] z-20 flex items-center justify-between gap-3 rounded-md border bg-card p-3 shadow-sm md:top-[calc(var(--banner-height,0px)+4rem+1px)] md:p-4">
         <div className="min-w-0 grow space-y-2">
           <div className="flex flex-wrap items-baseline justify-between gap-x-3 text-sm">
             <p aria-live="polite" className="font-semibold">
@@ -871,6 +899,7 @@ const Review = ({ draft }: { draft: HistoryImportResponse }) => {
         if (rows.length === 0) return null;
         return (
           <GroupSection
+            draftId={draft.id}
             group={group}
             key={group.key}
             onChoose={setChoosing}
@@ -921,7 +950,7 @@ const UploadPanel = () => {
 
   return (
     <div className="space-y-8">
-      <div className="rounded-lg border bg-card p-5 sm:p-6">
+      <div className="rounded-md border bg-card p-5 md:p-6">
         <div className="flex items-start gap-4">
           <FileSpreadsheet
             aria-hidden="true"

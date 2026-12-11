@@ -120,9 +120,14 @@ func (a *importAPI) mustUpdateRow(id int, payload UpdateHistoryImportRowPayload)
 	return decode[HistoryImportResponse](a.t, rec)
 }
 
+// bulk makes a bulk change to the draft the user has, as the review page
+// does with the draft it shows.
 func (a *importAPI) bulk(payload UpdateHistoryImportRowsPayload) HistoryImportResponse {
 	a.t.Helper()
 	payload.Today = today
+	if payload.ID == 0 {
+		payload.ID = a.draft().ID
+	}
 	rec := a.do(http.MethodPost, "/imports/draft/rows/bulk", payload)
 	require.Equal(a.t, http.StatusOK, rec.Code, rec.Body.String())
 	return decode[HistoryImportResponse](a.t, rec)
