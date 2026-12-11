@@ -959,4 +959,41 @@ describe("HistoryImportPage", () => {
       }),
     );
   });
+
+  it("offers Undo skip all once every book of a group is skipped", async () => {
+    const { served, user } = renderPage({
+      draft: draftOf([
+        importRow(3, "Lantern Season", { group: "suggested" }),
+        importRow(5, "Northbound", {
+          group: "unlinked",
+          candidates: [],
+          target: "skip",
+          book: null,
+        }),
+      ]),
+    });
+
+    await screen.findByRole("heading", { name: "Import from Goodreads" });
+    expect(
+      within(section("Suggested matches")).queryByRole("button", {
+        name: /Undo skip all/,
+      }),
+    ).toBeNull();
+    expect(
+      within(section("Staying unlinked")).queryByRole("button", {
+        name: /^Skip all/,
+      }),
+    ).toBeNull();
+    await user.click(
+      within(section("Staying unlinked")).getByRole("button", {
+        name: "Undo skip all Staying unlinked",
+      }),
+    );
+
+    expect(last(served)).toMatchObject({
+      method: "POST",
+      path: "/api/reading/imports/draft/rows/bulk",
+      body: { group: "unlinked", unskip: true },
+    });
+  });
 });

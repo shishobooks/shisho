@@ -129,14 +129,17 @@ type UpdateHistoryImportRowPayload struct {
 // UpdateHistoryImportRowsPayload changes the decisions of every row in
 // Group, or of every row when it's omitted: Confirm confirms each that has
 // a target and needs no choice the user hasn't made, KeepDays sets whose
-// days each conflict keeps, and Skip skips each.
+// days each conflict keeps, Skip skips each, and Unskip undoes each skip.
 //
 //nolint:revive // named for History Import, as generated TS types are global
 type UpdateHistoryImportRowsPayload struct {
 	Group   *string `json:"group,omitempty" validate:"omitempty,oneof=needs_choice suggested confident unlinked" tstype:"HistoryImportGroup"`
 	Confirm bool    `json:"confirm,omitempty"`
 	// Skip skips every row not skipped yet, leaving each out of the import.
-	Skip     bool    `json:"skip,omitempty"`
+	Skip bool `json:"skip,omitempty"`
+	// Unskip puts every skipped row back where it matched, still to be
+	// confirmed.
+	Unskip   bool    `json:"unskip,omitempty"`
 	KeepDays *string `json:"keep_days,omitempty" validate:"omitempty,oneof=book read_through" tstype:"KeepDays"`
 	Today    string  `json:"today" validate:"required"`
 }

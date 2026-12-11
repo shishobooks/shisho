@@ -156,17 +156,15 @@ func (s *Service) match(ctx context.Context, user *models.User, rows []models.Hi
 			KeepDays:         reading.KeepDaysBook,
 			Duplicate:        models.HistoryImportDuplicateSeparate,
 		}
+		row.Target, row.TargetBookID = matchedTarget(ids)
 		switch len(ids) {
 		case 0:
 			row.Group = models.HistoryImportGroupUnlinked
-			row.Target = ptr(models.HistoryImportTargetUnlinked)
 		case 1:
 			row.Group = models.HistoryImportGroupSuggested
 			if found[i].ByIdentifier {
 				row.Group = models.HistoryImportGroupConfident
 			}
-			row.Target = ptr(models.HistoryImportTargetBook)
-			row.TargetBookID = &ids[0]
 			if reference[ids[0]] && hasUnderway(data) {
 				row.Group = models.HistoryImportGroupNeedsChoice
 			}
@@ -679,6 +677,20 @@ func (s *Service) writeRows(ctx context.Context, v *view, payload UpdateHistoryI
 					Where("target_read_through_id IS ?", row.TargetReadThroughID).
 					Where("reference IS ?", row.Reference)
 			}
+			if payload.Unskip {
+				if !skipped(row) {
+					continue
+				}
+				target, bookID := matchedTarget(row.CandidateBookIDs)
+				q := tx.NewUpdate().Model((*models.HistoryImportRow)(nil)).
+					Set("target = ?", target).
+					Set("target_book_id = ?", bookID).
+					Set("confirmed = FALSE")
+				if _, err := guard(q).Exec(ctx); err != nil {
+					return errors.WithStack(err)
+				}
+				continue
+			}
 			if payload.Skip {
 				if skipped(row) {
 					continue
@@ -707,6 +719,19 @@ func (s *Service) writeRows(ctx context.Context, v *view, payload UpdateHistoryI
 		}
 		return nil
 	})
+}
+
+// matchedTarget is where a row whose export matched the Books ids goes
+// until the user says otherwise: unlinked with none, the Book with one, and
+// nowhere yet with several.
+func matchedTarget(ids []int) (*string, *int) {
+	switch len(ids) {
+	case 0:
+		return ptr(models.HistoryImportTargetUnlinked), nil
+	case 1:
+		return ptr(models.HistoryImportTargetBook), &ids[0]
+	}
+	return nil, nil
 }
 
 // conflicted reports whether row i combines with a Read-through whose days

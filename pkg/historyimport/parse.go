@@ -366,6 +366,11 @@ func storyGraphIdentifier(value string) (models.ReadThroughIdentifier, bool) {
 	return models.ReadThroughIdentifier{}, false
 }
 
+// storyGraphRange is one of StoryGraph's ranges, either side of which may
+// be missing. Its days may be written with dashes too, so the range's own
+// dash is told apart by the days around it.
+var storyGraphRange = regexp.MustCompile(`^(\d{4}[/-]\d{1,2}[/-]\d{1,2})?\s*-\s*(\d{4}[/-]\d{1,2}[/-]\d{1,2})?$`)
+
 // dateRange reads one of StoryGraph's ranges, "2019/05/01-2019/05/12",
 // either side of which may be missing. A lone day is when it ended.
 func dateRange(s string) (models.HistoryImportPass, bool) {
@@ -373,9 +378,9 @@ func dateRange(s string) (models.HistoryImportPass, bool) {
 	if s == "" {
 		return models.HistoryImportPass{}, false
 	}
-	begin, end, isRange := strings.Cut(s, "-")
-	if !isRange {
-		end, begin = begin, ""
+	begin, end := "", s
+	if m := storyGraphRange.FindStringSubmatch(s); m != nil {
+		begin, end = m[1], m[2]
 	}
 	pass := models.HistoryImportPass{BeginDay: day(begin), EndDay: day(end)}
 	if pass.BeginDay == nil && pass.EndDay == nil {

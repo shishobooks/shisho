@@ -619,6 +619,14 @@ const GroupSection = ({
   const confirmable = rows.filter((row) => !row.confirmed && row.ready);
   const skippable = rows.filter((row) => row.target !== "skip");
 
+  const undoSkipAll = async () => {
+    try {
+      await bulkMutation.mutateAsync({ group: group.key, unskip: true });
+    } catch (error) {
+      toastRequestError(error, "Failed to undo the skips");
+    }
+  };
+
   const skipAll = async () => {
     try {
       await bulkMutation.mutateAsync({ group: group.key, skip: true });
@@ -665,15 +673,27 @@ const GroupSection = ({
               Confirm all <span className="sr-only">{group.copy.title}</span>
             </Button>
           )}
-          <Button
-            className="shrink-0"
-            disabled={skippable.length === 0 || bulkMutation.isPending}
-            onClick={() => setSkipping(true)}
-            size="sm"
-            variant="ghost"
-          >
-            Skip all <span className="sr-only">{group.copy.title}</span>
-          </Button>
+          {skippable.length === 0 ? (
+            <Button
+              className="shrink-0"
+              disabled={bulkMutation.isPending}
+              onClick={undoSkipAll}
+              size="sm"
+              variant="ghost"
+            >
+              Undo skip all <span className="sr-only">{group.copy.title}</span>
+            </Button>
+          ) : (
+            <Button
+              className="shrink-0"
+              disabled={skippable.length === 0 || bulkMutation.isPending}
+              onClick={() => setSkipping(true)}
+              size="sm"
+              variant="ghost"
+            >
+              Skip all <span className="sr-only">{group.copy.title}</span>
+            </Button>
+          )}
         </div>
       </div>
       <ConfirmDialog

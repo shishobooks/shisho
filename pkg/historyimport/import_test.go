@@ -852,3 +852,55 @@ func TestImport_SkipAllSkipsAGroup(t *testing.T) {
 	assert.Equal(t, 1, applied.ReadThroughsCreated)
 	assert.Empty(t, api.unlinked())
 }
+
+// StoryGraph's ranges read the same with either separator in their days.
+func TestImport_ReadsStoryGraphRangesWrittenWithDashes(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	api := newImportAPI(t, db, newUser(t, db, "reader"))
+
+	content := storyGraph(t, map[string]string{"Title": "Northbound", "Authors": "Asha Kell", "Read Status": "read",
+		"Dates Read": "2020-02-01-2020-02-09, 2023/06/01-2023/06/05, -2024-01-03"})
+	passes := api.mustUpload(content).Rows[0].Data.Passes
+	require.Len(t, passes, 3)
+	assert.Equal(t, strp("2020-02-01"), passes[0].BeginDay)
+	assert.Equal(t, strp("2020-02-09"), passes[0].EndDay)
+	assert.Equal(t, strp("2023-06-05"), passes[1].EndDay)
+	assert.Nil(t, passes[2].BeginDay)
+	assert.Equal(t, strp("2024-01-03"), passes[2].EndDay)
+}
+
+// Undoing Skip all puts each skipped row of a group back where it matched,
+// still to be confirmed: a row that matched several Books waits for a
+// choice again.
+func TestImport_UndoSkipAllPutsAGroupBack(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	api := newImportAPI(t, db, newUser(t, db, "reader"))
+	lib := newLibrary(t, db)
+	glass := lib.add("The Glass Orchard", []string{"Mara Quill"}, models.FileTypeEPUB)
+	lib.add("Twin Tide", []string{"Ann Vale"}, models.FileTypeEPUB)
+	lib.add("Twin Tide", []string{"Ann Vale"}, models.FileTypeCBZ)
+	content := goodreads(t,
+		map[string]string{"Book Id": "1", "Title": "The Glass Orchard", "Author": "Mara Quill", "Exclusive Shelf": "read"},
+		map[string]string{"Book Id": "2", "Title": "Twin Tide", "Author": "Ann Vale", "Exclusive Shelf": "read"},
+		map[string]string{"Book Id": "3", "Title": "Nowhere", "Author": "Ann Vale", "Exclusive Shelf": "read"},
+	)
+	api.mustUpload(content)
+	for _, group := range []string{models.HistoryImportGroupSuggested, models.HistoryImportGroupNeedsChoice, models.HistoryImportGroupUnlinked} {
+		api.bulk(UpdateHistoryImportRowsPayload{Group: strp(group), Skip: true})
+		api.bulk(UpdateHistoryImportRowsPayload{Group: strp(group), Unskip: true})
+	}
+
+	rows := rowsByTitle(api.draft())
+	require.NotNil(t, rows["The Glass Orchard"].Target)
+	assert.Equal(t, models.HistoryImportTargetBook, *rows["The Glass Orchard"].Target)
+	require.NotNil(t, rows["The Glass Orchard"].Book)
+	assert.Equal(t, glass.ID, rows["The Glass Orchard"].Book.Book.ID)
+	assert.Nil(t, rows["Twin Tide"].Target, "several matches wait for a choice")
+	require.NotNil(t, rows["Nowhere"].Target)
+	assert.Equal(t, models.HistoryImportTargetUnlinked, *rows["Nowhere"].Target)
+	for title, row := range rows {
+		assert.False(t, row.Confirmed, title)
+	}
+}
