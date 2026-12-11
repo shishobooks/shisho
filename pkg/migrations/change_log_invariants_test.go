@@ -529,6 +529,48 @@ func TestChangeLog_WritesThatChangeNothingRecordNothing(t *testing.T) {
 	assert.Equal(t, before, after)
 }
 
+var (
+	triggerBodyPattern = regexp.MustCompile(`(?is)\bBEGIN\b(.*)\bEND\s*$`)
+	triggerRowPattern  = regexp.MustCompile(`\b(NEW|OLD)\.\w+`)
+	changeLogScan      = regexp.MustCompile(`\b(SCAN|SEARCH) change_log_entries\b`)
+)
+
+// TestChangeLog_TriggersFindEntriesByTheRecordIndex checks every lookup of
+// change_log_entries in a trigger body finds the entry by
+// ux_change_log_entries_record. A user's own entries are matched as
+// IFNULL(user_id, 0), the index's expression: SQLite takes a plain
+// user_id = ? to ix_change_log_entries_user_id instead and reads every
+// entry the user has, so each write costs more the more the user has.
+func TestChangeLog_TriggersFindEntriesByTheRecordIndex(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	db := testdb.New(t)
+	var problems []string
+	for _, tr := range listChangeLogTriggers(ctx, t, db) {
+		body := triggerBodyPattern.FindStringSubmatch(tr.sql)
+		require.NotNil(t, body, "trigger %s has no body", tr.name)
+		for _, stmt := range strings.Split(body[1], ";") {
+			stmt = strings.TrimSpace(triggerRowPattern.ReplaceAllString(stmt, "1"))
+			if stmt == "" || !strings.Contains(stmt, "change_log_entries") {
+				continue
+			}
+			rows, err := db.QueryContext(ctx, "EXPLAIN QUERY PLAN "+stmt)
+			require.NoError(t, err, "%s: %s", tr.name, stmt)
+			for rows.Next() {
+				var id, parent, notUsed int
+				var detail string
+				require.NoError(t, rows.Scan(&id, &parent, &notUsed, &detail))
+				if changeLogScan.MatchString(detail) && !strings.Contains(detail, "INDEX ux_change_log_entries_record ") {
+					problems = append(problems, fmt.Sprintf("%s: %s", tr.name, detail))
+				}
+			}
+			require.NoError(t, rows.Err())
+			rows.Close()
+		}
+	}
+	assert.Empty(t, problems, strings.Join(problems, "\n"))
+}
+
 func TestChangeLogCoverageChecker_CatchesViolations(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
