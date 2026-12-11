@@ -732,13 +732,27 @@ func ratingUnitsOrZero(stars float64) int {
 // currentRatings are userID's Ratings, in stars, of the Books of
 // readThroughs, by Book id. Unrated Books are left out.
 func (svc *Service) currentRatings(ctx context.Context, userID int, readThroughs []*models.ReadThrough) (map[int]float64, error) {
-	ratings := map[int]float64{}
 	var bookIDs []int
 	for _, rt := range readThroughs {
 		if rt.BookID != nil {
 			bookIDs = append(bookIDs, *rt.BookID)
 		}
 	}
+	units, err := svc.ratingUnits(ctx, userID, bookIDs)
+	if err != nil {
+		return nil, err
+	}
+	ratings := make(map[int]float64, len(units))
+	for bookID, u := range units {
+		ratings[bookID] = *RatingStars(&u)
+	}
+	return ratings, nil
+}
+
+// ratingUnits are userID's Ratings, in quarter-star units, of bookIDs, by
+// Book id. Unrated Books are left out.
+func (svc *Service) ratingUnits(ctx context.Context, userID int, bookIDs []int) (map[int]int, error) {
+	ratings := map[int]int{}
 	if len(bookIDs) == 0 {
 		return ratings, nil
 	}
@@ -755,7 +769,7 @@ func (svc *Service) currentRatings(ctx context.Context, userID int, readThroughs
 		return nil, errors.WithStack(err)
 	}
 	for _, row := range rows {
-		ratings[row.BookID] = *RatingStars(&row.Rating)
+		ratings[row.BookID] = row.Rating
 	}
 	return ratings, nil
 }

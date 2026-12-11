@@ -186,8 +186,10 @@ export function MergeBooksDialog({
                           value={String(book.id)}
                         />
                         <div className="min-w-0 flex-1">
-                          <div className="font-medium">{book.title}</div>
-                          <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                          <div className="text-sm font-medium">
+                            {book.title}
+                          </div>
+                          <div className="flex items-center gap-2 text-xs text-muted-foreground">
                             <span>
                               {formatCount(book.files?.length ?? 0, "file")}
                             </span>

@@ -86,6 +86,7 @@ export const ROUTE_PERMISSIONS = {
   toRead: "books:read",
   readingStats: "books:read",
   readingHistory: "books:read",
+  historyImport: "books:read",
   librarySeries: ["books:read", "series:read"],
   libraryPeople: ["books:read", "people:read"],
   librarySettings: ["libraries:read", "libraries:write"],

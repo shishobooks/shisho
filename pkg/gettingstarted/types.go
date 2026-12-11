@@ -2,13 +2,16 @@ package gettingstarted
 
 // Getting Started steps, in the order the panel lists them.
 const (
-	//tygo:emit export type GettingStartedStepKey = typeof StepLibrary | typeof StepPlugins | typeof StepInvite | typeof StepDevice | typeof StepToRead | typeof StepStartReading;
+	//tygo:emit export type GettingStartedStepKey = typeof StepLibrary | typeof StepPlugins | typeof StepInvite | typeof StepDevice | typeof StepToRead | typeof StepStartReading | typeof StepImportHistory;
 	StepLibrary      = "library"
 	StepPlugins      = "plugins"
 	StepInvite       = "invite"
 	StepDevice       = "device"
 	StepToRead       = "to_read"
 	StepStartReading = "start_reading"
+	// StepImportHistory is bringing reading history in from Goodreads or
+	// StoryGraph, which needs no library: unmatched books stay unlinked.
+	StepImportHistory = "import_history"
 )
 
 // GettingStartedStep is one step's status for the signed-in user. Applies

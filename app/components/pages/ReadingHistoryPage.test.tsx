@@ -14,7 +14,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { AuthProvider } from "@/components/contexts/Auth";
 import { MobileNavProvider } from "@/contexts/MobileNav";
 import { mockCoverDimensions } from "@/testing/coverDimensions";
-import type { ReadingHistoryEntry, ReadThrough } from "@/types";
+import type { HistoryImport, ReadingHistoryEntry, ReadThrough } from "@/types";
 
 import ReadingHistoryPage from "./ReadingHistoryPage";
 
@@ -52,6 +52,7 @@ const attached: ReadingHistoryEntry = {
   book: { id: 1, library_id: 7, cover_cache_key: "1-1" },
   can_reread: true,
   session_count: 2,
+  rating_units: 18,
   suggestions: [],
 };
 
@@ -70,6 +71,7 @@ const unlinkedUnderway: ReadingHistoryEntry = {
   book: null,
   can_reread: false,
   session_count: 0,
+  rating_units: 14,
   suggestions: [],
 };
 
@@ -81,6 +83,7 @@ const unreachable: ReadingHistoryEntry = {
   book: null,
   can_reread: false,
   session_count: 0,
+  rating_units: null,
   suggestions: [],
 };
 
@@ -111,10 +114,12 @@ const renderPage = ({
   entries = [attached, unlinkedUnderway, unreachable],
   initialEntry = "/reading-history",
   demoMode = false,
+  imports = [],
 }: {
   entries?: ReadingHistoryEntry[];
   initialEntry?: string;
   demoMode?: boolean;
+  imports?: HistoryImport[];
 } = {}) => {
   mockCoverDimensions();
   vi.stubGlobal("__APP_VERSION__", "test");
@@ -140,6 +145,7 @@ const renderPage = ({
           role_name: "viewer",
         });
       if (path === "/api/user/libraries") return Response.json([]);
+      if (path === "/api/reading/imports") return Response.json(imports);
       if (path === "/api/reading/history")
         return Response.json({
           items: entries,
@@ -247,13 +253,13 @@ describe("ReadingHistoryPage", () => {
     expect(within(row("Dune")).getByText("Frank Herbert")).toBeVisible();
   });
 
-  it("shows the Rating an Unlinked Read-through holds", async () => {
+  it("shows the Rating of every row that has one", async () => {
     renderPage();
 
     await screen.findByRole("link", { name: "Dune" });
+    expect(within(row("Dune")).getByLabelText("Rated 4.5 stars")).toBeVisible();
     expect(within(row("Gone")).getByLabelText("Rated 3.5 stars")).toBeVisible();
-    // A Book's Rating is on the Book, not its Read-throughs.
-    expect(within(row("Dune")).queryByLabelText(/^Rated/)).toBeNull();
+    expect(within(row("Elsewhere")).queryByLabelText(/^Rated/)).toBeNull();
   });
 
   it("filters by outcome and to Unlinked Read-throughs", async () => {
@@ -560,5 +566,44 @@ describe("ReadingHistoryPage", () => {
     renderPage({ entries: [], initialEntry: "/reading-history?unlinked=true" });
 
     expect(await screen.findByText("No matching Read-throughs")).toBeVisible();
+  });
+
+  it("offers an import, and links to it from the empty state", async () => {
+    renderPage({ entries: [] });
+
+    expect(await screen.findByText("No reading history yet")).toBeVisible();
+    expect(
+      screen.getByRole("link", { name: "Import from Goodreads or StoryGraph" }),
+    ).toHaveAttribute("href", "/reading-history/import");
+    expect(screen.getByRole("link", { name: "Import" })).toHaveAttribute(
+      "href",
+      "/reading-history/import",
+    );
+  });
+
+  it("lists the imports applied, and what each brought in", async () => {
+    renderPage({
+      imports: [
+        {
+          id: 3,
+          created_at: "2026-03-01T00:00:00Z",
+          updated_at: "2026-03-01T00:00:00Z",
+          service: "storygraph",
+          applied_at: "2026-03-01T12:00:00Z",
+          read_throughs_created: 12,
+          unlinked_created: 3,
+          read_throughs_updated: 2,
+          read_throughs_linked: 0,
+          ratings_set: 4,
+          rows_skipped: 1,
+        },
+      ],
+    });
+
+    const imports = await screen.findByRole("list", { name: "Imports" });
+    expect(imports).toHaveTextContent(/^Imported from StoryGraph/);
+    expect(imports).toHaveTextContent(
+      "12 Read-throughs added (3 unlinked), 2 updated, 4 Ratings set",
+    );
   });
 });

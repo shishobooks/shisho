@@ -102,7 +102,7 @@ export function BookSelectionList({
           >
             <RadioGroupItem className="shrink-0" id="new" value="new" />
             <Plus className="h-4 w-4 shrink-0" />
-            <span>Create new book</span>
+            <span className="text-sm">Create new book</span>
           </Label>
         )}
 
@@ -118,7 +118,7 @@ export function BookSelectionList({
               value={extraOption.value}
             />
             {extraOption.icon}
-            <span>{extraOption.label}</span>
+            <span className="text-sm">{extraOption.label}</span>
           </Label>
         )}
 
@@ -186,10 +186,10 @@ function BookSelectionItem({
         value={String(book.id)}
       />
       <div className="min-w-0 flex-1 overflow-hidden">
-        <div className="font-medium truncate" title={book.title}>
+        <div className="text-sm font-medium truncate" title={book.title}>
           {book.title}
         </div>
-        <div className="flex items-center gap-1 text-sm text-muted-foreground">
+        <div className="flex items-center gap-1 text-xs text-muted-foreground">
           {libraryName && (
             <>
               <span className="max-w-[40%] truncate" title={libraryName}>

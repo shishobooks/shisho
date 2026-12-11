@@ -162,6 +162,7 @@ Getting Started is each user's short list of first steps, behind the **Getting S
 | **Connect a reading device** | Books Read | The user has a [Device](#devices) |
 | **Add a book to To Read** | Books Read, once they have access to a library | The user's To Read holds a book, or held one they then started |
 | **Start reading something** | Books Read, once they have access to a library | The user has a place saved in any book, or any [reading history](./reading-tracking.md) |
+| **Import your reading history** | Books Read | The user has applied an [import from Goodreads or StoryGraph](./importing-reading-history.md) |
 
 The panel opens on its own the first time a user added with **Add User** signs in. **Dismiss this list** hides the pill, and **Getting Started** in the user menu brings it back.
 

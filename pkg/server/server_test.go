@@ -264,6 +264,13 @@ func TestNew_DemoModeRoutes(t *testing.T) {
 				"PUT /api/reading/to-read/order", "POST /api/lists/:id/copy-to-to-read",
 				"GET /api/reading/files/:id/bookmarks", "POST /api/reading/files/:id/bookmarks",
 				"PATCH /api/reading/bookmarks/:id", "DELETE /api/reading/bookmarks/:id",
+				// A History Import's draft, its records, and the Unlinked
+				// Read-through search can be viewed in Demo Mode; uploading,
+				// deciding, applying, and discarding are refused.
+				"GET /api/reading/imports", "POST /api/reading/imports", "GET /api/reading/imports/draft",
+				"DELETE /api/reading/imports/draft", "PATCH /api/reading/imports/draft/rows/:rowId",
+				"POST /api/reading/imports/draft/rows/bulk", "POST /api/reading/imports/draft/apply",
+				"GET /api/reading/imports/unlinked",
 				// Server Stats is an admin read.
 				"GET /api/server-stats", "GET /api/server-stats/reading",
 				// Getting Started reports itself off in Demo Mode, and the
@@ -337,6 +344,11 @@ func TestNew_DemoModeRoutes(t *testing.T) {
 				{http.MethodPost, "/api/reading/files/42/bookmarks"},
 				{http.MethodPatch, "/api/reading/bookmarks/42"},
 				{http.MethodDelete, "/api/reading/bookmarks/42"},
+				{http.MethodPost, "/api/reading/imports"},
+				{http.MethodPatch, "/api/reading/imports/draft/rows/42"},
+				{http.MethodPost, "/api/reading/imports/draft/rows/bulk"},
+				{http.MethodPost, "/api/reading/imports/draft/apply"},
+				{http.MethodDelete, "/api/reading/imports/draft"},
 				{http.MethodPost, "/api/getting-started/dismiss"},
 				{http.MethodPost, "/api/getting-started/restore"},
 				{http.MethodDelete, "/api/getting-started/auto-open"},

@@ -28,6 +28,7 @@ import FileDetail from "@/components/pages/FileDetail";
 import FileReader from "@/components/pages/FileReader";
 import GenreDetail from "@/components/pages/GenreDetail";
 import GenresList from "@/components/pages/GenresList";
+import HistoryImportPage from "@/components/pages/HistoryImportPage";
 import Home from "@/components/pages/Home";
 import { inviteRoutes } from "@/components/pages/inviteRoutes";
 import JobDetail from "@/components/pages/JobDetail";
@@ -324,6 +325,14 @@ export const routes: RouteObject[] = [
         element: (
           <ProtectedRoute requiredPermission={ROUTE_PERMISSIONS.readingHistory}>
             <ReadingHistoryPage />
+          </ProtectedRoute>
+        ),
+      },
+      {
+        path: "reading-history/import",
+        element: (
+          <ProtectedRoute requiredPermission={ROUTE_PERMISSIONS.historyImport}>
+            <HistoryImportPage />
           </ProtectedRoute>
         ),
       },

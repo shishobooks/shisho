@@ -33,6 +33,7 @@ const KEYS: GettingStartedStepKey[] = [
   "device",
   "to_read",
   "start_reading",
+  "import_history",
 ];
 
 const steps = (
@@ -53,11 +54,13 @@ const ADMIN_STEPS: GettingStartedStepKey[] = [
   "device",
   "to_read",
   "start_reading",
+  "import_history",
 ];
 const PERSONAL_STEPS: GettingStartedStepKey[] = [
   "device",
   "to_read",
   "start_reading",
+  "import_history",
 ];
 
 /**
@@ -163,7 +166,7 @@ describe("GettingStarted", () => {
     serve({ steps: steps(ADMIN_STEPS, ["library", "device"]) });
     renderNav();
 
-    expect(await pill()).toHaveAccessibleName("Getting Started, 2 of 5 done");
+    expect(await pill()).toHaveAccessibleName("Getting Started, 2 of 6 done");
   });
 
   it("lists only the steps that apply, each linking to where it gets done", async () => {
@@ -174,10 +177,13 @@ describe("GettingStarted", () => {
     await user.click(await pill());
     const list = within(await panel()).getByRole("list");
     const items = within(list).getAllByRole("listitem");
-    expect(items).toHaveLength(3);
+    expect(items).toHaveLength(4);
     expect(
       within(list).getByRole("link", { name: "Connect a reading device" }),
     ).toHaveAttribute("href", "/user/devices?connect");
+    expect(
+      within(list).getByRole("link", { name: "Import your reading history" }),
+    ).toHaveAttribute("href", "/reading-history/import");
     expect(within(list).queryByText("Set up your first library")).toBeNull();
     expect(within(list).queryByText("Invite someone")).toBeNull();
   });
@@ -275,7 +281,7 @@ describe("GettingStarted", () => {
       "POST",
       "/getting-started/steps/invite/not-for-me",
     );
-    expect(await within(dialog).findByText("0 of 4 done")).toBeInTheDocument();
+    expect(await within(dialog).findByText("0 of 5 done")).toBeInTheDocument();
     await user.click(
       within(dialog).getByRole("button", {
         name: "Undo Not for me: Invite someone",
@@ -285,7 +291,7 @@ describe("GettingStarted", () => {
       "DELETE",
       "/getting-started/steps/invite/not-for-me",
     );
-    expect(await within(dialog).findByText("0 of 5 done")).toBeInTheDocument();
+    expect(await within(dialog).findByText("0 of 6 done")).toBeInTheDocument();
   });
 
   it("dismisses the list with no confirmation and restores it from the user menu", async () => {
@@ -417,7 +423,7 @@ describe("GettingStarted", () => {
 
   it("shows You're all set once every step is done or Not for me, then hides the pill", async () => {
     const { request } = serve({
-      steps: steps(PERSONAL_STEPS, ["device", "to_read"]),
+      steps: steps(PERSONAL_STEPS, ["device", "to_read", "import_history"]),
     });
     const user = setupUser();
     renderNav();
@@ -451,7 +457,12 @@ describe("GettingStarted", () => {
 
   it("dismisses the list when You're all set is closed any other way", async () => {
     const { request } = serve({
-      steps: steps(PERSONAL_STEPS, ["device", "to_read", "start_reading"]),
+      steps: steps(PERSONAL_STEPS, [
+        "device",
+        "to_read",
+        "start_reading",
+        "import_history",
+      ]),
     });
     const user = setupUser();
     renderNav();
@@ -480,7 +491,11 @@ describe("GettingStarted", () => {
 
   it("says nothing was finished when every step is Not for me", async () => {
     serve({
-      steps: steps(PERSONAL_STEPS, [], ["device", "to_read", "start_reading"]),
+      steps: steps(
+        PERSONAL_STEPS,
+        [],
+        ["device", "to_read", "start_reading", "import_history"],
+      ),
     });
     const user = setupUser();
     renderNav();
