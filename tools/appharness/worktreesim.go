@@ -396,9 +396,10 @@ func discardWorktreeSimulator(root, purpose string) error {
 	return nil
 }
 
-// runCleanup deletes the simulators and emulator of the worktree at root,
-// and of worktrees that are gone, and the simulators, emulators, and temp
-// folders of runs that were killed (screenshots.go, worktreeemulator.go,
+// runCleanup deletes the simulators, emulator, and iOS build of the
+// worktree at root (worktreebuild.go), the simulators and emulators of
+// worktrees that are gone, and the simulators, emulators, and temp folders
+// of runs that were killed (screenshots.go, worktreeemulator.go,
 // emulator.go, rundir.go), for when a worktree is put away (`mise cleanup`).
 // It leaves the fixture cache, which worktrees share.
 func runCleanup(ctx context.Context, root string) error {
@@ -427,7 +428,13 @@ func runCleanup(ctx context.Context, root string) error {
 	sweepLeftoverEmulators()
 	removeAbandonedScreenshotSimulators(ctx)
 	sweepLeftoverRunDirs()
-	return nil
+	// Last, so a checkout git can't read still gets everything above.
+	err = removeWorktreeBuild(ctx, dir, root)
+	if errors.Is(err, errBusy) {
+		fmt.Fprintf(os.Stderr, "appharness: a run is using this worktree's iOS build; left %s\n", iosBuildDir)
+		return nil
+	}
+	return err
 }
 
 // pruneWorktreeSimulators deletes the simulators of worktrees that are gone,
