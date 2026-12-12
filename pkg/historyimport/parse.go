@@ -62,6 +62,7 @@ var parsers = []parser{
 		service:  models.HistoryImportServiceGoodreads,
 		required: []string{"Book Id", "Title", "Author", "Exclusive Shelf", "My Rating", "Date Read"},
 		row:      goodreadsRow,
+		finish:   goodreadsExclusiveShelves,
 	},
 	{
 		service:  models.HistoryImportServiceStoryGraph,
@@ -198,13 +199,10 @@ func goodreadsRow(rec record) models.HistoryImportRowData {
 		}
 	}
 
-	exclusive := strings.ToLower(rec.get("Exclusive Shelf"))
-	row.Status = goodreadsStatuses[exclusive]
-	for _, shelf := range splitList(rec.get("Bookshelves")) {
-		if strings.ToLower(shelf) != exclusive && goodreadsStatuses[strings.ToLower(shelf)] == "" {
-			row.Shelves = append(row.Shelves, shelf)
-		}
-	}
+	row.Status = goodreadsStatuses[strings.ToLower(rec.get("Exclusive Shelf"))]
+	// Exclusive shelves are left out once every row is read, by
+	// goodreadsExclusiveShelves.
+	row.Shelves = append(row.Shelves, splitList(rec.get("Bookshelves"))...)
 	for _, shelf := range splitList(rec.get("Bookshelves with positions")) {
 		if m := shelfPosition.FindStringSubmatch(shelf); m != nil && strings.EqualFold(m[1], "to-read") {
 			if n, err := strconv.Atoi(m[2]); err == nil {
@@ -231,6 +229,20 @@ func goodreadsRow(rec record) models.HistoryImportRowData {
 		row.Passes = append(row.Passes, models.HistoryImportPass{Outcome: models.ReadThroughOutcomeAbandoned, EndDay: ended})
 	}
 	return row
+}
+
+// goodreadsExclusiveShelves leaves out of every row's shelves the
+// exclusive ones, which are statuses: the three Goodreads has and any the
+// user made, each some row's Exclusive Shelf. A shelf named like a status
+// that no row has as its Exclusive Shelf is a custom one and stays.
+func goodreadsExclusiveShelves(rows []models.HistoryImportRowData, recs []record) {
+	exclusive := map[string]bool{"read": true, "to-read": true, "currently-reading": true}
+	for _, rec := range recs {
+		exclusive[strings.ToLower(rec.get("Exclusive Shelf"))] = true
+	}
+	for i := range rows {
+		rows[i].Shelves = slices.DeleteFunc(rows[i].Shelves, func(shelf string) bool { return exclusive[strings.ToLower(shelf)] })
+	}
 }
 
 // goodreadsStatuses are the Goodreads exclusive shelves Shisho has a
@@ -260,7 +272,7 @@ func storyGraphRow(rec record) models.HistoryImportRowData {
 		Status:      storyGraphStatuses[strings.ToLower(rec.get("Read Status"))],
 		ReadCount:   atoi(rec.get("Read Count")),
 		RatingUnits: ratingUnits(rec.get("Star Rating")),
-		Shelves:     splitList(rec.get("Tags")),
+		Shelves:     append([]string{}, splitList(rec.get("Tags"))...),
 		Passes:      []models.HistoryImportPass{},
 	}
 	if id, ok := storyGraphIdentifier(rec.get("ISBN/UID")); ok {

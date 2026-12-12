@@ -522,58 +522,8 @@ func (svc *Service) AddBooks(ctx context.Context, opts AddBooksOptions) error {
 	}
 
 	return svc.db.RunInTx(ctx, &sql.TxOptions{}, func(ctx context.Context, tx bun.Tx) error {
-		// Get the list to check if ordered
-		list := &models.List{}
-		err := tx.NewSelect().Model(list).Where("id = ?", opts.ListID).Scan(ctx)
-		if err != nil {
-			return errors.WithStack(err)
-		}
-
-		// Get max sort_order if ordered list
-		var maxSortOrder int
-		if list.IsOrdered {
-			err = tx.NewSelect().
-				Model((*models.ListBook)(nil)).
-				ColumnExpr("COALESCE(MAX(sort_order), 0)").
-				Where("list_id = ?", opts.ListID).
-				Scan(ctx, &maxSortOrder)
-			if err != nil {
-				return errors.WithStack(err)
-			}
-		}
-
-		now := time.Now()
-		listBooks := make([]*models.ListBook, 0, len(opts.BookIDs))
-
-		for i, bookID := range opts.BookIDs {
-			lb := &models.ListBook{
-				ListID:        opts.ListID,
-				BookID:        bookID,
-				AddedAt:       now,
-				AddedByUserID: &opts.AddedByUserID,
-			}
-			if list.IsOrdered {
-				sortOrder := maxSortOrder + i + 1
-				lb.SortOrder = &sortOrder
-			}
-			listBooks = append(listBooks, lb)
-		}
-
-		_, err = tx.NewInsert().
-			Model(&listBooks).
-			On("CONFLICT (list_id, book_id) DO NOTHING").
-			Exec(ctx)
-		if err != nil {
-			return errors.WithStack(err)
-		}
-
-		// Update list's updated_at
-		_, err = tx.NewUpdate().
-			Model((*models.List)(nil)).
-			Set("updated_at = ?", now).
-			Where("id = ?", opts.ListID).
-			Exec(ctx)
-		return errors.WithStack(err)
+		_, err := AddBooksIn(ctx, tx, opts.ListID, opts.BookIDs, opts.AddedByUserID, time.Now())
+		return err
 	})
 }
 

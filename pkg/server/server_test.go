@@ -269,8 +269,8 @@ func TestNew_DemoModeRoutes(t *testing.T) {
 				// deciding, applying, and discarding are refused.
 				"GET /api/reading/imports", "POST /api/reading/imports", "GET /api/reading/imports/draft",
 				"DELETE /api/reading/imports/draft", "PATCH /api/reading/imports/draft/rows/:rowId",
-				"POST /api/reading/imports/draft/rows/bulk", "POST /api/reading/imports/draft/apply",
-				"GET /api/reading/imports/unlinked",
+				"POST /api/reading/imports/draft/rows/bulk", "PATCH /api/reading/imports/draft/shelves",
+				"POST /api/reading/imports/draft/apply", "GET /api/reading/imports/unlinked",
 				// Server Stats is an admin read.
 				"GET /api/server-stats", "GET /api/server-stats/reading",
 				// Getting Started reports itself off in Demo Mode, and the
@@ -347,6 +347,7 @@ func TestNew_DemoModeRoutes(t *testing.T) {
 				{http.MethodPost, "/api/reading/imports"},
 				{http.MethodPatch, "/api/reading/imports/draft/rows/42"},
 				{http.MethodPost, "/api/reading/imports/draft/rows/bulk"},
+				{http.MethodPatch, "/api/reading/imports/draft/shelves"},
 				{http.MethodPost, "/api/reading/imports/draft/apply"},
 				{http.MethodDelete, "/api/reading/imports/draft"},
 				{http.MethodPost, "/api/getting-started/dismiss"},

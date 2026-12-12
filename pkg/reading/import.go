@@ -53,6 +53,10 @@ type ImportItem struct {
 	// Reference is the choice for a pass underway landing on a Reference
 	// Book: finish, abandon, or remove_reference.
 	Reference string
+	// ToReadPlace is the row's place on the export's To Read, from 1, which
+	// orders the Books applying adds to the end of the user's To Read; 0
+	// for a row that isn't on it.
+	ToReadPlace int
 }
 
 // ImportCombine is an imported pass that combines with a Read-through the
@@ -126,6 +130,11 @@ type ImportPlan struct {
 	// that ended after it began, or with any that ended when it has no
 	// begin day: the services disagree about whether it's underway.
 	UnderwayAfterEnded bool
+	// ToRead is what applying a row on the export's To Read does with To
+	// Read (a models.HistoryImportToRead), nil for a row that isn't on it.
+	ToRead *string
+	// statusUnqueued is StatusAfter had the row not joined To Read.
+	statusUnqueued *string
 }
 
 // ImportCounts are what applying a History Import did.
@@ -135,6 +144,7 @@ type ImportCounts struct {
 	Updated         int
 	Linked          int
 	Ratings         int
+	ToReadAdded     int
 }
 
 // PlanImport works out what applying each of items for user would do,
@@ -152,7 +162,46 @@ func (svc *Service) PlanImport(ctx context.Context, userID int, items []ImportIt
 			return nil, err
 		}
 	}
+	planSharedToRead(items, plans)
 	return plans, nil
+}
+
+// planSharedToRead corrects the To Read plans of items whose Book other
+// items go to as well, as Apply adds to To Read once every item is in: a
+// Book another item brings Read-throughs to isn't queued, and one an
+// earlier item on the export's To Read queues is on it by its turn.
+func planSharedToRead(items []ImportItem, plans []ImportPlan) {
+	joins := make([]bool, len(plans))
+	for i, plan := range plans {
+		joins[i] = plan.ToRead != nil && *plan.ToRead == models.HistoryImportToReadAdd && items[i].BookID != nil
+	}
+	for i, item := range items {
+		if !joins[i] {
+			continue
+		}
+		reason := ""
+		for j, other := range items {
+			if j == i || other.BookID == nil || *other.BookID != *item.BookID {
+				continue
+			}
+			brought := plans[j].Creates
+			for _, rt := range plans[j].Links {
+				brought = append(brought, PassOf(rt))
+			}
+			switch {
+			case slices.ContainsFunc(brought, func(p Pass) bool { return p.Outcome == models.ReadThroughOutcomeUnderway }):
+				reason = models.HistoryImportToReadUnderway
+			case len(brought) > 0 && reason != models.HistoryImportToReadUnderway:
+				reason = models.HistoryImportToReadRead
+			case joins[j] && other.ToReadPlace < item.ToReadPlace && reason == "":
+				reason = models.HistoryImportToReadQueued
+			}
+		}
+		if reason != "" {
+			plans[i].ToRead = &reason
+			plans[i].StatusAfter = plans[i].statusUnqueued
+		}
+	}
 }
 
 // ApplyImport applies items for user, in order, in one transaction, and
@@ -178,6 +227,9 @@ func (svc *Service) ApplyImport(ctx context.Context, userID int, items []ImportI
 			if err := run.apply(ctx, tx, i, &counts); err != nil {
 				return err
 			}
+		}
+		if err := run.applyToRead(ctx, tx, &counts); err != nil {
+			return err
 		}
 		return finish(ctx, tx, counts)
 	})
@@ -499,9 +551,40 @@ func planBook(existing, earlier []*models.ReadThrough, item ImportItem, ub *mode
 	for k, pass := range plan.Creates {
 		after = append(after, statusPass{pass: pass, paused: importPaused(item), order: math.MaxInt - len(plan.Creates) + k})
 	}
-	plan.StatusAfter = readingStatus(after, ub.ToReadPosition != nil, reference)
+	toRead := ub.ToReadPosition != nil
+	plan.statusUnqueued = readingStatus(after, toRead, reference)
+	if item.ToReadPlace > 0 {
+		var all []Pass
+		for _, p := range after {
+			all = append(all, p.pass)
+		}
+		plan.ToRead = ptrTo(toReadPlan(all, toRead, reference))
+		toRead = toRead || *plan.ToRead == models.HistoryImportToReadAdd
+	}
+	plan.StatusAfter = readingStatus(after, toRead, reference)
 	return plan
 }
+
+// toReadPlan is what a row on the export's To Read does with To Read for a
+// Book that, once the row is applied, has passes, is on To Read already or
+// not, and is Reference or not. A Book read before, or being read, isn't
+// queued for a reread the user never asked for, and a Reference Book stays
+// Reference.
+func toReadPlan(passes []Pass, queued, reference bool) string {
+	switch {
+	case queued:
+		return models.HistoryImportToReadQueued
+	case slices.ContainsFunc(passes, func(p Pass) bool { return p.Outcome == models.ReadThroughOutcomeUnderway }):
+		return models.HistoryImportToReadUnderway
+	case len(passes) > 0:
+		return models.HistoryImportToReadRead
+	case reference:
+		return models.HistoryImportToReadReference
+	}
+	return models.HistoryImportToReadAdd
+}
+
+func ptrTo[T any](v T) *T { return &v }
 
 // statusPass is a pass as the Reading Status reads it, order saying which
 // was recorded last.
@@ -593,6 +676,9 @@ func planUnlinked(group []*models.ReadThrough, item ImportItem) ImportPlan {
 		plan.Combines = append(plan.Combines, combineOf(group[pairing.Existing], current[pairing.Existing], incoming[k], pairing.Match == PassesConflict))
 	}
 	plan.RatingApplies = item.RatingUnits != nil && !hasRating && (len(group) > 0 || len(plan.Creates) > 0)
+	if item.ToReadPlace > 0 {
+		plan.ToRead = ptrTo(models.HistoryImportToReadUnlinked)
+	}
 	return plan
 }
 
@@ -682,6 +768,57 @@ func (run *importRun) apply(ctx context.Context, tx bun.Tx, i int, counts *Impor
 		counts.Ratings++
 	}
 	return nil
+}
+
+// applyToRead puts the Books of the items on the export's To Read at the
+// end of the user's To Read, in the export's order, once every item's
+// Read-throughs are in. It decides each Book against what it has by then,
+// not the plans, so another item's Read-throughs on the same Book count.
+func (run *importRun) applyToRead(ctx context.Context, tx bun.Tx, counts *ImportCounts) error {
+	var queued []ImportItem
+	for _, item := range run.items {
+		if item.ToReadPlace > 0 && item.BookID != nil {
+			queued = append(queued, item)
+		}
+	}
+	slices.SortStableFunc(queued, func(a, b ImportItem) int { return a.ToReadPlace - b.ToReadPlace })
+	ids := make([]int, len(queued))
+	for i, item := range queued {
+		ids[i] = *item.BookID
+	}
+	passes := map[int][]Pass{}
+	userBooks := map[int]*models.UserBook{}
+	for batch := range slices.Chunk(ids, 500) {
+		var rts []*models.ReadThrough
+		err := tx.NewSelect().Model(&rts).Where("rt.user_id = ? AND rt.book_id IN (?)", run.userID, bun.List(batch)).Scan(ctx)
+		if err != nil {
+			return errors.WithStack(err)
+		}
+		for _, rt := range rts {
+			passes[*rt.BookID] = append(passes[*rt.BookID], PassOf(rt))
+		}
+		var ubs []*models.UserBook
+		err = tx.NewSelect().Model(&ubs).Where("ub.user_id = ? AND ub.book_id IN (?)", run.userID, bun.List(batch)).Scan(ctx)
+		if err != nil {
+			return errors.WithStack(err)
+		}
+		for _, ub := range ubs {
+			userBooks[ub.BookID] = ub
+		}
+	}
+	var bookIDs []int
+	for _, id := range ids {
+		ub := userBooks[id]
+		if ub == nil {
+			ub = &models.UserBook{}
+		}
+		if toReadPlan(passes[id], ub.ToReadPosition != nil, ub.Reference) == models.HistoryImportToReadAdd {
+			bookIDs = append(bookIDs, id)
+		}
+	}
+	added, err := appendToRead(ctx, tx, run.userID, bookIDs, run.now)
+	counts.ToReadAdded = added
+	return err
 }
 
 // combine gives c's Read-through the combined days, keeping the imported

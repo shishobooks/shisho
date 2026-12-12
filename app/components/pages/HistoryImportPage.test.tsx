@@ -61,6 +61,7 @@ const plan = (overrides: Partial<HistoryImportRowPlan> = {}) => ({
   status_after: null,
   needs_reference_choice: false,
   underway_after_ended: false,
+  to_read: null,
   ...overrides,
 });
 
@@ -100,6 +101,7 @@ const importRow = (
   keep_days: "book",
   duplicate: "separate",
   reference: null,
+  to_read_place: null,
   plan: plan(),
   ...overrides,
 });
@@ -134,8 +136,12 @@ const draftOf = (rows: HistoryImportRowResponse[]): HistoryImportResponse => ({
   read_throughs_linked: 0,
   ratings_set: 0,
   rows_skipped: 0,
+  to_read_added: 0,
+  lists_created: 0,
+  list_entries_added: 0,
   rows,
   undecided: rows.filter((r) => !r.confirmed && r.target !== "skip").length,
+  shelves: [],
 });
 
 const reviewRows = [
@@ -909,7 +915,32 @@ describe("HistoryImportPage", () => {
             passes: [],
             rating_units: null,
           },
-          plan: plan({ creates: [], rating_applies: false }),
+          to_read_place: 1,
+          plan: plan({
+            creates: [],
+            rating_applies: false,
+            status_after: "to_read",
+            to_read: "add",
+          }),
+        }),
+        importRow(16, "Unread Elsewhere", {
+          group: "unlinked",
+          candidates: [],
+          target: "unlinked",
+          book: null,
+          data: {
+            ...importRow(16, "Unread Elsewhere").data,
+            status: "to_read",
+            passes: [],
+            rating_units: null,
+            shelves: ["favorites", "owned"],
+          },
+          to_read_place: 2,
+          plan: plan({
+            creates: [],
+            rating_applies: false,
+            to_read: "unlinked",
+          }),
         }),
         importRow(9, "Was Reference", {
           group: "needs_choice",
@@ -971,8 +1002,18 @@ describe("HistoryImportPage", () => {
     expect(summary("Same One")).toContain(
       "Uses Goodreads's dates for 1 Read-through you have",
     );
-    expect(summary("Unread")).toContain(
-      "On your Goodreads To Read, which this import doesn't bring in",
+    expect(summary("Unread")).toContain("Adds it to the end of your To Read");
+    expect(
+      summary("Unread"),
+      "joining To Read says the status it leaves",
+    ).not.toContain("Marks it To Read");
+    expect(summary("Unread")).toContain("To Read, #1");
+    expect(summary("Unread Elsewhere")).toEqual(
+      expect.arrayContaining([
+        "Shelves: favorites, owned",
+        "Leaves it off To Read, which needs a book in Shisho",
+        "Leaves out its 2 shelves, since Lists need a book in Shisho",
+      ]),
     );
     expect(summary("Was Reference")).toContain(
       "Removes Reference and marks it Paused",
@@ -981,6 +1022,138 @@ describe("HistoryImportPage", () => {
     expect(summary("Stays Reference")).toContain(
       "Marks it finished today and keeps it Reference",
     );
+  });
+
+  it("lists the export's To Read in its order, with what each book does", async () => {
+    const toReadRow = (
+      id: number,
+      title: string,
+      place: number,
+      overrides: Partial<HistoryImportRowResponse> = {},
+    ) =>
+      importRow(id, title, {
+        data: {
+          ...importRow(id, title).data,
+          status: "to_read",
+          passes: [],
+          rating_units: null,
+        },
+        to_read_place: place,
+        plan: plan({ creates: [], rating_applies: false, to_read: "add" }),
+        ...overrides,
+      });
+    const { user } = renderPage({
+      draft: draftOf([
+        toReadRow(1, "Third Pick", 3, {
+          plan: plan({ creates: [], to_read: "read" }),
+        }),
+        toReadRow(2, "First Pick", 1),
+        toReadRow(3, "Second Pick", 2, {
+          target: "skip",
+          book: null,
+          plan: null,
+        }),
+        importRow(4, "Read Book"),
+      ]),
+    });
+
+    const toRead = await screen.findByRole("region", { name: "To Read" });
+    expect(toRead).toHaveTextContent(
+      "3 books on your Goodreads To Read. Applying adds 1 book to the end of your To Read, in Goodreads's order.",
+    );
+    await user.click(
+      within(toRead).getByRole("button", { name: "Show the order" }),
+    );
+    expect(
+      within(toRead)
+        .getAllByRole("listitem")
+        .map((item) => item.textContent),
+    ).toEqual([
+      "1.First PickJoins your To Read",
+      "2.Second PickNot added: skipped",
+      "3.Third PickNot added: has a Read-through",
+    ]);
+  });
+
+  it("ticks and unticks each shelf, saving each choice as it's made", async () => {
+    const draft = {
+      ...draftOf([importRow(1, "Glass Orchard")]),
+      shelves: [
+        {
+          name: "favorites",
+          included: true,
+          rows: 3,
+          books: 2,
+          list: { id: 9, name: "Favorites" },
+        },
+        { name: "cozy", included: true, rows: 1, books: 1, list: null },
+        { name: "lost", included: true, rows: 2, books: 0, list: null },
+        { name: "owned", included: false, rows: 4, books: 4, list: null },
+      ],
+    };
+    const { served, user } = renderPage({ draft });
+
+    const shelves = await screen.findByRole("region", {
+      name: "Shelves as Lists",
+    });
+    const outcome = (name: string) =>
+      within(shelves).getByText(name).closest("li")?.textContent;
+    expect(outcome("favorites")).toContain(
+      "Adds 2 books to your List Favorites",
+    );
+    expect(outcome("cozy")).toContain("Creates a List with 1 book");
+    expect(outcome("lost")).toContain("No matched books, so no List");
+    expect(outcome("owned")).toContain("Left out");
+    expect(
+      within(shelves).getByRole("checkbox", { name: /^owned/ }),
+    ).not.toBeChecked();
+
+    await user.click(
+      within(shelves).getByRole("checkbox", { name: /^favorites/ }),
+    );
+    await waitFor(() =>
+      expect(last(served)).toMatchObject({
+        method: "PATCH",
+        path: "/api/reading/imports/draft/shelves",
+        body: { id: 1, name: "favorites", included: false },
+      }),
+    );
+  });
+
+  it("says which Lists a matched book goes on, by its ticked shelves", async () => {
+    const row = importRow(1, "Glass Orchard");
+    renderPage({
+      draft: {
+        ...draftOf([
+          { ...row, data: { ...row.data, shelves: ["Favorites", "owned"] } },
+        ]),
+        shelves: [
+          { name: "favorites", included: true, rows: 1, books: 1, list: null },
+          { name: "owned", included: false, rows: 1, books: 1, list: null },
+        ],
+      },
+    });
+    await screen.findByRole("heading", { name: "Import from Goodreads" });
+    expect(
+      within(rowOf("Glass Orchard"))
+        .getAllByRole("listitem")
+        .map((item) => item.textContent),
+    ).toContain("Goes on 1 List: Favorites");
+  });
+
+  it("calls StoryGraph's shelves tags", async () => {
+    renderPage({
+      draft: {
+        ...draftOf([importRow(1, "Glass Orchard")]),
+        service: "storygraph",
+        shelves: [
+          { name: "comfort", included: true, rows: 1, books: 1, list: null },
+        ],
+      },
+    });
+    expect(
+      await screen.findByRole("region", { name: "Tags as Lists" }),
+    ).toBeVisible();
   });
 
   it("closes a Skip all left open on a draft another tab replaced", async () => {

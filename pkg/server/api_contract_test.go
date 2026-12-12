@@ -520,6 +520,12 @@ func TestAPIContract_StatusCodes(t *testing.T) {
 			status: http.StatusNotFound, code: "not_found", message: "Import not found.",
 		},
 		{
+			name:   "an import shelf with no draft",
+			method: http.MethodPatch, path: "/api/reading/imports/draft/shelves",
+			body:   `{"id":1,"name":"favorites","included":false,"today":"2026-03-02"}`,
+			status: http.StatusNotFound, code: "not_found", message: "Import not found.",
+		},
+		{
 			name:   "reading session that does not exist",
 			method: http.MethodDelete, path: "/api/reading/sessions/999999",
 			status: http.StatusNotFound, code: "not_found", message: "Reading Session not found.",

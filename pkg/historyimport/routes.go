@@ -21,6 +21,7 @@ func RegisterRoutes(g *echo.Group, db *bun.DB) {
 	g.DELETE("/imports/draft", h.discard)
 	g.PATCH("/imports/draft/rows/:rowId", h.updateRow)
 	g.POST("/imports/draft/rows/bulk", h.updateRows)
+	g.PATCH("/imports/draft/shelves", h.updateShelf)
 	g.POST("/imports/draft/apply", h.apply)
 	g.GET("/imports/unlinked", h.listUnlinked)
 }

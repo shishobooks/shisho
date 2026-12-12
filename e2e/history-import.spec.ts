@@ -1,7 +1,7 @@
 /**
  * E2E test for History Import: uploading a Goodreads export, deciding each
  * group of the review, applying it, and finding what it brought in on
- * Reading History and Getting Started's import step.
+ * Reading History, To Read, Lists, and Getting Started's import step.
  *
  * Running:
  *   pnpm e2e:chromium e2e/history-import.spec.ts
@@ -16,10 +16,12 @@ const HEADER =
   "Book Id,Title,Author,Author l-f,Additional Authors,ISBN,ISBN13,My Rating,Average Rating,Publisher,Binding,Number of Pages,Year Published,Original Publication Year,Date Read,Date Added,Bookshelves,Bookshelves with positions,Exclusive Shelf,My Review,Spoiler,Private Notes,Read Count,Owned Copies";
 
 // One book matches by title and author, one matches two Books, and one
-// matches nothing, so the review has three groups to decide.
+// matches nothing, so the review has three groups to decide. One read book
+// is on a custom shelf, and one book is on the to-read shelf.
 const EXPORT = [
   HEADER,
-  `1,Glass Orchard,Mara Quill,"Quill, Mara",,"=""""","=""""",4,3.9,,Paperback,320,2019,2019,2026/03/10,2026/01/01,,,read,,,,1,0`,
+  `1,Glass Orchard,Mara Quill,"Quill, Mara",,"=""""","=""""",4,3.9,,Paperback,320,2019,2019,2026/03/10,2026/01/01,favorites,favorites (#1),read,,,,1,0`,
+  `4,Lantern Season,Mara Quill,"Quill, Mara",,"=""""","=""""",0,3.9,,Paperback,320,2019,2019,,2026/01/01,to-read,to-read (#1),to-read,,,,0,0`,
   `2,Twin Tide,Mara Quill,"Quill, Mara",,"=""""","=""""",0,3.9,,Paperback,320,2019,2019,2026/04/02,2026/01/01,,,read,,,,1,0`,
   `3,Wintering Light,Nobody Known,"Known, Nobody",,"=""""","=""""",5,3.9,,Paperback,320,2019,2019,2026/05/20,2026/01/01,,,read,,,,1,0`,
 ].join("\n");
@@ -46,6 +48,7 @@ test.describe("History Import", () => {
     ).json()) as { id: number };
     for (const [title, filepath] of [
       ["Glass Orchard", "/test/books/Glass Orchard"],
+      ["Lantern Season", "/test/books/Lantern Season"],
       ["Twin Tide", "/test/books/Twin Tide (1)"],
       ["Twin Tide", "/test/books/Twin Tide (2)"],
     ]) {
@@ -87,7 +90,7 @@ test.describe("History Import", () => {
       page.getByRole("heading", { name: "Import from Goodreads" }),
     ).toBeVisible();
     await expect(
-      page.getByText("3 books left to confirm or skip."),
+      page.getByText("4 books left to confirm or skip."),
     ).toBeVisible();
     const apply = page.getByRole("button", { name: "Apply", exact: true });
     await expect(apply).toBeDisabled();
@@ -109,6 +112,17 @@ test.describe("History Import", () => {
       needsChoice.getByText("Confirmed", { exact: true }),
     ).toBeVisible();
 
+    // The favorites shelf becomes a List, and the to-read book joins To
+    // Read.
+    await expect(
+      page
+        .getByRole("region", { name: "Shelves as Lists" })
+        .getByRole("checkbox", { name: /^favorites/ }),
+    ).toBeChecked();
+    await expect(
+      page.getByRole("region", { name: "To Read", exact: true }),
+    ).toContainText("Applying adds 1 book to the end of your To Read");
+
     for (const group of ["Suggested matches", "Staying unlinked"]) {
       await page
         .getByRole("region", { name: new RegExp(`^${group}`) })
@@ -127,6 +141,15 @@ test.describe("History Import", () => {
     ).toBeVisible();
     // The book that matched nothing is an Unlinked Read-through.
     await expect(page.getByText("Wintering Light")).toBeVisible();
+
+    await page.goto("/to-read", { waitUntil: "domcontentloaded" });
+    await expect(page.getByText("Lantern Season").first()).toBeVisible();
+    await page.goto("/lists", { waitUntil: "domcontentloaded" });
+    await page
+      .getByRole("link", { name: /favorites/ })
+      .first()
+      .click();
+    await expect(page.getByText("Glass Orchard").first()).toBeVisible();
 
     // Test users start with Getting Started off; the account menu turns it
     // on and opens it.

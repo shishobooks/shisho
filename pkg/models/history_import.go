@@ -45,7 +45,34 @@ type HistoryImport struct {
 	ReadThroughsLinked  int `bun:",notnull" json:"read_throughs_linked"`
 	RatingsSet          int `bun:",notnull" json:"ratings_set"`
 	RowsSkipped         int `bun:",notnull" json:"rows_skipped"`
+	// ToReadAdded counts the Books applying put on To Read, ListsCreated
+	// the Lists it made from shelves, and ListEntriesAdded the Books it
+	// added to Lists, new or the user's own.
+	ToReadAdded      int `bun:",notnull" json:"to_read_added"`
+	ListsCreated     int `bun:",notnull" json:"lists_created"`
+	ListEntriesAdded int `bun:",notnull" json:"list_entries_added"`
+	// ExcludedShelves are the shelves the user unticked in the draft,
+	// lowercased, which applying leaves out.
+	ExcludedShelves []string `bun:",type:json,notnull" json:"-"`
 }
+
+// History Import To Read plans: what applying a row on the export's To Read
+// does with To Read. Only add adds the Book; the rest say why it doesn't.
+const (
+	//tygo:emit export type HistoryImportToRead = typeof HistoryImportToReadAdd | typeof HistoryImportToReadQueued | typeof HistoryImportToReadRead | typeof HistoryImportToReadUnderway | typeof HistoryImportToReadReference | typeof HistoryImportToReadUnlinked;
+	HistoryImportToReadAdd = "add"
+	// HistoryImportToReadQueued is a Book on To Read already, which keeps
+	// its place.
+	HistoryImportToReadQueued = "queued"
+	// HistoryImportToReadRead is a Book with a Read-through, or one the row
+	// brings, so the import doesn't plan a reread.
+	HistoryImportToReadRead      = "read"
+	HistoryImportToReadUnderway  = "underway"
+	HistoryImportToReadReference = "reference"
+	// HistoryImportToReadUnlinked is a row staying unlinked: To Read needs
+	// a Book.
+	HistoryImportToReadUnlinked = "unlinked"
+)
 
 // History Import row groups: how sure the match is, which the review page
 // lists them by.

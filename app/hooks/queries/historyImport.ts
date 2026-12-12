@@ -12,10 +12,12 @@ import type {
   HistoryImportUnlinked,
   UpdateHistoryImportRowPayload,
   UpdateHistoryImportRowsPayload,
+  UpdateHistoryImportShelfPayload,
 } from "@/types";
 
 import { QueryKey as BooksQueryKey } from "./books";
 import { invalidateGettingStarted } from "./gettingStarted";
+import { QueryKey as ListsQueryKey } from "./lists";
 import { useRequires } from "./permissions";
 import {
   invalidateReadingRecords,
@@ -88,6 +90,10 @@ export const useHistoryImportUnlinked = (search: string, enabled: boolean) =>
 // a later one, and none can bring back a draft discarded after it.
 const DRAFT_SCOPE = { id: "history-import-draft" };
 
+// Every change to the draft carries this key, so the review can wait for
+// them all before applying.
+export const DRAFT_MUTATION_KEY = ["HistoryImportDraftChange"];
+
 // A draft refetch already in flight, as from a window refocus, would
 // otherwise land after a mutation and put back the draft it replaced.
 const setDraft = async (
@@ -113,6 +119,7 @@ const useDraftMutation = <TVariables>(
 ) => {
   const queryClient = useQueryClient();
   return useMutation<HistoryImportResponse, ShishoAPIError, TVariables>({
+    mutationKey: DRAFT_MUTATION_KEY,
     scope: DRAFT_SCOPE,
     mutationFn: (variables) => request(variables, todayFor(queryClient)),
     onSuccess: (data) => setDraft(queryClient, data),
@@ -166,9 +173,23 @@ export const useUpdateHistoryImportRows = () =>
       ),
   );
 
-// Applying creates and changes Read-throughs and Ratings across every Book
-// the draft names, so every reading record, every Book's record and card,
-// and Getting Started's import step refetch, and the draft is gone.
+// Ticks or unticks one of the draft's shelves, which decides whether
+// applying brings it in as a List.
+export const useUpdateHistoryImportShelf = () =>
+  useDraftMutation<Omit<UpdateHistoryImportShelfPayload, "today">>(
+    (payload, today) =>
+      API.request(
+        "PATCH",
+        "/reading/imports/draft/shelves",
+        { ...payload, today },
+        null,
+      ),
+  );
+
+// Applying creates and changes Read-throughs, Ratings, To Read, and Lists
+// across every Book the draft names, so every reading record, every Book's
+// record and card, the user's Lists, and Getting Started's import step
+// refetch, and the draft is gone.
 export const useApplyHistoryImport = () => {
   const queryClient = useQueryClient();
   return useMutation<HistoryImport, ShishoAPIError, number>({
@@ -193,6 +214,15 @@ export const useApplyHistoryImport = () => {
         queryKey: [ReadingQueryKey.BookReading],
       });
       queryClient.invalidateQueries({ queryKey: [BooksQueryKey.ListBooks] });
+      for (const key of [
+        ListsQueryKey.ListLists,
+        ListsQueryKey.RetrieveList,
+        ListsQueryKey.ListBooks,
+        ListsQueryKey.BookLists,
+        ListsQueryKey.ListTemplates,
+      ]) {
+        queryClient.invalidateQueries({ queryKey: [key] });
+      }
       queryClient.invalidateQueries({
         queryKey: [BooksQueryKey.RetrieveBook],
       });
