@@ -59,7 +59,7 @@ type shelf struct {
 // shelfKey is the name of the List a shelf makes, lowercased: shelves and
 // Lists are told apart by it, ignoring case.
 func shelfKey(name string) string {
-	return strings.ToLower(listName(strings.TrimSpace(name)))
+	return strings.ToLower(listName(name))
 }
 
 // maxListName is the longest name a List can be given, as the List form
@@ -69,8 +69,9 @@ const maxListName = 200
 // listName is the name of the List a shelf creates: its own, cut to the
 // longest a List's name can be.
 func listName(shelf string) string {
+	shelf = strings.TrimSpace(shelf)
 	if runes := []rune(shelf); len(runes) > maxListName {
-		return string(runes[:maxListName])
+		return strings.TrimSpace(string(runes[:maxListName]))
 	}
 	return shelf
 }

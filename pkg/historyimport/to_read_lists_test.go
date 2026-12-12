@@ -2,6 +2,7 @@ package historyimport
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
@@ -453,7 +454,16 @@ func TestImport_ShelvesNamedLikeStatusesAreCustomUnlessExclusive(t *testing.T) {
 
 	rec := api.upload(storyGraph(t, map[string]string{"Title": "Untagged", "Authors": "Ada Vale", "Read Status": "read"}))
 	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
-	assert.Contains(t, rec.Body.String(), `"shelves":[]`, "no tags is an empty list, not null")
+	var raw struct {
+		Rows []struct {
+			Data struct {
+				Shelves *[]string `json:"shelves"`
+			} `json:"data"`
+		} `json:"rows"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &raw))
+	require.NotNil(t, raw.Rows[0].Data.Shelves, "no tags is an empty list, not null")
+	assert.Empty(t, *raw.Rows[0].Data.Shelves)
 }
 
 // An applied import keeps no shelf choices, and its shelves can't be
@@ -486,9 +496,63 @@ func TestImport_ALongShelfNameMakesOneList(t *testing.T) {
 	db := testdb.New(t)
 	api := newImportAPI(t, db, newUser(t, db, "reader"))
 	book := newLibrary(t, db).add("Northbound", []string{"Asha Kell"}, models.FileTypeEPUB)
-	long := strings.Repeat("a", 250)
+	// Cut at 200 characters, the name would end in a space.
+	long := strings.Repeat("a", 199) + " " + strings.Repeat("b", 50)
 	content := storyGraph(t, map[string]string{"Title": "Northbound", "Authors": "Asha Kell", "Read Status": "read", "Tags": long})
 	api.importAll(content)
 	api.importAll(content)
-	assert.Equal(t, map[string][]int{strings.Repeat("a", 200): {book.ID}}, api.lists())
+	assert.Equal(t, map[string][]int{strings.Repeat("a", 199): {book.ID}}, api.lists())
+}
+
+// Rows on one Book plan To Read by what Apply does once all are in: an
+// earlier unlinked row's Read-throughs that a later row links, and a pass
+// underway taking a queued Book off To Read.
+func TestImport_ToReadPlansCountUnlinkedRowsAndUnderwayOnes(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	user := newUser(t, db, "reader")
+	api := newImportAPI(t, db, user)
+	lib := newLibrary(t, db)
+	linked := lib.add("Linked Later", []string{"Ida Brook"}, models.FileTypeEPUB)
+	queued := lib.add("Queued Now", []string{"Mara Quill"}, models.FileTypeEPUB)
+	api.addToRead(queued.ID)
+
+	draft := api.mustUpload(goodreads(t,
+		map[string]string{"Book Id": "1", "Title": "Linked Later", "Author": "Ida Brook", "Exclusive Shelf": "read", "Date Read": "2020/01/01"},
+		goodreadsToRead("Linked Later: A Novel", "Ida Brook", "1"),
+		goodreadsToRead("Queued Now", "Mara Quill", "2"),
+		map[string]string{"Book Id": "4", "Title": "Queued Now: A Novel", "Author": "Mara Quill", "Exclusive Shelf": "currently-reading"},
+	))
+	rows := rowsByTitle(draft)
+	draft = api.mustUpdateRow(rows["Linked Later"].ID, UpdateHistoryImportRowPayload{Target: strp(models.HistoryImportTargetUnlinked)})
+	assert.Equal(t, models.HistoryImportToReadRead, toReadPlans(draft)["Linked Later: A Novel"])
+	assert.Equal(t, models.HistoryImportToReadUnderway, toReadPlans(draft)["Queued Now"])
+
+	api.confirmAll()
+	assert.Zero(t, api.mustApply().ToReadAdded)
+	assert.Empty(t, api.toRead())
+	assert.Len(t, api.book(linked.ID).ReadThroughs, 1)
+}
+
+// An unlinked row applied after the to-read row of its identity stays
+// unlinked, so the Book still joins To Read.
+func TestImport_ALaterUnlinkedRowLeavesToReadAlone(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	user := newUser(t, db, "reader")
+	api := newImportAPI(t, db, user)
+	lib := newLibrary(t, db)
+	book := lib.add("Linked First", []string{"Ida Brook"}, models.FileTypeEPUB)
+
+	draft := api.mustUpload(goodreads(t,
+		goodreadsToRead("Linked First: A Novel", "Ida Brook", "1"),
+		map[string]string{"Book Id": "2", "Title": "Linked First", "Author": "Ida Brook", "Exclusive Shelf": "read", "Date Read": "2020/01/01"},
+	))
+	rows := rowsByTitle(draft)
+	draft = api.mustUpdateRow(rows["Linked First"].ID, UpdateHistoryImportRowPayload{Target: strp(models.HistoryImportTargetUnlinked)})
+	assert.Equal(t, models.HistoryImportToReadAdd, toReadPlans(draft)["Linked First: A Novel"])
+
+	api.confirmAll()
+	assert.Equal(t, 1, api.mustApply().ToReadAdded)
+	assert.Equal(t, []int{book.ID}, api.toRead())
 }

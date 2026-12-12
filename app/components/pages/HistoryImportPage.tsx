@@ -260,16 +260,22 @@ const planSummary = (
   }
   if (plan.to_read) lines.push(TO_READ_LINES[plan.to_read]);
   // Lists hold Books, so a row staying unlinked has nothing to add to them.
-  const shelves = row.data.shelves.length;
+  // Names differing only in case are one shelf, as on the server.
+  const seen = new Set<string>();
+  const names = row.data.shelves.filter((name) => {
+    const key = shelfKey(name);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  const shelves = names.length;
   if (unlinked && shelves > 0) {
     const noun = SHELF_NOUNS[serviceKey];
     lines.push(
       `Leaves out its ${formatCount(shelves, noun.singular, noun.plural)}, since Lists need a book in Shisho`,
     );
   } else if (!unlinked) {
-    const ticked = row.data.shelves.filter((name) =>
-      includedShelves.has(shelfKey(name)),
-    );
+    const ticked = names.filter((name) => includedShelves.has(shelfKey(name)));
     if (ticked.length > 0) {
       lines.push(
         `Goes on ${formatCount(ticked.length, "List")}: ${ticked.join(", ")}`,
@@ -1048,8 +1054,11 @@ const ShelvesSection = ({ draft }: { draft: HistoryImportResponse }) => {
   );
 };
 
-// A shelf's name as the server tells shelves apart, ignoring case.
-const shelfKey = (name: string) => name.trim().toLowerCase();
+// A shelf's name as the server tells shelves apart: trimmed, cut to the
+// longest List name, and ignoring case.
+const MAX_LIST_NAME = 200;
+const shelfKey = (name: string) =>
+  Array.from(name.trim()).slice(0, MAX_LIST_NAME).join("").trim().toLowerCase();
 
 const Review = ({ draft }: { draft: HistoryImportResponse }) => {
   const navigate = useNavigate();

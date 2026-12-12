@@ -162,45 +162,69 @@ func (svc *Service) PlanImport(ctx context.Context, userID int, items []ImportIt
 			return nil, err
 		}
 	}
-	planSharedToRead(items, plans)
+	run.planSharedToRead(plans)
 	return plans, nil
 }
 
 // planSharedToRead corrects the To Read plans of items whose Book other
-// items go to as well, as Apply adds to To Read once every item is in: a
-// Book another item brings Read-throughs to isn't queued, and one an
-// earlier item on the export's To Read queues is on it by its turn.
-func planSharedToRead(items []ImportItem, plans []ImportPlan) {
-	joins := make([]bool, len(plans))
-	for i, plan := range plans {
-		joins[i] = plan.ToRead != nil && *plan.ToRead == models.HistoryImportToReadAdd && items[i].BookID != nil
+// items go to as well, as Apply adds to To Read once every item is in. A
+// Book another item brings Read-throughs to isn't queued, and one underway
+// leaves To Read even when it's queued already. An unlinked item's new
+// Read-throughs count for the Book of a later item of its identity, which
+// links them. A Book an earlier item on the export's To Read queues is on
+// it by its turn.
+func (run *importRun) planSharedToRead(plans []ImportPlan) {
+	type brought struct{ any, underway bool }
+	join := func(a, b brought) brought { return brought{a.any || b.any, a.underway || b.underway} }
+	brings := func(plan ImportPlan) brought {
+		passes := slices.Clone(plan.Creates)
+		for _, rt := range plan.Links {
+			passes = append(passes, PassOf(rt))
+		}
+		return brought{len(passes) > 0, slices.ContainsFunc(passes, func(p Pass) bool {
+			return p.Outcome == models.ReadThroughOutcomeUnderway
+		})}
 	}
-	for i, item := range items {
-		if !joins[i] {
+	byBook := map[int]brought{}
+	byGroup := map[int]brought{}
+	firstPlace := map[int]int{}
+	for i, item := range run.items {
+		if item.BookID == nil {
+			g := run.targetGroup(i)
+			byGroup[g] = join(byGroup[g], brings(plans[i]))
 			continue
 		}
-		reason := ""
-		for j, other := range items {
-			if j == i || other.BookID == nil || *other.BookID != *item.BookID {
-				continue
-			}
-			brought := plans[j].Creates
-			for _, rt := range plans[j].Links {
-				brought = append(brought, PassOf(rt))
-			}
-			switch {
-			case slices.ContainsFunc(brought, func(p Pass) bool { return p.Outcome == models.ReadThroughOutcomeUnderway }):
-				reason = models.HistoryImportToReadUnderway
-			case len(brought) > 0 && reason != models.HistoryImportToReadUnderway:
-				reason = models.HistoryImportToReadRead
-			case joins[j] && other.ToReadPlace < item.ToReadPlace && reason == "":
-				reason = models.HistoryImportToReadQueued
+		id := *item.BookID
+		byBook[id] = join(byBook[id], join(brings(plans[i]), byGroup[run.itemGroup(i)]))
+		if plans[i].ToRead != nil && *plans[i].ToRead == models.HistoryImportToReadAdd {
+			if first, ok := firstPlace[id]; !ok || item.ToReadPlace < first {
+				firstPlace[id] = item.ToReadPlace
 			}
 		}
-		if reason != "" {
-			plans[i].ToRead = &reason
-			plans[i].StatusAfter = plans[i].statusUnqueued
+	}
+	for i, item := range run.items {
+		plan := &plans[i]
+		if item.BookID == nil || plan.ToRead == nil {
+			continue
 		}
+		b := byBook[*item.BookID]
+		reason := *plan.ToRead
+		switch {
+		case reason != models.HistoryImportToReadAdd && reason != models.HistoryImportToReadQueued:
+			continue
+		case b.underway:
+			reason = models.HistoryImportToReadUnderway
+		case reason == models.HistoryImportToReadQueued:
+			continue
+		case b.any:
+			reason = models.HistoryImportToReadRead
+		case firstPlace[*item.BookID] < item.ToReadPlace:
+			reason = models.HistoryImportToReadQueued
+		default:
+			continue
+		}
+		plan.ToRead = &reason
+		plan.StatusAfter = plan.statusUnqueued
 	}
 }
 

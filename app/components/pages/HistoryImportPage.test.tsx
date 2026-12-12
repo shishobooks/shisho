@@ -1122,14 +1122,30 @@ describe("HistoryImportPage", () => {
 
   it("says which Lists a matched book goes on, by its ticked shelves", async () => {
     const row = importRow(1, "Glass Orchard");
+    // The server cuts a shelf's name to the longest List name, so this one
+    // is the shelf "aaa…a".
+    const long = "a".repeat(199) + " b";
     renderPage({
       draft: {
         ...draftOf([
-          { ...row, data: { ...row.data, shelves: ["Favorites", "owned"] } },
+          {
+            ...row,
+            data: {
+              ...row.data,
+              shelves: ["Favorites", "FAVORITES", "owned", long],
+            },
+          },
         ]),
         shelves: [
           { name: "favorites", included: true, rows: 1, books: 1, list: null },
           { name: "owned", included: false, rows: 1, books: 1, list: null },
+          {
+            name: "a".repeat(199),
+            included: true,
+            rows: 1,
+            books: 1,
+            list: null,
+          },
         ],
       },
     });
@@ -1138,7 +1154,7 @@ describe("HistoryImportPage", () => {
       within(rowOf("Glass Orchard"))
         .getAllByRole("listitem")
         .map((item) => item.textContent),
-    ).toContain("Goes on 1 List: Favorites");
+    ).toContain(`Goes on 2 Lists: Favorites, ${long}`);
   });
 
   it("calls StoryGraph's shelves tags", async () => {
