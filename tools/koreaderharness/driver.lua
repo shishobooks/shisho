@@ -1116,15 +1116,26 @@ commands["plugin-open"] = function()
 end
 
 -- wake wakes the device as KOReader's Resume event does, the device having
--- slept a while, so the last sync isn't recent, or with synced_ago, ended
--- that many seconds ago. With sleep_screen_for, the
--- sleep screen stays up that many seconds after. With koreader_restore,
--- KOReader's Restore Wi-Fi connection on resume is on and brings Wi-Fi back,
--- hearing of the wake after the plugin, the order that tests the plugin
--- waiting for it.
+-- slept a while, so the last sync and the last pull of the open book's place
+-- aren't recent, or with synced_ago and pulled_ago, ended that many seconds
+-- ago. With slept_first, the device then goes to sleep just before, as
+-- KOReader puts it to sleep, so the last sync is the sleep sync's. With
+-- sleep_screen_for, the sleep screen stays up that many seconds after. With
+-- koreader_restore, KOReader's Restore Wi-Fi connection on resume is on and
+-- brings Wi-Fi back, hearing of the wake after the plugin, the order that
+-- tests the plugin waiting for it.
 local function wake(plugin)
-    plugin.synced_at = args.synced_ago and os.time() - args.synced_ago or nil
     local Device = require("device")
+    if not args.slept_first or args.synced_ago or args.pulled_ago then
+        plugin.synced_at = args.synced_ago and os.time() - args.synced_ago or nil
+        plugin.place_checked_at = args.pulled_ago and os.time() - args.pulled_ago or nil
+    end
+    if args.slept_first then
+        require("ui/network/manager"):disableWifi()
+        Device.screen_saver_mode = true
+        plugin:onSuspend()
+        stepUI()
+    end
     Device.screen_saver_mode = false
     -- KOReader keeps the sleep screen up a while after the wake, as its
     -- Postpone screen update after wake-up does.
