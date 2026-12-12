@@ -18,7 +18,8 @@ const HoverTipBox = ({ rect, content }: HoverTipProps) => {
   const [below, setBelow] = useState(false);
 
   // Centre it on what it describes, kept inside the window, and above it
-  // unless that leaves no room for the whole tip.
+  // unless the whole tip fits only below, or neither side fits it and
+  // there's more room below.
   useLayoutEffect(() => {
     const width = ref.current?.offsetWidth ?? 0;
     const height = ref.current?.offsetHeight ?? 0;
@@ -29,7 +30,12 @@ const HoverTipBox = ({ rect, content }: HoverTipProps) => {
         window.innerWidth - width - EDGE,
       ),
     );
-    setBelow(rect.top - OFFSET - height < EDGE);
+    const fitsAbove = rect.top - OFFSET - height >= EDGE;
+    const fitsBelow =
+      rect.bottom + OFFSET + height <= window.innerHeight - EDGE;
+    setBelow(
+      !fitsAbove && (fitsBelow || window.innerHeight - rect.bottom > rect.top),
+    );
   }, [rect, content]);
 
   return createPortal(

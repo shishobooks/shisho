@@ -963,9 +963,12 @@ describe("ReadingStatsPage", () => {
         ),
       ).toBeInTheDocument();
 
-      // Pointing at a square says its time on the spot.
+      // Pointing at a square says its time on the spot, and how much was
+      // reading and listening.
       await user.hover(cell("2026-03-02")!);
-      expect(screen.getByRole("tooltip")).toHaveTextContent("1h 0m on Mar 2");
+      expect(screen.getByRole("tooltip")).toHaveTextContent(
+        /^1h 0m\s*Mar 2\s*Reading\s*1h 0m\s*Listening\s*0m$/,
+      );
       await user.hover(cell("2026-03-03")!);
       expect(screen.getByRole("tooltip")).toHaveTextContent(
         "No reading on Mar 3",

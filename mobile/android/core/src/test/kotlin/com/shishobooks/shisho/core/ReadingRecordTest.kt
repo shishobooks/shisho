@@ -711,6 +711,19 @@ class ReadingRecordTest {
         assertEquals(true, items.getValue(7).opens, "a comic opens in the page reader")
         assertEquals(false, items.getValue(7).listens)
         assertEquals(true, items.getValue(1).opens)
+
+        // Download Currently Reading leaves out a File the app can't open,
+        // even one with a place.
+        store.apply(
+            CatalogFixture.page(
+                listOf(
+                    """{"kind":"reading_position","id":40,"reading_position":{"file_id":40,"seconds":0,"percentage":0.1,
+                     "occurred_at":"2027-01-15T07:00:00Z","source":"web_reader"}}""",
+                ),
+                cursor = 4,
+            ),
+        )
+        assertEquals(setOf(10L, 51L, 61L, 70L), store.read(::currentlyReadingFiles).toSet())
     }
 
     // Reading Stats

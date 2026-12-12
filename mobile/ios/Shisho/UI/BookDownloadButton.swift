@@ -179,7 +179,7 @@ private struct BookMenu: ViewModifier {
         content
             .contextMenu {
                 BookListsMenu(book: book) {
-                    if let addToList { addToList(book) } else { addingToList = true }
+                    if let addToList { addToList.open(book) } else { addingToList = true }
                 }
                 Divider()
                 BookDownloadMenu(book: book, downloads: downloads)
@@ -192,25 +192,39 @@ private struct BookMenu: ViewModifier {
 
 extension EnvironmentValues {
     /// Opens the Add to List sheet of the view around a grid's covers.
-    @Entry var addToList: ((BookSummary) -> Void)?
+    @Entry var addToList: AddToListOpener?
+}
+
+/// Opens the Add to List sheet of an `addToListHost()`.
+struct AddToListOpener: Equatable {
+    let open: (BookSummary) -> Void
+
+    /// The host's, for as long as it shows: it sets the host's state.
+    static func == (lhs: AddToListOpener, rhs: AddToListOpener) -> Bool { true }
 }
 
 extension View {
     /// Holds the Add to List sheet its covers' menus open, so the sheet
     /// stays when its Book leaves them, as it does on a List's page when
-    /// the user takes it off that List.
+    /// the user takes it off that List. A host further out holds it
+    /// instead, for a page whose grid goes away with its last Book.
     func addToListHost() -> some View {
         modifier(AddToListHost())
     }
 }
 
 private struct AddToListHost: ViewModifier {
+    @Environment(\.addToList) private var outer
     @State private var book: BookSummary?
 
     func body(content: Content) -> some View {
-        content
-            .environment(\.addToList) { book = $0 }
-            .sheet(item: $book) { AddToListSheet(bookID: $0.id, title: $0.title) }
+        if outer != nil {
+            content
+        } else {
+            content
+                .environment(\.addToList, AddToListOpener { book = $0 })
+                .sheet(item: $book) { AddToListSheet(bookID: $0.id, title: $0.title) }
+        }
     }
 }
 

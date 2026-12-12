@@ -212,6 +212,8 @@ struct ListDetailView: View {
             }
             .miniPlayerClearance()
         }
+        // Here rather than in the grid, which goes when its last Book leaves.
+        .addToListHost()
         .background(Theme.background)
         .refreshable { await model.refresh() }
         .navigationTitle((list ?? nil)?.name ?? initialName)
