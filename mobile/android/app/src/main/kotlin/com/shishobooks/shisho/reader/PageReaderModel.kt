@@ -283,7 +283,8 @@ class PageReaderModel(
         }
         // A CBZ whose list of pages hasn't come yet, rather than one the
         // server found no pages in, opens once the connection that fetches it is back.
-        if (file.fileType == "cbz" && file.pages.isEmpty() && shared.connection() != Connection.Online && session.pageLists.needs(fileId)) {
+        // The connection is asked after the list, so it can't come back unseen while the list is looked up.
+        if (file.fileType == "cbz" && file.pages.isEmpty() && session.pageLists.needs(fileId) && shared.connection() != Connection.Online) {
             waitForConnection(listingPages = true)
             return
         }

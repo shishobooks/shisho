@@ -2156,6 +2156,9 @@
     "The app couldn't save your sign-in on this device. Try again." : {
 
     },
+    "The app couldn't tell whether every change made on this device reached the server. Any that didn't will be lost." : {
+
+    },
     "The first Books on To Read download by themselves, with all their Files, so what's next is ready offline." : {
 
     },

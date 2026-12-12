@@ -456,24 +456,25 @@ private struct ResumeDownloadMenu: View {
     var body: some View {
         let manager = model.session?.downloads
         // A Book's rules give one File's answer when it's the only one there.
-        let canDownload = downloads.map { !$0.missing.isEmpty } ?? FileTypes.isKnown(fileType)
-        if downloads.map({ !$0.cancellable.isEmpty }) ?? false {
-            Button { manager?.remove([fileID]) } label: {
-                Label("Cancel Download", menuIcon: .x)
+        ForEach(BookDownloads.menu(downloads, canDownload: FileTypes.isKnown(fileType)), id: \.self) { item in
+            switch item {
+            case .cancel:
+                Button { manager?.remove([fileID]) } label: {
+                    Label("Cancel Download", menuIcon: .x)
+                }
+                .accessibilityIdentifier("file.menu.cancelDownload.\(fileID)")
+            case .download:
+                Button { manager?.download([fileID]) } label: {
+                    Label("Download", menuIcon: .download)
+                }
+                .disabled(model.connection != .online)
+                .accessibilityIdentifier("file.menu.download.\(fileID)")
+            case .remove:
+                Button(role: .destructive) { manager?.remove([fileID]) } label: {
+                    Label("Remove Download", menuIcon: .trash)
+                }
+                .accessibilityIdentifier("file.menu.removeDownload.\(fileID)")
             }
-            .accessibilityIdentifier("file.menu.cancelDownload.\(fileID)")
-        } else if canDownload {
-            Button { manager?.download([fileID]) } label: {
-                Label("Download", menuIcon: .download)
-            }
-            .disabled(model.connection != .online)
-            .accessibilityIdentifier("file.menu.download.\(fileID)")
-        }
-        if downloads?.hasDownloaded == true {
-            Button(role: .destructive) { manager?.remove([fileID]) } label: {
-                Label("Remove Download", menuIcon: .trash)
-            }
-            .accessibilityIdentifier("file.menu.removeDownload.\(fileID)")
         }
     }
 }

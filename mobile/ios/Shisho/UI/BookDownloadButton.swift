@@ -131,34 +131,29 @@ struct BookDownloadMenu: View {
     let book: BookSummary
     let downloads: BookDownloads?
 
-    /// A Book with no Downloads at all can download when it has a File of a
-    /// type this version knows.
-    private var canDownload: Bool {
-        guard let downloads else { return FileSupport.canDownloadBook(fileTypes: book.fileTypes) }
-        return !downloads.missing.isEmpty
-    }
-
     var body: some View {
-        // Not while only a replaced File's new copy is on its way, which
-        // Cancel would leave going.
-        let downloading = downloads.map { !$0.cancellable.isEmpty } ?? false
-        if downloading {
-            Button { model.session?.downloads.cancelBook(book.id) } label: {
-                Label("Cancel Download", menuIcon: .x)
+        // A Book with no Downloads at all can download when it has a File of
+        // a type this version knows.
+        let items = BookDownloads.menu(downloads, canDownload: FileSupport.canDownloadBook(fileTypes: book.fileTypes))
+        ForEach(items, id: \.self) { item in
+            switch item {
+            case .cancel:
+                Button { model.session?.downloads.cancelBook(book.id) } label: {
+                    Label("Cancel Download", menuIcon: .x)
+                }
+                .accessibilityIdentifier("book.menu.cancelDownload")
+            case .download:
+                Button { model.session?.downloads.downloadBook(book.id) } label: {
+                    Label("Download", menuIcon: .download)
+                }
+                .disabled(model.connection != .online)
+                .accessibilityIdentifier("book.menu.download")
+            case .remove:
+                Button(role: .destructive) { model.session?.downloads.removeBook(book.id) } label: {
+                    Label("Remove Download", menuIcon: .trash)
+                }
+                .accessibilityIdentifier("book.menu.removeDownload")
             }
-            .accessibilityIdentifier("book.menu.cancelDownload")
-        } else if canDownload {
-            Button { model.session?.downloads.downloadBook(book.id) } label: {
-                Label("Download", menuIcon: .download)
-            }
-            .disabled(model.connection != .online)
-            .accessibilityIdentifier("book.menu.download")
-        }
-        if downloads?.hasDownloaded == true {
-            Button(role: .destructive) { model.session?.downloads.removeBook(book.id) } label: {
-                Label("Remove Download", menuIcon: .trash)
-            }
-            .accessibilityIdentifier("book.menu.removeDownload")
         }
     }
 }

@@ -120,8 +120,21 @@ tags:
     env:
       TAP_ID: account.button
       UNTIL_ID: account.switch.${READER_USERNAME}
-- longPressOn:
-    id: account.switch.${READER_USERNAME}
+# A stall can drop the press, so it's pressed again while the menu hasn't
+# come, a few times at most.
+- repeat:
+    while:
+      notVisible:
+        text: Remove from This Device
+    times: 3
+    commands:
+      - longPressOn:
+          id: account.switch.${READER_USERNAME}
+      - extendedWaitUntil:
+          visible:
+            text: Remove from This Device
+          timeout: 30000
+          optional: true
 - runFlow:
     file: subflows/tap_until.yaml
     env:

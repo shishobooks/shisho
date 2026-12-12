@@ -41,14 +41,17 @@ struct SignInView: View {
                                 .foregroundStyle(Theme.mutedForeground)
                                 .multilineTextAlignment(.center)
                                 .padding(.top, 16)
-                        } else if let account = model.signedOutAccount, error == nil, model.serverReplacedAccountID == account.id {
+                        } else if let account = model.signedOutAccount, model.serverReplacedAccountID == account.id {
+                            // Kept with an error under the form, so the
+                            // account can still be removed when signing in
+                            // to it fails.
                             NoticeCard(
                                 text: String(localized: "The server at \(account.serverURL.host() ?? account.serverURL.absoluteString) was set up again since \(account.username) signed in, so it's a different server now. Sign in again to start fresh on it. Changes this device hadn't sent were for the earlier server, so none go to this one."),
                                 icon: .server,
                                 tint: Theme.primary
                             ) { removeLink(account) }
                             .accessibilityIdentifier("signin.serverReplaced")
-                        } else if let account = model.signedOutAccount, error == nil {
+                        } else if let account = model.signedOutAccount {
                             NoticeCard(
                                 text: String(localized: "This device was signed out of \(account.username) on \(account.serverURL.host() ?? account.serverURL.absoluteString). Sign in again to keep syncing. Everything on this device is still here."),
                                 icon: .userX,

@@ -49,6 +49,10 @@ private struct ConfirmAccountRemoval: ViewModifier {
             return deleted + " " + String(localized: "A change made on this device never reached the server and will be lost.")
         case let count? where count > 1:
             return deleted + " " + String(localized: "\(count) changes made on this device never reached the server and will be lost.")
+        // Changes that couldn't be counted might be there, so they're
+        // warned of too.
+        case nil:
+            return deleted + " " + String(localized: "The app couldn't tell whether every change made on this device reached the server. Any that didn't will be lost.")
         default:
             return deleted
         }

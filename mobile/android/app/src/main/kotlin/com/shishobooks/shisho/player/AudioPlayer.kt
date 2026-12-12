@@ -295,7 +295,7 @@ class AudioPlayer(
             val held = playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS
             if (held && interruption.began(isPlaying)) {
                 log("file ${file?.fileId ?: 0}: paused by a call or another app's sound")
-                pause()
+                halt()
             } else if (playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE && interruption.ended()) {
                 // Focus lost for good also ends the hold, but its change of
                 // playWhenReady comes first and forgets the interruption.
@@ -662,6 +662,14 @@ class AudioPlayer(
     }
 
     override fun pause() {
+        // Paused by the listener during an interruption, as from the
+        // notification or a car, its end doesn't play again.
+        interruption.forget()
+        halt()
+    }
+
+    /** Pauses, keeping an interruption underway, whose end plays again. */
+    private fun halt() {
         if (file == null) return
         if (owns) exo.pause()
         val wasPlaying = isPlaying

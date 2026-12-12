@@ -206,7 +206,12 @@ data class AccountRemoval(val account: Account, val unsentChanges: Int?)
 fun RemoveAccountDialog(removal: AccountRemoval, dismiss: () -> Unit) {
     val model = LocalModel.current
     val account = removal.account
-    val unsent = removal.unsentChanges?.takeIf { it > 0 }?.let { pluralStringResource(R.plurals.remove_account_unsent, it, it) }
+    // Changes that couldn't be counted might be there, so they're warned of too.
+    val unsent = when (val count = removal.unsentChanges) {
+        null -> text(R.string.remove_account_unsent_unknown)
+        0 -> null
+        else -> pluralStringResource(R.plurals.remove_account_unsent, count, count)
+    }
     ConfirmDialog(
         text(R.string.remove_account_title, account.username, account.host), text(R.string.remove_account), "account.remove.confirm", dismiss,
         message = listOfNotNull(text(R.string.remove_account_message), unsent).joinToString(" "),

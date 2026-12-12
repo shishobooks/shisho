@@ -7,6 +7,7 @@ import android.util.TypedValue
 import android.view.KeyEvent
 import android.view.View
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.autofill.AutofillManager
 import android.text.method.PasswordTransformationMethod
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
@@ -20,6 +21,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -61,6 +63,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
@@ -82,6 +85,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
@@ -131,13 +135,24 @@ fun SignInScreen(adding: Boolean = false) {
     // A focused EditText that leaves leaves the keyboard up, over the
     // screen that replaces this one once signed in.
     val host = LocalView.current
+    val submitted = remember { mutableStateOf(false) }
     DisposableEffect(host) {
-        onDispose { host.context.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(host.windowToken, 0) }
+        onDispose {
+            host.context.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(host.windowToken, 0)
+            // Signed in: autofill hears the form went in, so a password
+            // manager offers to save it, which it otherwise waits for the
+            // activity to finish to do.
+            if (submitted.value && !model.signingIn && model.signInProblem == null) {
+                host.context.getSystemService(AutofillManager::class.java)?.commit()
+            }
+        }
     }
     var removal by remember { mutableStateOf<AccountRemoval?>(null) }
 
     fun submit() {
-        if (canSubmit()) model.signIn(server, username, password)
+        if (!canSubmit()) return
+        submitted.value = true
+        model.signIn(server, username, password)
     }
 
     // Once for each, not again when the phone turns.
@@ -176,14 +191,12 @@ fun SignInScreen(adding: Boolean = false) {
                             Text(text(R.string.add_server_hint), color = Theme.mutedForeground, style = Type.subheadline, textAlign = TextAlign.Center)
                         } else {
                             Brand()
-                            if (signedOut != null && problem == null) {
+                            // Kept with an error under the form, so the account can still
+                            // be removed when signing in to it fails.
+                            if (signedOut != null) {
                                 // Or the account goes from this device, as from the Account sheet.
                                 val remove: @Composable () -> Unit = {
-                                    TextLink(
-                                        text(R.string.remove_account),
-                                        { if (!busy) scope.launch { removal = AccountRemoval(signedOut, model.unsentChanges(signedOut)) } },
-                                        Modifier.testTag("signin.remove"), color = Theme.destructive,
-                                    )
+                                    RemoveLink(enabled = !busy) { scope.launch { removal = AccountRemoval(signedOut, model.unsentChanges(signedOut)) } }
                                 }
                                 if (model.serverReplacedAccountId == signedOut.id) {
                                     NoticeCard(
@@ -264,6 +277,24 @@ fun SignInScreen(adding: Boolean = false) {
                 )
             }
         }
+    }
+}
+
+/** Removes the signed-out account from this device, dimmed while a sign-in is under way. */
+@Composable
+private fun RemoveLink(enabled: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .testTag("signin.remove")
+            .clip(Theme.shape)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .heightIn(min = 44.dp)
+            .padding(horizontal = 4.dp)
+            .alpha(if (enabled) 1f else 0.5f),
+        Arrangement.spacedBy(6.dp), Alignment.CenterVertically,
+    ) {
+        Icon(Lucide.Trash, 16.dp, tint = Theme.destructive)
+        Text(text(R.string.remove_account), color = Theme.destructive, style = Type.subheadline.semibold)
     }
 }
 

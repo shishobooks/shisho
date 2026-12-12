@@ -199,9 +199,10 @@ final class PageReaderModel: ImageSourceDelegate, Identifiable {
         }
         // A CBZ whose list of pages hasn't come yet, rather than one the
         // server found no pages in, opens once the connection that fetches
-        // it is back.
-        if file.fileType == "cbz", file.pages.isEmpty, !session.client.reachability.allowsRequests,
-           await session.pageLists.needs(fileID: file.fileID) {
+        // it is back. The connection is asked after the list, so it can't
+        // come back unseen while the list is looked up.
+        if file.fileType == "cbz", file.pages.isEmpty, await session.pageLists.needs(fileID: file.fileID),
+           !session.client.reachability.allowsRequests {
             guard !closed else { return }
             waitForConnection(listingPages: true)
             return

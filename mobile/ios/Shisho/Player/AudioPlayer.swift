@@ -382,6 +382,14 @@ final class AudioPlayer {
     }
 
     func pause() {
+        // Paused by the listener during an interruption, as from the lock
+        // screen or CarPlay, its end doesn't play again.
+        resumeAfterInterruption = false
+        halt()
+    }
+
+    /// Pauses, keeping an interruption underway, whose end plays again.
+    private func halt() {
         guard file != nil else { return }
         player?.pause()
         retriedAt = nil
@@ -1206,7 +1214,7 @@ final class AudioPlayer {
         switch type {
         case .began:
             resumeAfterInterruption = isPlaying
-            if isPlaying { pause() }
+            if isPlaying { halt() }
         case .ended:
             if resumeAfterInterruption, options?.contains(.shouldResume) == true { play() }
             resumeAfterInterruption = false

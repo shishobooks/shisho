@@ -424,6 +424,7 @@
         <item quantity="one">A change made on this device never reached the server and will be lost.</item>
         <item quantity="other">%d changes made on this device never reached the server and will be lost.</item>
     </plurals>
+    <string name="remove_account_unsent_unknown">The app couldn\'t tell whether every change made on this device reached the server. Any that didn\'t will be lost.</string>
     <string name="avatar">Avatar</string>
     <string name="avatar_color">Color</string>
     <string name="avatar_icon">Icon</string>
