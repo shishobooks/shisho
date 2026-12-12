@@ -1075,6 +1075,38 @@ describe("HistoryImportPage", () => {
     ]);
   });
 
+  it("summarizes long shelf lists and reveals every choice on demand", async () => {
+    const { user } = renderPage({
+      draft: {
+        ...draftOf([importRow(1, "Glass Orchard")]),
+        shelves: Array.from({ length: 12 }, (_, i) => ({
+          name: `Shelf ${i}`,
+          included: i < 9,
+          rows: 1,
+          books: 1,
+          list: null,
+        })),
+      },
+    });
+    const shelves = within(
+      await screen.findByRole("region", { name: "Shelves as Lists" }),
+    );
+    expect(shelves.getByText("9 of 12 selected")).toBeVisible();
+    const toggle = shelves.getByRole("button", {
+      name: "Show shelves",
+      expanded: false,
+    });
+    expect(shelves.queryByRole("group")).toBeNull();
+    await user.click(toggle);
+    const group = shelves.getByRole("group", { name: "Shelves as Lists" });
+    expect(toggle).toHaveAttribute("aria-controls", group.id);
+    expect(within(group).getAllByRole("checkbox")).toHaveLength(12);
+    await user.click(
+      shelves.getByRole("button", { name: "Hide shelves", expanded: true }),
+    );
+    expect(shelves.queryByRole("group")).toBeNull();
+  });
+
   it("ticks and unticks each shelf, saving each choice as it's made", async () => {
     const draft = {
       ...draftOf([importRow(1, "Glass Orchard")]),

@@ -914,6 +914,32 @@ const toReadOutcome = (row: HistoryImportRowResponse): string => {
   return "Choose a book first";
 };
 
+const ReviewToggle = ({
+  controls,
+  label,
+  open,
+  onToggle,
+}: {
+  controls: string;
+  label: string;
+  open: boolean;
+  onToggle: () => void;
+}) => (
+  <Button
+    aria-controls={controls}
+    aria-expanded={open}
+    onClick={onToggle}
+    size="sm"
+    variant="ghost"
+  >
+    {open ? "Hide" : "Show"} {label}
+    <ChevronDown
+      aria-hidden="true"
+      className={cn("size-4 transition-transform", open && "rotate-180")}
+    />
+  </Button>
+);
+
 // The rows on the export's To Read, in the order applying adds their
 // Books to the end of the user's To Read, with what each does.
 const ToReadSection = ({ draft }: { draft: HistoryImportResponse }) => {
@@ -930,61 +956,53 @@ const ToReadSection = ({ draft }: { draft: HistoryImportResponse }) => {
   const listId = "import-to-read-order";
 
   return (
-    <section
-      aria-labelledby="import-to-read"
-      className="rounded-md border bg-card p-4 text-sm"
-    >
-      <div className="flex items-start gap-2">
-        <ListTodo
-          aria-hidden="true"
-          className="mt-0.5 size-4 shrink-0 text-muted-foreground"
+    <section aria-labelledby="import-to-read" className="p-3 md:p-4">
+      <div className="flex flex-wrap items-center justify-between gap-x-2">
+        <h2
+          className="flex items-center gap-2 font-semibold"
+          id="import-to-read"
+        >
+          <ListTodo
+            aria-hidden="true"
+            className="size-4 text-muted-foreground"
+          />
+          To Read
+        </h2>
+        <ReviewToggle
+          controls={listId}
+          label="the order"
+          onToggle={() => setOpen(!open)}
+          open={open}
         />
-        <div className="min-w-0 grow">
-          <h2 className="font-semibold" id="import-to-read">
-            To Read
-          </h2>
-          <p className="text-muted-foreground">
-            {formatCount(queued.length, "book")} on your {service} To Read.{" "}
-            {joining === 0
-              ? "None join your To Read."
-              : `Applying adds ${formatCount(joining, "book")} to the end of your To Read, in ${possessive} order.`}
-          </p>
-          <Button
-            aria-controls={listId}
-            aria-expanded={open}
-            className="mt-1 -ml-2"
-            onClick={() => setOpen(!open)}
-            size="sm"
-            variant="ghost"
-          >
-            <ChevronDown
-              aria-hidden="true"
-              className={cn(
-                "h-4 w-4 transition-transform",
-                open && "rotate-180",
-              )}
-            />
-            {open ? "Hide the order" : "Show the order"}
-          </Button>
-          {open && (
-            <ol className="mt-2 space-y-1 wrap-anywhere" id={listId}>
-              {queued.map((row) => (
-                <li className="flex gap-2" key={row.id}>
-                  <span className="w-8 shrink-0 text-right text-muted-foreground tabular-nums">
-                    {row.to_read_place}.
-                  </span>
-                  <span className="min-w-0">
-                    <span className="font-medium">{row.data.title}</span>
-                    <span className="block text-muted-foreground">
-                      {toReadOutcome(row)}
-                    </span>
-                  </span>
-                </li>
-              ))}
-            </ol>
-          )}
-        </div>
       </div>
+      <p className="text-muted-foreground">
+        {formatCount(queued.length, "book")} on your {service} To Read.{" "}
+        {joining === 0
+          ? "None join your To Read."
+          : `Applying adds ${formatCount(joining, "book")} to the end of your To Read, in ${possessive} order.`}
+      </p>
+      <ol
+        aria-labelledby="import-to-read"
+        className="mt-3 max-h-64 divide-y overflow-y-auto rounded-md border wrap-anywhere focus-visible:ring-1 focus-visible:ring-ring"
+        hidden={!open}
+        id={listId}
+        tabIndex={0}
+      >
+        {open &&
+          queued.map((row) => (
+            <li className="flex gap-2 py-2 pr-3" key={row.id}>
+              <span className="w-8 shrink-0 text-right text-muted-foreground tabular-nums">
+                {row.to_read_place}.
+              </span>
+              <span className="min-w-0 grow md:grid md:grid-cols-2 md:gap-4">
+                <span className="font-medium">{row.data.title}</span>
+                <span className="block text-muted-foreground">
+                  {toReadOutcome(row)}
+                </span>
+              </span>
+            </li>
+          ))}
+      </ol>
     </section>
   );
 };
@@ -1006,9 +1024,15 @@ const shelfOutcome = (shelf: HistoryImportShelf): string => {
 // The export's shelves or tags, each a checkbox for whether applying
 // brings it in as a List. Each choice is saved as it's made.
 const ShelvesSection = ({ draft }: { draft: HistoryImportResponse }) => {
+  const [open, setOpen] = useState(false);
   const shelfMutation = useUpdateHistoryImportShelf();
   const noun = SHELF_NOUNS[draft.service];
   if (draft.shelves.length === 0) return null;
+
+  // Keep up to two desktop rows of choices visible without an extra click.
+  const collapsible = draft.shelves.length > 4;
+  const showChoices = !collapsible || open;
+  const selected = draft.shelves.filter((shelf) => shelf.included).length;
 
   const toggle = async (shelf: HistoryImportShelf, included: boolean) => {
     try {
@@ -1023,64 +1047,75 @@ const ShelvesSection = ({ draft }: { draft: HistoryImportResponse }) => {
   };
 
   return (
-    <section
-      aria-labelledby="import-shelves"
-      className="rounded-md border bg-card p-4 text-sm"
-    >
-      <div className="flex items-start gap-2">
-        <ListPlus
-          aria-hidden="true"
-          className="mt-0.5 size-4 shrink-0 text-muted-foreground"
-        />
-        <div className="min-w-0 grow">
-          <h2 className="font-semibold" id="import-shelves">
-            {noun.titlePlural} as Lists
-          </h2>
-          <p className="text-muted-foreground">
-            Each ticked {noun.singular} becomes a List of its matched books, or
-            adds them to your List of the same name.
-          </p>
-          <ul
-            aria-labelledby="import-shelves"
-            className="mt-3 space-y-2 wrap-anywhere"
-            role="group"
-          >
-            {draft.shelves.map((shelf, i) => {
-              const id = `import-shelf-${i}`;
-              return (
-                <li className="flex items-start gap-2" key={shelf.name}>
-                  <Checkbox
-                    checked={shelf.included}
-                    className="mt-0.5"
-                    disabled={shelfMutation.isPending}
-                    id={id}
-                    onCheckedChange={(checked) =>
-                      toggle(shelf, checked === true)
-                    }
-                  />
-                  <Label
-                    className="min-w-0 flex-1 cursor-pointer"
-                    htmlFor={id}
-                    title={shelf.name}
-                    variant="unstyled"
-                  >
-                    <span className="block truncate font-medium">
-                      {shelf.name}
-                    </span>
-                    <span
-                      className="block text-muted-foreground"
-                      title={shelf.list ? shelf.list.name : undefined}
-                    >
-                      {shelfOutcome(shelf)} · {formatCount(shelf.rows, "book")}{" "}
-                      in {SERVICE_NAMES[draft.service]}
-                    </span>
-                  </Label>
-                </li>
-              );
-            })}
-          </ul>
-        </div>
+    <section aria-labelledby="import-shelves" className="p-3 md:p-4">
+      <div className="flex flex-wrap items-center justify-between gap-x-2">
+        <h2
+          className="flex items-center gap-2 font-semibold"
+          id="import-shelves"
+        >
+          <ListPlus
+            aria-hidden="true"
+            className="size-4 text-muted-foreground"
+          />
+          {noun.titlePlural} as Lists
+        </h2>
+        {collapsible && (
+          <ReviewToggle
+            controls="import-shelf-choices"
+            label={noun.plural}
+            onToggle={() => setOpen(!open)}
+            open={open}
+          />
+        )}
       </div>
+      <p className="text-muted-foreground">
+        <span className="font-medium text-foreground">
+          {selected.toLocaleString()} of {draft.shelves.length.toLocaleString()}{" "}
+          selected
+        </span>
+        . Each ticked {noun.singular} becomes a List of its matched books, or
+        adds them to your List of the same name.
+      </p>
+      <ul
+        aria-labelledby="import-shelves"
+        className="mt-3 grid grid-cols-1 gap-x-6 gap-y-3 wrap-anywhere md:grid-cols-2"
+        hidden={!showChoices}
+        id="import-shelf-choices"
+        role="group"
+      >
+        {showChoices &&
+          draft.shelves.map((shelf, i) => {
+            const id = `import-shelf-${i}`;
+            return (
+              <li className="flex items-start gap-2" key={shelf.name}>
+                <Checkbox
+                  checked={shelf.included}
+                  className="mt-0.5"
+                  disabled={shelfMutation.isPending}
+                  id={id}
+                  onCheckedChange={(checked) => toggle(shelf, checked === true)}
+                />
+                <Label
+                  className="min-w-0 flex-1 cursor-pointer"
+                  htmlFor={id}
+                  title={shelf.name}
+                  variant="unstyled"
+                >
+                  <span className="block truncate font-medium">
+                    {shelf.name}
+                  </span>
+                  <span
+                    className="block text-muted-foreground"
+                    title={shelf.list ? shelf.list.name : undefined}
+                  >
+                    {shelfOutcome(shelf)} · {formatCount(shelf.rows, "book")} in{" "}
+                    {SERVICE_NAMES[draft.service]}
+                  </span>
+                </Label>
+              </li>
+            );
+          })}
+      </ul>
     </section>
   );
 };
@@ -1183,7 +1218,7 @@ const Review = ({ draft }: { draft: HistoryImportResponse }) => {
         </div>
       </div>
       <DayConflicts draft={draft} />
-      <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-2">
+      <div className="divide-y rounded-md border bg-card text-sm empty:hidden">
         <ToReadSection draft={draft} />
         <ShelvesSection draft={draft} />
       </div>
