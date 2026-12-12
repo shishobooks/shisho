@@ -322,7 +322,8 @@ private fun HeatmapTooltip(day: String, future: Boolean, time: CalendarRules.Day
         return
     }
     val heading = if (time.total > 0) Format.duration(time.total.toDouble()) else text(R.string.calendar_no_reading)
-    if (time.reading == 0L || time.listening == 0L) {
+    // Both kinds whenever there's any time, so a day of one says which.
+    if (time.total == 0L) {
         ChartTooltip(heading, words.longDay(day))
         return
     }

@@ -451,7 +451,7 @@ private fun StepCircle(icon: Lucide, label: String, tag: String, enabled: Boolea
 
 /** The Lists a Book can go in, each with a check when it's there, and a new List made right here. */
 @Composable
-private fun AddToListSheet(bookId: Long, close: () -> Unit) {
+fun AddToListSheet(bookId: Long, close: () -> Unit) {
     val model = LocalModel.current
     val scope = rememberCoroutineScope()
     val choices by observed("listChoices", bookId) { listChoices(it, bookId) }

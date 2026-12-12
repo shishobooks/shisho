@@ -60,8 +60,8 @@ You manage your reading from the phone the way you do on the web, with or withou
 
 - **Reading status**: the status button on a book's page has the web's [status menu](./reading-tracking.md#changing-the-status).
 - **Rating**: tap the stars beside the status to rate, in quarter stars, as on the web.
-- **To Read**: **Add to To Read** in the status menu queues a book.
-- **Lists**: **Add to List** on a book's page adds it to lists or makes a new one. **+** on the **Lists** tab makes a list, and a list's **…** menu manages it. What you can do follows your [permission](./lists.md) on the list.
+- **To Read**: **Add to To Read** in the status menu, or in the menu you get by pressing and holding a book's cover, queues a book.
+- **Lists**: **Add to List** on a book's page, or in its cover's press-and-hold menu, adds it to lists or makes a new one. **+** on the **Lists** tab makes a list, and a list's **…** menu manages it. What you can do follows your [permission](./lists.md) on the list.
 - **Clear saved position**: press and hold a file in a book's list of files, or use the **…** menu on the file's page, to clear your place in it, as on the web. The reader or player then opens at the start.
 
 The **Home** tab, where the app opens, has a row for each of these, which you swipe through. Tap a row's heading to see all of it on its own page:
@@ -162,6 +162,7 @@ These settings in **Download Settings**, the gear at the top of the **Downloads*
 
 - **Download on Wi-Fi only**: downloads wait while the phone is on cellular or a network the phone treats as limited or metered, such as a personal hotspot, and carry on once it's on Wi-Fi. A book you open in the reader still downloads on any network, since the reader needs the whole book to show a page, just as an audiobook streams on any network.
 - **Remove when finished**: a download is removed once you listen to or read it to the end. A book in the reader is removed when you close it, unless you went back from the end. Supplements are never removed this way.
+- **Download Currently Reading**: the file you're reading or listening to in each [Currently Reading](#your-reading-record) book downloads by itself, if it isn't on the phone already, so you can keep going offline. Only that file downloads, not the book's others. A file whose download you removed isn't downloaded again while you're still reading it.
 - **Download the top of To Read**: the first books on your [To Read](#your-reading-record) list, from 1 to 20, download by themselves with all of their files, so the next ones are ready offline. **Download on Wi-Fi only** still applies. Nothing is removed when a book moves down the list, and a book whose download you removed isn't downloaded again while it stays near the top.
 
 A downloaded file that's deleted from your library, or is in a library you lose access to, is removed from the phone at the next sync. One whose file in your library is replaced by a copy of a different size downloads again at the next sync, and the copy already on the phone plays or opens until the new one arrives.

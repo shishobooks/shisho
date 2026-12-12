@@ -734,7 +734,9 @@ private struct HeatmapTooltip: View {
                 Text(CalendarText.longDay(day))
                     .font(.geist(.caption))
                     .foregroundStyle(Theme.mutedForeground)
-                if reading > 0, listening > 0 {
+                // Both kinds whenever there's any time, so a day of one
+                // says which.
+                if reading + listening > 0 {
                     VStack(alignment: .leading, spacing: 2) {
                         series(StatsColors.reading, String(localized: "Reading"), reading)
                         series(StatsColors.listening, String(localized: "Listening"), listening)

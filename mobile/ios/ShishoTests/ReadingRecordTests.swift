@@ -94,6 +94,15 @@ final class ReadingRecordTests: XCTestCase {
         XCTAssertEqual(entries.map(\.files), [1, 1], "each Book's audiobook can be downloaded")
     }
 
+    func testCurrentlyReadingDownloadsTheFileEachBookIsReadIn() throws {
+        try store.record(.start(book: 1), at: now)
+        try store.record(.start(book: 3), at: now)
+        try store.record(.pause(book: 3), at: now)
+        try store.record(.addToRead(book: 2), at: now)
+        XCTAssertEqual(try store.pool.read { try CatalogStore.currentlyReadingFiles($0) }, [10],
+                       "a paused Book and one on To Read wait")
+    }
+
     func testToReadOrderFollowsMovesMadeOffline() throws {
         for id in [1, 2, 3] { try store.record(.addToRead(book: id), at: now) }
         try store.record(.moveToRead(book: 3, after: nil), at: now)

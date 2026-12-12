@@ -440,7 +440,7 @@ struct BookGrid: View {
                         .opacity(onDevice ? 1 : 0.5)
                 }
                 .buttonStyle(PressableStyle())
-                .bookDownloadMenu(book: book, downloads: downloads?[book.id])
+                .bookMenu(book: book, downloads: downloads?[book.id])
                 .accessibilityHint(onDevice ? "" : String(localized: "Not downloaded"))
             }
         }

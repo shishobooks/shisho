@@ -143,6 +143,12 @@ extension CatalogStore {
         }
     }
 
+    /// The File each Book on Currently Reading goes on in, as Home's cards
+    /// open them (`CurrentlyReadingDownloads`).
+    static func currentlyReadingFiles(_ db: Database) throws -> [Int] {
+        try continueItems(db).map(\.fileID)
+    }
+
     /// Notes that a File's Book was opened now, for Recent Reference.
     func noteOpened(fileID: Int, at date: Date = Date()) throws {
         try pool.write { db in

@@ -357,6 +357,23 @@ object ToReadDownloads {
 }
 
 /**
+ * Downloading what's being read: the File each Book on Currently Reading
+ * goes on in, the one Home's card opens, downloads unless it's on the
+ * device already. Only that File, since it's the one being read, where To
+ * Read downloads every File of a Book. A File downloads each time it becomes
+ * the one its Book is read in: one whose Download the user removed isn't
+ * downloaded again while it stays that. As iOS's `CurrentlyReadingDownloads`.
+ */
+object CurrentlyReadingDownloads {
+    /**
+     * What to download for the Files being read, given the Files handled
+     * before. One no longer being read, as when its Book is finished or read
+     * in another File, is forgotten, so it downloads again if it's read again.
+     */
+    fun plan(files: List<Long>, handled: Set<Long>): ToReadDownloads.Plan = ToReadDownloads.plan(files, files.size, handled)
+}
+
+/**
  * Every File of a Series' Books, or a List's, that a Download can be made
  * of, for downloading them all at once: supplements too, each Book's main
  * Files first.

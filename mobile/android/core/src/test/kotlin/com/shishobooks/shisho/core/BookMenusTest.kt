@@ -9,6 +9,17 @@ import kotlin.test.assertTrue
 
 /** The Book page's menus, the Rating sheet, and the List form follow the iOS app's rules. */
 class BookMenusTest {
+    /** A cover's press-and-hold menu puts a Book on To Read or takes it off, as its page does, and opens Add to List. */
+    @Test
+    fun aCoversMenuOffersToReadAndLists() {
+        assertEquals(listOf(BookListsMenuItem.AddToRead, BookListsMenuItem.AddToList), BookListsMenu.items(null))
+        assertEquals(listOf(BookListsMenuItem.AddToRead, BookListsMenuItem.AddToList), BookListsMenu.items("read"))
+        assertEquals(listOf(BookListsMenuItem.RemoveFromToRead, BookListsMenuItem.AddToList), BookListsMenu.items("to_read"))
+        // A Book being read can't go on To Read.
+        assertEquals(listOf(BookListsMenuItem.AddToList), BookListsMenu.items("currently_reading"))
+        assertEquals(listOf(BookListsMenuItem.AddToList), BookListsMenu.items("paused"))
+    }
+
     @Test
     fun theStatusMenuQueuesTransitionsAndMarksReference() {
         assertEquals(

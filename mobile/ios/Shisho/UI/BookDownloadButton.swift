@@ -125,7 +125,7 @@ struct BookDownloadButton: View {
 /// shelf: Download its Files, Cancel Download while they're on their
 /// way, and Remove Download once something is here. downloads is the Book's
 /// entry from `CatalogStore.booksDownloads`, nil when it has none. Put it
-/// inside a `.contextMenu`, or use `.bookDownloadMenu(book:downloads:)`.
+/// inside a `.contextMenu`, or use `.bookMenu(book:downloads:)`.
 struct BookDownloadMenu: View {
     @Environment(AppModel.self) private var model
     let book: BookSummary
@@ -159,10 +159,31 @@ struct BookDownloadMenu: View {
 }
 
 extension View {
-    /// Adds a Book's Download items as this view's press-and-hold menu. A
-    /// view that has a menu already puts `BookDownloadMenu` in it instead.
-    func bookDownloadMenu(book: BookSummary, downloads: BookDownloads?) -> some View {
-        contextMenu { BookDownloadMenu(book: book, downloads: downloads) }
+    /// Adds a Book cover's press-and-hold menu: its To Read and Lists items,
+    /// then its Download items. A view that has a menu already puts
+    /// `BookDownloadMenu` in it instead.
+    func bookMenu(book: BookSummary, downloads: BookDownloads?) -> some View {
+        modifier(BookMenu(book: book, downloads: downloads))
+    }
+}
+
+/// A Book cover's press-and-hold menu, with the Add to List sheet its item
+/// opens.
+private struct BookMenu: ViewModifier {
+    let book: BookSummary
+    let downloads: BookDownloads?
+    @State private var addingToList = false
+
+    func body(content: Content) -> some View {
+        content
+            .contextMenu {
+                BookListsMenu(book: book) { addingToList = true }
+                Divider()
+                BookDownloadMenu(book: book, downloads: downloads)
+            }
+            .sheet(isPresented: $addingToList) {
+                AddToListSheet(bookID: book.id, title: book.title)
+            }
     }
 }
 

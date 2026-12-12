@@ -76,6 +76,11 @@ struct AccountData {
     var toReadDownloadsKey: String { Self.toReadDownloadsPrefix + accountID }
     /// What each account's `toReadDownloadsKey` starts with.
     static let toReadDownloadsPrefix = "downloads.toRead."
+    /// The Files downloaded since they became the ones Currently Reading's
+    /// Books are read in (`CurrentlyReadingDownloads`).
+    var currentlyReadingDownloadsKey: String { Self.currentlyReadingDownloadsPrefix + accountID }
+    /// What each account's `currentlyReadingDownloadsKey` starts with.
+    static let currentlyReadingDownloadsPrefix = "downloads.currentlyReading."
     /// The account's color and icon (`AccountLook`).
     var lookKey: String { "accountLook.\(accountID)" }
     /// The speed picked for an audiobook File.
@@ -98,7 +103,7 @@ struct AccountData {
 
     func removeCredentialAndSettings(defaults: UserDefaults = .standard) {
         Keychain.removeCredential(for: accountID)
-        let exact: Set = [libraryIDKey, lastFileKey, toReadDownloadsKey, lookKey]
+        let exact: Set = [libraryIDKey, lastFileKey, toReadDownloadsKey, currentlyReadingDownloadsKey, lookKey]
         let prefixes = [sortKeyPrefix, speedKeyPrefix]
         for key in defaults.dictionaryRepresentation().keys
         where exact.contains(key) || prefixes.contains(where: { key.hasPrefix($0) }) {

@@ -40,6 +40,18 @@ class ShelfLayoutTest {
         assertTrue(narrow + GridLayout.MARGIN + GridLayout.SPACING + ShelfLayout.PEEK <= 320f, "one, and the next peeking")
     }
 
+    /** A card is never narrower than its Download line needs beside an audiobook's cover. */
+    @Test
+    fun aCardIsWideEnoughForItsDownloadLine() {
+        assertEquals(172f, ShelfLayout.cardWidth(412f, textScale = 1f, minimum = 172f))
+        // Wider than two with a third peeking, on a narrow phone.
+        assertEquals(158f, ShelfLayout.cardWidth(360f, textScale = 1f, minimum = 158f))
+        assertEquals(ShelfLayout.CARD_WIDTH, ShelfLayout.cardWidth(412f, textScale = 1f, minimum = 100f))
+        // Never so wide the next card can't peek.
+        val narrow = ShelfLayout.cardWidth(320f, textScale = 1f, minimum = 400f)
+        assertTrue(narrow + GridLayout.MARGIN + GridLayout.SPACING + ShelfLayout.PEEK <= 320f)
+    }
+
     @Test
     fun aPageOfCardsHasTwoColumnsOnAPhoneAndMoreOnATablet() {
         assertEquals(2, ShelfLayout.gridColumns(412f, tablet = false, largeText = false))

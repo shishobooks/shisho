@@ -138,6 +138,9 @@ fun toReadPlace(db: Db, bookId: Long): Int? {
  */
 fun continueItems(db: Db): List<ContinueItem> = resumeItems(db, currentlyReading(db))
 
+/** The File each Book on Currently Reading goes on in, as Home's cards open them ([CurrentlyReadingDownloads]). */
+fun currentlyReadingFiles(db: Db): List<Long> = continueItems(db).map { it.fileId }
+
 /** The Recent Reference Books, each with the File it opens in. */
 fun recentReferenceItems(db: Db, limit: Int? = null): List<ContinueItem> = resumeItems(db, recentReference(db, limit))
 

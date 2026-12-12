@@ -118,6 +118,9 @@ class AccountData(private val root: File, val accountId: String) {
     /** The Books from the top of To Read downloaded since they came into it (`ToReadDownloads`). */
     val toReadDownloadsKey: String get() = "$TO_READ_DOWNLOADS_PREFIX$accountId"
 
+    /** The Files downloaded since they became the ones Currently Reading's Books are read in (`CurrentlyReadingDownloads`). */
+    val currentlyReadingDownloadsKey: String get() = "$CURRENTLY_READING_DOWNLOADS_PREFIX$accountId"
+
     /** Deletes the account's folder, its credential, and its settings. */
     fun remove(credentials: Credentials, settings: Settings) {
         removeFolder()
@@ -131,7 +134,7 @@ class AccountData(private val root: File, val accountId: String) {
 
     fun removeCredentialAndSettings(credentials: Credentials, settings: Settings) {
         credentials.remove(accountId)
-        val exact = setOf(libraryKey, lookKey, lastFileKey, toReadDownloadsKey)
+        val exact = setOf(libraryKey, lookKey, lastFileKey, toReadDownloadsKey, currentlyReadingDownloadsKey)
         for (key in settings.keys) {
             if (key in exact || key.startsWith(sortKeyPrefix) || key.startsWith(speedKeyPrefix)) settings.remove(key)
         }
@@ -140,6 +143,9 @@ class AccountData(private val root: File, val accountId: String) {
     companion object {
         /** What each account's [toReadDownloadsKey] starts with. */
         const val TO_READ_DOWNLOADS_PREFIX = "downloads.toRead."
+
+        /** What each account's [currentlyReadingDownloadsKey] starts with. */
+        const val CURRENTLY_READING_DOWNLOADS_PREFIX = "downloads.currentlyReading."
     }
 }
 

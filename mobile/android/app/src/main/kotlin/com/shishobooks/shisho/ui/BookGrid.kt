@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
@@ -52,11 +53,14 @@ import androidx.compose.ui.unit.dp
 import com.shishobooks.shisho.R
 import com.shishobooks.shisho.core.AppTab
 import com.shishobooks.shisho.core.BookDownloads
+import com.shishobooks.shisho.core.BookListsMenu
+import com.shishobooks.shisho.core.BookListsMenuItem
 import com.shishobooks.shisho.core.BookSummary
 import com.shishobooks.shisho.core.ConnectionRules
 import com.shishobooks.shisho.core.DownloadMenu
 import com.shishobooks.shisho.core.Format
 import com.shishobooks.shisho.core.GridLayout
+import com.shishobooks.shisho.core.ReadingChange
 import com.shishobooks.shisho.core.Route
 import com.shishobooks.shisho.core.booksDownloads
 import kotlinx.coroutines.launch
@@ -160,14 +164,13 @@ fun BookCell(
     // Where its Downloads stand after the rest: "Downloading, 40%", or "Downloaded".
     val spoken = listOfNotNull(spokenBook(book, seriesNumber), bookDownloadWords(downloads)).joinToString(", ")
     var menu by remember { mutableStateOf(false) }
-    // Pressed and held, it offers what the Book page's Download button does.
-    val hasMenu = DownloadMenu.book(downloads, book.fileTypes).isNotEmpty()
+    var addingToList by remember { mutableStateOf(false) }
     val notDownloaded = text(R.string.not_downloaded)
     Box {
         Column(
             Modifier
                 .testTag("book.cell")
-                .pressable(scale = 0.96f, onLongClick = if (hasMenu) ({ menu = true }) else null, longClickLabel = text(R.string.show_download_options), onClick = open)
+                .pressable(scale = 0.96f, onLongClick = { menu = true }, longClickLabel = text(R.string.show_book_options), onClick = open)
                 .semantics {
                     contentDescription = spoken
                     if (dimmed) stateDescription = notDownloaded
@@ -191,7 +194,52 @@ fun BookCell(
                 }
             }
         }
-        ChoiceMenu(menu, { menu = false }) { BookDownloadMenuItems(book, downloads) { menu = false } }
+        // Pressed and held, it offers what the Book page's status menu and
+        // Add to List do for To Read and Lists, and what its Download
+        // button does.
+        ChoiceMenu(menu, { menu = false }) {
+            BookListsMenuItems(book, { menu = false }) { addingToList = true }
+            if (DownloadMenu.book(downloads, book.fileTypes).isNotEmpty()) {
+                HorizontalDivider(Modifier.padding(vertical = 4.dp), 1.dp, Theme.border)
+                BookDownloadMenuItems(book, downloads) { menu = false }
+            }
+        }
+        if (addingToList) AddToListSheet(book.id) { addingToList = false }
+    }
+}
+
+/** A Book's To Read and Lists items for its press-and-hold menu ([BookListsMenu]). */
+@Composable
+private fun BookListsMenuItems(book: BookSummary, close: () -> Unit, addToList: () -> Unit) {
+    val model = LocalModel.current
+    val scope = rememberCoroutineScope()
+    BookListsMenu.items(book.status).forEach { item ->
+        when (item) {
+            BookListsMenuItem.AddToRead -> MenuItem(
+                text(R.string.add_to_to_read), "book.menu.addToRead",
+                {
+                    close()
+                    scope.record(model, ReadingChange.AddToRead(book.id))
+                },
+                Lucide.BookmarkPlus,
+            )
+            BookListsMenuItem.RemoveFromToRead -> MenuItem(
+                text(R.string.remove_from_to_read), "book.menu.removeFromToRead",
+                {
+                    close()
+                    scope.record(model, ReadingChange.RemoveFromToRead(book.id))
+                },
+                Lucide.X,
+            )
+            BookListsMenuItem.AddToList -> MenuItem(
+                text(R.string.add_to_list), "book.menu.addToList",
+                {
+                    close()
+                    addToList()
+                },
+                Lucide.ListPlus,
+            )
+        }
     }
 }
 

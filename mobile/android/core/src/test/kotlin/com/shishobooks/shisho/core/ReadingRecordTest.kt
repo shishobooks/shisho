@@ -110,6 +110,16 @@ class ReadingRecordTest {
     }
 
     @Test
+    fun currentlyReadingDownloadsTheFileEachBookIsReadIn() = runTest {
+        val store = store()
+        store.record(ReadingChange.Start(1), now)
+        store.record(ReadingChange.Start(3), now)
+        store.record(ReadingChange.Pause(3), now)
+        store.record(ReadingChange.AddToRead(2), now)
+        assertEquals(listOf(10L), store.read(::currentlyReadingFiles), "a paused Book and one on To Read wait")
+    }
+
+    @Test
     fun toReadOrderFollowsMovesMadeOffline() = runTest {
         val store = store()
         for (id in listOf(1L, 2L, 3L)) store.record(ReadingChange.AddToRead(id), now)

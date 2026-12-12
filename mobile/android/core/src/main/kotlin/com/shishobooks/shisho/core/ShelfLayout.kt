@@ -15,15 +15,17 @@ object ShelfLayout {
      * A card's width on a shelf width wide, at the user's text size
      * (textScale): its own width, growing with the text, where two fit with a
      * third peeking; a little narrower so they do; and with much larger text,
-     * one with the next peeking.
+     * one with the next peeking. It's never narrower than minimum, what the
+     * card's Download line needs beside an audiobook's cover, unless that
+     * leaves no room for the next card to peek.
      */
-    fun cardWidth(width: Float, textScale: Float): Float {
-        val own = CARD_WIDTH * textScale
+    fun cardWidth(width: Float, textScale: Float, minimum: Float = 0f): Float {
+        val own = maxOf(CARD_WIDTH * textScale, minimum)
         val two = (width - GridLayout.MARGIN - 2 * GridLayout.SPACING - PEEK) / 2
         val one = width - GridLayout.MARGIN - GridLayout.SPACING - PEEK
         return when {
             own <= two -> own
-            own <= two * 1.3f -> two
+            own <= two * 1.3f -> minOf(maxOf(two, minimum), one)
             else -> minOf(own, one)
         }
     }

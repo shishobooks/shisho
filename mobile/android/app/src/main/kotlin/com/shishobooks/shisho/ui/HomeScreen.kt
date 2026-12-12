@@ -62,6 +62,7 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -197,7 +198,7 @@ private fun LazyListScope.resumeShelf(
     item("$name.heading") { ShelfHeading(title, items.size, route, "home.$name") }
     item("$name.shelf") {
         BoxWithConstraints(Modifier.homeWidth()) {
-            val width = ShelfLayout.cardWidth(maxWidth.value, textScale()).dp
+            val width = ShelfLayout.cardWidth(maxWidth.value, textScale(), resumeTileMinimumWidth().value).dp
             Shelf("home.$name.shelf") {
                 items.take(SHELF_LIMIT).forEach { item ->
                     ResumeTile(item, "home.$name.tile", downloads?.get(item.book.id), Modifier.width(width), remove?.let { { it(item) } })
@@ -280,6 +281,33 @@ private fun Shelf(tag: String, content: @Composable RowScope.() -> Unit) {
  * taking it off the shelf it's on. modifier sets its width.
  */
 @OptIn(ExperimentalFoundationApi::class)
+/**
+ * The narrowest a shelf's card can be and still say Downloaded beside an
+ * audiobook's square cover, which is wider than an ebook's, so every card
+ * says it: [ResumeTile]'s padding, cover, and gap, and
+ * [ResumeDownloadLine]'s icon and word, measured in the user's language and
+ * text size.
+ */
+@Composable
+private fun resumeTileMinimumWidth(): Dp {
+    val measurer = rememberTextMeasurer()
+    val word = text(R.string.downloaded)
+    val density = LocalDensity.current
+    val wordWidth = remember(measurer, word, density) {
+        with(density) { measurer.measure(word, Type.caption2, maxLines = 1, softWrap = false).size.width.toDp() }
+    }
+    // The icon grows with the text, as Icon sizes it.
+    val icon = with(density) { DOWNLOADED_ICON.value.sp.toDp() }
+    // A point to spare, for the word's width rounded to pixels.
+    return TILE_PADDING * 2 + SQUARE_COVER * textScale() + TILE_GAP + icon + DOWNLOADED_GAP + wordWidth + 1.dp
+}
+
+private val SQUARE_COVER = 60.dp
+private val TILE_PADDING = 8.dp
+private val TILE_GAP = 8.dp
+private val DOWNLOADED_ICON = 10.dp
+private val DOWNLOADED_GAP = 4.dp
+
 @Composable
 fun ResumeTile(item: ContinueItem, tag: String, bookDownloads: BookDownloads?, modifier: Modifier = Modifier, remove: (() -> Unit)? = null) {
     val model = LocalModel.current
@@ -290,7 +318,7 @@ fun ResumeTile(item: ContinueItem, tag: String, bookDownloads: BookDownloads?, m
     // The text beside the cover is this tall, whatever the cover's shape.
     val rowHeight = 72.dp * scale
     val coverShape = CoverShape.of(item.fileType)
-    val coverWidth = if (coverShape == CoverShape.SQUARE) 60.dp * scale else rowHeight * CoverShape.BOOK
+    val coverWidth = if (coverShape == CoverShape.SQUARE) SQUARE_COVER * scale else rowHeight * CoverShape.BOOK
     val player = model.session?.player
     val playing = item.opens && player?.file?.fileId == item.fileId && player.showsPlaying
     val progress = item.shownProgress
@@ -362,9 +390,9 @@ fun ResumeTile(item: ContinueItem, tag: String, bookDownloads: BookDownloads?, m
                 Modifier
                     .fillMaxSize()
                     .combinedClickable(interactions, ripple(), enabled = true, role = Role.Button, onLongClick = { menu = true }) { if (available) resume() }
-                    .padding(8.dp),
+                    .padding(TILE_PADDING),
             ) {
-                Row(Modifier.alpha(if (available) 1f else 0.5f), Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.alpha(if (available) 1f else 0.5f), Arrangement.spacedBy(TILE_GAP)) {
                     // The cover of the File it opens: square for an audiobook.
                     Box(Modifier.width(coverWidth).heightIn(min = rowHeight), Alignment.TopCenter) {
                         Cover(item.book, coverWidth, file = CoverFile(item.fileId, item.fileType, item.coverVersion), shape = coverShape)
@@ -500,8 +528,8 @@ private fun ResumeDownloadLine(downloads: BookDownloads?, transfers: Map<Long, D
         // The word when it fits beside a narrow cover, else the mark.
         downloads?.hasDownloaded == true -> FirstThatFits(
             {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Lucide.ArrowDownToLine, 10.dp, tint = Theme.mutedForeground)
+                Row(horizontalArrangement = Arrangement.spacedBy(DOWNLOADED_GAP), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Lucide.ArrowDownToLine, DOWNLOADED_ICON, tint = Theme.mutedForeground)
                     Text(text(R.string.downloaded), color = Theme.mutedForeground, style = style, maxLines = 1, softWrap = false)
                 }
             },

@@ -2,6 +2,12 @@ import { Check, ChevronLeft, ChevronRight, X } from "lucide-react";
 import { useLayoutEffect, useMemo, useRef, type CSSProperties } from "react";
 import { Link } from "react-router-dom";
 
+import {
+  LISTENING_BAR,
+  READING_BAR,
+  TooltipHeading,
+  TooltipSeries,
+} from "@/components/library/ChartFrame";
 import LoadingSpinner from "@/components/library/LoadingSpinner";
 import QueryError from "@/components/library/QueryError";
 import SessionRow from "@/components/library/SessionRow";
@@ -112,6 +118,7 @@ export const ReadingHeatmap = ({
       ),
     [days],
   );
+  const kinds = useMemo(() => new Map(days.map((d) => [d.day, d])), [days]);
   const level = useMemo(() => heatLevels([...byDay.values()]), [byDay]);
   const weeks = useMemo(() => heatmapWeeks(from, to), [from, to]);
   const heatmapMaxWidth = `calc(2rem + ${weeks.length} * (${HEAT_CELL_MAX} + ${HEAT_GAP}))`;
@@ -194,11 +201,22 @@ export const ReadingHeatmap = ({
                   future ? (
                     formatShortDay(day)
                   ) : seconds > 0 ? (
+                    // Both kinds, so a day of only one says which.
                     <>
-                      <span className="font-semibold">
-                        {formatDuration(seconds)}
-                      </span>{" "}
-                      on {formatShortDay(day)}
+                      <TooltipHeading>{formatDuration(seconds)}</TooltipHeading>
+                      <div className="mb-1 text-muted-foreground">
+                        {formatShortDay(day)}
+                      </div>
+                      <TooltipSeries
+                        className={READING_BAR}
+                        label="Reading"
+                        seconds={kinds.get(day)?.reading_seconds ?? 0}
+                      />
+                      <TooltipSeries
+                        className={LISTENING_BAR}
+                        label="Listening"
+                        seconds={kinds.get(day)?.listening_seconds ?? 0}
+                      />
                     </>
                   ) : (
                     `No reading on ${formatShortDay(day)}`
@@ -212,7 +230,7 @@ export const ReadingHeatmap = ({
           );
         }),
       ),
-    [weeks, byDay, level, today, selectedDay, onSelectDay, showTip],
+    [weeks, byDay, kinds, level, today, selectedDay, onSelectDay, showTip],
   );
 
   return (
