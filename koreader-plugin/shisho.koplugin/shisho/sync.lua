@@ -40,9 +40,9 @@ Sync.DETAILS_BATCH = 200
 -- reading or going to sleep sends, so a long history holds up neither.
 Sync.HISTORY_WHILE_BUSY = 2
 
--- RAN_RECENTLY is how many seconds a sync stands for: Wi-Fi coming on
--- within it, as it does right after Sync now or sync on sleep turns it on,
--- doesn't sync again.
+-- RAN_RECENTLY is how many seconds a sync stands for when Wi-Fi is already
+-- on: closing a book, going to sleep, or turning pages within it doesn't
+-- sync again.
 Sync.RAN_RECENTLY = 60
 
 -- ranRecently reports whether a sync at synced_at counts as just run at
@@ -59,17 +59,30 @@ function Sync.within(at, now, seconds)
     return since >= 0 and since < seconds
 end
 
--- WAKE_AFTER_SYNC is how many seconds after a sync ends a wake doesn't check
--- again: long enough to cover a device woken while its sleep sync ran, and
--- the connection that takes, but short of a minute's reading on another
--- device in between, which the wake must catch.
-Sync.WAKE_AFTER_SYNC = 30
+-- CHECKED_RECENTLY is how many seconds a check stands for (lastCheck): a
+-- wake, or Wi-Fi coming on, within it doesn't check again. That spares the
+-- connection a wake takes, and the second sync KOReader announcing a
+-- connection the plugin just synced over would start, while staying short of
+-- a minute's reading on another device in between, which they must catch.
+Sync.CHECKED_RECENTLY = 30
 
--- syncedJustBefore reports whether a sync that ended at synced_at is too
--- recent at now for a wake to check again. A clock set back since doesn't
--- count as recent.
-function Sync.syncedJustBefore(synced_at, now)
-    return Sync.within(synced_at, now, Sync.WAKE_AFTER_SYNC)
+-- checkedRecently reports whether a check at checked_at (lastCheck) stands
+-- at now. A clock set back since doesn't count as recent.
+function Sync.checkedRecently(checked_at, now)
+    return Sync.within(checked_at, now, Sync.CHECKED_RECENTLY)
+end
+
+--[[--
+lastCheck is when a wake, or Wi-Fi coming on, last had nothing to do. With a
+book open (reading), that's a check of it: its place pulled, at
+place_checked_at, and a sync, at synced_at, so whichever was longer ago, or
+nil without both. A sync going to sleep pulls no place, and a place pulled as
+a book opens sends nothing. In the file browser, a sync is the whole check.
+]]
+function Sync.lastCheck(reading, place_checked_at, synced_at)
+    if not reading then return synced_at end
+    if not place_checked_at or not synced_at then return nil end
+    return math.min(place_checked_at, synced_at)
 end
 
 -- PAGES_BETWEEN is how many pages turned with Wi-Fi already on bring a
@@ -174,20 +187,20 @@ end
 --[[--
 onWake is what waking does, from opts { mode, syncable, online (Wi-Fi is
 connected and reaches the internet), koreader_restores (KOReader's Restore
-Wi-Fi connection on resume is bringing Wi-Fi back), synced_just_before
-(syncedJustBefore),
+Wi-Fi connection on resume is bringing Wi-Fi back), checked_recently
+(checkedRecently),
 wifi_turns_on, wifi_failed_recently, sleep_screen (KOReader keeps the sleep
 screen up until a tap, or for a while) }: "later" while the sleep screen is
 still up, so a question or notice isn't drawn under it; "sync" on Wi-Fi
 that's already connected, whatever the mode, since it costs nothing; with
 mode "sleep_and_wake", "wait" for KOReader's own connection, or "wifi" to
 turn Wi-Fi on, however short the sleep, unless it just failed to connect;
-or nil. A sync that just ran, such as the one going to sleep, isn't
-repeated. Without "sleep_and_wake", KOReader's own connection syncs once it's
-up, as any connection does.
+or nil. A check that just ran isn't repeated (lastCheck). Without
+"sleep_and_wake", KOReader's own connection syncs once it's up, as any
+connection does.
 ]]
 function Sync.onWake(opts)
-    if (opts.syncable or 0) == 0 or opts.synced_just_before then return nil end
+    if (opts.syncable or 0) == 0 or opts.checked_recently then return nil end
     if opts.sleep_screen then return "later" end
     if opts.online then return "sync" end
     if opts.mode ~= "sleep_and_wake" then return nil end
@@ -332,8 +345,9 @@ end
 --[[--
 onConnected is what Wi-Fi coming on does, from opts { servers (how many are
 enabled), background (a sync while away turned it on), screen_saver,
-recent_check, ran_recently, awaiting_restart }: { check, sync } for the
-update check and a sync. Wi-Fi a sync while away turned on, or that came on
+recent_check, checked_recently (checkedRecently), awaiting_restart }:
+{ check, sync } for the update check and a sync, which with a book open
+checks it for a newer place. Wi-Fi a sync while away turned on, or that came on
 behind the sleep screen, does nothing more: no one is there to answer an
 update offer, and the sync has run.
 ]]
@@ -341,7 +355,7 @@ function Sync.onConnected(opts)
     if (opts.servers or 0) == 0 or opts.awaiting_restart or opts.background or opts.screen_saver then
         return { check = false, sync = false }
     end
-    return { check = not opts.recent_check, sync = not opts.ran_recently }
+    return { check = not opts.recent_check, sync = not opts.checked_recently }
 end
 
 -- noteRefusal marks server as refusing the sign-in or the plugin, which

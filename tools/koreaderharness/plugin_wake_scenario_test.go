@@ -32,6 +32,14 @@ func handoffScenario(t *testing.T) *scenario {
 	require.Equal(t, 0, pushed.Plugin.Journal, "shown: %v", pushed.Shown)
 	// Places are timed to the second, so the newer one is a second on.
 	time.Sleep(1100 * time.Millisecond)
+	webReaderPlace(t, s)
+	return s
+}
+
+// webReaderPlace has the web reader save a place on page 25 of the comic, a
+// second before whatever comes next.
+func webReaderPlace(t *testing.T, s *scenario) {
+	t.Helper()
 	cbz := s.file(models.FileTypeCBZ)
 	page := 24
 	_, err := s.reading.UpdatePosition(s.ctx, reading.PositionUpdate{
@@ -40,7 +48,6 @@ func handoffScenario(t *testing.T) *scenario {
 	})
 	require.NoError(t, err)
 	time.Sleep(1100 * time.Millisecond)
-	return s
 }
 
 // Waking with the book open turns Wi-Fi on in the background, offers the
@@ -117,19 +124,83 @@ func TestPluginPageTurnsBeforeTheBookOpenCheckAskRatherThanJump(t *testing.T) {
 	assert.NotEqual(t, "25", opened.Progress)
 }
 
-// A wake checks again unless the last sync ended moments before, as when the
-// device woke while its sleep sync ran, so reading elsewhere for a minute
-// after putting it down is still caught.
-func TestPluginWakeChecksAgainOnceTheSleepSyncIsHalfAMinuteOld(t *testing.T) {
+// A wake checks again unless the open book was checked moments before, its
+// place pulled and a sync run, so reading elsewhere for a minute after
+// putting it down is still caught.
+func TestPluginWakeChecksAgainOnceTheLastCheckIsHalfAMinuteOld(t *testing.T) {
 	s := handoffScenario(t)
 
-	soon := s.run(Args{Command: "plugin-wake", File: "comic.cbz", WifiSync: severalDevices, SyncedAgo: 10})
+	soon := s.run(Args{Command: "plugin-wake", File: "comic.cbz", WifiSync: severalDevices, PulledAgo: 10, SyncedAgo: 10})
 	assert.Equal(t, 0, soon.Plugin.Reconnects, "shown: %v", soon.Shown)
 	assert.Empty(t, soon.Prompted)
 
-	later := s.run(Args{Command: "plugin-wake", File: "comic.cbz", WifiSync: severalDevices, SyncedAgo: 40})
+	later := s.run(Args{Command: "plugin-wake", File: "comic.cbz", WifiSync: severalDevices, PulledAgo: 40, SyncedAgo: 40})
 	assert.Equal(t, 1, later.Plugin.Reconnects)
 	assert.Contains(t, later.Prompted, "Shisho web reader", "shown: %v", later.Shown)
+}
+
+// The sync going to sleep checks no place, so waking right after it, as
+// after putting the device down by mistake, still offers the newer place.
+func TestPluginWakeRightAfterTheSleepSyncOffersANewerPlace(t *testing.T) {
+	s := handoffScenario(t)
+
+	woken := s.run(Args{Command: "plugin-wake", File: "comic.cbz", WifiSync: severalDevices, SleptFirst: true})
+	assert.Equal(t, 2, woken.Plugin.Syncs, "the sleep sync, then the wake's: shown: %v", woken.Shown)
+	assert.Equal(t, 1, woken.Plugin.Reconnects)
+	assert.Contains(t, woken.Prompted, "Shisho web reader")
+	assert.False(t, woken.Plugin.WifiLeftOn)
+}
+
+// A book opened on Wi-Fi pulls its place, and the sleep sync after it syncs,
+// so a wake right after both doesn't turn Wi-Fi on to check again.
+func TestPluginWakeRightAfterAPullAndASleepSyncDoesntCheckAgain(t *testing.T) {
+	s, _ := readingScenario(t)
+
+	woken := s.run(Args{Command: "plugin-wake", File: "comic.cbz", WifiSync: severalDevices, Online: true, SleptFirst: true})
+	assert.Equal(t, 1, woken.Plugin.Syncs, "only the sleep sync: shown: %v", woken.Shown)
+	assert.Equal(t, 0, woken.Plugin.Reconnects)
+}
+
+// KOReader's own connection at a wake checks the open book, however recently
+// the hourly sync going to sleep turned Wi-Fi on behind the sleep screen,
+// which checks no place.
+func TestPluginKOReadersConnectionChecksAfterASleepSync(t *testing.T) {
+	s, _ := readingScenario(t)
+	webReaderPlace(t, s)
+
+	woken := s.run(Args{Command: "plugin-wake", File: "comic.cbz", WifiSync: "sleep", KOReaderRestore: true, SleptFirst: true})
+	assert.Equal(t, 2, woken.Plugin.Syncs, "the hourly sleep sync, then the connection's: shown: %v", woken.Shown)
+	assert.Equal(t, 0, woken.Plugin.Reconnects, "KOReader connects")
+	assert.Contains(t, woken.Prompted, "Shisho web reader")
+}
+
+// KOReader's own connection skips a check only as recent as a wake does, so
+// the settings that don't check at a wake still catch half a minute's
+// reading elsewhere. A place pulled as the book opened, with no sync, doesn't
+// stand for the sync the connection brings.
+func TestPluginKOReadersConnectionChecksOnceTheLastCheckIsHalfAMinuteOld(t *testing.T) {
+	s := handoffScenario(t)
+
+	soon := s.run(Args{Command: "plugin-wake", File: "comic.cbz", WifiSync: "sleep", KOReaderRestore: true, PulledAgo: 10, SyncedAgo: 10})
+	assert.Equal(t, 0, soon.Plugin.Syncs, "shown: %v", soon.Shown)
+	assert.Empty(t, soon.Prompted)
+
+	later := s.run(Args{Command: "plugin-wake", File: "comic.cbz", WifiSync: "sleep", KOReaderRestore: true, PulledAgo: 40, SyncedAgo: 40})
+	assert.Equal(t, 1, later.Plugin.Syncs)
+	assert.Contains(t, later.Prompted, "Shisho web reader", "shown: %v", later.Shown)
+
+	pulled := s.run(Args{Command: "plugin-wake", File: "comic.cbz", WifiSync: "never", KOReaderRestore: true, PulledAgo: 10, SyncedAgo: 3600})
+	assert.Equal(t, 1, pulled.Plugin.Syncs, "shown: %v", pulled.Shown)
+}
+
+// A wake in the file browser has no place to check, so the sync that ended
+// moments before, as going to sleep, stands for its sync.
+func TestPluginWakeInTheFileBrowserSkipsASyncThatJustRan(t *testing.T) {
+	s, stats := sleepScenario(t)
+
+	woken := s.run(Args{Command: "plugin-wake", FromBrowser: true, WifiSync: severalDevices, SyncedAgo: 10, Stats: stats})
+	assert.Equal(t, 0, woken.Plugin.Syncs, "shown: %v", woken.Shown)
+	assert.False(t, woken.Plugin.WifiTurnedOn)
 }
 
 // Out of range, on a device whose background reconnect has connected

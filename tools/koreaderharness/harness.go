@@ -323,12 +323,18 @@ type Args struct {
 	// does. SleepScreenFor keeps the sleep screen up that many seconds after
 	// plugin-wake wakes, as KOReader's Postpone screen update after wake-up
 	// does. SyncedAgo has plugin-wake's last sync end that many seconds
-	// before the wake. Back uses KOReader's Back after
+	// before the wake, and PulledAgo its open book's place last pulled that
+	// many seconds before; a check for a newer place does both. SleptFirst
+	// has plugin-wake put the device to sleep right before it wakes, after
+	// those, so the sleep sync runs just before the wake.
+	// Back uses KOReader's Back after
 	// plugin-wake. KOReaderRestore turns on KOReader's Restore Wi-Fi
 	// connection on resume for plugin-wake, with Wi-Fi noted as on.
 	FromBrowser     bool
 	SleepScreenFor  int
 	SyncedAgo       int
+	PulledAgo       int
+	SleptFirst      bool
 	OpenAfter       int
 	NetworkBusy     bool
 	WindowEnds      bool
@@ -485,6 +491,12 @@ func (h *Harness) Run(ctx context.Context, a Args) (*Result, error) {
 	}
 	if a.SyncedAgo > 0 {
 		payload["synced_ago"] = a.SyncedAgo
+	}
+	if a.PulledAgo > 0 {
+		payload["pulled_ago"] = a.PulledAgo
+	}
+	if a.SleptFirst {
+		payload["slept_first"] = true
 	}
 	if a.SleepScreenFor > 0 {
 		payload["sleep_screen_for"] = a.SleepScreenFor

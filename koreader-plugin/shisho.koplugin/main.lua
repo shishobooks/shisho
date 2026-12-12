@@ -705,7 +705,7 @@ function Shisho:onNetworkConnected()
             background = background or self:inBackgroundSync(),
             screen_saver = Device.screen_saver_mode and true or false,
             recent_check = since and since >= 0 and since < RECHECK_AFTER or false,
-            ran_recently = Sync.ranRecently(self.synced_at, os.time()),
+            checked_recently = Sync.checkedRecently(self:lastCheck(), os.time()),
             awaiting_restart = self.awaiting_restart and true or false,
         }
         if actions.check then
@@ -1540,6 +1540,9 @@ function Shisho:pullOpenBook(interactive, defer)
         end
     end
     self.state:flush()
+    -- Pulled after a sync, or alone, the place is checked now. One pulled
+    -- before a sync is checked once the sync ends (checkForNewerPlace).
+    if reached ~= nil and not defer then self.place_checked_at = os.time() end
     local remote = Positions.newest(candidates)
     here.at = Positions.localInstant(self.journal:lastPositionAt(document), self.last_page_turn)
     here.showing = remote ~= nil and self:showing(remote.progress)
@@ -1796,6 +1799,11 @@ function Shisho:removeDailyWakeup()
 end
 
 function Shisho:onResume()
+    -- Wi-Fi a sync behind the sleep screen turned on is off again by now, so
+    -- a connection announced from here on is a new one, as KOReader's
+    -- Restore Wi-Fi connection on resume makes, and checks as usual
+    -- (onNetworkConnected).
+    shared.background_until = nil
     self:removeDailyWakeup()
     self:scheduleDaily()
     -- After the rest of KOReader hears of the wake, so its own Restore
@@ -1820,13 +1828,13 @@ function Shisho:onWake()
     -- still being up makes moot.
     local sleep_screen = Device.screen_saver_mode and true or false
     local koreader_restores = Wifi.koreaderRestores(self:wifiFacts("away"))
-    local synced_just_before = Sync.syncedJustBefore(self.synced_at, os.time())
+    local checked_recently = Sync.checkedRecently(self:lastCheck(), os.time())
     local action = Sync.onWake{
         mode = self:wifiSyncMode(),
         syncable = #Sync.syncable(servers),
         online = not sleep_screen and #servers > 0 and NetworkMgr:isConnected() and NetworkMgr:isOnline() or false,
         koreader_restores = koreader_restores,
-        synced_just_before = synced_just_before,
+        checked_recently = checked_recently,
         wifi_turns_on = self:wifiTurnsOnByItself("away"),
         wifi_failed_recently = self:wifiFailedRecently(),
         sleep_screen = sleep_screen,
@@ -1834,7 +1842,7 @@ function Shisho:onWake()
     -- Where the reader is now is what another device's place is weighed
     -- against, whatever they do before the check answers. KOReader's own
     -- connection at wake checks too (onNetworkConnected).
-    if reading and (action or (koreader_restores and not synced_just_before)) then self:beginCheck() end
+    if reading and (action or (koreader_restores and not checked_recently)) then self:beginCheck() end
     if action == "later" then
         -- KOReader keeps the sleep screen up until a tap, or for a while, and
         -- announces when it closes it (onOutOfScreenSaver), though not on
@@ -1877,6 +1885,13 @@ function Shisho:reading()
     return self.reader_ready and self:documentHash() ~= nil or false
 end
 
+-- lastCheck is Sync.lastCheck for this plugin. KOReader opens a new reader,
+-- and so a new plugin, for each book, so the place it pulled is the open
+-- book's.
+function Shisho:lastCheck()
+    return Sync.lastCheck(self:reading(), self.place_checked_at, self.synced_at)
+end
+
 --[[--
 checkForNewerPlace syncs and, with a book open, checks it for a newer place,
 as waking or opening a book does. Unless full, as when Wi-Fi comes on, it's
@@ -1902,6 +1917,7 @@ function Shisho:checkForNewerPlace(reading, full)
         end
     end
     self:syncAll(false, false, not full, reading)
+    if reached ~= nil then self.place_checked_at = os.time() end
     self:endCheck()
     noteWindowUse()
     if apply then
@@ -2063,6 +2079,9 @@ function Shisho:syncAll(interactive, going_to_sleep, while_reading, skip_pull)
         local pulled, result
         pulled, result, reached = pcall(self.pullOpenBook, self, interactive)
         if not pulled then logger.warn("Shisho: pulling the position failed:", result) end
+        -- The sync ends with its pull, however long that took, so the check
+        -- it makes stands from here (Sync.lastCheck).
+        self.synced_at = os.time()
     end
     if interactive then
         local lines = {}
