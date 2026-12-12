@@ -387,6 +387,48 @@ object SmartRewind {
         afterPause < 3600 -> 10.0
         else -> 20.0
     }
+
+    /**
+     * Where playing again starts: back from position by the pause since
+     * pausedAt, never before the start. With no pause noted, as once the
+     * listener chose a place, it plays from position.
+     */
+    fun resumeAt(position: Double, pausedAt: Double?, now: Double): Double =
+        pausedAt?.let { maxOf(0.0, position - seconds(now - it)) } ?: position
+}
+
+/**
+ * The system taking the player's audio away for a while, as a call does,
+ * and giving it back, as the iOS app handles an interruption. One that
+ * begins while playing pauses as the listener's pause does, so the place is
+ * saved, the session so far goes out, and smart rewind counts from then;
+ * its end plays again. Audio taken for good, as by another player, or the
+ * headphones unplugged, pauses and stays paused.
+ */
+class AudioInterruption {
+    /** Playing when the interruption underway began, so its end plays again. */
+    var resumes = false
+        private set
+
+    /** The audio was taken for a while. Returns whether to pause, which it does only when playing. */
+    fun began(playing: Boolean): Boolean {
+        resumes = playing
+        return playing
+    }
+
+    /** The audio was given back. Returns whether to play again, once. */
+    fun ended(): Boolean = resumes.also { resumes = false }
+
+    /** The audio was taken for good. Returns whether to pause; it never plays again by itself. */
+    fun lost(playing: Boolean): Boolean {
+        resumes = false
+        return playing
+    }
+
+    /** The listener played, or the File closed: the interruption's end leaves it be. */
+    fun forget() {
+        resumes = false
+    }
 }
 
 /** When a stream that stopped with an error is played again on its own: once per failure. */

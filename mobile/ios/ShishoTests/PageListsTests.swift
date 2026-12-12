@@ -69,6 +69,21 @@ final class PageListsTests: XCTestCase {
         XCTAssertEqual(pages, ["1.jpg", "2.jpg"])
     }
 
+    /// A downloaded CBZ needs its list until it has one, and only from a
+    /// server that lists them; the reader waits for a connection for it.
+    func testADownloadedCBZNeedsItsListUntilItHasOne() async throws {
+        let pageLists = PageLists(client: client, store: store) { [PageLists.capability] }
+        let needs20 = await pageLists.needs(fileID: 20)
+        let needs30 = await pageLists.needs(fileID: 30)
+        XCTAssertTrue(needs20)
+        XCTAssertFalse(needs30, "no such Download")
+        let unlisted = await PageLists(client: client, store: store) { [] }.needs(fileID: 20)
+        XCTAssertFalse(unlisted, "the feed sends the pages")
+        await pageLists.ensure(fileID: 20)
+        let stillNeeds = await pageLists.needs(fileID: 20)
+        XCTAssertFalse(stillNeeds)
+    }
+
     /// A server without it is never asked, as one from before it would
     /// answer with something else.
     func testAServerWithoutPageListsIsntAsked() async throws {

@@ -21,6 +21,7 @@ import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import com.shishobooks.shisho.core.AccountData
 import com.shishobooks.shisho.core.ApiClient
 import com.shishobooks.shisho.core.AudioChapters
+import com.shishobooks.shisho.core.AudioInterruption
 import com.shishobooks.shisho.core.Bookmark
 import com.shishobooks.shisho.core.CatalogStore
 import com.shishobooks.shisho.core.Connection
@@ -146,16 +147,8 @@ class AudioPlayer(
     var isBuffering by mutableStateOf(false)
         private set
 
-    /**
-     * Playback is wanted but the system holds it back, as for a call. It
-     * shows as paused, as the iOS app pauses for a call, and carries on by
-     * itself when the system lets it.
-     */
-    var isHeld by mutableStateOf(false)
-        private set
-
     /** What the play button and the playing indicators show. */
-    val showsPlaying get() = isPlaying && !isHeld
+    val showsPlaying get() = isPlaying
 
     /**
      * Where playback is, as the screens show it: changed only when the whole
@@ -239,6 +232,11 @@ class AudioPlayer(
     /** When the listener paused, for smart rewind; null once they chose a place since. */
     private var pausedAt: Double? = null
 
+    /** A call or another app's sound taking the audio for a while, whose end plays again. */
+    private val interruption = AudioInterruption()
+
+    override val interrupted get() = interruption.resumes
+
     /** Where an end of chapter timer stops. */
     private var sleepTarget: Double? = null
 
@@ -287,16 +285,33 @@ class AudioPlayer(
             if (loaded && owns) refreshBuffering()
         }
 
+        // Audio focus taken for a while, as by a call or another app's
+        // short sound, holds ExoPlayer back: the listener's pause, as the
+        // iOS app pauses for an interruption. ExoPlayer keeps asking for the
+        // focus while paused, so it hears when the focus comes back, and
+        // that plays again, with smart rewind for the time it was away.
         override fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason: Int) {
-            if (loaded && owns) refreshBuffering()
+            if (!loaded || !owns) return
+            val held = playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS
+            if (held && interruption.began(isPlaying)) {
+                log("file ${file?.fileId ?: 0}: paused by a call or another app's sound")
+                halt()
+            } else if (playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE && interruption.ended()) {
+                // Focus lost for good also ends the hold, but its change of
+                // playWhenReady comes first and forgets the interruption.
+                log("file ${file?.fileId ?: 0}: playing again after a call or another app's sound")
+                play()
+            }
+            refreshBuffering()
         }
 
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
             // Audio focus taken for good, as by another player, or the
-            // headphones unplugged: the listener's pause, recorded as one.
+            // headphones unplugged: the listener's pause, recorded as one,
+            // and an interruption underway doesn't play again.
             val outside = reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS ||
                 reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY
-            if (loaded && owns && outside && !playWhenReady && isPlaying) {
+            if (loaded && owns && outside && !playWhenReady && interruption.lost(isPlaying)) {
                 log("file ${file?.fileId ?: 0}: paused by ${if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY) "the headphones going" else "another app's audio"}")
                 pause()
             }
@@ -582,12 +597,14 @@ class AudioPlayer(
 
     // Controls
 
-    // Held for a call, it shows Play, which keeps it wanted rather than pausing.
-    fun togglePlay() = if (showsPlaying) pause() else play()
+    fun togglePlay() = if (isPlaying) pause() else play()
 
     override fun play() {
         val file = file ?: return
         if (!owns) return
+        // Played during an interruption, its end leaves it be. Before
+        // ExoPlayer plays, whose hold ends at once.
+        interruption.forget()
         if (problem != null || (loaded && exo.playbackState == Player.STATE_IDLE)) {
             // A failed stream is tried again from where it was.
             problem = null
@@ -615,15 +632,18 @@ class AudioPlayer(
             return
         }
         val now = nowSeconds()
-        // Playing again at the end starts over.
+        // Playing again at the end starts over, and an end-of-chapter sleep
+        // timer then ends the first chapter, not the File.
         if (ListeningRules.isAtEnd(currentPosition(), file.duration)) {
             move(0.0)
+            retargetSleep()
         } else if (smartRewind) {
             pausedAt?.let { since ->
-                val back = SmartRewind.seconds(now - since)
-                if (back > 0) {
-                    log("file ${file.fileId}: back ${back.toInt()} s after a pause of ${(now - since).toInt()} s")
-                    move(currentPosition() - back)
+                val from = currentPosition()
+                val to = SmartRewind.resumeAt(from, since, now)
+                if (to < from) {
+                    log("file ${file.fileId}: back ${(from - to).toInt()} s after a pause of ${(now - since).toInt()} s")
+                    move(to)
                 }
             }
         }
@@ -642,6 +662,14 @@ class AudioPlayer(
     }
 
     override fun pause() {
+        // Paused by the listener during an interruption, as from the
+        // notification or a car, its end doesn't play again.
+        interruption.forget()
+        halt()
+    }
+
+    /** Pauses, keeping an interruption underway, whose end plays again. */
+    private fun halt() {
         if (file == null) return
         if (owns) exo.pause()
         val wasPlaying = isPlaying
@@ -841,12 +869,10 @@ class AudioPlayer(
 
     /**
      * Puts a paused File away, as swiping the mini player down does: its
-     * place is kept, and it isn't opened at the next launch. One held for a
-     * call shows paused, so it goes too.
+     * place is kept, and it isn't opened at the next launch.
      */
     fun dismiss() {
-        if (showsPlaying || file == null) return
-        if (isPlaying) pause()
+        if (isPlaying || file == null) return
         close()
     }
 
@@ -894,18 +920,9 @@ class AudioPlayer(
     }
 
     private fun refreshBuffering() {
-        val buffering = isPlaying && owns && !exo.isPlaying && exo.playbackState != Player.STATE_ENDED && !suppressed()
+        val buffering = isPlaying && owns && !exo.isPlaying && exo.playbackState != Player.STATE_ENDED
         if (buffering != isBuffering) isBuffering = buffering
-        refreshHeld()
     }
-
-    private fun refreshHeld() {
-        val held = isPlaying && suppressed()
-        if (held != isHeld) isHeld = held
-    }
-
-    /** Playback held back by the system, such as for a call, rather than waiting on the stream. */
-    private fun suppressed(): Boolean = owns && exo.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE
 
     private fun startTicker() {
         ticker?.cancel()
@@ -927,15 +944,10 @@ class AudioPlayer(
         // The sleep timer may have closed or paused it.
         if (this.file == null) return
         if (isPlaying) {
-            // Held back, by a call or another app's sound, it's waiting on
-            // that, not the connection: no time counts, but it isn't
-            // buffering.
             val buffering = !owns || !exo.isPlaying
-            val loading = buffering && !suppressed()
-            refreshHeld()
-            noteWaiting(loading, now)
-            if (loading != isBuffering) {
-                isBuffering = loading
+            noteWaiting(buffering, now)
+            if (buffering != isBuffering) {
+                isBuffering = buffering
                 updateNowPlaying()
             }
             // Only time playing counts: a stall pauses the sitting's clock.
@@ -1061,10 +1073,11 @@ class AudioPlayer(
     /**
      * A File's Download arrived or went. The open File, while it isn't
      * playing, lets go of what it loaded, so it plays from the Download, or
-     * streams once the Download is gone.
+     * streams once the Download is gone. Paused for a call, it keeps what it
+     * loaded, which hears when the call ends.
      */
     fun downloadChanged(fileId: Long) {
-        if (file?.fileId != fileId || !loaded || isPlaying) return
+        if (file?.fileId != fileId || !loaded || isPlaying || interrupted) return
         val hasDownload = downloads.localFile(fileId) != null
         if (hasDownload == playingDownload) return
         placeAt(currentPosition())
@@ -1205,6 +1218,7 @@ class AudioPlayer(
 
     private fun teardownItem() {
         loaded = false
+        interruption.forget()
         waitingSince = null
         waitingLogged = false
         checkedWhileWaiting = false

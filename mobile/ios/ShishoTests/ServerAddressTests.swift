@@ -11,6 +11,14 @@ final class ServerAddressTests: XCTestCase {
         XCTAssertEqual(try ServerAddress("192.168.1.20:5173").url.absoluteString, "http://192.168.1.20:5173")
         XCTAssertEqual(try ServerAddress("nas.local:3689").url.absoluteString, "http://nas.local:3689")
         XCTAssertEqual(try ServerAddress("http://nas:3689").url.absoluteString, "http://nas:3689")
+        XCTAssertEqual(try ServerAddress("[fd12::1]:3689").url.absoluteString, "http://[fd12::1]:3689")
+    }
+
+    /// A bracketed IPv6 address typed without a scheme is judged by the
+    /// whole address, not what comes before its first colon.
+    func testAddsHTTPSForAnInternetIPv6Address() throws {
+        XCTAssertEqual(try ServerAddress("[2001:db8::1]:3689").url.absoluteString, "https://[2001:db8::1]:3689")
+        XCTAssertEqual(try ServerAddress("[2001:db8::1]/shisho").url.absoluteString, "https://[2001:db8::1]/shisho")
     }
 
     func testRefusesPlainHTTPToTheInternet() {

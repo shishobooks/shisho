@@ -145,7 +145,7 @@ private fun downloadFacts(item: StoredDownload): String {
 
 /** Whether something that needs the server can be tapped: the strip above the tabs says why when it can't. */
 @Composable
-private fun online(): Boolean = LocalModel.current.connection == Connection.Online
+fun online(): Boolean = LocalModel.current.connection == Connection.Online
 
 // A File's Download
 

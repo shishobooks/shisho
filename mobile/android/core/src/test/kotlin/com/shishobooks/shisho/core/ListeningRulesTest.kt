@@ -224,6 +224,55 @@ class PlayerRulesTest {
         assertEquals(20.0, SmartRewind.seconds(afterPause = 3 * 3600.0))
     }
 
+    /** Playing again after a pause goes back by the pause, never before the start; a place chosen since plays from there. */
+    @Test
+    fun playingAgainGoesBackByThePause() {
+        assertEquals(595.0, SmartRewind.resumeAt(600.0, pausedAt = 1_800_000_000.0, now = 1_800_000_180.0))
+        assertEquals(600.0, SmartRewind.resumeAt(600.0, pausedAt = 1_800_000_000.0, now = 1_800_000_002.0))
+        assertEquals(0.0, SmartRewind.resumeAt(3.0, pausedAt = 1_800_000_000.0, now = 1_800_010_800.0))
+        assertEquals(600.0, SmartRewind.resumeAt(600.0, pausedAt = null, now = 1_800_000_180.0))
+    }
+
+    /** A call while playing pauses, and its end plays again, as the iOS app does. Until then the session shows it held back. */
+    @Test
+    fun anInterruptionPausesAndItsEndPlaysAgain() {
+        val interruption = AudioInterruption()
+        assertTrue(interruption.began(playing = true))
+        assertTrue(interruption.resumes)
+        assertTrue(interruption.ended())
+        assertFalse(interruption.resumes)
+        // Only once: a second end, as from a later sound, leaves it be.
+        assertFalse(interruption.ended())
+    }
+
+    /** One paused already stays paused through an interruption and after it. */
+    @Test
+    fun anInterruptionWhilePausedNeverPlays() {
+        val interruption = AudioInterruption()
+        assertFalse(interruption.began(playing = false))
+        assertFalse(interruption.ended())
+    }
+
+    /** Audio taken for good, as by another player, pauses, and an interruption it ends doesn't play again. */
+    @Test
+    fun audioLostForGoodStaysPaused() {
+        val interruption = AudioInterruption()
+        assertTrue(interruption.lost(playing = true))
+        assertFalse(interruption.lost(playing = false))
+        interruption.began(playing = true)
+        assertFalse(interruption.lost(playing = false))
+        assertFalse(interruption.ended())
+    }
+
+    /** Played by the listener during the interruption, or closed, it isn't played again when it ends. */
+    @Test
+    fun theListenersChoiceDuringAnInterruptionWins() {
+        val interruption = AudioInterruption()
+        interruption.began(playing = true)
+        interruption.forget()
+        assertFalse(interruption.ended())
+    }
+
     /** A stream that stops with an error gets one retry per failure. */
     @Test
     fun aStreamStopIsNewOnlyOnceListeningGotSomewhere() {

@@ -51,7 +51,12 @@ class Diagnostics(folder: File) {
     }
 
     /** What the export says about one account, without its address or user. */
-    data class AccountSummary(val serverVersion: String, val capabilities: List<String>)
+    data class AccountSummary(
+        val serverVersion: String,
+        val capabilities: List<String>,
+        /** The changes in its journal not yet taken in by the server. */
+        val pendingEvents: Int,
+    )
 
     /**
      * The export as text: versions, then the log, with server addresses and
@@ -70,7 +75,10 @@ class Diagnostics(folder: File) {
                 // A protocol's baseline features aren't listed, so a server
                 // with nothing beyond it lists none.
                 val capabilities = account.capabilities.ifEmpty { listOf("none beyond the protocol's") }.joinToString(", ")
-                append("Account ${index + 1}: server ${account.serverVersion}, protocol ${Installation.APP_PROTOCOL}, capabilities: $capabilities\n")
+                append(
+                    "Account ${index + 1}: server ${account.serverVersion}, protocol ${Installation.APP_PROTOCOL}, " +
+                        "capabilities: $capabilities, changes waiting to sync: ${account.pendingEvents}\n",
+                )
             }
             append("\nLog\n\n").append(contents())
             if (!titles.isNullOrEmpty()) {

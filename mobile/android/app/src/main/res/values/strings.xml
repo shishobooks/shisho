@@ -127,6 +127,8 @@
     <string name="other_accounts">Or open another account</string>
     <string name="open_account">%1$s on %2$s</string>
     <string name="open_account_hint">open this account</string>
+    <string name="signed_out_spoken">%1$s, signed out</string>
+    <string name="sign_in_again_hint">sign in to this account again</string>
     <string name="previous_field">Previous field</string>
     <string name="next_field">Next field</string>
 
@@ -415,6 +417,14 @@
     <string name="sign_out">Sign Out</string>
     <string name="sign_out_title">Sign out %1$s on %2$s?</string>
     <string name="sign_out_hint">Signing out removes this device from your account on the server. The library on it stays until you sign in again.</string>
+    <string name="remove_account">Remove from This Device</string>
+    <string name="remove_account_title">Remove %1$s on %2$s?</string>
+    <string name="remove_account_message">Its copy of the library, its Downloads, and its settings will be deleted from this device.</string>
+    <plurals name="remove_account_unsent">
+        <item quantity="one">A change made on this device never reached the server and will be lost.</item>
+        <item quantity="other">%d changes made on this device never reached the server and will be lost.</item>
+    </plurals>
+    <string name="remove_account_unsent_unknown">The app couldn\'t tell whether every change made on this device reached the server. Any that didn\'t will be lost.</string>
     <string name="avatar">Avatar</string>
     <string name="avatar_color">Color</string>
     <string name="avatar_icon">Icon</string>
@@ -648,6 +658,8 @@
     <string name="reader_open_failed">This book couldn\'t be opened.</string>
     <string name="book_offline">You\'re offline, and this book isn\'t downloaded. Download it to read without a connection.</string>
     <string name="book_unreachable">Your server can\'t be reached, and this book isn\'t downloaded. Download it to read without a connection.</string>
+    <string name="comic_pages_offline">You\'re offline, and this comic needs a connection once to list its pages. It opens by itself when you\'re back online.</string>
+    <string name="comic_pages_unreachable">Your server can\'t be reached, and this comic needs it once to list its pages. It opens by itself when the server\'s back.</string>
     <string name="reader_search">Search</string>
     <string name="reader_contents">Contents</string>
     <string name="reader_settings">Settings</string>

@@ -34,6 +34,13 @@ final class PageLists: Sendable {
         }
     }
 
+    /// Whether fileID is waiting for its list from a server that lists them,
+    /// as opposed to having one, if empty.
+    func needs(fileID: Int) async -> Bool {
+        guard offered, let wants = try? await store.pool.read(CatalogStore.filesNeedingPageLists) else { return false }
+        return wants.contains { $0.fileID == fileID }
+    }
+
     /// Fetches fileID's list now when it needs one, as opening it does.
     func ensure(fileID: Int) async {
         guard offered, let wants = try? await store.pool.read(CatalogStore.filesNeedingPageLists),

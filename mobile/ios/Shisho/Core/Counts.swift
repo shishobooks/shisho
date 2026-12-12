@@ -109,6 +109,15 @@ enum FileFacts {
     static func size(_ bytes: Int) -> String {
         ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
     }
+
+    /// The File's URL as a link to open, only for a web page: anything
+    /// else shows as plain text.
+    static func webLink(_ link: String) -> URL? {
+        guard let url = URL(string: link), let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              url.host() != nil
+        else { return nil }
+        return url
+    }
 }
 
 /// How far through a File the user is, as its row says it under its

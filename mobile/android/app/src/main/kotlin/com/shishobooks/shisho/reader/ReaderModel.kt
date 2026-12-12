@@ -759,8 +759,9 @@ class ReaderModel(
         }
     }
 
-    private fun place(location: PageLocation) {
-        pageStart = location.start ?: pageStart
+    /** Notes where the page is; laidOutAgain when the page stayed put, which keeps the start known before. */
+    private fun place(location: PageLocation, laidOutAgain: Boolean = false) {
+        pageStart = location.pageStart(pageStart, laidOutAgain)
         pageSection = location.section
         nextChapter = location.nextChapter
         noteSection(location)
@@ -784,7 +785,7 @@ class ReaderModel(
     override fun foliateLaidOut(location: PageLocation) {
         if (phase != Phase.Reading) return
         this.location = location
-        place(location)
+        place(location, laidOutAgain = true)
         fraction = location.fraction ?: fraction
     }
 

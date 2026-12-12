@@ -108,4 +108,12 @@ enum ConnectionRules {
             ? String(localized: "You're offline, and this book isn't downloaded. Download it to read without a connection.")
             : String(localized: "Your server can't be reached, and this book isn't downloaded. Download it to read without a connection.")
     }
+
+    /// What the reader says about a downloaded CBZ whose list of pages
+    /// hasn't come yet, which it opens once it has.
+    static func comicPages(_ connection: Connection) -> String {
+        connection == .offline
+            ? String(localized: "You're offline, and this comic needs a connection once to list its pages. It opens by itself when you're back online.")
+            : String(localized: "Your server can't be reached, and this comic needs it once to list its pages. It opens by itself when the server's back.")
+    }
 }

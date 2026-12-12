@@ -196,6 +196,13 @@ data class BookDownloads(val bookId: Long, val files: List<File>) {
     /** Every File with a Download of any kind, for removing them all. */
     val removable: List<Long> get() = files.filter { it.state != null }.map { it.fileId }
 
+    /**
+     * Just one File's Download, for a resume card, which is about the File it
+     * opens rather than its whole Book. Null when it isn't one this version
+     * can download.
+     */
+    fun only(fileId: Long): BookDownloads? = files.filter { it.fileId == fileId }.takeIf { it.isNotEmpty() }?.let { copy(files = it) }
+
     /** Where the Book's Downloads stand, given how far each has got and why queued Downloads wait (`DownloadManager.wait`). */
     fun phase(progress: Map<Long, Double>, wait: DownloadRules.Wait? = null): Phase {
         if (isDownloading) return Phase.Downloading(fraction(progress), wait)
@@ -504,4 +511,40 @@ fun removePending(db: Db): List<Long> = db.longs("SELECT file_id FROM downloads 
 suspend fun CatalogStore.deleteDownloads(fileIds: List<Long>) {
     if (fileIds.isEmpty()) return
     write { db -> db.execute("DELETE FROM downloads WHERE file_id IN (${idList(fileIds)})") }
+}
+
+/** What discarding a copy that won't open did ([discardCopy]). */
+enum class DiscardedCopy {
+    /** The Download went with it. */
+    Download,
+
+    /**
+     * Only the copy went: the Download isn't finished, as for a File the
+     * server replaced, and stays as it is, its transfer going on.
+     */
+    Copy,
+
+    /** Another copy is there now, or none, and it stays. */
+    Nothing,
+}
+
+/**
+ * Forgets a File's copy that won't open, if isCopy says it's still the one
+ * in the File's place, calling delete with its file type to delete it. A
+ * finished Download goes with it; one on its way, as a replacement queued
+ * again ([requeueReplaced]) or failed, stays on its way without the copy.
+ * Both are checked and changed in one write, so a transfer can't finish in
+ * between.
+ */
+suspend fun CatalogStore.discardCopy(fileId: Long, isCopy: () -> Boolean, delete: (fileType: String) -> Unit): DiscardedCopy = write { db ->
+    val row = download(db, fileId) ?: return@write DiscardedCopy.Nothing
+    if (!isCopy()) return@write DiscardedCopy.Nothing
+    val finished = row.state == DownloadState.Done
+    if (finished) {
+        db.execute("DELETE FROM downloads WHERE file_id = ?", fileId)
+    } else {
+        db.execute("UPDATE downloads SET replacing = 0 WHERE file_id = ?", fileId)
+    }
+    delete(row.fileType)
+    if (finished) DiscardedCopy.Download else DiscardedCopy.Copy
 }

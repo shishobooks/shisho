@@ -476,12 +476,18 @@ final class AppModel {
 
     // MARK: - Accounts
 
+    /// Counts changes to the list of accounts that change neither the
+    /// account showing nor the sign-in screen's, such as removing one from
+    /// the Account sheet.
+    private var accountsChanged = 0
+
     /// Every account this installation signed in to, the current one first.
     var allAccounts: [Account] {
-        // The account store isn't observable; reading session makes this
-        // update whenever the account showing changes, which is when the
-        // list does.
+        // The account store isn't observable; reading these makes this
+        // update whenever the list changes.
         _ = session
+        _ = signedOutAccount
+        _ = accountsChanged
         let current = accounts.current?.id
         return accounts.accounts.sorted { ($0.id == current ? 0 : 1) < ($1.id == current ? 0 : 1) }
     }
@@ -804,17 +810,15 @@ final class AppModel {
     }
 
     /// How many changes an account hasn't sent, or nil when its journal
-    /// can't be read.
-    private func unsentChanges(_ account: Account) async -> Int? {
+    /// can't be read: what's lost when it's replaced or removed.
+    func unsentChanges(_ account: Account) async -> Int? {
         do {
             if let session, session.account.id == account.id {
                 return try await session.store.pool.read(CatalogStore.pendingCount)
             }
-            let path = AccountData(accountID: account.id).catalogPath
-            guard FileManager.default.fileExists(atPath: path) else { return 0 }
-            return try await CatalogStore(path: path).pool.read(CatalogStore.pendingCount)
+            return try await CatalogStore.unsentChanges(atPath: AccountData(accountID: account.id).catalogPath)
         } catch {
-            await Diagnostics.shared.log(.app, "couldn't count a replaced account's unsent changes: \(Diagnostics.describe(error))")
+            await Diagnostics.shared.log(.app, "couldn't count an account's unsent changes: \(Diagnostics.describe(error))")
             return nil
         }
     }
@@ -972,9 +976,41 @@ final class AppModel {
         session = nil
     }
 
-    /// The accounts the sign-in screen offers to switch to instead.
-    var otherSignedInAccounts: [Account] {
-        AccountSwitching.signedIn(in: allAccounts, except: signedOutAccount?.id, hasCredential: { Keychain.credential(for: $0) != nil })
+    /// The accounts the sign-in screen offers instead: signed in, to open,
+    /// then signed out, to sign in to again or remove.
+    var signInScreenAccounts: [Account] {
+        AccountSwitching.onSignInScreen(in: allAccounts, except: signedOutAccount?.id, hasCredential: { Keychain.credential(for: $0) != nil })
+    }
+
+    /// Whether account is signed out on this device, and so can be removed
+    /// from it.
+    func isSignedOut(_ account: Account) -> Bool {
+        AccountSwitching.isSignedOut(account, hasCredential: { Keychain.credential(for: $0) != nil })
+    }
+
+    /// Removes a signed-out account from this device, with everything kept
+    /// for it, unsent changes included. It takes its turn with sign-ins and
+    /// sign-outs, one of which may have signed it in again meanwhile.
+    /// Removed while its sign-in screen showed, the plain one shows. Its
+    /// Downloads' transfers stopped when its session closed.
+    func removeAccount(_ id: String) async {
+        await beginAccountChange()
+        defer { endAccountChange() }
+        guard id != session?.account.id, accounts.remove(id) else {
+            await Diagnostics.shared.log(.app, "didn't remove an account: it's signed in, gone, or the list couldn't be saved")
+            return
+        }
+        if signedOutAccount?.id == id {
+            signedOutAccount = nil
+        }
+        if serverReplacedAccountID == id {
+            serverReplacedAccountID = nil
+        }
+        if endedSignIn?.id == id {
+            endedSignIn = nil
+        }
+        accountsChanged += 1
+        await Diagnostics.shared.log(.app, "removed a signed-out account")
     }
 
     func dismissEndedSignIn() {

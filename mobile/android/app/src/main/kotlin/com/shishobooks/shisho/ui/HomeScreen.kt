@@ -71,6 +71,8 @@ import com.shishobooks.shisho.core.AppTab
 import com.shishobooks.shisho.core.BookDownloads
 import com.shishobooks.shisho.core.ContinueItem
 import com.shishobooks.shisho.core.CoverShape
+import com.shishobooks.shisho.core.DownloadMenu
+import com.shishobooks.shisho.core.DownloadMenuItem
 import com.shishobooks.shisho.core.FirstDownloadHold
 import com.shishobooks.shisho.core.Format
 import com.shishobooks.shisho.core.GridLayout
@@ -166,7 +168,8 @@ fun HomeScreen() {
                             Shelf("home.toRead.shelf") {
                                 val width = with(LocalDensity.current) { 112.sp.toDp() }
                                 books.take(SHELF_LIMIT).forEach { book ->
-                                    BookCell(book, width, null, downloads?.get(book.id)) { model.push(Route.Book(book)) }
+                                    // As wide as its cover, so its title wraps under it.
+                                    Box(Modifier.width(width)) { BookCell(book, width, null, downloads?.get(book.id)) { model.push(Route.Book(book)) } }
                                 }
                             }
                         }
@@ -273,13 +276,16 @@ private fun Shelf(tag: String, content: @Composable RowScope.() -> Unit) {
  * fills as far as the user is. A Book the app has nothing to open in yet,
  * such as a comic before Android has a pager, still says Read, as iOS
  * does, but a tap opens its page. Pressing and holding offers the
- * Book's page, its Downloads, and for a Recent Reference Book, taking it off
- * the shelf it's on. modifier sets its width.
+ * Book's page, its File's Download, and for a Recent Reference Book,
+ * taking it off the shelf it's on. modifier sets its width.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun ResumeTile(item: ContinueItem, tag: String, downloads: BookDownloads?, modifier: Modifier = Modifier, remove: (() -> Unit)? = null) {
+fun ResumeTile(item: ContinueItem, tag: String, bookDownloads: BookDownloads?, modifier: Modifier = Modifier, remove: (() -> Unit)? = null) {
     val model = LocalModel.current
+    // The card is about the File it opens, so its Download line and menu
+    // are that File's alone, not the Book's other Files.
+    val downloads = remember(bookDownloads, item.fileId) { bookDownloads?.only(item.fileId) }
     val scale = textScale()
     // The text beside the cover is this tall, whatever the cover's shape.
     val rowHeight = 72.dp * scale
@@ -388,7 +394,34 @@ fun ResumeTile(item: ContinueItem, tag: String, downloads: BookDownloads?, modif
                     remove()
                 }, Lucide.X)
             }
-            BookDownloadMenuItems(item.book, downloads) { menu = false }
+            ResumeDownloadMenuItems(item, downloads) { menu = false }
+        }
+    }
+}
+
+/**
+ * A resume card's Download items: only the File it opens, as that File's
+ * card on its Book's page offers them. downloads is that File's alone
+ * ([BookDownloads.only]), null when it has no Download.
+ */
+@Composable
+private fun ResumeDownloadMenuItems(item: ContinueItem, downloads: BookDownloads?, close: () -> Unit) {
+    val manager = LocalModel.current.session?.downloads
+    val fileId = item.fileId
+    val act = { action: () -> Unit ->
+        close()
+        action()
+    }
+    // A Book's rules give one File's answer when it's the only one there.
+    DownloadMenu.book(downloads, listOf(item.fileType)).forEach {
+        when (it) {
+            DownloadMenuItem.Download -> MenuItem(
+                text(R.string.download), "file.menu.download.$fileId", { act { manager?.download(listOf(fileId)) } }, Lucide.Download, enabled = online(),
+            )
+            DownloadMenuItem.Cancel -> MenuItem(text(R.string.cancel_download), "file.menu.cancelDownload.$fileId", { act { manager?.remove(listOf(fileId)) } }, Lucide.X)
+            DownloadMenuItem.Remove -> MenuItem(
+                text(R.string.remove_download), "file.menu.removeDownload.$fileId", { act { manager?.remove(listOf(fileId)) } }, Lucide.Trash, destructive = true,
+            )
         }
     }
 }

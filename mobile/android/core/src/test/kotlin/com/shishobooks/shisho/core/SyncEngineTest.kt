@@ -137,12 +137,14 @@ class SyncEngineTest {
     private val journalBodies = mutableListOf<String>()
 
     /** Answers the journal by taking in every event, and the feed with nothing new. */
-    private fun acceptingJournal(feed: (RecordedRequest) -> MockResponse = { page(cursor = 10) }): (RecordedRequest) -> MockResponse = { request ->
+    private fun acceptingJournal(
+        clockOffset: Double = 0.0, feed: (RecordedRequest) -> MockResponse = { page(cursor = 10) },
+    ): (RecordedRequest) -> MockResponse = { request ->
         if (request.url.encodedPath.endsWith("/mobile/journal")) {
             val body = request.body?.utf8() ?: ""
             synchronized(journalBodies) { journalBodies += body }
             val ids = Regex("\"id\":\"([0-9a-f-]{36})\"").findAll(body).map { it.groupValues[1] }.toList()
-            json("""{"results":[${ids.joinToString(",") { "{\"id\":\"$it\",\"result\":\"accepted\"}" }}],"clock_offset_seconds":0}""")
+            json("""{"results":[${ids.joinToString(",") { "{\"id\":\"$it\",\"result\":\"accepted\"}" }}],"clock_offset_seconds":$clockOffset}""")
         } else {
             feed(request)
         }
@@ -166,6 +168,18 @@ class SyncEngineTest {
         assertTrue("\"type\":\"reading_position\"" in body)
         assertTrue("\"clock\":" in body)
         assertTrue("\"seconds\":30.0" in body)
+    }
+
+    /** The log says how far the device's clock is from the server's, as iOS's does, for places that land out of order. */
+    @Test
+    fun theJournalsLogLineCarriesTheClockOffset() = runTest {
+        val store = CatalogFixture.dune()
+        store.recordPosition(10, 30.0, 0.1, 1_800_000_000.0, atEnd = false, sitting = null)
+        answer = acceptingJournal(clockOffset = -42.7)
+        val logged = mutableListOf<String>()
+        SyncEngine(client, store, deviceId = "me", log = { synchronized(logged) { logged += it } }).run()
+        val line = synchronized(logged) { logged.single { it.startsWith("journal: sent") } }
+        assertTrue(line.endsWith("; clock offset -42 s"), line)
     }
 
     /**

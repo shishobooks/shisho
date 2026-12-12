@@ -8,7 +8,8 @@
 # archive's entries, read from the downloaded File, and it reopens at the
 # page it was on, which the server has as a 0-based page; the flow chosen
 # for it is saved on the server for the Book, and it opens again in that
-# flow (#921, #927).
+# flow (#921, #927). Marked Reference after, the comic is on Home's Recent
+# Reference, since reading it on this device noted it opened.
 appId: ${APP_ID}
 name: Read an EPUB and a comic, kill, reopen at the same places, and send a Reading Session
 tags:
@@ -266,3 +267,39 @@ tags:
       TAP_ID: book.read
       UNTIL_ID: reader.progress
       UNTIL_TEXT: ".*Page 4 of 8.*"
+
+# A Reference Book read on this device goes on Home's Recent Reference, as
+# one listened to does: the comic was opened above, so marked Reference
+# now, it's there.
+- runFlow: subflows/show_reader_controls.yaml
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: reader.close
+      UNTIL_ID: book.read
+- scrollUntilVisible:
+    element:
+      id: book.detail.status
+    direction: DOWN
+    timeout: 30000
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: book.detail.status
+      UNTIL_ID: status.reference.mark
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: status.reference.mark
+      UNTIL_ID: reference.confirm
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: reference.confirm
+      UNTIL_ID: book.detail.status
+      UNTIL_TEXT: "Reading status: Reference"
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: tab.home
+      UNTIL_ID: home.reference.tile

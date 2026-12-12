@@ -115,9 +115,17 @@ final class AccountStore {
             .appendingPathComponent("Accounts", isDirectory: true)
     }
 
-    private static var indexURL: URL {
+    private static var defaultIndexURL: URL {
         accountsFolder.appendingPathComponent("accounts.json")
     }
+
+    /// Where the list is kept.
+    private let indexURL: URL
+    /// Where the accounts' settings are kept.
+    private let defaults: UserDefaults
+    /// Runs work that deletes a removed account's folders, off the main
+    /// thread.
+    private let inBackground: (@escaping @Sendable () -> Void) -> Void
 
     private struct Index: Codable {
         var accounts: [Account] = []
@@ -128,8 +136,14 @@ final class AccountStore {
 
     private var index: Index
 
-    init() {
-        if let data = try? Data(contentsOf: AccountStore.indexURL),
+    /// The list in the app's Application Support, unless the tests keep it
+    /// elsewhere.
+    init(indexURL: URL? = nil, defaults: UserDefaults = .standard,
+         inBackground: @escaping (@escaping @Sendable () -> Void) -> Void = { work in Task.detached(priority: .utility) { work() } }) {
+        self.indexURL = indexURL ?? AccountStore.defaultIndexURL
+        self.defaults = defaults
+        self.inBackground = inBackground
+        if let data = try? Data(contentsOf: self.indexURL),
            let decoded = try? JSONDecoder().decode(Index.self, from: data) {
             index = decoded
         } else {
@@ -145,7 +159,7 @@ final class AccountStore {
                 write()
             }
             if !left.isEmpty {
-                Task.detached(priority: .utility) {
+                inBackground {
                     for id in left {
                         AccountData(accountID: id).removeFolders()
                     }
@@ -210,14 +224,41 @@ final class AccountStore {
             index = before
             return false
         }
-        // The index no longer lists it, so nothing opens its folders again,
-        // and deleting what may be thousands of covers needn't hold up the
-        // account opening in its place. It's listed as removing, so a quit
-        // before this finishes is caught on the next launch.
-        let removed = AccountData(accountID: replaced.id)
-        removed.removeCredentialAndSettings()
-        Task.detached(priority: .utility) { removed.removeFolders() }
+        deleteData(replaced.id)
         return true
+    }
+
+    /// Removes a signed-out account from this device: the list drops it, in
+    /// one write, then everything kept for it is deleted, unsent changes
+    /// included. A signed-in account isn't removed, since it's signed out
+    /// first. If the write fails, nothing changes, in memory or on disk, and
+    /// it returns false.
+    func remove(_ id: String) -> Bool {
+        guard let account = index.accounts.first(where: { $0.id == id }),
+              AccountSwitching.isSignedOut(account, hasCredential: { Keychain.credential(for: $0) != nil })
+        else { return false }
+        let before = index
+        index.accounts.removeAll { $0.id == id }
+        if index.currentID == id {
+            index.currentID = nil
+        }
+        index.removing = (index.removing ?? []) + [id]
+        guard write() else {
+            index = before
+            return false
+        }
+        deleteData(id)
+        return true
+    }
+
+    /// Deletes what's kept for an account the list no longer has. Nothing
+    /// opens its folders again, and deleting what may be thousands of covers
+    /// needn't hold anything up. It's listed as removing, so a quit before
+    /// this finishes is caught on the next launch.
+    private func deleteData(_ id: String) {
+        let removed = AccountData(accountID: id)
+        removed.removeCredentialAndSettings(defaults: defaults)
+        inBackground { removed.removeFolders() }
     }
 
     /// Stops using the current account, keeping its data for signing in
@@ -230,9 +271,9 @@ final class AccountStore {
     @discardableResult
     private func write() -> Bool {
         do {
-            try FileManager.default.createDirectory(at: AccountStore.accountsFolder, withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: indexURL.deletingLastPathComponent(), withIntermediateDirectories: true)
             let data = try JSONEncoder().encode(index)
-            try data.write(to: AccountStore.indexURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            try data.write(to: indexURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
             return true
         } catch {
             Task { await Diagnostics.shared.log(.app, "couldn't save the accounts: \(Diagnostics.describe(error))") }
@@ -248,7 +289,23 @@ enum AccountSwitching {
     /// The accounts signed in on this device, other than except, in order:
     /// not signed out, with their credential still in the Keychain.
     static func signedIn(in accounts: [Account], except: String?, hasCredential: (String) -> Bool) -> [Account] {
-        accounts.filter { !$0.signedOut && $0.id != except && hasCredential($0.id) }
+        accounts.filter { $0.id != except && !isSignedOut($0, hasCredential: hasCredential) }
+    }
+
+    /// The accounts the sign-in screen lists, other than except, whose own
+    /// sign-in it's for: those signed in, to open, then those signed out, to
+    /// sign in to again or remove. Once the last account is signed out of,
+    /// the screen is the only way to reach them.
+    static func onSignInScreen(in accounts: [Account], except: String?, hasCredential: (String) -> Bool) -> [Account] {
+        let others = accounts.filter { $0.id != except }
+        return others.filter { !isSignedOut($0, hasCredential: hasCredential) } + others.filter { isSignedOut($0, hasCredential: hasCredential) }
+    }
+
+    /// Whether account is signed out on this device: the server or the user
+    /// ended its sign-in, or its credential is gone. Only such an account can
+    /// be removed.
+    static func isSignedOut(_ account: Account, hasCredential: (String) -> Bool) -> Bool {
+        account.signedOut || !hasCredential(account.id)
     }
 
     /// The account to open after ended's sign-in ends, or nil for none.

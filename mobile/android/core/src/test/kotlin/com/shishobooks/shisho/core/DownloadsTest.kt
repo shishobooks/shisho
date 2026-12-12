@@ -131,6 +131,46 @@ class DownloadStoreTest {
     }
 
     /**
+     * A copy that won't open is taken away: a finished Download goes with
+     * it, and one whose replacement is queued keeps that replacement, with
+     * no copy to use meanwhile, as on iOS.
+     */
+    @Test
+    fun aCopyThatWontOpenKeepsAQueuedReplacement() = runTest {
+        val store = store()
+        store.queueDownloads(listOf(10, 11))
+        store.markDownloaded(10, 987)
+        store.markDownloaded(11, 1100)
+        val deleted = mutableListOf<String>()
+
+        assertEquals(DiscardedCopy.Download, store.discardCopy(11, isCopy = { true }) { deleted += it })
+        assertNull(store.row(11))
+        assertEquals(listOf("epub"), deleted)
+
+        store.apply(CatalogFixture.page(listOf(book(1, book1, sizes = mapOf(10 to 5000))), 5))
+        store.requeueReplaced()
+        assertEquals(DiscardedCopy.Copy, store.discardCopy(10, isCopy = { true }) { deleted += it })
+        val row = store.row(10)!!
+        assertEquals(DownloadState.Queued, row.state, "the replacement stays on its way")
+        assertFalse(row.replacing, "with no old copy to use meanwhile")
+        assertEquals(listOf("epub", "m4b"), deleted)
+        assertFalse(store.read { bookDownloads(it, 1) }.hasDownloaded)
+    }
+
+    /** A copy a transfer put in its place meanwhile isn't the one that won't open, and stays. */
+    @Test
+    fun anotherCopyInItsPlaceStays() = runTest {
+        val store = store()
+        store.queueDownloads(listOf(10))
+        store.markDownloaded(10, 987)
+        var deletes = 0
+        assertEquals(DiscardedCopy.Nothing, store.discardCopy(10, isCopy = { false }) { deletes++ })
+        assertEquals(DiscardedCopy.Nothing, store.discardCopy(11, isCopy = { true }) { deletes++ }, "no Download")
+        assertEquals(DownloadState.Done, store.row(10)?.state)
+        assertEquals(0, deletes)
+    }
+
+    /**
      * A File finished while the reader still has it open goes once the
      * reader lets go of it. Going back from the end calls that off, and so
      * does asking for it again.
@@ -364,6 +404,16 @@ class BookDownloadsTest {
         val downloads = book(file(10, 300, DownloadState.Queued, replacing = true), file(11, 100, DownloadState.Queued))
         assertEquals(listOf(11L), downloads.cancellable)
         assertTrue(downloads.hasDownloaded)
+    }
+
+    @Test
+    fun aResumeCardSeesOnlyItsFile() {
+        val downloads = book(file(10, 300, DownloadState.Done), file(11, 100, null))
+        val audiobook = downloads.only(11)!!
+        assertEquals(listOf(11L), audiobook.files.map { it.fileId })
+        assertFalse(audiobook.hasDownloaded, "the ebook being here doesn't make the audiobook downloaded")
+        assertEquals(BookDownloads.Phase.NotDownloaded(1, 100), audiobook.phase(emptyMap()))
+        assertNull(downloads.only(12), "a File with nothing to download")
     }
 
     @Test

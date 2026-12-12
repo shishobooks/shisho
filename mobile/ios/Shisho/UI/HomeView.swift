@@ -255,8 +255,8 @@ private struct ShelfBook: View {
 /// left, drawn as a card rather than a Library cell, since a tap here
 /// doesn't open the Book's page: a small cover beside the title, and a
 /// Listen or Read button that fills as far as the user is. Pressing and
-/// holding offers the Book's page, and, for a Recent Reference Book, taking
-/// it off the shelf it's on.
+/// holding offers the Book's page, its File's Download, and, for a Recent
+/// Reference Book, taking it off the shelf it's on.
 struct ResumeTile: View {
     @Environment(AppModel.self) private var model
     @ScaledMetric(relativeTo: .body) private var scaledWidth: CGFloat = 164
@@ -265,8 +265,7 @@ struct ResumeTile: View {
     @ScaledMetric(relativeTo: .body) private var squareCover: CGFloat = 60
     let item: CatalogStore.ContinueItem
     let identifier: String
-    /// The Book's Downloads, for the line saying where they stand and the
-    /// menu that starts or removes them.
+    /// The Book's Downloads. The card shows and offers only its File's.
     var downloads: BookDownloads?
     /// The card's width, or nil for the shelf's.
     var width: CGFloat?
@@ -276,6 +275,9 @@ struct ResumeTile: View {
     private var coverWidth: CGFloat { item.listens ? squareCover : rowHeight * 2 / 3 }
     private var coverHeight: CGFloat { item.listens ? squareCover : rowHeight }
     private var playing: Bool { model.player?.file?.fileID == item.fileID && model.player?.isPlaying == true }
+    /// The card is about the File it opens, so its Download line and menu
+    /// are that File's alone, not the Book's other Files.
+    private var fileDownloads: BookDownloads? { downloads?.only(fileID: item.fileID) }
 
     /// How far through: the Read-through's progress, or for a Reference
     /// Book, which never has one underway, its place in the File. Nil until
@@ -318,7 +320,7 @@ struct ResumeTile: View {
                         }
                         // Right under the title and author, not at the foot of
                         // the row, which an ebook's taller cover sets.
-                        ResumeDownloadLine(downloads: downloads)
+                        ResumeDownloadLine(downloads: fileDownloads)
                             .padding(.top, 2)
                     }
                     .frame(maxWidth: .infinity, minHeight: rowHeight, alignment: .topLeading)
@@ -346,7 +348,7 @@ struct ResumeTile: View {
                 }
                 .accessibilityIdentifier("\(identifier).remove")
             }
-            BookDownloadMenu(book: item.book, downloads: downloads)
+            ResumeDownloadMenu(fileID: item.fileID, fileType: item.fileType, downloads: fileDownloads)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(resumeLabel)
@@ -394,8 +396,8 @@ struct ResumeTile: View {
     private var detail: String {
         var parts: [String] = []
         if let progress { parts.append(String(localized: "\(Int((progress * 100).rounded()))%")) }
-        let progress = downloads?.isDownloading == true ? model.session?.downloads.progress ?? [:] : [:]
-        if let words = downloads?.words(progress: progress) { parts.append(words) }
+        let progress = fileDownloads?.isDownloading == true ? model.session?.downloads.progress ?? [:] : [:]
+        if let words = fileDownloads?.words(progress: progress) { parts.append(words) }
         return parts.joined(separator: ", ")
     }
 
@@ -438,6 +440,41 @@ struct ResumeGrid: View {
         .padding(.horizontal, GridLayout.margin)
         .observing(model.session?.store, id: model.session?.account.id ?? "", into: $downloads) { db in
             try CatalogStore.booksDownloads(db)
+        }
+    }
+}
+
+/// A resume card's Download items: only the File it opens, as that File's
+/// row on its Book's page offers them. downloads is that File's alone
+/// (`BookDownloads.only`), nil when it has no Download.
+private struct ResumeDownloadMenu: View {
+    @Environment(AppModel.self) private var model
+    let fileID: Int
+    let fileType: String
+    let downloads: BookDownloads?
+
+    var body: some View {
+        let manager = model.session?.downloads
+        // A Book's rules give one File's answer when it's the only one there.
+        ForEach(BookDownloads.menu(downloads, canDownload: FileTypes.isKnown(fileType)), id: \.self) { item in
+            switch item {
+            case .cancel:
+                Button { manager?.remove([fileID]) } label: {
+                    Label("Cancel Download", menuIcon: .x)
+                }
+                .accessibilityIdentifier("file.menu.cancelDownload.\(fileID)")
+            case .download:
+                Button { manager?.download([fileID]) } label: {
+                    Label("Download", menuIcon: .download)
+                }
+                .disabled(model.connection != .online)
+                .accessibilityIdentifier("file.menu.download.\(fileID)")
+            case .remove:
+                Button(role: .destructive) { manager?.remove([fileID]) } label: {
+                    Label("Remove Download", menuIcon: .trash)
+                }
+                .accessibilityIdentifier("file.menu.removeDownload.\(fileID)")
+            }
         }
     }
 }

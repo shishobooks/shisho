@@ -21,8 +21,7 @@ struct ServerAddress: Equatable {
         var candidate = trimmed
         if !candidate.contains("://") {
             let host = candidate.split(separator: "/").first.map(String.init) ?? candidate
-            let bareHost = host.split(separator: ":").first.map(String.init) ?? host
-            candidate = (ServerAddress.isLocal(host: bareHost) ? "http://" : "https://") + candidate
+            candidate = (ServerAddress.isLocal(host: ServerAddress.bareHost(host)) ? "http://" : "https://") + candidate
         }
         guard var components = URLComponents(string: candidate),
               let scheme = components.scheme?.lowercased(),
@@ -40,6 +39,16 @@ struct ServerAddress: Equatable {
         }
         guard let url = components.url else { throw Problem.invalid }
         self.url = url
+    }
+
+    /// The host in host and port as typed: a bracketed IPv6 address whole,
+    /// an unbracketed one as it is, and anything else before its port.
+    private static func bareHost(_ hostAndPort: String) -> String {
+        if hostAndPort.hasPrefix("[") {
+            return String(hostAndPort.dropFirst().prefix { $0 != "]" })
+        }
+        if hostAndPort.filter({ $0 == ":" }).count > 1 { return hostAndPort }
+        return hostAndPort.split(separator: ":").first.map(String.init) ?? hostAndPort
     }
 
     /// Whether host is on the local network: localhost, a .local or

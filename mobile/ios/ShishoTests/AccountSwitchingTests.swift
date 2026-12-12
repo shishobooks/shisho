@@ -22,8 +22,18 @@ final class AccountSwitchingTests: XCTestCase {
     }
 
     func testTheOtherAccountsTheSignInScreenOffers() {
-        let accounts = [account("a", signedOut: true), account("b"), account("c", signedOut: true), account("d")]
-        let offered = AccountSwitching.signedIn(in: accounts, except: "a") { $0 != "d" }
-        XCTAssertEqual(offered.map(\.id), ["b"])
+        let accounts = [account("a", signedOut: true), account("c", signedOut: true), account("b"), account("d")]
+        let offered = AccountSwitching.onSignInScreen(in: accounts, except: "a") { $0 != "d" }
+        XCTAssertEqual(
+            offered.map(\.id), ["b", "c", "d"],
+            "signed in first, then signed out, which d is without its credential; not a, whose own sign-in the screen is for"
+        )
+    }
+
+    func testTheSignInScreenListsEveryAccountOnceTheLastIsSignedOutOf() {
+        // Signing out of the last account leaves the screen empty, with no
+        // other way to reach these to sign in again or remove them.
+        let accounts = [account("a", signedOut: true), account("b", signedOut: true)]
+        XCTAssertEqual(AccountSwitching.onSignInScreen(in: accounts, except: nil) { _ in true }.map(\.id), ["a", "b"])
     }
 }

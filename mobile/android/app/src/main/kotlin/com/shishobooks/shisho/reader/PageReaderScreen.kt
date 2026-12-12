@@ -233,6 +233,8 @@ private fun PageReaderBottomBar(model: PageReaderModel) {
                         tag = "reader.scrubber", step = 1.0,
                         onAdjust = { model.goToPage(it.roundToInt().coerceIn(0, lastPage), adjusting = true) },
                         marks = model.marks.map { it * lastPage },
+                        // A File of one page has nowhere to go.
+                        enabled = lastPage > 0,
                     )
                     HistoryButton(Lucide.Redo2, text(R.string.reader_forward_location), model.history.canGoForward, "reader.forward", model::goForward)
                 }

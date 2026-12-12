@@ -12,12 +12,25 @@ class DiagnosticsTest {
     fun theExportNamesNoServerOrCredential() {
         diagnostics.log(Diagnostics.Category.Sync, "sync failed: http://shisho.lan:8080/api Bearer abc.def 192.168.1.20:80 fe80::1 shisho.lan")
         val text = diagnostics.export(
-            listOf(Diagnostics.AccountSummary("0.12.0", emptyList())), listOf("http://shisho.lan:8080"), titles = null,
+            listOf(Diagnostics.AccountSummary("0.12.0", emptyList(), pendingEvents = 0)), listOf("http://shisho.lan:8080"), titles = null,
             appVersion = "0.1.0 (1)", device = "Pixel", system = "Android 16",
         )
         for (secret in listOf("shisho.lan", "abc.def", "192.168.1.20", "fe80")) assertFalse(secret in text, secret)
         assertTrue("server 0.12.0" in text)
         assertTrue("[sync]" in text)
+    }
+
+    /** Each account says how many of its changes haven't reached its server, in iOS's words. */
+    @Test
+    fun eachAccountSaysWhatsWaitingToSync() {
+        val text = diagnostics.export(
+            listOf(Diagnostics.AccountSummary("0.12.0", listOf("stats"), pendingEvents = 3)), emptyList(), titles = null,
+            appVersion = "0.1.0 (1)", device = "Pixel", system = "Android 16",
+        )
+        assertTrue(
+            "Account 1: server 0.12.0, protocol ${Installation.APP_PROTOCOL}, capabilities: stats, changes waiting to sync: 3\n" in text,
+            text,
+        )
     }
 
     @Test

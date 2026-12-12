@@ -59,6 +59,39 @@ struct BookDownloads: Equatable, Sendable {
     /// Every File with a Download of any kind, for removing them all.
     var removable: [Int] { files.filter { $0.state != nil }.map(\.fileID) }
 
+    /// A Download item in a press-and-hold menu, for a Book or one of its
+    /// Files.
+    enum MenuItem: Hashable, Sendable {
+        case download, cancel, remove
+    }
+
+    /// The Download items a press-and-hold menu offers, from a Book's or a
+    /// File's entry in `CatalogStore.booksDownloads`, nil when nothing of it
+    /// is on the device, in which case canDownload says whether it has
+    /// anything this version can download. Cancel while it's on its way,
+    /// otherwise Download while some is missing, and Remove once something
+    /// is here. A replaced File's new copy alone on its way can't be
+    /// cancelled, since that would leave it going, so it offers Remove.
+    static func menu(_ downloads: BookDownloads?, canDownload: Bool) -> [MenuItem] {
+        guard let downloads else { return canDownload ? [.download] : [] }
+        var items: [MenuItem] = []
+        if !downloads.cancellable.isEmpty {
+            items.append(.cancel)
+        } else if !downloads.missing.isEmpty {
+            items.append(.download)
+        }
+        if downloads.hasDownloaded { items.append(.remove) }
+        return items
+    }
+
+    /// Just one File's Download, for a resume card, which is about the File
+    /// it opens rather than its whole Book. Nil when it isn't one this
+    /// version can download.
+    func only(fileID: Int) -> BookDownloads? {
+        let file = files.filter { $0.fileID == fileID }
+        return file.isEmpty ? nil : BookDownloads(bookID: bookID, files: file)
+    }
+
     /// Where the Book's Downloads stand, given how far each has got and why
     /// queued Downloads wait (`DownloadManager.wait`).
     func phase(progress: [Int: Double], wait: DownloadRules.Wait? = nil) -> Phase {
