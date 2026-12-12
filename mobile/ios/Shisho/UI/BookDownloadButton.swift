@@ -125,7 +125,7 @@ struct BookDownloadButton: View {
 /// shelf: Download its Files, Cancel Download while they're on their
 /// way, and Remove Download once something is here. downloads is the Book's
 /// entry from `CatalogStore.booksDownloads`, nil when it has none. Put it
-/// inside a `.contextMenu`, or use `.bookDownloadMenu(book:downloads:)`.
+/// inside a `.contextMenu`, or use `.bookMenu(book:downloads:)`.
 struct BookDownloadMenu: View {
     @Environment(AppModel.self) private var model
     let book: BookSummary
@@ -159,10 +159,72 @@ struct BookDownloadMenu: View {
 }
 
 extension View {
-    /// Adds a Book's Download items as this view's press-and-hold menu. A
-    /// view that has a menu already puts `BookDownloadMenu` in it instead.
-    func bookDownloadMenu(book: BookSummary, downloads: BookDownloads?) -> some View {
-        contextMenu { BookDownloadMenu(book: book, downloads: downloads) }
+    /// Adds a Book cover's press-and-hold menu: its To Read and Lists items,
+    /// then its Download items.
+    func bookMenu(book: BookSummary, downloads: BookDownloads?) -> some View {
+        modifier(BookMenu(book: book, downloads: downloads))
+    }
+}
+
+/// A Book cover's press-and-hold menu, with the Add to List sheet its item
+/// opens: the one around the covers (`addToListHost()`), or the cover's
+/// own.
+private struct BookMenu: ViewModifier {
+    @Environment(\.addToList) private var addToList
+    let book: BookSummary
+    let downloads: BookDownloads?
+    @State private var addingToList = false
+
+    func body(content: Content) -> some View {
+        content
+            .contextMenu {
+                BookListsMenu(book: book) {
+                    if let addToList { addToList.open(book) } else { addingToList = true }
+                }
+                Divider()
+                BookDownloadMenu(book: book, downloads: downloads)
+            }
+            .sheet(isPresented: $addingToList) {
+                AddToListSheet(bookID: book.id, title: book.title)
+            }
+    }
+}
+
+extension EnvironmentValues {
+    /// Opens the Add to List sheet of the view around a grid's covers.
+    @Entry var addToList: AddToListOpener?
+}
+
+/// Opens the Add to List sheet of an `addToListHost()`.
+struct AddToListOpener: Equatable {
+    let open: (BookSummary) -> Void
+
+    /// The host's, for as long as it shows: it sets the host's state.
+    static func == (lhs: AddToListOpener, rhs: AddToListOpener) -> Bool { true }
+}
+
+extension View {
+    /// Holds the Add to List sheet its covers' menus open, so the sheet
+    /// stays when its Book leaves them, as it does on a List's page when
+    /// the user takes it off that List. A host further out holds it
+    /// instead, for a page whose grid goes away with its last Book.
+    func addToListHost() -> some View {
+        modifier(AddToListHost())
+    }
+}
+
+private struct AddToListHost: ViewModifier {
+    @Environment(\.addToList) private var outer
+    @State private var book: BookSummary?
+
+    func body(content: Content) -> some View {
+        if outer != nil {
+            content
+        } else {
+            content
+                .environment(\.addToList, AddToListOpener { book = $0 })
+                .sheet(item: $book) { AddToListSheet(bookID: $0.id, title: $0.title) }
+        }
     }
 }
 

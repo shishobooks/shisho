@@ -158,6 +158,7 @@ enum DownloadSettings {
     private static let wifiOnlyKey = "downloads.wifiOnly"
     private static let removeWhenFinishedKey = "downloads.removeWhenFinished"
     private static let toReadCountKey = "downloads.toReadCount"
+    private static let currentlyReadingKey = "downloads.currentlyReading"
 
     /// The most Books from the top of To Read that download by themselves.
     static let toReadCountRange = 1...20
@@ -167,6 +168,13 @@ enum DownloadSettings {
     static var toReadCount: Int {
         get { UserDefaults.standard.integer(forKey: toReadCountKey) }
         set { UserDefaults.standard.set(newValue, forKey: toReadCountKey) }
+    }
+
+    /// Whether the File each Book on Currently Reading is read in downloads
+    /// by itself (`CurrentlyReadingDownloads`).
+    static var currentlyReading: Bool {
+        get { UserDefaults.standard.bool(forKey: currentlyReadingKey) }
+        set { UserDefaults.standard.set(newValue, forKey: currentlyReadingKey) }
     }
 
     static var wifiOnly: Bool {
@@ -220,6 +228,17 @@ final class DownloadManager {
     }
     /// Follows To Read while its top downloads by itself.
     @ObservationIgnored private var toReadWatch: Task<Void, Never>?
+    /// Whether the Files Currently Reading's Books are read in download by
+    /// themselves.
+    var currentlyReading = DownloadSettings.currentlyReading {
+        didSet {
+            guard currentlyReading != oldValue else { return }
+            DownloadSettings.currentlyReading = currentlyReading
+            watchCurrentlyReading()
+        }
+    }
+    /// Follows Currently Reading while its Files download by themselves.
+    @ObservationIgnored private var currentlyReadingWatch: Task<Void, Never>?
     private(set) var network: DownloadNetwork = .wifi
 
     /// Why queued Downloads aren't transferring, or nil when they may.
@@ -296,6 +315,7 @@ final class DownloadManager {
         accountID = account.id
         folder = account.folder.appendingPathComponent("Downloads", isDirectory: true)
         copies = DownloadCopies(store: store, folder: folder)
+        watchCurrentlyReading()
         watchToRead()
         // A book finished while the reader held it goes now.
         if let pending = try? store.pool.read(CatalogStore.removePending), !pending.isEmpty {
@@ -525,6 +545,56 @@ final class DownloadManager {
     func removeBook(_ bookID: Int) {
         guard let book = book(bookID) else { return }
         remove(book.removable)
+    }
+
+    // MARK: - Currently Reading
+
+    /// Downloads the File each Book on Currently Reading is read in, as
+    /// they change, here, on the web, or on another device, while it's on.
+    private func watchCurrentlyReading() {
+        currentlyReadingWatch?.cancel()
+        currentlyReadingWatch = nil
+        guard !stopped else { return }
+        guard currentlyReading else {
+            // Turned on again, it downloads what's being read then, in
+            // every account, since the setting is the same for all of them.
+            let defaults = UserDefaults.standard
+            for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(AccountData.currentlyReadingDownloadsPrefix) {
+                defaults.removeObject(forKey: key)
+            }
+            return
+        }
+        let pool = store.pool
+        currentlyReadingWatch = Task { [weak self] in
+            // Not while the catalog is being copied, when Currently Reading
+            // holds only the Books copied so far.
+            let files = ValueObservation.tracking { db -> [Int]? in
+                guard try !CatalogStore.syncState(db).startingOver else { return nil }
+                return try CatalogStore.currentlyReadingFiles(db)
+            }.removeDuplicates()
+            do {
+                for try await files in files.values(in: pool) {
+                    if let files { self?.downloadCurrentlyReading(files) }
+                }
+            } catch {}
+        }
+    }
+
+    private func downloadCurrentlyReading(_ files: [Int]) {
+        guard currentlyReading, !stopped else { return }
+        let key = AccountData(accountID: accountID).currentlyReadingDownloadsKey
+        let handled = Set(UserDefaults.standard.array(forKey: key) as? [Int] ?? [])
+        let plan = CurrentlyReadingDownloads.plan(files: files, handled: handled)
+        if !plan.download.isEmpty {
+            log("Currently Reading: \(plan.download.map { "file \($0)" }.joined(separator: ", "))")
+        }
+        // One on the device or on its way already isn't queued again
+        // (`queueDownloads`). Remembered only once queued, so Files that
+        // couldn't be are tried again the next time Currently Reading
+        // changes, or at the next launch.
+        let queued = plan.download.isEmpty || download(plan.download)
+        let remembered = ToReadDownloads.remembered(previous: handled, plan: plan, queued: queued)
+        UserDefaults.standard.set(Array(remembered).sorted(), forKey: key)
     }
 
     // MARK: - The top of To Read
@@ -940,6 +1010,7 @@ final class DownloadManager {
         stopped = true
         retry?.cancel()
         toReadWatch?.cancel()
+        currentlyReadingWatch?.cancel()
         for continuation in backgroundEventsDone.values.joined() { continuation.resume() }
         backgroundEventsDone = [:]
         // Signed in to the same account again, whose new manager has taken

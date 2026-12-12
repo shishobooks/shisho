@@ -138,6 +138,25 @@ fun toReadPlace(db: Db, bookId: Long): Int? {
  */
 fun continueItems(db: Db): List<ContinueItem> = resumeItems(db, currentlyReading(db))
 
+/**
+ * The File each Book on Currently Reading goes on in, as Home's cards open
+ * them ([CurrentlyReadingDownloads]). A Book with more than one File the app
+ * opens counts once one of them has a place, so starting it doesn't
+ * download the first when the user goes on to open another.
+ */
+fun currentlyReadingFiles(db: Db): List<Long> {
+    val types = FileTypes.openable.sorted().joinToString(",") { "'$it'" }
+    return continueItems(db).filter { item ->
+        item.opens && db.first(
+            """
+            SELECT EXISTS (SELECT 1 FROM local_positions WHERE file_id = ?) OR EXISTS (SELECT 1 FROM reading_positions WHERE file_id = ?)
+                OR (SELECT COUNT(*) FROM book_files WHERE book_id = ? AND file_role = 'main' AND file_type IN ($types)) = 1
+            """,
+            item.fileId, item.fileId, item.book.id,
+        ) { it.long(0) != 0L } == true
+    }.map { it.fileId }
+}
+
 /** The Recent Reference Books, each with the File it opens in. */
 fun recentReferenceItems(db: Db, limit: Int? = null): List<ContinueItem> = resumeItems(db, recentReference(db, limit))
 

@@ -128,11 +128,16 @@ internal fun Heatmap(shown: StatsHeatmapResponse, heatmapYear: Int?, selectedDay
         text(R.string.calendar_summary, words.total(total), period, Format.duration(seconds.toDouble()), words.longDay(day))
     } ?: text(R.string.calendar_none_in, period)
     val noReading = text(R.string.calendar_no_reading)
+    val readingWord = text(R.string.stats_reading)
+    val listeningWord = text(R.string.listening)
+    // With how much was reading and listening, as the tooltip shows.
     val browsedWords = browsed?.let { day ->
-        val time = byDay[day] ?: 0
+        val time = CalendarRules.dayTime(shown.days, day)
         when {
             day > shown.today -> words.longDay(day)
-            time > 0 -> words.longDay(day) + ". " + Format.duration(time.toDouble())
+            time.total > 0 -> words.longDay(day) + ". " + Format.duration(time.total.toDouble()) +
+                ". $readingWord " + Format.duration(time.reading.toDouble()) +
+                ". $listeningWord " + Format.duration(time.listening.toDouble())
             else -> words.longDay(day) + ". " + noReading
         }
     }
@@ -322,7 +327,8 @@ private fun HeatmapTooltip(day: String, future: Boolean, time: CalendarRules.Day
         return
     }
     val heading = if (time.total > 0) Format.duration(time.total.toDouble()) else text(R.string.calendar_no_reading)
-    if (time.reading == 0L || time.listening == 0L) {
+    // Both kinds whenever there's any time, so a day of one says which.
+    if (time.total == 0L) {
         ChartTooltip(heading, words.longDay(day))
         return
     }

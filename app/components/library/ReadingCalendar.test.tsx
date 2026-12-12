@@ -1,5 +1,7 @@
-import { render } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+
+import type { ReadingStatsDay } from "@/types";
 
 import { ReadingHeatmap } from "./ReadingCalendar";
 
@@ -7,9 +9,10 @@ const heatmap = (props: {
   from?: string;
   to?: string;
   selectedDay?: string | null;
+  days?: ReadingStatsDay[];
 }) => (
   <ReadingHeatmap
-    days={[]}
+    days={props.days ?? []}
     from={props.from ?? "2025-11-16"}
     onSelectDay={() => {}}
     period="the last 12 months"
@@ -82,5 +85,20 @@ describe("ReadingHeatmap", () => {
       .filter((t) => t && /^[A-Z][a-z]{2}$/.test(t));
     expect(months[0]).toBe("Dec");
     expect(months.filter((m) => m === "Dec")).toHaveLength(1);
+  });
+
+  it("says a day of only listening was listening", () => {
+    render(
+      heatmap({
+        days: [
+          { day: "2026-11-10", reading_seconds: 0, listening_seconds: 5400 },
+        ],
+      }),
+    );
+    fireEvent.pointerEnter(document.querySelector('[data-day="2026-11-10"]')!);
+    const tip = screen.getByRole("tooltip");
+    expect(tip).toHaveTextContent("1h 30m");
+    expect(tip).toHaveTextContent(/Reading\s*0m/);
+    expect(tip).toHaveTextContent(/Listening\s*1h 30m/);
   });
 });

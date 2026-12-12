@@ -844,6 +844,15 @@ fun DownloadSettingsScreen() {
                 )
                 Hairline()
                 SettingToggle(
+                    text(R.string.currently_reading_downloads), text(R.string.currently_reading_downloads_hint), settings.currentlyReading,
+                    {
+                        settings.currentlyReading = it
+                        model.session?.downloads?.currentlyReadingChanged()
+                    },
+                    "downloads.currentlyReading",
+                )
+                Hairline()
+                SettingToggle(
                     text(R.string.to_read_downloads), text(R.string.to_read_downloads_hint), settings.toReadCount > 0,
                     {
                         settings.toReadCount = if (it) ToReadDownloads.DEFAULT_COUNT else 0

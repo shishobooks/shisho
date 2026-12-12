@@ -451,10 +451,13 @@ private fun StepCircle(icon: Lucide, label: String, tag: String, enabled: Boolea
 
 /** The Lists a Book can go in, each with a check when it's there, and a new List made right here. */
 @Composable
-private fun AddToListSheet(bookId: Long, close: () -> Unit) {
+fun AddToListSheet(bookId: Long, close: () -> Unit) {
     val model = LocalModel.current
     val scope = rememberCoroutineScope()
-    val choices by observed("listChoices", bookId) { listChoices(it, bookId) }
+    // With the Book they're for, so a grid's sheet doesn't show the last
+    // Book's checks until this one's are read.
+    val read by observed("listChoices", bookId) { bookId to listChoices(it, bookId) }
+    val choices = read?.takeIf { it.first == bookId }?.second
     var making by rememberSaveable { mutableStateOf(false) }
     Sheet(close) { hide ->
         SheetHeading(text(R.string.add_to_list)) { SmallPrimaryButton(text(R.string.done), hide, Modifier.testTag("addToList.done")) }

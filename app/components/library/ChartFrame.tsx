@@ -2,6 +2,11 @@ import type { HTMLAttributes, ReactNode } from "react";
 
 import { cn } from "@/libraries/utils";
 import { yPercent } from "@/utils/chartTicks";
+import { formatDuration } from "@/utils/format";
+
+// Reading and listening keep the same colours on every chart.
+export const READING_BAR = "bg-reading";
+export const LISTENING_BAR = "bg-listening";
 
 /**
  * The frame every app chart draws in: y-axis labels at its ticks, a
@@ -86,5 +91,29 @@ export const ChartTooltip = ({
     }}
   >
     {children}
+  </div>
+);
+
+/** A chart tooltip's figure, in bold at its top. */
+export const TooltipHeading = ({ children }: { children: ReactNode }) => (
+  <div className="text-sm font-semibold tabular-nums text-foreground">
+    {children}
+  </div>
+);
+
+/** One series' time in a chart tooltip, beside its colour. */
+export const TooltipSeries = ({
+  className,
+  label,
+  seconds,
+}: {
+  className: string;
+  label: string;
+  seconds: number;
+}) => (
+  <div className="flex items-center gap-1.5 text-muted-foreground">
+    <span className={cn("h-2 w-2 rounded-sm", className)} />
+    {label}
+    <span className="ml-auto pl-3 tabular-nums">{formatDuration(seconds)}</span>
   </div>
 );

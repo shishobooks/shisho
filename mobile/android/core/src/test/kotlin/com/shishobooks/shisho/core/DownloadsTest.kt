@@ -656,3 +656,50 @@ class ToReadDownloadsTest {
         assertEquals(setOf(5L), ToReadDownloads.remembered(setOf(5, 3), plan, queued = false))
     }
 }
+
+/** Downloading what's being read: which Files download, and which are remembered so a Download the user removed stays removed. */
+class CurrentlyReadingDownloadsTest {
+    @Test
+    fun downloadsEachBooksFile() {
+        val plan = CurrentlyReadingDownloads.plan(listOf(50, 30), handled = emptySet())
+        assertEquals(listOf(50L, 30L), plan.download)
+        assertEquals(setOf(50L, 30L), plan.handled)
+    }
+
+    @Test
+    fun aRemovedDownloadStaysRemovedWhileItsBookIsBeingRead() {
+        // The user removed 50's Download.
+        assertEquals(emptyList(), CurrentlyReadingDownloads.plan(listOf(50, 30), handled = setOf(50, 30)).download)
+    }
+
+    @Test
+    fun aBookStartedDownloadsItsFile() {
+        val plan = CurrentlyReadingDownloads.plan(listOf(90, 50), handled = setOf(50))
+        assertEquals(listOf(90L), plan.download)
+        assertEquals(setOf(90L, 50L), plan.handled)
+    }
+
+    @Test
+    fun movingToAnotherFileDownloadsThatOne() {
+        // The Book's audiobook, 51, was listened to after its ebook, 50.
+        val plan = CurrentlyReadingDownloads.plan(listOf(51), handled = setOf(50))
+        assertEquals(listOf(51L), plan.download)
+        // 50 downloads again if the Book goes back to it.
+        assertEquals(setOf(51L), plan.handled)
+    }
+
+    @Test
+    fun aBookFinishedIsForgotten() {
+        val plan = CurrentlyReadingDownloads.plan(listOf(30), handled = setOf(50, 30))
+        assertEquals(emptyList(), plan.download)
+        // 50 downloads again if its Book is started again.
+        assertEquals(setOf(30L), plan.handled)
+    }
+
+    @Test
+    fun nothingBeingReadForgetsEverything() {
+        val plan = CurrentlyReadingDownloads.plan(emptyList(), handled = setOf(50))
+        assertEquals(emptyList(), plan.download)
+        assertEquals(emptySet(), plan.handled)
+    }
+}

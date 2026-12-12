@@ -440,11 +440,12 @@ struct BookGrid: View {
                         .opacity(onDevice ? 1 : 0.5)
                 }
                 .buttonStyle(PressableStyle())
-                .bookDownloadMenu(book: book, downloads: downloads?[book.id])
+                .bookMenu(book: book, downloads: downloads?[book.id])
                 .accessibilityHint(onDevice ? "" : String(localized: "Not downloaded"))
             }
         }
         .padding(.horizontal, GridLayout.margin)
+        .addToListHost()
         .accessibilityIdentifier(identifier)
         .observing(model.session?.store, id: model.session?.account.id ?? "", into: $downloads) { db in
             try CatalogStore.booksDownloads(db)

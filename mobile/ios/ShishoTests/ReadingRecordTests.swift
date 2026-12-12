@@ -94,6 +94,32 @@ final class ReadingRecordTests: XCTestCase {
         XCTAssertEqual(entries.map(\.files), [1, 1], "each Book's audiobook can be downloaded")
     }
 
+    func testCurrentlyReadingDownloadsTheFileEachBookIsReadIn() throws {
+        try store.record(.start(book: 1), at: now)
+        try store.record(.start(book: 3), at: now)
+        try store.record(.pause(book: 3), at: now)
+        try store.record(.addToRead(book: 2), at: now)
+        XCTAssertEqual(try store.pool.read { try CatalogStore.currentlyReadingFiles($0) }, [10],
+                       "a paused Book and one on To Read wait")
+    }
+
+    func testCurrentlyReadingWaitsToSeeWhichOfABooksFilesIsRead() throws {
+        try store.apply(page("""
+        {"entries":[{"kind":"book","id":4,"library_id":1,"book":{"id":4,"library_id":1,"title":"Book 4","sort_title":"Book 4",
+         "created_at":"2026-01-01T00:00:00Z","cover_version":"","files":[
+          {"id":40,"file_type":"m4b","file_role":"main","size_bytes":10,"audiobook_duration_seconds":600},
+          {"id":41,"file_type":"epub","file_role":"main","size_bytes":10}]}}],"cursor":3}
+        """))
+        try store.record(.start(book: 4), at: now)
+        XCTAssertEqual(try store.pool.read { try CatalogStore.currentlyReadingFiles($0) }, [],
+                       "either File could be the one read")
+        try store.apply(page("""
+        {"entries":[{"kind":"reading_position","id":41,"reading_position":{"file_id":41,"cfi":"epubcfi(/6/4!/4/2)","seconds":0,
+         "percentage":0.1,"occurred_at":"2027-01-15T07:00:00Z","source":"web_reader"}}],"cursor":4}
+        """))
+        XCTAssertEqual(try store.pool.read { try CatalogStore.currentlyReadingFiles($0) }, [41])
+    }
+
     func testToReadOrderFollowsMovesMadeOffline() throws {
         for id in [1, 2, 3] { try store.record(.addToRead(book: id), at: now) }
         try store.record(.moveToRead(book: 3, after: nil), at: now)

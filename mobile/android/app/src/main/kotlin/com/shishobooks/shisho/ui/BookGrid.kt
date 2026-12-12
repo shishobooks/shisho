@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
@@ -32,6 +33,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,11 +54,14 @@ import androidx.compose.ui.unit.dp
 import com.shishobooks.shisho.R
 import com.shishobooks.shisho.core.AppTab
 import com.shishobooks.shisho.core.BookDownloads
+import com.shishobooks.shisho.core.BookListsMenu
+import com.shishobooks.shisho.core.BookListsMenuItem
 import com.shishobooks.shisho.core.BookSummary
 import com.shishobooks.shisho.core.ConnectionRules
 import com.shishobooks.shisho.core.DownloadMenu
 import com.shishobooks.shisho.core.Format
 import com.shishobooks.shisho.core.GridLayout
+import com.shishobooks.shisho.core.ReadingChange
 import com.shishobooks.shisho.core.Route
 import com.shishobooks.shisho.core.booksDownloads
 import kotlinx.coroutines.launch
@@ -113,7 +118,14 @@ fun CoverGrid(
     val downloaded = remember(downloads) { downloads?.values?.filter { it.hasDownloaded }?.mapTo(HashSet()) { it.bookId } }
     BoxWithConstraints(modifier) {
         val layout = GridLayout.of(maxWidth.value, Theme.tablet, Theme.largeText)
-        CompositionLocalProvider(LocalBooksDownloads provides downloads.orEmpty(), LocalDownloadedBooks provides downloaded) {
+        // The Add to List sheet its covers' menus open, held here so it
+        // stays when its Book leaves the grid, as it does on a List's page
+        // when the user takes it off that List.
+        var addingToList by rememberSaveable { mutableStateOf<Long?>(null) }
+        val addToList = remember { { bookId: Long -> addingToList = bookId } }
+        CompositionLocalProvider(
+            LocalBooksDownloads provides downloads.orEmpty(), LocalDownloadedBooks provides downloaded, LocalAddToList provides addToList,
+        ) {
             LazyVerticalGrid(
                 GridCells.Fixed(layout.columns), Modifier.fillMaxSize(), state,
                 contentPadding = PaddingValues(start = PageMargin, end = PageMargin, bottom = 32.dp),
@@ -121,8 +133,12 @@ fun CoverGrid(
                 horizontalArrangement = Arrangement.spacedBy(GridLayout.SPACING.dp),
             ) { content(layout) }
         }
+        addingToList?.let { AddToListSheet(it) { addingToList = null } }
     }
 }
+
+/** Opens the Add to List sheet of the [CoverGrid] around a cover, or null outside one. */
+private val LocalAddToList = compositionLocalOf<((Long) -> Unit)?> { null }
 
 /** Each Book with a Download of any of its Files, for the covers of the grid around them. */
 val LocalBooksDownloads = compositionLocalOf<Map<Long, BookDownloads>> { emptyMap() }
@@ -159,15 +175,15 @@ fun BookCell(
 ) {
     // Where its Downloads stand after the rest: "Downloading, 40%", or "Downloaded".
     val spoken = listOfNotNull(spokenBook(book, seriesNumber), bookDownloadWords(downloads)).joinToString(", ")
-    var menu by remember { mutableStateOf(false) }
-    // Pressed and held, it offers what the Book page's Download button does.
-    val hasMenu = DownloadMenu.book(downloads, book.fileTypes).isNotEmpty()
+    var menu by remember(book.id) { mutableStateOf(false) }
+    var addingToList by remember(book.id) { mutableStateOf(false) }
+    val gridAddToList = LocalAddToList.current
     val notDownloaded = text(R.string.not_downloaded)
     Box {
         Column(
             Modifier
                 .testTag("book.cell")
-                .pressable(scale = 0.96f, onLongClick = if (hasMenu) ({ menu = true }) else null, longClickLabel = text(R.string.show_download_options), onClick = open)
+                .pressable(scale = 0.96f, onLongClick = { menu = true }, longClickLabel = text(R.string.show_book_options), onClick = open)
                 .semantics {
                     contentDescription = spoken
                     if (dimmed) stateDescription = notDownloaded
@@ -191,7 +207,55 @@ fun BookCell(
                 }
             }
         }
-        ChoiceMenu(menu, { menu = false }) { BookDownloadMenuItems(book, downloads) { menu = false } }
+        // Pressed and held, it offers what the Book page's status menu and
+        // Add to List do for To Read and Lists, and what its Download
+        // button does.
+        ChoiceMenu(menu, { menu = false }) {
+            BookListsMenuItems(book, { menu = false }) {
+                if (gridAddToList != null) gridAddToList(book.id) else addingToList = true
+            }
+            if (DownloadMenu.book(downloads, book.fileTypes).isNotEmpty()) {
+                HorizontalDivider(Modifier.padding(vertical = 4.dp), 1.dp, Theme.border)
+                BookDownloadMenuItems(book, downloads) { menu = false }
+            }
+        }
+        if (addingToList) AddToListSheet(book.id) { addingToList = false }
+    }
+}
+
+/** A Book's To Read and Lists items for its press-and-hold menu ([BookListsMenu]). */
+@Composable
+private fun BookListsMenuItems(book: BookSummary, close: () -> Unit, addToList: () -> Unit) {
+    val model = LocalModel.current
+    val scope = rememberCoroutineScope()
+    BookListsMenu.items(book.status).forEach { item ->
+        when (item) {
+            BookListsMenuItem.AddToRead -> MenuItem(
+                text(R.string.add_to_to_read), "book.menu.addToRead",
+                {
+                    close()
+                    scope.record(model, ReadingChange.AddToRead(book.id))
+                },
+                Lucide.BookmarkPlus,
+            )
+            BookListsMenuItem.RemoveFromToRead -> MenuItem(
+                text(R.string.remove_from_to_read), "book.menu.removeFromToRead",
+                {
+                    close()
+                    scope.record(model, ReadingChange.RemoveFromToRead(book.id))
+                },
+                Lucide.Trash,
+                destructive = true,
+            )
+            BookListsMenuItem.AddToList -> MenuItem(
+                text(R.string.add_to_list), "book.menu.addToList",
+                {
+                    close()
+                    addToList()
+                },
+                Lucide.ListPlus,
+            )
+        }
     }
 }
 

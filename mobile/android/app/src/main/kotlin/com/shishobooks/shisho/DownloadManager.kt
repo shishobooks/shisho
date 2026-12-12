@@ -17,6 +17,7 @@ import com.shishobooks.shisho.core.AccountData
 import com.shishobooks.shisho.core.ApiClient
 import com.shishobooks.shisho.core.ApiError
 import com.shishobooks.shisho.core.CatalogStore
+import com.shishobooks.shisho.core.CurrentlyReadingDownloads
 import com.shishobooks.shisho.core.DiscardedCopy
 import com.shishobooks.shisho.core.DownloadNetwork
 import com.shishobooks.shisho.core.DownloadRow
@@ -27,6 +28,7 @@ import com.shishobooks.shisho.core.Settings
 import com.shishobooks.shisho.core.ToReadDownloads
 import com.shishobooks.shisho.core.bookDownloads
 import com.shishobooks.shisho.core.clearRemovePending
+import com.shishobooks.shisho.core.currentlyReadingFiles
 import com.shishobooks.shisho.core.deleteDownloads
 import com.shishobooks.shisho.core.describe
 import com.shishobooks.shisho.core.discardCopy
@@ -69,13 +71,14 @@ import kotlinx.coroutines.withContext
 
 /**
  * The Download settings, for every account on the device: Wi-Fi only,
- * Remove when finished, and the top of To Read, each off until the user
- * turns it on, as on iOS.
+ * Remove when finished, Currently Reading, and the top of To Read, each off
+ * until the user turns it on, as on iOS.
  */
 class DownloadSettings(private val settings: Settings) {
     private val wifiOnlyState = mutableStateOf(settings.string(WIFI_ONLY) == "true")
     private val removeWhenFinishedState = mutableStateOf(settings.string(REMOVE_WHEN_FINISHED) == "true")
     private val toReadCountState = mutableStateOf(settings.long(TO_READ_COUNT)?.toInt() ?: 0)
+    private val currentlyReadingState = mutableStateOf(settings.string(CURRENTLY_READING) == "true")
 
     var wifiOnly: Boolean
         get() = wifiOnlyState.value
@@ -91,6 +94,14 @@ class DownloadSettings(private val settings: Settings) {
             settings.set(REMOVE_WHEN_FINISHED, value.toString())
         }
 
+    /** Whether the File each Book on Currently Reading is read in downloads by itself (`CurrentlyReadingDownloads`). */
+    var currentlyReading: Boolean
+        get() = currentlyReadingState.value
+        set(value) {
+            currentlyReadingState.value = value
+            settings.set(CURRENTLY_READING, value.toString())
+        }
+
     /** How many Books from the top of To Read download by themselves, or 0 for none (`ToReadDownloads`). */
     var toReadCount: Int
         get() = toReadCountState.value
@@ -103,6 +114,7 @@ class DownloadSettings(private val settings: Settings) {
         const val WIFI_ONLY = "downloads.wifiOnly"
         const val REMOVE_WHEN_FINISHED = "downloads.removeWhenFinished"
         const val TO_READ_COUNT = "downloads.toReadCount"
+        const val CURRENTLY_READING = "downloads.currentlyReading"
     }
 }
 
@@ -125,6 +137,8 @@ class DownloadManager(
     private val kept: Settings,
     /** The key for them there (`AccountData.toReadDownloadsKey`). */
     private val toReadKey: String,
+    /** The key there for the Files from Currently Reading it downloaded (`AccountData.currentlyReadingDownloadsKey`). */
+    private val currentlyReadingKey: String,
     private val log: (String) -> Unit,
 ) : PlayerDownloads {
     // A store that fails, as with a full disk, is logged rather than
@@ -185,6 +199,9 @@ class DownloadManager(
     /** Follows To Read while its top downloads by itself. */
     private var toReadWatch: Job? = null
 
+    /** Follows Currently Reading while its Files download by themselves. */
+    private var currentlyReadingWatch: Job? = null
+
     /** Counts asks to transfer, so a worker finishing as one comes reads the queue again. */
     @Volatile
     private var asked = 0
@@ -202,6 +219,7 @@ class DownloadManager(
                 throw error
             } catch (error: Exception) {
                 log("couldn't read the Downloads: ${describe(error)}")
+                watchCurrentlyReading()
                 watchToRead()
                 return@launch
             }
@@ -213,6 +231,7 @@ class DownloadManager(
             if (rows.any { it.state == DownloadState.Queued } || missing.isNotEmpty()) pump()
             // After the sweep, so it doesn't take the part of a Book it
             // queues for one left over.
+            watchCurrentlyReading()
             watchToRead()
         }
         scope.launch {
@@ -338,6 +357,45 @@ class DownloadManager(
     /** Removes every Download of a Book's Files. */
     fun removeBook(bookId: Long) {
         scope.launch { remove(store.read { bookDownloads(it, bookId) }.removable) }
+    }
+
+    // Currently Reading
+
+    /** The setting changed: what's being read downloads as it is now, or stops being followed. */
+    fun currentlyReadingChanged() = watchCurrentlyReading()
+
+    /** Downloads the File each Book on Currently Reading is read in, as they change, here, on the web, or on another device, while it's on. */
+    private fun watchCurrentlyReading() {
+        currentlyReadingWatch?.cancel()
+        currentlyReadingWatch = null
+        if (!settings.currentlyReading) {
+            // Turned on again, it downloads what's being read then, for
+            // every account, since the setting is every account's.
+            kept.keys.filter { it.startsWith(AccountData.CURRENTLY_READING_DOWNLOADS_PREFIX) }.forEach(kept::remove)
+            return
+        }
+        currentlyReadingWatch = scope.launch {
+            // Not while the catalog is copied from the start, when Currently
+            // Reading holds only the Books copied so far.
+            store.observe { db -> if (syncState(db).startingOver) null else currentlyReadingFiles(db) }
+                .distinctUntilChanged()
+                .collect { fileIds -> if (fileIds != null) downloadCurrentlyReading(fileIds) }
+        }
+    }
+
+    /** Downloads what [CurrentlyReadingDownloads] plans for the Files Currently Reading's Books are read in. */
+    private suspend fun downloadCurrentlyReading(fileIds: List<Long>) {
+        if (!settings.currentlyReading) return
+        val handled = kept.string(currentlyReadingKey)?.split(",")?.mapNotNull(String::toLongOrNull)?.toSet().orEmpty()
+        val plan = CurrentlyReadingDownloads.plan(fileIds, handled)
+        if (plan.download.isNotEmpty()) log("Currently Reading: ${files(plan.download)}")
+        // One on the device or on its way already isn't queued again
+        // (queueDownloads). Remembered only once queued, so Files that
+        // couldn't be are tried again the next time Currently Reading
+        // changes, or at the next launch.
+        val queued = plan.download.isEmpty() || queue(plan.download)
+        val remembered = ToReadDownloads.remembered(handled, plan, queued)
+        kept.set(currentlyReadingKey, remembered.sorted().joinToString(",").ifEmpty { null })
     }
 
     // The top of To Read

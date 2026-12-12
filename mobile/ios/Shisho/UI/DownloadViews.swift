@@ -554,6 +554,10 @@ private struct DownloadSettingsCard: View {
                           description: "A Download is removed once you listen to or read it to the end.",
                           isOn: $downloads.removeWhenFinished, identifier: "downloads.removeWhenFinished")
             SettingsDivider()
+            SettingToggle(title: "Download Currently Reading",
+                          description: "The File you're reading or listening to in each Book on Currently Reading downloads by itself, so you can keep going offline.",
+                          isOn: $downloads.currentlyReading, identifier: "downloads.currentlyReading")
+            SettingsDivider()
             SettingToggle(title: "Download the top of To Read",
                           description: "The first Books on To Read download by themselves, with all their Files, so what's next is ready offline.",
                           isOn: Binding(get: { downloads.toReadCount > 0 },

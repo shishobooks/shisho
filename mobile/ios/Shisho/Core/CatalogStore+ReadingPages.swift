@@ -143,6 +143,20 @@ extension CatalogStore {
         }
     }
 
+    /// The File each Book on Currently Reading goes on in, as Home's cards
+    /// open them (`CurrentlyReadingDownloads`). A Book with more than one
+    /// File the app opens counts once one of them has a place, so starting
+    /// it doesn't download the first when the user goes on to open another.
+    static func currentlyReadingFiles(_ db: Database) throws -> [Int] {
+        let types = (readableTypes.union(["m4b"])).map { "'\($0)'" }.joined(separator: ",")
+        return try continueItems(db).filter { item in
+            try Bool.fetchOne(db, sql: """
+                SELECT EXISTS (SELECT 1 FROM local_positions WHERE file_id = ?) OR EXISTS (SELECT 1 FROM reading_positions WHERE file_id = ?)
+                    OR (SELECT COUNT(*) FROM book_files WHERE book_id = ? AND file_role = 'main' AND file_type IN (\(types))) = 1
+                """, arguments: [item.fileID, item.fileID, item.book.id]) == true
+        }.map(\.fileID)
+    }
+
     /// Notes that a File's Book was opened now, for Recent Reference.
     func noteOpened(fileID: Int, at date: Date = Date()) throws {
         try pool.write { db in

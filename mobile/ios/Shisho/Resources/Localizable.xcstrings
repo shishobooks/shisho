@@ -782,6 +782,9 @@
     "Download All" : {
 
     },
+    "Download Currently Reading" : {
+
+    },
     "Download Settings" : {
 
     },
@@ -2145,6 +2148,9 @@
 
     },
     "The Books stay Reference. Opening one again brings it back here." : {
+
+    },
+    "The File you're reading or listening to in each Book on Currently Reading downloads by itself, so you can keep going offline." : {
 
     },
     "The List goes for everyone it's shared with. The Books in it stay in your Libraries." : {

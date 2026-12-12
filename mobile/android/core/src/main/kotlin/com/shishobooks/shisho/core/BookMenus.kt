@@ -33,6 +33,24 @@ object StatusMenu {
     }
 }
 
+/** An item of a Book cover's press-and-hold menu for To Read and Lists, which the app names. */
+enum class BookListsMenuItem { AddToRead, RemoveFromToRead, AddToList }
+
+/**
+ * What a Book cover's press-and-hold menu offers for To Read and Lists, as
+ * the iOS app's `BookListsMenu`: Add to To Read, or Remove from To Read once
+ * it's there, as the Book page's status menu offers them, and Add to List,
+ * whose sheet holds every List however many there are.
+ */
+object BookListsMenu {
+    fun items(status: String?): List<BookListsMenuItem> = buildList {
+        if (ReadingTransitions.canQueue(status)) {
+            add(if (status == "to_read") BookListsMenuItem.RemoveFromToRead else BookListsMenuItem.AddToRead)
+        }
+        add(BookListsMenuItem.AddToList)
+    }
+}
+
 /** An item of a Book's or File's press-and-hold Download menu. */
 enum class DownloadMenuItem { Download, Cancel, Remove }
 

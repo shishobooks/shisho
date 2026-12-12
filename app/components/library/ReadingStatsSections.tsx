@@ -1,7 +1,14 @@
 import { Star } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
-import { ChartFrame, ChartTooltip } from "@/components/library/ChartFrame";
+import {
+  ChartFrame,
+  ChartTooltip,
+  LISTENING_BAR,
+  READING_BAR,
+  TooltipHeading,
+  TooltipSeries,
+} from "@/components/library/ChartFrame";
 import ReadThroughCover from "@/components/library/ReadThroughCover";
 import ReadThroughDetails from "@/components/library/ReadThroughDetails";
 import TruncatedText from "@/components/library/TruncatedText";
@@ -29,9 +36,6 @@ import { placeRows, type CountRow, type PlaceRow } from "@/utils/readingStats";
 // and colors. A change to what a section shows or says changes both;
 // app/utils/appParity.test.ts fails until it does.
 
-// Reading and listening keep the same colours on every chart.
-const READING_BAR = "bg-reading";
-const LISTENING_BAR = "bg-listening";
 // A chart with one series uses the reading purple: the brand hue stepped
 // for marks on each theme's surface, where the brand token itself turns pale
 // in dark mode.
@@ -234,12 +238,6 @@ const PeriodBars = ({
   );
 };
 
-const TooltipHeading = ({ children }: { children: ReactNode }) => (
-  <div className="text-sm font-semibold tabular-nums text-foreground">
-    {children}
-  </div>
-);
-
 export const FinishedChart = ({
   periods,
 }: {
@@ -270,22 +268,6 @@ export const FinishedChart = ({
     />
   );
 };
-
-const TooltipSeries = ({
-  className,
-  label,
-  seconds,
-}: {
-  className: string;
-  label: string;
-  seconds: number;
-}) => (
-  <div className="flex items-center gap-1.5 text-muted-foreground">
-    <span className={cn("h-2 w-2 rounded-sm", className)} />
-    {label}
-    <span className="ml-auto pl-3 tabular-nums">{formatDuration(seconds)}</span>
-  </div>
-);
 
 export const TimeChart = ({ periods }: { periods: ReadingStatsPeriod[] }) => {
   const axis = durationTicks(

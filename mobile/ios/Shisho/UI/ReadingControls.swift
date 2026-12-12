@@ -480,6 +480,36 @@ struct RatingSheet: View {
     }
 }
 
+/// A Book's To Read and Lists items for its press-and-hold menu in a grid,
+/// as its page offers them: Add to To Read, or Remove from To Read once
+/// it's there, and Add to List, which opens the sheet that holds every List
+/// however many there are.
+struct BookListsMenu: View {
+    @Environment(AppModel.self) private var model
+    let book: BookSummary
+    let addToList: () -> Void
+
+    var body: some View {
+        if ReadingTransitions.canQueue(book.status) {
+            if book.status == "to_read" {
+                Button(role: .destructive) { model.change(.removeFromToRead(book: book.id)) } label: {
+                    Label("Remove from To Read", menuIcon: .trash)
+                }
+                .accessibilityIdentifier("book.menu.removeFromToRead")
+            } else {
+                Button { model.change(.addToRead(book: book.id)) } label: {
+                    Label("Add to To Read", menuIcon: .bookmarkPlus)
+                }
+                .accessibilityIdentifier("book.menu.addToRead")
+            }
+        }
+        Button(action: addToList) {
+            Label("Add to List", menuIcon: .listPlus)
+        }
+        .accessibilityIdentifier("book.menu.addToList")
+    }
+}
+
 /// The Lists a Book can go in, each with a check when it's there, and a new
 /// List made right here.
 struct AddToListSheet: View {

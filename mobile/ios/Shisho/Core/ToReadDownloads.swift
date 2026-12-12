@@ -31,3 +31,19 @@ enum ToReadDownloads {
         queued ? plan.handled : previous.intersection(plan.handled)
     }
 }
+
+/// Downloading what's being read: the File each Book on Currently Reading
+/// goes on in, the one Home's card opens, downloads unless it's on the
+/// device already. Only that File, since it's the one being read, where To
+/// Read downloads every File of a Book. A File downloads each time it
+/// becomes the one its Book is read in: one whose Download the user removed
+/// isn't downloaded again while it stays that.
+enum CurrentlyReadingDownloads {
+    /// What to download for the Files being read, given the Files handled
+    /// before. One no longer being read, as when its Book is finished or
+    /// read in another File, is forgotten, so it downloads again if it's
+    /// read again.
+    static func plan(files: [Int], handled: Set<Int>) -> ToReadDownloads.Plan {
+        ToReadDownloads.plan(toRead: files, count: files.count, handled: handled)
+    }
+}

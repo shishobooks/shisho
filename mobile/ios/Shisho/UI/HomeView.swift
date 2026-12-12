@@ -247,7 +247,7 @@ private struct ShelfBook: View {
                 .frame(width: width)
         }
         .buttonStyle(PressableStyle())
-        .bookDownloadMenu(book: book, downloads: downloads)
+        .bookMenu(book: book, downloads: downloads)
     }
 }
 
@@ -263,6 +263,9 @@ struct ResumeTile: View {
     /// The text beside the cover is this tall, whatever the cover's shape.
     @ScaledMetric(relativeTo: .body) private var rowHeight: CGFloat = 72
     @ScaledMetric(relativeTo: .body) private var squareCover: CGFloat = 60
+    /// ResumeDownloadLine's Downloaded, which grows with caption2 rather
+    /// than with body as the rest of the card does.
+    @ScaledMetric(relativeTo: .caption2) private var downloadedWidth: CGFloat = ResumeDownloadLine.downloadedWidth
     let item: CatalogStore.ContinueItem
     let identifier: String
     /// The Book's Downloads. The card shows and offers only its File's.
@@ -271,7 +274,15 @@ struct ResumeTile: View {
     var width: CGFloat?
     var remove: (() -> Void)?
 
-    private var tileWidth: CGFloat { width ?? scaledWidth }
+    /// Every card on a shelf is as wide as an audiobook's needs to be to
+    /// say Downloaded beside its square cover, which is wider than an
+    /// ebook's, so the two say the same.
+    private var tileWidth: CGFloat {
+        width ?? max(scaledWidth, (Self.padding + squareCover + Self.gap + downloadedWidth + Self.padding).rounded(.up))
+    }
+    /// Around the card's contents, and between its cover and its text.
+    private static let padding: CGFloat = 8
+    private static let gap: CGFloat = 8
     private var coverWidth: CGFloat { item.listens ? squareCover : rowHeight * 2 / 3 }
     private var coverHeight: CGFloat { item.listens ? squareCover : rowHeight }
     private var playing: Bool { model.player?.file?.fileID == item.fileID && model.player?.isPlaying == true }
@@ -301,7 +312,7 @@ struct ResumeTile: View {
     var body: some View {
         Button(action: resume) {
             VStack(alignment: .leading, spacing: 8) {
-                HStack(alignment: .top, spacing: 8) {
+                HStack(alignment: .top, spacing: Self.gap) {
                     // The cover of the File it opens: square for an audiobook.
                     CoverView(book: item.book, file: CoverFile(id: item.fileID, fileType: item.fileType, coverVersion: item.coverVersion),
                               width: coverWidth)
@@ -330,7 +341,7 @@ struct ResumeTile: View {
                 Spacer(minLength: 0)
                 actionBar
             }
-            .padding(8)
+            .padding(Self.padding)
             .frame(width: tileWidth, alignment: .leading)
             .frame(maxHeight: .infinity)
             .cardStyle(radius: 14)
@@ -502,10 +513,15 @@ private struct ResumeDownloadLine: View {
                     }
                 }
             } else if downloads?.hasDownloaded == true {
-                // The word when it fits beside a narrow cover, else the mark.
+                // The word when it fits, else the mark. A shelf's cards are
+                // made wide enough for it (`downloadedWidth`); a page's
+                // columns may not be.
                 ViewThatFits(in: .horizontal) {
-                    Label("Downloaded", icon: .arrowDownToLine, size: 10, relativeTo: .caption2)
-                        .fixedSize()
+                    HStack(spacing: Self.iconSpacing) {
+                        Icon(.arrowDownToLine, size: Self.iconSize, relativeTo: .caption2)
+                        Text("Downloaded")
+                    }
+                    .fixedSize()
                     Icon(.arrowDownToLine, size: 11, relativeTo: .caption2)
                 }
             }
@@ -515,6 +531,20 @@ private struct ResumeDownloadLine: View {
         .lineLimit(1)
         .accessibilityHidden(true)
     }
+
+    private static let iconSize: CGFloat = 10
+    private static let iconSpacing: CGFloat = 4
+
+    /// How wide Downloaded is at the default text size, icon and all, in
+    /// the user's language. Measured in bold, so it still fits with Bold
+    /// Text on.
+    static let downloadedWidth: CGFloat = {
+        let regular = UIFontDescriptor(fontAttributes: [.family: Theme.Fonts.geist])
+        let descriptor = regular.withSymbolicTraits(.traitBold) ?? regular
+        let font = UIFont(descriptor: descriptor, size: Font.textStyleSize(.caption2))
+        let text = (String(localized: "Downloaded") as NSString).size(withAttributes: [.font: font]).width
+        return iconSize + iconSpacing + text.rounded(.up)
+    }()
 }
 
 /// A row that opens one of Home's other pages.
