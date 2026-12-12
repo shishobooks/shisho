@@ -846,6 +846,13 @@ class AppModel(private val context: Context) {
     private var signInAttempts = 0
 
     /**
+     * How many sign-ins have opened their account, for the screen to tell
+     * the one it submitted went in, so autofill can offer to save it.
+     */
+    var signIns by mutableIntStateOf(0)
+        private set
+
+    /**
      * Signs in, and downloads the catalog. It's the model's, so it ends in an
      * account or a problem even when the screen it was started on goes away
      * partway, as when the phone turns.
@@ -995,6 +1002,8 @@ class AppModel(private val context: Context) {
             throw closeAndGiveUp(SignInProblem.NotSaved())
         }
         openedAt[account.id] = ++accountsOpened
+        // Before the sign-in screen goes, which reads it as it does.
+        signIns++
         // A sync of the account showing until now must not land on this one,
         // nor sign it out.
         syncs.stop()

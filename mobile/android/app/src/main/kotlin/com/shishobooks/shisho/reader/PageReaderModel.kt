@@ -270,7 +270,8 @@ class PageReaderModel(
         // A CBZ downloaded from a server that lists its pages apart from the
         // feed opens with the list fetched for it, fetched now when it has
         // none, as just after opening downloaded it.
-        if (file.fileType == "cbz" && shared.connection() == Connection.Online) {
+        val listed = file.fileType == "cbz" && shared.connection() == Connection.Online
+        if (listed) {
             try {
                 session.pageLists.ensure(fileId)
             } catch (error: CancellationException) {
@@ -283,9 +284,10 @@ class PageReaderModel(
         }
         // A CBZ whose list of pages hasn't come yet, rather than one the
         // server found no pages in, opens once the connection that fetches it is back.
-        // The connection is asked after the list, so it can't come back unseen while the list is looked up.
-        if (file.fileType == "cbz" && file.pages.isEmpty() && session.pageLists.needs(fileId) && shared.connection() != Connection.Online) {
+        if (file.fileType == "cbz" && !listed && file.pages.isEmpty() && session.pageLists.needs(fileId)) {
             waitForConnection(listingPages = true)
+            // Back while the list was looked up: it opens again now, fetching the list.
+            if (shared.connection() == Connection.Online) connectionChanged(Connection.Online)
             return
         }
         // Opened, and not yet the reader's: closed here when the open is cancelled, even once it's done.

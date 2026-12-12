@@ -55,6 +55,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -135,14 +136,16 @@ fun SignInScreen(adding: Boolean = false) {
     // A focused EditText that leaves leaves the keyboard up, over the
     // screen that replaces this one once signed in.
     val host = LocalView.current
-    val submitted = remember { mutableStateOf(false) }
+    // The model's count of sign-ins when this screen's went in, kept as the
+    // phone turns.
+    val submittedAt = rememberSaveable { mutableIntStateOf(-1) }
     DisposableEffect(host) {
         onDispose {
             host.context.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(host.windowToken, 0)
             // Signed in: autofill hears the form went in, so a password
             // manager offers to save it, which it otherwise waits for the
             // activity to finish to do.
-            if (submitted.value && !model.signingIn && model.signInProblem == null) {
+            if (submittedAt.intValue >= 0 && model.signIns > submittedAt.intValue) {
                 host.context.getSystemService(AutofillManager::class.java)?.commit()
             }
         }
@@ -151,7 +154,7 @@ fun SignInScreen(adding: Boolean = false) {
 
     fun submit() {
         if (!canSubmit()) return
-        submitted.value = true
+        submittedAt.intValue = model.signIns
         model.signIn(server, username, password)
     }
 

@@ -1205,7 +1205,10 @@ final class AudioPlayer {
             let reason = (note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt).flatMap(AVAudioSession.RouteChangeReason.init)
             guard reason == .oldDeviceUnavailable else { return }
             Task { @MainActor in
-                if self?.isPlaying == true { self?.pause() }
+                guard let self else { return }
+                // Gone during a call too, whose end mustn't play through
+                // the speaker.
+                if self.isPlaying { self.pause() } else { self.resumeAfterInterruption = false }
             }
         })
     }

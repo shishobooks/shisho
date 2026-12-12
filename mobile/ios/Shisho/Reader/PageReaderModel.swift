@@ -190,7 +190,8 @@ final class PageReaderModel: ImageSourceDelegate, Identifiable {
         // A CBZ downloaded from a server that lists its pages apart from the
         // feed opens with the list fetched for it, fetched now when it has
         // none, as just after opening downloaded it.
-        if file.fileType == "cbz", session.client.reachability.allowsRequests {
+        let listed = file.fileType == "cbz" && session.client.reachability.allowsRequests
+        if listed {
             await session.pageLists.ensure(fileID: file.fileID)
             guard !closed else { return }
             if let current = try? await session.store.pool.read({ try CatalogStore.readingFile($0, fileID: opening) }) {
@@ -199,12 +200,13 @@ final class PageReaderModel: ImageSourceDelegate, Identifiable {
         }
         // A CBZ whose list of pages hasn't come yet, rather than one the
         // server found no pages in, opens once the connection that fetches
-        // it is back. The connection is asked after the list, so it can't
-        // come back unseen while the list is looked up.
-        if file.fileType == "cbz", file.pages.isEmpty, await session.pageLists.needs(fileID: file.fileID),
-           !session.client.reachability.allowsRequests {
+        // it is back.
+        if file.fileType == "cbz", !listed, file.pages.isEmpty, await session.pageLists.needs(fileID: file.fileID) {
             guard !closed else { return }
             waitForConnection(listingPages: true)
+            // Back while the list was looked up: it opens again now,
+            // fetching the list.
+            if session.client.reachability.allowsRequests { connectionChanged(.online) }
             return
         }
         let opened: (pages: PageImageSource, sizes: [CGSize])
