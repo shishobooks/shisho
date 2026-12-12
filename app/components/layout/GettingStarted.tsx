@@ -74,6 +74,11 @@ const STEP_COPY: Record<GettingStartedStepKey, StepCopy> = {
     description: "Open a book in your browser or on a connected device.",
     to: "/",
   },
+  import_history: {
+    title: "Import your reading history",
+    description: "Bring in what you've read from Goodreads or StoryGraph.",
+    to: "/reading-history/import",
+  },
 };
 
 interface Progress {

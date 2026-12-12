@@ -174,7 +174,27 @@ tags:
       - assertVisible:
           text: "(?s).*SIL OPEN FONT LICENSE.*"
       # The list opens at its top again: the fonts come first, then the
-      # icons, then the libraries, FFmpeg among them, as on iOS.
+      # icons, then the libraries by name, as on iOS. Each swipe on CI
+      # scrolls about five rows and takes about two seconds, so the Apache
+      # License check opens a library near the top, and FFmpeg, which the
+      # libraries before it push further down with each new one, gets a
+      # long timeout.
+      - runFlow:
+          file: subflows/tap_until.yaml
+          env:
+            TAP_ID: acknowledgements.back
+            UNTIL_ID: acknowledgements.item.Geist Mono
+      - scrollUntilVisible:
+          element:
+            id: acknowledgements.item.Activity Compose
+          timeout: 30000
+      - runFlow:
+          file: subflows/tap_until.yaml
+          env:
+            TAP_ID: acknowledgements.item.Activity Compose
+            UNTIL_ID: acknowledgements.text
+      - assertVisible:
+          text: "(?s).*Apache License.*Version 2.0.*"
       - runFlow:
           file: subflows/tap_until.yaml
           env:
@@ -183,7 +203,7 @@ tags:
       - scrollUntilVisible:
           element:
             id: acknowledgements.item.FFmpeg
-          timeout: 30000
+          timeout: 120000
       - runFlow:
           file: subflows/tap_until.yaml
           env:
@@ -191,22 +211,6 @@ tags:
             UNTIL_ID: acknowledgements.text
       - assertVisible:
           text: "(?s).*FFmpeg's source, unmodified.*GNU LESSER GENERAL PUBLIC LICENSE.*"
-      - runFlow:
-          file: subflows/tap_until.yaml
-          env:
-            TAP_ID: acknowledgements.back
-            UNTIL_ID: acknowledgements.item.Geist Mono
-      - scrollUntilVisible:
-          element:
-            id: acknowledgements.item.okhttp
-          timeout: 30000
-      - runFlow:
-          file: subflows/tap_until.yaml
-          env:
-            TAP_ID: acknowledgements.item.okhttp
-            UNTIL_ID: acknowledgements.text
-      - assertVisible:
-          text: "(?s).*Apache License.*Version 2.0.*"
       - runFlow:
           file: subflows/tap_until.yaml
           env:

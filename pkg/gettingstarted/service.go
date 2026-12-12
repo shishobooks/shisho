@@ -19,7 +19,7 @@ import (
 )
 
 // steps lists every step in panel order.
-var steps = []string{StepLibrary, StepPlugins, StepInvite, StepDevice, StepToRead, StepStartReading}
+var steps = []string{StepLibrary, StepPlugins, StepInvite, StepDevice, StepToRead, StepStartReading, StepImportHistory}
 
 // Service reads and writes Getting Started state.
 type Service struct {
@@ -106,6 +106,9 @@ func (s *Service) applicable(ctx context.Context, user *models.User) ([]string, 
 		StepLibrary: user.HasPermission(models.ResourceLibraries, models.OperationWrite),
 		StepInvite:  user.HasPermission(models.ResourceUsers, models.OperationWrite),
 		StepDevice:  canReadBooks,
+		// An import needs no library, since rows that match no Book stay
+		// unlinked.
+		StepImportHistory: canReadBooks,
 	}
 	// Before a Library exists, setting one up covers plugins.
 	if canWriteConfig {
@@ -159,6 +162,10 @@ func (s *Service) done(ctx context.Context, user *models.User, keys []string) (m
 			exists, err = s.hasUsedToRead(ctx, user.ID)
 		case StepStartReading:
 			exists, err = s.hasStartedReading(ctx, user.ID)
+		case StepImportHistory:
+			exists, err = s.db.NewSelect().Model((*models.HistoryImport)(nil)).
+				Where("hi.user_id = ? AND hi.status = ?", user.ID, models.HistoryImportStatusApplied).
+				Exists(ctx)
 		}
 		if err != nil {
 			return nil, errors.WithStack(err)

@@ -209,6 +209,10 @@ func (svc *Service) buildHistoryEntries(ctx context.Context, user *models.User, 
 			underway[id] = true
 		}
 	}
+	ratings, err := svc.ratingUnits(ctx, user.ID, bookIDs)
+	if err != nil {
+		return nil, err
+	}
 	sessionCounts, err := svc.sessionCounts(ctx, readThroughs)
 	if err != nil {
 		return nil, err
@@ -240,10 +244,14 @@ func (svc *Service) buildHistoryEntries(ctx context.Context, user *models.User, 
 			if rt.BookAuthors != nil {
 				entry.Authors = rt.BookAuthors
 			}
+			entry.RatingUnits = rt.Rating
 			entries = append(entries, entry)
 			continue
 		}
 		entry.Title = book.Title
+		if units, ok := ratings[book.ID]; ok {
+			entry.RatingUnits = &units
+		}
 		if names := authors[book.ID]; names != nil {
 			entry.Authors = names
 		}

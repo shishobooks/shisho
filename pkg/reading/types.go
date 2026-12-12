@@ -291,6 +291,9 @@ type ReadingHistoryEntry struct {
 	CanReread bool `json:"can_reread"`
 	// SessionCount is how many Reading Sessions the Read-through has.
 	SessionCount int `json:"session_count"`
+	// RatingUnits is the user's Rating in quarter stars: the Book's, or an
+	// Unlinked Read-through's own. Null when unrated.
+	RatingUnits *int `json:"rating_units" tstype:"number | null,required"`
 	// Suggestions are the Books an Unlinked Read-through might be of, in
 	// libraries the user can reach, leaving out those they rejected, up to
 	// five. Empty for a Read-through with a Book.

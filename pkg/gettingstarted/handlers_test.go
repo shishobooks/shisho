@@ -147,9 +147,10 @@ func TestRetrieve_StepsApplyByPermission(t *testing.T) {
 		perms   []string
 		applies []string
 	}{
-		// No library exists yet, so the reading steps don't apply.
-		{"admin", allPermissions, []string{StepLibrary, StepInvite, StepDevice}},
-		{"viewer", []string{"books:read"}, []string{StepDevice}},
+		// No library exists yet, so the reading steps don't apply. An
+		// import needs none.
+		{"admin", allPermissions, []string{StepLibrary, StepInvite, StepDevice, StepImportHistory}},
+		{"viewer", []string{"books:read"}, []string{StepDevice, StepImportHistory}},
 		{"library manager without Books Read", []string{"libraries:read", "libraries:write"}, []string{StepLibrary}},
 		{"user manager", []string{"users:read", "users:write"}, []string{StepInvite}},
 		{"no permissions", nil, nil},
@@ -169,7 +170,7 @@ func TestRetrieve_StepsApplyByPermission(t *testing.T) {
 				}
 				assert.False(t, s.Done, s.Key)
 			}
-			assert.Equal(t, []string{StepLibrary, StepPlugins, StepInvite, StepDevice, StepToRead, StepStartReading}, keys)
+			assert.Equal(t, []string{StepLibrary, StepPlugins, StepInvite, StepDevice, StepToRead, StepStartReading, StepImportHistory}, keys)
 			assert.Equal(t, tc.applies, applies)
 		})
 	}
@@ -342,6 +343,48 @@ func TestRetrieve_StartReadingIsDoneByAPositionOrARead(t *testing.T) {
 	title := "Gone"
 	insert(t, db, &models.ReadThrough{UserID: finished.ID, BookTitle: &title, Outcome: models.ReadThroughOutcomeFinished, CreatedAt: time.Now(), UpdatedAt: time.Now()})
 	assert.True(t, step(t, status(t, h, finished), StepStartReading).Done)
+}
+
+func TestRetrieve_ImportHistoryIsDoneByAnAppliedImport(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	h := newHandler(db, false)
+	user := newUser(t, db, "books:read")
+	assert.False(t, step(t, status(t, h, user), StepImportHistory).Done)
+
+	// A draft under review isn't done yet.
+	draft := &models.HistoryImport{
+		UserID: user.ID, Service: models.HistoryImportServiceGoodreads, Status: models.HistoryImportStatusDraft,
+		CreatedAt: time.Now(), UpdatedAt: time.Now(),
+	}
+	insert(t, db, draft)
+	assert.False(t, step(t, status(t, h, user), StepImportHistory).Done)
+
+	// Another user's applied import isn't this user's.
+	other := newUser(t, db, "books:read")
+	now := time.Now()
+	insert(t, db, &models.HistoryImport{
+		UserID: other.ID, Service: models.HistoryImportServiceStoryGraph, Status: models.HistoryImportStatusApplied,
+		AppliedAt: &now, CreatedAt: now, UpdatedAt: now,
+	})
+	assert.False(t, step(t, status(t, h, user), StepImportHistory).Done)
+	assert.True(t, step(t, status(t, h, other), StepImportHistory).Done)
+
+	_, err := db.NewUpdate().Model(draft).Set("status = ?", models.HistoryImportStatusApplied).Set("applied_at = ?", now).WherePK().Exec(context.Background())
+	require.NoError(t, err)
+	assert.True(t, step(t, status(t, h, user), StepImportHistory).Done)
+}
+
+func TestNotForMe_HidesTheImportStep(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	h := newHandler(db, false)
+	user := newUser(t, db, "books:read")
+	_, err := do(t, h.markNotForMe, user, map[string]string{"step": StepImportHistory})
+	require.NoError(t, err)
+	got := step(t, status(t, h, loadUser(t, db, user.ID)), StepImportHistory)
+	assert.True(t, got.NotForMe)
+	assert.False(t, got.Done)
 }
 
 func TestRetrieve_ReportsTheUsersState(t *testing.T) {

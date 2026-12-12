@@ -52,7 +52,7 @@ Select a row in **Genres**, **Tags**, **Authors**, **Kind**, or **Ratings** to l
 
 Every book you finished in the range, latest first, with the date you finished it, how many days it took, the time recorded for that Read-through, and your rating. A book you finished twice is listed twice.
 
-A book that was deleted from Shisho shows as **Unlinked**, and one in a library you no longer have access to shows as **No access to this library**. Both still count toward your totals and time, but an unlinked book has no genres, tags, authors, or rating to count in the breakdowns. To count one in them, link its Read-through to a book with **Change book** on [Reading History](./reading-tracking.md#reading-history-page).
+A book that was deleted from Shisho, or that you [imported](./importing-reading-history.md) and Shisho doesn't have, shows as **Unlinked**, and one in a library you no longer have access to shows as **No access to this library**. Both still count toward your totals and time, but an unlinked book has no genres, tags, authors, or rating to count in the breakdowns. To count one in them, link its Read-through to a book with **Change book** on [Reading History](./reading-tracking.md#reading-history-page).
 
 ## Calendar
 

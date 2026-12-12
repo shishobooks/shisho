@@ -9,6 +9,7 @@ import {
   RotateCcw,
   Sparkles,
   Trash2,
+  Upload,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -48,6 +49,7 @@ import {
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { ContentWidth } from "@/contexts/ContentWidth";
+import { useHistoryImports } from "@/hooks/queries/historyImport";
 import { useUserLibraries } from "@/hooks/queries/libraries";
 import {
   useDeleteReadThrough,
@@ -62,12 +64,19 @@ import { DEMO_MODE_MESSAGE, toastRequestError } from "@/libraries/api";
 import { parsePageParam, resetPaging } from "@/libraries/pagination";
 import { cn } from "@/libraries/utils";
 import type {
+  HistoryImport,
   ReadingHistoryEntry,
   ReadThrough,
   ReadThroughOutcome,
   ReadThroughSuggestion,
 } from "@/types";
-import { formatCount, formatShowingRange } from "@/utils/format";
+import {
+  formatCount,
+  formatDate,
+  formatDaysAgo,
+  formatShowingRange,
+} from "@/utils/format";
+import { SERVICE_NAMES } from "@/utils/historyImport";
 import {
   readThroughDatesLabel,
   readThroughDeleteDescription,
@@ -273,13 +282,13 @@ const HistoryRow = ({
               />
             </Button>
           )}
-          {/* An Unlinked Read-through holds its Rating, in quarter stars,
-              until it's linked; a Book's Rating is on the Book. */}
-          {entry.unlinked && rt.rating_units !== null && (
+          {/* The Book's Rating, or an Unlinked Read-through's own, in
+              quarter stars. */}
+          {entry.rating_units !== null && (
             <span className="text-muted-foreground">
               <RatingValue
                 starClassName="h-3 w-3"
-                stars={rt.rating_units / 4}
+                stars={entry.rating_units / 4}
               />
             </span>
           )}
@@ -360,6 +369,62 @@ const HistoryRow = ({
         </div>
       )}
     </li>
+  );
+};
+
+// What an applied History Import brought in, in a line.
+const importCounts = (imp: HistoryImport): string => {
+  let added = `${formatCount(imp.read_throughs_created, "Read-through")} added`;
+  if (imp.unlinked_created > 0) {
+    added += ` (${imp.unlinked_created.toLocaleString()} unlinked)`;
+  }
+  const parts = [added];
+  if (imp.read_throughs_updated > 0) {
+    parts.push(`${imp.read_throughs_updated.toLocaleString()} updated`);
+  }
+  if (imp.read_throughs_linked > 0) {
+    parts.push(`${imp.read_throughs_linked.toLocaleString()} linked`);
+  }
+  if (imp.ratings_set > 0) {
+    parts.push(`${formatCount(imp.ratings_set, "Rating")} set`);
+  }
+  return parts.join(", ");
+};
+
+// The user's applied History Imports, latest first, under the header.
+const ImportRecords = () => {
+  const importsQuery = useHistoryImports();
+  if (importsQuery.error && !importsQuery.data) {
+    return (
+      <QueryError
+        className="mt-3"
+        fallback="Failed to load your imports"
+        query={importsQuery}
+      />
+    );
+  }
+  const imports = importsQuery.data ?? [];
+  if (imports.length === 0) return null;
+  return (
+    <ul aria-label="Imports" className="mt-3 space-y-1 text-sm">
+      {imports.map((imp) => (
+        <li className="flex items-start gap-2" key={imp.id}>
+          <Upload
+            aria-hidden="true"
+            className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground"
+          />
+          <span>
+            Imported from {SERVICE_NAMES[imp.service]}{" "}
+            {imp.applied_at && (
+              <span title={formatDate(imp.applied_at)}>
+                {formatDaysAgo(imp.applied_at)}
+              </span>
+            )}
+            <span className="text-muted-foreground">: {importCounts(imp)}</span>
+          </span>
+        </li>
+      ))}
+    </ul>
   );
 };
 
@@ -495,11 +560,18 @@ const ReadingHistoryPage = () => {
       ) : (
         <EmptyState
           action={
-            <Button asChild size="sm" variant="outline">
-              <Link to="/">Browse Books</Link>
-            </Button>
+            <div className="flex flex-wrap justify-center gap-2">
+              <Button asChild size="sm" variant="outline">
+                <Link to="/">Browse Books</Link>
+              </Button>
+              <Button asChild size="sm" variant="outline">
+                <Link to="/reading-history/import">
+                  Import from Goodreads or StoryGraph
+                </Link>
+              </Button>
+            </div>
           }
-          description="Your reading history keeps a record of every book you start, finish, or stop, in Shisho's readers and on your synced devices. Start a book and it shows up here."
+          description="Your reading history keeps a record of every book you start, finish, or stop, in Shisho's readers and on your synced devices. Start a book and it shows up here, or bring in what you've read elsewhere."
           icon={History}
           title="No reading history yet"
         />
@@ -546,7 +618,15 @@ const ReadingHistoryPage = () => {
       <TopNav />
       <ContentWidth className="px-4 py-4 md:px-6 md:py-8">
         <div className="mb-6">
-          <h1 className="mb-2 text-2xl font-semibold">Reading History</h1>
+          <div className="mb-2 flex items-start justify-between gap-3">
+            <h1 className="min-w-0 text-2xl font-semibold">Reading History</h1>
+            <Button asChild className="shrink-0" size="sm" variant="outline">
+              <Link aria-label="Import" to="/reading-history/import">
+                <Upload className="h-4 w-4" />
+                <span className="hidden sm:inline">Import</span>
+              </Link>
+            </Button>
+          </div>
           <p className="mb-2 text-sm text-muted-foreground md:text-base">
             Every time you've read a book, including unlinked Read-throughs,
             which aren't on any book. Fix dates here, link a Read-through to the
@@ -563,6 +643,7 @@ const ReadingHistoryPage = () => {
               {DEMO_MODE_MESSAGE}
             </p>
           )}
+          <ImportRecords />
         </div>
 
         <div className="mb-4 flex flex-wrap items-center gap-2">
