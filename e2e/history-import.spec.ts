@@ -114,10 +114,10 @@ test.describe("History Import", () => {
 
     // The favorites shelf becomes a List, and the to-read book joins To
     // Read.
+    const shelves = page.getByRole("region", { name: "Shelves as Lists" });
+    await shelves.getByRole("button", { name: "Show shelves" }).click();
     await expect(
-      page
-        .getByRole("region", { name: "Shelves as Lists" })
-        .getByRole("checkbox", { name: /^favorites/ }),
+      shelves.getByRole("checkbox", { name: /^favorites/ }),
     ).toBeChecked();
     await expect(
       page.getByRole("region", { name: "To Read", exact: true }),

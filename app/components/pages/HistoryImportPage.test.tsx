@@ -1128,6 +1128,11 @@ describe("HistoryImportPage", () => {
     const shelves = await screen.findByRole("region", {
       name: "Shelves as Lists",
     });
+    // A few shelves start hidden too, so every import reads the same.
+    expect(within(shelves).queryByRole("group")).toBeNull();
+    await user.click(
+      within(shelves).getByRole("button", { name: "Show shelves" }),
+    );
     const outcome = (name: string) =>
       within(shelves).getByText(name).closest("li")?.textContent;
     expect(outcome("favorites")).toContain(
@@ -1200,7 +1205,7 @@ describe("HistoryImportPage", () => {
 
   it("cuts a long List name short in a shelf's outcome", async () => {
     const name = "b".repeat(120);
-    renderPage({
+    const { user } = renderPage({
       draft: {
         ...draftOf([importRow(1, "Glass Orchard")]),
         shelves: [
@@ -1217,6 +1222,9 @@ describe("HistoryImportPage", () => {
     const shelves = await screen.findByRole("region", {
       name: "Shelves as Lists",
     });
+    await user.click(
+      within(shelves).getByRole("button", { name: "Show shelves" }),
+    );
     expect(shelves).toHaveTextContent(
       `Adds 1 book to your List ${"b".repeat(59)}…`,
     );

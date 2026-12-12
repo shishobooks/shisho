@@ -1029,9 +1029,9 @@ const ShelvesSection = ({ draft }: { draft: HistoryImportResponse }) => {
   const noun = SHELF_NOUNS[draft.service];
   if (draft.shelves.length === 0) return null;
 
-  // Keep up to two desktop rows of choices visible without an extra click.
-  const collapsible = draft.shelves.length > 4;
-  const showChoices = !collapsible || open;
+  // The choices start hidden behind the count, whatever their number, so
+  // the section reads the same in every import.
+  const showChoices = open;
   const selected = draft.shelves.filter((shelf) => shelf.included).length;
 
   const toggle = async (shelf: HistoryImportShelf, included: boolean) => {
@@ -1059,14 +1059,12 @@ const ShelvesSection = ({ draft }: { draft: HistoryImportResponse }) => {
           />
           {noun.titlePlural} as Lists
         </h2>
-        {collapsible && (
-          <ReviewToggle
-            controls="import-shelf-choices"
-            label={noun.plural}
-            onToggle={() => setOpen(!open)}
-            open={open}
-          />
-        )}
+        <ReviewToggle
+          controls="import-shelf-choices"
+          label={noun.plural}
+          onToggle={() => setOpen(!open)}
+          open={open}
+        />
       </div>
       <p className="text-muted-foreground">
         <span className="font-medium text-foreground">
