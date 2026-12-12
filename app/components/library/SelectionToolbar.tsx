@@ -502,7 +502,9 @@ export const SelectionToolbar = ({ library }: SelectionToolbarProps) => {
                 ) : (
                   <List className="h-4 w-4 shrink-0 text-muted-foreground" />
                 )}
-                <span className="truncate">{list.name}</span>
+                <span className="truncate" title={list.name}>
+                  {list.name}
+                </span>
               </Button>
             );
           })}

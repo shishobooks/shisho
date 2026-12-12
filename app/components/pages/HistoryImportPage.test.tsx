@@ -463,7 +463,7 @@ describe("HistoryImportPage", () => {
     expect(
       row.getByRole("radio", { name: /Keep Shisho's dates/ }),
     ).toBeChecked();
-    await user.click(row.getByRole("radio", { name: /Use Goodreads's dates/ }));
+    await user.click(row.getByRole("radio", { name: /Use Goodreads' dates/ }));
 
     expect(last(served)).toMatchObject({
       method: "PATCH",
@@ -472,7 +472,7 @@ describe("HistoryImportPage", () => {
     });
 
     await user.click(
-      screen.getByRole("button", { name: "Use Goodreads's dates for all" }),
+      screen.getByRole("button", { name: "Use Goodreads' dates for all" }),
     );
     expect(last(served)).toMatchObject({
       method: "POST",
@@ -519,7 +519,7 @@ describe("HistoryImportPage", () => {
     const row = within(rowOf("Ember Tide"));
     expect(row.getByRole("radio", { name: /They're separate/ })).toBeChecked();
     await user.click(
-      row.getByRole("radio", { name: /Same one, use Goodreads's dates/ }),
+      row.getByRole("radio", { name: /Same one, use Goodreads' dates/ }),
     );
 
     expect(last(served)?.body).toMatchObject({
@@ -639,7 +639,7 @@ describe("HistoryImportPage", () => {
     });
 
     expect(
-      await screen.findByText(/\(Goodreads's dates for 1 book\)/),
+      await screen.findByText(/\(Goodreads' dates for 1 book\)/),
     ).toBeVisible();
   });
 
@@ -988,7 +988,7 @@ describe("HistoryImportPage", () => {
       "Keeps the Rating you have",
     );
     expect(summary("Their Dates")).toContain(
-      "Uses Goodreads's dates for 1 Read-through you have",
+      "Uses Goodreads' dates for 1 Read-through you have",
     );
     expect(summary("Our Dates")).toContain(
       "Keeps Shisho's dates for 1 Read-through you have",
@@ -1000,7 +1000,7 @@ describe("HistoryImportPage", () => {
       "Matches 1 Read-through you have, which stays as it is",
     );
     expect(summary("Same One")).toContain(
-      "Uses Goodreads's dates for 1 Read-through you have",
+      "Uses Goodreads' dates for 1 Read-through you have",
     );
     expect(summary("Unread")).toContain("Adds it to the end of your To Read");
     expect(
@@ -1059,7 +1059,7 @@ describe("HistoryImportPage", () => {
 
     const toRead = await screen.findByRole("region", { name: "To Read" });
     expect(toRead).toHaveTextContent(
-      "3 books on your Goodreads To Read. Applying adds 1 book to the end of your To Read, in Goodreads's order.",
+      "3 books on your Goodreads To Read. Applying adds 1 book to the end of your To Read, in Goodreads' order.",
     );
     await user.click(
       within(toRead).getByRole("button", { name: "Show the order" }),
@@ -1150,11 +1150,45 @@ describe("HistoryImportPage", () => {
       },
     });
     await screen.findByRole("heading", { name: "Import from Goodreads" });
+    // A long name is cut short, with the full names as a tooltip.
+    const clipped = `${"a".repeat(59)}…`;
+    const line = within(rowOf("Glass Orchard")).getByText(
+      `Goes on 2 Lists: Favorites, ${clipped}`,
+    );
+    expect(line).toHaveAttribute(
+      "title",
+      `Goes on 2 Lists: Favorites, ${long}`,
+    );
     expect(
-      within(rowOf("Glass Orchard"))
-        .getAllByRole("listitem")
-        .map((item) => item.textContent),
-    ).toContain(`Goes on 2 Lists: Favorites, ${long}`);
+      within(rowOf("Glass Orchard")).getByText(
+        `Shelves: Favorites, FAVORITES, owned, ${clipped}`,
+      ),
+    ).toHaveAttribute("title", `Favorites, FAVORITES, owned, ${long}`);
+  });
+
+  it("cuts a long List name short in a shelf's outcome", async () => {
+    const name = "b".repeat(120);
+    renderPage({
+      draft: {
+        ...draftOf([importRow(1, "Glass Orchard")]),
+        shelves: [
+          {
+            name,
+            included: true,
+            rows: 1,
+            books: 1,
+            list: { id: 9, name },
+          },
+        ],
+      },
+    });
+    const shelves = await screen.findByRole("region", {
+      name: "Shelves as Lists",
+    });
+    expect(shelves).toHaveTextContent(
+      `Adds 1 book to your List ${"b".repeat(59)}…`,
+    );
+    expect(within(shelves).getByText(name)).toHaveClass("truncate");
   });
 
   it("calls StoryGraph's shelves tags", async () => {

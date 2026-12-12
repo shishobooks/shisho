@@ -67,7 +67,13 @@ import type {
   ReferenceChoice,
 } from "@/types";
 import { formatCount } from "@/utils/format";
-import { SERVICE_NAMES, SHELF_NOUNS } from "@/utils/historyImport";
+import {
+  clipName,
+  clipNames,
+  SERVICE_NAMES,
+  SERVICE_POSSESSIVES,
+  SHELF_NOUNS,
+} from "@/utils/historyImport";
 import {
   readingStatusLabel,
   readThroughDatesLabel,
@@ -174,19 +180,26 @@ const combineEffects = (row: HistoryImportRowResponse) => {
   return effects;
 };
 
+// A line of a row's summary, with the full text to show as a tooltip when
+// it cuts long names short.
+interface SummaryLine {
+  text: string;
+  title?: string;
+}
+
 // planSummary is every change applying the row makes, one per line, so the
 // summary is the one place to check what an import does.
 const planSummary = (
   row: HistoryImportRowResponse,
   serviceKey: HistoryImportService,
   includedShelves: Set<string>,
-): string[] => {
-  const service = SERVICE_NAMES[serviceKey];
+): SummaryLine[] => {
+  const possessive = SERVICE_POSSESSIVES[serviceKey];
   const plan = row.plan;
   if (!plan) return [];
   const unlinked = row.target === "unlinked";
   const joinsToRead = plan.to_read === "add";
-  const lines: string[] = [];
+  const lines: (string | SummaryLine)[] = [];
   if (plan.creates.length > 0) {
     const noun = unlinked ? "unlinked Read-through" : "Read-through";
     lines.push(
@@ -221,7 +234,7 @@ const planSummary = (
   const effects = combineEffects(row);
   if (effects.theirs > 0) {
     lines.push(
-      `Uses ${service}'s dates for ${formatCount(effects.theirs, "Read-through")} you have`,
+      `Uses ${possessive} dates for ${formatCount(effects.theirs, "Read-through")} you have`,
     );
   }
   if (effects.fills > 0) {
@@ -277,13 +290,15 @@ const planSummary = (
   } else if (!unlinked) {
     const ticked = names.filter((name) => includedShelves.has(shelfKey(name)));
     if (ticked.length > 0) {
-      lines.push(
-        `Goes on ${formatCount(ticked.length, "List")}: ${ticked.join(", ")}`,
-      );
+      const { text, title } = clipNames(ticked);
+      const lead = `Goes on ${formatCount(ticked.length, "List")}: `;
+      lines.push({ text: lead + text, title: title && lead + title });
     }
   }
   if (lines.length === 0) lines.push("Nothing new to bring in");
-  return lines;
+  return lines.map((line) =>
+    typeof line === "string" ? { text: line } : line,
+  );
 };
 
 // What applying a row on the export's To Read does with To Read.
@@ -316,7 +331,7 @@ const REFERENCE_CHOICES: Choice<ReferenceChoice>[] = [
 
 interface RowChoicesProps {
   row: HistoryImportRowResponse;
-  service: string;
+  serviceKey: HistoryImportService;
   disabled: boolean;
   onChange: (
     payload: Partial<{
@@ -330,7 +345,14 @@ interface RowChoicesProps {
 // The choices a row's plan asks for: whose days a conflict keeps, whether
 // a possible duplicate is the same pass, and what a pass underway on a
 // Reference Book becomes. Each is saved as it's made.
-const RowChoices = ({ row, service, disabled, onChange }: RowChoicesProps) => {
+const RowChoices = ({
+  row,
+  serviceKey,
+  disabled,
+  onChange,
+}: RowChoicesProps) => {
+  const service = SERVICE_NAMES[serviceKey];
+  const possessive = SERVICE_POSSESSIVES[serviceKey];
   const plan = row.plan;
   if (!plan) return null;
   const conflicts = plan.combines.filter((c) => c.conflict);
@@ -354,7 +376,7 @@ const RowChoices = ({ row, service, disabled, onChange }: RowChoicesProps) => {
             },
             {
               value: "read_through",
-              label: `Use ${service}'s dates`,
+              label: `Use ${possessive} dates`,
               description: conflicts
                 .map((conflict) =>
                   daysLabel(conflict.existing.outcome, conflict.imported_days),
@@ -381,7 +403,7 @@ const RowChoices = ({ row, service, disabled, onChange }: RowChoicesProps) => {
               value: "separate",
               label: several ? "They're all separate" : "They're separate",
               description: several
-                ? `Adds ${service}'s as more Read-throughs.`
+                ? `Adds ${possessive} as more Read-throughs.`
                 : `Adds another Read-through (${passLabel(duplicate.imported)}).`,
             },
             {
@@ -396,8 +418,8 @@ const RowChoices = ({ row, service, disabled, onChange }: RowChoicesProps) => {
             {
               value: "same_imported_days",
               label: several
-                ? `Each is the same, use ${service}'s dates`
-                : `Same one, use ${service}'s dates`,
+                ? `Each is the same, use ${possessive} dates`
+                : `Same one, use ${possessive} dates`,
               description: several
                 ? "Each pair becomes one Read-through."
                 : daysLabel(
@@ -587,11 +609,11 @@ const ImportRow = ({
               <li>To Read, #{row.to_read_place.toLocaleString()}</li>
             )}
             {row.data.shelves.length > 0 && (
-              <li>
+              <li title={clipNames(row.data.shelves).title}>
                 {row.data.shelves.length === 1
                   ? `${shelfNoun.title}: `
                   : `${shelfNoun.titlePlural}: `}
-                {row.data.shelves.join(", ")}
+                {clipNames(row.data.shelves).text}
               </li>
             )}
           </ul>
@@ -611,7 +633,9 @@ const ImportRow = ({
               {!skipped && row.plan && (
                 <ul className="mt-2 space-y-0.5 border-l-2 border-primary/50 pl-2 text-sm">
                   {planSummary(row, serviceKey, includedShelves).map((line) => (
-                    <li key={line}>{line}</li>
+                    <li key={line.text} title={line.title}>
+                      {line.text}
+                    </li>
                   ))}
                 </ul>
               )}
@@ -668,7 +692,7 @@ const ImportRow = ({
           disabled={updateMutation.isPending}
           onChange={(payload) => update(payload, "Failed to save the choice")}
           row={row}
-          service={service}
+          serviceKey={serviceKey}
         />
       )}
     </li>
@@ -814,7 +838,7 @@ const GroupSection = ({
 
 const DayConflicts = ({ draft }: { draft: HistoryImportResponse }) => {
   const bulkMutation = useUpdateHistoryImportRows();
-  const service = SERVICE_NAMES[draft.service];
+  const possessive = SERVICE_POSSESSIVES[draft.service];
   const conflicted = draft.rows.filter(
     (row) =>
       row.target !== "skip" && row.plan?.combines.some((c) => c.conflict),
@@ -847,7 +871,7 @@ const DayConflicts = ({ draft }: { draft: HistoryImportResponse }) => {
             Shisho keeps its dates by default. Change them below or for all
             books here
             {imported > 0 &&
-              ` (${service}'s dates for ${formatCount(imported, "book")})`}
+              ` (${possessive} dates for ${formatCount(imported, "book")})`}
             .
           </p>
         </div>
@@ -859,7 +883,7 @@ const DayConflicts = ({ draft }: { draft: HistoryImportResponse }) => {
           size="sm"
           variant="outline"
         >
-          Use {service}'s dates for all
+          Use {possessive} dates for all
         </Button>
         <Button
           disabled={bulkMutation.isPending || imported === 0}
@@ -895,6 +919,7 @@ const toReadOutcome = (row: HistoryImportRowResponse): string => {
 const ToReadSection = ({ draft }: { draft: HistoryImportResponse }) => {
   const [open, setOpen] = useState(false);
   const service = SERVICE_NAMES[draft.service];
+  const possessive = SERVICE_POSSESSIVES[draft.service];
   const queued = draft.rows
     .filter((row) => row.to_read_place !== null)
     .sort((a, b) => (a.to_read_place ?? 0) - (b.to_read_place ?? 0));
@@ -922,7 +947,7 @@ const ToReadSection = ({ draft }: { draft: HistoryImportResponse }) => {
             {formatCount(queued.length, "book")} on your {service} To Read.{" "}
             {joining === 0
               ? "None join your To Read."
-              : `Applying adds ${formatCount(joining, "book")} to the end of your To Read, in ${service}'s order.`}
+              : `Applying adds ${formatCount(joining, "book")} to the end of your To Read, in ${possessive} order.`}
           </p>
           <Button
             aria-controls={listId}
@@ -969,12 +994,12 @@ const shelfOutcome = (shelf: HistoryImportShelf): string => {
   if (!shelf.included) return "Left out";
   if (shelf.books === 0) {
     return shelf.list
-      ? `Nothing to add to your List ${shelf.list.name}`
+      ? `Nothing to add to your List ${clipName(shelf.list.name)}`
       : "No matched books, so no List";
   }
   const books = formatCount(shelf.books, "book");
   return shelf.list
-    ? `Adds ${books} to your List ${shelf.list.name}`
+    ? `Adds ${books} to your List ${clipName(shelf.list.name)}`
     : `Creates a List with ${books}`;
 };
 
@@ -1034,12 +1059,18 @@ const ShelvesSection = ({ draft }: { draft: HistoryImportResponse }) => {
                     }
                   />
                   <Label
-                    className="min-w-0 cursor-pointer"
+                    className="min-w-0 flex-1 cursor-pointer"
                     htmlFor={id}
+                    title={shelf.name}
                     variant="unstyled"
                   >
-                    <span className="font-medium">{shelf.name}</span>
-                    <span className="block text-muted-foreground">
+                    <span className="block truncate font-medium">
+                      {shelf.name}
+                    </span>
+                    <span
+                      className="block text-muted-foreground"
+                      title={shelf.list ? shelf.list.name : undefined}
+                    >
                       {shelfOutcome(shelf)} · {formatCount(shelf.rows, "book")}{" "}
                       in {SERVICE_NAMES[draft.service]}
                     </span>
@@ -1152,7 +1183,7 @@ const Review = ({ draft }: { draft: HistoryImportResponse }) => {
         </div>
       </div>
       <DayConflicts draft={draft} />
-      <div className="grid gap-4 md:grid-cols-2">
+      <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-2">
         <ToReadSection draft={draft} />
         <ShelvesSection draft={draft} />
       </div>

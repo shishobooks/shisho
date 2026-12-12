@@ -254,8 +254,16 @@ const ListGroup = ({ book, list }: { book: Book; list: List }) => {
   return (
     <section>
       <GroupHeading>
-        <TextLink to={`/lists/${list.id}`}>{list.name}</TextLink>
-        {query.data && ` · ${formatCount(query.data.total, "book")}`}
+        <span className="flex min-w-0">
+          <span className="truncate" title={list.name}>
+            <TextLink to={`/lists/${list.id}`}>{list.name}</TextLink>
+          </span>
+          {query.data && (
+            <span className="shrink-0 whitespace-pre">
+              {` · ${formatCount(query.data.total, "book")}`}
+            </span>
+          )}
+        </span>
       </GroupHeading>
       <GroupStatus fallback="Failed to load the list" query={query} />
       {entries.map((lb) => (

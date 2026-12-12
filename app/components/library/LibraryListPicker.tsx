@@ -65,12 +65,16 @@ const LibraryListPicker = () => {
           ) : isViewingList ? (
             <>
               <List className="h-4 w-4" />
-              {currentList?.name || "List"}
+              <span className="max-w-48 truncate" title={currentList?.name}>
+                {currentList?.name || "List"}
+              </span>
             </>
           ) : (
             <>
               <Library className="h-4 w-4" />
-              {currentLibrary?.name || "Select Library"}
+              <span className="max-w-48 truncate" title={currentLibrary?.name}>
+                {currentLibrary?.name || "Select Library"}
+              </span>
             </>
           )}
           <ChevronDown className="h-3 w-3 opacity-60" />
@@ -211,7 +215,10 @@ const LibraryListPicker = () => {
                     >
                       <List className="size-3.5 text-current" />
                     </div>
-                    <span className="flex-1 truncate text-left font-medium">
+                    <span
+                      className="flex-1 truncate text-left font-medium"
+                      title={list.name}
+                    >
                       {list.name}
                     </span>
                     <span

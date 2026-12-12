@@ -261,10 +261,12 @@ const ScopeSection = ({ device }: { device: DeviceResponse }) => {
           <SelectTrigger aria-label="List">
             <SelectValue placeholder="Choose a list..." />
           </SelectTrigger>
-          <SelectContent>
+          <SelectContent className="max-w-(--radix-select-trigger-width)">
             {listsData.items.map((list) => (
               <SelectItem key={list.id} value={String(list.id)}>
-                {list.name}
+                <span className="block truncate" title={list.name}>
+                  {list.name}
+                </span>
               </SelectItem>
             ))}
           </SelectContent>
