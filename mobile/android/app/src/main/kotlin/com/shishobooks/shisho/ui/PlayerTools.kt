@@ -81,6 +81,7 @@ import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.role
@@ -329,12 +330,13 @@ private fun ChapterRow(player: AudioPlayer, file: ListeningFile, wholeBook: Bool
  * when one's given, calling onAdjust for each instead of onCommit when the
  * bar treats a run of them as one move. marks are places ticked on the
  * track, such as where each chapter starts, in the same units as current.
+ * Disabled, it shows where it is but neither drags nor adjusts.
  */
 @Composable
 fun Scrubber(
     current: Double, length: Double, label: String, spoken: String, onDrag: (Double?) -> Unit, onCommit: (Double) -> Unit,
     modifier: Modifier = Modifier, tag: String = "player.scrubber", step: Double? = null, onAdjust: ((Double) -> Unit)? = null,
-    marks: List<Double> = emptyList(),
+    marks: List<Double> = emptyList(), enabled: Boolean = true,
 ) {
     var dragging by remember { mutableStateOf<Double?>(null) }
     val density = LocalDensity.current
@@ -355,6 +357,10 @@ fun Scrubber(
                 val range = 0f..length.toFloat().let { if (it > 0f) it else 1f }
                 val steps = step?.let { maxOf(0, (length / it).toInt() - 1) } ?: 0
                 progressBarRangeInfo = ProgressBarRangeInfo(current.toFloat(), range, steps)
+                if (!enabled) {
+                    disabled()
+                    return@semantics
+                }
                 setProgress { target ->
                     (onAdjust ?: onCommit)(target.toDouble().coerceIn(0.0, length))
                     true
@@ -386,7 +392,8 @@ fun Scrubber(
             Modifier
                 .offset(x = x - (TARGET - THUMB) / 2)
                 .size(TARGET)
-                .pointerInput(Unit) {
+                .pointerInput(enabled) {
+                    if (!enabled) return@pointerInput
                     var start = 0.0
                     var moved = 0f
                     detectHorizontalDragGestures(

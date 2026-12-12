@@ -349,8 +349,10 @@ struct FileView: View {
         for identifier in file.identifiers {
             rows.append(.init(IdentifierLabel.text(identifier.type), identifier.value, monospaced: true))
         }
-        if let link = file.url, let url = URL(string: link) {
-            rows.append(.init(String(localized: "URL"), url.host()?.replacingOccurrences(of: "www.", with: "") ?? link, url: url))
+        if let link = file.url {
+            // Only a web page links; anything else is plain text.
+            let web = FileFacts.webLink(link)
+            rows.append(.init(String(localized: "URL"), web?.host()?.replacingOccurrences(of: "www.", with: "") ?? link, url: web))
         }
         return rows
     }

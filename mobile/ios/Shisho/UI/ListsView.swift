@@ -262,6 +262,7 @@ struct ListDetailView: View {
                 model.change(.deleteList(id: shownID, madeAs: localID))
                 model.leaveDeletedList()
             }
+            .accessibilityIdentifier("list.delete.confirm")
             Button(String(localized: "Cancel"), role: .cancel) {}
         } message: {
             Text("The List goes for everyone it's shared with. The Books in it stay in your Libraries.")

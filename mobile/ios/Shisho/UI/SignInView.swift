@@ -10,6 +10,7 @@ struct SignInView: View {
     @State private var busy = false
     @State private var error: SignInError?
     @State private var failures = 0
+    @State private var removal: AccountRemoval?
     @FocusState private var focus: Field?
     /// Signing in to another account, from the Account sheet: the screen
     /// opens as a sheet that can be cancelled.
@@ -45,14 +46,14 @@ struct SignInView: View {
                                 text: String(localized: "The server at \(account.serverURL.host() ?? account.serverURL.absoluteString) was set up again since \(account.username) signed in, so it's a different server now. Sign in again to start fresh on it. Changes this device hadn't sent were for the earlier server, so none go to this one."),
                                 icon: .server,
                                 tint: Theme.primary
-                            )
+                            ) { removeLink(account) }
                             .accessibilityIdentifier("signin.serverReplaced")
                         } else if let account = model.signedOutAccount, error == nil {
                             NoticeCard(
                                 text: String(localized: "This device was signed out of \(account.username) on \(account.serverURL.host() ?? account.serverURL.absoluteString). Sign in again to keep syncing. Everything on this device is still here."),
                                 icon: .userX,
                                 tint: Theme.primary
-                            )
+                            ) { removeLink(account) }
                             .accessibilityIdentifier("signin.signedOut")
                         }
 
@@ -133,7 +134,7 @@ struct SignInView: View {
                         if !addingAccount {
                             // Not while a sign-in is under way, whose answer
                             // would open its account over the one picked.
-                            OtherAccounts()
+                            OtherAccounts(remove: askToRemove)
                                 .disabled(busy)
                         }
                     }
@@ -200,6 +201,39 @@ struct SignInView: View {
                 username = account.username
             }
         }
+        // Another signed-out account picked from the list below fills in its
+        // details; removed from this device, the account's details go with
+        // it, as they were never there.
+        .onChange(of: model.signedOutAccount?.id) { _, _ in
+            guard !addingAccount else { return }
+            server = model.signedOutAccount?.serverURL.absoluteString ?? ""
+            username = model.signedOutAccount?.username ?? ""
+            password = ""
+            error = nil
+        }
+        .confirmingRemoval($removal)
+    }
+
+    /// Asks before removing a signed-out account from this device, with how
+    /// many changes it never sent.
+    private func askToRemove(_ account: Account) {
+        Task { removal = AccountRemoval(account: account, unsentChanges: await model.unsentChanges(account)) }
+    }
+
+    /// Removes the signed-out account from this device instead of signing
+    /// in to it again, as the Account sheet does.
+    private func removeLink(_ account: Account) -> some View {
+        Button(role: .destructive) {
+            askToRemove(account)
+        } label: {
+            Label("Remove from This Device", icon: .trash)
+                .font(.geist(.subheadline, weight: .semibold))
+        }
+        .foregroundStyle(Theme.destructive)
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
+        .disabled(busy)
+        .accessibilityIdentifier("signin.remove")
     }
 
     /// The app icon as the home screen shows it: debug builds are Shisho
@@ -264,14 +298,17 @@ struct SignInView: View {
     }
 }
 
-/// The accounts still signed in on this device, under the sign-in screen
-/// for an account whose sign-in ended, so the user's other libraries stay
-/// a tap away.
+/// The other accounts on this device, under the sign-in screen: those
+/// signed in, a tap from their libraries, then those signed out, a tap from
+/// signing in to them again. Pressing and holding a signed-out one offers to
+/// remove it, as in the Account sheet, which can't be reached once every
+/// account is signed out.
 private struct OtherAccounts: View {
     @Environment(AppModel.self) private var model
+    let remove: (Account) -> Void
 
     var body: some View {
-        let accounts = model.otherSignedInAccounts
+        let accounts = model.signInScreenAccounts
         if !accounts.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
                 Text("Or open another account")
@@ -281,33 +318,53 @@ private struct OtherAccounts: View {
                 VStack(spacing: 0) {
                     ForEach(Array(accounts.enumerated()), id: \.element.id) { index, account in
                         if index > 0 { Divider().overlay(Theme.border) }
-                        Button { model.switchAccount(to: account.id) } label: {
-                            HStack(spacing: 12) {
-                                AccountAvatar(account: account, size: 32)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(account.username)
-                                        .font(.geist(.subheadline, weight: .semibold))
-                                        .foregroundStyle(Theme.foreground)
-                                    Text(account.serverURL.host() ?? account.serverURL.absoluteString)
-                                        .font(.geist(.footnote))
-                                        .foregroundStyle(Theme.mutedForeground)
-                                        .lineLimit(1)
-                                }
-                                Spacer()
-                                Icon(.chevronRight, size: 16, relativeTo: .subheadline)
-                                    .foregroundStyle(Theme.mutedForeground)
-                            }
-                            .padding(.horizontal, 16)
-                            .frame(minHeight: 56)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(String(localized: "\(account.username) on \(account.serverURL.host() ?? account.serverURL.absoluteString)"))
-                        .accessibilityHint(String(localized: "Opens this account"))
-                        .accessibilityIdentifier("signin.otherAccount")
+                        row(account, signedOut: model.isSignedOut(account))
                     }
                 }
                 .cardStyle()
+            }
+        }
+    }
+
+    private func row(_ account: Account, signedOut: Bool) -> some View {
+        let host = account.serverURL.host() ?? account.serverURL.absoluteString
+        return Button { model.switchAccount(to: account.id) } label: {
+            HStack(spacing: 12) {
+                AccountAvatar(account: account, size: 32)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(account.username)
+                        .font(.geist(.subheadline, weight: .semibold))
+                        .foregroundStyle(Theme.foreground)
+                    Text(signedOut ? String(localized: "\(host) · Signed out") : host)
+                        .font(.geist(.footnote))
+                        .foregroundStyle(Theme.mutedForeground)
+                        .lineLimit(1)
+                }
+                Spacer()
+                Icon(.chevronRight, size: 16, relativeTo: .subheadline)
+                    .foregroundStyle(Theme.mutedForeground)
+            }
+            .padding(.horizontal, 16)
+            .frame(minHeight: 56)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(signedOut
+                            ? String(localized: "\(account.username) on \(host), signed out")
+                            : String(localized: "\(account.username) on \(host)"))
+        .accessibilityHint(signedOut ? String(localized: "Signs in to this account again") : String(localized: "Opens this account"))
+        .accessibilityIdentifier(signedOut ? "signin.signedOutAccount.\(account.username)" : "signin.otherAccount")
+        .contextMenu {
+            if signedOut {
+                Button(role: .destructive) { remove(account) } label: {
+                    Label("Remove from This Device", menuIcon: .trash)
+                }
+                .accessibilityIdentifier("account.remove")
+            }
+        }
+        .accessibilityActions {
+            if signedOut {
+                Button("Remove from This Device") { remove(account) }
             }
         }
     }

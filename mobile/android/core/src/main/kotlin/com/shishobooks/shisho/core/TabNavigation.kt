@@ -121,6 +121,12 @@ data class TabNavigation(val tab: AppTab = AppTab.Home, private val paths: Map<A
     fun push(route: Route): TabNavigation =
         copy(paths = paths + (tab to path(tab) + Entry(route, "${tab.name}.$pushed")), pushed = pushed + 1)
 
+    /**
+     * Opens route from over the tab, as Now Playing does as it closes:
+     * pushed unless it's the page showing under it already.
+     */
+    fun show(route: Route): TabNavigation = if (path(tab).lastOrNull()?.route?.isSamePage(route) == true) this else push(route)
+
     fun pop(): TabNavigation = copy(paths = paths + (tab to path(tab).dropLast(1)))
 
     fun popToRoot(tab: AppTab): TabNavigation = copy(paths = paths + (tab to emptyList()))

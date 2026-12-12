@@ -175,6 +175,22 @@ class PageLayoutTest {
         assertEquals(PageSize(20.0, 30.0), PageImages.upright(20, 30, orientation = 3))
     }
 
+    /** Only the height changing, as in split screen, keeps the scrolled column where it was, unzoomed and within its end. */
+    @Test
+    fun aTallerOrShorterViewKeepsTheStripsPlace() {
+        assertEquals(1500f, PageLayout.stripTopAfterResize(relaidOut = false, goingToPage = false, top = 1500f, zoom = 1f, columnHeight = 10000f, viewHeight = 800f))
+        assertEquals(1500f, PageLayout.stripTopAfterResize(relaidOut = false, goingToPage = false, top = 3000f, zoom = 2f, columnHeight = 10000f, viewHeight = 800f))
+        assertEquals(8800f, PageLayout.stripTopAfterResize(relaidOut = false, goingToPage = false, top = 9500f, zoom = 1f, columnHeight = 10000f, viewHeight = 1200f))
+        assertEquals(0f, PageLayout.stripTopAfterResize(relaidOut = false, goingToPage = false, top = 500f, zoom = 1f, columnHeight = 600f, viewHeight = 800f))
+    }
+
+    /** A new width lays the pages out again, and a page still to be gone to is gone to: both go to the top of the page. */
+    @Test
+    fun aNewWidthGoesBackToThePage() {
+        assertNull(PageLayout.stripTopAfterResize(relaidOut = true, goingToPage = false, top = 1500f, zoom = 1f, columnHeight = 10000f, viewHeight = 800f))
+        assertNull(PageLayout.stripTopAfterResize(relaidOut = false, goingToPage = true, top = 1500f, zoom = 1f, columnHeight = 10000f, viewHeight = 800f))
+    }
+
     /** Near sizes share one decoded image. */
     @Test
     fun requestsShareSizesRoundedUp() {

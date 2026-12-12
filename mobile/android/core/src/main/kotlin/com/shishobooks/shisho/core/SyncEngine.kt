@@ -213,7 +213,12 @@ class SyncEngine(
             // The answer's own capabilities are the ones it was judged by.
             store.applyJournalResults(response.results, rows, capabilities().sorted().joinToString(","))
             val byResult = response.results.groupingBy { it.result.raw }.eachCount()
-            log("journal: sent ${rows.size}, " + byResult.entries.sortedBy { it.key }.joinToString(", ") { "${it.value} ${it.key}" })
+            // The server's clock minus the device's, as the iOS app logs it,
+            // for a change whose time looks wrong.
+            log(
+                "journal: sent ${rows.size}, " + byResult.entries.sortedBy { it.key }.joinToString(", ") { "${it.value} ${it.key}" } +
+                    "; clock offset ${response.clockOffsetSeconds.toInt()} s",
+            )
             for (result in response.results.filter { it.reason.isNotEmpty() }) {
                 log("journal event ${result.result.raw}: ${result.reason}")
             }

@@ -37,6 +37,14 @@ interface PlayerControls {
     fun previousChapter()
     fun nextChapter()
 
+    /**
+     * Paused by a call or another app's sound, and to play again when it
+     * ends. The session shows it held back, as ExoPlayer shows a call, so
+     * it shows Play and the service stays in the foreground to play again
+     * after a long call.
+     */
+    val interrupted: Boolean
+
     /** Moves to seconds into the File, as the notification's bar does. */
     fun seek(seconds: Double)
 
@@ -72,8 +80,9 @@ class Playback(context: Context, private val settings: PlayerSettings) {
         // few phones can decode.
         DefaultRenderersFactory(context).setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON),
     )
-        // Spoken audio: other apps' sounds pause it rather than duck it, and
-        // unplugging headphones pauses it.
+        // Spoken audio: other apps' sounds, a notification's included, pause
+        // it rather than duck it, as the iOS app's spoken audio pauses for
+        // another app's short sound, and unplugging headphones pauses it.
         .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_SPEECH).build(), true)
         .setHandleAudioBecomingNoisy(true)
         // Streaming with the screen off keeps the CPU and Wi-Fi awake.
@@ -194,6 +203,10 @@ class ChapterPlayer(
             }.build()
         }
         restricted.setPlaylist(playlist)
+        if (controls?.interrupted == true) {
+            restricted.setPlayWhenReady(true, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
+                .setPlaybackSuppressionReason(Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS)
+        }
         if (bounds != null) {
             val length = bounds.second - bounds.first
             val position = state.contentPositionMsSupplier

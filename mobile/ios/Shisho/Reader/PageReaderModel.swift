@@ -197,6 +197,15 @@ final class PageReaderModel: ImageSourceDelegate, Identifiable {
                 file = current
             }
         }
+        // A CBZ whose list of pages hasn't come yet, rather than one the
+        // server found no pages in, opens once the connection that fetches
+        // it is back.
+        if file.fileType == "cbz", file.pages.isEmpty, !session.client.reachability.allowsRequests,
+           await session.pageLists.needs(fileID: file.fileID) {
+            guard !closed else { return }
+            waitForConnection(listingPages: true)
+            return
+        }
         let opened: (pages: PageImageSource, sizes: [CGSize])
         do {
             opened = try await Self.open(url: url, file: file)
@@ -242,11 +251,14 @@ final class PageReaderModel: ImageSourceDelegate, Identifiable {
         watch()
     }
 
-    /// Not on the device and no connection: the reader says so, and opens
-    /// once the connection is back (connectionChanged).
-    private func waitForConnection() {
+    /// No connection to open with: the reader says so, and opens once the
+    /// connection is back (connectionChanged). listingPages is a downloaded
+    /// CBZ waiting for its list of pages, rather than a File not on the
+    /// device.
+    private func waitForConnection(listingPages: Bool = false) {
         waitingForConnection = true
-        phase = .failed(ConnectionRules.book(session.client.reachability.connection))
+        let connection = session.client.reachability.connection
+        phase = .failed(listingPages ? ConnectionRules.comicPages(connection) : ConnectionRules.book(connection))
     }
 
     /// Whether a copy this open downloaded that won't open is removed, so

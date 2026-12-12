@@ -358,6 +358,13 @@ extension CatalogStore {
         try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM journal") ?? 0
     }
 
+    /// How many changes the database at path holds that never reached the
+    /// server: 0 when there's none there, which this doesn't make.
+    static func unsentChanges(atPath path: String) async throws -> Int {
+        guard FileManager.default.fileExists(atPath: path) else { return 0 }
+        return try await CatalogStore(path: path).pool.read(pendingCount)
+    }
+
     // MARK: - Recording
 
     /// Saves the user's place in fileID locally and queues it for the server,

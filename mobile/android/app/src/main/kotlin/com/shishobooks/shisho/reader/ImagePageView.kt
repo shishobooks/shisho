@@ -527,15 +527,30 @@ class PageStripView(
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         if (w <= 0) return
-        val widthChanged = w != laidOut.first
+        val relaid = w != laidOut.first || frames.isEmpty()
         laidOut = w to h
         val keep = pending ?: page
+        val wasZoomed = isZoomed
         stopZoom()
         scroller.forceFinished(true)
+        if (relaid) layOutColumn()
+        // Only the height changing, as in split screen, leaves the column as
+        // it was, so the reader stays where they were rather than going back
+        // to the top of the page.
+        val top = PageLayout.stripTopAfterResize(relaid, pending != null, offsetY, zoom, columnHeight, h.toFloat())
         zoom = 1f
         offsetX = 0f
-        if (widthChanged || frames.isEmpty()) layOutColumn()
-        go(keep, reporting = false)
+        if (top == null) {
+            go(keep, reporting = false)
+            return
+        }
+        offsetY = top
+        rebaseScreens()
+        tiled = null
+        showTiles()
+        // Back to the column's size, from sharper zoomed in.
+        if (wasZoomed) sharpenVisiblePages()
+        invalidate()
     }
 
     /** Places every page down the column at the screen's width. */

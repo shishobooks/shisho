@@ -284,7 +284,7 @@ class PageReaderModel(
         // A CBZ whose list of pages hasn't come yet, rather than one the
         // server found no pages in, opens once the connection that fetches it is back.
         if (file.fileType == "cbz" && file.pages.isEmpty() && shared.connection() != Connection.Online && session.pageLists.needs(fileId)) {
-            waitForConnection()
+            waitForConnection(listingPages = true)
             return
         }
         // Opened, and not yet the reader's: closed here when the open is cancelled, even once it's done.
@@ -376,9 +376,17 @@ class PageReaderModel(
         null
     }
 
-    private fun waitForConnection() {
+    /** No connection to open with: the reader says so, and opens once it's back. listingPages is a downloaded CBZ waiting for its list of pages, rather than a File not on the device. */
+    private fun waitForConnection(listingPages: Boolean = false) {
         waitingForConnection = true
-        phase = ReaderModel.Phase.Failed(context.getString(if (shared.connection() == Connection.Offline) R.string.book_offline else R.string.book_unreachable))
+        val offline = shared.connection() == Connection.Offline
+        val message = when {
+            listingPages && offline -> R.string.comic_pages_offline
+            listingPages -> R.string.comic_pages_unreachable
+            offline -> R.string.book_offline
+            else -> R.string.book_unreachable
+        }
+        phase = ReaderModel.Phase.Failed(context.getString(message))
     }
 
     /** The page a place opens at: its page, or the page its percentage lands on when it has none, as from a reader that saves only that. */

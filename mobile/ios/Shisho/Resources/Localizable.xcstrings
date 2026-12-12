@@ -139,6 +139,16 @@
         }
       }
     },
+    "%@ on %@, signed out" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ on %2$@, signed out"
+          }
+        }
+      }
+    },
     "%@ pages per hour" : {
 
     },
@@ -279,6 +289,9 @@
         }
       }
     },
+    "%lld changes made on this device never reached the server and will be lost." : {
+
+    },
     "%lld downloading" : {
 
     },
@@ -320,6 +333,9 @@
 
     },
     "A change made on this device couldn't be saved on the server: %@" : {
+
+    },
+    "A change made on this device never reached the server and will be lost." : {
 
     },
     "A quarter star less" : {
@@ -1057,6 +1073,9 @@
     "It won't count toward this book's history or its Reading Status. The reading time recorded during it is deleted too. Every file opens at the start again, and if starting it took the book off To Read, it goes back to its place there." : {
 
     },
+    "Its copy of the library, its Downloads, and its settings will be deleted from this device." : {
+
+    },
     "Justify text" : {
 
     },
@@ -1737,6 +1756,16 @@
     "Remove %@" : {
 
     },
+    "Remove %@ on %@?" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Remove %1$@ on %2$@?"
+          }
+        }
+      }
+    },
     "Remove %@ sort level" : {
 
     },
@@ -1759,6 +1788,9 @@
 
     },
     "Remove from Reference" : {
+
+    },
+    "Remove from This Device" : {
 
     },
     "Remove from To Read" : {
@@ -1971,6 +2003,9 @@
 
     },
     "Signing out removes this device from your account on the server. The library on it stays until you sign in again." : {
+
+    },
+    "Signs in to this account again" : {
 
     },
     "Size" : {
@@ -2424,6 +2459,9 @@
     "You're offline, and this book isn't downloaded. Download it to read without a connection." : {
 
     },
+    "You're offline, and this comic needs a connection once to list its pages. It opens by itself when you're back online." : {
+
+    },
     "Your account can't read Books on this server. Ask the server's owner for access." : {
 
     },
@@ -2452,6 +2490,9 @@
 
     },
     "Your server can't be reached, and this book isn't downloaded. Download it to read without a connection." : {
+
+    },
+    "Your server can't be reached, and this comic needs it once to list its pages. It opens by itself when the server's back." : {
 
     },
     "Your server can't be reached. What's downloaded still works." : {

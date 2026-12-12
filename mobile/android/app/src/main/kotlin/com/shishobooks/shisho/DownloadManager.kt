@@ -17,6 +17,7 @@ import com.shishobooks.shisho.core.AccountData
 import com.shishobooks.shisho.core.ApiClient
 import com.shishobooks.shisho.core.ApiError
 import com.shishobooks.shisho.core.CatalogStore
+import com.shishobooks.shisho.core.DiscardedCopy
 import com.shishobooks.shisho.core.DownloadNetwork
 import com.shishobooks.shisho.core.DownloadRow
 import com.shishobooks.shisho.core.DownloadRules
@@ -28,6 +29,7 @@ import com.shishobooks.shisho.core.bookDownloads
 import com.shishobooks.shisho.core.clearRemovePending
 import com.shishobooks.shisho.core.deleteDownloads
 import com.shishobooks.shisho.core.describe
+import com.shishobooks.shisho.core.discardCopy
 import com.shishobooks.shisho.core.download
 import com.shishobooks.shisho.core.downloads
 import com.shishobooks.shisho.core.isSupplement
@@ -561,13 +563,28 @@ class DownloadManager(
 
     /**
      * Removes a copy [fetchNow] downloaded that won't open, so Try Again
-     * downloads it again. Only that copy: one a transfer put in its place
-     * meanwhile stays.
+     * downloads it again. Only that copy: a newer one a transfer put in its
+     * place meanwhile stays, and a replacement on its way, as for a File the
+     * server replaced, keeps going.
      */
     fun discard(fileId: Long, copy: String) {
-        if (!fetchedCopies.remove(fileId, copy)) return
-        log("file $fileId: its copy won't open, so its Download is removed")
-        remove(listOf(fileId))
+        scope.launch {
+            // Checked in the write a transfer records its copy in, so one
+            // finishing meanwhile isn't taken for this one.
+            val discarded = store.discardCopy(fileId, isCopy = { fetchedCopies.remove(fileId, copy) }) { fileType ->
+                location(fileId, fileType).delete()
+            }
+            when (discarded) {
+                DiscardedCopy.Download -> {
+                    log("file $fileId: its copy won't open, so its Download is removed")
+                    failures.remove(fileId)
+                    progress.remove(fileId)
+                }
+                DiscardedCopy.Copy -> log("file $fileId: its copy won't open, so it's removed and the Download stays as it is")
+                DiscardedCopy.Nothing -> return@launch
+            }
+            onChange?.invoke(fileId)
+        }
     }
 
     /**
@@ -609,6 +626,21 @@ class DownloadManager(
 
     /** Wi-Fi only changed: the worker starts again under the new rule. */
     fun wifiOnlyChanged() = pump(replace = true)
+
+    /**
+     * Tries the queue again, as when the app comes back to the front. A
+     * worker that asked to be tried later, as when the server couldn't be
+     * reached, waits out WorkManager's backoff, which doubles with each try
+     * up to hours, and a worker enqueued behind it would wait too: one
+     * waiting is replaced, so the queue goes on now. One transferring is
+     * left to go on, and only woken.
+     */
+    fun resume() {
+        scope.launch {
+            if (store.read(::downloads).none { it.state == DownloadState.Queued }) return@launch
+            pump(replace = !transferring.isLocked)
+        }
+    }
 
     /**
      * Starts the worker, which transfers what's queued, two Files at a time,
@@ -746,9 +778,11 @@ class DownloadManager(
                 // In the transaction that records it, so a Download is never
                 // marked done without its file.
                 if (!partial.renameTo(location(row.fileId, row.fileType))) throw IOException("couldn't keep file ${row.fileId}")
+                // And the copy [fetchNow] put there is gone in the same write,
+                // so [discard] can't take this one for it.
+                fetchedCopies.remove(row.fileId)
             }
             if (!kept) partial.delete()
-            fetchedCopies.remove(row.fileId)
             failures.remove(row.fileId)
             log("file ${row.fileId}: downloaded, ${fetched.bytes} bytes")
             if (kept) onQueuedOrArrived?.invoke()

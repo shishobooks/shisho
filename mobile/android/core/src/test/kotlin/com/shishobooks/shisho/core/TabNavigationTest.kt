@@ -61,6 +61,14 @@ class TabNavigationTest {
     }
 
     @Test
+    fun aPageOpenedFromNowPlayingIsntPushedOverItself() {
+        val book = TabNavigation().push(Route.Book(1))
+        assertEquals(listOf<Route>(Route.Book(1)), book.show(Route.Book(1)).routes, "the page under the player is that page already")
+        assertEquals(listOf<Route>(Route.Book(1), Route.Book(2)), book.show(Route.Book(2)).routes)
+        assertEquals(listOf<Route>(Route.Book(2)), TabNavigation().show(Route.Book(2)).routes)
+    }
+
+    @Test
     fun aResourceIsTheSamePageWhateverItsName() {
         assertEquals(true, Route.Resource(ResourceKind.Tag, 1, "Old").isSamePage(Route.Resource(ResourceKind.Tag, 1, "New")))
         assertEquals(false, Route.Resource(ResourceKind.Tag, 1, "A").isSamePage(Route.Resource(ResourceKind.Genre, 1, "A")))

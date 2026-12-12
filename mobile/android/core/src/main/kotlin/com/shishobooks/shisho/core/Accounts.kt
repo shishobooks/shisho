@@ -227,14 +227,44 @@ class AccountStore(
             index = before
             return false
         }
-        if (replacing == null) return true
-        // The index no longer lists it, so nothing opens its folder again,
-        // and deleting what may be thousands of covers needn't hold up the
-        // account opening in its place.
-        val removed = data(replacing.id)
+        if (replacing != null) deleteData(replacing.id)
+        return true
+    }
+
+    /**
+     * Removes a signed-out account from this device: the list drops it, in
+     * one write, then everything kept for it is deleted, unsent changes
+     * included. A signed-in account isn't removed, since it's signed out
+     * first. If the write fails, nothing changes, in memory or on disk, and
+     * it returns false.
+     */
+    fun remove(id: String): Boolean {
+        val account = this[id] ?: return false
+        if (!AccountSwitching.isSignedOut(account, credentials::contains)) return false
+        val before = index
+        index = index.copy(
+            accounts = index.accounts.filter { it.id != id },
+            currentId = index.currentId.takeIf { it != id },
+            removing = index.removing + id,
+        )
+        if (!write()) {
+            index = before
+            return false
+        }
+        deleteData(id)
+        return true
+    }
+
+    /**
+     * Deletes what's kept for an account the list no longer has. Nothing
+     * opens its folder again, and deleting what may be thousands of covers
+     * needn't hold anything up. It's listed as removing, so ending the app
+     * before this finishes is caught at the next launch.
+     */
+    private fun deleteData(id: String) {
+        val removed = data(id)
         removed.removeCredentialAndSettings(credentials, settings)
         inBackground { removed.removeFolder() }
-        return true
     }
 
     /** Stops using the current account, keeping its data for signing in again. */
@@ -281,9 +311,40 @@ object AccountSwitching {
      * signed out, with their credential still kept.
      */
     fun signedIn(accounts: List<Account>, except: String?, hasCredential: (String) -> Boolean): List<Account> =
-        accounts.filter { !it.signedOut && it.id != except && hasCredential(it.id) }
+        accounts.filter { it.id != except && !isSignedOut(it, hasCredential) }
+
+    /**
+     * The accounts the sign-in screen lists, other than except, whose own
+     * sign-in it's for: those signed in, to open, then those signed out, to
+     * sign in to again or remove. Once the last account is signed out of,
+     * the screen is the only way to reach them.
+     */
+    fun onSignInScreen(accounts: List<Account>, except: String?, hasCredential: (String) -> Boolean): List<Account> =
+        accounts.filter { it.id != except }.sortedBy { isSignedOut(it, hasCredential) }
+
+    /**
+     * Whether account is signed out on this device: the server or the user
+     * ended its sign-in, or its credential is gone. Only such an account can
+     * be removed.
+     */
+    fun isSignedOut(account: Account, hasCredential: (String) -> Boolean): Boolean = account.signedOut || !hasCredential(account.id)
 
     /** The account to open after ended's sign-in ends, or null for none. */
     fun next(after: String, accounts: List<Account>, hasCredential: (String) -> Boolean): Account? =
         signedIn(accounts, after, hasCredential).firstOrNull()
+}
+
+/**
+ * How many changes an account's database holds that never reached the
+ * server, as Diagnostics counts them: 0 when it has no database, which this
+ * doesn't make.
+ */
+suspend fun unsentChanges(catalog: File): Int {
+    if (!catalog.exists()) return 0
+    val store = CatalogStore(catalog.path)
+    try {
+        return store.read(::pendingCount)
+    } finally {
+        store.close()
+    }
 }

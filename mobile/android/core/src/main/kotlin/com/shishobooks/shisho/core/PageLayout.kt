@@ -141,6 +141,19 @@ object PageLayout {
         if (pageCount <= 1 || !fraction.isFinite()) return 0
         return (fraction * (pageCount - 1)).roundToInt().coerceIn(0, pageCount - 1)
     }
+
+    /**
+     * Where the scrolled column's top goes, unzoomed, once the view changes
+     * size, from top, where it was at zoom. Null goes to the top of the page
+     * the reader is on instead: when the pages were laid out again, at a new
+     * width or for the first time, or while a page is still to be gone to.
+     * Only the height changing, as in split screen, keeps the place, as far
+     * as the column's end allows.
+     */
+    fun stripTopAfterResize(relaidOut: Boolean, goingToPage: Boolean, top: Float, zoom: Float, columnHeight: Float, viewHeight: Float): Float? {
+        if (relaidOut || goingToPage) return null
+        return (top / zoom).coerceIn(0f, max(0f, columnHeight - viewHeight))
+    }
 }
 
 /** The sizes pages decode at (ADR 0025), as the iOS app's PageImages. */

@@ -468,12 +468,27 @@ fun Modifier.bleed(margin: Dp): Modifier = layout { measurable, constraints ->
     layout(constraints.maxWidth, placeable.height) { placeable.place(-extra / 2, 0) }
 }
 
-/** A row of a card: an icon's or avatar's place, words, and what's at its end. */
+/**
+ * A row of a card: an icon's or avatar's place, words, and what's at its end.
+ * onLongClick, when given, is what pressing and holding it does, such as
+ * opening its menu.
+ */
 @Composable
-fun CardRow(onClick: () -> Unit, modifier: Modifier = Modifier, label: String? = null, minHeight: Dp = 56.dp, content: @Composable RowScope.() -> Unit) {
+fun CardRow(
+    onClick: () -> Unit, modifier: Modifier = Modifier, label: String? = null, minHeight: Dp = 56.dp,
+    onLongClick: (() -> Unit)? = null, longClickLabel: String? = null, content: @Composable RowScope.() -> Unit,
+) {
     Row(
         modifier
-            .clickable(onClickLabel = label, role = Role.Button, onClick = onClick)
+            .then(
+                if (onLongClick == null) {
+                    Modifier.clickable(onClickLabel = label, role = Role.Button, onClick = onClick)
+                } else {
+                    Modifier.combinedClickable(
+                        onClickLabel = label, role = Role.Button, onLongClickLabel = longClickLabel, onLongClick = onLongClick, onClick = onClick,
+                    )
+                },
+            )
             .fillMaxWidth()
             .heightIn(min = minHeight)
             .padding(horizontal = 16.dp, vertical = 8.dp),

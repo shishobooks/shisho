@@ -36,6 +36,7 @@ import com.shishobooks.shisho.BuildConfig
 import com.shishobooks.shisho.MainActivity
 import com.shishobooks.shisho.R
 import com.shishobooks.shisho.ShishoApp
+import com.shishobooks.shisho.core.CarConnections
 import com.shishobooks.shisho.core.Connection
 import com.shishobooks.shisho.core.describe
 import kotlinx.coroutines.CancellationException
@@ -55,6 +56,17 @@ class PlaybackService : MediaLibraryService() {
     private var session: MediaLibrarySession? = null
     private val scope = MainScope()
     private lateinit var car: CarBrowser
+
+    /** The cars connected, so the app syncs as the first comes and the last goes, as CarPlay does on iOS. */
+    private val cars = CarConnections<MediaSession.ControllerInfo>()
+
+    /**
+     * Android Auto, on the phone or built into the car. It browses and
+     * controls the older way, so it connects through Media3's legacy stub,
+     * which says when it comes but never when it goes ([onUnbind] does).
+     */
+    private fun isCar(session: MediaSession, controller: MediaSession.ControllerInfo) =
+        session.isAutoCompanionController(controller) || session.isAutomotiveController(controller)
 
     override fun onCreate() {
         super.onCreate()
@@ -124,6 +136,10 @@ class PlaybackService : MediaLibraryService() {
     override fun onUnbind(intent: Intent?): Boolean {
         if (intent?.action != MediaBrowserService.SERVICE_INTERFACE) return super.onUnbind(intent)
         car.subscriptions.disconnected { it.controllerVersion == MediaSession.ControllerInfo.LEGACY_CONTROLLER_VERSION }
+        // Its controls, which connect apart on older Androids, went with it.
+        if (cars.disconnected { it.controllerVersion == MediaSession.ControllerInfo.LEGACY_CONTROLLER_VERSION }) {
+            (application as ShishoApp).model.carDisconnected()
+        }
         return true
     }
 
@@ -198,6 +214,7 @@ class PlaybackService : MediaLibraryService() {
                         .setAvailablePlayerCommands(MediaSession.ConnectionResult.DEFAULT_UNTRUSTED_PLAYER_COMMANDS)
                 }
             }
+            if (isCar(session, controller) && cars.connected(controller)) (application as ShishoApp).model.carConnected()
             return result.build()
         }
 
@@ -271,6 +288,12 @@ class PlaybackService : MediaLibraryService() {
 
         override fun onDisconnected(session: MediaSession, controller: MediaSession.ControllerInfo) {
             car.subscriptions.disconnected { it == controller }
+            // A legacy car's controls are dropped after a while without a
+            // command, with the car still there; its browsing unbinding says
+            // it went (onUnbind).
+            if (controller.controllerVersion != MediaSession.ControllerInfo.LEGACY_CONTROLLER_VERSION && cars.disconnected { it == controller }) {
+                (application as ShishoApp).model.carDisconnected()
+            }
         }
 
         override fun onGetItem(
@@ -328,6 +351,8 @@ class PlaybackService : MediaLibraryService() {
         private fun open(session: MediaSession, controller: MediaSession.ControllerInfo, fileId: Long): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
             val model = (application as ShishoApp).model
             val controls = model.playback.session.controls ?: return Futures.immediateFailedFuture(UnsupportedOperationException("no account"))
+            // Its account is going: the File would play for one signed out.
+            if (model.isSigningOut) return Futures.immediateFailedFuture(UnsupportedOperationException("signing out"))
             if (!model.canOpen(fileId)) {
                 val offline = model.connection == Connection.Offline
                 session.setPlaybackException(
@@ -337,7 +362,8 @@ class PlaybackService : MediaLibraryService() {
                         PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
                     ),
                 )
-                model.checkServer()
+                // The server may be back; the next try finds out.
+                model.checkConnection()
                 return Futures.immediateFailedFuture(UnsupportedOperationException("needs a connection"))
             }
             session.setPlaybackException(controller, null)

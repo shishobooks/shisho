@@ -74,6 +74,16 @@ final class BookDownloadsTests: XCTestCase {
         XCTAssertTrue(downloads.hasDownloaded, "the old copy is still on the device")
     }
 
+    func testAResumeCardSeesOnlyItsFile() {
+        let downloads = book([File(fileID: 10, sizeBytes: 300, state: .done, supplement: false),
+                              File(fileID: 11, sizeBytes: 100, state: nil, supplement: false)])
+        let audiobook = downloads.only(fileID: 11)
+        XCTAssertEqual(audiobook?.files.map(\.fileID), [11])
+        XCTAssertEqual(audiobook?.hasDownloaded, false, "the ebook being here doesn't make the audiobook downloaded")
+        XCTAssertEqual(audiobook?.phase(progress: [:]), .notDownloaded(files: 1, bytes: 100))
+        XCTAssertNil(downloads.only(fileID: 12), "a File with nothing to download")
+    }
+
     // MARK: - Fraction
 
     func testTheFractionWeighsEachFileBySize() {

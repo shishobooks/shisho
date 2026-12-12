@@ -27,4 +27,14 @@ final class CountsTests: XCTestCase {
         XCTAssertEqual(FileFacts.words(1_234_567), "1.2M words")
         XCTAssertEqual(FileFacts.exactWords(29327), "29,327 words")
     }
+
+    /// A File's URL links only to a web page, whatever case its scheme is
+    /// in; anything else is plain text.
+    func testOnlyAWebPageLinks() {
+        XCTAssertEqual(FileFacts.webLink("https://example.com/book")?.absoluteString, "https://example.com/book")
+        XCTAssertEqual(FileFacts.webLink("HTTP://example.com")?.host(), "example.com")
+        for link in ["ftp://example.com/book", "mailto:someone@example.com", "javascript:alert(1)", "example.com", "not a url"] {
+            XCTAssertNil(FileFacts.webLink(link), link)
+        }
+    }
 }

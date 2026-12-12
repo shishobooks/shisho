@@ -1,5 +1,6 @@
 package com.shishobooks.shisho.core
 
+import kotlinx.coroutines.test.runTest
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -167,6 +168,119 @@ class AccountStoreTest {
     }
 }
 
+/**
+ * Removing a signed-out account from this device: it leaves the list, and
+ * everything kept for it goes, while a signed-in account is signed out first.
+ */
+class AccountRemovalTest {
+    private val root: File = TempFiles.folder("accounts")
+    private val credentials = MemoryCredentials()
+    private val settings = MemorySettings()
+    private val background = mutableListOf<() -> Unit>()
+
+    private fun store() = AccountStore(root, credentials, settings, inBackground = { background += it })
+
+    private fun fill(store: AccountStore, id: String) {
+        val data = store.data(id)
+        data.covers.mkdirs()
+        data.catalog.writeText("x")
+        credentials[id] = "secret"
+        settings.set(data.libraryKey, "3")
+        settings.set(data.sortKey(3), "title:asc")
+        settings.set(data.speedKey(7), "1.4")
+    }
+
+    @Test
+    fun removingASignedOutAccountRemovesItAndEverythingKeptForIt() {
+        val store = store()
+        for (id in listOf("gone", "kept")) fill(store, id)
+        credentials.remove("gone")
+        store.save(account("kept"))
+        // The sign-in screen for it is showing.
+        store.save(account("gone", userId = 2, signedOut = true))
+
+        assertTrue(store.remove("gone"))
+
+        assertEquals(listOf("kept"), store.accounts.map { it.id })
+        assertNull(store.current, "the plain sign-in screen shows")
+        assertEquals(listOf("kept"), store().accounts.map { it.id }, "kept across launches")
+        assertEquals(store.data("kept").let { setOf(it.libraryKey, it.sortKey(3), it.speedKey(7)) }, settings.keys)
+        background.forEach { it() }
+        assertFalse(store.data("gone").folder.exists())
+        assertTrue(store.data("kept").catalog.exists())
+        assertEquals("secret", credentials["kept"])
+    }
+
+    /** A signed-in account is signed out first; one with no credential here is signed out already. */
+    @Test
+    fun onlyASignedOutAccountIsRemoved() {
+        val store = store()
+        fill(store, "in")
+        store.save(account("lost", userId = 2), makeCurrent = false)
+        store.save(account("in"))
+
+        assertFalse(store.remove("in"))
+        assertEquals(listOf("lost", "in"), store.accounts.map { it.id })
+        assertEquals("secret", credentials["in"])
+        assertTrue(store.data("in").catalog.exists())
+
+        assertTrue(store.remove("lost"), "it has no credential on this device")
+        assertEquals("in", store.current?.id)
+        assertFalse(store.remove("unknown"))
+    }
+
+    /** The app ending while the folder is deleted doesn't leave it behind. */
+    @Test
+    fun removingGoesOnAtTheNextLaunch() {
+        val store = store()
+        fill(store, "gone")
+        store.save(account("gone", signedOut = true))
+        store.remove("gone")
+        background.clear()
+
+        store()
+        background.forEach { it() }
+        assertFalse(store.data("gone").folder.exists())
+    }
+
+    /** Unsaved, the account is still on the list, with everything kept for it. */
+    @Test
+    fun aRemovalThatCannotBeSavedChangesNothing() {
+        val store = store()
+        fill(store, "gone")
+        store.save(account("gone", signedOut = true))
+        root.setWritable(false)
+        try {
+            assertFalse(store.remove("gone"))
+        } finally {
+            root.setWritable(true)
+        }
+        assertEquals(listOf("gone"), store.accounts.map { it.id })
+        assertEquals("gone", store.current?.id)
+        assertEquals("secret", credentials["gone"])
+        assertEquals("3", settings.string(store.data("gone").libraryKey))
+        assertEquals(0, background.size)
+    }
+
+    /**
+     * The confirmation says how many changes the account never sent, as
+     * Diagnostics counts them, without making a database for one that has
+     * none.
+     */
+    @Test
+    fun unsentChangesAreCountedFromTheAccountsDatabase() = runTest {
+        val catalog = File(TempFiles.folder("account"), "catalog.sqlite")
+        assertEquals(0, unsentChanges(catalog))
+        assertFalse(catalog.exists())
+
+        val store = TempFiles.store(catalog.path)
+        store.write { db ->
+            for (id in listOf("a", "b")) db.execute("INSERT INTO journal (event_id, type, at, payload) VALUES (?, 'bookmark_create', 0, '{}')", id)
+        }
+        assertEquals(2, unsentChanges(catalog))
+    }
+}
+
 class AccountSwitchingTest {
     @Test
     fun theFirstOtherAccountStillSignedInTakesOver() {
@@ -177,7 +291,18 @@ class AccountSwitchingTest {
 
     @Test
     fun theOtherAccountsTheSignInScreenOffers() {
-        val accounts = listOf(account("a", signedOut = true), account("b"), account("c", signedOut = true), account("d"))
-        assertEquals(listOf("b"), AccountSwitching.signedIn(accounts, except = "a") { it != "d" }.map { it.id })
+        val accounts = listOf(account("a", signedOut = true), account("c", signedOut = true), account("b"), account("d"))
+        assertEquals(
+            listOf("b", "c", "d"), AccountSwitching.onSignInScreen(accounts, except = "a") { it != "d" }.map { it.id },
+            "signed in first, then signed out, which d is without its credential; not a, whose own sign-in the screen is for",
+        )
+    }
+
+    @Test
+    fun theSignInScreenListsEveryAccountOnceTheLastIsSignedOutOf() {
+        // Signing out of the last account leaves the screen empty, with no
+        // other way to reach these to sign in again or remove them.
+        val accounts = listOf(account("a", signedOut = true), account("b", signedOut = true))
+        assertEquals(listOf("a", "b"), AccountSwitching.onSignInScreen(accounts, except = null) { true }.map { it.id })
     }
 }

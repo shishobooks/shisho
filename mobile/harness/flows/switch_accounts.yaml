@@ -1,7 +1,10 @@
 # Sign into a second account and switch back and forth (#914). Each account
 # has its own copy of its library, so a switch shows it at once, even with
 # the server unreachable. The second account can't access the Library here,
-# so its library is empty.
+# so its library is empty. Signed out, it stays in the list until it's
+# removed from the device. Once the last account is signed out of, the
+# sign-in screen lists it, which is the only way left to sign in to it
+# again or remove it.
 appId: ${APP_ID}
 name: Switch between accounts
 tags:
@@ -88,6 +91,57 @@ tags:
       CONTROL: ${CONTROL}
       ACCESS: all
 
+# Signing out of the second account hands over to the first, and the second
+# stays in the list, signed out. Pressing and holding it removes it from
+# the device, and the sheet stays open without it.
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: account.button
+      UNTIL_ID: account.done
+# The Account sheet opens at half height, with Sign Out further down.
+- scrollUntilVisible:
+    element:
+      id: account.signOut
+    direction: DOWN
+    timeout: 30000
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: account.signOut
+      UNTIL_ID: account.signOut.confirm
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: account.signOut.confirm
+      UNTIL_TEXT: The Harness Novel
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: account.button
+      UNTIL_ID: account.switch.${READER_USERNAME}
+- longPressOn:
+    id: account.switch.${READER_USERNAME}
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_TEXT: Remove from This Device
+      UNTIL_ID: account.remove.confirm
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: account.remove.confirm
+      UNTIL_ID: account.switch.${READER_USERNAME}
+      UNTIL_GONE: "true"
+- assertVisible:
+    id: account.switch.harness
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: account.done
+      UNTIL_ID: account.done
+      UNTIL_GONE: "true"
+
 # The account sheet's Acknowledgements open each license in full, from the
 # files the build bundles: FFmpeg's notice and LGPL, a font's OFL, and a
 # library's Apache License (#924). The text is on the element inside
@@ -153,3 +207,75 @@ tags:
             UNTIL_ID: acknowledgements.text
       - assertVisible:
           text: "(?s).*Apache License.*Version 2.0.*"
+      - runFlow:
+          file: subflows/tap_until.yaml
+          env:
+            TAP_ID: acknowledgements.back
+            UNTIL_ID: acknowledgements.done
+      - runFlow:
+          file: subflows/tap_until.yaml
+          env:
+            TAP_ID: acknowledgements.done
+            UNTIL_ID: acknowledgements.done
+            UNTIL_GONE: "true"
+      - runFlow:
+          file: subflows/tap_until.yaml
+          env:
+            TAP_ID: account.done
+            UNTIL_ID: account.done
+            UNTIL_GONE: "true"
+
+# Signing out of the last account leaves the sign-in screen, listing that
+# account. Picking it brings up its sign-in, from which it's removed, and
+# the screen is left with nothing to list.
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: account.button
+      UNTIL_ID: account.done
+- scrollUntilVisible:
+    element:
+      id: account.signOut
+    direction: DOWN
+    timeout: 30000
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: account.signOut
+      UNTIL_ID: account.signOut.confirm
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: account.signOut.confirm
+      UNTIL_ID: signin.submit
+- scrollUntilVisible:
+    element:
+      id: signin.signedOutAccount.harness
+    direction: DOWN
+    timeout: 30000
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: signin.signedOutAccount.harness
+      UNTIL_ID: signin.signedOutAccount.harness
+      UNTIL_GONE: "true"
+- scrollUntilVisible:
+    element:
+      id: signin.remove
+    direction: UP
+    timeout: 30000
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: signin.remove
+      UNTIL_ID: account.remove.confirm
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: account.remove.confirm
+      UNTIL_ID: signin.remove
+      UNTIL_GONE: "true"
+- assertVisible:
+    id: signin.submit
+- assertNotVisible:
+    id: signin.signedOutAccount.harness

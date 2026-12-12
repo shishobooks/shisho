@@ -43,6 +43,15 @@ data class PageLocation(
     data class SectionPlace(val from: Double, val to: Double, val page: Int, val pages: Int)
 
     val base: List<Int>? get() = if (index != null && page != null && pages != null) listOf(index, page, pages) else null
+
+    /**
+     * Where the page showing starts along the book, for finding its chapter.
+     * A layout that kept the page where it was keeps the start known before
+     * when it doesn't say; a page shown or moved to without one has none, so
+     * its chapter is found from where it ends rather than the last page's
+     * start.
+     */
+    fun pageStart(before: Double?, laidOutAgain: Boolean): Double? = if (laidOutAgain) start ?: before else start
 }
 
 /** Where the reader is, as the tracker records it: a CFI in a Reflowable File, or a 0-based page in a Page-based one. */

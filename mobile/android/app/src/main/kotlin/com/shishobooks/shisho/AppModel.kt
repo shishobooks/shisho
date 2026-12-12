@@ -4,6 +4,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.os.Build
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -13,6 +14,7 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import androidx.work.WorkManager
 import com.shishobooks.shisho.api.shishoapp.FeedAccess
 import com.shishobooks.shisho.api.shishoapp.SignInResponse
 import com.shishobooks.shisho.core.Account
@@ -23,7 +25,6 @@ import com.shishobooks.shisho.core.ApiClient
 import com.shishobooks.shisho.core.ApiError
 import com.shishobooks.shisho.core.AppTab
 import com.shishobooks.shisho.core.CalendarCacheKey
-import com.shishobooks.shisho.core.CatalogStore
 import com.shishobooks.shisho.core.Connection
 import com.shishobooks.shisho.core.ConnectionRules
 import com.shishobooks.shisho.core.CoverFiles
@@ -41,6 +42,7 @@ import com.shishobooks.shisho.core.PlayerSettings
 import com.shishobooks.shisho.core.ReadingChange
 import com.shishobooks.shisho.core.Route
 import com.shishobooks.shisho.core.ServerAddress
+import com.shishobooks.shisho.core.SignOutRules
 import com.shishobooks.shisho.core.SyncRunner
 import com.shishobooks.shisho.core.TabNavigation
 import com.shishobooks.shisho.core.clearRecent
@@ -291,6 +293,7 @@ class AppModel(private val context: Context) {
     /** Opens an ebook, comic or PDF File in its reader, closing Now Playing over it; page opens a comic or PDF there rather than at its place. */
     fun read(fileId: Long, page: Int? = null) {
         val session = session ?: return
+        noteOpened(session, fileId)
         scope.launch {
             val file = try {
                 session.store.read { readingFile(it, fileId) }
@@ -344,10 +347,10 @@ class AppModel(private val context: Context) {
         )
     }
 
-    /** Opens a page from Now Playing, which closes to show it. */
+    /** Opens a page from Now Playing, which closes to show it, pushed unless it's the page under the player. */
     fun showFromPlayer(route: Route) {
         showPlayer(false)
-        push(route)
+        navigation = navigation.show(route)
     }
 
     /**
@@ -474,11 +477,23 @@ class AppModel(private val context: Context) {
     private var foreground = false
     private var checking: Job? = null
 
+    /**
+     * Android Auto is showing the app, which, like the app being in front,
+     * keeps checking a server that can't be reached.
+     */
+    private var carShowing = false
+
     private val syncs = SyncRunner(scope) { syncRunning = it }
     private var syncRunning by mutableStateOf(false)
     private var feedProgress: FeedProgress? by mutableStateOf(null)
 
-    val isSyncing: Boolean get() = syncRunning
+    val isSyncing: Boolean get() = syncRunning || isSigningOut
+
+    /** The accounts being signed out while their unsent changes go, during which they start no sync. */
+    private var signingOut by mutableStateOf(emptySet<String>())
+
+    /** The account showing is being signed out, sending its unsent changes. */
+    val isSigningOut: Boolean get() = session?.account?.id?.let { it in signingOut } == true
 
     /**
      * How far a download longer than a page of the feed has got, while its
@@ -641,20 +656,31 @@ class AppModel(private val context: Context) {
         if (now.available && now != before) checkServer()
     }
 
-    /** Asks the server whether it can be reached, as a car's pick that needs it does: it may be back. */
-    fun checkServer() {
+    /** Asks the server whether it can be reached, quickly. */
+    private fun checkServer() {
         val session = session ?: return
         scope.launch { session.client.checkServer() }
     }
 
     /**
-     * While the server can't be reached and the app is in front, asks it
-     * again every so often, so the app notices it's back without anyone
-     * waiting on a request.
+     * Asks the server now, and keeps asking while it can't be reached, as
+     * when the app comes to the front, or a car is asked to stream with the
+     * server out of reach.
+     */
+    fun checkConnection() {
+        if (connection == Connection.Online) return
+        checkServer()
+        if (connection == Connection.Unreachable) startChecking()
+    }
+
+    /**
+     * While the server can't be reached and the app is in front or Android
+     * Auto shows it, asks it again every so often, so the app notices it's
+     * back without anyone waiting on a request.
      */
     private fun startChecking() {
         val session = session
-        if (checking != null || !foreground || session == null) return
+        if (checking != null || !(foreground || carShowing) || session == null) return
         checking = scope.launch {
             while (isActive && !session.client.checkServer()) delay(20.seconds)
             checking = null
@@ -666,7 +692,46 @@ class AppModel(private val context: Context) {
         checking = null
     }
 
+    // Android Auto
+
+    /**
+     * Android Auto started showing the app, perhaps with the phone's screen
+     * never on: the server is checked as it is with the app in front, and
+     * synced, so another device's place is here before listening in the car.
+     */
+    fun carConnected() {
+        if (carShowing) return
+        carShowing = true
+        log(Diagnostics.Category.Player, "Android Auto connected")
+        checkConnection()
+        scope.launch { syncNow() }
+    }
+
+    /**
+     * Android Auto went, as when the car turns off, with the app perhaps
+     * never on screen: what was listened goes now, and the background sync
+     * sends it later if the server can't be reached from the car.
+     */
+    fun carDisconnected() {
+        if (!carShowing) return
+        carShowing = false
+        log(Diagnostics.Category.Player, "Android Auto disconnected")
+        if (!foreground) stopChecking()
+        val session = session ?: return
+        scope.launch {
+            syncNow()
+            if (this@AppModel.session === session && session.store.read(::sendableCount) > 0) SyncWorker.schedule(context)
+        }
+    }
+
     // Accounts
+
+    /**
+     * Counts changes to the list of accounts that change neither the account
+     * showing nor the sign-in screen's, such as removing one from the Account
+     * sheet.
+     */
+    private var accountsChanged by mutableIntStateOf(0)
 
     /** Every account this installation signed in to, the current one first. */
     val allAccounts: List<Account>
@@ -675,13 +740,46 @@ class AppModel(private val context: Context) {
             // the list does.
             session
             signedOutAccount
+            accountsChanged
             val current = accounts.current?.id
             return accounts.accounts.sortedBy { it.id != current }
         }
 
-    /** The accounts the sign-in screen offers to switch to instead. */
-    val otherSignedInAccounts: List<Account>
-        get() = AccountSwitching.signedIn(allAccounts, except = signedOutAccount?.id, hasCredential = credentials::contains)
+    /** The accounts the sign-in screen offers instead: signed in, to open, then signed out, to sign in to again or remove. */
+    val signInScreenAccounts: List<Account>
+        get() = AccountSwitching.onSignInScreen(allAccounts, except = signedOutAccount?.id, hasCredential = credentials::contains)
+
+    /** Whether account is signed out on this device, and so can be removed from it. */
+    fun isSignedOut(account: Account): Boolean = AccountSwitching.isSignedOut(account, credentials::contains)
+
+    /**
+     * Removes a signed-out account from this device, with everything kept for
+     * it, unsent changes included. It takes its turn with sign-ins and
+     * sign-outs, one of which may have signed it in again meanwhile. Removed
+     * while its sign-in screen showed, the plain one shows.
+     */
+    fun removeAccount(id: String) {
+        scope.launch {
+            changingAccounts.withLock {
+                if (id == session?.account?.id || !accounts.remove(id)) {
+                    log(Diagnostics.Category.App, "didn't remove an account: it's signed in, gone, or the list couldn't be saved")
+                    return@withLock
+                }
+                // Its session closed when it signed out, which stopped its
+                // transfers; any WorkManager kept from before then go too.
+                WorkManager.getInstance(context).cancelUniqueWork(DownloadManager.workName(id))
+                looks.remove(id)
+                if (signedOutAccount?.id == id) {
+                    signedOutAccount = null
+                    signInProblem = null
+                }
+                if (serverReplacedAccountId == id) serverReplacedAccountId = null
+                if (endedSignIn?.id == id) endedSignIn = null
+                accountsChanged++
+                log(Diagnostics.Category.App, "removed a signed-out account")
+            }
+        }
+    }
 
     /**
      * Opens another account at once: each has its own database, so what shows
@@ -696,6 +794,8 @@ class AppModel(private val context: Context) {
         accounts.save(account)
         val opened = if (account.signedOut) null else credentials[id]?.let { openSessionOrNull(account, it) }
         signedOutAccount = if (opened == null) account else null
+        // What went wrong signing in to another account isn't this one's.
+        signInProblem = null
         show(opened)
         if (opened != null) scope.launch { syncNow() }
     }
@@ -915,28 +1015,17 @@ class AppModel(private val context: Context) {
         }
     }
 
-    /** How many changes account hasn't sent, or null when they couldn't be counted. */
-    private suspend fun unsentChanges(account: Account): Int? = try {
+    /**
+     * How many changes account hasn't sent, or null when they couldn't be
+     * counted: what's lost when it's replaced or removed.
+     */
+    suspend fun unsentChanges(account: Account): Int? = try {
         val open = session?.takeIf { it.account.id == account.id }
-        if (open != null) {
-            open.store.read(::pendingCount)
-        } else {
-            val catalog = accounts.data(account.id).catalog
-            if (!catalog.exists()) {
-                0
-            } else {
-                val store = CatalogStore(catalog.path)
-                try {
-                    store.read(::pendingCount)
-                } finally {
-                    store.close()
-                }
-            }
-        }
+        open?.store?.read(::pendingCount) ?: com.shishobooks.shisho.core.unsentChanges(accounts.data(account.id).catalog)
     } catch (error: CancellationException) {
         throw error
     } catch (error: Exception) {
-        log(Diagnostics.Category.App, "couldn't count a replaced account's unsent changes: ${describe(error)}")
+        log(Diagnostics.Category.App, "couldn't count an account's unsent changes: ${describe(error)}")
         null
     }
 
@@ -953,6 +1042,7 @@ class AppModel(private val context: Context) {
 
     /** The account a debug build's launch names, when there's none yet. */
     fun harnessSignIn(harness: HarnessSignIn) {
+        launchedByHarness = true
         if (session != null) return
         scope.launch {
             openAccount(harness.server, harness.username, harness.password)?.let { problem ->
@@ -962,44 +1052,71 @@ class AppModel(private val context: Context) {
     }
 
     /**
-     * Signs this installation out of the current account: the app forgets the
-     * credential and the server the Device. The account's copy of the catalog
-     * stays for signing in again. It takes its turn with sign-ins.
+     * Signs this installation out of the current account: it first sends
+     * what the account hasn't sent, waiting at most
+     * [SignOutRules.sendLimit], then the app forgets the credential and the
+     * server the Device. The account's copy of the catalog, and anything not
+     * sent, stay for signing in again. It takes its turn with sign-ins.
      */
     fun signOut() {
         val requested = session ?: return
+        val accountId = requested.account.id
+        if (accountId in signingOut) return
+        signingOut = signingOut + accountId
         scope.launch {
-            changingAccounts.withLock {
-                // A sign-in that opened the same account again meanwhile isn't
-                // what was signed out of.
-                if (session !== requested) return@launch
-                syncs.stop()
-                // What the app hasn't sent goes first, with the player
-                // stopped so what was listened is in the journal. A server
-                // that can't be reached doesn't hold signing out up: the
-                // changes stay for signing in again.
-                requested.player.stop()
-                closeReader()
-                try {
-                    requested.sync.sendJournalCheckingFirst()
-                } catch (error: CancellationException) {
-                    throw error
-                } catch (error: Exception) {
-                    log(Diagnostics.Category.Sync, "signing out kept the changes not sent: ${describe(error)}")
+            try {
+                changingAccounts.withLock {
+                    // A sign-in that opened the same account again meanwhile
+                    // isn't what was signed out of.
+                    if (session !== requested) return@launch
+                    // What the player and reader hold is recorded first, so
+                    // it's sent too.
+                    requested.player.stop()
+                    closeReader()
+                    // Unsent changes go first, so signing in again after the
+                    // server was set up from scratch rarely has any to lose.
+                    // Offline, or with a server that doesn't answer, the
+                    // account keeps them.
+                    sendBeforeSigningOut(requested)
+                    signingOut = signingOut - accountId
+                    // The account signs out even if another was opened meanwhile.
+                    credentials.remove(accountId)
+                    // The account stays in the list, with its data, marked signed out.
+                    accounts[accountId]?.let { accounts.save(it.copy(signedOut = true), makeCurrent = false) }
+                    if (session?.account?.id == accountId) {
+                        syncs.stop()
+                        accounts.leaveCurrent()
+                        signedOutAccount = null
+                        syncStatus = SyncStatus.Idle
+                        // Another account still signed in takes over.
+                        val next = AccountSwitching.next(accountId, accounts.accounts, credentials::contains)
+                        if (next != null) switchAccount(next.id) else show(null)
+                    }
                 }
-                if (session !== requested) return@launch
-                credentials.remove(requested.account.id)
-                // The account stays in the list, with its data, marked signed out.
-                accounts[requested.account.id]?.let { accounts.save(it.copy(signedOut = true), makeCurrent = false) }
-                syncs.stop()
-                accounts.leaveCurrent()
-                signedOutAccount = null
-                syncStatus = SyncStatus.Idle
-                // Another account still signed in takes over.
-                val next = AccountSwitching.next(requested.account.id, accounts.accounts, credentials::contains)
-                if (next != null) switchAccount(next.id) else show(null)
+            } finally {
+                signingOut = signingOut - accountId
             }
             requested.client.signOut()
+        }
+    }
+
+    /** Set when the harness launched this debug build, which waits longer to send before signing out. */
+    private var launchedByHarness = false
+
+    /** Sends session's journal once, giving up after [SignOutRules.sendLimit]. */
+    private suspend fun sendBeforeSigningOut(session: AccountSession) {
+        val limit = SignOutRules.sendLimit(launchedByHarness)
+        val sent = SignOutRules.send(network.available, limit, pending = { session.store.read(::pendingCount) }) {
+            // A sync in flight may be pulling a long feed; only the journal
+            // matters now. Events sent twice are taken once, by their ids.
+            if (this.session === session) syncs.stop()
+            session.sync.sendJournalCheckingFirst()
+        }
+        when (sent) {
+            is SignOutRules.Sent.NotCounted -> log(Diagnostics.Category.Sync, "couldn't count changes before signing out: ${describe(sent.error)}")
+            is SignOutRules.Sent.Failed -> log(Diagnostics.Category.Sync, "changes not sent before signing out: ${describe(sent.error)}")
+            SignOutRules.Sent.TimedOut -> log(Diagnostics.Category.Sync, "changes not sent before signing out: no answer within $limit")
+            SignOutRules.Sent.All, SignOutRules.Sent.NotTried -> Unit
         }
     }
 
@@ -1139,6 +1256,7 @@ class AppModel(private val context: Context) {
      */
     suspend fun syncNow() {
         val session = session ?: return
+        if (session.account.id in signingOut) return
         if (!network.available) {
             syncStatus = SyncStatus.Offline
             return
@@ -1216,10 +1334,11 @@ class AppModel(private val context: Context) {
             else -> {
                 syncStatus = SyncStatus.Failed(error, session.account.serverVersion)
                 // The user's role can't read Books anymore: nothing in the
-                // copy is theirs to see.
+                // copy is theirs to see, nor their Downloads to keep.
                 if (error is ApiError.NoAccess) {
                     try {
                         session.store.reconcileAccess(FeedAccess(libraryIds = emptyList(), listIds = emptyList()), force = true)
+                        session.downloads.dropOrphans()
                     } catch (failed: CancellationException) {
                         throw failed
                     } catch (failed: Exception) {
@@ -1307,8 +1426,18 @@ class AppModel(private val context: Context) {
             } else {
                 null
             }
+            // A journal that can't be read counts as empty here, as on iOS.
+            val pending = session?.let {
+                try {
+                    it.store.read(::pendingCount)
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    0
+                }
+            } ?: 0
             diagnostics.export(
-                listOfNotNull(account?.let { Diagnostics.AccountSummary(it.serverVersion, it.capabilities) }), servers, titles,
+                listOfNotNull(account?.let { Diagnostics.AccountSummary(it.serverVersion, it.capabilities, pending) }), servers, titles,
                 installation.appVersion, installation.deviceName, "Android ${Build.VERSION.RELEASE}",
             )
         }
@@ -1331,6 +1460,9 @@ class AppModel(private val context: Context) {
             override fun onStart(owner: LifecycleOwner) {
                 foreground = true
                 reader?.foreground()
+                // Downloads WorkManager holds back after failed tries, as
+                // through an outage, go again now rather than after its wait.
+                session?.downloads?.resume()
                 val player = session?.player
                 // Not over the reader, which was open as the audio played on.
                 if (playingInBackground && reader == null && player?.isPlaying == true && player.file != null) showingPlayer = true
@@ -1339,10 +1471,7 @@ class AppModel(private val context: Context) {
                 // may still be on its way.
                 playerOnScreenChanged()
                 // The network may have changed while the app was away.
-                if (connection != Connection.Online) {
-                    checkServer()
-                    if (connection == Connection.Unreachable) startChecking()
-                }
+                checkConnection()
                 scope.launch { syncNow() }
             }
 
@@ -1352,7 +1481,7 @@ class AppModel(private val context: Context) {
                 reader?.background()
                 playingInBackground = session?.player?.isPlaying == true
                 playerOnScreenChanged()
-                stopChecking()
+                if (!carShowing) stopChecking()
                 // Changes not sent yet go once there's a network, though the
                 // app is in the background by then.
                 val session = session ?: return

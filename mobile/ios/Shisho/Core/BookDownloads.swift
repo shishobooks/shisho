@@ -59,6 +59,14 @@ struct BookDownloads: Equatable, Sendable {
     /// Every File with a Download of any kind, for removing them all.
     var removable: [Int] { files.filter { $0.state != nil }.map(\.fileID) }
 
+    /// Just one File's Download, for a resume card, which is about the File
+    /// it opens rather than its whole Book. Nil when it isn't one this
+    /// version can download.
+    func only(fileID: Int) -> BookDownloads? {
+        let file = files.filter { $0.fileID == fileID }
+        return file.isEmpty ? nil : BookDownloads(bookID: bookID, files: file)
+    }
+
     /// Where the Book's Downloads stand, given how far each has got and why
     /// queued Downloads wait (`DownloadManager.wait`).
     func phase(progress: [Int: Double], wait: DownloadRules.Wait? = nil) -> Phase {

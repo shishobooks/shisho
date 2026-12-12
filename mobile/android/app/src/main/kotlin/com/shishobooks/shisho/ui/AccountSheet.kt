@@ -36,7 +36,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -127,24 +130,56 @@ private fun Identity(account: Account, pickLook: () -> Unit) {
 
 /**
  * Every account on this device: tapping one opens its library at once, from
- * its own copy, and syncs it.
+ * its own copy, and syncs it. Pressing and holding a signed-out one offers to
+ * remove it from this device, as TalkBack's actions do; the sheet stays open
+ * without it.
  */
 @Composable
 private fun AccountsCard(current: Account) {
     val model = LocalModel.current
+    val scope = rememberCoroutineScope()
+    var removal by remember { mutableStateOf<AccountRemoval?>(null) }
+    val removeLabel = text(R.string.remove_account)
     Card(Modifier.fillMaxWidth()) {
         model.allAccounts.forEach { account ->
             val on = account.id == current.id
-            CardRow(
-                { if (!on) model.switchAccount(account.id) },
-                Modifier.testTag("account.switch.${account.username}").semantics { selected = on }, if (on) null else text(R.string.switch_hint),
-            ) {
-                AccountAvatar(account, 32.dp)
-                Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
-                    Text(account.username, style = Type.subheadline.semibold)
-                    OneLine(if (account.signedOut) text(R.string.signed_out_account, account.host) else account.host, color = Theme.mutedForeground, style = Type.footnote)
+            val signedOut = model.isSignedOut(account)
+            var menu by remember(account.id) { mutableStateOf(false) }
+            val askToRemove = { scope.launch { removal = AccountRemoval(account, model.unsentChanges(account)) } }
+            Box {
+                CardRow(
+                    { if (!on) model.switchAccount(account.id) },
+                    Modifier.testTag("account.switch.${account.username}").semantics {
+                        selected = on
+                        if (signedOut) {
+                            customActions = listOf(
+                                CustomAccessibilityAction(removeLabel) {
+                                    askToRemove()
+                                    true
+                                },
+                            )
+                        }
+                    },
+                    if (on) null else text(R.string.switch_hint),
+                    onLongClick = if (signedOut) ({ menu = true }) else null,
+                ) {
+                    AccountAvatar(account, 32.dp)
+                    Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
+                        Text(account.username, style = Type.subheadline.semibold)
+                        OneLine(if (signedOut) text(R.string.signed_out_account, account.host) else account.host, color = Theme.mutedForeground, style = Type.footnote)
+                    }
+                    if (on) Icon(Lucide.Check, 18.dp, tint = Theme.primary)
                 }
-                if (on) Icon(Lucide.Check, 18.dp, tint = Theme.primary)
+                ChoiceMenu(menu, { menu = false }) {
+                    MenuItem(
+                        removeLabel, "account.remove",
+                        {
+                            menu = false
+                            askToRemove()
+                        },
+                        Lucide.Trash, destructive = true,
+                    )
+                }
             }
             Hairline()
         }
@@ -152,6 +187,32 @@ private fun AccountsCard(current: Account) {
             Icon(Lucide.Plus, 17.dp, tint = Theme.primary)
             Text(text(R.string.add_server), color = Theme.primary, style = Type.subheadline.semibold)
         }
+    }
+    removal?.let { RemoveAccountDialog(it) { removal = null } }
+}
+
+/**
+ * A signed-out account the user asked to remove from this device, with how
+ * many changes it never sent, counted before asking, or null when they
+ * couldn't be.
+ */
+data class AccountRemoval(val account: Account, val unsentChanges: Int?)
+
+/**
+ * Asks before removing a signed-out account from this device, naming it as
+ * signing out does, and saying what goes with it.
+ */
+@Composable
+fun RemoveAccountDialog(removal: AccountRemoval, dismiss: () -> Unit) {
+    val model = LocalModel.current
+    val account = removal.account
+    val unsent = removal.unsentChanges?.takeIf { it > 0 }?.let { pluralStringResource(R.plurals.remove_account_unsent, it, it) }
+    ConfirmDialog(
+        text(R.string.remove_account_title, account.username, account.host), text(R.string.remove_account), "account.remove.confirm", dismiss,
+        message = listOfNotNull(text(R.string.remove_account_message), unsent).joinToString(" "),
+    ) {
+        dismiss()
+        model.removeAccount(account.id)
     }
 }
 

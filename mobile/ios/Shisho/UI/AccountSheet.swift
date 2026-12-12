@@ -12,6 +12,7 @@ struct AccountSheet: View {
     @State private var showingAcknowledgements = false
     @State private var showingLook = false
     @State private var syncState: SyncState?
+    @State private var removal: AccountRemoval?
 
     var body: some View {
         NavigationStack {
@@ -68,10 +69,13 @@ struct AccountSheet: View {
     }
 
     /// Every account on this device: tapping one opens its library at once,
-    /// from its own copy, and syncs it.
+    /// from its own copy, and syncs it. Pressing and holding a signed-out one
+    /// offers to remove it from this device, as VoiceOver's actions do; the
+    /// sheet stays open without it.
     private func accountsCard(_ current: Account) -> some View {
         VStack(spacing: 0) {
             ForEach(model.allAccounts) { account in
+                let signedOut = model.isSignedOut(account)
                 Button {
                     guard account.id != current.id else { return }
                     dismiss()
@@ -83,7 +87,7 @@ struct AccountSheet: View {
                             Text(account.username)
                                 .font(.geist(.subheadline, weight: .semibold))
                                 .foregroundStyle(Theme.foreground)
-                            Text(account.signedOut
+                            Text(signedOut
                                  ? String(localized: "\(account.serverURL.host() ?? account.serverURL.absoluteString) · Signed out")
                                  : account.serverURL.host() ?? account.serverURL.absoluteString)
                                 .font(.geist(.footnote))
@@ -105,6 +109,19 @@ struct AccountSheet: View {
                 .accessibilityAddTraits(account.id == current.id ? .isSelected : [])
                 .accessibilityHint(account.id == current.id ? "" : String(localized: "Switches to this account"))
                 .accessibilityIdentifier("account.switch.\(account.username)")
+                .contextMenu {
+                    if signedOut {
+                        Button(role: .destructive) { askToRemove(account) } label: {
+                            Label("Remove from This Device", menuIcon: .trash)
+                        }
+                        .accessibilityIdentifier("account.remove")
+                    }
+                }
+                .accessibilityActions {
+                    if signedOut {
+                        Button("Remove from This Device") { askToRemove(account) }
+                    }
+                }
                 Divider().overlay(Theme.border)
             }
             Button {
@@ -123,6 +140,11 @@ struct AccountSheet: View {
             .accessibilityIdentifier("account.add")
         }
         .cardStyle()
+        .confirmingRemoval($removal)
+    }
+
+    private func askToRemove(_ account: Account) {
+        Task { removal = AccountRemoval(account: account, unsentChanges: await model.unsentChanges(account)) }
     }
 
     /// Names the account as well as its server, since several accounts can
