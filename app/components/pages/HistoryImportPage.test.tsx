@@ -1075,7 +1075,7 @@ describe("HistoryImportPage", () => {
     ]);
   });
 
-  it("summarizes long shelf lists and reveals every choice on demand", async () => {
+  it("summarizes the shelves and reveals every choice on demand", async () => {
     const { user } = renderPage({
       draft: {
         ...draftOf([importRow(1, "Glass Orchard")]),
@@ -1091,12 +1091,16 @@ describe("HistoryImportPage", () => {
     const shelves = within(
       await screen.findByRole("region", { name: "Shelves as Lists" }),
     );
-    expect(shelves.getByText("9 of 12 selected")).toBeVisible();
+    expect(shelves.getByText("9 of 12 ticked")).toBeVisible();
     const toggle = shelves.getByRole("button", {
       name: "Show shelves",
       expanded: false,
     });
     expect(shelves.queryByRole("group")).toBeNull();
+    // The toggle points at a list that's there while it's closed.
+    expect(
+      document.getElementById(toggle.getAttribute("aria-controls") ?? ""),
+    ).not.toBeNull();
     await user.click(toggle);
     const group = shelves.getByRole("group", { name: "Shelves as Lists" });
     expect(toggle).toHaveAttribute("aria-controls", group.id);
@@ -1169,12 +1173,18 @@ describe("HistoryImportPage", () => {
             ...row,
             data: {
               ...row.data,
-              shelves: ["Favorites", "FAVORITES", "owned", long],
+              shelves: ["favorites", "FAVORITES", "owned", long],
             },
           },
         ]),
         shelves: [
-          { name: "favorites", included: true, rows: 1, books: 1, list: null },
+          {
+            name: "favorites",
+            included: true,
+            rows: 1,
+            books: 1,
+            list: { id: 9, name: "Favorites" },
+          },
           { name: "owned", included: false, rows: 1, books: 1, list: null },
           {
             name: "a".repeat(199),
@@ -1187,20 +1197,21 @@ describe("HistoryImportPage", () => {
       },
     });
     await screen.findByRole("heading", { name: "Import from Goodreads" });
-    // A long name is cut short, with the full names as a tooltip.
+    // Each List by the name it has or will get, a long one cut short, with
+    // the full names as a tooltip and for screen readers.
+    const card = within(rowOf("Glass Orchard"));
     const clipped = `${"a".repeat(59)}…`;
-    const line = within(rowOf("Glass Orchard")).getByText(
-      `Goes on 2 Lists: Favorites, ${clipped}`,
-    );
-    expect(line).toHaveAttribute(
-      "title",
-      `Goes on 2 Lists: Favorites, ${long}`,
-    );
+    const lists = `Goes on 2 Lists: Favorites, ${"a".repeat(199)}`;
     expect(
-      within(rowOf("Glass Orchard")).getByText(
-        `Shelves: Favorites, FAVORITES, owned, ${clipped}`,
-      ),
-    ).toHaveAttribute("title", `Favorites, FAVORITES, owned, ${long}`);
+      card.getByText(`Goes on 2 Lists: Favorites, ${clipped}`).closest("li"),
+    ).toHaveAttribute("title", lists);
+    expect(card.getByText(lists)).toHaveClass("sr-only");
+    const shelves = `Shelves: favorites, FAVORITES, owned, ${long}`;
+    expect(
+      card
+        .getByText(`Shelves: favorites, FAVORITES, owned, ${clipped}`)
+        .closest("li"),
+    ).toHaveAttribute("title", shelves);
   });
 
   it("cuts a long List name short in a shelf's outcome", async () => {
@@ -1225,8 +1236,13 @@ describe("HistoryImportPage", () => {
     await user.click(
       within(shelves).getByRole("button", { name: "Show shelves" }),
     );
-    expect(shelves).toHaveTextContent(
+    const outcome = within(shelves).getByText(
       `Adds 1 book to your List ${"b".repeat(59)}…`,
+      { exact: false },
+    );
+    expect(outcome).toHaveAttribute(
+      "title",
+      `Adds 1 book to your List ${name}`,
     );
     expect(within(shelves).getByText(name)).toHaveClass("truncate");
   });

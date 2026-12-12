@@ -27,3 +27,10 @@ describe("clipNames", () => {
     });
   });
 });
+
+describe("clipName, by characters as people see them", () => {
+  it("never splits an emoji made of several code points", () => {
+    const family = "👨‍👩‍👧";
+    expect(clipName(family.repeat(61))).toBe(`${family.repeat(59)}…`);
+  });
+});

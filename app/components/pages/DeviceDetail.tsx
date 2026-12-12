@@ -258,7 +258,15 @@ const ScopeSection = ({ device }: { device: DeviceResponse }) => {
           }
           value={savedList}
         >
-          <SelectTrigger aria-label="List">
+          {/* The chosen name inside the trigger can't take the pointer, so
+              the trigger carries its tooltip. */}
+          <SelectTrigger
+            aria-label="List"
+            title={
+              listsData.items.find((list) => String(list.id) === savedList)
+                ?.name
+            }
+          >
             <SelectValue placeholder="Choose a list..." />
           </SelectTrigger>
           <SelectContent className="max-w-(--radix-select-trigger-width)">

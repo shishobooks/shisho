@@ -68,7 +68,6 @@ import type {
 } from "@/types";
 import { formatCount } from "@/utils/format";
 import {
-  clipName,
   clipNames,
   SERVICE_NAMES,
   SERVICE_POSSESSIVES,
@@ -187,12 +186,37 @@ interface SummaryLine {
   title?: string;
 }
 
+// A line that may cut long names short: the full text shows as a tooltip,
+// and screen readers read it instead of the cut one.
+const ClippedLine = ({ line }: { line: SummaryLine }) => (
+  <li title={line.title}>
+    {line.title ? (
+      <>
+        <span aria-hidden="true">{line.text}</span>
+        <span className="sr-only">{line.title}</span>
+      </>
+    ) : (
+      line.text
+    )}
+  </li>
+);
+
+// The row's shelves or tags, as the export has them.
+const shelvesLine = (
+  shelves: string[],
+  noun: { title: string; titlePlural: string },
+): SummaryLine => {
+  const lead = `${shelves.length === 1 ? noun.title : noun.titlePlural}: `;
+  const { text, title } = clipNames(shelves);
+  return { text: lead + text, title: title && lead + title };
+};
+
 // planSummary is every change applying the row makes, one per line, so the
 // summary is the one place to check what an import does.
 const planSummary = (
   row: HistoryImportRowResponse,
   serviceKey: HistoryImportService,
-  includedShelves: Set<string>,
+  includedShelves: Map<string, string>,
 ): SummaryLine[] => {
   const possessive = SERVICE_POSSESSIVES[serviceKey];
   const plan = row.plan;
@@ -288,7 +312,11 @@ const planSummary = (
       `Leaves out its ${formatCount(shelves, noun.singular, noun.plural)}, since Lists need a book in Shisho`,
     );
   } else if (!unlinked) {
-    const ticked = names.filter((name) => includedShelves.has(shelfKey(name)));
+    // Each ticked shelf by the name of the List it goes on.
+    const ticked = names.flatMap((name) => {
+      const list = includedShelves.get(shelfKey(name));
+      return list === undefined ? [] : [list];
+    });
     if (ticked.length > 0) {
       const { text, title } = clipNames(ticked);
       const lead = `Goes on ${formatCount(ticked.length, "List")}: `;
@@ -474,7 +502,7 @@ const RowChoices = ({
 interface ImportRowProps {
   row: HistoryImportRowResponse;
   serviceKey: HistoryImportService;
-  includedShelves: Set<string>;
+  includedShelves: Map<string, string>;
   onChoose: (row: HistoryImportRowResponse) => void;
 }
 
@@ -609,12 +637,7 @@ const ImportRow = ({
               <li>To Read, #{row.to_read_place.toLocaleString()}</li>
             )}
             {row.data.shelves.length > 0 && (
-              <li title={clipNames(row.data.shelves).title}>
-                {row.data.shelves.length === 1
-                  ? `${shelfNoun.title}: `
-                  : `${shelfNoun.titlePlural}: `}
-                {clipNames(row.data.shelves).text}
-              </li>
+              <ClippedLine line={shelvesLine(row.data.shelves, shelfNoun)} />
             )}
           </ul>
         </div>
@@ -633,9 +656,7 @@ const ImportRow = ({
               {!skipped && row.plan && (
                 <ul className="mt-2 space-y-0.5 border-l-2 border-primary/50 pl-2 text-sm">
                   {planSummary(row, serviceKey, includedShelves).map((line) => (
-                    <li key={line.text} title={line.title}>
-                      {line.text}
-                    </li>
+                    <ClippedLine key={line.text} line={line} />
                   ))}
                 </ul>
               )}
@@ -704,7 +725,7 @@ interface GroupSectionProps {
   group: (typeof GROUPS)[number];
   rows: HistoryImportRowResponse[];
   serviceKey: HistoryImportService;
-  includedShelves: Set<string>;
+  includedShelves: Map<string, string>;
   onChoose: (row: HistoryImportRowResponse) => void;
 }
 
@@ -981,6 +1002,8 @@ const ToReadSection = ({ draft }: { draft: HistoryImportResponse }) => {
           ? "None join your To Read."
           : `Applying adds ${formatCount(joining, "book")} to the end of your To Read, in ${possessive} order.`}
       </p>
+      {/* The list stays for the toggle to point at, and its rows render only
+          while it's open, since an export's To Read can run to hundreds. */}
       <ol
         aria-labelledby="import-to-read"
         className="mt-3 max-h-64 divide-y overflow-y-auto rounded-md border wrap-anywhere focus-visible:ring-1 focus-visible:ring-ring"
@@ -1008,17 +1031,23 @@ const ToReadSection = ({ draft }: { draft: HistoryImportResponse }) => {
 };
 
 // What applying a shelf does with Lists, in a line.
-const shelfOutcome = (shelf: HistoryImportShelf): string => {
-  if (!shelf.included) return "Left out";
-  if (shelf.books === 0) {
-    return shelf.list
-      ? `Nothing to add to your List ${clipName(shelf.list.name)}`
-      : "No matched books, so no List";
-  }
+const shelfOutcome = (shelf: HistoryImportShelf): SummaryLine => {
+  if (!shelf.included) return { text: "Left out" };
   const books = formatCount(shelf.books, "book");
-  return shelf.list
-    ? `Adds ${books} to your List ${clipName(shelf.list.name)}`
-    : `Creates a List with ${books}`;
+  if (!shelf.list) {
+    return {
+      text:
+        shelf.books === 0
+          ? "No matched books, so no List"
+          : `Creates a List with ${books}`,
+    };
+  }
+  const lead =
+    shelf.books === 0
+      ? "Nothing to add to your List "
+      : `Adds ${books} to your List `;
+  const { text, title } = clipNames([shelf.list.name]);
+  return { text: lead + text, title: title && lead + title };
 };
 
 // The export's shelves or tags, each a checkbox for whether applying
@@ -1029,10 +1058,7 @@ const ShelvesSection = ({ draft }: { draft: HistoryImportResponse }) => {
   const noun = SHELF_NOUNS[draft.service];
   if (draft.shelves.length === 0) return null;
 
-  // The choices start hidden behind the count, whatever their number, so
-  // the section reads the same in every import.
-  const showChoices = open;
-  const selected = draft.shelves.filter((shelf) => shelf.included).length;
+  const ticked = draft.shelves.filter((shelf) => shelf.included).length;
 
   const toggle = async (shelf: HistoryImportShelf, included: boolean) => {
     try {
@@ -1068,20 +1094,22 @@ const ShelvesSection = ({ draft }: { draft: HistoryImportResponse }) => {
       </div>
       <p className="text-muted-foreground">
         <span className="font-medium text-foreground">
-          {selected.toLocaleString()} of {draft.shelves.length.toLocaleString()}{" "}
-          selected
+          {ticked.toLocaleString()} of {draft.shelves.length.toLocaleString()}{" "}
+          ticked
         </span>
         . Each ticked {noun.singular} becomes a List of its matched books, or
         adds them to your List of the same name.
       </p>
+      {/* The list stays for the toggle to point at, and its choices render
+          only while it's open. */}
       <ul
         aria-labelledby="import-shelves"
         className="mt-3 grid grid-cols-1 gap-x-6 gap-y-3 wrap-anywhere md:grid-cols-2"
-        hidden={!showChoices}
+        hidden={!open}
         id="import-shelf-choices"
         role="group"
       >
-        {showChoices &&
+        {open &&
           draft.shelves.map((shelf, i) => {
             const id = `import-shelf-${i}`;
             return (
@@ -1102,11 +1130,14 @@ const ShelvesSection = ({ draft }: { draft: HistoryImportResponse }) => {
                   <span className="block truncate font-medium">
                     {shelf.name}
                   </span>
+                  {/* An empty title keeps the shelf's own from showing over
+                      a line that names no List. */}
                   <span
                     className="block text-muted-foreground"
-                    title={shelf.list ? shelf.list.name : undefined}
+                    title={shelfOutcome(shelf).title ?? ""}
                   >
-                    {shelfOutcome(shelf)} · {formatCount(shelf.rows, "book")} in{" "}
+                    {shelfOutcome(shelf).text} ·{" "}
+                    {formatCount(shelf.rows, "book")} in{" "}
                     {SERVICE_NAMES[draft.service]}
                   </span>
                 </Label>
@@ -1118,11 +1149,14 @@ const ShelvesSection = ({ draft }: { draft: HistoryImportResponse }) => {
   );
 };
 
-// A shelf's name as the server tells shelves apart: trimmed, cut to the
-// longest List name, and ignoring case.
+// The name the server gives a shelf's new List: trimmed and cut to the
+// longest List name.
 const MAX_LIST_NAME = 200;
-const shelfKey = (name: string) =>
-  Array.from(name.trim()).slice(0, MAX_LIST_NAME).join("").trim().toLowerCase();
+const listNameOf = (name: string) =>
+  Array.from(name.trim()).slice(0, MAX_LIST_NAME).join("").trim();
+
+// A shelf's name as the server tells shelves apart, ignoring case.
+const shelfKey = (name: string) => listNameOf(name).toLowerCase();
 
 const Review = ({ draft }: { draft: HistoryImportResponse }) => {
   const navigate = useNavigate();
@@ -1137,10 +1171,14 @@ const Review = ({ draft }: { draft: HistoryImportResponse }) => {
   const saving = useIsMutating({ mutationKey: DRAFT_MUTATION_KEY }) > 0;
   const service = SERVICE_NAMES[draft.service];
   const reviewed = draft.rows.length - draft.undecided;
-  const includedShelves = new Set(
+  // Each ticked shelf, by its key, with the name of the List it goes on.
+  const includedShelves = new Map(
     draft.shelves
       .filter((shelf) => shelf.included)
-      .map((shelf) => shelfKey(shelf.name)),
+      .map((shelf) => [
+        shelfKey(shelf.name),
+        shelf.list?.name ?? listNameOf(shelf.name),
+      ]),
   );
   // The dialog follows the row as the draft changes under it.
   const choosingRow = choosing
@@ -1216,7 +1254,12 @@ const Review = ({ draft }: { draft: HistoryImportResponse }) => {
         </div>
       </div>
       <DayConflicts draft={draft} />
-      <div className="divide-y rounded-md border bg-card text-sm empty:hidden">
+      {/* Keyed by the draft, so one replaced from another tab starts with
+          its sections closed. */}
+      <div
+        className="divide-y rounded-md border bg-card text-sm empty:hidden"
+        key={draft.id}
+      >
         <ToReadSection draft={draft} />
         <ShelvesSection draft={draft} />
       </div>

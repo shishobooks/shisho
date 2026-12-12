@@ -217,7 +217,16 @@ const MobileDrawer = () => {
                           ? "List"
                           : "Library"}
                     </div>
-                    <div className="truncate font-medium">
+                    <div
+                      className="truncate font-medium"
+                      title={
+                        isViewingToRead
+                          ? undefined
+                          : isViewingList
+                            ? currentList?.name
+                            : currentLibrary?.name
+                      }
+                    >
                       {isViewingToRead
                         ? "To Read"
                         : isViewingList

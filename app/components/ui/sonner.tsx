@@ -17,6 +17,16 @@ const Toaster = ({ ...props }: ToasterProps) => {
         } as React.CSSProperties
       }
       {...props}
+      // A toast naming a long List or book wraps rather than running out of
+      // its box.
+      toastOptions={{
+        ...props.toastOptions,
+        classNames: {
+          title: "wrap-anywhere",
+          description: "wrap-anywhere",
+          ...props.toastOptions?.classNames,
+        },
+      }}
     />
   );
 };

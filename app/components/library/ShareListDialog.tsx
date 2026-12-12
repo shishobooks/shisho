@@ -149,7 +149,7 @@ export function ShareListDialog({
       <DialogContent className="max-w-md">
         <DialogHeader>
           <DialogTitle>Share List</DialogTitle>
-          <DialogDescription>
+          <DialogDescription className="wrap-anywhere">
             Manage who has access to "{listName}"
           </DialogDescription>
         </DialogHeader>

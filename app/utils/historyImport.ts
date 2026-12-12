@@ -36,9 +36,12 @@ export const SHELF_NOUNS: Record<
 // The most characters of a shelf or List name a line of the review shows.
 const MAX_SHOWN_NAME = 60;
 
-// A shelf or List name cut to fit a line, ending in "…" when cut.
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+// A shelf or List name cut to fit a line, ending in "…" when cut. It counts
+// characters as people see them, so it never splits an emoji or an accent.
 export const clipName = (name: string): string => {
-  const chars = Array.from(name);
+  const chars = Array.from(graphemes.segment(name), (part) => part.segment);
   if (chars.length <= MAX_SHOWN_NAME) return name;
   return `${chars
     .slice(0, MAX_SHOWN_NAME - 1)
