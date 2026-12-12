@@ -188,16 +188,19 @@ interface SummaryLine {
 
 // A line that may cut long names short: the full text shows as a tooltip,
 // and screen readers read it instead of the cut one.
+const ClippedText = ({ line }: { line: SummaryLine }) =>
+  line.title ? (
+    <>
+      <span aria-hidden="true">{line.text}</span>
+      <span className="sr-only">{line.title}</span>
+    </>
+  ) : (
+    line.text
+  );
+
 const ClippedLine = ({ line }: { line: SummaryLine }) => (
   <li title={line.title}>
-    {line.title ? (
-      <>
-        <span aria-hidden="true">{line.text}</span>
-        <span className="sr-only">{line.title}</span>
-      </>
-    ) : (
-      line.text
-    )}
+    <ClippedText line={line} />
   </li>
 );
 
@@ -1136,7 +1139,7 @@ const ShelvesSection = ({ draft }: { draft: HistoryImportResponse }) => {
                     className="block text-muted-foreground"
                     title={shelfOutcome(shelf).title ?? ""}
                   >
-                    {shelfOutcome(shelf).text} ·{" "}
+                    <ClippedText line={shelfOutcome(shelf)} /> ·{" "}
                     {formatCount(shelf.rows, "book")} in{" "}
                     {SERVICE_NAMES[draft.service]}
                   </span>

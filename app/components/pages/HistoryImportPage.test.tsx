@@ -1163,8 +1163,8 @@ describe("HistoryImportPage", () => {
 
   it("says which Lists a matched book goes on, by its ticked shelves", async () => {
     const row = importRow(1, "Glass Orchard");
-    // The server cuts a shelf's name to the longest List name, so this one
-    // is the shelf "aaa…a".
+    // The server cuts a shelf's name to the longest List name, so this
+    // one's List is "aaa…a".
     const long = "a".repeat(199) + " b";
     renderPage({
       draft: {
@@ -1186,8 +1186,10 @@ describe("HistoryImportPage", () => {
             list: { id: 9, name: "Favorites" },
           },
           { name: "owned", included: false, rows: 1, books: 1, list: null },
+          // The server names a shelf as the export first has it; its List
+          // gets the name cut to 200 characters.
           {
-            name: "a".repeat(199),
+            name: long,
             included: true,
             rows: 1,
             books: 1,
@@ -1240,11 +1242,17 @@ describe("HistoryImportPage", () => {
       `Adds 1 book to your List ${"b".repeat(59)}…`,
       { exact: false },
     );
-    expect(outcome).toHaveAttribute(
+    expect(outcome.closest("[title]")).toHaveAttribute(
       "title",
       `Adds 1 book to your List ${name}`,
     );
     expect(within(shelves).getByText(name)).toHaveClass("truncate");
+    // Screen readers hear the List's whole name.
+    expect(
+      within(shelves).getByRole("checkbox", {
+        name: new RegExp(`Adds 1 book to your List ${name} · 1 book`),
+      }),
+    ).toBeInTheDocument();
   });
 
   it("calls StoryGraph's shelves tags", async () => {

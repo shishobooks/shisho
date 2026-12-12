@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { clipName, clipNames } from "@/utils/historyImport";
 
@@ -32,5 +32,19 @@ describe("clipName, by characters as people see them", () => {
   it("never splits an emoji made of several code points", () => {
     const family = "👨‍👩‍👧";
     expect(clipName(family.repeat(61))).toBe(`${family.repeat(59)}…`);
+  });
+});
+
+describe("clipName without Intl.Segmenter", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  });
+
+  it("loads and cuts by code point in a browser that lacks it", async () => {
+    vi.stubGlobal("Intl", { ...Intl, Segmenter: undefined });
+    vi.resetModules();
+    const { clipName: clip } = await import("@/utils/historyImport");
+    expect(clip("a".repeat(61))).toBe(`${"a".repeat(59)}…`);
   });
 });
