@@ -61,6 +61,7 @@ const plan = (overrides: Partial<HistoryImportRowPlan> = {}) => ({
   status_after: null,
   needs_reference_choice: false,
   underway_after_ended: false,
+  to_read: null,
   ...overrides,
 });
 
@@ -100,6 +101,7 @@ const importRow = (
   keep_days: "book",
   duplicate: "separate",
   reference: null,
+  to_read_place: null,
   plan: plan(),
   ...overrides,
 });
@@ -134,8 +136,12 @@ const draftOf = (rows: HistoryImportRowResponse[]): HistoryImportResponse => ({
   read_throughs_linked: 0,
   ratings_set: 0,
   rows_skipped: 0,
+  to_read_added: 0,
+  lists_created: 0,
+  list_entries_added: 0,
   rows,
   undecided: rows.filter((r) => !r.confirmed && r.target !== "skip").length,
+  shelves: [],
 });
 
 const reviewRows = [
@@ -457,7 +463,7 @@ describe("HistoryImportPage", () => {
     expect(
       row.getByRole("radio", { name: /Keep Shisho's dates/ }),
     ).toBeChecked();
-    await user.click(row.getByRole("radio", { name: /Use Goodreads's dates/ }));
+    await user.click(row.getByRole("radio", { name: /Use Goodreads' dates/ }));
 
     expect(last(served)).toMatchObject({
       method: "PATCH",
@@ -466,7 +472,7 @@ describe("HistoryImportPage", () => {
     });
 
     await user.click(
-      screen.getByRole("button", { name: "Use Goodreads's dates for all" }),
+      screen.getByRole("button", { name: "Use Goodreads' dates for all" }),
     );
     expect(last(served)).toMatchObject({
       method: "POST",
@@ -513,7 +519,7 @@ describe("HistoryImportPage", () => {
     const row = within(rowOf("Ember Tide"));
     expect(row.getByRole("radio", { name: /They're separate/ })).toBeChecked();
     await user.click(
-      row.getByRole("radio", { name: /Same one, use Goodreads's dates/ }),
+      row.getByRole("radio", { name: /Same one, use Goodreads' dates/ }),
     );
 
     expect(last(served)?.body).toMatchObject({
@@ -633,7 +639,7 @@ describe("HistoryImportPage", () => {
     });
 
     expect(
-      await screen.findByText(/\(Goodreads's dates for 1 book\)/),
+      await screen.findByText(/\(Goodreads' dates for 1 book\)/),
     ).toBeVisible();
   });
 
@@ -909,7 +915,32 @@ describe("HistoryImportPage", () => {
             passes: [],
             rating_units: null,
           },
-          plan: plan({ creates: [], rating_applies: false }),
+          to_read_place: 1,
+          plan: plan({
+            creates: [],
+            rating_applies: false,
+            status_after: "to_read",
+            to_read: "add",
+          }),
+        }),
+        importRow(16, "Unread Elsewhere", {
+          group: "unlinked",
+          candidates: [],
+          target: "unlinked",
+          book: null,
+          data: {
+            ...importRow(16, "Unread Elsewhere").data,
+            status: "to_read",
+            passes: [],
+            rating_units: null,
+            shelves: ["favorites", "owned"],
+          },
+          to_read_place: 2,
+          plan: plan({
+            creates: [],
+            rating_applies: false,
+            to_read: "unlinked",
+          }),
         }),
         importRow(9, "Was Reference", {
           group: "needs_choice",
@@ -957,7 +988,7 @@ describe("HistoryImportPage", () => {
       "Keeps the Rating you have",
     );
     expect(summary("Their Dates")).toContain(
-      "Uses Goodreads's dates for 1 Read-through you have",
+      "Uses Goodreads' dates for 1 Read-through you have",
     );
     expect(summary("Our Dates")).toContain(
       "Keeps Shisho's dates for 1 Read-through you have",
@@ -969,10 +1000,20 @@ describe("HistoryImportPage", () => {
       "Matches 1 Read-through you have, which stays as it is",
     );
     expect(summary("Same One")).toContain(
-      "Uses Goodreads's dates for 1 Read-through you have",
+      "Uses Goodreads' dates for 1 Read-through you have",
     );
-    expect(summary("Unread")).toContain(
-      "On your Goodreads To Read, which this import doesn't bring in",
+    expect(summary("Unread")).toContain("Adds it to the end of your To Read");
+    expect(
+      summary("Unread"),
+      "joining To Read says the status it leaves",
+    ).not.toContain("Marks it To Read");
+    expect(summary("Unread")).toContain("To Read, #1");
+    expect(summary("Unread Elsewhere")).toEqual(
+      expect.arrayContaining([
+        "Shelves: favorites, owned",
+        "Leaves it off To Read, which needs a book in Shisho",
+        "Leaves out its 2 shelves, since Lists need a book in Shisho",
+      ]),
     );
     expect(summary("Was Reference")).toContain(
       "Removes Reference and marks it Paused",
@@ -981,6 +1022,252 @@ describe("HistoryImportPage", () => {
     expect(summary("Stays Reference")).toContain(
       "Marks it finished today and keeps it Reference",
     );
+  });
+
+  it("lists the export's To Read in its order, with what each book does", async () => {
+    const toReadRow = (
+      id: number,
+      title: string,
+      place: number,
+      overrides: Partial<HistoryImportRowResponse> = {},
+    ) =>
+      importRow(id, title, {
+        data: {
+          ...importRow(id, title).data,
+          status: "to_read",
+          passes: [],
+          rating_units: null,
+        },
+        to_read_place: place,
+        plan: plan({ creates: [], rating_applies: false, to_read: "add" }),
+        ...overrides,
+      });
+    const { user } = renderPage({
+      draft: draftOf([
+        toReadRow(1, "Third Pick", 3, {
+          plan: plan({ creates: [], to_read: "read" }),
+        }),
+        toReadRow(2, "First Pick", 1),
+        toReadRow(3, "Second Pick", 2, {
+          target: "skip",
+          book: null,
+          plan: null,
+        }),
+        importRow(4, "Read Book"),
+      ]),
+    });
+
+    const toRead = await screen.findByRole("region", { name: "To Read" });
+    expect(toRead).toHaveTextContent(
+      "3 books on your Goodreads To Read. Applying adds 1 book to the end of your To Read, in Goodreads' order.",
+    );
+    await user.click(
+      within(toRead).getByRole("button", { name: "Show the order" }),
+    );
+    expect(
+      within(toRead)
+        .getAllByRole("listitem")
+        .map((item) => item.textContent),
+    ).toEqual([
+      "1.First PickJoins your To Read",
+      "2.Second PickNot added: skipped",
+      "3.Third PickNot added: has a Read-through",
+    ]);
+  });
+
+  it("summarizes the shelves and reveals every choice on demand", async () => {
+    const { user } = renderPage({
+      draft: {
+        ...draftOf([importRow(1, "Glass Orchard")]),
+        shelves: Array.from({ length: 12 }, (_, i) => ({
+          name: `Shelf ${i}`,
+          included: i < 9,
+          rows: 1,
+          books: 1,
+          list: null,
+        })),
+      },
+    });
+    const shelves = within(
+      await screen.findByRole("region", { name: "Shelves as Lists" }),
+    );
+    expect(shelves.getByText("9 of 12 ticked")).toBeVisible();
+    const toggle = shelves.getByRole("button", {
+      name: "Show shelves",
+      expanded: false,
+    });
+    expect(shelves.queryByRole("group")).toBeNull();
+    // The toggle points at a list that's there while it's closed.
+    expect(
+      document.getElementById(toggle.getAttribute("aria-controls") ?? ""),
+    ).not.toBeNull();
+    await user.click(toggle);
+    const group = shelves.getByRole("group", { name: "Shelves as Lists" });
+    expect(toggle).toHaveAttribute("aria-controls", group.id);
+    expect(within(group).getAllByRole("checkbox")).toHaveLength(12);
+    await user.click(
+      shelves.getByRole("button", { name: "Hide shelves", expanded: true }),
+    );
+    expect(shelves.queryByRole("group")).toBeNull();
+  });
+
+  it("ticks and unticks each shelf, saving each choice as it's made", async () => {
+    const draft = {
+      ...draftOf([importRow(1, "Glass Orchard")]),
+      shelves: [
+        {
+          name: "favorites",
+          included: true,
+          rows: 3,
+          books: 2,
+          list: { id: 9, name: "Favorites" },
+        },
+        { name: "cozy", included: true, rows: 1, books: 1, list: null },
+        { name: "lost", included: true, rows: 2, books: 0, list: null },
+        { name: "owned", included: false, rows: 4, books: 4, list: null },
+      ],
+    };
+    const { served, user } = renderPage({ draft });
+
+    const shelves = await screen.findByRole("region", {
+      name: "Shelves as Lists",
+    });
+    // A few shelves start hidden too, so every import reads the same.
+    expect(within(shelves).queryByRole("group")).toBeNull();
+    await user.click(
+      within(shelves).getByRole("button", { name: "Show shelves" }),
+    );
+    const outcome = (name: string) =>
+      within(shelves).getByText(name).closest("li")?.textContent;
+    expect(outcome("favorites")).toContain(
+      "Adds 2 books to your List Favorites",
+    );
+    expect(outcome("cozy")).toContain("Creates a List with 1 book");
+    expect(outcome("lost")).toContain("No matched books, so no List");
+    expect(outcome("owned")).toContain("Left out");
+    expect(
+      within(shelves).getByRole("checkbox", { name: /^owned/ }),
+    ).not.toBeChecked();
+
+    await user.click(
+      within(shelves).getByRole("checkbox", { name: /^favorites/ }),
+    );
+    await waitFor(() =>
+      expect(last(served)).toMatchObject({
+        method: "PATCH",
+        path: "/api/reading/imports/draft/shelves",
+        body: { id: 1, name: "favorites", included: false },
+      }),
+    );
+  });
+
+  it("says which Lists a matched book goes on, by its ticked shelves", async () => {
+    const row = importRow(1, "Glass Orchard");
+    // The server cuts a shelf's name to the longest List name, so this
+    // one's List is "aaa…a".
+    const long = "a".repeat(199) + " b";
+    renderPage({
+      draft: {
+        ...draftOf([
+          {
+            ...row,
+            data: {
+              ...row.data,
+              shelves: ["favorites", "FAVORITES", "owned", long],
+            },
+          },
+        ]),
+        shelves: [
+          {
+            name: "favorites",
+            included: true,
+            rows: 1,
+            books: 1,
+            list: { id: 9, name: "Favorites" },
+          },
+          { name: "owned", included: false, rows: 1, books: 1, list: null },
+          // The server names a shelf as the export first has it; its List
+          // gets the name cut to 200 characters.
+          {
+            name: long,
+            included: true,
+            rows: 1,
+            books: 1,
+            list: null,
+          },
+        ],
+      },
+    });
+    await screen.findByRole("heading", { name: "Import from Goodreads" });
+    // Each List by the name it has or will get, a long one cut short, with
+    // the full names as a tooltip and for screen readers.
+    const card = within(rowOf("Glass Orchard"));
+    const clipped = `${"a".repeat(59)}…`;
+    const lists = `Goes on 2 Lists: Favorites, ${"a".repeat(199)}`;
+    expect(
+      card.getByText(`Goes on 2 Lists: Favorites, ${clipped}`).closest("li"),
+    ).toHaveAttribute("title", lists);
+    expect(card.getByText(lists)).toHaveClass("sr-only");
+    const shelves = `Shelves: favorites, FAVORITES, owned, ${long}`;
+    expect(
+      card
+        .getByText(`Shelves: favorites, FAVORITES, owned, ${clipped}`)
+        .closest("li"),
+    ).toHaveAttribute("title", shelves);
+  });
+
+  it("cuts a long List name short in a shelf's outcome", async () => {
+    const name = "b".repeat(120);
+    const { user } = renderPage({
+      draft: {
+        ...draftOf([importRow(1, "Glass Orchard")]),
+        shelves: [
+          {
+            name,
+            included: true,
+            rows: 1,
+            books: 1,
+            list: { id: 9, name },
+          },
+        ],
+      },
+    });
+    const shelves = await screen.findByRole("region", {
+      name: "Shelves as Lists",
+    });
+    await user.click(
+      within(shelves).getByRole("button", { name: "Show shelves" }),
+    );
+    const outcome = within(shelves).getByText(
+      `Adds 1 book to your List ${"b".repeat(59)}…`,
+      { exact: false },
+    );
+    expect(outcome.closest("[title]")).toHaveAttribute(
+      "title",
+      `Adds 1 book to your List ${name}`,
+    );
+    expect(within(shelves).getByText(name)).toHaveClass("truncate");
+    // Screen readers hear the List's whole name.
+    expect(
+      within(shelves).getByRole("checkbox", {
+        name: new RegExp(`Adds 1 book to your List ${name} · 1 book`),
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("calls StoryGraph's shelves tags", async () => {
+    renderPage({
+      draft: {
+        ...draftOf([importRow(1, "Glass Orchard")]),
+        service: "storygraph",
+        shelves: [
+          { name: "comfort", included: true, rows: 1, books: 1, list: null },
+        ],
+      },
+    });
+    expect(
+      await screen.findByRole("region", { name: "Tags as Lists" }),
+    ).toBeVisible();
   });
 
   it("closes a Skip all left open on a draft another tab replaced", async () => {

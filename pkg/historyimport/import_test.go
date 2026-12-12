@@ -599,6 +599,8 @@ func TestImport_DatabaseFailureIs500(t *testing.T) {
 	assert.Equal(t, http.StatusInternalServerError, api.updateRow(1, UpdateHistoryImportRowPayload{Confirmed: ptr(true)}).Code)
 	assert.Equal(t, http.StatusInternalServerError,
 		api.do(http.MethodPost, "/imports/draft/rows/bulk", UpdateHistoryImportRowsPayload{ID: 1, Skip: true, Today: today}).Code)
+	assert.Equal(t, http.StatusInternalServerError,
+		api.do(http.MethodPatch, "/imports/draft/shelves", UpdateHistoryImportShelfPayload{ID: 1, Name: "favorites", Today: today}).Code)
 }
 
 // A confirmed row whose Book goes before the import is applied is undecided

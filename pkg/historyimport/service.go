@@ -37,6 +37,8 @@ var (
 	ErrBookNotFound  = errors.New("the book doesn't exist")
 	ErrBookNoAccess  = errors.New("the book isn't in a library the user can reach")
 	ErrNotUnlinked   = errors.New("the read-through isn't one of the user's unlinked read-throughs")
+	ErrShelfNotFound = errors.New("the export has no such shelf")
+	ErrShelfChanged  = errors.New("the draft's shelves changed since they were read")
 )
 
 // maxUnlinkedResults is how many Unlinked Read-throughs the picker lists.
@@ -77,11 +79,12 @@ func (s *Service) Upload(ctx context.Context, user *models.User, r io.Reader) (*
 	}
 	now := time.Now()
 	imp := &models.HistoryImport{
-		CreatedAt: now,
-		UpdatedAt: now,
-		UserID:    user.ID,
-		Service:   parsed.service,
-		Status:    models.HistoryImportStatusDraft,
+		CreatedAt:       now,
+		UpdatedAt:       now,
+		UserID:          user.ID,
+		Service:         parsed.service,
+		Status:          models.HistoryImportStatusDraft,
+		ExcludedShelves: []string{},
 	}
 	err = s.db.RunInTx(ctx, &sql.TxOptions{}, func(ctx context.Context, tx bun.Tx) error {
 		if _, err := tx.NewInsert().Model(imp).Exec(ctx); err != nil {
@@ -292,6 +295,11 @@ type view struct {
 	books      map[int]*reading.ReadThroughSuggestion
 	identities []reading.UnlinkedIdentity
 	plans      []*reading.ImportPlan
+	// toReadPlaces are the rows on the export's To Read by id, with their
+	// place on it.
+	toReadPlaces map[int]int
+	// shelves are the export's shelves as applying would bring them in.
+	shelves []shelf
 }
 
 func (s *Service) view(ctx context.Context, user *models.User, today string) (*view, error) {
@@ -299,7 +307,7 @@ func (s *Service) view(ctx context.Context, user *models.User, today string) (*v
 	if err != nil {
 		return nil, err
 	}
-	v := &view{imp: imp, rows: rows, plans: make([]*reading.ImportPlan, len(rows))}
+	v := &view{imp: imp, rows: rows, plans: make([]*reading.ImportPlan, len(rows)), toReadPlaces: toReadPlaces(rows)}
 	var bookIDs []int
 	for _, row := range rows {
 		bookIDs = append(bookIDs, row.CandidateBookIDs...)
@@ -329,6 +337,9 @@ func (s *Service) view(ctx context.Context, user *models.User, today string) (*v
 	for k, i := range at {
 		v.plans[i] = &plans[k]
 	}
+	if v.shelves, err = s.shelves(ctx, s.db, user.ID, v); err != nil {
+		return nil, err
+	}
 	return v, nil
 }
 
@@ -347,6 +358,7 @@ func (v *view) item(row *models.HistoryImportRow) (reading.ImportItem, bool) {
 		RatingUnits: row.Data.RatingUnits,
 		KeepDays:    row.KeepDays,
 		Duplicate:   row.Duplicate,
+		ToReadPlace: v.toReadPlaces[row.ID],
 	}
 	if row.Reference != nil {
 		item.Reference = *row.Reference
@@ -404,7 +416,14 @@ func (s *Service) Draft(ctx context.Context, user *models.User, today string) (H
 }
 
 func (v *view) response() HistoryImportResponse {
-	resp := HistoryImportResponse{HistoryImport: *v.imp, Rows: make([]HistoryImportRowResponse, len(v.rows))}
+	resp := HistoryImportResponse{HistoryImport: *v.imp, Rows: make([]HistoryImportRowResponse, len(v.rows)), Shelves: []HistoryImportShelf{}}
+	for _, sh := range v.shelves {
+		out := HistoryImportShelf{Name: sh.name, Included: sh.included, Rows: sh.rows, Books: len(sh.adds)}
+		if sh.list != nil {
+			out.List = &HistoryImportShelfList{ID: sh.list.ID, Name: sh.list.Name}
+		}
+		resp.Shelves = append(resp.Shelves, out)
+	}
 	for i, row := range v.rows {
 		if !v.decided(i) {
 			resp.Undecided++
@@ -421,6 +440,13 @@ func (v *view) response() HistoryImportResponse {
 			KeepDays:   row.KeepDays,
 			Duplicate:  row.Duplicate,
 			Reference:  row.Reference,
+		}
+		// A draft read before shelves were imported holds none for a row.
+		if r.Data.Shelves == nil {
+			r.Data.Shelves = []string{}
+		}
+		if place, ok := v.toReadPlaces[row.ID]; ok {
+			r.ToReadPlace = &place
 		}
 		for _, id := range row.CandidateBookIDs {
 			if book := v.books[id]; book != nil {
@@ -474,6 +500,7 @@ func planResponse(plan *reading.ImportPlan) *HistoryImportRowPlan {
 		StatusAfter:          plan.StatusAfter,
 		NeedsReferenceChoice: plan.NeedsReferenceChoice,
 		UnderwayAfterEnded:   plan.UnderwayAfterEnded,
+		ToRead:               plan.ToRead,
 	}
 	for _, p := range plan.Creates {
 		out.Creates = append(out.Creates, passOf(p))
@@ -616,7 +643,7 @@ func sameTarget(a, b *models.HistoryImportRow) bool {
 // planRow is what applying row would do now, nil when it has nowhere to
 // go.
 func (s *Service) planRow(ctx context.Context, user *models.User, row *models.HistoryImportRow, today string) (*reading.ImportPlan, error) {
-	v := &view{books: map[int]*reading.ReadThroughSuggestion{}}
+	v := &view{books: map[int]*reading.ReadThroughSuggestion{}, toReadPlaces: toReadPlaces([]*models.HistoryImportRow{row})}
 	if row.TargetBookID != nil {
 		books, err := s.reading.DescribeBooks(ctx, user, []int{*row.TargetBookID})
 		if err != nil {
@@ -836,6 +863,10 @@ func (s *Service) Apply(ctx context.Context, user *models.User, payload ApplyHis
 		if err := s.requireUnchanged(ctx, tx, imp.ID, v.rows); err != nil {
 			return err
 		}
+		listsCreated, entriesAdded, err := s.applyShelves(ctx, tx, user.ID, v)
+		if err != nil {
+			return err
+		}
 		now := time.Now()
 		imp.Status = models.HistoryImportStatusApplied
 		imp.AppliedAt = &now
@@ -846,11 +877,17 @@ func (s *Service) Apply(ctx context.Context, user *models.User, payload ApplyHis
 		imp.ReadThroughsLinked = counts.Linked
 		imp.RatingsSet = counts.Ratings
 		imp.RowsSkipped = skippedRows
+		imp.ToReadAdded = counts.ToReadAdded
+		imp.ListsCreated = listsCreated
+		imp.ListEntriesAdded = entriesAdded
+		// An applied import keeps only what it did.
+		imp.ExcludedShelves = []string{}
 		// Only a draft is applied, so an Apply that raced a Discard or
 		// another Apply rolls back everything it did.
 		res, err := tx.NewUpdate().Model(imp).
 			Column("status", "applied_at", "updated_at", "read_throughs_created", "unlinked_created",
-				"read_throughs_updated", "read_throughs_linked", "ratings_set", "rows_skipped").
+				"read_throughs_updated", "read_throughs_linked", "ratings_set", "rows_skipped",
+				"to_read_added", "lists_created", "list_entries_added", "excluded_shelves").
 			WherePK().
 			Where("status = ?", models.HistoryImportStatusDraft).
 			Exec(ctx)

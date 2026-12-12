@@ -280,7 +280,9 @@ const AddToListPopover = ({
                       tabIndex={-1}
                     />
                   )}
-                  <span className="truncate">{list.name}</span>
+                  <span className="truncate" title={list.name}>
+                    {list.name}
+                  </span>
                 </div>
               );
             })}

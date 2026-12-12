@@ -254,8 +254,22 @@ const ListGroup = ({ book, list }: { book: Book; list: List }) => {
   return (
     <section>
       <GroupHeading>
-        <TextLink to={`/lists/${list.id}`}>{list.name}</TextLink>
-        {query.data && ` · ${formatCount(query.data.total, "book")}`}
+        <span className="flex min-w-0">
+          {/* The link truncates itself, so its focus ring stays whole, and
+              its padding keeps the underline inside what it clips. */}
+          <TextLink
+            className="-mb-1 min-w-0 truncate pb-1"
+            title={list.name}
+            to={`/lists/${list.id}`}
+          >
+            {list.name}
+          </TextLink>
+          {query.data && (
+            <span className="shrink-0 whitespace-pre">
+              {` · ${formatCount(query.data.total, "book")}`}
+            </span>
+          )}
+        </span>
       </GroupHeading>
       <GroupStatus fallback="Failed to load the list" query={query} />
       {entries.map((lb) => (

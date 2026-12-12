@@ -33,7 +33,7 @@ const DeviceRow = ({ device }: { device: DeviceResponse }) => {
             <Badge>{formatCount(device.unlinked_books, "book")} to link</Badge>
           )}
         </div>
-        <p className="mt-1 text-xs text-muted-foreground md:text-sm">
+        <p className="mt-1 text-xs text-muted-foreground wrap-anywhere md:text-sm">
           {deviceSummary(device)}
           {device.last_accessed_at &&
             ` · Last used ${formatDateTime(device.last_accessed_at)}`}

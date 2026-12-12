@@ -15,6 +15,50 @@ type HistoryImportResponse struct {
 	// Undecided is how many rows are neither confirmed nor skipped, which
 	// Apply waits on.
 	Undecided int `json:"undecided"`
+	// Shelves are the export's custom shelves or tags, in the order they
+	// first appear, each of which can become a List.
+	Shelves []HistoryImportShelf `json:"shelves"`
+}
+
+// HistoryImportShelf is one of an export's custom shelves or tags, which
+// applying turns into a List of the Books its rows go to, or adds to the
+// user's List of the same name.
+//
+//nolint:revive // named for History Import, as generated TS types are global
+type HistoryImportShelf struct {
+	Name string `json:"name"`
+	// Included is whether applying brings the shelf in; the user can untick
+	// it.
+	Included bool `json:"included"`
+	// Rows is how many rows of the export are on the shelf, and Books how
+	// many Books applying adds to its List now: those its rows go to that
+	// aren't on the List yet. A row staying unlinked or skipped adds none.
+	Rows  int `json:"rows"`
+	Books int `json:"books"`
+	// List is the user's List the shelf adds to, matched by name ignoring
+	// case, null when applying creates one.
+	List *HistoryImportShelfList `json:"list" tstype:"HistoryImportShelfList | null,required"`
+}
+
+// HistoryImportShelfList is the user's List a shelf adds to.
+//
+//nolint:revive // named for History Import, as generated TS types are global
+type HistoryImportShelfList struct {
+	ID   int    `json:"id"`
+	Name string `json:"name"`
+}
+
+// UpdateHistoryImportShelfPayload ticks or unticks one of the draft's
+// shelves, by name, ignoring case.
+//
+//nolint:revive // named for History Import, as generated TS types are global
+type UpdateHistoryImportShelfPayload struct {
+	// ID is the draft the user reviewed, so a page left open on a draft
+	// discarded since can't change another.
+	ID       int    `json:"id" validate:"required"`
+	Name     string `json:"name" validate:"required"`
+	Included bool   `json:"included"`
+	Today    string `json:"today" validate:"required"`
 }
 
 // HistoryImportRowResponse is one row of a draft History Import.
@@ -44,6 +88,10 @@ type HistoryImportRowResponse struct {
 	KeepDays  string  `json:"keep_days" tstype:"KeepDays"`
 	Duplicate string  `json:"duplicate" tstype:"HistoryImportDuplicate"`
 	Reference *string `json:"reference" tstype:"ReferenceChoice | null,required"`
+	// ToReadPlace is the row's place on the export's To Read, from 1, in
+	// the order applying adds the Books to the user's To Read; null for a
+	// row not on it.
+	ToReadPlace *int `json:"to_read_place" tstype:"number | null,required"`
 	// Plan is what applying the row would do now, null for a row that's
 	// skipped or has no target.
 	Plan *HistoryImportRowPlan `json:"plan" tstype:"HistoryImportRowPlan | null,required"`
@@ -95,6 +143,9 @@ type HistoryImportRowPlan struct {
 	// ended after it began, or that has any ended one when the pass has no
 	// begin day.
 	UnderwayAfterEnded bool `json:"underway_after_ended"`
+	// ToRead is what applying a row on the export's To Read does with To
+	// Read: add the Book, or why it doesn't. Null for a row not on it.
+	ToRead *string `json:"to_read" tstype:"HistoryImportToRead | null,required"`
 }
 
 // HistoryImportCombine is an imported pass and a Read-through the user has

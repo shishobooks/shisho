@@ -12,10 +12,12 @@ import { cn } from "@/libraries/utils";
 const TextLink = ({
   to,
   className,
+  title,
   children,
 }: {
   to: string | null;
   className?: string;
+  title?: string;
   children: ReactNode;
 }) =>
   to ? (
@@ -24,12 +26,15 @@ const TextLink = ({
         "underline decoration-foreground/25 underline-offset-4 transition-colors hover:decoration-foreground",
         className,
       )}
+      title={title}
       to={to}
     >
       {children}
     </Link>
   ) : (
-    <span className={className}>{children}</span>
+    <span className={className} title={title}>
+      {children}
+    </span>
   );
 
 export default TextLink;

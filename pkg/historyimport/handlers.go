@@ -11,6 +11,7 @@ import (
 	"github.com/shishobooks/shisho/pkg/auth"
 	"github.com/shishobooks/shisho/pkg/errcodes"
 	"github.com/shishobooks/shisho/pkg/httputil"
+	"github.com/shishobooks/shisho/pkg/lists"
 	"github.com/shishobooks/shisho/pkg/reading"
 )
 
@@ -55,6 +56,12 @@ func refused(err error) error {
 		return errcodes.Conflict("The import changed while it was being applied, so nothing was applied. Check it and apply again.")
 	case errors.Is(err, ErrDraftChanged):
 		return errcodes.Conflict("This import was discarded and another uploaded since this page loaded, so nothing changed. Check the new one.")
+	case errors.Is(err, lists.ErrListNameTaken):
+		return errcodes.Conflict("A List has the name a shelf would get, so nothing was applied. Rename that List or untick the shelf, then apply again.")
+	case errors.Is(err, ErrShelfNotFound):
+		return errcodes.NotFound("Shelf")
+	case errors.Is(err, ErrShelfChanged):
+		return errcodes.Conflict("Your shelf choices changed somewhere else since the page loaded, so this one wasn't saved. Check them and choose again.")
 	case errors.Is(err, ErrRowChanged):
 		return errcodes.Conflict("This book changed somewhere else since the page loaded, so your choice wasn't saved. Check it and choose again.")
 	}
@@ -175,6 +182,25 @@ func (h *handler) updateRows(c echo.Context) error {
 		return err
 	}
 	if err := h.service.UpdateRows(c.Request().Context(), user, params); err != nil {
+		return refused(err)
+	}
+	return h.respond(c, params.Today)
+}
+
+// updateShelf ticks or unticks one shelf of the caller's draft.
+func (h *handler) updateShelf(c echo.Context) error {
+	user, err := auth.RequireUser(c)
+	if err != nil {
+		return err
+	}
+	params := UpdateHistoryImportShelfPayload{}
+	if err := c.Bind(&params); err != nil {
+		return errors.WithStack(err)
+	}
+	if err := reading.CheckDay(params.Today); err != nil {
+		return err
+	}
+	if err := h.service.UpdateShelf(c.Request().Context(), user, params); err != nil {
 		return refused(err)
 	}
 	return h.respond(c, params.Today)

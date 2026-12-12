@@ -77,7 +77,12 @@ const ListsIndex = () => {
         to={`/lists/${list.id}`}
       >
         <div className="flex flex-col gap-1 min-w-0">
-          <span className="font-medium text-sm md:text-base">{list.name}</span>
+          <span
+            className="truncate font-medium text-sm md:text-base"
+            title={list.name}
+          >
+            {list.name}
+          </span>
           {list.description && (
             <span className="text-xs md:text-sm text-muted-foreground line-clamp-1">
               {list.description}

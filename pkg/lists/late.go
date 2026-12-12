@@ -90,6 +90,62 @@ func AddBookIn(ctx context.Context, db bun.IDB, listID, bookID, userID int, at, 
 	return touchList(ctx, db, listID, now)
 }
 
+// AddBooksIn adds bookIDs to listID in db, after the Books an ordered List
+// has, skipping any already on it, and returns how many it added. The
+// caller checks the user may add them.
+func AddBooksIn(ctx context.Context, db bun.IDB, listID int, bookIDs []int, userID int, now time.Time) (int, error) {
+	if len(bookIDs) == 0 {
+		return 0, nil
+	}
+	list := &models.List{}
+	err := db.NewSelect().Model(list).Where("id = ?", listID).Scan(ctx)
+	if err != nil {
+		return 0, errors.WithStack(err)
+	}
+
+	// Get max sort_order if ordered list
+	var maxSortOrder int
+	if list.IsOrdered {
+		err = db.NewSelect().
+			Model((*models.ListBook)(nil)).
+			ColumnExpr("COALESCE(MAX(sort_order), 0)").
+			Where("list_id = ?", listID).
+			Scan(ctx, &maxSortOrder)
+		if err != nil {
+			return 0, errors.WithStack(err)
+		}
+	}
+
+	listBooks := make([]*models.ListBook, 0, len(bookIDs))
+	for i, bookID := range bookIDs {
+		lb := &models.ListBook{
+			ListID:        listID,
+			BookID:        bookID,
+			AddedAt:       now,
+			AddedByUserID: &userID,
+		}
+		if list.IsOrdered {
+			sortOrder := maxSortOrder + i + 1
+			lb.SortOrder = &sortOrder
+		}
+		listBooks = append(listBooks, lb)
+	}
+
+	res, err := db.NewInsert().
+		Model(&listBooks).
+		On("CONFLICT (list_id, book_id) DO NOTHING").
+		Exec(ctx)
+	if err != nil {
+		return 0, errors.WithStack(err)
+	}
+	added, err := res.RowsAffected()
+	if err != nil {
+		return 0, errors.WithStack(err)
+	}
+
+	return int(added), touchList(ctx, db, listID, now)
+}
+
 // RemoveBookIn takes bookID out of listID, unless it was added or moved
 // there after at.
 func RemoveBookIn(ctx context.Context, db bun.IDB, listID, bookID int, at, now time.Time) error {

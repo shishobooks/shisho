@@ -1,10 +1,14 @@
+import { useIsMutating } from "@tanstack/react-query";
 import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
   CalendarDays,
+  ChevronDown,
   CircleCheck,
   FileSpreadsheet,
+  ListPlus,
+  ListTodo,
   Loader2,
   Unlink,
   Upload,
@@ -22,15 +26,19 @@ import ReadThroughCover from "@/components/library/ReadThroughCover";
 import TopNav from "@/components/library/TopNav";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { Label } from "@/components/ui/label";
 import { Progress } from "@/components/ui/progress";
 import { ContentWidth } from "@/contexts/ContentWidth";
 import {
+  DRAFT_MUTATION_KEY,
   useApplyHistoryImport,
   useDiscardHistoryImport,
   useHistoryImportDraft,
   useUpdateHistoryImportRow,
   useUpdateHistoryImportRows,
+  useUpdateHistoryImportShelf,
   useUploadHistoryImport,
 } from "@/hooks/queries/historyImport";
 import { useUserLibraries } from "@/hooks/queries/libraries";
@@ -50,13 +58,21 @@ import type {
   HistoryImportPass,
   HistoryImportResponse,
   HistoryImportRowResponse,
+  HistoryImportService,
+  HistoryImportShelf,
+  HistoryImportToRead,
   KeepDays,
   PassDays,
   ReadThroughOutcome,
   ReferenceChoice,
 } from "@/types";
 import { formatCount } from "@/utils/format";
-import { SERVICE_NAMES } from "@/utils/historyImport";
+import {
+  clipNames,
+  SERVICE_NAMES,
+  SERVICE_POSSESSIVES,
+  SHELF_NOUNS,
+} from "@/utils/historyImport";
 import {
   readingStatusLabel,
   readThroughDatesLabel,
@@ -163,16 +179,54 @@ const combineEffects = (row: HistoryImportRowResponse) => {
   return effects;
 };
 
+// A line of a row's summary, with the full text to show as a tooltip when
+// it cuts long names short.
+interface SummaryLine {
+  text: string;
+  title?: string;
+}
+
+// A line that may cut long names short: the full text shows as a tooltip,
+// and screen readers read it instead of the cut one.
+const ClippedText = ({ line }: { line: SummaryLine }) =>
+  line.title ? (
+    <>
+      <span aria-hidden="true">{line.text}</span>
+      <span className="sr-only">{line.title}</span>
+    </>
+  ) : (
+    line.text
+  );
+
+const ClippedLine = ({ line }: { line: SummaryLine }) => (
+  <li title={line.title}>
+    <ClippedText line={line} />
+  </li>
+);
+
+// The row's shelves or tags, as the export has them.
+const shelvesLine = (
+  shelves: string[],
+  noun: { title: string; titlePlural: string },
+): SummaryLine => {
+  const lead = `${shelves.length === 1 ? noun.title : noun.titlePlural}: `;
+  const { text, title } = clipNames(shelves);
+  return { text: lead + text, title: title && lead + title };
+};
+
 // planSummary is every change applying the row makes, one per line, so the
 // summary is the one place to check what an import does.
 const planSummary = (
   row: HistoryImportRowResponse,
-  service: string,
-): string[] => {
+  serviceKey: HistoryImportService,
+  includedShelves: Map<string, string>,
+): SummaryLine[] => {
+  const possessive = SERVICE_POSSESSIVES[serviceKey];
   const plan = row.plan;
   if (!plan) return [];
   const unlinked = row.target === "unlinked";
-  const lines: string[] = [];
+  const joinsToRead = plan.to_read === "add";
+  const lines: (string | SummaryLine)[] = [];
   if (plan.creates.length > 0) {
     const noun = unlinked ? "unlinked Read-through" : "Read-through";
     lines.push(
@@ -195,10 +249,11 @@ const planSummary = (
       lines.push("Marks it Did Not Finish today and keeps it Reference");
     } else if (
       // Until the Reference choice is made, the status it leaves isn't
-      // known.
+      // known. Joining To Read says so in its own line.
       !plan.needs_reference_choice &&
       after &&
-      after !== (plan.status ?? null)
+      after !== (plan.status ?? null) &&
+      !(joinsToRead && after === "to_read")
     ) {
       lines.push(`Marks it ${readingStatusLabel(after)}`);
     }
@@ -206,7 +261,7 @@ const planSummary = (
   const effects = combineEffects(row);
   if (effects.theirs > 0) {
     lines.push(
-      `Uses ${service}'s dates for ${formatCount(effects.theirs, "Read-through")} you have`,
+      `Uses ${possessive} dates for ${formatCount(effects.theirs, "Read-through")} you have`,
     );
   }
   if (effects.fills > 0) {
@@ -243,15 +298,48 @@ const planSummary = (
           : "Keeps the Rating you have",
     );
   }
-  // To Read isn't imported yet, so a row only on it would otherwise read as
-  // doing nothing without saying why.
-  if (row.data.status === "to_read" && row.data.passes.length === 0) {
+  if (plan.to_read) lines.push(TO_READ_LINES[plan.to_read]);
+  // Lists hold Books, so a row staying unlinked has nothing to add to them.
+  // Names differing only in case are one shelf, as on the server.
+  const seen = new Set<string>();
+  const names = row.data.shelves.filter((name) => {
+    const key = shelfKey(name);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  const shelves = names.length;
+  if (unlinked && shelves > 0) {
+    const noun = SHELF_NOUNS[serviceKey];
     lines.push(
-      `On your ${service} To Read, which this import doesn't bring in`,
+      `Leaves out its ${formatCount(shelves, noun.singular, noun.plural)}, since Lists need a book in Shisho`,
     );
+  } else if (!unlinked) {
+    // Each ticked shelf by the name of the List it goes on.
+    const ticked = names.flatMap((name) => {
+      const list = includedShelves.get(shelfKey(name));
+      return list === undefined ? [] : [list];
+    });
+    if (ticked.length > 0) {
+      const { text, title } = clipNames(ticked);
+      const lead = `Goes on ${formatCount(ticked.length, "List")}: `;
+      lines.push({ text: lead + text, title: title && lead + title });
+    }
   }
   if (lines.length === 0) lines.push("Nothing new to bring in");
-  return lines;
+  return lines.map((line) =>
+    typeof line === "string" ? { text: line } : line,
+  );
+};
+
+// What applying a row on the export's To Read does with To Read.
+const TO_READ_LINES: Record<HistoryImportToRead, string> = {
+  add: "Adds it to the end of your To Read",
+  queued: "Already on your To Read, where it keeps its place",
+  read: "Not added to To Read, since it has a Read-through",
+  underway: "Not added to To Read, since you're reading it",
+  reference: "Not added to To Read, since it's Reference",
+  unlinked: "Leaves it off To Read, which needs a book in Shisho",
 };
 
 const REFERENCE_CHOICES: Choice<ReferenceChoice>[] = [
@@ -274,7 +362,7 @@ const REFERENCE_CHOICES: Choice<ReferenceChoice>[] = [
 
 interface RowChoicesProps {
   row: HistoryImportRowResponse;
-  service: string;
+  serviceKey: HistoryImportService;
   disabled: boolean;
   onChange: (
     payload: Partial<{
@@ -288,7 +376,14 @@ interface RowChoicesProps {
 // The choices a row's plan asks for: whose days a conflict keeps, whether
 // a possible duplicate is the same pass, and what a pass underway on a
 // Reference Book becomes. Each is saved as it's made.
-const RowChoices = ({ row, service, disabled, onChange }: RowChoicesProps) => {
+const RowChoices = ({
+  row,
+  serviceKey,
+  disabled,
+  onChange,
+}: RowChoicesProps) => {
+  const service = SERVICE_NAMES[serviceKey];
+  const possessive = SERVICE_POSSESSIVES[serviceKey];
   const plan = row.plan;
   if (!plan) return null;
   const conflicts = plan.combines.filter((c) => c.conflict);
@@ -312,7 +407,7 @@ const RowChoices = ({ row, service, disabled, onChange }: RowChoicesProps) => {
             },
             {
               value: "read_through",
-              label: `Use ${service}'s dates`,
+              label: `Use ${possessive} dates`,
               description: conflicts
                 .map((conflict) =>
                   daysLabel(conflict.existing.outcome, conflict.imported_days),
@@ -339,7 +434,7 @@ const RowChoices = ({ row, service, disabled, onChange }: RowChoicesProps) => {
               value: "separate",
               label: several ? "They're all separate" : "They're separate",
               description: several
-                ? `Adds ${service}'s as more Read-throughs.`
+                ? `Adds ${possessive} as more Read-throughs.`
                 : `Adds another Read-through (${passLabel(duplicate.imported)}).`,
             },
             {
@@ -354,8 +449,8 @@ const RowChoices = ({ row, service, disabled, onChange }: RowChoicesProps) => {
             {
               value: "same_imported_days",
               label: several
-                ? `Each is the same, use ${service}'s dates`
-                : `Same one, use ${service}'s dates`,
+                ? `Each is the same, use ${possessive} dates`
+                : `Same one, use ${possessive} dates`,
               description: several
                 ? "Each pair becomes one Read-through."
                 : daysLabel(
@@ -409,11 +504,19 @@ const RowChoices = ({ row, service, disabled, onChange }: RowChoicesProps) => {
 
 interface ImportRowProps {
   row: HistoryImportRowResponse;
-  service: string;
+  serviceKey: HistoryImportService;
+  includedShelves: Map<string, string>;
   onChoose: (row: HistoryImportRowResponse) => void;
 }
 
-const ImportRow = ({ row, service, onChoose }: ImportRowProps) => {
+const ImportRow = ({
+  row,
+  serviceKey,
+  includedShelves,
+  onChoose,
+}: ImportRowProps) => {
+  const service = SERVICE_NAMES[serviceKey];
+  const shelfNoun = SHELF_NOUNS[serviceKey];
   const updateMutation = useUpdateHistoryImportRow();
   // The library tells copies apart only when the user has more than one.
   const showLibrary = (useUserLibraries().data?.length ?? 0) > 1;
@@ -533,6 +636,12 @@ const ImportRow = ({ row, service, onChoose }: ImportRowProps) => {
                 />
               </li>
             )}
+            {row.to_read_place !== null && (
+              <li>To Read, #{row.to_read_place.toLocaleString()}</li>
+            )}
+            {row.data.shelves.length > 0 && (
+              <ClippedLine line={shelvesLine(row.data.shelves, shelfNoun)} />
+            )}
           </ul>
         </div>
         <ArrowRight
@@ -549,8 +658,8 @@ const ImportRow = ({ row, service, onChoose }: ImportRowProps) => {
               {renderTarget()}
               {!skipped && row.plan && (
                 <ul className="mt-2 space-y-0.5 border-l-2 border-primary/50 pl-2 text-sm">
-                  {planSummary(row, service).map((line) => (
-                    <li key={line}>{line}</li>
+                  {planSummary(row, serviceKey, includedShelves).map((line) => (
+                    <ClippedLine key={line.text} line={line} />
                   ))}
                 </ul>
               )}
@@ -607,7 +716,7 @@ const ImportRow = ({ row, service, onChoose }: ImportRowProps) => {
           disabled={updateMutation.isPending}
           onChange={(payload) => update(payload, "Failed to save the choice")}
           row={row}
-          service={service}
+          serviceKey={serviceKey}
         />
       )}
     </li>
@@ -618,7 +727,8 @@ interface GroupSectionProps {
   draftId: number;
   group: (typeof GROUPS)[number];
   rows: HistoryImportRowResponse[];
-  service: string;
+  serviceKey: HistoryImportService;
+  includedShelves: Map<string, string>;
   onChoose: (row: HistoryImportRowResponse) => void;
 }
 
@@ -626,7 +736,8 @@ const GroupSection = ({
   draftId,
   group,
   rows,
-  service,
+  serviceKey,
+  includedShelves,
   onChoose,
 }: GroupSectionProps) => {
   const bulkMutation = useUpdateHistoryImportRows();
@@ -737,10 +848,11 @@ const GroupSection = ({
       <ul className="space-y-3">
         {rows.map((row) => (
           <ImportRow
+            includedShelves={includedShelves}
             key={row.id}
             onChoose={onChoose}
             row={row}
-            service={service}
+            serviceKey={serviceKey}
           />
         ))}
       </ul>
@@ -750,7 +862,7 @@ const GroupSection = ({
 
 const DayConflicts = ({ draft }: { draft: HistoryImportResponse }) => {
   const bulkMutation = useUpdateHistoryImportRows();
-  const service = SERVICE_NAMES[draft.service];
+  const possessive = SERVICE_POSSESSIVES[draft.service];
   const conflicted = draft.rows.filter(
     (row) =>
       row.target !== "skip" && row.plan?.combines.some((c) => c.conflict),
@@ -783,7 +895,7 @@ const DayConflicts = ({ draft }: { draft: HistoryImportResponse }) => {
             Shisho keeps its dates by default. Change them below or for all
             books here
             {imported > 0 &&
-              ` (${service}'s dates for ${formatCount(imported, "book")})`}
+              ` (${possessive} dates for ${formatCount(imported, "book")})`}
             .
           </p>
         </div>
@@ -795,7 +907,7 @@ const DayConflicts = ({ draft }: { draft: HistoryImportResponse }) => {
           size="sm"
           variant="outline"
         >
-          Use {service}'s dates for all
+          Use {possessive} dates for all
         </Button>
         <Button
           disabled={bulkMutation.isPending || imported === 0}
@@ -810,6 +922,245 @@ const DayConflicts = ({ draft }: { draft: HistoryImportResponse }) => {
   );
 };
 
+// A short reason for each To Read plan, beside the book in the order.
+const TO_READ_SHORT: Record<HistoryImportToRead, string> = {
+  add: "Joins your To Read",
+  queued: "On your To Read already",
+  read: "Not added: has a Read-through",
+  underway: "Not added: you're reading it",
+  reference: "Not added: Reference",
+  unlinked: "Not added: no book in Shisho",
+};
+
+const toReadOutcome = (row: HistoryImportRowResponse): string => {
+  if (row.target === "skip") return "Not added: skipped";
+  if (row.plan?.to_read) return TO_READ_SHORT[row.plan.to_read];
+  return "Choose a book first";
+};
+
+const ReviewToggle = ({
+  controls,
+  label,
+  open,
+  onToggle,
+}: {
+  controls: string;
+  label: string;
+  open: boolean;
+  onToggle: () => void;
+}) => (
+  <Button
+    aria-controls={controls}
+    aria-expanded={open}
+    onClick={onToggle}
+    size="sm"
+    variant="ghost"
+  >
+    {open ? "Hide" : "Show"} {label}
+    <ChevronDown
+      aria-hidden="true"
+      className={cn("size-4 transition-transform", open && "rotate-180")}
+    />
+  </Button>
+);
+
+// The rows on the export's To Read, in the order applying adds their
+// Books to the end of the user's To Read, with what each does.
+const ToReadSection = ({ draft }: { draft: HistoryImportResponse }) => {
+  const [open, setOpen] = useState(false);
+  const service = SERVICE_NAMES[draft.service];
+  const possessive = SERVICE_POSSESSIVES[draft.service];
+  const queued = draft.rows
+    .filter((row) => row.to_read_place !== null)
+    .sort((a, b) => (a.to_read_place ?? 0) - (b.to_read_place ?? 0));
+  if (queued.length === 0) return null;
+  const joining = queued.filter(
+    (row) => row.target !== "skip" && row.plan?.to_read === "add",
+  ).length;
+  const listId = "import-to-read-order";
+
+  return (
+    <section aria-labelledby="import-to-read" className="p-3 md:p-4">
+      <div className="flex flex-wrap items-center justify-between gap-x-2">
+        <h2
+          className="flex items-center gap-2 font-semibold"
+          id="import-to-read"
+        >
+          <ListTodo
+            aria-hidden="true"
+            className="size-4 text-muted-foreground"
+          />
+          To Read
+        </h2>
+        <ReviewToggle
+          controls={listId}
+          label="the order"
+          onToggle={() => setOpen(!open)}
+          open={open}
+        />
+      </div>
+      <p className="text-muted-foreground">
+        {formatCount(queued.length, "book")} on your {service} To Read.{" "}
+        {joining === 0
+          ? "None join your To Read."
+          : `Applying adds ${formatCount(joining, "book")} to the end of your To Read, in ${possessive} order.`}
+      </p>
+      {/* The list stays for the toggle to point at, and its rows render only
+          while it's open, since an export's To Read can run to hundreds. */}
+      <ol
+        aria-labelledby="import-to-read"
+        className="mt-3 max-h-64 divide-y overflow-y-auto rounded-md border wrap-anywhere focus-visible:ring-1 focus-visible:ring-ring"
+        hidden={!open}
+        id={listId}
+        tabIndex={0}
+      >
+        {open &&
+          queued.map((row) => (
+            <li className="flex gap-2 py-2 pr-3" key={row.id}>
+              <span className="w-8 shrink-0 text-right text-muted-foreground tabular-nums">
+                {row.to_read_place}.
+              </span>
+              <span className="min-w-0 grow md:grid md:grid-cols-2 md:gap-4">
+                <span className="font-medium">{row.data.title}</span>
+                <span className="block text-muted-foreground">
+                  {toReadOutcome(row)}
+                </span>
+              </span>
+            </li>
+          ))}
+      </ol>
+    </section>
+  );
+};
+
+// What applying a shelf does with Lists, in a line.
+const shelfOutcome = (shelf: HistoryImportShelf): SummaryLine => {
+  if (!shelf.included) return { text: "Left out" };
+  const books = formatCount(shelf.books, "book");
+  if (!shelf.list) {
+    return {
+      text:
+        shelf.books === 0
+          ? "No matched books, so no List"
+          : `Creates a List with ${books}`,
+    };
+  }
+  const lead =
+    shelf.books === 0
+      ? "Nothing to add to your List "
+      : `Adds ${books} to your List `;
+  const { text, title } = clipNames([shelf.list.name]);
+  return { text: lead + text, title: title && lead + title };
+};
+
+// The export's shelves or tags, each a checkbox for whether applying
+// brings it in as a List. Each choice is saved as it's made.
+const ShelvesSection = ({ draft }: { draft: HistoryImportResponse }) => {
+  const [open, setOpen] = useState(false);
+  const shelfMutation = useUpdateHistoryImportShelf();
+  const noun = SHELF_NOUNS[draft.service];
+  if (draft.shelves.length === 0) return null;
+
+  const ticked = draft.shelves.filter((shelf) => shelf.included).length;
+
+  const toggle = async (shelf: HistoryImportShelf, included: boolean) => {
+    try {
+      await shelfMutation.mutateAsync({
+        id: draft.id,
+        name: shelf.name,
+        included,
+      });
+    } catch (error) {
+      toastRequestError(error, `Failed to save the ${noun.singular}`);
+    }
+  };
+
+  return (
+    <section aria-labelledby="import-shelves" className="p-3 md:p-4">
+      <div className="flex flex-wrap items-center justify-between gap-x-2">
+        <h2
+          className="flex items-center gap-2 font-semibold"
+          id="import-shelves"
+        >
+          <ListPlus
+            aria-hidden="true"
+            className="size-4 text-muted-foreground"
+          />
+          {noun.titlePlural} as Lists
+        </h2>
+        <ReviewToggle
+          controls="import-shelf-choices"
+          label={noun.plural}
+          onToggle={() => setOpen(!open)}
+          open={open}
+        />
+      </div>
+      <p className="text-muted-foreground">
+        <span className="font-medium text-foreground">
+          {ticked.toLocaleString()} of {draft.shelves.length.toLocaleString()}{" "}
+          ticked
+        </span>
+        . Each ticked {noun.singular} becomes a List of its matched books, or
+        adds them to your List of the same name.
+      </p>
+      {/* The list stays for the toggle to point at, and its choices render
+          only while it's open. */}
+      <ul
+        aria-labelledby="import-shelves"
+        className="mt-3 grid grid-cols-1 gap-x-6 gap-y-3 wrap-anywhere md:grid-cols-2"
+        hidden={!open}
+        id="import-shelf-choices"
+        role="group"
+      >
+        {open &&
+          draft.shelves.map((shelf, i) => {
+            const id = `import-shelf-${i}`;
+            return (
+              <li className="flex items-start gap-2" key={shelf.name}>
+                <Checkbox
+                  checked={shelf.included}
+                  className="mt-0.5"
+                  disabled={shelfMutation.isPending}
+                  id={id}
+                  onCheckedChange={(checked) => toggle(shelf, checked === true)}
+                />
+                <Label
+                  className="min-w-0 flex-1 cursor-pointer"
+                  htmlFor={id}
+                  title={shelf.name}
+                  variant="unstyled"
+                >
+                  <span className="block truncate font-medium">
+                    {shelf.name}
+                  </span>
+                  {/* An empty title keeps the shelf's own from showing over
+                      a line that names no List. */}
+                  <span
+                    className="block text-muted-foreground"
+                    title={shelfOutcome(shelf).title ?? ""}
+                  >
+                    <ClippedText line={shelfOutcome(shelf)} /> ·{" "}
+                    {formatCount(shelf.rows, "book")} in{" "}
+                    {SERVICE_NAMES[draft.service]}
+                  </span>
+                </Label>
+              </li>
+            );
+          })}
+      </ul>
+    </section>
+  );
+};
+
+// The name the server gives a shelf's new List: trimmed and cut to the
+// longest List name.
+const MAX_LIST_NAME = 200;
+const listNameOf = (name: string) =>
+  Array.from(name.trim()).slice(0, MAX_LIST_NAME).join("").trim();
+
+// A shelf's name as the server tells shelves apart, ignoring case.
+const shelfKey = (name: string) => listNameOf(name).toLowerCase();
+
 const Review = ({ draft }: { draft: HistoryImportResponse }) => {
   const navigate = useNavigate();
   const applyMutation = useApplyHistoryImport();
@@ -818,8 +1169,20 @@ const Review = ({ draft }: { draft: HistoryImportResponse }) => {
     null,
   );
   const [discarding, setDiscarding] = useState(false);
+  // A change to the draft still saving may yet fail, and Apply would then
+  // run on the draft without it, so Apply waits for every change.
+  const saving = useIsMutating({ mutationKey: DRAFT_MUTATION_KEY }) > 0;
   const service = SERVICE_NAMES[draft.service];
   const reviewed = draft.rows.length - draft.undecided;
+  // Each ticked shelf, by its key, with the name of the List it goes on.
+  const includedShelves = new Map(
+    draft.shelves
+      .filter((shelf) => shelf.included)
+      .map((shelf) => [
+        shelfKey(shelf.name),
+        shelf.list?.name ?? listNameOf(shelf.name),
+      ]),
+  );
   // The dialog follows the row as the draft changes under it.
   const choosingRow = choosing
     ? (draft.rows.find((row) => row.id === choosing.id) ?? choosing)
@@ -881,7 +1244,7 @@ const Review = ({ draft }: { draft: HistoryImportResponse }) => {
           {/* The primary button's disabled look reads as enabled on the
               dark theme, so it's the primary only once it can apply. */}
           <Button
-            disabled={draft.undecided > 0 || applyMutation.isPending}
+            disabled={draft.undecided > 0 || saving || applyMutation.isPending}
             onClick={handleApply}
             size="sm"
             variant={draft.undecided > 0 ? "outline" : "default"}
@@ -894,6 +1257,15 @@ const Review = ({ draft }: { draft: HistoryImportResponse }) => {
         </div>
       </div>
       <DayConflicts draft={draft} />
+      {/* Keyed by the draft, so one replaced from another tab starts with
+          its sections closed. */}
+      <div
+        className="divide-y rounded-md border bg-card text-sm empty:hidden"
+        key={draft.id}
+      >
+        <ToReadSection draft={draft} />
+        <ShelvesSection draft={draft} />
+      </div>
       {GROUPS.map((group) => {
         const rows = draft.rows.filter((row) => row.group === group.key);
         if (rows.length === 0) return null;
@@ -903,10 +1275,11 @@ const Review = ({ draft }: { draft: HistoryImportResponse }) => {
           <GroupSection
             draftId={draft.id}
             group={group}
+            includedShelves={includedShelves}
             key={`${draft.id}-${group.key}`}
             onChoose={setChoosing}
             rows={rows}
-            service={service}
+            serviceKey={draft.service}
           />
         );
       })}
@@ -963,9 +1336,9 @@ const UploadPanel = () => {
               Upload a Goodreads or StoryGraph CSV
             </h2>
             <p className="mt-1 max-w-prose text-sm text-muted-foreground">
-              Review each book before adding Read-throughs and Ratings to
-              Shisho. You can keep history for books outside your libraries,
-              too.
+              Review each book before adding Read-throughs, Ratings, To Read,
+              and shelves as Lists to Shisho. You can keep history for books
+              outside your libraries, too.
             </p>
           </div>
         </div>

@@ -201,7 +201,7 @@ const MobileDrawer = () => {
                 onClick={() => setShowLibraryPicker(!showLibraryPicker)}
                 variant="unstyled"
               >
-                <div className="flex items-center gap-3">
+                <div className="flex min-w-0 items-center gap-3">
                   {isViewingToRead ? (
                     <BookmarkCheck className="h-5 w-5 text-muted-foreground" />
                   ) : isViewingList ? (
@@ -209,7 +209,7 @@ const MobileDrawer = () => {
                   ) : (
                     <Library className="h-5 w-5 text-muted-foreground" />
                   )}
-                  <div>
+                  <div className="min-w-0">
                     <div className="text-sm text-muted-foreground">
                       {isViewingToRead
                         ? "Queue"
@@ -217,7 +217,16 @@ const MobileDrawer = () => {
                           ? "List"
                           : "Library"}
                     </div>
-                    <div className="font-medium">
+                    <div
+                      className="truncate font-medium"
+                      title={
+                        isViewingToRead
+                          ? undefined
+                          : isViewingList
+                            ? currentList?.name
+                            : currentLibrary?.name
+                      }
+                    >
                       {isViewingToRead
                         ? "To Read"
                         : isViewingList
@@ -324,7 +333,9 @@ const MobileDrawer = () => {
                           onClick={close}
                           to={`/lists/${list.id}`}
                         >
-                          <span className="flex-1 truncate">{list.name}</span>
+                          <span className="flex-1 truncate" title={list.name}>
+                            {list.name}
+                          </span>
                           <span
                             className={cn(
                               "shrink-0 tabular-nums text-xs",

@@ -596,6 +596,9 @@ describe("ReadingHistoryPage", () => {
           read_throughs_linked: 0,
           ratings_set: 4,
           rows_skipped: 1,
+          to_read_added: 5,
+          lists_created: 2,
+          list_entries_added: 7,
         },
       ],
     });
@@ -603,7 +606,7 @@ describe("ReadingHistoryPage", () => {
     const imports = await screen.findByRole("list", { name: "Imports" });
     expect(imports).toHaveTextContent(/^Imported from StoryGraph/);
     expect(imports).toHaveTextContent(
-      "12 Read-throughs added (3 unlinked), 2 updated, 4 Ratings set",
+      "12 Read-throughs added (3 unlinked), 2 updated, 4 Ratings set, 5 books added to To Read, 7 books added to Lists (2 new Lists)",
     );
   });
 });

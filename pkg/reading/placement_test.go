@@ -102,5 +102,3 @@ func TestUpdatePosition_ASittingAcrossMidnightBelongsToTheReadItStarted(t *testi
 	require.NotNil(t, session.ReadThroughID)
 	assert.Equal(t, underway.ID, *session.ReadThroughID)
 }
-
-func ptrTo[T any](v T) *T { return &v }

@@ -1,6 +1,6 @@
 # Importing Reading History
 
-If you tracked your reading on Goodreads or StoryGraph, you can bring that history into Shisho: when you started and finished each book, the books you didn't finish, what you're reading now, and your ratings. Each user imports their own, and it stays as private as the rest of your [reading history](./reading-tracking.md#reading-history).
+If you tracked your reading on Goodreads or StoryGraph, you can bring that history into Shisho: when you started and finished each book, the books you didn't finish, what you're reading now, your ratings, what you want to read, and your shelves. Each user imports their own, and it stays as private as the rest of your [reading history](./reading-tracking.md#reading-history).
 
 Open **Reading History** in the user menu and select **Import**. Nothing is added until you've reviewed the whole export and applied it, and Shisho doesn't keep the file.
 
@@ -19,16 +19,22 @@ Upload the file as it downloaded. Shisho tells which service it came from, and r
 | A book you didn't finish | A Read-through ended as **Did Not Finish** |
 | A book you're reading now | A Read-through underway, or paused when StoryGraph says it is |
 | Your star rating | The book's [rating](./reading-tracking.md#ratings), only when you haven't rated it in Shisho |
+| Your to-read shelf | The end of your [To Read](./reading-tracking.md#to-read), in Goodreads' shelf order or the order you added books on StoryGraph |
+| Your Goodreads shelves or StoryGraph tags | [Lists](./lists.md), one per shelf, or your own List of the same name |
 
 Goodreads keeps only the day you last finished a book. Its Read-throughs come in with no start date, and earlier times you read the same book come in with no dates at all. StoryGraph keeps the start and finish of each time you read a book, and they come in as they are. You can [edit the dates](./reading-tracking.md#reading-history) afterward.
 
-Your to-read shelf, other shelves and tags, reviews, and notes aren't imported.
+A book you've already read, are reading now, or marked [Reference](./reading-tracking.md#reference-books) isn't added to To Read, and one already there keeps its place. Goodreads' read, currently-reading, and to-read shelves, and any other shelf a book can be on only one of, are statuses rather than shelves, so they don't become Lists.
+
+To Read and Lists hold books in your libraries, so a book Shisho doesn't have is left off both. A shelf that adds to a List you've [shared](./lists.md#sharing) shows its books to the people you shared it with.
+
+Reviews and notes aren't imported.
 
 ## Reviewing the Import
 
 Shisho looks for each book in every library you can access, and groups the export by how sure each match is. Check the matches, choose a book where it found more than one, and confirm or skip every book before you apply. Your choices are saved as you make them, so you can leave the review and come back to it from **Import**. You can have one import in review at a time.
 
-Skipping a book leaves it out of this import and changes nothing Shisho already has for it.
+Skipping a book leaves it out of this import and changes nothing Shisho already has for it. Untick a shelf to leave it out.
 
 When Shisho already has a Read-through that's the same as one in the export, the two become one. Where their dates differ, Shisho's are kept unless you choose the export's.
 
@@ -40,7 +46,7 @@ A book that matches nothing comes in as unlinked Read-throughs on [Reading Histo
 
 You can import again whenever you like, such as after reading more on another service. What Shisho already has is matched rather than added twice, so only what's new comes in, with two exceptions:
 
-- A Read-through you deleted after importing comes back. Skip its book in the review to keep it out.
+- A Read-through you deleted after importing comes back. Skip its book in the review to keep it out. The same goes for a book you took off To Read or out of a List.
 - A Read-through you said was the same as one Shisho had, keeping Shisho's dates, is asked about again. Answer the same way, or it comes in as another Read-through.
 
 **Reading History** lists each import you've applied, with what it brought in.

@@ -388,6 +388,16 @@ const importCounts = (imp: HistoryImport): string => {
   if (imp.ratings_set > 0) {
     parts.push(`${formatCount(imp.ratings_set, "Rating")} set`);
   }
+  if (imp.to_read_added > 0) {
+    parts.push(`${formatCount(imp.to_read_added, "book")} added to To Read`);
+  }
+  if (imp.list_entries_added > 0) {
+    parts.push(
+      imp.lists_created > 0
+        ? `${formatCount(imp.list_entries_added, "book")} added to Lists (${formatCount(imp.lists_created, "new List")})`
+        : `${formatCount(imp.list_entries_added, "book")} added to Lists`,
+    );
+  }
   return parts.join(", ");
 };
 

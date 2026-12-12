@@ -242,7 +242,10 @@ export const AddToListDialog = ({
                           tabIndex={-1}
                         />
                         <div className="flex-1 min-w-0">
-                          <div className="font-medium truncate">
+                          <div
+                            className="font-medium truncate"
+                            title={list.name}
+                          >
                             {list.name}
                           </div>
                           <div className="text-xs text-muted-foreground">
