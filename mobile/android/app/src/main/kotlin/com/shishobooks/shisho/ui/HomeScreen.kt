@@ -38,6 +38,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -170,7 +171,9 @@ fun HomeScreen() {
                                 val width = with(LocalDensity.current) { 112.sp.toDp() }
                                 books.take(SHELF_LIMIT).forEach { book ->
                                     // As wide as its cover, so its title wraps under it.
-                                    Box(Modifier.width(width)) { BookCell(book, width, null, downloads?.get(book.id)) { model.push(Route.Book(book)) } }
+                                    key(book.id) {
+                                        Box(Modifier.width(width)) { BookCell(book, width, null, downloads?.get(book.id)) { model.push(Route.Book(book)) } }
+                                    }
                                 }
                             }
                         }
@@ -271,17 +274,6 @@ private fun Shelf(tag: String, content: @Composable RowScope.() -> Unit) {
 }
 
 /**
- * A Book that opens straight into the player where it was left, drawn as a
- * card rather than a Library cell, since a tap here doesn't open the Book's
- * page: a small cover beside the title, and a Listen or Read button that
- * fills as far as the user is. A Book the app has nothing to open in yet,
- * such as a comic before Android has a pager, still says Read, as iOS
- * does, but a tap opens its page. Pressing and holding offers the
- * Book's page, its File's Download, and for a Recent Reference Book,
- * taking it off the shelf it's on. modifier sets its width.
- */
-@OptIn(ExperimentalFoundationApi::class)
-/**
  * The narrowest a shelf's card can be and still say Downloaded beside an
  * audiobook's square cover, which is wider than an ebook's, so every card
  * says it: [ResumeTile]'s padding, cover, and gap, and
@@ -308,6 +300,17 @@ private val TILE_GAP = 8.dp
 private val DOWNLOADED_ICON = 10.dp
 private val DOWNLOADED_GAP = 4.dp
 
+/**
+ * A Book that opens straight into the player where it was left, drawn as a
+ * card rather than a Library cell, since a tap here doesn't open the Book's
+ * page: a small cover beside the title, and a Listen or Read button that
+ * fills as far as the user is. A Book the app has nothing to open in yet,
+ * such as a comic before Android has a pager, still says Read, as iOS
+ * does, but a tap opens its page. Pressing and holding offers the
+ * Book's page, its File's Download, and for a Recent Reference Book,
+ * taking it off the shelf it's on. modifier sets its width.
+ */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ResumeTile(item: ContinueItem, tag: String, bookDownloads: BookDownloads?, modifier: Modifier = Modifier, remove: (() -> Unit)? = null) {
     val model = LocalModel.current
@@ -525,7 +528,9 @@ private fun ResumeDownloadLine(downloads: BookDownloads?, transfers: Map<Long, D
                 )
             }
         }
-        // The word when it fits beside a narrow cover, else the mark.
+        // The word when it fits, else the mark. A shelf's cards are made
+        // wide enough for it (resumeTileMinimumWidth); a page's columns may
+        // not be.
         downloads?.hasDownloaded == true -> FirstThatFits(
             {
                 Row(horizontalArrangement = Arrangement.spacedBy(DOWNLOADED_GAP), verticalAlignment = Alignment.CenterVertically) {

@@ -454,7 +454,7 @@ private fun StepCircle(icon: Lucide, label: String, tag: String, enabled: Boolea
 fun AddToListSheet(bookId: Long, close: () -> Unit) {
     val model = LocalModel.current
     val scope = rememberCoroutineScope()
-    val choices by observed("listChoices", bookId) { listChoices(it, bookId) }
+    val choices by observed("listChoices.$bookId", bookId) { listChoices(it, bookId) }
     var making by rememberSaveable { mutableStateOf(false) }
     Sheet(close) { hide ->
         SheetHeading(text(R.string.add_to_list)) { SmallPrimaryButton(text(R.string.done), hide, Modifier.testTag("addToList.done")) }

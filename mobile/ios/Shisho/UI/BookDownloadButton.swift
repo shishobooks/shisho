@@ -160,16 +160,17 @@ struct BookDownloadMenu: View {
 
 extension View {
     /// Adds a Book cover's press-and-hold menu: its To Read and Lists items,
-    /// then its Download items. A view that has a menu already puts
-    /// `BookDownloadMenu` in it instead.
+    /// then its Download items.
     func bookMenu(book: BookSummary, downloads: BookDownloads?) -> some View {
         modifier(BookMenu(book: book, downloads: downloads))
     }
 }
 
 /// A Book cover's press-and-hold menu, with the Add to List sheet its item
-/// opens.
+/// opens: the one around the covers (`addToListHost()`), or the cover's
+/// own.
 private struct BookMenu: ViewModifier {
+    @Environment(\.addToList) private var addToList
     let book: BookSummary
     let downloads: BookDownloads?
     @State private var addingToList = false
@@ -177,13 +178,39 @@ private struct BookMenu: ViewModifier {
     func body(content: Content) -> some View {
         content
             .contextMenu {
-                BookListsMenu(book: book) { addingToList = true }
+                BookListsMenu(book: book) {
+                    if let addToList { addToList(book) } else { addingToList = true }
+                }
                 Divider()
                 BookDownloadMenu(book: book, downloads: downloads)
             }
             .sheet(isPresented: $addingToList) {
                 AddToListSheet(bookID: book.id, title: book.title)
             }
+    }
+}
+
+extension EnvironmentValues {
+    /// Opens the Add to List sheet of the view around a grid's covers.
+    @Entry var addToList: ((BookSummary) -> Void)?
+}
+
+extension View {
+    /// Holds the Add to List sheet its covers' menus open, so the sheet
+    /// stays when its Book leaves them, as it does on a List's page when
+    /// the user takes it off that List.
+    func addToListHost() -> some View {
+        modifier(AddToListHost())
+    }
+}
+
+private struct AddToListHost: ViewModifier {
+    @State private var book: BookSummary?
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.addToList) { book = $0 }
+            .sheet(item: $book) { AddToListSheet(bookID: $0.id, title: $0.title) }
     }
 }
 

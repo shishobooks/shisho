@@ -120,6 +120,38 @@ class ReadingRecordTest {
     }
 
     @Test
+    fun currentlyReadingWaitsToSeeWhichOfABooksFilesIsRead() = runTest {
+        val store = store()
+        store.apply(
+            CatalogFixture.page(
+                listOf(
+                    """
+                    {"kind":"book","id":4,"library_id":1,"book":{"id":4,"library_id":1,"title":"Book 4","sort_title":"Book 4",
+                     "created_at":"2026-01-01T00:00:00Z","cover_version":"","files":[
+                      {"id":40,"file_type":"m4b","file_role":"main","size_bytes":10,"audiobook_duration_seconds":600},
+                      {"id":41,"file_type":"epub","file_role":"main","size_bytes":10}]}}
+                    """,
+                ),
+                cursor = 3,
+            ),
+        )
+        store.record(ReadingChange.Start(4), now)
+        assertEquals(emptyList(), store.read(::currentlyReadingFiles), "either File could be the one read")
+        store.apply(
+            CatalogFixture.page(
+                listOf(
+                    """
+                    {"kind":"reading_position","id":41,"reading_position":{"file_id":41,"cfi":"epubcfi(/6/4!/4/2)","seconds":0,
+                     "percentage":0.1,"occurred_at":"2027-01-15T07:00:00Z","source":"web_reader"}}
+                    """,
+                ),
+                cursor = 4,
+            ),
+        )
+        assertEquals(listOf(41L), store.read(::currentlyReadingFiles))
+    }
+
+    @Test
     fun toReadOrderFollowsMovesMadeOffline() = runTest {
         val store = store()
         for (id in listOf(1L, 2L, 3L)) store.record(ReadingChange.AddToRead(id), now)

@@ -15,11 +15,13 @@ export interface HoverTipProps {
 const HoverTipBox = ({ rect, content }: HoverTipProps) => {
   const ref = useRef<HTMLDivElement>(null);
   const [left, setLeft] = useState<number | null>(null);
-  const below = rect.top < 64;
+  const [below, setBelow] = useState(false);
 
-  // Centre it on what it describes, kept inside the window.
+  // Centre it on what it describes, kept inside the window, and above it
+  // unless that leaves no room for the whole tip.
   useLayoutEffect(() => {
     const width = ref.current?.offsetWidth ?? 0;
+    const height = ref.current?.offsetHeight ?? 0;
     const centre = rect.left + rect.width / 2;
     setLeft(
       Math.min(
@@ -27,6 +29,7 @@ const HoverTipBox = ({ rect, content }: HoverTipProps) => {
         window.innerWidth - width - EDGE,
       ),
     );
+    setBelow(rect.top - OFFSET - height < EDGE);
   }, [rect, content]);
 
   return createPortal(

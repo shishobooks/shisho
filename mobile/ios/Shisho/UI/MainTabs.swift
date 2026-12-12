@@ -445,6 +445,7 @@ struct BookGrid: View {
             }
         }
         .padding(.horizontal, GridLayout.margin)
+        .addToListHost()
         .accessibilityIdentifier(identifier)
         .observing(model.session?.store, id: model.session?.account.id ?? "", into: $downloads) { db in
             try CatalogStore.booksDownloads(db)

@@ -574,13 +574,20 @@ private struct Heatmap: View {
         browsed = CalendarLayout.browse(browsed, by: days, today: shown.today, from: shown.from, to: shown.to, selected: selectedDay)
     }
 
-    /// The day stepped to, as VoiceOver reads it: the day, and its time
-    /// when it's come.
+    /// The day stepped to, as VoiceOver reads it: the day, and when it's
+    /// come, its time and how much of it was reading and listening, as the
+    /// tooltip shows.
     private func browsedWords(_ day: String, byDay: [String: Int]) -> String {
         let name = CalendarText.longDay(day)
         if day > shown.today { return name }
         let seconds = byDay[day] ?? 0
-        return "\(name). " + (seconds > 0 ? FileFacts.duration(Double(seconds)) : String(localized: "No reading"))
+        guard seconds > 0 else { return "\(name). " + String(localized: "No reading") }
+        let entries = shown.days.filter { $0.day == day }
+        let reading = entries.reduce(0) { $0 + $1.readingSeconds }
+        let listening = entries.reduce(0) { $0 + $1.listeningSeconds }
+        return "\(name). \(FileFacts.duration(Double(seconds))). "
+            + "\(String(localized: "Reading")) \(FileFacts.duration(Double(reading))). "
+            + "\(String(localized: "Listening")) \(FileFacts.duration(Double(listening)))"
     }
 
     private func summary(total: Int, busiest: (key: String, value: Int)?) -> String {

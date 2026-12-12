@@ -92,6 +92,20 @@ describe("useHoverTip", () => {
     expect(screen.getByRole("tooltip").style.top).toBe("282px");
   });
 
+  it("goes below its target when there's no room above for all of it", () => {
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(80);
+    render(<Squares />);
+    const a = screen.getByTestId("a");
+    placeAt(a, 70);
+    act(() => tap(a));
+    expect(screen.getByRole("tooltip").style.top).toBe("96px");
+
+    placeAt(a, 300);
+    act(() => tap(screen.getByTestId("b")));
+    act(() => tap(a));
+    expect(screen.getByRole("tooltip").style.top).toBe("294px");
+  });
+
   it("goes away when a scroll hides or covers its target", () => {
     render(<Squares />);
     const a = screen.getByTestId("a");

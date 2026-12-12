@@ -492,8 +492,8 @@ struct BookListsMenu: View {
     var body: some View {
         if ReadingTransitions.canQueue(book.status) {
             if book.status == "to_read" {
-                Button { model.change(.removeFromToRead(book: book.id)) } label: {
-                    Label("Remove from To Read", menuIcon: .x)
+                Button(role: .destructive) { model.change(.removeFromToRead(book: book.id)) } label: {
+                    Label("Remove from To Read", menuIcon: .trash)
                 }
                 .accessibilityIdentifier("book.menu.removeFromToRead")
             } else {

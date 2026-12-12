@@ -33,6 +33,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -117,7 +118,14 @@ fun CoverGrid(
     val downloaded = remember(downloads) { downloads?.values?.filter { it.hasDownloaded }?.mapTo(HashSet()) { it.bookId } }
     BoxWithConstraints(modifier) {
         val layout = GridLayout.of(maxWidth.value, Theme.tablet, Theme.largeText)
-        CompositionLocalProvider(LocalBooksDownloads provides downloads.orEmpty(), LocalDownloadedBooks provides downloaded) {
+        // The Add to List sheet its covers' menus open, held here so it
+        // stays when its Book leaves the grid, as it does on a List's page
+        // when the user takes it off that List.
+        var addingToList by rememberSaveable { mutableStateOf<Long?>(null) }
+        val addToList = remember { { bookId: Long -> addingToList = bookId } }
+        CompositionLocalProvider(
+            LocalBooksDownloads provides downloads.orEmpty(), LocalDownloadedBooks provides downloaded, LocalAddToList provides addToList,
+        ) {
             LazyVerticalGrid(
                 GridCells.Fixed(layout.columns), Modifier.fillMaxSize(), state,
                 contentPadding = PaddingValues(start = PageMargin, end = PageMargin, bottom = 32.dp),
@@ -125,8 +133,12 @@ fun CoverGrid(
                 horizontalArrangement = Arrangement.spacedBy(GridLayout.SPACING.dp),
             ) { content(layout) }
         }
+        addingToList?.let { AddToListSheet(it) { addingToList = null } }
     }
 }
+
+/** Opens the Add to List sheet of the [CoverGrid] around a cover, or null outside one. */
+private val LocalAddToList = compositionLocalOf<((Long) -> Unit)?> { null }
 
 /** Each Book with a Download of any of its Files, for the covers of the grid around them. */
 val LocalBooksDownloads = compositionLocalOf<Map<Long, BookDownloads>> { emptyMap() }
@@ -163,8 +175,9 @@ fun BookCell(
 ) {
     // Where its Downloads stand after the rest: "Downloading, 40%", or "Downloaded".
     val spoken = listOfNotNull(spokenBook(book, seriesNumber), bookDownloadWords(downloads)).joinToString(", ")
-    var menu by remember { mutableStateOf(false) }
-    var addingToList by remember { mutableStateOf(false) }
+    var menu by remember(book.id) { mutableStateOf(false) }
+    var addingToList by remember(book.id) { mutableStateOf(false) }
+    val gridAddToList = LocalAddToList.current
     val notDownloaded = text(R.string.not_downloaded)
     Box {
         Column(
@@ -198,7 +211,9 @@ fun BookCell(
         // Add to List do for To Read and Lists, and what its Download
         // button does.
         ChoiceMenu(menu, { menu = false }) {
-            BookListsMenuItems(book, { menu = false }) { addingToList = true }
+            BookListsMenuItems(book, { menu = false }) {
+                if (gridAddToList != null) gridAddToList(book.id) else addingToList = true
+            }
             if (DownloadMenu.book(downloads, book.fileTypes).isNotEmpty()) {
                 HorizontalDivider(Modifier.padding(vertical = 4.dp), 1.dp, Theme.border)
                 BookDownloadMenuItems(book, downloads) { menu = false }
@@ -229,7 +244,8 @@ private fun BookListsMenuItems(book: BookSummary, close: () -> Unit, addToList: 
                     close()
                     scope.record(model, ReadingChange.RemoveFromToRead(book.id))
                 },
-                Lucide.X,
+                Lucide.Trash,
+                destructive = true,
             )
             BookListsMenuItem.AddToList -> MenuItem(
                 text(R.string.add_to_list), "book.menu.addToList",
