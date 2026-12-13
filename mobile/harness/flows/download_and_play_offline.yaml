@@ -100,7 +100,7 @@ name: Download, share, then listen and read offline
       id: file\.open\.[0-9]+
     direction: DOWN
     centerElement: true
-    timeout: 60000
+    timeout: 90000
 - runFlow:
     file: subflows/tap_until.yaml
     env:

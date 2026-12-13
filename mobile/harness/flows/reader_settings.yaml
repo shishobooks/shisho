@@ -32,7 +32,7 @@ name: Import a font, resize in place, and read scrolled
     element:
       id: reader.font.import
     direction: DOWN
-    timeout: 30000
+    timeout: 60000
 - runFlow:
     file: subflows/tap_until.yaml
     env:
@@ -49,7 +49,7 @@ name: Import a font, resize in place, and read scrolled
     element:
       id: reader.font.remove
     direction: DOWN
-    timeout: 30000
+    timeout: 60000
 - runFlow:
     file: subflows/tap_until.yaml
     env:
@@ -61,7 +61,7 @@ name: Import a font, resize in place, and read scrolled
     element:
       id: reader.font.book
     direction: UP
-    timeout: 30000
+    timeout: 60000
 - assertVisible:
     id: reader.font.book
     selected: true
@@ -126,7 +126,7 @@ name: Import a font, resize in place, and read scrolled
     element:
       id: reader.layout.scrolled
     direction: DOWN
-    timeout: 30000
+    timeout: 60000
 # Choosing it again keeps it, so it's tapped until it's chosen.
 - evalScript: ${output.scrolledChosen = false}
 - repeat:

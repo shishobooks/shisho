@@ -384,6 +384,13 @@ func flowFiles(t *testing.T) []string {
 // minStallWait is the shortest wait for the app that outlasts a stall.
 const minStallWait = 30000
 
+// minStallScroll is the shortest scroll for the app that outlasts a stall.
+const minStallScroll = 60000
+
+// minStallCenteredScroll is the shortest centerElement scroll that outlasts
+// a stall: Maestro swipes up to five more times to center the element.
+const minStallCenteredScroll = 90000
+
 // flowSteps calls visit with every command of the flow at path, its
 // onFlowStart and onFlowComplete hooks included, in order, and whether it
 // sits inside a retry loop: a repeat with a while that checks the app, run
@@ -484,10 +491,11 @@ func TestFlowTapsAreRetried(t *testing.T) {
 	}
 }
 
-// A stall can freeze a screen read for 20 s, so a wait for the app that
-// gives up sooner fails a flow the app passes. A wait on "__never__" is a
-// pause, and an optional one in a retry loop is one of the loop's tries, so
-// either may be shorter.
+// A stall can freeze a screen read or a swipe for 20 s, so a wait for the
+// app that gives up sooner fails a flow the app passes, and a scroll, which
+// may swipe more than once, needs room for a stall on top of its swipes. A
+// wait on "__never__" is a pause, and an optional one in a retry loop is one
+// of the loop's tries, so either may be shorter.
 func TestFlowWaitsOutlastAStall(t *testing.T) {
 	t.Parallel()
 	for _, path := range flowFiles(t) {
@@ -500,21 +508,28 @@ func TestFlowWaitsOutlastAStall(t *testing.T) {
 			if visible := argument(args, "visible"); visible != nil && visible.Value == "__never__" {
 				return
 			}
+			least, short := minStallWait, "less than a stall can last"
+			if step == "scrollUntilVisible" {
+				least, short = minStallScroll, "too soon for its swipes and a stall"
+				if center := argument(args, "centerElement"); center != nil && center.Value == "true" {
+					least, short = minStallCenteredScroll, "too soon for its swipes, the ones centering takes, and a stall"
+				}
+			}
 			timeout := argument(args, "timeout")
 			if timeout == nil {
-				t.Errorf("%s:%d: %s has no timeout; give it one of at least 30000 (mobile/AGENTS.md)", name, command.Line, step)
+				t.Errorf("%s:%d: %s has no timeout; give it one of at least %d (mobile/AGENTS.md)", name, command.Line, step, least)
 				return
 			}
 			ms, err := strconv.Atoi(timeout.Value)
 			if err != nil {
-				t.Errorf("%s:%d: %s's timeout %q isn't a number of ms; write one of at least 30000 so this can check it (mobile/AGENTS.md)", name, command.Line, step, timeout.Value)
+				t.Errorf("%s:%d: %s's timeout %q isn't a number of ms; write one of at least %d so this can check it (mobile/AGENTS.md)", name, command.Line, step, timeout.Value, least)
 				return
 			}
 			if optional := argument(args, "optional"); inRetry && optional != nil && optional.Value == "true" {
 				return
 			}
-			if ms < minStallWait {
-				t.Errorf("%s:%d: %s waits %d ms, less than a stall can last; wait at least 30000 (mobile/AGENTS.md)", name, command.Line, step, ms)
+			if ms < least {
+				t.Errorf("%s:%d: %s gives up after %d ms, %s; give it at least %d (mobile/AGENTS.md)", name, command.Line, step, ms, short, least)
 			}
 		})
 	}

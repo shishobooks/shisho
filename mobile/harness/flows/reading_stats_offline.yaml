@@ -31,7 +31,7 @@ name: Reading Stats count offline listening once, and a cleared place syncs
     # notice, where a tap lands on the tab bar instead. The last rows on
     # Home can't reach the middle, so Maestro keeps swiping a while.
     centerElement: true
-    timeout: 45000
+    timeout: 90000
 # The tiles, or the empty state for a year with no reading yet.
 - runFlow:
     file: subflows/tap_until.yaml
@@ -104,7 +104,7 @@ name: Reading Stats count offline listening once, and a cleared place syncs
     # notice, where a tap lands on the tab bar instead. The last rows on
     # Home can't reach the middle, so Maestro keeps swiping a while.
     centerElement: true
-    timeout: 45000
+    timeout: 90000
 # A stall can drop the tap, so it's tapped again only while Home still
 # shows the button, after waiting for Reading History, as
 # subflows/pause_player.yaml does.
@@ -156,7 +156,7 @@ name: Reading Stats count offline listening once, and a cleared place syncs
     # In the middle, clear of the offline notice and the tab bar, where a
     # tap on a row low on the screen lands instead.
     centerElement: true
-    timeout: 45000
+    timeout: 90000
 - runFlow:
     file: subflows/tap_until.yaml
     env:
@@ -196,7 +196,7 @@ name: Reading Stats count offline listening once, and a cleared place syncs
     # notice, where a tap lands on the tab bar instead. The last rows on
     # Home can't reach the middle, so Maestro keeps swiping a while.
     centerElement: true
-    timeout: 45000
+    timeout: 90000
 - runFlow:
     file: subflows/tap_until.yaml
     env:

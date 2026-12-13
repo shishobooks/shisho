@@ -44,7 +44,7 @@ appId: ${APP_ID}
     element: ${TITLE}
     direction: DOWN
     centerElement: true
-    timeout: 60000
+    timeout: 90000
 # Maestro counts a title under the Library's header as visible, and a tap
 # there lands on the header: when the Book's page hasn't opened, the title
 # is centered again before it's tapped once more.
@@ -63,7 +63,7 @@ appId: ${APP_ID}
                 element: ${TITLE}
                 direction: UP
                 centerElement: true
-                timeout: 60000
+                timeout: 90000
       - evalScript: ${output.openBookTaps = output.openBookTaps + 1}
       - tapOn: ${TITLE}
       - extendedWaitUntil:
