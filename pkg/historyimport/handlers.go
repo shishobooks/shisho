@@ -46,6 +46,8 @@ func refused(err error) error {
 		return errcodes.InvalidState("This row needs a choice first: a book, or what to do about a Reference book.")
 	case errors.Is(err, ErrBookRequired):
 		return errcodes.ValidationError("Choose a book for the row.")
+	case errors.Is(err, ErrPassNotFound):
+		return errcodes.ValidationError("The row has no such Read-through.")
 	case errors.Is(err, ErrBookNotFound):
 		return errcodes.NotFound("Book")
 	case errors.Is(err, ErrBookNoAccess):

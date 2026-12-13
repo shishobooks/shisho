@@ -31,7 +31,8 @@ import (
 // Read-through to hold it stays held. Its statuses are judged against what
 // the copy's Read-throughs said before: before the sync that brought them
 // (copiesBefore), when before has the copy, or else before its rows here
-// are grouped.
+// are grouped. Its Unlinked Read-throughs then pair with the user's others
+// of the same book, such as a History Import's (PairCopy).
 func (h *handler) keepDismissed(ctx context.Context, user *models.User, device *devices.Device, document string, before map[string]*reading.CopyState) error {
 	defer lockCopy(user.ID, document)()
 	book, err := h.unrecognizedBook(ctx, device.ID, document)
@@ -72,6 +73,9 @@ func (h *handler) keepDismissed(ctx context.Context, user *models.User, device *
 				return errors.WithStack(err)
 			}
 		}
+	}
+	if err := h.reading.PairCopy(ctx, c); err != nil {
+		return err
 	}
 	return h.reading.DescribeCopy(ctx, c)
 }

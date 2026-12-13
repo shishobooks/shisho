@@ -78,6 +78,10 @@ type ReadThrough struct {
 	// linking the copy to a File links it. Nil for any other, and once it
 	// has a Book.
 	KOReaderDocument *string `bun:"koreader_document" json:"-"`
+	// OutlivesCopy is a KOReader copy's Read-through that also holds a pass
+	// from somewhere else, such as a History Import, so deleting the copy's
+	// reading history unties it from the copy rather than deleting it.
+	OutlivesCopy bool `bun:",notnull" json:"-"`
 	// BeganAt and StateChangedAt are when the pass began, and when it last
 	// paused, resumed, or ended, by when that happened, which orders the
 	// Shisho app's late changes (ADR 0024); nil is CreatedAt and UpdatedAt.
@@ -85,6 +89,33 @@ type ReadThrough struct {
 	// changes by.
 	BeganAt        *time.Time `json:"-"`
 	StateChangedAt *time.Time `json:"-"`
+	// KnownAs are the identities the user matched to it by hand, besides
+	// its Book's or the copy it keeps: an import row they chose its Book
+	// for, or an Unlinked Read-through they linked to it or pointed a row
+	// at. A later History Import of the same book finds it by them.
+	KnownAs []ReadThroughIdentity `bun:",type:json,nullzero" json:"-"`
+	// MergedPasses are passes the user said are this one but whose days it
+	// didn't keep, which a later History Import pairs with it rather than
+	// adding again.
+	MergedPasses []ReadThroughPass `bun:",type:json,nullzero" json:"-"`
+}
+
+// ReadThroughIdentity is what a record said about which book it's of, as
+// a Read-through keeps it in KnownAs.
+type ReadThroughIdentity struct {
+	Title       string                  `json:"title"`
+	Authors     []string                `json:"authors"`
+	Identifiers []ReadThroughIdentifier `json:"identifiers"`
+	// Format is the import row's format (a HistoryImportFormat), empty for
+	// one that has none and for a KOReader copy's identity.
+	Format string `json:"format,omitempty"`
+}
+
+// ReadThroughPass is a pass a Read-through keeps in MergedPasses.
+type ReadThroughPass struct {
+	Outcome  string  `json:"outcome"`
+	BeginDay *string `json:"begin_day"`
+	EndDay   *string `json:"end_day"`
 }
 
 // ReadThroughIdentifier is one identifier an Unlinked Read-through keeps,

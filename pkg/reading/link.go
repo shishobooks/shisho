@@ -35,6 +35,14 @@ type LinkChoices struct {
 	// passed are the Book's Read-throughs a link of several passes at once
 	// already paired, for the rest to leave (LinkCopy).
 	passed []int
+	// byHand is a link the user chose: the Read-through the Book has for
+	// it then knows the identity an Unlinked Read-through's copy had, so a
+	// later import of it goes to the Book.
+	byHand bool
+	// importing is a link a History Import makes of a row's earlier
+	// Unlinked Read-throughs, whose passes the row's own choices then
+	// settle, so the link keeps no pass as merged.
+	importing bool
 }
 
 // LinkPlan is what linking a Read-through to a Book would do.
@@ -143,6 +151,7 @@ func planLink(ctx context.Context, db bun.IDB, rt *models.ReadThrough, bookID in
 // can reach the Book.
 func (svc *Service) LinkReadThrough(ctx context.Context, rt *models.ReadThrough, bookID int, choices LinkChoices) (*models.ReadThrough, error) {
 	var linked *models.ReadThrough
+	choices.byHand = true
 	err := svc.db.RunInTx(ctx, &sql.TxOptions{}, func(ctx context.Context, tx bun.Tx) error {
 		var err error
 		linked, err = linkReadThrough(ctx, tx, rt.UserID, rt.ID, bookID, choices, svc.now())
@@ -207,18 +216,25 @@ func linkReadThrough(ctx context.Context, tx bun.Tx, userID, rtID, bookID int, c
 		return nil, errors.WithStack(err)
 	}
 
+	identity, hasIdentity := copyIdentity(rt)
+	remember := choices.byHand && rt.BookID == nil && hasIdentity
 	linked := rt
 	if kept := plan.CombinesWith; kept != nil {
 		days := plan.BookDays
 		if choices.KeepDays == KeepDaysReadThrough {
 			days = plan.ReadThroughDays
 		}
-		if err := combineInto(ctx, tx, kept, rt, days, now); err != nil {
+		if err := combineInto(ctx, tx, kept, rt, days, !choices.importing, now); err != nil {
 			return nil, err
 		}
 		linked = kept
 	} else if err := moveToBook(ctx, tx, rt, bookID, plan.Pass, now); err != nil {
 		return nil, err
+	}
+	if remember {
+		if err := rememberIdentities(ctx, tx, linked, identity); err != nil {
+			return nil, err
+		}
 	}
 	if linked.Outcome != models.ReadThroughOutcomeUnderway {
 		return linked, nil
@@ -281,8 +297,9 @@ func moveToBook(ctx context.Context, tx bun.Tx, rt *models.ReadThrough, bookID i
 
 // combineInto combines other into kept, a Read-through of the Book with
 // the same pass: kept takes days and other's Reading Sessions and position
-// history, and other is deleted.
-func combineInto(ctx context.Context, tx bun.Tx, kept, other *models.ReadThrough, days PassDays, now time.Time) error {
+// history, and what other remembered, along with other's own pass when
+// days aren't the same as it, and other is deleted.
+func combineInto(ctx context.Context, tx bun.Tx, kept, other *models.ReadThrough, days PassDays, remember bool, now time.Time) error {
 	for _, model := range []any{(*models.ReadingSession)(nil), (*models.ReadingPositionUpdate)(nil)} {
 		_, err := tx.NewUpdate().
 			Model(model).
@@ -296,10 +313,19 @@ func combineInto(ctx context.Context, tx bun.Tx, kept, other *models.ReadThrough
 	if _, err := tx.NewDelete().Model(other).WherePK().Exec(ctx); err != nil {
 		return errors.WithStack(err)
 	}
+	before := PassOf(kept)
 	kept.BeginDay = days.BeginDay
 	kept.EndDay = days.EndDay
 	kept.UpdatedAt = now
-	_, err := tx.NewUpdate().Model(kept).Column("begin_day", "end_day", "updated_at").WherePK().Exec(ctx)
+	kept.KnownAs, _ = withKnown(kept.KnownAs, other.KnownAs...)
+	kept.MergedPasses = withMerged(kept.MergedPasses, other.MergedPasses)
+	if remember {
+		// Both passes are this one now, whichever days it kept.
+		after := PassOf(kept)
+		kept.MergedPasses, _ = mergePass(kept.MergedPasses, PassOf(other), after)
+		kept.MergedPasses, _ = mergePass(kept.MergedPasses, before, after)
+	}
+	_, err := tx.NewUpdate().Model(kept).Column("begin_day", "end_day", "updated_at", "known_as", "merged_passes").WherePK().Exec(ctx)
 	return errors.WithStack(err)
 }
 

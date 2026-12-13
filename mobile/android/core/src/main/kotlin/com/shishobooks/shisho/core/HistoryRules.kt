@@ -25,8 +25,8 @@ sealed interface HistoryDays {
 
 /** What deleting a Read-through takes with it, as the web's `readThroughDeleteDescription` says. */
 enum class ReadThroughDeletion {
-    /** Its Book is gone: it leaves the reading history, and its reading time goes too. */
-    Detached,
+    /** It has no Book: it leaves the reading history, and its reading time goes too. */
+    Unlinked,
 
     /** Underway: as Ended, and every File opens at the start again, and it goes back to its place on To Read if starting it took it off. */
     Underway,
@@ -45,7 +45,7 @@ object HistoryRules {
     }
 
     fun deletion(entry: HistoryEntry): ReadThroughDeletion = when {
-        entry.book == null -> ReadThroughDeletion.Detached
+        entry.book == null -> ReadThroughDeletion.Unlinked
         entry.outcome == "underway" -> ReadThroughDeletion.Underway
         else -> ReadThroughDeletion.Ended
     }

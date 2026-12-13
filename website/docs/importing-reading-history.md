@@ -44,9 +44,8 @@ A book that matches nothing comes in as unlinked Read-throughs on [Reading Histo
 
 ## Importing Again
 
-You can import again whenever you like, such as after reading more on another service. What Shisho already has is matched rather than added twice, so only what's new comes in, with two exceptions:
+You can import again whenever you like, such as after reading more on another service. What Shisho already has is matched rather than added twice, so only what's new comes in. A Read-through that came in goes to the same book next time, including one you moved to another book with **Change book**, or an unlinked one you linked to a book. One you said was the same as one Shisho had isn't asked about again, whichever dates you kept. If you later change a Read-through's dates yourself, the next import asks about that one again.
 
-- A Read-through you deleted after importing comes back. Skip its book in the review to keep it out. The same goes for a book you took off To Read or out of a List.
-- A Read-through you said was the same as one Shisho had, keeping Shisho's dates, is asked about again. Answer the same way, or it comes in as another Read-through.
+A Read-through you deleted after importing comes back. Skip its book in the review to keep it out. The same goes for a book you took off To Read or out of a List.
 
 **Reading History** lists each import you've applied, with what it brought in.

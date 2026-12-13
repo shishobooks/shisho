@@ -79,10 +79,12 @@ func Prepare(identity Identity) Key {
 
 // Same reports whether k and other are of the same book.
 func (k Key) Same(other Key) bool {
-	return k.sharesIdentifier(other) || k.sameTitleAndAuthor(other)
+	return k.SharesIdentifier(other) || k.sameTitleAndAuthor(other)
 }
 
-func (k Key) sharesIdentifier(other Key) bool {
+// SharesIdentifier reports whether k and other carry an identifier in
+// common, the surer of the two ways Same matches.
+func (k Key) SharesIdentifier(other Key) bool {
 	for _, id := range k.identifiers {
 		if slices.Contains(other.identifiers, id) {
 			return true

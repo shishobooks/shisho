@@ -394,7 +394,7 @@ func TestImport_DayConflictsKeepShishosDaysUnlessChosen(t *testing.T) {
 	assert.True(t, conflict.Conflict)
 	assert.Equal(t, "2021-03-12", *conflict.ShishoDays.EndDay)
 	assert.Equal(t, "2021-03-10", *conflict.ImportedDays.EndDay)
-	assert.Equal(t, reading.KeepDaysBook, rows["The Glass Orchard"].KeepDays)
+	assert.Equal(t, reading.KeepDaysBook, rows["The Glass Orchard"].PassChoices[0].KeepDays)
 
 	// "Use imported days" for every row, then back to Shisho's for one.
 	api.bulk(UpdateHistoryImportRowsPayload{KeepDays: strp(reading.KeepDaysReadThrough)})
@@ -686,13 +686,13 @@ func TestImport_DayChoicesFollowTheirConflicts(t *testing.T) {
 	)
 	api.mustUpload(content)
 	rows := rowsByTitle(api.bulk(UpdateHistoryImportRowsPayload{KeepDays: strp(reading.KeepDaysReadThrough)}))
-	assert.Equal(t, reading.KeepDaysReadThrough, rows["The Glass Orchard"].KeepDays)
-	assert.Equal(t, reading.KeepDaysBook, rows["Northbound"].KeepDays, "a row with no conflict keeps the default")
+	assert.Equal(t, reading.KeepDaysReadThrough, rows["The Glass Orchard"].PassChoices[0].KeepDays)
+	assert.Equal(t, reading.KeepDaysBook, rows["Northbound"].PassChoices[0].KeepDays, "a row with no conflict keeps the default")
 
 	api.mustUpdateRow(rows["The Glass Orchard"].ID, UpdateHistoryImportRowPayload{Duplicate: strp(models.HistoryImportDuplicateSameImportedDays)})
 	rows = rowsByTitle(api.mustUpdateRow(rows["The Glass Orchard"].ID, UpdateHistoryImportRowPayload{Target: strp(models.HistoryImportTargetBook), BookID: &other.ID}))
-	assert.Equal(t, reading.KeepDaysBook, rows["The Glass Orchard"].KeepDays)
-	assert.Equal(t, models.HistoryImportDuplicateSeparate, rows["The Glass Orchard"].Duplicate)
+	assert.Equal(t, reading.KeepDaysBook, rows["The Glass Orchard"].PassChoices[0].KeepDays)
+	assert.Equal(t, models.HistoryImportDuplicateSeparate, rows["The Glass Orchard"].PassChoices[0].Duplicate)
 }
 
 func TestImport_ReadsAnExportThatStartsWithAByteOrderMarkAndQuotedHeaders(t *testing.T) {
@@ -825,7 +825,7 @@ func TestImport_BulkDayChoicesKeepAConfirmationMadeMeanwhile(t *testing.T) {
 
 	got := api.draft().Rows[0]
 	assert.True(t, got.Confirmed)
-	assert.Equal(t, reading.KeepDaysReadThrough, got.KeepDays)
+	assert.Equal(t, reading.KeepDaysReadThrough, got.PassChoices[0].KeepDays)
 }
 
 // Skip all skips every row of a group, and only that group: those rows
@@ -1033,8 +1033,8 @@ func TestImport_SkipAllForgetsChoicesMadeForTheOldTarget(t *testing.T) {
 
 	api.bulk(UpdateHistoryImportRowsPayload{Group: strp(row.Group), Skip: true})
 	got := api.bulk(UpdateHistoryImportRowsPayload{Group: strp(row.Group), Unskip: true}).Rows[0]
-	assert.Equal(t, reading.KeepDaysBook, got.KeepDays)
-	assert.Equal(t, models.HistoryImportDuplicateSeparate, got.Duplicate)
+	assert.Equal(t, reading.KeepDaysBook, got.PassChoices[0].KeepDays)
+	assert.Equal(t, models.HistoryImportDuplicateSeparate, got.PassChoices[0].Duplicate)
 }
 
 // A bulk change names the draft the page shows, so a page left open on a

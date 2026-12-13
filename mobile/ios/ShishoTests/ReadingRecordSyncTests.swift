@@ -914,13 +914,13 @@ final class ReadingRecordSyncTests: XCTestCase {
     }
 
     /// Copies of the Calendar's January 2027 and its 10th, with finished's
-    /// Books, and detached's Read-throughs whose Books were deleted, finished
+    /// Books, and unlinked's Read-throughs whose Books were deleted, finished
     /// on the 10th, fetched at fetchedAt, a minute ago unless given.
-    private func saveCalendar(finished: [Int], detached: [Int] = [], fetchedAt: Date? = nil, feedCursor: Int? = nil) throws {
+    private func saveCalendar(finished: [Int], unlinked: [Int] = [], fetchedAt: Date? = nil, feedCursor: Int? = nil) throws {
         let at = fetchedAt ?? Date().addingTimeInterval(-60)
-        let keys = finished.map { "book-\($0)" } + detached.map { "read-through-\($0)" }
+        let keys = finished.map { "book-\($0)" } + unlinked.map { "read-through-\($0)" }
         let refs = (finished.map { "{\"key\":\"book-\($0)\",\"title\":\"Book \($0)\",\"removed\":false,\"book_id\":\($0)}" } +
-                    detached.map { "{\"key\":\"read-through-\($0)\",\"title\":\"Gone \($0)\",\"removed\":true}" })
+                    unlinked.map { "{\"key\":\"read-through-\($0)\",\"title\":\"Gone \($0)\",\"removed\":true}" })
             .joined(separator: ",")
         let books = keys.map { "{\"key\":\"\($0)\",\"seconds\":0,\"finished\":true}" }.joined(separator: ",")
         let days = keys.isEmpty ? "" : "{\"day\":\"2027-01-10\",\"books\":[\(books)]}"
@@ -1031,7 +1031,7 @@ final class ReadingRecordSyncTests: XCTestCase {
         "book_title":"Gone 11"}}
         """)
         try saveStats(finished: 1, periods: [(2027, nil, 1)], fetchedAt: Date())
-        try saveCalendar(finished: [], detached: [11], fetchedAt: Date())
+        try saveCalendar(finished: [], unlinked: [11], fetchedAt: Date())
         try store.record(.deleteReadThrough(id: 11), at: now)
         XCTAssertEqual(try stats().totals.finished, 0)
         XCTAssertEqual(try stats().periods.map(\.finished), [0])

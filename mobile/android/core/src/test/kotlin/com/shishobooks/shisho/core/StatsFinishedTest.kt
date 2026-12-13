@@ -81,7 +81,7 @@ class StatsFinishedTest {
     @Test
     fun anAuthorIsAnyOfTheBooksPeople() = runTest {
         val store = store()
-        assertEquals(listOf(11L, 10L, 12L), store.finished(StatsFinishedFilter.Author("Dorothy L. Sayers")), "not the detached Strong Poison")
+        assertEquals(listOf(11L, 10L, 12L), store.finished(StatsFinishedFilter.Author("Dorothy L. Sayers")), "not the unlinked Strong Poison")
         assertEquals(listOf(13L), store.finished(StatsFinishedFilter.Author("Dave Gibbons")), "whatever their role")
     }
 

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/pkg/errors"
+	"github.com/shishobooks/shisho/pkg/bookmatch"
 	"github.com/shishobooks/shisho/pkg/models"
 	"github.com/uptrace/bun"
 )
@@ -378,6 +379,92 @@ func (svc *Service) RecordCopyHistoryStatus(ctx context.Context, c DismissedCopy
 	})
 }
 
+// PairCopy pairs c's Unlinked Read-throughs with the user's others of the
+// same book that no copy holds, such as those a History Import brought in,
+// by the pairing rule (ADR 0034), as an import pairs its rows with c's. A
+// pass of c's that's the same as one of theirs combines into it: that one
+// keeps its days, filling in any it lacks, its Rating, and what it's known
+// as, takes the copy's Reading Sessions, and becomes the copy's, so what
+// KOReader sends for the copy later lands on it.
+func (svc *Service) PairCopy(ctx context.Context, c DismissedCopy) error {
+	return svc.db.RunInTx(ctx, &sql.TxOptions{}, func(ctx context.Context, tx bun.Tx) error {
+		order := "COALESCE(rt.begin_day, rt.end_day) IS NULL, COALESCE(rt.begin_day, rt.end_day), rt.id"
+		// One that already holds another pass (OutlivesCopy) was paired
+		// before, and pairing it again would combine two of the user's own.
+		var mine []*models.ReadThrough
+		if err := copyReadThroughs(tx.NewSelect().Model(&mine), c.UserID, c.Document).Where("NOT rt.outlives_copy").OrderExpr(order).Scan(ctx); err != nil {
+			return errors.WithStack(err)
+		}
+		if len(mine) == 0 {
+			return nil
+		}
+		var others []*models.ReadThrough
+		err := tx.NewSelect().
+			Model(&others).
+			Where("rt.user_id = ? AND rt.book_id IS NULL AND rt.koreader_document IS NULL", c.UserID).
+			OrderExpr(order).
+			Scan(ctx)
+		if err != nil || len(others) == 0 {
+			return errors.WithStack(err)
+		}
+		title := ""
+		if c.Title != nil {
+			title = *c.Title
+		}
+		groups := groupReadThroughs(others, []bookmatch.Key{bookmatch.Prepare(identityOf(title, c.Authors, c.Identifiers))})
+		var members []*models.ReadThrough
+		var existing []Pass
+		var merged [][]models.ReadThroughPass
+		for j, rt := range others {
+			if groups[j] == groups[len(others)] {
+				members = append(members, rt)
+				existing = append(existing, PassOf(rt))
+				merged = append(merged, rt.MergedPasses)
+			}
+		}
+		if len(members) == 0 {
+			return nil
+		}
+		incoming := make([]Pass, len(mine))
+		for k, rt := range mine {
+			incoming[k] = PassOf(rt)
+		}
+		pairings, _ := pairKnown(existing, merged, incoming)
+		now := svc.now()
+		for k, pairing := range pairings {
+			if pairing.Existing < 0 {
+				continue
+			}
+			kept, other := members[pairing.Existing], mine[k]
+			// KOReader describes the copy on the Read-throughs it holds
+			// (DescribeCopy), so kept keeps what it was of as well.
+			if identity, ok := copyIdentity(kept); ok {
+				kept.KnownAs, _ = withKnown(kept.KnownAs, identity)
+			}
+			if err := combineInto(ctx, tx, kept, other, CombinedDays(PassOf(kept), PassOf(other)), true, now); err != nil {
+				return err
+			}
+			// kept was the user's before the copy's, so deleting the copy's
+			// reading history leaves it.
+			kept.KOReaderDocument = &c.Document
+			kept.OutlivesCopy = true
+			if kept.Rating == nil {
+				kept.Rating = other.Rating
+			}
+			columns := []string{"koreader_document", "outlives_copy", "rating", "known_as"}
+			if kept.Outcome == models.ReadThroughOutcomeUnderway {
+				// The device says where the pass is now.
+				kept.Paused, kept.StateChangedAt = other.Paused, other.StateChangedAt
+				columns = append(columns, "paused", "state_changed_at")
+			}
+			if _, err := tx.NewUpdate().Model(kept).Column(columns...).WherePK().Exec(ctx); err != nil {
+				return errors.WithStack(err)
+			}
+		}
+		return nil
+	})
+}
+
 // RateCopy sets the Rating, in quarter stars, that c's Unlinked
 // Read-throughs hold, nil for none, or, with fill, sets it only when they
 // hold none. It returns false when c has no Read-through to hold it.
@@ -517,7 +604,9 @@ func (svc *Service) LinkCopy(ctx context.Context, userID int, document string, f
 
 // DeleteCopyReading deletes deviceID's Reading Sessions and page rows of
 // the user's copy document, as deleting a dismissed copy's reading history
-// does, and then the copy's Unlinked Read-throughs left with no sessions.
+// does, and then the copy's Unlinked Read-throughs left with no sessions,
+// except one that also holds a pass from somewhere else (OutlivesCopy),
+// which is untied from the copy instead.
 // When shared, another Device still keeps the copy's reading, so only the
 // ones deviceID's sessions were on go, and a status that Device sent with
 // no reading stays. The rows go too, so KOReader sending the history again
@@ -551,6 +640,21 @@ func (svc *Service) DeleteCopyReading(ctx context.Context, userID int, deviceID,
 		}
 		if shared && len(held) == 0 {
 			return nil
+		}
+		// One that also holds a pass from somewhere else, such as a History
+		// Import, stays, no longer the copy's.
+		untie := tx.NewUpdate().
+			Model((*models.ReadThrough)(nil)).
+			Set("koreader_document = NULL").
+			Set("outlives_copy = false").
+			Set("updated_at = ?", svc.now()).
+			Where("user_id = ? AND koreader_document = ? AND outlives_copy", userID, document).
+			Where("NOT EXISTS (SELECT 1 FROM reading_sessions AS rs WHERE rs.read_through_id = rt.id AND rs.koreader_document = ?)", document)
+		if shared {
+			untie = untie.Where("id IN (?)", bun.List(held))
+		}
+		if _, err := untie.Exec(ctx); err != nil {
+			return errors.WithStack(err)
 		}
 		q := tx.NewDelete().
 			Model((*models.ReadThrough)(nil)).

@@ -9,6 +9,7 @@ package historyimport
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"io"
 	"slices"
 	"strings"
@@ -34,6 +35,7 @@ var (
 	ErrUndecidedRows = errors.New("rows are undecided")
 	ErrRowNotReady   = errors.New("the row needs a choice")
 	ErrBookRequired  = errors.New("a book target needs a book")
+	ErrPassNotFound  = errors.New("the row has no such pass")
 	ErrBookNotFound  = errors.New("the book doesn't exist")
 	ErrBookNoAccess  = errors.New("the book isn't in a library the user can reach")
 	ErrNotUnlinked   = errors.New("the read-through isn't one of the user's unlinked read-throughs")
@@ -111,13 +113,20 @@ func (s *Service) Upload(ctx context.Context, user *models.User, r io.Reader) (*
 
 // match makes a draft row of each of rows: the Books it's of among those
 // user can reach, less any user said "Not this Book" to for its identity,
-// narrowed by its format, and the target and group that follow.
+// narrowed by its format, and the target and group that follow. A row the
+// user matched to a Book by hand before goes to that Book, whatever its
+// title (reading.KnownBooks).
 func (s *Service) match(ctx context.Context, user *models.User, rows []models.HistoryImportRowData) ([]*models.HistoryImportRow, error) {
 	keys := make([]bookmatch.Key, len(rows))
 	for i, row := range rows {
 		keys[i] = rowKey(row)
 	}
-	found, err := bookmatch.Find(ctx, s.db, user.GetAccessibleLibraryIDs(), keys)
+	libraries := user.GetAccessibleLibraryIDs()
+	found, err := bookmatch.Find(ctx, s.db, libraries, keys)
+	if err != nil {
+		return nil, err
+	}
+	known, err := s.knownBooks(ctx, user, rows, keys)
 	if err != nil {
 		return nil, err
 	}
@@ -134,10 +143,50 @@ func (s *Service) match(ctx context.Context, user *models.User, rows []models.Hi
 	var candidateIDs []int
 	for i := range found {
 		candidateIDs = append(candidateIDs, found[i].BookIDs...)
+		for _, k := range known[i] {
+			candidateIDs = append(candidateIDs, k.id)
+		}
 	}
 	kinds, err := s.fileKinds(ctx, candidateIDs)
 	if err != nil {
 		return nil, err
+	}
+	// An identifier finds only the Books whose Files carry it, so a row
+	// whose identifiers found none of its format looks for one by title
+	// and author too: a listen goes to the audiobook even when only the
+	// ebook's File has the ISBN.
+	var other []int
+	var otherKeys []bookmatch.Key
+	for i, data := range rows {
+		if found[i].ByIdentifier && data.Format != "" && !slices.ContainsFunc(found[i].BookIDs, func(id int) bool { return suits(id, data.Format, kinds) }) {
+			other = append(other, i)
+			otherKeys = append(otherKeys, rowKey(models.HistoryImportRowData{Title: data.Title, Authors: data.Authors}))
+		}
+	}
+	if len(other) > 0 {
+		byTitle, err := bookmatch.Find(ctx, s.db, libraries, otherKeys)
+		if err != nil {
+			return nil, err
+		}
+		var titleIDs []int
+		for _, m := range byTitle {
+			titleIDs = append(titleIDs, m.BookIDs...)
+		}
+		more, err := s.fileKinds(ctx, titleIDs)
+		if err != nil {
+			return nil, err
+		}
+		for id, kind := range more {
+			kinds[id] = kind
+		}
+		for n, i := range other {
+			format := rows[i].Format
+			ids := slices.DeleteFunc(slices.Clone(byTitle[n].BookIDs), func(id int) bool { return !suits(id, format, kinds) })
+			if len(ids) > 0 {
+				found[i] = bookmatch.Match{BookIDs: ids}
+				candidateIDs = append(candidateIDs, ids...)
+			}
+		}
 	}
 	reference, err := s.referenceBooks(ctx, user.ID, candidateIDs)
 	if err != nil {
@@ -146,19 +195,28 @@ func (s *Service) match(ctx context.Context, user *models.User, rows []models.Hi
 
 	out := make([]*models.HistoryImportRow, len(rows))
 	for i, data := range rows {
-		ids := slices.Clone(found[i].BookIDs)
+		ids, confident := slices.Clone(found[i].BookIDs), found[i].ByIdentifier
+		mine := remembered(known[i], data.Format, found[i].ByIdentifier, kinds)
+		if len(mine) > 0 {
+			// One Shisho finds anyway is as sure as finding it is.
+			if !sameIDs(mine, narrow(ids, data.Format, kinds)) {
+				confident = true
+			}
+			ids = mine
+		}
 		for j, r := range rejections {
 			if keys[i].Same(rejectionKeys[j]) {
 				ids = slices.DeleteFunc(ids, func(id int) bool { return id == r.BookID })
 			}
 		}
-		ids = narrow(ids, data.Format, kinds)
+		if len(mine) == 0 {
+			ids = narrow(ids, data.Format, kinds)
+		}
 		row := &models.HistoryImportRow{
 			Position:         i + 1,
 			Data:             data,
 			CandidateBookIDs: ids,
-			KeepDays:         reading.KeepDaysBook,
-			Duplicate:        models.HistoryImportDuplicateSeparate,
+			PassChoices:      defaultChoices(data),
 		}
 		row.Target, row.TargetBookID = matchedTarget(ids)
 		switch len(ids) {
@@ -166,7 +224,7 @@ func (s *Service) match(ctx context.Context, user *models.User, rows []models.Hi
 			row.Group = models.HistoryImportGroupUnlinked
 		case 1:
 			row.Group = models.HistoryImportGroupSuggested
-			if found[i].ByIdentifier {
+			if confident {
 				row.Group = models.HistoryImportGroupConfident
 			}
 			if reference[ids[0]] && hasUnderway(data) {
@@ -178,6 +236,101 @@ func (s *Service) match(ctx context.Context, user *models.User, rows []models.Hi
 		out[i] = row
 	}
 	return out, nil
+}
+
+// knownBook is a Book the user matched a record of the same book as an
+// import row to by hand, by way of a Read-through of it.
+type knownBook struct {
+	id int
+	// row is when the record was the row as the export has it now, the
+	// same title, authors, identifiers, and format.
+	row bool
+	// byIdentifier is when the record shares an identifier with the row.
+	byIdentifier bool
+}
+
+// knownBooks are, for each of rows, whose keys are keys, the Books user
+// can reach that they matched a record of the same book to by hand.
+func (s *Service) knownBooks(ctx context.Context, user *models.User, rows []models.HistoryImportRowData, keys []bookmatch.Key) ([][]knownBook, error) {
+	out := make([][]knownBook, len(keys))
+	known, err := s.reading.KnownBooks(ctx, user.ID)
+	if err != nil || len(known) == 0 {
+		return out, err
+	}
+	var ids []int
+	for _, k := range known {
+		ids = append(ids, k.BookID)
+	}
+	slices.Sort(ids)
+	ids = slices.Compact(ids)
+	reachable := map[int]bool{}
+	for batch := range slices.Chunk(ids, 500) {
+		var books []*models.Book
+		err := s.db.NewSelect().Model(&books).Column("b.id", "b.library_id").Where("b.id IN (?)", bun.List(batch)).Scan(ctx)
+		if err != nil {
+			return nil, errors.WithStack(err)
+		}
+		for _, book := range books {
+			reachable[book.ID] = user.HasLibraryAccess(book.LibraryID)
+		}
+	}
+	knownKeys := make([]bookmatch.Key, len(known))
+	for j, k := range known {
+		knownKeys[j] = bookmatch.Prepare(identity(k.Identity.Title, k.Identity.Authors, k.Identity.Identifiers))
+	}
+	index := bookmatch.NewIndex(knownKeys)
+	for i, key := range keys {
+		if err := ctx.Err(); err != nil {
+			return nil, errors.WithStack(err)
+		}
+		for _, j := range index.Same(key) {
+			if reachable[known[j].BookID] {
+				out[i] = append(out[i], knownBook{
+					id:           known[j].BookID,
+					row:          sameRecord(rows[i], known[j].Identity),
+					byIdentifier: key.SharesIdentifier(knownKeys[j]),
+				})
+			}
+		}
+	}
+	return out, nil
+}
+
+// sameRecord reports whether identity is row's own, as KnownAs keeps it.
+func sameRecord(row models.HistoryImportRowData, identity models.ReadThroughIdentity) bool {
+	return row.Title == identity.Title && row.Format == identity.Format &&
+		slices.Equal(row.Authors, identity.Authors) && sameIdentifiers(row.Identifiers, identity.Identifiers)
+}
+
+func sameIdentifiers(a, b []models.ReadThroughIdentifier) bool {
+	return len(a) == len(b) && !slices.ContainsFunc(a, func(id models.ReadThroughIdentifier) bool { return !slices.Contains(b, id) })
+}
+
+// remembered are the Books a row goes to because the user matched a
+// record of it to them before, of known, the Books they matched one of the
+// same book to, or none. A record that was the row itself decides, wherever
+// the user put it. Otherwise only Books of the row's format count, since a
+// listen the user matched to the audiobook says nothing of the ebook, and,
+// when the row's identifiers found its Books (byIdentifier), only those
+// matched to a record sharing one, since another edition's record of the
+// same title is of another book.
+func remembered(known []knownBook, format string, byIdentifier bool, kinds map[int]fileKind) []int {
+	var row, same []int
+	for _, k := range known {
+		switch {
+		case k.row:
+			row = append(row, k.id)
+		case format != "" && !suits(k.id, format, kinds):
+		case byIdentifier && !k.byIdentifier:
+		default:
+			same = append(same, k.id)
+		}
+	}
+	if len(row) == 0 {
+		row = same
+	}
+	slices.Sort(row)
+	return slices.Compact(row)
 }
 
 // fileKind is what a Book has Files of, which a row's format narrows
@@ -229,23 +382,34 @@ func (s *Service) referenceBooks(ctx context.Context, userID int, bookIDs []int)
 	return reference, nil
 }
 
-// narrow keeps, of several candidates, those whose Files suit format: an
-// audiobook for a listen, an ebook for an ebook or print read. When none
-// does, or one already, they all stay.
+// narrow keeps, of several candidates, those whose Files suit format. When
+// none does, or one already, they all stay.
 func narrow(ids []int, format string, kinds map[int]fileKind) []int {
 	if len(ids) < 2 || format == "" {
 		return ids
 	}
-	suits := slices.DeleteFunc(slices.Clone(ids), func(id int) bool {
-		if format == models.HistoryImportFormatAudio {
-			return !kinds[id].audio
-		}
-		return !kinds[id].ebook
-	})
-	if len(suits) == 0 {
+	suited := slices.DeleteFunc(slices.Clone(ids), func(id int) bool { return !suits(id, format, kinds) })
+	if len(suited) == 0 {
 		return ids
 	}
-	return suits
+	return suited
+}
+
+// sameIDs reports whether a and b hold the same Books.
+func sameIDs(a, b []int) bool {
+	a, b = slices.Clone(a), slices.Clone(b)
+	slices.Sort(a)
+	slices.Sort(b)
+	return slices.Equal(a, b)
+}
+
+// suits reports whether Book id has a File of the format a row was read
+// in: an audiobook for a listen, an ebook for an ebook or print read.
+func suits(id int, format string, kinds map[int]fileKind) bool {
+	if format == models.HistoryImportFormatAudio {
+		return kinds[id].audio
+	}
+	return kinds[id].ebook
 }
 
 func hasUnderway(data models.HistoryImportRowData) bool {
@@ -354,10 +518,10 @@ func (v *view) item(row *models.HistoryImportRow) (reading.ImportItem, bool) {
 		Title:       row.Data.Title,
 		Authors:     row.Data.Authors,
 		Identifiers: row.Data.Identifiers,
+		Format:      row.Data.Format,
 		Passes:      row.Data.Passes,
 		RatingUnits: row.Data.RatingUnits,
-		KeepDays:    row.KeepDays,
-		Duplicate:   row.Duplicate,
+		Choices:     passChoices(row),
 		ToReadPlace: v.toReadPlaces[row.ID],
 	}
 	if row.Reference != nil {
@@ -377,6 +541,7 @@ func (v *view) item(row *models.HistoryImportRow) (reading.ImportItem, bool) {
 			return item, false
 		}
 		item.ReadThroughID = row.TargetReadThroughID
+		item.Remember = row.JoinsUnlinked
 	default:
 		return item, false
 	}
@@ -429,17 +594,16 @@ func (v *view) response() HistoryImportResponse {
 			resp.Undecided++
 		}
 		r := HistoryImportRowResponse{
-			ID:         row.ID,
-			Position:   row.Position,
-			Data:       row.Data,
-			Group:      row.Group,
-			Candidates: []*reading.ReadThroughSuggestion{},
-			Target:     row.Target,
-			Confirmed:  v.confirmed(i),
-			Ready:      v.ready(i),
-			KeepDays:   row.KeepDays,
-			Duplicate:  row.Duplicate,
-			Reference:  row.Reference,
+			ID:          row.ID,
+			Position:    row.Position,
+			Data:        row.Data,
+			Group:       row.Group,
+			Candidates:  []*reading.ReadThroughSuggestion{},
+			Target:      row.Target,
+			Confirmed:   v.confirmed(i),
+			Ready:       v.ready(i),
+			PassChoices: passChoices(row),
+			Reference:   row.Reference,
 		}
 		// A draft read before shelves were imported holds none for a row.
 		if r.Data.Shelves == nil {
@@ -522,6 +686,7 @@ func combineResponse(c reading.ImportCombine) HistoryImportCombine {
 	return HistoryImportCombine{
 		Existing:     passOf(reading.PassOf(c.ReadThrough)),
 		Imported:     passOf(c.Imported),
+		Pass:         c.Pass,
 		Conflict:     c.Conflict,
 		ShishoDays:   c.ShishoDays,
 		ImportedDays: c.ImportedDays,
@@ -569,15 +734,26 @@ func (s *Service) UpdateRow(ctx context.Context, user *models.User, rowID int, p
 		// The choices a plan asked for were about the passes it paired on
 		// the old target, so a new one starts from the defaults.
 		if !sameTarget(&before, row) {
-			row.KeepDays = reading.KeepDaysBook
-			row.Duplicate = models.HistoryImportDuplicateSeparate
+			row.PassChoices = defaultChoices(row.Data)
 		}
 	}
-	if payload.KeepDays != nil {
-		row.KeepDays = *payload.KeepDays
-	}
-	if payload.Duplicate != nil {
-		row.Duplicate = *payload.Duplicate
+	if payload.KeepDays != nil || payload.Duplicate != nil {
+		choices := passChoices(row)
+		if payload.Pass != nil && *payload.Pass >= len(choices) {
+			return ErrPassNotFound
+		}
+		for i := range choices {
+			if payload.Pass != nil && i != *payload.Pass {
+				continue
+			}
+			if payload.KeepDays != nil {
+				choices[i].KeepDays = *payload.KeepDays
+			}
+			if payload.Duplicate != nil {
+				choices[i].Duplicate = *payload.Duplicate
+			}
+		}
+		row.PassChoices = choices
 	}
 	if payload.Reference != nil {
 		row.Reference = payload.Reference
@@ -608,16 +784,20 @@ func (s *Service) UpdateRow(ctx context.Context, user *models.User, rowID int, p
 	// Planning the row takes several statements, between which another
 	// request can change it, such as a Skip all from another tab. The write
 	// holds only while the row is as it was read, so it can't undo that.
+	readChoices, err := choicesJSON(read.PassChoices)
+	if err != nil {
+		return err
+	}
 	res, err := s.db.NewUpdate().Model(row).
-		Column("target", "target_book_id", "target_read_through_id", "joins_unlinked", "confirmed", "keep_days", "duplicate", "reference").
+		Column("target", "target_book_id", "target_read_through_id", "joins_unlinked", "confirmed", "pass_choices", "reference").
 		WherePK().
 		Where("target IS ?", read.Target).
 		Where("target_book_id IS ?", read.TargetBookID).
 		Where("target_read_through_id IS ?", read.TargetReadThroughID).
 		Where("joins_unlinked = ?", read.JoinsUnlinked).
 		Where("confirmed = ?", read.Confirmed).
-		Where("keep_days = ?", read.KeepDays).
-		Where("duplicate = ?", read.Duplicate).
+		// As JSON, so the text a migration wrote compares by its value.
+		Where("json(pass_choices) = json(?)", readChoices).
 		Where("reference IS ?", read.Reference).
 		Exec(ctx)
 	if err != nil {
@@ -629,6 +809,41 @@ func (s *Service) UpdateRow(ctx context.Context, user *models.User, rowID int, p
 		return ErrRowChanged
 	}
 	return nil
+}
+
+// defaultChoices are the choices for each pass of data before the user
+// makes any: Shisho's days, and separate.
+func defaultChoices(data models.HistoryImportRowData) []models.HistoryImportRowPassChoice {
+	choices := make([]models.HistoryImportRowPassChoice, len(data.Passes))
+	for i := range choices {
+		choices[i] = models.HistoryImportRowPassChoice{KeepDays: reading.KeepDaysBook, Duplicate: models.HistoryImportDuplicateSeparate}
+	}
+	return choices
+}
+
+// passChoices are row's choices for each of its passes, the defaults for
+// any it has none for.
+func passChoices(row *models.HistoryImportRow) []models.HistoryImportRowPassChoice {
+	choices := defaultChoices(row.Data)
+	for i := range min(len(choices), len(row.PassChoices)) {
+		if c := row.PassChoices[i]; c.KeepDays != "" {
+			choices[i].KeepDays = c.KeepDays
+		}
+		if c := row.PassChoices[i]; c.Duplicate != "" {
+			choices[i].Duplicate = c.Duplicate
+		}
+	}
+	return choices
+}
+
+// choicesJSON is choices as the pass_choices column holds them, for
+// comparing with it.
+func choicesJSON(choices []models.HistoryImportRowPassChoice) (string, error) {
+	if choices == nil {
+		choices = []models.HistoryImportRowPassChoice{}
+	}
+	raw, err := json.Marshal(choices)
+	return string(raw), errors.WithStack(err)
 }
 
 // sameTarget reports whether a and b go to the same place.
@@ -767,10 +982,14 @@ func (s *Service) writeRows(ctx context.Context, v *view, payload UpdateHistoryI
 				// The choices a plan asked for were about the target the row
 				// had before, so the one it goes back to starts from the
 				// defaults, as UpdateRow does.
+				defaults, err := choicesJSON(defaultChoices(row.Data))
+				if err != nil {
+					return err
+				}
 				q := tx.NewUpdate().Model((*models.HistoryImportRow)(nil)).
 					Set("target = ?", target).
 					Set("target_book_id = ?", bookID).
-					Set("keep_days = ?, duplicate = ?", reading.KeepDaysBook, models.HistoryImportDuplicateSeparate).
+					Set("pass_choices = ?", defaults).
 					Set("reference = NULL, confirmed = FALSE")
 				if _, err := guard(q).Exec(ctx); err != nil {
 					return errors.WithStack(err)
@@ -781,10 +1000,14 @@ func (s *Service) writeRows(ctx context.Context, v *view, payload UpdateHistoryI
 				if skipped(row) {
 					continue
 				}
+				defaults, err := choicesJSON(defaultChoices(row.Data))
+				if err != nil {
+					return err
+				}
 				q := tx.NewUpdate().Model((*models.HistoryImportRow)(nil)).
 					Set("target = ?", models.HistoryImportTargetSkip).
 					Set("target_book_id = NULL, target_read_through_id = NULL, joins_unlinked = FALSE").
-					Set("keep_days = ?, duplicate = ?", reading.KeepDaysBook, models.HistoryImportDuplicateSeparate).
+					Set("pass_choices = ?", defaults).
 					Set("reference = NULL, confirmed = FALSE")
 				if _, err := guard(q).Exec(ctx); err != nil {
 					return errors.WithStack(err)
@@ -797,10 +1020,22 @@ func (s *Service) writeRows(ctx context.Context, v *view, payload UpdateHistoryI
 					return errors.WithStack(err)
 				}
 			}
-			if payload.KeepDays != nil && row.KeepDays != *payload.KeepDays && v.conflicted(i) {
-				q := tx.NewUpdate().Model((*models.HistoryImportRow)(nil)).Set("keep_days = ?", *payload.KeepDays)
-				if _, err := guard(q).Exec(ctx); err != nil {
-					return errors.WithStack(err)
+			if payload.KeepDays != nil {
+				if choices, changed := v.keepDaysForConflicts(i, *payload.KeepDays); changed {
+					raw, err := choicesJSON(choices)
+					if err != nil {
+						return err
+					}
+					// The choices it was decided from, so a pass's choice made
+					// meanwhile isn't lost.
+					read, err := choicesJSON(row.PassChoices)
+					if err != nil {
+						return err
+					}
+					q := tx.NewUpdate().Model((*models.HistoryImportRow)(nil)).Set("pass_choices = ?", raw).Where("json(pass_choices) = json(?)", read)
+					if _, err := guard(q).Exec(ctx); err != nil {
+						return errors.WithStack(err)
+					}
 				}
 			}
 		}
@@ -821,14 +1056,23 @@ func matchedTarget(ids []int) (*string, *int) {
 	return nil, nil
 }
 
-// conflicted reports whether row i combines with a Read-through whose days
-// differ from its own.
-func (v *view) conflicted(i int) bool {
+// keepDaysForConflicts are row i's choices with keepDays for each pass
+// that combines with a Read-through whose days differ from its own, and
+// whether that changes them.
+func (v *view) keepDaysForConflicts(i int, keepDays string) ([]models.HistoryImportRowPassChoice, bool) {
+	choices := passChoices(v.rows[i])
 	plan := v.plans[i]
 	if plan == nil || skipped(v.rows[i]) {
-		return false
+		return choices, false
 	}
-	return slices.ContainsFunc(plan.Combines, func(c reading.ImportCombine) bool { return c.Conflict })
+	changed := false
+	for _, c := range plan.Combines {
+		if c.Conflict && c.Pass < len(choices) && choices[c.Pass].KeepDays != keepDays {
+			choices[c.Pass].KeepDays = keepDays
+			changed = true
+		}
+	}
+	return choices, changed
 }
 
 // Apply applies user's draft, once every row is confirmed or skipped, in
@@ -928,7 +1172,7 @@ func (s *Service) requireUnchanged(ctx context.Context, tx bun.Tx, importID int,
 	for i, row := range rows {
 		p := planned[i]
 		if row.ID != p.ID || !sameTarget(row, p) || row.JoinsUnlinked != p.JoinsUnlinked ||
-			row.Confirmed != p.Confirmed || row.KeepDays != p.KeepDays || row.Duplicate != p.Duplicate ||
+			row.Confirmed != p.Confirmed || !slices.Equal(passChoices(row), passChoices(p)) ||
 			(row.Reference == nil) != (p.Reference == nil) || (row.Reference != nil && *row.Reference != *p.Reference) {
 			return ErrRowsChanged
 		}

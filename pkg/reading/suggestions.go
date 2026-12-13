@@ -36,6 +36,64 @@ func readThroughKey(rt *models.ReadThrough) bookmatch.Key {
 	return bookmatch.Prepare(identityOf(title, rt.BookAuthors, rt.BookIdentifiers))
 }
 
+// knownKeys are the keys of the identities the user matched rt to by hand
+// (KnownAs).
+func knownKeys(rt *models.ReadThrough) []bookmatch.Key {
+	keys := make([]bookmatch.Key, len(rt.KnownAs))
+	for i, known := range rt.KnownAs {
+		keys[i] = bookmatch.Prepare(identityOf(known.Title, known.Authors, known.Identifiers))
+	}
+	return keys
+}
+
+// groupReadThroughs numbers Unlinked Read-throughs rts, then the records
+// whose keys are extra, into identities, as bookmatch.Group does, except
+// that a Read-through is also each identity it's known as: two records are
+// one identity when a key of one joins a key of the other. It returns the
+// identity of each of rts, then of each of extra.
+func groupReadThroughs(rts []*models.ReadThrough, extra []bookmatch.Key) []int {
+	var keys []bookmatch.Key
+	var owners []int
+	for i, rt := range rts {
+		keys = append(keys, readThroughKey(rt))
+		owners = append(owners, i)
+		for _, key := range knownKeys(rt) {
+			keys = append(keys, key)
+			owners = append(owners, i)
+		}
+	}
+	for i, key := range extra {
+		keys = append(keys, key)
+		owners = append(owners, len(rts)+i)
+	}
+	parent := make([]int, len(rts)+len(extra))
+	for i := range parent {
+		parent[i] = i
+	}
+	root := func(i int) int {
+		for parent[i] != i {
+			parent[i] = parent[parent[i]]
+			i = parent[i]
+		}
+		return i
+	}
+	first := map[int]int{}
+	for i, group := range bookmatch.Group(keys) {
+		owner := owners[i]
+		if other, ok := first[group]; ok {
+			a, b := root(owner), root(other)
+			parent[max(a, b)] = min(a, b)
+			continue
+		}
+		first[group] = owner
+	}
+	out := make([]int, len(parent))
+	for i := range out {
+		out[i] = root(i)
+	}
+	return out
+}
+
 // suggestionSet is what's suggested for a user's Unlinked Read-throughs.
 type suggestionSet struct {
 	// byReadThrough are the ids of the Books suggested for each Unlinked
@@ -47,9 +105,10 @@ type suggestionSet struct {
 
 // suggest works out what's suggested for every one of user's Unlinked
 // Read-throughs: the Books in libraries user can reach that are of the same
-// book (bookmatch), less those user said "Not this Book" to for a
-// Read-through of the same identity. Read-throughs are grouped into
-// identities with bookmatch.Group, and a rejection holds for every
+// book (bookmatch), by its own identity or one it's known as (KnownAs),
+// less those user said "Not this Book" to for a Read-through of the same
+// identity. Read-throughs are grouped into identities with
+// groupReadThroughs, and a rejection holds for every
 // identity with a Read-through of the same book as the one it was made
 // for, rereads included. It's worked out when asked; nothing runs in the
 // background.
@@ -65,33 +124,44 @@ func (svc *Service) suggest(ctx context.Context, user *models.User) (suggestionS
 		return set, errors.WithStack(err)
 	}
 
-	keys := make([]bookmatch.Key, len(rts))
+	// Each Read-through is looked for by its own identity and by those it's
+	// known as, such as an import's a KOReader copy paired with.
+	var keys []bookmatch.Key
+	var owners []int
 	for i, rt := range rts {
-		keys[i] = readThroughKey(rt)
+		keys = append(keys, readThroughKey(rt))
+		owners = append(owners, i)
+		for _, key := range knownKeys(rt) {
+			keys = append(keys, key)
+			owners = append(owners, i)
+		}
 	}
 	found, err := bookmatch.Find(ctx, svc.db, user.GetAccessibleLibraryIDs(), keys)
 	if err != nil {
 		return set, errors.WithStack(err)
 	}
-	groups := bookmatch.Group(keys)
+	groups := groupReadThroughs(rts, nil)
 	rejected := map[int]map[int]bool{}
 	for _, r := range rejections {
 		rejection := bookmatch.Prepare(identityOf(r.Title, r.Authors, r.Identifiers))
-		for i, key := range keys {
+		for j, key := range keys {
 			if !key.Same(rejection) {
 				continue
 			}
-			if rejected[groups[i]] == nil {
-				rejected[groups[i]] = map[int]bool{}
+			group := groups[owners[j]]
+			if rejected[group] == nil {
+				rejected[group] = map[int]bool{}
 			}
-			rejected[groups[i]][r.BookID] = true
+			rejected[group][r.BookID] = true
 		}
 	}
 
 	suggested := map[int]bool{}
-	for i, rt := range rts {
-		for _, bookID := range found[i].BookIDs {
-			if !rejected[groups[i]][bookID] {
+	for j, match := range found {
+		i := owners[j]
+		rt := rts[i]
+		for _, bookID := range match.BookIDs {
+			if !rejected[groups[i]][bookID] && !slices.Contains(set.byReadThrough[rt.ID], bookID) {
 				set.byReadThrough[rt.ID] = append(set.byReadThrough[rt.ID], bookID)
 				suggested[groups[i]] = true
 			}
@@ -118,7 +188,8 @@ func (svc *Service) SuggestionCount(ctx context.Context, user *models.User) (int
 // it. The rejection is of rt's identity, so no Read-through of that identity
 // is suggested bookID again. It keeps the identifiers of every Read-through
 // of the identity, so it still holds when the reread that joined the
-// identity together goes. Saying it again changes nothing. It refuses with
+// identity together goes, and is of each identity those Read-throughs are
+// known as too (KnownAs), which suggest Books and match import rows as well. Saying it again changes nothing. It refuses with
 // ErrNotUnlinked a Read-through with a Book.
 func (svc *Service) RejectSuggestion(ctx context.Context, rt *models.ReadThrough, bookID int) error {
 	if rt.BookID != nil {
@@ -141,18 +212,12 @@ func (svc *Service) RejectSuggestion(ctx context.Context, rt *models.ReadThrough
 	if err != nil {
 		return err
 	}
-	keys := make([]bookmatch.Key, len(rts))
-	at := -1
-	for i, other := range rts {
-		keys[i] = readThroughKey(other)
-		if other.ID == rt.ID {
-			at = i
-		}
-	}
+	at := slices.IndexFunc(rts, func(other *models.ReadThrough) bool { return other.ID == rt.ID })
 	if at < 0 {
-		rts, keys, at = append(rts, rt), append(keys, readThroughKey(rt)), len(rts)
+		rts, at = append(rts, rt), len(rts)
 	}
-	groups := bookmatch.Group(keys)
+	groups := groupReadThroughs(rts, nil)
+	var known []models.ReadThroughIdentity
 	for i, other := range rts {
 		if groups[i] != groups[at] {
 			continue
@@ -162,8 +227,20 @@ func (svc *Service) RejectSuggestion(ctx context.Context, rt *models.ReadThrough
 				rejection.Identifiers = append(rejection.Identifiers, id)
 			}
 		}
+		known, _ = withKnown(known, other.KnownAs...)
 	}
-	_, err = svc.db.NewInsert().Model(rejection).On("CONFLICT DO NOTHING").Exec(ctx)
+	rejections := []*models.RejectedSuggestion{rejection}
+	for _, identity := range known {
+		rejections = append(rejections, &models.RejectedSuggestion{
+			CreatedAt:   rejection.CreatedAt,
+			UserID:      rt.UserID,
+			BookID:      bookID,
+			Title:       identity.Title,
+			Authors:     nonNil(identity.Authors),
+			Identifiers: nonNil(identity.Identifiers),
+		})
+	}
+	_, err = svc.db.NewInsert().Model(&rejections).On("CONFLICT DO NOTHING").Exec(ctx)
 	return errors.WithStack(err)
 }
 
