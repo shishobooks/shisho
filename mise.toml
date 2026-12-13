@@ -468,13 +468,22 @@ node mobile/store/ios/frame.mjs
 description = "Frame and caption the App Store screenshots in tmp/app-store/raw, into tmp/app-store/framed"
 run = "node mobile/store/ios/frame.mjs"
 
+# The API key's variables can sit in the checkout's gitignored .env, which
+# ios:release, ios:publish and ios:upload:check load when it's there.
 [tasks."ios:release"]
-description = "Submit the iOS app's marketing version to App Review, with the listing in mobile/store/ios (-- -check only checks, -- -screenshots DIR uploads new ones)"
+description = "Submit the iOS app's marketing version to App Review, with the listing in mobile/store/ios (-- -build N submits that TestFlight build, -- -check only checks, -- -screenshots DIR uploads new ones)"
+env = { _.file = ".env" }
 run = "go run ./tools/appstore release"
 
 [tasks."ios:publish"]
 description = "Release the approved iOS app version to the App Store, tag it, and move the marketing version on"
+env = { _.file = ".env" }
 run = "go run ./tools/appstore publish"
+
+[tasks."ios:upload:check"]
+description = "Fail once Apple has approved the iOS app's marketing version, which App Store Connect then takes no more builds of until ios:publish moves it on"
+env = { _.file = ".env" }
+run = "go run ./tools/appstore uploadable"
 
 # No depends: the signoff checks the commit before building it, and a
 # commit that already passed here posts without building.

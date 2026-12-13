@@ -26,8 +26,8 @@ const (
 )
 
 var (
-	marketingVersion = regexp.MustCompile(`(?m)^MARKETING_VERSION = (\d+\.\d+\.\d+)$`)
-	minimumServer    = regexp.MustCompile(`minimumServerVersion = "(\d+\.\d+\.\d+)"`)
+	marketingVersion     = regexp.MustCompile(`(?m)^MARKETING_VERSION = (\d+\.\d+\.\d+)$`)
+	minimumServerVersion = regexp.MustCompile(`minimumServerVersion = "(\d+\.\d+\.\d+)"`)
 )
 
 // repo is the checkout a release is made from.
@@ -85,8 +85,21 @@ func (r repo) find(file string, pattern *regexp.Regexp) (string, error) {
 	return string(match[1]), nil
 }
 
-func (r repo) version() (string, error)       { return r.find(xcconfig, marketingVersion) }
-func (r repo) minimumServer() (string, error) { return r.find(installFile, minimumServer) }
+func (r repo) version() (string, error) { return r.find(xcconfig, marketingVersion) }
+
+// minimumServer is the oldest server the app at commit, a build's, works
+// with, which master's app may since have raised.
+func (r repo) minimumServer(ctx context.Context, commit string) (string, error) {
+	data, err := r.git(ctx, "show", commit+":"+installFile)
+	if err != nil {
+		return "", err
+	}
+	match := minimumServerVersion.FindStringSubmatch(data)
+	if match == nil {
+		return "", errors.Errorf("no %s in %s at %.9s", minimumServerVersion, installFile, commit)
+	}
+	return match[1], nil
+}
 
 func (r repo) setVersion(version string) error {
 	data, err := os.ReadFile(r.path(xcconfig))
@@ -169,11 +182,39 @@ func (r repo) lastRelease(ctx context.Context) (string, error) {
 	return first, nil
 }
 
-// changes are the app's commits since a tag, subjects and bodies. The paths
-// are the ones `scripts/upload-changes.sh ios` builds for.
-func (r repo) changes(ctx context.Context, since string) (string, error) {
-	return r.git(ctx, "log", "--format=%s%n%n%b%n---", since+"..HEAD", "--",
+// changes are the app's commits after a tag up to the build's commit,
+// subjects and bodies. The paths are the ones `scripts/upload-changes.sh
+// ios` builds for.
+func (r repo) changes(ctx context.Context, since, build string) (string, error) {
+	return r.git(ctx, "log", "--format=%s%n%n%b%n---", since+".."+build, "--",
 		"mobile/ios", ":!mobile/ios/ShishoTests", ":!mobile/ios/ShishoAPI/Tests", "app/libraries/foliate", "app/assets/fonts")
+}
+
+// onMaster fails unless commit is in master's history as last fetched from
+// origin, which ready fetches. A -check run doesn't fetch.
+func (r repo) onMaster(ctx context.Context, commit string) error {
+	if found, err := r.gitTest(ctx, "rev-parse", "--verify", "--quiet", commit+"^{commit}"); err != nil {
+		return err
+	} else if !found {
+		return errors.Errorf("%.9s isn't in this clone; fetch origin's master", commit)
+	}
+	if on, err := r.gitTest(ctx, "merge-base", "--is-ancestor", commit, "origin/master"); err != nil {
+		return err
+	} else if !on {
+		return errors.Errorf("%.9s isn't on master", commit)
+	}
+	return nil
+}
+
+// gitTest runs a git command that answers with its exit status: 0 for yes,
+// 1 for no, and anything else for a failure, which keeps git's message.
+func (r repo) gitTest(ctx context.Context, args ...string) (bool, error) {
+	_, err := r.git(ctx, args...)
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 1 {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // appChangedSince says whether the app differs between a commit and HEAD, as

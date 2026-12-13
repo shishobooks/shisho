@@ -34,6 +34,10 @@ const staged = "READY_FOR_REVIEW"
 // done are the states a version that's out of the way is in.
 var done = []string{"READY_FOR_DISTRIBUTION", "REPLACED_WITH_NEW_VERSION", "REMOVED_FROM_SALE", "DEVELOPER_REMOVED_FROM_SALE"}
 
+// approvedStates are those of a version Apple approved that isn't on the App
+// Store yet. App Store Connect takes no more builds of it, as of one done.
+var approvedStates = []string{"ACCEPTED", "PENDING_APPLE_RELEASE", "PENDING_DEVELOPER_RELEASE", "PROCESSING_FOR_DISTRIBUTION"}
+
 // displayTypes are App Store Connect's names for the devices' screenshots,
 // by the folder `mise ios:screenshots` writes them to, with the portrait
 // sizes Apple takes for each; it takes them turned sideways too.
@@ -118,6 +122,37 @@ func (s *store) newestBuild(ctx context.Context, version string) (*resource, err
 		return nil, errors.Errorf("no processed build of %s in App Store Connect; TestFlight's workflow uploads them", version)
 	}
 	return &builds[0], nil
+}
+
+// build is the processed build of version with the given number, the run
+// number of TestFlight's workflow that uploaded it.
+func (s *store) build(ctx context.Context, version, number string) (*resource, error) {
+	builds, _, err := s.page(ctx, "/v1/builds?filter[app]="+s.appID+"&filter[preReleaseVersion.version]="+url.QueryEscape(version)+
+		"&filter[version]="+url.QueryEscape(number)+"&filter[processingState]=VALID&filter[expired]=false&limit=1")
+	if err != nil {
+		return nil, err
+	}
+	if len(builds) == 0 {
+		return nil, errors.Errorf("no processed build %s of %s in App Store Connect", number, version)
+	}
+	return &builds[0], nil
+}
+
+// pickBuild is the build to submit: the one in a submission that wasn't
+// sent, which goes as it is, else the one numbered, else the newest.
+func (s *store) pickBuild(ctx context.Context, staged *resource, version, number string) (*resource, error) {
+	switch {
+	case staged != nil:
+		build, err := s.stagedBuild(ctx, staged, version)
+		if err == nil && number != "" && build.attr("version") != number {
+			return nil, errors.Errorf("build %s is in a submission that wasn't sent, not %s%s", build.attr("version"), number, takeOut(true))
+		}
+		return build, err
+	case number != "":
+		return s.build(ctx, version, number)
+	default:
+		return s.newestBuild(ctx, version)
+	}
 }
 
 // stagedBuild is the build attached to a version in a submission that wasn't
@@ -469,6 +504,31 @@ func (s *store) findSubmission(ctx context.Context, versionID string) (submissio
 
 func (s *store) send(ctx context.Context, submissionID string) error {
 	return s.update(ctx, resource{Type: "reviewSubmissions", ID: submissionID, Attributes: map[string]any{"submitted": true}})
+}
+
+// takesBuilds fails once Apple has approved version, which App Store Connect
+// then takes no more builds of, so TestFlight's uploads fail until
+// `mise ios:publish` moves the marketing version on. Its push of the new
+// version starts TestFlight's next run.
+func takesBuilds(versions []resource, version string) error {
+	for _, v := range versions {
+		if v.attr("versionString") != version {
+			continue
+		}
+		state := v.attr("appVersionState")
+		if !slices.Contains(approvedStates, state) && !slices.Contains(done, state) {
+			continue
+		}
+		if _, _, err := approved(versions, version); err != nil {
+			// Such as one Apple holds for an OS release, or whose
+			// submission has items still to settle.
+			return errors.Errorf("App Store Connect takes no more builds of %s, which is %s, and `mise ios:publish` can't release it yet; "+
+				"settle it in App Store Connect, then run `mise ios:publish` once it's Pending Developer Release or on the App Store", version, state)
+		}
+		return errors.Errorf("Apple approved %s (%s), so App Store Connect takes no more builds of it; "+
+			"`mise ios:publish` releases it, if it isn't out yet, and moves MARKETING_VERSION on", version, state)
+	}
+	return nil
 }
 
 // approved finds version among the app's, and says whether it's on the App

@@ -1,15 +1,19 @@
 // Command appstore releases the Shisho app on the App Store.
 //
-//	go run ./tools/appstore release [-screenshots DIR] [-check]
+//	go run ./tools/appstore release [-build NUMBER] [-screenshots DIR] [-check]
 //	go run ./tools/appstore publish [-next VERSION]
+//	go run ./tools/appstore uploadable
 //
 // `release` submits the marketing version for App Review: it drafts What's
 // New with Claude, for the maintainer to edit, uploads the listing
-// (mobile/store/ios/listing), attaches the newest TestFlight build, and
-// submits it. `-check` stops before changing anything. `publish` releases
-// the version once Apple approved it, tags the commit its build came from,
-// and moves the marketing version on. docs/agents/releases.md has the
-// process; use the mise tasks (`mise ios:release`, `mise ios:publish`).
+// (mobile/store/ios/listing), attaches the newest TestFlight build, or the
+// one `-build` names, and submits it. `-check` stops before changing
+// anything. `publish` releases the version once Apple approved it, tags the
+// commit its build came from, and moves the marketing version on.
+// `uploadable` fails once App Store Connect takes no more builds of the
+// marketing version, for TestFlight's workflow to check before it builds.
+// docs/agents/releases.md has the process; use the mise tasks
+// (`mise ios:release`, `mise ios:publish`, `mise ios:upload:check`).
 package main
 
 import (
@@ -42,7 +46,7 @@ func main() {
 
 func run(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: appstore release [flags] | publish [flags]")
+		return errors.New("usage: appstore release [flags] | publish [flags] | uploadable")
 	}
 	root, err := os.Getwd()
 	if err != nil {
@@ -61,15 +65,21 @@ func run(ctx context.Context, args []string) error {
 		return release(ctx, s, repo{root}, args[1:])
 	case "publish":
 		return publish(ctx, s, repo{root}, args[1:])
+	case "uploadable":
+		return uploadable(ctx, s, repo{root})
 	}
 	return errors.Errorf("unknown command %q", args[0])
 }
 
 func release(ctx context.Context, s *store, r repo, args []string) error {
 	flags := flag.NewFlagSet("release", flag.ExitOnError)
+	number := flags.String("build", "", "submit this TestFlight build, such as one tested before newer ones; without it, the newest, which master's app must not have changed since")
 	screenshots := flags.String("screenshots", "", "upload the framed screenshots in this folder; without it, the version keeps the last one's")
 	check := flags.Bool("check", false, "check that the version could be submitted, and change nothing")
 	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if err := noArguments(flags); err != nil {
 		return err
 	}
 	if !*check {
@@ -78,10 +88,6 @@ func release(ctx context.Context, s *store, r repo, args []string) error {
 		}
 	}
 	version, err := r.version()
-	if err != nil {
-		return err
-	}
-	server, err := r.minimumServer()
 	if err != nil {
 		return err
 	}
@@ -98,12 +104,11 @@ func release(ctx context.Context, s *store, r repo, args []string) error {
 		return err
 	}
 	resuming := existing != nil && existing.attr("appVersionState") == staged
-	var build *resource
+	var stagedVersion *resource
 	if resuming {
-		build, err = s.stagedBuild(ctx, existing, version)
-	} else {
-		build, err = s.newestBuild(ctx, version)
+		stagedVersion = existing
 	}
+	build, err := s.pickBuild(ctx, stagedVersion, version, *number)
 	if err != nil {
 		return err
 	}
@@ -111,10 +116,21 @@ func release(ctx context.Context, s *store, r repo, args []string) error {
 	if err != nil {
 		return err
 	}
-	if changed, err := r.appChangedSince(ctx, commit); err != nil {
+	// A build picked by number may be older than master's app; the newest
+	// has to be master's, or a newer one is on its way.
+	if *number != "" {
+		if err := r.onMaster(ctx, commit); err != nil {
+			return errors.Wrapf(err, "build %s", build.attr("version"))
+		}
+	} else if changed, err := r.appChangedSince(ctx, commit); err != nil {
 		return err
 	} else if changed {
-		return errors.Errorf("the app changed since build %s; wait for TestFlight's workflow to upload a newer one%s", build.attr("version"), takeOut(resuming))
+		return errors.Errorf("the app changed since build %s; wait for TestFlight's workflow to upload a newer one, or submit it anyway with `mise ios:release -- -build %s`%s",
+			build.attr("version"), build.attr("version"), takeOut(resuming))
+	}
+	server, err := r.minimumServer(ctx, commit)
+	if err != nil {
+		return err
 	}
 	last, err := r.lastRelease(ctx)
 	if err != nil {
@@ -139,19 +155,19 @@ func release(ctx context.Context, s *store, r repo, args []string) error {
 	}
 	if resuming {
 		fmt.Println("It's in a submission that wasn't sent, and goes as it is" + takeOut(resuming))
-		if !confirm(ctx, fmt.Sprintf("Submit %s to App Review?", version)) {
+		if !confirm(ctx, fmt.Sprintf("Submit %s (build %s) to App Review?", version, build.attr("version"))) {
 			return errors.New("stopped; nothing was sent to App Store Connect")
 		}
 		return sendForReview(ctx, s, existing.ID, version)
 	}
 	notes := ""
 	if last != "" {
-		if notes, err = r.notes(ctx, version, last, server); err != nil {
+		if notes, err = r.notes(ctx, version, build.attr("version"), last, commit, server); err != nil {
 			return err
 		}
 		fmt.Printf("\nWhat's New:\n\n%s\n\n", notes)
 	}
-	if !confirm(ctx, fmt.Sprintf("Submit %s to App Review?", version)) {
+	if !confirm(ctx, fmt.Sprintf("Submit %s (build %s) to App Review?", version, build.attr("version"))) {
 		return errors.New("stopped; nothing was sent to App Store Connect")
 	}
 
@@ -181,11 +197,14 @@ func release(ctx context.Context, s *store, r repo, args []string) error {
 			return err
 		}
 		// The push may have brought in a merge made while the maintainer
-		// edited the notes.
-		if changed, err := r.appChangedSince(ctx, commit); err != nil {
-			return err
-		} else if changed {
-			return errors.Errorf("the app changed while you edited What's New, after build %s; run this again once TestFlight's workflow uploads a newer one", build.attr("version"))
+		// edited the notes, which matters only when submitting the newest.
+		if *number == "" {
+			if changed, err := r.appChangedSince(ctx, commit); err != nil {
+				return err
+			} else if changed {
+				return errors.Errorf("the app changed while you edited What's New, after build %s; run this again once TestFlight's workflow uploads a newer one, or with `mise ios:release -- -build %s`",
+					build.attr("version"), build.attr("version"))
+			}
 		}
 	}
 	return sendForReview(ctx, s, versionID, version)
@@ -200,6 +219,20 @@ func takeOut(staged bool) string {
 	return "; to change it, take it out of the submission in App Store Connect"
 }
 
+// uploadable fails once Apple has approved the marketing version, which
+// App Store Connect then takes no more builds of.
+func uploadable(ctx context.Context, s *store, r repo) error {
+	version, err := r.version()
+	if err != nil {
+		return err
+	}
+	versions, err := s.versions(ctx)
+	if err != nil {
+		return err
+	}
+	return takesBuilds(versions, version)
+}
+
 func sendForReview(ctx context.Context, s *store, versionID, version string) error {
 	if err := s.submit(ctx, versionID); err != nil {
 		return err
@@ -212,6 +245,9 @@ func publish(ctx context.Context, s *store, r repo, args []string) error {
 	flags := flag.NewFlagSet("publish", flag.ExitOnError)
 	next := flags.String("next", "", "the marketing version to move on to; the next minor version by default")
 	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if err := noArguments(flags); err != nil {
 		return err
 	}
 	if err := r.ready(ctx); err != nil {
@@ -275,15 +311,16 @@ func publish(ctx context.Context, s *store, r repo, args []string) error {
 }
 
 // notes returns What's New for version after the maintainer edits it: what an
-// earlier run committed or drafted, or else Claude's draft of what changed
-// since last. The draft stays in tmp until the release commits it, so a run
-// that stops leaves the checkout clean.
-func (r repo) notes(ctx context.Context, version, last, server string) (string, error) {
-	path := r.path(filepath.Join("tmp", "app-store", "whats-new-"+version+".txt"))
+// earlier run committed, or drafted for the same build, or else Claude's
+// draft of what changed after last, up to the build's commit. The draft stays
+// in tmp until the release commits it, so a run that stops leaves the
+// checkout clean.
+func (r repo) notes(ctx context.Context, version, number, last, build, server string) (string, error) {
+	path := r.draftPath(version, number)
 	if _, err := os.Stat(path); os.IsNotExist(err) {
 		text, err := os.ReadFile(r.notesPath(version))
 		if os.IsNotExist(err) {
-			changes, err := r.changes(ctx, last)
+			changes, err := r.changes(ctx, last, build)
 			if err != nil {
 				return "", err
 			}
@@ -390,6 +427,23 @@ func commitOfRun(listing []byte, number string) (string, error) {
 		}
 	}
 	return "", errors.Errorf("no TestFlight run %s, so its build's commit is unknown", number)
+}
+
+// draftPath is where What's New for a build waits until a release commits
+// it. Each build has its own, as each covers the commits up to it.
+func (r repo) draftPath(version, number string) string {
+	return r.path(filepath.Join("tmp", "app-store", "whats-new-"+version+"-build-"+number+".txt"))
+}
+
+// noArguments fails on what flag parsing stopped at, such as a second --
+// from `mise ios:release -- -build 82 -- -screenshots DIR`, which would
+// otherwise drop the flags after it.
+func noArguments(flags *flag.FlagSet) error {
+	if flags.NArg() > 0 {
+		return errors.Errorf("unexpected %q; pass every flag after a single --, as in `mise ios:release -- -build 82 -screenshots DIR`",
+			strings.Join(flags.Args(), " "))
+	}
+	return nil
 }
 
 func confirm(ctx context.Context, question string) bool {

@@ -154,13 +154,13 @@ export const iphone = {
       const place = [640, 860, 1060, -6];
       return (
         device(D, "home", place, { shadow: "dark" }) +
-        lift(D, "home", [48, 582, 490, 406], place, 1.16, {
+        lift(D, "home", [48, 582, 496, 406], place, 1.16, {
           turn: -3,
           corner: 34,
           dx: -36,
           ring: true,
         }) +
-        lift(D, "home", [570, 582, 490, 406], place, 1.16, {
+        lift(D, "home", [576, 582, 496, 406], place, 1.16, {
           turn: 3,
           corner: 34,
           dx: 30,
@@ -335,14 +335,14 @@ export const ipad = {
       const place = [1000, 940, 1800, -5];
       return (
         device(D, "home", place, { shadow: "dark" }) +
-        lift(D, "home", [160, 324, 336, 280], place, 1.35, {
+        lift(D, "home", [160, 324, 340, 280], place, 1.35, {
           turn: -3,
           corner: 24,
           dx: -40,
           dy: 12,
           ring: true,
         }) +
-        lift(D, "home", [508, 324, 336, 280], place, 1.35, {
+        lift(D, "home", [512, 324, 340, 280], place, 1.35, {
           turn: 3,
           corner: 24,
           dx: 35,

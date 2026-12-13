@@ -98,6 +98,22 @@ jobs:
           exit 1
       - uses: actions/checkout@v7
       - uses: jdx/mise-action@v5
+      # Before the archive, which takes a while: once Apple approves the
+      # version, App Store Connect takes no more builds of it until
+      # `mise ios:publish` moves MARKETING_VERSION on. It fails rather than
+      # skips, as the rerun check does: a successful run passes for one that
+      # shipped its commit. The key is removed after, so the archive's build
+      # scripts and packages never have it on disk.
+      - name: Check App Store Connect takes builds of this version
+        env:
+          APP_STORE_CONNECT_KEY: ${{ secrets.APP_STORE_CONNECT_KEY }}
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+        run: |
+          export APP_STORE_CONNECT_KEY_PATH="$RUNNER_TEMP/AuthKey.p8"
+          trap 'rm -f "$APP_STORE_CONNECT_KEY_PATH"' EXIT
+          printf '%s\n' "$APP_STORE_CONNECT_KEY" > "$APP_STORE_CONNECT_KEY_PATH"
+          mise ios:upload:check
       - name: Archive
         run: mise ios:archive --build-number "$GITHUB_RUN_NUMBER"
       - name: Sign and upload
