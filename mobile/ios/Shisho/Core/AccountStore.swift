@@ -355,8 +355,30 @@ enum AccountSwitching {
         account.signedOut || !hasCredential(account.id)
     }
 
-    /// The account to open after ended's sign-in ends, or nil for none.
-    static func next(after ended: String, in accounts: [Account], hasCredential: (String) -> Bool) -> Account? {
-        signedIn(in: accounts, except: ended, hasCredential: hasCredential).first
+    /// The account to open after ended's sign-in ends, or nil for none: the
+    /// primary one while it's signed in, or else the first signed in.
+    static func next(after ended: String, in accounts: [Account], primaryID: String? = nil, hasCredential: (String) -> Bool) -> Account? {
+        let others = signedIn(in: accounts, except: ended, hasCredential: hasCredential)
+        return others.first { $0.id == primaryID } ?? others.first
     }
+
+    /// What pressing and holding account offers for being primary: to stop
+    /// being primary, or, with several accounts, to become it while signed
+    /// in. Nil for neither, as with one account there's nothing else to open
+    /// at launch.
+    static func primaryAction(for account: Account, primaryID: String?, accountCount: Int, hasCredential: (String) -> Bool) -> PrimaryAction? {
+        if account.id == primaryID {
+            return .remove
+        }
+        if accountCount > 1, !isSignedOut(account, hasCredential: hasCredential) {
+            return .make
+        }
+        return nil
+    }
+}
+
+/// What pressing and holding an account offers for being primary.
+enum PrimaryAction {
+    case make
+    case remove
 }

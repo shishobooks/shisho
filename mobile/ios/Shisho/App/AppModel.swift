@@ -478,9 +478,9 @@ final class AppModel {
 
     // MARK: - Accounts
 
-    /// Counts changes to the list of accounts that change neither the
-    /// account showing nor the sign-in screen's, such as removing one from
-    /// the Account sheet.
+    /// Counts changes to the accounts that change neither the account showing
+    /// nor the sign-in screen's, such as removing one from the Account sheet
+    /// or changing which is primary.
     private var accountsChanged = 0
 
     /// Every account this installation signed in to, the current one first.
@@ -501,6 +501,13 @@ final class AppModel {
         _ = session
         _ = accountsChanged
         return accounts.primary?.id
+    }
+
+    /// What pressing and holding account in a list of accountCount offers for
+    /// being primary.
+    func primaryAction(for account: Account, primaryID: String?, accountCount: Int) -> PrimaryAction? {
+        AccountSwitching.primaryAction(for: account, primaryID: primaryID, accountCount: accountCount,
+                                       hasCredential: { Keychain.credential(for: $0) != nil })
     }
 
     /// Makes an account the one the app opens each time it starts, or with
@@ -899,7 +906,7 @@ final class AppModel {
             signedOutAccount = nil
             syncStatus = .idle
             // Another account still signed in takes over.
-            if let next = AccountSwitching.next(after: accountID, in: accounts.accounts, hasCredential: { Keychain.credential(for: $0) != nil }) {
+            if let next = AccountSwitching.next(after: accountID, in: accounts.accounts, primaryID: accounts.primary?.id, hasCredential: { Keychain.credential(for: $0) != nil }) {
                 switchAccount(to: next.id)
             }
         }
@@ -986,7 +993,7 @@ final class AppModel {
         Keychain.removeCredential(for: account.id)
         serverReplacedAccountID = serverReplaced ? account.id : nil
         syncStatus = .idle
-        if let next = AccountSwitching.next(after: account.id, in: accounts.accounts, hasCredential: { Keychain.credential(for: $0) != nil }) {
+        if let next = AccountSwitching.next(after: account.id, in: accounts.accounts, primaryID: accounts.primary?.id, hasCredential: { Keychain.credential(for: $0) != nil }) {
             accounts.save(account, makeCurrent: false)
             endedSignIn = account
             switchAccount(to: next.id)

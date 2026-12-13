@@ -299,6 +299,44 @@ class AccountSwitchingTest {
         )
     }
 
+    /** The primary account takes over first, while it's signed in. */
+    @Test
+    fun thePrimaryAccountTakesOverFirst() {
+        val accounts = listOf(account("a"), account("b"), account("c"))
+        assertEquals("c", AccountSwitching.next("a", accounts, primaryId = "c") { true }?.id)
+        assertEquals("b", AccountSwitching.next("a", accounts, primaryId = "c") { it != "c" }?.id, "c's credential is gone")
+        assertEquals("b", AccountSwitching.next("a", accounts, primaryId = "a") { true }?.id, "a is the one signed out of")
+    }
+
+    /** Pressing and holding an account offers to stop it being primary, or with several accounts, to make a signed-in one primary. */
+    @Test
+    fun whatAnAccountOffersForBeingPrimary() {
+        val signedIn = account("a")
+        assertEquals(PrimaryAction.Remove, AccountSwitching.primaryAction(signedIn, primaryId = "a", accountCount = 2) { true })
+        assertEquals(PrimaryAction.Remove, AccountSwitching.primaryAction(account("a", signedOut = true), primaryId = "a", accountCount = 1) { true })
+        assertEquals(PrimaryAction.Make, AccountSwitching.primaryAction(signedIn, primaryId = "b", accountCount = 2) { true })
+        assertEquals(PrimaryAction.Make, AccountSwitching.primaryAction(signedIn, primaryId = null, accountCount = 2) { true })
+        assertNull(AccountSwitching.primaryAction(signedIn, primaryId = null, accountCount = 1) { true }, "nothing else opens at launch")
+        assertNull(AccountSwitching.primaryAction(account("a", signedOut = true), primaryId = null, accountCount = 2) { true })
+        assertNull(AccountSwitching.primaryAction(signedIn, primaryId = null, accountCount = 2) { false }, "its credential is gone")
+    }
+
+    /** Opened from the launcher with its process still running, the app switches to the primary account unless that would stop what's playing. */
+    @Test
+    fun whenTheLauncherOpensThePrimaryAccount() {
+        val primary = account("a")
+        fun opens(primary: Account? = account("a"), showing: String? = "b", playing: Boolean = false, carShowing: Boolean = false, hasCredential: (String) -> Boolean = { true }) =
+            AccountSwitching.opensPrimary(primary, showing, playing, carShowing, hasCredential)
+        assertTrue(opens())
+        assertTrue(opens(showing = null), "from the sign-in screen")
+        assertFalse(opens(primary = null))
+        assertFalse(opens(showing = "a"), "it's showing already")
+        assertFalse(opens(primary = account("a", signedOut = true)))
+        assertFalse(opens(hasCredential = { it != primary.id }))
+        assertFalse(opens(playing = true))
+        assertFalse(opens(carShowing = true))
+    }
+
     @Test
     fun theSignInScreenListsEveryAccountOnceTheLastIsSignedOutOf() {
         // Signing out of the last account leaves the screen empty, with no

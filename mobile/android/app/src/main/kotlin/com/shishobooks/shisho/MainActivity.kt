@@ -25,17 +25,14 @@ class MainActivity : ComponentActivity() {
         installSplashScreen()
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // Before anything reads the model, which this may make.
+        if (savedInstanceState == null && intent?.action == Intent.ACTION_MAIN) (application as ShishoApp).openedFromLauncher()
         // Where the user was, when Android ended the app in the background.
         savedInstanceState?.getString(NAVIGATION)?.let { saved ->
             val navigation = runCatching { Json.decodeFromString(TabNavigation.serializer(), saved) }.getOrNull()
             if (navigation != null) model.restoreNavigation(savedInstanceState.getString(ACCOUNT), navigation)
         }
-        if (savedInstanceState == null) {
-            // Opened from the launcher, not restored or from the player's
-            // notification, the app opens on the primary account.
-            if (intent?.hasCategory(Intent.CATEGORY_LAUNCHER) == true) model.openPrimary()
-            harnessSignIn(intent)?.let(model::harnessSignIn)
-        }
+        if (savedInstanceState == null) harnessSignIn(intent)?.let(model::harnessSignIn)
         setContent {
             ShishoTheme { RootScreen(model) }
         }

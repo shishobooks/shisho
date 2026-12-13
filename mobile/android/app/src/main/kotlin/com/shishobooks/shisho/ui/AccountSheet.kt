@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import com.shishobooks.shisho.R
 import com.shishobooks.shisho.core.Account
+import com.shishobooks.shisho.core.PrimaryAction
 import com.shishobooks.shisho.core.syncState as readSyncState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -133,8 +134,8 @@ private fun Identity(account: Account, pickLook: () -> Unit) {
 /**
  * Every account on this device: tapping one opens its library at once, from
  * its own copy, and syncs it. Pressing and holding one, as TalkBack's actions
- * do, makes it primary or stops it being primary, and offers to remove a
- * signed-out one from this device; the sheet stays open without it.
+ * do, makes it primary or stops it being primary. It also offers to remove a
+ * signed-out one from this device, and the sheet stays open without it.
  */
 @Composable
 private fun AccountsCard(current: Account) {
@@ -152,14 +153,12 @@ private fun AccountsCard(current: Account) {
                 val on = account.id == current.id
                 val signedOut = model.isSignedOut(account)
                 val isPrimary = account.id == primaryId
-                // With one account there's nothing else to open at launch.
-                val canBePrimary = !isPrimary && !signedOut && all.size > 1
                 var menu by remember(account.id) { mutableStateOf(false) }
                 val askToRemove = { scope.launch { removal = AccountRemoval(account, model.unsentChanges(account)) } }
-                val primaryAction: Pair<String, () -> Unit>? = when {
-                    isPrimary -> removePrimaryLabel to { model.setPrimaryAccount(null) }
-                    canBePrimary -> makePrimaryLabel to { model.setPrimaryAccount(account.id) }
-                    else -> null
+                val primaryChoice = when (model.primaryAction(account, primaryId, all.size)) {
+                    PrimaryAction.Remove -> PrimaryChoice(removePrimaryLabel, "account.primary.remove", Lucide.StarOff) { model.setPrimaryAccount(null) }
+                    PrimaryAction.Make -> PrimaryChoice(makePrimaryLabel, "account.primary.make", Lucide.Star) { model.setPrimaryAccount(account.id) }
+                    null -> null
                 }
                 Box {
                     CardRow(
@@ -167,9 +166,9 @@ private fun AccountsCard(current: Account) {
                         Modifier.testTag("account.switch.${account.username}").semantics {
                             selected = on
                             customActions = listOfNotNull(
-                                primaryAction?.let { (label, act) ->
-                                    CustomAccessibilityAction(label) {
-                                        act()
+                                primaryChoice?.let { choice ->
+                                    CustomAccessibilityAction(choice.label) {
+                                        choice.act()
                                         true
                                     }
                                 },
@@ -184,7 +183,7 @@ private fun AccountsCard(current: Account) {
                             )
                         },
                         if (on) null else text(R.string.switch_hint),
-                        onLongClick = if (signedOut || primaryAction != null) ({ menu = true }) else null,
+                        onLongClick = if (signedOut || primaryChoice != null) ({ menu = true }) else null,
                     ) {
                         AccountAvatar(account, 32.dp)
                         Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
@@ -199,23 +198,14 @@ private fun AccountsCard(current: Account) {
                         if (on) Icon(Lucide.Check, 18.dp, tint = Theme.primary)
                     }
                     ChoiceMenu(menu, { menu = false }) {
-                        if (isPrimary) {
+                        primaryChoice?.let { choice ->
                             MenuItem(
-                                removePrimaryLabel, "account.primary.remove",
+                                choice.label, choice.tag,
                                 {
                                     menu = false
-                                    model.setPrimaryAccount(null)
+                                    choice.act()
                                 },
-                                Lucide.StarOff,
-                            )
-                        } else if (canBePrimary) {
-                            MenuItem(
-                                makePrimaryLabel, "account.primary.make",
-                                {
-                                    menu = false
-                                    model.setPrimaryAccount(account.id)
-                                },
-                                Lucide.Star,
+                                choice.icon,
                             )
                         }
                         if (signedOut) {
@@ -243,6 +233,9 @@ private fun AccountsCard(current: Account) {
     }
     removal?.let { RemoveAccountDialog(it) { removal = null } }
 }
+
+/** The menu's choice for an account's primary status, which TalkBack offers as an action too. */
+private class PrimaryChoice(val label: String, val tag: String, val icon: Lucide, val act: () -> Unit)
 
 /** Marks the account the app opens each time it starts. */
 @Composable

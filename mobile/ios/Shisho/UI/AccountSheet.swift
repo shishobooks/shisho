@@ -7,7 +7,6 @@ import SwiftUI
 struct AccountSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var confirmingSignOut = false
     @State private var showingDiagnostics = false
     @State private var showingAcknowledgements = false
@@ -71,9 +70,9 @@ struct AccountSheet: View {
 
     /// Every account on this device: tapping one opens its library at once,
     /// from its own copy, and syncs it. Pressing and holding one, as
-    /// VoiceOver's actions do, makes it primary or stops it being primary,
-    /// and offers to remove a signed-out one from this device; the sheet
-    /// stays open without it.
+    /// VoiceOver's actions do, makes it primary or stops it being primary.
+    /// It also offers to remove a signed-out one from this device, and the
+    /// sheet stays open without it.
     private func accountsCard(_ current: Account) -> some View {
         let all = model.allAccounts
         let primaryID = model.primaryAccountID
@@ -82,8 +81,7 @@ struct AccountSheet: View {
                 ForEach(all) { account in
                     let signedOut = model.isSignedOut(account)
                     let isPrimary = account.id == primaryID
-                    // With one account there's nothing else to open at launch.
-                    let canBePrimary = !isPrimary && !signedOut && all.count > 1
+                    let primaryAction = model.primaryAction(for: account, primaryID: primaryID, accountCount: all.count)
                     Button {
                         guard account.id != current.id else { return }
                         dismiss()
@@ -92,18 +90,22 @@ struct AccountSheet: View {
                         HStack(spacing: 12) {
                             AccountAvatar(account: account, size: 32)
                             VStack(alignment: .leading, spacing: 2) {
-                                // At accessibility sizes the badge goes under
-                                // the name, so neither breaks mid-word.
-                                let nameLayout = dynamicTypeSize.isAccessibilitySize
-                                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
-                                    : AnyLayout(HStackLayout(spacing: 6))
-                                nameLayout {
-                                    Text(account.username)
-                                        .font(.geist(.subheadline, weight: .semibold))
-                                        .foregroundStyle(Theme.foreground)
-                                    if isPrimary {
-                                        PrimaryAccountBadge()
+                                // The badge goes under the name when they don't
+                                // fit side by side, so the name doesn't break
+                                // mid-word for it.
+                                if isPrimary {
+                                    ViewThatFits(in: .horizontal) {
+                                        HStack(spacing: 6) {
+                                            username(account)
+                                            PrimaryAccountBadge()
+                                        }
+                                        VStack(alignment: .leading, spacing: 4) {
+                                            username(account)
+                                            PrimaryAccountBadge()
+                                        }
                                     }
+                                } else {
+                                    username(account)
                                 }
                                 Text(signedOut
                                      ? String(localized: "\(account.serverURL.host() ?? account.serverURL.absoluteString) · Signed out")
@@ -128,16 +130,19 @@ struct AccountSheet: View {
                     .accessibilityHint(account.id == current.id ? "" : String(localized: "Switches to this account"))
                     .accessibilityIdentifier("account.switch.\(account.username)")
                     .contextMenu {
-                        if isPrimary {
+                        switch primaryAction {
+                        case .remove:
                             Button { model.setPrimaryAccount(nil) } label: {
                                 Label("Remove Primary Status", menuIcon: .starOff)
                             }
                             .accessibilityIdentifier("account.primary.remove")
-                        } else if canBePrimary {
+                        case .make:
                             Button { model.setPrimaryAccount(account.id) } label: {
                                 Label("Make Primary", menuIcon: .star)
                             }
                             .accessibilityIdentifier("account.primary.make")
+                        case nil:
+                            EmptyView()
                         }
                         if signedOut {
                             Button(role: .destructive) { askToRemove(account) } label: {
@@ -147,10 +152,13 @@ struct AccountSheet: View {
                         }
                     }
                     .accessibilityActions {
-                        if isPrimary {
+                        switch primaryAction {
+                        case .remove:
                             Button("Remove Primary Status") { model.setPrimaryAccount(nil) }
-                        } else if canBePrimary {
+                        case .make:
                             Button("Make Primary") { model.setPrimaryAccount(account.id) }
+                        case nil:
+                            EmptyView()
                         }
                         if signedOut {
                             Button("Remove from This Device") { askToRemove(account) }
@@ -183,6 +191,12 @@ struct AccountSheet: View {
                     .padding(.horizontal, 16)
             }
         }
+    }
+
+    private func username(_ account: Account) -> some View {
+        Text(account.username)
+            .font(.geist(.subheadline, weight: .semibold))
+            .foregroundStyle(Theme.foreground)
     }
 
     private func askToRemove(_ account: Account) {

@@ -374,10 +374,39 @@ object AccountSwitching {
      */
     fun isSignedOut(account: Account, hasCredential: (String) -> Boolean): Boolean = account.signedOut || !hasCredential(account.id)
 
-    /** The account to open after ended's sign-in ends, or null for none. */
-    fun next(after: String, accounts: List<Account>, hasCredential: (String) -> Boolean): Account? =
-        signedIn(accounts, after, hasCredential).firstOrNull()
+    /**
+     * The account to open after ended's sign-in ends, or null for none: the
+     * primary one while it's signed in, or else the first signed in.
+     */
+    fun next(after: String, accounts: List<Account>, primaryId: String? = null, hasCredential: (String) -> Boolean): Account? {
+        val others = signedIn(accounts, after, hasCredential)
+        return others.firstOrNull { it.id == primaryId } ?: others.firstOrNull()
+    }
+
+    /**
+     * What pressing and holding account offers for being primary: to stop
+     * being primary, or, with several accounts, to become it while signed in.
+     * Null for neither, as with one account there's nothing else to open at
+     * launch.
+     */
+    fun primaryAction(account: Account, primaryId: String?, accountCount: Int, hasCredential: (String) -> Boolean): PrimaryAction? = when {
+        account.id == primaryId -> PrimaryAction.Remove
+        accountCount > 1 && !isSignedOut(account, hasCredential) -> PrimaryAction.Make
+        else -> null
+    }
+
+    /**
+     * Whether the app, opened from the launcher with its process still
+     * running, as after it's swiped away from the recent apps, switches to the
+     * primary account: not to one signed out, and not while audio plays or a
+     * car shows the library, which switching would stop.
+     */
+    fun opensPrimary(primary: Account?, showing: String?, playing: Boolean, carShowing: Boolean, hasCredential: (String) -> Boolean): Boolean =
+        primary != null && primary.id != showing && !isSignedOut(primary, hasCredential) && !playing && !carShowing
 }
+
+/** What pressing and holding an account offers for being primary. */
+enum class PrimaryAction { Make, Remove }
 
 /**
  * How many changes an account's database holds that never reached the

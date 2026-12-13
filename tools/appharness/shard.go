@@ -33,7 +33,7 @@ var flowSeconds = map[string]float64{
 	"server_set_up_again.yaml":        117,
 	"sign_out_sends_changes.yaml":     270,
 	"sleep_timer_end_of_chapter.yaml": 180,
-	"switch_accounts.yaml":            200,
+	"switch_accounts.yaml":            185,
 }
 
 // topLevelFlows lists the flows in dir that Maestro runs: its .yaml and
