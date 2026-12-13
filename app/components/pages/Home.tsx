@@ -21,6 +21,7 @@ import { SearchInput } from "@/components/library/SearchInput";
 import { SelectableBookItem } from "@/components/library/SelectableBookItem";
 import { SelectionToolbar } from "@/components/library/SelectionToolbar";
 import { SizeButton, SizePopover } from "@/components/library/SizePopover";
+import { SkippedFilesNotice } from "@/components/library/SkippedFilesNotice";
 import SortedByChips from "@/components/library/SortedByChips";
 import SortSheet, { SortButton } from "@/components/library/SortSheet";
 import { Button } from "@/components/ui/button";
@@ -567,6 +568,10 @@ const HomeContent = ({ currentlyReading = false }: HomeProps) => {
       )}
 
       {scan.scanning && <LibraryScanHeader scan={scan} />}
+
+      {!currentlyReading && !seriesId && libraryIdNum !== undefined && (
+        <SkippedFilesNotice libraryId={libraryIdNum} />
+      )}
 
       {/* Search and Filters */}
       <div className="mb-6 space-y-4">

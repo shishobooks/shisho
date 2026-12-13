@@ -22,10 +22,6 @@ import (
 // other from looping.
 const maxChainedConversionRounds = 3
 
-// maxConversionTimeouts is how many attempts in a row on one source may run
-// out of time before the source is skipped like a declined one.
-const maxConversionTimeouts = 3
-
 // conversionLog receives the conversion step's log lines: the scan's job
 // log, or the monitor's logger.
 type conversionLog struct {
@@ -35,14 +31,14 @@ type conversionLog struct {
 
 // inputConverter is one input converter plugin as a conversion pass sees it.
 type inputConverter struct {
-	rt           *plugins.Runtime
-	cap          *plugins.InputConverterCap
-	key          string
-	version      string
-	codeHash     string
-	settingsHash string
-	sourceTypes  map[string]struct{}
-	targetTypes  map[string]struct{}
+	rt  *plugins.Runtime
+	cap *plugins.InputConverterCap
+	key string
+	// attempt is set only once a file the converters handle is found, as
+	// it reads the plugin's settings.
+	attempt     plugins.ConversionAttempt
+	sourceTypes map[string]struct{}
+	targetTypes map[string]struct{}
 }
 
 func (c *inputConverter) handles(ext string) bool {
@@ -165,8 +161,8 @@ func (r *conversionRecords) producedBy(path, key string) bool {
 
 // remembered reports whether record says the converter needn't be called
 // again for a source with stat: the source is unchanged, and it was
-// converted, or declined or timed out maxConversionTimeouts times in a row
-// by the same plugin code with the same settings. An output dropped as a
+// converted, or skipped by the converter's current attempt
+// (plugins.ConversionAttempt.Skips). An output dropped as a
 // duplicate is remembered the same way, but only while its type is still
 // made from the source (duplicateClaimed), as a converter that only makes
 // that type is called again once it isn't.
@@ -177,12 +173,10 @@ func (c *inputConverter) remembered(record *models.PluginConversion, stat os.Fil
 	switch record.Outcome {
 	case models.PluginConversionConverted:
 		return true
-	case models.PluginConversionDeclined:
-		return c.sameAttempt(record)
+	case models.PluginConversionDeclined, models.PluginConversionTimedOut:
+		return c.attempt.Skips(record)
 	case models.PluginConversionDuplicate:
-		return c.sameAttempt(record) && duplicateClaimed
-	case models.PluginConversionTimedOut:
-		return c.sameAttempt(record) && record.Timeouts >= maxConversionTimeouts
+		return c.attempt.Made(record) && duplicateClaimed
 	default:
 		return false
 	}
@@ -194,13 +188,6 @@ func sameSource(record *models.PluginConversion, stat os.FileInfo) bool {
 	// The database keeps times to the microsecond.
 	return record != nil && record.SourceSize == stat.Size() &&
 		record.SourceModifiedAt.Truncate(time.Microsecond).Equal(stat.ModTime().Truncate(time.Microsecond))
-}
-
-// sameAttempt reports whether record was made by the converter's current
-// code with its current settings. The version is checked too, since an
-// update can change the version alone.
-func (c *inputConverter) sameAttempt(record *models.PluginConversion) bool {
-	return record.PluginVersion == c.version && record.CodeHash == c.codeHash && record.SettingsHash == c.settingsHash
 }
 
 // fileExtension returns path's extension, lowercased and without the dot.
@@ -221,7 +208,7 @@ func fileExtension(path string) string {
 // output of a type the plugin doesn't declare counts as declined. So does an
 // output of a type another converter already made from the source, while
 // one of the plugin's types still is (see remembered). A timeout
-// is recorded too, and after maxConversionTimeouts in a row it counts as
+// is recorded too, and after plugins.MaxConversionTimeouts in a row it counts as
 // declined. Other errors and failed moves are not recorded, so they are
 // retried. Skipped sources log nothing.
 //
@@ -249,8 +236,6 @@ func (w *Worker) runInputConverters(ctx context.Context, libraryID int, files []
 			rt:          rt,
 			cap:         c,
 			key:         conversionKey(rt.Scope(), rt.PluginID()),
-			version:     rt.Manifest().Version,
-			codeHash:    rt.CodeHash(),
 			sourceTypes: map[string]struct{}{},
 			targetTypes: map[string]struct{}{},
 		}
@@ -279,12 +264,12 @@ func (w *Worker) runInputConverters(ctx context.Context, libraryID int, files []
 	}
 
 	for _, c := range converters {
-		hash, err := w.pluginService.SettingsHash(ctx, c.rt.Scope(), c.rt.PluginID())
+		attempt, err := w.pluginService.CurrentConversionAttempt(ctx, c.rt)
 		if err != nil {
 			log.warn("converter: failed to read plugin settings", logger.Data{"plugin": c.rt.PluginID(), "error": err.Error()})
 			return nil
 		}
-		c.settingsHash = hash
+		c.attempt = attempt
 	}
 
 	w.conversionMu.Lock()
@@ -404,9 +389,9 @@ func (p *conversionPass) run(ctx context.Context, c *inputConverter, path string
 		SourcePath:       path,
 		SourceSize:       stat.Size(),
 		SourceModifiedAt: stat.ModTime(),
-		PluginVersion:    c.version,
-		CodeHash:         c.codeHash,
-		SettingsHash:     c.settingsHash,
+		PluginVersion:    c.attempt.Version,
+		CodeHash:         c.attempt.CodeHash,
+		SettingsHash:     c.attempt.SettingsHash,
 		Outcome:          models.PluginConversionDeclined,
 	}
 
@@ -558,13 +543,13 @@ func (p *conversionPass) saveDeclined(ctx context.Context, record *models.Plugin
 
 // saveTimedOut records an attempt that ran out of time, counting it with the
 // timeouts in a row before it by the same code with the same settings on the
-// same source. After maxConversionTimeouts the source is skipped until one
+// same source. After plugins.MaxConversionTimeouts the source is skipped until one
 // of those changes.
 func (p *conversionPass) saveTimedOut(ctx context.Context, c *inputConverter, record *models.PluginConversion, stat os.FileInfo, err error) {
 	record.Outcome = models.PluginConversionTimedOut
 	record.Timeouts = 1
 	if previous := p.records.get(c.key, record.SourcePath); previous != nil &&
-		previous.Outcome == models.PluginConversionTimedOut && sameSource(previous, stat) && c.sameAttempt(previous) {
+		previous.Outcome == models.PluginConversionTimedOut && sameSource(previous, stat) && c.attempt.Made(previous) {
 		record.Timeouts = previous.Timeouts + 1
 	}
 	reason := "The plugin ran out of time."
@@ -573,7 +558,7 @@ func (p *conversionPass) saveTimedOut(ctx context.Context, c *inputConverter, re
 	}
 	record.Reason = &reason
 	data := logger.Data{"plugin": record.PluginID, "path": record.SourcePath, "error": err.Error(), "timeouts": record.Timeouts}
-	if record.Timeouts >= maxConversionTimeouts {
+	if record.Timeouts >= plugins.MaxConversionTimeouts {
 		data["retry"] = "after the file, the plugin, or its settings change"
 	}
 	p.log.warn("converter timed out", data)

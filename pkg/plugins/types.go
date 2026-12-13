@@ -1,6 +1,8 @@
 package plugins
 
 import (
+	"time"
+
 	"github.com/shishobooks/shisho/pkg/mediafile"
 	"github.com/shishobooks/shisho/pkg/models"
 )
@@ -20,6 +22,35 @@ import (
 // ---------------------------------------------------------------------------
 // Responses
 // ---------------------------------------------------------------------------
+
+// SkippedFile is a source file in a library that one of the library's input
+// converters skips: the converter declined it, or ran out of time on it
+// MaxConversionTimeouts times in a row. Scans don't offer it to the plugin
+// again until the file, the plugin, or the plugin's settings change, or
+// someone tries it again.
+type SkippedFile struct {
+	// ID is the conversion record's, which "Try again" takes.
+	ID          int    `json:"id"`
+	LibraryID   int    `json:"library_id"`
+	LibraryName string `json:"library_name"`
+	// Path is the file's path inside the library's folder.
+	Path       string `json:"path"`
+	Scope      string `json:"scope"`
+	PluginID   string `json:"plugin_id"`
+	PluginName string `json:"plugin_name"`
+	Outcome    string `json:"outcome" tstype:"'declined' | 'timed_out'"`
+	// Reason is the plugin's own reason, or Shisho's. Null when the plugin
+	// declined without giving one.
+	Reason      *string   `json:"reason" tstype:"string | null"`
+	AttemptedAt time.Time `json:"attempted_at"`
+}
+
+// ListSkippedFilesResponse is the body of GET /libraries/:id/skipped-files
+// and GET /plugins/installed/:scope/:id/skipped-files, newest attempt first.
+type ListSkippedFilesResponse struct {
+	Items []SkippedFile `json:"items"`
+	Total int           `json:"total"`
+}
 
 // ConfigSecretMask stands in for a saved, nonempty secret in
 // PluginConfigResponse.Values. Clients show it as "a value is saved" and
@@ -175,6 +206,12 @@ type PluginSearchResponse struct {
 // the generated TypeScript; payloads are only ever unmarshaled by the
 // server, so omitempty has no wire-format effect in production.
 // ---------------------------------------------------------------------------
+
+// ListSkippedFilesQuery pages the skipped-file lists.
+type ListSkippedFilesQuery struct {
+	Limit  int `query:"limit" json:"limit,omitempty" default:"50" validate:"min=1,max=100"`
+	Offset int `query:"offset" json:"offset,omitempty" validate:"min=0"`
+}
 
 // InstallPluginPayload is the body of POST /plugins/installed. Either both
 // download_url and sha256 are provided, or neither (install from repository).

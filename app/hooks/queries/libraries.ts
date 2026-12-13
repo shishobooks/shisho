@@ -21,6 +21,7 @@ import { invalidateGettingStarted } from "./gettingStarted";
 import { QueryKey as LibrarySettingsQueryKey } from "./librarySettings";
 import { anyOf, useRequires } from "./permissions";
 import { invalidateReadingRecords } from "./reading";
+import { invalidateSkippedFiles } from "./skippedFiles";
 import { QueryKey as TagsQueryKey } from "./tags";
 
 export enum QueryKey {
@@ -117,6 +118,8 @@ export const useUpdateLibrary = () => {
       );
       // The cover aspect ratio decides which file's cover a book shows.
       invalidateCoverPreviewLists(queryClient);
+      // Its name and folders show on the files plugins skipped.
+      invalidateSkippedFiles(queryClient);
     },
   });
 };
@@ -146,6 +149,8 @@ export const useDeleteLibrary = () => {
       invalidateReadingRecords(queryClient);
       // Whether a library exists decides which steps apply.
       invalidateGettingStarted(queryClient);
+      // A plugin's skipped files list the libraries they're in.
+      invalidateSkippedFiles(queryClient);
     },
   });
 };

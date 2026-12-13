@@ -1134,3 +1134,73 @@ func TestScanConvert_DropIsRememberedOnlyForItsOwnType(t *testing.T) {
 	assert.Equal(t, 2, e.callCount("copy-m", source), "nothing makes an EPUB from it any more")
 	assertExists(t, filepath.Join(bookDir, "book-m.epub"))
 }
+
+// "Try again" on a skipped file has the next scan offer it to the plugin
+// again, once, and leaves the plugin's earlier output known as its own.
+// forgetSkip does what Try again on a skipped file does to the record of
+// pluginID's attempt on path.
+func (e *convertEnv) forgetSkip(pluginID, path string) {
+	e.t.Helper()
+	record := e.conversionFor(pluginID, path)
+	forgotten, err := e.worker.pluginService.ForgetSkip(e.ctx, record.ID, plugins.ConversionAttempt{
+		Version: record.PluginVersion, CodeHash: record.CodeHash, SettingsHash: record.SettingsHash,
+	})
+	require.NoError(e.t, err)
+	require.True(e.t, forgotten)
+}
+
+func TestScanConvert_ForgottenAttemptRunsAgain(t *testing.T) {
+	t.Parallel()
+
+	t.Run("declined", func(t *testing.T) {
+		t.Parallel()
+		e := newConvertEnv(t)
+		e.installQAPlugin("qa-wrap")
+		skip := e.writeFile("Skip/skip.qaw", "skip this one")
+
+		require.NoError(t, e.runScan())
+		require.NoError(t, e.runScan())
+		require.Equal(t, 1, e.callCount("qa-wrap", skip))
+
+		e.forgetSkip("qa-wrap", skip)
+		require.NoError(t, e.runScan())
+		assert.Equal(t, 2, e.callCount("qa-wrap", skip), "the file is offered again")
+		require.NoError(t, e.runScan())
+		assert.Equal(t, 2, e.callCount("qa-wrap", skip), "and skipped again once it's declined")
+	})
+
+	t.Run("timed out", func(t *testing.T) {
+		t.Parallel()
+		e := newConvertEnv(t)
+		e.worker.pluginManager.SetInputConverterTimeout(100 * time.Millisecond)
+		e.installPlugin("picky", pickyManifest, pickyConverterJS)
+		hang := e.writeFile("Hang/hang.qaw", "hang forever")
+		for range plugins.MaxConversionTimeouts {
+			require.NoError(t, e.runScan())
+		}
+
+		e.forgetSkip("picky", hang)
+		require.NoError(t, e.runScan())
+		assert.Equal(t, plugins.MaxConversionTimeouts+1, e.callCount("picky", hang))
+		assert.Equal(t, 1, e.conversionFor("picky", hang).Timeouts, "the count starts over")
+	})
+
+	t.Run("declined after an earlier output", func(t *testing.T) {
+		t.Parallel()
+		e := newConvertEnv(t)
+		e.installTextConverter("text-copier")
+		source := e.writeFile("Book/a.qt", "hello")
+		output := filepath.Join(e.library, "Book", "a-c.qt")
+		require.NoError(t, e.runScan())
+		require.NoError(t, os.WriteFile(source, []byte("skip it now"), 0644))
+		later := time.Now().Add(time.Hour)
+		require.NoError(t, os.Chtimes(source, later, later))
+		require.NoError(t, e.runScan())
+		require.Equal(t, 2, e.callCount("text-copier", source))
+
+		e.forgetSkip("text-copier", source)
+		require.NoError(t, e.runScan())
+		assert.Equal(t, 3, e.callCount("text-copier", source))
+		assert.Zero(t, e.callCount("text-copier", output), "the plugin still isn't offered its own output")
+	})
+}

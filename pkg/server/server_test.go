@@ -193,6 +193,7 @@ func TestNew_DemoModeRoutes(t *testing.T) {
 				"GET /kobo/:credential/all/v1/library/sync",
 				"GET /kobo/:credential/library/:scopeId/v1/library/sync",
 				"GET /api/plugins/installed",
+				"GET /api/plugins/installed/:scope/:id/skipped-files",
 				"GET /api/plugins/identifier-types",
 				"GET /api/plugins/order/:hookType",
 				"POST /api/plugins/search",
@@ -215,6 +216,9 @@ func TestNew_DemoModeRoutes(t *testing.T) {
 				"GET /api/books/:id/share-links", "POST /api/books/:id/share-links",
 				"POST /api/books/:id/share-links/:linkId/revoke", "DELETE /api/books/:id/share-links/:linkId",
 				"GET /api/user/libraries",
+				// Demo Mode loads no plugins, so the list is empty, and the
+				// middleware refuses the retry.
+				"GET /api/libraries/:id/skipped-files", "POST /api/libraries/:id/skipped-files/:skippedFileId/retry",
 				// The update check stays registered; Demo Mode turns the
 				// check off, so it never contacts GitHub.
 				"GET /api/update-check",

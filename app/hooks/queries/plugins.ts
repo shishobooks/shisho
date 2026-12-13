@@ -43,6 +43,7 @@ import { invalidateGettingStarted } from "./gettingStarted";
 import { useRequires, type Requirement } from "./permissions";
 import { PluginSearchQueryKey } from "./pluginSearch";
 import { invalidateReadingRecords } from "./reading";
+import { invalidateSkippedFiles } from "./skippedFiles";
 
 // Re-export generated types so consumers can import from this module.
 // PluginHookConfig is re-exported as PluginOrder for backward compatibility.
@@ -297,6 +298,7 @@ export const useUninstallPlugin = () => {
       });
       invalidateFileTypeDetection(queryClient);
       invalidateGettingStarted(queryClient);
+      invalidateSkippedFiles(queryClient);
     },
   });
 };
@@ -346,6 +348,8 @@ export const useUpdatePlugin = () => {
         queryKey: [QueryKey.LibraryPluginOrder],
       });
       invalidateFileTypeDetection(queryClient);
+      // Enabling, disabling, or changing settings changes what is skipped.
+      invalidateSkippedFiles(queryClient);
     },
   });
 };
@@ -353,7 +357,8 @@ export const useUpdatePlugin = () => {
 // Refreshes everything read from the version of a plugin that is loaded,
 // after an update or a reload swaps in another one: its row and
 // capabilities, its settings schema, the identifier types and hook order it
-// registers, its manifest, and the file types it can read.
+// registers, its manifest, the file types it can read, and the files it
+// skips.
 const invalidateLoadedVersion = (queryClient: QueryClient) => {
   for (const key of [
     QueryKey.PluginsInstalled,
@@ -366,6 +371,7 @@ const invalidateLoadedVersion = (queryClient: QueryClient) => {
     queryClient.invalidateQueries({ queryKey: [key] });
   }
   invalidateFileTypeDetection(queryClient);
+  invalidateSkippedFiles(queryClient);
 };
 
 export const useUpdatePluginVersion = () => {
@@ -426,6 +432,8 @@ export const useSetPluginOrder = () => {
       queryClient.invalidateQueries({
         queryKey: [QueryKey.PluginOrder, variables.hookType],
       });
+      // A converter turned off no longer lists what it skipped.
+      invalidateSkippedFiles(queryClient);
     },
   });
 };
@@ -494,6 +502,8 @@ export const useSavePluginConfig = () => {
       queryClient.invalidateQueries({
         queryKey: [QueryKey.PluginsInstalled],
       });
+      // New settings offer skipped files again.
+      invalidateSkippedFiles(queryClient);
     },
   });
 };
@@ -608,6 +618,7 @@ export const useSetLibraryPluginOrder = () => {
       queryClient.invalidateQueries({
         queryKey: [QueryKey.LibraryPluginOrder, variables.libraryId],
       });
+      invalidateSkippedFiles(queryClient);
     },
   });
 };
@@ -632,6 +643,7 @@ export const useResetLibraryPluginOrder = () => {
       queryClient.invalidateQueries({
         queryKey: [QueryKey.LibraryPluginOrder, variables.libraryId],
       });
+      invalidateSkippedFiles(queryClient);
     },
   });
 };

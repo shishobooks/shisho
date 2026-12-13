@@ -50,6 +50,16 @@ Before enabling file organization, back up the library and test the setting on a
 
 **Fix:** Replace the file with a DRM-free copy. A plugin [input converter](./plugins/manifest-hooks-reference.md#input-converter-capability) that declares the file's extension still receives it and can write a DRM-free copy beside it, which the scan then imports.
 
+## A File a Plugin Converts Never Appears
+
+**Symptom:** A file that a plugin input converter reads is in a library folder, but no book appears for it, and the library page says files were skipped by plugins.
+
+**Likely cause:** The converter declined the file, often because a setting it needs is empty, or kept running out of time on it, so scans [skip the file](./plugins/manifest-hooks-reference.md#input-converter-hook).
+
+**Verify:** Select **See why** on the library page, or open the plugin under **Administration > Plugins**, to see each skipped file with the plugin's reason.
+
+**Fix:** Do what the reason says, such as filling in the plugin's settings; the next scan offers the file again. To retry without changing anything, select **Try again** on the file, which needs Libraries Write, and scan the library.
+
 ## A File Is Marked Unreadable
 
 **Symptom:** A file shows an **Unreadable** badge on the book page, or the file's page shows a "This file could not be read" notice. The scan job log contains `failed to parse file metadata` for the same path, often with `zip: not a valid zip file` for EPUB and CBZ files.
