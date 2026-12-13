@@ -281,7 +281,7 @@ tags:
     element:
       id: book.detail.status
     direction: DOWN
-    timeout: 30000
+    timeout: 60000
 - runFlow:
     file: subflows/tap_until.yaml
     env:

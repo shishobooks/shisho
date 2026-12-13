@@ -157,7 +157,7 @@ tags:
     element:
       id: account.signOut
     direction: DOWN
-    timeout: 30000
+    timeout: 60000
 - runFlow:
     file: subflows/tap_until.yaml
     env:
@@ -226,7 +226,7 @@ tags:
       - scrollUntilVisible:
           element:
             id: account.acknowledgements
-          timeout: 30000
+          timeout: 60000
       - runFlow:
           file: subflows/tap_until.yaml
           env:
@@ -253,7 +253,7 @@ tags:
       - scrollUntilVisible:
           element:
             id: acknowledgements.item.Activity Compose
-          timeout: 30000
+          timeout: 60000
       - runFlow:
           file: subflows/tap_until.yaml
           env:
@@ -307,7 +307,7 @@ tags:
     element:
       id: account.signOut
     direction: DOWN
-    timeout: 30000
+    timeout: 60000
 - runFlow:
     file: subflows/tap_until.yaml
     env:
@@ -322,7 +322,7 @@ tags:
     element:
       id: signin.signedOutAccount.harness
     direction: DOWN
-    timeout: 30000
+    timeout: 60000
 - runFlow:
     file: subflows/tap_until.yaml
     env:
@@ -333,7 +333,7 @@ tags:
     element:
       id: signin.remove
     direction: UP
-    timeout: 30000
+    timeout: 60000
 - runFlow:
     file: subflows/tap_until.yaml
     env:

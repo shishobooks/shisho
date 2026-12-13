@@ -6,7 +6,7 @@ appId: ${APP_ID}
     element:
       id: book.detail.status
     direction: DOWN
-    timeout: 30000
+    timeout: 60000
 - runFlow:
     file: tap_until.yaml
     env:

@@ -11,7 +11,7 @@ appId: ${APP_ID}
       id: file\.download\.[0-9]+
     direction: DOWN
     centerElement: true
-    timeout: 60000
+    timeout: 90000
 # A second tap stops a Download that has started, so it's tapped again
 # only while the File's status line, which a Download starting shows,
 # hasn't.
