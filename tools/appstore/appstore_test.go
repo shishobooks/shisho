@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -697,10 +698,38 @@ func TestVersions(t *testing.T) {
 
 func TestCheckNotes(t *testing.T) {
 	t.Parallel()
-	require.NoError(t, checkNotes("- Faster.\n\nNeeds Shisho 0.10.0 or newer.", "0.10.0"))
-	for _, notes := range []string{"", "- Faster.", "Shisho 0.10.0 " + string(rune(0x2014)), "Shisho 0.10.0" + strings.Repeat("x", maxNotes)} {
-		require.Error(t, checkNotes(notes, "0.10.0"))
+	same := servers{was: "0.10.0", now: "0.10.0"}
+	require.NoError(t, checkNotes("- Faster.", same), "no need to name a server that hasn't changed")
+	for _, notes := range []string{"", "- Faster " + string(rune(0x2014)) + " and smoother.", strings.Repeat("x", maxNotes+1)} {
+		require.Error(t, checkNotes(notes, same))
 	}
+
+	raised := servers{was: "0.10.0", now: "0.12.1", raised: true}
+	require.ErrorContains(t, checkNotes("- Faster.", raised), "Shisho 0.12.1", "a release that raises it says so, even in notes edited or kept from a rejected build")
+	require.Error(t, checkNotes("- Fixed syncing with Shisho 0.12.1 libraries.", raised), "a passing mention isn't the requirement")
+	require.Error(t, checkNotes("- Faster.\n\nNeeds Shisho 0.12.10 or newer on your server.", raised), "another version that starts the same")
+	require.NoError(t, checkNotes("- Faster.\n\nNeeds Shisho 0.12.1 or newer on your server.", raised))
+	require.NoError(t, checkNotes("- Faster.", servers{was: "0.12.0", now: "0.10.0"}), "a lowered one needn't be said")
+}
+
+func TestNewServers(t *testing.T) {
+	t.Parallel()
+	for was, raised := range map[string]bool{"0.10.0": false, "0.9.0": true, "0.12.0": false} {
+		got, err := newServers(was, "0.10.0")
+		require.NoError(t, err)
+		assert.Equal(t, servers{was: was, now: "0.10.0", raised: raised}, got, "from %s", was)
+	}
+}
+
+func TestNotesPromptNamesOnlyAChangedServer(t *testing.T) {
+	t.Parallel()
+	same := notesPrompt(servers{was: "0.10.0", now: "0.10.0"})
+	assert.NotContains(t, same, "0.10.0", "an unchanged server goes unsaid")
+	assert.Contains(t, same, strconv.Itoa(maxNotes), "Claude knows App Store Connect's limit")
+	assert.Contains(t, notesPrompt(servers{was: "0.10.0", now: "0.12.0", raised: true}), "Shisho 0.12.0 or newer")
+	lowered := notesPrompt(servers{was: "0.12.0", now: "0.10.0"})
+	assert.Contains(t, lowered, "Shisho 0.10.0")
+	assert.NotContains(t, lowered, "up from", "a lowered one isn't a raise")
 }
 
 func TestCommittedListingFits(t *testing.T) {

@@ -128,13 +128,24 @@ func release(ctx context.Context, s *store, r repo, args []string) error {
 		return errors.Errorf("the app changed since build %s; wait for TestFlight's workflow to upload a newer one, or submit it anyway with `mise ios:release -- -build %s`%s",
 			build.attr("version"), build.attr("version"), takeOut(resuming))
 	}
-	server, err := r.minimumServer(ctx, commit)
-	if err != nil {
-		return err
-	}
 	last, err := r.lastRelease(ctx)
 	if err != nil {
 		return err
+	}
+	// Read before -check stops, so a moved minimumServerVersion shows there.
+	var server servers
+	if last != "" {
+		was, err := r.minimumServer(ctx, last)
+		if err != nil {
+			return err
+		}
+		now, err := r.minimumServer(ctx, commit)
+		if err != nil {
+			return err
+		}
+		if server, err = newServers(was, now); err != nil {
+			return err
+		}
 	}
 	fmt.Printf("Version %s, build %s (%.9s), last release %s\n", version, build.attr("version"), commit, orNone(last))
 	var images map[string][]string
@@ -315,7 +326,7 @@ func publish(ctx context.Context, s *store, r repo, args []string) error {
 // draft of what changed after last, up to the build's commit. The draft stays
 // in tmp until the release commits it, so a run that stops leaves the
 // checkout clean.
-func (r repo) notes(ctx context.Context, version, number, last, build, server string) (string, error) {
+func (r repo) notes(ctx context.Context, version, number, last, build string, server servers) (string, error) {
 	path := r.draftPath(version, number)
 	if _, err := os.Stat(path); os.IsNotExist(err) {
 		text, err := os.ReadFile(r.notesPath(version))
@@ -324,11 +335,11 @@ func (r repo) notes(ctx context.Context, version, number, last, build, server st
 			if err != nil {
 				return "", err
 			}
-			drafted, err := draftNotes(ctx, changes)
+			drafted, err := draftNotes(ctx, notesPrompt(server), changes)
 			if err != nil {
 				return "", err
 			}
-			text = []byte(drafted + "\n\nNeeds Shisho " + server + " or newer on your server.\n")
+			text = []byte(drafted + "\n")
 		} else if err != nil {
 			return "", errors.WithStack(err)
 		}
@@ -360,13 +371,28 @@ func writeFile(path string, data []byte) error {
 	return errors.WithStack(os.WriteFile(path, data, 0o644)) //nolint:gosec // A committed file, or its draft.
 }
 
-const notesPrompt = `Write the App Store "What's New" text for the Shisho app, an iPhone and iPad app for reading and listening to the books on your own Shisho server. The commits since its last release are below.
+// notesPrompt asks Claude for What's New from the app's commits, which go
+// on its stdin, naming the server the app needs only when it changed.
+func notesPrompt(server servers) string {
+	prompt := fmt.Sprintf(`Write the App Store "What's New" text for a release of the Shisho app, an iPhone and iPad app for reading and listening to the books on your own Shisho server. It's read by people who are interested in knowing what changed since the last version so that they can confirm if a bug they've encountered is fixed or so they can see what new features to look forward to and try out. The app's commits since its last release are below.
 
-Cover only what someone using the app would notice, most important first, as short plain lines starting with "- ". Leave out tests, tooling, refactors, and server or web changes the app doesn't show. No headings, no marketing, no em dashes, and no mention of commits or issue numbers. Print only the text.`
+Cover only what someone using the app will notice: what they can do now, what works better, and what was fixed. Describe each from their side, in plain words, naming screens and controls as the app shows them, with its capitalized terms such as Book, List, To Read and Read-through. Leave out tests, tooling, refactors, internal names, and server or web changes the app doesn't show. Fold commits about the same feature into one line, and leave out changes nobody would notice, but keep fixes someone may have run into, however small.
 
-func draftNotes(ctx context.Context, changes string) (string, error) {
+Group the lines by the area of the app they're about, under a short heading naming it the way someone using the app thinks of it, such as "Audiobooks", "Downloads" or "Reading Stats", never by kind of change such as "New" or "Fixed". Pick areas that fit this release's changes, and split one that runs long. A line that doesn't clearly belong to an area, or would be its area's only line, goes in a last group headed "Other" instead. Put the area that matters most first, with Other always last, and the line that matters most first in each group, new things before fixes. Write each heading alone on its line, each item as one short sentence on a line starting with "- ", and a blank line between groups. When there would be only one group, as in a release with a few lines, leave out the headings and write the lines alone.
+
+App Store Connect shows plain text: no Markdown, bold, or emoji. No marketing, no em dashes, and no mention of commits, pull requests, or issue numbers. Never use "read" or "reading" as a noun for a record; say Read-through or reading history. Keep the whole text under %d characters, App Store Connect's limit. Print only the text.`, maxNotes)
+	switch {
+	case server.raised:
+		prompt += fmt.Sprintf("\n\nThis release needs Shisho %s or newer on the server, up from Shisho %s. End with a line on its own saying so, such as \"Needs Shisho %s or newer on your server.\"", server.now, server.was, server.now)
+	case server.now != server.was:
+		prompt += fmt.Sprintf("\n\nThis release works with Shisho %s or newer on the server, down from Shisho %s. End with a line on its own saying so, such as \"Works with Shisho %s or newer on your server.\"", server.now, server.was, server.now)
+	}
+	return prompt
+}
+
+func draftNotes(ctx context.Context, prompt, changes string) (string, error) {
 	// No tools: it only turns the commits into text.
-	cmd := exec.CommandContext(ctx, "claude", "-p", notesPrompt, "--tools", "", "--strict-mcp-config", "--no-session-persistence")
+	cmd := exec.CommandContext(ctx, "claude", "-p", prompt, "--tools", "", "--strict-mcp-config", "--no-session-persistence")
 	cmd.Stdin = strings.NewReader(changes)
 	cmd.Stderr = os.Stderr
 	out, err := cmd.Output()

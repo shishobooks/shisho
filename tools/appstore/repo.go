@@ -87,8 +87,8 @@ func (r repo) find(file string, pattern *regexp.Regexp) (string, error) {
 
 func (r repo) version() (string, error) { return r.find(xcconfig, marketingVersion) }
 
-// minimumServer is the oldest server the app at commit, a build's, works
-// with, which master's app may since have raised.
+// minimumServer is the oldest server the app at commit works with, read from
+// git rather than the checkout, which may have moved on since.
 func (r repo) minimumServer(ctx context.Context, commit string) (string, error) {
 	data, err := r.git(ctx, "show", commit+":"+installFile)
 	if err != nil {
@@ -190,6 +190,19 @@ func (r repo) changes(ctx context.Context, since, build string) (string, error) 
 		"mobile/ios", ":!mobile/ios/ShishoTests", ":!mobile/ios/ShishoAPI/Tests", "app/libraries/foliate", "app/assets/fonts")
 }
 
+// servers are the minimum server at the last release and at this build.
+// What's New names the server only when it changed, and has to when it went
+// up: one that's been out a while needs no reminder every release.
+type servers struct {
+	was, now string
+	raised   bool
+}
+
+func newServers(was, now string) (servers, error) {
+	raised, err := isLater(now, was)
+	return servers{was: was, now: now, raised: raised}, err
+}
+
 // onMaster fails unless commit is in master's history as last fetched from
 // origin, which ready fetches. A -check run doesn't fetch.
 func (r repo) onMaster(ctx context.Context, commit string) error {
@@ -234,15 +247,16 @@ func (r repo) notesPath(version string) string {
 	return r.path(filepath.Join(notesDir, version+".txt"))
 }
 
-// checkNotes fails on notes App Store Connect or the reader would reject.
-func checkNotes(notes, server string) error {
+// checkNotes fails on notes App Store Connect or the reader would reject,
+// and on ones that don't say this release needs a newer server, when it does.
+func checkNotes(notes string, s servers) error {
 	switch {
 	case strings.TrimSpace(notes) == "":
 		return errors.New("What's New is empty")
 	case len([]rune(notes)) > maxNotes:
 		return errors.Errorf("What's New is over %d characters", maxNotes)
-	case !strings.Contains(notes, "Shisho "+server):
-		return errors.Errorf("What's New has to name the minimum server version, Shisho %s", server)
+	case s.raised && !strings.Contains(notes, "Shisho "+s.now+" or newer"):
+		return errors.Errorf("this release raises the minimum server version, so What's New has to say it needs Shisho %s or newer", s.now)
 	case strings.ContainsRune(notes, 0x2014):
 		return errors.New("What's New has an em dash")
 	}
