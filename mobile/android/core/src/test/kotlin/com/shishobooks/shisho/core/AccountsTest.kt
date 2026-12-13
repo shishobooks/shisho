@@ -299,11 +299,153 @@ class AccountSwitchingTest {
         )
     }
 
+    /** The primary account takes over first, while it's signed in. */
+    @Test
+    fun thePrimaryAccountTakesOverFirst() {
+        val accounts = listOf(account("a"), account("b"), account("c"))
+        assertEquals("c", AccountSwitching.next("a", accounts, primaryId = "c") { true }?.id)
+        assertEquals("b", AccountSwitching.next("a", accounts, primaryId = "c") { it != "c" }?.id, "c's credential is gone")
+        assertEquals("b", AccountSwitching.next("a", accounts, primaryId = "a") { true }?.id, "a is the one signed out of")
+    }
+
+    /** Pressing and holding an account offers to stop it being primary, or with several accounts, to make a signed-in one primary. */
+    @Test
+    fun whatAnAccountOffersForBeingPrimary() {
+        val signedIn = account("a")
+        assertEquals(PrimaryAction.Remove, AccountSwitching.primaryAction(signedIn, primaryId = "a", accountCount = 2) { true })
+        assertEquals(PrimaryAction.Remove, AccountSwitching.primaryAction(account("a", signedOut = true), primaryId = "a", accountCount = 1) { true })
+        assertEquals(PrimaryAction.Make, AccountSwitching.primaryAction(signedIn, primaryId = "b", accountCount = 2) { true })
+        assertEquals(PrimaryAction.Make, AccountSwitching.primaryAction(signedIn, primaryId = null, accountCount = 2) { true })
+        assertNull(AccountSwitching.primaryAction(signedIn, primaryId = null, accountCount = 1) { true }, "nothing else opens at launch")
+        assertNull(AccountSwitching.primaryAction(account("a", signedOut = true), primaryId = null, accountCount = 2) { true })
+        assertNull(AccountSwitching.primaryAction(signedIn, primaryId = null, accountCount = 2) { false }, "its credential is gone")
+    }
+
+    /** Opened from the launcher with its process still running, the app opens on the primary account unless that would stop what's playing. */
+    @Test
+    fun whenTheLauncherOpensThePrimaryAccount() {
+        val primary = account("a")
+        fun opens(primary: Account? = account("a"), playing: Boolean = false, carShowing: Boolean = false, hasCredential: (String) -> Boolean = { true }) =
+            AccountSwitching.opensPrimary(primary, playing, carShowing, hasCredential)
+        assertTrue(opens())
+        assertFalse(opens(primary = null))
+        assertFalse(opens(primary = account("a", signedOut = true)))
+        assertFalse(opens(hasCredential = { it != primary.id }))
+        assertFalse(opens(playing = true))
+        assertFalse(opens(carShowing = true))
+    }
+
     @Test
     fun theSignInScreenListsEveryAccountOnceTheLastIsSignedOutOf() {
         // Signing out of the last account leaves the screen empty, with no
         // other way to reach these to sign in again or remove them.
         val accounts = listOf(account("a", signedOut = true), account("b", signedOut = true))
         assertEquals(listOf("a", "b"), AccountSwitching.onSignInScreen(accounts, except = null) { true }.map { it.id })
+    }
+}
+
+/**
+ * The primary account: the one the app opens each time it starts, whichever
+ * account it was on when it ended, while it's signed in.
+ */
+class PrimaryAccountTest {
+    private val root: File = TempFiles.folder("accounts")
+    private val credentials = MemoryCredentials()
+    private val settings = MemorySettings()
+    private val background = mutableListOf<() -> Unit>()
+
+    private fun store() = AccountStore(root, credentials, settings, inBackground = { background += it })
+
+    @Test
+    fun thePrimaryAccountOpensAtLaunch() {
+        val store = store()
+        store.save(account("a"))
+        store.save(account("b", userId = 2))
+        assertTrue(store.setPrimary("a"))
+        assertEquals("b", store.current?.id, "making it primary doesn't switch to it")
+
+        val relaunched = store()
+        assertEquals("a", relaunched.primary?.id, "kept across launches")
+        assertEquals("a", relaunched.launching { true }?.id)
+        assertEquals("a", relaunched.current?.id)
+        assertEquals("a", store().current?.id, "it's the current account from then on")
+    }
+
+    /** Started for a worker, the player, or a car, or restored by Android, the app keeps the account it was on, so what it was doing for that one carries on. */
+    @Test
+    fun onlyTheLauncherOpensThePrimaryAccount() {
+        val store = store()
+        store.save(account("a"))
+        store.save(account("b", userId = 2))
+        store.setPrimary("a")
+
+        assertEquals("b", store().launching(fromLauncher = false) { true }?.id)
+        assertEquals("b", store().current?.id)
+        assertEquals("a", store().launching(fromLauncher = true) { true }?.id)
+    }
+
+    @Test
+    fun withoutAPrimaryTheLastAccountOpens() {
+        val store = store()
+        store.save(account("a"))
+        store.save(account("b", userId = 2))
+        assertTrue(store.setPrimary("a"))
+        assertTrue(store.setPrimary(null), "no other account becomes primary")
+
+        val relaunched = store()
+        assertNull(relaunched.primary)
+        assertEquals("b", relaunched.launching { true }?.id)
+    }
+
+    /** The last account opens instead, and the primary stays marked for signing in again. */
+    @Test
+    fun aSignedOutPrimaryLeavesTheLastAccount() {
+        val store = store()
+        store.save(account("a"))
+        store.save(account("c", userId = 3))
+        store.save(account("b", userId = 2))
+        store.setPrimary("a")
+        store.save(account("a", signedOut = true), makeCurrent = false)
+
+        assertEquals("b", store().launching { true }?.id)
+        store.save(account("a"), makeCurrent = false)
+        store.setPrimary("c")
+        assertEquals("b", store().launching { it != "c" }?.id, "c's credential is gone")
+        assertEquals("c", store().primary?.id)
+    }
+
+    @Test
+    fun removingThePrimaryAccountLeavesNone() {
+        val store = store()
+        store.save(account("b", userId = 2))
+        store.save(account("gone", signedOut = true), makeCurrent = false)
+        store.setPrimary("gone")
+
+        assertTrue(store.remove("gone"))
+
+        assertNull(store.primary)
+        assertNull(store().primary)
+    }
+
+    /** Signing in to a server set up again makes a new account in place of the old one, which stays primary as the new account. */
+    @Test
+    fun aReplacedPrimaryAccountPassesItOn() {
+        val store = store()
+        store.save(account("old"))
+        store.save(account("b", userId = 2))
+        store.setPrimary("old")
+
+        assertTrue(store.save(account("new", instanceId = "two"), replacing = account("old")))
+
+        assertEquals("new", store.primary?.id)
+        assertEquals("new", store().primary?.id)
+    }
+
+    @Test
+    fun onlyAnAccountOnTheListIsPrimary() {
+        val store = store()
+        store.save(account("a"))
+        assertFalse(store.setPrimary("unknown"))
+        assertNull(store.primary)
     }
 }

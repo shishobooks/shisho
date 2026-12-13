@@ -1,6 +1,7 @@
 package com.shishobooks.shisho
 
 import android.annotation.SuppressLint
+import android.content.Intent
 import android.os.Bundle
 import android.view.KeyEvent
 import android.view.KeyboardShortcutGroup
@@ -24,6 +25,8 @@ class MainActivity : ComponentActivity() {
         installSplashScreen()
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // Before anything reads the model, which this may make.
+        if (savedInstanceState == null && intent?.action == Intent.ACTION_MAIN) (application as ShishoApp).openedFromLauncher()
         // Where the user was, when Android ended the app in the background.
         savedInstanceState?.getString(NAVIGATION)?.let { saved ->
             val navigation = runCatching { Json.decodeFromString(TabNavigation.serializer(), saved) }.getOrNull()

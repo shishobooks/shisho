@@ -1188,6 +1188,9 @@
     "Lowest rating" : {
 
     },
+    "Make Primary" : {
+
+    },
     "Makes the bar span the chapter" : {
 
     },
@@ -1642,6 +1645,9 @@
     "Previous result" : {
 
     },
+    "Primary" : {
+
+    },
     "Published" : {
 
     },
@@ -1779,6 +1785,9 @@
 
     },
     "Remove Download" : {
+
+    },
+    "Remove Primary Status" : {
 
     },
     "Remove every Download from this device?" : {
@@ -2166,6 +2175,9 @@
 
     },
     "The first Books on To Read download by themselves, with all their Files, so what's next is ready offline." : {
+
+    },
+    "The primary account opens each time the app starts. Press and hold an account to change it." : {
 
     },
     "The server at %@ was set up again since %@ signed in, so it's a different server now. Sign in again to start fresh on it. Changes this device hadn't sent were for the earlier server, so none go to this one." : {

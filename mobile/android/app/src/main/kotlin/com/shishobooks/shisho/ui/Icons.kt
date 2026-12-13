@@ -102,6 +102,7 @@ enum class Lucide(@DrawableRes val drawable: Int) {
     Square(R.drawable.lucide_square),
     SquareCheck(R.drawable.lucide_square_check_big),
     Star(R.drawable.lucide_star),
+    StarOff(R.drawable.lucide_star_off),
     StarFill(R.drawable.lucide_star_fill),
     StarHalfFill(R.drawable.lucide_star_half_fill),
     Sun(R.drawable.lucide_sun),

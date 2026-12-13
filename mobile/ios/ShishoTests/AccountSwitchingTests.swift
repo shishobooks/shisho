@@ -30,6 +30,27 @@ final class AccountSwitchingTests: XCTestCase {
         )
     }
 
+    /// The primary account takes over first, while it's signed in.
+    func testThePrimaryAccountTakesOverFirst() {
+        let accounts = [account("a"), account("b"), account("c")]
+        XCTAssertEqual(AccountSwitching.next(after: "a", in: accounts, primaryID: "c") { _ in true }?.id, "c")
+        XCTAssertEqual(AccountSwitching.next(after: "a", in: accounts, primaryID: "c") { $0 != "c" }?.id, "b", "c's credential is gone")
+        XCTAssertEqual(AccountSwitching.next(after: "a", in: accounts, primaryID: "a") { _ in true }?.id, "b", "a is the one signed out of")
+    }
+
+    /// Pressing and holding an account offers to stop it being primary, or
+    /// with several accounts, to make a signed-in one primary.
+    func testWhatAnAccountOffersForBeingPrimary() {
+        let signedIn = account("a")
+        XCTAssertEqual(AccountSwitching.primaryAction(for: signedIn, primaryID: "a", accountCount: 2) { _ in true }, .remove)
+        XCTAssertEqual(AccountSwitching.primaryAction(for: account("a", signedOut: true), primaryID: "a", accountCount: 1) { _ in true }, .remove)
+        XCTAssertEqual(AccountSwitching.primaryAction(for: signedIn, primaryID: "b", accountCount: 2) { _ in true }, .make)
+        XCTAssertEqual(AccountSwitching.primaryAction(for: signedIn, primaryID: nil, accountCount: 2) { _ in true }, .make)
+        XCTAssertNil(AccountSwitching.primaryAction(for: signedIn, primaryID: nil, accountCount: 1) { _ in true }, "nothing else opens at launch")
+        XCTAssertNil(AccountSwitching.primaryAction(for: account("a", signedOut: true), primaryID: nil, accountCount: 2) { _ in true })
+        XCTAssertNil(AccountSwitching.primaryAction(for: signedIn, primaryID: nil, accountCount: 2) { _ in false }, "its credential is gone")
+    }
+
     func testTheSignInScreenListsEveryAccountOnceTheLastIsSignedOutOf() {
         // Signing out of the last account leaves the screen empty, with no
         // other way to reach these to sign in again or remove them.

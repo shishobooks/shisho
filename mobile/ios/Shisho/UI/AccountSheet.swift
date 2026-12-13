@@ -69,78 +69,134 @@ struct AccountSheet: View {
     }
 
     /// Every account on this device: tapping one opens its library at once,
-    /// from its own copy, and syncs it. Pressing and holding a signed-out one
-    /// offers to remove it from this device, as VoiceOver's actions do; the
+    /// from its own copy, and syncs it. Pressing and holding one, as
+    /// VoiceOver's actions do, makes it primary or stops it being primary.
+    /// It also offers to remove a signed-out one from this device, and the
     /// sheet stays open without it.
     private func accountsCard(_ current: Account) -> some View {
-        VStack(spacing: 0) {
-            ForEach(model.allAccounts) { account in
-                let signedOut = model.isSignedOut(account)
-                Button {
-                    guard account.id != current.id else { return }
-                    dismiss()
-                    model.switchAccount(to: account.id)
-                } label: {
-                    HStack(spacing: 12) {
-                        AccountAvatar(account: account, size: 32)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(account.username)
-                                .font(.geist(.subheadline, weight: .semibold))
-                                .foregroundStyle(Theme.foreground)
-                            Text(signedOut
-                                 ? String(localized: "\(account.serverURL.host() ?? account.serverURL.absoluteString) · Signed out")
-                                 : account.serverURL.host() ?? account.serverURL.absoluteString)
-                                .font(.geist(.footnote))
-                                .foregroundStyle(Theme.mutedForeground)
-                                .lineLimit(1)
+        let all = model.allAccounts
+        let primaryID = model.primaryAccountID
+        return VStack(spacing: 8) {
+            VStack(spacing: 0) {
+                ForEach(all) { account in
+                    let signedOut = model.isSignedOut(account)
+                    let isPrimary = account.id == primaryID
+                    let primaryAction = model.primaryAction(for: account, primaryID: primaryID, accountCount: all.count)
+                    Button {
+                        guard account.id != current.id else { return }
+                        dismiss()
+                        model.switchAccount(to: account.id)
+                    } label: {
+                        HStack(spacing: 12) {
+                            AccountAvatar(account: account, size: 32)
+                            VStack(alignment: .leading, spacing: 2) {
+                                // The badge goes under the name when they don't
+                                // fit side by side, so the name doesn't break
+                                // mid-word for it.
+                                if isPrimary {
+                                    ViewThatFits(in: .horizontal) {
+                                        HStack(spacing: 6) {
+                                            username(account)
+                                            PrimaryAccountBadge()
+                                        }
+                                        VStack(alignment: .leading, spacing: 4) {
+                                            username(account)
+                                            PrimaryAccountBadge()
+                                        }
+                                    }
+                                } else {
+                                    username(account)
+                                }
+                                Text(signedOut
+                                     ? String(localized: "\(account.serverURL.host() ?? account.serverURL.absoluteString) · Signed out")
+                                     : account.serverURL.host() ?? account.serverURL.absoluteString)
+                                    .font(.geist(.footnote))
+                                    .foregroundStyle(Theme.mutedForeground)
+                                    .lineLimit(1)
+                            }
+                            Spacer()
+                            if account.id == current.id {
+                                Icon(.check, size: 18, relativeTo: .subheadline)
+                                    .foregroundStyle(Theme.primary)
+                            }
                         }
-                        Spacer()
-                        if account.id == current.id {
-                            Icon(.check, size: 18, relativeTo: .subheadline)
-                                .foregroundStyle(Theme.primary)
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: 56)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(account.id == current.id ? .isSelected : [])
+                    .accessibilityHint(account.id == current.id ? "" : String(localized: "Switches to this account"))
+                    .accessibilityIdentifier("account.switch.\(account.username)")
+                    .contextMenu {
+                        switch primaryAction {
+                        case .remove:
+                            Button { model.setPrimaryAccount(nil) } label: {
+                                Label("Remove Primary Status", menuIcon: .starOff)
+                            }
+                            .accessibilityIdentifier("account.primary.remove")
+                        case .make:
+                            Button { model.setPrimaryAccount(account.id) } label: {
+                                Label("Make Primary", menuIcon: .star)
+                            }
+                            .accessibilityIdentifier("account.primary.make")
+                        case nil:
+                            EmptyView()
+                        }
+                        if signedOut {
+                            Button(role: .destructive) { askToRemove(account) } label: {
+                                Label("Remove from This Device", menuIcon: .trash)
+                            }
+                            .accessibilityIdentifier("account.remove")
                         }
                     }
-                    .padding(.horizontal, 16)
-                    .frame(minHeight: 56)
-                    .contentShape(Rectangle())
+                    .accessibilityActions {
+                        switch primaryAction {
+                        case .remove:
+                            Button("Remove Primary Status") { model.setPrimaryAccount(nil) }
+                        case .make:
+                            Button("Make Primary") { model.setPrimaryAccount(account.id) }
+                        case nil:
+                            EmptyView()
+                        }
+                        if signedOut {
+                            Button("Remove from This Device") { askToRemove(account) }
+                        }
+                    }
+                    Divider().overlay(Theme.border)
+                }
+                Button {
+                    dismiss()
+                    model.addingAccount = true
+                } label: {
+                    Label("Add Server", icon: .plus, size: 17)
+                        .font(.geist(.subheadline, weight: .semibold))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: 48)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityElement(children: .combine)
-                .accessibilityAddTraits(account.id == current.id ? .isSelected : [])
-                .accessibilityHint(account.id == current.id ? "" : String(localized: "Switches to this account"))
-                .accessibilityIdentifier("account.switch.\(account.username)")
-                .contextMenu {
-                    if signedOut {
-                        Button(role: .destructive) { askToRemove(account) } label: {
-                            Label("Remove from This Device", menuIcon: .trash)
-                        }
-                        .accessibilityIdentifier("account.remove")
-                    }
-                }
-                .accessibilityActions {
-                    if signedOut {
-                        Button("Remove from This Device") { askToRemove(account) }
-                    }
-                }
-                Divider().overlay(Theme.border)
+                .foregroundStyle(Theme.primary)
+                .accessibilityIdentifier("account.add")
             }
-            Button {
-                dismiss()
-                model.addingAccount = true
-            } label: {
-                Label("Add Server", icon: .plus, size: 17)
-                    .font(.geist(.subheadline, weight: .semibold))
+            .cardStyle()
+            .confirmingRemoval($removal)
+            if all.count > 1 {
+                Text("The primary account opens each time the app starts. Press and hold an account to change it.")
+                    .font(.geist(.footnote))
+                    .foregroundStyle(Theme.mutedForeground)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 16)
-                    .frame(minHeight: 48)
-                    .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .foregroundStyle(Theme.primary)
-            .accessibilityIdentifier("account.add")
         }
-        .cardStyle()
-        .confirmingRemoval($removal)
+    }
+
+    private func username(_ account: Account) -> some View {
+        Text(account.username)
+            .font(.geist(.subheadline, weight: .semibold))
+            .foregroundStyle(Theme.foreground)
     }
 
     private func askToRemove(_ account: Account) {
@@ -338,5 +394,18 @@ struct DiagnosticsSheet: View {
         }
         .tint(Theme.primary)
         .presentationDragIndicator(.visible)
+    }
+}
+
+/// Marks the account the app opens each time it starts.
+private struct PrimaryAccountBadge: View {
+    var body: some View {
+        Text("Primary")
+            .font(.geist(.caption2, weight: .semibold))
+            .foregroundStyle(Theme.primary)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(Theme.primary.opacity(0.12), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+            .fixedSize()
     }
 }

@@ -425,6 +425,10 @@
         <item quantity="other">%d changes made on this device never reached the server and will be lost.</item>
     </plurals>
     <string name="remove_account_unsent_unknown">The app couldn\'t tell whether every change made on this device reached the server. Any that didn\'t will be lost.</string>
+    <string name="primary_account">Primary</string>
+    <string name="make_primary">Make Primary</string>
+    <string name="remove_primary">Remove Primary Status</string>
+    <string name="primary_hint">The primary account opens each time the app starts. Press and hold an account to change it.</string>
     <string name="avatar">Avatar</string>
     <string name="avatar_color">Color</string>
     <string name="avatar_icon">Icon</string>

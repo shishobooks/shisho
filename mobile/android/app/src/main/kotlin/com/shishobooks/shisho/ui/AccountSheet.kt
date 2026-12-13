@@ -10,6 +10,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
@@ -48,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import com.shishobooks.shisho.R
 import com.shishobooks.shisho.core.Account
+import com.shishobooks.shisho.core.PrimaryAction
 import com.shishobooks.shisho.core.syncState as readSyncState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -130,9 +133,9 @@ private fun Identity(account: Account, pickLook: () -> Unit) {
 
 /**
  * Every account on this device: tapping one opens its library at once, from
- * its own copy, and syncs it. Pressing and holding a signed-out one offers to
- * remove it from this device, as TalkBack's actions do; the sheet stays open
- * without it.
+ * its own copy, and syncs it. Pressing and holding one, as TalkBack's actions
+ * do, makes it primary or stops it being primary. It also offers to remove a
+ * signed-out one from this device, and the sheet stays open without it.
  */
 @Composable
 private fun AccountsCard(current: Account) {
@@ -140,55 +143,108 @@ private fun AccountsCard(current: Account) {
     val scope = rememberCoroutineScope()
     var removal by remember { mutableStateOf<AccountRemoval?>(null) }
     val removeLabel = text(R.string.remove_account)
-    Card(Modifier.fillMaxWidth()) {
-        model.allAccounts.forEach { account ->
-            val on = account.id == current.id
-            val signedOut = model.isSignedOut(account)
-            var menu by remember(account.id) { mutableStateOf(false) }
-            val askToRemove = { scope.launch { removal = AccountRemoval(account, model.unsentChanges(account)) } }
-            Box {
-                CardRow(
-                    { if (!on) model.switchAccount(account.id) },
-                    Modifier.testTag("account.switch.${account.username}").semantics {
-                        selected = on
-                        if (signedOut) {
-                            customActions = listOf(
-                                CustomAccessibilityAction(removeLabel) {
-                                    askToRemove()
-                                    true
+    val makePrimaryLabel = text(R.string.make_primary)
+    val removePrimaryLabel = text(R.string.remove_primary)
+    val all = model.allAccounts
+    val primaryId = model.primaryAccountId
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Card(Modifier.fillMaxWidth()) {
+            all.forEach { account ->
+                val on = account.id == current.id
+                val signedOut = model.isSignedOut(account)
+                val isPrimary = account.id == primaryId
+                var menu by remember(account.id) { mutableStateOf(false) }
+                val askToRemove = { scope.launch { removal = AccountRemoval(account, model.unsentChanges(account)) } }
+                val primaryChoice = when (model.primaryAction(account, primaryId, all.size)) {
+                    PrimaryAction.Remove -> PrimaryChoice(removePrimaryLabel, "account.primary.remove", Lucide.StarOff) { model.setPrimaryAccount(null) }
+                    PrimaryAction.Make -> PrimaryChoice(makePrimaryLabel, "account.primary.make", Lucide.Star) { model.setPrimaryAccount(account.id) }
+                    null -> null
+                }
+                Box {
+                    CardRow(
+                        { if (!on) model.switchAccount(account.id) },
+                        Modifier.testTag("account.switch.${account.username}").semantics {
+                            selected = on
+                            customActions = listOfNotNull(
+                                primaryChoice?.let { choice ->
+                                    CustomAccessibilityAction(choice.label) {
+                                        choice.act()
+                                        true
+                                    }
+                                },
+                                if (signedOut) {
+                                    CustomAccessibilityAction(removeLabel) {
+                                        askToRemove()
+                                        true
+                                    }
+                                } else {
+                                    null
                                 },
                             )
-                        }
-                    },
-                    if (on) null else text(R.string.switch_hint),
-                    onLongClick = if (signedOut) ({ menu = true }) else null,
-                ) {
-                    AccountAvatar(account, 32.dp)
-                    Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
-                        Text(account.username, style = Type.subheadline.semibold)
-                        OneLine(if (signedOut) text(R.string.signed_out_account, account.host) else account.host, color = Theme.mutedForeground, style = Type.footnote)
-                    }
-                    if (on) Icon(Lucide.Check, 18.dp, tint = Theme.primary)
-                }
-                ChoiceMenu(menu, { menu = false }) {
-                    MenuItem(
-                        removeLabel, "account.remove",
-                        {
-                            menu = false
-                            askToRemove()
                         },
-                        Lucide.Trash, destructive = true,
-                    )
+                        if (on) null else text(R.string.switch_hint),
+                        onLongClick = if (signedOut || primaryChoice != null) ({ menu = true }) else null,
+                    ) {
+                        AccountAvatar(account, 32.dp)
+                        Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
+                            // The badge goes under the name when they don't fit
+                            // side by side, so neither breaks mid-word.
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+                                Text(account.username, style = Type.subheadline.semibold)
+                                if (isPrimary) PrimaryAccountBadge()
+                            }
+                            OneLine(if (signedOut) text(R.string.signed_out_account, account.host) else account.host, color = Theme.mutedForeground, style = Type.footnote)
+                        }
+                        if (on) Icon(Lucide.Check, 18.dp, tint = Theme.primary)
+                    }
+                    ChoiceMenu(menu, { menu = false }) {
+                        primaryChoice?.let { choice ->
+                            MenuItem(
+                                choice.label, choice.tag,
+                                {
+                                    menu = false
+                                    choice.act()
+                                },
+                                choice.icon,
+                            )
+                        }
+                        if (signedOut) {
+                            MenuItem(
+                                removeLabel, "account.remove",
+                                {
+                                    menu = false
+                                    askToRemove()
+                                },
+                                Lucide.Trash, destructive = true,
+                            )
+                        }
+                    }
                 }
+                Hairline()
             }
-            Hairline()
+            CardRow(model::addAccount, Modifier.testTag("account.add"), minHeight = 48.dp) {
+                Icon(Lucide.Plus, 17.dp, tint = Theme.primary)
+                Text(text(R.string.add_server), color = Theme.primary, style = Type.subheadline.semibold)
+            }
         }
-        CardRow(model::addAccount, Modifier.testTag("account.add"), minHeight = 48.dp) {
-            Icon(Lucide.Plus, 17.dp, tint = Theme.primary)
-            Text(text(R.string.add_server), color = Theme.primary, style = Type.subheadline.semibold)
+        if (all.size > 1) {
+            Text(text(R.string.primary_hint), Modifier.fillMaxWidth().padding(horizontal = 16.dp), Theme.mutedForeground, style = Type.footnote)
         }
     }
     removal?.let { RemoveAccountDialog(it) { removal = null } }
+}
+
+/** The menu's choice for an account's primary status, which TalkBack offers as an action too. */
+private class PrimaryChoice(val label: String, val tag: String, val icon: Lucide, val act: () -> Unit)
+
+/** Marks the account the app opens each time it starts. */
+@Composable
+private fun PrimaryAccountBadge() {
+    Text(
+        text(R.string.primary_account),
+        Modifier.background(Theme.primary.copy(alpha = 0.12f), RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 2.dp),
+        Theme.primary, style = Type.caption2.semibold,
+    )
 }
 
 /**

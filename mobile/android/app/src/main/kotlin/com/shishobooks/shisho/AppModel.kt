@@ -21,6 +21,7 @@ import com.shishobooks.shisho.core.Account
 import com.shishobooks.shisho.core.AccountMatch
 import com.shishobooks.shisho.core.AccountStore
 import com.shishobooks.shisho.core.AccountSwitching
+import com.shishobooks.shisho.core.PrimaryAction
 import com.shishobooks.shisho.core.ApiClient
 import com.shishobooks.shisho.core.ApiError
 import com.shishobooks.shisho.core.AppTab
@@ -138,7 +139,7 @@ sealed class SignInProblem(cause: Throwable? = null) : Exception(cause) {
  * The app's one model: which account shows, how it syncs, and where the user
  * is in it. Everything on it runs on the main thread.
  */
-class AppModel(private val context: Context) {
+class AppModel(private val context: Context, opensPrimary: Boolean = false) {
     private val scope = MainScope()
 
     /** The app's own scope, for work that outlives a screen, as closing what it opened. */
@@ -727,9 +728,9 @@ class AppModel(private val context: Context) {
     // Accounts
 
     /**
-     * Counts changes to the list of accounts that change neither the account
-     * showing nor the sign-in screen's, such as removing one from the Account
-     * sheet.
+     * Counts changes to the accounts that change neither the account showing
+     * nor the sign-in screen's, such as removing one from the Account sheet or
+     * changing which is primary.
      */
     private var accountsChanged by mutableIntStateOf(0)
 
@@ -781,12 +782,67 @@ class AppModel(private val context: Context) {
         }
     }
 
+    /** The account the app opens each time it starts, or null for the one it was on when it ended. */
+    val primaryAccountId: String?
+        get() {
+            // A sign-in that replaces the primary account passes it on.
+            session
+            accountsChanged
+            return accounts.primary?.id
+        }
+
+    /** What pressing and holding account in a list of accountCount offers for being primary. */
+    fun primaryAction(account: Account, primaryId: String?, accountCount: Int): PrimaryAction? =
+        AccountSwitching.primaryAction(account, primaryId, accountCount, credentials::contains)
+
+    /** Makes an account the one the app opens each time it starts, or with null, leaves none. */
+    fun setPrimaryAccount(id: String?) {
+        if (!accounts.setPrimary(id)) {
+            log(Diagnostics.Category.App, "couldn't change the primary account")
+            return
+        }
+        accountsChanged++
+    }
+
+    /**
+     * Opens the primary account when the app opens from the launcher with its
+     * process still running, as after it's swiped away from the recent apps,
+     * as a new process does: on its Home, with nothing left open, even when
+     * it's the account showing already.
+     */
+    fun openPrimary() {
+        val primary = accounts.primary ?: return
+        val playing = session?.player?.isPlaying == true
+        if (!AccountSwitching.opensPrimary(primary, playing, carShowing) { credentials[it] != null }) return
+        // A sign-in started before, from Add Server or a signed-out
+        // account's screen, mustn't take over once it's answered.
+        launcherOpens++
+        if (addingAccount) {
+            closeAddAccount()
+        } else {
+            signInAttempts++
+            signingIn = false
+            signInProblem = null
+        }
+        if (primary.id == session?.account?.id) {
+            closeReader()
+            showPlayer(false)
+            showingAccount = false
+            navigation = TabNavigation(AppTab.Home)
+        } else {
+            switchAccount(primary.id, AppTab.Home)
+        }
+    }
+
+    /** Counts openPrimary's resets, which cancel sign-ins started before them. */
+    private var launcherOpens = 0
+
     /**
      * Opens another account at once: each has its own database, so what shows
      * is that account's copy, and a sync brings it up to date. One whose
      * sign-in ended opens the sign-in screen for it.
      */
-    fun switchAccount(id: String) {
+    fun switchAccount(id: String, tab: AppTab = navigation.tab) {
         val account = accounts[id] ?: return
         if (id == session?.account?.id) return
         syncs.stop()
@@ -796,7 +852,7 @@ class AppModel(private val context: Context) {
         signedOutAccount = if (opened == null) account else null
         // What went wrong signing in to another account isn't this one's.
         signInProblem = null
-        show(opened)
+        show(opened, tab)
         if (opened != null) scope.launch { syncNow() }
     }
 
@@ -889,12 +945,13 @@ class AppModel(private val context: Context) {
         val client = ApiClient(address.url, credential = null, installation = installation)
         val startedAt = accountsOpened
         val closingsAtStart = addServerClosings.takeIf { addingAccount }
+        val launcherOpensAtStart = launcherOpens
         val response = try {
             client.signIn(username, password)
         } catch (error: ApiError) {
             throw SignInProblem.Refused(error)
         }
-        changingAccounts.withLock { open(response, address, startedAt, closingsAtStart) }
+        changingAccounts.withLock { open(response, address, startedAt, closingsAtStart, launcherOpensAtStart) }
     }
 
     /**
@@ -927,10 +984,11 @@ class AppModel(private val context: Context) {
      * those before it have finished, so two can't both replace the same
      * account.
      */
-    private suspend fun open(response: SignInResponse, address: ServerAddress, startedAt: Int, closingsAtStart: Int?) {
+    private suspend fun open(response: SignInResponse, address: ServerAddress, startedAt: Int, closingsAtStart: Int?, launcherOpensAtStart: Int) {
         // A sign-in from Add Server, canceled since, mustn't replace an
-        // account once the user has turned away from it.
-        fun canceled() = closingsAtStart != null && closingsAtStart != addServerClosings
+        // account once the user has turned away from it, nor one the app
+        // has since opened again from the launcher.
+        fun canceled() = (closingsAtStart != null && closingsAtStart != addServerClosings) || launcherOpensAtStart != launcherOpens
         if (canceled()) throw abandon(response, address, SignInProblem.Canceled())
         val match = accounts.match(address.url, response.user.id, response.server.instanceId)
         val known = (match as? AccountMatch.Same)?.account
@@ -1098,7 +1156,7 @@ class AppModel(private val context: Context) {
                         signedOutAccount = null
                         syncStatus = SyncStatus.Idle
                         // Another account still signed in takes over.
-                        val next = AccountSwitching.next(accountId, accounts.accounts, credentials::contains)
+                        val next = AccountSwitching.next(accountId, accounts.accounts, accounts.primary?.id) { credentials[it] != null }
                         if (next != null) switchAccount(next.id) else show(null)
                     }
                 }
@@ -1142,7 +1200,7 @@ class AppModel(private val context: Context) {
         credentials.remove(account.id)
         serverReplacedAccountId = account.id.takeIf { serverReplaced }
         syncStatus = SyncStatus.Idle
-        val next = AccountSwitching.next(account.id, accounts.accounts, credentials::contains)
+        val next = AccountSwitching.next(account.id, accounts.accounts, accounts.primary?.id) { credentials[it] != null }
         if (next != null) {
             accounts.save(account, makeCurrent = false)
             endedSignIn = account
@@ -1455,7 +1513,12 @@ class AppModel(private val context: Context) {
     // Last, once everything it touches is made.
     init {
         network = watchNetwork(context) { now -> scope.launch { networkChanged(now) } }
-        accounts.current?.let { current ->
+        // Opened from the launcher, the primary account opens before anything
+        // shows, so the one the app was on when it ended never does. Made for a
+        // worker, the player, or a car, or restored by Android, the app opens
+        // the account it was on, so what it was doing for that one carries on.
+        val opening = accounts.launching(fromLauncher = opensPrimary) { credentials[it] != null }
+        opening?.let { current ->
             if (current.signedOut) {
                 signedOutAccount = current
             } else {
