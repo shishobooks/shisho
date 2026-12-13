@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-13
+
+### Features
+- Primary account in the iOS and Android apps (#1095)
+- Show which files input converters skipped, and why (#1094)
+- Finish History Import: remember choices across imports, pair with KOReader copies, choose per Read-through (#1093)
+- Import To Read and shelves as Lists from a Goodreads or StoryGraph export (#1092)
+- Download Currently Reading, To Read and Lists on cover menus, and reading and listening in heatmap tooltips (#1090)
+- Bring the Android app in line with iOS, and remove accounts from either app (#1088)
+- Import Read-throughs and Ratings from a Goodreads or StoryGraph export (#1086)
+- Show skip back instead of skip forward in the app's mini player (#1083)
+
+### Bug Fixes
+- KOReader plugin checks for a newer place when woken right after its sleep sync (#1091)
+
+### Testing
+- Fix the Android Acknowledgements flow timing out on CI (#1087)
+- Delete a worktree's iOS build in mise cleanup (#1085)
+- Delete the temp folders and databases the app's unit tests make (#1084)
+
+### CI/CD
+- Upload the Android app to Google Play's internal test on master, as TestFlight does for iOS (#1082)
+
+### Other
+- Bump the minor-and-patch group across 1 directory with 7 updates (#1089)
+
 ## [0.13.0] - 2026-12-10
 
 ### Breaking Changes
