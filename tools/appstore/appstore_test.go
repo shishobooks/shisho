@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -377,6 +378,62 @@ func TestNewestBuildReadsOnePage(t *testing.T) {
 	assert.Len(t, *requests, 1)
 }
 
+func TestBuildFindsTheNumber(t *testing.T) {
+	t.Parallel()
+	var query url.Values
+	s, _ := fakeStore(t, func(w http.ResponseWriter, r *http.Request) {
+		query = r.URL.Query()
+		if query.Get("filter[version]") == "82" {
+			reply(w, map[string]any{"data": []resource{{ID: "picked"}}})
+			return
+		}
+		reply(w, map[string]any{"data": []resource{}})
+	})
+	build, err := s.build(context.Background(), "0.2.0", "82")
+	require.NoError(t, err)
+	assert.Equal(t, "picked", build.ID)
+	assert.Equal(t, "0.2.0", query.Get("filter[preReleaseVersion.version]"), "a build of the version in development")
+	assert.Equal(t, "app", query.Get("filter[app]"))
+	assert.Equal(t, "VALID", query.Get("filter[processingState]"))
+	assert.Equal(t, "false", query.Get("filter[expired]"))
+
+	_, err = s.build(context.Background(), "0.2.0", "81")
+	require.ErrorContains(t, err, "81")
+}
+
+func TestPickBuild(t *testing.T) {
+	t.Parallel()
+	s, _ := fakeStore(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/build"):
+			reply(w, map[string]any{"data": resource{ID: "staged", Attributes: map[string]any{"version": "80"}}})
+		case r.URL.Query().Get("filter[version]") != "":
+			reply(w, map[string]any{"data": []resource{{ID: "numbered", Attributes: map[string]any{"version": r.URL.Query().Get("filter[version]")}}}})
+		default:
+			reply(w, map[string]any{"data": []resource{{ID: "newest", Attributes: map[string]any{"version": "85"}}}})
+		}
+	})
+	ctx := context.Background()
+	staged := version("0.2.0", "READY_FOR_REVIEW")
+	for name, tc := range map[string]struct {
+		staged *resource
+		number string
+		want   string
+	}{
+		"the newest":                     {want: "newest"},
+		"the one numbered":               {number: "82", want: "numbered"},
+		"the one in a submission":        {staged: &staged, want: "staged"},
+		"the one in a submission, named": {staged: &staged, number: "80", want: "staged"},
+	} {
+		build, err := s.pickBuild(ctx, tc.staged, "0.2.0", tc.number)
+		require.NoError(t, err, name)
+		assert.Equal(t, tc.want, build.ID, name)
+	}
+	_, err := s.pickBuild(ctx, &staged, "0.2.0", "82")
+	require.ErrorContains(t, err, "80", "a submission holds its build")
+	require.ErrorContains(t, err, "take it out")
+}
+
 func TestStagedBuild(t *testing.T) {
 	t.Parallel()
 	s, _ := fakeStore(t, func(w http.ResponseWriter, _ *http.Request) {
@@ -492,6 +549,121 @@ func TestCommitAndPushAfterMasterMoved(t *testing.T) {
 	log, err := r.git(ctx, "log", "--format=%s", "origin/master")
 	require.NoError(t, err)
 	assert.Equal(t, "[Release] ios-v0.1.0\nMerged meanwhile\nFirst", log)
+}
+
+func TestOnMaster(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	r, first := testRepo(t)
+	_, err := r.git(ctx, "commit", "-q", "--allow-empty", "-m", "Not pushed")
+	require.NoError(t, err)
+	unpushed, err := r.git(ctx, "rev-parse", "HEAD")
+	require.NoError(t, err)
+
+	require.NoError(t, r.onMaster(ctx, first), "a commit of origin's master")
+	require.ErrorContains(t, r.onMaster(ctx, unpushed), "isn't on master", "master as origin has it, not this checkout's")
+	require.ErrorContains(t, r.onMaster(ctx, strings.Repeat("ab", 20)), "fetch", "a commit this clone doesn't have")
+
+	alone := repo{t.TempDir()}
+	for _, args := range [][]string{
+		{"init", "-q", "-b", "master"},
+		{"-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "First"},
+	} {
+		_, err := alone.git(ctx, args...)
+		require.NoError(t, err)
+	}
+	head, err := alone.git(ctx, "rev-parse", "HEAD")
+	require.NoError(t, err)
+	require.ErrorContains(t, alone.onMaster(ctx, head), "origin/master", "git's own word on a clone with no origin")
+}
+
+func TestDraftsAreTheBuilds(t *testing.T) {
+	t.Parallel()
+	r := repo{t.TempDir()}
+	assert.NotEqual(t, r.draftPath("0.2.0", "82"), r.draftPath("0.2.0", "85"), "a draft for one build isn't another's")
+}
+
+func TestMinimumServerAtTheBuild(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	r, _ := testRepo(t)
+	commit := func(server string) string {
+		t.Helper()
+		require.NoError(t, writeFile(r.path(installFile), []byte(`static let minimumServerVersion = "`+server+`"`)))
+		_, err := r.git(ctx, "add", "--", installFile)
+		require.NoError(t, err)
+		_, err = r.git(ctx, "commit", "-q", "-m", "Need "+server)
+		require.NoError(t, err)
+		head, err := r.git(ctx, "rev-parse", "HEAD")
+		require.NoError(t, err)
+		return head
+	}
+	built := commit("0.10.0")
+	commit("0.11.0")
+	server, err := r.minimumServer(ctx, built)
+	require.NoError(t, err)
+	assert.Equal(t, "0.10.0", server, "what the build needs, not master's newer app")
+}
+
+func TestReleaseRefusesStrayArguments(t *testing.T) {
+	t.Parallel()
+	err := release(context.Background(), nil, repo{t.TempDir()}, []string{"-build", "82", "--", "-screenshots", "framed"})
+	require.ErrorContains(t, err, "-screenshots", "a second -- would drop the flags after it")
+}
+
+func TestChangesStopAtTheBuild(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	r, _ := testRepo(t)
+	_, err := r.git(ctx, "tag", "ios-v0.1.0")
+	require.NoError(t, err)
+	commit := func(file, subject string) string {
+		t.Helper()
+		require.NoError(t, writeFile(r.path(file), []byte(subject)))
+		_, err := r.git(ctx, "add", "--", file)
+		require.NoError(t, err)
+		_, err = r.git(ctx, "commit", "-q", "-m", subject)
+		require.NoError(t, err)
+		head, err := r.git(ctx, "rev-parse", "HEAD")
+		require.NoError(t, err)
+		return head
+	}
+	built := commit("mobile/ios/Shisho/A.swift", "In the build")
+	commit("mobile/ios/Shisho/B.swift", "After the build")
+
+	changes, err := r.changes(ctx, "ios-v0.1.0", built)
+	require.NoError(t, err)
+	assert.Contains(t, changes, "In the build")
+	assert.NotContains(t, changes, "After the build")
+}
+
+func TestTakesBuilds(t *testing.T) {
+	t.Parallel()
+	for state, takes := range map[string]bool{
+		"PREPARE_FOR_SUBMISSION": true, "WAITING_FOR_REVIEW": true, "IN_REVIEW": true, "REJECTED": true,
+		"PENDING_DEVELOPER_RELEASE": false, "PROCESSING_FOR_DISTRIBUTION": false, "READY_FOR_DISTRIBUTION": false,
+	} {
+		err := takesBuilds([]resource{version("0.1.0", "READY_FOR_DISTRIBUTION"), version("0.2.0", state)}, "0.2.0")
+		if takes {
+			require.NoError(t, err, state)
+		} else {
+			require.ErrorContains(t, err, "mise ios:publish", state)
+		}
+	}
+	for state, publishes := range map[string]bool{
+		"PENDING_DEVELOPER_RELEASE": true, "READY_FOR_DISTRIBUTION": true, "PROCESSING_FOR_DISTRIBUTION": true,
+		"ACCEPTED": false, "PENDING_APPLE_RELEASE": false, "REPLACED_WITH_NEW_VERSION": false,
+	} {
+		err := takesBuilds([]resource{version("0.2.0", state)}, "0.2.0")
+		_, _, refused := approved([]resource{version("0.2.0", state)}, "0.2.0")
+		assert.Equal(t, publishes, refused == nil, "ios:publish takes %s", state)
+		if publishes {
+			assert.NotContains(t, err.Error(), "can't release", state)
+		} else {
+			require.ErrorContains(t, err, "can't release it yet", "ios:publish refuses %s, so the advice can't stop at it", state)
+		}
+	}
+	require.NoError(t, takesBuilds([]resource{version("0.1.0", "READY_FOR_DISTRIBUTION")}, "0.2.0"), "a version App Store Connect hasn't heard of yet")
 }
 
 func TestIsLater(t *testing.T) {
