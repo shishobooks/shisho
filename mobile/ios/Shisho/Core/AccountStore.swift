@@ -135,6 +135,8 @@ final class AccountStore {
     private struct Index: Codable {
         var accounts: [Account] = []
         var currentID: String?
+        /// The account opened each time the app starts, while it's signed in.
+        var primaryID: String?
         /// Accounts removed whose folders may not all be deleted yet.
         var removing: [String]?
     }
@@ -186,6 +188,39 @@ final class AccountStore {
         index.accounts.first { $0.id == index.currentID }
     }
 
+    /// The account the app opens each time it starts, whichever it was on
+    /// when it ended, so other accounts stay open only while the app is.
+    var primary: Account? {
+        index.accounts.first { $0.id == index.primaryID }
+    }
+
+    /// Makes the account with id the primary one, or with nil leaves none,
+    /// and whether that reached the disk. Only an account on the list can be.
+    @discardableResult
+    func setPrimary(_ id: String?) -> Bool {
+        if let id, !index.accounts.contains(where: { $0.id == id }) {
+            return false
+        }
+        let before = index
+        index.primaryID = id
+        guard write() else {
+            index = before
+            return false
+        }
+        return true
+    }
+
+    /// The account to open as the app starts: the primary one while it's
+    /// signed in, made current, or else the current one.
+    func launching(hasCredential: (String) -> Bool) -> Account? {
+        if let primary, primary.id != index.currentID,
+           !AccountSwitching.isSignedOut(primary, hasCredential: hasCredential) {
+            index.currentID = primary.id
+            write()
+        }
+        return current
+    }
+
     /// The account a sign-in to a user on a server is, so signing in again
     /// reuses its database.
     func match(serverURL: URL, userID: Int, instanceID: String) -> AccountMatch {
@@ -224,6 +259,10 @@ final class AccountStore {
     func save(_ account: Account, replacing replaced: Account) -> Bool {
         let before = index
         index.accounts.removeAll { $0.id == replaced.id }
+        // The account in its place takes over as primary.
+        if index.primaryID == replaced.id {
+            index.primaryID = account.id
+        }
         index.removing = (index.removing ?? []) + [replaced.id]
         guard save(account) else {
             index = before
@@ -246,6 +285,9 @@ final class AccountStore {
         index.accounts.removeAll { $0.id == id }
         if index.currentID == id {
             index.currentID = nil
+        }
+        if index.primaryID == id {
+            index.primaryID = nil
         }
         index.removing = (index.removing ?? []) + [id]
         guard write() else {

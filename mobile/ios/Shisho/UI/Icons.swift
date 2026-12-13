@@ -88,6 +88,7 @@ enum Lucide: String, CaseIterable {
     case star
     case starFill = "star-fill"
     case starHalfFill = "star-half-fill"
+    case starOff = "star-off"
     case sun
     case tags
     case trash = "trash-2"

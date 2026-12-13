@@ -4,7 +4,7 @@
 # so its library is empty. Signed out, it stays in the list until it's
 # removed from the device. Once the last account is signed out of, the
 # sign-in screen lists it, which is the only way left to sign in to it
-# again or remove it.
+# again or remove it. An account made primary opens at each launch.
 appId: ${APP_ID}
 name: Switch between accounts
 tags:
@@ -80,6 +80,79 @@ tags:
       TAP_ID: account.switch.${READER_USERNAME}
       UNTIL_TEXT: No Books yet
 - assertNotVisible: The Harness Novel
+
+# The primary account opens at the next launch, whichever account was open
+# when the app ended, with no server needed. Pressing and holding it again
+# stops it being primary. A stall can drop a press, so each is pressed again
+# while its menu hasn't come, a few times at most.
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: account.button
+      UNTIL_ID: account.switch.harness
+- repeat:
+    while:
+      notVisible:
+        text: Make Primary
+    times: 3
+    commands:
+      - longPressOn:
+          id: account.switch.harness
+      - extendedWaitUntil:
+          visible:
+            text: Make Primary
+          timeout: 30000
+          optional: true
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_TEXT: Make Primary
+      UNTIL_TEXT: Make Primary
+      UNTIL_GONE: "true"
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: account.done
+      UNTIL_ID: account.done
+      UNTIL_GONE: "true"
+- stopApp
+- launchApp:
+    stopApp: false
+    permissions: {}
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: tab.library
+      UNTIL_TEXT: The Harness Novel
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: account.button
+      UNTIL_ID: account.switch.harness
+- repeat:
+    while:
+      notVisible:
+        text: Remove Primary Status
+    times: 3
+    commands:
+      - longPressOn:
+          id: account.switch.harness
+      - extendedWaitUntil:
+          visible:
+            text: Remove Primary Status
+          timeout: 30000
+          optional: true
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_TEXT: Remove Primary Status
+      UNTIL_TEXT: Remove Primary Status
+      UNTIL_GONE: "true"
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: account.switch.${READER_USERNAME}
+      UNTIL_TEXT: No Books yet
 
 - runScript:
     file: scripts/go_online.js

@@ -1,6 +1,7 @@
 package com.shishobooks.shisho
 
 import android.annotation.SuppressLint
+import android.content.Intent
 import android.os.Bundle
 import android.view.KeyEvent
 import android.view.KeyboardShortcutGroup
@@ -29,7 +30,12 @@ class MainActivity : ComponentActivity() {
             val navigation = runCatching { Json.decodeFromString(TabNavigation.serializer(), saved) }.getOrNull()
             if (navigation != null) model.restoreNavigation(savedInstanceState.getString(ACCOUNT), navigation)
         }
-        if (savedInstanceState == null) harnessSignIn(intent)?.let(model::harnessSignIn)
+        if (savedInstanceState == null) {
+            // Opened from the launcher, not restored or from the player's
+            // notification, the app opens on the primary account.
+            if (intent?.hasCategory(Intent.CATEGORY_LAUNCHER) == true) model.openPrimary()
+            harnessSignIn(intent)?.let(model::harnessSignIn)
+        }
         setContent {
             ShishoTheme { RootScreen(model) }
         }

@@ -85,6 +85,8 @@ When the phone and the web change the same rating, status, or place in To Read o
 
 The app can be signed in to several servers, or several accounts on one server, at once. **Account > Add Server** signs in to another server, or as someone else on the same one, and tapping an account in that list switches to it. Each account keeps its own copy of its libraries, so switching works offline. Signing out keeps that copy on the phone; to delete it, press and hold the signed-out account in the list, or under the sign-in screen once every account is signed out, and choose **Remove from This Device**, which also deletes its downloads, its settings, and any changes it never sent to your server.
 
+With several accounts, press and hold one in that list and choose **Make Primary** to have the app open on it each time it starts, whichever account you were using when it closed. **Remove Primary Status** in the same menu goes back to opening the account you used last.
+
 Tap the avatar under **Account** to give an account a color and an icon, so accounts with the same username on different servers are easy to tell apart. The avatar is kept on the phone or tablet, not on your server.
 
 ## Listening

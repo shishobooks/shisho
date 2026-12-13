@@ -781,6 +781,36 @@ class AppModel(private val context: Context) {
         }
     }
 
+    /** The account the app opens each time it starts, or null for the one it was on when it ended. */
+    val primaryAccountId: String?
+        get() {
+            // A sign-in that replaces the primary account passes it on.
+            session
+            accountsChanged
+            return accounts.primary?.id
+        }
+
+    /** Makes an account the one the app opens each time it starts, or with null, leaves none. */
+    fun setPrimaryAccount(id: String?) {
+        if (!accounts.setPrimary(id)) {
+            log(Diagnostics.Category.App, "couldn't change the primary account")
+            return
+        }
+        accountsChanged++
+    }
+
+    /**
+     * Opens the primary account when the app opens again from the launcher
+     * with its process still running, as after it's swiped away from the
+     * recent apps; a new process opens it as it starts. Not while audio plays
+     * or a car shows the library, which switching would stop.
+     */
+    fun openPrimary() {
+        val primary = accounts.primary ?: return
+        if (primary.id == session?.account?.id || isSignedOut(primary) || session?.player?.isPlaying == true || carShowing) return
+        switchAccount(primary.id)
+    }
+
     /**
      * Opens another account at once: each has its own database, so what shows
      * is that account's copy, and a sync brings it up to date. One whose
@@ -1455,7 +1485,9 @@ class AppModel(private val context: Context) {
     // Last, once everything it touches is made.
     init {
         network = watchNetwork(context) { now -> scope.launch { networkChanged(now) } }
-        accounts.current?.let { current ->
+        // The primary account opens before anything shows, so the one the app
+        // was on when it ended never does.
+        accounts.launching(credentials::contains)?.let { current ->
             if (current.signedOut) {
                 signedOutAccount = current
             } else {

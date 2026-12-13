@@ -201,7 +201,9 @@ final class AppModel {
 
     init() {
         ReaderPagePool.loadPreviewSupport()
-        if let current = accounts.current {
+        // The primary account opens before anything shows, so the one the
+        // app was on when it ended never does.
+        if let current = accounts.launching(hasCredential: { Keychain.credential(for: $0) != nil }) {
             if current.signedOut {
                 signedOutAccount = current
             } else if let credential = Keychain.credential(for: current.id) {
@@ -490,6 +492,25 @@ final class AppModel {
         _ = accountsChanged
         let current = accounts.current?.id
         return accounts.accounts.sorted { ($0.id == current ? 0 : 1) < ($1.id == current ? 0 : 1) }
+    }
+
+    /// The account the app opens each time it starts, or nil for the one it
+    /// was on when it ended.
+    var primaryAccountID: String? {
+        // A sign-in that replaces the primary account passes it on.
+        _ = session
+        _ = accountsChanged
+        return accounts.primary?.id
+    }
+
+    /// Makes an account the one the app opens each time it starts, or with
+    /// nil, leaves none.
+    func setPrimaryAccount(_ id: String?) {
+        guard accounts.setPrimary(id) else {
+            Task { await Diagnostics.shared.log(.app, "couldn't change the primary account") }
+            return
+        }
+        accountsChanged += 1
     }
 
     /// Opens another account at once: each has its own database, so what

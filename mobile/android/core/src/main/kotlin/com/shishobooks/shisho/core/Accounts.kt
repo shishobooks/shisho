@@ -165,6 +165,8 @@ class AccountStore(
     private data class Index(
         val accounts: List<Account> = emptyList(),
         val currentId: String? = null,
+        /** The account opened each time the app starts, while it's signed in. */
+        val primaryId: String? = null,
         /** Accounts removed whose folders may not all be deleted yet. */
         val removing: List<String> = emptyList(),
     )
@@ -197,6 +199,40 @@ class AccountStore(
 
     val current: Account? get() = index.accounts.firstOrNull { it.id == index.currentId }
 
+    /**
+     * The account the app opens each time it starts, whichever it was on when
+     * it ended, so other accounts stay open only while the app is.
+     */
+    val primary: Account? get() = index.accounts.firstOrNull { it.id == index.primaryId }
+
+    /**
+     * Makes the account with id the primary one, or with null leaves none,
+     * and whether that reached the disk. Only an account on the list can be.
+     */
+    fun setPrimary(id: String?): Boolean {
+        if (id != null && this[id] == null) return false
+        val before = index
+        index = index.copy(primaryId = id)
+        if (!write()) {
+            index = before
+            return false
+        }
+        return true
+    }
+
+    /**
+     * The account to open as the app starts: the primary one while it's
+     * signed in, made current, or else the current one.
+     */
+    fun launching(hasCredential: (String) -> Boolean): Account? {
+        val primary = primary
+        if (primary != null && primary.id != index.currentId && !AccountSwitching.isSignedOut(primary, hasCredential)) {
+            index = index.copy(currentId = primary.id)
+            write()
+        }
+        return current
+    }
+
     operator fun get(id: String): Account? = index.accounts.firstOrNull { it.id == id }
 
     fun data(id: String) = AccountData(root, id)
@@ -227,6 +263,8 @@ class AccountStore(
         val before = index
         index = index.copy(
             accounts = index.accounts.filter { it.id != replacing?.id },
+            // The account in its place takes over as primary.
+            primaryId = if (replacing != null && index.primaryId == replacing.id) account.id else index.primaryId,
             removing = index.removing + listOfNotNull(replacing?.id),
         )
         if (!save(account)) {
@@ -251,6 +289,7 @@ class AccountStore(
         index = index.copy(
             accounts = index.accounts.filter { it.id != id },
             currentId = index.currentId.takeIf { it != id },
+            primaryId = index.primaryId.takeIf { it != id },
             removing = index.removing + id,
         )
         if (!write()) {
