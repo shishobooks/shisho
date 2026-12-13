@@ -84,10 +84,11 @@ type HistoryImportRowResponse struct {
 	Confirmed bool `json:"confirmed"`
 	// Ready is whether the row can be confirmed now: it has somewhere to
 	// go, and needs no choice the user hasn't made.
-	Ready     bool    `json:"ready"`
-	KeepDays  string  `json:"keep_days" tstype:"KeepDays"`
-	Duplicate string  `json:"duplicate" tstype:"HistoryImportDuplicate"`
-	Reference *string `json:"reference" tstype:"ReferenceChoice | null,required"`
+	Ready bool `json:"ready"`
+	// PassChoices are the choices for each of the row's passes, by its
+	// place in data.passes.
+	PassChoices []models.HistoryImportRowPassChoice `json:"pass_choices" tstype:"HistoryImportRowPassChoice[]"`
+	Reference   *string                             `json:"reference" tstype:"ReferenceChoice | null,required"`
 	// ToReadPlace is the row's place on the export's To Read, from 1, in
 	// the order applying adds the Books to the user's To Read; null for a
 	// row not on it.
@@ -155,6 +156,9 @@ type HistoryImportRowPlan struct {
 type HistoryImportCombine struct {
 	Existing models.HistoryImportPass `json:"existing" tstype:"HistoryImportPass"`
 	Imported models.HistoryImportPass `json:"imported" tstype:"HistoryImportPass"`
+	// Pass is the imported pass's place in the row's data.passes, which its
+	// choices are by.
+	Pass int `json:"pass"`
 	// Conflict is true when a day both know differs.
 	Conflict bool `json:"conflict"`
 	// ShishoDays and ImportedDays are the combined pass's days keeping the
@@ -164,7 +168,9 @@ type HistoryImportCombine struct {
 }
 
 // UpdateHistoryImportRowPayload changes one row's decisions. Choosing a
-// target confirms the row unless Confirmed says otherwise.
+// target confirms the row unless Confirmed says otherwise. KeepDays and
+// Duplicate are for the pass at Pass, by its place in data.passes, or for
+// every pass of the row when it's omitted.
 //
 //nolint:revive // named for History Import, as generated TS types are global
 type UpdateHistoryImportRowPayload struct {
@@ -175,6 +181,7 @@ type UpdateHistoryImportRowPayload struct {
 	// target joins, omitted for the row's own.
 	ReadThroughID *int    `json:"read_through_id,omitempty"`
 	Confirmed     *bool   `json:"confirmed,omitempty"`
+	Pass          *int    `json:"pass,omitempty" validate:"omitempty,min=0"`
 	KeepDays      *string `json:"keep_days,omitempty" validate:"omitempty,oneof=book read_through" tstype:"KeepDays"`
 	Duplicate     *string `json:"duplicate,omitempty" validate:"omitempty,oneof=separate same_book_days same_imported_days" tstype:"HistoryImportDuplicate"`
 	// Reference is the choice for a pass underway on a Reference Book; an

@@ -349,4 +349,6 @@ func storyGraph(t *testing.T, rows ...map[string]string) string {
 
 func strp(s string) *string { return &s }
 
+func intp(n int) *int { return &n }
+
 var _ = time.Now

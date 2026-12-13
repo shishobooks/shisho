@@ -330,7 +330,7 @@
     <string name="delete">Delete</string>
     <string name="delete_read_through">Delete Read-through</string>
     <string name="delete_read_through_title">Delete this Read-through?</string>
-    <string name="delete_read_through_detached">It won\'t count in your reading history anymore. The reading time recorded during it is deleted too.</string>
+    <string name="delete_read_through_unlinked">It won\'t count in your reading history anymore. The reading time recorded during it is deleted too.</string>
     <string name="delete_read_through_underway">It won\'t count toward this book\'s history or its Reading Status. The reading time recorded during it is deleted too. Every file opens at the start again, and if starting it took the book off To Read, it goes back to its place there.</string>
     <string name="delete_read_through_ended">It won\'t count toward this book\'s history or its Reading Status. The reading time recorded during it is deleted too.</string>
 

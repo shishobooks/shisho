@@ -1,6 +1,7 @@
 package koreaderplugin
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"github.com/shishobooks/shisho/pkg/reading"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/uptrace/bun"
 )
 
 // A dismissed copy's reading shows on Reading History as Unlinked
@@ -763,4 +765,164 @@ func TestDismissed_SessionsOfACopyWithNoTitleAreNamedByItsHash(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, calendar.Books, 1)
 	assert.Equal(t, "Untitled ("+oldCopy[:8]+")", calendar.Books[0].Title)
+}
+
+// importedUnlinked records an Unlinked Read-through as a History Import
+// leaves one for the copy's book when it isn't in Shisho: finished on
+// endDay, with no begin day, as Goodreads has it.
+func (f *syncFixture) importedUnlinked(endDay string, rating *int) *models.ReadThrough {
+	f.t.Helper()
+	now := time.Now()
+	title := "The Left Hand of Darkness"
+	rt := &models.ReadThrough{
+		CreatedAt: now, UpdatedAt: now, UserID: f.user.ID,
+		BookTitle: &title, BookAuthors: []string{"Ursula K. Le Guin"}, BookIdentifiers: []models.ReadThroughIdentifier{},
+		EndDay: &endDay, Outcome: models.ReadThroughOutcomeFinished, Rating: rating,
+	}
+	_, err := f.db.NewInsert().Model(rt).Exec(f.ctx)
+	require.NoError(f.t, err)
+	return rt
+}
+
+func TestDismiss_PairsWithTheSamePassAnImportBroughtIn(t *testing.T) {
+	t.Parallel()
+	f := newSyncFixture(t)
+	imported := f.importedUnlinked(day(f.day1), ptr(18))
+	earlier := f.importedUnlinked("2015-04-02", nil)
+	f.heldOldCopy()
+
+	require.NoError(t, f.dismissAs(f.user, f.device))
+
+	rts := f.unlinked()
+	require.Len(t, rts, 2, "the copy's pass is the one the import brought in")
+	rt := rts[0]
+	assert.Equal(t, imported.ID, rt.ID)
+	require.NotNil(t, rt.BeginDay)
+	assert.Equal(t, day(f.day1), *rt.BeginDay, "the copy fills in the day it began")
+	assert.Equal(t, day(f.day1), *rt.EndDay)
+	assert.Equal(t, ptr(18), rt.Rating, "the import's Rating stays")
+	assert.Len(t, f.sessionsOn(rt), 1)
+	require.NotNil(t, rt.KOReaderDocument)
+	assert.Equal(t, oldCopy, *rt.KOReaderDocument, "what the copy sends later lands on it")
+	assert.Equal(t, earlier.ID, rts[1].ID, "a pass the copy doesn't have stays the import's")
+	assert.Nil(t, rts[1].KOReaderDocument)
+	books := f.listUnrecognized()
+	require.Len(t, books, 1)
+	assert.Equal(t, 1, books[0].UnlinkedReadThroughs)
+}
+
+func TestDeleteReading_KeepsThePassAnImportBroughtInBeforeTheCopyWasDismissed(t *testing.T) {
+	t.Parallel()
+	f := newSyncFixture(t)
+	imported := f.importedUnlinked(day(f.day1), ptr(18))
+	f.heldOldCopy()
+	require.NoError(t, f.dismissAs(f.user, f.device))
+	require.Len(t, f.unlinked(), 1)
+
+	require.NoError(t, f.deleteReadingAs(f.user, f.device))
+
+	rts := f.unlinked()
+	require.Len(t, rts, 1, "the import's pass stays")
+	assert.Equal(t, imported.ID, rts[0].ID)
+	assert.Nil(t, rts[0].KOReaderDocument, "it's no longer the copy's")
+	assert.Equal(t, ptr(18), rts[0].Rating)
+	require.NotNil(t, rts[0].EndDay)
+	assert.Equal(t, day(f.day1), *rts[0].EndDay)
+	assert.Empty(t, f.sessions(f.user), "the copy's reading goes")
+}
+
+func TestDeleteReading_KeepsThePassAnImportBroughtInAfterTheCopyWasDismissed(t *testing.T) {
+	t.Parallel()
+	f := newSyncFixture(t)
+	f.heldOldCopy()
+	require.NoError(t, f.dismissAs(f.user, f.device))
+	end := day(f.day1)
+	_, err := f.reading.ApplyImport(f.ctx, f.user.ID, []reading.ImportItem{{
+		Title:       "The Left Hand of Darkness",
+		Authors:     []string{"Ursula K. Le Guin"},
+		Passes:      []models.HistoryImportPass{{Outcome: models.ReadThroughOutcomeFinished, EndDay: &end}},
+		RatingUnits: ptr(18),
+	}}, day(f.day1), noImportRecord)
+	require.NoError(t, err)
+	require.Len(t, f.unlinked(), 1, "the import's pass is the copy's")
+
+	require.NoError(t, f.deleteReadingAs(f.user, f.device))
+
+	rts := f.unlinked()
+	require.Len(t, rts, 1, "the import's pass stays")
+	assert.Nil(t, rts[0].KOReaderDocument, "it's no longer the copy's")
+	assert.Empty(t, f.sessions(f.user), "the copy's reading goes")
+}
+
+func TestDeleteReading_StillDeletesTheCopysOwnPassBesideAnImportsGroup(t *testing.T) {
+	t.Parallel()
+	f := newSyncFixture(t)
+	f.heldOldCopy()
+	require.NoError(t, f.dismissAs(f.user, f.device))
+	end := "2015-04-02"
+	_, err := f.reading.ApplyImport(f.ctx, f.user.ID, []reading.ImportItem{{
+		Title:   "The Left Hand of Darkness",
+		Authors: []string{"Ursula K. Le Guin"},
+		Passes:  []models.HistoryImportPass{{Outcome: models.ReadThroughOutcomeFinished, EndDay: &end}},
+	}}, day(f.day1), noImportRecord)
+	require.NoError(t, err)
+	require.Len(t, f.unlinked(), 2)
+
+	require.NoError(t, f.deleteReadingAs(f.user, f.device))
+
+	rts := f.unlinked()
+	require.Len(t, rts, 1, "only the import's own pass stays")
+	require.NotNil(t, rts[0].EndDay)
+	assert.Equal(t, end, *rts[0].EndDay)
+}
+
+// noImportRecord is ApplyImport's finish for a test with no History Import
+// to record.
+func noImportRecord(context.Context, bun.Tx, reading.ImportCounts) error { return nil }
+
+func TestDismissed_ASyncLaterDoesntPairTheImportsPassesWithEachOther(t *testing.T) {
+	t.Parallel()
+	f := newSyncFixture(t)
+	end := day(f.day1)
+	begin := day(f.day1.AddDate(0, 0, -2))
+	// Two finishes the same day: a reread the import keeps as two.
+	_, err := f.reading.ApplyImport(f.ctx, f.user.ID, []reading.ImportItem{{
+		Title:   "The Left Hand of Darkness",
+		Authors: []string{"Ursula K. Le Guin"},
+		Passes: []models.HistoryImportPass{
+			{Outcome: models.ReadThroughOutcomeFinished, BeginDay: &begin, EndDay: &end},
+			{Outcome: models.ReadThroughOutcomeFinished, BeginDay: &end, EndDay: &end},
+		},
+	}}, end, noImportRecord)
+	require.NoError(t, err)
+	require.Len(t, f.unlinked(), 2)
+	f.heldOldCopy()
+	require.NoError(t, f.dismissAs(f.user, f.device))
+	require.Len(t, f.unlinked(), 2)
+
+	f.upload(UploadPayload{Unrecognized: []UnrecognizedPayload{unrecognizedAbout()}})
+
+	assert.Len(t, f.unlinked(), 2, "the paired one isn't paired again")
+}
+
+func TestDeleteReading_UntiesAnImportsPassThatHasReadingFromElsewhere(t *testing.T) {
+	t.Parallel()
+	f := newSyncFixture(t)
+	rt := f.importedUnlinked(day(f.day1), ptr(18))
+	_, err := f.db.NewInsert().Model(&models.ReadingSession{
+		CreatedAt: time.Now(), UserID: f.user.ID, ReadThroughID: &rt.ID,
+		StartedAt: f.day1, EndedAt: f.day1.Add(time.Minute),
+		Source: models.ReadingSourceWebReader, Kind: models.ReadingKindReading, Duration: 60,
+	}).Exec(f.ctx)
+	require.NoError(t, err)
+	f.heldOldCopy()
+	require.NoError(t, f.dismissAs(f.user, f.device))
+	require.Len(t, f.sessionsOn(rt), 2)
+
+	require.NoError(t, f.deleteReadingAs(f.user, f.device))
+
+	rts := f.unlinked()
+	require.Len(t, rts, 1)
+	assert.Nil(t, rts[0].KOReaderDocument, "linking the copy later leaves it")
+	assert.Len(t, f.sessionsOn(rt), 1)
 }

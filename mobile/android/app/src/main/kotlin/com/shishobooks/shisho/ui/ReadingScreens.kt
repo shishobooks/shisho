@@ -240,7 +240,7 @@ fun ReadingHistoryScreen() {
     }
     deleting?.let { entry ->
         val message = when (HistoryRules.deletion(entry)) {
-            ReadThroughDeletion.Detached -> R.string.delete_read_through_detached
+            ReadThroughDeletion.Unlinked -> R.string.delete_read_through_unlinked
             ReadThroughDeletion.Underway -> R.string.delete_read_through_underway
             ReadThroughDeletion.Ended -> R.string.delete_read_through_ended
         }

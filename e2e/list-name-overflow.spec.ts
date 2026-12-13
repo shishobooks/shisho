@@ -83,8 +83,13 @@ test.describe("Long List names", () => {
     await page.setViewportSize({ width: 375, height: 800 });
 
     await page.goto("/lists", { waitUntil: "domcontentloaded" });
-    // The name is cut short, with the full name as its tooltip.
-    await expect(page.getByTitle(LONG_NAME)).toBeVisible();
+    // The name is cut short, with the full name as its tooltip. The closed
+    // menu drawer lists it too, so leave the drawer out.
+    await expect(
+      page
+        .getByTitle(LONG_NAME)
+        .and(page.locator(':not(aside[aria-label="Mobile navigation"] *)')),
+    ).toBeVisible();
     await expectNoSidewaysScroll(page);
 
     await page.goto("/user/devices", { waitUntil: "domcontentloaded" });

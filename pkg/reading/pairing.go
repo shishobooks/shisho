@@ -1,6 +1,7 @@
 package reading
 
 import (
+	"slices"
 	"sort"
 
 	"github.com/shishobooks/shisho/pkg/models"
@@ -169,4 +170,70 @@ func earliestFirst(passes []Pass) []int {
 		return xLow < yLow
 	})
 	return order
+}
+
+// mergedPassOf is p as a Read-through keeps it in MergedPasses.
+func mergedPassOf(p Pass) models.ReadThroughPass {
+	return models.ReadThroughPass{Outcome: p.Outcome, BeginDay: p.BeginDay, EndDay: p.EndDay}
+}
+
+// hasMergedPass reports whether merged holds p, by its outcome and days.
+func hasMergedPass(merged []models.ReadThroughPass, p Pass) bool {
+	return slices.ContainsFunc(merged, func(m models.ReadThroughPass) bool {
+		return m.Outcome == p.Outcome && sameDay(m.BeginDay, p.BeginDay) && sameDay(m.EndDay, p.EndDay)
+	})
+}
+
+// mergePass is merged with p added, when kept, the pass the Read-through
+// keeps, has p's outcome but isn't the same pass as p by the pairing rule:
+// a later import of p pairs with it by MergedPasses rather than being
+// added again. It reports whether it added p.
+func mergePass(merged []models.ReadThroughPass, p, kept Pass) ([]models.ReadThroughPass, bool) {
+	if p.Outcome != kept.Outcome || ComparePasses(p, kept) == PassesSame || hasMergedPass(merged, p) {
+		return merged, false
+	}
+	return append(slices.Clone(merged), mergedPassOf(p)), true
+}
+
+// pairKnown pairs incoming with existing as PairPasses does, after first
+// pairing each incoming pass with one of existing the user said once is
+// the same (merged[j] are existing[j]'s MergedPasses). known says which
+// pairings that is, which change nothing.
+func pairKnown(existing []Pass, merged [][]models.ReadThroughPass, incoming []Pass) ([]Pairing, []bool) {
+	pairings := make([]Pairing, len(incoming))
+	known := make([]bool, len(incoming))
+	taken := make([]bool, len(existing))
+	for _, k := range earliestFirst(incoming) {
+		pairings[k] = Pairing{Existing: -1}
+		for j := range existing {
+			// Only while it has the outcome it had then: a pass underway
+			// the reader has since finished is a pass of its own.
+			if !taken[j] && existing[j].Outcome == incoming[k].Outcome && hasMergedPass(merged[j], incoming[k]) {
+				pairings[k] = Pairing{Existing: j, Match: PassesSame}
+				known[k], taken[j] = true, true
+				break
+			}
+		}
+	}
+	var restExisting, restIncoming []Pass
+	var existingAt, incomingAt []int
+	for j, p := range existing {
+		if !taken[j] {
+			restExisting = append(restExisting, p)
+			existingAt = append(existingAt, j)
+		}
+	}
+	for k, p := range incoming {
+		if !known[k] {
+			restIncoming = append(restIncoming, p)
+			incomingAt = append(incomingAt, k)
+		}
+	}
+	for i, pairing := range PairPasses(restExisting, restIncoming) {
+		if pairing.Existing >= 0 {
+			pairing.Existing = existingAt[pairing.Existing]
+		}
+		pairings[incomingAt[i]] = pairing
+	}
+	return pairings, known
 }

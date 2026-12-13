@@ -29,8 +29,8 @@ class ReadingWordingTest {
         assertTrue(ReadingTransitions.canQueue("read"))
     }
 
-    private fun entry(outcome: String, begin: String?, end: String?, paused: Boolean = false, detached: Boolean = false) = HistoryEntry(
-        id = 1, book = if (detached) null else BookSummary(1, 1, "Book", "", coverVersion = "", coverAspectRatio = "book", fileTypes = emptyList()), title = "", authors = "", outcome = outcome, paused = paused,
+    private fun entry(outcome: String, begin: String?, end: String?, paused: Boolean = false, unlinked: Boolean = false) = HistoryEntry(
+        id = 1, book = if (unlinked) null else BookSummary(1, 1, "Book", "", coverVersion = "", coverAspectRatio = "book", fileTypes = emptyList()), title = "", authors = "", outcome = outcome, paused = paused,
         beginDay = begin, endDay = end, pending = false,
     )
 
@@ -53,7 +53,7 @@ class ReadingWordingTest {
         assertEquals("paused", HistoryRules.status(entry("underway", null, null, paused = true)))
         assertEquals("read", HistoryRules.status(entry("finished", null, null)))
         assertEquals("did_not_finish", HistoryRules.status(entry("abandoned", null, null)))
-        assertEquals(ReadThroughDeletion.Detached, HistoryRules.deletion(entry("underway", null, null, detached = true)))
+        assertEquals(ReadThroughDeletion.Unlinked, HistoryRules.deletion(entry("underway", null, null, unlinked = true)))
         assertEquals(ReadThroughDeletion.Underway, HistoryRules.deletion(entry("underway", null, null)))
         assertEquals(ReadThroughDeletion.Ended, HistoryRules.deletion(entry("finished", null, null)))
     }

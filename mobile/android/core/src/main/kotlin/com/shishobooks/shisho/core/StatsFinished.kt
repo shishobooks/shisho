@@ -31,7 +31,7 @@ sealed interface StatsFinishedFilter {
  * whose Book matches filter, the latest finish first, as the server's
  * StatsFinished lists them. Names match ignoring case, as the breakdowns
  * group them across Libraries; an author is any of the Book's people,
- * whatever their role; a Rating is the Book's current one. A detached
+ * whatever their role; a Rating is the Book's current one. An Unlinked
  * Read-through has no Book to match, so it's left out.
  */
 fun statsFinished(db: Db, year: Int?, filter: StatsFinishedFilter): List<HistoryEntry> {

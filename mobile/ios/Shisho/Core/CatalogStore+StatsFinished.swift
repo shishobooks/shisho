@@ -19,7 +19,7 @@ extension CatalogStore {
     /// `StatsFinished` lists them. Names match ignoring case, as the
     /// breakdowns group them across Libraries; an author is any of the
     /// Book's people, whatever their role; a Rating is the Book's current
-    /// one. A detached Read-through has no Book to match, so it's left out.
+    /// one. An Unlinked Read-through has no Book to match, so it's left out.
     static func statsFinished(_ db: Database, year: Int?, filter: StatsFinishedFilter) throws -> [HistoryEntry] {
         var sql = """
             SELECT rt.id, rt.outcome, rt.paused, rt.begin_day, rt.end_day, rt.book_title, rt.book_authors, rt.pending,

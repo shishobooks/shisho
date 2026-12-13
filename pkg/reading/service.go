@@ -591,7 +591,9 @@ func retrieveReadThrough(ctx context.Context, db bun.IDB, userID, id int) (*mode
 	return rt, nil
 }
 
-// UpdateReadThroughDays replaces both days of rt. Nil clears a day.
+// UpdateReadThroughDays replaces both days of rt. Nil clears a day. The
+// days it had aren't kept: a reader's correction leaves a later import of
+// them to be asked about, as it may be a pass of its own.
 func (svc *Service) UpdateReadThroughDays(ctx context.Context, rt *models.ReadThrough, beginDay, endDay *string) error {
 	if endDay != nil && rt.Outcome == models.ReadThroughOutcomeUnderway {
 		return ErrEndDayWhileUnderway

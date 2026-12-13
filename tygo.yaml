@@ -41,6 +41,8 @@ packages:
       - types.go
   - path: "github.com/shishobooks/shisho/pkg/models"
     output_path: "app/types/generated/models.ts"
+    frontmatter: |
+      import { KeepDays } from "@/types";
   - path: "github.com/shishobooks/shisho/pkg/books"
     output_path: "app/types/generated/books.ts"
     frontmatter: |
@@ -202,7 +204,7 @@ packages:
   - path: "github.com/shishobooks/shisho/pkg/historyimport"
     output_path: "app/types/generated/historyimport.ts"
     frontmatter: |
-      import { HistoryImport, HistoryImportDuplicate, HistoryImportGroup, HistoryImportPass, HistoryImportRowData, HistoryImportTarget, HistoryImportToRead, KeepDays, PassDays, ReadThroughSuggestion, ReadingStatus, ReferenceChoice } from "@/types";
+      import { HistoryImport, HistoryImportDuplicate, HistoryImportGroup, HistoryImportPass, HistoryImportRowData, HistoryImportRowPassChoice, HistoryImportTarget, HistoryImportToRead, KeepDays, PassDays, ReadThroughSuggestion, ReadingStatus, ReferenceChoice } from "@/types";
     include_files:
       - types.go
   - path: "github.com/shishobooks/shisho/pkg/bookmarks"

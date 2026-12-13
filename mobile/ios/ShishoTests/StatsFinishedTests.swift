@@ -72,7 +72,7 @@ final class StatsFinishedTests: XCTestCase {
     }
 
     func testAnAuthorIsAnyOfTheBooksPeople() throws {
-        XCTAssertEqual(try finished(.author("Dorothy L. Sayers")), [11, 10, 12], "not the detached Strong Poison")
+        XCTAssertEqual(try finished(.author("Dorothy L. Sayers")), [11, 10, 12], "not the unlinked Strong Poison")
         XCTAssertEqual(try finished(.author("Dave Gibbons")), [13], "whatever their role")
     }
 

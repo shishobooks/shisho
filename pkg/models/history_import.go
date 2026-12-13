@@ -125,11 +125,21 @@ type HistoryImportRow struct {
 	// JoinsUnlinked is whether the row was pointed at an Unlinked
 	// Read-through, which stays true when deleting that Read-through clears
 	// TargetReadThroughID, so the row waits for a new choice.
-	JoinsUnlinked bool    `bun:",notnull" json:"-"`
-	Confirmed     bool    `bun:",notnull" json:"-"`
-	KeepDays      string  `bun:",nullzero" json:"-"`
-	Duplicate     string  `bun:",nullzero" json:"-"`
-	Reference     *string `json:"-"`
+	JoinsUnlinked bool `bun:",notnull" json:"-"`
+	Confirmed     bool `bun:",notnull" json:"-"`
+	// PassChoices are the choices for each of the row's passes, by its
+	// place in Data.Passes. A pass past the end has the defaults.
+	PassChoices []HistoryImportRowPassChoice `bun:",type:json,notnull" json:"-"`
+	Reference   *string                      `json:"-"`
+}
+
+// HistoryImportRowPassChoice is what the user chose for one pass of a row:
+// whose days it keeps where they conflict with a Read-through Shisho has
+// (a reading.KeepDays), and whether it's the same pass as a possible
+// duplicate (a HistoryImportDuplicate).
+type HistoryImportRowPassChoice struct {
+	KeepDays  string `json:"keep_days" tstype:"KeepDays"`
+	Duplicate string `json:"duplicate" tstype:"HistoryImportDuplicate"`
 }
 
 // HistoryImportRowData is one book of an export as Shisho reads it,

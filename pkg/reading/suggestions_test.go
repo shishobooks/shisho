@@ -542,3 +542,39 @@ func TestSuggestions_ADatabaseFailureIs500(t *testing.T) {
 	assert.Equal(t, http.StatusInternalServerError, api.do(http.MethodGet, "/history/suggestions/count", nil).Code)
 	assert.Equal(t, http.StatusInternalServerError, api.do(http.MethodGet, "/history?suggested=true", nil).Code)
 }
+
+// A KOReader copy describes the Read-through it holds as the copy says, so
+// an import's identity it paired with lives on in KnownAs, which suggests
+// Books too.
+func TestSuggestions_MatchByAnIdentityTheReadThroughIsKnownAs(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	user := createUser(t, db, "reader", 2)
+	api := newReadingAPI(t, db, user)
+	rt := addUnlinkedCopy(t, db, user, "dune_scan_final", nil, nil, "2026-03-01")
+	rt.KnownAs = []models.ReadThroughIdentity{{Title: "Dune", Authors: []string{"Frank Herbert"}, Identifiers: identifier("isbn_13", "9780441013593")}}
+	_, err := db.NewUpdate().Model(rt).Column("known_as").WherePK().Exec(context.Background())
+	require.NoError(t, err)
+	book := addBook(t, db, "Dune: Deluxe Edition", []string{"Frank Herbert"}, "isbn_13", "9780441013593")
+
+	assert.Equal(t, []int{book.ID}, api.suggestedBooks(rt.ID))
+	assert.Equal(t, 1, api.suggestionCount())
+}
+
+func TestSuggestions_NotThisBookHoldsForAnIdentityTheReadThroughIsKnownAs(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	user := createUser(t, db, "reader", 2)
+	api := newReadingAPI(t, db, user)
+	rt := addUnlinkedCopy(t, db, user, "dune_scan_final", nil, nil, "2026-03-01")
+	rt.KnownAs = []models.ReadThroughIdentity{{Title: "Dune", Authors: []string{"Frank Herbert"}, Identifiers: identifier("isbn_13", "9780441013593")}}
+	_, err := db.NewUpdate().Model(rt).Column("known_as").WherePK().Exec(context.Background())
+	require.NoError(t, err)
+	book := addBook(t, db, "Dune: Deluxe Edition", []string{"Frank Herbert"}, "isbn_13", "9780441013593")
+	require.Equal(t, []int{book.ID}, api.suggestedBooks(rt.ID))
+
+	api.rejectSuggestion(rt.ID, book.ID)
+
+	assert.Empty(t, api.suggestedBooks(rt.ID))
+	assert.Zero(t, api.suggestionCount())
+}

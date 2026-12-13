@@ -57,6 +57,7 @@ import type {
   HistoryImportGroup,
   HistoryImportPass,
   HistoryImportResponse,
+  HistoryImportRowPassChoice,
   HistoryImportRowResponse,
   HistoryImportService,
   HistoryImportShelf,
@@ -150,8 +151,16 @@ const sameDays = (a: PassDays, b: HistoryImportPass) =>
   (a.begin_day ?? null) === (b.begin_day ?? null) &&
   (a.end_day ?? null) === (b.end_day ?? null);
 
+// What the user chose for one of a row's passes, by its place in
+// data.passes, with the defaults for a pass the row has no choice for.
+const passChoice = (
+  row: HistoryImportRowResponse,
+  pass: number,
+): HistoryImportRowPassChoice =>
+  row.pass_choices[pass] ?? { keep_days: "book", duplicate: "separate" };
+
 // What applying the row does to each Read-through the user has that one of
-// its passes is the same as: the row's day choice decides a conflict, and
+// its passes is the same as: the pass's day choice decides a conflict, and
 // its duplicate choice a possible duplicate it says is the same.
 const combineEffects = (row: HistoryImportRowResponse) => {
   const plan = row.plan;
@@ -169,11 +178,16 @@ const combineEffects = (row: HistoryImportRowResponse) => {
     else effects.unchanged++;
   };
   for (const combine of plan.combines) {
-    tally(combine, combine.conflict && row.keep_days === "read_through");
+    tally(
+      combine,
+      combine.conflict &&
+        passChoice(row, combine.pass).keep_days === "read_through",
+    );
   }
-  if (row.duplicate !== "separate") {
-    for (const combine of plan.duplicates) {
-      tally(combine, row.duplicate === "same_imported_days");
+  for (const combine of plan.duplicates) {
+    const duplicate = passChoice(row, combine.pass).duplicate;
+    if (duplicate !== "separate") {
+      tally(combine, duplicate === "same_imported_days");
     }
   }
   return effects;
@@ -366,6 +380,7 @@ interface RowChoicesProps {
   disabled: boolean;
   onChange: (
     payload: Partial<{
+      pass: number;
       keep_days: KeepDays;
       duplicate: HistoryImportDuplicate;
       reference: ReferenceChoice;
@@ -388,94 +403,80 @@ const RowChoices = ({
   if (!plan) return null;
   const conflicts = plan.combines.filter((c) => c.conflict);
   const duplicates = plan.duplicates;
-  const duplicate: HistoryImportCombine | undefined = duplicates[0];
-  const several = duplicates.length > 1;
   const id = `import-row-${row.id}`;
   return (
     <div className="space-y-4 border-t bg-muted/40 p-4 empty:hidden">
-      {conflicts.length > 0 && (
+      {conflicts.map((conflict) => (
         <ChoiceGroup
           choices={[
             {
               value: "book",
               label: "Keep Shisho's dates",
-              description: conflicts
-                .map((conflict) =>
-                  daysLabel(conflict.existing.outcome, conflict.shisho_days),
-                )
-                .join(" · "),
+              description: daysLabel(
+                conflict.existing.outcome,
+                conflict.shisho_days,
+              ),
             },
             {
               value: "read_through",
               label: `Use ${possessive} dates`,
-              description: conflicts
-                .map((conflict) =>
-                  daysLabel(conflict.existing.outcome, conflict.imported_days),
-                )
-                .join(" · "),
+              description: daysLabel(
+                conflict.existing.outcome,
+                conflict.imported_days,
+              ),
             },
           ]}
           disabled={disabled}
-          id={`${id}-days`}
+          id={`${id}-days-${conflict.pass}`}
           inline
+          key={`days-${conflict.pass}`}
           label={
             conflicts.length > 1
-              ? "Which dates should Shisho keep for all these Read-throughs?"
+              ? `Which dates should Shisho keep for the Read-through (${passLabel(conflict.existing)})?`
               : "Which dates should Shisho keep?"
           }
-          onChange={(value) => onChange({ keep_days: value })}
-          value={row.keep_days}
+          onChange={(value) =>
+            onChange({ pass: conflict.pass, keep_days: value })
+          }
+          value={passChoice(row, conflict.pass).keep_days}
         />
-      )}
-      {duplicate && (
+      ))}
+      {duplicates.map((duplicate) => (
         <ChoiceGroup
           choices={[
             {
               value: "separate",
-              label: several ? "They're all separate" : "They're separate",
-              description: several
-                ? `Adds ${possessive} as more Read-throughs.`
-                : `Adds another Read-through (${passLabel(duplicate.imported)}).`,
+              label: "They're separate",
+              description: `Adds another Read-through (${passLabel(duplicate.imported)}).`,
             },
             {
               value: "same_book_days",
-              label: several
-                ? "Each is the same, keep Shisho's dates"
-                : "Same one, keep Shisho's dates",
-              description: several
-                ? "Each pair becomes one Read-through."
-                : daysLabel(duplicate.existing.outcome, duplicate.shisho_days),
+              label: "Same one, keep Shisho's dates",
+              description: daysLabel(
+                duplicate.existing.outcome,
+                duplicate.shisho_days,
+              ),
             },
             {
               value: "same_imported_days",
-              label: several
-                ? `Each is the same, use ${possessive} dates`
-                : `Same one, use ${possessive} dates`,
-              description: several
-                ? "Each pair becomes one Read-through."
-                : daysLabel(
-                    duplicate.existing.outcome,
-                    duplicate.imported_days,
-                  ),
+              label: `Same one, use ${possessive} dates`,
+              description: daysLabel(
+                duplicate.existing.outcome,
+                duplicate.imported_days,
+              ),
             },
           ]}
           disabled={disabled}
-          id={`${id}-duplicate`}
+          id={`${id}-duplicate-${duplicate.pass}`}
           inline
-          label={
-            several
-              ? `This book already has Read-throughs that might be the ones ${service} has: ${duplicates
-                  .map(
-                    (pair) =>
-                      `${passLabel(pair.existing)} and ${passLabel(pair.imported)}`,
-                  )
-                  .join("; ")}. Are they the same?`
-              : `Shisho already has a Read-through (${passLabel(duplicate.existing)}). Is it the same one?`
+          key={`duplicate-${duplicate.pass}`}
+          label={`Shisho already has a Read-through (${passLabel(duplicate.existing)}). Is it the same one?`}
+          onChange={(value) =>
+            onChange({ pass: duplicate.pass, duplicate: value })
           }
-          onChange={(value) => onChange({ duplicate: value })}
-          value={row.duplicate}
+          value={passChoice(row, duplicate.pass).duplicate}
         />
-      )}
+      ))}
       {plan.needs_reference_choice && (
         <ChoiceGroup
           choices={REFERENCE_CHOICES}
@@ -868,9 +869,17 @@ const DayConflicts = ({ draft }: { draft: HistoryImportResponse }) => {
       row.target !== "skip" && row.plan?.combines.some((c) => c.conflict),
   );
   if (conflicted.length === 0) return null;
-  const imported = conflicted.filter(
-    (row) => row.keep_days === "read_through",
+  // Each conflict has its own choice, so a book can keep both dates.
+  const usesImported = (row: HistoryImportRowResponse) =>
+    (row.plan?.combines ?? [])
+      .filter((c) => c.conflict)
+      .map((c) => passChoice(row, c.pass).keep_days === "read_through");
+  const imported = conflicted.filter((row) =>
+    usesImported(row).some(Boolean),
   ).length;
+  const allImported = conflicted.every((row) =>
+    usesImported(row).every(Boolean),
+  );
 
   const setAll = async (keepDays: KeepDays) => {
     try {
@@ -902,7 +911,7 @@ const DayConflicts = ({ draft }: { draft: HistoryImportResponse }) => {
       </div>
       <div className="flex shrink-0 flex-wrap gap-2">
         <Button
-          disabled={bulkMutation.isPending || imported === conflicted.length}
+          disabled={bulkMutation.isPending || allImported}
           onClick={() => setAll("read_through")}
           size="sm"
           variant="outline"

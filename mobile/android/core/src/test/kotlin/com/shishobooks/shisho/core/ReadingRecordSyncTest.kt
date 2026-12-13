@@ -833,16 +833,16 @@ class ReadingRecordSyncTest {
 
     /**
      * Copies of the Calendar's January 2027 and its 10th, with finished's
-     * Books, and detached's Read-throughs whose Books were deleted, finished
+     * Books, and unlinked's Read-throughs whose Books were deleted, finished
      * on the 10th, fetched at fetchedAt, a minute ago unless given.
      */
     private suspend fun saveCalendar(
-        finished: List<Int>, detached: List<Int> = emptyList(), fetchedAt: Double = nowSeconds() - 60, feedCursor: Long? = null,
+        finished: List<Int>, unlinked: List<Int> = emptyList(), fetchedAt: Double = nowSeconds() - 60, feedCursor: Long? = null,
     ) {
-        val keys = finished.map { "book-$it" } + detached.map { "read-through-$it" }
+        val keys = finished.map { "book-$it" } + unlinked.map { "read-through-$it" }
         val refs = (
             finished.map { """{"key":"book-$it","title":"Book $it","removed":false,"book_id":$it}""" } +
-                detached.map { """{"key":"read-through-$it","title":"Gone $it","removed":true}""" }
+                unlinked.map { """{"key":"read-through-$it","title":"Gone $it","removed":true}""" }
             ).joinToString(",")
         val books = keys.joinToString(",") { """{"key":"$it","seconds":0,"finished":true}""" }
         val days = if (keys.isEmpty()) "" else """{"day":"2027-01-10","books":[$books]}"""
@@ -965,7 +965,7 @@ class ReadingRecordSyncTest {
             ),
         )
         saveStats(finished = 1, periods = listOf(Period(2027, null, 1)), fetchedAt = nowSeconds())
-        saveCalendar(emptyList(), detached = listOf(11), fetchedAt = nowSeconds())
+        saveCalendar(emptyList(), unlinked = listOf(11), fetchedAt = nowSeconds())
         store.record(ReadingChange.DeleteReadThrough(11), now)
         assertEquals(0, stats().totals.finished)
         assertEquals(listOf(0L), stats().periods.map { it.finished })

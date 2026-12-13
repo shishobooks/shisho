@@ -98,8 +98,7 @@ const importRow = (
   unlinked: null,
   confirmed: false,
   ready: true,
-  keep_days: "book",
-  duplicate: "separate",
+  pass_choices: [{ keep_days: "book", duplicate: "separate" }],
   reference: null,
   to_read_place: null,
   plan: plan(),
@@ -119,6 +118,7 @@ const conflict: HistoryImportCombine = {
     end_day: "2026-03-09",
     paused: false,
   },
+  pass: 0,
   conflict: true,
   shisho_days: { begin_day: "2026-03-01", end_day: "2026-03-10" },
   imported_days: { begin_day: "2026-03-01", end_day: "2026-03-09" },
@@ -468,7 +468,7 @@ describe("HistoryImportPage", () => {
     expect(last(served)).toMatchObject({
       method: "PATCH",
       path: "/api/reading/imports/draft/rows/4",
-      body: { keep_days: "read_through" },
+      body: { pass: 0, keep_days: "read_through" },
     });
 
     await user.click(
@@ -523,6 +523,99 @@ describe("HistoryImportPage", () => {
     );
 
     expect(last(served)?.body).toMatchObject({
+      pass: 0,
+      duplicate: "same_imported_days",
+    });
+  });
+
+  it("asks whose dates each conflict of a book keeps on its own", async () => {
+    const second: HistoryImportCombine = {
+      ...conflict,
+      existing: { ...conflict.existing, end_day: "2025-06-20" },
+      imported: { ...conflict.imported, end_day: "2025-06-18" },
+      pass: 1,
+      shisho_days: { begin_day: "2026-03-01", end_day: "2025-06-20" },
+      imported_days: { begin_day: "2026-03-01", end_day: "2025-06-18" },
+    };
+    const { served, user } = renderPage({
+      draft: draftOf([
+        importRow(4, "Glass Orchard", {
+          pass_choices: [
+            { keep_days: "read_through", duplicate: "separate" },
+            { keep_days: "book", duplicate: "separate" },
+          ],
+          plan: plan({ creates: [], combines: [conflict, second] }),
+        }),
+      ]),
+    });
+
+    await screen.findByRole("heading", { name: "Import from Goodreads" });
+    const row = within(rowOf("Glass Orchard"));
+    const groups = row.getAllByRole("radiogroup", {
+      name: /Which dates should Shisho keep for the Read-through/,
+    });
+    expect(groups).toHaveLength(2);
+    expect(
+      within(groups[0]).getByRole("radio", { name: /Use Goodreads' dates/ }),
+    ).toBeChecked();
+    expect(
+      within(groups[1]).getByRole("radio", { name: /Keep Shisho's dates/ }),
+    ).toBeChecked();
+    await user.click(
+      within(groups[1]).getByRole("radio", { name: /Use Goodreads' dates/ }),
+    );
+
+    expect(last(served)).toMatchObject({
+      method: "PATCH",
+      path: "/api/reading/imports/draft/rows/4",
+      body: { pass: 1, keep_days: "read_through" },
+    });
+  });
+
+  it("asks about each possible duplicate of a book on its own", async () => {
+    const second: HistoryImportCombine = {
+      ...conflict,
+      conflict: false,
+      existing: { ...conflict.existing, end_day: "2025-06-20" },
+      imported: { ...conflict.imported, end_day: "2025-06-20" },
+      pass: 1,
+    };
+    const { served, user } = renderPage({
+      draft: draftOf([
+        importRow(7, "Ember Tide", {
+          pass_choices: [
+            { keep_days: "book", duplicate: "same_book_days" },
+            { keep_days: "book", duplicate: "separate" },
+          ],
+          plan: plan({
+            duplicates: [{ ...conflict, conflict: false }, second],
+          }),
+        }),
+      ]),
+    });
+
+    await screen.findByRole("heading", { name: "Import from Goodreads" });
+    const row = within(rowOf("Ember Tide"));
+    const groups = row.getAllByRole("radiogroup", {
+      name: /Is it the same one\?/,
+    });
+    expect(groups).toHaveLength(2);
+    expect(
+      within(groups[0]).getByRole("radio", {
+        name: /Same one, keep Shisho's dates/,
+      }),
+    ).toBeChecked();
+    expect(
+      within(groups[1]).getByRole("radio", { name: /They're separate/ }),
+    ).toBeChecked();
+    await user.click(
+      within(groups[1]).getByRole("radio", {
+        name: /Same one, use Goodreads' dates/,
+      }),
+    );
+
+    expect(last(served)?.body).toMatchObject({
+      pass: 1,
       duplicate: "same_imported_days",
     });
   });
@@ -632,7 +725,7 @@ describe("HistoryImportPage", () => {
     renderPage({
       draft: draftOf([
         importRow(4, "Glass Orchard", {
-          keep_days: "read_through",
+          pass_choices: [{ keep_days: "read_through", duplicate: "separate" }],
           plan: plan({ creates: [], combines: [conflict] }),
         }),
       ]),
@@ -836,6 +929,7 @@ describe("HistoryImportPage", () => {
     const matching = {
       existing: finished,
       imported: { ...finished, begin_day: null },
+      pass: 0,
       conflict: false,
       shisho_days: { begin_day: "2026-03-01", end_day: "2026-03-10" },
       imported_days: { begin_day: "2026-03-01", end_day: "2026-03-10" },
@@ -892,7 +986,7 @@ describe("HistoryImportPage", () => {
           plan: plan({ links: 1, links_rating: true, rating_applies: false }),
         }),
         importRow(3, "Their Dates", {
-          keep_days: "read_through",
+          pass_choices: [{ keep_days: "read_through", duplicate: "separate" }],
           plan: plan({ creates: [], combines: [conflict] }),
         }),
         importRow(4, "Our Dates", {
@@ -905,7 +999,9 @@ describe("HistoryImportPage", () => {
           plan: plan({ creates: [], combines: [matching] }),
         }),
         importRow(7, "Same One", {
-          duplicate: "same_imported_days",
+          pass_choices: [
+            { keep_days: "book", duplicate: "same_imported_days" },
+          ],
           plan: plan({ creates: [], duplicates: [conflict] }),
         }),
         importRow(8, "Unread", {
