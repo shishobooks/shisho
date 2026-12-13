@@ -1,0 +1,47 @@
+Downloads
+- A new "Download Currently Reading" setting downloads the File you're reading or listening to for each Book on Currently Reading.
+- Audiobook cards on Home now say "Downloaded" instead of showing only the icon.
+- Download on a Currently Reading card now downloads only the File the card opens, not the whole Book.
+- A downloaded comic that is still waiting for its list of pages now says so, and opens once the connection is back.
+
+Library and Lists
+- Press and hold a cover in any grid or on Home's shelves to Add to To Read, Remove from To Read, or Add to List.
+- Pull to refresh now works on Recent Reference.
+- Lists made offline can be changed before they sync.
+- To Read keeps its order when changes made offline sync.
+
+Accounts
+- With more than one account signed in, press and hold one in the Account sheet and choose Make Primary to have the app open on it every time it starts.
+- Press and hold a signed-out account and choose Remove from This Device to take it and its Downloads off the device.
+- Once every account is signed out, the sign-in screen lists them so you can sign in again or remove them.
+- Sign-in now explains when a server's certificate isn't trusted.
+- Server addresses that use IPv6 now work.
+
+Audiobooks
+- The mini player now has skip back beside play and pause, using your Skip Back length, and skip forward stays in Now Playing.
+- The mini player's buttons are larger and easier to tap.
+- Audio you pause during a call, or that stops when headphones are unplugged during one, no longer starts again after the call.
+
+Reader
+- Jumping to a chapter is faster, most of all in books with many pictures.
+- The chapter named in the footer now matches the page you're on more closely.
+- A turn back that is waiting for its page now shows the loading spinner, as a turn forward does.
+- A bookmark with no chapter title now says "Chapter" and its number.
+
+Reading History and Reading Stats
+- Touching a day on the heatmap now always shows how its time splits between Reading and Listening.
+- Press and hold a Read-through in Reading History to delete it.
+- The heatmap and charts have VoiceOver actions for moving by day and week.
+- Reading Stats reload when the connection comes back.
+- Deleting a Read-through made offline now deletes the right one once it syncs.
+- Rereads made offline now count in Reading Stats, and deleted finishes leave Reading Stats and the Calendar at once.
+- Changes made offline now show on the right day in Reading Stats and the Calendar.
+- Marking a Book finished on a day before its current Read-through began now shows as a separate, earlier Read-through.
+- Starting a Book, adding it to To Read, or deleting the Read-through underway now opens the Book at the start right away, also when offline.
+- Undoing a Start that hasn't synced brings back the places you had in the Book.
+- The Calendar now says "Unlinked" for a Read-through whose Book is no longer in the library.
+
+Other
+- The Account sheet has a new Acknowledgements screen listing the fonts, icons and libraries the app uses.
+- The rating sheet no longer moves when you pick the first star, shows Save when the stars have changed, and asks before discarding a change.
+- Only web links can be opened from a File's details.
