@@ -197,6 +197,9 @@ const QUERY_HOOKS: Record<string, HookCase> = {
   useSeriesList: requires("series:read", [{}, on]),
   useSeries: requires("series:read", [1, on]),
   useSeriesBooks: requires("series:read", [1, {}, on]),
+  // skippedFiles
+  useLibrarySkippedFiles: requires("books:read", [1, {}, on]),
+  usePluginSkippedFiles: requires("config:read", ["local", "sample"]),
   // serverStats
   useServerStats: requires("config:read", []),
   useServerStatsReading: requires("config:read", [{ year: 2026 }, on]),

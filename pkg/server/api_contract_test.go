@@ -249,6 +249,11 @@ func TestAPIContract_StatusCodes(t *testing.T) {
 			status: http.StatusUnprocessableEntity, code: "validation_error", message: "Table of contents pages must be consecutive and in the file's order.",
 		},
 		{
+			name:   "trying again a skipped file that doesn't exist",
+			method: http.MethodPost, path: fmt.Sprintf("/api/libraries/%d/skipped-files/999999/retry", f.lib.ID),
+			status: http.StatusNotFound, code: "not_found", message: "Skipped file not found.",
+		},
+		{
 			name:   "editing a bookmark that doesn't exist",
 			method: http.MethodPatch, path: "/api/reading/bookmarks/999999",
 			body:   `{"note":"x"}`,

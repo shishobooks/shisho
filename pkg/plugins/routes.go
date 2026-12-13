@@ -75,6 +75,7 @@ func RegisterReadRoutes(g *echo.Group, service *Service, manager *Manager, insta
 	g.GET("/installed/:scope/:id/fields", h.getFieldSettings)
 	g.GET("/installed/:scope/:id/image", h.getImage)
 	g.GET("/installed/:scope/:id/manifest", h.getManifest)
+	g.GET("/installed/:scope/:id/skipped-files", h.listPluginSkippedFiles)
 
 	g.GET("/repositories", h.listRepositories)
 
@@ -102,6 +103,19 @@ func RegisterIdentifyRoutes(g *echo.Group, service *Service, manager *Manager, e
 
 	g.POST("/search", h.searchMetadata)
 	g.POST("/apply", h.applyMetadata)
+}
+
+// RegisterSkippedFileRoutes registers the routes for the files a library's
+// input converters skip on a libraries group that only authenticates, since
+// they need different permissions: the library page lists them to everyone
+// who can see its books, and trying one again needs libraries:write. They
+// stay registered in Demo Mode, which loads no plugins, so the list is empty
+// and the middleware refuses the retry.
+func RegisterSkippedFileRoutes(g *echo.Group, service *Service, manager *Manager, authMiddleware *auth.Middleware) {
+	h := &handler{service: service, manager: manager}
+
+	g.GET("/:id/skipped-files", h.listLibrarySkippedFiles, authMiddleware.RequirePermission(models.ResourceBooks, models.OperationRead), authMiddleware.RequireLibraryAccess("id"))
+	g.POST("/:id/skipped-files/:skippedFileId/retry", h.retrySkippedFile, authMiddleware.RequirePermission(models.ResourceLibraries, models.OperationWrite), authMiddleware.RequireLibraryAccess("id"))
 }
 
 // RegisterLibraryRoutes registers per-library plugin order routes on a libraries group.

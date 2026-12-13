@@ -276,8 +276,8 @@ Converters run during library scans and, for a library the file watcher monitors
 Shisho remembers each conversion's result, so a converter isn't called on every scan:
 
 - **Converted**: the converter returned an output. Shisho doesn't call it for that source again until the source's size or modification time changes, or you move or rename it. Deleting the output does not bring it back; replace or `touch` the source to convert it again.
-- **Declined**: the converter returned `success: false` or no `targetPath`. Return this when there is nothing to do for a file, with a `reason` if a user could act on it, such as a missing setting; the reason appears in the scan's job log. Shisho calls the converter for that source again when the source changes, the plugin's code changes (an update, or **Reload plugin from disk** with new code), or its settings change.
-- **Timed out**: the converter ran out of time. It is called again on the next scan, until it has run out of time on the same source three times in a row; after that, the source is skipped like a declined one.
+- **Declined**: the converter returned `success: false` or no `targetPath`. Return this when there is nothing to do for a file, with a `reason` if a user could act on it, such as a missing setting; the reason appears in the scan's job log, and with the file in the library's and the plugin's lists of skipped files. Shisho calls the converter for that source again when the source changes, the plugin's code changes (an update, or **Reload plugin from disk** with new code), or its settings change.
+- **Timed out**: the converter ran out of time. It is called again on the next scan, until it has run out of time on the same source three times in a row; after that, the source is skipped like a declined one and listed with the skipped files.
 - **Failed**: the converter threw an error. Nothing is remembered, and the converter is called again on the next scan. Throw for failures that may go away, such as a network outage.
 
 Uninstalling a plugin forgets its conversions.

@@ -422,6 +422,12 @@ func registerProtectedRoutes(e *echo.Group, db *bun.DB, cfg *config.Config, auth
 	libraryBooksGroup.Use(authMiddleware.RequirePermission(models.ResourceBooks, models.OperationRead))
 	books.RegisterLibraryRoutes(libraryBooksGroup, db, authMiddleware, bookService)
 
+	// Skipped files are listed with Books Read and tried again with
+	// Libraries Write, so each route checks its own permission.
+	librarySkippedFilesGroup := e.Group("/libraries")
+	librarySkippedFilesGroup.Use(authMiddleware.Authenticate)
+	plugins.RegisterSkippedFileRoutes(librarySkippedFilesGroup, svcs.plugins, pm, authMiddleware)
+
 	// Jobs routes
 	jobsGroup := e.Group("/jobs")
 	// Jobs permissions are per route: bulk download creators need only Books Read.

@@ -221,6 +221,39 @@ func TestLibraryLanguages_RequireBooksReadNotLibrariesRead(t *testing.T) {
 	f.expect(reader, http.MethodGet, fmt.Sprintf("/api/libraries/%d/plugins/order/%s", f.libA.ID, models.PluginHookMetadataEnricher), "", http.StatusForbidden)
 }
 
+// A library's skipped files show on the library page, so Books Read and
+// access to the library reach them; trying one again needs Libraries Write
+// and nothing else.
+func TestLibrarySkippedFiles_BooksReadListsLibrariesWriteRetries(t *testing.T) {
+	t.Parallel()
+	f := newRoutePermissionsFixture(t)
+	reader := f.user("reader", f.role("reader", "books:read"), f.libA.ID)
+	librarian := f.user("librarian", f.role("librarian", "libraries:write"), f.libA.ID)
+	f.insert(&models.Plugin{Scope: "local", ID: "picky", Name: "Picky", Version: "1.0.0", InstalledAt: time.Now()})
+	record := &models.PluginConversion{
+		Scope: "local", PluginID: "picky", SourcePath: "/secret/alpha/skip.qaw", SourceModifiedAt: time.Now(),
+		PluginVersion: "1.0.0", SettingsHash: "s", CodeHash: "c", Outcome: models.PluginConversionDeclined,
+	}
+	require.NoError(t, plugins.NewService(f.db).SaveConversion(f.ctx, record))
+	list := func(lib *models.Library) string { return fmt.Sprintf("/api/libraries/%d/skipped-files", lib.ID) }
+	retry := func(lib *models.Library) string {
+		return fmt.Sprintf("/api/libraries/%d/skipped-files/%d/retry", lib.ID, record.ID)
+	}
+
+	assert.JSONEq(t, `{"items":[],"total":0}`, f.expect(reader, http.MethodGet, list(f.libA), "", http.StatusOK),
+		"no converter is loaded, so nothing is skipped")
+	f.expect(reader, http.MethodGet, list(f.libB), "", http.StatusForbidden)
+	f.expect(nil, http.MethodGet, list(f.libA), "", http.StatusUnauthorized)
+
+	f.expect(librarian, http.MethodGet, list(f.libA), "", http.StatusForbidden)
+
+	f.expect(reader, http.MethodPost, retry(f.libA), "", http.StatusForbidden)
+	f.expect(librarian, http.MethodPost, retry(f.libB), "", http.StatusForbidden)
+	// Past the permission checks, the record isn't a skip of a loaded
+	// converter, so there is nothing to try again.
+	f.expect(librarian, http.MethodPost, retry(f.libA), "", http.StatusNotFound)
+}
+
 // A Users Write role lists libraries to assign access, and nothing else in
 // the libraries family opens up to it.
 func TestListLibraries_UsersWriteWithoutLibrariesRead(t *testing.T) {
@@ -261,6 +294,7 @@ func TestPluginManagementReads_ConfigRead(t *testing.T) {
 		"/api/plugins/installed/community/example/fields",
 		"/api/plugins/installed/community/example/manifest",
 		"/api/plugins/installed/community/example/image",
+		"/api/plugins/installed/community/example/skipped-files",
 	}
 	for _, path := range reads {
 		adminRec := f.do(f.admin, http.MethodGet, path, "")
