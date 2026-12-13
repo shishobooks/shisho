@@ -40,6 +40,9 @@ export default defineConfig({
     command: `pnpm -C website build && pnpm -C website exec docusaurus serve --host 127.0.0.1 --port ${port} --no-open`,
     url: `http://127.0.0.1:${port}`,
     reuseExistingServer: false,
-    timeout: 120_000,
+    // The build is most of it. A new worktree's first one has no Docusaurus
+    // cache, and under `mise check:quiet` it shares the machine with the
+    // app's e2e and unit tests, which took it past two minutes.
+    timeout: 300_000,
   },
 });
