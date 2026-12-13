@@ -321,16 +321,14 @@ class AccountSwitchingTest {
         assertNull(AccountSwitching.primaryAction(signedIn, primaryId = null, accountCount = 2) { false }, "its credential is gone")
     }
 
-    /** Opened from the launcher with its process still running, the app switches to the primary account unless that would stop what's playing. */
+    /** Opened from the launcher with its process still running, the app opens on the primary account unless that would stop what's playing. */
     @Test
     fun whenTheLauncherOpensThePrimaryAccount() {
         val primary = account("a")
-        fun opens(primary: Account? = account("a"), showing: String? = "b", playing: Boolean = false, carShowing: Boolean = false, hasCredential: (String) -> Boolean = { true }) =
-            AccountSwitching.opensPrimary(primary, showing, playing, carShowing, hasCredential)
+        fun opens(primary: Account? = account("a"), playing: Boolean = false, carShowing: Boolean = false, hasCredential: (String) -> Boolean = { true }) =
+            AccountSwitching.opensPrimary(primary, playing, carShowing, hasCredential)
         assertTrue(opens())
-        assertTrue(opens(showing = null), "from the sign-in screen")
         assertFalse(opens(primary = null))
-        assertFalse(opens(showing = "a"), "it's showing already")
         assertFalse(opens(primary = account("a", signedOut = true)))
         assertFalse(opens(hasCredential = { it != primary.id }))
         assertFalse(opens(playing = true))
@@ -371,6 +369,19 @@ class PrimaryAccountTest {
         assertEquals("a", relaunched.launching { true }?.id)
         assertEquals("a", relaunched.current?.id)
         assertEquals("a", store().current?.id, "it's the current account from then on")
+    }
+
+    /** Started for a worker, the player, or a car, or restored by Android, the app keeps the account it was on, so what it was doing for that one carries on. */
+    @Test
+    fun onlyTheLauncherOpensThePrimaryAccount() {
+        val store = store()
+        store.save(account("a"))
+        store.save(account("b", userId = 2))
+        store.setPrimary("a")
+
+        assertEquals("b", store().launching(fromLauncher = false) { true }?.id)
+        assertEquals("b", store().current?.id)
+        assertEquals("a", store().launching(fromLauncher = true) { true }?.id)
     }
 
     @Test

@@ -221,12 +221,14 @@ class AccountStore(
     }
 
     /**
-     * The account to open as the app starts: the primary one while it's
-     * signed in, made current, or else the current one.
+     * The account to open as the app starts: opened from the launcher, the
+     * primary one while it's signed in, made current, or else the current one.
+     * Started for a worker, the player, or a car, or restored by Android, the
+     * current one, so what the app was doing for it carries on.
      */
-    fun launching(hasCredential: (String) -> Boolean): Account? {
+    fun launching(fromLauncher: Boolean = true, hasCredential: (String) -> Boolean): Account? {
         val primary = primary
-        if (primary != null && primary.id != index.currentId && !AccountSwitching.isSignedOut(primary, hasCredential)) {
+        if (fromLauncher && primary != null && primary.id != index.currentId && !AccountSwitching.isSignedOut(primary, hasCredential)) {
             index = index.copy(currentId = primary.id)
             write()
         }
@@ -397,12 +399,12 @@ object AccountSwitching {
 
     /**
      * Whether the app, opened from the launcher with its process still
-     * running, as after it's swiped away from the recent apps, switches to the
-     * primary account: not to one signed out, and not while audio plays or a
-     * car shows the library, which switching would stop.
+     * running, as after it's swiped away from the recent apps, opens as a new
+     * process would, on the primary account: not one signed out, and not
+     * while audio plays or a car shows the library, which that would stop.
      */
-    fun opensPrimary(primary: Account?, showing: String?, playing: Boolean, carShowing: Boolean, hasCredential: (String) -> Boolean): Boolean =
-        primary != null && primary.id != showing && !isSignedOut(primary, hasCredential) && !playing && !carShowing
+    fun opensPrimary(primary: Account?, playing: Boolean, carShowing: Boolean, hasCredential: (String) -> Boolean): Boolean =
+        primary != null && !isSignedOut(primary, hasCredential) && !playing && !carShowing
 }
 
 /** What pressing and holding an account offers for being primary. */
