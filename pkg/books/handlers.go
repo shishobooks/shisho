@@ -926,13 +926,17 @@ func (h *handler) updateFile(c echo.Context) error {
 
 			// A supplement has no Tracks. The File keeps its first Track's
 			// path, and the next Scan finds the others on their own.
+			hadSeveralTracks := len(file.Tracks) > 1
 			if err := h.bookService.DeleteFileTracks(ctx, file.ID); err != nil {
 				return errors.WithStack(err)
 			}
 			file.Tracks = nil
-			// Its size and time become that one file's, where a File of
-			// several Tracks had their sum.
-			if stat, err := os.Stat(file.Filepath); err == nil {
+			// A File of several Tracks had their summed size and the first's
+			// time; they become that one file's. If it can't be looked at,
+			// the next Scan sees the difference and corrects them. A File of
+			// one file keeps what it was scanned with, so that Scan still
+			// sees whether it changed.
+			if stat, err := os.Stat(file.Filepath); hadSeveralTracks && err == nil {
 				modTime := stat.ModTime()
 				file.FilesizeBytes = stat.Size()
 				file.FileModifiedAt = &modTime

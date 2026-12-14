@@ -1278,6 +1278,36 @@ func TestScanTracks_NewTracksAreParsedOnce(t *testing.T) {
 	assert.Len(t, files[0].Tracks, 3)
 }
 
+// Cover bytes a regroup read wait in memory until their File is scanned, up
+// to a budget, so a first Scan of a large library doesn't hold every new
+// File's cover at once. Past it, the Track with the cover is read again.
+func TestScanTracks_ParsedCoversKeepToABudget(t *testing.T) {
+	t.Parallel()
+	testgen.SkipIfNoFFmpeg(t)
+	tc := newTestContext(t)
+	tc.worker.parsedCoverBudget = 1
+	var mu sync.Mutex
+	parses := map[string]int{}
+	tc.worker.beforeParseAudioTrack = func(path string) {
+		mu.Lock()
+		defer mu.Unlock()
+		parses[filepath.Base(path)]++
+	}
+
+	libraryPath := testgen.TempLibraryDir(t)
+	tc.createLibrary([]string{libraryPath})
+	dir := testgen.CreateSubDir(t, libraryPath, "Budget")
+	for _, tr := range []string{"1", "2"} {
+		testgen.GenerateMP3(t, dir, "0"+tr+".mp3", testgen.MP3Options{Album: "Budget", Track: tr, Disc: "1", Duration: 1, HasCover: tr == "2"})
+	}
+	require.NoError(t, tc.runScan())
+
+	assert.Equal(t, map[string]int{"01.mp3": 1, "02.mp3": 2}, parses)
+	files := tc.mainAudioFiles()
+	require.Len(t, files, 1)
+	require.NotNil(t, files[0].CoverImageFilename)
+}
+
 // A Track Shisho already has stays its File's when it can't be read for a
 // while, as on a mount that drops out: only a Track gone from its folder
 // leaves. A full Scan skips it as unchanged; a rescan of the File fails to

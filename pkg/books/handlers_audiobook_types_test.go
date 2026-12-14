@@ -174,6 +174,28 @@ func TestUpdateFile_FileRole_DemotingMultiTrackFile_IsManualAndDeletesTracks(t *
 	assert.WithinDuration(t, stat.ModTime(), *updated.FileModifiedAt, time.Second)
 }
 
+// A File of one file keeps the size and time it was scanned with when it
+// becomes a supplement, so the next Scan still sees whether it changed.
+func TestUpdateFile_FileRole_DemotingSingleFileKeepsScannedSize(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	ctx := context.Background()
+
+	library, book := setupTestLibraryAndBook(t, db)
+	path := filepath.Join(book.Filepath, "book.pdf")
+	require.NoError(t, os.WriteFile(path, []byte("pdf, since changed"), 0o644))
+	file := setupTestFile(t, db, book, models.FileTypePDF, path)
+	_, err := db.NewUpdate().Model((*models.File)(nil)).Set("filesize_bytes = 3").Where("id = ?", file.ID).Exec(ctx)
+	require.NoError(t, err)
+
+	postFileUpdate(t, db, library, file.ID, `{"file_role": "supplement"}`)
+
+	var updated models.File
+	require.NoError(t, db.NewSelect().Model(&updated).Where("id = ?", file.ID).Scan(ctx))
+	assert.Equal(t, models.FileRoleSupplement, updated.FileRole)
+	assert.Equal(t, int64(3), updated.FilesizeBytes)
+}
+
 func TestUpdateFile_FileRole_PromotingIsManual(t *testing.T) {
 	t.Parallel()
 	db := testdb.New(t)

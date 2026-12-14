@@ -41,7 +41,16 @@ type audioPlans struct {
 	// parsed holds what a regroup read of Tracks whose Files the Scan reads
 	// next, so each audio file is parsed once. Each entry is taken once.
 	parsed map[string]*parsedTrack
+	// coverBytes is the size of the covers parsed holds, which a regroup
+	// keeps within the Worker's parsedCoverBudget.
+	coverBytes int
 }
+
+// defaultParsedCoverBudget caps the cover bytes a Scan's regroups hold for
+// the Files it scans next. A regroup of a whole library runs before any of
+// its Files is scanned, so a first Scan would otherwise hold a cover for
+// every new File at once.
+const defaultParsedCoverBudget = 64 << 20
 
 // parsedTrack is a Track's metadata as a regroup read it, with the size
 // and mtime it had then. Cover bytes are kept only for the first Track of
@@ -61,6 +70,9 @@ func (p *audioPlans) takeParsed(path string) *mediafile.ParsedMetadata {
 	p.mu.Lock()
 	entry := p.parsed[path]
 	delete(p.parsed, path)
+	if entry != nil {
+		p.coverBytes -= len(entry.md.CoverData)
+	}
 	p.mu.Unlock()
 	if entry == nil {
 		return nil
@@ -579,7 +591,12 @@ func (w *Worker) regroupAudioBookDir(ctx context.Context, library *models.Librar
 	plans.dirs[bookDir] = true
 	// The Files whose Tracks changed are read next; what the regroup read
 	// of their Tracks spares parsing them again. Only the first Track with
-	// art keeps its cover bytes, since the File's cover is that one.
+	// art keeps its cover bytes, since the File's cover is that one, and
+	// only within the budget: past it, that Track is read again.
+	budget := w.parsedCoverBudget
+	if budget == 0 {
+		budget = defaultParsedCoverBudget
+	}
 	for _, plan := range groups {
 		if !plan.changed {
 			continue
@@ -594,8 +611,13 @@ func (w *Worker) regroupAudioBookDir(ctx context.Context, library *models.Librar
 					md := *t.parsed.md
 					md.CoverData, md.CoverMimeType = nil, ""
 					t.parsed.md = &md
+				} else {
+					coverKept = true
+					if plans.coverBytes+len(t.parsed.md.CoverData) > budget {
+						continue
+					}
+					plans.coverBytes += len(t.parsed.md.CoverData)
 				}
-				coverKept = true
 			}
 			plans.parsed[t.path] = t.parsed
 		}
@@ -1063,9 +1085,9 @@ func (w *Worker) parseAudioFile(ctx context.Context, fileType string, tracks []*
 // 0035). Tags come from the first Track, the duration is the sum, the cover
 // is the first Track's with art, and the chapters are each Track's own,
 // shifted to where it starts, or else one chapter per Track named by its
-// title tag or file name, a File of one Track included. An MP3 is titled by its album, or for one Track by
-// its title tag; a File of several M4B Tracks prefers its album too, since
-// each part has its own title.
+// title tag or file name, a File of one Track included. An MP3 is titled by
+// its album, or for one Track by its title tag; a File of several M4B Tracks
+// prefers its album too, since each part has its own title.
 func combineAudioMetadata(fileType string, tracks []*models.FileTrack, parsed []*mediafile.ParsedMetadata) *mediafile.ParsedMetadata {
 	first := *parsed[0]
 	md := &first
