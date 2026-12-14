@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/fsnotify/fsnotify"
+	"github.com/robinjoseph08/golib/logger"
 	"github.com/shishobooks/shisho/internal/testgen"
 	"github.com/shishobooks/shisho/pkg/books"
 	"github.com/shishobooks/shisho/pkg/models"
@@ -1317,6 +1318,73 @@ func TestScanTracks_UnreadableKnownTrackStays(t *testing.T) {
 	assert.Equal(t, []string{"01.mp3", "02.mp3", "03.mp3"}, tracksNow(), "a rescan of the File")
 }
 
+// A Track whose file can't be looked at, not one that is gone, stays its
+// File's: a folder that can be listed but not entered, as on a share whose
+// permissions are being changed, mustn't drop a disc's Tracks.
+func TestScanTracks_KnownTrackThatCantBeStatedStays(t *testing.T) {
+	t.Parallel()
+	testgen.SkipIfNoFFmpeg(t)
+	if os.Geteuid() == 0 {
+		t.Skip("root enters a directory whatever its mode")
+	}
+	tc := newTestContext(t)
+
+	libraryPath := testgen.TempLibraryDir(t)
+	tc.createLibrary([]string{libraryPath})
+	bookDir := testgen.CreateSubDir(t, libraryPath, "Locked")
+	for _, disc := range []string{"CD1", "CD2"} {
+		dir := testgen.CreateSubDir(t, bookDir, disc)
+		testgen.GenerateMP3(t, dir, "01.mp3", testgen.MP3Options{Album: "Locked", Disc: disc[2:], Track: "1", Duration: 1})
+	}
+	require.NoError(t, tc.runScan())
+	files := tc.mainAudioFiles()
+	require.Len(t, files, 1)
+	require.Len(t, files[0].Tracks, 2)
+
+	locked := filepath.Join(bookDir, "CD2")
+	require.NoError(t, os.Chmod(locked, 0o444))
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+
+	_ = tc.runScan()
+	file, err := tc.bookService.RetrieveFileWithRelations(tc.ctx, files[0].ID)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"01.mp3", "01.mp3"}, trackNames(file))
+}
+
+// addLookalikeFile stores a File of Tracks in dir, which isn't on disk, as
+// a folder since moved: one Track per content, with that content's size, and
+// the SHA-256 of the first.
+func addLookalikeFile(t *testing.T, tc *testContext, dir string, contents ...string) *models.File {
+	t.Helper()
+	book := &models.Book{LibraryID: 1, Filepath: dir, Title: filepath.Base(dir), TitleSource: models.DataSourceFilepath, SortTitle: filepath.Base(dir), SortTitleSource: models.DataSourceFilepath, AuthorSource: models.DataSourceFilepath}
+	require.NoError(t, tc.bookService.CreateBook(tc.ctx, book))
+	var tracks []*models.FileTrack
+	var size int64
+	for i, content := range contents {
+		tracks = append(tracks, &models.FileTrack{Filepath: filepath.Join(dir, fmt.Sprintf("%02d.mp3", i+1)), FilesizeBytes: int64(len(content)), DurationSeconds: 1})
+		size += int64(len(content))
+	}
+	file := &models.File{LibraryID: 1, BookID: book.ID, Filepath: tracks[0].Filepath, FileType: models.FileTypeMP3, FileRole: models.FileRoleMain, FilesizeBytes: size}
+	require.NoError(t, tc.bookService.CreateFile(tc.ctx, file))
+	require.NoError(t, tc.bookService.CreateFileTracks(tc.ctx, file, tracks))
+	hash := sha256.Sum256([]byte(contents[0]))
+	require.NoError(t, tc.fingerprintService.Insert(tc.ctx, file.ID, models.FingerprintAlgorithmSHA256, hex.EncodeToString(hash[:])))
+	return file
+}
+
+// writeLookalikeFolder writes a folder of Tracks named as addLookalikeFile
+// names them, and returns their paths.
+func writeLookalikeFolder(t *testing.T, dir string, contents ...string) []string {
+	t.Helper()
+	var paths []string
+	for i, content := range contents {
+		path := filepath.Join(dir, fmt.Sprintf("%02d.mp3", i+1))
+		require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
+		paths = append(paths, path)
+	}
+	return paths
+}
+
 // Two folders moved at once can hold Tracks of the same names and sizes,
 // as copies of one recording do. Each moved folder keeps the File whose
 // first Track's content it holds, by its SHA-256, so the two don't trade
@@ -1328,37 +1396,40 @@ func TestMatchMovedAudioFiles_ContentTellsLookalikesApart(t *testing.T) {
 	tc.createLibrary([]string{libraryPath})
 
 	// Both old folders are gone; their Tracks have equal names and sizes.
-	addFile := func(dir string, contents ...string) *models.File {
-		t.Helper()
-		book := &models.Book{LibraryID: 1, Filepath: dir, Title: filepath.Base(dir), TitleSource: models.DataSourceFilepath, SortTitle: filepath.Base(dir), SortTitleSource: models.DataSourceFilepath, AuthorSource: models.DataSourceFilepath}
-		require.NoError(t, tc.bookService.CreateBook(tc.ctx, book))
-		var tracks []*models.FileTrack
-		for i, content := range contents {
-			tracks = append(tracks, &models.FileTrack{Filepath: filepath.Join(dir, fmt.Sprintf("%02d.mp3", i+1)), FilesizeBytes: int64(len(content)), DurationSeconds: 1})
-		}
-		file := &models.File{LibraryID: 1, BookID: book.ID, Filepath: tracks[0].Filepath, FileType: models.FileTypeMP3, FileRole: models.FileRoleMain, FilesizeBytes: 14}
-		require.NoError(t, tc.bookService.CreateFile(tc.ctx, file))
-		require.NoError(t, tc.bookService.CreateFileTracks(tc.ctx, file, tracks))
-		hash := sha256.Sum256([]byte(contents[0]))
-		require.NoError(t, tc.fingerprintService.Insert(tc.ctx, file.ID, models.FingerprintAlgorithmSHA256, hex.EncodeToString(hash[:])))
-		return file
-	}
-	alpha := addFile(filepath.Join(libraryPath, "Alpha"), "alpha-1", "alpha-2")
-	bravo := addFile(filepath.Join(libraryPath, "Bravo"), "bravo-1", "bravo-2")
+	addLookalikeFile(t, tc, filepath.Join(libraryPath, "Alpha"), "alpha-1", "alpha-2")
+	bravo := addLookalikeFile(t, tc, filepath.Join(libraryPath, "Bravo"), "bravo-1", "bravo-2")
 
 	// Bravo's folder, under its new name.
 	moved := testgen.CreateSubDir(t, libraryPath, "Bravo (Moved)")
-	var paths []string
-	for i, content := range []string{"bravo-1", "bravo-2"} {
-		path := filepath.Join(moved, fmt.Sprintf("%02d.mp3", i+1))
-		require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
-		paths = append(paths, path)
-	}
+	paths := writeLookalikeFolder(t, moved, "bravo-1", "bravo-2")
 
 	ctx := withAudioPlans(tc.ctx)
-	found, err := tc.worker.matchMovedAudioFiles(ctx, 1, moved, paths, audioPlansFrom(ctx))
+	found, err := tc.worker.matchMovedAudioFiles(ctx, 1, moved, paths, audioPlansFrom(ctx), func(string, logger.Data) {})
 	require.NoError(t, err)
 	require.Len(t, found, 1)
 	assert.Equal(t, bravo.ID, found[0].file.ID)
-	assert.NotEqual(t, alpha.ID, found[0].file.ID)
+}
+
+// One moved File that two new folders both fit goes to the folder holding
+// its first Track's content, whichever folder a Scan regroups first.
+func TestMatchMovedAudioFiles_ContentPicksTheFolderOfOneFile(t *testing.T) {
+	t.Parallel()
+	tc := newTestContext(t)
+	libraryPath := testgen.TempLibraryDir(t)
+	tc.createLibrary([]string{libraryPath})
+
+	bravo := addLookalikeFile(t, tc, filepath.Join(libraryPath, "Bravo"), "bravo-1", "bravo-2")
+	other := testgen.CreateSubDir(t, libraryPath, "Alpha")
+	otherPaths := writeLookalikeFolder(t, other, "alpha-1", "alpha-2")
+	moved := testgen.CreateSubDir(t, libraryPath, "Bravo (Moved)")
+	movedPaths := writeLookalikeFolder(t, moved, "bravo-1", "bravo-2")
+
+	ctx := withAudioPlans(tc.ctx)
+	found, err := tc.worker.matchMovedAudioFiles(ctx, 1, other, otherPaths, audioPlansFrom(ctx), func(string, logger.Data) {})
+	require.NoError(t, err)
+	assert.Empty(t, found, "a folder with other content")
+	found, err = tc.worker.matchMovedAudioFiles(ctx, 1, moved, movedPaths, audioPlansFrom(ctx), func(string, logger.Data) {})
+	require.NoError(t, err)
+	require.Len(t, found, 1)
+	assert.Equal(t, bravo.ID, found[0].file.ID)
 }

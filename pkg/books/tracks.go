@@ -198,6 +198,10 @@ func applyTrackList(ctx context.Context, tx bun.Tx, regroup AudioRegroup, list A
 		ownerIDs = append(ownerIDs, m.FileID)
 	}
 	paths := models.TrackPaths(list.Tracks)
+	keepHash, err := firstTrackStays(ctx, tx, list)
+	if err != nil {
+		return nil, err
+	}
 
 	// Drop the rows the File and the Files merged into it no longer have.
 	if _, err := tx.NewDelete().Model((*models.FileTrack)(nil)).
@@ -259,11 +263,12 @@ func applyTrackList(ctx context.Context, tx bun.Tx, regroup AudioRegroup, list A
 
 	// The File's SHA-256 is its first Track's, so another first Track
 	// clears it for the next hash job to make again.
-	if _, err := tx.NewDelete().Model((*models.FileFingerprint)(nil)).
-		Where("file_id = ?", list.FileID).
-		Where("EXISTS (SELECT 1 FROM files AS f WHERE f.id = ? AND f.filepath != ?)", list.FileID, list.Tracks[0].Filepath).
-		Exec(ctx); err != nil {
-		return nil, errors.WithStack(err)
+	if !keepHash {
+		if _, err := tx.NewDelete().Model((*models.FileFingerprint)(nil)).
+			Where("file_id = ?", list.FileID).
+			Exec(ctx); err != nil {
+			return nil, errors.WithStack(err)
+		}
 	}
 
 	if _, err := tx.NewUpdate().Model((*models.File)(nil)).
@@ -283,6 +288,31 @@ func applyTrackList(ctx context.Context, tx bun.Tx, regroup AudioRegroup, list A
 	}
 
 	return deleteMergedFiles(ctx, tx, list)
+}
+
+// firstTrackStays reports whether list keeps its File's first Track. A Track
+// keeps its row id in the list when its folder moved, so a move keeps it. A
+// File with no Track rows yet is its own first Track, at the File's path.
+func firstTrackStays(ctx context.Context, tx bun.Tx, list AudioTrackList) (bool, error) {
+	var first models.FileTrack
+	err := tx.NewSelect().Model(&first).Column("id").
+		Where("file_id = ?", list.FileID).
+		Order("sort_order ASC").
+		Limit(1).
+		Scan(ctx)
+	if err == nil {
+		return list.Tracks[0].ID == first.ID, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return false, errors.WithStack(err)
+	}
+	var path string
+	if err := tx.NewSelect().Model((*models.File)(nil)).Column("filepath").
+		Where("id = ?", list.FileID).
+		Scan(ctx, &path); err != nil {
+		return false, errors.WithStack(err)
+	}
+	return path == list.Tracks[0].Filepath, nil
 }
 
 // deleteMergedFiles deletes the Files merged into list.FileID, and merges

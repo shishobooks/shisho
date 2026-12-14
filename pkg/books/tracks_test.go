@@ -109,7 +109,8 @@ func TestApplyAudioRegroup_ClearsTheHashWithTheFirstTrack(t *testing.T) {
 	_, book := setupTestLibraryAndBook(t, db)
 	svc := NewService(db, appsettings.NewService(db))
 	file := setupTrackFile(t, db, book, models.FileTypeMP3, testTrack{"01.mp3", "one"}, testTrack{"02.mp3", "two"}, testTrack{"03.mp3", "three"})
-	tracks := trackPathsOf(t, db, file.ID)
+	var rows []*models.FileTrack
+	require.NoError(t, db.NewSelect().Model(&rows).Where("file_id = ?", file.ID).Order("sort_order ASC").Scan(ctx))
 	hashes := func() int64 {
 		t.Helper()
 		n, err := db.NewSelect().Model((*models.FileFingerprint)(nil)).Where("file_id = ?", file.ID).Count(ctx)
@@ -118,21 +119,33 @@ func TestApplyAudioRegroup_ClearsTheHashWithTheFirstTrack(t *testing.T) {
 	}
 	_, err := db.NewInsert().Model(&models.FileFingerprint{FileID: file.ID, Algorithm: models.FingerprintAlgorithmSHA256, Value: "first", CreatedAt: time.Now()}).Exec(ctx)
 	require.NoError(t, err)
-	regroup := func(paths ...string) {
+	// regroup stores the Tracks as a Scan's regroup gives them: a stored
+	// Track keeps its row id, even at a new path after its folder moved.
+	regroup := func(tracks ...*models.FileTrack) {
 		t.Helper()
 		var stored models.File
 		require.NoError(t, db.NewSelect().Model(&stored).Where("id = ?", file.ID).Scan(ctx))
 		list := AudioTrackList{FileID: file.ID, BookID: book.ID, DurationSeconds: stored.AudiobookDurationSeconds}
-		for _, p := range paths {
-			list.Tracks = append(list.Tracks, &models.FileTrack{Filepath: p, DurationSeconds: 1})
+		for _, tr := range tracks {
+			copied := *tr
+			copied.DurationSeconds = 1
+			list.Tracks = append(list.Tracks, &copied)
 		}
 		_, err := svc.ApplyAudioRegroup(ctx, AudioRegroup{LibraryID: book.LibraryID, Lists: []AudioTrackList{list}})
 		require.NoError(t, err)
 	}
+	moved := func(tr *models.FileTrack) *models.FileTrack {
+		copied := *tr
+		copied.Filepath = filepath.Join(filepath.Dir(tr.Filepath), "Moved", filepath.Base(tr.Filepath))
+		return &copied
+	}
 
-	regroup(tracks[0], tracks[1])
+	regroup(rows[0], rows[1])
 	assert.Equal(t, int64(1), hashes(), "the first Track stayed")
 
-	regroup(tracks[1])
+	regroup(moved(rows[0]), moved(rows[1]))
+	assert.Equal(t, int64(1), hashes(), "the first Track moved with its folder")
+
+	regroup(moved(rows[1]))
 	assert.Zero(t, hashes(), "the first Track left")
 }

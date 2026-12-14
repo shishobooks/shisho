@@ -358,7 +358,7 @@ func (w *Worker) regroupAudioBookDir(ctx context.Context, library *models.Librar
 	movedFrom := map[int]string{}
 	movedPaths := map[string]bool{}
 	if len(unowned) > 0 {
-		moved, err := w.matchMovedAudioFiles(ctx, library.ID, bookDir, unowned, plans)
+		moved, err := w.matchMovedAudioFiles(ctx, library.ID, bookDir, unowned, plans, logWarn)
 		if err != nil {
 			logWarn("failed to look for moved audiobook Files", logger.Data{"dir": bookDir, "error": err.Error()})
 		}
@@ -385,6 +385,11 @@ func (w *Worker) regroupAudioBookDir(ctx context.Context, library *models.Librar
 		}
 		stat, err := os.Stat(path)
 		if err != nil {
+			// A known Track that can't be looked at for now, rather than
+			// gone, leaves the directory as it is, so no File loses it.
+			if rows[path] != nil && !os.IsNotExist(err) {
+				return nil, errors.WithStack(err)
+			}
 			continue
 		}
 		row := rows[path]
@@ -633,7 +638,7 @@ type movedAudioFile struct {
 // that didn't come along are dropped. Single-Track Files are matched by
 // content when a Scan starts instead. A File is claimed by one Book
 // directory only.
-func (w *Worker) matchMovedAudioFiles(ctx context.Context, libraryID int, bookDir string, paths []string, plans *audioPlans) ([]movedAudioFile, error) {
+func (w *Worker) matchMovedAudioFiles(ctx context.Context, libraryID int, bookDir string, paths []string, plans *audioPlans, logWarn func(string, logger.Data)) ([]movedAudioFile, error) {
 	type key struct {
 		rel  string
 		size int64
@@ -676,9 +681,7 @@ func (w *Worker) matchMovedAudioFiles(ctx context.Context, libraryID int, bookDi
 		}
 		matches = append(matches, audioMoveMatch{file: f, kept: kept, newPaths: newPaths})
 	}
-	if len(matches) > 1 {
-		matches = w.orderMovesByContent(ctx, matches)
-	}
+	matches = w.orderMovesByContent(ctx, matches, logWarn)
 
 	var moved []movedAudioFile
 	for _, m := range matches {
@@ -710,13 +713,13 @@ type audioMoveMatch struct {
 	newPaths []string
 }
 
-// orderMovesByContent sorts out Files that all fit one moved folder, which
-// happens only when their Tracks share names and sizes, as copies of one
-// recording do. A File whose stored SHA-256, its first Track's, matches the
-// folder's copy of that Track comes first, and one whose hash differs is
-// dropped. One with no hash yet, or whose first Track didn't come along,
-// keeps its place after them.
-func (w *Worker) orderMovesByContent(ctx context.Context, matches []audioMoveMatch) []audioMoveMatch {
+// orderMovesByContent sorts out the Files that fit one moved folder. Several
+// fit only when their Tracks share names and sizes, as copies of one
+// recording do, and one File can fit two folders the same way. A File whose
+// stored SHA-256, its first Track's, matches the folder's copy of that Track
+// comes first, and one whose hash differs is dropped. One with no hash yet,
+// or whose first Track didn't come along, keeps its place after them.
+func (w *Worker) orderMovesByContent(ctx context.Context, matches []audioMoveMatch, logWarn func(string, logger.Data)) []audioMoveMatch {
 	if w.fingerprintService == nil {
 		return matches
 	}
@@ -728,6 +731,9 @@ func (w *Worker) orderMovesByContent(ctx context.Context, matches []audioMoveMat
 			continue
 		}
 		stored, err := w.fingerprintService.ListForFile(ctx, m.file.ID, models.FingerprintAlgorithmSHA256)
+		if err != nil {
+			logWarn("failed to read a moved audiobook File's hash", logger.Data{"file_id": m.file.ID, "error": err.Error()})
+		}
 		if err != nil || len(stored) == 0 {
 			unknown = append(unknown, m)
 			continue
@@ -737,6 +743,7 @@ func (w *Worker) orderMovesByContent(ctx context.Context, matches []audioMoveMat
 		if !ok {
 			hash, err = fingerprint.ComputeSHA256(ctx, path)
 			if err != nil {
+				logWarn("failed to hash a moved audio file", logger.Data{"path": path, "error": err.Error()})
 				unknown = append(unknown, m)
 				continue
 			}
