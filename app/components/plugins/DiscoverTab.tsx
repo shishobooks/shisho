@@ -157,9 +157,14 @@ export const DiscoverTab = ({ canWrite }: DiscoverTabProps) => {
   const detection = useDetectFileTypes(
     offerRecommendations && libraryPaths.length > 0 ? libraryPaths : [],
   );
+  // A query answering from the cache while it asks again, or while that is
+  // paused offline, may hold something stale.
+  const unsettled = (query: { isFetching: boolean; isPaused: boolean }) =>
+    query.isFetching || query.isPaused;
   const detecting =
-    (listsLibraries && librariesQuery.isPending) ||
-    (detection.isEnabled && detection.isPending);
+    (listsLibraries &&
+      (librariesQuery.isPending || unsettled(librariesQuery))) ||
+    (detection.isEnabled && (detection.isPending || unsettled(detection)));
   // The recommendations first worked out, kept for the visit so rows hold
   // still as plugins are installed: one installed from here stays, marked
   // Installed, and the section stays once the first enricher is installed.
@@ -173,9 +178,9 @@ export const DiscoverTab = ({ canWrite }: DiscoverTabProps) => {
   if (
     shownRecommendations === null &&
     available.length > 0 &&
-    !availableQuery.isFetching &&
-    !installedQuery.isFetching &&
-    !enricherOrder.isFetching &&
+    !unsettled(availableQuery) &&
+    !unsettled(installedQuery) &&
+    !unsettled(enricherOrder) &&
     offerRecommendations &&
     hasLibrary &&
     !detecting

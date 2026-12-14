@@ -1,5 +1,9 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import {
+  onlineManager,
+  QueryClient,
+  QueryClientProvider,
+} from "@tanstack/react-query";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
   MemoryRouter,
@@ -316,6 +320,23 @@ describe("AdminPlugins with nothing installed", () => {
 
     expect(await screen.findByText("Sample Plugin")).toBeInTheDocument();
     expect(currentURL()).toBe("/admin/plugins");
+  });
+
+  it("waits for a refetch paused while offline", async () => {
+    onlineManager.setOnline(false);
+    try {
+      renderPage({ cached: [], installed: [installed] }, "/admin/plugins");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(100);
+      });
+      expect(currentURL()).toBe("/admin/plugins");
+
+      onlineManager.setOnline(true);
+      expect(await screen.findByText("Sample Plugin")).toBeInTheDocument();
+      expect(currentURL()).toBe("/admin/plugins");
+    } finally {
+      onlineManager.setOnline(true);
+    }
   });
 
   it("shows a spinner, not the empty state, while it checks an empty list cached earlier", async () => {

@@ -89,16 +89,17 @@ const AdminPlugins = () => {
 
   // With nothing installed, the Installed tab is an empty list, so a visit
   // to it goes on to Discover, unless the admin picked the tab themselves.
-  // It waits out a refetch, since an empty list cached earlier may be stale,
-  // showing a spinner rather than the empty state it may leave (a first load
-  // has the tab's own spinner). The page stays mounted, so an open Advanced
-  // dialog keeps its draft.
+  // It waits out a refetch, or one paused offline, since an empty list
+  // cached earlier may be stale, showing a spinner rather than the empty
+  // state it may leave (a first load has the tab's own spinner). The page
+  // stays mounted, so an open Advanced dialog keeps its draft.
   const mayLeaveInstalled =
     activeTab === "installed" &&
     plugins.length === 0 &&
     !staysOnInstalled(location.state) &&
     installedQuery.isSuccess;
-  const leaveInstalled = mayLeaveInstalled && !installedQuery.isFetching;
+  const leaveInstalled =
+    mayLeaveInstalled && !installedQuery.isFetching && !installedQuery.isPaused;
 
   return (
     <div>

@@ -20,18 +20,25 @@ vi.mock("@/hooks/useAuth", () => import("@/testing/auth"));
 vi.mock("@/hooks/queries/plugins", () => ({
   useInstallPlugin: () => ({ isPending: false, mutate: vi.fn() }),
   usePluginRepositories: () => ({ data: [] }),
-  usePluginsAvailable: () => {
-    switch (mockAvailableQuery) {
-      case "loading":
-        return { data: undefined, error: null, isLoading: true };
-      case "refetching an empty list":
-        return { data: [], error: null, isFetching: true, isLoading: false };
-      case "loaded":
-        return { data: mockAvailable, error: null, isLoading: false };
-    }
-  },
-  usePluginOrder: () => ({ data: mockEnricherOrder, isSuccess: true }),
-  usePluginsInstalled: () => ({ data: mockInstalled, isSuccess: true }),
+  usePluginsAvailable: () =>
+    mockAvailableLoading
+      ? { data: undefined, error: null, isLoading: true }
+      : {
+          data: mockAvailable,
+          error: null,
+          isLoading: false,
+          ...settling("available"),
+        },
+  usePluginOrder: () => ({
+    data: mockEnricherOrder,
+    isSuccess: true,
+    ...settling("enricherOrder"),
+  }),
+  usePluginsInstalled: () => ({
+    data: mockInstalled,
+    isSuccess: true,
+    ...settling("installed"),
+  }),
   useUpdatePluginVersion: () => ({ isPending: false, mutate: vi.fn() }),
 }));
 
@@ -41,7 +48,7 @@ vi.mock("@/hooks/queries/filesystem", () => ({
   useDetectFileTypes: (paths: string[]) => {
     detectedPaths.push(paths);
     return paths.length > 0
-      ? mockDetection
+      ? { ...mockDetection, ...settling("detection") }
       : { data: undefined, isEnabled: false, isPending: true };
   },
 }));
@@ -110,8 +117,15 @@ const detected = (
 });
 
 let mockAvailable: AvailablePlugin[] = [];
-let mockAvailableQuery: "loading" | "refetching an empty list" | "loaded" =
-  "loaded";
+let mockAvailableLoading = false;
+// Queries answering from the cache while they ask the server again, or
+// while that is paused (offline), so what they hold may be stale.
+type Source = "available" | "installed" | "enricherOrder" | "detection";
+let mockSettling: Partial<Record<Source, "fetching" | "paused">> = {};
+const settling = (source: Source) => ({
+  isFetching: mockSettling[source] === "fetching",
+  isPaused: mockSettling[source] === "paused",
+});
 let mockInstalled: Plugin[] = [];
 // The installed metadata enrichers, by hook order.
 let mockEnricherOrder: unknown[] = [];
@@ -161,7 +175,8 @@ describe("DiscoverTab recommendations", () => {
     setAuth({ permissions: ["config:read", "config:write"] });
     detectedPaths.length = 0;
     mockAvailable = [KOBO_STORE, MANGA, AUDIBLE, OPEN_LIBRARY, GOODREADS];
-    mockAvailableQuery = "loaded";
+    mockAvailableLoading = false;
+    mockSettling = {};
     mockInstalled = [];
     mockEnricherOrder = [];
     mockListsLibraries = true;
@@ -254,20 +269,88 @@ describe("DiscoverTab recommendations", () => {
     ]);
   });
 
-  it.each(["loading", "refetching an empty list"] as const)(
-    "waits for the plugin list when the folder check finishes first (%s)",
-    (state) => {
-      mockAvailableQuery = state;
+  it("waits for the plugin list when it loads after the folder check", () => {
+    mockAvailableLoading = true;
+    const view = renderTab();
+
+    mockAvailableLoading = false;
+    rerenderTab(view);
+
+    expect(rowNames(recommendedGroup())).toEqual([
+      expect.stringContaining("Goodreads"),
+      expect.stringContaining("Audible"),
+      expect.stringContaining("Open Library"),
+    ]);
+  });
+
+  // Each case caches something that would recommend differently, then the
+  // server's answer arrives.
+  const staleCases: {
+    source: Source;
+    stale: () => void;
+    fresh: () => void;
+    expected: string[] | null;
+  }[] = [
+    {
+      source: "available",
+      stale: () => (mockAvailable = [KOBO_STORE, MANGA]),
+      fresh: () =>
+        (mockAvailable = [KOBO_STORE, MANGA, AUDIBLE, OPEN_LIBRARY, GOODREADS]),
+      expected: ["Goodreads", "Audible", "Open Library"],
+    },
+    {
+      source: "installed",
+      stale: () => (mockInstalled = []),
+      // Installed but turned off, so no enricher runs yet.
+      fresh: () => (mockInstalled = [installed(GOODREADS)]),
+      expected: ["Audible", "Open Library"],
+    },
+    {
+      source: "enricherOrder",
+      stale: () => (mockEnricherOrder = []),
+      fresh: () => {
+        mockInstalled = [installed(GOODREADS)];
+        mockEnricherOrder = [{ plugin_id: GOODREADS.id, scope: "shisho" }];
+      },
+      expected: null,
+    },
+    {
+      source: "detection",
+      stale: () => undefined,
+      fresh: () =>
+        (mockDetection = {
+          data: detected({ comics: 5 }),
+          isEnabled: true,
+          isPending: false,
+        }),
+      expected: ["Manga"],
+    },
+  ];
+
+  it.each(
+    staleCases.flatMap((c) =>
+      (["fetching", "paused"] as const).map((state) => ({ ...c, state })),
+    ),
+  )(
+    "waits out a $state $source query before working them out",
+    ({ source, state, stale, fresh, expected }) => {
+      stale();
+      mockSettling = { [source]: state };
       const view = renderTab();
 
-      mockAvailableQuery = "loaded";
+      fresh();
+      mockSettling = {};
       rerenderTab(view);
 
-      expect(rowNames(recommendedGroup())).toEqual([
-        expect.stringContaining("Goodreads"),
-        expect.stringContaining("Audible"),
-        expect.stringContaining("Open Library"),
-      ]);
+      if (expected === null) {
+        expect(
+          screen.queryByRole("group", { name: "Recommended for your library" }),
+        ).toBeNull();
+      } else {
+        expect(rowNames(recommendedGroup())).toEqual(
+          expected.map((name) => expect.stringContaining(name)),
+        );
+      }
     },
   );
 
