@@ -2141,7 +2141,7 @@ func (svc *Service) deleteFileFromDisk(ctx context.Context, file *models.File) e
 		}
 		for _, path := range paths {
 			dir := filepath.Dir(path)
-			if !models.IsDiscFolder(filepath.Base(dir)) || slices.ContainsFunc(roots, func(root string) bool {
+			if !models.IsDiscFolder(filepath.Base(dir), filepath.Base(filepath.Dir(dir))) || slices.ContainsFunc(roots, func(root string) bool {
 				return filepath.Clean(root) == filepath.Clean(dir)
 			}) {
 				continue

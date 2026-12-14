@@ -63,7 +63,8 @@ func (t FileTrack) MarshalJSON() ([]byte, error) {
 	p.RelativePath = ""
 	if t.Filepath != "" {
 		p.RelativePath = filepath.Base(t.Filepath)
-		if disc := filepath.Base(filepath.Dir(t.Filepath)); IsDiscFolder(disc) {
+		dir := filepath.Dir(t.Filepath)
+		if disc := filepath.Base(dir); IsDiscFolder(disc, filepath.Base(filepath.Dir(dir))) {
 			p.RelativePath = disc + "/" + p.RelativePath
 		}
 	}

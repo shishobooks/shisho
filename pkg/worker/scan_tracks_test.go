@@ -709,6 +709,33 @@ func TestScanTracks_DiscFolderBookTakesParentTitle(t *testing.T) {
 	assert.Equal(t, "Only Disc", allBooks[0].SortTitle)
 }
 
+// Titled disc folders in an author's folder, not one named for their title,
+// are each a Book of their own, so two books' CD rips don't join one File.
+func TestScanTracks_TitledDiscFoldersOfSeveralBooks(t *testing.T) {
+	t.Parallel()
+	testgen.SkipIfNoFFmpeg(t)
+	tc := newTestContext(t)
+
+	libraryPath := testgen.TempLibraryDir(t)
+	tc.createLibrary([]string{libraryPath})
+	authorDir := testgen.CreateSubDir(t, libraryPath, "Anthony Horowitz")
+	var discDirs []string
+	for _, title := range []string{"Skeleton Key", "Stormbreaker"} {
+		dir := testgen.CreateSubDir(t, authorDir, title+" (Disc 1)")
+		discDirs = append(discDirs, dir)
+		testgen.GenerateMP3(t, dir, "01.mp3", testgen.MP3Options{Album: title, Track: "1", Duration: 1})
+	}
+
+	require.NoError(t, tc.runScan())
+
+	var bookDirs []string
+	for _, b := range tc.listBooks() {
+		bookDirs = append(bookDirs, b.Filepath)
+	}
+	assert.ElementsMatch(t, discDirs, bookDirs)
+	assert.Len(t, tc.mainAudioFiles(), 2)
+}
+
 // Disc folders named after the book, as many CD rips are, join the book in
 // the folder above them; a scan from before they counted as disc folders left
 // a Book per disc, which the next Scan folds into one.

@@ -16,6 +16,25 @@ func TestIsDiscFolder(t *testing.T) {
 		"Skeleton Key Disc 3": true, "Skeleton Key (Disc 1 of 6)": true, "Skeleton Key_CD_02": true,
 		"CD Collection": false, "Disc 1 Extras": false, "Abcd1": false, "Skeleton Key (Disc)": false,
 	} {
-		assert.Equal(t, want, IsDiscFolder(name), name)
+		assert.Equal(t, want, IsDiscFolder(name, "Anthony Horowitz - Skeleton Key"), name)
+	}
+}
+
+// A titled disc folder is one only in a folder named for its title, so an
+// author's folder of CD rips stays a Book per title.
+func TestIsDiscFolder_TitleMustBeInTheParentName(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, parent string
+		want         bool
+	}{
+		{"CD1", "Anthony Horowitz", true},
+		{"Skeleton Key (Disc 01)", "Skeleton Key", true},
+		{"Skeleton Key (Disc 01)", "skeleton-key [Unabridged]", true},
+		{"Skeleton Key (Disc 01)", "Anthony Horowitz", false},
+		{"Anthony Horowitz - Skeleton Key - CD1", "Anthony Horowitz", false},
+		{"Skeleton Key (Disc 01)", "", false},
+	} {
+		assert.Equal(t, tc.want, IsDiscFolder(tc.name, tc.parent), "%q in %q", tc.name, tc.parent)
 	}
 }

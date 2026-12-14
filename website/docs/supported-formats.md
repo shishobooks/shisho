@@ -63,7 +63,7 @@ Shisho writes no metadata into MP3 files, so downloads send them as they are on 
 
 An audiobook can be one audio file or several played in order, such as one MP3 per chapter, a CD rip, or an M4B split into parts. A scan joins a book's audio files into one audiobook file when they have the same file type and narrators, read from their tags or from `{Narrator}` in their names. It plays as one audiobook, with one listening position, one chapter list, and one set of bookmarks. M4B and MP3 files are never joined, and neither are two narrations in one directory, such as `Title {Alice}.m4b` and `Title {Bob}.m4b`, or a file you made a [supplement](./supplement-files.md).
 
-The files play in order of their disc and track number tags. When the tags leave the order unclear, they play in order of their folder and file names, with numbers compared by value, so `2 Chapter.mp3` comes before `10 Chapter.mp3`. Folders whose names end in a disc number, such as `CD1`, `Disc 2`, `Disk 03`, or `The Hobbit (Disc 1)`, belong to the book in the folder above them, so a CD rip stays one book:
+The files play in order of their disc and track number tags. When the tags leave the order unclear, they play in order of their folder and file names, with numbers compared by value, so `2 Chapter.mp3` comes before `10 Chapter.mp3`. Folders named for a disc, such as `CD1`, `Disc 2`, or `Disk 03`, belong to the book in the folder above them, so a CD rip stays one book. So does a folder with the book's title before the disc number, such as `The Hobbit (Disc 1)`, when the folder above it is named for that title too. In a folder named otherwise, such as the author's, each titled disc folder stays its own book, so two books' CD rips aren't joined:
 
 ```text
 The Hobbit/

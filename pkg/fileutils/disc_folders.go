@@ -12,10 +12,10 @@ import (
 // the root holds no Book. roots may be nil when they aren't known.
 func AudioBookDir(path string, roots []string) string {
 	dir := filepath.Dir(path)
-	if !models.IsDiscFolder(filepath.Base(dir)) {
+	parent := filepath.Dir(dir)
+	if !models.IsDiscFolder(filepath.Base(dir), filepath.Base(parent)) {
 		return dir
 	}
-	parent := filepath.Dir(dir)
 	for _, root := range roots {
 		if filepath.Clean(root) == parent {
 			return dir
