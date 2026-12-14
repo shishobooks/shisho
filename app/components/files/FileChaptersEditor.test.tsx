@@ -3,6 +3,7 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createRef, useRef, useState } from "react";
 import { MemoryRouter } from "react-router-dom";
+import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Button } from "@/components/ui/button";
@@ -2058,6 +2059,35 @@ describe("FileChaptersEditor - an audiobook of several Tracks", () => {
     );
     expect(audio.currentTime).toBe(0);
     expect(window.HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(2);
+  });
+
+  it("doesn't fail the next Track's preview when the last one's load wait runs out", async () => {
+    const error = vi.spyOn(toast, "error");
+    const user = createUser();
+    renderEditor();
+    const audio = document.querySelector("audio")!;
+    const setReadyState = (value: number) =>
+      Object.defineProperty(audio, "readyState", {
+        configurable: true,
+        value,
+      });
+    setReadyState(0);
+
+    await user.click(screen.getAllByRole("button")[0]);
+    setReadyState(4);
+    act(() => {
+      audio.dispatchEvent(new Event("loadedmetadata"));
+    });
+    act(() => vi.advanceTimersByTime(3000));
+    // The first Track ends and the next one starts loading.
+    setReadyState(0);
+    act(() => {
+      audio.dispatchEvent(new Event("ended"));
+    });
+    act(() => vi.advanceTimersByTime(2500));
+
+    expect(error).not.toHaveBeenCalled();
+    error.mockRestore();
   });
 
   it("goes no further than the last Track, or than a stopped preview", async () => {

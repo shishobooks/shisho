@@ -155,6 +155,9 @@ const FileChaptersEditor = forwardRef<
   const playbackTimeoutRef = useRef<number | null>(null);
   // Counts previews, so the waits of one that was stopped or replaced give up.
   const previewRunRef = useRef(0);
+  // Removes the listener that plays on into the next Track, so a stopped
+  // preview's Track ending later doesn't start another.
+  const stopPlayingOnRef = useRef<(() => void) | null>(null);
 
   const isAudiobook = isAudiobookFileType(file.file_type);
   // Chapter times are the File's; a preview plays the Track a chapter
@@ -240,10 +243,6 @@ const FileChaptersEditor = forwardRef<
   const canSave =
     isEditing && !hasValidationErrors && emptiedHeadings.size === 0;
 
-  // Removes the listener that plays on into the next Track, so a stopped
-  // preview's Track ending later doesn't start another.
-  const stopPlayingOnRef = useRef<(() => void) | null>(null);
-
   /**
    * Stops audio playback and clears the playback timeout.
    */
@@ -293,8 +292,7 @@ const FileChaptersEditor = forwardRef<
 
       // Plays the Track at index from offsetSeconds.
       const playTrack = (index: number, offsetSeconds: number) => {
-        // Helper to start playback, and the auto-stop timer with the first
-        // Track
+        // Starts playback, and with the first Track the auto-stop timer.
         const startPlayback = () => {
           audio.play().catch((error: Error) => {
             // Ignore AbortError - this happens when pause() interrupts play()
@@ -384,13 +382,17 @@ const FileChaptersEditor = forwardRef<
         if (audio.readyState >= audio.HAVE_METADATA) {
           seekAndPlay();
         } else {
+          // Whether this Track loaded, not the element: by the time the
+          // wait runs out, it may be loading the next Track.
+          let loaded = false;
           const onLoadedMetadata = () => {
+            loaded = true;
             audio.removeEventListener("loadedmetadata", onLoadedMetadata);
             if (isCurrent()) seekAndPlay();
           };
           audio.addEventListener("loadedmetadata", onLoadedMetadata);
           setTimeout(() => {
-            if (audio.readyState < audio.HAVE_METADATA) {
+            if (!loaded) {
               audio.removeEventListener("loadedmetadata", onLoadedMetadata);
               if (isCurrent()) failPreview();
             }

@@ -1945,6 +1945,40 @@ describe("AudiobookPlayer with several Tracks", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
+  it("opens at a saved place in a later Track when the first fails to load", () => {
+    setUserAgent(CHROME_UA);
+    position.savedSeconds = 1500;
+    renderReader({ file: withCodecs("ALAC", "AAC-LC", "AAC-LC") });
+    const [first, second] = audios();
+    fireEvent.error(first);
+    fireEvent.loadedMetadata(second);
+
+    expect(second.currentTime).toBe(300);
+  });
+
+  it("opens at the start with a warning, not playing or saving, when the saved place is in a Track the browser can't play", () => {
+    setUserAgent(CHROME_UA);
+    position.savedSeconds = 900;
+    renderReader({ file: withCodecs("AAC-LC", "ALAC", "AAC-LC") });
+    const [first] = audios();
+    fireEvent.loadedMetadata(first);
+    setMedia(first, { readyState: 4 });
+    fireEvent.canPlay(first);
+
+    expect(first.currentTime).toBe(0);
+    expect(playSpy).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert")).toHaveTextContent(/ALAC/);
+
+    // Listening to what it can play doesn't replace the place saved in a
+    // browser that plays the rest.
+    setMedia(first, { paused: false });
+    fireEvent.play(first);
+    first.currentTime = 30;
+    fireEvent.timeUpdate(first);
+    act(() => vi.advanceTimersByTime(SAVE_EVERY_MS));
+    expect(position.saves).toHaveLength(0);
+  });
+
   it("warns when playback reaches a Track the browser can't play", () => {
     setUserAgent(CHROME_UA);
     renderReader({ file: withCodecs("AAC-LC", "ALAC", "AAC-LC") });

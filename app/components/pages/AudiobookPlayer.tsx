@@ -205,11 +205,15 @@ export default function AudiobookPlayer({
     [playingCodec],
   );
   const [runtimeFailed, setRuntimeFailed] = useState(false);
+  // A saved place in a Track this browser can't play opens at the start,
+  // and that Track's warning stays up, so nothing here replaces the place.
+  const [skippedPlaceWarning, setSkippedPlaceWarning] = useState<string | null>(
+    null,
+  );
   const playbackWarning = !codecSupport.playable
     ? codecSupport.message
-    : runtimeFailed
-      ? resolveRuntimeFailureMessage(playingCodec)
-      : null;
+    : (skippedPlaceWarning ??
+      (runtimeFailed ? resolveRuntimeFailureMessage(playingCodec) : null));
 
   // Playback speed is remembered per Book in this browser, so each
   // narrator keeps its own and a Book with none saved starts at 1x. A move to
@@ -641,9 +645,18 @@ export default function AudiobookPlayer({
     const length =
       durationRef.current > 0 ? durationRef.current : elementLength;
     // A place in a Track the browser can't decode stays put, since any seek
-    // into it hangs.
+    // into it hangs, and nothing plays by itself.
     const target = savedSeconds(saved, length);
     const seconds = playableAt(target) ? target : 0;
+    if (seconds !== target) {
+      autoplayPendingRef.current = false;
+      setSkippedPlaceWarning(
+        resolveCodecSupport(
+          trackCodec(tracksRef.current, target),
+          navigator.userAgent,
+        ).message,
+      );
+    }
     if (seconds > 0) moveElementTo(seconds, RESTORE_SEEK_TIMEOUT_MS);
     // Playing from the very end restarts the book, which would read as going
     // back and undo a finish.
@@ -885,6 +898,9 @@ export default function AudiobookPlayer({
         if (!shouldIgnoreMediaError(e.currentTarget.error?.code)) {
           setRuntimeFailed(true);
         }
+        // A Track that fails to load doesn't hold up the restore: a saved
+        // place in a later Track loads in an element of its own.
+        if (multiTrack) setMetadataLoaded(true);
       },
       onLoadedMetadata: (e: SyntheticEvent<HTMLAudioElement>) => {
         const slot = slotOf(e);
@@ -1079,7 +1095,7 @@ export default function AudiobookPlayer({
         </div>
       </main>
 
-      {/* Player controls — always visible, no auto-hide */}
+      {/* Player controls: always visible, no auto-hide */}
       <footer className="border-t bg-background px-4 py-4 md:px-8">
         <div className="mx-auto max-w-2xl space-y-3">
           {/* Codec/playback warning. Controls stay usable: the detection is a
