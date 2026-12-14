@@ -316,7 +316,7 @@ func TestListHandler_IncludesCoverCacheKey(t *testing.T) {
 	err := db.NewSelect().Model(reloaded).Where("f.id = ?", file.ID).Scan(context.Background())
 	require.NoError(t, err)
 
-	expected := fmt.Sprintf("%d-%d", file.ID, reloaded.UpdatedAt.Unix())
+	expected := fmt.Sprintf("%d-%d", file.ID, reloaded.UpdatedAt.UnixMilli())
 	assert.Equal(t, expected, resp.Items[0].CoverCacheKey)
 }
 

@@ -312,7 +312,33 @@ func TestServeBookCover_ETagIncludesFileIDAndMtime(t *testing.T) {
 	}
 
 	require.NoError(t, ServeBookCover(c, files, "book", CacheControlNoCache, "Cover"))
-	assert.Equal(t, fmt.Sprintf(`"%d-%d"`, 42, pinned.Unix()), rec.Header().Get("ETag"))
+	assert.Equal(t, fmt.Sprintf(`"%d-%d"`, 42, pinned.UnixNano()), rec.Header().Get("ETag"))
+}
+
+// A cover replaced twice within one second gets a new ETag the second time,
+// so a client revalidating the first image isn't told it is still current.
+func TestServeBookCover_ETagChangesWithinOneSecond(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	bookPath := filepath.Join(dir, "book.m4b")
+	require.NoError(t, os.WriteFile(bookPath, []byte("m4b"), 0o644))
+	coverName := "book.m4b.cover.jpg"
+	coverPath := filepath.Join(dir, coverName)
+	require.NoError(t, os.WriteFile(coverPath, []byte("old"), 0o644))
+	files := []*models.File{
+		{ID: 8, FileType: models.FileTypeM4B, Filepath: bookPath, CoverImageFilename: &coverName},
+	}
+	etag := func(at time.Time) string {
+		require.NoError(t, os.Chtimes(coverPath, at, at))
+		rec := httptest.NewRecorder()
+		c := echo.New().NewContext(httptest.NewRequest(http.MethodGet, "/", nil), rec)
+		require.NoError(t, ServeBookCover(c, files, "book", CacheControlNoCache, "Cover"))
+		return rec.Header().Get("ETag")
+	}
+
+	first := time.Date(2024, 6, 1, 12, 0, 0, 8_000_000, time.UTC)
+	assert.NotEqual(t, etag(first), etag(first.Add(37*time.Millisecond)))
 }
 
 func TestServeBookCover_Returns304WhenIfNoneMatchMatches(t *testing.T) {
@@ -428,7 +454,22 @@ func TestCacheKey_ReturnsFileIDAndUpdatedAt(t *testing.T) {
 	}
 
 	got := CacheKey(files, "book")
-	assert.Equal(t, fmt.Sprintf("%d-%d", 42, updatedAt.Unix()), got)
+	assert.Equal(t, fmt.Sprintf("%d-%d", 42, updatedAt.UnixMilli()), got)
+}
+
+// A File saved twice within one second, as the edit dialog does when it
+// saves fields and then a new cover, must give its Book a new cover key the
+// second time. A browser that fetched the Book cover between the two saves
+// cached the old image under the first key, and keeps it for good.
+func TestCacheKey_ChangesWithinOneSecond(t *testing.T) {
+	t.Parallel()
+
+	cover := "book.m4b.cover.jpg"
+	fieldsSaved := time.Date(2025, 6, 15, 10, 30, 0, 8_000_000, time.UTC)
+	coverSaved := fieldsSaved.Add(37 * time.Millisecond)
+	before := CacheKey([]*models.File{{ID: 8, FileType: models.FileTypeM4B, CoverImageFilename: &cover, UpdatedAt: fieldsSaved}}, "book")
+	after := CacheKey([]*models.File{{ID: 8, FileType: models.FileTypeM4B, CoverImageFilename: &cover, UpdatedAt: coverSaved}}, "book")
+	assert.NotEqual(t, before, after)
 }
 
 func TestCacheKey_ReturnsEmptyWhenNoCover(t *testing.T) {
@@ -461,8 +502,8 @@ func TestCacheKey_RespectsAspectRatio(t *testing.T) {
 	bookKey := CacheKey(files, "book")
 	audioKey := CacheKey(files, "audiobook")
 
-	assert.Equal(t, fmt.Sprintf("%d-%d", 10, epubTime.Unix()), bookKey)
-	assert.Equal(t, fmt.Sprintf("%d-%d", 20, m4bTime.Unix()), audioKey)
+	assert.Equal(t, fmt.Sprintf("%d-%d", 10, epubTime.UnixMilli()), bookKey)
+	assert.Equal(t, fmt.Sprintf("%d-%d", 20, m4bTime.UnixMilli()), audioKey)
 	assert.NotEqual(t, bookKey, audioKey)
 }
 

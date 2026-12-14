@@ -102,9 +102,12 @@ func CacheKey(files []*models.File, coverAspectRatio string) string {
 }
 
 // FileCacheKey is the cache key of f's own cover, which CacheKey also gives
-// a Book whose cover f supplies.
+// a Book whose cover f supplies. It counts milliseconds, as the web app's
+// file cover key does: saving a File's fields and then its cover can land in
+// one second, and a browser that fetched the Book cover between them would
+// keep the old image under an unchanged key.
 func FileCacheKey(f *models.File) string {
-	return fmt.Sprintf("%d-%d", f.ID, f.UpdatedAt.Unix())
+	return fmt.Sprintf("%d-%d", f.ID, f.UpdatedAt.UnixMilli())
 }
 
 // ServeBookCover selects the cover file from `files` using the library's
@@ -123,7 +126,8 @@ func FileCacheKey(f *models.File) string {
 // API callers may supply the shared thumbnail cache to honor size/aspect query
 // parameters. Calls without a cache always serve the original image.
 //
-// Original-image conditional GET uses an ETag of `"<file_id>-<mtime_unix>"` and intentionally
+// Original-image conditional GET uses an ETag of `"<file_id>-<mtime_unix_nano>"`
+// (nanoseconds, so a cover replaced twice in one second still changes it) and intentionally
 // omits Last-Modified. SelectFile's choice depends on the library's
 // CoverAspectRatio and which files belong to the book, so the served file's
 // identity can change without any change to the new cover's mtime — flipping
@@ -154,7 +158,7 @@ func ServeBookCover(c echo.Context, files []*models.File, coverAspectRatio, cach
 		}
 		return errors.WithStack(err)
 	}
-	etag := fmt.Sprintf(`"%d-%d"`, coverFile.ID, stat.ModTime().Unix())
+	etag := fmt.Sprintf(`"%d-%d"`, coverFile.ID, stat.ModTime().UnixNano())
 
 	// WithETag makes the ETag the only validator: ServeContent answers a
 	// matching If-None-Match with 304 and sends no Last-Modified.
