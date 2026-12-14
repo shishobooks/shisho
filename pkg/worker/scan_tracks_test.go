@@ -705,6 +705,85 @@ func TestScanTracks_DiscFolderBookTakesParentTitle(t *testing.T) {
 	assert.Equal(t, "Only Disc", allBooks[0].SortTitle)
 }
 
+// Disc folders named after the book, as many CD rips are, join the book in
+// the folder above them; a scan from before they counted as disc folders left
+// a Book per disc, which the next Scan folds into one.
+func TestScanTracks_TitledDiscFolders(t *testing.T) {
+	t.Parallel()
+	testgen.SkipIfNoFFmpeg(t)
+
+	layout := func(t *testing.T, tc *testContext) (string, []string) {
+		libraryPath := testgen.TempLibraryDir(t)
+		tc.createLibrary([]string{libraryPath})
+		bookDir := testgen.CreateSubDir(t, libraryPath, "Skeleton Key by Anthony Horowitz")
+		var paths []string
+		for _, disc := range []string{"Skeleton Key (Disc 02)", "Skeleton Key (Disc 01)"} {
+			dir := testgen.CreateSubDir(t, bookDir, disc)
+			for _, tr := range []string{"2", "1"} {
+				// Untagged discs: each disc numbers its tracks from 1.
+				paths = append(paths, testgen.GenerateMP3(t, dir, "Track0"+tr+".mp3", testgen.MP3Options{Album: "Skeleton Key", Track: tr, Duration: 1}))
+			}
+		}
+		return bookDir, paths
+	}
+	check := func(t *testing.T, tc *testContext, bookDir string) {
+		allBooks := tc.listBooks()
+		require.Len(t, allBooks, 1)
+		assert.Equal(t, bookDir, allBooks[0].Filepath)
+		assert.Equal(t, "Skeleton Key", allBooks[0].Title)
+		files := tc.mainAudioFiles()
+		require.Len(t, files, 1)
+		var order []string
+		for _, tr := range files[0].Tracks {
+			rel, err := filepath.Rel(bookDir, tr.Filepath)
+			require.NoError(t, err)
+			order = append(order, rel)
+		}
+		assert.Equal(t, []string{
+			"Skeleton Key (Disc 01)/Track01.mp3", "Skeleton Key (Disc 01)/Track02.mp3",
+			"Skeleton Key (Disc 02)/Track01.mp3", "Skeleton Key (Disc 02)/Track02.mp3",
+		}, order)
+	}
+
+	t.Run("new", func(t *testing.T) {
+		t.Parallel()
+		tc := newTestContext(t)
+		bookDir, _ := layout(t, tc)
+		require.NoError(t, tc.runScan())
+		check(t, tc, bookDir)
+	})
+
+	t.Run("a Book per disc from an earlier Scan", func(t *testing.T) {
+		t.Parallel()
+		tc := newTestContext(t)
+		bookDir, paths := layout(t, tc)
+		byDisc := map[string][]string{}
+		for _, p := range paths {
+			byDisc[filepath.Dir(p)] = append(byDisc[filepath.Dir(p)], p)
+		}
+		for dir, discPaths := range byDisc {
+			title := filepath.Base(dir)
+			book := &models.Book{LibraryID: 1, Filepath: dir, Title: title, TitleSource: models.DataSourceFilepath, SortTitle: title, SortTitleSource: models.DataSourceFilepath, AuthorSource: models.DataSourceFilepath}
+			require.NoError(t, tc.bookService.CreateBook(tc.ctx, book))
+			var tracks []*models.FileTrack
+			var size int64
+			for _, p := range discPaths {
+				stat, err := os.Stat(p)
+				require.NoError(t, err)
+				mod := stat.ModTime()
+				size += stat.Size()
+				tracks = append(tracks, &models.FileTrack{Filepath: p, FilesizeBytes: stat.Size(), FileModifiedAt: &mod, DurationSeconds: 1})
+			}
+			duration := float64(len(tracks))
+			file := &models.File{LibraryID: 1, BookID: book.ID, Filepath: discPaths[0], FileType: models.FileTypeMP3, FileRole: models.FileRoleMain, FilesizeBytes: size, FileModifiedAt: tracks[0].FileModifiedAt, AudiobookDurationSeconds: &duration}
+			require.NoError(t, tc.bookService.CreateFileWithTracks(tc.ctx, file, tracks))
+		}
+
+		require.NoError(t, tc.runScan())
+		check(t, tc, bookDir)
+	})
+}
+
 // A File of several Tracks whose folder is renamed outside Shisho keeps its
 // id, and with it its reading record.
 func TestScanTracks_RenamedFolderKeepsMultiTrackFile(t *testing.T) {
