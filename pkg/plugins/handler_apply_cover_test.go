@@ -607,7 +607,7 @@ func TestApplyMetadata_Cover_AppliedCoverHasNoWarningAndCacheKey(t *testing.T) {
 	m4bCover := "audio.m4b.cover.jpg"
 	m4b := &models.File{ID: 2, BookID: book.ID, LibraryID: book.LibraryID, Filepath: filepath.Join(book.Filepath, "audio.m4b"), FileType: models.FileTypeM4B, FileRole: models.FileRoleMain, CoverImageFilename: &m4bCover, UpdatedAt: time.Unix(1_700_000_000, 0)}
 	book.Files = append(book.Files, m4b)
-	staleKey := fmt.Sprintf("%d-%d", file.ID, file.UpdatedAt.Unix())
+	staleKey := fmt.Sprintf("%d-%d", file.ID, file.UpdatedAt.UnixMilli())
 
 	srv := newCoverImageServer(t, http.StatusOK, "image/jpeg", makePersistTestJPEG(400, 600))
 	store := &stubBookStoreForApply{stubBookStoreForPersist: stubBookStoreForPersist{book: book}}
@@ -621,7 +621,7 @@ func TestApplyMetadata_Cover_AppliedCoverHasNoWarningAndCacheKey(t *testing.T) {
 	// The reloaded book must carry the cover cache key GET /books/:id would
 	// compute for this library, so a consumer of this response never builds
 	// a stale cover URL. The audiobook preference selects the M4B's cover.
-	assert.Equal(t, fmt.Sprintf("%d-%d", m4b.ID, m4b.UpdatedAt.Unix()), resp.CoverCacheKey)
+	assert.Equal(t, fmt.Sprintf("%d-%d", m4b.ID, m4b.UpdatedAt.UnixMilli()), resp.CoverCacheKey)
 	assert.NotEqual(t, staleKey, resp.CoverCacheKey)
 }
 

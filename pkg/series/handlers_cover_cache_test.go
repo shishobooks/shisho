@@ -199,7 +199,7 @@ func TestSeriesList_IncludesCoverCacheKey(t *testing.T) {
 	reloaded := &models.File{}
 	require.NoError(t, db.NewSelect().Model(reloaded).Where("f.id = ?", file.ID).Scan(ctx))
 
-	expected := fmt.Sprintf("%d-%d", file.ID, reloaded.UpdatedAt.Unix())
+	expected := fmt.Sprintf("%d-%d", file.ID, reloaded.UpdatedAt.UnixMilli())
 	assert.Equal(t, expected, resp.Items[0].CoverCacheKey)
 }
 
@@ -271,7 +271,7 @@ func seriesWithCover(t *testing.T) (*models.Series, string, *handler) {
 		aliasService:   aliases.NewService(db),
 	}
 
-	return series1, fmt.Sprintf("%d-%d", file.ID, reloaded.UpdatedAt.Unix()), h
+	return series1, fmt.Sprintf("%d-%d", file.ID, reloaded.UpdatedAt.UnixMilli()), h
 }
 
 func TestSeriesRetrieve_IncludesCoverCacheKey(t *testing.T) {

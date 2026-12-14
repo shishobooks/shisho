@@ -561,7 +561,7 @@ func TestFeed_BookDocument(t *testing.T) {
 		Files: []FeedFile{{
 			ID: 7, FileType: "epub", FileRole: "main", SizeBytes: 12345, DisplayName: "dune.epub",
 			ReleaseDate: &released, PageCount: &pages, AudiobookDurationSeconds: &duration, WordCount: &words,
-			CoverVersion: fmt.Sprintf("7-%d", time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC).Unix()),
+			CoverVersion: fmt.Sprintf("7-%d", time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC).UnixMilli()),
 			Narrators:    []FeedNarrator{},
 			Chapters:     []FeedChapter{},
 			Identifiers:  []FeedIdentifier{},
@@ -570,7 +570,7 @@ func TestFeed_BookDocument(t *testing.T) {
 			CreatedAt:    time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC),
 		}},
 		// covers.CacheKey: the File's id and its updated_at.
-		CoverVersion: fmt.Sprintf("7-%d", time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC).Unix()),
+		CoverVersion: fmt.Sprintf("7-%d", time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC).UnixMilli()),
 	}, book)
 }
 

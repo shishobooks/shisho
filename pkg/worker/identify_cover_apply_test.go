@@ -195,7 +195,7 @@ func TestIdentifyApply_CoverImage_RefreshesCacheKeyForSameFile(t *testing.T) {
 	require.NoError(t, err)
 	book, file := f.retrieve(t)
 	staleKey := covers.CacheKey(book.Files, book.Library.CoverAspectRatio)
-	require.Equal(t, fmt.Sprintf("%d-%d", file.ID, past.Unix()), staleKey)
+	require.Equal(t, fmt.Sprintf("%d-%d", file.ID, past.UnixMilli()), staleKey)
 
 	resp := postIdentifyApplyResponse(t, newIdentifyServer(t, tc), plugins.PluginApplyPayload{
 		BookID:      book.ID,
@@ -211,7 +211,7 @@ func TestIdentifyApply_CoverImage_RefreshesCacheKeyForSameFile(t *testing.T) {
 	assert.Equal(t, models.PluginDataSource("test", "cover-url-enricher"), *file.CoverSource)
 	freshKey := covers.CacheKey(book.Files, book.Library.CoverAspectRatio)
 	assert.NotEqual(t, staleKey, freshKey, "replacing the selected file's cover must change its cache key")
-	assert.Equal(t, fmt.Sprintf("%d-%d", file.ID, file.UpdatedAt.Unix()), freshKey, "the key must still describe the same file")
+	assert.Equal(t, fmt.Sprintf("%d-%d", file.ID, file.UpdatedAt.UnixMilli()), freshKey, "the key must still describe the same file")
 	assert.Equal(t, freshKey, resp.CoverCacheKey, "the apply response must carry the refreshed key")
 }
 

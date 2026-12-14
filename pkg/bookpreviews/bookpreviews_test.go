@@ -261,7 +261,7 @@ func TestLoad_CoverKeyFollowsTheLibrarysCoverChoice(t *testing.T) {
 	require.Len(t, previews[tag.ID], 1)
 	// The book cover endpoint serves the audiobook's cover in an audiobook
 	// library, so the key names the M4B file.
-	assert.Equal(t, fmt.Sprintf("%d-%d", m4b.ID, m4b.UpdatedAt.Unix()), previews[tag.ID][0].CoverCacheKey)
+	assert.Equal(t, fmt.Sprintf("%d-%d", m4b.ID, m4b.UpdatedAt.UnixMilli()), previews[tag.ID][0].CoverCacheKey)
 }
 
 func TestLoad_CoverAspectMatchesTheGallery(t *testing.T) {

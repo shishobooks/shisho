@@ -257,8 +257,8 @@ func TestFeed_FileCarriesItsCoverAndNarrators(t *testing.T) {
 	book := resp.Entries[len(resp.Entries)-1].Book
 	require.NotNil(t, book)
 	require.Len(t, book.Files, 3)
-	assert.Equal(t, fmt.Sprintf("5-%d", time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC).Unix()), book.Files[0].CoverVersion)
-	assert.Equal(t, fmt.Sprintf("6-%d", time.Date(2026, 2, 3, 4, 5, 6, 0, time.UTC).Unix()), book.Files[1].CoverVersion)
+	assert.Equal(t, fmt.Sprintf("5-%d", time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC).UnixMilli()), book.Files[0].CoverVersion)
+	assert.Equal(t, fmt.Sprintf("6-%d", time.Date(2026, 2, 3, 4, 5, 6, 0, time.UTC).UnixMilli()), book.Files[1].CoverVersion)
 	assert.Empty(t, book.Files[2].CoverVersion)
 	assert.Equal(t, []FeedNarrator{
 		{PersonID: 1, Name: "Scott Brick", SortName: "Brick, Scott"},
