@@ -119,6 +119,28 @@ const wrap = (ui: React.ReactNode) => (
 );
 
 describe("DiscoverTab", () => {
+  it("lists official plugins first, then everything else, each by name", () => {
+    mockInstalled = [];
+    mockAvailable = [
+      makePlugin({ id: "zeta", name: "Zeta", scope: "community" }),
+      makePlugin({ id: "open", name: "Open Library", is_official: true }),
+      makePlugin({ id: "alpha", name: "alpha", scope: "community" }),
+      makePlugin({ id: "audible", name: "Audible", is_official: true }),
+      makePlugin({ id: "beta", name: "Beta", scope: "another" }),
+    ];
+    render(wrap(<DiscoverTab canWrite />));
+
+    expect(
+      screen.getAllByRole("link").map((link) => link.getAttribute("href")),
+    ).toEqual([
+      "/admin/plugins/shisho/audible",
+      "/admin/plugins/shisho/open",
+      "/admin/plugins/community/alpha",
+      "/admin/plugins/another/beta",
+      "/admin/plugins/community/zeta",
+    ]);
+  });
+
   it("explains where plugins come from and links to repositories for a role that can manage them", () => {
     mockAvailable = [];
     mockInstalled = [];

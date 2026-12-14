@@ -10,6 +10,7 @@ import { CapabilitiesWarning } from "@/components/plugins/CapabilitiesWarning";
 import {
   discoverRowCapabilities,
   filterPlugins,
+  sortDiscoverPlugins,
 } from "@/components/plugins/discoverFilters";
 import { EnrichExistingBooksPrompt } from "@/components/plugins/EnrichExistingBooksPrompt";
 import {
@@ -56,7 +57,11 @@ interface DiscoverTabProps {
 
 export const DiscoverTab = ({ canWrite }: DiscoverTabProps) => {
   const availableQuery = usePluginsAvailable();
-  const { data: available = [], isLoading } = availableQuery;
+  const { data: unsorted, isLoading } = availableQuery;
+  const available = useMemo(
+    () => sortDiscoverPlugins(unsorted ?? []),
+    [unsorted],
+  );
   const installedQuery = usePluginsInstalled();
   const { data: installed = [] } = installedQuery;
   const { data: repos = [] } = usePluginRepositories();
@@ -155,36 +160,57 @@ export const DiscoverTab = ({ canWrite }: DiscoverTabProps) => {
   const detecting =
     (listsLibraries && librariesQuery.isPending) ||
     (detection.isEnabled && detection.isPending);
-  // With more folders than one detection takes, it counted only some, which
-  // the summary says as it does for a walk that stopped early.
-  const detected = useMemo(
-    () =>
+  // The recommendations first worked out, kept for the visit so rows hold
+  // still as plugins are installed: one installed from here stays, marked
+  // Installed, and the section stays once the first enricher is installed.
+  const [shownRecommendations, setShownRecommendations] = useState<{
+    keys: string[];
+    summary: string | null;
+  } | null>(null);
+  // They wait for the plugin list, which can arrive after the folder check,
+  // for any refetch, since a list cached earlier may be stale, and for a
+  // repository to offer plugins, as one enabled from the dialog can.
+  if (
+    shownRecommendations === null &&
+    available.length > 0 &&
+    !availableQuery.isFetching &&
+    !installedQuery.isFetching &&
+    !enricherOrder.isFetching &&
+    offerRecommendations &&
+    hasLibrary &&
+    !detecting
+  ) {
+    // With more folders than one detection takes, it counted only some,
+    // which the summary says as it does for a walk that stopped early.
+    const detected =
       detection.data && truncated
         ? { ...detection.data, stopped_early: true }
-        : detection.data,
-    [detection.data, truncated],
-  );
-  const recommended = useMemo(() => {
-    if (!offerRecommendations || !hasLibrary || detecting) return [];
-    return pluginChoices(
-      available,
-      recommendPlugins(detected),
-    ).recommended.filter((p) => !installedByKey.has(pluginKey(p)));
-  }, [
-    available,
-    detected,
-    detecting,
-    hasLibrary,
-    installedByKey,
-    offerRecommendations,
-  ]);
+        : detection.data;
+    setShownRecommendations({
+      keys: pluginChoices(available, recommendPlugins(detected))
+        .recommended.map(pluginKey)
+        .filter((key) => !installedByKey.has(key)),
+      summary: detection.isEnabled
+        ? detectionSummary(detected, "libraries")
+        : null,
+    });
+  }
+  const shownRecommended = useMemo(() => {
+    const byKey = new Map(available.map((p) => [pluginKey(p), p]));
+    return (shownRecommendations?.keys ?? []).flatMap((key) => {
+      const p = byKey.get(key);
+      return p ? [p] : [];
+    });
+  }, [available, shownRecommendations]);
   const showRecommendations =
-    offerRecommendations && hasLibrary && (detecting || recommended.length > 0);
+    shownRecommendations === null
+      ? offerRecommendations && hasLibrary && detecting
+      : !filtering && shownRecommended.length > 0;
   const rest = useMemo(() => {
     if (!showRecommendations) return filtered;
-    const keys = new Set(recommended.map(pluginKey));
+    const keys = new Set(shownRecommended.map(pluginKey));
     return filtered.filter((p) => !keys.has(pluginKey(p)));
-  }, [filtered, recommended, showRecommendations]);
+  }, [filtered, shownRecommended, showRecommendations]);
   const recommendedId = useId();
   const restId = useId();
 
@@ -394,7 +420,7 @@ export const DiscoverTab = ({ canWrite }: DiscoverTabProps) => {
             <h2 className="text-sm font-medium" id={recommendedId}>
               Recommended for your library
             </h2>
-            {detecting ? (
+            {shownRecommendations === null ? (
               <div className="flex flex-col items-center gap-3 py-6 text-center">
                 <LoadingSpinner />
                 <p className="text-sm text-muted-foreground">
@@ -403,12 +429,12 @@ export const DiscoverTab = ({ canWrite }: DiscoverTabProps) => {
               </div>
             ) : (
               <>
-                {detection.isEnabled && (
+                {shownRecommendations.summary !== null && (
                   <p className="text-sm text-muted-foreground">
-                    {detectionSummary(detected, "libraries")}
+                    {shownRecommendations.summary}
                   </p>
                 )}
-                {recommended.map(renderRow)}
+                {shownRecommended.map(renderRow)}
               </>
             )}
           </section>

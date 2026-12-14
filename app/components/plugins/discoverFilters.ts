@@ -16,6 +16,23 @@ export const discoverRowCapabilities = (
 ): PluginCapabilities | undefined =>
   installed ? installed.capabilities : plugin.versions[0]?.capabilities;
 
+/**
+ * The Discover tab's order: the official repository's plugins first, then
+ * every other repository's together, each by name, so a plugin keeps its
+ * place whatever order the repositories list them in.
+ */
+export const sortDiscoverPlugins = (
+  plugins: AvailablePlugin[],
+): AvailablePlugin[] =>
+  [...plugins].sort((a, b) => {
+    if (a.is_official !== b.is_official) return a.is_official ? -1 : 1;
+    return (
+      a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) ||
+      a.scope.localeCompare(b.scope) ||
+      a.id.localeCompare(b.id)
+    );
+  });
+
 /** Pure filter function for the Discover tab. */
 export const filterPlugins = (
   plugins: AvailablePlugin[],

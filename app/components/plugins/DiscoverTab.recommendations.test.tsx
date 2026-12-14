@@ -20,11 +20,16 @@ vi.mock("@/hooks/useAuth", () => import("@/testing/auth"));
 vi.mock("@/hooks/queries/plugins", () => ({
   useInstallPlugin: () => ({ isPending: false, mutate: vi.fn() }),
   usePluginRepositories: () => ({ data: [] }),
-  usePluginsAvailable: () => ({
-    data: mockAvailable,
-    error: null,
-    isLoading: false,
-  }),
+  usePluginsAvailable: () => {
+    switch (mockAvailableQuery) {
+      case "loading":
+        return { data: undefined, error: null, isLoading: true };
+      case "refetching an empty list":
+        return { data: [], error: null, isFetching: true, isLoading: false };
+      case "loaded":
+        return { data: mockAvailable, error: null, isLoading: false };
+    }
+  },
   usePluginOrder: () => ({ data: mockEnricherOrder, isSuccess: true }),
   usePluginsInstalled: () => ({ data: mockInstalled, isSuccess: true }),
   useUpdatePluginVersion: () => ({ isPending: false, mutate: vi.fn() }),
@@ -105,6 +110,8 @@ const detected = (
 });
 
 let mockAvailable: AvailablePlugin[] = [];
+let mockAvailableQuery: "loading" | "refetching an empty list" | "loaded" =
+  "loaded";
 let mockInstalled: Plugin[] = [];
 // The installed metadata enrichers, by hook order.
 let mockEnricherOrder: unknown[] = [];
@@ -131,6 +138,16 @@ const renderTab = (canWrite = true) =>
     </QueryClientProvider>,
   );
 
+// Renders again with whatever the mocked hooks now return.
+const rerenderTab = (view: ReturnType<typeof renderTab>) =>
+  view.rerender(
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter>
+        <DiscoverTab canWrite />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+
 const recommendedGroup = () =>
   screen.getByRole("group", { name: "Recommended for your library" });
 
@@ -144,6 +161,7 @@ describe("DiscoverTab recommendations", () => {
     setAuth({ permissions: ["config:read", "config:write"] });
     detectedPaths.length = 0;
     mockAvailable = [KOBO_STORE, MANGA, AUDIBLE, OPEN_LIBRARY, GOODREADS];
+    mockAvailableQuery = "loaded";
     mockInstalled = [];
     mockEnricherOrder = [];
     mockListsLibraries = true;
@@ -203,6 +221,69 @@ describe("DiscoverTab recommendations", () => {
     expect(detectedPaths.every((paths) => paths.length === 0)).toBe(true);
     // The list has no headings of its own then.
     expect(screen.queryByRole("group", { name: "All plugins" })).toBeNull();
+  });
+
+  it("keeps the recommendations it showed for the visit, marking one Installed once it is", () => {
+    const view = renderTab();
+
+    // Installing Goodreads, the first metadata enricher.
+    mockInstalled = [installed(GOODREADS)];
+    mockEnricherOrder = [{ plugin_id: GOODREADS.id, scope: "shisho" }];
+    rerenderTab(view);
+
+    const group = recommendedGroup();
+    expect(rowNames(group)).toEqual([
+      expect.stringContaining("Goodreads"),
+      expect.stringContaining("Audible"),
+      expect.stringContaining("Open Library"),
+    ]);
+    expect(
+      within(group).getByText(
+        "We found about 1,200 ebooks and 3 audiobooks in your libraries.",
+      ),
+    ).toBeInTheDocument();
+    const goodreadsRow = within(group)
+      .getAllByRole("link")
+      .find((link) => link.textContent?.includes("Goodreads"));
+    expect(goodreadsRow).toHaveTextContent("Installed");
+    expect(
+      rowNames(screen.getByRole("group", { name: "All plugins" })),
+    ).toEqual([
+      expect.stringContaining("Kobo Store"),
+      expect.stringContaining("Manga"),
+    ]);
+  });
+
+  it.each(["loading", "refetching an empty list"] as const)(
+    "waits for the plugin list when the folder check finishes first (%s)",
+    (state) => {
+      mockAvailableQuery = state;
+      const view = renderTab();
+
+      mockAvailableQuery = "loaded";
+      rerenderTab(view);
+
+      expect(rowNames(recommendedGroup())).toEqual([
+        expect.stringContaining("Goodreads"),
+        expect.stringContaining("Audible"),
+        expect.stringContaining("Open Library"),
+      ]);
+    },
+  );
+
+  it("works out recommendations once a repository first offers plugins", () => {
+    const offered = mockAvailable;
+    mockAvailable = [];
+    const view = renderTab();
+
+    mockAvailable = offered;
+    rerenderTab(view);
+
+    expect(rowNames(recommendedGroup())).toEqual([
+      expect.stringContaining("Goodreads"),
+      expect.stringContaining("Audible"),
+      expect.stringContaining("Open Library"),
+    ]);
   });
 
   it("looks through at most 100 folders, and says it looked through part of them", () => {

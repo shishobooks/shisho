@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { toast } from "sonner";
 import { describe, expect, it, vi } from "vitest";
 
+import { STAY_ON_INSTALLED } from "@/components/plugins/installedTabState";
 import { ShishoAPIError } from "@/libraries/api";
 import { PluginStatusActive, type Plugin } from "@/types/generated/models";
 
@@ -100,7 +101,7 @@ describe("PluginDangerZone", () => {
     });
   });
 
-  it("navigates to /admin/plugins on a successful uninstall", async () => {
+  it("returns to the Installed list, even when empty, on a successful uninstall", async () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     mockUninstallMutate.mockReset();
     mockNavigate.mockReset();
@@ -120,7 +121,9 @@ describe("PluginDangerZone", () => {
     );
 
     await waitFor(() => {
-      expect(mockNavigate).toHaveBeenCalledWith("/admin/plugins");
+      expect(mockNavigate).toHaveBeenCalledWith("/admin/plugins", {
+        state: STAY_ON_INSTALLED,
+      });
     });
     expect(toast.success).toHaveBeenCalledWith("My Plugin uninstalled");
   });

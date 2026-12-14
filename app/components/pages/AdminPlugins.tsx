@@ -1,7 +1,13 @@
 import { Settings } from "lucide-react";
 import { useMemo } from "react";
-import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import {
+  Navigate,
+  useLocation,
+  useNavigate,
+  useSearchParams,
+} from "react-router-dom";
 
+import LoadingSpinner from "@/components/library/LoadingSpinner";
 import { AdvancedPluginsDialog } from "@/components/plugins/AdvancedPluginsDialog";
 import {
   ADVANCED_SECTIONS,
@@ -10,6 +16,10 @@ import {
 } from "@/components/plugins/advancedSections";
 import { DiscoverTab } from "@/components/plugins/DiscoverTab";
 import { InstalledTab } from "@/components/plugins/InstalledTab";
+import {
+  STAY_ON_INSTALLED,
+  staysOnInstalled,
+} from "@/components/plugins/installedTabState";
 import { TabUpdatePill } from "@/components/plugins/TabUpdatePill";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -32,7 +42,8 @@ const AdminPlugins = () => {
     ? "discover"
     : "installed";
 
-  const { data: plugins = [] } = usePluginsInstalled();
+  const installedQuery = usePluginsInstalled();
+  const { data: plugins = [] } = installedQuery;
   const updateCount = useMemo(
     () => plugins.filter((p) => !!p.update_available_version).length,
     [plugins],
@@ -60,18 +71,43 @@ const AdminPlugins = () => {
         }
         return next;
       },
-      { replace: section === null || advancedOpen },
+      {
+        replace: section === null || advancedOpen,
+        // Keeps a chosen empty Installed tab from moving on to Discover.
+        state: location.state,
+      },
     );
   };
 
   const handleTabChange = (value: string) => {
-    navigate(
-      value === "discover" ? "/admin/plugins/discover" : "/admin/plugins",
-    );
+    if (value === "discover") {
+      navigate("/admin/plugins/discover");
+    } else {
+      navigate("/admin/plugins", { state: STAY_ON_INSTALLED });
+    }
   };
+
+  // With nothing installed, the Installed tab is an empty list, so a visit
+  // to it goes on to Discover, unless the admin picked the tab themselves.
+  // It waits out a refetch, since an empty list cached earlier may be stale,
+  // showing a spinner rather than the empty state it may leave (a first load
+  // has the tab's own spinner). The page stays mounted, so an open Advanced
+  // dialog keeps its draft.
+  const mayLeaveInstalled =
+    activeTab === "installed" &&
+    plugins.length === 0 &&
+    !staysOnInstalled(location.state) &&
+    installedQuery.isSuccess;
+  const leaveInstalled = mayLeaveInstalled && !installedQuery.isFetching;
 
   return (
     <div>
+      {leaveInstalled && (
+        <Navigate
+          replace
+          to={{ pathname: "/admin/plugins/discover", search: location.search }}
+        />
+      )}
       <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between md:mb-8">
         <div>
           <h1 className="mb-1 text-xl font-semibold md:mb-2 md:text-2xl">
@@ -105,7 +141,7 @@ const AdminPlugins = () => {
         </TabsList>
 
         <TabsContent value="installed">
-          <InstalledTab />
+          {mayLeaveInstalled ? <LoadingSpinner /> : <InstalledTab />}
         </TabsContent>
 
         <TabsContent value="discover">

@@ -204,6 +204,9 @@ export const routes: RouteObject[] = [
               </ProtectedRoute>
             ),
           },
+          // Same element as "plugins": React Router reuses it across the
+          // tabs, so the Advanced dialog keeps a draft through the redirect
+          // from an empty Installed tab.
           {
             path: "plugins/discover",
             element: (
