@@ -95,6 +95,13 @@ type M4BOptions struct {
 	Faststart bool
 	// ALAC encodes the audio as Apple Lossless rather than AAC.
 	ALAC bool
+	// Track and Disc fill the trkn and disk atoms, e.g. "3/12" and "1/2".
+	Track string
+	Disc  string
+	// SampleRate and Channels set the audio's, 0 keeping ffmpeg's defaults
+	// (44100 Hz mono for the sine source).
+	SampleRate int
+	Channels   int
 }
 
 // MOBIOptions configures a generated MOBI file; see mobigen.Options.

@@ -77,6 +77,11 @@ const preferredCBZ = file({
   cover_image_filename: "cbz2.cover.jpg",
   is_preferred_cover: true,
 });
+const mp3Main = file({
+  id: 11,
+  file_type: "mp3",
+  cover_image_filename: "mp3.cover.jpg",
+});
 const preferredM4B = file({
   id: 10,
   file_type: "m4b",
@@ -104,6 +109,35 @@ describe("selectCoverFile", () => {
   it("falls back to book file in audiobook mode when no audiobook has a cover", () => {
     expect(selectCoverFile([epubMain, m4bMainNoCover], "audiobook")?.id).toBe(
       epubMain.id,
+    );
+  });
+
+  it("treats an MP3 audiobook like an M4B", () => {
+    expect(selectCoverFile([epubMain, mp3Main], "audiobook")?.id).toBe(
+      mp3Main.id,
+    );
+    expect(selectCoverFile([mp3Main, epubMain], "book")?.id).toBe(epubMain.id);
+    expect(getCoverFileType([mp3Main], "book")).toBe("audiobook");
+    expect(getOwnCoverShape([mp3Main], "book")).toBe("audiobook");
+  });
+
+  it("picks the older of two Files of one type, in either order", () => {
+    const laterMp3 = { ...mp3Main, id: 99, cover_image_filename: "b.jpg" };
+    expect(selectCoverFile([laterMp3, mp3Main], "audiobook")?.id).toBe(
+      mp3Main.id,
+    );
+    expect(selectCoverFile([mp3Main, laterMp3], "audiobook")?.id).toBe(
+      mp3Main.id,
+    );
+    const laterEpub = { ...epubMain, id: 98, cover_image_filename: "c.jpg" };
+    expect(selectCoverFile([laterEpub, epubMain], "book")?.id).toBe(
+      epubMain.id,
+    );
+  });
+
+  it("orders M4B before MP3", () => {
+    expect(selectCoverFile([mp3Main, m4bMain], "audiobook")?.id).toBe(
+      m4bMain.id,
     );
   });
 
@@ -181,7 +215,7 @@ describe("selectCoverFile", () => {
     expect(selectCoverFile([epubMain, cbzMain], "book")?.id).toBe(epubMain.id);
   });
 
-  it("orders EPUB, then AZW3, then MOBI, then the other ebook formats", () => {
+  it("orders EPUB, then AZW3, then MOBI, then CBZ, then PDF", () => {
     expect(
       selectCoverFile([cbzMain, mobiMain, azw3Main, epubMain], "book")?.id,
     ).toBe(epubMain.id);
@@ -191,7 +225,7 @@ describe("selectCoverFile", () => {
     expect(selectCoverFile([pdfMain, cbzMain, mobiMain], "book")?.id).toBe(
       mobiMain.id,
     );
-    expect(selectCoverFile([pdfMain, cbzMain], "book")?.id).toBe(pdfMain.id);
+    expect(selectCoverFile([pdfMain, cbzMain], "book")?.id).toBe(cbzMain.id);
   });
 
   it("preferred MOBI wins over EPUB", () => {

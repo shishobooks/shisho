@@ -77,6 +77,15 @@ func TestBookToEntry_LanguageAndPublisher(t *testing.T) {
 			expectedPublisher: "Gallimard",
 		},
 		{
+			name: "of two files of one type, the older one's, in any order",
+			files: []*models.File{
+				{ID: 5, FileType: models.FileTypeEPUB, Language: &english, Publisher: &models.Publisher{Name: "Later"}},
+				{ID: 4, FileType: models.FileTypeEPUB, Language: &french, Publisher: &models.Publisher{Name: "Earlier"}},
+			},
+			expectedLanguage:  "fr",
+			expectedPublisher: "Earlier",
+		},
+		{
 			name: "no files with metadata leaves fields empty",
 			files: []*models.File{
 				{ID: 1, FileType: models.FileTypeEPUB},

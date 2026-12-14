@@ -21,6 +21,7 @@ import {
   fileIdentifierRows,
 } from "@/components/files/fileFacts";
 import FilePageGrid from "@/components/files/FilePageGrid";
+import FileTracksSection from "@/components/files/FileTracksSection";
 import { BookEditDialog } from "@/components/library/BookEditDialog";
 import BookReviewBadge from "@/components/library/BookReviewBadge";
 import ClearPositionDialog, {
@@ -368,6 +369,8 @@ const FileDetail = () => {
           onScrolledIntoView={() => setScrollToChapters(false)}
           scrollIntoViewOnLoad={scrollToChapters}
         />
+
+        <FileTracksSection file={file} />
 
         <section aria-labelledby="file-disk-heading">
           <h2

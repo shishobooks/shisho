@@ -30,7 +30,7 @@ const listOf = (words: string[]): string => {
 
 // editionLabel names one of the book's Files so it can be told apart from
 // the others: its label, and, only when another File of the same type
-// shares it, its file name. An EPUB and an M4B named after the book, the
+// shares it, its file name. An EPUB and an audiobook named after the book, the
 // common case, already differ by the source type each row shows.
 const editionLabel = (file: File, files: File[]): string => {
   const label = fileLabel(file);

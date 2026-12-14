@@ -307,19 +307,25 @@ func TestApplyMetadata_OrganizesFiles_WhenAuthorsChange(t *testing.T) {
 func TestApplyMetadata_OrganizesFiles_WhenNarratorsChange(t *testing.T) {
 	t.Parallel()
 
-	book, _ := newApplyTestBookWithFile(t, "Book", models.FileTypeM4B)
-	store := &stubBookStoreForApply{
-		stubBookStoreForPersist: stubBookStoreForPersist{book: book},
+	for _, fileType := range []string{models.FileTypeM4B, models.FileTypeMP3} {
+		t.Run(fileType, func(t *testing.T) {
+			t.Parallel()
+
+			book, _ := newApplyTestBookWithFile(t, "Book", fileType)
+			store := &stubBookStoreForApply{
+				stubBookStoreForPersist: stubBookStoreForPersist{book: book},
+			}
+			h := newApplyTestHandler(store)
+			c := newApplyEchoContext(t, map[string]any{
+				"narrators": []any{"New Narrator"},
+			})
+
+			err := h.applyMetadata(c)
+			require.NoError(t, err)
+
+			assert.True(t, store.organizeCalled, "OrganizeBookFiles should be called when narrators change")
+		})
 	}
-	h := newApplyTestHandler(store)
-	c := newApplyEchoContext(t, map[string]any{
-		"narrators": []any{"New Narrator"},
-	})
-
-	err := h.applyMetadata(c)
-	require.NoError(t, err)
-
-	assert.True(t, store.organizeCalled, "OrganizeBookFiles should be called when narrators change")
 }
 
 func TestApplyMetadata_OrganizesFiles_WhenSeriesChanges(t *testing.T) {

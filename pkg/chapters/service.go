@@ -88,21 +88,27 @@ func (svc *Service) ReplaceChapters(ctx context.Context, fileID int, chapters []
 // that would let a scan replace them.
 func (svc *Service) ReplaceChaptersWithSource(ctx context.Context, fileID int, chapters []mediafile.ParsedChapter, source string) error {
 	return svc.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
-		existing, err := lockChapters(ctx, tx, fileID)
-		if err != nil {
-			return err
-		}
-		if _, err := replaceChapters(ctx, tx, fileID, existing, chapters); err != nil {
-			return err
-		}
-		_, err = tx.NewUpdate().
-			Model((*models.File)(nil)).
-			Set("chapter_source = ?", source).
-			Set("updated_at = ?", time.Now()).
-			Where("id = ?", fileID).
-			Exec(ctx)
-		return errors.WithStack(err)
+		return ReplaceChaptersWithSourceTx(ctx, tx, fileID, chapters, source)
 	})
+}
+
+// ReplaceChaptersWithSourceTx is ReplaceChaptersWithSource inside a
+// transaction the caller holds, for a write that must land with others.
+func ReplaceChaptersWithSourceTx(ctx context.Context, tx bun.Tx, fileID int, chapters []mediafile.ParsedChapter, source string) error {
+	existing, err := lockChapters(ctx, tx, fileID)
+	if err != nil {
+		return err
+	}
+	if _, err := replaceChapters(ctx, tx, fileID, existing, chapters); err != nil {
+		return err
+	}
+	_, err = tx.NewUpdate().
+		Model((*models.File)(nil)).
+		Set("chapter_source = ?", source).
+		Set("updated_at = ?", time.Now()).
+		Where("id = ?", fileID).
+		Exec(ctx)
+	return errors.WithStack(err)
 }
 
 // lockChapters reads a file's chapters inside tx after taking the write

@@ -43,6 +43,8 @@ var (
 	AtomMediaType   = [4]byte{'s', 't', 'i', 'k'} // stik - Media type (2 = audiobook)
 	AtomDescription = [4]byte{'d', 'e', 's', 'c'} // desc - Description
 	AtomFreeform    = [4]byte{'-', '-', '-', '-'} // ---- - Freeform/custom atom
+	AtomTrackNumber = [4]byte{'t', 'r', 'k', 'n'} // trkn - Track number and total
+	AtomDiscNumber  = [4]byte{'d', 'i', 's', 'k'} // disk - Disc number and total
 )
 
 // Box types for navigation.

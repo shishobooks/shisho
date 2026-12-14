@@ -6,7 +6,7 @@ Shisho combines metadata from file paths, embedded file data, plugins, sidecars,
 
 A **book** groups one or more main files. Its shared fields include title, sort title, subtitle, description, authors, series, genres, and tags.
 
-A **file** represents a particular EPUB, KePub, AZW3, MOBI, CBZ, M4B, or PDF edition. File fields include display name, narrators, publisher, release date, language, URL, identifiers, chapters, abridged status, and, for CBZ and PDF files, [Reading Direction](#reading-direction). [Supplements](./supplement-files.md) belong to a book but are excluded from metadata review and most main-file behavior.
+A **file** represents a particular EPUB, KePub, AZW3, MOBI, CBZ, M4B, MP3, or PDF edition. File fields include display name, narrators, publisher, release date, language, URL, identifiers, chapters, abridged status, and, for CBZ and PDF files, [Reading Direction](#reading-direction). [Supplements](./supplement-files.md) belong to a book but are excluded from metadata review and most main-file behavior.
 
 ### Preferred Covers
 
@@ -130,7 +130,7 @@ Use refresh or reset only after reviewing what will be replaced. Keep sidecars a
 
 Review status is tracked per main file. A book is **Reviewed** only when all of its main files are reviewed; if any main file needs review, the book appears under **Needs review**. Supplements do not affect the result.
 
-Automatic review checks the fields configured under **Administration > Review Criteria**. Defaults require authors, description, cover, and genres for every main file, plus narrators for M4B files. Adding a missing required value can mark the file reviewed, and removing one can return it to needs review. Admins can change the required fields and recompute review status there.
+Automatic review checks the fields configured under **Administration > Review Criteria**. Defaults require authors, description, cover, and genres for every main file, plus narrators for audiobook files. Adding a missing required value can mark the file reviewed, and removing one can return it to needs review. Admins can change the required fields and recompute review status there.
 
 To set review status by hand, check or uncheck **Reviewed** under **Review** in **Edit**. A manual choice overrides automatic calculation and stays until it is cleared, even if metadata or review criteria later change. To clear it, select **Use automatic**, then save. On a book, this clears the override on every main file.
 
@@ -146,7 +146,7 @@ CBZ chapters are written into generated CBZ downloads as folders of pages; see [
 
 ## Fetch Chapters from Audible
 
-For an M4B file, a user whose role has Books Write can choose **Fetch from Audible** above the file's chapters, which opens chapter editing with the fetch dialog. Enter an ASIN if the file has none. Shisho sends the ASIN to [Audnexus](https://audnex.us), an external service that provides Audible chapter data.
+For an M4B or MP3 file, a user whose role has Books Write can choose **Fetch from Audible** above the file's chapters, which opens chapter editing with the fetch dialog. Enter an ASIN if the file has none. Shisho sends the ASIN to [Audnexus](https://audnex.us), an external service that provides Audible chapter data.
 
 The dialog compares the Audible runtime and chapter count with the local file. It can account for a removed Audible intro, but you should verify the detected offset. A substantial duration difference often indicates a different edition, and imported timestamps may not align.
 

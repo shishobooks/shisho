@@ -1,6 +1,7 @@
 package models
 
 import (
+	"cmp"
 	"context"
 	"maps"
 	"path/filepath"
@@ -12,7 +13,7 @@ import (
 )
 
 const (
-	//tygo:emit export type FileType = typeof FileTypeAZW3 | typeof FileTypeCBZ | typeof FileTypeEPUB | typeof FileTypeKePub | typeof FileTypeM4B | typeof FileTypeMOBI | typeof FileTypePDF;
+	//tygo:emit export type FileType = typeof FileTypeAZW3 | typeof FileTypeCBZ | typeof FileTypeEPUB | typeof FileTypeKePub | typeof FileTypeM4B | typeof FileTypeMOBI | typeof FileTypeMP3 | typeof FileTypePDF;
 	//tygo:emit export type DeliveredFileType = FileType;
 	FileTypeAZW3 = "azw3"
 	FileTypeCBZ  = "cbz"
@@ -24,7 +25,9 @@ const (
 	FileTypeKePub = "kepub"
 	FileTypeM4B   = "m4b"
 	FileTypeMOBI  = "mobi"
-	FileTypePDF   = "pdf"
+	// FileTypeMP3 is an audiobook File of one or more .mp3 Tracks (ADR 0035).
+	FileTypeMP3 = "mp3"
+	FileTypePDF = "pdf"
 )
 
 // kepubExtension is a KePub's extension. filepath.Ext sees only its last
@@ -45,6 +48,7 @@ var builtInFileTypesByExtension = map[string]string{
 	"m4b":   FileTypeM4B,
 	"m4a":   FileTypeM4B,
 	"mobi":  FileTypeMOBI,
+	"mp3":   FileTypeMP3,
 	"azw":   FileTypeMOBI,
 	"prc":   FileTypeMOBI,
 	"pdf":   FileTypePDF,
@@ -95,7 +99,7 @@ func BuiltInFileExtensions() []string {
 
 // BuiltInFileTypes are the file types Shisho parses itself. Each is eligible
 // to be a main file.
-var BuiltInFileTypes = []string{FileTypeAZW3, FileTypeCBZ, FileTypeEPUB, FileTypeKePub, FileTypeM4B, FileTypeMOBI, FileTypePDF}
+var BuiltInFileTypes = []string{FileTypeAZW3, FileTypeCBZ, FileTypeEPUB, FileTypeKePub, FileTypeM4B, FileTypeMOBI, FileTypeMP3, FileTypePDF}
 
 // IsBuiltInFileType reports whether Shisho parses this file type itself.
 // These are also the File Types a File can be delivered as, which is why
@@ -104,8 +108,15 @@ func IsBuiltInFileType(fileType string) bool {
 	return slices.Contains(BuiltInFileTypes, fileType)
 }
 
+// CompareFilesInBookOrder orders a Book's Files as its loaders return them:
+// by File Type, then oldest first. Code that takes a Book's first File sorts
+// by it, so two Files of one type don't trade places between loads.
+func CompareFilesInBookOrder(a, b *File) int {
+	return cmp.Or(cmp.Compare(a.FileType, b.FileType), cmp.Compare(a.ID, b.ID))
+}
+
 // EbookFileTypes are the file types in the ebook cover category, as opposed
-// to M4B audiobooks. Preferred Cover is exclusive within a category.
+// to audiobooks. Preferred Cover is exclusive within a category.
 var EbookFileTypes = []string{FileTypeEPUB, FileTypeKePub, FileTypeAZW3, FileTypeMOBI, FileTypeCBZ, FileTypePDF}
 
 // IsEbookFileType reports whether a file type is in the ebook cover category.
@@ -113,17 +124,24 @@ func IsEbookFileType(fileType string) bool {
 	return slices.Contains(EbookFileTypes, fileType)
 }
 
-// IsAudiobookFileType reports whether a file type is an audiobook (M4B), the
-// category opposite the ebook File Types.
+// AudiobookFileTypes are the audio File Types: the category opposite the
+// ebook File Types. Their Files are made of Tracks (ADR 0035).
+var AudiobookFileTypes = []string{FileTypeM4B, FileTypeMP3}
+
+// IsAudiobookFileType reports whether a file type is an audiobook (M4B or
+// MP3), the category opposite the ebook File Types. Check it rather than
+// comparing with FileTypeM4B, so every audio File Type is treated alike.
 func IsAudiobookFileType(fileType string) bool {
-	return fileType == FileTypeM4B
+	return slices.Contains(AudiobookFileTypes, fileType)
 }
 
-// EbookCoverRank orders ebook files when no file is the Preferred Cover:
-// EPUB, then KePub, then AZW3, then MOBI, then the other ebook formats, which
-// share a rank so a stable sort keeps their order. app/utils/fileTypes.ts
+// CoverRank orders a Book's Files when none is the Preferred Cover: ebooks go
+// EPUB, KePub, AZW3, MOBI, CBZ, then PDF, and audiobooks go M4B, then MP3.
+// The cover pick ranks ebooks and audiobooks in separate lists. Types
+// without a rank of their own share the last, and the pick breaks every tie
+// by File id, so each page picks the same cover. app/utils/fileTypes.ts
 // mirrors it.
-func EbookCoverRank(fileType string) int {
+func CoverRank(fileType string) int {
 	switch fileType {
 	case FileTypeEPUB:
 		return 0
@@ -133,8 +151,16 @@ func EbookCoverRank(fileType string) int {
 		return 2
 	case FileTypeMOBI:
 		return 3
+	case FileTypeCBZ:
+		return 4
+	case FileTypePDF:
+		return 5
+	case FileTypeM4B:
+		return 6
+	case FileTypeMP3:
+		return 7
 	}
-	return 4
+	return 8
 }
 
 // Reading Directions: the order a Page-based File's pages run in. A File
@@ -220,9 +246,19 @@ type File struct {
 	ReadingDirection         *string           `json:"reading_direction" tstype:"ReadingDirection | null"` // Page-based Files only; nil runs left to right
 	ReadingDirectionSource   *string           `json:"reading_direction_source" tstype:"DataSource"`
 	ReviewOverride           *string           `json:"review_override" tstype:"ReviewOverride"`
-	ReviewOverriddenAt       *time.Time        `json:"review_overridden_at"`
-	Reviewed                 *bool             `json:"reviewed"`
-	IsPreferredCover         bool              `bun:",default:false" json:"is_preferred_cover"`
+	// Grouping is how an audiobook File's Tracks were decided (ADR 0035):
+	// by the Scan, or by a user splitting or combining Files, which later
+	// Scans keep.
+	Grouping string `bun:",notnull,default:'automatic'" json:"grouping" tstype:"FileGrouping"`
+	// FileRoleSource is manual once a user set the File's role, so a Scan
+	// never promotes an audio supplement the user made one.
+	FileRoleSource *string `json:"-"`
+	// Tracks are an audiobook File's audio files in play order (ADR 0035):
+	// one for a single-file audiobook, none for any other File.
+	Tracks             []*FileTrack `bun:"rel:has-many,join:id=file_id" json:"tracks,omitempty" tstype:"FileTrack[]"`
+	ReviewOverriddenAt *time.Time   `json:"review_overridden_at"`
+	Reviewed           *bool        `json:"reviewed"`
+	IsPreferredCover   bool         `bun:",default:false" json:"is_preferred_cover"`
 	// DisplayName is the label the UI shows for the file. It is not stored:
 	// AfterScanRow fills it for files loaded directly, and the book loaders
 	// call ResolveBookFileDisplayNames for Book.Files, which Bun loads as a
@@ -305,6 +341,8 @@ func FileTypeMimeType(fileType string) string {
 		return "application/vnd.comicbook+zip"
 	case FileTypeM4B:
 		return "audio/mp4"
+	case FileTypeMP3:
+		return "audio/mpeg"
 	case FileTypePDF:
 		return "application/pdf"
 	case FileTypeMOBI:

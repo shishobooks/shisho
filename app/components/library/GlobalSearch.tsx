@@ -34,7 +34,7 @@ import type {
 } from "@/types";
 import { isCoverLoaded, markCoverLoaded } from "@/utils/coverCache";
 import { bookCoverUrl, seriesCoverUrl } from "@/utils/coverUrl";
-import { isEbookFileType } from "@/utils/fileTypes";
+import { isAudiobookFileType, isEbookFileType } from "@/utils/fileTypes";
 import { formatCount } from "@/utils/format";
 import { splitTagNamespace } from "@/utils/tagNamespaces";
 
@@ -52,7 +52,7 @@ const getPlaceholderVariant = (
   if (!fileTypes || fileTypes.length === 0) return "book";
 
   const hasBookFiles = fileTypes.some(isEbookFileType);
-  const hasAudiobookFiles = fileTypes.some((ft) => ft === "m4b");
+  const hasAudiobookFiles = fileTypes.some(isAudiobookFileType);
 
   switch (coverAspectRatio) {
     case "audiobook":

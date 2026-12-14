@@ -53,7 +53,7 @@ func runServe(ctx context.Context) error {
 	dir := run.Path
 
 	library := filepath.Join(dir, "library")
-	if err := writeFixtures(ctx, env.CurrentRoot, library); err != nil {
+	if err := writeFixtures(ctx, env.CurrentRoot, library, true); err != nil {
 		return errors.Wrap(err, "make fixtures")
 	}
 	// Every interface, so a phone on the same network can sign in too. Its
@@ -70,7 +70,7 @@ func runServe(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := srv.seed(ctx, library, password); err != nil {
+	if err := srv.seed(ctx, library, password, true); err != nil {
 		return err
 	}
 	fmt.Printf("Server:   http://localhost:%s\n", srv.port)

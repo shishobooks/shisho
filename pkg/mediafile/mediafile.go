@@ -35,9 +35,9 @@ type ParsedIdentifier struct {
 type ParsedChapter struct {
 	Title            string          `json:"title"`
 	StartPage        *int            `json:"start_page,omitempty"`         // CBZ: 0-indexed page number
-	StartTimestampMs *int64          `json:"start_timestamp_ms,omitempty"` // M4B: milliseconds from start
+	StartTimestampMs *int64          `json:"start_timestamp_ms,omitempty"` // M4B and MP3: milliseconds from start
 	Href             *string         `json:"href,omitempty"`               // EPUB: content document href
-	Children         []ParsedChapter `json:"children,omitempty"`           // EPUB nesting only; CBZ/M4B always empty
+	Children         []ParsedChapter `json:"children,omitempty"`           // EPUB nesting only; CBZ, M4B and MP3 always empty
 }
 
 type ParsedMetadata struct {
@@ -71,12 +71,28 @@ type ParsedMetadata struct {
 	FieldDataSources map[string]string `json:"-"`
 	PluginScope      string            `json:"-"`
 	PluginID         string            `json:"-"`
-	// Duration is the length of the audiobook (M4B files only)
+	// Duration is the length of the audiobook (M4B and MP3 files)
 	Duration time.Duration `json:"duration"`
-	// BitrateBps is the audio bitrate in bits per second (M4B files only)
+	// BitrateBps is the audio bitrate in bits per second (M4B and MP3 files)
 	BitrateBps int `json:"bitrate_bps"`
-	// Codec is the audio codec with profile (M4B files only), e.g. "AAC-LC", "xHE-AAC"
+	// Codec is the audio codec with profile (M4B and MP3 files), e.g. "AAC-LC", "xHE-AAC", "MP3"
 	Codec string `json:"-"`
+	// SampleRateHz and Channels describe an audio file's audio, 0 when
+	// unknown. Only built-in audio parsers set them.
+	SampleRateHz int `json:"-"`
+	Channels     int `json:"-"`
+	// TrackTitle is an audio file's own title tag (MP3 TIT2, M4B ©nam),
+	// which names its default chapter when the file is one Track of
+	// several. For an MP3, Title is the album (TALB) instead.
+	TrackTitle string `json:"-"`
+	// Album is an audio file's album tag (MP3 TALB, M4B ©alb), which names
+	// a File of several M4B Tracks, whose own titles name parts.
+	Album string `json:"-"`
+	// DiscNumber and TrackNumber are an audio file's disc and track
+	// numbers from its tags (MP3 TPOS and TRCK, M4B disk and trkn), nil
+	// when it has none. They order a File's Tracks.
+	DiscNumber  *int `json:"-"`
+	TrackNumber *int `json:"-"`
 	// Language is a BCP 47 language tag (e.g., "en", "en-US", "zh-Hans")
 	Language *string `json:"language,omitempty"`
 	// Abridged indicates whether this is an abridged edition

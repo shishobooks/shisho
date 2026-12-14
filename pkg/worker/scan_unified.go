@@ -289,6 +289,19 @@ func (w *Worker) scanFileByPath(ctx context.Context, opts ScanOptions, cache *Sc
 		return nil, errors.New("LibraryID required for FilePath mode")
 	}
 
+	// An audio file is a Track of a File its Book directory's regroup
+	// decides. A scan that didn't regroup the directory yet does so first,
+	// and a Track other than its File's first scans that File.
+	if isAudioPath(opts.FilePath) {
+		var handled bool
+		var result *ScanResult
+		var err error
+		ctx, result, handled, err = w.scanAudioPathOutsidePlan(ctx, opts, cache)
+		if handled {
+			return result, err
+		}
+	}
+
 	// Fast path: check pre-loaded cache for known file (avoids per-file DB query)
 	if cache != nil {
 		if existingFile := cache.GetKnownFile(opts.FilePath); existingFile != nil {
@@ -302,6 +315,20 @@ func (w *Worker) scanFileByPath(ctx context.Context, opts ScanOptions, cache *Sc
 			// fingerprint so the next hash generation job recomputes it, and
 			// drop its cached page images, since supplement PDFs and CBZs can
 			// be opened in the reader.
+			if existingFile.FileRole == models.FileRoleSupplement && isLegacyAudioSupplement(existingFile) {
+				// A Book directory's regroup turns these into Tracks; one
+				// directly in a library root becomes a File of its own.
+				roots, rootsErr := w.resolveLibraryRootPaths(ctx, opts.LibraryID, cache)
+				if rootsErr == nil && isLibraryRoot(filepath.Dir(opts.FilePath), roots) {
+					if err := w.bookService.PromoteAudioSupplementToMain(ctx, existingFile); err != nil {
+						return nil, errors.Wrap(err, "make MP3 supplement an audiobook File")
+					}
+					scanInfo(logger.FromContext(ctx), opts.JobLog)("MP3 supplement becomes an audiobook File", logger.Data{"file_id": existingFile.ID, "path": existingFile.Filepath})
+					existingFile.FileRole = models.FileRoleMain
+					existingFile.FileModifiedAt = nil
+					return w.scanFileByID(ctx, ScanOptions{FileID: existingFile.ID, JobLog: opts.JobLog}, cache)
+				}
+			}
 			if existingFile.FileRole == models.FileRoleSupplement {
 				stat, statErr := os.Stat(opts.FilePath)
 				if statErr == nil && (opts.ForceRefresh || fileStatChanged(stat, existingFile)) {
@@ -329,7 +356,7 @@ func (w *Worker) scanFileByPath(ctx context.Context, opts ScanOptions, cache *Sc
 			// File exists in DB — check if it changed on disk. If size/mtime
 			// match what's stored, the content hasn't changed and we can skip
 			// both re-parsing and fingerprint invalidation.
-			changed, changedErr := fileContentChanged(opts.FilePath, existingFile, opts.ForceRefresh)
+			changed, changedErr := w.knownFileChanged(ctx, opts.FilePath, existingFile, opts.ForceRefresh)
 			if changedErr == nil && !changed {
 				if opts.ScanUnchanged {
 					return w.scanFileByID(ctx, ScanOptions{
@@ -346,8 +373,10 @@ func (w *Worker) scanFileByPath(ctx context.Context, opts ScanOptions, cache *Sc
 			}
 			// File content changed (or we can't tell) — invalidate stale
 			// fingerprints so the next hash generation job recomputes them
-			// against the new content, then delegate to scanFileByID.
-			if w.fingerprintService != nil {
+			// against the new content, then delegate to scanFileByID. A
+			// regroup already did it for an audiobook File, whose hash is its
+			// first Track's, and only when that Track's content changed.
+			if w.fingerprintService != nil && !regroupOwnsHash(ctx, existingFile) {
 				if err := w.fingerprintService.DeleteForFile(ctx, existingFile.ID); err != nil {
 					return nil, errors.Wrap(err, "invalidate stale fingerprints")
 				}
@@ -372,7 +401,7 @@ func (w *Worker) scanFileByPath(ctx context.Context, opts ScanOptions, cache *Sc
 			// Same change-detection shortcut as the cache-hit path: if the
 			// file's size/mtime match what's in the DB, the content is
 			// unchanged and we must not invalidate its fingerprint.
-			changed, changedErr := fileContentChanged(opts.FilePath, existingFile, opts.ForceRefresh)
+			changed, changedErr := w.knownFileChanged(ctx, opts.FilePath, existingFile, opts.ForceRefresh)
 			if changedErr == nil && !changed {
 				if result, err := w.checkUnchangedFileDRM(ctx, existingFile, opts, cache); result != nil || err != nil {
 					return result, err
@@ -381,8 +410,8 @@ func (w *Worker) scanFileByPath(ctx context.Context, opts ScanOptions, cache *Sc
 				return &ScanResult{File: existingFile, Book: existingFile.Book}, nil
 			}
 			// File content changed (or we can't tell) — invalidate stale
-			// fingerprints before delegating.
-			if w.fingerprintService != nil {
+			// fingerprints before delegating, unless a regroup did.
+			if w.fingerprintService != nil && !regroupOwnsHash(ctx, existingFile) {
 				if err := w.fingerprintService.DeleteForFile(ctx, existingFile.ID); err != nil {
 					return nil, errors.Wrap(err, "invalidate stale fingerprints")
 				}
@@ -424,6 +453,37 @@ func (w *Worker) scanFileByID(ctx context.Context, opts ScanOptions, cache *Scan
 	file, err := w.bookService.RetrieveFileWithRelations(ctx, opts.FileID)
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to retrieve file")
+	}
+
+	// An audiobook File's Tracks are decided by its Book directory's
+	// regroup, which may also merge it into another File or move its first
+	// Track, so that comes first.
+	if isMainAudioFile(file) {
+		var target int
+		ctx, target, err = w.ensureAudioRegroup(ctx, file, logInfo, logWarn)
+		if err != nil {
+			// Without the regroup, the File's first Track being gone says
+			// nothing of its others, so nothing below may delete it.
+			return nil, errors.Wrap(err, "failed to group audio files into Files")
+		}
+		if target != file.ID {
+			logInfo("file was merged into another audiobook File, scanning that File", logger.Data{"file_id": file.ID, "into_file_id": target})
+			opts.FileID = target
+			// A refresh or reset asked for the merged File, not the one it
+			// joined, whose edited metadata the merge kept.
+			opts.ForceRefresh = false
+			opts.Reset = false
+			return w.scanFileByID(ctx, opts, cache)
+		}
+		file, err = w.bookService.RetrieveFileWithRelations(ctx, opts.FileID)
+		if err != nil {
+			return nil, errors.Wrap(err, "failed to retrieve file")
+		}
+	}
+	// audioTracks are an audiobook File's Tracks, nil for any other File.
+	var audioTracks []*models.FileTrack
+	if isMainAudioFile(file) {
+		audioTracks = audioFileTracks(ctx, file)
 	}
 
 	// Get parent book to check file count
@@ -492,6 +552,11 @@ func (w *Worker) scanFileByID(ctx context.Context, opts ScanOptions, cache *Scan
 		fileSwapped := file.FileModifiedAt != nil &&
 			(fileStat.Size() != file.FilesizeBytes ||
 				!fileStat.ModTime().Truncate(time.Second).Equal(file.FileModifiedAt.Truncate(time.Second)))
+		if audioTracks != nil {
+			// An audiobook File's size is its Tracks' total, so it changed
+			// when its Track list or a Track did.
+			fileSwapped = file.FileModifiedAt != nil && w.audioFileChanged(ctx, file, audioTracks)
+		}
 		discardSidecar = opts.ForceRefresh || fileSwapped
 	}
 
@@ -511,7 +576,25 @@ func (w *Worker) scanFileByID(ctx context.Context, opts ScanOptions, cache *Scan
 		}
 	} else {
 		var err error
-		metadata, err = w.parseFileMetadata(ctx, file.Filepath, file.FileType)
+		if audioTracks != nil {
+			metadata, err = w.parseAudioFile(ctx, file.FileType, audioTracks)
+			if err == nil {
+				// A File made main again with no Track stored, as one
+				// directly in a library root that no regroup reaches, gets
+				// its Track now.
+				storeTracks := w.bookService.UpdateTrackRows
+				if len(file.Tracks) == 0 {
+					storeTracks = func(ctx context.Context, tracks []*models.FileTrack) error {
+						return w.bookService.CreateFileTracks(ctx, file, tracks)
+					}
+				}
+				if updateErr := storeTracks(ctx, audioTracks); updateErr != nil {
+					logWarn("failed to store audio file tags", logger.Data{"file_id": file.ID, "error": updateErr.Error()})
+				}
+			}
+		} else {
+			metadata, err = w.parseFileMetadata(ctx, file.Filepath, file.FileType)
+		}
 		if errors.Is(err, mediafile.ErrDRMProtected) {
 			// A DRM-protected file is never in the library, however it got
 			// here, so the record goes as if the file had disappeared. Its
@@ -581,9 +664,14 @@ func (w *Worker) scanFileByID(ctx context.Context, opts ScanOptions, cache *Scan
 	// Reset mode: wipe metadata and apply filepath fallbacks
 	if opts.Reset {
 		// Determine if this is a root-level file.
-		// For directory-based books, the file's parent dir equals book.Filepath.
-		// For root-level files, the file's parent dir is a library path, not book.Filepath.
-		isRootLevelFile := filepath.Dir(file.Filepath) != book.Filepath
+		// For directory-based books, the file's Book directory (its parent,
+		// or a disc folder's parent) equals book.Filepath. For root-level
+		// files, the file's parent dir is a library path, not book.Filepath.
+		fileDir := filepath.Dir(file.Filepath)
+		if audioTracks != nil {
+			fileDir = fileutils.AudioBookDir(file.Filepath, nil)
+		}
+		isRootLevelFile := fileDir != book.Filepath
 
 		// Apply filepath fallbacks so title/authors are populated even if file has none
 		applyFilepathFallbacks(metadata, file.Filepath, book.Filepath, file.FileType, isRootLevelFile)
@@ -651,7 +739,19 @@ func (w *Worker) scanFileByID(ctx context.Context, opts ScanOptions, cache *Scan
 	// cached pages above, and bytes can change under the same size and mtime,
 	// so browsers must refetch the pages too.
 	pagesReread := (opts.ForceRefresh || opts.Reset) && models.IsPageBasedFileType(file.FileType)
-	if fileStat != nil && (pagesReread || fileStatChanged(fileStat, file)) {
+	if audioTracks != nil {
+		// An audiobook File stores its Tracks' total size and latest mtime.
+		size, modTime := tracksSize(audioTracks), tracksModTime(audioTracks)
+		if modTime != nil && (file.FilesizeBytes != size || file.FileModifiedAt == nil || !file.FileModifiedAt.Truncate(time.Second).Equal(modTime.Truncate(time.Second))) {
+			file.FileModifiedAt = modTime
+			file.FilesizeBytes = size
+			if updateErr := w.bookService.UpdateFile(ctx, file, books.UpdateFileOptions{
+				Columns: []string{"file_modified_at", "filesize_bytes"},
+			}); updateErr != nil {
+				logWarn("failed to update file mod time", logger.Data{"error": updateErr.Error()})
+			}
+		}
+	} else if fileStat != nil && (pagesReread || fileStatChanged(fileStat, file)) {
 		modTime := fileStat.ModTime()
 		file.FileModifiedAt = &modTime
 		file.FilesizeBytes = fileStat.Size()
@@ -879,6 +979,31 @@ func (w *Worker) scanBook(ctx context.Context, opts ScanOptions, cache *ScanCach
 	book, err := w.bookService.RetrieveBook(ctx, books.RetrieveBookOptions{ID: &opts.BookID})
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to retrieve book")
+	}
+
+	// Regroup the Book's audio files first: Files may merge, gain or lose
+	// Tracks, or move to another Book, so the Book is read again after.
+	if i := slices.IndexFunc(book.Files, isMainAudioFile); i >= 0 {
+		var target int
+		ctx, target, err = w.ensureAudioRegroup(ctx, book.Files[i], logInfo, logWarn)
+		if err != nil {
+			logWarn("failed to group audio files into Files", logger.Data{"book_id": book.ID, "error": err.Error()})
+		}
+		book, err = w.bookService.RetrieveBook(ctx, books.RetrieveBookOptions{ID: &opts.BookID})
+		if errors.Is(err, errcodes.NotFound("Book")) && target != 0 {
+			// The Book merged into the Book of the File its File joined;
+			// that Book is the one to scan.
+			joined, fileErr := w.bookService.RetrieveFile(ctx, books.RetrieveFileOptions{ID: &target})
+			if fileErr != nil {
+				return nil, errors.Wrap(fileErr, "failed to retrieve joined file")
+			}
+			logInfo("book merged into the Book of its audiobook, scanning that Book", logger.Data{"book_id": opts.BookID, "into_book_id": joined.BookID})
+			opts.BookID = joined.BookID
+			book, err = w.bookService.RetrieveBook(ctx, books.RetrieveBookOptions{ID: &opts.BookID})
+		}
+		if err != nil {
+			return nil, errors.Wrap(err, "failed to retrieve book")
+		}
 	}
 
 	// If book has no files, delete it
@@ -2003,7 +2128,8 @@ func (w *Worker) scanFileCore(
 	// 1. fileNameChanged=true: the file.Name in DB changed, so we need to rename the file on disk
 	// 2. fileNameChanged=false but current filename differs from expected: e.g., stripping
 	//    author prefix from files that still have it (like "[Author] Title.epub" -> "Title.epub")
-	if isResync {
+	// A File of several Tracks keeps its Tracks' names.
+	if isResync && !file.IsMultiTrack() {
 		library, err := w.libraryService.RetrieveLibrary(ctx, libraries.RetrieveLibraryOptions{
 			ID: &book.LibraryID,
 		})
@@ -2014,9 +2140,9 @@ func (w *Worker) scanFileCore(
 			// which already has the author prefix (e.g., "[Author] Book Title/").
 			// Including author in the filename would be redundant.
 
-			// Get narrator names if M4B
+			// Get narrator names for an audiobook
 			narratorNames := make([]string, 0)
-			if file.FileType == models.FileTypeM4B {
+			if models.IsAudiobookFileType(file.FileType) {
 				for _, n := range file.Narrators {
 					if n.Person != nil {
 						narratorNames = append(narratorNames, n.Person.Name)
@@ -2177,7 +2303,7 @@ func (w *Worker) scanFileCore(
 	// earlier filename check runs before narrator updates, so narrator-only
 	// changes need this pass even when a sibling file already restored authors.
 	// Full scans defer organization until discovery and processing finish.
-	narratorsChanged := file.FileType == models.FileTypeM4B && relUpdates.DeleteNarrators
+	narratorsChanged := models.IsAudiobookFileType(file.FileType) && relUpdates.DeleteNarrators
 	// Series numbers are part of organized folder names whenever the book has
 	// a main CBZ (the organizer's own rule for hybrid books), so a restored or
 	// replaced membership is path-affecting even when the scanned file is
@@ -2580,8 +2706,30 @@ func (w *Worker) scanFileCreateNew(ctx context.Context, opts ScanOptions, cache 
 	modTime := stats.ModTime()
 	fileType := models.FileTypeForPath(path)
 
+	// An audiobook File is made of Tracks: the group its Book directory's
+	// regroup planned for this path, or the path alone.
+	var audioTracks []*models.FileTrack
+	if models.IsAudiobookFileType(fileType) {
+		if plan := audioPlansFrom(ctx).forPath(path); plan != nil {
+			audioTracks = plan.trackRows()
+		} else {
+			audioTracks = []*models.FileTrack{{Filepath: path}}
+		}
+	}
+
 	// Parse metadata from file
-	metadata, err := w.parseFileMetadata(ctx, path, fileType)
+	var metadata *mediafile.ParsedMetadata
+	if audioTracks != nil {
+		metadata, err = w.parseAudioFile(ctx, fileType, audioTracks)
+		if err == nil {
+			size = tracksSize(audioTracks)
+			if latest := tracksModTime(audioTracks); latest != nil {
+				modTime = *latest
+			}
+		}
+	} else {
+		metadata, err = w.parseFileMetadata(ctx, path, fileType)
+	}
 	if errors.Is(err, mediafile.ErrDRMProtected) {
 		logDRMSkip(path, logWarn)
 		return nil, nil
@@ -2598,8 +2746,12 @@ func (w *Worker) scanFileCreateNew(ctx context.Context, opts ScanOptions, cache 
 		return nil, errors.Wrap(err, "failed to retrieve library")
 	}
 
-	// Determine if this is a root-level file (directly in library path)
+	// Determine if this is a root-level file (directly in library path). An
+	// audio file in a disc folder belongs to the folder's parent.
 	tempBookPath := filepath.Dir(path)
+	if audioTracks != nil {
+		tempBookPath = fileutils.AudioBookDir(path, libraryRoots(library))
+	}
 	isRootLevelFile := false
 	var containingLibraryPath string
 	for _, libraryPath := range library.LibraryPaths {
@@ -2788,7 +2940,7 @@ func (w *Worker) scanFileCreateNew(ctx context.Context, opts ScanOptions, cache 
 		file.WordCount = metadata.WordCount
 	}
 
-	if err := w.bookService.CreateFile(ctx, file); err != nil {
+	if err := w.bookService.CreateFileWithTracks(ctx, file, audioTracks); err != nil {
 		return nil, errors.Wrap(err, "failed to create file")
 	}
 	// Narrators from filepath are already populated on metadata by
@@ -2969,8 +3121,13 @@ func deriveInitialTitle(path string, isRootLevelFile bool, metadata *mediafile.P
 		// Use the file's base name without extension
 		filename = strings.TrimSuffix(filepath.Base(path), models.FileExtensionForPath(path))
 	} else {
-		// Use the directory name
-		filename = filepath.Base(filepath.Dir(path))
+		// Use the directory name; an audio file in a disc folder takes its
+		// parent's.
+		dir := filepath.Dir(path)
+		if models.IsAudiobookFileType(fileType) {
+			dir = fileutils.AudioBookDir(path, nil)
+		}
+		filename = filepath.Base(dir)
 	}
 
 	// Strip author/narrator patterns from filename
@@ -3424,6 +3581,8 @@ func (w *Worker) parseFileMetadata(ctx context.Context, path, fileType string) (
 		metadata, err = cbz.Parse(path)
 	case models.FileTypeM4B:
 		metadata, err = mp4.Parse(path)
+	case models.FileTypeMP3:
+		metadata, err = w.parseAudioFile(ctx, fileType, []*models.FileTrack{{Filepath: path}})
 	case models.FileTypePDF:
 		metadata, err = pdf.Parse(path)
 	case models.FileTypeMOBI, models.FileTypeAZW3:
@@ -3583,25 +3742,16 @@ func (w *Worker) runMetadataEnrichers(ctx context.Context, metadata *mediafile.P
 			searchCtx["identifiers"] = identifiers
 		}
 
-		// Add file hints (non-modifiable context)
-		var targetFilePath string
+		// Add file hints (non-modifiable context). An audiobook File gives
+		// every Track's path, each readable by the enricher.
+		var readablePaths []string
 		if file != nil {
-			fileCtx := map[string]interface{}{
-				"fileType": file.FileType,
-				"filePath": file.Filepath,
-			}
-			if file.AudiobookDurationSeconds != nil {
-				fileCtx["duration"] = *file.AudiobookDurationSeconds
-			}
-			if file.PageCount != nil {
-				fileCtx["pageCount"] = *file.PageCount
-			}
-			fileCtx["filesizeBytes"] = file.FilesizeBytes
+			var fileCtx map[string]interface{}
+			fileCtx, readablePaths = plugins.EnricherFileContext(file)
 			searchCtx["file"] = fileCtx
-			targetFilePath = file.Filepath
 		}
 
-		searchResp, sErr := w.pluginManager.RunMetadataSearch(ctx, rt, searchCtx, targetFilePath)
+		searchResp, sErr := w.pluginManager.RunMetadataSearch(ctx, rt, searchCtx, readablePaths...)
 		if sErr != nil {
 			logWarn("enricher search failed", logger.Data{
 				"plugin": rt.Manifest().ID,

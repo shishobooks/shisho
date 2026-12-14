@@ -1,0 +1,40 @@
+package models
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+)
+
+func TestIsDiscFolder(t *testing.T) {
+	t.Parallel()
+	for name, want := range map[string]bool{
+		"CD1": true, "cd 2": true, "Disc 3": true, "disk_04": true, "DISC-5": true, "Disc.6": true,
+		"Disc": false, "CD": false, "Discography": false, "Extras": false, "Part 1": false, "1": false,
+		// The book's title, then the disc marker, as CD rips are often named.
+		"Skeleton Key (Disc 05)": true, "Skeleton Key - CD1": true, "Skeleton Key [Disk 2]": true,
+		"Skeleton Key Disc 3": true, "Skeleton Key (Disc 1 of 6)": true, "Skeleton Key_CD_02": true,
+		"CD Collection": false, "Disc 1 Extras": false, "Abcd1": false, "Skeleton Key (Disc)": false,
+	} {
+		assert.Equal(t, want, IsDiscFolder(name, "Anthony Horowitz - Skeleton Key"), name)
+	}
+}
+
+// A titled disc folder is one only in a folder named for its title, so an
+// author's folder of CD rips stays a Book per title.
+func TestIsDiscFolder_TitleMustBeInTheParentName(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, parent string
+		want         bool
+	}{
+		{"CD1", "Anthony Horowitz", true},
+		{"Skeleton Key (Disc 01)", "Skeleton Key", true},
+		{"Skeleton Key (Disc 01)", "skeleton-key [Unabridged]", true},
+		{"Skeleton Key (Disc 01)", "Anthony Horowitz", false},
+		{"Anthony Horowitz - Skeleton Key - CD1", "Anthony Horowitz", false},
+		{"Skeleton Key (Disc 01)", "", false},
+	} {
+		assert.Equal(t, tc.want, IsDiscFolder(tc.name, tc.parent), "%q in %q", tc.name, tc.parent)
+	}
+}

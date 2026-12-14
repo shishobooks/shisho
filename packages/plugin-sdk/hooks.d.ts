@@ -45,9 +45,9 @@ export interface SearchContext {
   /** Read-only file metadata for matching hints. Not user-editable. */
   file?: {
     /**
-     * File type (e.g., "epub", "cbz", "m4b", "pdf"): the extension, except
-     * "kepub" for a .kepub.epub, "mobi" for .azw and .prc files, and "m4b"
-     * for .m4a files.
+     * File type (e.g., "epub", "cbz", "m4b", "mp3", "pdf"): the extension,
+     * except "kepub" for a .kepub.epub, "mobi" for .azw and .prc files, and
+     * "m4b" for .m4a files.
      */
     fileType?: string;
     /**
@@ -59,10 +59,19 @@ export interface SearchContext {
      * `fileAccess: { level: "readwrite" }` in its manifest. Sibling files
      * (sidecars, covers) are also not included; the scope is the target
      * file only. Omitted when there is no target file (e.g. a pre-scan
-     * enrichment with no file yet).
+     * enrichment with no file yet). For an audiobook made of several audio
+     * files, this is the first one; `trackPaths` lists them all.
      */
     filePath?: string;
-    /** Audiobook duration in seconds. */
+    /**
+     * Absolute paths of an audiobook's audio files (M4B or MP3), in play
+     * order. An audiobook can be one file or several, such as one MP3 per
+     * chapter; the first entry is always `filePath`. The enricher may read
+     * each of them, read-only, like `filePath`. Present only for audiobook
+     * files. Undefined before Shisho 0.15.0.
+     */
+    trackPaths?: string[];
+    /** Audiobook duration in seconds, across all of its `trackPaths`. */
     duration?: number;
     /** Number of pages (CBZ/PDF). */
     pageCount?: number;

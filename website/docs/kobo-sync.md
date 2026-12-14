@@ -7,7 +7,7 @@ Kobo Sync sends books from Shisho to a Kobo eReader over Wi-Fi, and keeps your r
 A Kobo receives what its Device's [Delivery Rules](./users-and-permissions.md#delivery-rules-of-a-device) select, from the books the Device [reaches](./users-and-permissions.md#which-books). Change them under **Advanced > Delivery Rules** on the Device's page. A new Kobo Device follows the [Kobo preset](./users-and-permissions.md#device-types).
 
 - Under the preset, a book with a KePub and an EPUB sends only the KePub, a book with an EPUB and a CBZ sends only the EPUB, as a KePub, and a book with only an AZW3 or MOBI sends it as a KePub. Two EPUB editions of one book each appear on the Kobo as their own book.
-- Only KePub, EPUB, CBZ, AZW3, and MOBI files can sync, each sent as KePub or as EPUB; see [Conversions](./supported-formats.md#conversions). M4B, PDF, and [supplement files](./supplement-files.md) do not sync.
+- Only KePub, EPUB, CBZ, AZW3, and MOBI files can sync, each sent as KePub or as EPUB; see [Conversions](./supported-formats.md#conversions). M4B, MP3, PDF, and [supplement files](./supplement-files.md) do not sync.
 - On the Kobo, each entry's title is the file's **Name**, or the book's title when the file has no name.
 - Each sync brings the Kobo up to date: added and removed books, metadata and cover changes, and books the Device starts or stops reaching.
 - Moving, renaming, or replacing a synced file updates the book already on the Kobo instead of adding a second copy. The Kobo downloads the new file in place and keeps the reading position. Highlights can stay hidden for a while after the download, then reappear.
@@ -127,7 +127,7 @@ The Kobo must be able to reach the public or local Shisho URL in `api_endpoint`.
 
 **Symptom:** A book the Device reaches never appears on the Kobo, or only one of its files does.
 
-**Likely cause:** The Device's Delivery Rules do not deliver any of the book's files, or an earlier rule fit another of its files. Under the Kobo preset, a book with an EPUB and a CBZ sends only the EPUB, and a book with only PDF or M4B files sends nothing.
+**Likely cause:** The Device's Delivery Rules do not deliver any of the book's files, or an earlier rule fit another of its files. Under the Kobo preset, a book with an EPUB and a CBZ sends only the EPUB, and a book with only PDF, M4B, or MP3 files sends nothing.
 
 **Verify:** Open the book's page and read the Kobo Device's line in the **Devices** tab. It says what the Kobo receives, or why it receives nothing.
 

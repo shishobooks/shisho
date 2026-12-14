@@ -2,8 +2,8 @@ import { useParams } from "react-router-dom";
 
 import LoadingSpinner from "@/components/library/LoadingSpinner";
 import QueryError from "@/components/library/QueryError";
+import AudiobookPlayer from "@/components/pages/AudiobookPlayer";
 import CBZReader from "@/components/pages/CBZReader";
-import M4BReader from "@/components/pages/M4BReader";
 import PDFReader from "@/components/pages/PDFReader";
 import ReflowableReader from "@/components/pages/ReflowableReader";
 import { useBook } from "@/hooks/queries/books";
@@ -13,10 +13,10 @@ import {
   FileTypeCBZ,
   FileTypeEPUB,
   FileTypeKePub,
-  FileTypeM4B,
   FileTypeMOBI,
   FileTypePDF,
 } from "@/types";
+import { isAudiobookFileType } from "@/utils/fileTypes";
 
 // Covers the page below the Demo Mode banner, since readers render outside
 // the library layout.
@@ -69,6 +69,10 @@ export default function FileReader() {
     );
   }
 
+  if (isAudiobookFileType(file.file_type)) {
+    return <AudiobookPlayer book={book} file={file} libraryId={libraryId!} />;
+  }
+
   switch (file.file_type) {
     case FileTypeCBZ:
       return (
@@ -83,8 +87,6 @@ export default function FileReader() {
     case FileTypeAZW3:
     case FileTypeMOBI:
       return <ReflowableReader bookTitle={book?.title} file={file} />;
-    case FileTypeM4B:
-      return <M4BReader book={book} file={file} libraryId={libraryId!} />;
     default:
       return (
         <div className={READER_OVERLAY}>

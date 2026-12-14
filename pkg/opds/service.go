@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/pkg/errors"
@@ -826,15 +827,19 @@ func (svc *Service) bookToEntry(baseURL string, book *models.Book, coverAspectRa
 	}
 
 	// Dublin Core metadata. OPDS entries are per-book but language/publisher
-	// are file-level in our model. Use the first main file (ordered by
-	// file_type via the query) that has a non-empty value for each field.
-	// Supplements don't represent the book — exclude them from the
-	// priority chain so a stray supplement-level Language or Publisher
-	// can't leak into the OPDS entry's book-level metadata.
+	// are file-level in our model. Use the first main file, in the Book's
+	// order (models.CompareFilesInBookOrder), that has a non-empty value for
+	// each field. Supplements don't represent the book, so they're left out
+	// and a stray supplement-level Language or Publisher can't leak into the
+	// OPDS entry's book-level metadata.
+	var mains []*models.File
 	for _, file := range book.Files {
-		if file.FileRole == models.FileRoleSupplement {
-			continue
+		if file.FileRole != models.FileRoleSupplement {
+			mains = append(mains, file)
 		}
+	}
+	slices.SortFunc(mains, models.CompareFilesInBookOrder)
+	for _, file := range mains {
 		if entry.Language == "" && file.Language != nil && *file.Language != "" {
 			entry.Language = *file.Language
 		}
@@ -864,12 +869,22 @@ func (svc *Service) bookToEntry(baseURL string, book *models.Book, coverAspectRa
 	for _, d := range delivery.Resolve(rules, book).All() {
 		entry.AddAcquisitionLink(
 			DownloadURL(apiBase, d.File.ID, d.DeliveredFileType),
-			FileTypeMimeType(d.DeliveredFileType),
+			deliveredMimeType(d.File, d.DeliveredFileType),
 			models.FileTypeLabel(d.DeliveredFileType)+" · "+d.File.ResolveTitle(book.Title),
 		)
 	}
 
 	return entry
+}
+
+// deliveredMimeType is the MIME type file is served as delivered as
+// deliveredType: a zip for a File of several Tracks
+// (books.DeliveredContentType), and otherwise FileTypeMimeType's.
+func deliveredMimeType(file *models.File, deliveredType string) string {
+	if mimeType := books.DeliveredContentType(file, deliveredType); mimeType != "" {
+		return mimeType
+	}
+	return FileTypeMimeType(deliveredType)
 }
 
 // DownloadURL is the acquisition link for a File delivered as

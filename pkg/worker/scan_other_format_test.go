@@ -177,6 +177,21 @@ func TestScanFileCore_NonOwnerOfSameFormatKeepsBookMetadata(t *testing.T) {
 	assert.Equal(t, []string{"Lydia Pintscher"}, authorNames(book))
 }
 
+// An MP3 that doesn't own the book leaves the owner's values too, as every
+// embedded format does.
+func TestScanFileCore_NonOwnerMP3KeepsBookMetadata(t *testing.T) {
+	t.Parallel()
+	f := newBookOwnerFixture(t)
+	mp3 := f.addFile(t, "Open Advice.mp3", models.FileTypeMP3)
+
+	metadata := pdfMetadata()
+	metadata.DataSource = models.DataSourceMP3Metadata
+	book := f.scan(t, mp3, metadata, false)
+
+	assert.Equal(t, "Open Advice", book.Title)
+	assert.Equal(t, []string{"Lydia Pintscher"}, authorNames(book))
+}
+
 // The owner still updates the book, including over values another file set
 // before this rule existed.
 func TestScanFileCore_OwnerReplacesAnotherFilesBookMetadata(t *testing.T) {

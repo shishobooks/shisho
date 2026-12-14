@@ -127,7 +127,7 @@ func main() {
 				fmt.Println(key)
 			}
 		} else {
-			err = writeFixtures(ctx, root, os.Args[2])
+			err = writeFixtures(ctx, root, os.Args[2], false)
 		}
 	case "cleanup":
 		var root string

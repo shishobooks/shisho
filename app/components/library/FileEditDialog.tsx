@@ -68,7 +68,6 @@ import { cn, isPageBasedFileType } from "@/libraries/utils";
 import {
   FileRoleMain,
   FileRoleSupplement,
-  FileTypeM4B,
   ReadingDirectionLTR,
   ReadingDirectionRTL,
   type Book,
@@ -84,7 +83,11 @@ import {
 } from "@/utils/clipboard";
 import { fetchCoverInBrowser } from "@/utils/coverLink";
 import { fileCoverUrl } from "@/utils/coverUrl";
-import { isEbookFileType, isMainEligibleFileType } from "@/utils/fileTypes";
+import {
+  isAudiobookFileType,
+  isEbookFileType,
+  isMainEligibleFileType,
+} from "@/utils/fileTypes";
 import {
   fileTypeLabel,
   formatCount,
@@ -801,22 +804,22 @@ export function FileEditDialog({
     setCoverPageMutation.isPending;
 
   const isSupplement = file.file_role === FileRoleSupplement;
-  const isM4b = file.file_type === FileTypeM4B;
+  const isAudiobook = isAudiobookFileType(file.file_type);
 
   const canBeMainFile = isMainEligibleFileType(file.file_type);
 
   // Determine if the preferred cover checkbox should be shown:
   // only when 2+ main (non-supplement) files of the same type category exist.
-  const isAudiobookCategory = (ft: string) => ft === FileTypeM4B;
+  const bookFiles = book?.files;
   const showPreferredCover = useMemo(() => {
-    if (!book?.files) return false;
-    const mainFiles = book.files.filter((f) => f.file_role === FileRoleMain);
-    const sameCategoryCount = mainFiles.filter((f) =>
-      isM4b ? isAudiobookCategory(f.file_type) : isEbookFileType(f.file_type),
+    if (!bookFiles) return false;
+    const inCategory = isAudiobook ? isAudiobookFileType : isEbookFileType;
+    const sameCategoryCount = bookFiles.filter(
+      (f) => f.file_role === FileRoleMain && inCategory(f.file_type),
     ).length;
     return sameCategoryCount >= 2;
-  }, [book?.files, isM4b]);
-  const preferredCoverLabel = isM4b
+  }, [bookFiles, isAudiobook]);
+  const preferredCoverLabel = isAudiobook
     ? "Preferred audiobook cover"
     : "Preferred ebook cover";
 
@@ -907,9 +910,7 @@ export function FileEditDialog({
                     <div
                       className={cn(
                         "rounded-lg overflow-hidden border border-border bg-muted",
-                        file.file_type === "m4b"
-                          ? "aspect-square"
-                          : "aspect-[2/3]",
+                        isAudiobook ? "aspect-square" : "aspect-[2/3]",
                       )}
                     >
                       {/* Non-page-based: Show pending preview or current cover */}
@@ -929,11 +930,7 @@ export function FileEditDialog({
                             coverLinkPreviewFailed ? (
                               <CoverPlaceholder
                                 className="w-full h-full"
-                                variant={
-                                  file.file_type === "m4b"
-                                    ? "audiobook"
-                                    : "book"
-                                }
+                                variant={isAudiobook ? "audiobook" : "book"}
                               />
                             ) : (
                               <img
@@ -955,9 +952,7 @@ export function FileEditDialog({
                           ) : (
                             <CoverPlaceholder
                               className="w-full h-full"
-                              variant={
-                                file.file_type === "m4b" ? "audiobook" : "book"
-                              }
+                              variant={isAudiobook ? "audiobook" : "book"}
                             />
                           )}
                         </>
@@ -1197,8 +1192,8 @@ export function FileEditDialog({
                 </div>
               )}
 
-              {/* Narrators (only for M4B files) */}
-              {isM4b && (
+              {/* Narrators (only for audiobooks) */}
+              {isAudiobook && (
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
                     <Label id="file-narrators-label">Narrators</Label>

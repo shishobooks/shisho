@@ -14,11 +14,12 @@ import (
 	"github.com/uptrace/bun"
 )
 
-// buildEntries turns log entries into the feed's entries for userID,
-// reading each record as it is now in tx, the snapshot the entries came
-// from. A record the entry doesn't mark deleted always exists in that
-// snapshot, since its delete would have moved its entry.
-func buildEntries(ctx context.Context, tx bun.IDB, user *models.User, entries []*changefeed.Entry, reads *fileReads) ([]FeedEntry, error) {
+// buildEntries turns log entries into the feed's entries for userID, on an
+// app speaking protocol, reading each record as it is now in tx, the
+// snapshot the entries came from. A record the entry doesn't mark deleted
+// always exists in that snapshot, since its delete would have moved its
+// entry.
+func buildEntries(ctx context.Context, tx bun.IDB, user *models.User, entries []*changefeed.Entry, reads *fileReads, protocol int) ([]FeedEntry, error) {
 	userID := user.ID
 	ids := map[string][]int{}
 	for _, entry := range entries {
@@ -28,7 +29,7 @@ func buildEntries(ctx context.Context, tx bun.IDB, user *models.User, entries []
 	}
 	bookIDs, libraryIDs := ids[changefeed.KindBook], ids[changefeed.KindLibrary]
 	positionFileIDs, readThroughIDs := ids[changefeed.KindReadingPosition], ids[changefeed.KindReadThrough]
-	books, err := loadBooks(ctx, tx, bookIDs, reads)
+	books, err := loadBooks(ctx, tx, bookIDs, reads, protocol)
 	if err != nil {
 		return nil, err
 	}
@@ -167,7 +168,7 @@ func tagNamespaces(library *models.Library) []string {
 	return []string(library.TagNamespaces)
 }
 
-func loadBooks(ctx context.Context, tx bun.IDB, ids []int, reads *fileReads) (map[int]*FeedBook, error) {
+func loadBooks(ctx context.Context, tx bun.IDB, ids []int, reads *fileReads, protocol int) (map[int]*FeedBook, error) {
 	out := map[int]*FeedBook{}
 	if len(ids) == 0 {
 		return out, nil
@@ -194,6 +195,7 @@ func loadBooks(ctx context.Context, tx bun.IDB, ids []int, reads *fileReads) (ma
 			return q.Order("ch.sort_order ASC", "ch.id ASC")
 		}).
 		Relation("Files.Publisher").
+		Relation("Files.Tracks").
 		Relation("Files.Identifiers", func(q *bun.SelectQuery) *bun.SelectQuery {
 			return q.Order("fi.id ASC")
 		}).
@@ -209,14 +211,16 @@ func loadBooks(ctx context.Context, tx bun.IDB, ids []int, reads *fileReads) (ma
 		if err := ctx.Err(); err != nil {
 			return nil, errors.WithStack(err)
 		}
-		out[book.ID] = bookDocument(book, reads)
+		out[book.ID] = bookDocument(book, reads, protocol)
 	}
 	return out, nil
 }
 
-// bookDocument is book as the app keeps it. The triggers move a Book's
-// entry when anything read here changes.
-func bookDocument(book *models.Book, reads *fileReads) *FeedBook {
+// bookDocument is book as an app speaking protocol keeps it. The triggers
+// move a Book's entry when anything read here changes. A File of several
+// Tracks is left out for an app that can't open one (opensMultiTrack), and
+// a Book left with no Files is still sent, as one without any would be.
+func bookDocument(book *models.Book, reads *fileReads, protocol int) *FeedBook {
 	doc := &FeedBook{
 		ID:          book.ID,
 		LibraryID:   book.LibraryID,
@@ -269,6 +273,9 @@ func bookDocument(book *models.Book, reads *fileReads) *FeedBook {
 		})
 	}
 	for _, file := range book.Files {
+		if file.IsMultiTrack() && !opensMultiTrack(protocol) {
+			continue
+		}
 		narrators := []FeedNarrator{}
 		for _, narrator := range file.Narrators {
 			if narrator.Person == nil {

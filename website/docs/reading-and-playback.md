@@ -1,6 +1,6 @@
 # Reading and Playback
 
-Users with Books Read permission and access to a book's library can open supported files directly in Shisho. Select **Read** for EPUB, KePub, MOBI, AZW3, CBZ, and PDF files or **Listen** for M4B files.
+Users with Books Read permission and access to a book's library can open supported files directly in Shisho. Select **Read** for EPUB, KePub, MOBI, AZW3, CBZ, and PDF files or **Listen** for M4B and MP3 audiobooks.
 
 Reader preferences are saved to your Shisho account and follow you between browsers, except **Follow Reading Direction** and the ebook reader's [display settings](#display-settings), which each browser keeps on its own. Every reader also remembers your place and keeps your reading history current, as described in [Reading in Shisho](./reading-tracking.md#reading-in-shisho).
 
@@ -90,7 +90,7 @@ A file whose [Reading Direction](./metadata.md#reading-direction) is right to le
 
 In the **Scrolled** flow, the reader shows every page in one continuous column, which suits comics made for vertical scrolling, often called webtoons. The flow is saved per book for each user, from the reader settings, and applies to both CBZ and PDF files. Until you choose one for a book, a book whose pages are tall strips opens in the **Scrolled** flow.
 
-## M4B Player
+## Audiobook Player
 
 The audiobook player provides:
 

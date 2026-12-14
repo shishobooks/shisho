@@ -102,6 +102,11 @@ type Worker struct {
 	// starts on each path the scan found that it doesn't know, like
 	// beforeScanFile.
 	beforeReconcilePath func(path string)
+	// beforeParseAudioTrack, when set, is called as each audio file's
+	// metadata is parsed, from any goroutine.
+	beforeParseAudioTrack func(path string)
+	// parsedCoverBudget, when set, replaces defaultParsedCoverBudget.
+	parsedCoverBudget int
 
 	queue           chan *models.Job
 	shutdown        chan struct{}

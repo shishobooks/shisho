@@ -3,6 +3,7 @@ package fileutils
 import (
 	"testing"
 
+	"github.com/shishobooks/shisho/pkg/models"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -367,6 +368,20 @@ func TestGenerateOrganizedFileName_KePubKeepsItsExtension(t *testing.T) {
 	opts := OrganizedNameOptions{Title: "New Title", FileType: "kepub"}
 	assert.Equal(t, "New Title.kepub.epub", GenerateOrganizedFileName(opts, "/lib/Old/old.kepub.epub"))
 	assert.Equal(t, "New Title.epub", GenerateOrganizedFileName(opts, "/lib/Old/old.epub"))
+}
+
+// Every audiobook File Type names its narrator in braces, so two narrations
+// of one book can share a folder.
+func TestGenerateOrganizedFileName_AudiobooksNameTheirNarrator(t *testing.T) {
+	t.Parallel()
+	for path, want := range map[string]string{
+		"/lib/Old/old.m4b":  "Title {Nia Narrator}.m4b",
+		"/lib/Old/old.mp3":  "Title {Nia Narrator}.mp3",
+		"/lib/Old/old.epub": "Title.epub",
+	} {
+		opts := OrganizedNameOptions{Title: "Title", FileType: models.FileTypeForPath(path), NarratorNames: []string{"Nia Narrator"}}
+		assert.Equal(t, want, GenerateOrganizedFileName(opts, path), path)
+	}
 }
 
 func TestGenerateUniqueFilepath_KePubKeepsItsExtension(t *testing.T) {

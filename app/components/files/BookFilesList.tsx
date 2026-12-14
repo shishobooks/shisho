@@ -4,7 +4,8 @@ import { Link } from "react-router-dom";
 import FileCoverThumbnail from "@/components/library/FileCoverThumbnail";
 import TruncatedText from "@/components/library/TruncatedText";
 import { cn } from "@/libraries/utils";
-import { FileRoleSupplement, FileTypeM4B, type Book, type File } from "@/types";
+import { FileRoleSupplement, type Book, type File } from "@/types";
+import { isAudiobookFileType } from "@/utils/fileTypes";
 import { fileLabel, fileTypeLabel, formatCount } from "@/utils/format";
 
 /**
@@ -31,7 +32,7 @@ const BookFilesList = ({ book, file }: { book: Book; file: File }) => {
               )}
             >
               <FileCoverThumbnail
-                className={f.file_type === FileTypeM4B ? "w-10" : "w-8"}
+                className={isAudiobookFileType(f.file_type) ? "w-10" : "w-8"}
                 file={f}
                 interactive={false}
               />

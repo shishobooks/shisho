@@ -3,6 +3,7 @@ package mp4
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"io"
 	"os"
 
@@ -36,6 +37,10 @@ type rawMetadata struct {
 	duration     uint64            // from mvhd - in timescale units
 	avgBitrate   uint32            // from esds - average bitrate in bps
 	codec        string            // from esds - audio codec name with profile (e.g., "AAC-LC", "xHE-AAC")
+	sampleRate   int               // from the audio sample entry, in Hz
+	channels     int               // from the audio sample entry
+	trackNumber  *int              // from trkn
+	discNumber   *int              // from disk
 	freeform     map[string]string // freeform (----) atoms like com.apple.iTunes:ASIN
 	chapters     []Chapter         // chapter list
 	unknownAtoms []RawAtom         // unrecognized atoms to preserve
@@ -131,7 +136,11 @@ func readMetadataFromReader(r io.ReadSeeker) (*rawMetadata, error) {
 			return h.Expand()
 
 		case BoxTypeMp4a:
-			// Descend into mp4a (MPEG-4 audio)
+			// Read the channel count and sample rate, then descend into
+			// mp4a (MPEG-4 audio) for its esds
+			if err := readAudioSampleEntryHeader(h, meta); err != nil {
+				return nil, err
+			}
 			return h.Expand()
 
 		case BoxTypeEsds:
@@ -151,7 +160,7 @@ func readMetadataFromReader(r io.ReadSeeker) (*rawMetadata, error) {
 		case BoxTypeAlac:
 			// Apple Lossless audio
 			meta.codec = "ALAC"
-			return nil, nil
+			return nil, readAudioSampleEntryHeader(h, meta)
 
 		case BoxTypeUdta:
 			// Descend into udta
@@ -379,8 +388,43 @@ func processAudioSampleEntry(h *gomp4.ReadHandle, meta *rawMetadata) (interface{
 	data := buf.Bytes()
 
 	meta.avgBitrate = parseBitrateFromBtrt(data)
+	setAudioFormat(meta, data)
 
 	return nil, nil
+}
+
+// readAudioSampleEntryHeader reads the channel count and sample rate from
+// the audio sample entry box h.
+func readAudioSampleEntryHeader(h *gomp4.ReadHandle, meta *rawMetadata) error {
+	var buf bytes.Buffer
+	if _, err := h.ReadData(&buf); err != nil {
+		return errors.WithStack(err)
+	}
+	setAudioFormat(meta, buf.Bytes())
+	return nil
+}
+
+// setAudioFormat records the channel count and sample rate of the first
+// audio sample entry the file has.
+func setAudioFormat(meta *rawMetadata, data []byte) {
+	if meta.sampleRate != 0 || meta.channels != 0 {
+		return
+	}
+	meta.channels, meta.sampleRate = parseAudioSampleEntryHeader(data)
+}
+
+// parseAudioSampleEntryHeader reads an audio sample entry's payload (ISO
+// 14496-12 AudioSampleEntry): 6 reserved bytes, the data reference index,
+// 8 bytes of version, revision, and vendor, then the channel count (16
+// bits), sample size, pre-defined and reserved fields, and the sample rate
+// as 16.16 fixed point. It returns zeros when data is too short.
+func parseAudioSampleEntryHeader(data []byte) (channels, sampleRate int) {
+	if len(data) < 28 {
+		return 0, 0
+	}
+	channels = int(binary.BigEndian.Uint16(data[16:18]))
+	sampleRate = int(binary.BigEndian.Uint32(data[24:28]) >> 16)
+	return channels, sampleRate
 }
 
 // parseBitrateFromBtrt extracts the average bitrate from raw audio sample entry data
@@ -449,6 +493,12 @@ func isPotentialMetadataAtom(boxType gomp4.BoxType) bool {
 		return true
 	}
 
+	// trkn and disk (track and disc numbers) are read, and kept as
+	// unknown atoms so a rewrite copies them byte for byte
+	if boxType == AtomTrackNumber || boxType == AtomDiscNumber {
+		return true
+	}
+
 	// cprt (copyright) is also common
 	if boxType == [4]byte{'c', 'p', 'r', 't'} {
 		return true
@@ -507,6 +557,12 @@ func processMetadataBox(h *gomp4.ReadHandle, meta *rawMetadata) (interface{}, er
 		}
 		processMetadataAtom(ilstChild{atomType: boxType, data: dataContent}, meta)
 	} else {
+		if boxType == AtomTrackNumber || boxType == AtomDiscNumber {
+			if content := extractDataBoxContent(data); content != nil {
+				processPositionAtom(boxType, content, meta)
+			}
+		}
+
 		// Unknown atom - preserve it as raw data
 		// Rebuild the full atom with header
 		fullAtom := buildBoxWithType(boxType, data)
@@ -517,6 +573,25 @@ func processMetadataBox(h *gomp4.ReadHandle, meta *rawMetadata) (interface{}, er
 	}
 
 	return nil, nil
+}
+
+// processPositionAtom reads a trkn or disk atom's number. Its data is two
+// reserved bytes, the number and the total as 16-bit integers, and (for
+// trkn) two more reserved bytes. A number of 0 means none.
+func processPositionAtom(boxType gomp4.BoxType, data []byte, meta *rawMetadata) {
+	_, value, ok := parseDataValue(data)
+	if !ok || len(value) < 4 {
+		return
+	}
+	n := int(binary.BigEndian.Uint16(value[2:4]))
+	if n == 0 {
+		return
+	}
+	if boxType == AtomTrackNumber {
+		meta.trackNumber = &n
+	} else {
+		meta.discNumber = &n
+	}
 }
 
 // processFreeformAtom parses a freeform (----) atom.

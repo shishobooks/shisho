@@ -32,6 +32,9 @@ type Download struct {
 	// gone, when set, is what Serve returns, before sending anything, when
 	// the file at Path is gone, in place of a 404.
 	gone error
+	// tracks is set instead of Path for a zip of a File's Tracks, which
+	// Serve builds as it sends it.
+	tracks []zipTrack
 }
 
 // errPreparedGone is Serve's answer for a prepared Generated File the
@@ -40,9 +43,45 @@ var errPreparedGone = errors.New("the prepared file left the download cache")
 
 // OriginalDownload is the file as it is on disk, named the way a Generated
 // File is (downloadcache.OriginalFilenames) with the file's own extension.
-// book needs its authors and series loaded.
+// A File of several Tracks is a zip of them (TrackOriginal). book needs its
+// authors and series loaded, and file its Tracks.
 func OriginalDownload(book *models.Book, file *models.File) *Download {
+	if file.IsMultiTrack() {
+		return TrackOriginal(book, file)
+	}
 	return originalDownload(book, file, models.FileExtensionForPath(file.Filepath))
+}
+
+// TrackOriginal is what every way of getting an MP3 File or a File of
+// several Tracks serves while they have no Generated File: the Original. A
+// single Track is the file itself, and several are a zip of them in play
+// order (serveTrackZip). It returns nil for any other File, which downloads the
+// usual way. file needs its Tracks loaded.
+func TrackOriginal(book *models.Book, file *models.File) *Download {
+	switch {
+	case file.IsMultiTrack():
+		name, ascii := downloadcache.OriginalFilenames(book, file, ".zip")
+		return &Download{
+			Filename:      name,
+			ASCIIFilename: ascii,
+			ContentType:   TrackZipContentType,
+			tracks:        zipTracks(file.Tracks),
+		}
+	case file.FileType == models.FileTypeMP3 && file.FileRole == models.FileRoleMain:
+		return fallbackOriginal(book, file)
+	}
+	return nil
+}
+
+// DeliveredContentType is the media type a download of file delivered as
+// deliveredType goes out with, for a feed's acquisition links: a zip for a
+// File of several Tracks (TrackOriginal), and otherwise the delivered File
+// Type's. file needs its Tracks loaded.
+func DeliveredContentType(file *models.File, deliveredType string) string {
+	if file.IsMultiTrack() {
+		return TrackZipContentType
+	}
+	return models.FileTypeMimeType(deliveredType)
 }
 
 // fallbackOriginal is the Original File a device or Share recipient gets in
@@ -170,12 +209,16 @@ func ServePreparedDownload(c echo.Context, cache *downloadcache.Cache, book *mod
 }
 
 // resolveOwnType returns generate's Generated File for the file as its own
-// File Type, or the Original File in its place: for a supplement, a File
-// Type with no generator, and a generation failure the original can stand
-// in for (isGenerationFallback).
+// File Type, or the Original File in its place: for a supplement, an MP3
+// File or a File of several Tracks (TrackOriginal), a File Type with no
+// generator, and a generation failure the original can stand in for
+// (isGenerationFallback).
 func resolveOwnType(ctx context.Context, book *models.Book, file *models.File, generate func() (*Download, error)) (*Download, error) {
 	if file.FileRole == models.FileRoleSupplement {
 		return fallbackOriginal(book, file), nil
+	}
+	if download := TrackOriginal(book, file); download != nil {
+		return download, nil
 	}
 	// Check for a generator before the cache is touched, so a full or
 	// read-only cache cannot fail a file there is nothing to generate for.
@@ -268,6 +311,9 @@ func (d *Download) Serve(c echo.Context, opts ...httputil.ServeOption) error {
 		httputil.WithAttachmentNames(d.Filename, d.ASCIIFilename),
 		httputil.WithCacheControl("private, no-store"),
 	}, opts...)
+	if d.tracks != nil {
+		return serveTrackZip(c, d.tracks, opts...)
+	}
 	if d.building != nil {
 		var body io.Reader
 		if d.building.Body != nil {

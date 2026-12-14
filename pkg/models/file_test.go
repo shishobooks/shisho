@@ -209,14 +209,17 @@ func TestIsEbookFileType(t *testing.T) {
 	}
 }
 
-func TestEbookCoverRank(t *testing.T) {
+func TestCoverRank(t *testing.T) {
 	t.Parallel()
 
-	assert.Less(t, EbookCoverRank(FileTypeEPUB), EbookCoverRank(FileTypeKePub))
-	assert.Less(t, EbookCoverRank(FileTypeKePub), EbookCoverRank(FileTypeAZW3))
-	assert.Less(t, EbookCoverRank(FileTypeAZW3), EbookCoverRank(FileTypeMOBI))
-	assert.Less(t, EbookCoverRank(FileTypeMOBI), EbookCoverRank(FileTypeCBZ))
-	assert.Equal(t, EbookCoverRank(FileTypeCBZ), EbookCoverRank(FileTypePDF), "the other ebook formats keep their existing order")
+	assert.Less(t, CoverRank(FileTypeEPUB), CoverRank(FileTypeKePub))
+	assert.Less(t, CoverRank(FileTypeKePub), CoverRank(FileTypeAZW3))
+	assert.Less(t, CoverRank(FileTypeAZW3), CoverRank(FileTypeMOBI))
+	assert.Less(t, CoverRank(FileTypeMOBI), CoverRank(FileTypeCBZ))
+	assert.Less(t, CoverRank(FileTypeCBZ), CoverRank(FileTypePDF))
+	assert.Less(t, CoverRank(FileTypeM4B), CoverRank(FileTypeMP3))
+	assert.Less(t, CoverRank(FileTypePDF), CoverRank("plugin-format"))
+	assert.Less(t, CoverRank(FileTypeMP3), CoverRank("plugin-format"))
 }
 
 func TestFileTypeMimeType_MOBI(t *testing.T) {

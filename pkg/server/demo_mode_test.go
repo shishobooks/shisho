@@ -27,6 +27,7 @@ func TestDemoModeMiddleware(t *testing.T) {
 		{"logout", http.MethodPost, "/auth/logout", "/auth/logout", true},
 		{"generated reader download", http.MethodGet, "/books/files/:id/download", "/books/files/42/download", true},
 		{"audio stream", http.MethodGet, "/books/files/:id/stream", "/books/files/42/stream", true},
+		{"audio Track stream", http.MethodGet, "/books/files/:id/tracks/:trackId/stream", "/books/files/42/tracks/7/stream", true},
 		{"original download", http.MethodGet, "/books/files/:id/download/original", "/books/files/42/download/original?x=1", false},
 		{"kepub download", http.MethodGet, "/books/files/:id/download/:fileType", "/books/files/42/download/kepub", false},
 		{"bulk download", http.MethodGet, "/jobs/:id/download", "/jobs/42/download", false},

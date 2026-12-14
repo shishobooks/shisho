@@ -11,11 +11,15 @@ A logical work in the library, composed of one or more files.
 _Avoid_: title, item
 
 **File**:
-A single media file (EPUB, KePub, MOBI, AZW3, M4B, CBZ, PDF, etc.) belonging to a book. MOBI is the older Kindle File Type and AZW3 the newer KF8 one.
+A single media file (EPUB, KePub, MOBI, AZW3, M4B, MP3, CBZ, PDF, etc.) belonging to a book, or, for an audiobook, one or more **Tracks** played in order as one. MOBI is the older Kindle File Type and AZW3 the newer KF8 one.
 _Avoid_: asset, media
 
+**Track**:
+One audio file on disk that is a piece of an audiobook **File**, such as one chapter or one CD track. A File's Tracks play in order as one audiobook, so a time in it counts from the start of its first Track. A single-file audiobook is a File of one Track. A Scan puts a Book's audio files of one File Type and the same narrators into one File, unless the user split that File into one per Track or combined Files themselves, which later Scans keep.
+_Avoid_: part, segment, chapter (a chapter is a place to navigate to, and need not line up with a Track)
+
 **File Type**:
-The kind of a **File** (EPUB, KePub, MOBI, AZW3, CBZ, PDF, M4B, and so on), and equally the kind delivered after any **Conversion**. A KePub is a File named `.kepub.epub`, or `.kepub` as Calibre stores one; one converted from an EPUB or CBZ exists only as a delivery. An M4B is an audiobook File named `.m4b` or `.m4a` (ADR 0018). There is no File Type for an audiobook split across several files: each part is its own M4B.
+The kind of a **File** (EPUB, KePub, MOBI, AZW3, CBZ, PDF, M4B, MP3, and so on), and equally the kind delivered after any **Conversion**. A KePub is a File named `.kepub.epub`, or `.kepub` as Calibre stores one; one converted from an EPUB or CBZ exists only as a delivery. An M4B is an audiobook File named `.m4b` or `.m4a` (ADR 0018); an MP3 is an audiobook File of `.mp3` **Tracks**. An audiobook split across several files is one File of several Tracks, not a File Type of its own (ADR 0035).
 _Avoid_: format, file format, M4A (as a separate File Type)
 
 **Reflowable**:
@@ -265,6 +269,7 @@ _Avoid_: sample library, fixtures (those are test data)
 - A **Book** has many **Genres**, **Tags**, **Authors** (persons), and **Series**
 - A **Book** belongs to a given **Series** at most once, at a **series number** that is a single position or a contiguous range (an **omnibus**)
 - A **File** has at most one **Publisher** and many **Narrators** (persons)
+- An audiobook **File** has one or more **Tracks**, in order; a **Track** belongs to exactly one File
 - A **Publisher** has at most one parent **Publisher** and many child **Publishers** (self-referential hierarchy)
 - A user has many **Devices**; a **Device** belongs to exactly one user and may connect several ways
 - A user has one set of default **Delivery Rules**, which follow Shisho's built-in rules until edited; a **Device** follows them, follows its Device type's preset, or has its own, except a **Shisho app** Device, which has none

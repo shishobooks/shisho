@@ -19,7 +19,8 @@ import (
 // requireFile loads the :id File, and with named, what its download's name
 // is made of: a stream asks for many ranges and names nothing. A File
 // outside the user's Libraries, or missing from disk, is a 404, never a 403,
-// so its id reveals nothing.
+// so its id reveals nothing, and so is a File of several Tracks for an app
+// that can't open one (opensMultiTrack).
 func (h *handler) requireFile(c echo.Context, named bool) (*models.File, error) {
 	ctx := c.Request().Context()
 	user, err := auth.RequireUser(c)
@@ -31,7 +32,7 @@ func (h *handler) requireFile(c echo.Context, named bool) (*models.File, error) 
 		return nil, err
 	}
 	file := new(models.File)
-	q := h.db.NewSelect().Model(file).Where("f.id = ?", id)
+	q := h.db.NewSelect().Model(file).Relation("Tracks").Where("f.id = ?", id)
 	if named {
 		q = withDownloadName(q)
 	}
@@ -43,6 +44,9 @@ func (h *handler) requireFile(c echo.Context, named bool) (*models.File, error) 
 		return nil, errors.WithStack(err)
 	}
 	if !user.HasLibraryAccess(file.LibraryID) || named && file.Book == nil {
+		return nil, errcodes.NotFound("File")
+	}
+	if file.IsMultiTrack() && !opensMultiTrack(requestProtocol(c)) {
 		return nil, errcodes.NotFound("File")
 	}
 	if err := books.RequireFileOnDisk(c, file, "File"); err != nil {

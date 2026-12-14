@@ -88,7 +88,7 @@ Reading time from the Shisho reader, the Shisho app, and KOReader with the plugi
 
 ## Reading in Shisho
 
-Every reader keeps your place and your reading history current as you read or listen, with nothing to click: EPUB, KePub, MOBI, and AZW3 books, CBZ comics, PDFs, and M4B audiobooks. [Reading and Playback](./reading-and-playback.md) covers the reader itself.
+Every reader keeps your place and your reading history current as you read or listen, with nothing to click: EPUB, KePub, MOBI, and AZW3 books, CBZ comics, PDFs, and M4B and MP3 audiobooks. [Reading and Playback](./reading-and-playback.md) covers the reader itself.
 
 ### Resuming Where You Left Off
 

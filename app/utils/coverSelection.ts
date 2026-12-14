@@ -1,11 +1,15 @@
 import type { File } from "@/types";
-import { ebookCoverRank, isEbookFileType } from "@/utils/fileTypes";
+import {
+  coverRank,
+  isAudiobookFileType,
+  isEbookFileType,
+} from "@/utils/fileTypes";
 
 const isMainFile = (f: File): boolean => f.file_role !== "supplement";
 
 const isBookFile = (f: File): boolean => isEbookFileType(f.file_type);
 
-const isAudiobookFile = (f: File): boolean => f.file_type === "m4b";
+const isAudiobookFile = (f: File): boolean => isAudiobookFileType(f.file_type);
 
 const hasCover = (f: File): boolean => Boolean(f.cover_image_filename);
 
@@ -19,7 +23,8 @@ const pickFirst = (bucket: File[]): File =>
  * pkg/covers.SelectFile logic. Supplements are excluded — they don't
  * represent the book. Within each bucket (ebook / audiobook), a file with
  * is_preferred_cover takes priority; otherwise ebooks go EPUB, KePub, AZW3,
- * MOBI, then the rest in their given order.
+ * MOBI, CBZ, then PDF, and audiobooks go M4B, then MP3, each type oldest
+ * file first.
  */
 export const selectCoverFile = (
   files: File[] | undefined,
@@ -28,12 +33,16 @@ export const selectCoverFile = (
   if (!files) return null;
 
   const candidates = files.filter(isMainFile);
+  // Files of one type go oldest first, so the cover doesn't depend on the
+  // order they were loaded in.
+  const byRank = (a: File, b: File) =>
+    coverRank(a.file_type) - coverRank(b.file_type) || a.id - b.id;
   const bookFiles = candidates
     .filter((f) => isBookFile(f) && hasCover(f))
-    .sort((a, b) => ebookCoverRank(a.file_type) - ebookCoverRank(b.file_type));
-  const audiobookFiles = candidates.filter(
-    (f) => isAudiobookFile(f) && hasCover(f),
-  );
+    .sort(byRank);
+  const audiobookFiles = candidates
+    .filter((f) => isAudiobookFile(f) && hasCover(f))
+    .sort(byRank);
 
   switch (coverAspectRatio) {
     case "audiobook":

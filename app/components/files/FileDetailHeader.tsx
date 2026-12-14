@@ -9,7 +9,8 @@ import TextLink from "@/components/library/TextLink";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/libraries/utils";
-import { FileRoleSupplement, FileTypeM4B, type Book, type File } from "@/types";
+import { FileRoleSupplement, type Book, type File } from "@/types";
+import { isAudiobookFileType } from "@/utils/fileTypes";
 import { fileLabel, fileTypeLabel } from "@/utils/format";
 
 // A comic can credit one person as writer and artist; name them once.
@@ -47,7 +48,7 @@ const FileDetailHeader = ({
   linkPeople,
 }: FileDetailHeaderProps) => {
   const supplement = file.file_role === FileRoleSupplement;
-  const audio = file.file_type === FileTypeM4B;
+  const audio = isAudiobookFileType(file.file_type);
   const bookLink = (
     <TextLink to={`/libraries/${book.library_id}/books/${book.id}`}>
       {book.title}

@@ -249,7 +249,7 @@ func (h *handler) changes(c echo.Context) error {
 		if err != nil {
 			return err
 		}
-		entries, built, err := h.buildWithin(ctx, tx, user, page.Entries, reads)
+		entries, built, err := h.buildWithin(ctx, tx, user, page.Entries, reads, requestProtocol(c))
 		if err != nil {
 			return err
 		}
@@ -376,10 +376,11 @@ func (h *handler) pageBudget() (time.Duration, int) {
 	return budget, chunk
 }
 
-// buildWithin builds the documents of entries a chunk at a time, stopping
-// after the chunk that runs past the budget. It returns how many entries it
-// built, always at least the first chunk, so every page moves the cursor.
-func (h *handler) buildWithin(ctx context.Context, tx bun.IDB, user *models.User, entries []*changefeed.Entry, reads *fileReads) ([]FeedEntry, int, error) {
+// buildWithin builds the documents of entries, for an app speaking
+// protocol, a chunk at a time, stopping after the chunk that runs past the
+// budget. It returns how many entries it built, always at least the first
+// chunk, so every page moves the cursor.
+func (h *handler) buildWithin(ctx context.Context, tx bun.IDB, user *models.User, entries []*changefeed.Entry, reads *fileReads, protocol int) ([]FeedEntry, int, error) {
 	budget, chunk := h.pageBudget()
 	start := time.Now()
 	out := make([]FeedEntry, 0, len(entries))
@@ -387,7 +388,7 @@ func (h *handler) buildWithin(ctx context.Context, tx bun.IDB, user *models.User
 		if i > 0 && time.Since(start) > budget {
 			return out, i, nil
 		}
-		part, err := buildEntries(ctx, tx, user, entries[i:min(i+chunk, len(entries))], reads)
+		part, err := buildEntries(ctx, tx, user, entries[i:min(i+chunk, len(entries))], reads, protocol)
 		if err != nil {
 			return nil, 0, err
 		}

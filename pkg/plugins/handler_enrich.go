@@ -86,28 +86,17 @@ func (h *handler) searchMetadata(c echo.Context) error {
 
 	// Add file hints from the target file (non-modifiable context)
 	var fileType string
-	var targetFilePath string
+	var readablePaths []string
 	if targetFile != nil {
-		f := targetFile
-		fileType = f.FileType
-		fileCtx := map[string]interface{}{
-			"fileType": f.FileType,
-			"filePath": f.Filepath,
-		}
-		if f.AudiobookDurationSeconds != nil {
-			fileCtx["duration"] = *f.AudiobookDurationSeconds
-		}
-		if f.PageCount != nil {
-			fileCtx["pageCount"] = *f.PageCount
-		}
-		fileCtx["filesizeBytes"] = f.FilesizeBytes
+		fileType = targetFile.FileType
+		var fileCtx map[string]interface{}
+		fileCtx, readablePaths = EnricherFileContext(targetFile)
 		searchCtx["file"] = fileCtx
-		targetFilePath = f.Filepath
 	}
 
 	log := logger.FromContext(ctx)
 	runSearch := func(ctx context.Context, rt *Runtime) (*SearchResponse, error) {
-		return h.manager.RunMetadataSearch(ctx, rt, searchCtx, targetFilePath)
+		return h.manager.RunMetadataSearch(ctx, rt, searchCtx, readablePaths...)
 	}
 	disabledFields := func(ctx context.Context, rt *Runtime) []string {
 		manifest := rt.Manifest()

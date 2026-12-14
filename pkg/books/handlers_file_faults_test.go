@@ -189,6 +189,29 @@ func TestFileServing_UnreadableFileIsServerError(t *testing.T) {
 		assertServerFault(t, f.get(fileURL(file, "/page/0?size=128")))
 	})
 
+	t.Run("track stream", func(t *testing.T) {
+		t.Parallel()
+		f := newServingFixture(t, "Track Book")
+		file := setupTrackFile(t, f.db, f.book, models.FileTypeMP3, testTrack{"01.mp3", "one"}, testTrack{"02.mp3", "two"})
+		ids := trackIDs(t, f.db, file.ID)
+		require.Equal(t, http.StatusOK, f.get(trackStreamURL(file.ID, ids[1])).Code)
+
+		lockFile(t, filepath.Join(f.book.Filepath, "02.mp3"))
+		assertServerFault(t, f.get(trackStreamURL(file.ID, ids[1])))
+	})
+
+	for _, route := range []string{"/download", "/download/original"} {
+		t.Run("Track zip at "+route, func(t *testing.T) {
+			t.Parallel()
+			f := newServingFixture(t, "Zip Book")
+			file := setupTrackFile(t, f.db, f.book, models.FileTypeMP3, testTrack{"01.mp3", "one"}, testTrack{"02.mp3", "two"})
+			require.Equal(t, http.StatusOK, f.get(fileURL(file, route)).Code)
+
+			lockFile(t, filepath.Join(f.book.Filepath, "02.mp3"))
+			assertServerFault(t, f.get(fileURL(file, route)))
+		})
+	}
+
 	for _, rangeHeader := range []string{"", "bytes=0-99", "bytes=-500"} {
 		t.Run("stream with Range "+rangeHeader, func(t *testing.T) {
 			t.Parallel()

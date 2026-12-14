@@ -18,6 +18,7 @@ import (
 var notShifted = map[string]string{
 	"bun_migrations.migrated_at":              "when a migration ran, which only the migrator reads",
 	"files.file_modified_at":                  "the file's modification time on disk, which a scan compares against",
+	"file_tracks.file_modified_at":            "the Track's modification time on disk, which a scan compares against",
 	"files.release_date":                      "the work's publication date",
 	"kobo_sync_point_books.cover_modified_at": "the cover file's modification time on disk, which Kobo sync compares against",
 }

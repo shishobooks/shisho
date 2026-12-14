@@ -58,6 +58,25 @@ func TestMissingFields_M4BNeedsNarrators(t *testing.T) {
 	require.Contains(t, MissingFields(book, file, Default()), "narrators")
 }
 
+// An MP3 File is an audiobook, so the audiobook fields apply to it as to
+// an M4B.
+func TestMissingFields_MP3UsesAudioFields(t *testing.T) {
+	t.Parallel()
+	book := &models.Book{
+		Authors:     []*models.Author{{}},
+		BookGenres:  []*models.BookGenre{{}},
+		Description: ptrStr("desc"),
+	}
+	file := &models.File{
+		FileType:           models.FileTypeMP3,
+		FileRole:           models.FileRoleMain,
+		CoverImageFilename: ptrStr("cover.jpg"),
+	}
+	require.Equal(t, []string{FieldNarrators}, MissingFields(book, file, Default()))
+	file.Narrators = []*models.Narrator{{}}
+	require.Empty(t, MissingFields(book, file, Default()))
+}
+
 func TestMissingFields_M4BComplete(t *testing.T) {
 	t.Parallel()
 	book := &models.Book{

@@ -73,6 +73,7 @@ import {
 } from "@/types";
 import { AUTHOR_ROLES, formatAuthorCredits } from "@/utils/authorRoles";
 import { fileCoverUrl } from "@/utils/coverUrl";
+import { isAudiobookFileType } from "@/utils/fileTypes";
 import {
   fileTypeLabel,
   formatCount,
@@ -781,7 +782,7 @@ export function IdentifyReviewForm({
 
   const isCbz = file?.file_type === FileTypeCBZ;
   const isFilePageBased = isPageBasedFileType(file?.file_type);
-  const isAudiobook = file?.file_type === "m4b";
+  const isAudiobook = file != null && isAudiobookFileType(file.file_type);
 
   // ---- Cover state ----
   const newCoverUrl = !isFilePageBased ? result.cover_url : undefined;

@@ -3,6 +3,7 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createRef, useRef, useState } from "react";
 import { MemoryRouter } from "react-router-dom";
+import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Button } from "@/components/ui/button";
@@ -85,6 +86,7 @@ describe("FileChaptersEditor - Play Promise handling", () => {
     filesize_bytes: 1000000,
     audiobook_duration_seconds: 3600,
     is_preferred_cover: false,
+    grouping: "automatic",
     reachable_file_types: [],
   };
 
@@ -210,6 +212,7 @@ describe("FileChaptersEditor - M4B Playback", () => {
     filesize_bytes: 1000000,
     audiobook_duration_seconds: 3600, // 1 hour
     is_preferred_cover: false,
+    grouping: "automatic",
     reachable_file_types: [],
   };
 
@@ -548,6 +551,7 @@ describe("FileChaptersEditor - Edit mode play after timestamp change", () => {
     filesize_bytes: 1000000,
     audiobook_duration_seconds: 3600,
     is_preferred_cover: false,
+    grouping: "automatic",
     reachable_file_types: [],
   };
 
@@ -727,6 +731,7 @@ describe("FileChaptersEditor - PDF chapter page increment regression", () => {
     filesize_bytes: 1000000,
     page_count: 100,
     is_preferred_cover: false,
+    grouping: "automatic",
     reachable_file_types: [],
   };
 
@@ -861,6 +866,7 @@ describe("FileChaptersEditor - adding a PDF chapter", () => {
     filesize_bytes: 1000,
     page_count: 6,
     is_preferred_cover: false,
+    grouping: "automatic",
     reachable_file_types: [],
   };
 
@@ -968,6 +974,7 @@ describe("FileChaptersEditor - uncovered pages banner", () => {
     filesize_bytes: 1000000,
     page_count: 100,
     is_preferred_cover: false,
+    grouping: "automatic",
     reachable_file_types: [],
   };
 
@@ -1081,6 +1088,7 @@ describe("FileChaptersEditor - EPUB heading left without chapters", () => {
     display_name: "book.epub",
     filesize_bytes: 1000000,
     is_preferred_cover: false,
+    grouping: "automatic",
     reachable_file_types: [],
   };
 
@@ -1190,6 +1198,7 @@ describe("FileChaptersEditor - EPUB chapters nested three deep", () => {
     display_name: "book.epub",
     filesize_bytes: 1000000,
     is_preferred_cover: false,
+    grouping: "automatic",
     reachable_file_types: [],
   };
 
@@ -1273,6 +1282,7 @@ describe("FileChaptersEditor - EPUB edit state", () => {
     display_name: "book.epub",
     filesize_bytes: 1000000,
     is_preferred_cover: false,
+    grouping: "automatic",
     reachable_file_types: [],
   };
 
@@ -1429,6 +1439,7 @@ describe.each<FileType>([FileTypeMOBI, FileTypeAZW3])(
       display_name: `book.${fileType}`,
       filesize_bytes: 1000000,
       is_preferred_cover: false,
+      grouping: "automatic",
       reachable_file_types: [],
     };
 
@@ -1538,6 +1549,7 @@ describe("FileChaptersEditor - fetching from Audible from view mode", () => {
     filesize_bytes: 1000000,
     audiobook_duration_seconds: 3600,
     is_preferred_cover: false,
+    grouping: "automatic",
     reachable_file_types: [],
   };
   const chapter = (id: number, title: string, startMs: number): Chapter => ({
@@ -1624,6 +1636,7 @@ describe("FileChaptersEditor - the Fetch from Audible dialog", () => {
     filesize_bytes: 1000000,
     audiobook_duration_seconds: 3600,
     is_preferred_cover: false,
+    grouping: "automatic",
     reachable_file_types: [],
     identifiers: [
       {
@@ -1858,6 +1871,7 @@ describe("FileChaptersEditor - fetching from Audible with no chapters", () => {
     filesize_bytes: 1000000,
     audiobook_duration_seconds: 3600,
     is_preferred_cover: false,
+    grouping: "automatic",
     reachable_file_types: [],
     identifiers: [
       {
@@ -1913,5 +1927,203 @@ describe("FileChaptersEditor - fetching from Audible with no chapters", () => {
 
     expect(await screen.findByDisplayValue("The Harbor")).toBeInTheDocument();
     expect(screen.getByText("Fetch chapters from Audible")).toBeInTheDocument();
+  });
+});
+
+describe("FileChaptersEditor - an audiobook of several Tracks", () => {
+  const track = (id: number, sortOrder: number) => ({
+    id,
+    file_id: 1,
+    sort_order: sortOrder,
+    relative_path: `${sortOrder}.mp3`,
+    filesize_bytes: 1000,
+    duration_seconds: 600,
+  });
+  // Two ten-minute Tracks.
+  const mp3File: File = {
+    id: 1,
+    created_at: "2024-01-01T00:00:00Z",
+    updated_at: "2024-01-01T00:00:00Z",
+    book_id: 1,
+    library_id: 1,
+    file_type: "mp3",
+    file_role: "main",
+    filepath: "/test/1.mp3",
+    display_name: "Book",
+    filesize_bytes: 2000,
+    audiobook_duration_seconds: 1200,
+    is_preferred_cover: false,
+    grouping: "automatic",
+    reachable_file_types: [],
+    tracks: [track(11, 1), track(12, 2)],
+  };
+  const chapter = (id: number, title: string, startMs: number): Chapter => ({
+    id,
+    created_at: "2024-01-01T00:00:00Z",
+    updated_at: "2024-01-01T00:00:00Z",
+    file_id: 1,
+    title,
+    sort_order: id,
+    start_timestamp_ms: startMs,
+    children: [],
+  });
+
+  beforeEach(() => {
+    mockUseFileChapters.mockReturnValue({
+      data: [chapter(1, "Opening", 0), chapter(2, "Later", 660_000)],
+      isLoading: false,
+      isError: false,
+      error: null,
+    } as ReturnType<typeof useFileChapters>);
+  });
+
+  const renderEditor = (isEditing = false) =>
+    renderWithProviders(
+      <FileChaptersEditor
+        canEdit
+        file={mp3File}
+        isEditing={isEditing}
+        onEditingChange={vi.fn()}
+      />,
+    );
+
+  it("names the Track each chapter starts in", () => {
+    renderEditor();
+    expect(screen.getByText("Track 1")).toBeInTheDocument();
+    expect(screen.getByText("Track 2")).toBeInTheDocument();
+  });
+
+  it("names the Track while editing too", () => {
+    renderEditor(true);
+    expect(screen.getByText("Track 2")).toBeInTheDocument();
+  });
+
+  it("previews a chapter in the Track it starts in, at the right moment", async () => {
+    const user = createUser();
+    renderEditor();
+    const audio = document.querySelector("audio")!;
+
+    await user.click(screen.getAllByRole("button")[1]);
+
+    expect(audio.getAttribute("src")).toBe(
+      "/api/books/files/1/tracks/12/stream",
+    );
+    expect(audio.currentTime).toBe(60);
+    expect(window.HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getAllByRole("button")[0]);
+    expect(audio.getAttribute("src")).toBe(
+      "/api/books/files/1/tracks/11/stream",
+    );
+    expect(audio.currentTime).toBe(0);
+  });
+
+  it("waits for a Track to load before seeking in it", async () => {
+    const user = createUser();
+    renderEditor();
+    const audio = document.querySelector("audio")!;
+    Object.defineProperty(audio, "readyState", {
+      configurable: true,
+      value: 0,
+    });
+
+    await user.click(screen.getAllByRole("button")[1]);
+    expect(window.HTMLMediaElement.prototype.play).not.toHaveBeenCalled();
+
+    Object.defineProperty(audio, "readyState", {
+      configurable: true,
+      value: 4,
+    });
+    act(() => {
+      audio.dispatchEvent(new Event("loadedmetadata"));
+    });
+    expect(audio.currentTime).toBe(60);
+    expect(window.HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(1);
+  });
+
+  it("plays on into the next Track when a preview reaches the end of one", async () => {
+    const user = createUser();
+    renderEditor();
+    const audio = document.querySelector("audio")!;
+
+    await user.click(screen.getAllByRole("button")[0]);
+    expect(audio.getAttribute("src")).toBe(
+      "/api/books/files/1/tracks/11/stream",
+    );
+    act(() => {
+      audio.dispatchEvent(new Event("ended"));
+    });
+
+    expect(audio.getAttribute("src")).toBe(
+      "/api/books/files/1/tracks/12/stream",
+    );
+    expect(audio.currentTime).toBe(0);
+    expect(window.HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(2);
+  });
+
+  it("doesn't fail the next Track's preview when the last one's load wait runs out", async () => {
+    const error = vi.spyOn(toast, "error");
+    const user = createUser();
+    renderEditor();
+    const audio = document.querySelector("audio")!;
+    const setReadyState = (value: number) =>
+      Object.defineProperty(audio, "readyState", {
+        configurable: true,
+        value,
+      });
+    setReadyState(0);
+
+    await user.click(screen.getAllByRole("button")[0]);
+    setReadyState(4);
+    act(() => {
+      audio.dispatchEvent(new Event("loadedmetadata"));
+    });
+    act(() => vi.advanceTimersByTime(3000));
+    // The first Track ends and the next one starts loading.
+    setReadyState(0);
+    act(() => {
+      audio.dispatchEvent(new Event("ended"));
+    });
+    act(() => vi.advanceTimersByTime(2500));
+
+    expect(error).not.toHaveBeenCalled();
+    error.mockRestore();
+  });
+
+  it("goes no further than the last Track, or than a stopped preview", async () => {
+    const user = createUser();
+    renderEditor();
+    const audio = document.querySelector("audio")!;
+
+    await user.click(screen.getAllByRole("button")[1]);
+    act(() => {
+      audio.dispatchEvent(new Event("ended"));
+    });
+    expect(audio.getAttribute("src")).toBe(
+      "/api/books/files/1/tracks/12/stream",
+    );
+    expect(window.HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getAllByRole("button")[0]);
+    await user.click(screen.getAllByRole("button")[0]);
+    act(() => {
+      audio.dispatchEvent(new Event("ended"));
+    });
+    expect(audio.getAttribute("src")).toBe(
+      "/api/books/files/1/tracks/11/stream",
+    );
+    expect(window.HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(2);
+  });
+
+  it("leaves the Track out for a File of one", () => {
+    renderWithProviders(
+      <FileChaptersEditor
+        canEdit
+        file={{ ...mp3File, tracks: [track(11, 1)] }}
+        isEditing={false}
+        onEditingChange={vi.fn()}
+      />,
+    );
+    expect(screen.queryByText(/^Track \d/)).toBeNull();
   });
 });

@@ -5,10 +5,11 @@ import {
   FileTypeKePub,
   FileTypeM4B,
   FileTypeMOBI,
+  FileTypeMP3,
   FileTypePDF,
 } from "@/types";
 
-/** The ebook cover category, as opposed to M4B audiobooks. Mirrors
+/** The ebook cover category, as opposed to audiobooks. Mirrors
  *  models.EbookFileTypes. Preferred Cover is exclusive within a category. */
 const EBOOK_FILE_TYPES: readonly string[] = [
   FileTypeEPUB,
@@ -19,15 +20,25 @@ const EBOOK_FILE_TYPES: readonly string[] = [
   FileTypePDF,
 ];
 
+/** The audio File Types, the category opposite the ebooks. Mirrors
+ *  models.AudiobookFileTypes. */
+const AUDIOBOOK_FILE_TYPES: readonly string[] = [FileTypeM4B, FileTypeMP3];
+
 /** The types Shisho parses itself, each eligible to be a main file. Mirrors
  *  models.BuiltInFileTypes. */
 const MAIN_ELIGIBLE_FILE_TYPES: readonly string[] = [
   ...EBOOK_FILE_TYPES,
-  FileTypeM4B,
+  ...AUDIOBOOK_FILE_TYPES,
 ];
 
 export const isEbookFileType = (fileType: string): boolean =>
   EBOOK_FILE_TYPES.includes(fileType);
+
+/** Whether the type is an audiobook (M4B or MP3). Check this rather than
+ *  comparing with one audio File Type, so every one is treated alike.
+ *  Mirrors models.IsAudiobookFileType. */
+export const isAudiobookFileType = (fileType: string): boolean =>
+  AUDIOBOOK_FILE_TYPES.includes(fileType);
 
 /** Reflowable ebooks: text that reflows to the screen, as opposed to the
  *  fixed pages of CBZ and PDF. Their chapters come from a nested table of
@@ -52,12 +63,13 @@ export const isMainEligibleFileType = (fileType: string): boolean =>
 export const canAddChapters = (fileType: string): boolean =>
   fileType === FileTypeCBZ ||
   fileType === FileTypePDF ||
-  fileType === FileTypeM4B;
+  isAudiobookFileType(fileType);
 
-/** Orders ebook files when none is the Preferred Cover: EPUB, then KePub,
- *  then AZW3, then MOBI, then the other ebook formats, which share a rank so a
- *  stable sort keeps their order. Mirrors models.EbookCoverRank. */
-export const ebookCoverRank = (fileType: string): number => {
+/** Orders a Book's files when none is the Preferred Cover: ebooks go EPUB,
+ *  KePub, AZW3, MOBI, CBZ, then PDF, and audiobooks go M4B, then MP3. Types
+ *  without a rank of their own share the last, and the pick breaks every tie
+ *  by file id. Mirrors models.CoverRank. */
+export const coverRank = (fileType: string): number => {
   switch (fileType) {
     case FileTypeEPUB:
       return 0;
@@ -67,7 +79,15 @@ export const ebookCoverRank = (fileType: string): number => {
       return 2;
     case FileTypeMOBI:
       return 3;
-    default:
+    case FileTypeCBZ:
       return 4;
+    case FileTypePDF:
+      return 5;
+    case FileTypeM4B:
+      return 6;
+    case FileTypeMP3:
+      return 7;
+    default:
+      return 8;
   }
 };

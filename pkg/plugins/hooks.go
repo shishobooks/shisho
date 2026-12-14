@@ -4,6 +4,7 @@ import (
 	"context"
 	"math"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -269,15 +270,49 @@ type SearchResponse struct {
 	Results []mediafile.ParsedMetadata
 }
 
+// EnricherFileContext returns the `file` hint of a metadata enricher's
+// search context for f, and the paths the enricher may read: every Track of
+// an audiobook File in play order, or else the File's own path. filePath is
+// the File's own path, which for an audiobook is its first Track's, and
+// duration is the whole File's (ADR 0035). Only audiobook Files have
+// trackPaths; one whose Tracks aren't loaded is a File of one Track.
+func EnricherFileContext(f *models.File) (map[string]interface{}, []string) {
+	fileCtx := map[string]interface{}{
+		"fileType":      f.FileType,
+		"filePath":      f.Filepath,
+		"filesizeBytes": f.FilesizeBytes,
+	}
+	if f.AudiobookDurationSeconds != nil {
+		fileCtx["duration"] = *f.AudiobookDurationSeconds
+	}
+	if f.PageCount != nil {
+		fileCtx["pageCount"] = *f.PageCount
+	}
+	if !models.IsAudiobookFileType(f.FileType) {
+		return fileCtx, []string{f.Filepath}
+	}
+	trackPaths := []string{f.Filepath}
+	if len(f.Tracks) > 0 {
+		tracks := slices.Clone(f.Tracks)
+		models.SortTracks(tracks)
+		trackPaths = models.TrackPaths(tracks)
+	}
+	// The plugin gets its own copy: one it could change must never decide
+	// what a later enricher may read.
+	fileCtx["trackPaths"] = slices.Clone(trackPaths)
+	return fileCtx, trackPaths
+}
+
 // RunMetadataSearch invokes a plugin's metadataEnricher.search() hook.
 //
-// targetFilePath, if non-empty, grants the enricher read-only access to
-// exactly that one file (the enrichment target) via FSContext's read-only
-// allowedPaths — without it, enrichers get no filesystem access beyond the
-// plugin's own directory unless they declare the broader fileAccess
-// capability. Writes to the target path are NOT granted; a plugin that
-// needs to modify files must declare fileAccess: readwrite explicitly.
-func (m *Manager) RunMetadataSearch(ctx context.Context, rt *Runtime, searchCtx map[string]interface{}, targetFilePath string) (*SearchResponse, error) {
+// readablePaths grants the enricher read-only access to exactly those files
+// (the enrichment target's, from EnricherFileContext) via FSContext's
+// read-only allowedPaths; empty paths grant nothing. Without them, enrichers
+// get no filesystem access beyond the plugin's own directory unless they
+// declare the broader fileAccess capability. Writes to the target paths are
+// NOT granted; a plugin that needs to modify files must declare
+// fileAccess: readwrite explicitly.
+func (m *Manager) RunMetadataSearch(ctx context.Context, rt *Runtime, searchCtx map[string]interface{}, readablePaths ...string) (*SearchResponse, error) {
 	if rt.metadataEnricher == nil {
 		return nil, errors.New("plugin does not have a metadataEnricher hook")
 	}
@@ -287,13 +322,14 @@ func (m *Manager) RunMetadataSearch(ctx context.Context, rt *Runtime, searchCtx 
 
 	defer rt.lockForHook(ctx)()
 
-	// Scope FS access to the target file only, read-only. Using the read-only
-	// allowedPaths list means a malicious enricher cannot overwrite the user's
-	// book file — isWriteAllowed does not consult this list.
+	// Scope FS access to the target's files only, read-only. Using the
+	// read-only allowedPaths list means a malicious enricher cannot overwrite
+	// the user's book file: isWriteAllowed does not consult this list. An
+	// empty path is dropped, since it would resolve to the working directory.
 	pluginDir := filepath.Join(m.pluginDir, rt.scope, rt.pluginID)
 	fsCtx := NewFSContext(pluginDir, rt.dataDir, nil, rt.manifest.Capabilities.FileAccess)
-	if targetFilePath != "" {
-		fsCtx.SetReadOnlyAllowedPaths([]string{targetFilePath})
+	if allowed := slices.DeleteFunc(slices.Clone(readablePaths), func(p string) bool { return p == "" }); len(allowed) > 0 {
+		fsCtx.SetReadOnlyAllowedPaths(allowed)
 	}
 	rt.SetFSContext(fsCtx)
 	defer func() {

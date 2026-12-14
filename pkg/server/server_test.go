@@ -213,6 +213,7 @@ func TestNew_DemoModeRoutes(t *testing.T) {
 				"GET /api/auth/status", "POST /api/auth/login", "POST /api/auth/logout",
 				"GET /api/books", "GET /api/books/files/:id/download",
 				"GET /api/books/files/:id/page/:pageNum", "GET /api/books/files/:id/stream",
+				"GET /api/books/files/:id/tracks/:trackId/stream",
 				"GET /api/books/:id/share-links", "POST /api/books/:id/share-links",
 				"POST /api/books/:id/share-links/:linkId/revoke", "DELETE /api/books/:id/share-links/:linkId",
 				"GET /api/user/libraries",

@@ -47,6 +47,22 @@ func TestResolveTargetFile(t *testing.T) {
 			wantID: 1,
 		},
 		{
+			name: "no fileID picks the older of two mains of one type, in any order",
+			files: []*models.File{
+				{ID: 7, FileType: models.FileTypeEPUB, FileRole: models.FileRoleMain},
+				{ID: 4, FileType: models.FileTypeEPUB, FileRole: models.FileRoleMain},
+			},
+			wantID: 4,
+		},
+		{
+			name: "no fileID orders mains by type first, as Books load them",
+			files: []*models.File{
+				{ID: 1, FileType: models.FileTypeM4B, FileRole: models.FileRoleMain},
+				{ID: 2, FileType: models.FileTypeEPUB, FileRole: models.FileRoleMain},
+			},
+			wantID: 2,
+		},
+		{
 			name:    "no fileID with only supplements returns nil",
 			files:   []*models.File{supp},
 			fileID:  nil,

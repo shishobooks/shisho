@@ -72,11 +72,48 @@ func DeduplicateFilenames(names map[int]string) map[int]string {
 	return result
 }
 
-// writeBulkZip zips the cached files, in file ID order, under their download
-// names. The zip is built under a temporary name and renamed into place once it
-// is complete, so another job checking BulkZipExists never sees a partial zip
-// and two jobs for the same set never write into the same file.
-func writeBulkZip(bulkDir, zipPath string, cachedPaths, names map[int]string) error {
+// bulkEntry is what one File puts in a bulk zip: the file at path (a
+// Generated File, or an MP3 File's Original), or a File of several Tracks
+// as its Tracks in play order.
+type bulkEntry struct {
+	path   string
+	tracks []books.TrackEntry
+}
+
+// paths returns the files on disk the entry reads.
+func (e bulkEntry) paths() []string {
+	if e.tracks == nil {
+		return []string{e.path}
+	}
+	paths := make([]string, len(e.tracks))
+	for i, t := range e.tracks {
+		paths[i] = t.Path
+	}
+	return paths
+}
+
+// tracksStamp is the path, size, and modified time of each of a File's
+// Tracks, in play order. A File's fingerprint stats only its first Track,
+// so this makes a bulk zip change when any Track does.
+func tracksStamp(tracks []*models.FileTrack) string {
+	h := sha256.New()
+	for _, t := range tracks {
+		fmt.Fprintf(h, "%s\x00", t.Filepath)
+		if info, err := os.Stat(t.Filepath); err == nil {
+			fmt.Fprintf(h, "%d:%d", info.Size(), info.ModTime().UnixNano())
+		}
+		fmt.Fprint(h, "\n")
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// writeBulkZip zips the files' entries, in file ID order, under their
+// download names. A File of several Tracks is a folder named like its zip
+// download, holding its Tracks under their names in that zip. The zip is
+// built under a temporary name and renamed into place once it is complete,
+// so another job checking BulkZipExists never sees a partial zip and two
+// jobs for the same set never write into the same file.
+func writeBulkZip(bulkDir, zipPath string, entries map[int]bulkEntry, names map[int]string) error {
 	// Served over HTTP like the other cache files.
 	zipFile, err := fileutils.CreateTemp(bulkDir, ".partial-*", 0644)
 	if err != nil {
@@ -95,35 +132,25 @@ func writeBulkZip(bulkDir, zipPath string, cachedPaths, names map[int]string) er
 	}()
 
 	// Sort file IDs for deterministic zip ordering
-	sortedFileIDs := make([]int, 0, len(cachedPaths))
-	for fileID := range cachedPaths {
+	sortedFileIDs := make([]int, 0, len(entries))
+	for fileID := range entries {
 		sortedFileIDs = append(sortedFileIDs, fileID)
 	}
 	sort.Ints(sortedFileIDs)
 
 	for _, fileID := range sortedFileIDs {
-		cachedPath := cachedPaths[fileID]
-		filename := names[fileID]
-
-		header := &zip.FileHeader{
-			Name:   filename,
-			Method: zip.Store,
+		entry := entries[fileID]
+		if entry.tracks == nil {
+			if err := addToBulkZip(zipWriter, names[fileID], entry.path); err != nil {
+				return err
+			}
+			continue
 		}
-
-		writer, err := zipWriter.CreateHeader(header)
-		if err != nil {
-			return errors.Wrapf(err, "failed to create zip entry for %s", filename)
-		}
-
-		f, err := os.Open(cachedPath)
-		if err != nil {
-			return errors.Wrapf(err, "failed to open cached file %s", cachedPath)
-		}
-
-		_, err = io.Copy(writer, f)
-		f.Close()
-		if err != nil {
-			return errors.Wrapf(err, "failed to write %s to zip", filename)
+		folder := strings.TrimSuffix(names[fileID], ".zip")
+		for _, track := range entry.tracks {
+			if err := addToBulkZip(zipWriter, folder+"/"+track.Name, track.Path); err != nil {
+				return err
+			}
 		}
 	}
 
@@ -137,6 +164,23 @@ func writeBulkZip(bulkDir, zipPath string, cachedPaths, names map[int]string) er
 		return errors.Wrap(err, "failed to publish zip file")
 	}
 	zipSuccess = true
+	return nil
+}
+
+// addToBulkZip stores the file at path in zw under name.
+func addToBulkZip(zw *zip.Writer, name, path string) error {
+	writer, err := zw.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Store})
+	if err != nil {
+		return errors.Wrapf(err, "failed to create zip entry for %s", name)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return errors.Wrapf(err, "failed to open %s", path)
+	}
+	defer f.Close()
+	if _, err := io.Copy(writer, f); err != nil {
+		return errors.Wrapf(err, "failed to write %s to zip", name)
+	}
 	return nil
 }
 
@@ -192,6 +236,9 @@ func (w *Worker) ProcessBulkDownloadJob(ctx context.Context, job *models.Job, jo
 		if err != nil {
 			return errors.Wrapf(err, "failed to hash fingerprint for file %d", fw.file.ID)
 		}
+		if fw.file.IsMultiTrack() {
+			hash += ":" + tracksStamp(fw.file.Tracks)
+		}
 		fileHashes[i] = hash
 	}
 	compositeHash := ComputeBulkFingerprint(fileIDs, fileHashes)
@@ -212,7 +259,7 @@ func (w *Worker) ProcessBulkDownloadJob(ctx context.Context, job *models.Job, jo
 
 	// Generate each file via download cache
 	total := len(filesWithBooks)
-	cachedPaths := make(map[int]string, total)
+	entries := make(map[int]bulkEntry, total)
 	downloadNames := make(map[int]string, total)
 
 	for i, fw := range filesWithBooks {
@@ -220,13 +267,26 @@ func (w *Worker) ProcessBulkDownloadJob(ctx context.Context, job *models.Job, jo
 			return errors.Wrap(err, "job cancelled")
 		}
 
-		cachedPath, downloadFilename, err := w.downloadCache.GetOrGenerate(ctx, fw.book, fw.file, fw.file.FileType)
-		if err != nil {
-			jobLog.Warn(fmt.Sprintf("failed to generate file %d (%s): %v", fw.file.ID, fw.file.Filepath, err), nil)
-			continue
+		// An MP3 File or a File of several Tracks has no Generated File
+		// yet, so it goes in as its Original, as every other way of getting
+		// it serves it.
+		if original := books.TrackOriginal(fw.book, fw.file); original != nil {
+			entry := bulkEntry{path: original.Path, tracks: original.TrackEntries()}
+			if missing := firstMissing(entry.paths()); missing != "" {
+				jobLog.Warn(fmt.Sprintf("skipping file %d: %s is missing from disk", fw.file.ID, missing), nil)
+				continue
+			}
+			entries[fw.file.ID] = entry
+			downloadNames[fw.file.ID] = original.Filename
+		} else {
+			cachedPath, downloadFilename, err := w.downloadCache.GetOrGenerate(ctx, fw.book, fw.file, fw.file.FileType)
+			if err != nil {
+				jobLog.Warn(fmt.Sprintf("failed to generate file %d (%s): %v", fw.file.ID, fw.file.Filepath, err), nil)
+				continue
+			}
+			entries[fw.file.ID] = bulkEntry{path: cachedPath}
+			downloadNames[fw.file.ID] = downloadFilename
 		}
-		cachedPaths[fw.file.ID] = cachedPath
-		downloadNames[fw.file.ID] = downloadFilename
 
 		if w.broker != nil {
 			w.broker.Publish(events.NewBulkDownloadProgressEvent(
@@ -239,7 +299,7 @@ func (w *Worker) ProcessBulkDownloadJob(ctx context.Context, job *models.Job, jo
 		})
 	}
 
-	if len(cachedPaths) == 0 {
+	if len(entries) == 0 {
 		return errors.New("no files were successfully generated")
 	}
 
@@ -260,7 +320,7 @@ func (w *Worker) ProcessBulkDownloadJob(ctx context.Context, job *models.Job, jo
 	}
 
 	zipPath := w.downloadCache.BulkZipPath(compositeHash)
-	if err := writeBulkZip(bulkDir, zipPath, cachedPaths, dedupedNames); err != nil {
+	if err := writeBulkZip(bulkDir, zipPath, entries, dedupedNames); err != nil {
 		return err
 	}
 
@@ -270,14 +330,24 @@ func (w *Worker) ProcessBulkDownloadJob(ctx context.Context, job *models.Job, jo
 		return errors.Wrap(err, "failed to stat zip file")
 	}
 
-	jobLog.Info(fmt.Sprintf("bulk download zip created: %d files, %d bytes", len(cachedPaths), zipInfo.Size()), nil)
+	jobLog.Info(fmt.Sprintf("bulk download zip created: %d files, %d bytes", len(entries), zipInfo.Size()), nil)
 
 	data.ZipFilename = filepath.Base(zipPath)
 	data.SizeBytes = zipInfo.Size()
-	data.FileCount = len(cachedPaths)
+	data.FileCount = len(entries)
 	data.FingerprintHash = compositeHash
 
 	return w.saveBulkDownloadResult(ctx, job, &data)
+}
+
+// firstMissing returns the first of paths that isn't on disk, or "".
+func firstMissing(paths []string) string {
+	for _, path := range paths {
+		if _, err := os.Stat(path); err != nil {
+			return path
+		}
+	}
+	return ""
 }
 
 func (w *Worker) saveBulkDownloadResult(ctx context.Context, job *models.Job, data *models.JobBulkDownloadData) error {

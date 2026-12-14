@@ -28,14 +28,9 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { cn } from "@/libraries/utils";
-import {
-  FileTypeCBZ,
-  FileTypeM4B,
-  FileTypePDF,
-  type Chapter,
-  type FileType,
-} from "@/types";
-import { isReflowableFileType } from "@/utils/fileTypes";
+import { FileTypeCBZ, FileTypePDF, type Chapter, type FileType } from "@/types";
+import { locateTime, type TimelineTrack } from "@/utils/audioTracks";
+import { isAudiobookFileType, isReflowableFileType } from "@/utils/fileTypes";
 import { formatCount, formatTimestamp } from "@/utils/format";
 import type { PageSourceFile } from "@/utils/pageUrl";
 
@@ -164,7 +159,7 @@ export interface ChapterRowProps {
   // Edit mode: a stable key for a chapter, so nested rows keep their state
   // when a sibling is deleted
   editKeyOf?: (chapter: Chapter) => string;
-  // M4B playback - uses chapterIndex in edit mode (since chapter.id may not exist)
+  // Audiobook playback - uses chapterIndex in edit mode (since chapter.id may not exist)
   chapterIndex?: number;
   playingChapterIndex?: number | null;
   onPlay?: (chapterIndex: number, timestampMs: number) => void;
@@ -175,15 +170,18 @@ export interface ChapterRowProps {
   // Page-based (CBZ, PDF)
   file?: PageSourceFile;
   pageCount?: number;
-  // M4B
+  // Audiobook
   maxDurationMs?: number;
+  // An audiobook File's Tracks, given when it has several, to name the one
+  // the chapter starts in
+  tracks?: readonly TimelineTrack[];
 }
 
 /**
  * Renders a single chapter row with type-specific display.
  *
  * View mode: Displays chapter title, position (based on file type), and thumbnail/play button.
- * Edit mode: Supports inline editing for EPUB, MOBI, and AZW3 (titles only), CBZ/PDF (titles + pages), and M4B (titles + timestamps).
+ * Edit mode: Supports inline editing for EPUB, MOBI, and AZW3 (titles only), CBZ/PDF (titles + pages), and audiobooks (titles + timestamps).
  *
  * Handles recursive rendering of children chapters (for a Reflowable hierarchy).
  */
@@ -208,7 +206,7 @@ const ChapterRow = (props: ChapterRowProps) => {
   const isCbz = fileType === FileTypeCBZ;
   const isPdf = fileType === FileTypePDF;
   const isPageBased = isCbz || isPdf;
-  const isM4b = fileType === FileTypeM4B;
+  const isAudiobook = isAudiobookFileType(fileType);
   const isPlaying =
     chapterIndex != null && playingChapterIndex === chapterIndex;
 
@@ -229,8 +227,15 @@ const ChapterRow = (props: ChapterRowProps) => {
   const [pagePickerOpen, setPagePickerOpen] = useState(false);
   const thumbnailRef = useRef<HTMLButtonElement>(null);
 
-  // M4B edit mode state: local timestamp value and validation
+  // Audiobook edit mode state: local timestamp value and validation
   const currentTimestampMs = chapter.start_timestamp_ms ?? 0;
+  // Which of several Tracks the chapter starts in, counted from 1.
+  const trackLabel =
+    isAudiobook && props.tracks && chapter.start_timestamp_ms != null
+      ? `Track ${(
+          locateTime(props.tracks, chapter.start_timestamp_ms / 1000).index + 1
+        ).toLocaleString()}`
+      : null;
   const [localTimestampValue, setLocalTimestampValue] = useState(
     formatTimestamp(currentTimestampMs),
   );
@@ -316,10 +321,10 @@ const ChapterRow = (props: ChapterRowProps) => {
     props.onBlur?.();
   };
 
-  // M4B helpers
+  // Audiobook helpers
   const maxDurationMs = props.maxDurationMs ?? Infinity;
 
-  // M4B helper: Validate timestamp
+  // Audiobook helper: Validate timestamp
   const validateTimestamp = (ms: number): boolean => {
     return ms >= 0 && ms <= maxDurationMs;
   };
@@ -337,7 +342,7 @@ const ChapterRow = (props: ChapterRowProps) => {
     ? `Starts after the file ends at ${formatTimestamp(Math.floor(maxDurationMs))}`
     : null;
 
-  // M4B handler: Timestamp input change
+  // Audiobook handler: Timestamp input change
   const handleTimestampInputChange = (
     e: React.ChangeEvent<HTMLInputElement>,
   ) => {
@@ -345,7 +350,7 @@ const ChapterRow = (props: ChapterRowProps) => {
     setLocalTimestampValue(value);
   };
 
-  // M4B handler: Timestamp input blur - validate and update
+  // Audiobook handler: Timestamp input blur - validate and update
   const handleTimestampBlur = () => {
     const parsedMs = parseTimestampMs(localTimestampValue);
     if (parsedMs === null) {
@@ -365,7 +370,7 @@ const ChapterRow = (props: ChapterRowProps) => {
     props.onBlur?.();
   };
 
-  // M4B handler: Decrement timestamp by 1 second
+  // Audiobook handler: Decrement timestamp by 1 second
   // Does NOT call props.onBlur (see handleDecrementPage for rationale).
   const handleDecrementTimestamp = () => {
     const newMs = Math.max(0, currentTimestampMs - 1000);
@@ -375,7 +380,7 @@ const ChapterRow = (props: ChapterRowProps) => {
     props.onStartTimestampChange?.(newMs);
   };
 
-  // M4B handler: Increment timestamp by 1 second
+  // Audiobook handler: Increment timestamp by 1 second
   // Does NOT call props.onBlur (see handleDecrementPage for rationale).
   const handleIncrementTimestamp = () => {
     const newMs = Math.min(maxDurationMs, currentTimestampMs + 1000);
@@ -634,8 +639,8 @@ const ChapterRow = (props: ChapterRowProps) => {
     );
   }
 
-  // M4B edit mode
-  if (isEditing && isM4b) {
+  // Audiobook edit mode
+  if (isEditing && isAudiobook) {
     return (
       <div
         className="flex items-center gap-3 py-2 border-b border-border last:border-b-0"
@@ -649,6 +654,12 @@ const ChapterRow = (props: ChapterRowProps) => {
           placeholder="Chapter title"
           value={chapter.title}
         />
+
+        {trackLabel && (
+          <span className="shrink-0 whitespace-nowrap text-sm text-muted-foreground">
+            {trackLabel}
+          </span>
+        )}
 
         {/* Play button and timestamp controls grouped together */}
         <div className="flex items-center gap-1">
@@ -742,7 +753,7 @@ const ChapterRow = (props: ChapterRowProps) => {
           </Button>
         </div>
 
-        {/* Delete button (immediate, no confirmation for M4B) */}
+        {/* Delete button (immediate, no confirmation for audiobooks) */}
         <Button
           aria-label="Delete chapter"
           onClick={() => props.onDelete?.()}
@@ -817,8 +828,14 @@ const ChapterRow = (props: ChapterRowProps) => {
             Page {(chapter.start_page + 1).toLocaleString()}
           </span>
         )}
-        {/* M4B: Play button and timestamp grouped together */}
-        {isM4b && chapter.start_timestamp_ms != null && (
+        {/* Audiobook: the Track it starts in, then the play button and
+            timestamp grouped together */}
+        {trackLabel && (
+          <span className="shrink-0 whitespace-nowrap text-sm text-muted-foreground">
+            {trackLabel}
+          </span>
+        )}
+        {isAudiobook && chapter.start_timestamp_ms != null && (
           <div className="flex items-center gap-1">
             <PlayButton
               isPlaying={isPlaying}

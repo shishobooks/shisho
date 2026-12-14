@@ -1,7 +1,6 @@
 package mp4
 
 import (
-	"regexp"
 	"strings"
 	"time"
 
@@ -36,12 +35,16 @@ type Metadata struct {
 	Duration        time.Duration                // from mvhd
 	Bitrate         int                          // bps from esds
 	Codec           string                       // audio codec with profile (e.g., "AAC-LC", "xHE-AAC")
+	SampleRate      int                          // Hz, from the audio sample entry
+	Channels        int                          // from the audio sample entry
 	Chapters        []Chapter                    // chapter list (Phase 3)
 	MediaType       int                          // from stik (2 = audiobook)
 	Freeform        map[string]string            // freeform (----) atoms like com.apple.iTunes:ASIN
 	Identifiers     []mediafile.ParsedIdentifier // parsed identifiers from freeform atoms
 	Language        *string                      // from com.pilabor.tone:LANGUAGE or com.apple.iTunes:LANGUAGE freeform atom
 	Abridged        *bool                        // from com.pilabor.tone:ABRIDGED freeform atom
+	TrackNumber     *int                         // from trkn, nil when absent; the writer copies the source atom from UnknownAtoms
+	DiscNumber      *int                         // from disk, nil when absent; the writer copies the source atom from UnknownAtoms
 	UnknownAtoms    []RawAtom                    // preserved unrecognized atoms from source
 }
 
@@ -56,13 +59,6 @@ type Chapter struct {
 	Title string
 	Start time.Duration
 	End   time.Duration
-}
-
-// seriesInfo holds parsed series information.
-type seriesInfo struct {
-	series    string
-	number    *float64
-	numberEnd *float64
 }
 
 // convertRawMetadata converts rawMetadata to the public Metadata struct.
@@ -115,10 +111,10 @@ func convertRawMetadata(raw *rawMetadata) *Metadata {
 			}
 		}
 	} else if raw.grouping != "" {
-		if parsed := parseSeriesFromGrouping(raw.grouping); parsed.series != "" {
-			meta.Series = parsed.series
-			meta.SeriesNumber = parsed.number
-			meta.SeriesNumberEnd = parsed.numberEnd
+		if series, start, end := seriesnum.ParseGrouping(raw.grouping); series != "" {
+			meta.Series = series
+			meta.SeriesNumber = start
+			meta.SeriesNumberEnd = end
 		}
 	}
 
@@ -134,6 +130,11 @@ func convertRawMetadata(raw *rawMetadata) *Metadata {
 
 	// Copy codec from esds
 	meta.Codec = raw.codec
+
+	meta.SampleRate = raw.sampleRate
+	meta.Channels = raw.channels
+	meta.TrackNumber = raw.trackNumber
+	meta.DiscNumber = raw.discNumber
 
 	// Parse genres from genre field (comma-separated)
 	if raw.genre != "" {
@@ -227,35 +228,6 @@ func convertRawMetadata(raw *rawMetadata) *Metadata {
 	meta.UnknownAtoms = raw.unknownAtoms
 
 	return meta
-}
-
-// parseSeriesFromGrouping extracts series name and number from a grouping string.
-// Handles patterns like "Dungeon Crawler Carl #7", "Series Name, Book 3",
-// and "Series Name - Volume 2".
-func parseSeriesFromGrouping(grouping string) seriesInfo {
-	patterns := []*regexp.Regexp{
-		regexp.MustCompile(`^(.+?)\s*#\s*(.*)$`),
-		regexp.MustCompile(`^(.+?),\s*[Bb]ook\s+(.*)$`),
-		regexp.MustCompile(`^(.+?)\s*[-–]\s*[Vv]ol(?:ume)?\.?\s+(.*)$`),
-		regexp.MustCompile(`^(.+?)\s*[-–]\s*[Vv]ol(?:ume)?\.?([+-]?(?:\d|\.).*)$`),
-		regexp.MustCompile(`^(.+?)\s*\([Bb]ook\s+(.*)\)$`),
-		regexp.MustCompile(`^(.+?)\s*\(([+-]?(?:\d|\.).*)\)$`),
-	}
-	grouping = strings.TrimSpace(grouping)
-	for _, pattern := range patterns {
-		matches := pattern.FindStringSubmatch(grouping)
-		if len(matches) != 3 {
-			continue
-		}
-		seriesName := strings.TrimSpace(matches[1])
-		start, end, ok := seriesnum.ParseRange(matches[2])
-		if !ok {
-			return seriesInfo{series: seriesName}
-		}
-		return seriesInfo{series: seriesName, number: &start, numberEnd: end}
-	}
-
-	return seriesInfo{}
 }
 
 // convertChaptersToParsed converts mp4.Chapter slice to mediafile.ParsedChapter slice.

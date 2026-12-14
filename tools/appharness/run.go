@@ -129,7 +129,7 @@ func runFlows(ctx context.Context, r flowRun) error {
 	root := r.root
 
 	library := filepath.Join(dir, "library")
-	if err := writeFixtures(ctx, root, library); err != nil {
+	if err := writeFixtures(ctx, root, library, false); err != nil {
 		return errors.Wrap(err, "make fixtures")
 	}
 	srv, err := startServer(ctx, root, dir, r.serverBinary, "127.0.0.1", 0)
@@ -137,7 +137,7 @@ func runFlows(ctx context.Context, r flowRun) error {
 		return err
 	}
 	defer srv.Stop()
-	if err := srv.seed(ctx, library, harnessPassword); err != nil {
+	if err := srv.seed(ctx, library, harnessPassword, false); err != nil {
 		return err
 	}
 	if err := cheapenPasswords(ctx, filepath.Join(dir, "data.sqlite"), map[string]string{

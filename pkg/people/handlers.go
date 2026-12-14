@@ -28,7 +28,7 @@ type FileOrganizer interface {
 	// File system errors are logged but don't cause failure.
 	OrganizeBookFiles(ctx context.Context, bookID int) error
 
-	// RenameNarratedFile renames an M4B file to include the updated narrator name.
+	// RenameNarratedFile renames an audiobook file to include the updated narrator name.
 	// Returns the new path, or the original path if no rename was needed.
 	RenameNarratedFile(ctx context.Context, fileID int) (string, error)
 
@@ -336,7 +336,7 @@ func (h *handler) update(c echo.Context) error {
 				}
 			}
 
-			// Rename M4B files where this person is a narrator
+			// Rename audiobook files where this person is a narrator
 			for _, file := range narratedFiles {
 				if _, err := h.fileOrganizer.RenameNarratedFile(ctx, file.ID); err != nil {
 					log.Warn("failed to rename narrated file after person name change", logger.Data{

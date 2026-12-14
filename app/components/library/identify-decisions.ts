@@ -28,6 +28,7 @@ const SOURCE_PRIORITY: Record<string, number> = {
   epub_metadata: 3,
   cbz_metadata: 3,
   m4b_metadata: 3,
+  mp3_metadata: 3,
   pdf_metadata: 3,
   mobi_metadata: 3,
   filepath: 4,

@@ -360,9 +360,9 @@ func TestManager_FileParserMIMETypes(t *testing.T) {
   "version": "1.0.0",
   "capabilities": {
     "fileParser": {
-      "description": "Parses MP3 audiobooks",
-      "types": ["mp3", "m4b"],
-      "mimeTypes": ["audio/mpeg"]
+      "description": "Parses Ogg audiobooks",
+      "types": ["ogg", "m4b", "mp3"],
+      "mimeTypes": ["audio/ogg"]
     }
   }
 }`
@@ -388,8 +388,9 @@ func TestManager_FileParserMIMETypes(t *testing.T) {
 	}))
 	require.NoError(t, mgr.LoadPlugin(ctx, "test", "audio-parser"))
 
-	// Shisho parses M4B itself, so only the plugin's own type is listed.
-	assert.Equal(t, map[string][]string{"mp3": {"audio/mpeg"}}, mgr.FileParserMIMETypes())
+	// Shisho parses M4B and MP3 itself, so only the plugin's own type is
+	// listed.
+	assert.Equal(t, map[string][]string{"ogg": {"audio/ogg"}}, mgr.FileParserMIMETypes())
 }
 
 func TestManager_RegisteredConverterExtensions(t *testing.T) {

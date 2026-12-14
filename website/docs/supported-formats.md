@@ -1,6 +1,6 @@
 # Supported Formats
 
-Shisho has native support for seven main-file formats. See [Reading and Playback](./reading-and-playback.md) for the in-app readers, [Metadata](./metadata.md) for the fields Shisho manages, and [Getting Started](./getting-started.md) for library setup.
+Shisho has native support for eight main-file formats. See [Reading and Playback](./reading-and-playback.md) for the in-app readers, [Metadata](./metadata.md) for the fields Shisho manages, and [Getting Started](./getting-started.md) for library setup.
 
 ## Capability Matrix
 
@@ -9,7 +9,8 @@ Shisho has native support for seven main-file formats. See [Reading and Playback
 | **EPUB** | Yes | Package metadata, navigation, embedded cover data, and [word count](#word-count) | [Ebook reader](./reading-and-playback.md#epub-mobi-and-azw3-reader) | EPUB with supported current metadata and [edited chapters](./metadata.md#chapters) applied |
 | **KePub** (`.kepub.epub`, `.kepub`) | Yes | The same as EPUB; see [KePub](#kepub) | [Ebook reader](./reading-and-playback.md#epub-mobi-and-azw3-reader) | KePub with supported current metadata and [edited chapters](./metadata.md#chapters) applied, Kobo markup kept |
 | **CBZ** | Yes | `ComicInfo.xml`, page images, and detected chapters | Comic reader | CBZ with supported current metadata applied and chapters written as [folders](#cbz-downloads) |
-| **M4B** (`.m4b`, `.m4a`) | Yes | Audiobook metadata, chapters, audio details, and embedded cover data; see [M4B and M4A](#m4b-and-m4a) | Audiobook player | M4B with supported current metadata applied |
+| **M4B** (`.m4b`, `.m4a`) | Yes | Audiobook metadata, chapters, audio details, and embedded cover data; see [M4B and M4A](#m4b-and-m4a) | Audiobook player | M4B with supported current metadata applied; for an [audiobook of several files](#audiobooks-of-several-files), a zip of the unmodified files |
+| **MP3** | Yes | ID3 tags, chapters, audio details, and embedded cover data; see [MP3](#mp3) | Audiobook player | None: the unmodified `.mp3`, or for an [audiobook of several files](#audiobooks-of-several-files), a zip of them |
 | **PDF** | Yes | Document metadata, page count, bookmarks, and a rendered cover | PDF reader | PDF with supported current metadata and bookmarks applied |
 | **MOBI** (`.mobi`, `.azw`, `.prc`) | Yes | Embedded metadata, table of contents, cover, and [word count](#word-count); see [MOBI and AZW3](#mobi-and-azw3) | [Ebook reader](./reading-and-playback.md#epub-mobi-and-azw3-reader) | MOBI with supported current metadata, cover, and [edited chapters](./metadata.md#chapters) applied |
 | **AZW3** (`.azw3`) | Yes | Embedded metadata, table of contents, cover, and [word count](#word-count); see [MOBI and AZW3](#mobi-and-azw3) | [Ebook reader](./reading-and-playback.md#epub-mobi-and-azw3-reader) | AZW3 with supported current metadata, cover, and [edited chapters](./metadata.md#chapters) applied |
@@ -44,7 +45,39 @@ A KePub downloaded as KePub gets Shisho's current metadata, cover, and chapter e
 
 A single-file audiobook named `.m4a` is imported as an **M4B**, the same as one named `.m4b`: the two are the same format, and [Delivery Rules](#delivery-rules) send it under their M4B rule. The file keeps its `.m4a` extension on disk, but a generated download is named `.m4b`. **Download unmodified file** sends the `.m4a` as it is.
 
-An audiobook split into several `.m4a` or `.m4b` files becomes one book with one M4B file per part. Each part plays on its own and keeps its own listening position.
+An audiobook split into several `.m4a` or `.m4b` files becomes one M4B audiobook; see [Audiobooks of Several Files](#audiobooks-of-several-files).
+
+## MP3
+
+`.mp3` files are imported as **MP3** audiobooks, either one file per book or [several](#audiobooks-of-several-files). A scan reads these fields from their ID3 tags:
+
+- Title from the album tag. A book of one MP3 falls back to its title tag, and then to its folder's name.
+- Authors from the artist tag, or the album artist tag when there is none.
+- Narrators from the composer tag.
+- Series, genre, description, publisher, and release date, from the first file.
+- Chapters, audio details, and the embedded cover.
+
+Shisho writes no metadata into MP3 files, so downloads send them as they are on disk.
+
+## Audiobooks of Several Files
+
+An audiobook can be one audio file or several played in order, such as one MP3 per chapter, a CD rip, or an M4B split into parts. A scan joins a book's audio files into one audiobook file when they have the same file type and narrators, read from their tags or from `{Narrator}` in their names. It plays as one audiobook, with one listening position, one chapter list, and one set of bookmarks. M4B and MP3 files are never joined, and neither are two narrations in one directory, such as `Title {Alice}.m4b` and `Title {Bob}.m4b`, or a file you made a [supplement](./supplement-files.md).
+
+The files play in order of their disc and track number tags. When the tags leave the order unclear, they play in order of their folder and file names, with numbers compared by value, so `2 Chapter.mp3` comes before `10 Chapter.mp3`. Folders named for a disc, such as `CD1`, `Disc 2`, or `Disk 03`, belong to the book in the folder above them, so a CD rip stays one book. So does a folder with the book's title before the disc number, such as `The Hobbit (Disc 1)`, when the folder above it is named for that title too. In a folder named otherwise, such as the author's, each titled disc folder stays its own book, so two books' CD rips aren't joined:
+
+```text
+The Hobbit/
+├── CD1/
+│   ├── 01 An Unexpected Party.mp3
+│   └── 02 Roast Mutton.mp3
+└── CD2/
+    ├── 01 Queer Lodgings.mp3
+    └── 02 Flies and Spiders.mp3
+```
+
+Each file's embedded chapters become the audiobook's chapters. A file without any adds one chapter where it starts, named from its title tag, or else from its name without the extension and leading track number.
+
+Every scan joins the files again from what is on disk. A file added beside them joins the audiobook, and one removed or replaced updates its file list, duration, and chapters. Listening positions and bookmarks keep their times, so after a file before them is removed, they point at later audio than before.
 
 ## MOBI and AZW3
 
@@ -115,7 +148,7 @@ A file can be downloaded as its own file type or converted to another while the 
 | **MOBI** | **EPUB** | The same |
 | **EPUB** | **AZW3** | A Kindle book (KF8) with the book's metadata, for Kindles and the Kindle apps |
 
-Conversions chain, so an AZW3 or MOBI also reaches KePub through EPUB, and a KePub, CBZ, or MOBI reaches AZW3 through EPUB. M4B and PDF files download only as themselves.
+Conversions chain, so an AZW3 or MOBI also reaches KePub through EPUB, and a KePub, CBZ, or MOBI reaches AZW3 through EPUB. M4B, MP3, and PDF files download only as themselves.
 
 What each conversion keeps:
 
@@ -132,7 +165,7 @@ Delivery Rules decide which file type the web app's download button sends and wh
 
 The rules are an ordered list with at most one rule per file type, each naming what to send that type as: itself, or a type a [conversion](#conversions) reaches, such as CBZ as EPUB. Each book delivers every file of the highest-listed file type it has, so two EPUB editions both appear. Ebooks and audiobooks are decided separately, so a book with an EPUB and an M4B delivers both when both have a rule.
 
-Until you edit them, your rules follow Shisho's defaults, which send every file type as itself, preferring EPUB, then KePub, AZW3, MOBI, CBZ, PDF, and M4B, so a book with an EPUB and a PDF offers only the EPUB over OPDS. Once you save a change, the list is your own and later changes to Shisho's defaults don't affect it. **Reset to Shisho's defaults** makes it follow them again.
+Until you edit them, your rules follow Shisho's defaults, which send every file type as itself, preferring EPUB, then KePub, AZW3, MOBI, CBZ, PDF, M4B, and MP3, so a book with an EPUB and a PDF offers only the EPUB over OPDS. Once you save a change, the list is your own and later changes to Shisho's defaults don't affect it. **Reset to Shisho's defaults** makes it follow them again.
 
 A file type with no rule is left out of OPDS and the eReader browser, along with books, series, and authors that have nothing left to offer. The web app's download button still sends such a file as itself, and its **Download as** menu offers every file type.
 

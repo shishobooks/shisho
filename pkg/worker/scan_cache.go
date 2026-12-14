@@ -73,6 +73,9 @@ type ScanCache struct {
 	// the parallel worker pool starts. During the parallel scan itself the
 	// map is read-only, so a regular map is safe without synchronization.
 	knownFiles map[string]*models.File
+	// knownTracks holds the paths of every File's Tracks, loaded with
+	// knownFiles and read-only after.
+	knownTracks map[string]struct{}
 
 	// movedOrphanIDs holds file IDs matched by the move reconciliation phase.
 	// Written once (single-threaded) before the parallel worker pool starts,
@@ -122,6 +125,23 @@ func (c *ScanCache) LoadKnownFiles(files []*models.File) {
 	for _, f := range files {
 		c.knownFiles[f.Filepath] = f
 	}
+}
+
+// LoadKnownTrackPaths records the paths of the library's Tracks.
+func (c *ScanCache) LoadKnownTrackPaths(paths []string) {
+	c.knownTracks = make(map[string]struct{}, len(paths))
+	for _, p := range paths {
+		c.knownTracks[p] = struct{}{}
+	}
+}
+
+// IsKnownPath reports whether path is a File's or one of its Tracks'.
+func (c *ScanCache) IsKnownPath(path string) bool {
+	if _, ok := c.knownFiles[path]; ok {
+		return true
+	}
+	_, ok := c.knownTracks[path]
+	return ok
 }
 
 // GetKnownFile returns a known file by path, or nil if not found.
@@ -435,4 +455,34 @@ func (c *ScanCache) LibraryRootPaths() []string {
 // NewScanCache guarantees the map is initialized, so no nil check is needed.
 func (c *ScanCache) AddKnownFile(f *models.File) {
 	c.knownFiles[f.Filepath] = f
+}
+
+// RemoveKnownFile forgets the file known at path, as when a Scan deletes
+// its record.
+func (c *ScanCache) RemoveKnownFile(path string) {
+	delete(c.knownFiles, path)
+}
+
+// RemoveKnownFileByID forgets a file by its id, as when a regroup merges it
+// into another File.
+func (c *ScanCache) RemoveKnownFileByID(id int) {
+	for path, f := range c.knownFiles {
+		if f.ID == id {
+			delete(c.knownFiles, path)
+			return
+		}
+	}
+}
+
+// RenameKnownFile moves a known file to a new path, as when an audiobook
+// File's first Track changes. The file the cache holds, which orphan
+// cleanup also reads, gets the new path too.
+func (c *ScanCache) RenameKnownFile(oldPath, newPath string) {
+	f, ok := c.knownFiles[oldPath]
+	if !ok {
+		return
+	}
+	delete(c.knownFiles, oldPath)
+	f.Filepath = newPath
+	c.knownFiles[newPath] = f
 }

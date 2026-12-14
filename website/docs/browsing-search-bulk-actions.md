@@ -78,9 +78,9 @@ Merge, delete, and the review actions require Books Write. Users without it stil
 
 ## Bulk Downloads
 
-Select books, click **Download**, and choose from the available **EPUB**, **KePub**, **AZW3**, **MOBI**, **M4B**, **CBZ**, and **PDF** types. Shisho includes every matching main file, so a book with multiple editions of the same type contributes each edition. Supplements and sidecar files are not included.
+Select books, click **Download**, and choose from the available **EPUB**, **KePub**, **AZW3**, **MOBI**, **M4B**, **MP3**, **CBZ**, and **PDF** types. Shisho includes every matching main file, so a book with multiple editions of the same type contributes each edition. Supplements and sidecar files are not included.
 
-Each file is a generated copy with the book's current metadata written in; [Supported Formats](./supported-formats.md#capability-matrix) lists what each format carries. The source files in the library are not replaced. Shisho prepares the ZIP in a background job, and you can navigate elsewhere while it runs.
+MP3 audiobooks and audiobooks made of several files go in as their original files, without the book's current metadata, and an audiobook of several files becomes a folder of them in play order. Every other file is a generated copy with the book's current metadata written in; [Supported Formats](./supported-formats.md#capability-matrix) lists what each format carries. The source files in the library are not replaced. Shisho prepares the ZIP in a background job, and you can navigate elsewhere while it runs.
 
 ### Bulk Download Permissions
 

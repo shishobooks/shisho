@@ -22,6 +22,7 @@ func RegisterRoutes(e *echo.Group, db *bun.DB, manager *plugins.Manager, install
 	// eReader test data endpoints
 	test.POST("/libraries", h.createLibrary)
 	test.POST("/books", h.createBook)
+	test.POST("/audiobooks", h.createAudiobook)
 	test.POST("/persons", h.createPerson)
 	test.POST("/series", h.createSeries)
 	test.POST("/devices", h.createDevice)

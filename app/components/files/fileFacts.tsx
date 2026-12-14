@@ -7,14 +7,16 @@ import TextLink from "@/components/library/TextLink";
 import { languageLabel } from "@/constants/languages";
 import { isPageBasedFileType } from "@/libraries/utils";
 import {
-  FileTypeM4B,
   ReadingDirectionRTL,
   type File,
   type PluginIdentifierType,
 } from "@/types";
+import { sortedTracks } from "@/utils/audioTracks";
+import { isAudiobookFileType } from "@/utils/fileTypes";
 import {
   fileTypeLabel,
   formatBitrate,
+  formatCount,
   formatDate,
   formatDateTime,
   formatDuration,
@@ -40,11 +42,21 @@ const externalLink = (href: string, children: ReactNode) => (
 );
 
 /**
- * The quiet line under the file's name: length, the audio's codec and
- * bitrate, and size. The year is in the Released row.
+ * How many Tracks an audiobook File plays, when it's more than one, such as
+ * "12 Tracks". A single-file audiobook says nothing.
+ */
+export const fileTrackCount = (file: File): string | null => {
+  const count = file.tracks?.length ?? 0;
+  return count > 1 ? formatCount(count, "Track") : null;
+};
+
+/**
+ * The quiet line under the file's name: Tracks, length, the audio's codec
+ * and bitrate, and size. The year is in the Released row.
  */
 export const fileHeaderFacts = (file: File): ReactNode[] =>
   [
+    fileTrackCount(file),
     file.audiobook_duration_seconds
       ? formatDuration(file.audiobook_duration_seconds)
       : null,
@@ -100,9 +112,9 @@ export const fileEditionRows = (
       value: readingDirectionLabel(file.reading_direction),
     });
   }
-  // Audiobooks were often sold abridged, so an M4B always says which it is;
-  // another format says so only when it is.
-  if (file.file_type === FileTypeM4B || file.abridged === true) {
+  // Audiobooks were often sold abridged, so an audiobook always says which it
+  // is; another format says so only when it is.
+  if (isAudiobookFileType(file.file_type) || file.abridged === true) {
     rows.push({
       label: "Abridged",
       value: file.abridged == null ? "Unknown" : file.abridged ? "Yes" : "No",
@@ -140,6 +152,19 @@ export const fileIdentifierRows = (
   return rows;
 };
 
+// The folder a File is in. A File of Tracks is in its Book folder, above any
+// disc folder: its path is its first Track's, and the server sends where that
+// Track sits within the Book folder.
+const fileFolder = (file: File): string => {
+  const [first, ...rest] = sortedTracks(file.tracks);
+  const inFolder = first && rest.length > 0 ? `/${first.relative_path}` : null;
+  const end =
+    inFolder && file.filepath.endsWith(inFolder)
+      ? file.filepath.length - inFolder.length
+      : file.filepath.lastIndexOf("/");
+  return end > 0 ? file.filepath.slice(0, end) : "/";
+};
+
 /** Where the file sits and its format's technical facts. */
 export const fileDiskRows = (file: File): LabelGridRow[] => {
   const rows: LabelGridRow[] = [
@@ -158,6 +183,8 @@ export const fileDiskRows = (file: File): LabelGridRow[] => {
       value: formatDuration(file.audiobook_duration_seconds),
     });
   }
+  const tracks = fileTrackCount(file);
+  if (tracks) rows.push({ label: "Tracks", value: tracks });
   if (file.audiobook_codec) {
     rows.push({ label: "Codec", value: file.audiobook_codec });
   }
@@ -167,16 +194,18 @@ export const fileDiskRows = (file: File): LabelGridRow[] => {
       value: formatBitrate(file.audiobook_bitrate_bps),
     });
   }
-  const slash = file.filepath.lastIndexOf("/");
-  rows.push({
-    label: "File",
-    value: <MonoValue>{getFilename(file.filepath)}</MonoValue>,
-  });
+  // A File of Tracks has no one file to name; the Tracks section lists them.
+  if (!tracks) {
+    rows.push({
+      label: "File",
+      value: <MonoValue>{getFilename(file.filepath)}</MonoValue>,
+    });
+  }
   rows.push({
     label: "Folder",
     value: (
       <MonoValue className="text-muted-foreground">
-        {slash > 0 ? file.filepath.slice(0, slash) : "/"}
+        {fileFolder(file)}
       </MonoValue>
     ),
   });

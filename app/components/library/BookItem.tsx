@@ -47,6 +47,7 @@ import { isBookNeedsReview } from "@/utils/book";
 import { isCoverLoaded, markCoverLoaded } from "@/utils/coverCache";
 import { getCoverFileType, selectCoverFile } from "@/utils/coverSelection";
 import { bookCoverUrl } from "@/utils/coverUrl";
+import { isAudiobookFileType } from "@/utils/fileTypes";
 import { fileTypeLabel, formatCount, formatRating } from "@/utils/format";
 import { hasAnyCBZFile } from "@/utils/hasAnyCBZFile";
 import { formatProgress } from "@/utils/readingStatus";
@@ -78,7 +79,9 @@ const getAspectRatioClass = (
   const coverFile = selectCoverFile(files, coverAspectRatio);
   if (coverFile) {
     // Use the actual cover file's type
-    return coverFile.file_type === "m4b" ? "aspect-square" : "aspect-[2/3]";
+    return isAudiobookFileType(coverFile.file_type)
+      ? "aspect-square"
+      : "aspect-[2/3]";
   }
 
   // No cover - use getCoverFileType to determine which file type WOULD provide the cover

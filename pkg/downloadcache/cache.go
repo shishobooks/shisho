@@ -203,6 +203,10 @@ func (c *Cache) entryFor(book *models.Book, file *models.File, deliveredType str
 	if _, ok := models.ConversionChain(file.FileType, deliveredType); !ok {
 		return nil, errors.Wrapf(filegen.ErrNoConversion, "%s to %s", file.FileType, deliveredType)
 	}
+	// Generators read the File's path, which is only its first Track.
+	if file.IsMultiTrack() {
+		return nil, errors.Wrapf(filegen.ErrNotImplemented, "file %d has %d Tracks", file.ID, len(file.Tracks))
+	}
 
 	fp, err := ComputeFingerprint(book, file)
 	if err != nil {

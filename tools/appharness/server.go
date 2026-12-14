@@ -263,8 +263,12 @@ func (s *server) post(ctx context.Context, client *http.Client, path string, bod
 }
 
 // seed makes the first admin, a Library on the fixtures, and waits for the
-// scan to find every fixture.
-func (s *server) seed(ctx context.Context, library, password string) error {
+// scan to find every fixture, the QA server's own too withQA.
+func (s *server) seed(ctx context.Context, library, password string, withQA bool) error {
+	want := len(fixtures) + len(annexFixtures)
+	if withQA {
+		want += len(qaFixtures)
+	}
 	jar, _ := cookiejar.New(nil)
 	client := &http.Client{Jar: jar, Timeout: 30 * time.Second}
 	post := func(path string, body any) error { return s.post(ctx, client, path, body) }
@@ -305,7 +309,7 @@ func (s *server) seed(ctx context.Context, library, password string) error {
 		}
 		err = json.NewDecoder(resp.Body).Decode(&page)
 		resp.Body.Close()
-		if err == nil && page.Total >= len(fixtures)+len(annexFixtures) {
+		if err == nil && page.Total >= want {
 			return dateComicsBehind(ctx, filepath.Join(s.dir, "data.sqlite"))
 		}
 		select {
@@ -314,5 +318,5 @@ func (s *server) seed(ctx context.Context, library, password string) error {
 		case <-time.After(500 * time.Millisecond):
 		}
 	}
-	return errors.Errorf("the scan didn't find all %d fixtures in time; see server.log", len(fixtures)+len(annexFixtures))
+	return errors.Errorf("the scan didn't find all %d fixtures in time; see server.log", want)
 }

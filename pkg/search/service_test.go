@@ -985,3 +985,44 @@ func TestGlobalSearch_FindsGenresTagsAndPublishers(t *testing.T) {
 	assert.Empty(t, results.Publishers)
 	assert.NotNil(t, results.Publishers)
 }
+
+// A File of several Tracks is found by any Track's file name, not only its
+// first Track's, which is the File's own path.
+func TestGlobalSearch_FindsABookByALaterTracksFileName(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	ctx := context.Background()
+	library := &models.Library{Name: "Audio", CoverAspectRatio: "book"}
+	_, err := db.NewInsert().Model(library).Exec(ctx)
+	require.NoError(t, err)
+	book := &models.Book{
+		LibraryID: library.ID, Filepath: "/audio/Saga", Title: "Saga", TitleSource: "file",
+		SortTitle: "Saga", SortTitleSource: "file", AuthorSource: "file",
+	}
+	_, err = db.NewInsert().Model(book).Exec(ctx)
+	require.NoError(t, err)
+	file := &models.File{
+		LibraryID: library.ID, BookID: book.ID, Filepath: "/audio/Saga/01.m4b",
+		FileType: models.FileTypeM4B, FileRole: models.FileRoleMain, FilesizeBytes: 2,
+	}
+	_, err = db.NewInsert().Model(file).Exec(ctx)
+	require.NoError(t, err)
+	for i, path := range []string{"/audio/Saga/01.m4b", "/audio/Saga/02-Zephyr.m4b"} {
+		_, err = db.NewInsert().Model(&models.FileTrack{
+			LibraryID: library.ID, FileID: file.ID, SortOrder: i + 1, Filepath: path, FilesizeBytes: 1,
+			CreatedAt: time.Now(), UpdatedAt: time.Now(),
+		}).Exec(ctx)
+		require.NoError(t, err)
+	}
+
+	svc := NewService(db)
+	require.NoError(t, svc.IndexBook(ctx, book))
+	results, err := svc.GlobalSearch(ctx, library.ID, "Zephyr", allSections)
+	require.NoError(t, err)
+	require.Len(t, results.Books, 1)
+
+	require.NoError(t, svc.RebuildAllIndexes(ctx))
+	results, err = svc.GlobalSearch(ctx, library.ID, "Zephyr", allSections)
+	require.NoError(t, err)
+	require.Len(t, results.Books, 1, "after a rebuild")
+}

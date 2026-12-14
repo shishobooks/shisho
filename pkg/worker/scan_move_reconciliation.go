@@ -9,6 +9,7 @@ import (
 	"github.com/pkg/errors"
 	"github.com/robinjoseph08/golib/logger"
 	"github.com/shishobooks/shisho/pkg/books"
+	"github.com/shishobooks/shisho/pkg/fileutils"
 	"github.com/shishobooks/shisho/pkg/fingerprint"
 	"github.com/shishobooks/shisho/pkg/joblogs"
 	"github.com/shishobooks/shisho/pkg/libraries"
@@ -74,6 +75,11 @@ func (w *Worker) reconcileMoves(
 			return errors.WithStack(err)
 		}
 		if file.FileRole != models.FileRoleMain {
+			continue
+		}
+		if len(file.Tracks) > 1 {
+			// A File of several Tracks is matched by the regroup of its
+			// Book directory, Track by Track, not by one file's hash.
 			continue
 		}
 		if _, seen := scannedSet[file.Filepath]; seen {
@@ -177,20 +183,15 @@ func (w *Worker) reconcileMoves(
 			continue // shouldn't happen, but be defensive
 		}
 
-		// Match found — update the orphan's filepath to the new path.
+		// Match found: record the orphan at the new path, with its Track.
 		oldPath := orphanFile.Filepath
-		orphanFile.Filepath = newPath
-		if err := w.bookService.UpdateFile(ctx, orphanFile, books.UpdateFileOptions{
-			Columns: []string{"filepath"},
-		}); err != nil {
+		if err := w.bookService.RecordFileMove(ctx, orphanFile, newPath); err != nil {
 			jobLog.Warn("reconcile: failed to update filepath for moved orphan", logger.Data{
 				"file_id":  orphanFile.ID,
 				"old_path": oldPath,
 				"new_path": newPath,
 				"error":    err.Error(),
 			})
-			// Revert in-memory change so the file still goes through orphan cleanup.
-			orphanFile.Filepath = oldPath
 			continue
 		}
 
@@ -311,7 +312,11 @@ func (w *Worker) syncBookFilepathAfterMove(ctx context.Context, file *models.Fil
 		if f.ID == file.ID {
 			fPath = newFilePathClean
 		}
+		// An audio file in a disc folder lives in the folder's parent.
 		dir := filepath.Clean(filepath.Dir(fPath))
+		if models.IsAudiobookFileType(f.FileType) {
+			dir = filepath.Clean(fileutils.AudioBookDir(fPath, nil))
+		}
 		if commonDir == "" {
 			commonDir = dir
 			continue

@@ -11,8 +11,8 @@ import (
 )
 
 // builtInOrder ranks the built-in File Types in Shisho's built-in rules.
-// M4B is last, but as the only audiobook File Type it never competes with
-// the others.
+// The audiobook File Types come last, but they compete only with each other,
+// and M4B comes before MP3.
 var builtInOrder = []string{
 	models.FileTypeEPUB,
 	models.FileTypeKePub,
@@ -21,6 +21,7 @@ var builtInOrder = []string{
 	models.FileTypeCBZ,
 	models.FileTypePDF,
 	models.FileTypeM4B,
+	models.FileTypeMP3,
 }
 
 // BuiltInRules are Shisho's built-in Delivery Rules: every File Type

@@ -29,6 +29,7 @@ import { useFilePageUrl } from "@/hooks/useFilePageUrl";
 import { cn } from "@/libraries/utils";
 import { PluginHookMetadataEnricher, type Book } from "@/types";
 import { formatAuthorCredits } from "@/utils/authorRoles";
+import { isAudiobookFileType } from "@/utils/fileTypes";
 import {
   fileLabel,
   fileTypeLabel,
@@ -97,7 +98,8 @@ export function IdentifyBookDialog({
   const selectedFile = selectedFileId
     ? mainFiles.find((f) => f.id === selectedFileId)
     : pickInitialFile(book);
-  const isAudiobook = selectedFile?.file_type === "m4b";
+  const isAudiobook =
+    selectedFile != null && isAudiobookFileType(selectedFile.file_type);
 
   // Submit a search. Each explicit search is a new query, even with the
   // parameters of the last one: a refetch that failed would keep the earlier

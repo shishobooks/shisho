@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/shishobooks/shisho/pkg/mediafile"
+	"github.com/shishobooks/shisho/pkg/natsort"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -26,7 +27,7 @@ func flatPages(n int) []string {
 func assertChapterLayout(t *testing.T, paths []string, want []expectedChapter) {
 	t.Helper()
 	for i := 1; i < len(paths); i++ {
-		assert.Negative(t, naturalCompare(paths[i-1], paths[i]), "Shisho order: %q before %q", paths[i-1], paths[i])
+		assert.Negative(t, natsort.Compare(paths[i-1], paths[i]), "Shisho order: %q before %q", paths[i-1], paths[i])
 		assert.Negative(t, mupdfCompare(paths[i-1], paths[i], false), "MuPDF order, unsigned char: %q before %q", paths[i-1], paths[i])
 		assert.Negative(t, mupdfCompare(paths[i-1], paths[i], true), "MuPDF order, signed char: %q before %q", paths[i-1], paths[i])
 		assert.True(t, sortsBeforeEverywhere(paths[i-1], paths[i]), "Finder-style order: %q before %q", paths[i-1], paths[i])

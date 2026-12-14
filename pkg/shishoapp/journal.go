@@ -218,6 +218,7 @@ func (h *handler) takeEvent(ctx context.Context, c echo.Context, user *models.Us
 			return unreadable(problem.err)
 		}
 	}
+	protocol := requestProtocol(c)
 	var apply func(claim claimFunc, keep madeFunc) (eventOutcome, error)
 	switch ev.Type {
 	case JournalEventReadingPosition:
@@ -226,7 +227,7 @@ func (h *handler) takeEvent(ctx context.Context, c echo.Context, user *models.Us
 			return reject(problem), nil
 		}
 		apply = func(claim claimFunc, keep madeFunc) (eventOutcome, error) {
-			return h.applyPosition(ctx, user, device, clock, ev.At, p, claim, keep)
+			return h.applyPosition(ctx, user, device, protocol, clock, ev.At, p, claim, keep)
 		}
 	case JournalEventReadingSession:
 		p, problem := decodePayload[JournalSessionPayload](c, ev)
@@ -234,7 +235,7 @@ func (h *handler) takeEvent(ctx context.Context, c echo.Context, user *models.Us
 			return reject(problem), nil
 		}
 		apply = func(claim claimFunc, _ madeFunc) (eventOutcome, error) {
-			return h.applySession(ctx, user, device, installation, clock, p, claim)
+			return h.applySession(ctx, user, device, installation, protocol, clock, p, claim)
 		}
 	case JournalEventBookmarkCreate:
 		p, problem := decodePayload[JournalBookmarkCreatePayload](c, ev)
@@ -242,7 +243,7 @@ func (h *handler) takeEvent(ctx context.Context, c echo.Context, user *models.Us
 			return reject(problem), nil
 		}
 		apply = func(claim claimFunc, _ madeFunc) (eventOutcome, error) {
-			return h.applyBookmarkCreate(ctx, user, clock, ev.At, p, claim)
+			return h.applyBookmarkCreate(ctx, user, protocol, clock, ev.At, p, claim)
 		}
 	case JournalEventBookmarkNote:
 		p, problem := decodePayload[JournalBookmarkNotePayload](c, ev)
@@ -250,7 +251,7 @@ func (h *handler) takeEvent(ctx context.Context, c echo.Context, user *models.Us
 			return reject(problem), nil
 		}
 		apply = func(claim claimFunc, _ madeFunc) (eventOutcome, error) {
-			return h.applyBookmarkNote(ctx, user, clock, ev.At, p, claim)
+			return h.applyBookmarkNote(ctx, user, protocol, clock, ev.At, p, claim)
 		}
 	case JournalEventBookmarkDelete:
 		p, problem := decodePayload[JournalBookmarkRef](c, ev)
@@ -258,7 +259,7 @@ func (h *handler) takeEvent(ctx context.Context, c echo.Context, user *models.Us
 			return reject(problem), nil
 		}
 		apply = func(claim claimFunc, _ madeFunc) (eventOutcome, error) {
-			return h.applyBookmarkDelete(ctx, user, clock, ev.At, p, claim)
+			return h.applyBookmarkDelete(ctx, user, protocol, clock, ev.At, p, claim)
 		}
 	case JournalEventPageFlow:
 		p, problem := decodePayload[JournalPageFlowPayload](c, ev)
@@ -400,14 +401,27 @@ const (
 	refusedBeforeAccount = "The event is from before your account was made, so it was recorded for an earlier server at this address, or the device's clock was wrong."
 )
 
-// readableFile reports whether user can reach fileID.
-func (h *handler) readableFile(ctx context.Context, user *models.User, fileID int) (bool, error) {
-	libraryID, err := h.reading.FileLibraryID(ctx, fileID)
+// readableFile reports whether user, in an app speaking protocol, can
+// reach fileID. A File of several Tracks is missing to an app that can't
+// open one, as the feed and the File routes treat it (ADR 0037): such an
+// app may still hold events about it from before a Scan made it one, such
+// as finishing what was then Part 1, which would finish the whole File.
+func (h *handler) readableFile(ctx context.Context, user *models.User, protocol, fileID int) (bool, error) {
+	var libraryID, tracks int
+	err := h.db.NewSelect().
+		Model((*models.File)(nil)).
+		Column("f.library_id").
+		ColumnExpr("(SELECT COUNT(*) FROM file_tracks AS ft WHERE ft.file_id = f.id)").
+		Where("f.id = ?", fileID).
+		Scan(ctx, &libraryID, &tracks)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
 		return false, errors.WithStack(err)
+	}
+	if tracks > 1 && !opensMultiTrack(protocol) {
+		return false, nil
 	}
 	return user.HasLibraryAccess(libraryID), nil
 }
@@ -415,7 +429,7 @@ func (h *handler) readableFile(ctx context.Context, user *models.User, fileID in
 // applyPosition sends a Reading Position update through the update
 // service at the time it happened, which starts, resumes, and finishes
 // Read-throughs by the same rules as the web player.
-func (h *handler) applyPosition(ctx context.Context, user *models.User, device *devices.Device, clock deviceClock,
+func (h *handler) applyPosition(ctx context.Context, user *models.User, device *devices.Device, protocol int, clock deviceClock,
 	at time.Time, p JournalPositionPayload, claim claimFunc, keep madeFunc) (eventOutcome, error) {
 	forms := 0
 	for _, given := range []bool{p.CFI != nil, p.Page != nil, p.Seconds != nil} {
@@ -426,7 +440,7 @@ func (h *handler) applyPosition(ctx context.Context, user *models.User, device *
 	if forms != 1 {
 		return eventOutcome{refused: "A position has exactly one of cfi, page, or seconds."}, nil
 	}
-	if ok, err := h.readableFile(ctx, user, p.FileID); err != nil || !ok {
+	if ok, err := h.readableFile(ctx, user, protocol, p.FileID); err != nil || !ok {
 		return eventOutcome{refused: refusedFile}, err
 	}
 	occurred, ok := clock.instant(at)
@@ -483,14 +497,14 @@ type journalSession struct {
 // made, when it ends later, and a session the user deleted stays deleted
 // (ADR 0024).
 func (h *handler) applySession(ctx context.Context, user *models.User, device *devices.Device, installation string,
-	clock deviceClock, p JournalSessionPayload, claim claimFunc) (eventOutcome, error) {
+	protocol int, clock deviceClock, p JournalSessionPayload, claim claimFunc) (eventOutcome, error) {
 	if p.EndedAt.Before(p.StartedAt) {
 		return eventOutcome{refused: "A Reading Session can't end before it starts."}, nil
 	}
 	if p.EndedAt.Sub(p.StartedAt) > maxSessionLength {
 		return eventOutcome{refused: "A Reading Session lasts at most a day."}, nil
 	}
-	if ok, err := h.readableFile(ctx, user, p.FileID); err != nil || !ok {
+	if ok, err := h.readableFile(ctx, user, protocol, p.FileID); err != nil || !ok {
 		return eventOutcome{refused: refusedFile}, err
 	}
 	started, ok := clock.instant(p.StartedAt)

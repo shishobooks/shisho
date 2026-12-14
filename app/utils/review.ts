@@ -1,9 +1,5 @@
-import {
-  FileTypeM4B,
-  type Book,
-  type File,
-  type ReviewOverride,
-} from "@/types";
+import { type Book, type File, type ReviewOverride } from "@/types";
+import { isAudiobookFileType } from "@/utils/fileTypes";
 
 /**
  * The review fields that belong to the book rather than to one of its
@@ -41,7 +37,7 @@ export function missingReviewFields(
   bookFields: string[],
   audioFields: string[],
 ): string[] {
-  const isAudio = file.file_type === FileTypeM4B;
+  const isAudio = isAudiobookFileType(file.file_type);
   const missing: string[] = [];
 
   for (const field of bookFields) {

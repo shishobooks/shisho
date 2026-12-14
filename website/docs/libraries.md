@@ -39,7 +39,7 @@ A simple unmanaged layout is:
     └── The Martian.epub
 ```
 
-Keep unrelated books in separate directories when you manage the layout yourself.
+Keep unrelated books in separate directories when you manage the layout yourself. A book's audio files, including those in disc folders such as `CD1`, can make up one audiobook; see [Audiobooks of Several Files](./supported-formats.md#audiobooks-of-several-files).
 
 ## File Organization
 
