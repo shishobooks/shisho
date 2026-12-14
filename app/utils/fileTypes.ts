@@ -66,7 +66,7 @@ export const canAddChapters = (fileType: string): boolean =>
   isAudiobookFileType(fileType);
 
 /** Orders ebook files when none is the Preferred Cover: EPUB, then KePub,
- *  then AZW3, then MOBI, then the other ebook formats, which share a rank so a
+ *  AZW3, MOBI, CBZ and PDF, then any other type, which share a rank so a
  *  stable sort keeps their order. Mirrors models.EbookCoverRank. */
 export const ebookCoverRank = (fileType: string): number => {
   switch (fileType) {
@@ -78,7 +78,11 @@ export const ebookCoverRank = (fileType: string): number => {
       return 2;
     case FileTypeMOBI:
       return 3;
-    default:
+    case FileTypeCBZ:
       return 4;
+    case FileTypePDF:
+      return 5;
+    default:
+      return 6;
   }
 };

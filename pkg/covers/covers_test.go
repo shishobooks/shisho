@@ -218,10 +218,10 @@ func TestSelectFile(t *testing.T) {
 			expectedFileID: mobi.ID,
 		},
 		{
-			name:           "the other ebook formats keep their order",
+			name:           "CBZ comes before PDF",
 			files:          []*models.File{pdf, cbz},
 			aspectRatio:    "book",
-			expectedFileID: pdf.ID,
+			expectedFileID: cbz.ID,
 		},
 		{
 			name:           "preferred MOBI wins over EPUB",

@@ -128,8 +128,10 @@ func IsAudiobookFileType(fileType string) bool {
 }
 
 // EbookCoverRank orders ebook files when no file is the Preferred Cover:
-// EPUB, then KePub, then AZW3, then MOBI, then the other ebook formats, which
-// share a rank so a stable sort keeps their order. app/utils/fileTypes.ts
+// EPUB, then KePub, AZW3, MOBI, CBZ and PDF, then any other type, which share
+// a rank so a stable sort keeps their order. Every built-in type gets its own
+// rank because loaders return Files in different orders, and a tie would let
+// one page pick a different cover than another. app/utils/fileTypes.ts
 // mirrors it.
 func EbookCoverRank(fileType string) int {
 	switch fileType {
@@ -141,8 +143,12 @@ func EbookCoverRank(fileType string) int {
 		return 2
 	case FileTypeMOBI:
 		return 3
+	case FileTypeCBZ:
+		return 4
+	case FileTypePDF:
+		return 5
 	}
-	return 4
+	return 6
 }
 
 // Reading Directions: the order a Page-based File's pages run in. A File

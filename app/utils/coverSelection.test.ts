@@ -195,7 +195,7 @@ describe("selectCoverFile", () => {
     expect(selectCoverFile([epubMain, cbzMain], "book")?.id).toBe(epubMain.id);
   });
 
-  it("orders EPUB, then AZW3, then MOBI, then the other ebook formats", () => {
+  it("orders EPUB, then AZW3, then MOBI, then CBZ, then PDF", () => {
     expect(
       selectCoverFile([cbzMain, mobiMain, azw3Main, epubMain], "book")?.id,
     ).toBe(epubMain.id);
@@ -205,7 +205,7 @@ describe("selectCoverFile", () => {
     expect(selectCoverFile([pdfMain, cbzMain, mobiMain], "book")?.id).toBe(
       mobiMain.id,
     );
-    expect(selectCoverFile([pdfMain, cbzMain], "book")?.id).toBe(pdfMain.id);
+    expect(selectCoverFile([pdfMain, cbzMain], "book")?.id).toBe(cbzMain.id);
   });
 
   it("preferred MOBI wins over EPUB", () => {

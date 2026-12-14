@@ -23,7 +23,7 @@ const pickFirst = (bucket: File[]): File =>
  * pkg/covers.SelectFile logic. Supplements are excluded — they don't
  * represent the book. Within each bucket (ebook / audiobook), a file with
  * is_preferred_cover takes priority; otherwise ebooks go EPUB, KePub, AZW3,
- * MOBI, then the rest in their given order.
+ * MOBI, CBZ, then PDF.
  */
 export const selectCoverFile = (
   files: File[] | undefined,

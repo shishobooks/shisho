@@ -26,8 +26,8 @@ const (
 // when the preferred kind has no covers — a book-only library still gets a
 // cover for an audiobook-only book, and vice versa. Supplements are excluded
 // from selection regardless of cover state — they don't represent the book.
-// Among ebook files with no Preferred Cover, EPUB comes first, then AZW3, then
-// MOBI, then the rest in their given order (models.EbookCoverRank).
+// Among ebook files with no Preferred Cover, EPUB comes first, then KePub,
+// AZW3, MOBI, CBZ and PDF (models.EbookCoverRank).
 func SelectFile(files []*models.File, coverAspectRatio string) *models.File {
 	var bookFiles, audiobookFiles []*models.File
 	for _, f := range files {

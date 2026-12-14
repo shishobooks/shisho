@@ -94,11 +94,12 @@ describe("isMainEligibleFileType", () => {
 });
 
 describe("ebookCoverRank", () => {
-  it("orders EPUB, KePub, AZW3, MOBI, then the rest together", () => {
+  it("orders EPUB, KePub, AZW3, MOBI, CBZ, PDF, then the rest", () => {
     expect(ebookCoverRank("epub")).toBeLessThan(ebookCoverRank("kepub"));
     expect(ebookCoverRank("kepub")).toBeLessThan(ebookCoverRank("azw3"));
     expect(ebookCoverRank("azw3")).toBeLessThan(ebookCoverRank("mobi"));
     expect(ebookCoverRank("mobi")).toBeLessThan(ebookCoverRank("cbz"));
-    expect(ebookCoverRank("cbz")).toBe(ebookCoverRank("pdf"));
+    expect(ebookCoverRank("cbz")).toBeLessThan(ebookCoverRank("pdf"));
+    expect(ebookCoverRank("pdf")).toBeLessThan(ebookCoverRank("plugin-format"));
   });
 });
