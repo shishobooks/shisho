@@ -69,7 +69,7 @@ func TestBlankForRecipient_TrackNames(t *testing.T) {
 	var got struct {
 		Files []struct {
 			Tracks []struct {
-				Filename        string  `json:"filename"`
+				RelativePath    string  `json:"relative_path"`
 				DurationSeconds float64 `json:"duration_seconds"`
 			} `json:"tracks"`
 		} `json:"files"`
@@ -77,7 +77,7 @@ func TestBlankForRecipient_TrackNames(t *testing.T) {
 	require.NoError(t, json.Unmarshal(body, &got))
 	require.Len(t, got.Files[0].Tracks, 2, "the File row still counts its Tracks")
 	for _, track := range got.Files[0].Tracks {
-		assert.Empty(t, track.Filename)
+		assert.Empty(t, track.RelativePath)
 	}
 	assert.InDelta(t, 20, got.Files[0].Tracks[1].DurationSeconds, 0)
 }

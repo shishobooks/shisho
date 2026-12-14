@@ -48,20 +48,24 @@ type FileTrack struct {
 	// which File it belongs to. Nil until a Scan reads them.
 	Narrators *StringList `json:"-"`
 
-	// Filename is the Track's file name, which the UI shows. It is not
-	// stored: MarshalJSON fills it, since Bun runs no row hooks for a
-	// has-many relation.
-	Filename string `bun:"-" json:"filename"`
+	// RelativePath is the Track's path within its Book folder, which the UI
+	// shows: its file name, after its disc folder when it is in one, so
+	// CD1's "01" and CD2's "01" tell apart. It is not stored: MarshalJSON
+	// fills it, since Bun runs no row hooks for a has-many relation.
+	RelativePath string `bun:"-" json:"relative_path"`
 }
 
-// MarshalJSON writes the Track with its file name, empty when its path was
-// blanked, as for a Share Link recipient.
+// MarshalJSON writes the Track with its path within its Book folder, empty
+// when its path was blanked, as for a Share Link recipient.
 func (t FileTrack) MarshalJSON() ([]byte, error) {
 	type plain FileTrack
 	p := plain(t)
-	p.Filename = ""
+	p.RelativePath = ""
 	if t.Filepath != "" {
-		p.Filename = filepath.Base(t.Filepath)
+		p.RelativePath = filepath.Base(t.Filepath)
+		if disc := filepath.Base(filepath.Dir(t.Filepath)); IsDiscFolder(disc) {
+			p.RelativePath = disc + "/" + p.RelativePath
+		}
 	}
 	return json.Marshal(p)
 }

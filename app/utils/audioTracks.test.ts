@@ -22,7 +22,7 @@ const track = (
     sort_order: sortOrder,
     duration_seconds: durationSeconds,
     filesize_bytes: 1000,
-    filename: `${sortOrder}.mp3`,
+    relative_path: `${sortOrder}.mp3`,
   }) as FileTrack;
 
 const fileWith = (

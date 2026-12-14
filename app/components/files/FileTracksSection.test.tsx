@@ -9,14 +9,14 @@ import FileTracksSection from "./FileTracksSection";
 const track = (
   id: number,
   sortOrder: number,
-  filename: string,
+  relativePath: string,
   durationSeconds: number,
   title?: string,
 ): FileTrack => ({
   id,
   file_id: 1,
   sort_order: sortOrder,
-  filename,
+  relative_path: relativePath,
   filesize_bytes: 1000,
   duration_seconds: durationSeconds,
   title,
@@ -55,6 +55,21 @@ describe("FileTracksSection", () => {
       within(second).getByText("02 - The Vanishing Glass.mp3"),
     ).toBeInTheDocument();
     expect(within(second).getByText("20:34")).toBeInTheDocument();
+  });
+
+  it("names a Track in a disc folder with its disc folder, so the order reads right", () => {
+    renderSection(
+      fileWith([
+        track(1, 1, "CD1/01 Departure.mp3", 10),
+        track(2, 2, "CD2/01 Night Market.mp3", 10),
+      ]),
+    );
+
+    const [first, second] = screen.getAllByRole("listitem");
+    expect(within(first).getByText("CD1/01 Departure.mp3")).toBeInTheDocument();
+    expect(
+      within(second).getByText("CD2/01 Night Market.mp3"),
+    ).toBeInTheDocument();
   });
 
   it("shows nothing for a File of one Track", () => {

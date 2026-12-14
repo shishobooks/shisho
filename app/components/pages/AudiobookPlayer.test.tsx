@@ -1643,7 +1643,7 @@ describe("AudiobookPlayer with several Tracks", () => {
     sort_order: sortOrder,
     duration_seconds: seconds,
     filesize_bytes: 1000,
-    filename: `${sortOrder}.mp3`,
+    relative_path: `${sortOrder}.mp3`,
   });
   // Three ten-minute Tracks: 0-600, 600-1200, 1200-1800.
   const multiTrackFile = {

@@ -111,7 +111,7 @@ describe("Tracks", () => {
     id,
     file_id: 1,
     sort_order: id,
-    filename: `${id}.mp3`,
+    relative_path: `${id}.mp3`,
     filesize_bytes: 500,
     duration_seconds: 600,
   });
@@ -140,6 +140,34 @@ describe("Tracks", () => {
     expect(
       fileDiskRows(mp3(1)).find((row) => row.label === "Tracks"),
     ).toBeUndefined();
+  });
+
+  const diskValue = (f: File, label: string) => {
+    const row = fileDiskRows(f).find((r) => r.label === label);
+    return row ? render(<>{row.value}</>).container.textContent : undefined;
+  };
+
+  it("shows the Book folder for a File of Tracks, not its first Track's file", () => {
+    const discs = file({
+      file_type: "mp3",
+      filepath: "/library/Lantern Road/CD1/01 Departure.mp3",
+      tracks: [
+        { ...track(1), relative_path: "CD1/01 Departure.mp3" },
+        { ...track(2), relative_path: "CD2/01 Night Market.mp3" },
+      ],
+    });
+    expect(diskValue(discs, "File")).toBeUndefined();
+    expect(diskValue(discs, "Folder")).toBe("/library/Lantern Road");
+  });
+
+  it("shows a single-file audiobook's file and folder", () => {
+    const single = file({
+      file_type: "m4b",
+      filepath: "/library/Tidewater/CD1/Tidewater.m4b",
+      tracks: [{ ...track(1), relative_path: "CD1/Tidewater.m4b" }],
+    });
+    expect(diskValue(single, "File")).toBe("Tidewater.m4b");
+    expect(diskValue(single, "Folder")).toBe("/library/Tidewater/CD1");
   });
 
   it("says whether an MP3 audiobook is abridged, as an M4B does", () => {

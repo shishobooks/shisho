@@ -11,6 +11,7 @@ import {
   type File,
   type PluginIdentifierType,
 } from "@/types";
+import { sortedTracks } from "@/utils/audioTracks";
 import { isAudiobookFileType } from "@/utils/fileTypes";
 import {
   fileTypeLabel,
@@ -151,6 +152,19 @@ export const fileIdentifierRows = (
   return rows;
 };
 
+// The folder a File is in. A File of Tracks is in its Book folder, above any
+// disc folder: its path is its first Track's, and the server sends where that
+// Track sits within the Book folder.
+const fileFolder = (file: File): string => {
+  const [first, ...rest] = sortedTracks(file.tracks);
+  const inFolder = first && rest.length > 0 ? `/${first.relative_path}` : null;
+  const end =
+    inFolder && file.filepath.endsWith(inFolder)
+      ? file.filepath.length - inFolder.length
+      : file.filepath.lastIndexOf("/");
+  return end > 0 ? file.filepath.slice(0, end) : "/";
+};
+
 /** Where the file sits and its format's technical facts. */
 export const fileDiskRows = (file: File): LabelGridRow[] => {
   const rows: LabelGridRow[] = [
@@ -180,16 +194,18 @@ export const fileDiskRows = (file: File): LabelGridRow[] => {
       value: formatBitrate(file.audiobook_bitrate_bps),
     });
   }
-  const slash = file.filepath.lastIndexOf("/");
-  rows.push({
-    label: "File",
-    value: <MonoValue>{getFilename(file.filepath)}</MonoValue>,
-  });
+  // A File of Tracks has no one file to name; the Tracks section lists them.
+  if (!tracks) {
+    rows.push({
+      label: "File",
+      value: <MonoValue>{getFilename(file.filepath)}</MonoValue>,
+    });
+  }
   rows.push({
     label: "Folder",
     value: (
       <MonoValue className="text-muted-foreground">
-        {slash > 0 ? file.filepath.slice(0, slash) : "/"}
+        {fileFolder(file)}
       </MonoValue>
     ),
   });

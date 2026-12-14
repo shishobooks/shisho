@@ -174,7 +174,7 @@ func listAudioPathsForBookDir(bookDir string, roots []string) ([]string, error) 
 		for _, e := range entries {
 			path := filepath.Join(dir, e.Name())
 			if e.IsDir() {
-				if top && fileutils.IsDiscFolder(e.Name()) && fileutils.AudioBookDir(filepath.Join(path, "x"), roots) == bookDir {
+				if top && models.IsDiscFolder(e.Name()) && fileutils.AudioBookDir(filepath.Join(path, "x"), roots) == bookDir {
 					if err := walk(path, false); err != nil {
 						return err
 					}
@@ -607,7 +607,7 @@ func bookBelongsToDir(bookPath, bookDir string) bool {
 	if bookPath == bookDir {
 		return true
 	}
-	return filepath.Dir(bookPath) == bookDir && fileutils.IsDiscFolder(filepath.Base(bookPath))
+	return filepath.Dir(bookPath) == bookDir && models.IsDiscFolder(filepath.Base(bookPath))
 }
 
 // movedAudioFile is a File found to have moved with its folder: its Tracks

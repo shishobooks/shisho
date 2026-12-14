@@ -6,7 +6,8 @@ import { formatCount, formatPlayerTime } from "@/utils/format";
 
 /**
  * The Tracks an audiobook File plays in order, read-only: each one's place,
- * file name (with its title tag beneath, when it has one), and length. A
+ * path within the Book folder (with its title tag beneath, when it has one),
+ * and length. A
  * File of one Track has nothing to list that the On disk section doesn't.
  */
 const FileTracksSection = ({ file }: { file: File }) => {
@@ -32,7 +33,7 @@ const FileTracksSection = ({ file }: { file: File }) => {
             </span>
             <div className="min-w-0 flex-1">
               <TruncatedText className="truncate text-sm">
-                {track.filename}
+                {track.relative_path}
               </TruncatedText>
               {track.title && (
                 <TruncatedText className="truncate text-xs text-muted-foreground">

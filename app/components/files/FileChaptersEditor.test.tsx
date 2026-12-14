@@ -1934,7 +1934,7 @@ describe("FileChaptersEditor - an audiobook of several Tracks", () => {
     id,
     file_id: 1,
     sort_order: sortOrder,
-    filename: `${sortOrder}.mp3`,
+    relative_path: `${sortOrder}.mp3`,
     filesize_bytes: 1000,
     duration_seconds: 600,
   });
