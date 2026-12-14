@@ -126,15 +126,16 @@ func FileCacheKey(f *models.File) string {
 // API callers may supply the shared thumbnail cache to honor size/aspect query
 // parameters. Calls without a cache always serve the original image.
 //
-// Original-image conditional GET uses an ETag of `"<file_id>-<mtime_unix_nano>"`
-// (nanoseconds, so a cover replaced twice in one second still changes it) and intentionally
-// omits Last-Modified. SelectFile's choice depends on the library's
-// CoverAspectRatio and which files belong to the book, so the served file's
-// identity can change without any change to the new cover's mtime — flipping
-// CoverAspectRatio on a hybrid book (EPUB + M4B) swaps which file's cover is
-// served, and the new cover may have an older mtime than the previously-served
-// one. Mtime-only revalidation would return stale 304s in that case; baking
-// the file ID into the validator ensures it bumps whenever selection changes.
+// Original-image conditional GET uses an ETag of
+// `"<file_id>-<mtime_unix_nano>"`, in nanoseconds so a cover replaced twice
+// in one second still changes it, and intentionally omits Last-Modified.
+// SelectFile's choice depends on the library's CoverAspectRatio and which
+// files belong to the book, so the served file's identity can change without
+// any change to the new cover's mtime: flipping CoverAspectRatio on a hybrid
+// book (EPUB + M4B) swaps which file's cover is served, and the new cover may
+// have an older mtime than the previously-served one. Mtime-only
+// revalidation would return stale 304s in that case; baking the file ID into
+// the validator ensures it bumps whenever selection changes.
 func ServeBookCover(c echo.Context, files []*models.File, coverAspectRatio, cacheControl, resource string, thumbnailCaches ...*ThumbnailCache) error {
 	coverFile := SelectFile(files, coverAspectRatio)
 	if coverFile == nil || coverFile.CoverImageFilename == nil || *coverFile.CoverImageFilename == "" {
