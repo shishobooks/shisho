@@ -86,17 +86,28 @@ test.describe("Audiobook Tracks", () => {
       .poll(async () => Number(await seek.getAttribute("aria-valuenow")))
       .toBeGreaterThanOrEqual(TRACK_SECONDS - 2);
 
-    // The src of the audio element playing now, one per Track.
-    const playingSrc = () =>
-      page.evaluate(
-        () =>
-          Array.from(document.querySelectorAll("audio")).find((a) => !a.paused)
-            ?.src ?? null,
+    // Every Track's src that plays, in order: each Track plays in its own
+    // element, so a src is a Track. Recording each one as it plays, rather
+    // than polling for the element playing now, holds on a slow runner,
+    // where the first Track's last two seconds can be over by the first
+    // poll. A primed idle element is paused at once, so it never counts.
+    await page.evaluate(() => {
+      const played: string[] = [];
+      (window as unknown as { played: string[] }).played = played;
+      document.addEventListener(
+        "timeupdate",
+        (e) => {
+          const audio = e.target as HTMLAudioElement;
+          if (audio.paused || played.at(-1) === audio.src) return;
+          played.push(audio.src);
+        },
+        true,
       );
+    });
+    const playedSrcs = () =>
+      page.evaluate(() => (window as unknown as { played: string[] }).played);
 
     await page.getByRole("button", { name: "Play", exact: true }).click();
-    await expect.poll(playingSrc).toContain("/tracks/");
-    const firstSrc = await playingSrc();
 
     // Playback carries on past the boundary, in the other Track.
     await expect
@@ -104,9 +115,10 @@ test.describe("Audiobook Tracks", () => {
         timeout: 15_000,
       })
       .toBeGreaterThan(TRACK_SECONDS + 0.5);
-    const secondSrc = await playingSrc();
-    expect(secondSrc).toContain("/tracks/");
-    expect(secondSrc).not.toBe(firstSrc);
+    const played = await playedSrcs();
+    expect(played.length).toBeGreaterThanOrEqual(2);
+    for (const src of played) expect(src).toContain("/tracks/");
+    expect(played[1]).not.toBe(played[0]);
 
     const saved = page.waitForResponse(
       (resp) =>
