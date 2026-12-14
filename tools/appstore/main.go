@@ -3,6 +3,7 @@
 //	go run ./tools/appstore release [-build NUMBER] [-screenshots DIR] [-check]
 //	go run ./tools/appstore publish [-next VERSION]
 //	go run ./tools/appstore uploadable
+//	go run ./tools/appstore changes [-since BUILD_OR_REF] [-until BUILD_OR_REF]
 //
 // `release` submits the marketing version for App Review: it drafts What's
 // New with Claude, for the maintainer to edit, uploads the listing
@@ -12,8 +13,13 @@
 // commit its build came from, and moves the marketing version on.
 // `uploadable` fails once App Store Connect takes no more builds of the
 // marketing version, for TestFlight's workflow to check before it builds.
+// `changes` lists the app's commits since the version last sent to Apple,
+// or since a build, with the What's New Claude would draft for them, to
+// judge whether there's enough for another. Without the API key it starts
+// from the last release's tag.
 // docs/agents/releases.md has the process; use the mise tasks
-// (`mise ios:release`, `mise ios:publish`, `mise ios:upload:check`).
+// (`mise ios:release`, `mise ios:publish`, `mise ios:upload:check`,
+// `mise ios:changes`).
 package main
 
 import (
@@ -46,11 +52,16 @@ func main() {
 
 func run(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: appstore release [flags] | publish [flags] | uploadable")
+		return errors.New("usage: appstore release [flags] | publish [flags] | uploadable | changes [flags]")
 	}
 	root, err := os.Getwd()
 	if err != nil {
 		return errors.WithStack(err)
+	}
+	if args[0] == "changes" {
+		// Before the key: it needs none, and with -since never uses it.
+		sources := changeSources{build: uploadedBuildCommit, submitted: submittedSource(), draft: draftNotes}
+		return previewChanges(ctx, repo{root}, args[1:], sources, os.Stdout)
 	}
 	c, err := newClient()
 	if err != nil {
@@ -128,22 +139,14 @@ func release(ctx context.Context, s *store, r repo, args []string) error {
 		return errors.Errorf("the app changed since build %s; wait for TestFlight's workflow to upload a newer one, or submit it anyway with `mise ios:release -- -build %s`%s",
 			build.attr("version"), build.attr("version"), takeOut(resuming))
 	}
-	last, err := r.lastRelease(ctx)
+	last, err := r.lastRelease(ctx, "HEAD")
 	if err != nil {
 		return err
 	}
 	// Read before -check stops, so a moved minimumServerVersion shows there.
 	var server servers
 	if last != "" {
-		was, err := r.minimumServer(ctx, last)
-		if err != nil {
-			return err
-		}
-		now, err := r.minimumServer(ctx, commit)
-		if err != nil {
-			return err
-		}
-		if server, err = newServers(was, now); err != nil {
+		if server, err = r.servers(ctx, last, commit); err != nil {
 			return err
 		}
 	}
@@ -284,12 +287,9 @@ func publish(ctx context.Context, s *store, r repo, args []string) error {
 	if err != nil {
 		return err
 	}
-	build, err := s.get(ctx, "/v1/appStoreVersions/"+found.ID+"/build")
+	build, err := s.buildOf(ctx, found)
 	if err != nil {
 		return err
-	}
-	if build == nil {
-		return errors.Errorf("version %s has no build", version)
 	}
 	commit, err := buildCommit(ctx, build.attr("version"))
 	if err != nil {
@@ -331,11 +331,7 @@ func (r repo) notes(ctx context.Context, version, number, last, build string, se
 	if _, err := os.Stat(path); os.IsNotExist(err) {
 		text, err := os.ReadFile(r.notesPath(version))
 		if os.IsNotExist(err) {
-			changes, err := r.changes(ctx, last, build)
-			if err != nil {
-				return "", err
-			}
-			drafted, err := draftNotes(ctx, notesPrompt(server), changes)
+			drafted, err := r.draft(ctx, last, build, server, draftNotes)
 			if err != nil {
 				return "", err
 			}
@@ -390,6 +386,18 @@ App Store Connect shows plain text: no Markdown, bold, or emoji. No marketing, n
 	return prompt
 }
 
+// draft is What's New for the app's commits after last up to build, as
+// drafter writes it from notesPrompt: `release` and `changes` share it.
+func (r repo) draft(ctx context.Context, last, build string, server servers,
+	drafter func(ctx context.Context, prompt, changes string) (string, error),
+) (string, error) {
+	changes, err := r.changes(ctx, last, build)
+	if err != nil {
+		return "", err
+	}
+	return drafter(ctx, notesPrompt(server), changes)
+}
+
 func draftNotes(ctx context.Context, prompt, changes string) (string, error) {
 	// No tools: it only turns the commits into text.
 	cmd := exec.CommandContext(ctx, "claude", "-p", prompt, "--tools", "", "--strict-mcp-config", "--no-session-persistence")
@@ -428,31 +436,89 @@ func (r repo) commitAndPush(ctx context.Context, subject, file string) error {
 }
 
 // buildCommit is the commit a build came from: its number is the run number
-// of TestFlight's workflow.
+// of TestFlight's workflow. App Store Connect has the build, so the run
+// uploaded it.
 func buildCommit(ctx context.Context, number string) (string, error) {
-	//nolint:gosec // The build number only picks from what gh prints.
-	out, err := exec.CommandContext(ctx, "gh", "run", "list", "--workflow", "testflight.yml", "--branch", "master",
-		"--limit", "1000", "--json", "number,headSha").Output()
-	if err != nil {
-		return "", errors.Wrap(err, "list TestFlight's runs")
-	}
-	return commitOfRun(out, number)
+	run, err := findRun(ctx, number)
+	return run.HeadSHA, err
 }
 
-func commitOfRun(listing []byte, number string) (string, error) {
-	var runs []struct {
-		Number  json.Number `json:"number"`
-		HeadSHA string      `json:"headSha"`
+// uploadedBuildCommit is buildCommit for a number App Store Connect hasn't
+// vouched for. A run that found no app change has a number too, but made no
+// build. Only a run's first attempt uploads: the workflow refuses reruns.
+func uploadedBuildCommit(ctx context.Context, number string) (string, error) {
+	run, err := findRun(ctx, number)
+	if err != nil {
+		return "", err
 	}
+	//nolint:gosec // The run's id is what gh printed.
+	view, err := exec.CommandContext(ctx, "gh", "run", "view", run.DatabaseID.String(), "--attempt", "1", "--json", "jobs").Output()
+	if err != nil {
+		return "", errors.Wrapf(err, "read TestFlight run %s", number)
+	}
+	if ran, err := uploaded(view); err != nil {
+		return "", err
+	} else if !ran {
+		return "", errors.Errorf("TestFlight run %s uploaded nothing, so there's no build %s", number, number)
+	}
+	return run.HeadSHA, nil
+}
+
+func findRun(ctx context.Context, number string) (workflowRun, error) {
+	out, err := exec.CommandContext(ctx, "gh", "run", "list", "--workflow", "testflight.yml", "--branch", "master",
+		"--limit", "1000", "--json", "number,databaseId,headSha").Output()
+	if err != nil {
+		return workflowRun{}, errors.Wrap(err, "list TestFlight's runs")
+	}
+	return runOf(out, number)
+}
+
+type workflowRun struct {
+	Number     json.Number `json:"number"`
+	DatabaseID json.Number `json:"databaseId"`
+	HeadSHA    string      `json:"headSha"`
+}
+
+func runOf(listing []byte, number string) (workflowRun, error) {
+	var runs []workflowRun
 	if err := json.NewDecoder(bytes.NewReader(listing)).Decode(&runs); err != nil {
-		return "", errors.WithStack(err)
+		return workflowRun{}, errors.WithStack(err)
 	}
 	for _, run := range runs {
 		if run.Number.String() == number {
-			return run.HeadSHA, nil
+			return run, nil
 		}
 	}
-	return "", errors.Errorf("no TestFlight run %s, so its build's commit is unknown", number)
+	return workflowRun{}, errors.Errorf("no TestFlight run %s, so its build's commit is unknown", number)
+}
+
+// uploaded says whether a TestFlight run's upload step succeeded, from `gh
+// run view --json jobs`; a step after it can fail its job.
+func uploaded(view []byte) (bool, error) {
+	type step struct {
+		Name       string `json:"name"`
+		Conclusion string `json:"conclusion"`
+	}
+	var run struct {
+		Jobs []struct {
+			step
+			Steps []step `json:"steps"`
+		} `json:"jobs"`
+	}
+	if err := json.Unmarshal(view, &run); err != nil {
+		return false, errors.WithStack(err)
+	}
+	for _, job := range run.Jobs {
+		if job.Name != "Upload to TestFlight" {
+			continue
+		}
+		for _, s := range job.Steps {
+			if s.Name == "Sign and upload" {
+				return s.Conclusion == "success", nil
+			}
+		}
+	}
+	return false, nil
 }
 
 // draftPath is where What's New for a build waits until a release commits
