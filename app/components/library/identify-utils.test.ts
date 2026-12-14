@@ -306,6 +306,22 @@ describe("pickInitialFile", () => {
     expect(pickInitialFile({ files } as unknown as Book)?.id).toBe(1);
   });
 
+  it("picks the older of two files of one type, in any order", () => {
+    const files = [
+      file(7, { file_type: "epub" }),
+      file(4, { file_type: "epub" }),
+    ];
+    expect(pickInitialFile({ files } as unknown as Book)?.id).toBe(4);
+  });
+
+  it("orders files by type first, as Books load them", () => {
+    const files = [
+      file(1, { file_type: "m4b" }),
+      file(2, { file_type: "epub" }),
+    ];
+    expect(pickInitialFile({ files } as unknown as Book)?.id).toBe(2);
+  });
+
   it("falls back to first when all are reviewed", () => {
     const files = [file(10, { reviewed: true }), file(20, { reviewed: true })];
     expect(pickInitialFile({ files } as unknown as Book)?.id).toBe(10);

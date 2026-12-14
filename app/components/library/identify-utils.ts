@@ -23,9 +23,16 @@ export interface IdentifierEntry {
  *    one (`reviewed !== true` covers both `false` and `undefined`).
  * 2. Otherwise the first main file.
  *
- * Returns `undefined` when there are no main files. */
+ * Main files go in the order Books load them, by file type and then oldest
+ * first, whatever order `book.files` is in, so two files of one type don't
+ * trade places. Returns `undefined` when there are no main files. */
 export function pickInitialFile(book: Book): File | undefined {
-  const mains = (book.files ?? []).filter((f) => f.file_role === "main");
+  const mains = (book.files ?? [])
+    .filter((f) => f.file_role === "main")
+    .sort(
+      (a, b) =>
+        (a.file_type ?? "").localeCompare(b.file_type ?? "") || a.id - b.id,
+    );
   if (mains.length === 0) return undefined;
   const hasReviewed = mains.some((f) => f.reviewed === true);
   const hasNonReviewed = mains.some((f) => f.reviewed !== true);

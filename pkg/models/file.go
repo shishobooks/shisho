@@ -1,6 +1,7 @@
 package models
 
 import (
+	"cmp"
 	"context"
 	"maps"
 	"path/filepath"
@@ -105,6 +106,13 @@ var BuiltInFileTypes = []string{FileTypeAZW3, FileTypeCBZ, FileTypeEPUB, FileTyp
 // the generated DeliveredFileType is FileType.
 func IsBuiltInFileType(fileType string) bool {
 	return slices.Contains(BuiltInFileTypes, fileType)
+}
+
+// CompareFilesInBookOrder orders a Book's Files as its loaders return them:
+// by File Type, then oldest first. Code that takes a Book's first File sorts
+// by it, so two Files of one type don't trade places between loads.
+func CompareFilesInBookOrder(a, b *File) int {
+	return cmp.Or(cmp.Compare(a.FileType, b.FileType), cmp.Compare(a.ID, b.ID))
 }
 
 // EbookFileTypes are the file types in the ebook cover category, as opposed

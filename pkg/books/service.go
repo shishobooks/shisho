@@ -275,7 +275,7 @@ func (svc *Service) RetrieveBook(ctx context.Context, opts RetrieveBookOptions) 
 		Relation("BookTags", orderBookTagsByName).
 		Relation("BookTags.Tag").
 		Relation("Files", func(sq *bun.SelectQuery) *bun.SelectQuery {
-			return sq.Order("f.file_type ASC")
+			return sq.Order("f.file_type ASC", "f.id ASC")
 		}).
 		Relation("Files.Narrators", func(sq *bun.SelectQuery) *bun.SelectQuery {
 			return sq.Order("n.sort_order ASC")
@@ -396,7 +396,7 @@ func (svc *Service) listBooksWithTotal(ctx context.Context, opts ListBooksOption
 		Relation("BookTags", orderBookTagsByName).
 		Relation("BookTags.Tag").
 		Relation("Files", func(sq *bun.SelectQuery) *bun.SelectQuery {
-			return sq.Order("f.file_type ASC")
+			return sq.Order("f.file_type ASC", "f.id ASC")
 		}).
 		Relation("Files.Narrators", func(sq *bun.SelectQuery) *bun.SelectQuery {
 			return sq.Order("n.sort_order ASC")
