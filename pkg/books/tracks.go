@@ -182,6 +182,15 @@ func checkTrackListCurrent(ctx context.Context, tx bun.Tx, list AudioTrackList) 
 	return nil
 }
 
+// sameSecond reports whether two modification times are the same to the
+// second, as a Scan compares them.
+func sameSecond(a, b *time.Time) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return a.Truncate(time.Second).Equal(b.Truncate(time.Second))
+}
+
 func sameDuration(a, b *float64) bool {
 	if a == nil || b == nil {
 		return a == nil && b == nil
@@ -201,6 +210,22 @@ func applyTrackList(ctx context.Context, tx bun.Tx, regroup AudioRegroup, list A
 	keepHash, err := firstTrackStays(ctx, tx, list)
 	if err != nil {
 		return nil, err
+	}
+
+	// A Track whose folder moved keeps its row, and with it the id the
+	// stream URL of an open player names.
+	for _, t := range list.Tracks {
+		if t.ID == 0 {
+			continue
+		}
+		if _, err := tx.NewUpdate().Model((*models.FileTrack)(nil)).
+			Set("filepath = ?", t.Filepath).
+			Where("id = ?", t.ID).
+			Where("file_id IN (?)", bun.List(ownerIDs)).
+			Where("filepath != ?", t.Filepath).
+			Exec(ctx); err != nil {
+			return nil, errors.WithStack(err)
+		}
 	}
 
 	// Drop the rows the File and the Files merged into it no longer have.
@@ -290,18 +315,22 @@ func applyTrackList(ctx context.Context, tx bun.Tx, regroup AudioRegroup, list A
 	return deleteMergedFiles(ctx, tx, list)
 }
 
-// firstTrackStays reports whether list keeps its File's first Track. A Track
-// keeps its row id in the list when its folder moved, so a move keeps it. A
-// File with no Track rows yet is its own first Track, at the File's path.
+// firstTrackStays reports whether list keeps its File's first Track, with
+// the content it had. A Track keeps its row id in the list when its folder
+// moved, so a move keeps it; a size or modification time that differs from
+// the row's is new content. A File with no Track rows yet is its own first
+// Track, at the File's path.
 func firstTrackStays(ctx context.Context, tx bun.Tx, list AudioTrackList) (bool, error) {
 	var first models.FileTrack
-	err := tx.NewSelect().Model(&first).Column("id").
+	err := tx.NewSelect().Model(&first).Column("id", "filesize_bytes", "file_modified_at").
 		Where("file_id = ?", list.FileID).
 		Order("sort_order ASC").
 		Limit(1).
 		Scan(ctx)
 	if err == nil {
-		return list.Tracks[0].ID == first.ID, nil
+		next := list.Tracks[0]
+		return next.ID == first.ID && next.FilesizeBytes == first.FilesizeBytes &&
+			sameSecond(next.FileModifiedAt, first.FileModifiedAt), nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return false, errors.WithStack(err)

@@ -370,7 +370,7 @@ func (w *Worker) regroupAudioBookDir(ctx context.Context, library *models.Librar
 	movedFrom := map[int]string{}
 	movedPaths := map[string]bool{}
 	if len(unowned) > 0 {
-		moved, err := w.matchMovedAudioFiles(ctx, library.ID, bookDir, unowned, plans, logWarn)
+		moved, err := w.matchMovedAudioFiles(ctx, library.ID, roots, bookDir, unowned, plans, logWarn)
 		if err != nil {
 			logWarn("failed to look for moved audiobook Files", logger.Data{"dir": bookDir, "error": err.Error()})
 		}
@@ -592,34 +592,35 @@ func (w *Worker) regroupAudioBookDir(ctx context.Context, library *models.Librar
 	// The Files whose Tracks changed are read next; what the regroup read
 	// of their Tracks spares parsing them again. Only the first Track with
 	// art keeps its cover bytes, since the File's cover is that one, and
-	// only within the budget: past it, that Track is read again.
+	// only within the budget: past it, that Track is read again. The plans
+	// last the whole Scan, so they let go of what they read, and the cache,
+	// which hands each entry out once, holds the only reference.
 	budget := w.parsedCoverBudget
 	if budget == 0 {
 		budget = defaultParsedCoverBudget
 	}
 	for _, plan := range groups {
-		if !plan.changed {
-			continue
-		}
 		coverKept := false
 		for _, t := range plan.tracks {
-			if t.parsed == nil {
+			parsed := t.parsed
+			t.parsed = nil
+			if parsed == nil || !plan.changed {
 				continue
 			}
-			if len(t.parsed.md.CoverData) > 0 {
+			if len(parsed.md.CoverData) > 0 {
 				if coverKept {
-					md := *t.parsed.md
+					md := *parsed.md
 					md.CoverData, md.CoverMimeType = nil, ""
-					t.parsed.md = &md
+					parsed.md = &md
 				} else {
 					coverKept = true
-					if plans.coverBytes+len(t.parsed.md.CoverData) > budget {
+					if plans.coverBytes+len(parsed.md.CoverData) > budget {
 						continue
 					}
-					plans.coverBytes += len(t.parsed.md.CoverData)
+					plans.coverBytes += len(parsed.md.CoverData)
 				}
 			}
-			plans.parsed[t.path] = t.parsed
+			plans.parsed[t.path] = parsed
 		}
 	}
 	for _, plan := range groups {
@@ -660,7 +661,7 @@ type movedAudioFile struct {
 // that didn't come along are dropped. Single-Track Files are matched by
 // content when a Scan starts instead. A File is claimed by one Book
 // directory only.
-func (w *Worker) matchMovedAudioFiles(ctx context.Context, libraryID int, bookDir string, paths []string, plans *audioPlans, logWarn func(string, logger.Data)) ([]movedAudioFile, error) {
+func (w *Worker) matchMovedAudioFiles(ctx context.Context, libraryID int, roots []string, bookDir string, paths []string, plans *audioPlans, logWarn func(string, logger.Data)) ([]movedAudioFile, error) {
 	type key struct {
 		rel  string
 		size int64
@@ -692,7 +693,7 @@ func (w *Worker) matchMovedAudioFiles(ctx context.Context, libraryID int, bookDi
 				gone = false
 				break
 			}
-			k := key{relativeTrackPath(t.Filepath, fileutils.AudioBookDir(t.Filepath, nil)), t.FilesizeBytes}
+			k := key{relativeTrackPath(t.Filepath, fileutils.AudioBookDir(t.Filepath, roots)), t.FilesizeBytes}
 			if p, ok := byKey[k]; ok {
 				kept = append(kept, t)
 				newPaths = append(newPaths, p)
@@ -1165,6 +1166,12 @@ func combineAudioMetadata(fileType string, tracks []*models.FileTrack, parsed []
 func isLegacyAudioSupplement(f *models.File) bool {
 	return f.FileRole == models.FileRoleSupplement && f.FileType == models.FileTypeMP3 &&
 		(f.FileRoleSource == nil || *f.FileRoleSource != models.DataSourceManual)
+}
+
+// regroupOwnsHash reports whether a regroup in ctx decided file's Tracks,
+// and so kept or cleared its hash by its first Track's content.
+func regroupOwnsHash(ctx context.Context, file *models.File) bool {
+	return isMainAudioFile(file) && audioPlansFrom(ctx).forFile(file.ID) != nil
 }
 
 // isMainAudioFile reports whether a File is a main audiobook File, the kind

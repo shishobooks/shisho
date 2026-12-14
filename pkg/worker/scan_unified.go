@@ -373,8 +373,10 @@ func (w *Worker) scanFileByPath(ctx context.Context, opts ScanOptions, cache *Sc
 			}
 			// File content changed (or we can't tell) — invalidate stale
 			// fingerprints so the next hash generation job recomputes them
-			// against the new content, then delegate to scanFileByID.
-			if w.fingerprintService != nil {
+			// against the new content, then delegate to scanFileByID. A
+			// regroup already did it for an audiobook File, whose hash is its
+			// first Track's, and only when that Track's content changed.
+			if w.fingerprintService != nil && !regroupOwnsHash(ctx, existingFile) {
 				if err := w.fingerprintService.DeleteForFile(ctx, existingFile.ID); err != nil {
 					return nil, errors.Wrap(err, "invalidate stale fingerprints")
 				}
@@ -408,8 +410,8 @@ func (w *Worker) scanFileByPath(ctx context.Context, opts ScanOptions, cache *Sc
 				return &ScanResult{File: existingFile, Book: existingFile.Book}, nil
 			}
 			// File content changed (or we can't tell) — invalidate stale
-			// fingerprints before delegating.
-			if w.fingerprintService != nil {
+			// fingerprints before delegating, unless a regroup did.
+			if w.fingerprintService != nil && !regroupOwnsHash(ctx, existingFile) {
 				if err := w.fingerprintService.DeleteForFile(ctx, existingFile.ID); err != nil {
 					return nil, errors.Wrap(err, "invalidate stale fingerprints")
 				}
@@ -460,7 +462,9 @@ func (w *Worker) scanFileByID(ctx context.Context, opts ScanOptions, cache *Scan
 		var target int
 		ctx, target, err = w.ensureAudioRegroup(ctx, file, logInfo, logWarn)
 		if err != nil {
-			logWarn("failed to group audio files into Files", logger.Data{"file_id": file.ID, "error": err.Error()})
+			// Without the regroup, the File's first Track being gone says
+			// nothing of its others, so nothing below may delete it.
+			return nil, errors.Wrap(err, "failed to group audio files into Files")
 		}
 		if target != file.ID {
 			logInfo("file was merged into another audiobook File, scanning that File", logger.Data{"file_id": file.ID, "into_file_id": target})

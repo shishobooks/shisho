@@ -102,6 +102,42 @@ func TestRecordFileMove_RefusesAnotherFilesTrack(t *testing.T) {
 // A File's SHA-256 is its first Track's, which a move found by content
 // relies on. A regroup that gives it another first Track clears the hash, so
 // the next hash job makes it again; one that keeps the first Track keeps it.
+// A Track whose folder moved keeps its row, so the stream URL an open player
+// holds, which names the row, still plays.
+func TestApplyAudioRegroup_MovedTracksKeepTheirRows(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	ctx := context.Background()
+	_, book := setupTestLibraryAndBook(t, db)
+	svc := NewService(db, appsettings.NewService(db))
+	file := setupTrackFile(t, db, book, models.FileTypeMP3, testTrack{"01.mp3", "one"}, testTrack{"02.mp3", "two"})
+	var rows []*models.FileTrack
+	require.NoError(t, db.NewSelect().Model(&rows).Where("file_id = ?", file.ID).Order("sort_order ASC").Scan(ctx))
+
+	list := AudioTrackList{FileID: file.ID, BookID: book.ID}
+	var stored models.File
+	require.NoError(t, db.NewSelect().Model(&stored).Where("id = ?", file.ID).Scan(ctx))
+	list.DurationSeconds = stored.AudiobookDurationSeconds
+	var want []int
+	for _, row := range rows {
+		moved := *row
+		moved.Filepath = filepath.Join(filepath.Dir(row.Filepath), "Moved", filepath.Base(row.Filepath))
+		list.Tracks = append(list.Tracks, &moved)
+		want = append(want, row.ID)
+	}
+	_, err := svc.ApplyAudioRegroup(ctx, AudioRegroup{LibraryID: book.LibraryID, Lists: []AudioTrackList{list}})
+	require.NoError(t, err)
+
+	var after []*models.FileTrack
+	require.NoError(t, db.NewSelect().Model(&after).Where("file_id = ?", file.ID).Order("sort_order ASC").Scan(ctx))
+	var got []int
+	for _, row := range after {
+		got = append(got, row.ID)
+		assert.Contains(t, row.Filepath, "Moved")
+	}
+	assert.Equal(t, want, got)
+}
+
 func TestApplyAudioRegroup_ClearsTheHashWithTheFirstTrack(t *testing.T) {
 	t.Parallel()
 	db := testdb.New(t)

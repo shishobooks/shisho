@@ -15,6 +15,8 @@ import (
 	"github.com/robinjoseph08/golib/logger"
 	"github.com/shishobooks/shisho/internal/testgen"
 	"github.com/shishobooks/shisho/pkg/books"
+	"github.com/shishobooks/shisho/pkg/fingerprint"
+	"github.com/shishobooks/shisho/pkg/libraries"
 	"github.com/shishobooks/shisho/pkg/models"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -887,6 +889,86 @@ func TestScanTracks_FileOfAnotherBookStaysApart(t *testing.T) {
 	}
 }
 
+// A multi-Track File's SHA-256 is its first Track's: a folder move keeps
+// it, for telling lookalike moves apart later, and new content in the first
+// Track clears it, whether a full Scan or a rescan of the File finds it.
+func TestScanTracks_HashFollowsTheFirstTracksContent(t *testing.T) {
+	t.Parallel()
+	testgen.SkipIfNoFFmpeg(t)
+	tc := newTestContext(t)
+
+	libraryPath := testgen.TempLibraryDir(t)
+	tc.createLibrary([]string{libraryPath})
+	dir := testgen.CreateSubDir(t, libraryPath, "Hashed")
+	for _, tr := range []string{"1", "2"} {
+		testgen.GenerateMP3(t, dir, "0"+tr+".mp3", testgen.MP3Options{Album: "Hashed", Track: tr, Duration: 1})
+	}
+	require.NoError(t, tc.runScan())
+	files := tc.mainAudioFiles()
+	require.Len(t, files, 1)
+	id := files[0].ID
+	// setHash stores the first Track's SHA-256, as the hash job would.
+	var hash string
+	setHash := func(first string) {
+		t.Helper()
+		var err error
+		hash, err = fingerprint.ComputeSHA256(tc.ctx, first)
+		require.NoError(t, err)
+		require.NoError(t, tc.fingerprintService.DeleteForFile(tc.ctx, id))
+		require.NoError(t, tc.fingerprintService.Insert(tc.ctx, id, models.FingerprintAlgorithmSHA256, hash))
+	}
+	hashKept := func() bool {
+		t.Helper()
+		stored, err := tc.fingerprintService.ListForFile(tc.ctx, id, models.FingerprintAlgorithmSHA256)
+		require.NoError(t, err)
+		return len(stored) == 1 && stored[0].Value == hash
+	}
+
+	setHash(filepath.Join(dir, "01.mp3"))
+	moved := filepath.Join(libraryPath, "Hashed (Renamed)")
+	require.NoError(t, os.Rename(dir, moved))
+	require.NoError(t, tc.runScan())
+	require.Equal(t, id, tc.mainAudioFiles()[0].ID)
+	assert.True(t, hashKept(), "a folder move")
+
+	testgen.GenerateMP3(t, moved, "01.mp3", testgen.MP3Options{Album: "Hashed", Track: "1", Duration: 2})
+	_, err := tc.worker.scanInternal(tc.ctx, ScanOptions{FileID: id}, nil)
+	require.NoError(t, err)
+	assert.False(t, hashKept(), "a rescan of the File")
+
+	setHash(filepath.Join(moved, "01.mp3"))
+	testgen.GenerateMP3(t, moved, "01.mp3", testgen.MP3Options{Album: "Hashed", Track: "1", Duration: 3})
+	require.NoError(t, tc.runScan())
+	assert.False(t, hashKept(), "a full Scan")
+}
+
+// A disc-like folder directly in a library root is its own Book's folder,
+// so renaming it keeps its File, as renaming any Book folder does.
+func TestScanTracks_RenamedDiscLikeFolderInARootKeepsFile(t *testing.T) {
+	t.Parallel()
+	testgen.SkipIfNoFFmpeg(t)
+	tc := newTestContext(t)
+
+	libraryPath := testgen.CreateSubDir(t, testgen.TempLibraryDir(t), "Skeleton Key")
+	tc.createLibrary([]string{libraryPath})
+	dir := testgen.CreateSubDir(t, libraryPath, "Skeleton Key (Disc 1)")
+	for _, tr := range []string{"1", "2"} {
+		testgen.GenerateMP3(t, dir, "0"+tr+".mp3", testgen.MP3Options{Album: "Skeleton Key", Track: tr, Duration: 1})
+	}
+	require.NoError(t, tc.runScan())
+	files := tc.mainAudioFiles()
+	require.Len(t, files, 1)
+	require.Len(t, files[0].Tracks, 2)
+	id := files[0].ID
+
+	require.NoError(t, os.Rename(dir, filepath.Join(libraryPath, "Archive")))
+	require.NoError(t, tc.runScan())
+
+	files = tc.mainAudioFiles()
+	require.Len(t, files, 1)
+	assert.Equal(t, id, files[0].ID)
+}
+
 // Narrators a Track's path named when it was first read stay its own, so a
 // name later given to its file doesn't move it to another File.
 func TestScanTracks_PathNarratorsAreKept(t *testing.T) {
@@ -1308,6 +1390,34 @@ func TestScanTracks_ParsedCoversKeepToABudget(t *testing.T) {
 	require.NotNil(t, files[0].CoverImageFilename)
 }
 
+// What a regroup read stays reachable only through the cache, which takes
+// each entry once, so the plans a Scan keeps to its end hold no covers.
+func TestRegroupAudioBookDir_PlansHoldNoParsedTracks(t *testing.T) {
+	t.Parallel()
+	testgen.SkipIfNoFFmpeg(t)
+	tc := newTestContext(t)
+
+	libraryPath := testgen.TempLibraryDir(t)
+	tc.createLibrary([]string{libraryPath})
+	dir := testgen.CreateSubDir(t, libraryPath, "Held")
+	for _, tr := range []string{"1", "2"} {
+		testgen.GenerateMP3(t, dir, "0"+tr+".mp3", testgen.MP3Options{Album: "Held", Track: tr, Disc: "1", Duration: 1, HasCover: true})
+	}
+	library, err := tc.libraryService.RetrieveLibrary(tc.ctx, libraries.RetrieveLibraryOptions{ID: &[]int{1}[0]})
+	require.NoError(t, err)
+
+	ctx := withAudioPlans(tc.ctx)
+	var mu sync.Mutex
+	noLog := func(string, logger.Data) {}
+	groups, err := tc.worker.regroupAudioBookDir(ctx, library, dir, nil, nil, &mu, noLog, noLog)
+	require.NoError(t, err)
+	require.Len(t, groups, 1)
+	for _, track := range groups[0].tracks {
+		assert.Nil(t, track.parsed, track.path)
+	}
+	assert.Len(t, audioPlansFrom(ctx).parsed, 2, "the cache has both")
+}
+
 // A Track Shisho already has stays its File's when it can't be read for a
 // while, as on a mount that drops out: only a Track gone from its folder
 // leaves. A full Scan skips it as unchanged; a rescan of the File fails to
@@ -1415,6 +1525,45 @@ func writeLookalikeFolder(t *testing.T, dir string, contents ...string) []string
 	return paths
 }
 
+// A Scan whose regroup of a File's folder fails doesn't go on to treat the
+// File as gone because its first Track is: its other Tracks may still be
+// there.
+func TestScanTracks_FailedRegroupKeepsTheFile(t *testing.T) {
+	t.Parallel()
+	testgen.SkipIfNoFFmpeg(t)
+	if os.Geteuid() == 0 {
+		t.Skip("root enters a directory whatever its mode")
+	}
+	tc := newTestContext(t)
+
+	libraryPath := testgen.TempLibraryDir(t)
+	tc.createLibrary([]string{libraryPath})
+	bookDir := testgen.CreateSubDir(t, libraryPath, "Half Gone")
+	var firsts []string
+	for _, disc := range []string{"CD1", "CD2"} {
+		dir := testgen.CreateSubDir(t, bookDir, disc)
+		firsts = append(firsts, testgen.GenerateMP3(t, dir, "01.mp3", testgen.MP3Options{Album: "Half Gone", Disc: disc[2:], Track: "1", Duration: 1}))
+	}
+	require.NoError(t, tc.runScan())
+	files := tc.mainAudioFiles()
+	require.Len(t, files, 1)
+	id := files[0].ID
+
+	require.NoError(t, os.Remove(firsts[0]))
+	locked := filepath.Join(bookDir, "CD2")
+	require.NoError(t, os.Chmod(locked, 0o444))
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+
+	_, err := tc.worker.scanInternal(tc.ctx, ScanOptions{FileID: id}, nil)
+	require.ErrorIs(t, err, os.ErrPermission)
+	_, err = tc.bookService.RetrieveFileWithRelations(tc.ctx, id)
+	require.NoError(t, err, "a rescan of the File keeps it")
+
+	_ = tc.runScan()
+	_, err = tc.bookService.RetrieveFileWithRelations(tc.ctx, id)
+	require.NoError(t, err, "a full Scan keeps it")
+}
+
 // Two folders moved at once can hold Tracks of the same names and sizes,
 // as copies of one recording do. Each moved folder keeps the File whose
 // first Track's content it holds, by its SHA-256, so the two don't trade
@@ -1434,7 +1583,7 @@ func TestMatchMovedAudioFiles_ContentTellsLookalikesApart(t *testing.T) {
 	paths := writeLookalikeFolder(t, moved, "bravo-1", "bravo-2")
 
 	ctx := withAudioPlans(tc.ctx)
-	found, err := tc.worker.matchMovedAudioFiles(ctx, 1, moved, paths, audioPlansFrom(ctx), func(string, logger.Data) {})
+	found, err := tc.worker.matchMovedAudioFiles(ctx, 1, []string{libraryPath}, moved, paths, audioPlansFrom(ctx), func(string, logger.Data) {})
 	require.NoError(t, err)
 	require.Len(t, found, 1)
 	assert.Equal(t, bravo.ID, found[0].file.ID)
@@ -1455,10 +1604,10 @@ func TestMatchMovedAudioFiles_ContentPicksTheFolderOfOneFile(t *testing.T) {
 	movedPaths := writeLookalikeFolder(t, moved, "bravo-1", "bravo-2")
 
 	ctx := withAudioPlans(tc.ctx)
-	found, err := tc.worker.matchMovedAudioFiles(ctx, 1, other, otherPaths, audioPlansFrom(ctx), func(string, logger.Data) {})
+	found, err := tc.worker.matchMovedAudioFiles(ctx, 1, []string{libraryPath}, other, otherPaths, audioPlansFrom(ctx), func(string, logger.Data) {})
 	require.NoError(t, err)
 	assert.Empty(t, found, "a folder with other content")
-	found, err = tc.worker.matchMovedAudioFiles(ctx, 1, moved, movedPaths, audioPlansFrom(ctx), func(string, logger.Data) {})
+	found, err = tc.worker.matchMovedAudioFiles(ctx, 1, []string{libraryPath}, moved, movedPaths, audioPlansFrom(ctx), func(string, logger.Data) {})
 	require.NoError(t, err)
 	require.Len(t, found, 1)
 	assert.Equal(t, bravo.ID, found[0].file.ID)
