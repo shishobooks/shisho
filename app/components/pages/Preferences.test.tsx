@@ -50,6 +50,20 @@ beforeEach(() => {
 // both so tests don't require a full AuthProvider / MobileNavProvider.
 vi.mock("@/hooks/useAuth", () => import("@/testing/auth"));
 
+// The picker's every-IANA-zone list makes opening it slow in jsdom, slow
+// enough to time out under a loaded suite, so it offers a few here.
+vi.mock("@/utils/timeZone", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/utils/timeZone")>();
+  const few = ["America/Chicago", "Europe/London", "UTC"];
+  return {
+    ...actual,
+    timeZoneOptions: (zone?: string | null) =>
+      actual
+        .timeZoneOptions(zone)
+        .filter((option) => few.includes(option) || option === zone),
+  };
+});
+
 setAuth({ user: null });
 
 vi.mock("@/contexts/MobileNav/useMobileNav", () => ({
