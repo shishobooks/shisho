@@ -37,7 +37,7 @@ type ParsedChapter struct {
 	StartPage        *int            `json:"start_page,omitempty"`         // CBZ: 0-indexed page number
 	StartTimestampMs *int64          `json:"start_timestamp_ms,omitempty"` // M4B and MP3: milliseconds from start
 	Href             *string         `json:"href,omitempty"`               // EPUB: content document href
-	Children         []ParsedChapter `json:"children,omitempty"`           // EPUB nesting only; CBZ/M4B always empty
+	Children         []ParsedChapter `json:"children,omitempty"`           // EPUB nesting only; CBZ, M4B and MP3 always empty
 }
 
 type ParsedMetadata struct {

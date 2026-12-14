@@ -7,8 +7,8 @@ import { formatCount, formatPlayerTime } from "@/utils/format";
 /**
  * The Tracks an audiobook File plays in order, read-only: each one's place,
  * path within the Book folder (with its title tag beneath, when it has one),
- * and length. A
- * File of one Track has nothing to list that the On disk section doesn't.
+ * and length. A File of one Track has nothing to list that the On disk
+ * section doesn't.
  */
 const FileTracksSection = ({ file }: { file: File }) => {
   const tracks = sortedTracks(file.tracks);

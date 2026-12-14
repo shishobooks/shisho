@@ -137,11 +137,10 @@ func IsAudiobookFileType(fileType string) bool {
 
 // CoverRank orders a Book's Files when none is the Preferred Cover: ebooks go
 // EPUB, KePub, AZW3, MOBI, CBZ, then PDF, and audiobooks go M4B, then MP3.
-// Ebooks and audiobooks are ranked apart, so the two lists never compare.
-// Any other type comes last, sharing a rank so a stable sort keeps their
-// order. Every built-in type gets its own rank because loaders return Files
-// in different orders, and a tie would let one page pick a different cover
-// than another. app/utils/fileTypes.ts mirrors it.
+// The cover pick ranks ebooks and audiobooks in separate lists. Types
+// without a rank of their own share the last, and the pick breaks every tie
+// by File id, so each page picks the same cover. app/utils/fileTypes.ts
+// mirrors it.
 func CoverRank(fileType string) int {
 	switch fileType {
 	case FileTypeEPUB:

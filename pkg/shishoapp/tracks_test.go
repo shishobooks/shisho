@@ -108,7 +108,7 @@ func TestFiles_Protocol1RefusesMultiTrackFiles(t *testing.T) {
 // about one is refused: a phone that finished Part 1 offline, after a Scan
 // made Parts 1 and 2 one File under Part 1's id, must not finish the whole
 // audiobook. A single-Track MP3 is still taken in.
-func TestJournal_Protocol1IsRefusedMultiTrackFiles(t *testing.T) {
+func TestJournal_Protocol1RefusesMultiTrackFiles(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	f.trackLibrary()

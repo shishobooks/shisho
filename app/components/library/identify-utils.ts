@@ -27,12 +27,11 @@ export interface IdentifierEntry {
  * first, whatever order `book.files` is in, so two files of one type don't
  * trade places. Returns `undefined` when there are no main files. */
 export function pickInitialFile(book: Book): File | undefined {
+  // Compares as the server sorts, by code unit rather than by locale.
+  const compareBytes = (a = "", b = "") => (a < b ? -1 : a > b ? 1 : 0);
   const mains = (book.files ?? [])
     .filter((f) => f.file_role === "main")
-    .sort(
-      (a, b) =>
-        (a.file_type ?? "").localeCompare(b.file_type ?? "") || a.id - b.id,
-    );
+    .sort((a, b) => compareBytes(a.file_type, b.file_type) || a.id - b.id);
   if (mains.length === 0) return undefined;
   const hasReviewed = mains.some((f) => f.reviewed === true);
   const hasNonReviewed = mains.some((f) => f.reviewed !== true);
