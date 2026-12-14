@@ -315,7 +315,7 @@ func TestLoad_CoverAspectOfAnMP3Cover(t *testing.T) {
 	require.NoError(t, err)
 
 	require.Len(t, previews[tag.ID], 1)
-	assert.Equal(t, fmt.Sprintf("%d-%d", mp3.ID, mp3.UpdatedAt.Unix()), previews[tag.ID][0].CoverCacheKey)
+	assert.Equal(t, fmt.Sprintf("%d-%d", mp3.ID, mp3.UpdatedAt.UnixMilli()), previews[tag.ID][0].CoverCacheKey)
 	assert.Equal(t, "square", previews[tag.ID][0].CoverAspect)
 }
 
