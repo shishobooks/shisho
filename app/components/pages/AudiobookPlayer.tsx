@@ -55,6 +55,7 @@ import {
   timeInFile,
   timelineDuration,
   timelineTracks,
+  trackCodec,
   type TimelineTrack,
 } from "@/utils/audioTracks";
 import {
@@ -183,21 +184,31 @@ export default function AudiobookPlayer({
 
   const [coverError, setCoverError] = useState(false);
 
-  // Codec compatibility. The File's stored audiobook codec is checked against
-  // the browser up-front (xHE-AAC and ALAC do not play as a plain progressive
-  // stream outside WebKit; see audioCodec.ts); the audio element's
-  // error/stalled events and the seek
-  // timeout guard set the runtime flag as a backstop for anything the static
-  // check misses. The static message wins when both apply.
+  // Codec compatibility. The stored codec of the Track playing is checked
+  // against the browser up-front (xHE-AAC and ALAC do not play as a plain
+  // progressive stream outside WebKit; see audioCodec.ts); the audio
+  // element's error/stalled events and the seek timeout guard set the
+  // runtime flag as a backstop for anything the static check misses. The
+  // static message wins when both apply. A File's Tracks usually share one
+  // codec, but each is checked as it plays.
+  const playableAt = useCallback(
+    (seconds: number) =>
+      resolveCodecSupport(
+        trackCodec(tracksRef.current, seconds),
+        navigator.userAgent,
+      ).playable,
+    [],
+  );
+  const playingCodec = trackCodec(tracks, currentTime);
   const codecSupport = useMemo(
-    () => resolveCodecSupport(file.audiobook_codec, navigator.userAgent),
-    [file.audiobook_codec],
+    () => resolveCodecSupport(playingCodec, navigator.userAgent),
+    [playingCodec],
   );
   const [runtimeFailed, setRuntimeFailed] = useState(false);
   const playbackWarning = !codecSupport.playable
     ? codecSupport.message
     : runtimeFailed
-      ? resolveRuntimeFailureMessage(file.audiobook_codec)
+      ? resolveRuntimeFailureMessage(playingCodec)
       : null;
 
   // Playback speed is remembered per Book in this browser, so each
@@ -595,7 +606,7 @@ export default function AudiobookPlayer({
       !el ||
       !autoplayPendingRef.current ||
       !restoredRef.current ||
-      !codecSupport.playable ||
+      !playableAt(fileTimeOf(slot)) ||
       el.ended ||
       el.seeking ||
       pendingOffsetsRef.current[slot] != null ||
@@ -605,7 +616,7 @@ export default function AudiobookPlayer({
     }
     autoplayPendingRef.current = false;
     void el.play().catch(() => {});
-  }, [codecSupport.playable, elementAt]);
+  }, [elementAt, fileTimeOf, playableAt]);
   useEffect(() => {
     const timer = window.setTimeout(() => {
       autoplayPendingRef.current = false;
@@ -629,7 +640,10 @@ export default function AudiobookPlayer({
     // opens at its percentage of the book.
     const length =
       durationRef.current > 0 ? durationRef.current : elementLength;
-    const seconds = codecSupport.playable ? savedSeconds(saved, length) : 0;
+    // A place in a Track the browser can't decode stays put, since any seek
+    // into it hangs.
+    const target = savedSeconds(saved, length);
+    const seconds = playableAt(target) ? target : 0;
     if (seconds > 0) moveElementTo(seconds, RESTORE_SEEK_TIMEOUT_MS);
     // Playing from the very end restarts the book, which would read as going
     // back and undo a finish.
@@ -647,12 +661,12 @@ export default function AudiobookPlayer({
     });
     tryAutoplay();
   }, [
-    codecSupport.playable,
     elementAt,
     metadataLoaded,
     moveElementTo,
     multiTrack,
     opened,
+    playableAt,
     positionAt,
     positionFailed,
     positionSettled,

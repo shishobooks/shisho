@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -101,4 +102,44 @@ func TestFiles_Protocol1RefusesMultiTrackFiles(t *testing.T) {
 	rec := f.rangeCall(http.MethodGet, "/mobile/files/13/stream", credential, "bytes=10-")
 	require.Equal(t, http.StatusPartialContent, rec.Code, rec.Body.String())
 	assert.Equal(t, "mp3", rec.Body.String())
+}
+
+// A protocol 1 app never sees a File of several Tracks, so what it sends
+// about one is refused: a phone that finished Part 1 offline, after a Scan
+// made Parts 1 and 2 one File under Part 1's id, must not finish the whole
+// audiobook. A single-Track MP3 is still taken in.
+func TestJournal_Protocol1IsRefusedMultiTrackFiles(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.trackLibrary()
+	userID := f.addUser()
+	now := time.Now().UTC()
+	f.accountSince(userID, now.Add(-time.Hour))
+	f.exec(`INSERT INTO bookmarks (id, user_id, file_id, seconds, created_at, updated_at) VALUES (7, ?, 11, 10, ?, ?)`, userID, now.Add(-time.Hour), now.Add(-time.Hour))
+	credential := f.signIn()
+	at := now.Add(-time.Minute)
+
+	end := position(11, 1, 1)
+	end["at_end"] = true
+	sitting := session(now.Add(-10*time.Minute), now.Add(-5*time.Minute))
+	sitting["file_id"] = 11
+	single := position(13, 1, 0.5)
+	resp := f.journal(credential, now,
+		event("end", JournalEventReadingPosition, at, end),
+		event("sitting", JournalEventReadingSession, at, sitting),
+		event("mark", JournalEventBookmarkCreate, at, createBookmark("local-1", 11, 5, nil)),
+		event("note", JournalEventBookmarkNote, at, map[string]any{"bookmark_id": 7, "note": "changed"}),
+		event("unmark", JournalEventBookmarkDelete, at, byID(7)),
+		event("clear", JournalEventPositionClear, at, map[string]any{"file_id": 11}),
+		event("single", JournalEventReadingPosition, at, single),
+	)
+
+	assert.Equal(t, []string{
+		"end:" + JournalRefused, "sitting:" + JournalRefused, "mark:" + JournalRefused,
+		"note:" + JournalRefused, "unmark:" + JournalRefused, "clear:" + JournalRefused,
+		"single:" + JournalAccepted,
+	}, results(resp))
+	assert.Zero(t, f.count(`SELECT COUNT(*) FROM read_throughs WHERE outcome = 'finished'`))
+	assert.Zero(t, f.count(`SELECT COUNT(*) FROM reading_positions WHERE file_id = 11`))
+	assert.Equal(t, 1, f.count(`SELECT COUNT(*) FROM bookmarks WHERE id = 7 AND note IS NULL`))
 }

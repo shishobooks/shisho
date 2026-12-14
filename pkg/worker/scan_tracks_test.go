@@ -1,8 +1,12 @@
 package worker
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -1244,4 +1248,90 @@ func TestScanTracks_NewTracksAreParsedOnce(t *testing.T) {
 	require.Len(t, files, 1)
 	require.NotNil(t, files[0].CoverImageFilename)
 	assert.Len(t, files[0].Tracks, 3)
+}
+
+// A Track Shisho already has stays its File's when it can't be read for a
+// while, as on a mount that drops out: only a Track gone from its folder
+// leaves. A full Scan skips it as unchanged; a rescan of the File fails to
+// read it, as one of a single file does, and keeps it.
+func TestScanTracks_UnreadableKnownTrackStays(t *testing.T) {
+	t.Parallel()
+	testgen.SkipIfNoFFmpeg(t)
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a file whatever its mode")
+	}
+	tc := newTestContext(t)
+
+	libraryPath := testgen.TempLibraryDir(t)
+	tc.createLibrary([]string{libraryPath})
+	dir := testgen.CreateSubDir(t, libraryPath, "Flaky")
+	for i, name := range []string{"01.mp3", "02.mp3", "03.mp3"} {
+		testgen.GenerateMP3(t, dir, name, testgen.MP3Options{Album: "Flaky", Track: strconv.Itoa(i + 1), Duration: 1})
+	}
+	require.NoError(t, tc.runScan())
+	files := tc.mainAudioFiles()
+	require.Len(t, files, 1)
+	id := files[0].ID
+
+	second := filepath.Join(dir, "02.mp3")
+	require.NoError(t, os.Chmod(second, 0))
+	t.Cleanup(func() { _ = os.Chmod(second, 0o644) })
+
+	tracksNow := func() []string {
+		t.Helper()
+		file, err := tc.bookService.RetrieveFileWithRelations(tc.ctx, id)
+		require.NoError(t, err)
+		return trackNames(file)
+	}
+	require.NoError(t, tc.runScan())
+	assert.Equal(t, []string{"01.mp3", "02.mp3", "03.mp3"}, tracksNow(), "a full Scan")
+	_, err := tc.worker.scanInternal(tc.ctx, ScanOptions{FileID: id}, nil)
+	require.ErrorIs(t, err, os.ErrPermission)
+	assert.Equal(t, []string{"01.mp3", "02.mp3", "03.mp3"}, tracksNow(), "a rescan of the File")
+}
+
+// Two folders moved at once can hold Tracks of the same names and sizes,
+// as copies of one recording do. Each moved folder keeps the File whose
+// first Track's content it holds, by its SHA-256, so the two don't trade
+// their reading records.
+func TestMatchMovedAudioFiles_ContentTellsLookalikesApart(t *testing.T) {
+	t.Parallel()
+	tc := newTestContext(t)
+	libraryPath := testgen.TempLibraryDir(t)
+	tc.createLibrary([]string{libraryPath})
+
+	// Both old folders are gone; their Tracks have equal names and sizes.
+	addFile := func(dir string, contents ...string) *models.File {
+		t.Helper()
+		book := &models.Book{LibraryID: 1, Filepath: dir, Title: filepath.Base(dir), TitleSource: models.DataSourceFilepath, SortTitle: filepath.Base(dir), SortTitleSource: models.DataSourceFilepath, AuthorSource: models.DataSourceFilepath}
+		require.NoError(t, tc.bookService.CreateBook(tc.ctx, book))
+		var tracks []*models.FileTrack
+		for i, content := range contents {
+			tracks = append(tracks, &models.FileTrack{Filepath: filepath.Join(dir, fmt.Sprintf("%02d.mp3", i+1)), FilesizeBytes: int64(len(content)), DurationSeconds: 1})
+		}
+		file := &models.File{LibraryID: 1, BookID: book.ID, Filepath: tracks[0].Filepath, FileType: models.FileTypeMP3, FileRole: models.FileRoleMain, FilesizeBytes: 14}
+		require.NoError(t, tc.bookService.CreateFile(tc.ctx, file))
+		require.NoError(t, tc.bookService.CreateFileTracks(tc.ctx, file, tracks))
+		hash := sha256.Sum256([]byte(contents[0]))
+		require.NoError(t, tc.fingerprintService.Insert(tc.ctx, file.ID, models.FingerprintAlgorithmSHA256, hex.EncodeToString(hash[:])))
+		return file
+	}
+	alpha := addFile(filepath.Join(libraryPath, "Alpha"), "alpha-1", "alpha-2")
+	bravo := addFile(filepath.Join(libraryPath, "Bravo"), "bravo-1", "bravo-2")
+
+	// Bravo's folder, under its new name.
+	moved := testgen.CreateSubDir(t, libraryPath, "Bravo (Moved)")
+	var paths []string
+	for i, content := range []string{"bravo-1", "bravo-2"} {
+		path := filepath.Join(moved, fmt.Sprintf("%02d.mp3", i+1))
+		require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
+		paths = append(paths, path)
+	}
+
+	ctx := withAudioPlans(tc.ctx)
+	found, err := tc.worker.matchMovedAudioFiles(ctx, 1, moved, paths, audioPlansFrom(ctx))
+	require.NoError(t, err)
+	require.Len(t, found, 1)
+	assert.Equal(t, bravo.ID, found[0].file.ID)
+	assert.NotEqual(t, alpha.ID, found[0].file.ID)
 }

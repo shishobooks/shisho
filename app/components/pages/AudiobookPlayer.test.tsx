@@ -1921,6 +1921,48 @@ describe("AudiobookPlayer with several Tracks", () => {
     expect(position.saves).toEqual([]);
   });
 
+  // Each Track has its own codec, and the one playing is what the browser
+  // must decode.
+  const withCodecs = (...codecs: string[]) =>
+    ({
+      ...multiTrackFile,
+      audiobook_codec: codecs[0],
+      tracks: multiTrackFile.tracks?.map((track, i) => ({
+        ...track,
+        codec: codecs[i],
+      })),
+    }) as unknown as File;
+
+  it("opens at a saved place in a Track the browser can play, past one it can't", () => {
+    setUserAgent(CHROME_UA);
+    position.savedSeconds = 1500;
+    renderReader({ file: withCodecs("ALAC", "AAC-LC", "AAC-LC") });
+    const [first, second] = audios();
+    fireEvent.loadedMetadata(first);
+    fireEvent.loadedMetadata(second);
+
+    expect(second.currentTime).toBe(300);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("warns when playback reaches a Track the browser can't play", () => {
+    setUserAgent(CHROME_UA);
+    renderReader({ file: withCodecs("AAC-LC", "ALAC", "AAC-LC") });
+    const [first, second] = audios();
+    fireEvent.loadedMetadata(first);
+    setMedia(first, { paused: false });
+    fireEvent.play(first);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+    setMedia(second, { readyState: 4 });
+    first.currentTime = 600;
+    endTrack(first);
+    second.currentTime = 1;
+    fireEvent.timeUpdate(second);
+
+    expect(screen.getByRole("alert")).toHaveTextContent(/ALAC/);
+  });
+
   it("saves the place in File-wide seconds while a later Track plays", () => {
     openPlaying();
     const [first, second] = audios();

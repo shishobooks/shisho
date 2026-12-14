@@ -23,7 +23,7 @@ export interface ParsedChapter {
    * dropped, along with its children, when Shisho stores chapters on scan.
    */
   startPage?: number;
-  /** M4B: milliseconds from start. */
+  /** M4B and MP3: milliseconds from start. */
   startTimestampMs?: number;
   /** EPUB: content document href. */
   href?: string;
@@ -75,9 +75,9 @@ export interface ParsedMetadata {
   coverData?: ArrayBuffer;
   /** 0-indexed page number for CBZ cover. */
   coverPage?: number;
-  /** Duration in seconds (float, M4B files). */
+  /** Duration in seconds (float, M4B and MP3 files). */
   duration?: number;
-  /** Audio bitrate in bits per second (M4B files). */
+  /** Audio bitrate in bits per second (M4B and MP3 files). */
   bitrateBps?: number;
   /** Number of pages (CBZ files). */
   pageCount?: number;

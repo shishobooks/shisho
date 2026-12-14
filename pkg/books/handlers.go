@@ -930,6 +930,14 @@ func (h *handler) updateFile(c echo.Context) error {
 				return errors.WithStack(err)
 			}
 			file.Tracks = nil
+			// Its size and time become that one file's, where a File of
+			// several Tracks had their sum.
+			if stat, err := os.Stat(file.Filepath); err == nil {
+				modTime := stat.ModTime()
+				file.FilesizeBytes = stat.Size()
+				file.FileModifiedAt = &modTime
+				opts.Columns = append(opts.Columns, "filesize_bytes", "file_modified_at")
+			}
 
 			// Delete sidecar file
 			sidecarPath := sidecar.FileSidecarPath(file.Filepath)
@@ -938,8 +946,11 @@ func (h *handler) updateFile(c echo.Context) error {
 			}
 		}
 
-		// A role the user set is kept by later Scans, which never promote an
-		// audio supplement the user made one.
+		// A role the user set is kept by later Scans. A Scan makes main the
+		// MP3 supplements it made itself before MP3 was an audiobook type,
+		// but not one the user made a supplement, unless its Book is left
+		// with no main File: then a supplement of any type is promoted
+		// rather than the Book deleted.
 		file.FileRole = newRole
 		file.FileRoleSource = strPtr(models.DataSourceManual)
 		opts.Columns = append(opts.Columns, "file_role", "file_role_source")

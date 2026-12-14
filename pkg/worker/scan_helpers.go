@@ -354,6 +354,7 @@ var fileFormatSources = map[string]bool{
 	models.DataSourceEPUBMetadata: true,
 	models.DataSourceCBZMetadata:  true,
 	models.DataSourceM4BMetadata:  true,
+	models.DataSourceMP3Metadata:  true,
 	models.DataSourcePDFMetadata:  true,
 	models.DataSourceMOBIMetadata: true,
 }

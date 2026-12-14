@@ -121,6 +121,20 @@ describe("selectCoverFile", () => {
     expect(getOwnCoverShape([mp3Main], "book")).toBe("audiobook");
   });
 
+  it("picks the older of two Files of one type, in either order", () => {
+    const laterMp3 = { ...mp3Main, id: 99, cover_image_filename: "b.jpg" };
+    expect(selectCoverFile([laterMp3, mp3Main], "audiobook")?.id).toBe(
+      mp3Main.id,
+    );
+    expect(selectCoverFile([mp3Main, laterMp3], "audiobook")?.id).toBe(
+      mp3Main.id,
+    );
+    const laterEpub = { ...epubMain, id: 98, cover_image_filename: "c.jpg" };
+    expect(selectCoverFile([laterEpub, epubMain], "book")?.id).toBe(
+      epubMain.id,
+    );
+  });
+
   it("orders M4B before MP3", () => {
     expect(selectCoverFile([mp3Main, m4bMain], "audiobook")?.id).toBe(
       m4bMain.id,

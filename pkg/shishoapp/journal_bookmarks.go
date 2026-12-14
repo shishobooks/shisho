@@ -30,10 +30,13 @@ const (
 
 // applyBookmarkCreate makes a Bookmark at the time the event happened, once
 // per LocalID: one made before, even one deleted since, is left as it is.
-func (h *handler) applyBookmarkCreate(ctx context.Context, user *models.User, clock deviceClock, at time.Time,
+func (h *handler) applyBookmarkCreate(ctx context.Context, user *models.User, protocol int, clock deviceClock, at time.Time,
 	p JournalBookmarkCreatePayload, claim claimFunc) (eventOutcome, error) {
+	if ok, err := h.readableFile(ctx, user, protocol, p.FileID); err != nil || !ok {
+		return eventOutcome{refused: refusedFile}, err
+	}
 	target, err := h.bookmarks.RetrieveFileTarget(ctx, p.FileID)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && !user.HasLibraryAccess(target.LibraryID) {
+	if errors.Is(err, sql.ErrNoRows) {
 		return eventOutcome{refused: refusedFile}, nil
 	}
 	if err != nil {
@@ -74,9 +77,9 @@ func (h *handler) applyBookmarkCreate(ctx context.Context, user *models.User, cl
 // than the event: the latest instant wins (ADR 0024). Events of one batch
 // apply in order, so a note given the same time as the change before it,
 // as times from a fast clock are, still applies.
-func (h *handler) applyBookmarkNote(ctx context.Context, user *models.User, clock deviceClock, at time.Time,
+func (h *handler) applyBookmarkNote(ctx context.Context, user *models.User, protocol int, clock deviceClock, at time.Time,
 	p JournalBookmarkNotePayload, claim claimFunc) (eventOutcome, error) {
-	return h.changeBookmark(ctx, user, clock, at, p.JournalBookmarkRef, claim,
+	return h.changeBookmark(ctx, user, protocol, clock, at, p.JournalBookmarkRef, claim,
 		func(ctx context.Context, tx bun.Tx, bookmark *models.Bookmark, changed time.Time) error {
 			if bookmark == nil {
 				return nil
@@ -93,9 +96,9 @@ func (h *handler) applyBookmarkNote(ctx context.Context, user *models.User, cloc
 // applyBookmarkDelete deletes a Bookmark; one already gone stays gone. A
 // local id the server hasn't seen is recorded as deleted, since its create
 // can come after, from a batch the app gave up on and sent again.
-func (h *handler) applyBookmarkDelete(ctx context.Context, user *models.User, clock deviceClock, at time.Time,
+func (h *handler) applyBookmarkDelete(ctx context.Context, user *models.User, protocol int, clock deviceClock, at time.Time,
 	ref JournalBookmarkRef, claim claimFunc) (eventOutcome, error) {
-	return h.changeBookmark(ctx, user, clock, at, ref, claim,
+	return h.changeBookmark(ctx, user, protocol, clock, at, ref, claim,
 		func(ctx context.Context, tx bun.Tx, bookmark *models.Bookmark, _ time.Time) error {
 			if bookmark != nil {
 				return h.bookmarks.DeleteIn(ctx, tx, bookmark)
@@ -114,7 +117,7 @@ func (h *handler) applyBookmarkDelete(ctx context.Context, user *models.User, cl
 // transaction that claims the event, or on nil when it's gone or never was
 // the user's: that's taken in, so a delete wins and another user's
 // Bookmarks stay hidden.
-func (h *handler) changeBookmark(ctx context.Context, user *models.User, clock deviceClock, at time.Time, ref JournalBookmarkRef,
+func (h *handler) changeBookmark(ctx context.Context, user *models.User, protocol int, clock deviceClock, at time.Time, ref JournalBookmarkRef,
 	claim claimFunc, change func(ctx context.Context, tx bun.Tx, bookmark *models.Bookmark, changed time.Time) error) (eventOutcome, error) {
 	if (ref.BookmarkID == nil) == (ref.LocalID == nil) {
 		return eventOutcome{refused: refusedBookmarkRef}, nil
@@ -128,7 +131,7 @@ func (h *handler) changeBookmark(ctx context.Context, user *models.User, clock d
 	if current, err := h.findBookmark(ctx, h.db, user.ID, ref); err != nil {
 		return eventOutcome{}, err
 	} else if current != nil {
-		if ok, err := h.readableFile(ctx, user, current.FileID); err != nil || !ok {
+		if ok, err := h.readableFile(ctx, user, protocol, current.FileID); err != nil || !ok {
 			return eventOutcome{refused: refusedFile}, err
 		}
 	}

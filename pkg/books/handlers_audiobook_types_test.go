@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/shishobooks/shisho/pkg/models"
 	"github.com/shishobooks/shisho/pkg/testutils/testdb"
@@ -149,6 +150,8 @@ func TestUpdateFile_FileRole_DemotingMultiTrackFile_IsManualAndDeletesTracks(t *
 	require.NoError(t, os.WriteFile(first, []byte("mp3"), 0o644))
 	file := setupTestFile(t, db, book, models.FileTypeMP3, first)
 	addTracks(t, db, file, first, filepath.Join(book.Filepath, "02.mp3"))
+	_, err := db.NewUpdate().Model((*models.File)(nil)).Set("filesize_bytes = 6").Where("id = ?", file.ID).Exec(ctx)
+	require.NoError(t, err)
 
 	postFileUpdate(t, db, library, file.ID, `{"file_role": "supplement"}`)
 
@@ -159,10 +162,16 @@ func TestUpdateFile_FileRole_DemotingMultiTrackFile_IsManualAndDeletesTracks(t *
 	assert.Equal(t, models.DataSourceManual, *updated.FileRoleSource)
 
 	// A supplement has no Tracks; the File keeps only its first Track's
-	// path, and the next Scan picks up the rest.
+	// path, and its size and modification time, and the next Scan picks up
+	// the rest.
 	count, err := db.NewSelect().Model((*models.FileTrack)(nil)).Where("file_id = ?", file.ID).Count(ctx)
 	require.NoError(t, err)
 	assert.Zero(t, count)
+	assert.Equal(t, int64(3), updated.FilesizeBytes)
+	stat, err := os.Stat(first)
+	require.NoError(t, err)
+	require.NotNil(t, updated.FileModifiedAt)
+	assert.WithinDuration(t, stat.ModTime(), *updated.FileModifiedAt, time.Second)
 }
 
 func TestUpdateFile_FileRole_PromotingIsManual(t *testing.T) {

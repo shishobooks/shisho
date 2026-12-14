@@ -58,3 +58,20 @@ func TestMergeAudioFiles_UnknownDurationsStillMoveRecords(t *testing.T) {
 	assert.InDelta(t, 13, *seconds, 1e-9)
 	assert.InDelta(t, 0.3, percentage, 1e-9)
 }
+
+// A Track added to a File, or taken from it, changes its duration with no
+// File merged in, and its percentages follow: a place 30 minutes into what
+// is now two hours is a quarter of the way, not half.
+func TestMergeAudioFiles_RescalesWhenOnlyTheDurationChanged(t *testing.T) {
+	t.Parallel()
+	f := newPositionsFixture(t)
+	file := f.addFile(f.book, "01.mp3")
+	f.exec(`INSERT INTO reading_positions (user_id, file_id, seconds, percentage, source, occurred_at) VALUES (?, ?, 1800, 0.5, 'web', ?)`, f.user.ID, file.ID, time.Now().UTC())
+
+	require.NoError(t, MergeAudioFiles(f.ctx, f.db, file.ID, 3600, 7200, nil))
+
+	seconds, percentage := f.storedAudioPosition(file.ID)
+	require.NotNil(t, seconds)
+	assert.InDelta(t, 1800, *seconds, 1e-9)
+	assert.InDelta(t, 0.25, percentage, 1e-9)
+}

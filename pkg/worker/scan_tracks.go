@@ -16,6 +16,7 @@ import (
 	"github.com/shishobooks/shisho/pkg/covers"
 	"github.com/shishobooks/shisho/pkg/errcodes"
 	"github.com/shishobooks/shisho/pkg/fileutils"
+	"github.com/shishobooks/shisho/pkg/fingerprint"
 	"github.com/shishobooks/shisho/pkg/libraries"
 	"github.com/shishobooks/shisho/pkg/mediafile"
 	"github.com/shishobooks/shisho/pkg/models"
@@ -162,8 +163,9 @@ func isLibraryRoot(dir string, roots []string) bool {
 
 // listAudioPathsForBookDir lists the audio files of a Book directory: those
 // directly in it and in its disc folders, which pass the content check the
-// library walk applies.
-func listAudioPathsForBookDir(bookDir string, roots []string) ([]string, error) {
+// library walk applies. Known paths skip the check, as in the walk, so a
+// known Track that can't be read for a moment stays its File's.
+func listAudioPathsForBookDir(bookDir string, roots []string, known map[string]bool) ([]string, error) {
 	var paths []string
 	var walk func(dir string, top bool) error
 	walk = func(dir string, top bool) error {
@@ -184,8 +186,10 @@ func listAudioPathsForBookDir(bookDir string, roots []string) ([]string, error) 
 			if !isAudioPath(path) {
 				continue
 			}
-			if _, ok, err := checkExpectedMimeType(path); err != nil || !ok {
-				continue
+			if !known[path] {
+				if _, ok, err := checkExpectedMimeType(path); err != nil || !ok {
+					continue
+				}
 			}
 			paths = append(paths, path)
 		}
@@ -267,17 +271,22 @@ func (w *Worker) regroupAudioBookDir(ctx context.Context, library *models.Librar
 		return nil, errors.New("regroup needs a context from withAudioPlans")
 	}
 	roots := libraryRoots(library)
+	stored, err := w.bookService.ListAudioFilesUnder(ctx, library.ID, bookDir)
+	if err != nil {
+		return nil, err
+	}
 	if paths == nil {
-		listed, err := listAudioPathsForBookDir(bookDir, roots)
+		known := map[string]bool{}
+		for _, f := range stored {
+			for _, row := range fileTrackRows(f) {
+				known[row.Filepath] = true
+			}
+		}
+		listed, err := listAudioPathsForBookDir(bookDir, roots, known)
 		if err != nil && !os.IsNotExist(errors.Cause(err)) {
 			return nil, err
 		}
 		paths = listed
-	}
-
-	stored, err := w.bookService.ListAudioFilesUnder(ctx, library.ID, bookDir)
-	if err != nil {
-		return nil, err
 	}
 	var mains []*models.File
 	keptSupplements := map[string]bool{}
@@ -646,7 +655,7 @@ func (w *Worker) matchMovedAudioFiles(ctx context.Context, libraryID int, bookDi
 	if err != nil {
 		return nil, err
 	}
-	var moved []movedAudioFile
+	var matches []audioMoveMatch
 	for _, f := range candidates {
 		var kept []*models.FileTrack
 		var newPaths []string
@@ -662,18 +671,82 @@ func (w *Worker) matchMovedAudioFiles(ctx context.Context, libraryID int, bookDi
 				newPaths = append(newPaths, p)
 			}
 		}
-		if !gone || len(kept) < 2 || len(kept)*2 <= len(f.Tracks) || !plans.claimMove(f.ID) {
+		if !gone || len(kept) < 2 || len(kept)*2 <= len(f.Tracks) {
 			continue
 		}
-		for i, t := range kept {
-			delete(byKey, key{relativeTrackPath(newPaths[i], bookDir), t.FilesizeBytes})
-			t.Filepath = newPaths[i]
+		matches = append(matches, audioMoveMatch{file: f, kept: kept, newPaths: newPaths})
+	}
+	if len(matches) > 1 {
+		matches = w.orderMovesByContent(ctx, matches)
+	}
+
+	var moved []movedAudioFile
+	for _, m := range matches {
+		free := true
+		for i, t := range m.kept {
+			if _, ok := byKey[key{relativeTrackPath(m.newPaths[i], bookDir), t.FilesizeBytes}]; !ok {
+				free = false
+			}
 		}
-		oldPath := f.Filepath
-		f.Tracks = kept
-		moved = append(moved, movedAudioFile{file: f, oldPath: oldPath})
+		if !free || !plans.claimMove(m.file.ID) {
+			continue
+		}
+		for i, t := range m.kept {
+			delete(byKey, key{relativeTrackPath(m.newPaths[i], bookDir), t.FilesizeBytes})
+			t.Filepath = m.newPaths[i]
+		}
+		oldPath := m.file.Filepath
+		m.file.Tracks = m.kept
+		moved = append(moved, movedAudioFile{file: m.file, oldPath: oldPath})
 	}
 	return moved, nil
+}
+
+// audioMoveMatch is a File whose Tracks a moved folder holds: kept are its
+// Tracks that came along, at newPaths.
+type audioMoveMatch struct {
+	file     *models.File
+	kept     []*models.FileTrack
+	newPaths []string
+}
+
+// orderMovesByContent sorts out Files that all fit one moved folder, which
+// happens only when their Tracks share names and sizes, as copies of one
+// recording do. A File whose stored SHA-256, its first Track's, matches the
+// folder's copy of that Track comes first, and one whose hash differs is
+// dropped. One with no hash yet, or whose first Track didn't come along,
+// keeps its place after them.
+func (w *Worker) orderMovesByContent(ctx context.Context, matches []audioMoveMatch) []audioMoveMatch {
+	if w.fingerprintService == nil {
+		return matches
+	}
+	hashes := map[string]string{}
+	var same, unknown []audioMoveMatch
+	for _, m := range matches {
+		if m.kept[0].Filepath != m.file.Filepath {
+			unknown = append(unknown, m)
+			continue
+		}
+		stored, err := w.fingerprintService.ListForFile(ctx, m.file.ID, models.FingerprintAlgorithmSHA256)
+		if err != nil || len(stored) == 0 {
+			unknown = append(unknown, m)
+			continue
+		}
+		path := m.newPaths[0]
+		hash, ok := hashes[path]
+		if !ok {
+			hash, err = fingerprint.ComputeSHA256(ctx, path)
+			if err != nil {
+				unknown = append(unknown, m)
+				continue
+			}
+			hashes[path] = hash
+		}
+		if hash == stored[0].Value {
+			same = append(same, m)
+		}
+	}
+	return append(same, unknown...)
 }
 
 // parseAudioTrack reads one audio file's metadata.

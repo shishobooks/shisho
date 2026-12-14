@@ -176,6 +176,18 @@ func TestSelectFile(t *testing.T) {
 			expectedFileID: mp3.ID,
 		},
 		{
+			name:           "of two MP3s, the older File's cover wins in either order",
+			files:          []*models.File{withCover(17, models.FileTypeMP3, "mp3c.cover.jpg"), mp3},
+			aspectRatio:    "audiobook",
+			expectedFileID: mp3.ID,
+		},
+		{
+			name:           "of two EPUBs, the older File's cover wins in either order",
+			files:          []*models.File{withCover(16, models.FileTypeEPUB, "epub2.cover.jpg"), epub},
+			aspectRatio:    "book",
+			expectedFileID: epub.ID,
+		},
+		{
 			name:           "M4B comes before MP3",
 			files:          []*models.File{mp3, m4b},
 			aspectRatio:    "audiobook",

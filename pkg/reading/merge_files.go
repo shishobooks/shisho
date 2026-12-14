@@ -3,6 +3,7 @@ package reading
 import (
 	"context"
 	"database/sql"
+	"math"
 
 	"github.com/pkg/errors"
 	"github.com/shishobooks/shisho/pkg/models"
@@ -29,9 +30,11 @@ type AudioFileMerge struct {
 // log keeps its history rather than gaining an entry.
 //
 // A duration that isn't known leaves percentages as they are, since there's
-// nothing to convert them with; times still shift.
+// nothing to convert them with; times still shift. With nothing merged in,
+// a Track added or taken away still changes the duration the percentages
+// describe.
 func MergeAudioFiles(ctx context.Context, db bun.IDB, targetFileID int, oldDuration, newDuration float64, merges []AudioFileMerge) error {
-	if len(merges) == 0 {
+	if len(merges) == 0 && math.Abs(oldDuration-newDuration) < 1e-6 {
 		return nil
 	}
 	target := targetFileID

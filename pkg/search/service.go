@@ -430,8 +430,8 @@ func (svc *Service) countPeopleInternal(ctx context.Context, ftsQuery string, li
 // already holding the rowid and replaces it instead of failing on the
 // conflict.
 const (
-	// books_fts includes person aliases in authors and narrators, and series
-	// aliases in series_names.
+	// books_fts includes person aliases in authors and narrators, series
+	// aliases in series_names, and every Track's path in filenames.
 	booksFTSInsert = `
 		INSERT OR REPLACE INTO books_fts (rowid, book_id, library_id, title, filepath, subtitle, authors, filenames, narrators, series_names)
 		SELECT
@@ -446,7 +446,11 @@ const (
 				UNION
 				SELECT DISTINCT pa.name FROM authors a JOIN person_aliases pa ON pa.person_id = a.person_id WHERE a.book_id = b.id
 			)), ''),
-			COALESCE((SELECT GROUP_CONCAT(f.filepath, ' ') FROM files f WHERE f.book_id = b.id), ''),
+			COALESCE((SELECT GROUP_CONCAT(path, ' ') FROM (
+				SELECT f.filepath AS path FROM files f WHERE f.book_id = b.id
+				UNION
+				SELECT ft.filepath FROM files f JOIN file_tracks ft ON ft.file_id = f.id WHERE f.book_id = b.id
+			)), ''),
 			COALESCE((SELECT GROUP_CONCAT(name, ' ') FROM (
 				SELECT DISTINCT p.name FROM files f JOIN narrators n ON n.file_id = f.id JOIN persons p ON n.person_id = p.id WHERE f.book_id = b.id
 				UNION

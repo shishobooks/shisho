@@ -146,7 +146,7 @@ CBZ chapters are written into generated CBZ downloads as folders of pages; see [
 
 ## Fetch Chapters from Audible
 
-For an M4B file, a user whose role has Books Write can choose **Fetch from Audible** above the file's chapters, which opens chapter editing with the fetch dialog. Enter an ASIN if the file has none. Shisho sends the ASIN to [Audnexus](https://audnex.us), an external service that provides Audible chapter data.
+For an M4B or MP3 file, a user whose role has Books Write can choose **Fetch from Audible** above the file's chapters, which opens chapter editing with the fetch dialog. Enter an ASIN if the file has none. Shisho sends the ASIN to [Audnexus](https://audnex.us), an external service that provides Audible chapter data.
 
 The dialog compares the Audible runtime and chapter count with the local file. It can account for a removed Audible intro, but you should verify the detected offset. A substantial duration difference often indicates a different edition, and imported timestamps may not align.
 

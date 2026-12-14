@@ -549,6 +549,11 @@ func (w *Worker) scanLibrary(ctx context.Context, library *models.Library, run l
 		cache.LoadKnownFiles(allFiles)
 		jobLog.Info("pre-loaded known files", logger.Data{"count": len(allFiles)})
 	}
+	if trackPaths, err := w.bookService.ListTrackPaths(ctx, library.ID); err != nil {
+		jobLog.Warn("failed to pre-load Track paths", logger.Data{"error": err.Error()})
+	} else {
+		cache.LoadKnownTrackPaths(trackPaths)
+	}
 	// Move reconciliation and main-file orphan cleanup only consider main
 	// files. Orphan cleanup loads supplements itself (see
 	// cleanupOrphanedFiles).
@@ -595,9 +600,11 @@ func (w *Worker) scanLibrary(ctx context.Context, library *models.Library, run l
 				// Not a built-in or plugin-registered extension, skip.
 				return nil
 			}
-			// Skip MIME detection for files we already know about: they were
-			// validated when first imported, so re-checking is redundant I/O.
-			if cache.GetKnownFile(path) != nil {
+			// Skip MIME detection for files and Tracks we already know about:
+			// they were validated when first imported, so re-checking is
+			// redundant I/O, and a known Track that can't be read for a
+			// moment must not leave its File.
+			if cache.IsKnownPath(path) {
 				addFile(path)
 				return nil
 			}

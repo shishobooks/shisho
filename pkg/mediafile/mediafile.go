@@ -35,7 +35,7 @@ type ParsedIdentifier struct {
 type ParsedChapter struct {
 	Title            string          `json:"title"`
 	StartPage        *int            `json:"start_page,omitempty"`         // CBZ: 0-indexed page number
-	StartTimestampMs *int64          `json:"start_timestamp_ms,omitempty"` // M4B: milliseconds from start
+	StartTimestampMs *int64          `json:"start_timestamp_ms,omitempty"` // M4B and MP3: milliseconds from start
 	Href             *string         `json:"href,omitempty"`               // EPUB: content document href
 	Children         []ParsedChapter `json:"children,omitempty"`           // EPUB nesting only; CBZ/M4B always empty
 }
@@ -71,11 +71,11 @@ type ParsedMetadata struct {
 	FieldDataSources map[string]string `json:"-"`
 	PluginScope      string            `json:"-"`
 	PluginID         string            `json:"-"`
-	// Duration is the length of the audiobook (M4B files only)
+	// Duration is the length of the audiobook (M4B and MP3 files)
 	Duration time.Duration `json:"duration"`
-	// BitrateBps is the audio bitrate in bits per second (M4B files only)
+	// BitrateBps is the audio bitrate in bits per second (M4B and MP3 files)
 	BitrateBps int `json:"bitrate_bps"`
-	// Codec is the audio codec with profile (M4B files only), e.g. "AAC-LC", "xHE-AAC"
+	// Codec is the audio codec with profile (M4B and MP3 files), e.g. "AAC-LC", "xHE-AAC", "MP3"
 	Codec string `json:"-"`
 	// SampleRateHz and Channels describe an audio file's audio, 0 when
 	// unknown. Only built-in audio parsers set them.

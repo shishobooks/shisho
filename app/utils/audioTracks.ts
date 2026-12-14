@@ -18,6 +18,8 @@ export interface TimelineTrack {
   startSeconds: number;
   /** How long the Track plays, in seconds; 0 when unknown. */
   durationSeconds: number;
+  /** The Track's codec, which the browser must decode while it plays. */
+  codec?: string | null;
 }
 
 /** A moment of a File as a Track and a time within it. */
@@ -28,7 +30,10 @@ export interface TrackPosition {
   offsetSeconds: number;
 }
 
-type TrackedFile = Pick<File, "id" | "tracks" | "audiobook_duration_seconds">;
+type TrackedFile = Pick<
+  File,
+  "id" | "tracks" | "audiobook_duration_seconds" | "audiobook_codec"
+>;
 
 /** The File's Tracks in play order. Empty for a File loaded without them. */
 export const sortedTracks = (tracks: FileTrack[] | undefined): FileTrack[] =>
@@ -47,6 +52,7 @@ export function timelineTracks(file: TrackedFile): TimelineTrack[] {
         url: fileStreamUrl(file.id),
         startSeconds: 0,
         durationSeconds: Math.max(0, file.audiobook_duration_seconds ?? 0),
+        codec: file.audiobook_codec,
       },
     ];
   }
@@ -58,6 +64,7 @@ export function timelineTracks(file: TrackedFile): TimelineTrack[] {
       url: fileTrackStreamUrl(file.id, track.id),
       startSeconds: start,
       durationSeconds,
+      codec: track.codec,
     };
     start += durationSeconds;
     return placed;
@@ -109,6 +116,14 @@ export function locateTime(
         ? Math.min(offset, lastTrack.durationSeconds)
         : offset,
   };
+}
+
+/** The codec of the Track playing at a moment of the File. */
+export function trackCodec(
+  tracks: readonly TimelineTrack[],
+  seconds: number,
+): string | null | undefined {
+  return tracks[locateTime(tracks, seconds).index]?.codec;
 }
 
 /** The moment of the File a time within one of its Tracks is. */

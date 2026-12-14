@@ -98,3 +98,41 @@ func TestRecordFileMove_RefusesAnotherFilesTrack(t *testing.T) {
 	assert.Equal(t, filepath.Join(book.Filepath, "gone.mp3"), stored.Filepath)
 	assert.Equal(t, []string{stored.Filepath}, trackPathsOf(t, db, single.ID))
 }
+
+// A File's SHA-256 is its first Track's, which a move found by content
+// relies on. A regroup that gives it another first Track clears the hash, so
+// the next hash job makes it again; one that keeps the first Track keeps it.
+func TestApplyAudioRegroup_ClearsTheHashWithTheFirstTrack(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	ctx := context.Background()
+	_, book := setupTestLibraryAndBook(t, db)
+	svc := NewService(db, appsettings.NewService(db))
+	file := setupTrackFile(t, db, book, models.FileTypeMP3, testTrack{"01.mp3", "one"}, testTrack{"02.mp3", "two"}, testTrack{"03.mp3", "three"})
+	tracks := trackPathsOf(t, db, file.ID)
+	hashes := func() int64 {
+		t.Helper()
+		n, err := db.NewSelect().Model((*models.FileFingerprint)(nil)).Where("file_id = ?", file.ID).Count(ctx)
+		require.NoError(t, err)
+		return n
+	}
+	_, err := db.NewInsert().Model(&models.FileFingerprint{FileID: file.ID, Algorithm: models.FingerprintAlgorithmSHA256, Value: "first", CreatedAt: time.Now()}).Exec(ctx)
+	require.NoError(t, err)
+	regroup := func(paths ...string) {
+		t.Helper()
+		var stored models.File
+		require.NoError(t, db.NewSelect().Model(&stored).Where("id = ?", file.ID).Scan(ctx))
+		list := AudioTrackList{FileID: file.ID, BookID: book.ID, DurationSeconds: stored.AudiobookDurationSeconds}
+		for _, p := range paths {
+			list.Tracks = append(list.Tracks, &models.FileTrack{Filepath: p, DurationSeconds: 1})
+		}
+		_, err := svc.ApplyAudioRegroup(ctx, AudioRegroup{LibraryID: book.LibraryID, Lists: []AudioTrackList{list}})
+		require.NoError(t, err)
+	}
+
+	regroup(tracks[0], tracks[1])
+	assert.Equal(t, int64(1), hashes(), "the first Track stayed")
+
+	regroup(tracks[1])
+	assert.Zero(t, hashes(), "the first Track left")
+}

@@ -257,6 +257,15 @@ func applyTrackList(ctx context.Context, tx bun.Tx, regroup AudioRegroup, list A
 		return nil, err
 	}
 
+	// The File's SHA-256 is its first Track's, so another first Track
+	// clears it for the next hash job to make again.
+	if _, err := tx.NewDelete().Model((*models.FileFingerprint)(nil)).
+		Where("file_id = ?", list.FileID).
+		Where("EXISTS (SELECT 1 FROM files AS f WHERE f.id = ? AND f.filepath != ?)", list.FileID, list.Tracks[0].Filepath).
+		Exec(ctx); err != nil {
+		return nil, errors.WithStack(err)
+	}
+
 	if _, err := tx.NewUpdate().Model((*models.File)(nil)).
 		Set("filepath = ?", list.Tracks[0].Filepath).
 		Set("filesize_bytes = ?", size).
@@ -367,6 +376,17 @@ func (svc *Service) MoveAudioFileToBook(ctx context.Context, fileID, fromBookID,
 		return err
 	})
 	return deleted, errors.WithStack(err)
+}
+
+// ListTrackPaths returns the paths of every Track in a library.
+func (svc *Service) ListTrackPaths(ctx context.Context, libraryID int) ([]string, error) {
+	var paths []string
+	err := svc.db.NewSelect().
+		Model((*models.FileTrack)(nil)).
+		Column("filepath").
+		Where("library_id = ?", libraryID).
+		Scan(ctx, &paths)
+	return paths, errors.WithStack(err)
 }
 
 // ListAudioFilesUnder returns the audiobook Files whose Tracks, or own

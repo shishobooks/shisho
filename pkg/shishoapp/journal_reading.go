@@ -108,7 +108,7 @@ func (h *handler) readingEvent(ctx context.Context, c echo.Context, user *models
 		var p JournalFilePayload
 		if p, problem = decodePayload[JournalFilePayload](c, ev); problem == nil {
 			apply = func(claim claimFunc, _ madeFunc) (eventOutcome, error) {
-				return h.applyPositionClear(ctx, user, clock, ev.At, p, claim)
+				return h.applyPositionClear(ctx, user, requestProtocol(c), clock, ev.At, p, claim)
 			}
 		}
 	case JournalEventListCreate:
@@ -268,9 +268,9 @@ func (h *handler) applyReadThroughDelete(ctx context.Context, user *models.User,
 
 // applyPositionClear clears the user's place in a File, unless it was saved
 // after the event.
-func (h *handler) applyPositionClear(ctx context.Context, user *models.User, clock deviceClock, at time.Time,
+func (h *handler) applyPositionClear(ctx context.Context, user *models.User, protocol int, clock deviceClock, at time.Time,
 	p JournalFilePayload, claim claimFunc) (eventOutcome, error) {
-	if ok, err := h.readableFile(ctx, user, p.FileID); err != nil || !ok {
+	if ok, err := h.readableFile(ctx, user, protocol, p.FileID); err != nil || !ok {
 		return eventOutcome{refused: refusedFile}, err
 	}
 	occurred, ok := clock.instant(at)

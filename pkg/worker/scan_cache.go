@@ -73,6 +73,9 @@ type ScanCache struct {
 	// the parallel worker pool starts. During the parallel scan itself the
 	// map is read-only, so a regular map is safe without synchronization.
 	knownFiles map[string]*models.File
+	// knownTracks holds the paths of every File's Tracks, loaded with
+	// knownFiles and read-only after.
+	knownTracks map[string]struct{}
 
 	// movedOrphanIDs holds file IDs matched by the move reconciliation phase.
 	// Written once (single-threaded) before the parallel worker pool starts,
@@ -122,6 +125,23 @@ func (c *ScanCache) LoadKnownFiles(files []*models.File) {
 	for _, f := range files {
 		c.knownFiles[f.Filepath] = f
 	}
+}
+
+// LoadKnownTrackPaths records the paths of the library's Tracks.
+func (c *ScanCache) LoadKnownTrackPaths(paths []string) {
+	c.knownTracks = make(map[string]struct{}, len(paths))
+	for _, p := range paths {
+		c.knownTracks[p] = struct{}{}
+	}
+}
+
+// IsKnownPath reports whether path is a File's or one of its Tracks'.
+func (c *ScanCache) IsKnownPath(path string) bool {
+	if _, ok := c.knownFiles[path]; ok {
+		return true
+	}
+	_, ok := c.knownTracks[path]
+	return ok
 }
 
 // GetKnownFile returns a known file by path, or nil if not found.
