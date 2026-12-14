@@ -21,6 +21,15 @@ let bookId: number;
 let fileId: number;
 
 test.describe("Audiobook Tracks", () => {
+  // Firefox fails any audio it plays with no sound device to play it on
+  // (MEDIA_ERR_DECODE, "OnMediaSinkAudioError"), and Linux runners have
+  // none. Chromium plays without one.
+  test.skip(
+    ({ browserName }) =>
+      browserName === "firefox" && process.platform === "linux",
+    "Firefox can't play audio without a sound device",
+  );
+
   test.beforeAll(async ({ browser }) => {
     const apiContext = await request.newContext({
       baseURL: getApiBaseURL(browser.browserType().name()),
