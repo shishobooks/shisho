@@ -309,6 +309,11 @@ type ReadThroughSuggestion struct {
 	Subtitle    *string  `json:"subtitle" tstype:"string | null,required"`
 	Authors     []string `json:"authors"`
 	LibraryName string   `json:"library_name"`
+	// SortTitle is the Book's, which a History Import review lists cards
+	// by, and Rating the user's, in quarter stars, which a card shows. Only
+	// DescribeBooks fills them in.
+	SortTitle string `json:"-"`
+	Rating    *int   `json:"-"`
 }
 
 // ReadingSuggestionCountResponse is how many of the user's Unlinked

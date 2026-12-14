@@ -84,8 +84,10 @@ func (item ImportItem) duplicate(pass int) string {
 // ImportCombine is an imported pass that combines with a Read-through the
 // user has.
 type ImportCombine struct {
-	// ReadThrough is the Read-through it combines with.
+	// ReadThrough is the Read-through it combines with, and Existing its
+	// pass when planned, before this item or a later one changes it.
 	ReadThrough *models.ReadThrough
+	Existing    Pass
 	Imported    Pass
 	// Pass is the imported pass's place in the item's Passes.
 	Pass int
@@ -679,6 +681,7 @@ func laterEnd(a, b *statusPass) bool {
 func combineOf(rt *models.ReadThrough, pass, incoming Pass, place int, conflict, known bool) ImportCombine {
 	c := ImportCombine{
 		ReadThrough:  rt,
+		Existing:     pass,
 		Imported:     incoming,
 		Pass:         place,
 		FromItem:     -1,
@@ -1074,12 +1077,23 @@ func (svc *Service) DescribeBooks(ctx context.Context, user *models.User, bookID
 	if err != nil {
 		return nil, err
 	}
+	var rated []models.UserBook
+	err = svc.db.NewSelect().Model(&rated).Column("book_id", "rating").
+		Where("user_id = ? AND book_id IN (?) AND rating IS NOT NULL", user.ID, bun.List(bookIDs)).
+		Scan(ctx)
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+	ratings := make(map[int]*int, len(rated))
+	for _, ub := range rated {
+		ratings[ub.BookID] = ub.Rating
+	}
 	for id, book := range books {
 		link := bookLink(user, book)
 		if link == nil {
 			continue
 		}
-		s := &ReadThroughSuggestion{Book: *link, Title: book.Title, Subtitle: subtitleOf(book.Subtitle), Authors: nonNil(authors[id])}
+		s := &ReadThroughSuggestion{Book: *link, Title: book.Title, Subtitle: subtitleOf(book.Subtitle), SortTitle: book.SortTitle, Rating: ratings[id], Authors: nonNil(authors[id])}
 		if book.Library != nil {
 			s.LibraryName = book.Library.Name
 		}

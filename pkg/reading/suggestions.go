@@ -297,8 +297,6 @@ func (svc *Service) describeSuggestions(ctx context.Context, user *models.User, 
 	return described, nil
 }
 
-// fullTitle is a Book's title with its subtitle after a colon, which tells
-// volumes of a series apart.
 // subtitleOf is subtitle, nil when it's empty.
 func subtitleOf(subtitle *string) *string {
 	if subtitle == nil || *subtitle == "" {
@@ -307,6 +305,8 @@ func subtitleOf(subtitle *string) *string {
 	return subtitle
 }
 
+// fullTitle is a Book's title with its subtitle after a colon, which tells
+// volumes of a series apart.
 func fullTitle(title string, subtitle *string) string {
 	if subtitle == nil || *subtitle == "" {
 		return title

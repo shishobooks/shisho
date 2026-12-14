@@ -42,7 +42,7 @@ When Shisho already has a Read-through that's the same as one in the export, the
 
 ## Books Shisho Doesn't Have
 
-A book that matches nothing comes in as unlinked Read-throughs on [Reading History](./reading-tracking.md#reading-history-page), with its rating, if you keep it unlinked in the review. Skipping it leaves it out. They count toward your [Reading Stats](./reading-stats.md) totals. When the book turns up in a library, Reading History suggests it, and linking it brings the rating too, unless you've already rated that book.
+A book that matches nothing comes in as unlinked Read-throughs on [Reading History](./reading-tracking.md#reading-history-page), with its rating, when you choose **Keep unlinked** for it. They count toward your [Reading Stats](./reading-stats.md) totals. When the book turns up in a library, Reading History suggests it, and linking it brings the rating too, unless you've already rated that book.
 
 ## Importing Again
 

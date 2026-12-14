@@ -326,24 +326,33 @@ const cardSummary = (
     const before = outcome.status_before;
     const after = outcome.status_after;
     const joinsToRead = live.some((row) => row.plan?.to_read === "add");
-    const referenceRow = live.find((row) => row.plan?.needs_reference_choice);
-    if (referenceRow && referenceRow.reference === "remove_reference") {
+    // Each entry underway on a Reference book makes its own choice, and
+    // removing Reference wins over keeping it, whichever comes first.
+    const choices = live
+      .filter((row) => row.plan?.needs_reference_choice)
+      .map((row) => row.reference);
+    const decided = choices.length > 0 && choices.every((c) => c !== null);
+    if (decided && choices.includes("remove_reference")) {
       lines.push({
         text:
           after && after !== "reference"
             ? `Removes Reference and marks it ${readingStatusLabel(after)}`
             : "Removes Reference",
       });
-    } else if (referenceRow && referenceRow.reference === "finish") {
+    } else if (decided && choices.every((c) => c === "finish")) {
       lines.push({ text: "Marks it finished today and keeps it Reference" });
-    } else if (referenceRow && referenceRow.reference === "abandon") {
+    } else if (decided && choices.every((c) => c === "abandon")) {
       lines.push({
         text: "Marks it Did Not Finish today and keeps it Reference",
+      });
+    } else if (decided) {
+      lines.push({
+        text: "Marks it finished or Did Not Finish today and keeps it Reference",
       });
     } else if (
       // Until the Reference choice is made, the status it leaves isn't
       // known. Joining To Read says so in its own line.
-      !referenceRow &&
+      choices.length === 0 &&
       after &&
       after !== before &&
       !(joinsToRead && after === "to_read")
@@ -932,7 +941,8 @@ const ImportCard = ({
   const open = openedByHand ?? !settled;
   // The Book the card is of, which a skipped row keeps too.
   const book = rows.find((row) => row.book && row.target !== "unlinked")?.book;
-  const first = rows[0];
+  // The entry that says where the card goes: a skipped one goes nowhere.
+  const first = live[0] ?? rows[0];
   // Confirming a card with no match is what keeps it to link later.
   const keepsUnlinked =
     live.length > 0 && live.every((row) => row.target === "unlinked");
@@ -958,6 +968,7 @@ const ImportCard = ({
       await bulkMutation.mutateAsync({
         id: draftId,
         card: card.id,
+        row_ids: card.row_ids,
         confirm: true,
       });
     } catch (error) {
@@ -971,6 +982,7 @@ const ImportCard = ({
       await bulkMutation.mutateAsync({
         id: draftId,
         card: card.id,
+        row_ids: card.row_ids,
         unconfirm: true,
       });
     } catch (error) {
@@ -989,9 +1001,7 @@ const ImportCard = ({
             >
               {book.title}
             </Link>
-            {card.outcome?.rating_before != null && (
-              <RatingValue stars={card.outcome.rating_before / 4} />
-            )}
+            {card.rating !== null && <RatingValue stars={card.rating / 4} />}
           </span>
           {book.subtitle && (
             <span className="block text-muted-foreground">{book.subtitle}</span>
@@ -1037,7 +1047,10 @@ const ImportCard = ({
   };
 
   const summary = cardSummary(cardRows, serviceKey, includedShelves);
-  const heading = book?.title ?? first.data.title;
+  // Its name has the subtitle, which tells volumes of a series apart.
+  const heading = book
+    ? titleWithSubtitle(book.title, book.subtitle)
+    : first.data.title;
   const placeholder = (
     <span
       aria-hidden="true"
@@ -1238,7 +1251,14 @@ const GroupSection = ({
   const [skipping, setSkipping] = useState(false);
   const headingId = `import-group-${group.key}`;
   const rows = cards.flatMap((c) => c.rows);
-  const confirmable = rows.filter((row) => !row.confirmed && row.ready);
+  // Keeping the books staying unlinked leaves one the user pointed at a
+  // book, as the server does.
+  const confirmable = rows.filter(
+    (row) =>
+      !row.confirmed &&
+      row.ready &&
+      (group.key !== "unlinked" || row.target === "unlinked"),
+  );
   const skippable = cards.filter((c) => c.rows.some((row) => !skippedRow(row)));
   // A section whose every book is decided starts closed, as a card does.
   const [openedByHand, setOpenedByHand] = useState<boolean | null>(null);

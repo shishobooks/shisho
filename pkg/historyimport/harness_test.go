@@ -21,6 +21,7 @@ import (
 	"github.com/shishobooks/shisho/pkg/errcodes"
 	"github.com/shishobooks/shisho/pkg/models"
 	"github.com/shishobooks/shisho/pkg/reading"
+	"github.com/shishobooks/shisho/pkg/sortname"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/uptrace/bun"
@@ -129,6 +130,14 @@ func (a *importAPI) bulk(payload UpdateHistoryImportRowsPayload) HistoryImportRe
 	if payload.ID == 0 {
 		payload.ID = a.draft().ID
 	}
+	// A change to a card names the rows the review shows on it.
+	if payload.Card != nil && payload.RowIDs == nil {
+		for _, card := range a.draft().Cards {
+			if card.ID == *payload.Card {
+				payload.RowIDs = card.RowIDs
+			}
+		}
+	}
 	rec := a.do(http.MethodPost, "/imports/draft/rows/bulk", payload)
 	require.Equal(a.t, http.StatusOK, rec.Code, rec.Body.String())
 	return decode[HistoryImportResponse](a.t, rec)
@@ -159,9 +168,10 @@ func (a *importAPI) mustApply() models.HistoryImport {
 	a.t.Helper()
 	draft := a.draft()
 	before := a.readThroughCounts(draft)
+	unlinkedBefore := len(a.unlinked())
 	rec := a.applyID(draft.ID)
 	require.Equal(a.t, http.StatusOK, rec.Code, rec.Body.String())
-	a.checkOutcomes(draft, before)
+	a.checkOutcomes(draft, before, unlinkedBefore)
 	return decode[models.HistoryImport](a.t, rec)
 }
 
@@ -192,15 +202,28 @@ func (a *importAPI) readThroughCounts(draft HistoryImportResponse) map[int]int {
 
 // checkOutcomes checks each Book of draft, just applied, is as its card
 // said: its Reading Status and Rating, and the Read-throughs the card
-// created or changed, with their days. before are how many Read-throughs
-// each had before.
-func (a *importAPI) checkOutcomes(draft HistoryImportResponse, before map[int]int) {
+// created or changed, with their days, each as many times as the card says.
+// The unlinked cards' new Read-throughs are among the Unlinked ones, and
+// there are as many of those as the cards add and link away. before are
+// how many Read-throughs each Book had before, and unlinkedBefore how many
+// Unlinked Read-throughs the user had.
+func (a *importAPI) checkOutcomes(draft HistoryImportResponse, before map[int]int, unlinkedBefore int) {
 	a.t.Helper()
+	unlinked := unlinkedBefore
+	var unlinkedWant []models.HistoryImportPass
 	for _, card := range draft.Cards {
 		bookID := cardBook(draft, card)
-		if card.Outcome == nil || bookID == 0 {
+		if card.Outcome == nil {
 			continue
 		}
+		if bookID == 0 {
+			for _, p := range card.Outcome.Created {
+				unlinkedWant = append(unlinkedWant, p.Pass)
+			}
+			unlinked += len(card.Outcome.Created)
+			continue
+		}
+		unlinked -= len(card.Outcome.Linked)
 		book := a.book(bookID)
 		status := func(s *string) string {
 			if s == nil {
@@ -222,13 +245,31 @@ func (a *importAPI) checkOutcomes(draft HistoryImportResponse, before map[int]in
 		for _, c := range card.Outcome.Combined {
 			want = append(want, c.After)
 		}
-		for _, p := range planPasses(want) {
-			assert.Contains(a.t, have, p, "the Read-throughs of Book %d", bookID)
-		}
+		assertHas(a.t, have, planPasses(want), fmt.Sprintf("the Read-throughs of Book %d", bookID))
 		// A linked Read-through may land as one of its own or combine.
 		if len(card.Outcome.Linked) == 0 {
 			assert.Len(a.t, have, before[bookID]+len(card.Outcome.Created), "how many Read-throughs Book %d has", bookID)
 		}
+	}
+	var rts []*models.ReadThrough
+	for _, entry := range a.unlinked() {
+		rts = append(rts, entry.ReadThrough)
+	}
+	assert.Len(a.t, rts, unlinked, "how many Unlinked Read-throughs there are")
+	assertHas(a.t, passes(rts), planPasses(unlinkedWant), "the Unlinked Read-throughs")
+}
+
+// assertHas checks have, what's named, holds each of want, as many times
+// as want does.
+func assertHas(t *testing.T, have, want []string, what string) {
+	t.Helper()
+	count := map[string]int{}
+	for _, p := range have {
+		count[p]++
+	}
+	for _, p := range want {
+		count[p]--
+		assert.GreaterOrEqual(t, count[p], 0, "%s lack %s: %v", what, p, have)
 	}
 }
 
@@ -295,7 +336,7 @@ func (l *library) add(title string, authors []string, fileType string, identifie
 	l.t.Helper()
 	ctx := context.Background()
 	book := &models.Book{
-		LibraryID: l.id, Title: title, TitleSource: models.DataSourceFilepath, SortTitle: title,
+		LibraryID: l.id, Title: title, TitleSource: models.DataSourceFilepath, SortTitle: sortname.ForTitle(title),
 		AuthorSource: models.DataSourceFilepath, Filepath: fmt.Sprintf("/books/%s (%s)", title, fileType),
 	}
 	_, err := l.db.NewInsert().Model(book).Exec(ctx)

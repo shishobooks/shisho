@@ -599,3 +599,28 @@ func TestImport_ALaterUnlinkedRowLeavesToReadAlone(t *testing.T) {
 	assert.Equal(t, 1, api.mustApply().ToReadAdded)
 	assert.Equal(t, []int{book.ID}, api.toRead())
 }
+
+// Applying takes a Book the import starts off To Read before the others
+// join, so the places count the To Read it leaves.
+func TestImport_ToReadPlacesLeaveOutBooksTheImportStarts(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	api := newImportAPI(t, db, newUser(t, db, "reader"))
+	lib := newLibrary(t, db)
+	api.addToRead(lib.add("Reading Now", []string{"Ida Brook"}, models.FileTypeEPUB).ID)
+	api.addToRead(lib.add("Queued Already", []string{"Wen Liu"}, models.FileTypeEPUB).ID)
+	lib.add("Fresh Pick", []string{"Asha Kell"}, models.FileTypeEPUB)
+
+	draft := api.mustUpload(goodreads(t,
+		map[string]string{"Book Id": "1", "Title": "Reading Now", "Author": "Ida Brook", "Exclusive Shelf": "currently-reading", "Bookshelves": "currently-reading"},
+		goodreadsToRead("Queued Already", "Wen Liu", "1"),
+		goodreadsToRead("Fresh Pick", "Asha Kell", "2"),
+	))
+	positions := map[string]int{}
+	for title, row := range rowsByTitle(draft) {
+		if row.Plan != nil && row.Plan.ToReadPosition != nil {
+			positions[title] = *row.Plan.ToReadPosition
+		}
+	}
+	assert.Equal(t, map[string]int{"Queued Already": 1, "Fresh Pick": 2}, positions)
+}

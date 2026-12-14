@@ -51,8 +51,10 @@ type ImportOutcome struct {
 // ImportOutcomePass is a Read-through applying creates, and the items
 // whose passes it holds.
 type ImportOutcomePass struct {
-	Pass  Pass
-	Items []int
+	Pass Pass
+	// Paused is whether the pass, one underway, is paused.
+	Paused bool
+	Items  []int
 }
 
 // ImportOutcomeCombined is a Read-through the user has that items' passes
@@ -87,7 +89,7 @@ func (svc *Service) PlanImport(ctx context.Context, userID int, libraryIDs []int
 		}
 	}
 	run.planSharedToRead(preview.Plans)
-	if err := run.placeOnToRead(ctx, svc.db, libraryIDs, preview.Plans); err != nil {
+	if err := run.placeOnToRead(ctx, svc.db, libraryIDs, sim, preview.Plans); err != nil {
 		return ImportPreview{}, err
 	}
 	preview.Outcomes, preview.OutcomeOf = sim.outcomes(preview.Plans)
@@ -98,8 +100,10 @@ func (svc *Service) PlanImport(ctx context.Context, userID int, libraryIDs []int
 // is at: one joining lands after every Book on the user's To Read now, in
 // the export's order, as applyToRead adds them, and one on it already keeps
 // its place, or takes the place of the earlier item that adds it. Only
-// Books in libraryIDs (nil for every library) count, as ToReadPlace does.
-func (run *importRun) placeOnToRead(ctx context.Context, db bun.IDB, libraryIDs []int, plans []ImportPlan) error {
+// Books in libraryIDs (nil for every library) count, as ToReadPlace does,
+// and only those the items leave on it: applying takes a Book one starts
+// off To Read before any joins.
+func (run *importRun) placeOnToRead(ctx context.Context, db bun.IDB, libraryIDs []int, sim *importSim, plans []ImportPlan) error {
 	is := func(plan ImportPlan, reason string) bool { return plan.ToRead != nil && *plan.ToRead == reason }
 	var adding, kept []int
 	for i, plan := range plans {
@@ -127,6 +131,10 @@ func (run *importRun) placeOnToRead(ctx context.Context, db bun.IDB, libraryIDs 
 	if err := q.Scan(ctx, &queued); err != nil {
 		return errors.WithStack(err)
 	}
+	queued = slices.DeleteFunc(queued, func(id int) bool {
+		b := sim.books[id]
+		return b != nil && b.ub.ToReadPosition == nil
+	})
 	place := make(map[int]int, len(queued)+len(adding))
 	for k, id := range queued {
 		place[id] = k + 1
@@ -166,6 +174,10 @@ type importSim struct {
 	origin  map[int]int
 	touched map[int]*simTouch
 	nextID  int
+	// linkers are the items that link each identity's Unlinked
+	// Read-throughs to a Book, in order: what an unlinked item before one
+	// of them makes or changes goes to that Book.
+	linkers map[int][]int
 }
 
 // simBook is a Book as the items so far leave it.
@@ -208,6 +220,7 @@ func newImportSim(run *importRun) *importSim {
 		groups:  map[int]*simGroup{},
 		origin:  map[int]int{},
 		touched: map[int]*simTouch{},
+		linkers: map[int][]int{},
 		// Above any ID the database gives, so the import's own sort last,
 		// as Apply records them last.
 		nextID: math.MaxInt / 2,
@@ -266,7 +279,11 @@ func (sim *importSim) members(g int) []*models.ReadThrough {
 			out = append(out, rt)
 		}
 	}
-	out = append(out, sim.created[g]...)
+	for _, rt := range sim.created[g] {
+		if !sim.gone[rt.ID] {
+			out = append(out, rt)
+		}
+	}
 	first := func(rt *models.ReadThrough) *string {
 		if rt.BeginDay != nil {
 			return rt.BeginDay
@@ -322,7 +339,9 @@ func (sim *importSim) step(ctx context.Context, db bun.IDB, i int) (ImportPlan, 
 		return ImportPlan{}, err
 	}
 	b.items = append(b.items, i)
-	earlier := sim.members(run.itemGroup(i))
+	g := run.itemGroup(i)
+	sim.linkers[g] = append(sim.linkers[g], i)
+	earlier := sim.members(g)
 	plan := planBook(b.rts, earlier, item, b.ub, run.today)
 	plan.Status = b.statusBefore
 	sim.markOrigins(&plan)
@@ -386,9 +405,9 @@ func (sim *importSim) markOrigins(plan *ImportPlan) {
 }
 
 // link links rt, an Unlinked Read-through of item's identity, to b, Book
-// bookID, as
-// linkReadThrough does for an import, past the Book's Read-throughs landed
-// already paired, and returns landed with the one it lands on.
+// bookID, as linkReadThrough does for an import, past the Book's
+// Read-throughs landed already paired, and returns landed with the one it
+// lands on.
 func (sim *importSim) link(b *simBook, bookID int, rt *models.ReadThrough, item ImportItem, landed []int) []int {
 	pass := PassOf(rt)
 	if pass.Outcome == models.ReadThroughOutcomeUnderway && b.ub.Reference {
@@ -403,7 +422,11 @@ func (sim *importSim) link(b *simBook, bookID int, rt *models.ReadThrough, item 
 		b.ub.Rating = rt.Rating
 		b.ratingItem = -1
 	}
-	b.linked = append(b.linked, PassOf(rt))
+	// One an earlier item made is the import's own pass, which the Book's
+	// card lists as one it adds, not as one the user had unlinked.
+	if _, made := sim.origin[rt.ID]; !made {
+		b.linked = append(b.linked, PassOf(rt))
+	}
 	sim.gone[rt.ID] = true
 
 	var open []*models.ReadThrough
@@ -541,13 +564,27 @@ func (sim *importSim) outcomes(plans []ImportPlan) ([]ImportOutcome, []int) {
 		out = append(out, o)
 	}
 	for i, item := range sim.run.items {
-		if item.BookID != nil {
+		switch {
+		case item.BookID != nil:
 			of[i] = bookAt[*item.BookID]
-		} else {
+		case sim.linkerAfter(i) >= 0:
+			of[i] = bookAt[*sim.run.items[sim.linkerAfter(i)].BookID]
+		default:
 			of[i] = groupAt[sim.run.targetGroup(i)]
 		}
 	}
 	return out, of
+}
+
+// linkerAfter is the first item after unlinked item i to link its
+// identity to a Book, which takes what i did with it, or -1 for none.
+func (sim *importSim) linkerAfter(i int) int {
+	for _, j := range sim.linkers[sim.run.targetGroup(i)] {
+		if j > i {
+			return j
+		}
+	}
+	return -1
 }
 
 // describe fills in o's Read-throughs from rts, the place's Read-throughs
@@ -561,7 +598,7 @@ func (sim *importSim) describe(o *ImportOutcome, rts []*models.ReadThrough) {
 		items := slices.Clone(t.items)
 		slices.Sort(items)
 		if t.before == nil {
-			o.Created = append(o.Created, ImportOutcomePass{Pass: PassOf(rt), Items: items})
+			o.Created = append(o.Created, ImportOutcomePass{Pass: PassOf(rt), Paused: rt.Paused, Items: items})
 			continue
 		}
 		after := PassOf(rt)

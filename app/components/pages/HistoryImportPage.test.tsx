@@ -207,6 +207,7 @@ const SECTION_ORDER: HistoryImportGroup[] = [
 interface CardOf {
   rows: number[];
   outcome?: HistoryImportOutcome | null;
+  rating?: number | null;
 }
 
 const draftOf = (
@@ -218,13 +219,18 @@ const draftOf = (
     ...cards,
     ...rows.filter((r) => !grouped.has(r.id)).map((r) => ({ rows: [r.id] })),
   ];
-  const cardOf = ({ rows: ids, outcome }: CardOf): HistoryImportCard => {
+  const cardOf = ({
+    rows: ids,
+    outcome,
+    rating = null,
+  }: CardOf): HistoryImportCard => {
     const of = rows.filter((r) => ids.includes(r.id));
     return {
       id: of[0].id,
       section: SECTION_ORDER.find((g) => of.some((r) => r.group === g))!,
       row_ids: of.map((r) => r.id),
       outcome: outcome === undefined ? outcomeOf(of[0]) : outcome,
+      rating,
     };
   };
   return {
@@ -1262,6 +1268,74 @@ describe("HistoryImportPage", () => {
     );
   });
 
+  it("says Reference goes when a later entry removes it, whatever an earlier one chose", async () => {
+    const pass = (outcome: "underway" | "finished") => ({
+      outcome,
+      begin_day: "2026-03-01",
+      end_day: outcome === "finished" ? "2026-03-10" : null,
+      paused: false,
+    });
+    const first = importRow(31, "Field Guide", {
+      group: "needs_choice",
+      reference: "finish",
+      plan: plan({ creates: [pass("finished")], needs_reference_choice: true }),
+    });
+    const second = importRow(32, "Field Guide", {
+      group: "needs_choice",
+      reference: "remove_reference",
+      plan: plan({ creates: [pass("underway")], needs_reference_choice: true }),
+    });
+    renderPage({
+      draft: draftOf(
+        [first, second],
+        [
+          {
+            rows: [31, 32],
+            outcome: {
+              ...outcomeOf(first)!,
+              status_before: "reference",
+              status_after: "currently_reading",
+            },
+          },
+        ],
+      ),
+    });
+
+    await screen.findByRole("heading", { name: "Import from Goodreads" });
+    const lines = summaryOf("Field Guide").map((l) => l.line);
+    expect(lines).toContain("Removes Reference and marks it Currently Reading");
+    expect(lines).not.toContain(
+      "Marks it finished today and keeps it Reference",
+    );
+  });
+
+  it("names where a card goes by its first entry not skipped", async () => {
+    renderPage({
+      draft: draftOf(
+        [
+          importRow(41, "Faraway Shore", {
+            group: "unlinked",
+            target: "skip",
+            book: null,
+          }),
+          importRow(42, "Faraway Shore", {
+            group: "unlinked",
+            target: "unlinked",
+            book: null,
+          }),
+        ],
+        [{ rows: [41, 42] }],
+      ),
+    });
+
+    await screen.findByRole("heading", { name: "Import from Goodreads" });
+    const card = within(rowOf("Faraway Shore"));
+    expect(
+      card.getByRole("heading", { level: 3, name: "Unlinked" }),
+    ).toBeVisible();
+    expect(card.queryByText("Choose where this goes")).toBeNull();
+  });
+
   // Two editions in the export that both match Court of Frost: one stopped,
   // one finished.
   const frost = suggestion(20, "Court of Frost");
@@ -1561,7 +1635,7 @@ describe("HistoryImportPage", () => {
     expect(last(served)).toMatchObject({
       method: "POST",
       path: "/api/reading/imports/draft/rows/bulk",
-      body: { id: 1, card: 1, unconfirm: true },
+      body: { id: 1, card: 1, row_ids: [1], unconfirm: true },
     });
   });
 
@@ -1573,14 +1647,12 @@ describe("HistoryImportPage", () => {
       },
     });
     renderPage({
-      draft: draftOf(
-        [row],
-        [{ rows: [1], outcome: { ...outcomeOf(row)!, rating_before: 12 } }],
-      ),
+      draft: draftOf([row], [{ rows: [1], rating: 12 }]),
     });
 
     await screen.findByRole("heading", { name: "Import from Goodreads" });
-    const card = within(rowOf("The Subtle Art"));
+    // Named with its subtitle, which tells volumes of a series apart.
+    const card = within(rowOf("The Subtle Art: A Counterintuitive Approach"));
     expect(card.getByRole("link", { name: "The Subtle Art" })).toBeVisible();
     expect(
       card.getByRole("heading", { level: 4, name: "The Subtle Art" }),

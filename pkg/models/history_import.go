@@ -135,7 +135,9 @@ type HistoryImportRow struct {
 	CandidateBookIDs []int `bun:"candidate_book_ids,type:json,notnull" json:"-"`
 	// Target is where the row goes, nil until it's chosen or proposed.
 	Target *string `json:"-"`
-	// TargetBookID is the Book a row whose Target is book goes to.
+	// TargetBookID is the Book a row whose Target is book goes to, and the
+	// one a row skipped from a Book was going to, which undoing the skip
+	// puts it back on.
 	TargetBookID *int `json:"-"`
 	// TargetReadThroughID is an Unlinked Read-through whose identity an
 	// unlinked row joins, nil for the row's own identity.

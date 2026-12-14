@@ -22,8 +22,7 @@ type card struct {
 	outcome int
 }
 
-// sectionOrder is how sure each group's match is, the least sure first,
-// as the review lists them.
+// sectionOrder is how sure each group's match is, the least sure first.
 var sectionOrder = []string{
 	models.HistoryImportGroupNeedsChoice,
 	models.HistoryImportGroupSuggested,
@@ -33,9 +32,11 @@ var sectionOrder = []string{
 
 // buildCards puts the view's rows on cards: the rows going to one Book,
 // skipped ones included, share one, as do the rows staying unlinked as one
-// identity. A row staying unlinked that has no outcome, being skipped, joins
-// the card of a row with the same identity. A row with nowhere to go has one
-// of its own. A card is in the section of its least sure row.
+// identity. A row staying unlinked that a later row links to a Book is on
+// that Book's card, as applying links it there. A row staying unlinked that
+// has no outcome, being skipped, joins the card of a row with the same
+// identity. A row with nowhere to go has one of its own. A card is in the
+// section of its least sure row.
 func (v *view) buildCards() {
 	n := len(v.rows)
 	parent := make([]int, n)
@@ -54,26 +55,28 @@ func (v *view) buildCards() {
 		parent[max(a, b)] = min(a, b)
 	}
 
-	// Rows going to one place share a card.
+	// Rows going to one place share a card: one Book, skipped rows kept on
+	// it included, or one outcome.
 	byPlace := map[string]int{}
+	at := func(place string, i int) {
+		if first, ok := byPlace[place]; ok {
+			join(first, i)
+		} else {
+			byPlace[place] = i
+		}
+	}
 	var unlinked []int
 	for i, row := range v.rows {
-		place := ""
-		switch {
-		case row.Target != nil && *row.Target != models.HistoryImportTargetUnlinked && row.TargetBookID != nil:
-			place = fmt.Sprintf("book %d", *row.TargetBookID)
-		case v.outcomeOf[i] >= 0:
-			place = fmt.Sprintf("outcome %d", v.outcomeOf[i])
+		if row.Target != nil && *row.Target != models.HistoryImportTargetUnlinked && row.TargetBookID != nil {
+			at(fmt.Sprintf("book %d", *row.TargetBookID), i)
 		}
-		if place != "" {
-			if first, ok := byPlace[place]; ok {
-				join(first, i)
-			} else {
-				byPlace[place] = i
-			}
+		if v.outcomeOf[i] >= 0 {
+			at(fmt.Sprintf("outcome %d", v.outcomeOf[i]), i)
 		}
+		// Skipping clears the target, so a skipped row with no Book may
+		// have been staying unlinked.
 		if row.TargetBookID == nil && (row.Group == models.HistoryImportGroupUnlinked ||
-			row.Target != nil && *row.Target == models.HistoryImportTargetUnlinked) {
+			row.Target != nil && (*row.Target == models.HistoryImportTargetUnlinked || *row.Target == models.HistoryImportTargetSkip)) {
 			unlinked = append(unlinked, i)
 		}
 	}
@@ -135,7 +138,7 @@ func (v *view) buildCards() {
 	// applying does: rows of one Book share a card.
 	titles := make([]string, len(v.cards))
 	for k, c := range v.cards {
-		titles[k] = strings.ToLower(sortname.ForTitle(v.cardTitle(c)))
+		titles[k] = v.cardSortKey(c)
 	}
 	order := make([]int, len(v.cards))
 	for k := range order {
@@ -152,15 +155,24 @@ func (v *view) buildCards() {
 	v.cards = sorted
 }
 
-// cardTitle is the title a card is listed by: its Book's, or its first
-// row's where it has none.
-func (v *view) cardTitle(c card) string {
+// cardSortKey is what a card is listed by: its Book's sort title, then
+// subtitle, so volumes of a series keep their order, or its first row's
+// title, sorted as the library sorts one, where it has no Book.
+func (v *view) cardSortKey(c card) string {
 	for _, i := range c.rows {
 		if id := v.rows[i].TargetBookID; id != nil && v.books[*id] != nil {
-			return v.books[*id].Title
+			book := v.books[*id]
+			key := book.SortTitle
+			if key == "" {
+				key = sortname.ForTitle(book.Title)
+			}
+			if book.Subtitle != nil {
+				key += "\x00" + *book.Subtitle
+			}
+			return strings.ToLower(key)
 		}
 	}
-	return v.rows[c.rows[0]].Data.Title
+	return strings.ToLower(sortname.ForTitle(v.rows[c.rows[0]].Data.Title))
 }
 
 // itemRowID is the ID of the row of item, the item's place among those
@@ -184,6 +196,9 @@ func (v *view) cardResponse(c card) HistoryImportCard {
 	out := HistoryImportCard{ID: v.rows[c.rows[0]].ID, Section: c.section, RowIDs: make([]int, len(c.rows))}
 	for k, i := range c.rows {
 		out.RowIDs[k] = v.rows[i].ID
+		if id := v.rows[i].TargetBookID; id != nil && v.books[*id] != nil && out.Rating == nil {
+			out.Rating = v.books[*id].Rating
+		}
 	}
 	if c.outcome >= 0 {
 		out.Outcome = v.outcomeResponse(v.outcomes[c.outcome])
@@ -204,7 +219,9 @@ func (v *view) outcomeResponse(o reading.ImportOutcome) *HistoryImportOutcome {
 		StatusAfter:  o.StatusAfter,
 	}
 	for _, p := range o.Created {
-		out.Created = append(out.Created, HistoryImportOutcomePass{Pass: passOf(p.Pass), RowIDs: v.itemRowIDs(p.Items)})
+		pass := passOf(p.Pass)
+		pass.Paused = p.Paused
+		out.Created = append(out.Created, HistoryImportOutcomePass{Pass: pass, RowIDs: v.itemRowIDs(p.Items)})
 	}
 	for _, c := range o.Combined {
 		out.Combined = append(out.Combined, HistoryImportOutcomeCombined{

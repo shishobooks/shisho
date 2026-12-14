@@ -1,6 +1,8 @@
 package historyimport
 
 import (
+	"context"
+	"fmt"
 	"net/http"
 	"testing"
 
@@ -367,4 +369,192 @@ func TestImport_CardsAreInTitleOrder(t *testing.T) {
 		titles = append(titles, byID[card.RowIDs[0]])
 	}
 	assert.Equal(t, []string{"an apple a day", "The Mango Tree", "Northbound", "Zebra Crossing"}, titles)
+}
+
+// A row kept unlinked whose identity a later row links to a Book goes to
+// that Book on applying, so it's on the Book's card, and its pass is there
+// once. A third row of the identity on another Book finds none left.
+func TestImport_AnUnlinkedRowALaterRowLinksIsOnThatBooksCard(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	user := newUser(t, db, "reader")
+	api := newImportAPI(t, db, user)
+	lib := newLibrary(t, db)
+	x := lib.add("Wintering Light", []string{"Petra Vance"}, models.FileTypeEPUB)
+	y := lib.add("Wintering Light", []string{"Petra Vance"}, models.FileTypeM4B)
+	read := func(year string) map[string]string {
+		return map[string]string{"Title": "Wintering Light", "Authors": "Petra Vance", "Read Status": "read", "Dates Read": year + "/06/03-" + year + "/06/20", "Read Count": "1"}
+	}
+	draft := api.mustUpload(storyGraph(t, read("2020"), read("2022"), read("2024")))
+	rows := draft.Rows
+	api.mustUpdateRow(rows[0].ID, UpdateHistoryImportRowPayload{Target: strp(models.HistoryImportTargetUnlinked)})
+	api.mustUpdateRow(rows[1].ID, UpdateHistoryImportRowPayload{Target: strp(models.HistoryImportTargetBook), BookID: &x.ID})
+	draft = api.mustUpdateRow(rows[2].ID, UpdateHistoryImportRowPayload{Target: strp(models.HistoryImportTargetBook), BookID: &y.ID})
+
+	onX := cardOf(t, draft, rows[1].ID)
+	assert.Equal(t, []int{rows[0].ID, rows[1].ID}, onX.RowIDs)
+	assert.ElementsMatch(t, []string{"finished 2020-06-03..2020-06-20", "finished 2022-06-03..2022-06-20"}, outcomePasses(onX.Outcome.Created))
+	assert.Empty(t, onX.Outcome.Linked, "the import's own Read-through isn't one the user had unlinked")
+	onY := cardOf(t, draft, rows[2].ID)
+	assert.Equal(t, []string{"finished 2024-06-03..2024-06-20"}, outcomePasses(onY.Outcome.Created))
+	assert.Empty(t, onY.Outcome.Linked)
+
+	api.confirmAll()
+	api.mustApply()
+	assert.Empty(t, api.unlinked())
+}
+
+// The question about a pass Shisho has names that pass as it is, whichever
+// days the row keeps.
+func TestImport_KeepingTheImportsDaysLeavesTheExistingPassAsItIs(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	api := newImportAPI(t, db, newUser(t, db, "reader"))
+	book := newLibrary(t, db).add("Jade Legacy", []string{"Fonda Lee"}, models.FileTypeEPUB)
+	api.transition(book.ID, "finish")
+	api.patchReadThrough(api.book(book.ID).ReadThroughs[0].ID, strp("2026-02-10"), strp("2026-03-03"))
+
+	row := api.mustUpload(storyGraph(t, map[string]string{
+		"Title": "Jade Legacy", "Authors": "Fonda Lee", "Read Status": "read", "Dates Read": "2026/02/11-2026/02/28", "Read Count": "1",
+	})).Rows[0]
+	row = api.mustUpdateRow(row.ID, UpdateHistoryImportRowPayload{Pass: intp(0), KeepDays: strp(reading.KeepDaysReadThrough)}).Rows[0]
+	assert.Equal(t, []string{"finished 2026-02-10..2026-03-03"}, planPasses([]models.HistoryImportPass{row.Plan.Combines[0].Existing}))
+}
+
+// A change to a card names the rows the user saw on it, and is refused
+// when the card has others now.
+func TestImport_AChangeToACardThatChangedSinceIsRefused(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	api := newImportAPI(t, db, newUser(t, db, "reader"))
+	lib := newLibrary(t, db)
+	lib.add("Northbound", []string{"Asha Kell"}, models.FileTypeEPUB)
+	other := lib.add("Lantern Season", []string{"Ida Brook"}, models.FileTypeEPUB)
+	draft := api.mustUpload(goodreads(t,
+		map[string]string{"Book Id": "1", "Title": "Northbound", "Author": "Asha Kell", "Exclusive Shelf": "read", "Date Read": "2022/05/01"},
+		map[string]string{"Book Id": "2", "Title": "Lantern Season", "Author": "Ida Brook", "Exclusive Shelf": "read", "Date Read": "2023/05/01"},
+	))
+	first := draft.Rows[0].ID
+	seen := cardOf(t, draft, first).RowIDs
+	// Another tab moves the first row onto the other Book's card.
+	api.mustUpdateRow(first, UpdateHistoryImportRowPayload{Target: strp(models.HistoryImportTargetBook), BookID: &other.ID, Confirmed: ptr(false)})
+
+	rec := api.do(http.MethodPost, "/imports/draft/rows/bulk", UpdateHistoryImportRowsPayload{ID: draft.ID, Card: &first, RowIDs: seen, Confirm: true, Today: today})
+	assert.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
+	for _, row := range api.draft().Rows {
+		assert.False(t, row.Confirmed, row.Data.Title)
+	}
+}
+
+// "Keep all unlinked" keeps the rows staying unlinked, not one the user
+// pointed at a Book.
+func TestImport_KeepingAllUnlinkedLeavesARowPointedAtABook(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	api := newImportAPI(t, db, newUser(t, db, "reader"))
+	book := newLibrary(t, db).add("Somewhere Else", []string{"Corin Ash"}, models.FileTypeEPUB)
+	draft := api.mustUpload(goodreads(t,
+		map[string]string{"Book Id": "1", "Title": "Faraway Shore", "Author": "Ida Brook", "Exclusive Shelf": "read", "Date Read": "2022/05/01"},
+		map[string]string{"Book Id": "2", "Title": "Distant Harbor", "Author": "Wen Liu", "Exclusive Shelf": "read", "Date Read": "2023/05/01"},
+	))
+	rows := rowsByTitle(draft)
+	require.Equal(t, models.HistoryImportGroupUnlinked, rows["Faraway Shore"].Group)
+	api.mustUpdateRow(rows["Faraway Shore"].ID, UpdateHistoryImportRowPayload{Target: strp(models.HistoryImportTargetBook), BookID: &book.ID, Confirmed: ptr(false)})
+
+	rows = rowsByTitle(api.bulk(UpdateHistoryImportRowsPayload{Group: strp(models.HistoryImportGroupUnlinked), Confirm: true}))
+	assert.False(t, rows["Faraway Shore"].Confirmed)
+	assert.True(t, rows["Distant Harbor"].Confirmed)
+}
+
+// Cards are in the order of their Books' sort titles.
+func TestImport_CardsFollowABooksOwnSortTitle(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	api := newImportAPI(t, db, newUser(t, db, "reader"))
+	lib := newLibrary(t, db)
+	zebra := lib.add("Zebra", []string{"Ann Vale"}, models.FileTypeEPUB)
+	lib.add("Mango", []string{"Ann Vale"}, models.FileTypeEPUB)
+	_, err := db.NewUpdate().Model(zebra).Set("sort_title = ?", "Alpha").WherePK().Exec(context.Background())
+	require.NoError(t, err)
+
+	draft := api.mustUpload(goodreads(t,
+		map[string]string{"Book Id": "1", "Title": "Mango", "Author": "Ann Vale", "Exclusive Shelf": "read", "Date Read": "2022/05/01"},
+		map[string]string{"Book Id": "2", "Title": "Zebra", "Author": "Ann Vale", "Exclusive Shelf": "read", "Date Read": "2023/05/01"},
+	))
+	rows := rowsByTitle(draft)
+	assert.Equal(t, []int{rows["Zebra"].ID}, draft.Cards[0].RowIDs)
+}
+
+// A paused pass the import adds says it's paused.
+func TestImport_APausedPassItAddsSaysSo(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	api := newImportAPI(t, db, newUser(t, db, "reader"))
+	newLibrary(t, db).add("Quiet Engines", []string{"Liu Wen"}, models.FileTypeEPUB)
+	draft := api.mustUpload(storyGraph(t, map[string]string{"Title": "Quiet Engines", "Authors": "Liu Wen", "Read Status": "paused", "Dates Read": "2026/11/20-"}))
+	created := draft.Cards[0].Outcome.Created
+	require.Len(t, created, 1)
+	assert.True(t, created[0].Pass.Paused)
+}
+
+// A choice that a pass is the same as another row's is about that row's
+// pass, so skipping that row puts the choice back to its default, and the
+// row it was made on is to be confirmed again.
+func TestImport_SkippingARowResetsAChoiceAnotherMadeAboutIt(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	api := newImportAPI(t, db, newUser(t, db, "reader"))
+	book := newLibrary(t, db).add("Wintering Light", []string{"Petra Vance"}, models.FileTypeEPUB)
+	read := func(year string) map[string]string {
+		return map[string]string{"Title": "Wintering Light", "Authors": "Petra Vance", "Read Status": "read", "Dates Read": year + "/06/03-" + year + "/06/20", "Read Count": "1"}
+	}
+	draft := api.mustUpload(storyGraph(t, read("2020"), read("2021"), read("2022")))
+	rows := draft.Rows
+	require.Len(t, rows[2].Plan.Duplicates, 1)
+	require.Equal(t, rows[0].ID, *rows[2].Plan.Duplicates[0].ExistingRowID)
+	api.mustUpdateRow(rows[2].ID, UpdateHistoryImportRowPayload{Pass: intp(0), Duplicate: strp(models.HistoryImportDuplicateSameImportedDays)})
+	api.confirmAll()
+
+	draft = api.mustUpdateRow(rows[0].ID, UpdateHistoryImportRowPayload{Target: strp(models.HistoryImportTargetSkip)})
+	last := draft.Rows[2]
+	assert.Equal(t, models.HistoryImportDuplicateSeparate, last.PassChoices[0].Duplicate)
+	assert.False(t, last.Confirmed)
+	api.confirmAll()
+	api.mustApply()
+	assert.Len(t, api.book(book.ID).ReadThroughs, 2, "the 2021 and 2022 finishes stay apart")
+}
+
+// A row the user set to stay unlinked keeps its card when skipped, beside
+// the other rows of its identity.
+func TestImport_SkippingARowSetToStayUnlinkedKeepsItsCard(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	api := newImportAPI(t, db, newUser(t, db, "reader"))
+	newLibrary(t, db).add("Northbound", []string{"Asha Kell"}, models.FileTypeEPUB)
+	read := func(year string) map[string]string {
+		return map[string]string{"Title": "Northbound", "Authors": "Asha Kell", "Read Status": "read", "Dates Read": year + "/06/03-" + year + "/06/20", "Read Count": "1"}
+	}
+	rows := api.mustUpload(storyGraph(t, read("2020"), read("2022"))).Rows
+	for _, row := range rows {
+		api.mustUpdateRow(row.ID, UpdateHistoryImportRowPayload{Target: strp(models.HistoryImportTargetUnlinked)})
+	}
+	draft := api.mustUpdateRow(rows[0].ID, UpdateHistoryImportRowPayload{Target: strp(models.HistoryImportTargetSkip)})
+	assert.Equal(t, []int{rows[0].ID, rows[1].ID}, cardOf(t, draft, rows[0].ID).RowIDs)
+}
+
+// A card going to a Book says the Book's Rating, even with every row
+// skipped, when nothing comes in.
+func TestImport_ACardSaysItsBooksRating(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	api := newImportAPI(t, db, newUser(t, db, "reader"))
+	book := newLibrary(t, db).add("Northbound", []string{"Asha Kell"}, models.FileTypeEPUB)
+	rec := api.do(http.MethodPut, fmt.Sprintf("/books/%d/rating", book.ID), reading.SetRatingPayload{Rating: ptr(3.5)})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	row := api.mustUpload(goodreads(t, map[string]string{"Book Id": "1", "Title": "Northbound", "Author": "Asha Kell", "Exclusive Shelf": "read", "Date Read": "2022/05/01"})).Rows[0]
+
+	draft := api.mustUpdateRow(row.ID, UpdateHistoryImportRowPayload{Target: strp(models.HistoryImportTargetSkip)})
+	require.Nil(t, draft.Cards[0].Outcome)
+	require.NotNil(t, draft.Cards[0].Rating)
+	assert.Equal(t, 14, *draft.Cards[0].Rating)
 }
