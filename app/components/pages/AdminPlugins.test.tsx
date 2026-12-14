@@ -1,9 +1,20 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import {
+  onlineManager,
+  QueryClient,
+  QueryClientProvider,
+} from "@tanstack/react-query";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
+import {
+  MemoryRouter,
+  Route,
+  Routes,
+  useLocation,
+  useNavigate,
+} from "react-router-dom";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { QueryKey } from "@/hooks/queries/plugins";
 import { API } from "@/libraries/api";
 import { setAuth } from "@/testing/auth";
 
@@ -18,9 +29,17 @@ vi.mock("@/hooks/useAuth", () => import("@/testing/auth"));
 vi.mock("@/components/plugins/AdvancedOrderSection", () => ({
   AdvancedOrderSection: () => <div>Order Section Content</div>,
 }));
-vi.mock("@/components/plugins/AdvancedRepositoriesSection", () => ({
-  AdvancedRepositoriesSection: () => <div>Repositories Section Content</div>,
-}));
+vi.mock("@/components/plugins/AdvancedRepositoriesSection", async () => {
+  const { Input } = await import("@/components/ui/input");
+  return {
+    AdvancedRepositoriesSection: () => (
+      <>
+        <div>Repositories Section Content</div>
+        <Input aria-label="Repository draft" />
+      </>
+    ),
+  };
+});
 
 const installed = {
   scope: "local",
@@ -79,20 +98,45 @@ const LocationProbe = () => {
   );
 };
 
+interface PageOptions {
+  // What the installed list answers: the plugins, a failure, or a response
+  // the test holds back.
+  installed: (typeof installed)[] | Error | Promise<(typeof installed)[]>;
+  // Installed plugins already cached from an earlier visit.
+  cached?: (typeof installed)[];
+}
+
 // The last entry is the current URL; earlier ones are history Back reaches.
-const renderAt = (...entries: string[]) => {
-  vi.spyOn(API, "request").mockResolvedValue([]);
+const renderPage = (
+  { installed: response, cached }: PageOptions,
+  ...entries: string[]
+) => {
+  vi.spyOn(API, "request").mockImplementation(async (_method, path) => {
+    if (path !== "/plugins/installed") return [];
+    if (response instanceof Error) throw response;
+    return response;
+  });
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
+  if (cached) queryClient.setQueryData([QueryKey.PluginsInstalled], cached);
   render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={entries} initialIndex={entries.length - 1}>
-        <AdminPlugins />
+        <Routes>
+          <Route element={<AdminPlugins />} path="/admin/plugins" />
+          <Route element={<AdminPlugins />} path="/admin/plugins/discover" />
+          <Route element={null} path="*" />
+        </Routes>
         <LocationProbe />
       </MemoryRouter>
     </QueryClientProvider>,
   );
+};
+
+// One plugin is installed, so landing on Installed stays there.
+const renderAt = (...entries: string[]) => {
+  renderPage({ installed: [installed] }, ...entries);
 };
 
 const currentURL = () => screen.getByTestId("location").textContent;
@@ -203,5 +247,138 @@ describe("AdminPlugins advanced dialog deep link", () => {
     await user.click(screen.getByRole("button", { name: "Browser Back" }));
 
     expect(currentURL()).toBe("/admin");
+  });
+});
+
+describe("AdminPlugins with nothing installed", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    setAuth({ permissions: ["config:read", "config:write"] });
+  });
+
+  it("sends a visit to Installed on to Discover, replacing the entry", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    renderPage({ installed: [] }, "/admin", "/admin/plugins");
+
+    await waitFor(() => expect(currentURL()).toBe("/admin/plugins/discover"));
+    expect(screen.getByRole("tab", { name: "Discover" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+
+    await user.click(screen.getByRole("button", { name: "Browser Back" }));
+    expect(currentURL()).toBe("/admin");
+  });
+
+  it("keeps the Advanced dialog open across the redirect", async () => {
+    renderPage({ installed: [] }, "/admin/plugins?advanced=repositories");
+
+    await waitFor(() =>
+      expect(currentURL()).toBe(
+        "/admin/plugins/discover?advanced=repositories",
+      ),
+    );
+    expect(
+      screen.getByRole("dialog", { name: "Advanced plugin settings" }),
+    ).toBeInTheDocument();
+  });
+
+  it("shows the empty state when the admin picks the Installed tab", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    renderPage({ installed: [] }, "/admin/plugins/discover");
+
+    await user.click(screen.getByRole("tab", { name: /Installed/ }));
+
+    expect(
+      await screen.findByRole("heading", { name: "No plugins installed" }),
+    ).toBeInTheDocument();
+    expect(currentURL()).toBe("/admin/plugins");
+
+    // Opening the Advanced dialog from there does not bounce to Discover.
+    await user.click(
+      screen.getByRole("button", { name: "Advanced plugin settings" }),
+    );
+    await screen.findByRole("dialog", { name: "Advanced plugin settings" });
+    await user.keyboard("{Escape}");
+    expect(currentURL()).toBe("/admin/plugins");
+    expect(
+      screen.getByRole("heading", { name: "No plugins installed" }),
+    ).toBeInTheDocument();
+  });
+
+  it("stays on Installed when the list fails to load", async () => {
+    renderPage({ installed: new Error("boom") }, "/admin/plugins");
+
+    expect(
+      await screen.findByText("Failed to load plugins"),
+    ).toBeInTheDocument();
+    expect(currentURL()).toBe("/admin/plugins");
+  });
+
+  it("waits for a refetch before acting on an empty list cached earlier", async () => {
+    renderPage({ cached: [], installed: [installed] }, "/admin/plugins");
+
+    expect(await screen.findByText("Sample Plugin")).toBeInTheDocument();
+    expect(currentURL()).toBe("/admin/plugins");
+  });
+
+  it("waits for a refetch paused while offline", async () => {
+    onlineManager.setOnline(false);
+    try {
+      renderPage({ cached: [], installed: [installed] }, "/admin/plugins");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(100);
+      });
+      expect(currentURL()).toBe("/admin/plugins");
+
+      onlineManager.setOnline(true);
+      expect(await screen.findByText("Sample Plugin")).toBeInTheDocument();
+      expect(currentURL()).toBe("/admin/plugins");
+    } finally {
+      onlineManager.setOnline(true);
+    }
+  });
+
+  it("shows a spinner, not the empty state, while it checks an empty list cached earlier", async () => {
+    let answer!: (plugins: (typeof installed)[]) => void;
+    renderPage(
+      {
+        cached: [],
+        installed: new Promise((resolve) => (answer = resolve)),
+      },
+      "/admin/plugins",
+    );
+
+    expect(screen.getByRole("status")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("heading", { name: "No plugins installed" }),
+    ).toBeNull();
+
+    answer([]);
+    await waitFor(() => expect(currentURL()).toBe("/admin/plugins/discover"));
+  });
+
+  it("keeps the Advanced dialog's draft across the redirect", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    let answer!: (plugins: (typeof installed)[]) => void;
+    renderPage(
+      { installed: new Promise((resolve) => (answer = resolve)) },
+      "/admin/plugins?advanced=repositories",
+    );
+
+    await user.type(
+      await screen.findByLabelText("Repository draft"),
+      "https://example.com",
+    );
+    answer([]);
+
+    await waitFor(() =>
+      expect(currentURL()).toBe(
+        "/admin/plugins/discover?advanced=repositories",
+      ),
+    );
+    expect(screen.getByLabelText("Repository draft")).toHaveValue(
+      "https://example.com",
+    );
   });
 });

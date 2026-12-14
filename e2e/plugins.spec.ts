@@ -46,23 +46,27 @@ test.describe("Plugins UI (redesigned)", () => {
     await expect(page).toHaveURL(/\/login/);
   });
 
-  test("Installed tab is the default view", async ({ page }) => {
+  test("lands on Discover when no plugins are installed", async ({ page }) => {
     await loginAsAdmin(page);
-    await page.goto("/admin/plugins");
+    await page.goto("/admin/plugins", { waitUntil: "domcontentloaded" });
 
+    await expect(page).toHaveURL(/\/admin\/plugins\/discover$/);
     await expect(
       page.getByRole("heading", { name: "Plugins", exact: true }),
     ).toBeVisible();
-
-    const installedTrigger = page.getByRole("tab", { name: /Installed/ });
-    const discoverTrigger = page.getByRole("tab", { name: "Discover" });
-    await expect(installedTrigger).toHaveAttribute("aria-selected", "true");
-    await expect(discoverTrigger).toHaveAttribute("aria-selected", "false");
+    await expect(page.getByRole("tab", { name: "Discover" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
   });
 
   test("clicking Discover updates URL and selected tab", async ({ page }) => {
     await loginAsAdmin(page);
-    await page.goto("/admin/plugins");
+    await page.goto("/admin/plugins/discover", {
+      waitUntil: "domcontentloaded",
+    });
+    await page.getByRole("tab", { name: /Installed/ }).click();
+    await expect(page).toHaveURL(/\/admin\/plugins$/);
 
     await page.getByRole("tab", { name: "Discover" }).click();
 
@@ -109,7 +113,7 @@ test.describe("Plugins UI (redesigned)", () => {
       "aria-selected",
       "true",
     );
-    await expect(page).toHaveURL(/\/admin\/plugins\?advanced=order$/);
+    await expect(page).toHaveURL(/\/admin\/plugins\/discover\?advanced=order$/);
   });
 
   test("legacy /repositories opens Advanced dialog with Repositories tab active", async ({
@@ -125,7 +129,9 @@ test.describe("Plugins UI (redesigned)", () => {
     await expect(
       dialog.getByRole("tab", { name: "Repositories" }),
     ).toHaveAttribute("aria-selected", "true");
-    await expect(page).toHaveURL(/\/admin\/plugins\?advanced=repositories$/);
+    await expect(page).toHaveURL(
+      /\/admin\/plugins\/discover\?advanced=repositories$/,
+    );
 
     // The section stays in the URL, so a reload reopens the same tab.
     await page.reload();
@@ -139,7 +145,9 @@ test.describe("Plugins UI (redesigned)", () => {
     page,
   }) => {
     await loginAsAdmin(page);
-    await page.goto("/admin/plugins");
+    await page.goto("/admin/plugins/discover", {
+      waitUntil: "domcontentloaded",
+    });
 
     await page
       .getByRole("button", { name: "Advanced plugin settings" })
@@ -153,21 +161,26 @@ test.describe("Plugins UI (redesigned)", () => {
     await expect(
       dialog.getByRole("tab", { name: "Repositories" }),
     ).toBeVisible();
-    await expect(page).toHaveURL(/\/admin\/plugins\?advanced=order$/);
+    await expect(page).toHaveURL(/\/admin\/plugins\/discover\?advanced=order$/);
 
     await dialog.getByRole("tab", { name: "Repositories" }).click();
-    await expect(page).toHaveURL(/\/admin\/plugins\?advanced=repositories$/);
+    await expect(page).toHaveURL(
+      /\/admin\/plugins\/discover\?advanced=repositories$/,
+    );
 
     await page.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
-    await expect(page).toHaveURL(/\/admin\/plugins$/);
+    await expect(page).toHaveURL(/\/admin\/plugins\/discover$/);
   });
 
   test("Installed tab shows empty state when no plugins installed", async ({
     page,
   }) => {
     await loginAsAdmin(page);
-    await page.goto("/admin/plugins");
+    await page.goto("/admin/plugins/discover", {
+      waitUntil: "domcontentloaded",
+    });
+    await page.getByRole("tab", { name: /Installed/ }).click();
 
     await expect(
       page.getByRole("heading", { name: "No plugins installed" }),

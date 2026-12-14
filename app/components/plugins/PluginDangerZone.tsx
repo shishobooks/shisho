@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 
+import { STAY_ON_INSTALLED } from "@/components/plugins/installedTabState";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { useUninstallPlugin } from "@/hooks/queries/plugins";
@@ -33,7 +34,8 @@ export const PluginDangerZone = ({
         onSuccess: () => {
           toast.success(`${plugin.name} uninstalled`);
           setConfirmOpen(false);
-          navigate("/admin/plugins");
+          // The Installed list, even when empty, confirms the removal.
+          navigate("/admin/plugins", { state: STAY_ON_INSTALLED });
         },
       },
     );
