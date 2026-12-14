@@ -229,6 +229,9 @@ const draftOf = (
       id: of[0].id,
       section: SECTION_ORDER.find((g) => of.some((r) => r.group === g))!,
       row_ids: of.map((r) => r.id),
+      book_id:
+        of.find((r) => r.target !== "unlinked" && r.book)?.book?.book.id ??
+        null,
       outcome: outcome === undefined ? outcomeOf(of[0]) : outcome,
       rating,
     };
@@ -1309,6 +1312,36 @@ describe("HistoryImportPage", () => {
     );
   });
 
+  it("puts a book on a List only for its entries going to the book", async () => {
+    const onBook = importRow(51, "Glass Orchard");
+    const kept = importRow(52, "Glass Orchard", {
+      group: "unlinked",
+      target: "unlinked",
+      book: null,
+    });
+    renderPage({
+      draft: {
+        ...draftOf(
+          [onBook, { ...kept, data: { ...kept.data, shelves: ["favorites"] } }],
+          [{ rows: [51, 52] }],
+        ),
+        shelves: [
+          {
+            name: "favorites",
+            included: true,
+            rows: 1,
+            books: 0,
+            list: { id: 9, name: "Favorites" },
+          },
+        ],
+      },
+    });
+
+    await screen.findByRole("heading", { name: "Import from Goodreads" });
+    const lines = summaryOf("Glass Orchard").map((l) => l.line);
+    expect(lines.some((line) => line?.startsWith("Goes on"))).toBe(false);
+  });
+
   it("names where a card goes by its first entry not skipped", async () => {
     renderPage({
       draft: draftOf(
@@ -1635,7 +1668,13 @@ describe("HistoryImportPage", () => {
     expect(last(served)).toMatchObject({
       method: "POST",
       path: "/api/reading/imports/draft/rows/bulk",
-      body: { id: 1, card: 1, row_ids: [1], unconfirm: true },
+      body: {
+        id: 1,
+        card: 1,
+        row_ids: [1],
+        card_book_id: 1,
+        unconfirm: true,
+      },
     });
   });
 

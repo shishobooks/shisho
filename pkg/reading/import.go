@@ -195,9 +195,9 @@ type ImportCounts struct {
 // items go to as well, as Apply adds to To Read once every item is in. A
 // Book another item brings Read-throughs to isn't queued, and one underway
 // leaves To Read even when it's queued already. An unlinked item's new
-// Read-throughs count for the Book of a later item of its identity, which
-// links them. A Book an earlier item on the export's To Read queues is on
-// it by its turn.
+// Read-throughs count for the Book of the next item of its identity, which
+// links them, and not for another's after it. A Book an earlier item on
+// the export's To Read queues is on it by its turn.
 func (run *importRun) planSharedToRead(plans []ImportPlan) {
 	type brought struct{ any, underway bool }
 	join := func(a, b brought) brought { return brought{a.any || b.any, a.underway || b.underway} }
@@ -220,7 +220,9 @@ func (run *importRun) planSharedToRead(plans []ImportPlan) {
 			continue
 		}
 		id := *item.BookID
-		byBook[id] = join(byBook[id], join(brings(plans[i]), byGroup[run.itemGroup(i)]))
+		g := run.itemGroup(i)
+		byBook[id] = join(byBook[id], join(brings(plans[i]), byGroup[g]))
+		delete(byGroup, g)
 		if plans[i].ToRead != nil && *plans[i].ToRead == models.HistoryImportToReadAdd {
 			if first, ok := firstPlace[id]; !ok || item.ToReadPlace < first {
 				firstPlace[id] = item.ToReadPlace

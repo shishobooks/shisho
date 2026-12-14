@@ -130,11 +130,12 @@ func (a *importAPI) bulk(payload UpdateHistoryImportRowsPayload) HistoryImportRe
 	if payload.ID == 0 {
 		payload.ID = a.draft().ID
 	}
-	// A change to a card names the rows the review shows on it.
+	// A change to a card names the rows the review shows on it, and the
+	// Book it goes to.
 	if payload.Card != nil && payload.RowIDs == nil {
 		for _, card := range a.draft().Cards {
 			if card.ID == *payload.Card {
-				payload.RowIDs = card.RowIDs
+				payload.RowIDs, payload.CardBookID = card.RowIDs, card.BookID
 			}
 		}
 	}
@@ -168,7 +169,7 @@ func (a *importAPI) mustApply() models.HistoryImport {
 	a.t.Helper()
 	draft := a.draft()
 	before := a.readThroughCounts(draft)
-	unlinkedBefore := len(a.unlinked())
+	unlinkedBefore := len(a.unlinkedReadThroughs())
 	rec := a.applyID(draft.ID)
 	require.Equal(a.t, http.StatusOK, rec.Code, rec.Body.String())
 	a.checkOutcomes(draft, before, unlinkedBefore)
@@ -251,10 +252,7 @@ func (a *importAPI) checkOutcomes(draft HistoryImportResponse, before map[int]in
 			assert.Len(a.t, have, before[bookID]+len(card.Outcome.Created), "how many Read-throughs Book %d has", bookID)
 		}
 	}
-	var rts []*models.ReadThrough
-	for _, entry := range a.unlinked() {
-		rts = append(rts, entry.ReadThrough)
-	}
+	rts := a.unlinkedReadThroughs()
 	assert.Len(a.t, rts, unlinked, "how many Unlinked Read-throughs there are")
 	assertHas(a.t, passes(rts), planPasses(unlinkedWant), "the Unlinked Read-throughs")
 }
@@ -424,6 +422,16 @@ func passes(rts []*models.ReadThrough) []string {
 func (a *importAPI) unlinked() []*reading.ReadingHistoryEntry {
 	a.t.Helper()
 	return a.history("&unlinked=true").Items
+}
+
+// unlinkedReadThroughs are all the user's Unlinked Read-throughs, past the
+// page that unlinked gives.
+func (a *importAPI) unlinkedReadThroughs() []*models.ReadThrough {
+	a.t.Helper()
+	var rts []*models.ReadThrough
+	err := a.db.NewSelect().Model(&rts).Where("user_id = ? AND book_id IS NULL", a.user.ID).Scan(context.Background())
+	require.NoError(a.t, err)
+	return rts
 }
 
 // goodreadsHeader is a Goodreads export's header row.

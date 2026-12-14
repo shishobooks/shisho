@@ -156,10 +156,14 @@ type HistoryImportRow struct {
 // HistoryImportRowPassChoice is what the user chose for one pass of a row:
 // whose days it keeps where they conflict with a Read-through Shisho has
 // (a reading.KeepDays), and whether it's the same pass as a possible
-// duplicate (a HistoryImportDuplicate).
+// duplicate (a HistoryImportDuplicate). About names the pass the choice
+// was made about, another row's or a Read-through's the user has, so one
+// whose pass pairs with another since is set aside. A choice made before
+// choices named theirs has none, and holds.
 type HistoryImportRowPassChoice struct {
 	KeepDays  string `json:"keep_days" tstype:"KeepDays"`
 	Duplicate string `json:"duplicate" tstype:"HistoryImportDuplicate"`
+	About     string `json:"about,omitempty"`
 }
 
 // HistoryImportRowData is one book of an export as Shisho reads it,

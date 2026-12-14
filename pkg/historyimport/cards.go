@@ -193,17 +193,29 @@ func (v *view) itemRowIDs(items []int) []int {
 }
 
 func (v *view) cardResponse(c card) HistoryImportCard {
-	out := HistoryImportCard{ID: v.rows[c.rows[0]].ID, Section: c.section, RowIDs: make([]int, len(c.rows))}
+	out := HistoryImportCard{ID: v.rows[c.rows[0]].ID, Section: c.section, RowIDs: make([]int, len(c.rows)), BookID: v.cardBook(c)}
 	for k, i := range c.rows {
 		out.RowIDs[k] = v.rows[i].ID
-		if id := v.rows[i].TargetBookID; id != nil && v.books[*id] != nil && out.Rating == nil {
-			out.Rating = v.books[*id].Rating
-		}
+	}
+	if out.BookID != nil && v.books[*out.BookID] != nil {
+		out.Rating = v.books[*out.BookID].Rating
 	}
 	if c.outcome >= 0 {
 		out.Outcome = v.outcomeResponse(v.outcomes[c.outcome])
 	}
 	return out
+}
+
+// cardBook is the Book card c's rows go to, nil when none does: its first
+// row's set to go to or be skipped from one.
+func (v *view) cardBook(c card) *int {
+	for _, i := range c.rows {
+		row := v.rows[i]
+		if row.Target != nil && *row.Target != models.HistoryImportTargetUnlinked && row.TargetBookID != nil {
+			return row.TargetBookID
+		}
+	}
+	return nil
 }
 
 func (v *view) outcomeResponse(o reading.ImportOutcome) *HistoryImportOutcome {
@@ -224,9 +236,12 @@ func (v *view) outcomeResponse(o reading.ImportOutcome) *HistoryImportOutcome {
 		out.Created = append(out.Created, HistoryImportOutcomePass{Pass: pass, RowIDs: v.itemRowIDs(p.Items)})
 	}
 	for _, c := range o.Combined {
+		// Combining leaves whether the pass is paused as it was.
+		before, after := passOf(c.Before), passOf(c.After)
+		before.Paused, after.Paused = c.Paused, c.Paused
 		out.Combined = append(out.Combined, HistoryImportOutcomeCombined{
-			Before:   passOf(c.Before),
-			After:    passOf(c.After),
+			Before:   before,
+			After:    after,
 			RowIDs:   v.itemRowIDs(c.Items),
 			Kind:     c.Kind,
 			Conflict: c.Conflict,

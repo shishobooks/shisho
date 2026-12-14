@@ -436,7 +436,7 @@ const cardSummary = (
   // Lists hold Books, so rows staying unlinked have nothing to add to them.
   // Names differing only in case are one shelf, as on the server.
   const seen = new Set<string>();
-  const names = live
+  const names = (unlinked ? live : live.filter((row) => row.target === "book"))
     .flatMap((row) => row.data.shelves)
     .filter((name) => {
       const key = shelfKey(name);
@@ -969,6 +969,7 @@ const ImportCard = ({
         id: draftId,
         card: card.id,
         row_ids: card.row_ids,
+        card_book_id: card.book_id ?? undefined,
         confirm: true,
       });
     } catch (error) {
@@ -983,6 +984,7 @@ const ImportCard = ({
         id: draftId,
         card: card.id,
         row_ids: card.row_ids,
+        card_book_id: card.book_id ?? undefined,
         unconfirm: true,
       });
     } catch (error) {

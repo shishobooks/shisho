@@ -61,8 +61,10 @@ type ImportOutcomePass struct {
 // combine with: its days before and after, the items, and what they did
 // (a models.HistoryImportCombineKind).
 type ImportOutcomeCombined struct {
-	Before   Pass
-	After    Pass
+	Before Pass
+	After  Pass
+	// Paused is whether After, one underway, is paused.
+	Paused   bool
 	Items    []int
 	Kind     string
 	Conflict bool
@@ -356,6 +358,11 @@ func (sim *importSim) step(ctx context.Context, db bun.IDB, i int) (ImportPlan, 
 	applied := plan
 	if len(earlier) > 0 {
 		applied = planBook(b.rts, nil, item, b.ub, run.today)
+		// The identity's Read-throughs are on the Book now, and the items
+		// before this one with them, so an unlinked item after it starts the
+		// identity again.
+		delete(sim.groups, g)
+		sim.groupOrder = slices.DeleteFunc(sim.groupOrder, func(o int) bool { return o == g })
 	}
 	known := []models.ReadThroughIdentity{importIdentity(item)}
 	for _, c := range applied.Combines {
@@ -441,6 +448,13 @@ func (sim *importSim) link(b *simBook, bookID int, rt *models.ReadThrough, item 
 		// As combineInto does for an import: the Book's keeps its days, and
 		// takes what rt remembered.
 		on = open[pairing.Existing]
+		// A pass the import made combines here, so its items' card shows
+		// it as the pass it combines with.
+		if t := sim.touched[rt.ID]; t != nil {
+			for _, it := range t.items {
+				sim.touch(on, it)
+			}
+		}
 		days := CombinedDays(PassOf(on), pass)
 		on.BeginDay, on.EndDay = days.BeginDay, days.EndDay
 		on.KnownAs, _ = withKnown(on.KnownAs, rt.KnownAs...)
@@ -449,6 +463,11 @@ func (sim *importSim) link(b *simBook, bookID int, rt *models.ReadThrough, item 
 		moved := *rt
 		moved.BookID = &bookID
 		moved.BeginDay, moved.EndDay, moved.Outcome = pass.BeginDay, pass.EndDay, pass.Outcome
+		if pass.Outcome != rt.Outcome {
+			// As moveToBook does: a pass the Reference choice ends isn't
+			// paused.
+			moved.Paused = false
+		}
 		on = &moved
 		b.rts = append(b.rts, on)
 		slices.SortStableFunc(b.rts, func(x, y *models.ReadThrough) int { return x.ID - y.ID })
@@ -615,7 +634,7 @@ func (sim *importSim) describe(o *ImportOutcome, rts []*models.ReadThrough) {
 		case t.conflict:
 			kind = models.HistoryImportCombineKept
 		}
-		o.Combined = append(o.Combined, ImportOutcomeCombined{Before: *t.before, After: after, Items: items, Kind: kind, Conflict: t.conflict})
+		o.Combined = append(o.Combined, ImportOutcomeCombined{Before: *t.before, After: after, Paused: rt.Paused, Items: items, Kind: kind, Conflict: t.conflict})
 	}
 }
 

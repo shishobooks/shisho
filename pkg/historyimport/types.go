@@ -37,6 +37,9 @@ type HistoryImportCard struct {
 	Section string `json:"section" tstype:"HistoryImportGroup"`
 	// RowIDs are the card's rows, in the export's order.
 	RowIDs []int `json:"row_ids"`
+	// BookID is the Book the card's rows go to, null when none does. A bulk
+	// change to the card names it, so one made after a row moved is refused.
+	BookID *int `json:"book_id" tstype:"number | null,required"`
 	// Rating is the user's Rating of the card's Book now, in quarter stars,
 	// null when unrated or the card has no Book.
 	Rating *int `json:"rating" tstype:"number | null,required"`
@@ -301,10 +304,12 @@ type UpdateHistoryImportRowsPayload struct {
 	// Card to one card, by its ID.
 	Group *string `json:"group,omitempty" validate:"omitempty,oneof=needs_choice suggested confident unlinked" tstype:"HistoryImportGroup"`
 	Card  *int    `json:"card,omitempty"`
-	// RowIDs are the card's rows as the user saw them. A change to a card
-	// is refused when it has others now, as one of them moved since.
-	RowIDs  []int `json:"row_ids,omitempty" validate:"required_with=Card"`
-	Confirm bool  `json:"confirm,omitempty"`
+	// RowIDs are the card's rows as the user saw them, and CardBookID its
+	// BookID then. A change to a card is refused when it has other rows or
+	// goes elsewhere now, as one of them moved since.
+	RowIDs     []int `json:"row_ids,omitempty" validate:"required_with=Card"`
+	CardBookID *int  `json:"card_book_id,omitempty"`
+	Confirm    bool  `json:"confirm,omitempty"`
 	// Unconfirm puts every confirmed row back to be confirmed.
 	Unconfirm bool `json:"unconfirm,omitempty"`
 	// Skip skips every row not skipped yet, leaving each out of the import.

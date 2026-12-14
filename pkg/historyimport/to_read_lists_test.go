@@ -624,3 +624,33 @@ func TestImport_ToReadPlacesLeaveOutBooksTheImportStarts(t *testing.T) {
 	}
 	assert.Equal(t, map[string]int{"Queued Already": 1, "Fresh Pick": 2}, positions)
 }
+
+// A row kept unlinked brings its pass to the first Book a later row of its
+// identity links it to, so a to-read row of that identity on another Book
+// finds none there and joins To Read.
+func TestImport_ToReadCountsAnUnlinkedRowsPassOnlyWhereItLands(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	api := newImportAPI(t, db, newUser(t, db, "reader"))
+	lib := newLibrary(t, db)
+	x := lib.add("Wintering Light", []string{"Petra Vance"}, models.FileTypeEPUB)
+	y := lib.add("Wintering Light", []string{"Petra Vance"}, models.FileTypeM4B)
+	fresh := lib.add("Fresh Pick", []string{"Asha Kell"}, models.FileTypeEPUB)
+	rows := api.mustUpload(storyGraph(t,
+		map[string]string{"Title": "Wintering Light", "Authors": "Petra Vance", "Read Status": "read", "Dates Read": "2020/06/03-2020/06/20", "Read Count": "1"},
+		map[string]string{"Title": "Wintering Light", "Authors": "Petra Vance", "Read Status": "read", "Dates Read": "2022/06/03-2022/06/20", "Read Count": "1"},
+		map[string]string{"Title": "Wintering Light", "Authors": "Petra Vance", "Read Status": "to-read", "Date Added": "2021/02/03"},
+		map[string]string{"Title": "Fresh Pick", "Authors": "Asha Kell", "Read Status": "to-read", "Date Added": "2024/05/01"},
+	)).Rows
+	api.mustUpdateRow(rows[0].ID, UpdateHistoryImportRowPayload{Target: strp(models.HistoryImportTargetUnlinked)})
+	api.mustUpdateRow(rows[1].ID, UpdateHistoryImportRowPayload{Target: strp(models.HistoryImportTargetBook), BookID: &x.ID})
+	draft := api.mustUpdateRow(rows[2].ID, UpdateHistoryImportRowPayload{Target: strp(models.HistoryImportTargetBook), BookID: &y.ID})
+
+	plan := draft.Rows[2].Plan
+	require.NotNil(t, plan.ToRead)
+	assert.Equal(t, models.HistoryImportToReadAdd, *plan.ToRead)
+	assert.Equal(t, 1, *plan.ToReadPosition)
+	api.confirmAll()
+	api.mustApply()
+	assert.Equal(t, []int{y.ID, fresh.ID}, api.toRead())
+}
