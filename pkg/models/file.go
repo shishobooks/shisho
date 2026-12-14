@@ -127,13 +127,14 @@ func IsAudiobookFileType(fileType string) bool {
 	return slices.Contains(AudiobookFileTypes, fileType)
 }
 
-// EbookCoverRank orders ebook files when no file is the Preferred Cover:
-// EPUB, then KePub, AZW3, MOBI, CBZ and PDF, then any other type, which share
-// a rank so a stable sort keeps their order. Every built-in type gets its own
-// rank because loaders return Files in different orders, and a tie would let
-// one page pick a different cover than another. app/utils/fileTypes.ts
-// mirrors it.
-func EbookCoverRank(fileType string) int {
+// CoverRank orders a Book's Files when none is the Preferred Cover: ebooks go
+// EPUB, KePub, AZW3, MOBI, CBZ, then PDF, and audiobooks go M4B, then MP3.
+// Ebooks and audiobooks are ranked apart, so the two lists never compare.
+// Any other type comes last, sharing a rank so a stable sort keeps their
+// order. Every built-in type gets its own rank because loaders return Files
+// in different orders, and a tie would let one page pick a different cover
+// than another. app/utils/fileTypes.ts mirrors it.
+func CoverRank(fileType string) int {
 	switch fileType {
 	case FileTypeEPUB:
 		return 0
@@ -147,8 +148,12 @@ func EbookCoverRank(fileType string) int {
 		return 4
 	case FileTypePDF:
 		return 5
+	case FileTypeM4B:
+		return 6
+	case FileTypeMP3:
+		return 7
 	}
-	return 6
+	return 8
 }
 
 // Reading Directions: the order a Page-based File's pages run in. A File

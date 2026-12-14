@@ -176,6 +176,12 @@ func TestSelectFile(t *testing.T) {
 			expectedFileID: mp3.ID,
 		},
 		{
+			name:           "M4B comes before MP3",
+			files:          []*models.File{mp3, m4b},
+			aspectRatio:    "audiobook",
+			expectedFileID: m4b.ID,
+		},
+		{
 			name:           "an MP3 falls back like an M4B in default mode",
 			files:          []*models.File{mp3},
 			aspectRatio:    "book",

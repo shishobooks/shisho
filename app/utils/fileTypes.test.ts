@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   canAddChapters,
-  ebookCoverRank,
+  coverRank,
   isAudiobookFileType,
   isEbookFileType,
   isMainEligibleFileType,
@@ -93,13 +93,15 @@ describe("isMainEligibleFileType", () => {
   });
 });
 
-describe("ebookCoverRank", () => {
-  it("orders EPUB, KePub, AZW3, MOBI, CBZ, PDF, then the rest", () => {
-    expect(ebookCoverRank("epub")).toBeLessThan(ebookCoverRank("kepub"));
-    expect(ebookCoverRank("kepub")).toBeLessThan(ebookCoverRank("azw3"));
-    expect(ebookCoverRank("azw3")).toBeLessThan(ebookCoverRank("mobi"));
-    expect(ebookCoverRank("mobi")).toBeLessThan(ebookCoverRank("cbz"));
-    expect(ebookCoverRank("cbz")).toBeLessThan(ebookCoverRank("pdf"));
-    expect(ebookCoverRank("pdf")).toBeLessThan(ebookCoverRank("plugin-format"));
+describe("coverRank", () => {
+  it("orders EPUB, KePub, AZW3, MOBI, CBZ, PDF, and M4B before MP3", () => {
+    expect(coverRank("epub")).toBeLessThan(coverRank("kepub"));
+    expect(coverRank("kepub")).toBeLessThan(coverRank("azw3"));
+    expect(coverRank("azw3")).toBeLessThan(coverRank("mobi"));
+    expect(coverRank("mobi")).toBeLessThan(coverRank("cbz"));
+    expect(coverRank("cbz")).toBeLessThan(coverRank("pdf"));
+    expect(coverRank("m4b")).toBeLessThan(coverRank("mp3"));
+    expect(coverRank("pdf")).toBeLessThan(coverRank("plugin-format"));
+    expect(coverRank("mp3")).toBeLessThan(coverRank("plugin-format"));
   });
 });

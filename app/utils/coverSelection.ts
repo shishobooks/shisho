@@ -1,6 +1,6 @@
 import type { File } from "@/types";
 import {
-  ebookCoverRank,
+  coverRank,
   isAudiobookFileType,
   isEbookFileType,
 } from "@/utils/fileTypes";
@@ -23,7 +23,7 @@ const pickFirst = (bucket: File[]): File =>
  * pkg/covers.SelectFile logic. Supplements are excluded — they don't
  * represent the book. Within each bucket (ebook / audiobook), a file with
  * is_preferred_cover takes priority; otherwise ebooks go EPUB, KePub, AZW3,
- * MOBI, CBZ, then PDF.
+ * MOBI, CBZ, then PDF, and audiobooks go M4B, then MP3.
  */
 export const selectCoverFile = (
   files: File[] | undefined,
@@ -32,12 +32,14 @@ export const selectCoverFile = (
   if (!files) return null;
 
   const candidates = files.filter(isMainFile);
+  const byRank = (a: File, b: File) =>
+    coverRank(a.file_type) - coverRank(b.file_type);
   const bookFiles = candidates
     .filter((f) => isBookFile(f) && hasCover(f))
-    .sort((a, b) => ebookCoverRank(a.file_type) - ebookCoverRank(b.file_type));
-  const audiobookFiles = candidates.filter(
-    (f) => isAudiobookFile(f) && hasCover(f),
-  );
+    .sort(byRank);
+  const audiobookFiles = candidates
+    .filter((f) => isAudiobookFile(f) && hasCover(f))
+    .sort(byRank);
 
   switch (coverAspectRatio) {
     case "audiobook":

@@ -121,6 +121,12 @@ describe("selectCoverFile", () => {
     expect(getOwnCoverShape([mp3Main], "book")).toBe("audiobook");
   });
 
+  it("orders M4B before MP3", () => {
+    expect(selectCoverFile([mp3Main, m4bMain], "audiobook")?.id).toBe(
+      m4bMain.id,
+    );
+  });
+
   it("treats CBZ as a book file", () => {
     expect(selectCoverFile([cbzMain], "book")?.id).toBe(cbzMain.id);
   });
