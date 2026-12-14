@@ -48,6 +48,17 @@ beforeEach(() => {
 
 // TopNav (rendered inside Preferences) calls useAuth and useMobileNav; mock
 // both so tests don't require a full AuthProvider / MobileNavProvider.
+// The page offers every IANA zone, several hundred options whose rendering
+// outlasts the test timeout on a busy machine. timeZone.test.ts covers the
+// list; these tests only need a few zones to pick from.
+vi.mock("@/utils/timeZone", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/utils/timeZone")>()),
+  timeZoneOptions: (zone?: string | null) =>
+    [
+      ...new Set(["America/Chicago", "Europe/London", "UTC", zone ?? "UTC"]),
+    ].sort(),
+}));
+
 vi.mock("@/hooks/useAuth", () => import("@/testing/auth"));
 
 // The picker's every-IANA-zone list makes opening it slow in jsdom, slow
