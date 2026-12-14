@@ -240,6 +240,10 @@ const FileChaptersEditor = forwardRef<
   const canSave =
     isEditing && !hasValidationErrors && emptiedHeadings.size === 0;
 
+  // Removes the listener that plays on into the next Track, so a stopped
+  // preview's Track ending later doesn't start another.
+  const stopPlayingOnRef = useRef<(() => void) | null>(null);
+
   /**
    * Stops audio playback and clears the playback timeout.
    */
@@ -249,6 +253,8 @@ const FileChaptersEditor = forwardRef<
       clearTimeout(playbackTimeoutRef.current);
       playbackTimeoutRef.current = null;
     }
+    stopPlayingOnRef.current?.();
+    stopPlayingOnRef.current = null;
     if (audioRef.current) {
       audioRef.current.pause();
     }
@@ -257,7 +263,9 @@ const FileChaptersEditor = forwardRef<
 
   /**
    * Starts audio playback at a chapter's timestamp, in the Track the
-   * timestamp falls in. Automatically stops after 10 seconds.
+   * timestamp falls in, and stops it after 10 seconds. A Track that ends
+   * before then hands on to the next one, from its start, so a preview
+   * crossing a Track boundary keeps playing.
    *
    * Note: Setting currentTime triggers a seek operation. The audio may not
    * have enough data buffered at the target position to play immediately.
@@ -283,96 +291,115 @@ const FileChaptersEditor = forwardRef<
         });
       };
 
-      // Helper to start playback and set up auto-stop timer
-      const startPlayback = () => {
-        audio.play().catch((error: Error) => {
-          // Ignore AbortError - this happens when pause() interrupts play()
-          if (error.name !== "AbortError") {
-            console.error("Audio playback error:", error);
+      // Plays the Track at index from offsetSeconds.
+      const playTrack = (index: number, offsetSeconds: number) => {
+        // Helper to start playback, and the auto-stop timer with the first
+        // Track
+        const startPlayback = () => {
+          audio.play().catch((error: Error) => {
+            // Ignore AbortError - this happens when pause() interrupts play()
+            if (error.name !== "AbortError") {
+              console.error("Audio playback error:", error);
+            }
+          });
+
+          // Auto-stop after 10 seconds
+          if (playbackTimeoutRef.current === null) {
+            playbackTimeoutRef.current = window.setTimeout(() => {
+              handleAudioStop();
+            }, 10000);
           }
-        });
+        };
 
-        // Auto-stop after 10 seconds
-        playbackTimeoutRef.current = window.setTimeout(() => {
-          handleAudioStop();
-        }, 10000);
-      };
+        // Track if playback has started to avoid duplicate starts
+        let playbackStarted = false;
 
-      // Track if playback has started to avoid duplicate starts
-      let playbackStarted = false;
+        // Try to play, waiting for audio to be ready if needed. readyState >= 3
+        // (HAVE_FUTURE_DATA) means we have enough data to play.
+        const tryPlay = () => {
+          if (playbackStarted || !isCurrent()) return;
 
-      // Try to play, waiting for audio to be ready if needed. readyState >= 3
-      // (HAVE_FUTURE_DATA) means we have enough data to play.
-      const tryPlay = () => {
-        if (playbackStarted || !isCurrent()) return;
-
-        if (audio.readyState >= 3) {
-          playbackStarted = true;
-          startPlayback();
-        } else {
-          // Wait for canplay event which fires when readyState >= 3
-          const onCanPlay = () => {
-            audio.removeEventListener("canplay", onCanPlay);
-            if (playbackStarted || !isCurrent()) return;
+          if (audio.readyState >= 3) {
             playbackStarted = true;
             startPlayback();
-          };
-          audio.addEventListener("canplay", onCanPlay);
+          } else {
+            // Wait for canplay event which fires when readyState >= 3
+            const onCanPlay = () => {
+              audio.removeEventListener("canplay", onCanPlay);
+              if (playbackStarted || !isCurrent()) return;
+              playbackStarted = true;
+              startPlayback();
+            };
+            audio.addEventListener("canplay", onCanPlay);
 
-          // Timeout fallback: if canplay doesn't fire within 5 seconds,
-          // the audio codec may not be supported. Reset and show error.
-          setTimeout(() => {
-            audio.removeEventListener("canplay", onCanPlay);
-            if (!playbackStarted && isCurrent()) failPreview();
-          }, 5000);
-        }
-      };
+            // Timeout fallback: if canplay doesn't fire within 5 seconds,
+            // the audio codec may not be supported. Reset and show error.
+            setTimeout(() => {
+              audio.removeEventListener("canplay", onCanPlay);
+              if (!playbackStarted && isCurrent()) failPreview();
+            }, 5000);
+          }
+        };
 
-      // Go to the moment in the Track, then play once the seek completes.
-      const { index, offsetSeconds } = locateTime(timeline, timestampMs / 1000);
-      const seekAndPlay = () => {
-        audio.currentTime = offsetSeconds;
+        // Go to the moment in the Track, then play once the seek completes.
+        const seekAndPlay = () => {
+          audio.currentTime = offsetSeconds;
 
-        // If seeking, wait for seek to complete first, then check if playable
-        if (audio.seeking) {
-          const onSeeked = () => {
-            audio.removeEventListener("seeked", onSeeked);
-            tryPlay();
-          };
-          audio.addEventListener("seeked", onSeeked);
-
-          // Timeout fallback: if seeking doesn't complete within 5 seconds,
-          // the audio codec may not be supported. Reset and show error.
-          setTimeout(() => {
-            if (!playbackStarted && audio.seeking) {
+          // If seeking, wait for seek to complete first, then check if playable
+          if (audio.seeking) {
+            const onSeeked = () => {
               audio.removeEventListener("seeked", onSeeked);
+              tryPlay();
+            };
+            audio.addEventListener("seeked", onSeeked);
+
+            // Timeout fallback: if seeking doesn't complete within 5 seconds,
+            // the audio codec may not be supported. Reset and show error.
+            setTimeout(() => {
+              if (!playbackStarted && audio.seeking) {
+                audio.removeEventListener("seeked", onSeeked);
+                if (isCurrent()) failPreview();
+              }
+            }, 5000);
+          } else {
+            // Not seeking, try to play immediately
+            tryPlay();
+          }
+        };
+
+        // When this Track ends, the next one plays on from its start.
+        const onEnded = () => {
+          audio.removeEventListener("ended", onEnded);
+          stopPlayingOnRef.current = null;
+          if (isCurrent() && index + 1 < timeline.length) {
+            playTrack(index + 1, 0);
+          }
+        };
+        audio.addEventListener("ended", onEnded);
+        stopPlayingOnRef.current = () =>
+          audio.removeEventListener("ended", onEnded);
+
+        const url = timeline[index]?.url;
+        if (url && audio.getAttribute("src") !== url) audio.src = url;
+        if (audio.readyState >= audio.HAVE_METADATA) {
+          seekAndPlay();
+        } else {
+          const onLoadedMetadata = () => {
+            audio.removeEventListener("loadedmetadata", onLoadedMetadata);
+            if (isCurrent()) seekAndPlay();
+          };
+          audio.addEventListener("loadedmetadata", onLoadedMetadata);
+          setTimeout(() => {
+            if (audio.readyState < audio.HAVE_METADATA) {
+              audio.removeEventListener("loadedmetadata", onLoadedMetadata);
               if (isCurrent()) failPreview();
             }
           }, 5000);
-        } else {
-          // Not seeking, try to play immediately
-          tryPlay();
         }
       };
 
-      const url = timeline[index]?.url;
-      if (url && audio.getAttribute("src") !== url) audio.src = url;
-      if (audio.readyState >= audio.HAVE_METADATA) {
-        seekAndPlay();
-      } else {
-        const onLoadedMetadata = () => {
-          audio.removeEventListener("loadedmetadata", onLoadedMetadata);
-          if (isCurrent()) seekAndPlay();
-        };
-        audio.addEventListener("loadedmetadata", onLoadedMetadata);
-        setTimeout(() => {
-          if (audio.readyState < audio.HAVE_METADATA) {
-            audio.removeEventListener("loadedmetadata", onLoadedMetadata);
-            if (isCurrent()) failPreview();
-          }
-        }, 5000);
-      }
-
+      const { index, offsetSeconds } = locateTime(timeline, timestampMs / 1000);
+      playTrack(index, offsetSeconds);
       setPlayingChapterIndex(chapterIndex);
     },
     [handleAudioStop, timeline],

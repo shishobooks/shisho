@@ -2040,6 +2040,51 @@ describe("FileChaptersEditor - an audiobook of several Tracks", () => {
     expect(window.HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(1);
   });
 
+  it("plays on into the next Track when a preview reaches the end of one", async () => {
+    const user = createUser();
+    renderEditor();
+    const audio = document.querySelector("audio")!;
+
+    await user.click(screen.getAllByRole("button")[0]);
+    expect(audio.getAttribute("src")).toBe(
+      "/api/books/files/1/tracks/11/stream",
+    );
+    act(() => {
+      audio.dispatchEvent(new Event("ended"));
+    });
+
+    expect(audio.getAttribute("src")).toBe(
+      "/api/books/files/1/tracks/12/stream",
+    );
+    expect(audio.currentTime).toBe(0);
+    expect(window.HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(2);
+  });
+
+  it("goes no further than the last Track, or than a stopped preview", async () => {
+    const user = createUser();
+    renderEditor();
+    const audio = document.querySelector("audio")!;
+
+    await user.click(screen.getAllByRole("button")[1]);
+    act(() => {
+      audio.dispatchEvent(new Event("ended"));
+    });
+    expect(audio.getAttribute("src")).toBe(
+      "/api/books/files/1/tracks/12/stream",
+    );
+    expect(window.HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getAllByRole("button")[0]);
+    await user.click(screen.getAllByRole("button")[0]);
+    act(() => {
+      audio.dispatchEvent(new Event("ended"));
+    });
+    expect(audio.getAttribute("src")).toBe(
+      "/api/books/files/1/tracks/11/stream",
+    );
+    expect(window.HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(2);
+  });
+
   it("leaves the Track out for a File of one", () => {
     renderWithProviders(
       <FileChaptersEditor
