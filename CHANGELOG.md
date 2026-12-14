@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.14.1] - 2026-12-13
+
+### Features
+- Review each book's import entries together on one card (#1106)
+
+### Testing
+- Give flow scrolls room for a stall on each swipe (#1097)
+
+### CI/CD
+- Draft What's New by app area and name the server only when its minimum changes (#1098)
+- Submit a chosen TestFlight build, stop TestFlight early on an approved version, and load the App Store key from .env (#1096)
+
 ## [0.14.0] - 2026-12-13
 
 ### Features
