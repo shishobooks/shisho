@@ -79,18 +79,33 @@ test.describe("Audiobook Tracks", () => {
       .poll(async () => Number(await seek.getAttribute("aria-valuemax")))
       .toBeGreaterThan(TRACK_SECONDS * 2 - 0.5);
 
-    // Two seconds before the end of the first Track.
+    // The player starts by itself once it can, which on a fast runner comes
+    // before the seek below and races the rest of the test. Playing once
+    // calls that off for good, so play and pause first, whichever it's
+    // doing now.
+    const play = page.getByRole("button", { name: "Play", exact: true });
+    const pause = page.getByRole("button", { name: "Pause", exact: true });
+    const toggle = page.getByRole("button", { name: /^(Play|Pause)$/ });
+    if ((await toggle.getAttribute("aria-label")) === "Play") {
+      await play.click();
+    }
+    await pause.click();
+    await expect(play).toBeVisible();
+
+    // Two seconds before the end of the first Track, from the start.
     await seek.focus();
+    await seek.press("Home");
     for (let i = 0; i < TRACK_SECONDS - 2; i++) await seek.press("ArrowRight");
     await expect
       .poll(async () => Number(await seek.getAttribute("aria-valuenow")))
       .toBeGreaterThanOrEqual(TRACK_SECONDS - 2);
+    expect(Number(await seek.getAttribute("aria-valuenow"))).toBeLessThan(
+      TRACK_SECONDS - 1,
+    );
 
     // Every Track's src that plays, in order: each Track plays in its own
-    // element, so a src is a Track. Recording each one as it plays, rather
-    // than polling for the element playing now, holds on a slow runner,
-    // where the first Track's last two seconds can be over by the first
-    // poll. A primed idle element is paused at once, so it never counts.
+    // element, so a src is a Track. A primed idle element is paused at
+    // once, so it never counts.
     await page.evaluate(() => {
       const played: string[] = [];
       (window as unknown as { played: string[] }).played = played;
@@ -107,7 +122,7 @@ test.describe("Audiobook Tracks", () => {
     const playedSrcs = () =>
       page.evaluate(() => (window as unknown as { played: string[] }).played);
 
-    await page.getByRole("button", { name: "Play", exact: true }).click();
+    await play.click();
 
     // Playback carries on past the boundary, in the other Track.
     await expect
@@ -125,7 +140,7 @@ test.describe("Audiobook Tracks", () => {
         resp.url().endsWith(`/api/reading/files/${fileId}/position`) &&
         resp.request().method() !== "GET",
     );
-    await page.getByRole("button", { name: "Pause", exact: true }).click();
+    await pause.click();
     expect((await saved).ok()).toBe(true);
     const pausedAt = Number(await seek.getAttribute("aria-valuenow"));
     expect(pausedAt).toBeGreaterThan(TRACK_SECONDS);
