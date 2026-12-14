@@ -480,8 +480,15 @@ export default function AudiobookPlayer({
       elementAt(from)?.pause();
       loadTrack(to, index, offsetSeconds);
       loadTrack(from, index + 1);
-      const error = elementAt(to)?.error;
+      // The Track it switches to decides: one that failed to load warns,
+      // and one preloaded far enough to play clears a warning the last
+      // Track raised, since its canplay came while it was idle.
+      const el = elementAt(to);
+      const error = el?.error;
       if (error && !shouldIgnoreMediaError(error.code)) setRuntimeFailed(true);
+      else if (el && el.readyState >= el.HAVE_FUTURE_DATA) {
+        setRuntimeFailed(false);
+      }
     },
     [elementAt, loadTrack],
   );

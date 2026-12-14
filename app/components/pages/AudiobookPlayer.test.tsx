@@ -1956,6 +1956,25 @@ describe("AudiobookPlayer with several Tracks", () => {
     expect(second.currentTime).toBe(300);
   });
 
+  it("plays and saves from a preloaded Track it opens in after the first fails", () => {
+    position.savedSeconds = 600;
+    renderReader({ file: multiTrackFile });
+    const [first, second] = audios();
+    setMedia(second, { readyState: 4 });
+    fireEvent.canPlay(second);
+    fireEvent.error(first);
+
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    setMedia(second, { paused: false });
+    fireEvent.play(second);
+    second.currentTime = 30;
+    fireEvent.timeUpdate(second);
+    act(() => vi.advanceTimersByTime(SAVE_EVERY_MS));
+    expect(position.saves[position.saves.length - 1]).toMatchObject({
+      seconds: 630,
+    });
+  });
+
   it("opens at the start with a warning, not playing or saving, when the saved place is in a Track the browser can't play", () => {
     setUserAgent(CHROME_UA);
     position.savedSeconds = 900;
