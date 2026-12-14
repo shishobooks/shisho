@@ -102,6 +102,24 @@ const (
 	HistoryImportDuplicateSameImportedDays = "same_imported_days"
 )
 
+// History Import combine kinds: what a row's pass, or several rows'
+// passes, did to a Read-through the user has.
+const (
+	//tygo:emit export type HistoryImportCombineKind = typeof HistoryImportCombineImported | typeof HistoryImportCombineFilled | typeof HistoryImportCombineKept | typeof HistoryImportCombineMatched;
+	// HistoryImportCombineImported is a Read-through that takes the
+	// export's days where the two differ.
+	HistoryImportCombineImported = "imported"
+	// HistoryImportCombineFilled is a Read-through that takes days it
+	// didn't know from the export, keeping its own where they differ.
+	HistoryImportCombineFilled = "filled"
+	// HistoryImportCombineKept is a Read-through whose days differ from the
+	// export's and stay as they are.
+	HistoryImportCombineKept = "kept"
+	// HistoryImportCombineMatched is a Read-through the export agrees with,
+	// which stays as it is.
+	HistoryImportCombineMatched = "matched"
+)
+
 // HistoryImportRow is one book of a draft History Import: what the export
 // said of it, the Books it matched, and the user's decisions so far.
 type HistoryImportRow struct {
@@ -117,7 +135,9 @@ type HistoryImportRow struct {
 	CandidateBookIDs []int `bun:"candidate_book_ids,type:json,notnull" json:"-"`
 	// Target is where the row goes, nil until it's chosen or proposed.
 	Target *string `json:"-"`
-	// TargetBookID is the Book a row whose Target is book goes to.
+	// TargetBookID is the Book a row whose Target is book goes to, and the
+	// one a row skipped from a Book was going to, which undoing the skip
+	// puts it back on.
 	TargetBookID *int `json:"-"`
 	// TargetReadThroughID is an Unlinked Read-through whose identity an
 	// unlinked row joins, nil for the row's own identity.
@@ -136,10 +156,14 @@ type HistoryImportRow struct {
 // HistoryImportRowPassChoice is what the user chose for one pass of a row:
 // whose days it keeps where they conflict with a Read-through Shisho has
 // (a reading.KeepDays), and whether it's the same pass as a possible
-// duplicate (a HistoryImportDuplicate).
+// duplicate (a HistoryImportDuplicate). About names the pass the choice
+// was made about, another row's or a Read-through's the user has, so one
+// whose pass pairs with another since is set aside. A choice made before
+// choices named theirs has none, and holds.
 type HistoryImportRowPassChoice struct {
 	KeepDays  string `json:"keep_days" tstype:"KeepDays"`
 	Duplicate string `json:"duplicate" tstype:"HistoryImportDuplicate"`
+	About     string `json:"about,omitempty"`
 }
 
 // HistoryImportRowData is one book of an export as Shisho reads it,

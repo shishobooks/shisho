@@ -303,10 +303,17 @@ type ReadingHistoryEntry struct {
 // ReadThroughSuggestion is a Book suggested for an Unlinked Read-through: one
 // with an identifier it kept, or the same title and an author.
 type ReadThroughSuggestion struct {
-	Book        ReadingHistoryBook `json:"book"`
-	Title       string             `json:"title"`
-	Authors     []string           `json:"authors"`
-	LibraryName string             `json:"library_name"`
+	Book ReadingHistoryBook `json:"book"`
+	// Title and Subtitle are the Book's, apart, as its page shows them.
+	Title       string   `json:"title"`
+	Subtitle    *string  `json:"subtitle" tstype:"string | null,required"`
+	Authors     []string `json:"authors"`
+	LibraryName string   `json:"library_name"`
+	// SortTitle is the Book's, which a History Import review lists cards
+	// by, and Rating the user's, in quarter stars, which a card shows. Only
+	// DescribeBooks fills them in.
+	SortTitle string `json:"-"`
+	Rating    *int   `json:"-"`
 }
 
 // ReadingSuggestionCountResponse is how many of the user's Unlinked

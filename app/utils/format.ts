@@ -243,6 +243,16 @@ export const formatPlayerTime = (seconds: number): string => {
 };
 
 /**
+ * A book's title with its subtitle after a colon, for a line with room for
+ * one. A book's page shows the subtitle under the title instead.
+ * @example titleWithSubtitle("Mistborn", "The Final Empire") // "Mistborn: The Final Empire"
+ */
+export const titleWithSubtitle = (
+  title: string,
+  subtitle: string | null | undefined,
+): string => (subtitle ? `${title}: ${subtitle}` : title);
+
+/**
  * Formats an ISO date string into a localized date string.
  * @example formatDate("2024-01-15T12:00:00Z") // "Jan 15, 2024" (locale-dependent)
  */

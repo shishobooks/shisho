@@ -10,6 +10,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"io"
 	"slices"
 	"strings"
@@ -29,6 +30,7 @@ var (
 	ErrNoDraft       = errors.New("no draft import")
 	ErrDraftExists   = errors.New("a draft import exists")
 	ErrDraftChanged  = errors.New("the draft isn't the one reviewed")
+	ErrCardChanged   = errors.New("the card's rows aren't the ones reviewed")
 	ErrRowChanged    = errors.New("the row changed since it was read")
 	ErrRowsChanged   = errors.New("the draft's rows changed while it was applied")
 	ErrRowNotFound   = errors.New("import row not found")
@@ -459,9 +461,26 @@ type view struct {
 	books      map[int]*reading.ReadThroughSuggestion
 	identities []reading.UnlinkedIdentity
 	plans      []*reading.ImportPlan
+	// outcomes are what applying the rows does at each place they go, and
+	// outcomeOf each row's place in it, -1 for a row going nowhere.
+	outcomes  []reading.ImportOutcome
+	outcomeOf []int
+	// at are the rows of the items planned, by the item's place, which
+	// the preview names items by.
+	at []int
+	// cards are the review's cards, each the rows going to one place, and
+	// cardOf each row's place in it.
+	cards  []card
+	cardOf []int
 	// toReadPlaces are the rows on the export's To Read by id, with their
 	// place on it.
 	toReadPlaces map[int]int
+	// choices are the choices each row's plan takes, by the row's id: its
+	// own, less any set aside because the pass it was made about pairs
+	// with another now. stale are the rows with one set aside, which are
+	// to be confirmed again.
+	choices map[int][]models.HistoryImportRowPassChoice
+	stale   map[int]bool
 	// shelves are the export's shelves as applying would bring them in.
 	shelves []shelf
 }
@@ -471,7 +490,7 @@ func (s *Service) view(ctx context.Context, user *models.User, today string) (*v
 	if err != nil {
 		return nil, err
 	}
-	v := &view{imp: imp, rows: rows, plans: make([]*reading.ImportPlan, len(rows)), toReadPlaces: toReadPlaces(rows)}
+	v := &view{imp: imp, rows: rows, plans: make([]*reading.ImportPlan, len(rows)), outcomeOf: make([]int, len(rows)), toReadPlaces: toReadPlaces(rows)}
 	var bookIDs []int
 	for _, row := range rows {
 		bookIDs = append(bookIDs, row.CandidateBookIDs...)
@@ -486,21 +505,42 @@ func (s *Service) view(ctx context.Context, user *models.User, today string) (*v
 	if v.identities, err = s.reading.UnlinkedIdentities(ctx, user.ID); err != nil {
 		return nil, err
 	}
-	var items []reading.ImportItem
-	var at []int
-	for i, row := range rows {
-		if item, ok := v.item(row); ok {
-			items = append(items, item)
-			at = append(at, i)
+	v.choices = make(map[int][]models.HistoryImportRowPassChoice, len(rows))
+	v.stale = map[int]bool{}
+	for _, row := range rows {
+		v.choices[row.ID] = passChoices(row)
+	}
+	// Planning again with the choices set aside can pair other passes
+	// differently, which can set more aside, so it plans until none are.
+	// Each round sets one aside at least, so it ends.
+	for {
+		var items []reading.ImportItem
+		var at []int
+		for i, row := range rows {
+			if item, ok := v.item(row); ok {
+				items = append(items, item)
+				at = append(at, i)
+			}
+		}
+		preview, err := s.reading.PlanImport(ctx, user.ID, user.GetAccessibleLibraryIDs(), items, today)
+		if err != nil {
+			return nil, err
+		}
+		for i := range v.outcomeOf {
+			v.plans[i] = nil
+			v.outcomeOf[i] = -1
+		}
+		for k, i := range at {
+			v.plans[i] = &preview.Plans[k]
+			v.outcomeOf[i] = preview.OutcomeOf[k]
+		}
+		v.outcomes = preview.Outcomes
+		v.at = at
+		if !v.setAsideStale() {
+			break
 		}
 	}
-	plans, err := s.reading.PlanImport(ctx, user.ID, items, today)
-	if err != nil {
-		return nil, err
-	}
-	for k, i := range at {
-		v.plans[i] = &plans[k]
-	}
+	v.buildCards()
 	if v.shelves, err = s.shelves(ctx, s.db, user.ID, v); err != nil {
 		return nil, err
 	}
@@ -521,7 +561,7 @@ func (v *view) item(row *models.HistoryImportRow) (reading.ImportItem, bool) {
 		Format:      row.Data.Format,
 		Passes:      row.Data.Passes,
 		RatingUnits: row.Data.RatingUnits,
-		Choices:     passChoices(row),
+		Choices:     v.choicesOf(row),
 		ToReadPlace: v.toReadPlaces[row.ID],
 	}
 	if row.Reference != nil {
@@ -548,6 +588,58 @@ func (v *view) item(row *models.HistoryImportRow) (reading.ImportItem, bool) {
 	return item, true
 }
 
+// choicesOf are the choices row's plan takes.
+func (v *view) choicesOf(row *models.HistoryImportRow) []models.HistoryImportRowPassChoice {
+	if choices, ok := v.choices[row.ID]; ok {
+		return choices
+	}
+	return passChoices(row)
+}
+
+// pairedWith names the pass c pairs a row's with, as a choice's About
+// does: an earlier row's, or a Read-through's the user has.
+func (v *view) pairedWith(c reading.ImportCombine) string {
+	if c.FromItem >= 0 {
+		return fmt.Sprintf("row %d", v.rows[v.at[c.FromItem]].ID)
+	}
+	return fmt.Sprintf("read-through %d", c.ReadThrough.ID)
+}
+
+// pairing is the pairing pass of row i's plan has, if any.
+func (v *view) pairing(i, pass int) (reading.ImportCombine, bool) {
+	plan := v.plans[i]
+	if plan == nil {
+		return reading.ImportCombine{}, false
+	}
+	for _, list := range [][]reading.ImportCombine{plan.Combines, plan.Duplicates} {
+		for _, c := range list {
+			if c.Pass == pass {
+				return c, true
+			}
+		}
+	}
+	return reading.ImportCombine{}, false
+}
+
+// setAsideStale sets aside each choice made about a pass other than the
+// one it pairs with now, and reports whether it set any aside.
+func (v *view) setAsideStale() bool {
+	changed := false
+	for i, row := range v.rows {
+		choices := v.choices[row.ID]
+		for p, choice := range choices {
+			c, ok := v.pairing(i, p)
+			if !ok || choice.About == "" || choice.About == v.pairedWith(c) {
+				continue
+			}
+			choices[p] = defaultChoices(row.Data)[p]
+			v.stale[row.ID] = true
+			changed = true
+		}
+	}
+	return changed
+}
+
 // ready reports whether row i can be confirmed: it has somewhere to go,
 // and any Reference choice it needs is made.
 func (v *view) ready(i int) bool {
@@ -563,7 +655,7 @@ func (v *view) decided(i int) bool {
 }
 
 func (v *view) confirmed(i int) bool {
-	return v.rows[i].Confirmed && v.ready(i)
+	return v.rows[i].Confirmed && v.ready(i) && !v.stale[v.rows[i].ID]
 }
 
 func skipped(row *models.HistoryImportRow) bool {
@@ -602,7 +694,7 @@ func (v *view) response() HistoryImportResponse {
 			Target:      row.Target,
 			Confirmed:   v.confirmed(i),
 			Ready:       v.ready(i),
-			PassChoices: passChoices(row),
+			PassChoices: v.choicesOf(row),
 			Reference:   row.Reference,
 		}
 		// A draft read before shelves were imported holds none for a row.
@@ -617,16 +709,21 @@ func (v *view) response() HistoryImportResponse {
 				r.Candidates = append(r.Candidates, book)
 			}
 		}
-		if row.Target != nil && *row.Target == models.HistoryImportTargetBook && row.TargetBookID != nil {
+		// A skipped row keeps the Book it went to, which its card is of.
+		if row.Target != nil && *row.Target != models.HistoryImportTargetUnlinked && row.TargetBookID != nil {
 			r.Book = v.books[*row.TargetBookID]
 		}
 		if row.TargetReadThroughID != nil {
 			r.Unlinked = v.unlinked(*row.TargetReadThroughID)
 		}
 		if plan := v.plans[i]; plan != nil {
-			r.Plan = planResponse(plan)
+			r.Plan = v.planResponse(plan)
 		}
 		resp.Rows[i] = r
+	}
+	resp.Cards = make([]HistoryImportCard, len(v.cards))
+	for k, c := range v.cards {
+		resp.Cards[k] = v.cardResponse(c)
 	}
 	return resp
 }
@@ -651,7 +748,7 @@ func unlinkedResponse(identity reading.UnlinkedIdentity) *HistoryImportUnlinked 
 	}
 }
 
-func planResponse(plan *reading.ImportPlan) *HistoryImportRowPlan {
+func (v *view) planResponse(plan *reading.ImportPlan) *HistoryImportRowPlan {
 	out := &HistoryImportRowPlan{
 		Creates:              []models.HistoryImportPass{},
 		Combines:             []HistoryImportCombine{},
@@ -663,17 +760,22 @@ func planResponse(plan *reading.ImportPlan) *HistoryImportRowPlan {
 		Status:               plan.Status,
 		StatusAfter:          plan.StatusAfter,
 		NeedsReferenceChoice: plan.NeedsReferenceChoice,
-		UnderwayAfterEnded:   plan.UnderwayAfterEnded,
 		ToRead:               plan.ToRead,
+	}
+	if plan.ToReadPosition > 0 {
+		out.ToReadPosition = &plan.ToReadPosition
+	}
+	if e := plan.Ended; e != nil {
+		out.Ended = &HistoryImportEnded{Pass: passOf(e.Pass), RowID: v.itemRowID(e.FromItem)}
 	}
 	for _, p := range plan.Creates {
 		out.Creates = append(out.Creates, passOf(p))
 	}
 	for _, c := range plan.Combines {
-		out.Combines = append(out.Combines, combineResponse(c))
+		out.Combines = append(out.Combines, v.combineResponse(c))
 	}
 	for _, c := range plan.Duplicates {
-		out.Duplicates = append(out.Duplicates, combineResponse(c))
+		out.Duplicates = append(out.Duplicates, v.combineResponse(c))
 	}
 	return out
 }
@@ -682,14 +784,15 @@ func passOf(p reading.Pass) models.HistoryImportPass {
 	return models.HistoryImportPass{Outcome: p.Outcome, BeginDay: p.BeginDay, EndDay: p.EndDay}
 }
 
-func combineResponse(c reading.ImportCombine) HistoryImportCombine {
+func (v *view) combineResponse(c reading.ImportCombine) HistoryImportCombine {
 	return HistoryImportCombine{
-		Existing:     passOf(reading.PassOf(c.ReadThrough)),
-		Imported:     passOf(c.Imported),
-		Pass:         c.Pass,
-		Conflict:     c.Conflict,
-		ShishoDays:   c.ShishoDays,
-		ImportedDays: c.ImportedDays,
+		Existing:      passOf(c.Existing),
+		ExistingRowID: v.itemRowID(c.FromItem),
+		Imported:      passOf(c.Imported),
+		Pass:          c.Pass,
+		Conflict:      c.Conflict,
+		ShishoDays:    c.ShishoDays,
+		ImportedDays:  c.ImportedDays,
 	}
 }
 
@@ -697,17 +800,20 @@ func combineResponse(c reading.ImportCombine) HistoryImportCombine {
 // a target, or a Reference choice, confirms the row when it then needs no
 // other choice; confirming one that does is refused with ErrRowNotReady.
 func (s *Service) UpdateRow(ctx context.Context, user *models.User, rowID int, payload UpdateHistoryImportRowPayload) error {
-	_, rows, err := s.draft(ctx, s.db, user.ID)
+	v, err := s.view(ctx, user, payload.Today)
 	if err != nil {
 		return err
 	}
-	i := slices.IndexFunc(rows, func(r *models.HistoryImportRow) bool { return r.ID == rowID })
-	if i < 0 {
+	k := slices.IndexFunc(v.rows, func(r *models.HistoryImportRow) bool { return r.ID == rowID })
+	if k < 0 {
 		return ErrRowNotFound
 	}
-	row := rows[i]
+	row := v.rows[k]
 	read := *row
-	confirm := row.Confirmed
+	// The row keeps the choices its plan takes: one set aside, as its pass
+	// pairs with another since, goes with this write.
+	row.PassChoices = slices.Clone(v.choicesOf(row))
+	confirm := row.Confirmed && !v.stale[row.ID]
 	if payload.Target != nil {
 		before := *row
 		row.Target = payload.Target
@@ -721,6 +827,12 @@ func (s *Service) UpdateRow(ctx context.Context, user *models.User, rowID int, p
 				return err
 			}
 			row.TargetBookID = payload.BookID
+		case models.HistoryImportTargetSkip:
+			// A row skipped from a Book stays on its card, and undoing the
+			// skip puts it back there.
+			if before.Target != nil && *before.Target == models.HistoryImportTargetBook {
+				row.TargetBookID = before.TargetBookID
+			}
 		case models.HistoryImportTargetUnlinked:
 			if payload.ReadThroughID != nil {
 				if err := s.requireUnlinked(ctx, user.ID, *payload.ReadThroughID); err != nil {
@@ -751,6 +863,12 @@ func (s *Service) UpdateRow(ctx context.Context, user *models.User, rowID int, p
 			}
 			if payload.Duplicate != nil {
 				choices[i].Duplicate = *payload.Duplicate
+			}
+			// The choice is about the pass the user saw this one pair with,
+			// on the target the row had.
+			choices[i].About = ""
+			if c, ok := v.pairing(k, i); ok && sameTarget(&read, row) {
+				choices[i].About = v.pairedWith(c)
 			}
 		}
 		row.PassChoices = choices
@@ -832,6 +950,7 @@ func passChoices(row *models.HistoryImportRow) []models.HistoryImportRowPassChoi
 		if c := row.PassChoices[i]; c.Duplicate != "" {
 			choices[i].Duplicate = c.Duplicate
 		}
+		choices[i].About = row.PassChoices[i].About
 	}
 	return choices
 }
@@ -877,11 +996,11 @@ func (s *Service) planRow(ctx context.Context, user *models.User, row *models.Hi
 	if !ok {
 		return nil, nil
 	}
-	plans, err := s.reading.PlanImport(ctx, user.ID, []reading.ImportItem{item}, today)
+	preview, err := s.reading.PlanImport(ctx, user.ID, user.GetAccessibleLibraryIDs(), []reading.ImportItem{item}, today)
 	if err != nil {
 		return nil, err
 	}
-	return &plans[0], nil
+	return &preview.Plans[0], nil
 }
 
 // requireBook refuses bookID unless user can reach it.
@@ -914,12 +1033,14 @@ func (s *Service) requireUnlinked(ctx context.Context, userID, id int) error {
 	return nil
 }
 
-// UpdateRows changes the decisions of every row of user's draft in group,
-// or of every row when group is nil: confirm confirms each that's ready,
-// keepDays sets whose days each row with a day conflict keeps, skip skips
-// each, and unskip puts each skipped one back where it matched. Each write
-// holds only while the row still goes where the plan it was decided on
-// said, so a row changed meanwhile keeps that change.
+// UpdateRows changes the decisions of the rows of user's draft on the
+// cards in a group, or on one card, or of every row when payload names
+// neither: confirm confirms each that's ready, unconfirm undoes each
+// confirm, skip skips each, and unskip puts each skipped one back where it
+// matched. A change to a card is refused with ErrCardChanged when the card
+// has other rows than the user saw. Each write holds only while the row
+// still goes where the plan it was decided on said, so a row changed
+// meanwhile keeps that change.
 func (s *Service) UpdateRows(ctx context.Context, user *models.User, payload UpdateHistoryImportRowsPayload) error {
 	v, err := s.view(ctx, user, payload.Today)
 	if err != nil {
@@ -928,7 +1049,30 @@ func (s *Service) UpdateRows(ctx context.Context, user *models.User, payload Upd
 	if v.imp.ID != payload.ID {
 		return ErrDraftChanged
 	}
+	if payload.Card != nil && !v.cardIs(*payload.Card, payload.RowIDs, payload.CardBookID) {
+		return ErrCardChanged
+	}
 	return s.writeRows(ctx, v, payload)
+}
+
+// cardIs reports whether card id has just the rows rowIDs and goes to
+// Book bookID, nil for none.
+func (v *view) cardIs(id int, rowIDs []int, bookID *int) bool {
+	for _, c := range v.cards {
+		if v.rows[c.rows[0]].ID != id {
+			continue
+		}
+		have := make([]int, len(c.rows))
+		for k, i := range c.rows {
+			have[k] = v.rows[i].ID
+		}
+		want := slices.Clone(rowIDs)
+		slices.Sort(have)
+		slices.Sort(want)
+		book := v.cardBook(c)
+		return slices.Equal(have, want) && (book == nil) == (bookID == nil) && (book == nil || *book == *bookID)
+	}
+	return false
 }
 
 // writeRows writes what payload changes of the rows of v, read before.
@@ -956,16 +1100,25 @@ func (s *Service) writeRows(ctx context.Context, v *view, payload UpdateHistoryI
 			}
 		}
 		for i, row := range v.rows {
-			if payload.Group != nil && row.Group != *payload.Group {
+			c := v.cards[v.cardOf[i]]
+			if payload.Group != nil && c.section != *payload.Group {
+				continue
+			}
+			if payload.Card != nil && v.rows[c.rows[0]].ID != *payload.Card {
 				continue
 			}
 			// Each change is guarded on what it was decided from, so a row
 			// changed meanwhile keeps that change.
 			guard := func(q *bun.UpdateQuery) *bun.UpdateQuery {
-				return q.Where("id = ?", row.ID).
-					Where("target IS ?", row.Target).
-					Where("target_book_id IS ?", row.TargetBookID).
-					Where("target_read_through_id IS ?", row.TargetReadThroughID).
+				q = q.Where("id = ?", row.ID).Where("target IS ?", row.Target)
+				// Deleting the Book a skipped row kept clears it, which
+				// leaves the row as the user decided it.
+				if skipped(row) {
+					q = q.Where("(target_book_id IS ? OR target_book_id IS NULL)", row.TargetBookID)
+				} else {
+					q = q.Where("target_book_id IS ?", row.TargetBookID)
+				}
+				return q.Where("target_read_through_id IS ?", row.TargetReadThroughID).
 					Where("reference IS ?", row.Reference)
 			}
 			if payload.Unskip {
@@ -978,6 +1131,10 @@ func (s *Service) writeRows(ctx context.Context, v *view, payload UpdateHistoryI
 				target, bookID := matchedTarget(ids)
 				if len(ids) == 0 && len(row.CandidateBookIDs) > 0 {
 					target = nil
+				}
+				// One skipped from a Book goes back to it.
+				if row.TargetBookID != nil && reachable[*row.TargetBookID] {
+					target, bookID = ptr(models.HistoryImportTargetBook), row.TargetBookID
 				}
 				// The choices a plan asked for were about the target the row
 				// had before, so the one it goes back to starts from the
@@ -1004,9 +1161,15 @@ func (s *Service) writeRows(ctx context.Context, v *view, payload UpdateHistoryI
 				if err != nil {
 					return err
 				}
+				// A row skipped from a Book stays on its card.
+				var keep *int
+				if row.Target != nil && *row.Target == models.HistoryImportTargetBook {
+					keep = row.TargetBookID
+				}
 				q := tx.NewUpdate().Model((*models.HistoryImportRow)(nil)).
 					Set("target = ?", models.HistoryImportTargetSkip).
-					Set("target_book_id = NULL, target_read_through_id = NULL, joins_unlinked = FALSE").
+					Set("target_book_id = ?", keep).
+					Set("target_read_through_id = NULL, joins_unlinked = FALSE").
 					Set("pass_choices = ?", defaults).
 					Set("reference = NULL, confirmed = FALSE")
 				if _, err := guard(q).Exec(ctx); err != nil {
@@ -1014,28 +1177,34 @@ func (s *Service) writeRows(ctx context.Context, v *view, payload UpdateHistoryI
 				}
 				continue
 			}
-			if payload.Confirm && !row.Confirmed && v.ready(i) {
-				q := tx.NewUpdate().Model((*models.HistoryImportRow)(nil)).Set("confirmed = TRUE")
+			if payload.Unconfirm && row.Confirmed {
+				q := tx.NewUpdate().Model((*models.HistoryImportRow)(nil)).Set("confirmed = FALSE")
 				if _, err := guard(q).Exec(ctx); err != nil {
 					return errors.WithStack(err)
 				}
 			}
-			if payload.KeepDays != nil {
-				if choices, changed := v.keepDaysForConflicts(i, *payload.KeepDays); changed {
-					raw, err := choicesJSON(choices)
-					if err != nil {
-						return err
-					}
-					// The choices it was decided from, so a pass's choice made
-					// meanwhile isn't lost.
+			// Confirming the rows staying unlinked keeps them unlinked, so it
+			// leaves one in that group the user pointed at a Book.
+			keeps := payload.Group == nil || *payload.Group != models.HistoryImportGroupUnlinked ||
+				row.Target != nil && *row.Target == models.HistoryImportTargetUnlinked
+			// Confirming a row with a choice set aside keeps the choices its
+			// plan takes, which the user confirms.
+			stale := v.stale[row.ID]
+			if payload.Confirm && keeps && (!row.Confirmed || stale) && v.ready(i) {
+				q := tx.NewUpdate().Model((*models.HistoryImportRow)(nil)).Set("confirmed = TRUE")
+				if stale {
 					read, err := choicesJSON(row.PassChoices)
 					if err != nil {
 						return err
 					}
-					q := tx.NewUpdate().Model((*models.HistoryImportRow)(nil)).Set("pass_choices = ?", raw).Where("json(pass_choices) = json(?)", read)
-					if _, err := guard(q).Exec(ctx); err != nil {
-						return errors.WithStack(err)
+					choices, err := choicesJSON(v.choicesOf(row))
+					if err != nil {
+						return err
 					}
+					q = q.Set("pass_choices = ?", choices).Where("json(pass_choices) = json(?)", read)
+				}
+				if _, err := guard(q).Exec(ctx); err != nil {
+					return errors.WithStack(err)
 				}
 			}
 		}
@@ -1054,25 +1223,6 @@ func matchedTarget(ids []int) (*string, *int) {
 		return ptr(models.HistoryImportTargetBook), &ids[0]
 	}
 	return nil, nil
-}
-
-// keepDaysForConflicts are row i's choices with keepDays for each pass
-// that combines with a Read-through whose days differ from its own, and
-// whether that changes them.
-func (v *view) keepDaysForConflicts(i int, keepDays string) ([]models.HistoryImportRowPassChoice, bool) {
-	choices := passChoices(v.rows[i])
-	plan := v.plans[i]
-	if plan == nil || skipped(v.rows[i]) {
-		return choices, false
-	}
-	changed := false
-	for _, c := range plan.Combines {
-		if c.Conflict && c.Pass < len(choices) && choices[c.Pass].KeepDays != keepDays {
-			choices[c.Pass].KeepDays = keepDays
-			changed = true
-		}
-	}
-	return choices, changed
 }
 
 // Apply applies user's draft, once every row is confirmed or skipped, in

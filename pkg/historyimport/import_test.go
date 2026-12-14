@@ -396,9 +396,8 @@ func TestImport_DayConflictsKeepShishosDaysUnlessChosen(t *testing.T) {
 	assert.Equal(t, "2021-03-10", *conflict.ImportedDays.EndDay)
 	assert.Equal(t, reading.KeepDaysBook, rows["The Glass Orchard"].PassChoices[0].KeepDays)
 
-	// "Use imported days" for every row, then back to Shisho's for one.
-	api.bulk(UpdateHistoryImportRowsPayload{KeepDays: strp(reading.KeepDaysReadThrough)})
-	api.mustUpdateRow(rows["The Glass Orchard"].ID, UpdateHistoryImportRowPayload{KeepDays: strp(reading.KeepDaysBook)})
+	// The imported days for one row; the other keeps Shisho's.
+	api.mustUpdateRow(rows["Northbound"].ID, UpdateHistoryImportRowPayload{KeepDays: strp(reading.KeepDaysReadThrough)})
 	api.confirmAll()
 	api.mustApply()
 	assert.Equal(t, []string{"finished 2021-03-01..2021-03-12"}, passes(api.book(glass.ID).ReadThroughs))
@@ -444,19 +443,19 @@ func TestImport_CurrentlyReadingAfterAFinishIsFlagged(t *testing.T) {
 	dated := storyGraph(t, map[string]string{
 		"Title": "Quiet Engines", "Authors": "Liu Wen", "Read Status": "currently-reading", "Dates Read": "2026/11/20-",
 	})
-	assert.True(t, api.mustUpload(dated).Rows[0].Plan.UnderwayAfterEnded, "it ended after the imported pass began")
+	assert.NotNil(t, api.mustUpload(dated).Rows[0].Plan.Ended, "it ended after the imported pass began")
 	require.Equal(t, http.StatusNoContent, api.do(http.MethodDelete, "/imports/draft", nil).Code)
 
 	before := storyGraph(t, map[string]string{
 		"Title": "Quiet Engines", "Authors": "Liu Wen", "Read Status": "currently-reading", "Dates Read": "2026/11/30-",
 	})
-	assert.False(t, api.mustUpload(before).Rows[0].Plan.UnderwayAfterEnded)
+	assert.Nil(t, api.mustUpload(before).Rows[0].Plan.Ended)
 	require.Equal(t, http.StatusNoContent, api.do(http.MethodDelete, "/imports/draft", nil).Code)
 
 	undated := goodreads(t, map[string]string{
 		"Book Id": "1", "Title": "Quiet Engines", "Author": "Liu Wen", "Exclusive Shelf": "currently-reading",
 	})
-	assert.True(t, api.mustUpload(undated).Rows[0].Plan.UnderwayAfterEnded, "any finish, when the pass has no begin day")
+	assert.NotNil(t, api.mustUpload(undated).Rows[0].Plan.Ended, "any finish, when the pass has no begin day")
 }
 
 func TestImport_CurrentlyReadingOnAReferenceBookNeedsAChoice(t *testing.T) {
@@ -667,8 +666,7 @@ func TestImport_ApplyRefusesADraftOtherThanTheOneReviewed(t *testing.T) {
 	assert.Empty(t, api.unlinked(), "nothing is applied")
 }
 
-// "Use imported days" for every row touches only rows with a day conflict,
-// and pointing a row elsewhere drops the choices made for its old target.
+// Pointing a row elsewhere drops the choices made for its old target.
 func TestImport_DayChoicesFollowTheirConflicts(t *testing.T) {
 	t.Parallel()
 	db := testdb.New(t)
@@ -685,9 +683,9 @@ func TestImport_DayChoicesFollowTheirConflicts(t *testing.T) {
 		map[string]string{"Book Id": "2", "Title": "Northbound", "Author": "Asha Kell", "Exclusive Shelf": "read", "Date Read": "2022/05/01"},
 	)
 	api.mustUpload(content)
-	rows := rowsByTitle(api.bulk(UpdateHistoryImportRowsPayload{KeepDays: strp(reading.KeepDaysReadThrough)}))
+	rows := rowsByTitle(api.draft())
+	rows = rowsByTitle(api.mustUpdateRow(rows["The Glass Orchard"].ID, UpdateHistoryImportRowPayload{KeepDays: strp(reading.KeepDaysReadThrough)}))
 	assert.Equal(t, reading.KeepDaysReadThrough, rows["The Glass Orchard"].PassChoices[0].KeepDays)
-	assert.Equal(t, reading.KeepDaysBook, rows["Northbound"].PassChoices[0].KeepDays, "a row with no conflict keeps the default")
 
 	api.mustUpdateRow(rows["The Glass Orchard"].ID, UpdateHistoryImportRowPayload{Duplicate: strp(models.HistoryImportDuplicateSameImportedDays)})
 	rows = rowsByTitle(api.mustUpdateRow(rows["The Glass Orchard"].ID, UpdateHistoryImportRowPayload{Target: strp(models.HistoryImportTargetBook), BookID: &other.ID}))
@@ -798,34 +796,6 @@ func mustTx(t *testing.T, db *bun.DB) bun.Tx {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = tx.Rollback() })
 	return tx
-}
-
-// A bulk day choice that read a row before it was confirmed doesn't undo
-// the confirmation when it writes.
-func TestImport_BulkDayChoicesKeepAConfirmationMadeMeanwhile(t *testing.T) {
-	t.Parallel()
-	db := testdb.New(t)
-	user := newUser(t, db, "reader")
-	api := newImportAPI(t, db, user)
-	lib := newLibrary(t, db)
-	glass := lib.add("The Glass Orchard", []string{"Mara Quill"}, models.FileTypeEPUB)
-	api.transition(glass.ID, "finish")
-	api.patchReadThrough(api.book(glass.ID).ReadThroughs[0].ID, strp("2021-03-01"), strp("2021-03-12"))
-	content := goodreads(t, map[string]string{"Book Id": "1", "Title": "The Glass Orchard", "Author": "Mara Quill", "Exclusive Shelf": "read", "Date Read": "2021/03/10"})
-	row := api.mustUpload(content).Rows[0]
-	require.False(t, row.Confirmed)
-
-	// The bulk write runs against rows read before the confirmation.
-	svc := NewService(db)
-	ctx := context.Background()
-	v, err := svc.view(ctx, user, today)
-	require.NoError(t, err)
-	api.mustUpdateRow(row.ID, UpdateHistoryImportRowPayload{Confirmed: ptr(true)})
-	require.NoError(t, svc.writeRows(ctx, v, UpdateHistoryImportRowsPayload{KeepDays: strp(reading.KeepDaysReadThrough), Today: today}))
-
-	got := api.draft().Rows[0]
-	assert.True(t, got.Confirmed)
-	assert.Equal(t, reading.KeepDaysReadThrough, got.PassChoices[0].KeepDays)
 }
 
 // Skip all skips every row of a group, and only that group: those rows

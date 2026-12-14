@@ -56,6 +56,8 @@ func refused(err error) error {
 		return errcodes.NotFound("Read-through")
 	case errors.Is(err, ErrRowsChanged):
 		return errcodes.Conflict("The import changed while it was being applied, so nothing was applied. Check it and apply again.")
+	case errors.Is(err, ErrCardChanged):
+		return errcodes.Conflict("This book's entries changed somewhere else since the page loaded, so nothing changed. Check them and try again.")
 	case errors.Is(err, ErrDraftChanged):
 		return errcodes.Conflict("This import was discarded and another uploaded since this page loaded, so nothing changed. Check the new one.")
 	case errors.Is(err, lists.ErrListNameTaken):

@@ -27,7 +27,7 @@ import { useFormDialogClose } from "@/hooks/useFormDialogClose";
 import { isDemoModeError, requestErrorMessage } from "@/libraries/api";
 import { cn } from "@/libraries/utils";
 import type { HistoryImportRowResponse, ReadThroughSuggestion } from "@/types";
-import { formatCount } from "@/utils/format";
+import { formatCount, titleWithSubtitle } from "@/utils/format";
 
 import { BookSelectionList } from "./BookSelectionList";
 
@@ -158,7 +158,7 @@ export const ImportTargetDialog = ({
                   <RadioGroupItem id={id} value={String(candidate.book.id)} />
                   <div className="min-w-0">
                     <div className="truncate text-sm font-medium">
-                      {candidate.title}
+                      {titleWithSubtitle(candidate.title, candidate.subtitle)}
                     </div>
                     <div className="truncate text-xs font-normal text-muted-foreground">
                       {candidateDetails(candidate, showLibrary)}

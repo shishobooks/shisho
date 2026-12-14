@@ -32,6 +32,7 @@ import type {
   ReadThroughSuggestion,
   ReferenceChoice,
 } from "@/types";
+import { titleWithSubtitle } from "@/utils/format";
 import { readThroughDatesLabel } from "@/utils/readingStatus";
 
 import { BookSelectionList } from "./BookSelectionList";
@@ -48,10 +49,12 @@ const daysLabel = (outcome: ReadThroughOutcome, days: PassDays | null) =>
       })
     : "";
 
-const suggestionLabel = (suggestion: ReadThroughSuggestion) =>
-  suggestion.authors.length > 0
-    ? `Suggested: ${suggestion.title}, by ${suggestion.authors.join(", ")}`
-    : `Suggested: ${suggestion.title}`;
+const suggestionLabel = (suggestion: ReadThroughSuggestion) => {
+  const title = titleWithSubtitle(suggestion.title, suggestion.subtitle);
+  return suggestion.authors.length > 0
+    ? `Suggested: ${title}, by ${suggestion.authors.join(", ")}`
+    : `Suggested: ${title}`;
+};
 
 interface ChangeBookDialogProps {
   entry: ReadingHistoryEntry;

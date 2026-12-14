@@ -21,6 +21,8 @@ import (
 	"github.com/shishobooks/shisho/pkg/errcodes"
 	"github.com/shishobooks/shisho/pkg/models"
 	"github.com/shishobooks/shisho/pkg/reading"
+	"github.com/shishobooks/shisho/pkg/sortname"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/uptrace/bun"
 )
@@ -128,6 +130,15 @@ func (a *importAPI) bulk(payload UpdateHistoryImportRowsPayload) HistoryImportRe
 	if payload.ID == 0 {
 		payload.ID = a.draft().ID
 	}
+	// A change to a card names the rows the review shows on it, and the
+	// Book it goes to.
+	if payload.Card != nil && payload.RowIDs == nil {
+		for _, card := range a.draft().Cards {
+			if card.ID == *payload.Card {
+				payload.RowIDs, payload.CardBookID = card.RowIDs, card.BookID
+			}
+		}
+	}
 	rec := a.do(http.MethodPost, "/imports/draft/rows/bulk", payload)
 	require.Equal(a.t, http.StatusOK, rec.Code, rec.Body.String())
 	return decode[HistoryImportResponse](a.t, rec)
@@ -152,11 +163,112 @@ func (a *importAPI) applyID(id int) *httptest.ResponseRecorder {
 	return a.do(http.MethodPost, "/imports/draft/apply", ApplyHistoryImportPayload{ID: id, Today: today})
 }
 
+// mustApply applies the draft the user has, which must apply, and checks
+// each Book ends up as its card said it would.
 func (a *importAPI) mustApply() models.HistoryImport {
 	a.t.Helper()
-	rec := a.apply()
+	draft := a.draft()
+	before := a.readThroughCounts(draft)
+	unlinkedBefore := len(a.unlinkedReadThroughs())
+	rec := a.applyID(draft.ID)
 	require.Equal(a.t, http.StatusOK, rec.Code, rec.Body.String())
+	a.checkOutcomes(draft, before, unlinkedBefore)
 	return decode[models.HistoryImport](a.t, rec)
+}
+
+// cardBook is the Book card's rows go to, 0 for none.
+func cardBook(draft HistoryImportResponse, card HistoryImportCard) int {
+	for _, id := range card.RowIDs {
+		for _, row := range draft.Rows {
+			if row.ID == id && row.Plan != nil && row.Book != nil {
+				return row.Book.Book.ID
+			}
+		}
+	}
+	return 0
+}
+
+// readThroughCounts are how many Read-throughs each Book of draft's cards
+// has, by its id.
+func (a *importAPI) readThroughCounts(draft HistoryImportResponse) map[int]int {
+	a.t.Helper()
+	counts := map[int]int{}
+	for _, card := range draft.Cards {
+		if id := cardBook(draft, card); id != 0 {
+			counts[id] = len(a.book(id).ReadThroughs)
+		}
+	}
+	return counts
+}
+
+// checkOutcomes checks each Book of draft, just applied, is as its card
+// said: its Reading Status and Rating, and the Read-throughs the card
+// created or changed, with their days, each as many times as the card says.
+// The unlinked cards' new Read-throughs are among the Unlinked ones, and
+// there are as many of those as the cards add and link away. before are
+// how many Read-throughs each Book had before, and unlinkedBefore how many
+// Unlinked Read-throughs the user had.
+func (a *importAPI) checkOutcomes(draft HistoryImportResponse, before map[int]int, unlinkedBefore int) {
+	a.t.Helper()
+	unlinked := unlinkedBefore
+	var unlinkedWant []models.HistoryImportPass
+	for _, card := range draft.Cards {
+		bookID := cardBook(draft, card)
+		if card.Outcome == nil {
+			continue
+		}
+		if bookID == 0 {
+			for _, p := range card.Outcome.Created {
+				unlinkedWant = append(unlinkedWant, p.Pass)
+			}
+			unlinked += len(card.Outcome.Created)
+			continue
+		}
+		unlinked -= len(card.Outcome.Linked)
+		book := a.book(bookID)
+		status := func(s *string) string {
+			if s == nil {
+				return ""
+			}
+			return *s
+		}
+		assert.Equal(a.t, status(card.Outcome.StatusAfter), status(book.Status), "the status of Book %d", bookID)
+		if card.Outcome.RatingAfter == nil {
+			assert.Nil(a.t, book.Rating, "the Rating of Book %d", bookID)
+		} else if assert.NotNil(a.t, book.Rating, "the Rating of Book %d", bookID) {
+			assert.InDelta(a.t, float64(*card.Outcome.RatingAfter)/4, *book.Rating, 0.001, "the Rating of Book %d", bookID)
+		}
+		have := passes(book.ReadThroughs)
+		var want []models.HistoryImportPass
+		for _, p := range card.Outcome.Created {
+			want = append(want, p.Pass)
+		}
+		for _, c := range card.Outcome.Combined {
+			want = append(want, c.After)
+		}
+		assertHas(a.t, have, planPasses(want), fmt.Sprintf("the Read-throughs of Book %d", bookID))
+		// A linked Read-through may land as one of its own or combine.
+		if len(card.Outcome.Linked) == 0 {
+			assert.Len(a.t, have, before[bookID]+len(card.Outcome.Created), "how many Read-throughs Book %d has", bookID)
+		}
+	}
+	rts := a.unlinkedReadThroughs()
+	assert.Len(a.t, rts, unlinked, "how many Unlinked Read-throughs there are")
+	assertHas(a.t, passes(rts), planPasses(unlinkedWant), "the Unlinked Read-throughs")
+}
+
+// assertHas checks have, what's named, holds each of want, as many times
+// as want does.
+func assertHas(t *testing.T, have, want []string, what string) {
+	t.Helper()
+	count := map[string]int{}
+	for _, p := range have {
+		count[p]++
+	}
+	for _, p := range want {
+		count[p]--
+		assert.GreaterOrEqual(t, count[p], 0, "%s lack %s: %v", what, p, have)
+	}
 }
 
 // importAll uploads content, confirms every row, and applies it.
@@ -222,7 +334,7 @@ func (l *library) add(title string, authors []string, fileType string, identifie
 	l.t.Helper()
 	ctx := context.Background()
 	book := &models.Book{
-		LibraryID: l.id, Title: title, TitleSource: models.DataSourceFilepath, SortTitle: title,
+		LibraryID: l.id, Title: title, TitleSource: models.DataSourceFilepath, SortTitle: sortname.ForTitle(title),
 		AuthorSource: models.DataSourceFilepath, Filepath: fmt.Sprintf("/books/%s (%s)", title, fileType),
 	}
 	_, err := l.db.NewInsert().Model(book).Exec(ctx)
@@ -310,6 +422,16 @@ func passes(rts []*models.ReadThrough) []string {
 func (a *importAPI) unlinked() []*reading.ReadingHistoryEntry {
 	a.t.Helper()
 	return a.history("&unlinked=true").Items
+}
+
+// unlinkedReadThroughs are all the user's Unlinked Read-throughs, past the
+// page that unlinked gives.
+func (a *importAPI) unlinkedReadThroughs() []*models.ReadThrough {
+	a.t.Helper()
+	var rts []*models.ReadThrough
+	err := a.db.NewSelect().Model(&rts).Where("user_id = ? AND book_id IS NULL", a.user.ID).Scan(context.Background())
+	require.NoError(a.t, err)
+	return rts
 }
 
 // goodreadsHeader is a Goodreads export's header row.

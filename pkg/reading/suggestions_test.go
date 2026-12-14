@@ -445,7 +445,9 @@ func TestSuggestions_ADeletedBooksSubtitleTellsVolumesApart(t *testing.T) {
 	entry = api.history("").Items[0]
 	require.Len(t, entry.Suggestions, 1)
 	assert.Equal(t, back.ID, entry.Suggestions[0].Book.ID)
-	assert.Equal(t, "Mistborn: The Final Empire", entry.Suggestions[0].Title)
+	assert.Equal(t, "Mistborn", entry.Suggestions[0].Title)
+	require.NotNil(t, entry.Suggestions[0].Subtitle)
+	assert.Equal(t, "The Final Empire", *entry.Suggestions[0].Subtitle, "the suggestion keeps the subtitle apart, as the book's page shows it")
 	assert.NotEqual(t, other.ID, entry.Suggestions[0].Book.ID)
 }
 

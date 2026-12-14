@@ -18,6 +18,85 @@ type HistoryImportResponse struct {
 	// Shelves are the export's custom shelves or tags, in the order they
 	// first appear, each of which can become a List.
 	Shelves []HistoryImportShelf `json:"shelves"`
+	// Cards are the review's cards, in the order of their first rows: the
+	// rows going to one place, a Book or the Unlinked Read-throughs of one
+	// identity, with what applying them does there together.
+	Cards []HistoryImportCard `json:"cards"`
+}
+
+// HistoryImportCard is the rows of a draft going to one place: a Book, or
+// the Unlinked Read-throughs of one identity. A row skipped from a Book
+// stays on its card. A row with nowhere to go yet has a card of its own.
+//
+//nolint:revive // named for History Import, as generated TS types are global
+type HistoryImportCard struct {
+	// ID is the card's first row's, which a bulk change names it by.
+	ID int `json:"id"`
+	// Section is the group the review lists the card in: its least sure
+	// row's, whose Confirm all and Skip all take in the whole card.
+	Section string `json:"section" tstype:"HistoryImportGroup"`
+	// RowIDs are the card's rows, in the export's order.
+	RowIDs []int `json:"row_ids"`
+	// BookID is the Book the card's rows go to, null when none does. A bulk
+	// change to the card names it, so one made after a row moved is refused.
+	BookID *int `json:"book_id" tstype:"number | null,required"`
+	// Rating is the user's Rating of the card's Book now, in quarter stars,
+	// null when unrated or the card has no Book.
+	Rating *int `json:"rating" tstype:"number | null,required"`
+	// Outcome is what applying the card's rows does, null when none goes
+	// anywhere.
+	Outcome *HistoryImportOutcome `json:"outcome" tstype:"HistoryImportOutcome | null,required"`
+}
+
+// HistoryImportOutcome is what applying a card's rows does to the Book, or
+// to the Unlinked Read-throughs of the identity, once every one of them is
+// in.
+//
+//nolint:revive // named for History Import, as generated TS types are global
+type HistoryImportOutcome struct {
+	// Created are the new Read-throughs, with their days once every row is
+	// in, each with the rows whose passes it holds.
+	Created []HistoryImportOutcomePass `json:"created"`
+	// Combined are the Read-throughs the user has that rows' passes
+	// combine with.
+	Combined []HistoryImportOutcomeCombined `json:"combined"`
+	// Linked are the user's Unlinked Read-throughs that link to the Book.
+	Linked []models.HistoryImportPass `json:"linked" tstype:"HistoryImportPass[]"`
+	// Joins is how many Unlinked Read-throughs the identity has already.
+	Joins int `json:"joins"`
+	// RatingBefore and RatingAfter are the Rating, in quarter stars, now
+	// and once applied. RatingRowID is the row whose Rating it takes, null
+	// when it keeps its own or takes a linked Read-through's.
+	RatingBefore *int `json:"rating_before" tstype:"number | null,required"`
+	RatingAfter  *int `json:"rating_after" tstype:"number | null,required"`
+	RatingRowID  *int `json:"rating_row_id" tstype:"number | null,required"`
+	// StatusBefore and StatusAfter are the Book's Reading Status now and
+	// once every row is in, null for none and for Unlinked Read-throughs.
+	StatusBefore *string `json:"status_before" tstype:"ReadingStatus | null,required"`
+	StatusAfter  *string `json:"status_after" tstype:"ReadingStatus | null,required"`
+}
+
+// HistoryImportOutcomePass is a Read-through applying a card creates.
+//
+//nolint:revive // named for History Import, as generated TS types are global
+type HistoryImportOutcomePass struct {
+	Pass   models.HistoryImportPass `json:"pass" tstype:"HistoryImportPass"`
+	RowIDs []int                    `json:"row_ids"`
+}
+
+// HistoryImportOutcomeCombined is a Read-through the user has that a
+// card's rows combine with: its days before and after, and what the
+// combine did (a models.HistoryImportCombineKind).
+//
+//nolint:revive // named for History Import, as generated TS types are global
+type HistoryImportOutcomeCombined struct {
+	Before models.HistoryImportPass `json:"before" tstype:"HistoryImportPass"`
+	After  models.HistoryImportPass `json:"after" tstype:"HistoryImportPass"`
+	RowIDs []int                    `json:"row_ids"`
+	Kind   string                   `json:"kind" tstype:"HistoryImportCombineKind"`
+	// Conflict is whether a day both knew differed, which Shisho's days
+	// won.
+	Conflict bool `json:"conflict"`
 }
 
 // HistoryImportShelf is one of an export's custom shelves or tags, which
@@ -140,13 +219,28 @@ type HistoryImportRowPlan struct {
 	StatusAfter *string `json:"status_after" tstype:"ReadingStatus | null"`
 	// NeedsReferenceChoice is a pass underway landing on a Reference Book.
 	NeedsReferenceChoice bool `json:"needs_reference_choice"`
-	// UnderwayAfterEnded flags a pass underway on a Book whose Read-through
-	// ended after it began, or that has any ended one when the pass has no
-	// begin day.
-	UnderwayAfterEnded bool `json:"underway_after_ended"`
+	// Ended is the Book's Read-through that ended after the row's pass
+	// underway began, or the latest to end when the pass has no begin day:
+	// the services disagree about whether it's underway. Null for none.
+	Ended *HistoryImportEnded `json:"ended" tstype:"HistoryImportEnded | null,required"`
 	// ToRead is what applying a row on the export's To Read does with To
 	// Read: add the Book, or why it doesn't. Null for a row not on it.
 	ToRead *string `json:"to_read" tstype:"HistoryImportToRead | null,required"`
+	// ToReadPosition is the place on the user's To Read, from 1, that the
+	// Book is at once applied: where it lands when the row adds it, or the
+	// place it keeps when it's on To Read already. Null for neither.
+	ToReadPosition *int `json:"to_read_position" tstype:"number | null,required"`
+}
+
+// HistoryImportEnded is a Read-through that ended, which a row's pass
+// underway clashes with.
+//
+//nolint:revive // named for History Import, as generated TS types are global
+type HistoryImportEnded struct {
+	Pass models.HistoryImportPass `json:"pass" tstype:"HistoryImportPass"`
+	// RowID is the row of the export the Read-through comes from, null for
+	// one the user has.
+	RowID *int `json:"row_id" tstype:"number | null,required"`
 }
 
 // HistoryImportCombine is an imported pass and a Read-through the user has
@@ -155,7 +249,10 @@ type HistoryImportRowPlan struct {
 //nolint:revive // named for History Import, as generated TS types are global
 type HistoryImportCombine struct {
 	Existing models.HistoryImportPass `json:"existing" tstype:"HistoryImportPass"`
-	Imported models.HistoryImportPass `json:"imported" tstype:"HistoryImportPass"`
+	// ExistingRowID is the row of the export an earlier pass of the Book
+	// comes from, null for a Read-through the user has.
+	ExistingRowID *int                     `json:"existing_row_id" tstype:"number | null,required"`
+	Imported      models.HistoryImportPass `json:"imported" tstype:"HistoryImportPass"`
 	// Pass is the imported pass's place in the row's data.passes, which its
 	// choices are by.
 	Pass int `json:"pass"`
@@ -192,25 +289,35 @@ type UpdateHistoryImportRowPayload struct {
 	Today string `json:"today" validate:"required"`
 }
 
-// UpdateHistoryImportRowsPayload changes the decisions of every row in
-// Group, or of every row when it's omitted: Confirm confirms each that has
-// a target and needs no choice the user hasn't made, KeepDays sets whose
-// days each conflict keeps, Skip skips each, and Unskip undoes each skip.
+// UpdateHistoryImportRowsPayload changes the decisions of every row on the
+// cards in Group, or on Card, or of every row when both are omitted:
+// Confirm confirms each that has a target and needs no choice the user
+// hasn't made, Unconfirm undoes each confirm, Skip skips each, and Unskip
+// undoes each skip.
 //
 //nolint:revive // named for History Import, as generated TS types are global
 type UpdateHistoryImportRowsPayload struct {
 	// ID is the draft the user reviewed, so a page left open on a draft
 	// discarded since can't change another.
-	ID      int     `json:"id" validate:"required"`
-	Group   *string `json:"group,omitempty" validate:"omitempty,oneof=needs_choice suggested confident unlinked" tstype:"HistoryImportGroup"`
-	Confirm bool    `json:"confirm,omitempty"`
+	ID int `json:"id" validate:"required"`
+	// Group limits the change to the cards the review lists in it, and
+	// Card to one card, by its ID.
+	Group *string `json:"group,omitempty" validate:"omitempty,oneof=needs_choice suggested confident unlinked" tstype:"HistoryImportGroup"`
+	Card  *int    `json:"card,omitempty"`
+	// RowIDs are the card's rows as the user saw them, and CardBookID its
+	// BookID then. A change to a card is refused when it has other rows or
+	// goes elsewhere now, as one of them moved since.
+	RowIDs     []int `json:"row_ids,omitempty" validate:"required_with=Card"`
+	CardBookID *int  `json:"card_book_id,omitempty"`
+	Confirm    bool  `json:"confirm,omitempty"`
+	// Unconfirm puts every confirmed row back to be confirmed.
+	Unconfirm bool `json:"unconfirm,omitempty"`
 	// Skip skips every row not skipped yet, leaving each out of the import.
 	Skip bool `json:"skip,omitempty"`
-	// Unskip puts every skipped row back where it matched, still to be
-	// confirmed.
-	Unskip   bool    `json:"unskip,omitempty"`
-	KeepDays *string `json:"keep_days,omitempty" validate:"omitempty,oneof=book read_through" tstype:"KeepDays"`
-	Today    string  `json:"today" validate:"required"`
+	// Unskip puts every skipped row back on the Book it was skipped from,
+	// or else where it matched, still to be confirmed.
+	Unskip bool   `json:"unskip,omitempty"`
+	Today  string `json:"today" validate:"required"`
 }
 
 // RetrieveHistoryImportQuery is the user's date, which a Reference choice

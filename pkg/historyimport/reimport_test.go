@@ -404,33 +404,6 @@ func TestImport_AReadersDateCorrectionDoesntHoldAnotherPass(t *testing.T) {
 	assert.Equal(t, []string{"finished ?..2019-03-10", "finished ?.." + today}, passes(api.book(book.ID).ReadThroughs))
 }
 
-func TestImport_DatesForAllKeepsAPassChoiceMadeMeanwhile(t *testing.T) {
-	t.Parallel()
-	db := testdb.New(t)
-	user := newUser(t, db, "reader")
-	api := newImportAPI(t, db, user)
-	lib := newLibrary(t, db)
-	book := lib.add("Northbound", []string{"Asha Kell"}, models.FileTypeEPUB)
-	api.transition(book.ID, "finish")
-	api.patchReadThrough(api.book(book.ID).ReadThroughs[0].ID, strp("2020-02-01"), strp("2020-02-11"))
-	api.transition(book.ID, "finish")
-	content := storyGraph(t, map[string]string{"Title": "Northbound", "Authors": "Asha Kell", "Read Status": "read", "Dates Read": "2020/02/01-2020/02/09, 2023/06/01-2023/06/05", "Read Count": "2"})
-	row := api.mustUpload(content).Rows[0]
-	require.Len(t, row.Plan.Combines, 1)
-	require.Len(t, row.Plan.Duplicates, 1)
-	svc := NewService(db)
-	// Dates for all reads the draft, and the reader answers the duplicate
-	// in another tab before it writes.
-	v, err := svc.view(context.Background(), user, today)
-	require.NoError(t, err)
-	duplicate := row.Plan.Duplicates[0].Pass
-	api.mustUpdateRow(row.ID, UpdateHistoryImportRowPayload{Pass: &duplicate, Duplicate: strp(models.HistoryImportDuplicateSameBookDays)})
-
-	require.NoError(t, svc.writeRows(context.Background(), v, UpdateHistoryImportRowsPayload{KeepDays: strp(reading.KeepDaysReadThrough), Today: today}))
-
-	assert.Equal(t, models.HistoryImportDuplicateSameBookDays, api.draft().Rows[0].PassChoices[duplicate].Duplicate)
-}
-
 func TestImport_AChoiceForAPassTheRowDoesntHaveIsRefused(t *testing.T) {
 	t.Parallel()
 	db := testdb.New(t)
@@ -548,7 +521,7 @@ func TestImport_AFinishedReadThroughDoesntHoldAPassStillUnderway(t *testing.T) {
 	require.Equal(t, models.ReadingStatusRead, *api.book(book.ID).Status)
 
 	row := api.mustUpload(content).Rows[0]
-	require.True(t, row.Plan.UnderwayAfterEnded)
+	require.NotNil(t, row.Plan.Ended)
 	api.confirmAll()
 	api.mustApply()
 

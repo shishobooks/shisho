@@ -183,6 +183,7 @@ describe("ChangeBookDialog", () => {
       suggestion: {
         book: { id: 9, library_id: 1, cover_cache_key: "9-1" },
         title: "Dune",
+        subtitle: null,
         authors: ["Frank Herbert"],
         library_name: "Books",
       },
@@ -208,6 +209,7 @@ describe("ChangeBookDialog", () => {
     const suggestion = {
       book: { id: 9, library_id: 1, cover_cache_key: "9-1" },
       title: "Dune",
+      subtitle: null,
       authors: [],
       library_name: "Books",
     };
@@ -238,6 +240,7 @@ describe("ChangeBookDialog", () => {
       suggestion: {
         book: { id: 9, library_id: 1, cover_cache_key: "9-1" },
         title: "Dune",
+        subtitle: null,
         authors: [],
         library_name: "Books",
       },
