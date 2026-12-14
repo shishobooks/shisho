@@ -3,6 +3,7 @@ package worker
 import (
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -1135,4 +1136,33 @@ func TestScanTracks_ForcedRescanOfMergedFileKeepsEditedChapters(t *testing.T) {
 	files = tc.mainAudioFiles()
 	require.Len(t, files, 1)
 	assert.Contains(t, chapterTitles(tc.listChapters(files[0].ID)), "Edited")
+}
+
+// A Scan reads each new audio file once: the File's scan uses what the
+// regroup read, the cover included.
+func TestScanTracks_NewTracksAreParsedOnce(t *testing.T) {
+	t.Parallel()
+	testgen.SkipIfNoFFmpeg(t)
+	tc := newTestContext(t)
+	var mu sync.Mutex
+	parses := map[string]int{}
+	tc.worker.beforeParseAudioTrack = func(path string) {
+		mu.Lock()
+		defer mu.Unlock()
+		parses[filepath.Base(path)]++
+	}
+
+	libraryPath := testgen.TempLibraryDir(t)
+	tc.createLibrary([]string{libraryPath})
+	dir := testgen.CreateSubDir(t, libraryPath, "Once")
+	for _, tr := range []string{"1", "2", "3"} {
+		testgen.GenerateMP3(t, dir, "0"+tr+".mp3", testgen.MP3Options{Album: "Once", Track: tr, Disc: "1", Duration: 1, HasCover: tr == "2"})
+	}
+	require.NoError(t, tc.runScan())
+
+	assert.Equal(t, map[string]int{"01.mp3": 1, "02.mp3": 1, "03.mp3": 1}, parses)
+	files := tc.mainAudioFiles()
+	require.Len(t, files, 1)
+	require.NotNil(t, files[0].CoverImageFilename)
+	assert.Len(t, files[0].Tracks, 3)
 }

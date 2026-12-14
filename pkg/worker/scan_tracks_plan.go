@@ -30,6 +30,8 @@ type diskTrack struct {
 	// changed is true when the file is new to its File's Track list or
 	// its content differs from what was stored.
 	changed bool
+	// parsed is what the regroup read of the file, when it read it.
+	parsed *parsedTrack
 }
 
 // groupingNarrators are the narrators that decide which File a Track

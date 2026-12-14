@@ -37,6 +37,38 @@ type audioPlans struct {
 	dirs       map[string]bool
 	// movesClaimed are Files a Book directory found moved into it.
 	movesClaimed map[int]bool
+	// parsed holds what a regroup read of Tracks whose Files the Scan reads
+	// next, so each audio file is parsed once. Each entry is taken once.
+	parsed map[string]*parsedTrack
+}
+
+// parsedTrack is a Track's metadata as a regroup read it, with the size
+// and mtime it had then. Cover bytes are kept only for the first Track of
+// its File with art, the one the File's cover comes from.
+type parsedTrack struct {
+	md      *mediafile.ParsedMetadata
+	size    int64
+	modTime time.Time
+}
+
+// takeParsed returns what the regroup read of path, if the file hasn't
+// changed since, and forgets it.
+func (p *audioPlans) takeParsed(path string) *mediafile.ParsedMetadata {
+	if p == nil {
+		return nil
+	}
+	p.mu.Lock()
+	entry := p.parsed[path]
+	delete(p.parsed, path)
+	p.mu.Unlock()
+	if entry == nil {
+		return nil
+	}
+	stat, err := os.Stat(path)
+	if err != nil || stat.Size() != entry.size || !stat.ModTime().Equal(entry.modTime) {
+		return nil
+	}
+	return entry.md
 }
 
 type audioPlansKey struct{}
@@ -53,6 +85,7 @@ func withAudioPlans(ctx context.Context) context.Context {
 		mergedInto:   map[int]int{},
 		dirs:         map[string]bool{},
 		movesClaimed: map[int]bool{},
+		parsed:       map[string]*parsedTrack{},
 	})
 }
 
@@ -372,6 +405,7 @@ func (w *Worker) regroupAudioBookDir(ctx context.Context, library *models.Librar
 				t.track.FilesizeBytes = stat.Size()
 				t.track.FileModifiedAt = &modTime
 				applyTrackMetadata(t.track, md, row == nil || statChanged)
+				t.parsed = &parsedTrack{md: md, size: stat.Size(), modTime: stat.ModTime()}
 				if row != nil && row.ID != 0 && !statChanged && !movedPaths[path] {
 					stale = append(stale, t.track)
 				}
@@ -529,6 +563,29 @@ func (w *Worker) regroupAudioBookDir(ctx context.Context, library *models.Librar
 	plans.mu.Lock()
 	defer plans.mu.Unlock()
 	plans.dirs[bookDir] = true
+	// The Files whose Tracks changed are read next; what the regroup read
+	// of their Tracks spares parsing them again. Only the first Track with
+	// art keeps its cover bytes, since the File's cover is that one.
+	for _, plan := range groups {
+		if !plan.changed {
+			continue
+		}
+		coverKept := false
+		for _, t := range plan.tracks {
+			if t.parsed == nil {
+				continue
+			}
+			if len(t.parsed.md.CoverData) > 0 {
+				if coverKept {
+					md := *t.parsed.md
+					md.CoverData, md.CoverMimeType = nil, ""
+					t.parsed.md = &md
+				}
+				coverKept = true
+			}
+			plans.parsed[t.path] = t.parsed
+		}
+	}
 	for _, plan := range groups {
 		plans.byPath[plan.primaryPath()] = plan
 		if plan.file != nil {
@@ -621,6 +678,9 @@ func (w *Worker) matchMovedAudioFiles(ctx context.Context, libraryID int, bookDi
 
 // parseAudioTrack reads one audio file's metadata.
 func (w *Worker) parseAudioTrack(ctx context.Context, path, fileType string) (*mediafile.ParsedMetadata, error) {
+	if w.beforeParseAudioTrack != nil {
+		w.beforeParseAudioTrack(path)
+	}
 	switch fileType {
 	case models.FileTypeMP3:
 		return mp3.ParseContext(ctx, path)
@@ -902,7 +962,11 @@ func (w *Worker) parseAudioFile(ctx context.Context, fileType string, tracks []*
 			t.FilesizeBytes = stat.Size()
 			t.FileModifiedAt = &modTime
 		}
-		md, err := w.parseAudioTrack(ctx, t.Filepath, fileType)
+		md := audioPlansFrom(ctx).takeParsed(t.Filepath)
+		var err error
+		if md == nil {
+			md, err = w.parseAudioTrack(ctx, t.Filepath, fileType)
+		}
 		if err != nil {
 			if len(tracks) == 1 {
 				return nil, err
