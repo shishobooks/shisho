@@ -172,9 +172,10 @@ func (r repo) pushTag(ctx context.Context, tag, commit string) error {
 	return err
 }
 
-// lastRelease is the newest app release's tag, or "" before the first.
-func (r repo) lastRelease(ctx context.Context) (string, error) {
-	tags, err := r.git(ctx, "tag", "--list", tagPrefix+"*", "--sort=-v:refname", "--merged", "HEAD")
+// lastRelease is the newest app release's tag in ref's history, or ""
+// before the first.
+func (r repo) lastRelease(ctx context.Context, ref string) (string, error) {
+	tags, err := r.git(ctx, "tag", "--list", tagPrefix+"*", "--sort=-v:refname", "--merged", ref)
 	if err != nil {
 		return "", err
 	}
@@ -182,12 +183,45 @@ func (r repo) lastRelease(ctx context.Context) (string, error) {
 	return first, nil
 }
 
+// appPaths are the ones `scripts/upload-changes.sh ios` builds the app for,
+// less its tests: the commits What's New covers.
+var appPaths = []string{"mobile/ios", ":!mobile/ios/ShishoTests", ":!mobile/ios/ShishoAPI/Tests", "app/libraries/foliate", "app/assets/fonts"}
+
 // changes are the app's commits after a tag up to the build's commit,
-// subjects and bodies. The paths are the ones `scripts/upload-changes.sh
-// ios` builds for.
+// subjects and bodies.
 func (r repo) changes(ctx context.Context, since, build string) (string, error) {
-	return r.git(ctx, "log", "--format=%s%n%n%b%n---", since+".."+build, "--",
-		"mobile/ios", ":!mobile/ios/ShishoTests", ":!mobile/ios/ShishoAPI/Tests", "app/libraries/foliate", "app/assets/fonts")
+	return r.appLog(ctx, "--format=%s%n%n%b%n---", since, build)
+}
+
+func (r repo) appLog(ctx context.Context, format, since, until string) (string, error) {
+	return r.git(ctx, append([]string{"log", format, since + ".." + until, "--"}, appPaths...)...)
+}
+
+// isBuildNumber says whether ref is a TestFlight build's number rather than
+// a git ref. A short hash can be all digits too, but has at least 7.
+func isBuildNumber(ref string) bool {
+	_, err := strconv.ParseUint(ref, 10, 64)
+	return err == nil && len(ref) < 7
+}
+
+// resolve is the commit ref names, and what to call it: a build number is a
+// TestFlight build, whose commit build looks up, and anything else, or a
+// number that's no build, is a git commit, tag or branch.
+func (r repo) resolve(ctx context.Context, ref string, build func(context.Context, string) (string, error)) (commit, name string, err error) {
+	var buildErr error
+	if isBuildNumber(ref) {
+		if commit, buildErr = build(ctx, ref); buildErr == nil {
+			return commit, "build " + ref, nil
+		}
+	}
+	commit, err = r.git(ctx, "rev-parse", "--verify", "--quiet", ref+"^{commit}")
+	switch {
+	case err == nil:
+		return commit, ref, nil
+	case buildErr != nil:
+		return "", "", buildErr
+	}
+	return "", "", errors.Errorf("%s is neither a TestFlight build number nor a commit, tag or branch this clone has", ref)
 }
 
 // servers are the minimum server at the last release and at this build.
@@ -201,6 +235,34 @@ type servers struct {
 func newServers(was, now string) (servers, error) {
 	raised, err := isLater(now, was)
 	return servers{was: was, now: now, raised: raised}, err
+}
+
+// servers are the minimum server at from and at to. A commit from before
+// the app had one, as a preview's range can start or end at, counts as no
+// change.
+func (r repo) servers(ctx context.Context, from, to string) (servers, error) {
+	if has, err := r.hasInstallFile(ctx, to); err != nil || !has {
+		return servers{}, err
+	}
+	now, err := r.minimumServer(ctx, to)
+	if err != nil {
+		return servers{}, err
+	}
+	if has, err := r.hasInstallFile(ctx, from); err != nil {
+		return servers{}, err
+	} else if !has {
+		return servers{was: now, now: now}, nil
+	}
+	was, err := r.minimumServer(ctx, from)
+	if err != nil {
+		return servers{}, err
+	}
+	return newServers(was, now)
+}
+
+func (r repo) hasInstallFile(ctx context.Context, commit string) (bool, error) {
+	listed, err := r.git(ctx, "ls-tree", "--name-only", commit, "--", installFile)
+	return listed != "", err
 }
 
 // onMaster fails unless commit is in master's history as last fetched from

@@ -95,6 +95,64 @@ func draft(versions []resource) (*resource, error) {
 	return found, nil
 }
 
+// sent are the states of a version App Review has: waiting for it, in it,
+// approved, or released and since replaced or pulled.
+var sent = slices.Concat([]string{"WAITING_FOR_REVIEW", "IN_REVIEW"}, approvedStates, done)
+
+// submitted is the newest version sent to App Review, or nil before the
+// first. One being prepared, staged without being sent, rejected, or in a
+// state this doesn't know isn't: its build can still change.
+func submitted(versions []resource) (*resource, error) {
+	var found *resource
+	for i, v := range versions {
+		if !slices.Contains(sent, v.attr("appVersionState")) {
+			continue
+		}
+		if found != nil {
+			later, err := isLater(v.attr("versionString"), found.attr("versionString"))
+			if err != nil {
+				return nil, err
+			}
+			if !later {
+				continue
+			}
+		}
+		found = &versions[i]
+	}
+	return found, nil
+}
+
+// submittedBuild is the newest version sent to App Review and its build's
+// number, or "" for both before the first.
+func (s *store) submittedBuild(ctx context.Context) (version, number string, err error) {
+	versions, err := s.versions(ctx)
+	if err != nil {
+		return "", "", err
+	}
+	v, err := submitted(versions)
+	if v == nil || err != nil {
+		return "", "", err
+	}
+	build, err := s.buildOf(ctx, *v)
+	if err != nil {
+		return "", "", err
+	}
+	version = v.attr("versionString")
+	if number = build.attr("version"); number == "" {
+		return "", "", errors.Errorf("version %s's build has no number", version)
+	}
+	return version, number, nil
+}
+
+// buildOf is the build attached to a version.
+func (s *store) buildOf(ctx context.Context, v resource) (*resource, error) {
+	build, err := s.get(ctx, "/v1/appStoreVersions/"+v.ID+"/build")
+	if err == nil && build == nil {
+		return nil, errors.Errorf("version %s has no build", v.attr("versionString"))
+	}
+	return build, err
+}
+
 // prepareVersion makes the draft, or renames the one there is, as version,
 // released by hand once approved.
 func (s *store) prepareVersion(ctx context.Context, existing *resource, version string) (string, error) {
@@ -161,11 +219,7 @@ func (s *store) stagedBuild(ctx context.Context, staged *resource, version strin
 	if got := staged.attr("versionString"); got != version {
 		return nil, errors.Errorf("version %s is in a submission that wasn't sent, but the one in development is %s", got, version)
 	}
-	build, err := s.get(ctx, "/v1/appStoreVersions/"+staged.ID+"/build")
-	if err == nil && build == nil {
-		return nil, errors.Errorf("version %s has no build", version)
-	}
-	return build, err
+	return s.buildOf(ctx, *staged)
 }
 
 func (s *store) attachBuild(ctx context.Context, versionID, buildID string) error {
