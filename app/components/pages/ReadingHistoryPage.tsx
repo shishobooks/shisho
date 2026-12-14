@@ -75,6 +75,7 @@ import {
   formatDate,
   formatDaysAgo,
   formatShowingRange,
+  titleWithSubtitle,
 } from "@/utils/format";
 import { SERVICE_NAMES } from "@/utils/historyImport";
 import {
@@ -169,7 +170,7 @@ const Suggestions = ({
                     to={`/libraries/${suggestion.book.library_id}/books/${suggestion.book.id}`}
                   >
                     <TruncatedText className="truncate">
-                      {suggestion.title}
+                      {titleWithSubtitle(suggestion.title, suggestion.subtitle)}
                     </TruncatedText>
                   </Link>
                   {details.length > 0 && (
@@ -186,7 +187,11 @@ const Suggestions = ({
                   size="sm"
                   variant="outline"
                 >
-                  Link <span className="sr-only">to {suggestion.title}</span>
+                  Link{" "}
+                  <span className="sr-only">
+                    to{" "}
+                    {titleWithSubtitle(suggestion.title, suggestion.subtitle)}
+                  </span>
                 </Button>
                 <Button
                   disabled={demoMode || rejectMutation.isPending}
@@ -195,7 +200,9 @@ const Suggestions = ({
                   variant="ghost"
                 >
                   Not this book
-                  <span className="sr-only">: {suggestion.title}</span>
+                  <span className="sr-only">
+                    : {titleWithSubtitle(suggestion.title, suggestion.subtitle)}
+                  </span>
                 </Button>
               </div>
             </li>

@@ -100,6 +100,7 @@ const withSuggestion: ReadingHistoryEntry = {
     {
       book: { id: 9, library_id: 3, cover_cache_key: "9-1" },
       title: "Dune",
+      subtitle: null,
       authors: ["Frank Herbert"],
       library_name: "Novels",
     },

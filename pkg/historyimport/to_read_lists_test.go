@@ -137,6 +137,13 @@ func TestImport_GoodreadsToReadJoinsTheEndInShelfOrder(t *testing.T) {
 		places[title] = *row.ToReadPlace
 	}
 	assert.Equal(t, map[string]int{"First Light": 1, "Second Wind": 2, "Third Shift": 3}, places, "the review lists them in Goodreads' order")
+	positions := map[string]int{}
+	for title, row := range rowsByTitle(draft) {
+		require.NotNil(t, row.Plan.ToReadPosition, title)
+		positions[title] = *row.Plan.ToReadPosition
+	}
+	assert.Equal(t, map[string]int{"First Light": 2, "Second Wind": 3, "Third Shift": 4}, positions,
+		"each says where on the user's To Read it lands, after the one queued already")
 
 	api.confirmAll()
 	applied := api.mustApply()
@@ -198,12 +205,47 @@ func TestImport_ToReadSkipsBooksReadUnderwayReferenceOrQueued(t *testing.T) {
 		"Not In Shisho":  models.HistoryImportToReadUnlinked,
 		"Fresh Pick":     models.HistoryImportToReadAdd,
 	}, toReadPlans(draft))
+	positions := map[string]int{}
+	for title, row := range rowsByTitle(draft) {
+		if row.Plan != nil && row.Plan.ToReadPosition != nil {
+			positions[title] = *row.Plan.ToReadPosition
+		}
+	}
+	assert.Equal(t, map[string]int{"Queued Already": 1, "Fresh Pick": 3}, positions,
+		"a Book on To Read already says the place it keeps; one joining, where it lands")
 
 	api.confirmAll()
 	applied := api.mustApply()
 	assert.Equal(t, 1, applied.ToReadAdded)
 	assert.Equal(t, []int{queued.ID, other.ID, fresh.ID}, api.toRead(), "a Book already queued keeps its place")
 	assert.Equal(t, models.ReadingStatusReference, *api.book(reference.ID).Status)
+}
+
+// The places the review gives count only the To Read Books the user can
+// reach, as the To Read page lists them.
+func TestImport_ToReadPlacesCountOnlyBooksTheUserCanReach(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	user := newUser(t, db, "reader")
+	api := newImportAPI(t, db, user)
+	lib := newLibrary(t, db)
+	hidden := newLibrary(t, db)
+	api.addToRead(hidden.add("Out Of Reach", []string{"Corin Ash"}, models.FileTypeEPUB).ID)
+	api.addToRead(lib.add("Queued Already", []string{"Wen Liu"}, models.FileTypeEPUB).ID)
+	lib.add("Fresh Pick", []string{"Asha Kell"}, models.FileTypeEPUB)
+	user.LibraryAccess = []*models.UserLibraryAccess{{UserID: user.ID, LibraryID: &lib.id}}
+
+	draft := api.mustUpload(goodreads(t,
+		goodreadsToRead("Queued Already", "Wen Liu", "1"),
+		goodreadsToRead("Fresh Pick", "Asha Kell", "2"),
+	))
+	positions := map[string]int{}
+	for title, row := range rowsByTitle(draft) {
+		if row.Plan != nil && row.Plan.ToReadPosition != nil {
+			positions[title] = *row.Plan.ToReadPosition
+		}
+	}
+	assert.Equal(t, map[string]int{"Queued Already": 1, "Fresh Pick": 2}, positions)
 }
 
 // A to-read row whose Book has Unlinked Read-throughs of the row's
@@ -432,7 +474,8 @@ func TestImport_ToReadPlansAccountForOtherRowsOnTheSameBook(t *testing.T) {
 		"Read Elsewhere":          "",
 		"Read Elsewhere: A Novel": models.HistoryImportToReadRead,
 	}, toReadPlans(draft))
-	assert.Nil(t, rows["Read Elsewhere: A Novel"].Plan.StatusAfter, "this row leaves the Book as it is; the other row marks it Read")
+	assert.Equal(t, models.ReadingStatusRead, *rows["Read Elsewhere: A Novel"].Plan.StatusAfter, "the other row, before it, marks it Read")
+	assert.Equal(t, models.ReadingStatusRead, *cardOf(t, draft, rows["Read Elsewhere"].ID).Outcome.StatusAfter)
 
 	api.confirmAll()
 	assert.Equal(t, 1, api.mustApply().ToReadAdded)

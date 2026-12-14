@@ -2,8 +2,6 @@ import { useIsMutating } from "@tanstack/react-query";
 import {
   AlertTriangle,
   ArrowLeft,
-  ArrowRight,
-  CalendarDays,
   ChevronDown,
   CircleCheck,
   FileSpreadsheet,
@@ -30,6 +28,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Label } from "@/components/ui/label";
 import { Progress } from "@/components/ui/progress";
+import { Switch } from "@/components/ui/switch";
 import { ContentWidth } from "@/contexts/ContentWidth";
 import {
   DRAFT_MUTATION_KEY,
@@ -52,8 +51,10 @@ import {
 } from "@/libraries/api";
 import { cn } from "@/libraries/utils";
 import type {
-  HistoryImportCombine,
+  HistoryImportCard,
+  HistoryImportCombineKind,
   HistoryImportDuplicate,
+  HistoryImportEnded,
   HistoryImportGroup,
   HistoryImportPass,
   HistoryImportResponse,
@@ -66,8 +67,9 @@ import type {
   PassDays,
   ReadThroughOutcome,
   ReferenceChoice,
+  UpdateHistoryImportRowPayload,
 } from "@/types";
-import { formatCount } from "@/utils/format";
+import { formatCount, formatDate, titleWithSubtitle } from "@/utils/format";
 import {
   clipNames,
   SERVICE_NAMES,
@@ -83,10 +85,14 @@ import {
 interface GroupCopy {
   title: string;
   description: string;
+  // confirmAll names the group's Confirm all when "Confirm" says too
+  // little about what it does.
+  confirmAll?: string;
 }
 
-// The review lists rows by how sure their match is, the least sure first.
-// Each row needing a choice is confirmed as its choice is made, so that
+// The review lists rows by how sure their match is, the surest first, so
+// it starts easy and the choices come later; the books staying unlinked
+// come last. Each row needing a choice is confirmed as its choice is made, so that
 // group has no Confirm all.
 const GROUPS: {
   key: HistoryImportGroup;
@@ -94,12 +100,11 @@ const GROUPS: {
   confirmAll: boolean;
 }[] = [
   {
-    key: "needs_choice",
-    confirmAll: false,
+    key: "confident",
+    confirmAll: true,
     copy: {
-      title: "Needs a choice",
-      description:
-        "Choose a match or answer the question below each book to confirm it.",
+      title: "Matched",
+      description: "These matched a book by its ISBN or another identifier.",
     },
   },
   {
@@ -111,11 +116,12 @@ const GROUPS: {
     },
   },
   {
-    key: "confident",
-    confirmAll: true,
+    key: "needs_choice",
+    confirmAll: false,
     copy: {
-      title: "Matched",
-      description: "These matched a book by its ISBN or another identifier.",
+      title: "Needs a choice",
+      description:
+        "Choose a match or answer the question below each book to confirm it.",
     },
   },
   {
@@ -124,7 +130,9 @@ const GROUPS: {
     copy: {
       title: "Staying unlinked",
       description:
-        "Shisho found no match. You can link these Read-throughs to books later in Reading History.",
+        "Shisho found no match. Keep a book unlinked to bring it in as Read-throughs you can link to a book later in Reading History. Skip it and none of it comes in.",
+      // Skipping these leaves them out, so Confirm says it keeps them.
+      confirmAll: "Keep all unlinked",
     },
   },
 ];
@@ -146,10 +154,32 @@ const daysLabel = (outcome: ReadThroughOutcome, days: PassDays) =>
 const byLine = (authors: string[]) =>
   authors.length > 0 ? `by ${authors.join(", ")}` : "";
 
-// What applying a row does, in a line.
-const sameDays = (a: PassDays, b: HistoryImportPass) =>
-  (a.begin_day ?? null) === (b.begin_day ?? null) &&
-  (a.end_day ?? null) === (b.end_day ?? null);
+// An export's title and subtitle apart, as a book's page shows them: the
+// export keeps both in one title, split at its first colon.
+const splitTitle = (title: string): [string, string | null] => {
+  const at = title.indexOf(": ");
+  return at > 0 ? [title.slice(0, at), title.slice(at + 2)] : [title, null];
+};
+
+// A card's rows in the export's order, the entries it shows.
+interface CardRows {
+  card: HistoryImportCard;
+  rows: HistoryImportRowResponse[];
+}
+
+// Whether a row is decided: skipped, or confirmed.
+const decided = (row: HistoryImportRowResponse) =>
+  row.target === "skip" || row.confirmed;
+
+const skippedRow = (row: HistoryImportRowResponse) => row.target === "skip";
+
+// The entries named by their numbers on the card: "entry 2", "entries 1
+// and 2".
+const entriesLabel = (numbers: number[]) => {
+  if (numbers.length === 1) return `entry ${numbers[0]}`;
+  const head = numbers.slice(0, -1).join(", ");
+  return `entries ${head} and ${numbers[numbers.length - 1]}`;
+};
 
 // What the user chose for one of a row's passes, by its place in
 // data.passes, with the defaults for a pass the row has no choice for.
@@ -159,45 +189,15 @@ const passChoice = (
 ): HistoryImportRowPassChoice =>
   row.pass_choices[pass] ?? { keep_days: "book", duplicate: "separate" };
 
-// What applying the row does to each Read-through the user has that one of
-// its passes is the same as: the pass's day choice decides a conflict, and
-// its duplicate choice a possible duplicate it says is the same.
-const combineEffects = (row: HistoryImportRowResponse) => {
-  const plan = row.plan;
-  const effects = { theirs: 0, fills: 0, ours: 0, unchanged: 0 };
-  if (!plan) return effects;
-  const tally = (combine: HistoryImportCombine, keepImported: boolean) => {
-    const days = keepImported ? combine.imported_days : combine.shisho_days;
-    const changes = !sameDays(days, combine.existing);
-    if (keepImported && changes) effects.theirs++;
-    else if (changes) {
-      effects.fills++;
-      // Shisho's days won where the two differ, as well as filling gaps.
-      if (combine.conflict) effects.ours++;
-    } else if (combine.conflict) effects.ours++;
-    else effects.unchanged++;
-  };
-  for (const combine of plan.combines) {
-    tally(
-      combine,
-      combine.conflict &&
-        passChoice(row, combine.pass).keep_days === "read_through",
-    );
-  }
-  for (const combine of plan.duplicates) {
-    const duplicate = passChoice(row, combine.pass).duplicate;
-    if (duplicate !== "separate") {
-      tally(combine, duplicate === "same_imported_days");
-    }
-  }
-  return effects;
-};
-
-// A line of a row's summary, with the full text to show as a tooltip when
-// it cuts long names short.
+// A line of a card's summary, with the full text to show as a tooltip when
+// it cuts long names short, a Rating to show after it, and the lines under
+// it.
 interface SummaryLine {
   text: string;
   title?: string;
+  rating?: number;
+  after?: string;
+  items?: string[];
 }
 
 // A line that may cut long names short: the full text shows as a tooltip,
@@ -218,6 +218,26 @@ const ClippedLine = ({ line }: { line: SummaryLine }) => (
   </li>
 );
 
+const SummaryItem = ({ line }: { line: SummaryLine }) => (
+  <li title={line.title}>
+    <ClippedText line={line} />
+    {line.rating !== undefined && (
+      <>
+        {" "}
+        <RatingValue starClassName="h-3 w-3" stars={line.rating / 4} />
+      </>
+    )}
+    {line.after}
+    {line.items && line.items.length > 0 && (
+      <ul className="mt-0.5 mb-1 space-y-0.5 pl-3 text-muted-foreground">
+        {line.items.map((item, i) => (
+          <li key={i}>{item}</li>
+        ))}
+      </ul>
+    )}
+  </li>
+);
+
 // The row's shelves or tags, as the export has them.
 const shelvesLine = (
   shelves: string[],
@@ -228,106 +248,198 @@ const shelvesLine = (
   return { text: lead + text, title: title && lead + title };
 };
 
-// planSummary is every change applying the row makes, one per line, so the
-// summary is the one place to check what an import does.
-const planSummary = (
-  row: HistoryImportRowResponse,
+// What applying a row on the export's To Read does with To Read.
+const TO_READ_LINES: Record<HistoryImportToRead, string> = {
+  add: "Adds it to the end of your To Read",
+  queued: "Already on your To Read, where it keeps its place",
+  read: "Not added to To Read, since it has a Read-through",
+  underway: "Not added to To Read, since you're reading it",
+  reference: "Not added to To Read, since it's Reference",
+  unlinked: "Leaves it off To Read, which needs a book in Shisho",
+};
+
+// The Lead of each kind of change to a Read-through the user has, for a
+// count of them.
+const combinedLead = (
+  kind: HistoryImportCombineKind,
+  count: number,
+  possessive: string,
+) => {
+  const rts = formatCount(count, "Read-through");
+  switch (kind) {
+    case "imported":
+      return `Uses ${possessive} dates for ${rts} you have`;
+    case "filled":
+      return `Fills in missing dates on ${rts} you have`;
+    case "kept":
+      return `Keeps Shisho's dates for ${rts} you have`;
+    case "matched":
+      return count === 1
+        ? `Matches ${rts} you have, which stays as it is`
+        : `Matches ${rts} you have, which stay as they are`;
+  }
+};
+
+const COMBINED_KINDS: HistoryImportCombineKind[] = [
+  "imported",
+  "filled",
+  "kept",
+  "matched",
+];
+
+// cardSummary is every change applying a card's rows makes, so the summary
+// is the one place to check what an import does to a book.
+const cardSummary = (
+  { card, rows }: CardRows,
   serviceKey: HistoryImportService,
   includedShelves: Map<string, string>,
 ): SummaryLine[] => {
   const possessive = SERVICE_POSSESSIVES[serviceKey];
-  const plan = row.plan;
-  if (!plan) return [];
-  const unlinked = row.target === "unlinked";
-  const joinsToRead = plan.to_read === "add";
-  const lines: (string | SummaryLine)[] = [];
-  if (plan.creates.length > 0) {
+  const outcome = card.outcome;
+  const live = rows.filter((row) => !skippedRow(row) && row.plan);
+  if (!outcome || live.length === 0) return [];
+  const multi = rows.length > 1;
+  const numberOf = (id: number) => rows.findIndex((row) => row.id === id) + 1;
+  const fromEntries = (ids: number[]) =>
+    multi && ids.length > 0
+      ? ` (${entriesLabel(ids.map(numberOf).sort((a, b) => a - b))})`
+      : "";
+  const unlinked = live.every((row) => row.target === "unlinked");
+  const lines: SummaryLine[] = [];
+
+  if (outcome.created.length > 0) {
     const noun = unlinked ? "unlinked Read-through" : "Read-through";
-    lines.push(
-      plan.joins > 0
-        ? `Adds ${formatCount(plan.creates.length, noun)}, beside the ${plan.joins.toLocaleString()} you have`
-        : `Adds ${formatCount(plan.creates.length, noun)}`,
-    );
+    // Unlinked ones only come in when confirmed, so say what they're for.
+    const later = unlinked ? ", to link to a book later" : "";
+    lines.push({
+      text:
+        outcome.joins > 0
+          ? `Adds ${formatCount(outcome.created.length, noun)}, beside the ${outcome.joins.toLocaleString()} you have${later}`
+          : `Adds ${formatCount(outcome.created.length, noun)}${later}`,
+      items: outcome.created.map(
+        (p) => passLabel(p.pass) + fromEntries(p.row_ids),
+      ),
+    });
   }
+
   if (!unlinked) {
-    const after = plan.status_after ?? null;
-    if (plan.needs_reference_choice && row.reference === "remove_reference") {
-      lines.push(
-        after && after !== "reference"
-          ? `Removes Reference and marks it ${readingStatusLabel(after)}`
-          : "Removes Reference",
-      );
-    } else if (plan.needs_reference_choice && row.reference === "finish") {
-      lines.push("Marks it finished today and keeps it Reference");
-    } else if (plan.needs_reference_choice && row.reference === "abandon") {
-      lines.push("Marks it Did Not Finish today and keeps it Reference");
+    const before = outcome.status_before;
+    const after = outcome.status_after;
+    const joinsToRead = live.some((row) => row.plan?.to_read === "add");
+    const referenceRow = live.find((row) => row.plan?.needs_reference_choice);
+    if (referenceRow && referenceRow.reference === "remove_reference") {
+      lines.push({
+        text:
+          after && after !== "reference"
+            ? `Removes Reference and marks it ${readingStatusLabel(after)}`
+            : "Removes Reference",
+      });
+    } else if (referenceRow && referenceRow.reference === "finish") {
+      lines.push({ text: "Marks it finished today and keeps it Reference" });
+    } else if (referenceRow && referenceRow.reference === "abandon") {
+      lines.push({
+        text: "Marks it Did Not Finish today and keeps it Reference",
+      });
     } else if (
       // Until the Reference choice is made, the status it leaves isn't
       // known. Joining To Read says so in its own line.
-      !plan.needs_reference_choice &&
+      !referenceRow &&
       after &&
-      after !== (plan.status ?? null) &&
+      after !== before &&
       !(joinsToRead && after === "to_read")
     ) {
-      lines.push(`Marks it ${readingStatusLabel(after)}`);
+      lines.push({ text: `Marks it ${readingStatusLabel(after)}` });
     }
   }
-  const effects = combineEffects(row);
-  if (effects.theirs > 0) {
-    lines.push(
-      `Uses ${possessive} dates for ${formatCount(effects.theirs, "Read-through")} you have`,
-    );
+
+  for (const kind of COMBINED_KINDS) {
+    const of = outcome.combined.filter((c) => c.kind === kind);
+    if (of.length === 0) continue;
+    lines.push({
+      text: combinedLead(kind, of.length, possessive),
+      items: of.map((c) => {
+        const changed = kind === "imported" || kind === "filled";
+        const was = changed
+          ? `, was ${daysLabel(c.before.outcome, c.before)}`
+          : "";
+        return passLabel(c.after) + was + fromEntries(c.row_ids);
+      }),
+    });
   }
-  if (effects.fills > 0) {
-    lines.push(
-      `Fills in missing dates on ${formatCount(effects.fills, "Read-through")} you have`,
-    );
+
+  if (outcome.linked.length > 0) {
+    lines.push({
+      text: `Links ${formatCount(outcome.linked.length, "unlinked Read-through")} of it to the book`,
+      items: outcome.linked.map(passLabel),
+    });
   }
-  if (effects.ours > 0) {
+
+  const rated = live.filter((row) => row.data.rating_units !== null);
+  const before = outcome.rating_before;
+  const after = outcome.rating_after;
+  if (after !== null && after !== before) {
+    const from = outcome.rating_row_id;
     lines.push(
-      `Keeps Shisho's dates for ${formatCount(effects.ours, "Read-through")} you have`,
+      from === null
+        ? {
+            text: "Gives the book the Rating its unlinked Read-throughs have:",
+            rating: after,
+          }
+        : {
+            text: "Brings in its Rating:",
+            rating: after,
+            after: fromEntries([from]),
+          },
     );
-  }
-  if (effects.unchanged > 0) {
-    lines.push(
-      `Matches ${formatCount(effects.unchanged, "Read-through")} you have, which stays as it is`,
-    );
-  }
-  if (plan.links > 0) {
-    lines.push(
-      `Links ${formatCount(plan.links, "unlinked Read-through")} of it to the book`,
-    );
-  }
-  if (plan.links_rating) {
-    lines.push("Gives the book the Rating its unlinked Read-throughs have");
-  } else if (row.data.rating_units !== null) {
+  } else if (rated.length > 0) {
     // An unlinked row's Rating rides on its Read-throughs, so with none
     // to hold it, it's left out.
-    const nowhere = unlinked && plan.creates.length === 0 && plan.joins === 0;
+    const nowhere =
+      unlinked && outcome.created.length === 0 && outcome.joins === 0;
     lines.push(
       nowhere
-        ? "Leaves out its Rating, with no Read-through to keep it"
-        : plan.rating_applies
-          ? "Brings in its Rating"
-          : "Keeps the Rating you have",
+        ? { text: "Leaves out its Rating, with no Read-through to keep it" }
+        : after === null
+          ? { text: "Keeps the Rating you have" }
+          : { text: "Keeps the Rating you have:", rating: after },
     );
   }
-  if (plan.to_read) lines.push(TO_READ_LINES[plan.to_read]);
-  // Lists hold Books, so a row staying unlinked has nothing to add to them.
+
+  // What applying does with To Read, once each: any row joining it says
+  // so for the book.
+  const toRead = live.flatMap((row) =>
+    row.plan?.to_read ? [row.plan.to_read] : [],
+  );
+  const reasons = toRead.includes("add") ? ["add" as const] : toRead;
+  for (const reason of new Set(reasons)) {
+    const position = live.find((row) => row.plan?.to_read === reason)?.plan
+      ?.to_read_position;
+    lines.push({
+      text:
+        position && reason === "add"
+          ? `${TO_READ_LINES.add}, at #${position.toLocaleString()}`
+          : position && reason === "queued"
+            ? `Already on your To Read at #${position.toLocaleString()}, where it stays`
+            : TO_READ_LINES[reason],
+    });
+  }
+
+  // Lists hold Books, so rows staying unlinked have nothing to add to them.
   // Names differing only in case are one shelf, as on the server.
   const seen = new Set<string>();
-  const names = row.data.shelves.filter((name) => {
-    const key = shelfKey(name);
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
-  const shelves = names.length;
-  if (unlinked && shelves > 0) {
+  const names = live
+    .flatMap((row) => row.data.shelves)
+    .filter((name) => {
+      const key = shelfKey(name);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  if (unlinked && names.length > 0) {
     const noun = SHELF_NOUNS[serviceKey];
-    lines.push(
-      `Leaves out its ${formatCount(shelves, noun.singular, noun.plural)}, since Lists need a book in Shisho`,
-    );
+    lines.push({
+      text: `Leaves out its ${formatCount(names.length, noun.singular, noun.plural)}, since Lists need a book in Shisho`,
+    });
   } else if (!unlinked) {
     // Each ticked shelf by the name of the List it goes on.
     const ticked = names.flatMap((name) => {
@@ -340,20 +452,8 @@ const planSummary = (
       lines.push({ text: lead + text, title: title && lead + title });
     }
   }
-  if (lines.length === 0) lines.push("Nothing new to bring in");
-  return lines.map((line) =>
-    typeof line === "string" ? { text: line } : line,
-  );
-};
-
-// What applying a row on the export's To Read does with To Read.
-const TO_READ_LINES: Record<HistoryImportToRead, string> = {
-  add: "Adds it to the end of your To Read",
-  queued: "Already on your To Read, where it keeps its place",
-  read: "Not added to To Read, since it has a Read-through",
-  underway: "Not added to To Read, since you're reading it",
-  reference: "Not added to To Read, since it's Reference",
-  unlinked: "Leaves it off To Read, which needs a book in Shisho",
+  if (lines.length === 0) lines.push({ text: "Nothing new to bring in" });
+  return lines;
 };
 
 const REFERENCE_CHOICES: Choice<ReferenceChoice>[] = [
@@ -374,38 +474,98 @@ const REFERENCE_CHOICES: Choice<ReferenceChoice>[] = [
   },
 ];
 
-interface RowChoicesProps {
+type RowChange = Partial<{
+  pass: number;
+  keep_days: KeepDays;
+  duplicate: HistoryImportDuplicate;
+  reference: ReferenceChoice;
+}>;
+
+// The warning for a pass underway on a Book with a Read-through that
+// ended after it began, naming that Read-through and what to do.
+const EndedWarning = ({
+  row,
+  ended,
+  service,
+  numberOf,
+}: {
+  row: HistoryImportRowResponse;
+  ended: HistoryImportEnded;
+  service: string;
+  numberOf: (id: number) => number;
+}) => {
+  const underway = row.data.passes.find((p) => p.outcome === "underway");
+  const begin = underway?.begin_day ?? null;
+  const verb = ended.pass.outcome === "abandoned" ? "stopping" : "finishing";
+  const who =
+    ended.row_id === null
+      ? "Shisho has you"
+      : `Entry ${numberOf(ended.row_id)} has you`;
+  return (
+    <div className="flex items-start gap-2 text-sm text-amber-700 dark:text-amber-400">
+      <AlertTriangle aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />
+      <p>
+        {begin ? (
+          <>
+            {service} says you started this on {formatDate(begin)} and are still
+            reading it, but {who} {verb} it after that:{" "}
+            <span className="font-semibold">{passLabel(ended.pass)}</span>.
+            Bringing it in adds a Read-through that's still going. Skip it if
+            you finished it and {service} is out of date.
+          </>
+        ) : (
+          <>
+            {service} says you're reading this, with no start date, and {who}{" "}
+            {verb} it:{" "}
+            <span className="font-semibold">{passLabel(ended.pass)}</span>. Keep
+            it if you started it again after that, and it comes in as a new
+            Read-through that's still going. Skip it if {service} is out of
+            date.
+          </>
+        )}
+      </p>
+    </div>
+  );
+};
+
+interface EntryChoicesProps {
   row: HistoryImportRowResponse;
   serviceKey: HistoryImportService;
+  numberOf: (id: number) => number;
   disabled: boolean;
-  onChange: (
-    payload: Partial<{
-      pass: number;
-      keep_days: KeepDays;
-      duplicate: HistoryImportDuplicate;
-      reference: ReferenceChoice;
-    }>,
-  ) => void;
+  onChange: (row: HistoryImportRowResponse, change: RowChange) => void;
 }
 
-// The choices a row's plan asks for: whose days a conflict keeps, whether
-// a possible duplicate is the same pass, and what a pass underway on a
-// Reference Book becomes. Each is saved as it's made.
-const RowChoices = ({
+// The choices and warnings about one entry and the Read-throughs Shisho
+// has: whose days a conflict keeps, whether a possible duplicate is the
+// same pass, and what a pass underway on a Reference Book becomes. Each is
+// saved as it's made.
+const EntryChoices = ({
   row,
   serviceKey,
+  numberOf,
   disabled,
   onChange,
-}: RowChoicesProps) => {
+}: EntryChoicesProps) => {
   const service = SERVICE_NAMES[serviceKey];
   const possessive = SERVICE_POSSESSIVES[serviceKey];
   const plan = row.plan;
-  if (!plan) return null;
-  const conflicts = plan.combines.filter((c) => c.conflict);
-  const duplicates = plan.duplicates;
+  if (!plan || skippedRow(row)) return null;
+  const conflicts = plan.combines.filter(
+    (c) => c.conflict && c.existing_row_id === null,
+  );
+  const duplicates = plan.duplicates.filter((c) => c.existing_row_id === null);
   const id = `import-row-${row.id}`;
+  if (
+    conflicts.length === 0 &&
+    duplicates.length === 0 &&
+    !plan.needs_reference_choice &&
+    !plan.ended
+  ) {
+    return null;
+  }
   return (
-    <div className="space-y-4 border-t bg-muted/40 p-4 empty:hidden">
+    <div className="space-y-4 border-t p-3">
       {conflicts.map((conflict) => (
         <ChoiceGroup
           choices={[
@@ -436,7 +596,7 @@ const RowChoices = ({
               : "Which dates should Shisho keep?"
           }
           onChange={(value) =>
-            onChange({ pass: conflict.pass, keep_days: value })
+            onChange(row, { pass: conflict.pass, keep_days: value })
           }
           value={passChoice(row, conflict.pass).keep_days}
         />
@@ -472,7 +632,7 @@ const RowChoices = ({
           key={`duplicate-${duplicate.pass}`}
           label={`Shisho already has a Read-through (${passLabel(duplicate.existing)}). Is it the same one?`}
           onChange={(value) =>
-            onChange({ pass: duplicate.pass, duplicate: value })
+            onChange(row, { pass: duplicate.pass, duplicate: value })
           }
           value={passChoice(row, duplicate.pass).duplicate}
         />
@@ -484,47 +644,302 @@ const RowChoices = ({
           id={`${id}-reference`}
           inline
           label={`${service} says you're reading this book. It's marked Reference in Shisho, so it can't be in progress. What should change?`}
-          onChange={(value) => onChange({ reference: value })}
+          onChange={(value) => onChange(row, { reference: value })}
           value={row.reference ?? ""}
         />
       )}
-      {plan.underway_after_ended && (
-        <p className="flex items-start gap-2 text-sm text-amber-700 dark:text-amber-400">
-          <AlertTriangle
-            aria-hidden="true"
-            className="mt-0.5 h-4 w-4 shrink-0"
-          />
-          {service} says you're reading this, but Shisho has you finishing or
-          stopping it since. Bringing it in starts it again. Skip it if{" "}
-          {service} is out of date.
-        </p>
+      {plan.ended && (
+        <EndedWarning
+          ended={plan.ended}
+          numberOf={numberOf}
+          row={row}
+          service={service}
+        />
       )}
     </div>
   );
 };
 
-interface ImportRowProps {
+interface SharedChoicesProps {
+  rows: HistoryImportRowResponse[];
+  numberOf: (id: number) => number;
+  disabled: boolean;
+  onChange: (row: HistoryImportRowResponse, change: RowChange) => void;
+}
+
+// The choices between two entries of a card: whose days a pass both have
+// keeps, and whether two passes are the same one. Each belongs to the
+// later entry, whose plan pairs with the earlier one's.
+const SharedChoices = ({
+  rows,
+  numberOf,
+  disabled,
+  onChange,
+}: SharedChoicesProps) => {
+  const live = rows.filter((row) => !skippedRow(row) && row.plan);
+  const conflicts = live.flatMap((row) =>
+    (row.plan?.combines ?? [])
+      .filter((c) => c.conflict && c.existing_row_id !== null)
+      .map((c) => ({ row, c })),
+  );
+  const duplicates = live.flatMap((row) =>
+    (row.plan?.duplicates ?? [])
+      .filter((c) => c.existing_row_id !== null)
+      .map((c) => ({ row, c })),
+  );
+  if (conflicts.length === 0 && duplicates.length === 0) return null;
+  return (
+    <div className="space-y-4 rounded-md border bg-card p-3">
+      {conflicts.map(({ row, c }) => {
+        const earlier = numberOf(c.existing_row_id ?? 0);
+        const later = numberOf(row.id);
+        return (
+          <ChoiceGroup
+            choices={[
+              {
+                value: "book",
+                label: `Entry ${earlier}'s dates`,
+                description: daysLabel(c.existing.outcome, c.shisho_days),
+              },
+              {
+                value: "read_through",
+                label: `Entry ${later}'s dates`,
+                description: daysLabel(c.existing.outcome, c.imported_days),
+              },
+            ]}
+            disabled={disabled}
+            id={`import-row-${row.id}-days-${c.pass}`}
+            inline
+            key={`days-${row.id}-${c.pass}`}
+            label={`Entries ${earlier} and ${later} are one Read-through with different dates. Which should Shisho keep?`}
+            onChange={(value) =>
+              onChange(row, { pass: c.pass, keep_days: value })
+            }
+            value={passChoice(row, c.pass).keep_days}
+          />
+        );
+      })}
+      {duplicates.map(({ row, c }) => {
+        const earlier = numberOf(c.existing_row_id ?? 0);
+        const later = numberOf(row.id);
+        return (
+          <ChoiceGroup
+            choices={[
+              {
+                value: "separate",
+                label: "They're separate",
+                description: "Each is a Read-through of its own.",
+              },
+              {
+                value: "same_book_days",
+                label: `Same one, keep entry ${earlier}'s dates`,
+                description: daysLabel(c.existing.outcome, c.shisho_days),
+              },
+              {
+                value: "same_imported_days",
+                label: `Same one, keep entry ${later}'s dates`,
+                description: daysLabel(c.existing.outcome, c.imported_days),
+              },
+            ]}
+            disabled={disabled}
+            id={`import-row-${row.id}-duplicate-${c.pass}`}
+            inline
+            key={`duplicate-${row.id}-${c.pass}`}
+            label={`Entry ${earlier} has a Read-through (${passLabel(c.existing)}), and entry ${later} has one (${passLabel(c.imported)}). Are they the same one?`}
+            onChange={(value) =>
+              onChange(row, { pass: c.pass, duplicate: value })
+            }
+            value={passChoice(row, c.pass).duplicate}
+          />
+        );
+      })}
+    </div>
+  );
+};
+
+interface EntryProps {
   row: HistoryImportRowResponse;
+  number: number | null;
+  serviceKey: HistoryImportService;
+  numberOf: (id: number) => number;
+  onChoose: (row: HistoryImportRowResponse) => void;
+  onChange: (row: HistoryImportRowResponse, change: RowChange) => void;
+  update: (
+    row: HistoryImportRowResponse,
+    payload: UpdateRow,
+    fallback: string,
+  ) => void;
+  pending: boolean;
+}
+
+type UpdateRow = Omit<UpdateHistoryImportRowPayload, "today">;
+
+// One entry of the export on a card: what the export says, and its own
+// Change and Skip.
+const Entry = ({
+  row,
+  number,
+  serviceKey,
+  numberOf,
+  onChoose,
+  onChange,
+  update,
+  pending,
+}: EntryProps) => {
+  const shelfNoun = SHELF_NOUNS[serviceKey];
+  const skipped = skippedRow(row);
+  const [title, subtitle] = splitTitle(row.data.title);
+  // Entries of one card can share a title, so its buttons name the number.
+  const name =
+    number === null ? row.data.title : `entry ${number}, ${row.data.title}`;
+
+  // Undoing a skip puts the row back where it went, or where it matched,
+  // still to be confirmed; one that matched several Books asks which.
+  const undoSkip = () => {
+    const back =
+      row.book ?? (row.candidates.length === 1 ? row.candidates[0] : null);
+    if (row.group === "unlinked" && !row.book) {
+      update(
+        row,
+        { target: "unlinked", confirmed: false },
+        "Failed to undo the skip",
+      );
+    } else if (back) {
+      update(
+        row,
+        { target: "book", book_id: back.book.id, confirmed: false },
+        "Failed to undo the skip",
+      );
+    } else {
+      onChoose(row);
+    }
+  };
+
+  return (
+    <li className="rounded-md border bg-card">
+      <div className="flex flex-col gap-3 p-3 sm:flex-row sm:items-start">
+        {number !== null && (
+          <span
+            aria-hidden="true"
+            className="flex size-5 shrink-0 items-center justify-center rounded-full bg-secondary text-xs font-semibold text-secondary-foreground"
+          >
+            {number}
+          </span>
+        )}
+        <div className={cn("min-w-0 grow", skipped && "opacity-60")}>
+          <div className="flex flex-wrap items-center gap-x-2">
+            <h4 className="font-semibold">
+              {number !== null && (
+                <span className="sr-only">Entry {number}: </span>
+              )}
+              {title}
+            </h4>
+            {row.data.rating_units !== null && (
+              <RatingValue stars={row.data.rating_units / 4} />
+            )}
+            {skipped && <Badge variant="secondary">Skipped</Badge>}
+          </div>
+          {subtitle && <p className="text-muted-foreground">{subtitle}</p>}
+          {row.data.authors.length > 0 && (
+            <p className="text-muted-foreground">{byLine(row.data.authors)}</p>
+          )}
+          <ul className="mt-1 space-y-1 text-muted-foreground">
+            {row.data.passes.map((pass, i) => (
+              <li key={i}>{passLabel(pass)}</li>
+            ))}
+            {row.to_read_place !== null && (
+              <li>To Read, #{row.to_read_place.toLocaleString()}</li>
+            )}
+            {row.data.shelves.length > 0 && (
+              <ClippedLine line={shelvesLine(row.data.shelves, shelfNoun)} />
+            )}
+          </ul>
+        </div>
+        <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+          <Button onClick={() => onChoose(row)} size="sm" variant="outline">
+            Change <span className="sr-only">where {name} goes</span>
+          </Button>
+          {skipped ? (
+            <Button
+              disabled={pending}
+              onClick={undoSkip}
+              size="sm"
+              variant="ghost"
+            >
+              Undo skip <span className="sr-only">{name}</span>
+            </Button>
+          ) : (
+            <Button
+              disabled={pending}
+              onClick={() =>
+                update(row, { target: "skip" }, "Failed to skip the book")
+              }
+              size="sm"
+              variant="ghost"
+            >
+              Skip <span className="sr-only">{name}</span>
+            </Button>
+          )}
+        </div>
+      </div>
+      <EntryChoices
+        disabled={pending}
+        numberOf={numberOf}
+        onChange={onChange}
+        row={row}
+        serviceKey={serviceKey}
+      />
+    </li>
+  );
+};
+
+interface ImportCardProps {
+  draftId: number;
+  cardRows: CardRows;
   serviceKey: HistoryImportService;
   includedShelves: Map<string, string>;
   onChoose: (row: HistoryImportRowResponse) => void;
 }
 
-const ImportRow = ({
-  row,
+// One card of the review: a Book, or where its rows go instead, with what
+// applying them does, and the export's entries going there below.
+const ImportCard = ({
+  draftId,
+  cardRows,
   serviceKey,
   includedShelves,
   onChoose,
-}: ImportRowProps) => {
+}: ImportCardProps) => {
   const service = SERVICE_NAMES[serviceKey];
-  const shelfNoun = SHELF_NOUNS[serviceKey];
+  const { card, rows } = cardRows;
   const updateMutation = useUpdateHistoryImportRow();
+  const bulkMutation = useUpdateHistoryImportRows();
   // The library tells copies apart only when the user has more than one.
   const showLibrary = (useUserLibraries().data?.length ?? 0) > 1;
-  const skipped = row.target === "skip";
+  const multi = rows.length > 1;
+  const numberOf = (id: number) => rows.findIndex((row) => row.id === id) + 1;
+  const live = rows.filter((row) => !skippedRow(row));
+  const confirmed = live.length > 0 && live.every((row) => row.confirmed);
+  const confirmable =
+    live.some((row) => !row.confirmed) &&
+    live.every((row) => row.confirmed || row.ready);
+  const pending = updateMutation.isPending || bulkMutation.isPending;
+  // A decided card folds to a line, out of the way, until opened again.
+  // Opening or closing one by hand holds until it's confirmed or reopened
+  // for review.
+  const [openedByHand, setOpenedByHand] = useState<boolean | null>(null);
+  const settled = rows.every(decided);
+  const open = openedByHand ?? !settled;
+  // The Book the card is of, which a skipped row keeps too.
+  const book = rows.find((row) => row.book && row.target !== "unlinked")?.book;
+  const first = rows[0];
+  // Confirming a card with no match is what keeps it to link later.
+  const keepsUnlinked =
+    live.length > 0 && live.every((row) => row.target === "unlinked");
 
   const update = async (
-    payload: Parameters<typeof updateMutation.mutateAsync>[0]["payload"],
+    row: HistoryImportRowResponse,
+    payload: UpdateRow,
     fallback: string,
   ) => {
     try {
@@ -534,58 +949,65 @@ const ImportRow = ({
     }
   };
 
-  // Undoing a skip puts the row back where it matched, still to be
-  // confirmed; one that matched several Books asks which.
-  const undoSkip = () => {
-    if (row.group === "unlinked") {
-      update(
-        { target: "unlinked", confirmed: false },
-        "Failed to undo the skip",
-      );
-    } else if (row.candidates.length === 1) {
-      update(
-        {
-          target: "book",
-          book_id: row.candidates[0].book.id,
-          confirmed: false,
-        },
-        "Failed to undo the skip",
-      );
-    } else {
-      onChoose(row);
+  const change = (row: HistoryImportRowResponse, payload: RowChange) =>
+    update(row, payload, "Failed to save the choice");
+
+  const confirm = async () => {
+    setOpenedByHand(null);
+    try {
+      await bulkMutation.mutateAsync({
+        id: draftId,
+        card: card.id,
+        confirm: true,
+      });
+    } catch (error) {
+      toastRequestError(error, "Failed to confirm the book");
+    }
+  };
+
+  const unconfirm = async () => {
+    setOpenedByHand(null);
+    try {
+      await bulkMutation.mutateAsync({
+        id: draftId,
+        card: card.id,
+        unconfirm: true,
+      });
+    } catch (error) {
+      toastRequestError(error, "Failed to undo the confirm");
     }
   };
 
   const renderTarget = () => {
-    if (skipped) {
-      // Skipping only leaves the book out of this import; nothing in
-      // Shisho is deleted, and importing again asks about it again.
+    if (book) {
       return (
-        <span className="text-muted-foreground">
-          Skipped: nothing from {service} comes in for this book in this import,
-          and what Shisho has stays as it is.
-        </span>
-      );
-    }
-    if (row.target === "book" && row.book) {
-      const book = row.book;
-      return (
-        <span className="min-w-0">
-          <Link
-            className="font-semibold hover:underline"
-            to={`/libraries/${book.book.library_id}/books/${book.book.id}`}
-          >
-            {book.title}
-          </Link>
-          {showLibrary && book.library_name && (
+        <>
+          <span className="flex flex-wrap items-center gap-x-2">
+            <Link
+              className="font-semibold hover:underline"
+              to={`/libraries/${book.book.library_id}/books/${book.book.id}`}
+            >
+              {book.title}
+            </Link>
+            {card.outcome?.rating_before != null && (
+              <RatingValue stars={card.outcome.rating_before / 4} />
+            )}
+          </span>
+          {book.subtitle && (
+            <span className="block text-muted-foreground">{book.subtitle}</span>
+          )}
+          {book.authors.length > 0 && (
             <span className="block text-muted-foreground">
-              {book.library_name}
+              {byLine(book.authors)}
             </span>
           )}
-        </span>
+        </>
       );
     }
-    if (row.target === "unlinked" && !row.plan) {
+    if (live.length === 0) {
+      return <span className="text-muted-foreground">Skipped</span>;
+    }
+    if (first.target === "unlinked" && !first.plan) {
       // The Unlinked Read-through it joined was linked or deleted since.
       return (
         <span className="font-medium text-amber-700 dark:text-amber-400">
@@ -594,132 +1016,203 @@ const ImportRow = ({
         </span>
       );
     }
-    if (row.target === "unlinked") {
+    if (first.target === "unlinked") {
       return (
         <span className="flex min-w-0 items-center gap-1 text-muted-foreground">
           <Unlink aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
-          {row.unlinked
-            ? `Unlinked, with your Read-throughs of ${row.unlinked.title}`
+          {first.unlinked
+            ? `Unlinked, with your Read-throughs of ${first.unlinked.title}`
             : "Unlinked"}
         </span>
       );
     }
-    const ambiguous = row.candidates.length > 1;
+    const ambiguous = first.candidates.length > 1;
     return (
       <span className="font-medium text-amber-700 dark:text-amber-400">
         {ambiguous
-          ? `Matched ${formatCount(row.candidates.length, "book")}: choose one`
+          ? `Matched ${formatCount(first.candidates.length, "book")}: choose one`
           : "Choose where this goes"}
       </span>
     );
   };
 
-  return (
-    <li className="rounded-md border bg-card text-sm wrap-anywhere">
-      <div className="grid gap-4 p-4 md:grid-cols-[1fr_auto_1fr] lg:grid-cols-[1fr_auto_1fr_15rem]">
-        <div className="min-w-0">
-          <p className="mb-1 text-xs font-medium text-muted-foreground">
-            From {service}
+  const summary = cardSummary(cardRows, serviceKey, includedShelves);
+  const heading = book?.title ?? first.data.title;
+  const placeholder = (
+    <span
+      aria-hidden="true"
+      className={cn(
+        "flex shrink-0 items-center justify-center rounded-sm border border-dashed text-muted-foreground",
+        open ? "h-16 w-11" : "h-10 w-7",
+      )}
+    >
+      {live.length > 0 && first.target === "unlinked" ? (
+        <Unlink className="size-4" />
+      ) : (
+        "?"
+      )}
+    </span>
+  );
+  const badge = confirmed ? (
+    <Badge variant="success">
+      <CircleCheck aria-hidden="true" className="h-3.5 w-3.5" />
+      {keepsUnlinked ? "Kept unlinked" : "Confirmed"}
+    </Badge>
+  ) : live.length === 0 ? (
+    <Badge variant="secondary">Skipped</Badge>
+  ) : null;
+  const toggle = (
+    <Button
+      aria-expanded={open}
+      onClick={() => setOpenedByHand(!open)}
+      size="icon"
+      variant="ghost"
+    >
+      <ChevronDown
+        aria-hidden="true"
+        className={cn("size-4 transition-transform", open && "rotate-180")}
+      />
+      <span className="sr-only">
+        {open ? "Hide" : "Show"} {heading}
+      </span>
+    </Button>
+  );
+
+  if (!open) {
+    return (
+      <li
+        aria-label={heading}
+        className="flex items-center gap-3 rounded-md border bg-card p-2 pl-3 text-sm"
+      >
+        {book ? (
+          <ReadThroughCover book={book.book} className="h-10 w-7" />
+        ) : (
+          placeholder
+        )}
+        <div className="min-w-0 grow">
+          <p className="truncate font-medium">
+            {book ? titleWithSubtitle(book.title, book.subtitle) : heading}
           </p>
-          <h3 className="font-semibold">{row.data.title}</h3>
-          {row.data.authors.length > 0 && (
-            <p className="text-muted-foreground">{byLine(row.data.authors)}</p>
-          )}
-          <ul className="mt-1 space-y-1 text-muted-foreground">
-            {row.data.passes.map((pass, i) => (
-              <li key={i}>{passLabel(pass)}</li>
-            ))}
-            {row.data.rating_units !== null && (
-              <li>
-                <RatingValue
-                  starClassName="h-3 w-3"
-                  stars={row.data.rating_units / 4}
-                />
-              </li>
-            )}
-            {row.to_read_place !== null && (
-              <li>To Read, #{row.to_read_place.toLocaleString()}</li>
-            )}
-            {row.data.shelves.length > 0 && (
-              <ClippedLine line={shelvesLine(row.data.shelves, shelfNoun)} />
-            )}
-          </ul>
+          <p className="truncate text-muted-foreground">
+            {summary.length > 0
+              ? summary.map((line, i) => (
+                  <span key={line.text}>
+                    {i > 0 && " · "}
+                    <ClippedText
+                      line={{ ...line, text: line.text.replace(/:$/, "") }}
+                    />
+                    {line.rating !== undefined && (
+                      <>
+                        {" "}
+                        <RatingValue
+                          starClassName="h-3 w-3"
+                          stars={line.rating / 4}
+                        />
+                      </>
+                    )}
+                  </span>
+                ))
+              : `Nothing from ${service} comes in`}
+          </p>
         </div>
-        <ArrowRight
-          aria-hidden="true"
-          className="mt-6 hidden size-5 text-muted-foreground md:block"
-        />
-        <div className="border-t pt-3 md:border-0 md:pt-0">
-          <p className="mb-1 text-xs font-medium text-primary">In Shisho</p>
-          <div className="flex gap-3">
-            {row.target === "book" && row.book && (
-              <ReadThroughCover book={row.book.book} />
-            )}
-            <div className="min-w-0">
-              {renderTarget()}
-              {!skipped && row.plan && (
-                <ul className="mt-2 space-y-0.5 border-l-2 border-primary/50 pl-2 text-sm">
-                  {planSummary(row, serviceKey, includedShelves).map((line) => (
-                    <ClippedLine key={line.text} line={line} />
-                  ))}
-                </ul>
+        {badge}
+        {toggle}
+      </li>
+    );
+  }
+
+  return (
+    <li
+      aria-label={heading}
+      className="rounded-md border bg-card text-sm wrap-anywhere"
+    >
+      <div className="grid gap-3 p-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
+        <div className="flex min-w-0 gap-3">
+          {book ? <ReadThroughCover book={book.book} /> : placeholder}
+          <div className="min-w-0">
+            <p className="mb-1 text-xs font-medium text-primary">
+              In Shisho
+              {showLibrary && book?.library_name && (
+                <span className="text-muted-foreground">
+                  {" · "}
+                  {book.library_name}
+                </span>
               )}
-            </div>
+            </p>
+            <h3 className="min-w-0">{renderTarget()}</h3>
           </div>
         </div>
-        <div className="flex flex-wrap items-center justify-end gap-2 self-start md:col-span-full lg:col-span-1">
-          {row.confirmed && !skipped && (
-            <Badge variant="success">
-              <CircleCheck aria-hidden="true" className="h-3.5 w-3.5" />
-              Confirmed
-            </Badge>
-          )}
-          {!row.confirmed && row.ready && (
+        {summary.length > 0 ? (
+          <ul
+            aria-label="What importing does"
+            className="space-y-0.5 self-start border-l-2 border-primary/50 pl-2"
+          >
+            {summary.map((line) => (
+              <SummaryItem key={line.text} line={line} />
+            ))}
+          </ul>
+        ) : live.length === 0 ? (
+          <p className="self-start text-muted-foreground">
+            Skipped: nothing from {service} comes in for this book in this
+            import, and what Shisho has stays as it is.
+          </p>
+        ) : (
+          <span />
+        )}
+        <div className="flex items-center justify-end gap-2 self-start">
+          {badge}
+          {confirmed && (
             <Button
-              disabled={updateMutation.isPending}
-              onClick={() =>
-                update({ confirmed: true }, "Failed to confirm the book")
-              }
+              disabled={pending}
+              onClick={unconfirm}
+              size="sm"
+              variant="ghost"
+            >
+              {keepsUnlinked ? "Undo keep" : "Undo confirm"}{" "}
+              <span className="sr-only">{heading}</span>
+            </Button>
+          )}
+          {!confirmed && confirmable && (
+            <Button
+              disabled={pending}
+              onClick={confirm}
               size="sm"
               variant="secondary"
             >
-              Confirm <span className="sr-only">{row.data.title}</span>
+              {keepsUnlinked ? "Keep unlinked" : "Confirm"}{" "}
+              <span className="sr-only">{heading}</span>
             </Button>
           )}
-          <Button onClick={() => onChoose(row)} size="sm" variant="outline">
-            Change <span className="sr-only">where {row.data.title} goes</span>
-          </Button>
-          {skipped ? (
-            <Button
-              disabled={updateMutation.isPending}
-              onClick={undoSkip}
-              size="sm"
-              variant="ghost"
-            >
-              Undo skip <span className="sr-only">{row.data.title}</span>
-            </Button>
-          ) : (
-            <Button
-              disabled={updateMutation.isPending}
-              onClick={() =>
-                update({ target: "skip" }, "Failed to skip the book")
-              }
-              size="sm"
-              variant="ghost"
-            >
-              Skip <span className="sr-only">{row.data.title}</span>
-            </Button>
-          )}
+          {toggle}
         </div>
       </div>
-      {!skipped && (
-        <RowChoices
-          disabled={updateMutation.isPending}
-          onChange={(payload) => update(payload, "Failed to save the choice")}
-          row={row}
-          serviceKey={serviceKey}
+      <div className="space-y-2 border-t bg-muted/40 p-3 md:px-4">
+        <p className="text-xs font-medium text-muted-foreground">
+          From {service}
+          {multi && ` · ${formatCount(rows.length, "entry", "entries")}`}
+        </p>
+        <ul className="space-y-2">
+          {rows.map((row, i) => (
+            <Entry
+              key={row.id}
+              number={multi ? i + 1 : null}
+              numberOf={numberOf}
+              onChange={change}
+              onChoose={onChoose}
+              pending={pending}
+              row={row}
+              serviceKey={serviceKey}
+              update={update}
+            />
+          ))}
+        </ul>
+        <SharedChoices
+          disabled={pending}
+          numberOf={numberOf}
+          onChange={change}
+          rows={rows}
         />
-      )}
+      </div>
     </li>
   );
 };
@@ -727,7 +1220,7 @@ const ImportRow = ({
 interface GroupSectionProps {
   draftId: number;
   group: (typeof GROUPS)[number];
-  rows: HistoryImportRowResponse[];
+  cards: CardRows[];
   serviceKey: HistoryImportService;
   includedShelves: Map<string, string>;
   onChoose: (row: HistoryImportRowResponse) => void;
@@ -736,7 +1229,7 @@ interface GroupSectionProps {
 const GroupSection = ({
   draftId,
   group,
-  rows,
+  cards,
   serviceKey,
   includedShelves,
   onChoose,
@@ -744,8 +1237,13 @@ const GroupSection = ({
   const bulkMutation = useUpdateHistoryImportRows();
   const [skipping, setSkipping] = useState(false);
   const headingId = `import-group-${group.key}`;
+  const rows = cards.flatMap((c) => c.rows);
   const confirmable = rows.filter((row) => !row.confirmed && row.ready);
-  const skippable = rows.filter((row) => row.target !== "skip");
+  const skippable = cards.filter((c) => c.rows.some((row) => !skippedRow(row)));
+  // A section whose every book is decided starts closed, as a card does.
+  const [openedByHand, setOpenedByHand] = useState<boolean | null>(null);
+  const open = openedByHand ?? !rows.every(decided);
+  const listId = `import-group-${group.key}-books`;
 
   const undoSkipAll = async () => {
     try {
@@ -788,12 +1286,32 @@ const GroupSection = ({
     <section aria-labelledby={headingId} className="mt-4 space-y-3">
       <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
         <div className="min-w-0">
-          <h2 className="text-xl font-semibold" id={headingId}>
-            {group.copy.title}{" "}
-            <Badge variant="secondary">
-              {formatCount(rows.length, "book")}
-            </Badge>
-          </h2>
+          <div className="flex items-center gap-1">
+            <h2 className="text-xl font-semibold" id={headingId}>
+              {group.copy.title}{" "}
+              <Badge variant="secondary">
+                {formatCount(cards.length, "book")}
+              </Badge>
+            </h2>
+            <Button
+              aria-controls={listId}
+              aria-expanded={open}
+              onClick={() => setOpenedByHand(!open)}
+              size="icon"
+              variant="ghost"
+            >
+              <ChevronDown
+                aria-hidden="true"
+                className={cn(
+                  "size-4 transition-transform",
+                  open && "rotate-180",
+                )}
+              />
+              <span className="sr-only">
+                {open ? "Hide" : "Show"} {group.copy.title}
+              </span>
+            </Button>
+          </div>
           <p className="text-sm text-muted-foreground">
             {group.copy.description}
           </p>
@@ -810,7 +1328,12 @@ const GroupSection = ({
               {bulkMutation.isPending && (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
               )}
-              Confirm all <span className="sr-only">{group.copy.title}</span>
+              {group.copy.confirmAll ?? (
+                <>
+                  Confirm all{" "}
+                  <span className="sr-only">{group.copy.title}</span>
+                </>
+              )}
             </Button>
           )}
           {skippable.length === 0 ? (
@@ -846,88 +1369,22 @@ const GroupSection = ({
         title={`Skip ${formatCount(skippable.length, "book")}?`}
         variant="default"
       />
-      <ul className="space-y-3">
-        {rows.map((row) => (
-          <ImportRow
-            includedShelves={includedShelves}
-            key={row.id}
-            onChoose={onChoose}
-            row={row}
-            serviceKey={serviceKey}
-          />
-        ))}
+      {/* The list stays for the toggle to point at, with its cards only
+          while it's open. */}
+      <ul className="space-y-3" hidden={!open} id={listId}>
+        {open &&
+          cards.map((cardRows) => (
+            <ImportCard
+              cardRows={cardRows}
+              draftId={draftId}
+              includedShelves={includedShelves}
+              key={cardRows.card.id}
+              onChoose={onChoose}
+              serviceKey={serviceKey}
+            />
+          ))}
       </ul>
     </section>
-  );
-};
-
-const DayConflicts = ({ draft }: { draft: HistoryImportResponse }) => {
-  const bulkMutation = useUpdateHistoryImportRows();
-  const possessive = SERVICE_POSSESSIVES[draft.service];
-  const conflicted = draft.rows.filter(
-    (row) =>
-      row.target !== "skip" && row.plan?.combines.some((c) => c.conflict),
-  );
-  if (conflicted.length === 0) return null;
-  // Each conflict has its own choice, so a book can keep both dates.
-  const usesImported = (row: HistoryImportRowResponse) =>
-    (row.plan?.combines ?? [])
-      .filter((c) => c.conflict)
-      .map((c) => passChoice(row, c.pass).keep_days === "read_through");
-  const imported = conflicted.filter((row) =>
-    usesImported(row).some(Boolean),
-  ).length;
-  const allImported = conflicted.every((row) =>
-    usesImported(row).every(Boolean),
-  );
-
-  const setAll = async (keepDays: KeepDays) => {
-    try {
-      await bulkMutation.mutateAsync({ id: draft.id, keep_days: keepDays });
-    } catch (error) {
-      toastRequestError(error, "Failed to save the choice");
-    }
-  };
-
-  return (
-    <div className="flex flex-col gap-3 border-b pb-4 text-sm lg:flex-row lg:items-center lg:justify-between">
-      <div className="flex items-start gap-2">
-        <CalendarDays
-          aria-hidden="true"
-          className="mt-0.5 size-4 shrink-0 text-muted-foreground"
-        />
-        <div>
-          <p className="font-medium">
-            Dates differ for {formatCount(conflicted.length, "book")}
-          </p>
-          <p className="text-muted-foreground">
-            Shisho keeps its dates by default. Change them below or for all
-            books here
-            {imported > 0 &&
-              ` (${possessive} dates for ${formatCount(imported, "book")})`}
-            .
-          </p>
-        </div>
-      </div>
-      <div className="flex shrink-0 flex-wrap gap-2">
-        <Button
-          disabled={bulkMutation.isPending || allImported}
-          onClick={() => setAll("read_through")}
-          size="sm"
-          variant="outline"
-        >
-          Use {possessive} dates for all
-        </Button>
-        <Button
-          disabled={bulkMutation.isPending || imported === 0}
-          onClick={() => setAll("book")}
-          size="sm"
-          variant="ghost"
-        >
-          Keep Shisho's dates for all
-        </Button>
-      </div>
-    </div>
   );
 };
 
@@ -943,9 +1400,21 @@ const TO_READ_SHORT: Record<HistoryImportToRead, string> = {
 
 const toReadOutcome = (row: HistoryImportRowResponse): string => {
   if (row.target === "skip") return "Not added: skipped";
+  const position = row.plan?.to_read_position;
+  if (row.plan?.to_read === "add" && position) {
+    return `${TO_READ_SHORT.add} at #${position.toLocaleString()}`;
+  }
+  if (row.plan?.to_read === "queued" && position) {
+    return `${TO_READ_SHORT.queued}, at #${position.toLocaleString()}`;
+  }
   if (row.plan?.to_read) return TO_READ_SHORT[row.plan.to_read];
   return "Choose a book first";
 };
+
+// Whether a row on the export's To Read has no book in Shisho to add:
+// staying unlinked, or skipped with none.
+const notInShisho = (row: HistoryImportRowResponse) =>
+  row.target === "unlinked" || (row.target === "skip" && !row.book);
 
 const ReviewToggle = ({
   controls,
@@ -977,15 +1446,34 @@ const ReviewToggle = ({
 // Books to the end of the user's To Read, with what each does.
 const ToReadSection = ({ draft }: { draft: HistoryImportResponse }) => {
   const [open, setOpen] = useState(false);
+  // Most of an export's To Read is often books Shisho doesn't have, which
+  // add nothing, so the order leaves them out until asked.
+  const [showMissing, setShowMissing] = useState(false);
   const service = SERVICE_NAMES[draft.service];
   const possessive = SERVICE_POSSESSIVES[draft.service];
   const queued = draft.rows
     .filter((row) => row.to_read_place !== null)
     .sort((a, b) => (a.to_read_place ?? 0) - (b.to_read_place ?? 0));
   if (queued.length === 0) return null;
-  const joining = queued.filter(
-    (row) => row.target !== "skip" && row.plan?.to_read === "add",
-  ).length;
+  const positions = queued.flatMap((row) =>
+    row.target !== "skip" &&
+    row.plan?.to_read === "add" &&
+    row.plan.to_read_position
+      ? [row.plan.to_read_position]
+      : [],
+  );
+  const joining = positions.length;
+  const shown = showMissing
+    ? queued
+    : queued.filter((row) => !notInShisho(row));
+  const missing =
+    queued.length - queued.filter((row) => !notInShisho(row)).length;
+  const range =
+    joining === 0
+      ? ""
+      : joining === 1
+        ? `, at #${positions[0].toLocaleString()}`
+        : `, at #${Math.min(...positions).toLocaleString()} to #${Math.max(...positions).toLocaleString()}`;
   const listId = "import-to-read-order";
 
   return (
@@ -1012,8 +1500,20 @@ const ToReadSection = ({ draft }: { draft: HistoryImportResponse }) => {
         {formatCount(queued.length, "book")} on your {service} To Read.{" "}
         {joining === 0
           ? "None join your To Read."
-          : `Applying adds ${formatCount(joining, "book")} to the end of your To Read, in ${possessive} order.`}
+          : `Applying adds ${formatCount(joining, "book")} to the end of your To Read${range}, in ${possessive} order.`}
       </p>
+      {open && missing > 0 && (
+        <div className="mt-3 flex items-center gap-2">
+          <Switch
+            checked={showMissing}
+            id="import-to-read-missing"
+            onCheckedChange={setShowMissing}
+          />
+          <Label htmlFor="import-to-read-missing">
+            Include the {formatCount(missing, "book")} not in Shisho
+          </Label>
+        </div>
+      )}
       {/* The list stays for the toggle to point at, and its rows render only
           while it's open, since an export's To Read can run to hundreds. */}
       <ol
@@ -1023,8 +1523,13 @@ const ToReadSection = ({ draft }: { draft: HistoryImportResponse }) => {
         id={listId}
         tabIndex={0}
       >
+        {open && shown.length === 0 && (
+          <li className="px-3 py-2 text-muted-foreground">
+            None of these books are in Shisho.
+          </li>
+        )}
         {open &&
-          queued.map((row) => (
+          shown.map((row) => (
             <li className="flex gap-2 py-2 pr-3" key={row.id}>
               <span className="w-8 shrink-0 text-right text-muted-foreground tabular-nums">
                 {row.to_read_place}.
@@ -1182,7 +1687,19 @@ const Review = ({ draft }: { draft: HistoryImportResponse }) => {
   // run on the draft without it, so Apply waits for every change.
   const saving = useIsMutating({ mutationKey: DRAFT_MUTATION_KEY }) > 0;
   const service = SERVICE_NAMES[draft.service];
-  const reviewed = draft.rows.length - draft.undecided;
+  // The review counts books by card: the rows going to one place.
+  const rowsById = new Map(draft.rows.map((row) => [row.id, row]));
+  const cards: CardRows[] = draft.cards.map((card) => ({
+    card,
+    rows: card.row_ids.flatMap((id) => {
+      const row = rowsById.get(id);
+      return row ? [row] : [];
+    }),
+  }));
+  const undecidedCards = cards.filter((c) =>
+    c.rows.some((row) => !decided(row)),
+  ).length;
+  const reviewed = cards.length - undecidedCards;
   // Each ticked shelf, by its key, with the name of the List it goes on.
   const includedShelves = new Map(
     draft.shelves
@@ -1229,21 +1746,19 @@ const Review = ({ draft }: { draft: HistoryImportResponse }) => {
         <div className="min-w-0 grow space-y-2">
           <div className="flex flex-wrap items-baseline justify-between gap-x-3 text-sm">
             <p aria-live="polite" className="font-semibold">
-              {draft.undecided === 0
+              {undecidedCards === 0
                 ? "Every book is decided."
-                : `${formatCount(draft.undecided, "book")} left to confirm or skip.`}
+                : `${formatCount(undecidedCards, "book")} left to confirm or skip.`}
             </p>
             <span className="text-xs text-muted-foreground">
-              {reviewed.toLocaleString()} of{" "}
-              {formatCount(draft.rows.length, "book")} reviewed
+              {reviewed.toLocaleString()} of {formatCount(cards.length, "book")}{" "}
+              reviewed
             </span>
           </div>
           <Progress
             aria-label="Books reviewed"
             className="h-1.5"
-            value={
-              draft.rows.length ? (100 * reviewed) / draft.rows.length : 100
-            }
+            value={cards.length ? (100 * reviewed) / cards.length : 100}
           />
         </div>
         <div className="flex shrink-0 gap-1 sm:ml-4">
@@ -1265,7 +1780,6 @@ const Review = ({ draft }: { draft: HistoryImportResponse }) => {
           </Button>
         </div>
       </div>
-      <DayConflicts draft={draft} />
       {/* Keyed by the draft, so one replaced from another tab starts with
           its sections closed. */}
       <div
@@ -1276,18 +1790,18 @@ const Review = ({ draft }: { draft: HistoryImportResponse }) => {
         <ShelvesSection draft={draft} />
       </div>
       {GROUPS.map((group) => {
-        const rows = draft.rows.filter((row) => row.group === group.key);
-        if (rows.length === 0) return null;
+        const inGroup = cards.filter((c) => c.card.section === group.key);
+        if (inGroup.length === 0) return null;
         return (
           // Keyed by the draft too, so a draft replaced from another tab
           // closes a Skip all dialog left open on the old one.
           <GroupSection
+            cards={inGroup}
             draftId={draft.id}
             group={group}
             includedShelves={includedShelves}
             key={`${draft.id}-${group.key}`}
             onChoose={setChoosing}
-            rows={rows}
             serviceKey={draft.service}
           />
         );

@@ -102,6 +102,24 @@ const (
 	HistoryImportDuplicateSameImportedDays = "same_imported_days"
 )
 
+// History Import combine kinds: what a row's pass, or several rows'
+// passes, did to a Read-through the user has.
+const (
+	//tygo:emit export type HistoryImportCombineKind = typeof HistoryImportCombineImported | typeof HistoryImportCombineFilled | typeof HistoryImportCombineKept | typeof HistoryImportCombineMatched;
+	// HistoryImportCombineImported is a Read-through that takes the
+	// export's days where the two differ.
+	HistoryImportCombineImported = "imported"
+	// HistoryImportCombineFilled is a Read-through that takes days it
+	// didn't know from the export, keeping its own where they differ.
+	HistoryImportCombineFilled = "filled"
+	// HistoryImportCombineKept is a Read-through whose days differ from the
+	// export's and stay as they are.
+	HistoryImportCombineKept = "kept"
+	// HistoryImportCombineMatched is a Read-through the export agrees with,
+	// which stays as it is.
+	HistoryImportCombineMatched = "matched"
+)
+
 // HistoryImportRow is one book of a draft History Import: what the export
 // said of it, the Books it matched, and the user's decisions so far.
 type HistoryImportRow struct {

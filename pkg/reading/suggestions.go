@@ -284,7 +284,7 @@ func (svc *Service) describeSuggestions(ctx context.Context, user *models.User, 
 			if link == nil {
 				continue
 			}
-			s := &ReadThroughSuggestion{Book: *link, Title: fullTitle(book.Title, book.Subtitle), Authors: authors[id]}
+			s := &ReadThroughSuggestion{Book: *link, Title: book.Title, Subtitle: subtitleOf(book.Subtitle), Authors: authors[id]}
 			if s.Authors == nil {
 				s.Authors = []string{}
 			}
@@ -299,6 +299,14 @@ func (svc *Service) describeSuggestions(ctx context.Context, user *models.User, 
 
 // fullTitle is a Book's title with its subtitle after a colon, which tells
 // volumes of a series apart.
+// subtitleOf is subtitle, nil when it's empty.
+func subtitleOf(subtitle *string) *string {
+	if subtitle == nil || *subtitle == "" {
+		return nil
+	}
+	return subtitle
+}
+
 func fullTitle(title string, subtitle *string) string {
 	if subtitle == nil || *subtitle == "" {
 		return title

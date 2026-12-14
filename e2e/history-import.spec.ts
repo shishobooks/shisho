@@ -108,8 +108,9 @@ test.describe("History Import", () => {
       .click();
     await dialog.getByRole("button", { name: "Save" }).click();
     await expect(dialog).toBeHidden();
+    // With every book in it decided, the section folds out of the way.
     await expect(
-      needsChoice.getByText("Confirmed", { exact: true }),
+      needsChoice.getByRole("button", { name: "Show Needs a choice" }),
     ).toBeVisible();
 
     // The favorites shelf becomes a List, and the to-read book joins To
@@ -123,12 +124,14 @@ test.describe("History Import", () => {
       page.getByRole("region", { name: "To Read", exact: true }),
     ).toContainText("Applying adds 1 book to the end of your To Read");
 
-    for (const group of ["Suggested matches", "Staying unlinked"]) {
-      await page
-        .getByRole("region", { name: new RegExp(`^${group}`) })
-        .getByRole("button", { name: `Confirm all ${group}` })
-        .click();
-    }
+    await page
+      .getByRole("region", { name: /^Suggested matches/ })
+      .getByRole("button", { name: "Confirm all Suggested matches" })
+      .click();
+    await page
+      .getByRole("region", { name: /^Staying unlinked/ })
+      .getByRole("button", { name: "Keep all unlinked" })
+      .click();
     await expect(page.getByText("Every book is decided.")).toBeVisible();
     await apply.click();
 

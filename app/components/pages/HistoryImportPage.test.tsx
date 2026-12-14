@@ -15,7 +15,11 @@ import { AuthProvider } from "@/components/contexts/Auth";
 import { MobileNavProvider } from "@/contexts/MobileNav";
 import { mockCoverDimensions } from "@/testing/coverDimensions";
 import type {
+  HistoryImportCard,
   HistoryImportCombine,
+  HistoryImportGroup,
+  HistoryImportOutcome,
+  HistoryImportOutcomeCombined,
   HistoryImportResponse,
   HistoryImportRowPlan,
   HistoryImportRowResponse,
@@ -38,6 +42,7 @@ const suggestion = (
 ): ReadThroughSuggestion => ({
   book: { id, library_id: 7, cover_cache_key: "" },
   title,
+  subtitle: null,
   authors: ["Ann Author"],
   library_name: libraryName,
 });
@@ -60,8 +65,9 @@ const plan = (overrides: Partial<HistoryImportRowPlan> = {}) => ({
   status: null,
   status_after: null,
   needs_reference_choice: false,
-  underway_after_ended: false,
+  ended: null,
   to_read: null,
+  to_read_position: null,
   ...overrides,
 });
 
@@ -118,31 +124,132 @@ const conflict: HistoryImportCombine = {
     end_day: "2026-03-09",
     paused: false,
   },
+  existing_row_id: null,
   pass: 0,
   conflict: true,
   shisho_days: { begin_day: "2026-03-01", end_day: "2026-03-10" },
   imported_days: { begin_day: "2026-03-01", end_day: "2026-03-09" },
 };
 
-const draftOf = (rows: HistoryImportRowResponse[]): HistoryImportResponse => ({
-  id: 1,
-  created_at: "2026-03-01T00:00:00Z",
-  updated_at: "2026-03-01T00:00:00Z",
-  service: "goodreads",
-  applied_at: null,
-  read_throughs_created: 0,
-  unlinked_created: 0,
-  read_throughs_updated: 0,
-  read_throughs_linked: 0,
-  ratings_set: 0,
-  rows_skipped: 0,
-  to_read_added: 0,
-  lists_created: 0,
-  list_entries_added: 0,
-  rows,
-  undecided: rows.filter((r) => !r.confirmed && r.target !== "skip").length,
-  shelves: [],
-});
+// outcomeOf is what the server says applying one row on its own does,
+// from its plan and choices.
+const outcomeOf = (
+  row: HistoryImportRowResponse,
+): HistoryImportOutcome | null => {
+  const p = row.plan;
+  if (!p || row.target === null || row.target === "skip") return null;
+  const choice = (pass: number) =>
+    row.pass_choices[pass] ?? { keep_days: "book", duplicate: "separate" };
+  const combined = [
+    ...p.combines.map((c) => ({
+      c,
+      imported: c.conflict && choice(c.pass).keep_days === "read_through",
+    })),
+    ...p.duplicates
+      .filter((c) => choice(c.pass).duplicate !== "separate")
+      .map((c) => ({
+        c,
+        imported: choice(c.pass).duplicate === "same_imported_days",
+      })),
+  ].map(({ c, imported }): HistoryImportOutcomeCombined => {
+    const after = {
+      ...c.existing,
+      ...(imported ? c.imported_days : c.shisho_days),
+    };
+    const filled =
+      after.begin_day !== c.existing.begin_day ||
+      after.end_day !== c.existing.end_day;
+    return {
+      before: c.existing,
+      after,
+      row_ids: [row.id],
+      kind: imported
+        ? "imported"
+        : filled
+          ? "filled"
+          : c.conflict
+            ? "kept"
+            : "matched",
+      conflict: c.conflict,
+    };
+  });
+  return {
+    created: p.creates.map((pass) => ({ pass, row_ids: [row.id] })),
+    combined,
+    linked: Array.from({ length: p.links }, () => ({
+      outcome: "finished" as const,
+      begin_day: null,
+      end_day: "2025-01-05",
+      paused: false,
+    })),
+    joins: p.joins,
+    rating_before: null,
+    rating_after: p.rating_applies
+      ? row.data.rating_units
+      : p.links_rating
+        ? 16
+        : null,
+    rating_row_id: p.rating_applies ? row.id : null,
+    status_before: p.status ?? null,
+    status_after: p.status_after ?? null,
+  };
+};
+
+const SECTION_ORDER: HistoryImportGroup[] = [
+  "needs_choice",
+  "suggested",
+  "confident",
+  "unlinked",
+];
+
+// draftOf is a draft of the rows, each on a card of its own unless cards
+// groups them by row id, with the outcome the server would give.
+interface CardOf {
+  rows: number[];
+  outcome?: HistoryImportOutcome | null;
+}
+
+const draftOf = (
+  rows: HistoryImportRowResponse[],
+  cards: CardOf[] = [],
+): HistoryImportResponse => {
+  const grouped = new Set(cards.flatMap((c) => c.rows));
+  const all: CardOf[] = [
+    ...cards,
+    ...rows.filter((r) => !grouped.has(r.id)).map((r) => ({ rows: [r.id] })),
+  ];
+  const cardOf = ({ rows: ids, outcome }: CardOf): HistoryImportCard => {
+    const of = rows.filter((r) => ids.includes(r.id));
+    return {
+      id: of[0].id,
+      section: SECTION_ORDER.find((g) => of.some((r) => r.group === g))!,
+      row_ids: of.map((r) => r.id),
+      outcome: outcome === undefined ? outcomeOf(of[0]) : outcome,
+    };
+  };
+  return {
+    id: 1,
+    created_at: "2026-03-01T00:00:00Z",
+    updated_at: "2026-03-01T00:00:00Z",
+    service: "goodreads",
+    applied_at: null,
+    read_throughs_created: 0,
+    unlinked_created: 0,
+    read_throughs_updated: 0,
+    read_throughs_linked: 0,
+    ratings_set: 0,
+    rows_skipped: 0,
+    to_read_added: 0,
+    lists_created: 0,
+    list_entries_added: 0,
+    rows,
+    undecided: rows.filter((r) => !r.confirmed && r.target !== "skip").length,
+    shelves: [],
+    cards: all
+      .map(cardOf)
+      .sort((a, b) => (a.row_ids[0] ?? 0) - (b.row_ids[0] ?? 0)),
+  };
+};
 
 const reviewRows = [
   importRow(1, "Twin Tide", {
@@ -301,8 +408,48 @@ const renderPage = ({
 const section = (name: string) =>
   screen.getByRole("region", { name: new RegExp(`^${name}`) });
 
+// rowOf is the card of the book, or of the row with no book, by title.
 const rowOf = (title: string) =>
-  screen.getAllByText(title)[0].closest("li") as HTMLElement;
+  screen.getAllByRole("listitem", { name: title })[0];
+
+// openSection opens a section, as one whose every book is decided starts
+// closed.
+const openSection = async (
+  user: ReturnType<typeof userEvent.setup>,
+  name: string,
+) => {
+  await user.click(
+    screen.getByRole("button", { name: `Show ${name}`, expanded: false }),
+  );
+};
+
+// expand opens a folded card, as a decided one starts.
+const expand = async (
+  user: ReturnType<typeof userEvent.setup>,
+  title: string,
+) => {
+  await user.click(
+    within(rowOf(title)).getByRole("button", {
+      name: `Show ${title}`,
+      expanded: false,
+    }),
+  );
+};
+
+// summaryOf is each line of a card's summary, without the lines under
+// it, and those lines.
+const summaryOf = (title: string) =>
+  Array.from(
+    within(rowOf(title)).getByRole("list", { name: "What importing does" })
+      .children,
+  ).map((item) => {
+    const line = item.cloneNode(true) as HTMLElement;
+    const items = Array.from(line.querySelectorAll("ul li")).map(
+      (li) => li.textContent,
+    );
+    line.querySelector("ul")?.remove();
+    return { line: line.textContent, items };
+  });
 
 const chooseFile = async (
   user: ReturnType<typeof userEvent.setup>,
@@ -341,9 +488,9 @@ describe("HistoryImportPage", () => {
         .getAllByRole("heading", { level: 2 })
         .map((h) => h.textContent?.replace(/\d+ books?$/, "").trim()),
     ).toEqual([
-      "Needs a choice",
-      "Suggested matches",
       "Matched",
+      "Suggested matches",
+      "Needs a choice",
       "Staying unlinked",
     ]);
     expect(
@@ -455,7 +602,7 @@ describe("HistoryImportPage", () => {
     ).toBeVisible();
   });
 
-  it("chooses whose dates a conflict keeps, one row or every row", async () => {
+  it("chooses whose dates a conflict keeps", async () => {
     const { served, user } = renderPage({ draft: draftOf(reviewRows) });
 
     await screen.findByRole("heading", { name: "Import from Goodreads" });
@@ -469,15 +616,6 @@ describe("HistoryImportPage", () => {
       method: "PATCH",
       path: "/api/reading/imports/draft/rows/4",
       body: { pass: 0, keep_days: "read_through" },
-    });
-
-    await user.click(
-      screen.getByRole("button", { name: "Use Goodreads' dates for all" }),
-    );
-    expect(last(served)).toMatchObject({
-      method: "POST",
-      path: "/api/reading/imports/draft/rows/bulk",
-      body: { id: 1, keep_days: "read_through" },
     });
   });
 
@@ -721,21 +859,6 @@ describe("HistoryImportPage", () => {
     expect(screen.queryByRole("button", { name: "Upload export" })).toBeNull();
   });
 
-  it("says how many books use the export's dates in a conflict", async () => {
-    renderPage({
-      draft: draftOf([
-        importRow(4, "Glass Orchard", {
-          pass_choices: [{ keep_days: "read_through", duplicate: "separate" }],
-          plan: plan({ creates: [], combines: [conflict] }),
-        }),
-      ]),
-    });
-
-    expect(
-      await screen.findByText(/\(Goodreads' dates for 1 book\)/),
-    ).toBeVisible();
-  });
-
   it("leaves no Confirm all on the rows that each need a choice", async () => {
     renderPage({ draft: draftOf(reviewRows) });
 
@@ -776,6 +899,12 @@ describe("HistoryImportPage", () => {
     });
 
     await screen.findByRole("heading", { name: "Import from Goodreads" });
+    // Skipped, each folds out of the way until opened, and so does each
+    // section.
+    await openSection(user, "Needs a choice");
+    await openSection(user, "Suggested matches");
+    await openSection(user, "Staying unlinked");
+    await expand(user, "Lantern Season");
     await user.click(
       within(rowOf("Lantern Season")).getByRole("button", {
         name: "Undo skip Lantern Season",
@@ -787,6 +916,7 @@ describe("HistoryImportPage", () => {
       body: { target: "book", book_id: 3, confirmed: false },
     });
 
+    await expand(user, "Northbound");
     await user.click(
       within(rowOf("Northbound")).getByRole("button", {
         name: "Undo skip Northbound",
@@ -798,6 +928,7 @@ describe("HistoryImportPage", () => {
     });
 
     // A row that matched several Books asks which one.
+    await expand(user, "Twin Tide");
     await user.click(
       within(rowOf("Twin Tide")).getByRole("button", {
         name: "Undo skip Twin Tide",
@@ -879,14 +1010,19 @@ describe("HistoryImportPage", () => {
     renderPage({ draft: draftOf(reviewRows) });
 
     await screen.findByRole("heading", { name: "Import from Goodreads" });
-    expect(within(rowOf("Lantern Season")).queryByText("Novels")).toBeNull();
+    // The library follows "In Shisho", as a book's page names it.
+    expect(
+      within(rowOf("Lantern Season")).getByText("In Shisho"),
+    ).toHaveTextContent(/^In Shisho$/);
     cleanup();
 
     const { user } = renderPage({ draft: draftOf(reviewRows), libraries: 2 });
     await screen.findByRole("heading", { name: "Import from Goodreads" });
-    expect(
-      await within(rowOf("Lantern Season")).findByText("Novels"),
-    ).toBeVisible();
+    await waitFor(() =>
+      expect(
+        within(rowOf("Lantern Season")).getByText("In Shisho"),
+      ).toHaveTextContent("In Shisho · Novels"),
+    );
     await user.click(
       within(rowOf("Twin Tide")).getByRole("button", {
         name: "Change where Twin Tide goes",
@@ -929,6 +1065,7 @@ describe("HistoryImportPage", () => {
     const matching = {
       existing: finished,
       imported: { ...finished, begin_day: null },
+      existing_row_id: null,
       pass: 0,
       conflict: false,
       shisho_days: { begin_day: "2026-03-01", end_day: "2026-03-10" },
@@ -1057,10 +1194,7 @@ describe("HistoryImportPage", () => {
     });
 
     await screen.findByRole("heading", { name: "Import from Goodreads" });
-    const summary = (title: string) =>
-      within(rowOf(title))
-        .getAllByRole("listitem")
-        .map((item) => item.textContent);
+    const summary = (title: string) => summaryOf(title).map((l) => l.line);
     expect(summary("Started")).toContain("Marks it Currently Reading");
     expect(summary("Paused One")).toContain("Marks it Paused");
     expect(summary("Finished Fresh")).toContain("Marks it Read");
@@ -1071,15 +1205,21 @@ describe("HistoryImportPage", () => {
       summary("Choice Pending").some((line) => line?.startsWith("Marks it")),
       "the status waits on the Reference choice",
     ).toBe(false);
-    expect(summary("Kept And Filled")).toEqual(
-      expect.arrayContaining([
-        "Fills in missing dates on 1 Read-through you have",
-        "Keeps Shisho's dates for 1 Read-through you have",
-      ]),
+    // A Read-through that takes a day it lacked is filled in, though
+    // Shisho's other day won.
+    expect(summary("Kept And Filled")).toContain(
+      "Fills in missing dates on 1 Read-through you have",
     );
-    expect(summary("Rated Unlinked")).toContain(
-      "Gives the book the Rating its unlinked Read-throughs have",
+    expect(summary("Rated Unlinked")).toContainEqual(
+      expect.stringMatching(
+        /^Gives the book the Rating its unlinked Read-throughs have:/,
+      ),
     );
+    expect(
+      within(rowOf("Rated Unlinked")).getByRole("img", {
+        name: "Rated 4 stars",
+      }),
+    ).toBeVisible();
     expect(summary("Rated Unlinked")).not.toContain(
       "Keeps the Rating you have",
     );
@@ -1103,10 +1243,12 @@ describe("HistoryImportPage", () => {
       summary("Unread"),
       "joining To Read says the status it leaves",
     ).not.toContain("Marks it To Read");
-    expect(summary("Unread")).toContain("To Read, #1");
+    expect(within(rowOf("Unread")).getByText("To Read, #1")).toBeVisible();
+    expect(
+      within(rowOf("Unread Elsewhere")).getByText("Shelves: favorites, owned"),
+    ).toBeVisible();
     expect(summary("Unread Elsewhere")).toEqual(
       expect.arrayContaining([
-        "Shelves: favorites, owned",
         "Leaves it off To Read, which needs a book in Shisho",
         "Leaves out its 2 shelves, since Lists need a book in Shisho",
       ]),
@@ -1117,6 +1259,397 @@ describe("HistoryImportPage", () => {
     expect(summary("Was Reference")).not.toContain("Marks it Paused");
     expect(summary("Stays Reference")).toContain(
       "Marks it finished today and keeps it Reference",
+    );
+  });
+
+  // Two editions in the export that both match Court of Frost: one stopped,
+  // one finished.
+  const frost = suggestion(20, "Court of Frost");
+  const stopped = {
+    outcome: "abandoned" as const,
+    begin_day: "2024-01-02",
+    end_day: "2024-01-20",
+    paused: false,
+  };
+  const finished = {
+    outcome: "finished" as const,
+    begin_day: "2025-02-01",
+    end_day: "2025-02-09",
+    paused: false,
+  };
+  const editions = (
+    overrides: Partial<HistoryImportRowResponse> = {},
+  ): HistoryImportRowResponse[] => [
+    importRow(21, "Court of Frost (Illustrated)", {
+      book: frost,
+      candidates: [frost],
+      data: {
+        ...importRow(21, "Court of Frost (Illustrated)").data,
+        status: "did_not_finish",
+        passes: [stopped],
+        rating_units: 12,
+      },
+      plan: plan({ creates: [stopped], status_after: "did_not_finish" }),
+    }),
+    importRow(22, "Court of Frost (Audio)", {
+      group: "suggested",
+      book: frost,
+      candidates: [frost],
+      data: {
+        ...importRow(22, "Court of Frost (Audio)").data,
+        passes: [finished],
+        rating_units: 18,
+      },
+      plan: plan({ creates: [finished], status_after: "read" }),
+      ...overrides,
+    }),
+  ];
+  const editionsCard = {
+    rows: [21, 22],
+    outcome: {
+      created: [
+        { pass: stopped, row_ids: [21] },
+        { pass: finished, row_ids: [22] },
+      ],
+      combined: [],
+      linked: [],
+      joins: 0,
+      rating_before: null,
+      rating_after: 18,
+      rating_row_id: 22,
+      status_before: null,
+      status_after: "read" as const,
+    },
+  };
+
+  it("puts the entries matching one book on one card, counted as one book", async () => {
+    const { served, user } = renderPage({
+      draft: draftOf(editions(), [editionsCard]),
+    });
+
+    await screen.findByRole("heading", { name: "Import from Goodreads" });
+    expect(
+      screen.getAllByRole("listitem", { name: "Court of Frost" }),
+    ).toHaveLength(1);
+    // Its least sure entry is a suggestion, so the card is too.
+    expect(
+      within(section("Suggested matches")).getByRole("listitem", {
+        name: "Court of Frost",
+      }),
+    ).toBeVisible();
+    expect(screen.queryByRole("region", { name: /^Matched/ })).toBeNull();
+    expect(
+      within(section("Suggested matches")).getByRole("heading", { level: 2 }),
+    ).toHaveTextContent(/1 book$/);
+    expect(screen.getByText("1 book left to confirm or skip.")).toBeVisible();
+
+    const card = within(rowOf("Court of Frost"));
+    expect(card.getByText("From Goodreads · 2 entries")).toBeVisible();
+    expect(
+      card.getAllByRole("heading", { level: 4 }).map((h) => h.textContent),
+    ).toEqual([
+      "Entry 1: Court of Frost (Illustrated)",
+      "Entry 2: Court of Frost (Audio)",
+    ]);
+
+    // The summary is the book's once both are in: each Read-through with
+    // its dates and entry, the status the later one leaves, and whose
+    // Rating it takes.
+    const summary = summaryOf("Court of Frost");
+    expect(summary[0].line).toBe("Adds 2 Read-throughs");
+    expect(summary[0].items).toEqual([
+      expect.stringMatching(/^Did Not Finish, .*\(entry 1\)$/),
+      expect.stringMatching(/^Finished, .*\(entry 2\)$/),
+    ]);
+    expect(summary.map((l) => l.line)).toContain("Marks it Read");
+    expect(summary.map((l) => l.line)).not.toContain("Marks it Did Not Finish");
+    expect(summary.map((l) => l.line)).toContainEqual(
+      expect.stringMatching(/^Brings in its Rating: .* \(entry 2\)$/),
+    );
+    expect(
+      card.getAllByRole("img", { name: "Rated 4.5 stars" }),
+    ).not.toHaveLength(0);
+
+    // One Confirm confirms every entry of the card.
+    await user.click(
+      card.getByRole("button", { name: "Confirm Court of Frost" }),
+    );
+    expect(last(served)).toMatchObject({
+      method: "POST",
+      path: "/api/reading/imports/draft/rows/bulk",
+      body: { id: 1, card: 21, confirm: true },
+    });
+  });
+
+  it("asks which of two entries' dates to keep by their numbers on the card", async () => {
+    const { served, user } = renderPage({
+      draft: draftOf(
+        editions({
+          plan: plan({
+            creates: [],
+            combines: [{ ...conflict, existing_row_id: 21 }],
+            status_after: "read",
+          }),
+        }),
+        [editionsCard],
+      ),
+    });
+
+    await screen.findByRole("heading", { name: "Import from Goodreads" });
+    const card = within(rowOf("Court of Frost"));
+    expect(
+      card.queryByRole("radiogroup", {
+        name: "Which dates should Shisho keep?",
+      }),
+      "a choice between entries isn't about Shisho's dates",
+    ).toBeNull();
+    const choice = within(
+      card.getByRole("radiogroup", {
+        name: "Entries 1 and 2 are one Read-through with different dates. Which should Shisho keep?",
+      }),
+    );
+    expect(
+      choice.getByRole("radio", { name: /Entry 1's dates/ }),
+    ).toBeChecked();
+    await user.click(choice.getByRole("radio", { name: /Entry 2's dates/ }));
+
+    expect(last(served)).toMatchObject({
+      method: "PATCH",
+      path: "/api/reading/imports/draft/rows/22",
+      body: { pass: 0, keep_days: "read_through" },
+    });
+  });
+
+  it("keeps a skipped entry on its card, and undoing the skip puts it back on that book", async () => {
+    const { served, user } = renderPage({
+      draft: draftOf(
+        editions({
+          target: "skip",
+          // It matched two books; the skip remembers which it was on.
+          candidates: [frost, suggestion(30, "Court of Frost", "Comics")],
+          plan: null,
+        }),
+        [{ ...editionsCard, outcome: outcomeOf(editions()[0]) }],
+      ),
+    });
+
+    await screen.findByRole("heading", { name: "Import from Goodreads" });
+    const card = within(rowOf("Court of Frost"));
+    expect(card.getByText("Skipped")).toBeVisible();
+    expect(summaryOf("Court of Frost")[0].line).toBe("Adds 1 Read-through");
+    await user.click(
+      card.getByRole("button", {
+        name: "Undo skip entry 2, Court of Frost (Audio)",
+      }),
+    );
+
+    expect(last(served)).toMatchObject({
+      method: "PATCH",
+      path: "/api/reading/imports/draft/rows/22",
+      body: { target: "book", book_id: 20, confirmed: false },
+    });
+  });
+
+  it("names what Shisho has when the export has a book underway that Shisho has ended", async () => {
+    const underway = (begin: string | null) => ({
+      outcome: "underway" as const,
+      begin_day: begin,
+      end_day: null,
+      paused: false,
+    });
+    const ended = {
+      pass: {
+        outcome: "finished" as const,
+        begin_day: "2025-11-01",
+        end_day: "2025-12-20",
+        paused: false,
+      },
+      row_id: null,
+    };
+    const reading = (
+      id: number,
+      title: string,
+      begin: string | null,
+    ): HistoryImportRowResponse =>
+      importRow(id, title, {
+        data: {
+          ...importRow(id, title).data,
+          status: "currently_reading",
+          passes: [underway(begin)],
+        },
+        plan: plan({ creates: [underway(begin)], ended }),
+      });
+    renderPage({
+      draft: draftOf([
+        reading(1, "Jade Legacy", "2025-11-15"),
+        reading(2, "Jade War", null),
+      ]),
+    });
+
+    await screen.findByRole("heading", { name: "Import from Goodreads" });
+    expect(
+      within(rowOf("Jade Legacy")).getByText(/says you started/),
+    ).toHaveTextContent(
+      /^Goodreads says you started this on Nov 15, 2025 and are still reading it, but Shisho has you finishing it after that: Finished, .+\. Bringing it in adds a Read-through that's still going\. Skip it if you finished it and Goodreads is out of date\.$/,
+    );
+    expect(
+      within(rowOf("Jade War")).getByText(/no start date/),
+    ).toHaveTextContent(
+      /^Goodreads says you're reading this, with no start date, and Shisho has you finishing it: Finished, .+\. Keep it if you started it again after that, and it comes in as a new Read-through that's still going\. Skip it if Goodreads is out of date\.$/,
+    );
+  });
+
+  it("lists the sections surest first, closing one once every book in it is decided", async () => {
+    const { user } = renderPage({
+      draft: draftOf([
+        importRow(1, "Glass Orchard", { confirmed: true }),
+        importRow(2, "Lantern Season", { group: "suggested" }),
+      ]),
+    });
+
+    await screen.findByRole("heading", { name: "Import from Goodreads" });
+    expect(
+      screen.getByRole("button", { name: "Show Matched", expanded: false }),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("listitem", { name: "Glass Orchard" }),
+    ).toBeNull();
+    expect(rowOf("Lantern Season")).toBeVisible();
+
+    await openSection(user, "Matched");
+    expect(rowOf("Glass Orchard")).toBeVisible();
+    await user.click(
+      screen.getByRole("button", {
+        name: "Hide Suggested matches",
+        expanded: true,
+      }),
+    );
+    expect(
+      screen.queryByRole("listitem", { name: "Lantern Season" }),
+    ).toBeNull();
+  });
+
+  it("folds a decided card to a line, and opens it again to change it", async () => {
+    const { served, user } = renderPage({
+      draft: draftOf([
+        importRow(1, "Glass Orchard", { confirmed: true }),
+        importRow(2, "Lantern Season"),
+      ]),
+    });
+
+    await screen.findByRole("heading", { name: "Import from Goodreads" });
+    // The confirmed one is a line, with what it does in short.
+    const folded = within(rowOf("Glass Orchard"));
+    expect(folded.getByText("Confirmed")).toBeVisible();
+    expect(folded.getByText(/^Adds 1 Read-through/)).toBeVisible();
+    expect(folded.queryByText(/^From Goodreads/)).toBeNull();
+    expect(folded.queryByRole("button", { name: /^Skip/ })).toBeNull();
+    // The one to review stays open.
+    expect(
+      within(rowOf("Lantern Season")).getByText("From Goodreads"),
+    ).toBeVisible();
+
+    await expand(user, "Glass Orchard");
+    const open = within(rowOf("Glass Orchard"));
+    expect(open.getByText("From Goodreads")).toBeVisible();
+    expect(
+      open.getByRole("button", { name: "Hide Glass Orchard", expanded: true }),
+    ).toBeVisible();
+    await user.click(
+      open.getByRole("button", { name: "Undo confirm Glass Orchard" }),
+    );
+    expect(last(served)).toMatchObject({
+      method: "POST",
+      path: "/api/reading/imports/draft/rows/bulk",
+      body: { id: 1, card: 1, unconfirm: true },
+    });
+  });
+
+  it("shows titles and subtitles apart, as a book's page does, with each Rating by its title", async () => {
+    const row = importRow(1, "The Subtle Art: A Counterintuitive Approach", {
+      book: {
+        ...suggestion(1, "The Subtle Art"),
+        subtitle: "A Counterintuitive Approach",
+      },
+    });
+    renderPage({
+      draft: draftOf(
+        [row],
+        [{ rows: [1], outcome: { ...outcomeOf(row)!, rating_before: 12 } }],
+      ),
+    });
+
+    await screen.findByRole("heading", { name: "Import from Goodreads" });
+    const card = within(rowOf("The Subtle Art"));
+    expect(card.getByRole("link", { name: "The Subtle Art" })).toBeVisible();
+    expect(
+      card.getByRole("heading", { level: 4, name: "The Subtle Art" }),
+    ).toBeVisible();
+    // The book's and the entry's.
+    expect(card.getAllByText("A Counterintuitive Approach")).toHaveLength(2);
+    expect(card.getAllByText("by Ann Author")).toHaveLength(2);
+    const entry = within(
+      card
+        .getByRole("heading", { level: 4, name: "The Subtle Art" })
+        .closest("li") as HTMLElement,
+    );
+    // Each Rating sits beside its own title.
+    expect(
+      card.getByRole("link", { name: "The Subtle Art" }).parentElement,
+    ).toContainElement(card.getByRole("img", { name: "Rated 3 stars" }));
+    expect(
+      entry.getByRole("heading", { level: 4 }).parentElement,
+    ).toContainElement(entry.getByRole("img", { name: "Rated 4.5 stars" }));
+    expect(entry.getByText(/^Finished, /)).not.toContainElement(
+      entry.getByRole("img", { name: "Rated 4.5 stars" }),
+    );
+  });
+
+  it("says where on To Read a book joining it lands, or stays", async () => {
+    renderPage({
+      draft: draftOf([
+        importRow(9, "Queued", {
+          data: {
+            ...importRow(9, "Queued").data,
+            status: "to_read",
+            passes: [],
+            rating_units: null,
+          },
+          to_read_place: 2,
+          plan: plan({
+            creates: [],
+            rating_applies: false,
+            status: "to_read",
+            status_after: "to_read",
+            to_read: "queued",
+            to_read_position: 4,
+          }),
+        }),
+        importRow(8, "Unread", {
+          data: {
+            ...importRow(8, "Unread").data,
+            status: "to_read",
+            passes: [],
+            rating_units: null,
+          },
+          to_read_place: 1,
+          plan: plan({
+            creates: [],
+            rating_applies: false,
+            status_after: "to_read",
+            to_read: "add",
+            to_read_position: 18,
+          }),
+        }),
+      ]),
+    });
+
+    await screen.findByRole("heading", { name: "Import from Goodreads" });
+    expect(summaryOf("Unread").map((l) => l.line)).toContain(
+      "Adds it to the end of your To Read, at #18",
+    );
+    expect(summaryOf("Queued").map((l) => l.line)).toContain(
+      "Already on your To Read at #4, where it stays",
     );
   });
 
@@ -1143,11 +1676,29 @@ describe("HistoryImportPage", () => {
         toReadRow(1, "Third Pick", 3, {
           plan: plan({ creates: [], to_read: "read" }),
         }),
-        toReadRow(2, "First Pick", 1),
+        toReadRow(2, "First Pick", 1, {
+          plan: plan({
+            creates: [],
+            rating_applies: false,
+            to_read: "add",
+            to_read_position: 5,
+          }),
+        }),
         toReadRow(3, "Second Pick", 2, {
           target: "skip",
           book: null,
           plan: null,
+        }),
+        toReadRow(5, "Fourth Pick", 4, {
+          group: "unlinked",
+          candidates: [],
+          target: "unlinked",
+          book: null,
+          plan: plan({
+            creates: [],
+            rating_applies: false,
+            to_read: "unlinked",
+          }),
         }),
         importRow(4, "Read Book"),
       ]),
@@ -1155,19 +1706,30 @@ describe("HistoryImportPage", () => {
 
     const toRead = await screen.findByRole("region", { name: "To Read" });
     expect(toRead).toHaveTextContent(
-      "3 books on your Goodreads To Read. Applying adds 1 book to the end of your To Read, in Goodreads' order.",
+      "4 books on your Goodreads To Read. Applying adds 1 book to the end of your To Read, at #5, in Goodreads' order.",
     );
     await user.click(
       within(toRead).getByRole("button", { name: "Show the order" }),
     );
-    expect(
+    const order = () =>
       within(toRead)
         .getAllByRole("listitem")
-        .map((item) => item.textContent),
-    ).toEqual([
-      "1.First PickJoins your To Read",
+        .map((item) => item.textContent);
+    // Books Shisho doesn't have add nothing, so they wait for the switch.
+    expect(order()).toEqual([
+      "1.First PickJoins your To Read at #5",
+      "3.Third PickNot added: has a Read-through",
+    ]);
+    await user.click(
+      within(toRead).getByRole("switch", {
+        name: "Include the 2 books not in Shisho",
+      }),
+    );
+    expect(order()).toEqual([
+      "1.First PickJoins your To Read at #5",
       "2.Second PickNot added: skipped",
       "3.Third PickNot added: has a Read-through",
+      "4.Fourth PickNot added: no book in Shisho",
     ]);
   });
 
@@ -1407,7 +1969,7 @@ describe("HistoryImportPage", () => {
   });
 
   it("says what skipping a book does", async () => {
-    renderPage({
+    const { user } = renderPage({
       draft: draftOf([
         importRow(3, "Lantern Season", {
           group: "suggested",
@@ -1418,11 +1980,66 @@ describe("HistoryImportPage", () => {
     });
 
     await screen.findByRole("heading", { name: "Import from Goodreads" });
+    await openSection(user, "Suggested matches");
+    const card = within(rowOf("Lantern Season"));
+    expect(card.getByText("Skipped")).toBeVisible();
+    expect(card.getByText("Nothing from Goodreads comes in")).toBeVisible();
+    await expand(user, "Lantern Season");
     expect(
       within(rowOf("Lantern Season")).getByText(
         "Skipped: nothing from Goodreads comes in for this book in this import, and what Shisho has stays as it is.",
       ),
     ).toBeVisible();
+  });
+
+  it("says keeping a book with no match unlinked lets it be linked later", async () => {
+    const { user } = renderPage({
+      draft: draftOf([
+        importRow(4, "Faraway Shore", {
+          group: "unlinked",
+          target: "unlinked",
+          book: null,
+        }),
+        importRow(5, "Distant Harbor", {
+          group: "unlinked",
+          target: "unlinked",
+          book: null,
+          confirmed: true,
+        }),
+      ]),
+    });
+
+    await screen.findByRole("heading", { name: "Import from Goodreads" });
+    expect(
+      screen.getByText(
+        "Shisho found no match. Keep a book unlinked to bring it in as Read-throughs you can link to a book later in Reading History. Skip it and none of it comes in.",
+      ),
+    ).toBeVisible();
+    expect(summaryOf("Faraway Shore")[0].line).toBe(
+      "Adds 1 unlinked Read-through, to link to a book later",
+    );
+    // Its buttons say what confirming does.
+    expect(
+      screen.getByRole("button", { name: "Keep all unlinked" }),
+    ).toBeVisible();
+    expect(
+      within(rowOf("Faraway Shore")).getByRole("button", {
+        name: "Keep unlinked Faraway Shore",
+      }),
+    ).toBeVisible();
+    expect(
+      within(rowOf("Distant Harbor")).getByText("Kept unlinked"),
+    ).toBeVisible();
+    await expand(user, "Distant Harbor");
+    expect(
+      within(rowOf("Distant Harbor")).getByRole("button", {
+        name: "Undo keep Distant Harbor",
+      }),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: /^(Undo )?Confirm/ }),
+    ).toBeNull();
+    expect(screen.queryByText("Confirmed")).toBeNull();
   });
 
   it("skips every book of a group after asking", async () => {

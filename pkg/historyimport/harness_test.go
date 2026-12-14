@@ -21,6 +21,7 @@ import (
 	"github.com/shishobooks/shisho/pkg/errcodes"
 	"github.com/shishobooks/shisho/pkg/models"
 	"github.com/shishobooks/shisho/pkg/reading"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/uptrace/bun"
 )
@@ -152,11 +153,83 @@ func (a *importAPI) applyID(id int) *httptest.ResponseRecorder {
 	return a.do(http.MethodPost, "/imports/draft/apply", ApplyHistoryImportPayload{ID: id, Today: today})
 }
 
+// mustApply applies the draft the user has, which must apply, and checks
+// each Book ends up as its card said it would.
 func (a *importAPI) mustApply() models.HistoryImport {
 	a.t.Helper()
-	rec := a.apply()
+	draft := a.draft()
+	before := a.readThroughCounts(draft)
+	rec := a.applyID(draft.ID)
 	require.Equal(a.t, http.StatusOK, rec.Code, rec.Body.String())
+	a.checkOutcomes(draft, before)
 	return decode[models.HistoryImport](a.t, rec)
+}
+
+// cardBook is the Book card's rows go to, 0 for none.
+func cardBook(draft HistoryImportResponse, card HistoryImportCard) int {
+	for _, id := range card.RowIDs {
+		for _, row := range draft.Rows {
+			if row.ID == id && row.Plan != nil && row.Book != nil {
+				return row.Book.Book.ID
+			}
+		}
+	}
+	return 0
+}
+
+// readThroughCounts are how many Read-throughs each Book of draft's cards
+// has, by its id.
+func (a *importAPI) readThroughCounts(draft HistoryImportResponse) map[int]int {
+	a.t.Helper()
+	counts := map[int]int{}
+	for _, card := range draft.Cards {
+		if id := cardBook(draft, card); id != 0 {
+			counts[id] = len(a.book(id).ReadThroughs)
+		}
+	}
+	return counts
+}
+
+// checkOutcomes checks each Book of draft, just applied, is as its card
+// said: its Reading Status and Rating, and the Read-throughs the card
+// created or changed, with their days. before are how many Read-throughs
+// each had before.
+func (a *importAPI) checkOutcomes(draft HistoryImportResponse, before map[int]int) {
+	a.t.Helper()
+	for _, card := range draft.Cards {
+		bookID := cardBook(draft, card)
+		if card.Outcome == nil || bookID == 0 {
+			continue
+		}
+		book := a.book(bookID)
+		status := func(s *string) string {
+			if s == nil {
+				return ""
+			}
+			return *s
+		}
+		assert.Equal(a.t, status(card.Outcome.StatusAfter), status(book.Status), "the status of Book %d", bookID)
+		if card.Outcome.RatingAfter == nil {
+			assert.Nil(a.t, book.Rating, "the Rating of Book %d", bookID)
+		} else if assert.NotNil(a.t, book.Rating, "the Rating of Book %d", bookID) {
+			assert.InDelta(a.t, float64(*card.Outcome.RatingAfter)/4, *book.Rating, 0.001, "the Rating of Book %d", bookID)
+		}
+		have := passes(book.ReadThroughs)
+		var want []models.HistoryImportPass
+		for _, p := range card.Outcome.Created {
+			want = append(want, p.Pass)
+		}
+		for _, c := range card.Outcome.Combined {
+			want = append(want, c.After)
+		}
+		for _, p := range planPasses(want) {
+			assert.Contains(a.t, have, p, "the Read-throughs of Book %d", bookID)
+		}
+		// A linked Read-through may land as one of its own or combine.
+		if len(card.Outcome.Linked) == 0 {
+			assert.Len(a.t, have, before[bookID]+len(card.Outcome.Created), "how many Read-throughs Book %d has", bookID)
+		}
+	}
 }
 
 // importAll uploads content, confirms every row, and applies it.

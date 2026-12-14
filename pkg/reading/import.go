@@ -89,6 +89,9 @@ type ImportCombine struct {
 	Imported    Pass
 	// Pass is the imported pass's place in the item's Passes.
 	Pass int
+	// FromItem is the earlier item whose pass the Read-through is, when
+	// planning several items for one Book, -1 for one the user has.
+	FromItem int
 	// Conflict is true when a day both know differs.
 	Conflict bool
 	// ShishoDays and ImportedDays are the combined pass's days keeping the
@@ -150,15 +153,30 @@ type ImportPlan struct {
 	StatusAfter *string
 	// NeedsReferenceChoice is a pass underway landing on a Reference Book.
 	NeedsReferenceChoice bool
-	// UnderwayAfterEnded flags a pass underway on a Book with a Read-through
-	// that ended after it began, or with any that ended when it has no
-	// begin day: the services disagree about whether it's underway.
-	UnderwayAfterEnded bool
+	// Ended is the Book's Read-through that ended after a pass underway
+	// the row brings began, or the latest to end when the pass has no
+	// begin day: the services disagree about whether it's underway. Nil
+	// for none.
+	Ended *ImportEnded
 	// ToRead is what applying a row on the export's To Read does with To
 	// Read (a models.HistoryImportToRead), nil for a row that isn't on it.
 	ToRead *string
+	// ToReadPosition is the place on the user's To Read, from 1, that the
+	// Book is at once applied: where it lands when the row adds it, or the
+	// place it keeps when it's on To Read already. 0 for neither.
+	ToReadPosition int
 	// statusUnqueued is StatusAfter had the row not joined To Read.
 	statusUnqueued *string
+}
+
+// ImportEnded is a Read-through of the Book that ended, with its days as
+// the Book has them by the row's turn, which a pass underway clashes with.
+type ImportEnded struct {
+	ReadThrough *models.ReadThrough
+	Pass        Pass
+	// FromItem is the earlier item whose pass the Read-through is, -1 for
+	// one the user has.
+	FromItem int
 }
 
 // ImportCounts are what applying a History Import did.
@@ -169,25 +187,6 @@ type ImportCounts struct {
 	Linked          int
 	Ratings         int
 	ToReadAdded     int
-}
-
-// PlanImport works out what applying each of items for user would do,
-// without doing it, each on its own against what the user has now. The
-// caller checks the user can reach each item's Book. today is the user's
-// date, which a Reference choice that ends a pass ends it on.
-func (svc *Service) PlanImport(ctx context.Context, userID int, items []ImportItem, today string) ([]ImportPlan, error) {
-	run, err := newImportRun(ctx, svc.db, userID, items, today, svc.now())
-	if err != nil {
-		return nil, err
-	}
-	plans := make([]ImportPlan, len(items))
-	for i := range items {
-		if plans[i], err = run.plan(ctx, svc.db, i); err != nil {
-			return nil, err
-		}
-	}
-	run.planSharedToRead(plans)
-	return plans, nil
 }
 
 // planSharedToRead corrects the To Read plans of items whose Book other
@@ -373,31 +372,6 @@ func (run *importRun) userBook(ctx context.Context, db bun.IDB, bookID int) (*mo
 	return ub, errors.WithStack(err)
 }
 
-// plan works out what applying item i would do now.
-func (run *importRun) plan(ctx context.Context, db bun.IDB, i int) (ImportPlan, error) {
-	item := run.items[i]
-	if item.BookID == nil {
-		group, err := run.members(ctx, db, run.targetGroup(i))
-		if err != nil {
-			return ImportPlan{}, err
-		}
-		return planUnlinked(group, item), nil
-	}
-	existing, err := run.bookReadThroughs(ctx, db, *item.BookID)
-	if err != nil {
-		return ImportPlan{}, err
-	}
-	earlier, err := run.members(ctx, db, run.itemGroup(i))
-	if err != nil {
-		return ImportPlan{}, err
-	}
-	ub, err := run.userBook(ctx, db, *item.BookID)
-	if err != nil {
-		return ImportPlan{}, err
-	}
-	return planBook(existing, earlier, item, ub, run.today), nil
-}
-
 // incomingPasses are item's passes as they'd land on a Book, after its
 // Reference choice when the Book is Reference.
 func incomingPasses(item ImportItem, reference bool, today string) []Pass {
@@ -551,16 +525,24 @@ func planBook(existing, earlier []*models.ReadThrough, item ImportItem, ub *mode
 		}
 	}
 
-	for _, in := range incoming {
+	// Only a pass underway that comes in as a Read-through of its own
+	// clashes: one paired with a Read-through the Book has adds nothing.
+	var ended *statusPass
+	for _, in := range plan.Creates {
 		if in.Outcome != models.ReadThroughOutcomeUnderway {
 			continue
 		}
-		for _, p := range passes {
+		for j, p := range passes {
 			if p.pass.Outcome == models.ReadThroughOutcomeUnderway || p.pass.EndDay == nil && in.BeginDay != nil {
 				continue
 			}
 			if in.BeginDay == nil || *p.pass.EndDay > *in.BeginDay {
-				plan.UnderwayAfterEnded = true
+				// The latest to end is the one to name.
+				candidate := &statusPass{pass: p.pass, order: p.rt.ID}
+				if ended == nil || laterEnd(candidate, ended) {
+					ended = candidate
+					plan.Ended = &ImportEnded{ReadThrough: passes[j].rt, Pass: p.pass, FromItem: -1}
+				}
 			}
 		}
 	}
@@ -699,6 +681,7 @@ func combineOf(rt *models.ReadThrough, pass, incoming Pass, place int, conflict,
 		ReadThrough:  rt,
 		Imported:     incoming,
 		Pass:         place,
+		FromItem:     -1,
 		Conflict:     conflict,
 		ShishoDays:   CombinedDays(pass, incoming),
 		ImportedDays: CombinedDays(incoming, pass),
@@ -1096,7 +1079,7 @@ func (svc *Service) DescribeBooks(ctx context.Context, user *models.User, bookID
 		if link == nil {
 			continue
 		}
-		s := &ReadThroughSuggestion{Book: *link, Title: fullTitle(book.Title, book.Subtitle), Authors: nonNil(authors[id])}
+		s := &ReadThroughSuggestion{Book: *link, Title: book.Title, Subtitle: subtitleOf(book.Subtitle), Authors: nonNil(authors[id])}
 		if book.Library != nil {
 			s.LibraryName = book.Library.Name
 		}
