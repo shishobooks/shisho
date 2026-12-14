@@ -101,7 +101,7 @@ When MIME types are present, Shisho compares compatible MIME values rather than 
 
 #### Built-in Extensions
 
-Shisho parses these extensions itself: `epub`, `kepub`, `cbz`, `m4b`, `m4a`, `pdf`, `mobi`, `azw`, `prc`, and `azw3`. A file parser that declares one of them is not used for it, and Shisho's own parser reads those files. The parser's other types keep working. Each scan names every such plugin and extension once in its job log.
+Shisho parses these extensions itself: `epub`, `kepub`, `cbz`, `m4b`, `m4a`, `mp3`, `pdf`, `mobi`, `azw`, `prc`, and `azw3`. A file parser that declares one of them is not used for it, and Shisho's own parser reads those files. The parser's other types keep working. Each scan names every such plugin and extension once in its job log.
 
 The set of built-in extensions can grow in any Shisho release, and adding one is not a breaking change. From the release where Shisho starts parsing an extension, a file parser that declares it stops being used for it. Input converters are not affected, so a converter that turns one built-in type into another, such as `m4a` into `m4b`, leaves both files as main files of the book.
 
@@ -123,6 +123,7 @@ The set of built-in extensions can grow in any Shisho release, and adding one is
 - `fileTypes` is optional. Omit it to allow every file type. An empty list allows none.
 - A `.kepub.epub` or `.kepub` file has the file type `kepub`, which is also the `fileType` its search context reports. An enricher that declares `epub` also runs on KePub files; declare `kepub` alone to run only on them.
 - An `.m4a` audiobook has the file type `m4b`, which is also the `fileType` its search context reports, so an enricher that declares `m4b` runs on it. Declaring `m4a` matches no file.
+- MP3 audiobooks have the file type `mp3`. An enricher that declares only `m4b` doesn't run on them; add `mp3` to cover them.
 - Invalid field names cause plugin loading to fail.
 
 Valid declarations are:
@@ -333,6 +334,7 @@ interface SearchContext {
   file?: {
     fileType?: string;
     filePath?: string;
+    trackPaths?: string[];
     duration?: number;
     pageCount?: number;
     filesizeBytes?: number;
@@ -365,6 +367,8 @@ plugin = {
 ```
 
 `query` is always present. Other search hints are optional. When `file.filePath` is present, the enricher may read exactly that target file without broad `fileAccess`; it may not write it or read siblings unless `fileAccess` grants that access.
+
+An audiobook (M4B or MP3) can be one audio file or several played in order, such as one MP3 per chapter. For an audiobook, `file.trackPaths` lists its audio files in play order, `file.filePath` is the first of them, and `file.duration` covers all of them. The enricher may read every path in `trackPaths` the same way it reads `filePath`. Other file types have no `trackPaths`.
 
 There is no separate enrich hook. Each result contains candidate metadata directly.
 

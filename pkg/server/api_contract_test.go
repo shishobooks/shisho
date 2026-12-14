@@ -121,6 +121,8 @@ func TestAPIContract_StatusCodes(t *testing.T) {
 	countedCBZPath := testgen.GenerateCBZ(t, fileBook.Filepath, "counted.cbz", testgen.CBZOptions{Title: "Counted"})
 	countedCBZFile := &models.File{LibraryID: f.lib.ID, BookID: fileBook.ID, FileType: models.FileTypeCBZ, FileRole: models.FileRoleMain, Filepath: countedCBZPath, FilesizeBytes: 1, PageCount: &countedPages}
 	f.insert(countedCBZFile)
+	mp3File := &models.File{LibraryID: f.lib.ID, BookID: fileBook.ID, FileType: models.FileTypeMP3, FileRole: models.FileRoleMain, Filepath: testgen.WriteFile(t, fileBook.Filepath, "interview.mp3", []byte("mp3")), FilesizeBytes: 3}
+	f.insert(mp3File)
 	supplementFile := &models.File{LibraryID: f.lib.ID, BookID: fileBook.ID, FileType: models.FileTypeEPUB, FileRole: models.FileRoleSupplement, Filepath: testgen.WriteFile(t, fileBook.Filepath, "extras.epub", emptyEPUB.Bytes()), FilesizeBytes: 1}
 	f.insert(supplementFile)
 	var kindle struct {
@@ -839,6 +841,12 @@ func TestAPIContract_StatusCodes(t *testing.T) {
 			method: http.MethodGet, path: fmt.Sprintf("/api/books/files/%d/download/epub", lockedFile.ID),
 			status: http.StatusUnprocessableEntity, code: "invalid_state",
 			message: "PDF files can't be downloaded as EPUB",
+		},
+		{
+			name:   "download of an MP3 as another File Type",
+			method: http.MethodGet, path: fmt.Sprintf("/api/books/files/%d/download/m4b", mp3File.ID),
+			status: http.StatusUnprocessableEntity, code: "invalid_state",
+			message: "MP3 files can't be downloaded as M4B",
 		},
 		{
 			name:   "download as a value that is not a File Type",

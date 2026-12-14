@@ -436,3 +436,33 @@ func (c *ScanCache) LibraryRootPaths() []string {
 func (c *ScanCache) AddKnownFile(f *models.File) {
 	c.knownFiles[f.Filepath] = f
 }
+
+// RemoveKnownFile forgets the file known at path, as when a Scan deletes
+// its record.
+func (c *ScanCache) RemoveKnownFile(path string) {
+	delete(c.knownFiles, path)
+}
+
+// RemoveKnownFileByID forgets a file by its id, as when a regroup merges it
+// into another File.
+func (c *ScanCache) RemoveKnownFileByID(id int) {
+	for path, f := range c.knownFiles {
+		if f.ID == id {
+			delete(c.knownFiles, path)
+			return
+		}
+	}
+}
+
+// RenameKnownFile moves a known file to a new path, as when an audiobook
+// File's first Track changes. The file the cache holds, which orphan
+// cleanup also reads, gets the new path too.
+func (c *ScanCache) RenameKnownFile(oldPath, newPath string) {
+	f, ok := c.knownFiles[oldPath]
+	if !ok {
+		return
+	}
+	delete(c.knownFiles, oldPath)
+	f.Filepath = newPath
+	c.knownFiles[newPath] = f
+}

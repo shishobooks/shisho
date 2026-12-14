@@ -299,6 +299,26 @@ func TestLoad_CoverAspectMatchesTheGallery(t *testing.T) {
 	}
 }
 
+// An MP3's cover is an audiobook cover, so it is square like an M4B's.
+func TestLoad_CoverAspectOfAnMP3Cover(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	_, err := f.db.NewUpdate().Model(f.library).Set("cover_aspect_ratio = ?", models.CoverAspectRatioAudiobookFallbackBook).WherePK().Exec(f.ctx)
+	require.NoError(t, err)
+	tag := &models.Tag{LibraryID: f.library.ID, Name: "T", CreatedAt: f.day, UpdatedAt: f.day}
+	f.insert(tag)
+	book, _ := f.book("Book", 1, nil)
+	mp3 := f.addFile(book, "book.mp3", models.FileTypeMP3, nil)
+	f.insert(&models.BookTag{BookID: book.ID, TagID: tag.ID})
+
+	previews, err := NewService(f.db).Load(f.ctx, Tags, []int{tag.ID})
+	require.NoError(t, err)
+
+	require.Len(t, previews[tag.ID], 1)
+	assert.Equal(t, fmt.Sprintf("%d-%d", mp3.ID, mp3.UpdatedAt.Unix()), previews[tag.ID][0].CoverCacheKey)
+	assert.Equal(t, "square", previews[tag.ID][0].CoverAspect)
+}
+
 // bareFile adds a file with no cover to book.
 func (f *fixture) bareFile(book *models.Book, name, fileType, role string) {
 	f.t.Helper()
@@ -330,6 +350,10 @@ func TestLoad_CoverAspectWithoutACover(t *testing.T) {
 			[][2]string{{models.FileTypeEPUB, models.FileRoleMain}, {models.FileTypeM4B, models.FileRoleMain}}, "book"},
 		{"audiobook only, book first", models.CoverAspectRatioBookFallbackAudiobook,
 			[][2]string{{models.FileTypeM4B, models.FileRoleMain}}, "square"},
+		{"MP3 audiobook only, book first", models.CoverAspectRatioBookFallbackAudiobook,
+			[][2]string{{models.FileTypeMP3, models.FileRoleMain}}, "square"},
+		{"ebook and MP3 audiobook, audiobook first", models.CoverAspectRatioAudiobookFallbackBook,
+			[][2]string{{models.FileTypeEPUB, models.FileRoleMain}, {models.FileTypeMP3, models.FileRoleMain}}, "square"},
 		{"supplement audiobook ignored", models.CoverAspectRatioAudiobookFallbackBook,
 			[][2]string{{models.FileTypeEPUB, models.FileRoleMain}, {models.FileTypeM4B, models.FileRoleSupplement}}, "book"},
 	} {

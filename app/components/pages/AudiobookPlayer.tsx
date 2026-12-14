@@ -10,7 +10,14 @@ import {
   SkipBack,
   SkipForward,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type SyntheticEvent,
+} from "react";
 import { useNavigate } from "react-router-dom";
 
 import CoverImage from "@/components/library/CoverImage";
@@ -44,13 +51,19 @@ import {
   shouldIgnoreMediaError,
 } from "@/utils/audioCodec";
 import {
+  locateTime,
+  timeInFile,
+  timelineDuration,
+  timelineTracks,
+  type TimelineTrack,
+} from "@/utils/audioTracks";
+import {
   resolveChapters,
   resolvePlayback,
   resolveSkipTarget,
   SKIP_SECONDS,
 } from "@/utils/chapters";
 import { fileCoverUrl } from "@/utils/coverUrl";
-import { fileStreamUrl } from "@/utils/downloadUrl";
 import { fileTitle, formatPlayerTime } from "@/utils/format";
 import { loadBookSpeed, saveBookSpeed } from "@/utils/playbackSpeed";
 import { savedSeconds } from "@/utils/readingPosition";
@@ -58,7 +71,36 @@ import { savedSeconds } from "@/utils/readingPosition";
 // How often the place saves while playing. Pausing and seeking save at once.
 const SAVE_WHILE_PLAYING_MS = 15_000;
 
-interface M4BReaderProps {
+// A File's Tracks play through two audio elements (ADR 0035). One, the
+// active element, plays the current Track while the other, idle one holds
+// the next Track, loaded ahead, and takes over at the boundary, so moving
+// from Track to Track waits on no network. Then the roles swap. Everything
+// the player shows and saves is a time in the whole File; only the elements
+// work in a Track's own time, and app/utils/audioTracks.ts maps between them.
+// Events from the idle element never count as the listener's.
+type Slot = 0 | 1;
+const otherSlot = (slot: Slot): Slot => (slot === 0 ? 1 : 0);
+
+// The next Track starts this long before the current one is due to end,
+// covering the moment a browser takes to start a paused element, while the
+// current one plays out its last few milliseconds underneath.
+const HANDOFF_LEAD_MS = 20;
+// How near its end the current Track must be before that early start is
+// timed: about two timeupdate events.
+const HANDOFF_WINDOW_SECONDS = 0.5;
+// How near its end the current Track must really be when the early start is
+// due. One that buffered or fell behind meanwhile isn't paused, and would
+// play on under the next Track, so the ended event hands over instead.
+const HANDOFF_DUE_SECONDS = 0.1;
+// The early start is timed only while the element's own length agrees with
+// the Track's stored one, so a misjudged length can't start the next Track
+// over the current one. The ended event still hands over otherwise.
+const DURATION_AGREEMENT_SECONDS = 0.5;
+// A seek within this of where an element already sits isn't worth the pause
+// it costs.
+const SEEK_EPSILON_SECONDS = 0.05;
+
+interface AudiobookPlayerProps {
   file: File;
   book?: Book;
   libraryId: string;
@@ -78,24 +120,41 @@ function joinNames(
 // rebuilt on every second of playback meanwhile.
 const NO_BOOKMARKS: Bookmark[] = [];
 
-export default function M4BReader({ file, book, libraryId }: M4BReaderProps) {
+export default function AudiobookPlayer({
+  file,
+  book,
+  libraryId,
+}: AudiobookPlayerProps) {
   const navigate = useNavigate();
-  const audioRef = useRef<HTMLAudioElement>(null);
+  const firstAudioRef = useRef<HTMLAudioElement>(null);
+  const secondAudioRef = useRef<HTMLAudioElement>(null);
 
   const title = fileTitle(file, book?.title);
   usePageTitle(title ? `Listening: ${title}` : "Audiobook Player");
 
-  const streamUrl = fileStreamUrl(file.id);
+  // The File's Tracks laid end to end. A File loaded without them plays as
+  // one Track at the File's stream.
+  const tracks = useMemo(() => timelineTracks(file), [file]);
+  const multiTrack = tracks.length > 1;
+  // Changes only when the Tracks themselves do, not on every refetch.
+  const trackKey = tracks.map((track) => track.url).join(" ");
+  const tracksRef = useRef<TimelineTrack[]>(tracks);
+  useEffect(() => {
+    tracksRef.current = tracks;
+  }, [tracks]);
 
   // Authoritative total: prefer the duration stored on the model (available
-  // immediately, before the audio element loads its metadata), fall back to
-  // the element's own reported duration once metadata arrives.
+  // immediately, before the audio element loads its metadata), then the sum
+  // of the Tracks', and for a single Track fall back to the element's own
+  // reported duration once metadata arrives.
   const [mediaDuration, setMediaDuration] = useState(0);
   const duration = useMemo(() => {
     const fromFile = file.audiobook_duration_seconds;
     if (fromFile && fromFile > 0) return fromFile;
+    const fromTracks = timelineDuration(tracks);
+    if (fromTracks > 0) return fromTracks;
     return mediaDuration;
-  }, [file.audiobook_duration_seconds, mediaDuration]);
+  }, [file.audiobook_duration_seconds, mediaDuration, tracks]);
 
   const [currentTime, setCurrentTime] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -108,7 +167,7 @@ export default function M4BReader({ file, book, libraryId }: M4BReaderProps) {
 
   // Keep the live time and duration in refs so the stable keydown handler can
   // compute skip targets from the latest values without resubscribing on every
-  // timeupdate — and, crucially, without lagging a render behind, so successive
+  // timeupdate, and without lagging a render behind, so successive
   // synchronous arrow presses each build on the prior one's seek.
   const currentTimeRef = useRef(0);
   const durationRef = useRef(duration);
@@ -154,12 +213,11 @@ export default function M4BReader({ file, book, libraryId }: M4BReaderProps) {
     setPlaybackSpeed(loadBookSpeed(bookId));
   }
 
-  // Apply the rate to the audio element whenever it changes (including the
+  // Apply the rate to both audio elements whenever it changes (including the
   // initial render, restoring the persisted speed).
   useEffect(() => {
-    const audio = audioRef.current;
-    if (audio) {
-      audio.playbackRate = playbackSpeed;
+    for (const audio of [firstAudioRef.current, secondAudioRef.current]) {
+      if (audio) audio.playbackRate = playbackSpeed;
     }
   }, [playbackSpeed]);
 
@@ -192,23 +250,6 @@ export default function M4BReader({ file, book, libraryId }: M4BReaderProps) {
     [chapters, displayTime, duration],
   );
 
-  // A seek into a stream the browser cannot decode never completes: the
-  // element reports `seeking: true` forever and the player would appear
-  // frozen. Guard every seek with a timeout; if the element is still seeking
-  // when it fires, pause and surface the runtime failure message instead of
-  // hanging. The guard is cancelled by the seeked event (or superseded by the
-  // next seek).
-  const seekGuardRef = useRef<number | null>(null);
-  // Whether the player will still start by itself: see tryAutoplay.
-  const autoplayPendingRef = useRef(true);
-  const cancelSeekGuard = useCallback(() => {
-    if (seekGuardRef.current != null) {
-      window.clearTimeout(seekGuardRef.current);
-      seekGuardRef.current = null;
-    }
-  }, []);
-  useEffect(() => cancelSeekGuard, [cancelSeekGuard]);
-
   // Where the listener is, as the Reading Position saves it. Time counts while
   // audio plays, even in a background tab. The server decides what counts as
   // real progress and as the end; this reports only playback actually ending.
@@ -232,40 +273,313 @@ export default function M4BReader({ file, book, libraryId }: M4BReaderProps) {
     };
   }, []);
 
-  // Move the audio element and keep our currentTime in sync. Writes the time
-  // ref eagerly (before the state update flushes) so the keydown handler always
-  // reads the freshest position.
-  const moveElementTo = useCallback(
-    (seconds: number, seekTimeoutMs = SEEK_TIMEOUT_MS) => {
-      const audio = audioRef.current;
-      if (audio) {
-        audio.currentTime = seconds;
-        cancelSeekGuard();
-        seekGuardRef.current = window.setTimeout(() => {
-          seekGuardRef.current = null;
-          const el = audioRef.current;
-          if (el && el.seeking) {
-            autoplayPendingRef.current = false;
-            el.pause();
-            setRuntimeFailed(true);
-          }
-        }, seekTimeoutMs);
+  // Which element is active, which Track each holds, an offset each waits to
+  // seek to once its metadata loads, and a Track the idle one loads once it
+  // has played out its last moment after an early handoff.
+  const activeSlotRef = useRef<Slot>(0);
+  const slotTracksRef = useRef<[number | null, number | null]>([null, null]);
+  const pendingOffsetsRef = useRef<[number | null, number | null]>([
+    null,
+    null,
+  ]);
+  const deferredPreloadsRef = useRef<[number | null, number | null]>([
+    null,
+    null,
+  ]);
+  // Playback moved to another Track while playing, and the active element
+  // starts once it can.
+  const resumeWhenReadyRef = useRef(false);
+  const primedRef = useRef(false);
+  const handoffTimerRef = useRef<number | null>(null);
+  // Whether the saved place has been gone to, or replaced by a seek; until
+  // then nothing the elements do is the listener's.
+  const restoredRef = useRef(false);
+
+  const elementAt = useCallback(
+    (slot: Slot) => (slot === 0 ? firstAudioRef : secondAudioRef).current,
+    [],
+  );
+  // The moment of the File a slot's element is at.
+  const fileTimeOf = useCallback(
+    (slot: Slot) =>
+      timeInFile(
+        tracksRef.current,
+        slotTracksRef.current[slot] ?? 0,
+        elementAt(slot)?.currentTime ?? 0,
+      ),
+    [elementAt],
+  );
+  const holdsLastTrack = useCallback(
+    (slot: Slot) =>
+      (slotTracksRef.current[slot] ?? 0) >= tracksRef.current.length - 1,
+    [],
+  );
+
+  // Points a slot's element at a Track, which starts it loading unless it
+  // holds that Track already. An offset waits for the element's metadata,
+  // since it can't seek before it knows the Track's length.
+  const loadTrack = useCallback(
+    (slot: Slot, index: number, offsetSeconds: number | null = null) => {
+      const el = elementAt(slot);
+      const track = tracksRef.current[index];
+      if (!el || !track) return;
+      deferredPreloadsRef.current[slot] = null;
+      if (slotTracksRef.current[slot] !== index) {
+        slotTracksRef.current[slot] = index;
+        pendingOffsetsRef.current[slot] =
+          offsetSeconds != null && offsetSeconds > 0 ? offsetSeconds : null;
+        el.src = track.url;
+        return;
       }
-      currentTimeRef.current = seconds;
-      setCurrentTime(seconds);
+      if (offsetSeconds == null) return;
+      if (el.readyState >= el.HAVE_METADATA) {
+        pendingOffsetsRef.current[slot] = null;
+        if (Math.abs(el.currentTime - offsetSeconds) > SEEK_EPSILON_SECONDS) {
+          el.currentTime = offsetSeconds;
+        }
+      } else {
+        pendingOffsetsRef.current[slot] =
+          offsetSeconds > 0 ? offsetSeconds : null;
+      }
     },
-    [cancelSeekGuard],
+    [elementAt],
+  );
+
+  // The first Track in the first element and the second preloading in the
+  // other, again whenever the Tracks change. tracksRef already holds them:
+  // the effect that keeps it current runs first.
+  useEffect(() => {
+    activeSlotRef.current = 0;
+    slotTracksRef.current = [null, null];
+    pendingOffsetsRef.current = [null, null];
+    deferredPreloadsRef.current = [null, null];
+    loadTrack(0, 0);
+    loadTrack(1, 1);
+  }, [trackKey, loadTrack]);
+
+  const cancelHandoffTimer = useCallback(() => {
+    if (handoffTimerRef.current != null) {
+      window.clearTimeout(handoffTimerRef.current);
+      handoffTimerRef.current = null;
+    }
+  }, []);
+  useEffect(() => cancelHandoffTimer, [cancelHandoffTimer]);
+
+  // Playback stopped without the element pausing, as when it was waiting to
+  // start on another Track: what the pause event does otherwise.
+  const stopPlaying = useCallback(() => {
+    setIsPlaying(false);
+    if (restoredRef.current) {
+      moved(positionAt(currentTimeRef.current), {
+        saveAfterMs: SAVE_WHILE_PLAYING_MS,
+      });
+    }
+    setPlaying(false);
+  }, [moved, positionAt, setPlaying]);
+
+  // A seek into a stream the browser cannot decode never completes: the
+  // element reports `seeking: true` forever and the player would appear
+  // frozen. Guard every seek, and every wait for another Track to load, with
+  // a timeout; if the element is still waiting when it fires, pause and
+  // surface the runtime failure message instead of hanging. The guard is
+  // cancelled by the seeked event (or superseded by the next seek).
+  const seekGuardRef = useRef<number | null>(null);
+  // Whether the player will still start by itself: see tryAutoplay.
+  const autoplayPendingRef = useRef(true);
+  const cancelSeekGuard = useCallback(() => {
+    if (seekGuardRef.current != null) {
+      window.clearTimeout(seekGuardRef.current);
+      seekGuardRef.current = null;
+    }
+  }, []);
+  useEffect(() => cancelSeekGuard, [cancelSeekGuard]);
+  const armSeekGuard = useCallback(
+    (timeoutMs: number) => {
+      cancelSeekGuard();
+      seekGuardRef.current = window.setTimeout(() => {
+        seekGuardRef.current = null;
+        const slot = activeSlotRef.current;
+        const el = elementAt(slot);
+        if (
+          !el ||
+          !(
+            el.seeking ||
+            pendingOffsetsRef.current[slot] != null ||
+            resumeWhenReadyRef.current
+          )
+        ) {
+          return;
+        }
+        autoplayPendingRef.current = false;
+        if (resumeWhenReadyRef.current) {
+          resumeWhenReadyRef.current = false;
+          stopPlaying();
+        }
+        el.pause();
+        setRuntimeFailed(true);
+      }, timeoutMs);
+    },
+    [cancelSeekGuard, elementAt, stopPlaying],
+  );
+
+  // Starts the active element after playback moved to another Track while
+  // playing, once it can: never before canplay (see audioCodec.ts). Returns
+  // whether it started.
+  const resume = useCallback((): boolean => {
+    if (!resumeWhenReadyRef.current) return false;
+    const slot = activeSlotRef.current;
+    const el = elementAt(slot);
+    if (
+      !el ||
+      el.seeking ||
+      pendingOffsetsRef.current[slot] != null ||
+      el.readyState < el.HAVE_FUTURE_DATA
+    ) {
+      return false;
+    }
+    resumeWhenReadyRef.current = false;
+    cancelSeekGuard();
+    void el.play().catch((error: unknown) => {
+      // A pause or a seek interrupted it, or another Track took over.
+      if (
+        (error instanceof DOMException && error.name === "AbortError") ||
+        elementAt(activeSlotRef.current) !== el
+      ) {
+        return;
+      }
+      // Refused, as a browser does an element no press has played.
+      stopPlaying();
+    });
+    return true;
+  }, [cancelSeekGuard, elementAt, stopPlaying]);
+
+  // Moves playback to another Track: the idle element takes it (it may hold
+  // it already, preloaded) and becomes the active one, and the element left
+  // behind preloads the Track after it. Pausing the one left behind isn't
+  // the listener pausing, since its events no longer count.
+  const switchToTrack = useCallback(
+    (index: number, offsetSeconds: number) => {
+      const from = activeSlotRef.current;
+      const to = otherSlot(from);
+      activeSlotRef.current = to;
+      elementAt(from)?.pause();
+      loadTrack(to, index, offsetSeconds);
+      loadTrack(from, index + 1);
+      const error = elementAt(to)?.error;
+      if (error && !shouldIgnoreMediaError(error.code)) setRuntimeFailed(true);
+    },
+    [elementAt, loadTrack],
+  );
+
+  // The current Track reached its end, or nearly: the idle element, holding
+  // the next Track, starts and becomes the active one. The element left
+  // behind preloads the Track after that once it has played out.
+  const handOff = useCallback(() => {
+    cancelHandoffTimer();
+    const from = activeSlotRef.current;
+    const next = (slotTracksRef.current[from] ?? 0) + 1;
+    const to = otherSlot(from);
+    const fromEl = elementAt(from);
+    const toEl = elementAt(to);
+    if (!fromEl || !toEl || next >= tracksRef.current.length) return;
+    activeSlotRef.current = to;
+    resumeWhenReadyRef.current = true;
+    loadTrack(to, next, 0);
+    if (!resume()) armSeekGuard(SEEK_TIMEOUT_MS);
+    if (fromEl.ended || fromEl.paused) {
+      loadTrack(from, next + 1);
+    } else {
+      deferredPreloadsRef.current[from] = next + 1;
+    }
+    const time = timeInFile(tracksRef.current, next, toEl.currentTime);
+    currentTimeRef.current = time;
+    setCurrentTime(time);
+  }, [armSeekGuard, cancelHandoffTimer, elementAt, loadTrack, resume]);
+
+  // Times the handoff to start the next Track a moment before the current
+  // one ends, so the next is already playing as the current one stops.
+  const scheduleHandoff = useCallback(
+    (slot: Slot) => {
+      const el = elementAt(slot);
+      const index = slotTracksRef.current[slot] ?? 0;
+      const track = tracksRef.current[index];
+      if (
+        !el ||
+        !track ||
+        el.paused ||
+        handoffTimerRef.current != null ||
+        index >= tracksRef.current.length - 1 ||
+        !Number.isFinite(el.duration) ||
+        Math.abs(el.duration - track.durationSeconds) >
+          DURATION_AGREEMENT_SECONDS
+      ) {
+        return;
+      }
+      const remainingOf = () =>
+        (el.duration - el.currentTime) / (el.playbackRate || 1);
+      const remaining = remainingOf();
+      if (remaining > HANDOFF_WINDOW_SECONDS) return;
+      handoffTimerRef.current = window.setTimeout(
+        () => {
+          handoffTimerRef.current = null;
+          if (
+            activeSlotRef.current === slot &&
+            slotTracksRef.current[slot] === index &&
+            !el.paused &&
+            !el.seeking &&
+            el.readyState >= el.HAVE_FUTURE_DATA &&
+            remainingOf() <= HANDOFF_DUE_SECONDS
+          ) {
+            handOff();
+          }
+        },
+        Math.max(0, remaining * 1000 - HANDOFF_LEAD_MS),
+      );
+    },
+    [elementAt, handOff],
+  );
+
+  // Move playback to a moment of the File and keep our currentTime in sync.
+  // Writes the time ref eagerly (before the state update flushes) so the
+  // keydown handler always reads the freshest position. Returns where it
+  // went, clamped to the File.
+  const moveElementTo = useCallback(
+    (seconds: number, seekTimeoutMs = SEEK_TIMEOUT_MS): number => {
+      cancelHandoffTimer();
+      const list = tracksRef.current;
+      const { index, offsetSeconds } = locateTime(list, seconds);
+      const slot = activeSlotRef.current;
+      if ((slotTracksRef.current[slot] ?? 0) === index) {
+        const el = elementAt(slot);
+        if (pendingOffsetsRef.current[slot] != null) {
+          // Still loading this Track: seek once it can.
+          pendingOffsetsRef.current[slot] =
+            offsetSeconds > 0 ? offsetSeconds : null;
+        } else if (el) {
+          el.currentTime = offsetSeconds;
+        }
+      } else {
+        if (isPlayingRef.current) resumeWhenReadyRef.current = true;
+        switchToTrack(index, offsetSeconds);
+      }
+      armSeekGuard(seekTimeoutMs);
+      resume();
+      const time = timeInFile(list, index, offsetSeconds);
+      currentTimeRef.current = time;
+      setCurrentTime(time);
+      return time;
+    },
+    [armSeekGuard, cancelHandoffTimer, elementAt, resume, switchToTrack],
   );
 
   // Seeking by the listener. Centralized so the buttons, dropdown, and keyboard
   // shortcuts all go through one path. A seek before the saved position loads
   // replaces it.
-  const restoredRef = useRef(false);
   const seekTo = useCallback(
     (seconds: number) => {
       restoredRef.current = true;
-      moveElementTo(seconds);
-      moved(positionAt(seconds), { saveAfterMs: 0 });
+      const time = moveElementTo(seconds);
+      moved(positionAt(time), { saveAfterMs: 0 });
     },
     [moveElementTo, moved, positionAt],
   );
@@ -275,7 +589,8 @@ export default function M4BReader({ file, book, libraryId }: M4BReaderProps) {
   // waits for it (audioCodec.ts). A browser that blocks it leaves the Play
   // button, as before. A press, or taking too long, calls it off.
   const tryAutoplay = useCallback(() => {
-    const el = audioRef.current;
+    const slot = activeSlotRef.current;
+    const el = elementAt(slot);
     if (
       !el ||
       !autoplayPendingRef.current ||
@@ -283,13 +598,14 @@ export default function M4BReader({ file, book, libraryId }: M4BReaderProps) {
       !codecSupport.playable ||
       el.ended ||
       el.seeking ||
+      pendingOffsetsRef.current[slot] != null ||
       el.readyState < el.HAVE_FUTURE_DATA
     ) {
       return;
     }
     autoplayPendingRef.current = false;
     void el.play().catch(() => {});
-  }, [codecSupport.playable]);
+  }, [codecSupport.playable, elementAt]);
   useEffect(() => {
     const timer = window.setTimeout(() => {
       autoplayPendingRef.current = false;
@@ -304,18 +620,21 @@ export default function M4BReader({ file, book, libraryId }: M4BReaderProps) {
   useEffect(() => {
     if (restoredRef.current || !metadataLoaded || !positionSettled) return;
     restoredRef.current = true;
+    // One Track's element knows the whole File's length; with several it
+    // knows only its own Track's.
+    const elementLength = multiTrack
+      ? 0
+      : (elementAt(activeSlotRef.current)?.duration ?? 0);
     // A position with no seconds, such as one from a copy a user linked,
     // opens at its percentage of the book.
     const length =
-      durationRef.current > 0
-        ? durationRef.current
-        : (audioRef.current?.duration ?? 0);
+      durationRef.current > 0 ? durationRef.current : elementLength;
     const seconds = codecSupport.playable ? savedSeconds(saved, length) : 0;
     if (seconds > 0) moveElementTo(seconds, RESTORE_SEEK_TIMEOUT_MS);
     // Playing from the very end restarts the book, which would read as going
     // back and undo a finish.
     // The stored length and the element's can disagree, so the shorter decides.
-    const lengths = [durationRef.current, audioRef.current?.duration ?? 0];
+    const lengths = [durationRef.current, elementLength];
     const known = lengths.filter((length) => length > 0);
     if (known.length > 0 && seconds >= Math.min(...known) - 1) {
       autoplayPendingRef.current = false;
@@ -329,8 +648,10 @@ export default function M4BReader({ file, book, libraryId }: M4BReaderProps) {
     tryAutoplay();
   }, [
     codecSupport.playable,
+    elementAt,
     metadataLoaded,
     moveElementTo,
+    multiTrack,
     opened,
     positionAt,
     positionFailed,
@@ -339,8 +660,27 @@ export default function M4BReader({ file, book, libraryId }: M4BReaderProps) {
     tryAutoplay,
   ]);
 
+  // WebKit lets an element play without a press only once a press has played
+  // or loaded it, and the handoff starts the idle element without one. So the
+  // first press primes the idle element too. One that can play is played and
+  // paused at once. One that can't yet is loaded again instead, since play()
+  // before canplay can hang (audioCodec.ts); a load() during a press lifts the
+  // same restriction in WebKit, and on iOS also lets the element preload.
+  const primeIdleElement = useCallback(() => {
+    if (primedRef.current) return;
+    const idle = elementAt(otherSlot(activeSlotRef.current));
+    if (!idle) return;
+    primedRef.current = true;
+    if (idle.readyState >= idle.HAVE_FUTURE_DATA) {
+      void idle.play().catch(() => {});
+      idle.pause();
+    } else {
+      idle.load();
+    }
+  }, [elementAt]);
+
   const togglePlay = useCallback(() => {
-    const audio = audioRef.current;
+    const audio = elementAt(activeSlotRef.current);
     if (!audio) return;
     autoplayPendingRef.current = false;
     // Drive the decision off our own playing state (kept in sync by the
@@ -348,11 +688,18 @@ export default function M4BReader({ file, book, libraryId }: M4BReaderProps) {
     // testable. play() returns a promise that can reject (e.g. if interrupted);
     // the play/pause events remain the source of truth, so swallow.
     if (isPlayingRef.current) {
+      if (resumeWhenReadyRef.current) {
+        // Waiting to start on another Track, so there's nothing to pause.
+        resumeWhenReadyRef.current = false;
+        stopPlaying();
+        return;
+      }
       audio.pause();
     } else {
+      primeIdleElement();
       void audio.play().catch(() => {});
     }
-  }, []);
+  }, [elementAt, primeIdleElement, stopPlaying]);
 
   // Space toggles play/pause; Left/Right arrows skip back/forward by 30s. Handle
   // at the document level and preventDefault so the page doesn't scroll. Ignore
@@ -413,8 +760,19 @@ export default function M4BReader({ file, book, libraryId }: M4BReaderProps) {
     return () => document.removeEventListener("keydown", handleKeyDown);
   }, [togglePlay, seekTo]);
 
-  const handleSeekChange = useCallback(([value]: number[]) => {
+  // Only a drag follows the scrub value. Radix commits a key step before it
+  // reports the change, so starting the scrub on change would leave the bar
+  // stuck on the key's value while the audio plays on.
+  const handleSeekStart = useCallback(() => {
     setIsScrubbing(true);
+  }, []);
+  // A press that doesn't move the bar commits nothing, so letting go ends
+  // the scrub too.
+  const handleSeekEnd = useCallback(() => {
+    setIsScrubbing(false);
+  }, []);
+
+  const handleSeekChange = useCallback(([value]: number[]) => {
     setScrubValue(value);
   }, []);
 
@@ -472,6 +830,148 @@ export default function M4BReader({ file, book, libraryId }: M4BReaderProps) {
         : [],
     [bookmarks, chapters, duration, hasChapters, seekTo],
   );
+
+  // The events of both elements, each handled for the slot it came from.
+  // Those from the idle element don't count as the listener's: it only
+  // preloads, and pausing it is part of a switch.
+  const audioEvents = useMemo(() => {
+    const slotOf = (e: SyntheticEvent<HTMLAudioElement>): Slot =>
+      e.currentTarget === secondAudioRef.current ? 1 : 0;
+    const isActive = (slot: Slot) => activeSlotRef.current === slot;
+    return {
+      onCanPlay: (e: SyntheticEvent<HTMLAudioElement>) => {
+        if (!isActive(slotOf(e))) return;
+        // The runtime flag is a heuristic and can false-positive (e.g. a
+        // transient stall on a slow first load of a perfectly playable
+        // file). canplay means data is actually decodable, so any earlier
+        // runtime failure was a false alarm; clear it rather than leaving a
+        // wrong warning up for the rest of the session. A genuinely
+        // undecodable stream never fires canplay, so real failures stick.
+        setRuntimeFailed(false);
+        tryAutoplay();
+        resume();
+      },
+      onEnded: (e: SyntheticEvent<HTMLAudioElement>) => {
+        const slot = slotOf(e);
+        if (!isActive(slot)) {
+          // The element left behind by an early handoff has played out.
+          const deferred = deferredPreloadsRef.current[slot];
+          if (deferred != null) loadTrack(slot, deferred);
+          return;
+        }
+        if (!holdsLastTrack(slot)) {
+          handOff();
+          return;
+        }
+        setIsPlaying(false);
+        moved(positionAt(fileTimeOf(slot), true));
+      },
+      onError: (e: SyntheticEvent<HTMLAudioElement>) => {
+        if (!isActive(slotOf(e))) return;
+        if (!shouldIgnoreMediaError(e.currentTarget.error?.code)) {
+          setRuntimeFailed(true);
+        }
+      },
+      onLoadedMetadata: (e: SyntheticEvent<HTMLAudioElement>) => {
+        const slot = slotOf(e);
+        const el = e.currentTarget;
+        // The media load algorithm resets playbackRate to the default as
+        // part of loading the resource, which can land after the effect
+        // applied the persisted speed. Re-apply it once metadata arrives.
+        el.playbackRate = playbackSpeed;
+        const pending = pendingOffsetsRef.current[slot];
+        if (pending != null) {
+          pendingOffsetsRef.current[slot] = null;
+          el.currentTime = pending;
+        }
+        if (!isActive(slot)) return;
+        // With several Tracks the element knows only its own Track's length.
+        if (!multiTrack && Number.isFinite(el.duration) && el.duration > 0) {
+          setMediaDuration(el.duration);
+        }
+        setMetadataLoaded(true);
+        resume();
+      },
+      onPause: (e: SyntheticEvent<HTMLAudioElement>) => {
+        const slot = slotOf(e);
+        if (!isActive(slot)) return;
+        cancelHandoffTimer();
+        const el = e.currentTarget;
+        // A Track pauses as it ends, on the way to the next one, which isn't
+        // the listener stopping.
+        if (el.ended && !holdsLastTrack(slot)) return;
+        setIsPlaying(false);
+        // The element pauses as playback ends, which is the end, not a place
+        // to stop. It goes first, or its session would save without it.
+        if (restoredRef.current) {
+          moved(positionAt(fileTimeOf(slot), el.ended), {
+            saveAfterMs: SAVE_WHILE_PLAYING_MS,
+          });
+        }
+        setPlaying(false);
+      },
+      onPlay: (e: SyntheticEvent<HTMLAudioElement>) => {
+        if (!isActive(slotOf(e))) return;
+        // Playing, however it started, leaves nothing to start by itself.
+        autoplayPendingRef.current = false;
+        setIsPlaying(true);
+        setPlaying(true);
+      },
+      onSeeked: (e: SyntheticEvent<HTMLAudioElement>) => {
+        if (!isActive(slotOf(e))) return;
+        // Still waiting to start on another Track: the guard covers that too.
+        if (!resumeWhenReadyRef.current) cancelSeekGuard();
+        tryAutoplay();
+        resume();
+      },
+      onStalled: (e: SyntheticEvent<HTMLAudioElement>) => {
+        if (!isActive(slotOf(e))) return;
+        // Runtime backstop for undecodable streams: the xHE-AAC stuck
+        // signature is a stall while only metadata has loaded (readyState
+        // never reaches HAVE_CURRENT_DATA). A stall after data was
+        // decodable is ordinary buffering, not a codec failure.
+        const el = e.currentTarget;
+        if (el.readyState <= el.HAVE_METADATA) {
+          setRuntimeFailed(true);
+        }
+      },
+      onTimeUpdate: (e: SyntheticEvent<HTMLAudioElement>) => {
+        // While a Track loads to seek, its element's time isn't the File's.
+        const slot = slotOf(e);
+        if (
+          !isActive(slot) ||
+          isScrubbing ||
+          pendingOffsetsRef.current[slot] != null
+        ) {
+          return;
+        }
+        const time = fileTimeOf(slot);
+        currentTimeRef.current = time;
+        setCurrentTime(time);
+        // A timeupdate while paused is a seek landing, not listening.
+        if (restoredRef.current && !e.currentTarget.paused) {
+          moved(positionAt(time), { saveAfterMs: SAVE_WHILE_PLAYING_MS });
+          scheduleHandoff(slot);
+        }
+      },
+    };
+  }, [
+    cancelHandoffTimer,
+    cancelSeekGuard,
+    fileTimeOf,
+    handOff,
+    holdsLastTrack,
+    isScrubbing,
+    loadTrack,
+    moved,
+    multiTrack,
+    playbackSpeed,
+    positionAt,
+    resume,
+    scheduleHandoff,
+    setPlaying,
+    tryAutoplay,
+  ]);
 
   const authorNames = joinNames(book?.authors);
   const narratorNames = joinNames(file.narrators);
@@ -612,6 +1112,8 @@ export default function M4BReader({ file, book, libraryId }: M4BReaderProps) {
             <Slider
               max={sliderMax}
               min={0}
+              onPointerDown={handleSeekStart}
+              onPointerUp={handleSeekEnd}
               onValueChange={handleSeekChange}
               onValueCommit={handleSeekCommit}
               step={1}
@@ -713,82 +1215,10 @@ export default function M4BReader({ file, book, libraryId }: M4BReaderProps) {
         open={bookmarksOpen}
       />
 
-      <audio
-        onCanPlay={() => {
-          // The runtime flag is a heuristic and can false-positive (e.g. a
-          // transient stall on a slow first load of a perfectly playable
-          // file). canplay means data is actually decodable, so any earlier
-          // runtime failure was a false alarm; clear it rather than leaving a
-          // wrong warning up for the rest of the session. A genuinely
-          // undecodable stream never fires canplay, so real failures stick.
-          setRuntimeFailed(false);
-          tryAutoplay();
-        }}
-        onEnded={(e) => {
-          setIsPlaying(false);
-          const el = e.currentTarget;
-          moved(positionAt(el.currentTime, true));
-        }}
-        onError={(e) => {
-          if (!shouldIgnoreMediaError(e.currentTarget.error?.code)) {
-            setRuntimeFailed(true);
-          }
-        }}
-        onLoadedMetadata={(e) => {
-          const el = e.currentTarget;
-          if (Number.isFinite(el.duration) && el.duration > 0) {
-            setMediaDuration(el.duration);
-          }
-          setMetadataLoaded(true);
-          // The media load algorithm resets playbackRate to the default as
-          // part of loading the resource, which can land after the effect
-          // applied the persisted speed. Re-apply it once metadata arrives.
-          el.playbackRate = playbackSpeed;
-        }}
-        onPause={(e) => {
-          setIsPlaying(false);
-          // The element pauses as playback ends, which is the end, not a place
-          // to stop. It goes first, or its session would save without it.
-          const el = e.currentTarget;
-          if (restoredRef.current) {
-            moved(positionAt(el.currentTime, el.ended), {
-              saveAfterMs: SAVE_WHILE_PLAYING_MS,
-            });
-          }
-          setPlaying(false);
-        }}
-        onPlay={() => {
-          setIsPlaying(true);
-          setPlaying(true);
-        }}
-        onSeeked={() => {
-          cancelSeekGuard();
-          tryAutoplay();
-        }}
-        onStalled={(e) => {
-          // Runtime backstop for undecodable streams: the xHE-AAC stuck
-          // signature is a stall while only metadata has loaded (readyState
-          // never reaches HAVE_CURRENT_DATA). A stall after data was
-          // decodable is ordinary buffering, not a codec failure.
-          const el = e.currentTarget;
-          if (el.readyState <= el.HAVE_METADATA) {
-            setRuntimeFailed(true);
-          }
-        }}
-        onTimeUpdate={(e) => {
-          if (isScrubbing) return;
-          const time = e.currentTarget.currentTime;
-          currentTimeRef.current = time;
-          setCurrentTime(time);
-          // A timeupdate while paused is a seek landing, not listening.
-          if (restoredRef.current && !e.currentTarget.paused) {
-            moved(positionAt(time), { saveAfterMs: SAVE_WHILE_PLAYING_MS });
-          }
-        }}
-        preload="auto"
-        ref={audioRef}
-        src={streamUrl}
-      />
+      <audio {...audioEvents} preload="auto" ref={firstAudioRef} />
+      {multiTrack && (
+        <audio {...audioEvents} preload="auto" ref={secondAudioRef} />
+      )}
     </div>
   );
 }

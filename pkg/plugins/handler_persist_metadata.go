@@ -139,8 +139,8 @@ func (h *handler) persistMetadata(ctx context.Context, book *models.Book, target
 		}
 	}
 
-	// Narrators (file-level, applied only to M4B target files)
-	if (len(md.Narrators) > 0 || applyFieldSelected(overrides, "narrators")) && targetFile != nil && targetFile.FileType == models.FileTypeM4B && (len(md.Narrators) == 0 || h.enrich.personFinder != nil) {
+	// Narrators (file-level, applied only to audiobook target files)
+	if (len(md.Narrators) > 0 || applyFieldSelected(overrides, "narrators")) && targetFile != nil && models.IsAudiobookFileType(targetFile.FileType) && (len(md.Narrators) == 0 || h.enrich.personFinder != nil) {
 		changed, err := h.applyNarrators(ctx, book.LibraryID, targetFile, md.Narrators, attr, log)
 		if err != nil {
 			return nil, err

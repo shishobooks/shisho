@@ -452,3 +452,38 @@ func TestCleanupOrphanedFiles_UserExcludePatternsNeverDeleteFiles(t *testing.T) 
 	assert.FileExists(t, notesPath, "a file matching a user exclude pattern must not be deleted")
 	assert.NoDirExists(t, junkDir, "a directory holding only OS junk is still removed")
 }
+
+// A File the Scan's list holds at a path it no longer has, because a scan
+// of its Book directory moved it to its next Track meanwhile, isn't an
+// orphan.
+func TestCleanupOrphanedFiles_FileMovedDuringScanIsKept(t *testing.T) {
+	t.Parallel()
+	tc := newTestContext(t)
+	libraryPath := testgen.TempLibraryDir(t)
+	tc.createLibrary([]string{libraryPath})
+	dir := testgen.CreateSubDir(t, libraryPath, "Moving On")
+	first, second := filepath.Join(dir, "01.mp3"), filepath.Join(dir, "02.mp3")
+	book := &models.Book{LibraryID: 1, Filepath: dir, Title: "Moving On", TitleSource: models.DataSourceFilepath, SortTitle: "Moving On", SortTitleSource: models.DataSourceFilepath, AuthorSource: models.DataSourceFilepath}
+	require.NoError(t, tc.bookService.CreateBook(tc.ctx, book))
+	file := &models.File{LibraryID: 1, BookID: book.ID, Filepath: first, FileType: models.FileTypeMP3, FileRole: models.FileRoleMain, FilesizeBytes: 2}
+	require.NoError(t, tc.bookService.CreateFileWithTracks(tc.ctx, file, []*models.FileTrack{{Filepath: first, FilesizeBytes: 1}, {Filepath: second, FilesizeBytes: 1}}))
+
+	existingFiles, err := tc.bookService.ListFilesForLibrary(tc.ctx, 1)
+	require.NoError(t, err)
+	require.Len(t, existingFiles, 1)
+	// Meanwhile 01.mp3 went, and the File moved to 02.mp3.
+	_, err = tc.db.ExecContext(tc.ctx, `DELETE FROM file_tracks WHERE filepath = ?`, first)
+	require.NoError(t, err)
+	_, err = tc.db.ExecContext(tc.ctx, `UPDATE files SET filepath = ? WHERE id = ?`, second, file.ID)
+	require.NoError(t, err)
+
+	library, err := tc.libraryService.RetrieveLibrary(tc.ctx, libraries.RetrieveLibraryOptions{ID: intPtr(1)})
+	require.NoError(t, err)
+	jobLog := tc.jobLogService.NewJobLogger(tc.ctx, 0, logger.FromContext(tc.ctx))
+	tc.worker.cleanupOrphanedFiles(tc.ctx, existingFiles, map[string]struct{}{second: {}}, library, jobLog)
+
+	files := tc.listFiles()
+	require.Len(t, files, 1)
+	assert.Equal(t, file.ID, files[0].ID)
+	assert.Len(t, tc.listBooks(), 1)
+}

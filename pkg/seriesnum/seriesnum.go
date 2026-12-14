@@ -1,4 +1,5 @@
-// Package seriesnum parses and formats single series numbers and contiguous ranges.
+// Package seriesnum parses and formats single series numbers and contiguous
+// ranges, and reads a series with its number from an audio grouping tag.
 package seriesnum
 
 import (
@@ -43,6 +44,40 @@ func ParseRange(s string) (start float64, end *float64, ok bool) {
 		return 0, nil, false
 	}
 	return start, &endValue, true
+}
+
+// groupingPatterns match the series shapes audio taggers write into a
+// grouping tag (MP4 ©grp, ID3 TIT1 and GRP1): the series name, then the
+// number or range.
+var groupingPatterns = []*regexp.Regexp{
+	regexp.MustCompile(`^(.+?)\s*#\s*(.*)$`),
+	regexp.MustCompile(`^(.+?),\s*[Bb]ook\s+(.*)$`),
+	regexp.MustCompile(`^(.+?)\s*[-–]\s*[Vv]ol(?:ume)?\.?\s+(.*)$`),
+	regexp.MustCompile(`^(.+?)\s*[-–]\s*[Vv]ol(?:ume)?\.?([+-]?(?:\d|\.).*)$`),
+	regexp.MustCompile(`^(.+?)\s*\([Bb]ook\s+(.*)\)$`),
+	regexp.MustCompile(`^(.+?)\s*\(([+-]?(?:\d|\.).*)\)$`),
+}
+
+// ParseGrouping reads a series name and number or range from a grouping
+// like "Dungeon Crawler Carl #7", "Series Name, Book 3", "Series Name -
+// Volume 2", or "Series Name (Book 4)". A grouping in a series shape whose
+// number doesn't parse names the series with no number; one in none of
+// those shapes names no series, and series is "".
+func ParseGrouping(grouping string) (series string, start, end *float64) {
+	grouping = strings.TrimSpace(grouping)
+	for _, pattern := range groupingPatterns {
+		matches := pattern.FindStringSubmatch(grouping)
+		if len(matches) != 3 {
+			continue
+		}
+		series = strings.TrimSpace(matches[1])
+		number, numberEnd, ok := ParseRange(matches[2])
+		if !ok {
+			return series, nil, nil
+		}
+		return series, &number, numberEnd
+	}
+	return "", nil, nil
 }
 
 // FormatRange formats whole endpoints as integers and other endpoints as

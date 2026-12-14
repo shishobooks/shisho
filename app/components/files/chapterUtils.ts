@@ -1,10 +1,10 @@
 import {
   FileTypeCBZ,
-  FileTypeM4B,
   FileTypePDF,
   type Chapter,
   type ChapterInput,
 } from "@/types";
+import { isAudiobookFileType } from "@/utils/fileTypes";
 
 /**
  * Parses a timestamp string in HH:MM:SS.mmm format to milliseconds.
@@ -145,7 +145,7 @@ export const chaptersToInputArray = (chapters: Chapter[]): ChapterInput[] => {
  * - CBZ/PDF: top-level chapters sorted ascending by `start_page`. Chapters
  *   without a page fall to 0. Children are left alone — the current UI
  *   doesn't produce nested chapters for page-based formats.
- * - M4B: top-level chapters sorted ascending by `start_timestamp_ms`.
+ * - Audiobooks: top-level chapters sorted ascending by `start_timestamp_ms`.
  *   Chapters without a timestamp fall to 0.
  * - EPUB (or any other type): returned as-is. EPUB ordering is user-intent
  *   driven (spine/nav hierarchy) and has no natural numeric order.
@@ -164,7 +164,7 @@ export const normalizeChapterOrder = (
       (a, b) => (a.start_page ?? 0) - (b.start_page ?? 0),
     );
   }
-  if (fileType === FileTypeM4B) {
+  if (isAudiobookFileType(fileType)) {
     return [...chapters].sort(
       (a, b) => (a.start_timestamp_ms ?? 0) - (b.start_timestamp_ms ?? 0),
     );

@@ -153,3 +153,41 @@ func TestGroup(t *testing.T) {
 }
 
 func float64Ptr(v float64) *float64 { return &v }
+
+func TestParseGrouping(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		input      string
+		wantSeries string
+		wantStart  *float64
+		wantEnd    *float64
+	}{
+		{name: "hash", input: "Dungeon Crawler Carl #7", wantSeries: "Dungeon Crawler Carl", wantStart: float64Ptr(7)},
+		{name: "hash spaces", input: "  Expanse # 2.5 ", wantSeries: "Expanse", wantStart: float64Ptr(2.5)},
+		{name: "comma book", input: "Mistborn, Book 3", wantSeries: "Mistborn", wantStart: float64Ptr(3)},
+		{name: "comma lowercase book", input: "Mistborn, book 3", wantSeries: "Mistborn", wantStart: float64Ptr(3)},
+		{name: "dash volume", input: "Saga - Volume 2", wantSeries: "Saga", wantStart: float64Ptr(2)},
+		{name: "en dash vol", input: "Saga – Vol. 4", wantSeries: "Saga", wantStart: float64Ptr(4)},
+		{name: "dash vol no space", input: "Saga - Vol.5", wantSeries: "Saga", wantStart: float64Ptr(5)},
+		{name: "parenthesized book", input: "Mistborn (Book 1.5-3.5)", wantSeries: "Mistborn", wantStart: float64Ptr(1.5), wantEnd: float64Ptr(3.5)},
+		{name: "parenthesized number", input: "Mistborn (6)", wantSeries: "Mistborn", wantStart: float64Ptr(6)},
+		{name: "range", input: "Mistborn #1-3", wantSeries: "Mistborn", wantStart: float64Ptr(1), wantEnd: float64Ptr(3)},
+		{name: "unparsable number keeps the name", input: "Mistborn #invalid", wantSeries: "Mistborn"},
+		{name: "reversed range keeps the name", input: "Mistborn #3-1", wantSeries: "Mistborn"},
+		{name: "no series shape", input: "Fantasy Audiobooks", wantSeries: ""},
+		{name: "parenthesized text", input: "Mistborn (Unabridged)", wantSeries: ""},
+		{name: "empty", input: "", wantSeries: ""},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			series, start, end := ParseGrouping(tt.input)
+			assert.Equal(t, tt.wantSeries, series)
+			assert.Equal(t, tt.wantStart, start)
+			assert.Equal(t, tt.wantEnd, end)
+		})
+	}
+}

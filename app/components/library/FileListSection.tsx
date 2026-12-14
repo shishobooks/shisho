@@ -15,6 +15,7 @@ import { Badge } from "@/components/ui/badge";
 import { SECTION_CLASS, useSectionPaging } from "@/hooks/useSectionPaging";
 import { parsePageParam } from "@/libraries/pagination";
 import type { File, ResourceListResponse } from "@/types";
+import { isAudiobookFileType } from "@/utils/fileTypes";
 import {
   fileLabel,
   fileTypeLabel,
@@ -52,7 +53,7 @@ function fileSubtitle(file: File): string {
 
 function FileMetaInfo({ file }: { file: File }) {
   if (
-    file.file_type === "m4b" &&
+    isAudiobookFileType(file.file_type) &&
     file.audiobook_duration_seconds != null &&
     file.audiobook_duration_seconds > 0
   ) {

@@ -174,7 +174,7 @@ func coverAspect(files []*models.File, libraryAspect string) string {
 		return covers.ThumbnailAspectBook
 	}
 	if f := covers.SelectFile(files, libraryAspect); f != nil {
-		if f.FileType == models.FileTypeM4B {
+		if models.IsAudiobookFileType(f.FileType) {
 			return covers.ThumbnailAspectSquare
 		}
 		return covers.ThumbnailAspectBook
@@ -185,7 +185,7 @@ func coverAspect(files []*models.File, libraryAspect string) string {
 			continue
 		}
 		hasBook = hasBook || models.IsEbookFileType(f.FileType)
-		hasAudiobook = hasAudiobook || f.FileType == models.FileTypeM4B
+		hasAudiobook = hasAudiobook || models.IsAudiobookFileType(f.FileType)
 	}
 	if hasAudiobook && (libraryAspect == models.CoverAspectRatioAudiobookFallbackBook || !hasBook) {
 		return covers.ThumbnailAspectSquare

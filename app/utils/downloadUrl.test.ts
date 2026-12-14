@@ -6,6 +6,7 @@ import {
   fileDownloadUrl,
   fileOriginalDownloadUrl,
   fileStreamUrl,
+  fileTrackStreamUrl,
   shareFileDownloadAsUrl,
   shareFileDownloadUrl,
 } from "./downloadUrl";
@@ -32,6 +33,12 @@ describe("download URLs", () => {
 
   it("builds the audio stream URL", () => {
     expect(fileStreamUrl(42)).toBe("/api/books/files/42/stream");
+  });
+
+  it("builds the stream URL of one Track", () => {
+    expect(fileTrackStreamUrl(42, 7)).toBe(
+      "/api/books/files/42/tracks/7/stream",
+    );
   });
 
   it("builds the bulk download URL for a job", () => {

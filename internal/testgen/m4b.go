@@ -118,6 +118,18 @@ func GenerateM4B(t TB, dir, filename string, opts M4BOptions) string {
 	if opts.Comment != "" {
 		args = append(args, "-metadata", "comment="+opts.Comment)
 	}
+	if opts.Track != "" {
+		args = append(args, "-metadata", "track="+opts.Track)
+	}
+	if opts.Disc != "" {
+		args = append(args, "-metadata", "disc="+opts.Disc)
+	}
+	if opts.SampleRate > 0 {
+		args = append(args, "-ar", strconv.Itoa(opts.SampleRate))
+	}
+	if opts.Channels > 0 {
+		args = append(args, "-ac", strconv.Itoa(opts.Channels))
+	}
 
 	// Add mapping if we have cover or chapters
 	if hasCover || hasChapters {

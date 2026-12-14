@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/pkg/errors"
 	"github.com/robinjoseph08/golib/logger"
@@ -93,6 +94,19 @@ func (w *Worker) cleanupOrphanedFiles(
 				continue
 			}
 			orphansByBook[file.BookID] = append(orphansByBook[file.BookID], file)
+		}
+	}
+
+	// The list is from when the Scan started. A File may have moved since,
+	// as when a regroup moved an audiobook File to its next Track, or been
+	// merged away, so each candidate and its Book's count are checked
+	// against what is stored now.
+	if len(orphansByBook) > 0 {
+		var err error
+		orphansByBook, totalFilesByBook, err = w.revalidateOrphans(ctx, orphansByBook, scannedPaths, jobLog)
+		if err != nil {
+			warn("failed to check orphaned files against the database", logger.Data{"error": err.Error()})
+			return
 		}
 	}
 
@@ -377,4 +391,52 @@ func (w *Worker) missingSupplements(ctx context.Context, libraryID int, jobLog *
 		missing = append(missing, f)
 	}
 	return missing
+}
+
+// revalidateOrphans keeps the candidate orphans that are still main Files
+// none of whose paths the Scan found, by their stored path and Tracks now, grouped
+// by their Book now, and returns each such Book's count of main Files now.
+func (w *Worker) revalidateOrphans(ctx context.Context, orphansByBook map[int][]*models.File, scannedPaths map[string]struct{}, jobLog *joblogs.JobLogger) (map[int][]*models.File, map[int]int, error) {
+	var ids []int
+	for _, files := range orphansByBook {
+		for _, f := range files {
+			ids = append(ids, f.ID)
+		}
+	}
+	current, err := w.bookService.ListFilesByIDsWithTracks(ctx, ids)
+	if err != nil {
+		return nil, nil, err
+	}
+	byID := make(map[int]*models.File, len(current))
+	for _, f := range current {
+		byID[f.ID] = f
+	}
+	present := func(path string) bool {
+		_, seen := scannedPaths[path]
+		return seen
+	}
+	kept := map[int][]*models.File{}
+	var bookIDs []int
+	for _, files := range orphansByBook {
+		for _, snapshot := range files {
+			f, ok := byID[snapshot.ID]
+			if !ok || f.FileRole != models.FileRoleMain {
+				continue
+			}
+			paths := append([]string{f.Filepath}, models.TrackPaths(f.Tracks)...)
+			if slices.ContainsFunc(paths, present) {
+				jobLog.Info("orphan cleanup: skipping file found at another path", logger.Data{"file_id": f.ID, "filepath": f.Filepath})
+				continue
+			}
+			if _, ok := kept[f.BookID]; !ok {
+				bookIDs = append(bookIDs, f.BookID)
+			}
+			kept[f.BookID] = append(kept[f.BookID], f)
+		}
+	}
+	totals, err := w.bookService.CountMainFilesByBook(ctx, bookIDs)
+	if err != nil {
+		return nil, nil, err
+	}
+	return kept, totals, nil
 }

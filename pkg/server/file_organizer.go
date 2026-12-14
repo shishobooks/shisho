@@ -59,7 +59,9 @@ func (fo *fileOrganizer) OrganizeBookFiles(ctx context.Context, bookID int) erro
 	})
 }
 
-// RenameNarratedFile renames an M4B file to include the updated narrator name.
+// RenameNarratedFile renames an audiobook file to include the updated
+// narrator name. A File of several Tracks is left where it is: its path is
+// its first Track's, so renaming it would move that Track alone.
 func (fo *fileOrganizer) RenameNarratedFile(ctx context.Context, fileID int) (string, error) {
 	log := logger.FromContext(ctx)
 
@@ -71,8 +73,8 @@ func (fo *fileOrganizer) RenameNarratedFile(ctx context.Context, fileID int) (st
 		return "", errors.WithStack(err)
 	}
 
-	// Only process M4B files
-	if file.FileType != models.FileTypeM4B {
+	// Only audiobook files carry their narrator in their name
+	if !models.IsAudiobookFileType(file.FileType) || file.IsMultiTrack() {
 		return file.Filepath, nil
 	}
 

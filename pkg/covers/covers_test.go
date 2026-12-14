@@ -51,6 +51,8 @@ func TestSelectFile(t *testing.T) {
 	mobi := withCover(11, models.FileTypeMOBI, "mobi.cover.jpg")
 	azw3 := withCover(12, models.FileTypeAZW3, "azw3.cover.jpg")
 	preferredMOBI := preferredWithCover(13, models.FileTypeMOBI, "mobi2.cover.jpg")
+	mp3 := withCover(14, models.FileTypeMP3, "mp3.cover.jpg")
+	preferredMP3 := preferredWithCover(15, models.FileTypeMP3, "mp3b.cover.jpg")
 
 	tests := []struct {
 		name           string
@@ -166,6 +168,24 @@ func TestSelectFile(t *testing.T) {
 			files:          []*models.File{m4b, preferredM4B},
 			aspectRatio:    "audiobook",
 			expectedFileID: preferredM4B.ID,
+		},
+		{
+			name:           "MP3 is an audiobook cover",
+			files:          []*models.File{epub, mp3},
+			aspectRatio:    "audiobook",
+			expectedFileID: mp3.ID,
+		},
+		{
+			name:           "an MP3 falls back like an M4B in default mode",
+			files:          []*models.File{mp3},
+			aspectRatio:    "book",
+			expectedFileID: mp3.ID,
+		},
+		{
+			name:           "a preferred MP3 wins over an M4B in the audiobook bucket",
+			files:          []*models.File{m4b, preferredMP3},
+			aspectRatio:    "audiobook",
+			expectedFileID: preferredMP3.ID,
 		},
 		{
 			name:           "preferred ebook in non-selected bucket does not affect audiobook selection",

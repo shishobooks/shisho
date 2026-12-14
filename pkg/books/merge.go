@@ -95,8 +95,9 @@ func (svc *Service) MoveFilesToBook(ctx context.Context, opts MoveFilesOptions) 
 	var files []*models.File
 	err := svc.db.NewSelect().
 		Model(&files).
-		Where("id IN (?)", bun.List(opts.FileIDs)).
-		Where("library_id = ?", opts.LibraryID).
+		Relation("Tracks", orderTracks).
+		Where("f.id IN (?)", bun.List(opts.FileIDs)).
+		Where("f.library_id = ?", opts.LibraryID).
 		Scan(ctx)
 	if err != nil {
 		return nil, errors.WithStack(err)
@@ -213,8 +214,10 @@ func (svc *Service) MoveFilesToBook(ctx context.Context, opts MoveFilesOptions) 
 				newBookID: targetBook.ID,
 			}
 
-			// Handle physical file move if organize is enabled
-			if library.OrganizeFileStructure {
+			// Handle physical file move if organize is enabled. A File of
+			// several Tracks stays where it is, as organizing leaves it: its
+			// path is only its first Track's.
+			if library.OrganizeFileStructure && !file.IsMultiTrack() {
 				// A book keyed by one of its files lives in that file's folder.
 				targetDir := targetBook.Filepath
 				for _, f := range targetBook.Files {
@@ -287,6 +290,15 @@ func (svc *Service) MoveFilesToBook(ctx context.Context, opts MoveFilesOptions) 
 				Exec(ctx)
 			if err == nil && move.fileMoved {
 				err = moveConversionPaths(ctx, tx, move.oldPath, move.newPath)
+			}
+			if err == nil && move.fileMoved {
+				// A File of one Track keeps its Track at its path.
+				_, err = tx.NewUpdate().
+					Model((*models.FileTrack)(nil)).
+					Set("filepath = ?, updated_at = ?", move.newPath, now).
+					Where("file_id = ? AND filepath = ?", file.ID, move.oldPath).
+					Exec(ctx)
+				err = errors.WithStack(err)
 			}
 			if err != nil {
 				var allFailures []rollbackFailure

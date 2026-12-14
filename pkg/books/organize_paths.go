@@ -96,6 +96,14 @@ func (svc *Service) RecordOrganizedFilepath(ctx context.Context, file *models.Fi
 		if _, err := q.Exec(ctx); err != nil {
 			return errors.WithStack(err)
 		}
+		// An audiobook File's Track at the old path follows it.
+		if _, err := tx.NewUpdate().
+			Model((*models.FileTrack)(nil)).
+			Set("filepath = ?, updated_at = ?", newPath, now).
+			Where("file_id = ? AND filepath = ?", file.ID, oldPath).
+			Exec(ctx); err != nil {
+			return errors.WithStack(err)
+		}
 		// A Book keyed by its file follows the file.
 		res, err := tx.NewUpdate().
 			Model((*models.Book)(nil)).
@@ -147,6 +155,11 @@ func (svc *Service) RecordOrganizedFilepath(ctx context.Context, file *models.Fi
 	file.Filepath = newPath
 	file.CoverImageFilename = newCover
 	file.UpdatedAt = now
+	for _, t := range file.Tracks {
+		if t.Filepath == oldPath {
+			t.Filepath = newPath
+		}
+	}
 	return nil
 }
 

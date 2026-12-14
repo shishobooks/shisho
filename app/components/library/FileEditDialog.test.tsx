@@ -285,6 +285,7 @@ describe("FileEditDialog", () => {
     narrators: [],
     identifiers: [],
     is_preferred_cover: false,
+    grouping: "automatic",
     reachable_file_types: [],
   };
 

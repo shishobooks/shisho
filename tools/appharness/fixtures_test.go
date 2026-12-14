@@ -132,3 +132,35 @@ func TestFixtureKeyFollowsTheDefinitionsAndGenerators(t *testing.T) {
 	write("internal/testgen/testdata/cover.png", "png changed")
 	assert.NotEqual(t, definitions, key())
 }
+
+// The QA server's audiobooks of several Tracks: an MP3 CD rip in two disc
+// folders, and an M4B in two parts beside each other.
+func TestQAFixturesWriteAudiobooksOfSeveralFiles(t *testing.T) {
+	t.Parallel()
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("ffmpeg is needed to make the audiobooks")
+	}
+	dir := t.TempDir()
+	ft := fixtureT{ctx: t.Context(), scratch: t.TempDir()}
+	one := 1.0
+	for _, f := range qaFixtures {
+		writeFixture(ft, filepath.Join(dir, f.Title), f, &one)
+	}
+
+	for _, path := range []string{
+		"Lantern Road/CD1/01 Departure.mp3",
+		"Lantern Road/CD1/02 The Crossing.mp3",
+		"Lantern Road/CD2/01 Night Market.mp3",
+		"Lantern Road/CD2/02 Homecoming.mp3",
+		"Tidewater/Tidewater - Part 1.m4b",
+		"Tidewater/Tidewater - Part 2.m4b",
+	} {
+		info, err := os.Stat(filepath.Join(dir, path))
+		if assert.NoError(t, err, path) {
+			assert.Positive(t, info.Size(), path)
+		}
+	}
+	scratch, err := os.ReadDir(ft.scratch)
+	require.NoError(t, err)
+	assert.NotEmpty(t, scratch, "the MP3 generator's scratch files go in the fixtures' scratch folder")
+}

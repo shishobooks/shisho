@@ -77,6 +77,11 @@ const preferredCBZ = file({
   cover_image_filename: "cbz2.cover.jpg",
   is_preferred_cover: true,
 });
+const mp3Main = file({
+  id: 11,
+  file_type: "mp3",
+  cover_image_filename: "mp3.cover.jpg",
+});
 const preferredM4B = file({
   id: 10,
   file_type: "m4b",
@@ -105,6 +110,15 @@ describe("selectCoverFile", () => {
     expect(selectCoverFile([epubMain, m4bMainNoCover], "audiobook")?.id).toBe(
       epubMain.id,
     );
+  });
+
+  it("treats an MP3 audiobook like an M4B", () => {
+    expect(selectCoverFile([epubMain, mp3Main], "audiobook")?.id).toBe(
+      mp3Main.id,
+    );
+    expect(selectCoverFile([mp3Main, epubMain], "book")?.id).toBe(epubMain.id);
+    expect(getCoverFileType([mp3Main], "book")).toBe("audiobook");
+    expect(getOwnCoverShape([mp3Main], "book")).toBe("audiobook");
   });
 
   it("treats CBZ as a book file", () => {

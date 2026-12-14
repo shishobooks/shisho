@@ -150,8 +150,9 @@ func (h *publicHandler) book(c echo.Context) error {
 
 // blankForRecipient removes everything that describes the server's layout:
 // filesystem paths (a supplement keeps its filename as its display name),
-// cover filenames, scan errors (which can quote paths), and the library. It
-// also drops the library-facing fields the recipient page hides (sort title,
+// Track file names (the Tracks stay, so the page counts them), cover
+// filenames, scan errors (which can quote paths), and the library. It also
+// drops the library-facing fields the recipient page hides (sort title,
 // file URLs, file identifiers). Other fields the page does not render
 // (timestamps, sources, review flags) stay; timestamps are needed because
 // file cover URLs use updated_at as their cache key. The downloaded file
@@ -171,6 +172,9 @@ func blankForRecipient(book *models.Book) {
 			f.DisplayName = f.ResolveTitle("")
 		}
 		f.Filepath = ""
+		for _, t := range f.Tracks {
+			t.Filepath = ""
+		}
 		f.CoverImageFilename = nil
 		f.ScanError = nil
 		f.Book = nil

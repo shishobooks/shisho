@@ -5,6 +5,7 @@ import CoverPlaceholder from "@/components/library/CoverPlaceholder";
 import { useFileImage } from "@/hooks/useFileImage";
 import { cn } from "@/libraries/utils";
 import { FileRoleSupplement, type File } from "@/types";
+import { isAudiobookFileType } from "@/utils/fileTypes";
 import { fileTypeLabel } from "@/utils/format";
 
 interface FileCoverThumbnailProps {
@@ -28,7 +29,7 @@ interface FileCoverThumbnailProps {
 /**
  * Small cover thumbnail for a file.
  * Shows the file's cover image or a placeholder based on file type.
- * Aspect ratio: 2:3 for EPUB/CBZ, square for M4B.
+ * Aspect ratio: 2:3 for ebooks, square for audiobooks.
  */
 function FileCoverThumbnail({
   file,
@@ -54,7 +55,7 @@ function FileCoverThumbnail({
     setImageLoaded(false);
   }, [file.cover_image_filename, coverUrl]);
 
-  const isAudiobook = file.file_type === "m4b";
+  const isAudiobook = isAudiobookFileType(file.file_type);
   const aspectClass = isAudiobook ? "aspect-square" : "aspect-[2/3]";
   const placeholderVariant = isAudiobook ? "audiobook" : "book";
 

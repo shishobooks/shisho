@@ -77,6 +77,22 @@ type ParsedMetadata struct {
 	BitrateBps int `json:"bitrate_bps"`
 	// Codec is the audio codec with profile (M4B files only), e.g. "AAC-LC", "xHE-AAC"
 	Codec string `json:"-"`
+	// SampleRateHz and Channels describe an audio file's audio, 0 when
+	// unknown. Only built-in audio parsers set them.
+	SampleRateHz int `json:"-"`
+	Channels     int `json:"-"`
+	// TrackTitle is an audio file's own title tag (MP3 TIT2, M4B ©nam),
+	// which names its default chapter when the file is one Track of
+	// several. For an MP3, Title is the album (TALB) instead.
+	TrackTitle string `json:"-"`
+	// Album is an audio file's album tag (MP3 TALB, M4B ©alb), which names
+	// a File of several M4B Tracks, whose own titles name parts.
+	Album string `json:"-"`
+	// DiscNumber and TrackNumber are an audio file's disc and track
+	// numbers from its tags (MP3 TPOS and TRCK, M4B disk and trkn), nil
+	// when it has none. They order a File's Tracks.
+	DiscNumber  *int `json:"-"`
+	TrackNumber *int `json:"-"`
 	// Language is a BCP 47 language tag (e.g., "en", "en-US", "zh-Hans")
 	Language *string `json:"language,omitempty"`
 	// Abridged indicates whether this is an abridged edition

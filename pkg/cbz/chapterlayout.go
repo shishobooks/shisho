@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/shishobooks/shisho/pkg/mediafile"
+	"github.com/shishobooks/shisho/pkg/natsort"
 )
 
 // KOReader shows a CBZ's folders as its chapters: koreader-base patches
@@ -155,7 +156,7 @@ func readsInOrder(paths []string, chapters []mediafile.ParsedChapter, folders []
 		}
 	}
 	for i := 1; i < len(paths); i++ {
-		if naturalCompare(paths[i-1], paths[i]) >= 0 ||
+		if natsort.Compare(paths[i-1], paths[i]) >= 0 ||
 			mupdfCompare(paths[i-1], paths[i], false) >= 0 ||
 			mupdfCompare(paths[i-1], paths[i], true) >= 0 ||
 			!sortsBeforeEverywhere(paths[i-1], paths[i]) {

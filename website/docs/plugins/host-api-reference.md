@@ -207,10 +207,10 @@ shisho.fs.tempDir(): string;
 | `shisho.fs.tempDir()` | Yes | Yes |
 | Input converter `sourcePath` and `targetDir` | Yes | Yes |
 | File parser `filePath` | Yes | Yes |
-| Metadata enricher target `filePath` | Yes | No |
+| Metadata enricher target `filePath` and `trackPaths` | Yes | No |
 | Other paths | With `fileAccess: read` or `readwrite` | With `fileAccess: readwrite` |
 
-An enricher's scoped target access covers exactly that file, not siblings. Declare broad `read` access to inspect sidecars or neighboring assets. Access violations and failed file operations throw.
+An enricher's scoped target access covers exactly the target's own files, not siblings. Declare broad `read` access to inspect sidecars or neighboring assets. Access violations and failed file operations throw.
 
 ### File Modes
 

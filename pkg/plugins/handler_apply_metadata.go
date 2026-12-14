@@ -137,8 +137,8 @@ func (h *handler) applyMetadata(c echo.Context) error {
 	// metadata that may already be represented in an organized path.
 	hasFileName := overrides != nil && overrides.FileName != nil
 	hasSeriesEntries := overrides != nil && overrides.SeriesEntries != nil
-	hasM4BNarrators := targetFile != nil && targetFile.FileType == models.FileTypeM4B && applyFieldSelected(overrides, "narrators")
-	if strings.TrimSpace(md.Title) != "" || applyFieldSelected(overrides, "authors") || hasM4BNarrators || strings.TrimSpace(md.Series) != "" || hasFileName || hasSeriesEntries {
+	hasAudiobookNarrators := targetFile != nil && models.IsAudiobookFileType(targetFile.FileType) && applyFieldSelected(overrides, "narrators")
+	if strings.TrimSpace(md.Title) != "" || applyFieldSelected(overrides, "authors") || hasAudiobookNarrators || strings.TrimSpace(md.Series) != "" || hasFileName || hasSeriesEntries {
 		freshBook, err := h.enrich.bookStore.RetrieveBook(ctx, payload.BookID)
 		if err != nil {
 			log.Warn("failed to retrieve book for file organization", logger.Data{"book_id": payload.BookID, "error": err.Error()})

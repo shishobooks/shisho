@@ -17,7 +17,7 @@ import {
 } from "@/utils/audioCodec";
 import { loadBookSpeed, saveBookSpeed } from "@/utils/playbackSpeed";
 
-import M4BReader from "./M4BReader";
+import AudiobookPlayer from "./AudiobookPlayer";
 
 mockCoverDimensions();
 
@@ -131,6 +131,7 @@ const fakeBookmarksAPI = (
 // duration / paused manually plus dispatch the media events they assert on.
 let playSpy: ReturnType<typeof vi.spyOn>;
 let pauseSpy: ReturnType<typeof vi.spyOn>;
+let loadSpy: ReturnType<typeof vi.spyOn>;
 
 beforeEach(() => {
   setAuth({ permissions: ["books:read"] });
@@ -145,9 +146,9 @@ beforeEach(() => {
   pauseSpy = vi
     .spyOn(window.HTMLMediaElement.prototype, "pause")
     .mockImplementation(() => {});
-  vi.spyOn(window.HTMLMediaElement.prototype, "load").mockImplementation(
-    () => {},
-  );
+  loadSpy = vi
+    .spyOn(window.HTMLMediaElement.prototype, "load")
+    .mockImplementation(() => {});
 
   bookmarkServer.items = [];
   bookmarkServer.nextId = 1;
@@ -234,7 +235,7 @@ const renderReader = (props?: { book?: Book; file?: File }) =>
   render(
     <QueryClientProvider client={appQueryClient()}>
       <MemoryRouter>
-        <M4BReader
+        <AudiobookPlayer
           book={props?.book ?? book}
           file={props?.file ?? file}
           libraryId="1"
@@ -249,7 +250,7 @@ const getAudio = () =>
     duration: number;
   };
 
-describe("M4BReader", () => {
+describe("AudiobookPlayer", () => {
   it("renders an audio element pointed at the stream endpoint", () => {
     renderReader();
     const audio = getAudio();
@@ -363,6 +364,20 @@ describe("M4BReader", () => {
     expect(screen.getByText("0:02")).toBeInTheDocument();
   });
 
+  it("follows playback again after the seek bar is moved with keys", async () => {
+    // Radix commits a key step before it reports the change, so a key must
+    // not leave the bar following a drag that isn't happening.
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    renderReader();
+    const slider = screen.getByRole("slider", { name: /seek/i });
+    slider.focus();
+    await user.keyboard("{ArrowRight}{ArrowRight}");
+    const audio = getAudio();
+    audio.currentTime = 65;
+    fireEvent.timeUpdate(audio);
+    expect(screen.getByText("1:05")).toBeInTheDocument();
+  });
+
   it("stays on the player and pauses at end of file", () => {
     renderReader();
     const audio = getAudio();
@@ -435,7 +450,7 @@ describe("M4BReader", () => {
       view.rerender(
         <QueryClientProvider client={new QueryClient()}>
           <MemoryRouter>
-            <M4BReader book={otherBook} file={otherFile} libraryId="1" />
+            <AudiobookPlayer book={otherBook} file={otherFile} libraryId="1" />
           </MemoryRouter>
         </QueryClientProvider>,
       );
@@ -1165,7 +1180,7 @@ describe("M4BReader", () => {
   });
 });
 
-describe("M4BReader autoplay", () => {
+describe("AudiobookPlayer autoplay", () => {
   // The element has loaded enough to play, as canplay reports.
   const canPlay = (audio: HTMLAudioElement) => {
     Object.defineProperty(audio, "readyState", {
@@ -1219,7 +1234,7 @@ describe("M4BReader autoplay", () => {
     const tree = () => (
       <QueryClientProvider client={client}>
         <MemoryRouter>
-          <M4BReader book={book} file={file} libraryId="1" />
+          <AudiobookPlayer book={book} file={file} libraryId="1" />
         </MemoryRouter>
       </QueryClientProvider>
     );
@@ -1351,7 +1366,7 @@ describe("M4BReader autoplay", () => {
   });
 });
 
-describe("M4BReader position", () => {
+describe("AudiobookPlayer position", () => {
   const SAVE_EVERY_MS = 15_000;
 
   // Plays on to the given second, as the element reports it.
@@ -1402,7 +1417,7 @@ describe("M4BReader position", () => {
     const tree = () => (
       <QueryClientProvider client={client}>
         <MemoryRouter>
-          <M4BReader book={book} file={file} libraryId="1" />
+          <AudiobookPlayer book={book} file={file} libraryId="1" />
         </MemoryRouter>
       </QueryClientProvider>
     );
@@ -1617,5 +1632,410 @@ describe("M4BReader position", () => {
     fireEvent.loadedMetadata(audio);
 
     expect(audio.currentTime).toBe(0);
+  });
+});
+
+describe("AudiobookPlayer with several Tracks", () => {
+  const SAVE_EVERY_MS = 15_000;
+  const trackOf = (id: number, sortOrder: number, seconds: number) => ({
+    id,
+    file_id: 42,
+    sort_order: sortOrder,
+    duration_seconds: seconds,
+    filesize_bytes: 1000,
+    filename: `${sortOrder}.mp3`,
+  });
+  // Three ten-minute Tracks: 0-600, 600-1200, 1200-1800.
+  const multiTrackFile = {
+    ...file,
+    file_type: "mp3",
+    audiobook_duration_seconds: 1800,
+    tracks: [trackOf(101, 1, 600), trackOf(102, 2, 600), trackOf(103, 3, 600)],
+    chapters: [
+      { id: 1, title: "Part One", start_timestamp_ms: 0, sort_order: 0 },
+      {
+        id: 2,
+        title: "Part Two",
+        start_timestamp_ms: 1_500_000,
+        sort_order: 1,
+      },
+    ],
+  } as unknown as File;
+  const streamOf = (trackId: number) =>
+    `/api/books/files/42/tracks/${trackId}/stream`;
+
+  type Audio = HTMLAudioElement & { currentTime: number };
+  const audios = () =>
+    Array.from(document.querySelectorAll("audio")) as [Audio, Audio];
+  const setMedia = (
+    audio: HTMLAudioElement,
+    props: Partial<
+      Record<
+        "paused" | "ended" | "seeking" | "readyState" | "duration",
+        unknown
+      >
+    >,
+  ) => {
+    for (const [key, value] of Object.entries(props)) {
+      Object.defineProperty(audio, key, { configurable: true, value });
+    }
+  };
+  const playsOn = (audio: HTMLAudioElement) =>
+    playSpy.mock.contexts.filter((context: unknown) => context === audio)
+      .length;
+  // Opens the player at the start and has the first Track playing.
+  const openPlaying = () => {
+    renderReader({ file: multiTrackFile });
+    const [first] = audios();
+    fireEvent.loadedMetadata(first);
+    setMedia(first, { paused: false });
+    fireEvent.play(first);
+  };
+  // The current Track plays to its end, as a browser reports it: a pause on
+  // the way, then ended.
+  const endTrack = (audio: HTMLAudioElement) => {
+    setMedia(audio, { ended: true, paused: true });
+    fireEvent.pause(audio);
+    fireEvent.ended(audio);
+  };
+
+  it("plays the first Track and preloads the second", () => {
+    renderReader({ file: multiTrackFile });
+    const [first, second] = audios();
+    expect(first.getAttribute("src")).toBe(streamOf(101));
+    expect(second.getAttribute("src")).toBe(streamOf(102));
+    expect(second.getAttribute("preload")).toBe("auto");
+  });
+
+  it("shows the whole File on one timeline", () => {
+    renderReader({ file: multiTrackFile });
+    expect(screen.getByText("30:00")).toBeInTheDocument();
+    expect(screen.getByRole("slider", { name: "Seek" })).toHaveAttribute(
+      "aria-valuemax",
+      "1800",
+    );
+  });
+
+  it("hands over to the preloaded Track when the current one ends", () => {
+    openPlaying();
+    const [first, second] = audios();
+    setMedia(second, { readyState: 4 });
+    first.currentTime = 600;
+
+    endTrack(first);
+
+    expect(playsOn(second)).toBe(1);
+    expect(screen.getByRole("button", { name: "Pause" })).toBeInTheDocument();
+    expect(screen.getByText("10:00")).toBeInTheDocument();
+    // The element left behind preloads the Track after next.
+    expect(first.getAttribute("src")).toBe(streamOf(103));
+    // Crossing a boundary isn't stopping, so nothing saves.
+    expect(position.saves).toEqual([]);
+
+    // The second Track's time is the File's from where it starts.
+    setMedia(second, { paused: false });
+    fireEvent.play(second);
+    second.currentTime = 30;
+    fireEvent.timeUpdate(second);
+    expect(screen.getByText("10:30")).toBeInTheDocument();
+  });
+
+  it("waits for the next Track to be able to play before starting it", () => {
+    openPlaying();
+    const [first, second] = audios();
+
+    endTrack(first);
+    expect(playsOn(second)).toBe(0);
+
+    setMedia(second, { readyState: 3 });
+    fireEvent.canPlay(second);
+    expect(playsOn(second)).toBe(1);
+  });
+
+  it("starts the next Track a moment before the current one ends", () => {
+    openPlaying();
+    const [first, second] = audios();
+    setMedia(first, { duration: 600, readyState: 4 });
+    setMedia(second, { readyState: 4 });
+    first.currentTime = 599.8;
+    fireEvent.timeUpdate(first);
+
+    act(() => vi.advanceTimersByTime(170));
+    expect(playsOn(second)).toBe(0);
+
+    first.currentTime = 599.98;
+    act(() => vi.advanceTimersByTime(20));
+    expect(playsOn(second)).toBe(1);
+    // The first plays out its last moment before it takes the Track after.
+    expect(first.getAttribute("src")).toBe(streamOf(101));
+    endTrack(first);
+    expect(first.getAttribute("src")).toBe(streamOf(103));
+    expect(playsOn(second)).toBe(1);
+  });
+
+  it("leaves a Track that stalls near its end to its ended event", () => {
+    openPlaying();
+    const [first, second] = audios();
+    setMedia(first, { duration: 600, readyState: 4 });
+    setMedia(second, { readyState: 4 });
+    first.currentTime = 599.8;
+    fireEvent.timeUpdate(first);
+
+    // Buffering, so it plays on later, still short of its end.
+    first.currentTime = 599.85;
+    setMedia(first, { readyState: 2 });
+    act(() => vi.advanceTimersByTime(1000));
+    expect(playsOn(second)).toBe(0);
+
+    first.currentTime = 600;
+    endTrack(first);
+    expect(playsOn(second)).toBe(1);
+  });
+
+  it("doesn't start the next Track early when the current one fell behind", () => {
+    openPlaying();
+    const [first, second] = audios();
+    setMedia(first, { duration: 600, readyState: 4 });
+    setMedia(second, { readyState: 4 });
+    first.currentTime = 599.8;
+    fireEvent.timeUpdate(first);
+
+    // Still short of the end when the early start is due.
+    act(() => vi.advanceTimersByTime(1000));
+    expect(playsOn(second)).toBe(0);
+  });
+
+  it("leaves a Track whose length the element misjudges to its ended event", () => {
+    openPlaying();
+    const [first, second] = audios();
+    setMedia(first, { duration: 590 });
+    setMedia(second, { readyState: 4 });
+    first.currentTime = 589.8;
+    fireEvent.timeUpdate(first);
+
+    act(() => vi.advanceTimersByTime(1000));
+    expect(playsOn(second)).toBe(0);
+  });
+
+  it("doesn't start the next Track after a pause near the end", () => {
+    openPlaying();
+    const [first, second] = audios();
+    setMedia(first, { duration: 600 });
+    setMedia(second, { readyState: 4 });
+    first.currentTime = 599.8;
+    fireEvent.timeUpdate(first);
+    setMedia(first, { paused: true });
+    fireEvent.pause(first);
+
+    act(() => vi.advanceTimersByTime(1000));
+    expect(playsOn(second)).toBe(0);
+  });
+
+  it("seeks into the preloaded Track at the right offset", () => {
+    renderReader({ file: multiTrackFile });
+    const [first, second] = audios();
+    fireEvent.loadedMetadata(first);
+    first.currentTime = 590;
+    fireEvent.timeUpdate(first);
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Skip forward 30 seconds" }),
+    );
+
+    expect(pauseSpy.mock.contexts).toContain(first);
+    fireEvent.loadedMetadata(second);
+    expect(second.currentTime).toBe(20);
+    expect(screen.getByText("10:20")).toBeInTheDocument();
+    expect(first.getAttribute("src")).toBe(streamOf(103));
+    expect(position.saves[0]).toMatchObject({
+      seconds: 620,
+      percentage: 620 / 1800,
+    });
+  });
+
+  it("loads a Track that isn't loaded yet at the right offset", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const { container } = renderReader({ file: multiTrackFile });
+    const [first, second] = audios();
+    fireEvent.loadedMetadata(first);
+
+    // The mark of the chapter starting in the third Track.
+    await user.click(within(container).getByTestId("chapter-mark"));
+
+    expect(second.getAttribute("src")).toBe(streamOf(103));
+    // Until it loads, the element's own time isn't the File's.
+    fireEvent.timeUpdate(second);
+    expect(screen.getByText("25:00")).toBeInTheDocument();
+    fireEvent.loadedMetadata(second);
+    expect(second.currentTime).toBe(300);
+    expect(first.getAttribute("src")).toBe(streamOf(101));
+  });
+
+  it("goes on playing after a seek into another Track, once it can", () => {
+    openPlaying();
+    const [, second] = audios();
+
+    fireEvent.click(screen.getByRole("button", { name: "Next chapter" }));
+    expect(playsOn(second)).toBe(0);
+    expect(screen.getByRole("button", { name: "Pause" })).toBeInTheDocument();
+
+    setMedia(second, { readyState: 3 });
+    fireEvent.loadedMetadata(second);
+    expect(second.currentTime).toBe(300);
+    expect(playsOn(second)).toBe(1);
+  });
+
+  it("can be paused while it waits to play another Track", () => {
+    openPlaying();
+    const [, second] = audios();
+    fireEvent.click(screen.getByRole("button", { name: "Next chapter" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+    expect(screen.getByRole("button", { name: "Play" })).toBeInTheDocument();
+
+    setMedia(second, { readyState: 3 });
+    fireEvent.loadedMetadata(second);
+    fireEvent.canPlay(second);
+    expect(playsOn(second)).toBe(0);
+  });
+
+  it("shows the failure message when another Track never loads", () => {
+    openPlaying();
+    fireEvent.click(screen.getByRole("button", { name: "Next chapter" }));
+
+    act(() => vi.advanceTimersByTime(SEEK_TIMEOUT_MS));
+    expect(screen.getByRole("alert")).toHaveTextContent(/Safari/);
+    expect(screen.getByRole("button", { name: "Play" })).toBeInTheDocument();
+  });
+
+  it("opens at a saved place in a later Track", () => {
+    position.savedSeconds = 1500;
+    renderReader({ file: multiTrackFile });
+    const [first, second] = audios();
+    fireEvent.loadedMetadata(first);
+
+    expect(second.getAttribute("src")).toBe(streamOf(103));
+    fireEvent.loadedMetadata(second);
+    expect(second.currentTime).toBe(300);
+    expect(screen.getByText("25:00")).toBeInTheDocument();
+    expect(position.saves).toEqual([]);
+  });
+
+  it("saves the place in File-wide seconds while a later Track plays", () => {
+    openPlaying();
+    const [first, second] = audios();
+    setMedia(second, { readyState: 4 });
+    endTrack(first);
+    setMedia(second, { paused: false });
+    fireEvent.play(second);
+
+    second.currentTime = 30;
+    fireEvent.timeUpdate(second);
+    act(() => vi.advanceTimersByTime(SAVE_EVERY_MS));
+
+    expect(position.saves[position.saves.length - 1]).toMatchObject({
+      seconds: 630,
+      percentage: 630 / 1800,
+    });
+
+    setMedia(second, { paused: true });
+    fireEvent.pause(second);
+    expect(position.saves[position.saves.length - 1]).toMatchObject({
+      session: { end_percentage: 630 / 1800 },
+    });
+  });
+
+  it("adds a Bookmark in File-wide seconds", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    openPlaying();
+    const [first, second] = audios();
+    setMedia(second, { readyState: 4 });
+    endTrack(first);
+    second.currentTime = 83;
+    fireEvent.timeUpdate(second);
+
+    await user.click(screen.getByRole("button", { name: "Add Bookmark" }));
+    const dialog = await screen.findByRole("dialog", { name: "Add Bookmark" });
+    await user.click(
+      within(dialog).getByRole("button", { name: "Add Bookmark" }),
+    );
+
+    expect(bookmarkServer.items).toMatchObject([{ seconds: 683 }]);
+  });
+
+  it("reports the end only when the last Track ends", () => {
+    openPlaying();
+    const [first, second] = audios();
+    setMedia(second, { readyState: 4 });
+    first.currentTime = 600;
+    endTrack(first);
+    setMedia(first, { ended: false });
+    expect(position.saves.some((save) => save.at_end)).toBe(false);
+
+    // The first element now holds the third Track, preloaded.
+    setMedia(second, { paused: false });
+    fireEvent.play(second);
+    second.currentTime = 600;
+    setMedia(first, { readyState: 4 });
+    endTrack(second);
+    expect(position.saves.some((save) => save.at_end)).toBe(false);
+    expect(playsOn(first)).toBe(1);
+
+    setMedia(first, { paused: false });
+    fireEvent.play(first);
+    first.currentTime = 600;
+    endTrack(first);
+    expect(position.saves[position.saves.length - 1]).toMatchObject({
+      seconds: 1800,
+      percentage: 1,
+      at_end: true,
+    });
+    expect(screen.getByRole("button", { name: "Play" })).toBeInTheDocument();
+  });
+
+  it("applies the playback speed to both elements", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    renderReader({ file: multiTrackFile });
+    await user.click(screen.getByRole("button", { name: "Faster" }));
+    for (const audio of audios()) expect(audio.playbackRate).toBe(1.1);
+  });
+
+  it("lets the idle element play without a press, by playing it on the first", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    renderReader({ file: multiTrackFile });
+    const [first, second] = audios();
+    setMedia(second, { readyState: 4 });
+
+    await user.click(screen.getByRole("button", { name: "Play" }));
+
+    expect(playsOn(first)).toBe(1);
+    expect(playsOn(second)).toBe(1);
+    expect(pauseSpy.mock.contexts).toContain(second);
+    // Only the active element's events count.
+    fireEvent.play(second);
+    fireEvent.pause(second);
+    expect(screen.getByRole("button", { name: "Play" })).toBeInTheDocument();
+  });
+
+  it("doesn't play an idle element that can't play yet, but loads it on the first press", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    renderReader({ file: multiTrackFile });
+    const [first, second] = audios();
+    setMedia(second, { readyState: 1 });
+
+    await user.click(screen.getByRole("button", { name: "Play" }));
+
+    expect(playsOn(first)).toBe(1);
+    expect(playsOn(second)).toBe(0);
+    expect(loadSpy.mock.contexts).toContain(second);
+
+    // Only the first press does.
+    fireEvent.play(first);
+    await user.click(screen.getByRole("button", { name: "Pause" }));
+    fireEvent.pause(first);
+    await user.click(screen.getByRole("button", { name: "Play" }));
+    expect(
+      loadSpy.mock.contexts.filter((context: unknown) => context === second),
+    ).toHaveLength(1);
   });
 });

@@ -85,7 +85,7 @@ export function resolveSkipTarget(
  * left, the file is treated as having no chapters and an empty list is returned.
  * Each chapter ends where the next begins, and the last ends at `durationSeconds`.
  *
- * @param chapters The file's chapters (M4B chapters are flat, top-level only).
+ * @param chapters The file's chapters (audiobook chapters are flat, top-level only).
  * @param durationSeconds Total file duration in seconds.
  */
 export function resolveChapters(

@@ -10,7 +10,7 @@ import (
 // For supplements, returns nil.
 //
 // The criteria's BookFields apply to every file; AudioFields apply when the
-// file is m4b.
+// file is an audiobook.
 func MissingFields(book *models.Book, file *models.File, criteria Criteria) []string {
 	if file.FileRole == models.FileRoleSupplement {
 		return nil
@@ -21,7 +21,7 @@ func MissingFields(book *models.Book, file *models.File, criteria Criteria) []st
 			missing = append(missing, f)
 		}
 	}
-	if file.FileType == models.FileTypeM4B {
+	if models.IsAudiobookFileType(file.FileType) {
 		for _, f := range criteria.AudioFields {
 			if !isPresent(book, file, f) {
 				missing = append(missing, f)

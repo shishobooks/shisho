@@ -1,11 +1,15 @@
 import type { File } from "@/types";
-import { ebookCoverRank, isEbookFileType } from "@/utils/fileTypes";
+import {
+  ebookCoverRank,
+  isAudiobookFileType,
+  isEbookFileType,
+} from "@/utils/fileTypes";
 
 const isMainFile = (f: File): boolean => f.file_role !== "supplement";
 
 const isBookFile = (f: File): boolean => isEbookFileType(f.file_type);
 
-const isAudiobookFile = (f: File): boolean => f.file_type === "m4b";
+const isAudiobookFile = (f: File): boolean => isAudiobookFileType(f.file_type);
 
 const hasCover = (f: File): boolean => Boolean(f.cover_image_filename);
 

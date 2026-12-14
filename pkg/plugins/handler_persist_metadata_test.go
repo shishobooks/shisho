@@ -726,6 +726,44 @@ func TestPersistMetadata_IndexesNewAuthorsNarratorsGenresTags(t *testing.T) {
 	assert.Len(t, indexer.indexedTagIDs, 1, "new tag must be added to tags_fts")
 }
 
+// Every audiobook File Type carries narrators, so an MP3 target gets them
+// like an M4B, and an ebook target never does.
+func TestPersistMetadata_AppliesNarratorsToAudiobookFileTypes(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		fileType string
+		applied  bool
+	}{
+		{models.FileTypeM4B, true},
+		{models.FileTypeMP3, true},
+		{models.FileTypeEPUB, false},
+	} {
+		t.Run(tc.fileType, func(t *testing.T) {
+			t.Parallel()
+
+			book, file := newApplyTestBookWithFile(t, "Book", tc.fileType)
+			h := &handler{
+				enrich: &enrichDeps{
+					bookStore:    &stubBookStoreForPersist{book: book},
+					relStore:     &stubRelStoreForApply{},
+					personFinder: &stubPersonFinderForPersist{},
+				},
+			}
+
+			md := &mediafile.ParsedMetadata{Narrators: []string{"New Narrator"}}
+			_, err := h.persistMetadata(context.Background(), book, file, md, "test", "plugin-id", nil, testLogger())
+			require.NoError(t, err)
+
+			if tc.applied {
+				require.NotNil(t, file.NarratorSource, "narrators must be applied to a %s File", tc.fileType)
+			} else {
+				assert.Nil(t, file.NarratorSource, "narrators must not be applied to a %s File", tc.fileType)
+			}
+		})
+	}
+}
+
 // TestPersistMetadata_SkipsPersonIndexForUnchangedAuthor verifies that an
 // author who was already attached to the book before the apply is not
 // re-indexed when the same author is re-applied. persons_fts has no

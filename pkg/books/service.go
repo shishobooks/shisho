@@ -281,6 +281,7 @@ func (svc *Service) RetrieveBook(ctx context.Context, opts RetrieveBookOptions) 
 			return sq.Order("n.sort_order ASC")
 		}).
 		Relation("Files.Narrators.Person").
+		Relation("Files.Tracks", orderTracks).
 		Relation("Files.Publisher").
 		Relation("Files.Identifiers").
 		Relation("Files.Chapters", func(sq *bun.SelectQuery) *bun.SelectQuery {
@@ -339,6 +340,7 @@ func (svc *Service) RetrieveBookByFilePath(ctx context.Context, filepath string,
 			return sq.Order("n.sort_order ASC")
 		}).
 		Relation("Files.Narrators.Person").
+		Relation("Files.Tracks", orderTracks).
 		Relation("Files.Publisher").
 		Relation("Files.Identifiers").
 		Relation("Files.Chapters", func(sq *bun.SelectQuery) *bun.SelectQuery {
@@ -400,6 +402,7 @@ func (svc *Service) listBooksWithTotal(ctx context.Context, opts ListBooksOption
 			return sq.Order("n.sort_order ASC")
 		}).
 		Relation("Files.Narrators.Person").
+		Relation("Files.Tracks", orderTracks).
 		Relation("Files.Publisher").
 		Relation("Files.Identifiers")
 
@@ -693,19 +696,38 @@ func (svc *Service) UpdateBook(ctx context.Context, book *models.Book, opts Upda
 }
 
 func (svc *Service) CreateFile(ctx context.Context, file *models.File) error {
+	return svc.CreateFileWithTracks(ctx, file, nil)
+}
+
+// CreateFileWithTracks creates a File and its Tracks, in play order, in one
+// transaction, so an audiobook File never exists without them.
+func (svc *Service) CreateFileWithTracks(ctx context.Context, file *models.File, tracks []*models.FileTrack) error {
 	now := time.Now()
 	if file.CreatedAt.IsZero() {
 		file.CreatedAt = now
 	}
 	file.UpdatedAt = file.CreatedAt
 
-	// Insert file.
-	_, err := svc.db.
-		NewInsert().
-		Model(file).
-		Returning("*").
-		Exec(ctx)
+	err := svc.db.RunInTx(ctx, &sql.TxOptions{}, func(ctx context.Context, tx bun.Tx) error {
+		if _, err := tx.NewInsert().Model(file).Returning("*").Exec(ctx); err != nil {
+			return errors.WithStack(err)
+		}
+		if len(tracks) == 0 {
+			return nil
+		}
+		for i, t := range tracks {
+			t.ID = 0
+			t.FileID = file.ID
+			t.LibraryID = file.LibraryID
+			t.SortOrder = i + 1
+			t.CreatedAt = now
+			t.UpdatedAt = now
+		}
+		_, err := tx.NewInsert().Model(&tracks).Exec(ctx)
+		return errors.WithStack(err)
+	})
 	if err != nil {
+		file.ID = 0
 		return errors.WithStack(err)
 	}
 
@@ -734,6 +756,11 @@ func escapeLikePattern(s string) string {
 	return replacer.Replace(s)
 }
 
+// orderTracks loads an audiobook File's Tracks in play order.
+func orderTracks(sq *bun.SelectQuery) *bun.SelectQuery {
+	return sq.Order("ft.sort_order ASC")
+}
+
 func (svc *Service) RetrieveFile(ctx context.Context, opts RetrieveFileOptions) (*models.File, error) {
 	file := &models.File{}
 
@@ -745,7 +772,8 @@ func (svc *Service) RetrieveFile(ctx context.Context, opts RetrieveFileOptions) 
 		Relation("Narrators", func(sq *bun.SelectQuery) *bun.SelectQuery {
 			return sq.Order("n.sort_order ASC")
 		}).
-		Relation("Narrators.Person")
+		Relation("Narrators.Person").
+		Relation("Tracks", orderTracks)
 
 	if opts.ID != nil {
 		q = q.Where("f.id = ?", *opts.ID)
@@ -785,6 +813,7 @@ func (svc *Service) RetrieveFileWithRelations(ctx context.Context, fileID int) (
 		Relation("Narrators.Person").
 		Relation("Identifiers").
 		Relation("Publisher").
+		Relation("Tracks", orderTracks).
 		Relation("Chapters", func(sq *bun.SelectQuery) *bun.SelectQuery {
 			return sq.Order("ch.sort_order ASC")
 		}).
@@ -825,6 +854,7 @@ func (svc *Service) listFilesWithTotal(ctx context.Context, opts ListFilesOption
 			return sq.Order("n.sort_order ASC")
 		}).
 		Relation("Narrators.Person").
+		Relation("Tracks", orderTracks).
 		Order("f.created_at ASC")
 
 	if opts.Limit != nil {
@@ -1070,7 +1100,16 @@ func (svc *Service) organizeBookFiles(ctx context.Context, book *models.Book) er
 	// Check if this is a directory-based book or root-level files
 	// A library root is never a book's folder, so a book keyed by one is
 	// organized as root-level files rather than renaming the root.
-	isDirectoryBased := filepath.Dir(files[0].Filepath) == book.Filepath && !isLibraryRoot(book.Filepath, library.LibraryPaths)
+	// An audio file in a disc folder belongs to the folder's parent.
+	firstDir := filepath.Dir(files[0].Filepath)
+	if models.IsAudiobookFileType(files[0].FileType) {
+		roots := make([]string, len(library.LibraryPaths))
+		for i, lp := range library.LibraryPaths {
+			roots[i] = lp.Filepath
+		}
+		firstDir = fileutils.AudioBookDir(files[0].Filepath, roots)
+	}
+	isDirectoryBased := firstDir == book.Filepath && !isLibraryRoot(book.Filepath, library.LibraryPaths)
 
 	// Check if this is a root-level book (files directly in a library path, not yet organized into folders)
 	isRootLevelBook := isFileAtLibraryRoot(files[0].Filepath, library.LibraryPaths)
@@ -1138,8 +1177,11 @@ func (svc *Service) organizeBookFiles(ctx context.Context, book *models.Book) er
 
 		// Rename files inside the folder (whether or not folder was renamed).
 		// recordRenamedBookFolder already moved file.Filepath into the new
-		// folder.
+		// folder. A File of several Tracks keeps its Tracks' names.
 		for _, file := range files {
+			if file.IsMultiTrack() {
+				continue
+			}
 			// Set file type, title, and narrator names for proper naming
 			organizeOpts.FileType = file.FileType
 			organizeOpts.Title = file.ResolveTitle(book.Title)
@@ -1296,10 +1338,14 @@ func (svc *Service) organizeBookFiles(ctx context.Context, book *models.Book) er
 			}
 		}
 	} else {
-		// For files already in a subfolder, just rename them in place
+		// For files already in a subfolder, just rename them in place. A
+		// File of several Tracks keeps its Tracks' names.
 		log.Info("renaming files in place", logger.Data{"file_count": len(files)})
 
 		for _, file := range files {
+			if file.IsMultiTrack() {
+				continue
+			}
 			// Set file type for proper volume formatting
 			organizeOpts.FileType = file.FileType
 
@@ -1372,6 +1418,11 @@ func (svc *Service) recordRenamedBookFolder(ctx context.Context, book *models.Bo
 			Exec(ctx, &fileBookIDs); err != nil {
 			return errors.WithStack(err)
 		}
+		if _, err := underFolder(tx.NewUpdate().Model((*models.FileTrack)(nil)), oldFolderPath).
+			Set("filepath = ? || substr(filepath, length(?) + 1), updated_at = ?", newFolderPath, oldFolderPath, now).
+			Exec(ctx); err != nil {
+			return errors.WithStack(err)
+		}
 		return moveConversionFolder(ctx, tx, oldFolderPath, newFolderPath)
 	})
 	if err != nil {
@@ -1385,6 +1436,11 @@ func (svc *Service) recordRenamedBookFolder(ctx context.Context, book *models.Bo
 		if strings.HasPrefix(file.Filepath, oldPrefix) {
 			file.Filepath = newFolderPath + strings.TrimPrefix(file.Filepath, oldFolderPath)
 			file.UpdatedAt = now
+		}
+		for _, t := range file.Tracks {
+			if strings.HasPrefix(t.Filepath, oldPrefix) {
+				t.Filepath = newFolderPath + strings.TrimPrefix(t.Filepath, oldFolderPath)
+			}
 		}
 	}
 
@@ -1894,7 +1950,8 @@ func (svc *Service) ListAllFilesForLibrary(ctx context.Context, libraryID int) (
 	var files []*models.File
 	err := svc.db.NewSelect().
 		Model(&files).
-		Where("library_id = ?", libraryID).
+		Relation("Tracks", orderTracks).
+		Where("f.library_id = ?", libraryID).
 		Scan(ctx)
 	return files, errors.WithStack(err)
 }
@@ -2004,6 +2061,16 @@ func (svc *Service) DeleteBookAndFiles(ctx context.Context, bookID int, library 
 		if err := os.RemoveAll(book.Filepath); err != nil && !os.IsNotExist(err) {
 			return nil, errors.Wrap(err, "failed to delete book directory")
 		}
+		// An audiobook File moved here from another Book may keep Tracks
+		// in that Book's folder.
+		for _, file := range book.Files {
+			if !models.IsAudiobookFileType(file.FileType) {
+				continue
+			}
+			if err := svc.deleteFileFromDisk(ctx, file); err != nil {
+				return nil, errors.Wrap(err, "failed to delete file from disk")
+			}
+		}
 	} else {
 		// Resolve the book sidecar while its files still exist, then delete
 		// each file individually with its cover and sidecar, and the book
@@ -2011,7 +2078,7 @@ func (svc *Service) DeleteBookAndFiles(ctx context.Context, bookID int, library 
 		// this book's metadata to the next file with that name.
 		bookSidecar := sidecar.BookSidecarPathForBook(&book)
 		for _, file := range book.Files {
-			if err := deleteFileFromDisk(file); err != nil {
+			if err := svc.deleteFileFromDisk(ctx, file); err != nil {
 				return nil, errors.Wrap(err, "failed to delete file from disk")
 			}
 		}
@@ -2028,11 +2095,27 @@ func (svc *Service) DeleteBookAndFiles(ctx context.Context, bookID int, library 
 	return result, nil
 }
 
-// deleteFileFromDisk deletes a file and its associated cover and sidecar from disk.
-func deleteFileFromDisk(file *models.File) error {
-	// Delete the main file
-	if err := os.Remove(file.Filepath); err != nil && !os.IsNotExist(err) {
-		return errors.Wrap(err, "failed to delete main file")
+// deleteFileFromDisk deletes a file and its associated cover and sidecar from
+// disk. An audiobook File's every Track goes, its Tracks loaded when file
+// lacks them, and so do the disc folders they leave empty; its Book's own
+// folder is the caller's to clean up.
+func (svc *Service) deleteFileFromDisk(ctx context.Context, file *models.File) error {
+	tracks := file.Tracks
+	if tracks == nil && models.IsAudiobookFileType(file.FileType) {
+		if err := svc.db.NewSelect().Model(&tracks).Where("ft.file_id = ?", file.ID).Scan(ctx); err != nil {
+			return errors.WithStack(err)
+		}
+	}
+	paths := []string{file.Filepath}
+	for _, t := range tracks {
+		if t.Filepath != file.Filepath {
+			paths = append(paths, t.Filepath)
+		}
+	}
+	for _, path := range paths {
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			return errors.Wrap(err, "failed to delete main file")
+		}
 	}
 
 	// Delete cover image if exists (best effort). The cover lives alongside
@@ -2047,6 +2130,25 @@ func deleteFileFromDisk(file *models.File) error {
 	// Delete sidecar file if exists (best effort)
 	sidecarPath := file.Filepath + ".metadata.json"
 	_ = os.Remove(sidecarPath)
+
+	// Disc folders the Tracks leave empty go too (best effort), never a
+	// library root that happens to be named like one.
+	if models.IsAudiobookFileType(file.FileType) {
+		var roots []string
+		if err := svc.db.NewSelect().Model((*models.LibraryPath)(nil)).Column("lp.filepath").
+			Where("lp.library_id = ?", file.LibraryID).Scan(ctx, &roots); err != nil {
+			return errors.WithStack(err)
+		}
+		for _, path := range paths {
+			dir := filepath.Dir(path)
+			if !fileutils.IsDiscFolder(filepath.Base(dir)) || slices.ContainsFunc(roots, func(root string) bool {
+				return filepath.Clean(root) == filepath.Clean(dir)
+			}) {
+				continue
+			}
+			_, _ = fileutils.CleanupEmptyDirectory(dir, fileutils.DirectoryCleanupPatterns()...)
+		}
+	}
 
 	return nil
 }
@@ -2123,7 +2225,7 @@ func (svc *Service) DeleteFileAndCleanup(ctx context.Context, fileID int, librar
 	result.BookID = file.BookID
 
 	// Delete file from disk
-	if err := deleteFileFromDisk(&file); err != nil {
+	if err := svc.deleteFileFromDisk(ctx, &file); err != nil {
 		return nil, err
 	}
 
@@ -2213,7 +2315,7 @@ func (svc *Service) DeleteFileAndCleanup(ctx context.Context, fileID int, librar
 		// No promotable supplements - delete all remaining files from disk;
 		// deleting the book deletes their records.
 		for i := range supplements {
-			if err := deleteFileFromDisk(&supplements[i]); err != nil {
+			if err := svc.deleteFileFromDisk(ctx, &supplements[i]); err != nil {
 				return nil, err
 			}
 		}

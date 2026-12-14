@@ -17,6 +17,7 @@ import WordCount from "@/components/common/WordCount";
 import {
   fileEditionRows,
   fileIdentifierRows,
+  fileTrackCount,
 } from "@/components/files/fileFacts";
 import { ClearPositionMenuItem } from "@/components/library/ClearPositionDialog";
 import CoverImage from "@/components/library/CoverImage";
@@ -54,11 +55,11 @@ import { useCan } from "@/hooks/useCan";
 import { useFileImage } from "@/hooks/useFileImage";
 import { cn } from "@/libraries/utils";
 import {
-  FileTypeM4B,
   type DeliveredFileType,
   type File,
   type PluginIdentifierType,
 } from "@/types";
+import { isAudiobookFileType } from "@/utils/fileTypes";
 import {
   fileLabel,
   fileTypeLabel,
@@ -112,6 +113,8 @@ const fileDetailRows = (
       value: formatDuration(file.audiobook_duration_seconds),
     });
   }
+  const tracks = fileTrackCount(file);
+  if (tracks) rows.push({ label: "Tracks", value: tracks });
   const audio = [
     file.audiobook_codec,
     file.audiobook_bitrate_bps && formatBitrate(file.audiobook_bitrate_bps),
@@ -137,11 +140,13 @@ const fileDetailRows = (
 };
 
 /**
- * The facts a row shows under the name, quietly: length, an audiobook's
- * bitrate (what tells two recordings apart), year, and size.
+ * The facts a row shows under the name, quietly: an audiobook's Tracks when
+ * it has several, length, an audiobook's bitrate (what tells two recordings
+ * apart), year, and size.
  */
 const rowFacts = (file: File): ReactNode[] =>
   [
+    fileTrackCount(file),
     file.audiobook_duration_seconds
       ? formatDuration(file.audiobook_duration_seconds)
       : null,
@@ -286,7 +291,7 @@ const BookFileRow = ({
             }
             className={cn(
               "flex rounded",
-              file.file_type === FileTypeM4B ? "w-14" : "w-[38px]",
+              isAudiobookFileType(file.file_type) ? "w-14" : "w-[38px]",
             )}
             onClick={() => setCoverOpen(true)}
             variant="unstyled"
@@ -300,7 +305,9 @@ const BookFileRow = ({
           </Button>
         ) : (
           <FileCoverThumbnail
-            className={file.file_type === FileTypeM4B ? "w-14" : "w-[38px]"}
+            className={
+              isAudiobookFileType(file.file_type) ? "w-14" : "w-[38px]"
+            }
             file={file}
             getCoverUrl={getCoverUrl}
             interactive={false}
@@ -494,7 +501,7 @@ const BookFileRow = ({
               <div
                 className={cn(
                   "mx-auto w-full overflow-hidden rounded-md border border-border bg-muted",
-                  file.file_type === FileTypeM4B
+                  isAudiobookFileType(file.file_type)
                     ? "aspect-square"
                     : "aspect-[2/3] max-w-xs",
                 )}

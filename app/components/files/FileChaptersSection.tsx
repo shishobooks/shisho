@@ -16,8 +16,8 @@ import { useFileChapters } from "@/hooks/queries/chapters";
 import { SCROLL_CLEAR_OF_NAV } from "@/hooks/useSectionPaging";
 import { canRecognizeText, readsLanguage } from "@/libraries/textRecognition";
 import { isPageBasedFileType } from "@/libraries/utils";
-import { FileRoleSupplement, FileTypeM4B, type File } from "@/types";
-import { canAddChapters } from "@/utils/fileTypes";
+import { FileRoleSupplement, type File } from "@/types";
+import { canAddChapters, isAudiobookFileType } from "@/utils/fileTypes";
 import { formatCount } from "@/utils/format";
 
 interface FileChaptersSectionProps {
@@ -157,7 +157,7 @@ const FileChaptersSection = ({
   // A supplement rarely has chapters; it shows the section only when it does.
   if (file.file_role === FileRoleSupplement && !count && !editing) return null;
 
-  const audio = file.file_type === FileTypeM4B;
+  const audio = isAudiobookFileType(file.file_type);
   // The dialog picks among the File's pages, so it needs them counted.
   const tocPage = isPageBasedFileType(file.file_type) && !!file.page_count;
   const canEditChapters = (count ?? 0) > 0 || canAddChapters(file.file_type);

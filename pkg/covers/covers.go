@@ -40,7 +40,7 @@ func SelectFile(files []*models.File, coverAspectRatio string) *models.File {
 		switch {
 		case models.IsEbookFileType(f.FileType):
 			bookFiles = append(bookFiles, f)
-		case f.FileType == models.FileTypeM4B:
+		case models.IsAudiobookFileType(f.FileType):
 			audiobookFiles = append(audiobookFiles, f)
 		}
 	}

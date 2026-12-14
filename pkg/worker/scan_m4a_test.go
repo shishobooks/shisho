@@ -112,7 +112,10 @@ func TestProcessScanJob_M4AWithoutChaptersImports(t *testing.T) {
 	require.Len(t, files, 1)
 	assert.Equal(t, models.FileTypeM4B, files[0].FileType)
 	assert.Nil(t, files[0].ScanError)
-	assert.Empty(t, tc.listChapters(files[0].ID))
+	// A Track without chapters of its own contributes one, at its start.
+	chapters := tc.listChapters(files[0].ID)
+	require.Len(t, chapters, 1)
+	assert.Equal(t, "One Track", chapters[0].Title)
 }
 
 func TestProcessScanJob_MislabeledM4AIsSkipped(t *testing.T) {

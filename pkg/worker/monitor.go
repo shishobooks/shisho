@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -625,7 +626,8 @@ func (m *Monitor) processPendingEvents() {
 		return
 	}
 
-	ctx := context.Background()
+	// One regroup per Book directory serves every event of the batch.
+	ctx := withAudioPlans(context.Background())
 
 	// Skip processing if a scan job is already running — it will pick up all changes.
 	hasActive, err := m.worker.jobService.HasActiveJob(ctx, models.JobTypeScan, nil)
@@ -938,6 +940,13 @@ func (m *Monitor) tryDetectMove(ctx context.Context, path string, libraryID int)
 		if _, err := os.Stat(candidate.Filepath); err == nil {
 			continue // original path still present — treat as copy
 		}
+		if models.IsAudiobookFileType(candidate.FileType) {
+			// A File of several Tracks follows its Tracks through the
+			// regroup of its Book directory, not one file's hash.
+			if n, err := m.worker.bookService.CountFileTracks(ctx, candidate.ID); err != nil || n > 1 {
+				continue
+			}
+		}
 		displaced = append(displaced, candidate)
 	}
 
@@ -954,12 +963,11 @@ func (m *Monitor) tryDetectMove(ctx context.Context, path string, libraryID int)
 
 	// Repurpose the matched file row to point at the new path.
 	oldPath := best.Filepath
-	best.Filepath = path
-	if err := m.worker.bookService.UpdateFile(ctx, best, books.UpdateFileOptions{
-		Columns: []string{"filepath"},
-	}); err != nil {
-		// Revert in-memory change so we don't leave the struct in an inconsistent state.
-		best.Filepath = oldPath
+	if err := m.worker.bookService.RecordFileMove(ctx, best, path); err != nil {
+		if errors.Is(err, books.ErrTrackPathTaken) {
+			// The path is another File's Track, not a move destination.
+			return nil, nil
+		}
 		return nil, errors.Wrap(err, "update filepath for moved file")
 	}
 
@@ -1033,6 +1041,17 @@ func (m *Monitor) processDirectoryEventSkipping(ctx context.Context, path string
 	if err != nil {
 		log.Err(err).Warn("failed to list files under removed directory")
 		return nil
+	}
+	// Audiobook Files with a Track under the directory, such as a removed
+	// disc folder, rescan too, whatever their first Track's path.
+	audioFiles, err := m.worker.bookService.ListAudioFilesUnder(ctx, event.LibraryID, path)
+	if err != nil {
+		log.Err(err).Warn("failed to list audiobook files under removed directory")
+	}
+	for _, f := range audioFiles {
+		if !slices.ContainsFunc(files, func(known *models.File) bool { return known.ID == f.ID }) {
+			files = append(files, f)
+		}
 	}
 	if len(files) == 0 {
 		return nil
@@ -1135,14 +1154,22 @@ func (m *Monitor) processEvent(ctx context.Context, path string, event pendingEv
 
 	if isDelete {
 		log.Info("file removed, cleaning up")
+		fileID := 0
 		file, err := m.worker.bookService.RetrieveFile(ctx, books.RetrieveFileOptions{
 			Filepath: &path,
 		})
+		if err == nil {
+			fileID = file.ID
+		} else if isAudioPath(path) {
+			// A Track other than its File's first: the File's scan regroups
+			// what is left.
+			fileID, err = m.worker.bookService.RetrieveFileIDByTrackPath(ctx, path)
+		}
 		if err != nil {
 			// File not in DB (never scanned or already cleaned up).
 			return nil
 		}
-		result, err := m.worker.scanInternal(ctx, ScanOptions{FileID: file.ID}, nil)
+		result, err := m.worker.scanInternal(ctx, ScanOptions{FileID: fileID}, nil)
 		if err != nil {
 			log.Err(err).Warn("failed to cleanup removed file")
 		}

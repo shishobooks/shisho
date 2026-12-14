@@ -31,15 +31,18 @@ import {
   FileTypeCBZ,
   FileTypeEPUB,
   FileTypeKePub,
-  FileTypeM4B,
   FileTypePDF,
   IdentifierTypeASIN,
   type Chapter,
   type ChapterInput,
   type File,
 } from "@/types";
-import { fileStreamUrl } from "@/utils/downloadUrl";
-import { canAddChapters, isReflowableFileType } from "@/utils/fileTypes";
+import { locateTime, timelineTracks } from "@/utils/audioTracks";
+import {
+  canAddChapters,
+  isAudiobookFileType,
+  isReflowableFileType,
+} from "@/utils/fileTypes";
 import { pageThumbnailSize } from "@/utils/pageUrl";
 
 export interface FileChaptersEditorHandle {
@@ -47,7 +50,7 @@ export interface FileChaptersEditorHandle {
   cancel: () => void;
   /** Opens the Fetch from Audible dialog; pair with entering edit mode. */
   fetchFromAudible: () => void;
-  /** Adds a chapter at the end, in edit mode (page-based files and M4B). */
+  /** Adds a chapter at the end, in edit mode (page-based files and audiobooks). */
   addChapter: () => void;
   /**
    * Replaces the edited list with `chapters` as an unsaved change, entering
@@ -133,7 +136,7 @@ const FileChaptersEditor = forwardRef<
   // State for edited chapters (used in edit mode)
   const [editedChapters, setEditedChapters] = useState<EditedChapter[]>([]);
 
-  // Track validation errors by chapter index (for M4B timestamp validation)
+  // Track validation errors by chapter index (for audiobook timestamp validation)
   const [validationErrors, setValidationErrors] = useState<
     Map<number, boolean>
   >(new Map());
@@ -144,14 +147,21 @@ const FileChaptersEditor = forwardRef<
   // Store initial chapters for change detection
   const [initialChapters, setInitialChapters] = useState<EditedChapter[]>([]);
 
-  // M4B audio playback state
+  // Audiobook audio playback state
   const audioRef = useRef<HTMLAudioElement>(null);
   const [playingChapterIndex, setPlayingChapterIndex] = useState<number | null>(
     null,
   );
   const playbackTimeoutRef = useRef<number | null>(null);
+  // Counts previews, so the waits of one that was stopped or replaced give up.
+  const previewRunRef = useRef(0);
 
-  const isM4b = file.file_type === FileTypeM4B;
+  const isAudiobook = isAudiobookFileType(file.file_type);
+  // Chapter times are the File's; a preview plays the Track a chapter
+  // starts in, from the right moment of it.
+  const timeline = useMemo(() => timelineTracks(file), [file]);
+  // Given to the rows only when there are several, to name each chapter's.
+  const rowTracks = timeline.length > 1 ? timeline : undefined;
 
   // Whether the Fetch from Audible dialog is open, and its key, which each
   // open changes so the dialog starts fresh and looks its ASIN up again
@@ -234,6 +244,7 @@ const FileChaptersEditor = forwardRef<
    * Stops audio playback and clears the playback timeout.
    */
   const handleAudioStop = useCallback(() => {
+    previewRunRef.current += 1;
     if (playbackTimeoutRef.current) {
       clearTimeout(playbackTimeoutRef.current);
       playbackTimeoutRef.current = null;
@@ -245,78 +256,82 @@ const FileChaptersEditor = forwardRef<
   }, []);
 
   /**
-   * Starts audio playback at a chapter's timestamp.
-   * Automatically stops after 10 seconds.
+   * Starts audio playback at a chapter's timestamp, in the Track the
+   * timestamp falls in. Automatically stops after 10 seconds.
    *
    * Note: Setting currentTime triggers a seek operation. The audio may not
    * have enough data buffered at the target position to play immediately.
    * We need to wait for both the seek to complete AND the audio to have
-   * enough data (canplay event) before calling play().
+   * enough data (canplay event) before calling play(). A Track the element
+   * doesn't hold yet loads first, since it can't seek before its metadata.
    */
   const handleAudioPlay = useCallback(
     (chapterIndex: number, timestampMs: number) => {
       // Stop any current playback first
       handleAudioStop();
 
-      if (audioRef.current) {
-        const audio = audioRef.current;
+      const audio = audioRef.current;
+      if (!audio) return;
+      const run = previewRunRef.current;
+      const isCurrent = () => previewRunRef.current === run;
 
-        // Set the audio position to the chapter's timestamp
-        audio.currentTime = timestampMs / 1000;
+      // Gives up on a preview that never got going.
+      const failPreview = () => {
+        setPlayingChapterIndex(null);
+        toast.error("Unable to play audio preview", {
+          description: "The audio codec may not be supported by your browser.",
+        });
+      };
 
-        // Helper to start playback and set up auto-stop timer
-        const startPlayback = () => {
-          audio.play().catch((error: Error) => {
-            // Ignore AbortError - this happens when pause() interrupts play()
-            if (error.name !== "AbortError") {
-              console.error("Audio playback error:", error);
-            }
-          });
+      // Helper to start playback and set up auto-stop timer
+      const startPlayback = () => {
+        audio.play().catch((error: Error) => {
+          // Ignore AbortError - this happens when pause() interrupts play()
+          if (error.name !== "AbortError") {
+            console.error("Audio playback error:", error);
+          }
+        });
 
-          // Auto-stop after 10 seconds
-          playbackTimeoutRef.current = window.setTimeout(() => {
-            handleAudioStop();
-          }, 10000);
-        };
+        // Auto-stop after 10 seconds
+        playbackTimeoutRef.current = window.setTimeout(() => {
+          handleAudioStop();
+        }, 10000);
+      };
 
-        // Helper to check if audio is ready to play at current position
-        // readyState >= 3 (HAVE_FUTURE_DATA) means we have enough data to play
-        const canPlayNow = () => audio.readyState >= 3;
+      // Track if playback has started to avoid duplicate starts
+      let playbackStarted = false;
 
-        // Track if playback has started to avoid duplicate starts
-        let playbackStarted = false;
+      // Try to play, waiting for audio to be ready if needed. readyState >= 3
+      // (HAVE_FUTURE_DATA) means we have enough data to play.
+      const tryPlay = () => {
+        if (playbackStarted || !isCurrent()) return;
 
-        // Try to play, waiting for audio to be ready if needed
-        const tryPlay = () => {
-          if (playbackStarted) return;
-
-          if (canPlayNow()) {
+        if (audio.readyState >= 3) {
+          playbackStarted = true;
+          startPlayback();
+        } else {
+          // Wait for canplay event which fires when readyState >= 3
+          const onCanPlay = () => {
+            audio.removeEventListener("canplay", onCanPlay);
+            if (playbackStarted || !isCurrent()) return;
             playbackStarted = true;
             startPlayback();
-          } else {
-            // Wait for canplay event which fires when readyState >= 3
-            const onCanPlay = () => {
-              if (playbackStarted) return;
-              playbackStarted = true;
-              audio.removeEventListener("canplay", onCanPlay);
-              startPlayback();
-            };
-            audio.addEventListener("canplay", onCanPlay);
+          };
+          audio.addEventListener("canplay", onCanPlay);
 
-            // Timeout fallback: if canplay doesn't fire within 5 seconds,
-            // the audio codec may not be supported. Reset and show error.
-            setTimeout(() => {
-              if (!playbackStarted) {
-                audio.removeEventListener("canplay", onCanPlay);
-                setPlayingChapterIndex(null);
-                toast.error("Unable to play audio preview", {
-                  description:
-                    "The audio codec may not be supported by your browser.",
-                });
-              }
-            }, 5000);
-          }
-        };
+          // Timeout fallback: if canplay doesn't fire within 5 seconds,
+          // the audio codec may not be supported. Reset and show error.
+          setTimeout(() => {
+            audio.removeEventListener("canplay", onCanPlay);
+            if (!playbackStarted && isCurrent()) failPreview();
+          }, 5000);
+        }
+      };
+
+      // Go to the moment in the Track, then play once the seek completes.
+      const { index, offsetSeconds } = locateTime(timeline, timestampMs / 1000);
+      const seekAndPlay = () => {
+        audio.currentTime = offsetSeconds;
 
         // If seeking, wait for seek to complete first, then check if playable
         if (audio.seeking) {
@@ -331,22 +346,36 @@ const FileChaptersEditor = forwardRef<
           setTimeout(() => {
             if (!playbackStarted && audio.seeking) {
               audio.removeEventListener("seeked", onSeeked);
-              setPlayingChapterIndex(null);
-              toast.error("Unable to play audio preview", {
-                description:
-                  "The audio codec may not be supported by your browser.",
-              });
+              if (isCurrent()) failPreview();
             }
           }, 5000);
         } else {
           // Not seeking, try to play immediately
           tryPlay();
         }
+      };
 
-        setPlayingChapterIndex(chapterIndex);
+      const url = timeline[index]?.url;
+      if (url && audio.getAttribute("src") !== url) audio.src = url;
+      if (audio.readyState >= audio.HAVE_METADATA) {
+        seekAndPlay();
+      } else {
+        const onLoadedMetadata = () => {
+          audio.removeEventListener("loadedmetadata", onLoadedMetadata);
+          if (isCurrent()) seekAndPlay();
+        };
+        audio.addEventListener("loadedmetadata", onLoadedMetadata);
+        setTimeout(() => {
+          if (audio.readyState < audio.HAVE_METADATA) {
+            audio.removeEventListener("loadedmetadata", onLoadedMetadata);
+            if (isCurrent()) failPreview();
+          }
+        }, 5000);
       }
+
+      setPlayingChapterIndex(chapterIndex);
     },
-    [handleAudioStop],
+    [handleAudioStop, timeline],
   );
 
   /**
@@ -441,7 +470,7 @@ const FileChaptersEditor = forwardRef<
 
   /**
    * Handles saving edited chapters. Normalizes chapter order (page-based
-   * sorted by start_page, M4B sorted by start_timestamp_ms) before the
+   * sorted by start_page, audiobooks sorted by start_timestamp_ms) before the
    * mutation fires so out-of-order edits can't land in the DB, then strips
    * client-only `_editKey` fields before sending to the server.
    */
@@ -489,7 +518,7 @@ const FileChaptersEditor = forwardRef<
       },
       addChapter: () => {
         if (!canAddChapters(file.file_type)) return;
-        if (isM4b) handleAddChapterM4B();
+        if (isAudiobook) handleAddAudioChapter();
         else handleAddChapter();
       },
       applyChapters: handleApplyChapters,
@@ -536,7 +565,7 @@ const FileChaptersEditor = forwardRef<
   }, []);
 
   /**
-   * Reorders edited chapters by start_timestamp_ms on M4B timestamp commit.
+   * Reorders edited chapters by start_timestamp_ms on an audiobook timestamp commit.
    * Also stops playback since reordering invalidates playingChapterIndex.
    */
   const handleTimestampBlurReorder = useCallback(() => {
@@ -574,12 +603,12 @@ const FileChaptersEditor = forwardRef<
   };
 
   /**
-   * Handles adding a new chapter for M4B files.
+   * Handles adding a new chapter for audiobook files.
    * Defaults:
    * - Start timestamp: last chapter's start_timestamp_ms + 1000 (or 0 if no chapters)
    * - Title: pattern detection from last chapter title
    */
-  const handleAddChapterM4B = () => {
+  const handleAddAudioChapter = () => {
     const lastChapter = editedChapters[editedChapters.length - 1];
     const startTimestampMs = lastChapter
       ? (lastChapter.start_timestamp_ms ?? 0) + 1000
@@ -735,7 +764,7 @@ const FileChaptersEditor = forwardRef<
 
   /**
    * Renders the edit-mode UI: optional Reflowable notice, hidden audio
-   * element for M4B, and the mapped ChapterRow list. Add chapter and Fetch
+   * element for audiobooks, and the mapped ChapterRow list. Add chapter and Fetch
    * from Audible live in the file page's chapter bar, through the handle.
    * Shared between two call sites, the main `isEditing` branch and the
    * empty-state branch once a chapter is added or fetched, so prop changes
@@ -766,8 +795,9 @@ const FileChaptersEditor = forwardRef<
           </div>
         )}
 
-        {/* Hidden audio element for M4B playback */}
-        {isM4b && <audio ref={audioRef} src={fileStreamUrl(file.id)} />}
+        {/* Hidden audio element for audiobook previews, pointed at a Track
+            as each preview starts */}
+        {isAudiobook && <audio ref={audioRef} />}
 
         {editedChapters.length === 0 && (
           <p className="py-8 text-center text-sm text-muted-foreground">
@@ -793,7 +823,7 @@ const FileChaptersEditor = forwardRef<
         {editedChapters.map((chapter, index) => (
           <ChapterRow
             chapter={chapter as unknown as Chapter}
-            chapterIndex={isM4b ? index : undefined}
+            chapterIndex={isAudiobook ? index : undefined}
             depth={0}
             editKeyOf={editKeyOf}
             file={file}
@@ -805,11 +835,11 @@ const FileChaptersEditor = forwardRef<
                 : undefined
             }
             key={chapter._editKey}
-            maxDurationMs={isM4b ? maxDurationMs : undefined}
+            maxDurationMs={isAudiobook ? maxDurationMs : undefined}
             onBlur={
               isPageBased
                 ? handleBlurReorder
-                : isM4b
+                : isAudiobook
                   ? handleTimestampBlurReorder
                   : undefined
             }
@@ -817,7 +847,7 @@ const FileChaptersEditor = forwardRef<
               setEditedChapters((prev) => deleteChapter(prev, index))
             }
             onDeleteAt={isReflowable ? handleDeleteAt : undefined}
-            onPlay={isM4b ? handleChapterPlay : undefined}
+            onPlay={isAudiobook ? handleChapterPlay : undefined}
             onStartPageChange={
               isPageBased
                 ? (page) =>
@@ -827,14 +857,14 @@ const FileChaptersEditor = forwardRef<
                 : undefined
             }
             onStartTimestampChange={
-              isM4b
+              isAudiobook
                 ? (ms) =>
                     setEditedChapters((prev) =>
                       updateChapterStartTimestamp(prev, index, ms),
                     )
                 : undefined
             }
-            onStop={isM4b ? handleAudioStop : undefined}
+            onStop={isAudiobook ? handleAudioStop : undefined}
             onTitleChange={(title) =>
               setEditedChapters((prev) =>
                 updateChapterTitle(prev, index, title),
@@ -842,25 +872,26 @@ const FileChaptersEditor = forwardRef<
             }
             onTitleChangeAt={isReflowable ? handleTitleChangeAt : undefined}
             onValidationChange={
-              isM4b
+              isAudiobook
                 ? (_chapterId, hasError) =>
                     handleValidationChange(index, hasError)
                 : undefined
             }
             pageCount={isPageBased ? (file.page_count ?? 0) : undefined}
             path={[index]}
-            playingChapterIndex={isM4b ? playingChapterIndex : undefined}
+            playingChapterIndex={isAudiobook ? playingChapterIndex : undefined}
+            tracks={rowTracks}
           />
         ))}
       </div>
     );
   };
 
-  // The Fetch from Audible dialog (M4B only) sits beside whichever view
+  // The Fetch from Audible dialog (audiobooks only) sits beside whichever view
   // renders, so it stays mounted through its exit animation when applying
   // swaps the empty state for the edited rows. It waits for the chapters to
   // load: rows applied before they arrive would be replaced by them.
-  const fetchDialog = isM4b && canEdit && chaptersQuery.data && (
+  const fetchDialog = isAudiobook && canEdit && chaptersQuery.data && (
     <FetchChaptersDialog
       editedChapters={
         isEditing
@@ -928,8 +959,9 @@ const FileChaptersEditor = forwardRef<
     // Chapter list (view mode)
     return (
       <div>
-        {/* Hidden audio element for M4B playback */}
-        {isM4b && <audio ref={audioRef} src={fileStreamUrl(file.id)} />}
+        {/* Hidden audio element for audiobook previews, pointed at a Track
+            as each preview starts */}
+        {isAudiobook && <audio ref={audioRef} />}
 
         {hasUncoveredPages &&
           renderUncoveredPages(
@@ -941,16 +973,17 @@ const FileChaptersEditor = forwardRef<
           <ChapterRow
             bookId={file.book_id}
             chapter={chapter}
-            chapterIndex={isM4b ? index : undefined}
+            chapterIndex={isAudiobook ? index : undefined}
             depth={0}
             file={file}
             fileType={file.file_type}
             isEditing={false}
             key={chapter.id}
             libraryId={file.library_id}
-            onPlay={isM4b ? handleChapterPlay : undefined}
-            onStop={isM4b ? handleAudioStop : undefined}
-            playingChapterIndex={isM4b ? playingChapterIndex : undefined}
+            onPlay={isAudiobook ? handleChapterPlay : undefined}
+            onStop={isAudiobook ? handleAudioStop : undefined}
+            playingChapterIndex={isAudiobook ? playingChapterIndex : undefined}
+            tracks={rowTracks}
           />
         ))}
       </div>

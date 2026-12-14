@@ -89,36 +89,3 @@ func TestIsPageImage(t *testing.T) {
 		})
 	}
 }
-
-func TestNaturalCompare(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		a, b     string
-		expected int
-	}{
-		{"page1", "page2", -1},
-		{"page2", "page10", -1},
-		{"page10", "page2", 1},
-		{"1", "2", -1},
-		{"page001", "page002", -1},
-		{"page2", "page2", 0},
-		{"page", "page1", -1},
-		// Equal but for leading zeros: byte order decides.
-		{"p01", "p1", -1},
-		{"p1", "p01", 1},
-		// Filenames with a leading number (from the title) followed by the page number.
-		// Must compare ALL numeric runs, not just the first.
-		{"365 Days - c001 - p000.jpg", "365 Days - c001 - p001.jpg", -1},
-		{"365 Days - c001 - p001.jpg", "365 Days - c001 - p000.jpg", 1},
-		{"365 Days - c001 - p197.jpg", "365 Days - c002 - p000.jpg", -1},
-		{"365 Days - c002 - p000.jpg", "365 Days - c001 - p197.jpg", 1},
-		{"365 Days - c001 - p002-p003.jpg", "365 Days - c001 - p004.jpg", -1},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.a+"_vs_"+tt.b, func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, tt.expected, naturalCompare(tt.a, tt.b))
-		})
-	}
-}

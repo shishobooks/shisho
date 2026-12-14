@@ -2,10 +2,11 @@ package cbz
 
 import (
 	"archive/zip"
-	"cmp"
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/shishobooks/shisho/pkg/natsort"
 )
 
 // PageImages returns the archive's pages in reading order. Every stored page
@@ -30,7 +31,7 @@ func PageImages(zipReader *zip.Reader) []*zip.File {
 		}
 	}
 	slices.SortStableFunc(pages, func(a, b *zip.File) int {
-		return naturalCompare(a.Name, b.Name)
+		return natsort.Compare(a.Name, b.Name)
 	})
 	return pages
 }
@@ -55,48 +56,4 @@ func HasImageExt(name string) bool {
 		return true
 	}
 	return false
-}
-
-// naturalCompare orders strings naturally by alternating non-digit and digit
-// runs: digit runs compare numerically (so "page2" < "page10"), non-digit runs
-// compare byte-wise. This correctly orders filenames with multiple numbers,
-// e.g. "Foo 365 - c001 - p000.jpg" < "Foo 365 - c001 - p001.jpg". Names that
-// differ only in leading zeros ("p01" and "p1") fall back to byte order, so
-// the order never depends on archive position.
-func naturalCompare(a, b string) int {
-	i, j := 0, 0
-	for i < len(a) && j < len(b) {
-		aDigit := a[i] >= '0' && a[i] <= '9'
-		bDigit := b[j] >= '0' && b[j] <= '9'
-
-		if aDigit && bDigit {
-			aStart := i
-			for i < len(a) && a[i] >= '0' && a[i] <= '9' {
-				i++
-			}
-			bStart := j
-			for j < len(b) && b[j] >= '0' && b[j] <= '9' {
-				j++
-			}
-			aNum := strings.TrimLeft(a[aStart:i], "0")
-			bNum := strings.TrimLeft(b[bStart:j], "0")
-			if len(aNum) != len(bNum) {
-				return cmp.Compare(len(aNum), len(bNum))
-			}
-			if c := strings.Compare(aNum, bNum); c != 0 {
-				return c
-			}
-			continue
-		}
-
-		if a[i] != b[j] {
-			return cmp.Compare(a[i], b[j])
-		}
-		i++
-		j++
-	}
-	if c := cmp.Compare(len(a)-i, len(b)-j); c != 0 {
-		return c
-	}
-	return strings.Compare(a, b)
 }

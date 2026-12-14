@@ -56,7 +56,8 @@ export interface MetadataEnricherCap {
   /**
    * File types this enricher applies to (e.g., ["epub", "cbz"]). Omit it to
    * run on every file type; an empty list runs on none. "epub" also covers
-   * KePub files, whose file type is "kepub".
+   * KePub files, whose file type is "kepub". MP3 audiobooks have the file
+   * type "mp3", so an enricher limited to "m4b" adds "mp3" to run on them.
    */
   fileTypes?: string[];
   /**

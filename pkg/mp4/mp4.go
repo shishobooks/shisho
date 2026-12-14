@@ -38,6 +38,12 @@ func Parse(path string) (*mediafile.ParsedMetadata, error) {
 		Duration:        meta.Duration,
 		BitrateBps:      meta.Bitrate, // from esds, already in bps
 		Codec:           meta.Codec,   // from esds AudioSpecificConfig
+		SampleRateHz:    meta.SampleRate,
+		Channels:        meta.Channels,
+		TrackTitle:      meta.Title,
+		Album:           meta.Album,
+		DiscNumber:      meta.DiscNumber,
+		TrackNumber:     meta.TrackNumber,
 		Identifiers:     meta.Identifiers,
 		Chapters:        convertChaptersToParsed(meta.Chapters),
 		Language:        meta.Language,

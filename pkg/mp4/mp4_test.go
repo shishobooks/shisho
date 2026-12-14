@@ -662,6 +662,8 @@ func TestParse_EAC3Codec(t *testing.T) {
 
 	assert.Equal(t, "EAC3", metadata.Codec)
 	assert.Equal(t, 640000, metadata.BitrateBps)
+	assert.Equal(t, 48000, metadata.SampleRateHz)
+	assert.Equal(t, 6, metadata.Channels)
 }
 
 // TestParseFull_EAC3Codec tests EAC3 codec detection with ParseFull.
@@ -713,4 +715,123 @@ func TestParse_EAC3BitrateVariants(t *testing.T) {
 			assert.Equal(t, int(tc.bitrate), metadata.BitrateBps)
 		})
 	}
+}
+
+func TestParse_TrackDiscAlbumAndAudioFormat(t *testing.T) {
+	t.Parallel()
+	testgen.SkipIfNoFFmpeg(t)
+	dir := testgen.TempDir(t, "mp4-positions-*")
+
+	path := testgen.GenerateM4B(t, dir, "test.m4b", testgen.M4BOptions{
+		Title:      "Part Three",
+		Album:      "The Whole Book",
+		Track:      "3/12",
+		Disc:       "2/4",
+		SampleRate: 22050,
+		Channels:   2,
+		Duration:   1.0,
+	})
+
+	metadata, err := mp4.Parse(path)
+	require.NoError(t, err)
+
+	assert.Equal(t, "Part Three", metadata.Title)
+	assert.Equal(t, "Part Three", metadata.TrackTitle)
+	assert.Equal(t, "The Whole Book", metadata.Album)
+	require.NotNil(t, metadata.TrackNumber)
+	assert.Equal(t, 3, *metadata.TrackNumber)
+	require.NotNil(t, metadata.DiscNumber)
+	assert.Equal(t, 2, *metadata.DiscNumber)
+	assert.Equal(t, 22050, metadata.SampleRateHz)
+	assert.Equal(t, 2, metadata.Channels)
+}
+
+func TestParse_NoTrackOrDisc(t *testing.T) {
+	t.Parallel()
+	testgen.SkipIfNoFFmpeg(t)
+	dir := testgen.TempDir(t, "mp4-no-positions-*")
+
+	path := testgen.GenerateM4B(t, dir, "test.m4b", testgen.M4BOptions{
+		Title:    "Untracked",
+		Duration: 1.0,
+	})
+
+	metadata, err := mp4.Parse(path)
+	require.NoError(t, err)
+
+	assert.Nil(t, metadata.TrackNumber)
+	assert.Nil(t, metadata.DiscNumber)
+	assert.Empty(t, metadata.Album)
+	assert.Equal(t, 44100, metadata.SampleRateHz)
+	assert.Equal(t, 1, metadata.Channels)
+}
+
+func TestParse_ALACAudioFormat(t *testing.T) {
+	t.Parallel()
+	testgen.SkipIfNoFFmpeg(t)
+	dir := testgen.TempDir(t, "mp4-alac-format-*")
+
+	path := testgen.GenerateM4B(t, dir, "test.m4b", testgen.M4BOptions{
+		Title:      "Lossless",
+		ALAC:       true,
+		SampleRate: 48000,
+		Channels:   2,
+		Duration:   1.0,
+	})
+
+	metadata, err := mp4.Parse(path)
+	require.NoError(t, err)
+
+	assert.Equal(t, "ALAC", metadata.Codec)
+	assert.Equal(t, 48000, metadata.SampleRateHz)
+	assert.Equal(t, 2, metadata.Channels)
+}
+
+// TestWriteToFile_KeepsTrackAndDiscAtoms checks that a rewrite copies trkn
+// and disk byte for byte: the writer doesn't model them.
+func TestWriteToFile_KeepsTrackAndDiscAtoms(t *testing.T) {
+	t.Parallel()
+	testgen.SkipIfNoFFmpeg(t)
+	dir := testgen.TempDir(t, "mp4-positions-rewrite-*")
+
+	path := testgen.GenerateM4B(t, dir, "test.m4b", testgen.M4BOptions{
+		Title:     "Original",
+		Track:     "5/9",
+		Disc:      "1/3",
+		Duration:  1.0,
+		Faststart: true,
+	})
+
+	original, err := mp4.ParseFull(path)
+	require.NoError(t, err)
+	before := positionAtoms(original)
+	require.Len(t, before, 2, "trkn and disk should be kept as raw atoms")
+
+	original.Title = "Rewritten"
+	destPath := dir + "/rewritten.m4b"
+	require.NoError(t, mp4.WriteToFile(path, destPath, original))
+
+	rewritten, err := mp4.ParseFull(destPath)
+	require.NoError(t, err)
+	assert.Equal(t, "Rewritten", rewritten.Title)
+	assert.Equal(t, before, positionAtoms(rewritten))
+	require.NotNil(t, rewritten.TrackNumber)
+	assert.Equal(t, 5, *rewritten.TrackNumber)
+	require.NotNil(t, rewritten.DiscNumber)
+	assert.Equal(t, 1, *rewritten.DiscNumber)
+
+	tags := testgen.GetM4BTags(t, destPath)
+	assert.Equal(t, "5/9", tags["track"])
+	assert.Equal(t, "1/3", tags["disc"])
+}
+
+// positionAtoms returns the raw trkn and disk atoms by type.
+func positionAtoms(meta *mp4.Metadata) map[string][]byte {
+	atoms := map[string][]byte{}
+	for _, atom := range meta.UnknownAtoms {
+		if typ := string(atom.Type[:]); typ == "trkn" || typ == "disk" {
+			atoms[typ] = atom.Data
+		}
+	}
+	return atoms
 }

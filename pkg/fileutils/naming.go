@@ -13,7 +13,7 @@ import (
 // OrganizedNameOptions contains the data needed to generate organized file/folder names.
 type OrganizedNameOptions struct {
 	AuthorNames      []string // Author names as strings for file naming
-	NarratorNames    []string // Narrator names for M4B file naming
+	NarratorNames    []string // Narrator names for audiobook file naming
 	Title            string
 	SeriesNumber     *float64
 	SeriesNumberEnd  *float64
@@ -71,7 +71,7 @@ func GenerateOrganizedFolderName(opts OrganizedNameOptions) string {
 }
 
 // GenerateOrganizedFileName creates a standardized filename: Title.ext.
-// For M4B files, includes narrator in braces: Title {Narrator}.m4b.
+// For audiobook files, includes narrator in braces: Title {Narrator}.m4b.
 // Author names are NOT included since files are already inside author-prefixed folders.
 func GenerateOrganizedFileName(opts OrganizedNameOptions, originalFilepath string) string {
 	ext := models.FileExtensionForPath(originalFilepath)
@@ -87,8 +87,8 @@ func GenerateOrganizedFileName(opts OrganizedNameOptions, originalFilepath strin
 	optsForFilename.AuthorNames = nil
 	baseName := GenerateOrganizedFolderName(optsForFilename)
 
-	// Add narrator in braces for M4B files
-	if opts.FileType == models.FileTypeM4B && len(opts.NarratorNames) > 0 && opts.NarratorNames[0] != "" {
+	// Add narrator in braces for audiobook files
+	if models.IsAudiobookFileType(opts.FileType) && len(opts.NarratorNames) > 0 && opts.NarratorNames[0] != "" {
 		narrator := sanitizeForFilename(opts.NarratorNames[0])
 		baseName = fmt.Sprintf("%s {%s}", baseName, narrator)
 	}

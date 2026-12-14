@@ -64,6 +64,18 @@ const (
 	ProtocolMin = 1
 )
 
+// protocolTracks is the first app protocol whose apps can open a File of
+// several Tracks (ADR 0037). An app speaking an older one never sees such a
+// File: the feed leaves it out of its Book, and the File routes refuse it
+// as missing.
+const protocolTracks = 2
+
+// opensMultiTrack reports whether an app speaking protocol can open a File
+// of several Tracks.
+func opensMultiTrack(protocol int) bool {
+	return protocol >= protocolTracks
+}
+
 // capabilities holds, by protocol, the capabilities added while it was the
 // newest. An app turns such a feature on for a server only when that
 // server lists it, so a server from before the feature, or rolled back to

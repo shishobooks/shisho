@@ -22,9 +22,13 @@ export const fileDownloadAsUrl = (
 export const fileOriginalDownloadUrl = (fileId: number): string =>
   `/api/books/files/${fileId}/download/original`;
 
-/** The audio stream an audiobook player plays. */
+/** The audio stream of an audiobook File's first Track. */
 export const fileStreamUrl = (fileId: number): string =>
   `/api/books/files/${fileId}/stream`;
+
+/** The audio stream of one Track of an audiobook File. */
+export const fileTrackStreamUrl = (fileId: number, trackId: number): string =>
+  `/api/books/files/${fileId}/tracks/${trackId}/stream`;
 
 /** The zip a bulk download job produced. */
 export const bulkDownloadUrl = (jobId: number): string =>

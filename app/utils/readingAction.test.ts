@@ -3,8 +3,9 @@ import { describe, expect, it } from "vitest";
 import { getReadingAction } from "./readingAction";
 
 describe("getReadingAction", () => {
-  it("returns a Listen action for m4b files", () => {
+  it("returns a Listen action for every audiobook type", () => {
     expect(getReadingAction("m4b")).toBe("listen");
+    expect(getReadingAction("mp3")).toBe("listen");
   });
 
   it("returns a Read action for every ebook type", () => {

@@ -924,6 +924,13 @@ func (h *handler) updateFile(c echo.Context) error {
 				log.Warn("failed to delete chapters on downgrade", logger.Data{"error": err.Error()})
 			}
 
+			// A supplement has no Tracks. The File keeps its first Track's
+			// path, and the next Scan finds the others on their own.
+			if err := h.bookService.DeleteFileTracks(ctx, file.ID); err != nil {
+				return errors.WithStack(err)
+			}
+			file.Tracks = nil
+
 			// Delete sidecar file
 			sidecarPath := sidecar.FileSidecarPath(file.Filepath)
 			if err := os.Remove(sidecarPath); err != nil && !os.IsNotExist(err) {
@@ -931,8 +938,11 @@ func (h *handler) updateFile(c echo.Context) error {
 			}
 		}
 
+		// A role the user set is kept by later Scans, which never promote an
+		// audio supplement the user made one.
 		file.FileRole = newRole
-		opts.Columns = append(opts.Columns, "file_role")
+		file.FileRoleSource = strPtr(models.DataSourceManual)
+		opts.Columns = append(opts.Columns, "file_role", "file_role_source")
 	}
 
 	// narratorNames tracks the authoritative narrator list for this file —
@@ -942,7 +952,7 @@ func (h *handler) updateFile(c echo.Context) error {
 	// so that a name-triggered reorg following a narrator update doesn't
 	// fall back to stale file.Narrators.
 	var narratorNames []string
-	if file.FileType == models.FileTypeM4B && params.Narrators == nil {
+	if models.IsAudiobookFileType(file.FileType) && params.Narrators == nil {
 		for _, n := range file.Narrators {
 			if n.Person != nil {
 				narratorNames = append(narratorNames, n.Person.Name)
@@ -988,9 +998,9 @@ func (h *handler) updateFile(c echo.Context) error {
 			narratorNames = append(narratorNames, narratorName)
 		}
 
-		// For M4B files with OrganizeFileStructure enabled, reorganize so the
-		// new narrator appears in the filename/path.
-		if file.FileType == models.FileTypeM4B && library.OrganizeFileStructure && len(narratorNames) > 0 {
+		// For audiobook files with OrganizeFileStructure enabled, reorganize
+		// so the new narrator appears in the filename/path.
+		if models.IsAudiobookFileType(file.FileType) && library.OrganizeFileStructure && len(narratorNames) > 0 {
 			file = h.reorganizeFileAfterMetadataChange(ctx, library, book, file, narratorNames, &opts)
 		}
 	}
@@ -1206,13 +1216,13 @@ func (h *handler) updateFile(c echo.Context) error {
 				return errcodes.InvalidState("Cannot set preferred cover: file has no cover image.")
 			}
 			// Clear is_preferred_cover on other files of the same type category
-			// in the same book: the ebook types, or M4B audiobooks.
+			// in the same book: the ebook types, or the audiobook types.
 			var sameCategory []string
 			switch {
 			case models.IsEbookFileType(file.FileType):
 				sameCategory = models.EbookFileTypes
-			case file.FileType == models.FileTypeM4B:
-				sameCategory = []string{models.FileTypeM4B}
+			case models.IsAudiobookFileType(file.FileType):
+				sameCategory = models.AudiobookFileTypes
 			}
 			if len(sameCategory) > 0 {
 				_, err := h.bookService.DB().NewUpdate().
@@ -1238,14 +1248,21 @@ func (h *handler) updateFile(c echo.Context) error {
 		return errors.WithStack(err)
 	}
 
+	fileID := file.ID
 	if promoted {
-		if _, err := h.scanner.Scan(ctx, ScanOptions{FileID: file.ID}); err != nil {
+		result, err := h.scanner.Scan(ctx, ScanOptions{FileID: file.ID})
+		switch {
+		case err != nil:
 			log.Warn("failed to scan promoted file", logger.Data{"file_id": file.ID, "error": err.Error()})
+		case result != nil && result.File != nil:
+			// A promoted audio file can join another audiobook File, whose
+			// id the scan returns.
+			fileID = result.File.ID
 		}
 	}
 
 	// Reload the file with narrators
-	file, err = h.bookService.RetrieveFileWithRelations(ctx, file.ID)
+	file, err = h.bookService.RetrieveFileWithRelations(ctx, fileID)
 	if err != nil {
 		return errors.WithStack(err)
 	}
@@ -1284,6 +1301,9 @@ func (h *handler) updateFile(c echo.Context) error {
 // would otherwise leave book.Filepath pointing at a synthetic path that
 // diverges from the actual file location.
 //
+// A File of several Tracks is left where it is: its path is its first
+// Track's, so renaming it would move that Track alone.
+//
 // Returns the (possibly reloaded) file model so the caller can pick up any
 // path/cover updates persisted by the book-organize path.
 func (h *handler) reorganizeFileAfterMetadataChange(
@@ -1295,6 +1315,10 @@ func (h *handler) reorganizeFileAfterMetadataChange(
 	opts *UpdateFileOptions,
 ) *models.File {
 	log := logger.FromContext(ctx)
+
+	if file.IsMultiTrack() {
+		return file
+	}
 
 	isRootLevel := isFileAtLibraryRoot(file.Filepath, library.LibraryPaths)
 
@@ -1701,6 +1725,15 @@ func (h *handler) serveDownloadAs(c echo.Context, deliveredType string) error {
 		return err
 	}
 
+	// An MP3 File or a File of several Tracks has no Generated File yet,
+	// so it downloads as its Original.
+	if download := TrackOriginal(book, fileWithRelations); download != nil {
+		if deliveredType != file.FileType {
+			return errcodes.InvalidState(NoConversionMessage(file.FileType, deliveredType))
+		}
+		return download.Serve(c)
+	}
+
 	download, err := GeneratedDownload(c, h.downloadCache, book, fileWithRelations, deliveredType)
 	if err != nil {
 		// A type with no generator, a file Shisho cannot decrypt, and a file
@@ -2092,13 +2125,15 @@ func (h *handler) streamFile(c echo.Context) error {
 	}
 
 	// Check library access before anything about the file, so a user without
-	// access cannot learn which files are M4Bs.
+	// access cannot learn which files are audiobooks.
 	if err := auth.RequireLibraryAccessFor(c, file.LibraryID); err != nil {
 		return err
 	}
 
-	// Only M4B files can be streamed
-	if file.FileType != models.FileTypeM4B {
+	// Only audiobook files can be streamed. This route plays a File's first
+	// Track; a player of a File of several Tracks streams each through
+	// streamFileTrack.
+	if !models.IsAudiobookFileType(file.FileType) {
 		return errcodes.NotFound("File")
 	}
 
@@ -2110,7 +2145,46 @@ func (h *handler) streamFile(c echo.Context) error {
 	// ServeFile answers Range requests (seeking) through http.ServeContent,
 	// and sets Accept-Ranges.
 	return httputil.ServeFile(c, file.Filepath, errcodes.NotFound("File"),
-		httputil.WithContentType(models.FileTypeMimeType(models.FileTypeM4B)),
+		httputil.WithContentType(models.FileTypeMimeType(file.FileType)),
+		httputil.WithCacheControl("private, no-store"))
+}
+
+// streamFileTrack streams one Track of an audiobook File as it is on disk,
+// with Range support, so a player can play a File's Tracks in sequence (ADR
+// 0035).
+func (h *handler) streamFileTrack(c echo.Context) error {
+	ctx := c.Request().Context()
+
+	fileID, err := httputil.ParamID(c, "id", "File")
+	if err != nil {
+		return err
+	}
+	trackID, err := httputil.ParamID(c, "trackId", "Track")
+	if err != nil {
+		return err
+	}
+
+	file, err := h.bookService.RetrieveFile(ctx, RetrieveFileOptions{ID: &fileID})
+	if err != nil {
+		return errors.WithStack(err)
+	}
+	if err := auth.RequireLibraryAccessFor(c, file.LibraryID); err != nil {
+		return err
+	}
+
+	var track *models.FileTrack
+	for _, t := range file.Tracks {
+		if t.ID == trackID {
+			track = t
+			break
+		}
+	}
+	if track == nil || !models.IsAudiobookFileType(file.FileType) {
+		return errcodes.NotFound("Track")
+	}
+
+	return httputil.ServeFile(c, track.Filepath, errcodes.NotFound("Track"),
+		httputil.WithContentType(models.FileTypeMimeType(file.FileType)),
 		httputil.WithCacheControl("private, no-store"))
 }
 

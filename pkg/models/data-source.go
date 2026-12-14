@@ -3,7 +3,7 @@ package models
 import "strings"
 
 const (
-	//tygo:emit export type DataSource = typeof DataSourceManual | typeof DataSourceSidecar | typeof DataSourcePlugin | typeof DataSourceFileMetadata | typeof DataSourceExistingCover | typeof DataSourceEPUBMetadata | typeof DataSourceCBZMetadata | typeof DataSourceM4BMetadata | typeof DataSourcePDFMetadata | typeof DataSourceMOBIMetadata | typeof DataSourceFilepath | `plugin:${string}`;
+	//tygo:emit export type DataSource = typeof DataSourceManual | typeof DataSourceSidecar | typeof DataSourcePlugin | typeof DataSourceFileMetadata | typeof DataSourceExistingCover | typeof DataSourceEPUBMetadata | typeof DataSourceCBZMetadata | typeof DataSourceM4BMetadata | typeof DataSourceMP3Metadata | typeof DataSourcePDFMetadata | typeof DataSourceMOBIMetadata | typeof DataSourceFilepath | `plugin:${string}`;
 	DataSourceManual        = "manual"
 	DataSourceSidecar       = "sidecar"
 	DataSourcePlugin        = "plugin"
@@ -12,6 +12,7 @@ const (
 	DataSourceEPUBMetadata  = "epub_metadata"
 	DataSourceCBZMetadata   = "cbz_metadata"
 	DataSourceM4BMetadata   = "m4b_metadata"
+	DataSourceMP3Metadata   = "mp3_metadata"
 	DataSourcePDFMetadata   = "pdf_metadata"
 	DataSourceMOBIMetadata  = "mobi_metadata" // MOBI and AZW3 files
 	DataSourceFilepath      = "filepath"
@@ -39,6 +40,7 @@ var dataSourcePriority = map[string]int{
 	DataSourceEPUBMetadata:  DataSourceFileMetadataPriority,
 	DataSourceCBZMetadata:   DataSourceFileMetadataPriority,
 	DataSourceM4BMetadata:   DataSourceFileMetadataPriority,
+	DataSourceMP3Metadata:   DataSourceFileMetadataPriority,
 	DataSourcePDFMetadata:   DataSourceFileMetadataPriority,
 	DataSourceMOBIMetadata:  DataSourceFileMetadataPriority,
 	DataSourceFilepath:      DataSourceFilepathPriority,

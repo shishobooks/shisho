@@ -29,7 +29,8 @@ import (
 // an .m4b (ADR 0018), and both containers vary by the tool that wrote them:
 // the "M4A " brand detects as audio/x-m4a, the "M4B " brand as audio/mp4, and
 // generic "isom"/"mp42" brands as video/mp4. All three are real audiobooks
-// and must be accepted. An EPUB detects as application/epub+zip
+// and must be accepted. An MP3, with or without an ID3 tag, detects as
+// audio/mpeg. An EPUB detects as application/epub+zip
 // only when a stored mimetype entry comes first. Hand-zipped EPUBs and some
 // older tools put it elsewhere or leave it out and detect as application/zip,
 // so the parser, which needs an OPF, decides. MOBI6, KF8, and combo files all
@@ -41,6 +42,7 @@ var extensionsToScan = map[string]map[string]struct{}{
 	".kepub": {"application/epub+zip": {}, "application/zip": {}},
 	".m4b":   mp4MimeTypes,
 	".m4a":   mp4MimeTypes,
+	".mp3":   {"audio/mpeg": {}},
 	".cbz":   {"application/zip": {}},
 	".pdf":   {"application/pdf": {}},
 	".mobi":  {mobiMimeType: {}},
@@ -574,7 +576,6 @@ func (w *Worker) scanLibrary(ctx context.Context, library *models.Library, run l
 				// We don't do anything explicitly to directories.
 				return nil
 			}
-			// TODO: support having cover.jpg and cover_audiobook.jpg
 			ext := strings.ToLower(filepath.Ext(path))
 			if _, ok := extensionsToScan[ext]; !ok {
 				// Check plugin-registered extensions (file parsers and converter source types)
@@ -670,6 +671,23 @@ func (w *Worker) scanLibrary(ctx context.Context, library *models.Library, run l
 		// Non-fatal: proceed with the scan; moved files fall through to orphan cleanup.
 	}
 
+	// Group each Book directory's audio files into Files of Tracks (ADR
+	// 0035) before Files are scanned, so each File is scanned once, through
+	// its first Track. Its other Tracks are left out of the dispatch.
+	ctx = withAudioPlans(ctx)
+	regroupLog := logger.FromContext(ctx)
+	notFilePaths := w.regroupAudioBookDirs(ctx, library, filesToScan, cache,
+		scanInfo(regroupLog, jobLog), scanWarn(ctx, regroupLog, jobLog))
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	dispatch := make([]string, 0, len(filesToScan))
+	for _, path := range filesToScan {
+		if _, skip := notFilePaths[path]; !skip {
+			dispatch = append(dispatch, path)
+		}
+	}
+
 	// Track books that need organization after scan completes.
 	// Organization is deferred to avoid breaking file paths during scan.
 	booksToOrganize := make(map[int]struct{})
@@ -678,11 +696,15 @@ func (w *Worker) scanLibrary(ctx context.Context, library *models.Library, run l
 	workerCount := scanWorkerCount()
 	jobLog.Info("starting parallel scan", logger.Data{
 		"worker_count":  workerCount,
-		"files_to_scan": len(filesToScan),
+		"files_to_scan": len(dispatch),
 	})
+	// Tracks other than a File's first count as scanned with it.
+	for range len(filesToScan) - len(dispatch) {
+		progress.fileScanned(false)
+	}
 
-	fileChan := make(chan string, len(filesToScan))
-	resultChan := make(chan scanResult, len(filesToScan))
+	fileChan := make(chan string, len(dispatch))
+	resultChan := make(chan scanResult, len(dispatch))
 	converterOnly := w.converterOnlyExtensions()
 
 	// Start workers. Each worker checks ctx.Err() at the top of its
@@ -727,7 +749,7 @@ func (w *Worker) scanLibrary(ctx context.Context, library *models.Library, run l
 
 	// Dispatch files; bail early on shutdown so queued workers can drain.
 dispatchLoop:
-	for _, path := range filesToScan {
+	for _, path := range dispatch {
 		select {
 		case <-ctx.Done():
 			break dispatchLoop

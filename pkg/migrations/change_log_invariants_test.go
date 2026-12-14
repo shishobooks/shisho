@@ -124,6 +124,8 @@ var columnsNotCompared = map[string]string{
 	"files.word_count_failed":        "a server-side scan problem",
 	"files.drm_check_pending":        "server-side scan bookkeeping",
 	"files.reading_direction_source": reasonSource,
+	"files.file_role_source":         reasonSource,
+	"files.grouping":                 "how the scanner groups a File's Tracks, which only the web shows until app protocol 2 (ADR 0037)",
 
 	"authors.id":     reasonPrimaryKey,
 	"book_series.id": reasonPrimaryKey,
@@ -286,6 +288,7 @@ var tablesNotInFeed = map[string]string{
 	"app_journal_bookmarks":         "written with its Bookmark and never changed, so the Bookmark's entry carries it",
 	"app_journal_lists":             "written with its List and never changed, so the List's entry carries it",
 	"jobs":                          reasonServer,
+	"file_tracks":                   "a File's Tracks, which protocol 1 apps never see (ADR 0037); a Track change rewrites its File's row, which the feed carries",
 	"history_imports":               "History Imports, which are only made and reviewed on the web; what applying one writes reaches the app through read_throughs and user_books",
 	"history_import_rows":           "a draft History Import's rows, which only the web reviews",
 	"job_logs":                      reasonServer,

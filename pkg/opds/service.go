@@ -864,12 +864,22 @@ func (svc *Service) bookToEntry(baseURL string, book *models.Book, coverAspectRa
 	for _, d := range delivery.Resolve(rules, book).All() {
 		entry.AddAcquisitionLink(
 			DownloadURL(apiBase, d.File.ID, d.DeliveredFileType),
-			FileTypeMimeType(d.DeliveredFileType),
+			deliveredMimeType(d.File, d.DeliveredFileType),
 			models.FileTypeLabel(d.DeliveredFileType)+" · "+d.File.ResolveTitle(book.Title),
 		)
 	}
 
 	return entry
+}
+
+// deliveredMimeType is the MIME type file is served as delivered as
+// deliveredType: a zip for a File of several Tracks
+// (books.DeliveredContentType), and otherwise FileTypeMimeType's.
+func deliveredMimeType(file *models.File, deliveredType string) string {
+	if mimeType := books.DeliveredContentType(file, deliveredType); mimeType != "" {
+		return mimeType
+	}
+	return FileTypeMimeType(deliveredType)
 }
 
 // DownloadURL is the acquisition link for a File delivered as

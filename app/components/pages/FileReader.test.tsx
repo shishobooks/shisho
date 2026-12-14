@@ -12,8 +12,8 @@ vi.mock("@/hooks/queries/books", () => ({
 }));
 
 // Stub the heavy readers so this test only checks dispatch by file_type.
-vi.mock("./M4BReader", () => ({
-  default: () => <div>m4b-player</div>,
+vi.mock("./AudiobookPlayer", () => ({
+  default: () => <div>audiobook-player</div>,
 }));
 vi.mock("./CBZReader", () => ({
   default: () => <div>cbz-reader</div>,
@@ -51,9 +51,12 @@ const renderReader = () =>
   );
 
 describe("FileReader dispatch", () => {
-  it("renders the M4B player for m4b files", () => {
-    renderAt("m4b");
-    expect(screen.getByText("m4b-player")).toBeInTheDocument();
+  it("renders the audiobook player for every audiobook type", () => {
+    for (const fileType of ["m4b", "mp3"]) {
+      const { unmount } = renderAt(fileType);
+      expect(screen.getByText("audiobook-player")).toBeInTheDocument();
+      unmount();
+    }
   });
 
   it("renders the CBZ reader for cbz files", () => {

@@ -377,6 +377,10 @@ func (svc *Service) listBooksWithTotal(ctx context.Context, opts ListBooksOption
 			return sq.Order("f.file_type ASC")
 		}).
 		Relation("Book.Files.Publisher").
+		// OPDS types a File of several Tracks' acquisition link from them.
+		Relation("Book.Files.Tracks", func(sq *bun.SelectQuery) *bun.SelectQuery {
+			return sq.Order("ft.sort_order ASC")
+		}).
 		Relation("Book.Library").
 		Relation("AddedByUser").
 		Where("lb.list_id = ?", opts.ListID)

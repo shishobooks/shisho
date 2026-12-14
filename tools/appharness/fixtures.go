@@ -36,6 +36,25 @@ type Fixture struct {
 	// ALAC encodes an audiobook as Apple Lossless, which Android plays only
 	// through the app's own FFmpeg decoder.
 	ALAC bool
+	// Parts makes an audiobook of several files, which a scan joins into
+	// one File of that many Tracks (ADR 0035), in place of one file.
+	Parts []audioPart
+}
+
+// audioPart is one file of an audiobook of several, tagged with Author as
+// its artist and the harness's narrator.
+type audioPart struct {
+	// Path is the file's, relative to its Book's folder, such as
+	// "CD1/01 Departure.mp3".
+	Path string
+	// Title is an MP3's title tag, which names the chapter its Track adds.
+	Title    string
+	Track    string // e.g. "1/2"
+	Disc     string // e.g. "1/2"
+	Duration float64
+	// Chapters are an M4B part's own, from its start.
+	Chapters []testgen.M4BChapter
+	HasCover bool
 }
 
 // fixtures are small and the same each time, made by the harness and
@@ -74,10 +93,42 @@ func annexDir(library string) string {
 	return library + "-annex"
 }
 
+// qaFixtures are Books only the QA server (`mise start:qa`) adds to its
+// first Library, to try audiobooks of several Tracks (ADR 0035) in the web
+// app. The harness's flows never see them: released apps can't open such a
+// File (ADR 0037), and more Books would push the ones the flows look for
+// off a phone's first screen.
+var qaFixtures = []Fixture{
+	// An MP3 CD rip in two disc folders: one Book with one File of four
+	// Tracks in disc and track order, each Track's title naming its chapter.
+	{Title: "Lantern Road", Author: "Ann Author", FileType: "mp3", Parts: []audioPart{
+		{Path: "CD1/01 Departure.mp3", Title: "Departure", Disc: "1/2", Track: "1/2", Duration: 10, HasCover: true},
+		{Path: "CD1/02 The Crossing.mp3", Title: "The Crossing", Disc: "1/2", Track: "2/2", Duration: 10},
+		{Path: "CD2/01 Night Market.mp3", Title: "Night Market", Disc: "2/2", Track: "1/2", Duration: 10},
+		{Path: "CD2/02 Homecoming.mp3", Title: "Homecoming", Disc: "2/2", Track: "2/2", Duration: 10},
+	}},
+	// An M4B in two parts by one narrator: one File of two Tracks.
+	{Title: "Tidewater", Author: "Ann Author", FileType: "m4b", Parts: []audioPart{
+		{Path: "Tidewater - Part 1.m4b", Track: "1/2", Duration: 12, HasCover: true,
+			Chapters: []testgen.M4BChapter{{Title: "Low Tide", Start: 0}, {Title: "The Flats", Start: 6}}},
+		{Path: "Tidewater - Part 2.m4b", Track: "2/2", Duration: 12,
+			Chapters: []testgen.M4BChapter{{Title: "The Turn", Start: 0}, {Title: "High Water", Start: 6}}},
+	}},
+}
+
+// qaDir is the folder the QA server's own Books are made in, beside the
+// first Library's, which the QA server copies them into.
+func qaDir(library string) string {
+	return library + "-qa"
+}
+
 // fixtureT lets the test file generators run outside a test: a fatal
 // failure panics with the message, which makeFixtures turns into an error.
+// The generators' own scratch files go under scratch, which makeFixtures
+// removes.
 type fixtureT struct {
-	ctx context.Context
+	ctx     context.Context
+	scratch string
 }
 
 type fixtureFailure struct{ message string }
@@ -86,6 +137,13 @@ func (t fixtureT) Helper()                  {}
 func (t fixtureT) Context() context.Context { return t.ctx }
 func (t fixtureT) Fatalf(format string, args ...any) {
 	panic(fixtureFailure{message: fmt.Sprintf(format, args...)})
+}
+func (t fixtureT) TempDir() string {
+	dir, err := os.MkdirTemp(t.scratch, "gen-")
+	if err != nil {
+		t.Fatalf("make a scratch folder: %v", err)
+	}
+	return dir
 }
 
 // fixtureSources are what the fixtures are made from, relative to the
@@ -126,10 +184,17 @@ func fixtureCacheRoot() (string, error) {
 // annex's under annexDir(dir), copied from the fixtures cached between runs
 // for this checkout's fixtureSources (root is the repository's root). Making
 // them takes ffmpeg and several seconds; copying them, a moment.
-// SHISHO_HARNESS_FRESH makes them anew in dir instead.
-func writeFixtures(ctx context.Context, root, dir string) error {
+// SHISHO_HARNESS_FRESH makes them anew in dir instead. withQA also writes
+// qaFixtures under dir, for the QA server.
+func writeFixtures(ctx context.Context, root, dir string, withQA bool) error {
 	if freshRun() {
-		return makeFixtures(ctx, dir)
+		if err := makeFixtures(ctx, dir); err != nil {
+			return err
+		}
+		if withQA {
+			return errors.WithStack(os.CopyFS(dir, os.DirFS(qaDir(dir))))
+		}
+		return nil
 	}
 	key, err := fixtureKey(root)
 	if err != nil {
@@ -147,10 +212,16 @@ func writeFixtures(ctx context.Context, root, dir string) error {
 		if err != nil {
 			return err
 		}
-		if err := os.CopyFS(dir, os.DirFS(filepath.Join(cached, "library"))); err != nil {
+		library := filepath.Join(cached, "library")
+		if err := os.CopyFS(dir, os.DirFS(library)); err != nil {
 			return errors.WithStack(err)
 		}
-		return errors.WithStack(os.CopyFS(annexDir(dir), os.DirFS(annexDir(filepath.Join(cached, "library")))))
+		if withQA {
+			if err := os.CopyFS(dir, os.DirFS(qaDir(library))); err != nil {
+				return errors.WithStack(err)
+			}
+		}
+		return errors.WithStack(os.CopyFS(annexDir(dir), os.DirFS(annexDir(library))))
 	}
 	// Another run may prune a long unused set while this one copies it; then
 	// it's made again.
@@ -242,9 +313,10 @@ func pruneFixtureCache(cacheRoot, key string) {
 	}
 }
 
-// makeFixtures writes each fixture into its own folder under dir, and the
-// annex's under annexDir(dir): EPUBs, CBZs of numbered pages, an M4B of
-// tones with known chapters (ffmpeg), and a PDF with an outline.
+// makeFixtures writes each fixture into its own folder under dir, the
+// annex's under annexDir(dir), and the QA server's under qaDir(dir): EPUBs,
+// CBZs of numbered pages, M4Bs and MP3s of tones with known chapters
+// (ffmpeg), and a PDF with an outline.
 func makeFixtures(ctx context.Context, dir string) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -258,9 +330,14 @@ func makeFixtures(ctx context.Context, dir string) (err error) {
 	if !testgen.FFmpegAvailable() {
 		return errors.New("ffmpeg is needed to make the M4B fixture; install it (brew install ffmpeg)")
 	}
-	t := fixtureT{ctx: ctx}
+	scratch, err := os.MkdirTemp("", "appharness-fixtures-")
+	if err != nil {
+		return errors.WithStack(err)
+	}
+	defer os.RemoveAll(scratch)
+	t := fixtureT{ctx: ctx, scratch: scratch}
 	one := 1.0
-	all := map[string][]Fixture{dir: fixtures, annexDir(dir): annexFixtures}
+	all := map[string][]Fixture{dir: fixtures, annexDir(dir): annexFixtures, qaDir(dir): qaFixtures}
 	for root, list := range all {
 		for _, f := range list {
 			writeFixture(t, filepath.Join(root, f.Title), f, &one)
@@ -272,6 +349,10 @@ func makeFixtures(ctx context.Context, dir string) (err error) {
 func writeFixture(t fixtureT, folder string, f Fixture, one *float64) {
 	if err := os.MkdirAll(folder, 0o755); err != nil {
 		t.Fatalf("make %s: %v", folder, err)
+	}
+	if len(f.Parts) > 0 {
+		writeAudioParts(t, folder, f)
+		return
 	}
 	switch f.FileType {
 	case "epub":
@@ -302,6 +383,32 @@ func writeFixture(t fixtureT, folder string, f Fixture, one *float64) {
 	case "pdf":
 		if err := writeManual(filepath.Join(folder, "manual.pdf"), f.Title); err != nil {
 			t.Fatalf("write %s: %v", f.Title, err)
+		}
+	}
+}
+
+// writeAudioParts writes an audiobook of several files, each part tagged
+// with the Book's title as its album and Author as its artist.
+func writeAudioParts(t fixtureT, folder string, f Fixture) {
+	for _, part := range f.Parts {
+		dir, name := filepath.Split(filepath.Join(folder, part.Path))
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatalf("make %s: %v", dir, err)
+		}
+		switch f.FileType {
+		case "mp3":
+			testgen.GenerateMP3(t, dir, name, testgen.MP3Options{
+				Title: part.Title, Album: f.Title, Artist: f.Author, Composer: "Ned Narrator",
+				Track: part.Track, Disc: part.Disc, Duration: part.Duration, HasCover: part.HasCover,
+			})
+		case "m4b":
+			testgen.GenerateM4B(t, dir, name, testgen.M4BOptions{
+				Title: f.Title, Album: f.Title, Artist: f.Author, Composer: "Ned Narrator",
+				Track: part.Track, Disc: part.Disc, Duration: part.Duration, HasCover: part.HasCover,
+				Chapters: part.Chapters,
+			})
+		default:
+			t.Fatalf("%s: no audiobook of several %s files", f.Title, f.FileType)
 		}
 	}
 }
