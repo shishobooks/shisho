@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.14.2] - 2026-12-14
+
+### Features
+- Open Plugins on Discover when nothing is installed and keep Discover's order steady (#1108)
+
+### Bug Fixes
+- Change a Book's cover key when its File changes twice in one second (#1107)
+
 ## [0.14.1] - 2026-12-13
 
 ### Features
