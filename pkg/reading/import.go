@@ -440,10 +440,12 @@ func planBook(existing, earlier []*models.ReadThrough, item ImportItem, ub *mode
 
 	// The Book's passes once earlier ones are linked: each earlier one
 	// combines with a pass of the Book's it pairs with, or lands as its
-	// own. A combined pass stands for the Book's Read-through.
+	// own. A combined pass stands for the Book's Read-through, and takes
+	// the passes the earlier one remembered, as combineInto does.
 	type bookPass struct {
-		rt   *models.ReadThrough
-		pass Pass
+		rt         *models.ReadThrough
+		pass       Pass
+		remembered []models.ReadThroughPass
 	}
 	passes := make([]bookPass, 0, len(existing)+len(earlier))
 	for _, rt := range existing {
@@ -468,6 +470,7 @@ func planBook(existing, earlier []*models.ReadThrough, item ImportItem, ub *mode
 			j := at[pairing.Existing]
 			days := CombinedDays(passes[j].pass, pass)
 			passes[j].pass.BeginDay, passes[j].pass.EndDay = days.BeginDay, days.EndDay
+			passes[j].remembered = withMerged(passes[j].remembered, rt.MergedPasses)
 			landed[j] = true
 			continue
 		}
@@ -482,7 +485,7 @@ func planBook(existing, earlier []*models.ReadThrough, item ImportItem, ub *mode
 	merged := make([][]models.ReadThroughPass, len(passes))
 	for j, p := range passes {
 		current[j] = p.pass
-		merged[j] = p.rt.MergedPasses
+		merged[j] = withMerged(p.rt.MergedPasses, p.remembered)
 	}
 	incoming := incomingPasses(item, reference, today)
 	pairings, known := pairKnown(current, merged, incoming)

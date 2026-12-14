@@ -438,9 +438,13 @@ func (sim *importSim) link(b *simBook, bookID int, rt *models.ReadThrough, item 
 	pairing := PairPasses(passesOf(open), []Pass{pass})[0]
 	var on *models.ReadThrough
 	if pairing.Existing >= 0 {
+		// As combineInto does for an import: the Book's keeps its days, and
+		// takes what rt remembered.
 		on = open[pairing.Existing]
 		days := CombinedDays(PassOf(on), pass)
 		on.BeginDay, on.EndDay = days.BeginDay, days.EndDay
+		on.KnownAs, _ = withKnown(on.KnownAs, rt.KnownAs...)
+		on.MergedPasses = withMerged(on.MergedPasses, rt.MergedPasses)
 	} else {
 		moved := *rt
 		moved.BookID = &bookID

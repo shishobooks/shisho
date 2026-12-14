@@ -558,3 +558,30 @@ func TestImport_ACardSaysItsBooksRating(t *testing.T) {
 	require.NotNil(t, draft.Cards[0].Rating)
 	assert.Equal(t, 14, *draft.Cards[0].Rating)
 }
+
+// Linking an Unlinked Read-through onto the Book's same pass brings what it
+// remembers, so a range it already took in isn't a question again.
+func TestImport_LinkingBringsTheRangesAnUnlinkedReadThroughRemembers(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	api := newImportAPI(t, db, newUser(t, db, "reader"))
+	read := func(begin, end string) string {
+		return storyGraph(t, map[string]string{"Title": "Jade Legacy", "Authors": "Fonda Lee", "Read Status": "read", "Dates Read": begin + "-" + end, "Read Count": "1"})
+	}
+	// Unlinked, it keeps its own days over a later import's.
+	api.importAll(read("2026/02/10", "2026/03/03"))
+	api.importAll(read("2026/02/11", "2026/02/28"))
+	require.Len(t, api.unlinked(), 1)
+	book := newLibrary(t, db).add("Jade Legacy", []string{"Fonda Lee"}, models.FileTypeEPUB)
+	api.transition(book.ID, "finish")
+	api.patchReadThrough(api.book(book.ID).ReadThroughs[0].ID, strp("2026-02-10"), strp("2026-03-03"))
+
+	row := api.mustUpload(read("2026/02/11", "2026/02/28")).Rows[0]
+	require.Equal(t, book.ID, row.Book.Book.ID)
+	require.Len(t, row.Plan.Combines, 1)
+	c := row.Plan.Combines[0]
+	assert.Equal(t, c.ShishoDays, c.ImportedDays, "the range is one the pass took in, so there's nothing to choose")
+	api.confirmAll()
+	api.mustApply()
+	assert.Equal(t, []string{"finished 2026-02-10..2026-03-03"}, passes(api.book(book.ID).ReadThroughs))
+}
