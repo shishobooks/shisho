@@ -54,7 +54,7 @@ An audiobook split into several `.m4a` or `.m4b` files becomes one M4B audiobook
 - Title from the album tag. A book of one MP3 falls back to its title tag, and then to its folder's name.
 - Authors from the artist tag, or the album artist tag when there is none.
 - Narrators from the composer tag.
-- Series, genre, tags, description, publisher, and release date, from the first file.
+- Series, genre, tags, description, publisher, release date, and the link to the file's webpage as its URL, from the first file.
 - Chapters, audio details, and the embedded cover.
 
 A downloaded MP3 has its tags replaced with Shisho's metadata and chapters. Its audio is sent as it is on disk.

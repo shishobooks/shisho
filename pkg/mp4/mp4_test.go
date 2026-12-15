@@ -2,6 +2,7 @@ package mp4_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/robinjoseph08/golib/pointerutil"
 	"github.com/shishobooks/shisho/internal/testgen"
@@ -607,6 +608,53 @@ func TestWrite_PreservesCommentAndYear(t *testing.T) {
 	assert.Equal(t, "Modified Title", modified.Title)
 	assert.Equal(t, "This is a test comment with detailed description.", modified.Comment)
 	assert.Equal(t, "2024", modified.Year)
+}
+
+// Publisher, release date and URL are written where the parser, and other
+// players for the first two, look for them.
+func TestWrite_PublishingDetails(t *testing.T) {
+	t.Parallel()
+	testgen.SkipIfNoFFmpeg(t)
+	released := time.Date(2018, time.June, 2, 0, 0, 0, 0, time.UTC)
+	newYear := time.Date(2024, time.January, 1, 0, 0, 0, 0, time.UTC)
+	tests := []struct {
+		name, year string
+		released   *time.Time
+		wantYear   string
+	}{
+		{"a date", "", &released, "2018-06-02"},
+		{"a date over the source's", "2024", &released, "2018-06-02"},
+		{"the source's own year for the same date", "2024", &newYear, "2024"},
+		{"no date keeps the year", "circa 1900", nil, "circa 1900"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			path := testgen.GenerateM4B(t, t.TempDir(), "test.m4b", testgen.M4BOptions{Title: "Test Book", Duration: 1})
+			meta, err := mp4.ParseFull(path)
+			require.NoError(t, err)
+			meta.Publisher = "Big Press"
+			meta.URL = "https://example.com/the-book"
+			meta.Freeform = map[string]string{
+				"com.shisho:url":             "https://example.com/stale",
+				"com.apple.iTunes:PUBLISHER": "Stale Press",
+			}
+			meta.Year = tt.year
+			meta.ReleaseDate = tt.released
+			require.NoError(t, mp4.Write(path, meta, mp4.WriteOptions{}))
+
+			got, err := mp4.ParseFull(path)
+			require.NoError(t, err)
+			assert.Equal(t, "Big Press", got.Publisher)
+			assert.Equal(t, "Big Press", got.Freeform["com.apple.iTunes:PUBLISHER"], "where FFmpeg finds it")
+			assert.Equal(t, "https://example.com/the-book", got.URL)
+			assert.Equal(t, tt.wantYear, got.Year)
+			if tt.released != nil {
+				require.NotNil(t, got.ReleaseDate)
+				assert.True(t, tt.released.Equal(*got.ReleaseDate))
+			}
+		})
+	}
 }
 
 // TestParseFull_Codec tests that codec is extracted correctly for AAC files.

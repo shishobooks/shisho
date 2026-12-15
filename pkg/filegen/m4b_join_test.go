@@ -78,6 +78,10 @@ func TestM4BJoinGenerator(t *testing.T) {
 			file.CoverImageFilename = pointerutil.String("Part 1.m4b.cover.png")
 			file.CoverMimeType = pointerutil.String("image/png")
 			file.Narrators = []*models.Narrator{{Person: &models.Person{Name: "Joined Narrator"}}}
+			released := time.Date(2018, time.June, 2, 0, 0, 0, 0, time.UTC)
+			file.Publisher = &models.Publisher{Name: "Joined Press"}
+			file.ReleaseDate = &released
+			file.URL = pointerutil.String("https://example.com/joined")
 			second := int64(file.Tracks[0].DurationSeconds * 1000)
 			zero := int64(0)
 			file.Chapters = []*models.Chapter{
@@ -98,6 +102,10 @@ func TestM4BJoinGenerator(t *testing.T) {
 					assert.Equal(t, "Joined Title", meta.Title)
 					assert.Equal(t, []mediafile.ParsedAuthor{{Name: "Joined Author"}}, meta.Authors)
 					assert.Equal(t, []string{"Joined Narrator"}, meta.Narrators)
+					assert.Equal(t, "Joined Press", meta.Publisher)
+					require.NotNil(t, meta.ReleaseDate)
+					assert.Equal(t, "2018-06-02", meta.ReleaseDate.Format(time.DateOnly))
+					assert.Equal(t, "https://example.com/joined", meta.URL)
 					assert.Equal(t, cover, meta.CoverData)
 					assert.InDelta(t, *file.AudiobookDurationSeconds, meta.Duration.Seconds(), 0.3, "the Tracks play one after the other")
 					require.Len(t, meta.Chapters, 2)

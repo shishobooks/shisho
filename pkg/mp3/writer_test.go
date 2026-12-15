@@ -42,6 +42,7 @@ func TestTagEncode_RoundTrips(t *testing.T) {
 		Tags:            []string{"Dragons", "Audible Plus"},
 		Description:     "A fine story.",
 		Publisher:       "Big Press",
+		URL:             "https://example.com/the-book?edition=2",
 		Language:        "en",
 		ReleaseDate:     &released,
 		Series:          "The Saga",
@@ -70,6 +71,7 @@ func TestTagEncode_RoundTrips(t *testing.T) {
 	assert.Equal(t, []string{"Dragons", "Audible Plus"}, meta.Tags)
 	assert.Equal(t, "A fine story.", meta.Description)
 	assert.Equal(t, "Big Press", meta.Publisher)
+	assert.Equal(t, "https://example.com/the-book?edition=2", meta.URL)
 	require.NotNil(t, meta.Language)
 	assert.Equal(t, "en", *meta.Language)
 	require.NotNil(t, meta.ReleaseDate)
@@ -200,6 +202,17 @@ func tocTables(t *testing.T, tag []byte) (tables map[string][]string, top []stri
 	return tables, top
 }
 
+// ID3's link frames hold Latin-1 alone, and a link ASCII, so anything else is
+// percent-encoded as a browser sends it.
+func TestTagEncode_EscapesTheURL(t *testing.T) {
+	t.Parallel()
+	path := writeTagged(t, (&mp3.Tag{URL: "https://example.com/Märchen/本 1%20"}).Encode(), testgen.SilentMP3(40))
+
+	meta, err := mp3.ParseContext(context.Background(), path)
+	require.NoError(t, err)
+	assert.Equal(t, "https://example.com/M%C3%A4rchen/%E6%9C%AC%201%20", meta.URL)
+}
+
 func TestTagEncode_EmptyFieldsWriteNoFrames(t *testing.T) {
 	t.Parallel()
 	path := writeTagged(t, (&mp3.Tag{Title: "Only a Title"}).Encode(), testgen.SilentMP3(40))
@@ -208,6 +221,7 @@ func TestTagEncode_EmptyFieldsWriteNoFrames(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "Only a Title", meta.TrackTitle)
 	assert.Empty(t, meta.Title)
+	assert.Empty(t, meta.URL)
 	assert.Empty(t, meta.Authors)
 	assert.Empty(t, meta.Chapters)
 	assert.Nil(t, meta.CoverData)

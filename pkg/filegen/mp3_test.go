@@ -93,6 +93,7 @@ func TestMP3Generator_Conformance(t *testing.T) {
 		CoverMimeType:            pointerutil.String("image/png"),
 		ReleaseDate:              &released,
 		Publisher:                &models.Publisher{Name: "New Press"},
+		URL:                      pointerutil.String("https://example.com/new"),
 		Narrators:                []*models.Narrator{{Person: &models.Person{Name: "New Narrator"}}},
 		Identifiers:              []*models.FileIdentifier{{Type: "asin", Value: "B00NEW1234"}},
 		Chapters: []*models.Chapter{
@@ -126,6 +127,7 @@ func TestMP3Generator_Conformance(t *testing.T) {
 			assert.Equal(t, []string{"Dragons"}, meta.Tags)
 			assert.Equal(t, "New description.", meta.Description)
 			assert.Equal(t, "New Press", meta.Publisher)
+			assert.Equal(t, "https://example.com/new", meta.URL)
 			require.NotNil(t, meta.ReleaseDate)
 			assert.Equal(t, "2018-06-02", meta.ReleaseDate.Format(time.DateOnly))
 			assert.Equal(t, []mediafile.ParsedIdentifier{{Type: "asin", Value: "B00NEW1234"}}, meta.Identifiers)
@@ -186,7 +188,7 @@ func TestMP3Generator_PeopleAndPublishingComeOnlyFromShisho(t *testing.T) {
 	released := time.Date(2018, time.June, 2, 0, 0, 0, 0, time.UTC)
 	srcPath, _ := writeSourceMP3(t, t.TempDir(), "source.mp3", &mp3.Tag{
 		Title: "Original", Artists: []string{"Old Author"}, Composers: []string{"Old Narrator"},
-		Publisher: "Old Press", ReleaseDate: &released, ASIN: "B00OLD1234", ISBN: "9780141036144",
+		Publisher: "Old Press", ReleaseDate: &released, URL: "https://example.com/old", ASIN: "B00OLD1234", ISBN: "9780141036144",
 	}, 100)
 	file := &models.File{FileType: models.FileTypeMP3, FileRole: models.FileRoleMain, Filepath: srcPath}
 
@@ -194,6 +196,7 @@ func TestMP3Generator_PeopleAndPublishingComeOnlyFromShisho(t *testing.T) {
 	assert.Empty(t, meta.Authors)
 	assert.Empty(t, meta.Narrators)
 	assert.Empty(t, meta.Publisher)
+	assert.Empty(t, meta.URL)
 	assert.Nil(t, meta.ReleaseDate)
 	assert.Empty(t, meta.Identifiers)
 }

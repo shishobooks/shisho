@@ -151,6 +151,7 @@ func mapTags(v2 *id3v2Tag, v1 *id3v1Tag) *mediafile.ParsedMetadata {
 	description := firstNonEmpty(v2.comment(), v2.userText("DESCRIPTION", "comment"), v1.comment)
 	meta.Description = htmlutil.StripTags(description)
 	meta.Publisher = v2.firstText("TPUB")
+	meta.URL = v2.link("WOAF")
 	meta.ReleaseDate = releaseDate(v2, v1)
 	meta.Language = mediafile.NormalizeLanguage(v2.firstText("TLAN"))
 

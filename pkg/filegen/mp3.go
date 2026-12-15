@@ -297,8 +297,8 @@ func zipEntryTitle(title string) string {
 
 // mp3BookTag builds the tag every MP3 of a File carries: Shisho's metadata,
 // and where Shisho has none, some of what src, the first Track's tags, says.
-// Subtitle, authors, narrators, publisher, release date and identifiers come
-// from Shisho alone, so ones the user removed don't come back.
+// Subtitle, authors, narrators, publisher, release date, URL and identifiers
+// come from Shisho alone, so ones the user removed don't come back.
 func mp3BookTag(book *models.Book, file *models.File, src *mediafile.ParsedMetadata) (*mp3.Tag, error) {
 	if src == nil {
 		src = &mediafile.ParsedMetadata{}
@@ -349,6 +349,9 @@ func mp3BookTag(book *models.Book, file *models.File, src *mediafile.ParsedMetad
 	}
 	if file.Publisher != nil {
 		tag.Publisher = file.Publisher.Name
+	}
+	if file.URL != nil {
+		tag.URL = *file.URL
 	}
 	if file.Language != nil && *file.Language != "" {
 		tag.Language = *file.Language

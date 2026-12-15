@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/pkg/errors"
 	"github.com/shishobooks/shisho/pkg/fileutils"
@@ -802,6 +803,18 @@ func buildIlst(metadata *Metadata) []byte {
 		content.Write(buildItunesTextAtom(AtomComposer, narratorStr))
 	}
 
+	// Publisher: ©pub, and a freeform for FFmpeg and the players built on it,
+	// which don't read ©pub
+	if metadata.Publisher != "" {
+		content.Write(buildItunesTextAtom(AtomPublisher, metadata.Publisher))
+		content.Write(buildFreeformAtom("com.apple.iTunes", "PUBLISHER", metadata.Publisher))
+	}
+
+	// URL as freeform atom, as no atom players know holds one
+	if metadata.URL != "" {
+		content.Write(buildFreeformAtom("com.shisho", "url", metadata.URL))
+	}
+
 	// Genre
 	if metadata.Genre != "" {
 		content.Write(buildItunesTextAtom(AtomGenre, metadata.Genre))
@@ -845,6 +858,8 @@ func buildIlst(metadata *Metadata) []byte {
 		"com.apple.iTunes:SUBTITLE":     true,
 		"com.pilabor.tone:SUBTITLE":     true,
 		"com.shisho:tags":               true,
+		"com.shisho:url":                true,
+		"com.apple.iTunes:PUBLISHER":    true,
 		"com.apple.iTunes:ASIN":         true,
 		"com.pilabor.tone:AUDIBLE_ASIN": true,
 	}
@@ -877,9 +892,8 @@ func buildIlst(metadata *Metadata) []byte {
 		content.Write(buildItunesTextAtom(AtomComment, metadata.Comment))
 	}
 
-	// Year
-	if metadata.Year != "" {
-		content.Write(buildItunesTextAtom(AtomYear, metadata.Year))
+	if day := releaseDay(metadata); day != "" {
+		content.Write(buildItunesTextAtom(AtomYear, day))
 	}
 
 	// Copyright
@@ -903,6 +917,20 @@ func buildIlst(metadata *Metadata) []byte {
 	}
 
 	return buildBox("ilst", content.Bytes())
+}
+
+// releaseDay is the text of the ©day atom: the release date, or the Year
+// when there is none or it already says that date, so a source that gave
+// only a year keeps it. Audible's rldt isn't written: ©day holds the whole
+// date, and is what players read.
+func releaseDay(metadata *Metadata) string {
+	if metadata.ReleaseDate == nil {
+		return metadata.Year
+	}
+	if year := parseDate(metadata.Year); year != nil && year.Equal(*metadata.ReleaseDate) {
+		return metadata.Year
+	}
+	return metadata.ReleaseDate.Format(time.DateOnly)
 }
 
 // buildChpl builds a Nero-format chapter list (chpl) box.

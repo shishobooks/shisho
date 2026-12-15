@@ -34,6 +34,7 @@ type Tag struct {
 	Tags            []string // TXXX TAGS
 	Description     string   // COMM
 	Publisher       string   // TPUB
+	URL             string   // WOAF, the official webpage of the audio file
 	Language        string   // TLAN
 	ReleaseDate     *time.Time
 	Series          string // TXXX SERIES
@@ -94,6 +95,9 @@ func (t *Tag) Encode() []byte {
 	text("TCOM", t.Composers...)
 	text("TCON", t.Genres...)
 	text("TPUB", t.Publisher)
+	if url := strings.TrimSpace(t.URL); url != "" {
+		writeFrame(&frames, "WOAF", []byte(escapeURL(url)))
+	}
 	text("TLAN", t.Language)
 	if t.ReleaseDate != nil {
 		text("TYER", fmt.Sprintf("%04d", t.ReleaseDate.Year()))
@@ -252,6 +256,20 @@ func encodeString(enc byte, s string, terminated bool) []byte {
 		b = append(b, 0)
 	}
 	return b
+}
+
+// escapeURL percent-encodes what can't stand in a URL as it is, as a link
+// frame has no encoding of its own. What is already encoded stays so.
+func escapeURL(s string) string {
+	var b strings.Builder
+	for _, c := range []byte(s) {
+		if c <= ' ' || c >= 0x7F {
+			fmt.Fprintf(&b, "%%%02X", c)
+		} else {
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
 }
 
 // textFrameBody is a text frame's body: its encoding and value.

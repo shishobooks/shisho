@@ -58,7 +58,9 @@ import (
 //     cover-image property, and kobo.js, prefixed elements in content
 //     documents get spans as unprefixed ones do, and a self-closed prefixed
 //     head is closed by its own name.
-const GeneratorVersion = 12
+//   - 13: M4B downloads write the publisher, release date, and URL
+//     (pkg/mp4/writer.go, pkg/filegen/m4b.go).
+const GeneratorVersion = 13
 
 // Fingerprint represents the metadata that affects file generation.
 // Changes to any of these fields should invalidate the cached file.

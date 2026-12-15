@@ -360,3 +360,10 @@ func TestConvertRawMetadata_AlbumIsNotSeriesSource(t *testing.T) {
 	assert.Empty(t, meta.Series)
 	assert.Nil(t, meta.SeriesNumber)
 }
+
+func TestConvertRawMetadata_Publisher(t *testing.T) {
+	t.Parallel()
+	freeform := map[string]string{"com.apple.iTunes:PUBLISHER": "Freeform Press"}
+	assert.Equal(t, "Atom Press", convertRawMetadata(&rawMetadata{publisher: "Atom Press", freeform: freeform}).Publisher)
+	assert.Equal(t, "Freeform Press", convertRawMetadata(&rawMetadata{freeform: freeform}).Publisher)
+}
