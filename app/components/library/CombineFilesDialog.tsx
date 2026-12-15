@@ -21,12 +21,8 @@ import { useCombineFiles } from "@/hooks/queries/books";
 import { toastRequestError } from "@/libraries/api";
 import type { Book, File } from "@/types";
 import { combinableFileGroups } from "@/utils/audioGrouping";
-import {
-  fileLabel,
-  fileTypeLabel,
-  formatCount,
-  getFilename,
-} from "@/utils/format";
+import { fileLabel, fileTypeLabel, formatCount } from "@/utils/format";
+import { diskFilename } from "@/utils/sharedFileTitles";
 
 interface CombineFilesDialogProps {
   open: boolean;
@@ -170,8 +166,7 @@ const CombineFilesForm = ({
                     className="block truncate text-xs text-muted-foreground"
                     title={file.filepath}
                   >
-                    {file.tracks?.[0]?.relative_path ||
-                      getFilename(file.filepath)}
+                    {diskFilename(file)}
                   </span>
                 </span>
                 <Button

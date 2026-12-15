@@ -1302,6 +1302,38 @@ describe("BookDetailBody file rows", () => {
     expect(within(dialog).getByText("9780000000001")).toBeInTheDocument();
   });
 
+  it("names the file on disk when two files of one type share a title", () => {
+    const part = (id: number, relativePath: string, title = "Test Book") =>
+      ({
+        ...m4b,
+        id,
+        display_name: title,
+        filepath: `/books/Test Book/${relativePath}`,
+        tracks: [{ id: id * 10, relative_path: relativePath }],
+      }) as File;
+    renderBody({
+      book: {
+        ...book,
+        files: [
+          part(1, "CD1/01.mp3"),
+          part(2, "CD2/01.mp3"),
+          part(3, "other.mp3", "Another Title"),
+          {
+            ...epub,
+            display_name: "Test Book",
+            filepath: "/books/Test Book/test.epub",
+          } as File,
+        ],
+      },
+    });
+
+    expect(screen.getByText("CD1/01.mp3")).toBeInTheDocument();
+    expect(screen.getByText("CD2/01.mp3")).toBeInTheDocument();
+    // Its title, or its File Type, already tells these apart.
+    expect(screen.queryByText("other.mp3")).not.toBeInTheDocument();
+    expect(screen.queryByText("test.epub")).not.toBeInTheDocument();
+  });
+
   it("says Yes for an abridged file instead of repeating the label", async () => {
     renderBody({ book: { ...book, files: [{ ...epub, abridged: true }] } });
 

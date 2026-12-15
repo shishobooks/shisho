@@ -74,6 +74,7 @@ import { bookCoverUrl } from "@/utils/coverUrl";
 import { defaultDeliveredFileType } from "@/utils/delivery";
 import { fileLabel, formatCount, formatDateTime } from "@/utils/format";
 import { anyOf } from "@/utils/permissions";
+import { distinguishingFilename } from "@/utils/sharedFileTitles";
 
 /**
  * Set by a parent that renders a book for someone outside the library, such as
@@ -440,6 +441,7 @@ const BookDetailBody = ({ book, library, shareLink }: BookDetailBodyProps) => {
         canWriteBooks={canWriteBooks}
         deliveredFileType={deliveredFileType}
         file={file}
+        filename={distinguishingFilename(file, book.files)}
         getCoverUrl={shareLink?.fileCoverUrl}
         isDeletingFile={deletingFileId === file.id}
         isDownloading={downloads.downloadingFileId === file.id}
