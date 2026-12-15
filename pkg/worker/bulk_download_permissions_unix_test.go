@@ -4,6 +4,7 @@ package worker
 
 import (
 	"archive/zip"
+	"context"
 	"io"
 	"os"
 	"path/filepath"
@@ -57,6 +58,6 @@ func writeTestBulkZip(t *testing.T, dir string) (bulkDir, zipPath string) {
 	bulkDir = filepath.Join(dir, "bulk")
 	require.NoError(t, os.Mkdir(bulkDir, 0o755))
 	zipPath = filepath.Join(bulkDir, "abc.zip")
-	require.NoError(t, writeBulkZip(bulkDir, zipPath, map[int]bulkEntry{1: {path: cached}}, map[int]string{1: "Book.epub"}))
+	require.NoError(t, writeBulkZip(context.Background(), bulkDir, zipPath, map[int]bulkEntry{1: {path: cached}}, map[int]string{1: "Book.epub"}))
 	return bulkDir, zipPath
 }

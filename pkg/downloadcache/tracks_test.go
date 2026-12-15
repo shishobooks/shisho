@@ -1,0 +1,134 @@
+package downloadcache
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"io"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/robinjoseph08/golib/pointerutil"
+	"github.com/shishobooks/shisho/internal/testgen"
+	"github.com/shishobooks/shisho/pkg/models"
+	"github.com/shishobooks/shisho/pkg/mp4"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// writeSilentMP3 writes about a second of silent MP3 audio, which the MP3 parser
+// accepts without an encoder, to dir/name and returns its path.
+func writeSilentMP3(t *testing.T, dir, name string) string {
+	t.Helper()
+	path := filepath.Join(dir, name)
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	require.NoError(t, os.WriteFile(path, testgen.SilentMP3(30), 0o600))
+	return path
+}
+
+// newTrackCache returns a cache in a new directory under tmpDir.
+func newTrackCache(t *testing.T, tmpDir string) *Cache {
+	t.Helper()
+	cacheDir := filepath.Join(tmpDir, "cache")
+	require.NoError(t, os.MkdirAll(cacheDir, 0o755))
+	cache := NewCache(cacheDir, 1<<30)
+	t.Cleanup(cache.Wait)
+	return cache
+}
+
+func tracksOf(fileType string, paths ...string) *models.File {
+	file := &models.File{ID: 9, FileType: fileType, FileRole: models.FileRoleMain, Filepath: paths[0]}
+	for i, path := range paths {
+		file.Tracks = append(file.Tracks, &models.FileTrack{SortOrder: i + 1, Filepath: path, DurationSeconds: 1})
+	}
+	return file
+}
+
+// An MP3 File of several Tracks is a zip of them, streamed while it builds
+// and named .zip, and cached for the next download.
+func TestCache_MultiTrackMP3IsACachedZip(t *testing.T) {
+	t.Parallel()
+	tmpDir := t.TempDir()
+	cache := newTrackCache(t, tmpDir)
+	file := tracksOf(models.FileTypeMP3,
+		writeSilentMP3(t, tmpDir, "CD1/01.mp3"),
+		writeSilentMP3(t, tmpDir, "CD2/01.mp3"),
+	)
+	book := &models.Book{Title: "Tracks"}
+	ctx := context.Background()
+
+	generated, err := cache.Open(ctx, book, file, models.FileTypeMP3)
+	require.NoError(t, err)
+	assert.Equal(t, "Tracks.zip", generated.Filename)
+	assert.Equal(t, int64(-1), generated.Size, "a zip's size isn't known up front")
+	require.NotNil(t, generated.Body, "the first download streams while the zip builds")
+	body, err := io.ReadAll(generated.Body)
+	require.NoError(t, generated.Body.Close())
+	require.NoError(t, err)
+	zr, err := zip.NewReader(bytes.NewReader(body), int64(len(body)))
+	require.NoError(t, err)
+	require.Len(t, zr.File, 2)
+	assert.Equal(t, "01 - Tracks.mp3", zr.File[0].Name)
+	assert.Equal(t, "02 - Tracks.mp3", zr.File[1].Name)
+
+	cache.Wait()
+	again, err := cache.Open(ctx, book, file, models.FileTypeMP3)
+	require.NoError(t, err)
+	require.NotEmpty(t, again.Path, "the next download comes from the cache")
+	cached, err := os.ReadFile(again.Path)
+	require.NoError(t, err)
+	assert.Equal(t, body, cached)
+
+	// A Track added later changes what the zip holds.
+	file.Tracks = append(file.Tracks, &models.FileTrack{SortOrder: 3, Filepath: writeSilentMP3(t, tmpDir, "CD2/02.mp3"), DurationSeconds: 1})
+	path, _, err := cache.GetOrGenerate(ctx, book, file, models.FileTypeMP3)
+	require.NoError(t, err)
+	rebuilt, err := os.ReadFile(path)
+	require.NoError(t, err)
+	zr, err = zip.NewReader(bytes.NewReader(rebuilt), int64(len(rebuilt)))
+	require.NoError(t, err)
+	assert.Len(t, zr.File, 3, "a Track change rebuilds the cached zip")
+}
+
+// A single-Track MP3 is a retagged .mp3 sent with its size.
+func TestCache_SingleTrackMP3HasItsSize(t *testing.T) {
+	t.Parallel()
+	tmpDir := t.TempDir()
+	cache := newTrackCache(t, tmpDir)
+	file := tracksOf(models.FileTypeMP3, writeSilentMP3(t, tmpDir, "book.mp3"))
+
+	generated, err := cache.Open(context.Background(), &models.Book{Title: "One"}, file, models.FileTypeMP3)
+	require.NoError(t, err)
+	assert.Equal(t, "One.mp3", generated.Filename)
+	require.NotNil(t, generated.Body)
+	body, err := io.ReadAll(generated.Body)
+	require.NoError(t, generated.Body.Close())
+	require.NoError(t, err)
+	assert.Equal(t, int64(len(body)), generated.Size, "the first download carries Content-Length")
+}
+
+// An M4B File of several Tracks is one joined .m4b.
+func TestCache_MultiTrackM4BIsJoined(t *testing.T) {
+	t.Parallel()
+	testgen.SkipIfNoFFmpeg(t)
+	tmpDir := t.TempDir()
+	cache := newTrackCache(t, tmpDir)
+	codec := "aac"
+	var paths []string
+	for _, name := range []string{"Part 1.m4b", "Part 2.m4b"} {
+		paths = append(paths, testgen.GenerateM4B(t, tmpDir, name, testgen.M4BOptions{Duration: 2, SampleRate: 44100, Channels: 1}))
+	}
+	file := tracksOf(models.FileTypeM4B, paths...)
+	for _, track := range file.Tracks {
+		track.Codec, track.SampleRateHz, track.Channels = &codec, pointerutil.Int(44100), pointerutil.Int(1)
+	}
+
+	path, name, err := cache.GetOrGenerate(context.Background(), &models.Book{Title: "Joined"}, file, models.FileTypeM4B)
+	require.NoError(t, err)
+	assert.Equal(t, "Joined.m4b", name)
+	meta, err := mp4.ParseFull(path)
+	require.NoError(t, err)
+	assert.Equal(t, "Joined", meta.Title)
+	assert.InDelta(t, 4, meta.Duration.Seconds(), 0.3)
+}

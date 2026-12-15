@@ -12,6 +12,7 @@ import (
 	"github.com/robinjoseph08/golib/logger"
 	"github.com/shishobooks/shisho/pkg/downloadcache"
 	"github.com/shishobooks/shisho/pkg/errcodes"
+	"github.com/shishobooks/shisho/pkg/ffmpeg"
 	"github.com/shishobooks/shisho/pkg/filegen"
 	"github.com/shishobooks/shisho/pkg/httputil"
 	"github.com/shishobooks/shisho/pkg/models"
@@ -43,42 +44,53 @@ var errPreparedGone = errors.New("the prepared file left the download cache")
 
 // OriginalDownload is the file as it is on disk, named the way a Generated
 // File is (downloadcache.OriginalFilenames) with the file's own extension.
-// A File of several Tracks is a zip of them (TrackOriginal). book needs its
-// authors and series loaded, and file its Tracks.
+// A File of several Tracks is a zip of them in play order (serveTrackZip).
+// book needs its authors and series loaded, and file its Tracks.
 func OriginalDownload(book *models.Book, file *models.File) *Download {
 	if file.IsMultiTrack() {
-		return TrackOriginal(book, file)
+		return trackZipOriginal(book, file)
 	}
 	return originalDownload(book, file, models.FileExtensionForPath(file.Filepath))
 }
 
-// TrackOriginal is what every way of getting an MP3 File or a File of
-// several Tracks serves while they have no Generated File: the Original. A
-// single Track is the file itself, and several are a zip of them in play
-// order (serveTrackZip). It returns nil for any other File, which downloads the
-// usual way. file needs its Tracks loaded.
-func TrackOriginal(book *models.Book, file *models.File) *Download {
-	switch {
-	case file.IsMultiTrack():
-		name, ascii := downloadcache.OriginalFilenames(book, file, ".zip")
-		return &Download{
-			Filename:      name,
-			ASCIIFilename: ascii,
-			ContentType:   TrackZipContentType,
-			tracks:        zipTracks(file.Tracks),
-		}
-	case file.FileType == models.FileTypeMP3 && file.FileRole == models.FileRoleMain:
-		return fallbackOriginal(book, file)
+// trackZipOriginal is the Original of a File of several Tracks: a zip of
+// them in play order, under their names on disk.
+func trackZipOriginal(book *models.Book, file *models.File) *Download {
+	name, ascii := downloadcache.OriginalFilenames(book, file, ".zip")
+	return &Download{
+		Filename:      name,
+		ASCIIFilename: ascii,
+		ContentType:   TrackZipContentType,
+		tracks:        zipTracks(file.Tracks),
+	}
+}
+
+// joinUnavailable reports whether file delivered as deliveredType is an M4B
+// joined from several Tracks while ffmpeg, which joins them, is missing.
+func joinUnavailable(file *models.File, deliveredType string) bool {
+	return file.IsMultiTrack() && file.FileType == models.FileTypeM4B &&
+		deliveredType == models.FileTypeM4B && !ffmpeg.Available()
+}
+
+// OriginalStandIn returns what every way of getting file as deliveredType
+// serves in place of a Generated File that can't be made at all, or nil
+// when one can: an M4B of several Tracks without ffmpeg to join them goes as
+// its Original Track zip, still as its File Type, M4B (ADR 0036). file needs
+// its Tracks loaded.
+func OriginalStandIn(book *models.Book, file *models.File, deliveredType string) *Download {
+	if joinUnavailable(file, deliveredType) {
+		return trackZipOriginal(book, file)
 	}
 	return nil
 }
 
 // DeliveredContentType is the media type a download of file delivered as
-// deliveredType goes out with, for a feed's acquisition links: a zip for a
-// File of several Tracks (TrackOriginal), and otherwise the delivered File
-// Type's. file needs its Tracks loaded.
+// deliveredType goes out with, for a feed's acquisition links: a zip for an
+// MP3 File of several Tracks, and for an M4B one while ffmpeg is missing
+// (OriginalStandIn), and otherwise the delivered File Type's. file needs its
+// Tracks loaded.
 func DeliveredContentType(file *models.File, deliveredType string) string {
-	if file.IsMultiTrack() {
+	if filegen.DeliversTrackZip(file, deliveredType) || joinUnavailable(file, deliveredType) {
 		return TrackZipContentType
 	}
 	return models.FileTypeMimeType(deliveredType)
@@ -89,8 +101,12 @@ func DeliveredContentType(file *models.File, deliveredType string) string {
 // Generated File of its type has, which devices go by: a KePub is named
 // .kepub.epub, the only name Kobo's reader and KOReader take as a KePub,
 // where a bare .kepub from a Calibre library would otherwise keep its own.
-// Any other file keeps its own extension.
+// Any other file keeps its own extension. A File of several Tracks is the
+// zip of them.
 func fallbackOriginal(book *models.Book, file *models.File) *Download {
+	if file.IsMultiTrack() {
+		return trackZipOriginal(book, file)
+	}
 	ext := models.FileExtensionForPath(file.Filepath)
 	if models.IsBuiltInFileType(file.FileType) {
 		ext = "." + models.DeliveredFileTypeExtension(file.FileType)
@@ -172,7 +188,7 @@ func resolvePreparedDownload(c echo.Context, cache *downloadcache.Cache, book *m
 		path, _, err := cache.GetOrGenerate(ctx, book, file, file.FileType)
 		if err == nil {
 			name, ascii := downloadcache.DownloadFilenames(book, file, file.FileType)
-			return &Download{Path: path, Filename: name, ASCIIFilename: ascii, ContentType: models.FileTypeMimeType(file.FileType), gone: errPreparedGone}, nil
+			return &Download{Path: path, Filename: name, ASCIIFilename: ascii, ContentType: DeliveredContentType(file, file.FileType), gone: errPreparedGone}, nil
 		}
 		if isGenerationFallback(err) || ctx.Err() != nil {
 			return nil, err
@@ -209,15 +225,15 @@ func ServePreparedDownload(c echo.Context, cache *downloadcache.Cache, book *mod
 }
 
 // resolveOwnType returns generate's Generated File for the file as its own
-// File Type, or the Original File in its place: for a supplement, an MP3
-// File or a File of several Tracks (TrackOriginal), a File Type with no
+// File Type, or the Original File in its place: for a supplement, a File
+// whose Generated File can't be made (OriginalStandIn), a File Type with no
 // generator, and a generation failure the original can stand in for
 // (isGenerationFallback).
 func resolveOwnType(ctx context.Context, book *models.Book, file *models.File, generate func() (*Download, error)) (*Download, error) {
 	if file.FileRole == models.FileRoleSupplement {
 		return fallbackOriginal(book, file), nil
 	}
-	if download := TrackOriginal(book, file); download != nil {
+	if download := OriginalStandIn(book, file, file.FileType); download != nil {
 		return download, nil
 	}
 	// Check for a generator before the cache is touched, so a full or
@@ -294,7 +310,7 @@ func GeneratedDownload(c echo.Context, cache *downloadcache.Cache, book *models.
 		return nil, err
 	}
 
-	download := &Download{Path: generated.Path, Filename: generated.Filename, ASCIIFilename: generated.ASCIIFilename, ContentType: models.FileTypeMimeType(deliveredType)}
+	download := &Download{Path: generated.Path, Filename: generated.Filename, ASCIIFilename: generated.ASCIIFilename, ContentType: DeliveredContentType(file, deliveredType)}
 	if generated.Path == "" {
 		download.building = generated
 	}

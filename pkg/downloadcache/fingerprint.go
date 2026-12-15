@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"os"
+	"slices"
 	"sort"
 	"time"
 
@@ -86,6 +87,26 @@ type Fingerprint struct {
 	ReadingDirection *string                 `json:"reading_direction,omitempty"`
 	SourceModTime    time.Time               `json:"source_mod_time"`
 	SourceSize       int64                   `json:"source_size"`
+	// Tracks is set only for a File of several Tracks, every one of which
+	// its Generated File is made from, so a File of one Track keeps the
+	// fingerprint it had before Tracks were fingerprinted.
+	Tracks []FingerprintTrack `json:"tracks,omitempty"`
+}
+
+// FingerprintTrack is one Track of a File, in play order: its path, the
+// size and modified time of what is on disk there, and what the Scan read
+// from it that a Generated File is made with: its length places chapters,
+// its format decides whether a join copies, and its title names a zip entry.
+type FingerprintTrack struct {
+	Path            string    `json:"path"`
+	Size            int64     `json:"size"`
+	ModTime         time.Time `json:"mod_time"`
+	DurationSeconds float64   `json:"duration_seconds,omitempty"`
+	Title           *string   `json:"title,omitempty"`
+	Codec           *string   `json:"codec,omitempty"`
+	SampleRateHz    *int      `json:"sample_rate_hz,omitempty"`
+	Channels        *int      `json:"channels,omitempty"`
+	BitrateBps      *int      `json:"bitrate_bps,omitempty"`
 }
 
 // FingerprintAuthor represents author information for fingerprinting.
@@ -225,6 +246,22 @@ func ComputeFingerprint(book *models.Book, file *models.File) (*Fingerprint, err
 		if info, err := os.Stat(file.Filepath); err == nil {
 			fp.SourceModTime = info.ModTime()
 			fp.SourceSize = info.Size()
+		}
+	}
+
+	if file.IsMultiTrack() {
+		tracks := slices.Clone(file.Tracks)
+		models.SortTracks(tracks)
+		for _, t := range tracks {
+			track := FingerprintTrack{
+				Path: t.Filepath, DurationSeconds: t.DurationSeconds, Title: t.Title,
+				Codec: t.Codec, SampleRateHz: t.SampleRateHz, Channels: t.Channels, BitrateBps: t.BitrateBps,
+			}
+			if info, err := os.Stat(t.Filepath); err == nil {
+				track.Size = info.Size()
+				track.ModTime = info.ModTime()
+			}
+			fp.Tracks = append(fp.Tracks, track)
 		}
 	}
 

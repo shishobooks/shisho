@@ -13,8 +13,13 @@ import (
 	"testing"
 
 	"github.com/labstack/echo/v4"
+	"github.com/shishobooks/shisho/internal/testgen"
 	"github.com/shishobooks/shisho/pkg/appsettings"
+	"github.com/shishobooks/shisho/pkg/ffmpeg"
+	"github.com/shishobooks/shisho/pkg/mediafile"
 	"github.com/shishobooks/shisho/pkg/models"
+	"github.com/shishobooks/shisho/pkg/mp3"
+	"github.com/shishobooks/shisho/pkg/mp4"
 	"github.com/shishobooks/shisho/pkg/testutils/testdb"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -82,58 +87,75 @@ func readZip(t *testing.T, body []byte) []zipEntry {
 	return entries
 }
 
-// An MP3 File, or a File of several Tracks, has no Generated File yet, so
-// both download routes serve its Original: the .mp3 itself, or a zip of
-// the Tracks in play order under their own names.
-func TestDownloadFile_TrackOriginals(t *testing.T) {
+// silentAudio is a few frames of silent MP3 audio: a Track the MP3
+// generators accept.
+var silentAudio = string(testgen.SilentMP3(20))
+
+// parseMP3 reads back the tags of an MP3's bytes.
+func parseMP3(t *testing.T, content []byte) *mediafile.ParsedMetadata {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "out.mp3")
+	require.NoError(t, os.WriteFile(path, content, 0o600))
+	meta, err := mp3.Parse(path)
+	require.NoError(t, err)
+	return meta
+}
+
+// An MP3 File downloads with Shisho's metadata: the retagged .mp3, sent with
+// its size, and for several Tracks a zip of them retagged and named
+// "NN - Title.mp3". Download unmodified file gives the Originals.
+func TestDownloadFile_MP3Tracks(t *testing.T) {
 	t.Parallel()
 	db := testdb.New(t)
 	library, book := setupTestLibraryAndBook(t, db)
 	user := setupTestUser(t, db, library.ID, true)
 	server := setupTestServer(t, db)
 
-	single := setupTrackFile(t, db, book, models.FileTypeMP3, testTrack{"interview.mp3", "mp3 bytes"})
-	// Stored out of name order, to show the zip follows the play order.
+	single := setupTrackFile(t, db, book, models.FileTypeMP3, testTrack{"interview.mp3", silentAudio})
 	multi := setupTrackFile(t, db, book, models.FileTypeMP3,
-		testTrack{"02 Second.mp3", "second"},
-		testTrack{"01 First.mp3", "first"},
-	)
-	// Disc folders repeat a Track's file name, so each keeps its folder.
-	discs := setupTrackFile(t, db, book, models.FileTypeM4B,
-		testTrack{"CD 1/01.m4b", "disc one"},
-		testTrack{"CD 2/01.m4b", "disc two"},
+		testTrack{"CD1/01.mp3", silentAudio},
+		testTrack{"CD2/01.mp3", silentAudio},
 	)
 
 	get := func(method, path string) *httptest.ResponseRecorder {
 		return executeRequestWithUser(t, server, httptest.NewRequest(method, path, nil), user)
 	}
 
-	for _, route := range []string{"/download", "/download/original", "/download/mp3"} {
-		t.Run("an MP3 of one Track is the .mp3 at "+route, func(t *testing.T) {
+	for _, route := range []string{"/download", "/download/mp3"} {
+		t.Run("an MP3 of one Track is retagged at "+route, func(t *testing.T) {
 			rr := get(http.MethodGet, "/books/files/"+strconv.Itoa(single.ID)+route)
 			require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
 			assert.Equal(t, "audio/mpeg", rr.Header().Get(echo.HeaderContentType))
 			assert.Contains(t, rr.Header().Get(echo.HeaderContentDisposition), `filename="Test Book.mp3"`)
-			assert.Equal(t, "mp3 bytes", rr.Body.String())
+			assert.Equal(t, strconv.Itoa(rr.Body.Len()), rr.Header().Get(echo.HeaderContentLength))
+			assert.Equal(t, "Test Book", parseMP3(t, rr.Body.Bytes()).Title)
 		})
-	}
 
-	for _, route := range []string{"/download", "/download/original", "/download/mp3"} {
-		t.Run("Tracks are a zip in play order at "+route, func(t *testing.T) {
+		t.Run("Tracks are a zip of retagged MP3s at "+route, func(t *testing.T) {
 			rr := get(http.MethodGet, "/books/files/"+strconv.Itoa(multi.ID)+route)
 			require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
 			assert.Equal(t, "application/zip", rr.Header().Get(echo.HeaderContentType))
 			assert.Contains(t, rr.Header().Get(echo.HeaderContentDisposition), `filename="Test Book.zip"`)
 			assert.Equal(t, "private, no-store", rr.Header().Get("Cache-Control"))
-			assert.Equal(t, []zipEntry{{"02 Second.mp3", "second"}, {"01 First.mp3", "first"}}, readZip(t, rr.Body.Bytes()))
+			entries := readZip(t, rr.Body.Bytes())
+			require.Len(t, entries, 2)
+			assert.Equal(t, "01 - Test Book.mp3", entries[0].Name)
+			assert.Equal(t, "02 - Test Book.mp3", entries[1].Name)
+			for _, entry := range entries {
+				assert.Equal(t, "Test Book", parseMP3(t, []byte(entry.Content)).Title, entry.Name)
+			}
 		})
 	}
 
-	t.Run("an M4B of several Tracks is a zip, never a Generated File of its first", func(t *testing.T) {
-		rr := get(http.MethodGet, "/books/files/"+strconv.Itoa(discs.ID)+"/download")
+	t.Run("Download unmodified file is the Originals", func(t *testing.T) {
+		rr := get(http.MethodGet, "/books/files/"+strconv.Itoa(single.ID)+"/download/original")
+		require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+		assert.Equal(t, silentAudio, rr.Body.String())
+
+		rr = get(http.MethodGet, "/books/files/"+strconv.Itoa(multi.ID)+"/download/original")
 		require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
 		assert.Equal(t, "application/zip", rr.Header().Get(echo.HeaderContentType))
-		assert.Equal(t, []zipEntry{{"CD 1/01.m4b", "disc one"}, {"CD 2/01.m4b", "disc two"}}, readZip(t, rr.Body.Bytes()))
+		assert.Equal(t, []zipEntry{{"CD1/01.mp3", silentAudio}, {"CD2/01.mp3", silentAudio}}, readZip(t, rr.Body.Bytes()))
 	})
 
 	t.Run("HEAD sends the zip's headers alone", func(t *testing.T) {
@@ -144,20 +166,94 @@ func TestDownloadFile_TrackOriginals(t *testing.T) {
 	})
 
 	t.Run("a File of Tracks goes as no other File Type", func(t *testing.T) {
-		rr := get(http.MethodGet, "/books/files/"+strconv.Itoa(discs.ID)+"/download/epub")
+		rr := get(http.MethodGet, "/books/files/"+strconv.Itoa(multi.ID)+"/download/epub")
 		assert.Equal(t, http.StatusUnprocessableEntity, rr.Code, rr.Body.String())
 	})
 
 	t.Run("a Track missing from disk is a 404 before anything is sent", func(t *testing.T) {
 		gone := setupTrackFile(t, db, book, models.FileTypeMP3,
-			testTrack{"Gone/01.mp3", "one"},
-			testTrack{"Gone/02.mp3", "two"},
+			testTrack{"Gone/01.mp3", silentAudio},
+			testTrack{"Gone/02.mp3", silentAudio},
 		)
 		require.NoError(t, os.Remove(filepath.Join(book.Filepath, "Gone/02.mp3")))
-		rr := get(http.MethodGet, "/books/files/"+strconv.Itoa(gone.ID)+"/download")
-		assert.Equal(t, http.StatusNotFound, rr.Code, rr.Body.String())
-		assert.Empty(t, rr.Header().Get(echo.HeaderContentDisposition))
+		for _, route := range []string{"/download", "/download/original"} {
+			rr := get(http.MethodGet, "/books/files/"+strconv.Itoa(gone.ID)+route)
+			assert.Equal(t, http.StatusNotFound, rr.Code, rr.Body.String())
+			assert.Empty(t, rr.Header().Get(echo.HeaderContentDisposition))
+		}
 	})
+}
+
+// setupM4BTrackFile stores an M4B File of real, two-second Tracks, each
+// one generated at rel under the Book's directory.
+func setupM4BTrackFile(t *testing.T, db *bun.DB, book *models.Book, rels ...string) *models.File {
+	t.Helper()
+	var tracks []testTrack
+	for _, rel := range rels {
+		require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(book.Filepath, rel)), 0o755))
+		path := testgen.GenerateM4B(t, filepath.Dir(filepath.Join(book.Filepath, rel)), filepath.Base(rel), testgen.M4BOptions{Duration: 2, SampleRate: 44100, Channels: 1})
+		content, err := os.ReadFile(path)
+		require.NoError(t, err)
+		tracks = append(tracks, testTrack{rel, string(content)})
+	}
+	file := setupTrackFile(t, db, book, models.FileTypeM4B, tracks...)
+	codec := "aac"
+	_, err := db.NewUpdate().Model((*models.FileTrack)(nil)).
+		Set("codec = ?", codec).Set("sample_rate_hz = 44100").Set("channels = 1").
+		Where("file_id = ?", file.ID).Exec(context.Background())
+	require.NoError(t, err)
+	return file
+}
+
+// An M4B File of several Tracks downloads as one joined .m4b.
+func TestDownloadFile_M4BTracksJoin(t *testing.T) {
+	t.Parallel()
+	testgen.SkipIfNoFFmpeg(t)
+	db := testdb.New(t)
+	library, book := setupTestLibraryAndBook(t, db)
+	user := setupTestUser(t, db, library.ID, true)
+	server := setupTestServer(t, db)
+	file := setupM4BTrackFile(t, db, book, "CD 1/01.m4b", "CD 2/01.m4b")
+
+	rr := executeRequestWithUser(t, server, httptest.NewRequest(http.MethodGet, "/books/files/"+strconv.Itoa(file.ID)+"/download", nil), user)
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+	assert.Equal(t, "audio/mp4", rr.Header().Get(echo.HeaderContentType))
+	assert.Contains(t, rr.Header().Get(echo.HeaderContentDisposition), `filename="Test Book.m4b"`)
+	path := filepath.Join(t.TempDir(), "joined.m4b")
+	require.NoError(t, os.WriteFile(path, rr.Body.Bytes(), 0o600))
+	meta, err := mp4.ParseFull(path)
+	require.NoError(t, err)
+	assert.Equal(t, "Test Book", meta.Title)
+	assert.InDelta(t, 4, meta.Duration.Seconds(), 0.3, "both Tracks play")
+
+	rr = executeRequestWithUser(t, server, httptest.NewRequest(http.MethodGet, "/books/files/"+strconv.Itoa(file.ID)+"/download/original", nil), user)
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+	assert.Equal(t, "application/zip", rr.Header().Get(echo.HeaderContentType), "Download unmodified file stays the Tracks")
+}
+
+// Without ffmpeg, an M4B File of several Tracks downloads as its Original
+// Track zip and nothing errors. It overrides ffmpeg for the whole process,
+// so it doesn't run in parallel.
+func TestDownloadFile_M4BTracksWithoutFFmpegAreTheirOriginal(t *testing.T) {
+	defer ffmpeg.Override("shisho-no-such-ffmpeg")()
+	db := testdb.New(t)
+	library, book := setupTestLibraryAndBook(t, db)
+	user := setupTestUser(t, db, library.ID, true)
+	server := setupTestServer(t, db)
+	discs := setupTrackFile(t, db, book, models.FileTypeM4B,
+		testTrack{"CD 1/01.m4b", "disc one"},
+		testTrack{"CD 2/01.m4b", "disc two"},
+	)
+
+	for _, method := range []string{http.MethodHead, http.MethodGet} {
+		rr := executeRequestWithUser(t, server, httptest.NewRequest(method, "/books/files/"+strconv.Itoa(discs.ID)+"/download", nil), user)
+		require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+		assert.Equal(t, "application/zip", rr.Header().Get(echo.HeaderContentType), method)
+		assert.Contains(t, rr.Header().Get(echo.HeaderContentDisposition), `filename="Test Book.zip"`, method)
+		if method == http.MethodGet {
+			assert.Equal(t, []zipEntry{{"CD 1/01.m4b", "disc one"}, {"CD 2/01.m4b", "disc two"}}, readZip(t, rr.Body.Bytes()))
+		}
+	}
 }
 
 // trackStreamURL is the stream route of one of a File's Tracks.

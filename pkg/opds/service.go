@@ -878,8 +878,8 @@ func (svc *Service) bookToEntry(baseURL string, book *models.Book, coverAspectRa
 }
 
 // deliveredMimeType is the MIME type file is served as delivered as
-// deliveredType: a zip for a File of several Tracks
-// (books.DeliveredContentType), and otherwise FileTypeMimeType's.
+// deliveredType: books.DeliveredContentType's, such as a zip for an MP3 File
+// of several Tracks, and otherwise FileTypeMimeType's.
 func deliveredMimeType(file *models.File, deliveredType string) string {
 	if mimeType := books.DeliveredContentType(file, deliveredType); mimeType != "" {
 		return mimeType

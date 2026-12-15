@@ -204,9 +204,12 @@ func TestFileServing_UnreadableFileIsServerError(t *testing.T) {
 		t.Run("Track zip at "+route, func(t *testing.T) {
 			t.Parallel()
 			f := newServingFixture(t, "Zip Book")
-			file := setupTrackFile(t, f.db, f.book, models.FileTypeMP3, testTrack{"01.mp3", "one"}, testTrack{"02.mp3", "two"})
-			require.Equal(t, http.StatusOK, f.get(fileURL(file, route)).Code)
-
+			file := setupTrackFile(t, f.db, f.book, models.FileTypeMP3, testTrack{"01.mp3", silentAudio}, testTrack{"02.mp3", silentAudio})
+			if route == "/download/original" {
+				require.Equal(t, http.StatusOK, f.get(fileURL(file, route)).Code)
+			}
+			// The generated zip is cached once built, so it's checked
+			// before its first download.
 			lockFile(t, filepath.Join(f.book.Filepath, "02.mp3"))
 			assertServerFault(t, f.get(fileURL(file, route)))
 		})

@@ -1740,12 +1740,9 @@ func (h *handler) serveDownloadAs(c echo.Context, deliveredType string) error {
 		return err
 	}
 
-	// An MP3 File or a File of several Tracks has no Generated File yet,
-	// so it downloads as its Original.
-	if download := TrackOriginal(book, fileWithRelations); download != nil {
-		if deliveredType != file.FileType {
-			return errcodes.InvalidState(NoConversionMessage(file.FileType, deliveredType))
-		}
+	// An M4B of several Tracks without ffmpeg to join them downloads as
+	// its Original Track zip.
+	if download := OriginalStandIn(book, fileWithRelations, deliveredType); download != nil {
 		return download.Serve(c)
 	}
 

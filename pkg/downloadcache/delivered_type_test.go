@@ -110,34 +110,3 @@ func TestRemoveLeftovers_RemovesEntriesFromBeforeDeliveredFileTypes(t *testing.T
 	}
 	assert.ElementsMatch(t, []string{"6-epub", "6-epub.meta.json", "notes.txt", "bulk"}, names)
 }
-
-// A File of several Tracks has no Generated File: building one from its
-// path, its first Track, would leave out the rest. Bulk download skips it
-// rather than ship that part alone.
-func TestCache_MultiTrackFileHasNoEntry(t *testing.T) {
-	t.Parallel()
-	tmpDir := t.TempDir()
-	cacheDir := filepath.Join(tmpDir, "cache")
-	require.NoError(t, os.MkdirAll(cacheDir, 0o755))
-	first := filepath.Join(tmpDir, "Part 1.m4b")
-	require.NoError(t, os.WriteFile(first, []byte("part one"), 0o600))
-
-	cache := NewCache(cacheDir, 1<<30)
-	t.Cleanup(cache.Wait)
-	file := &models.File{ID: 7, FileType: models.FileTypeM4B, Filepath: first, Tracks: []*models.FileTrack{
-		{SortOrder: 1, Filepath: first},
-		{SortOrder: 2, Filepath: filepath.Join(tmpDir, "Part 2.m4b")},
-	}}
-	book := &models.Book{Title: "Dune"}
-	ctx := context.Background()
-
-	_, err := cache.Open(ctx, book, file, models.FileTypeM4B)
-	require.ErrorIs(t, err, filegen.ErrNotImplemented)
-	_, err = cache.Head(ctx, book, file, models.FileTypeM4B)
-	require.ErrorIs(t, err, filegen.ErrNotImplemented)
-	_, _, err = cache.GetOrGenerate(ctx, book, file, models.FileTypeM4B)
-	require.ErrorIs(t, err, filegen.ErrNotImplemented)
-	entries, err := os.ReadDir(cacheDir)
-	require.NoError(t, err)
-	assert.Empty(t, entries)
-}

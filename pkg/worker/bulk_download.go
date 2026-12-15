@@ -11,6 +11,10 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"unicode/utf8"
+
+	"github.com/shishobooks/shisho/pkg/filegen"
+	"github.com/shishobooks/shisho/pkg/ziputil"
 
 	"github.com/pkg/errors"
 	"github.com/robinjoseph08/golib/logger"
@@ -73,10 +77,12 @@ func DeduplicateFilenames(names map[int]string) map[int]string {
 }
 
 // bulkEntry is what one File puts in a bulk zip: the file at path (a
-// Generated File, or an MP3 File's Original), or a File of several Tracks
-// as its Tracks in play order.
+// Generated File), the entries of the zip at path when zipped is set (an MP3
+// File of several Tracks, whose Generated File is a zip of them), or a File
+// of several Tracks as its Original Tracks in play order.
 type bulkEntry struct {
 	path   string
+	zipped bool
 	tracks []books.TrackEntry
 }
 
@@ -92,28 +98,28 @@ func (e bulkEntry) paths() []string {
 	return paths
 }
 
-// tracksStamp is the path, size, and modified time of each of a File's
-// Tracks, in play order. A File's fingerprint stats only its first Track,
-// so this makes a bulk zip change when any Track does.
-func tracksStamp(tracks []*models.FileTrack) string {
-	h := sha256.New()
-	for _, t := range tracks {
-		fmt.Fprintf(h, "%s\x00", t.Filepath)
-		if info, err := os.Stat(t.Filepath); err == nil {
-			fmt.Fprintf(h, "%d:%d", info.Size(), info.ModTime().UnixNano())
-		}
-		fmt.Fprint(h, "\n")
+// bulkForm names the form a File goes into a bulk zip in, beyond what its
+// fingerprint covers, so a zip made in another form isn't reused: an M4B of
+// several Tracks goes in as its Original Tracks only while ffmpeg is
+// missing, and MP3s went in as their Originals before they were retagged.
+func bulkForm(file *models.File, original *books.Download) string {
+	switch {
+	case original != nil:
+		return "original"
+	case file.FileType == models.FileTypeMP3:
+		return "retagged"
+	default:
+		return "generated"
 	}
-	return hex.EncodeToString(h.Sum(nil))
 }
 
 // writeBulkZip zips the files' entries, in file ID order, under their
 // download names. A File of several Tracks is a folder named like its zip
-// download, holding its Tracks under their names in that zip. The zip is
+// download, holding the entries of that zip. The zip is
 // built under a temporary name and renamed into place once it is complete,
 // so another job checking BulkZipExists never sees a partial zip and two
 // jobs for the same set never write into the same file.
-func writeBulkZip(bulkDir, zipPath string, entries map[int]bulkEntry, names map[int]string) error {
+func writeBulkZip(ctx context.Context, bulkDir, zipPath string, entries map[int]bulkEntry, names map[int]string) error {
 	// Served over HTTP like the other cache files.
 	zipFile, err := fileutils.CreateTemp(bulkDir, ".partial-*", 0644)
 	if err != nil {
@@ -140,13 +146,19 @@ func writeBulkZip(bulkDir, zipPath string, entries map[int]bulkEntry, names map[
 
 	for _, fileID := range sortedFileIDs {
 		entry := entries[fileID]
+		folder := strings.TrimSuffix(names[fileID], ".zip")
+		if entry.zipped {
+			if err := addZipToBulkZip(ctx, zipWriter, folder, entry.path); err != nil {
+				return err
+			}
+			continue
+		}
 		if entry.tracks == nil {
 			if err := addToBulkZip(zipWriter, names[fileID], entry.path); err != nil {
 				return err
 			}
 			continue
 		}
-		folder := strings.TrimSuffix(names[fileID], ".zip")
 		for _, track := range entry.tracks {
 			if err := addToBulkZip(zipWriter, folder+"/"+track.Name, track.Path); err != nil {
 				return err
@@ -180,6 +192,40 @@ func addToBulkZip(zw *zip.Writer, name, path string) error {
 	defer f.Close()
 	if _, err := io.Copy(writer, f); err != nil {
 		return errors.Wrapf(err, "failed to write %s to zip", name)
+	}
+	return nil
+}
+
+// zipUTF8Flag marks a zip entry's name as UTF-8 (general purpose bit 11).
+const zipUTF8Flag = 0x800
+
+func isASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= utf8.RuneSelf {
+			return false
+		}
+	}
+	return true
+}
+
+// addZipToBulkZip copies every entry of the zip at path into zw, under
+// folder, without decompressing it.
+func addZipToBulkZip(ctx context.Context, zw *zip.Writer, folder, path string) error {
+	zr, err := zip.OpenReader(path)
+	if err != nil {
+		return errors.Wrapf(err, "failed to open %s", path)
+	}
+	defer zr.Close()
+	for _, f := range zr.File {
+		f.Name = folder + "/" + f.Name
+		// CreateRaw keeps the header's flags as they are, so an ASCII
+		// entry under a non-ASCII folder needs the UTF-8 flag set here.
+		if !f.NonUTF8 && !isASCII(f.Name) {
+			f.Flags |= zipUTF8Flag
+		}
+		if err := ziputil.CopyRaw(ctx, zw, f); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -226,8 +272,8 @@ func (w *Worker) ProcessBulkDownloadJob(ctx context.Context, job *models.Job, jo
 	// Compute composite fingerprint
 	fileIDs := make([]int, len(filesWithBooks))
 	fileHashes := make([]string, len(filesWithBooks))
-	// An MP3 File or a File of several Tracks has no Generated File yet, so
-	// it goes in as its Original, as every other way of getting it serves it.
+	// An M4B of several Tracks without ffmpeg to join them goes in as its
+	// Original Tracks, as every other way of getting it serves it.
 	originals := make([]*books.Download, len(filesWithBooks))
 	for i, fw := range filesWithBooks {
 		fileIDs[i] = fw.file.ID
@@ -239,19 +285,14 @@ func (w *Worker) ProcessBulkDownloadJob(ctx context.Context, job *models.Job, jo
 		if err != nil {
 			return errors.Wrapf(err, "failed to hash fingerprint for file %d", fw.file.ID)
 		}
-		if fw.file.IsMultiTrack() {
-			hash += ":" + tracksStamp(fw.file.Tracks)
-		}
+		originals[i] = books.OriginalStandIn(fw.book, fw.file, fw.file.FileType)
 		// The zip holds each File under its download name, which hangs on
 		// more than its fingerprint: the series' highest number pads it.
-		originals[i] = books.TrackOriginal(fw.book, fw.file)
+		name, _ := downloadcache.DownloadFilenames(fw.book, fw.file, fw.file.FileType)
 		if originals[i] != nil {
-			hash += ":" + originals[i].Filename
-		} else {
-			name, _ := downloadcache.DownloadFilenames(fw.book, fw.file, fw.file.FileType)
-			hash += ":" + name
+			name = originals[i].Filename
 		}
-		fileHashes[i] = hash
+		fileHashes[i] = hash + ":" + bulkForm(fw.file, originals[i]) + ":" + name
 	}
 	compositeHash := ComputeBulkFingerprint(fileIDs, fileHashes)
 
@@ -293,7 +334,8 @@ func (w *Worker) ProcessBulkDownloadJob(ctx context.Context, job *models.Job, jo
 				jobLog.Warn(fmt.Sprintf("failed to generate file %d (%s): %v", fw.file.ID, fw.file.Filepath, err), nil)
 				continue
 			}
-			entries[fw.file.ID] = bulkEntry{path: cachedPath}
+			zipped := filegen.DeliversTrackZip(fw.file, fw.file.FileType)
+			entries[fw.file.ID] = bulkEntry{path: cachedPath, zipped: zipped}
 			downloadNames[fw.file.ID] = downloadFilename
 		}
 
@@ -329,7 +371,7 @@ func (w *Worker) ProcessBulkDownloadJob(ctx context.Context, job *models.Job, jo
 	}
 
 	zipPath := w.downloadCache.BulkZipPath(compositeHash)
-	if err := writeBulkZip(bulkDir, zipPath, entries, dedupedNames); err != nil {
+	if err := writeBulkZip(ctx, bulkDir, zipPath, entries, dedupedNames); err != nil {
 		return err
 	}
 

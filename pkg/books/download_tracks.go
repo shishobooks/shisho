@@ -16,8 +16,8 @@ import (
 	"github.com/shishobooks/shisho/pkg/models"
 )
 
-// TrackZipContentType is the media type of a zip of a File's Tracks
-// (TrackOriginal).
+// TrackZipContentType is the media type of a zip of a File's Tracks: its
+// Original, or an MP3 File's Generated File.
 const TrackZipContentType = "application/zip"
 
 // errZipAbandoned stops building a zip of Tracks once its response has
