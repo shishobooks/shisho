@@ -123,7 +123,7 @@ Delivering a **File** as a File Type other than its own, done at delivery time a
 _Avoid_: transcoding, export
 
 **Input Conversion**:
-A plugin turning a file into a new **File** during a **Scan**, of another File Type or the same one. Unlike a **Conversion**, its result is stored in the library, beside the file it came from.
+A plugin turning a file into a new **File** during a **Scan**, of another File Type or the same one. Unlike a **Conversion**, its result is stored in the library, beside the file it came from. That file stays unless an admin has Shisho delete originals once their new File is imported; the plugin itself never deletes one.
 _Avoid_: conversion (alone)
 
 **DRM-protected file**:
