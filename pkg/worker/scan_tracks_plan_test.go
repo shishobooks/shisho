@@ -28,6 +28,7 @@ func TestOrganizedTrackNumbers(t *testing.T) {
 		"/b/The Title {Nan} - 01.mp3", "/b/The Title {Nan} - 02.mp3", "/b/The Title {Nan} - 10.mp3",
 	}))
 	assert.Equal(t, []int{1, 2}, organizedTrackNumbers([]string{"/b/Book - 01.mp3", "/b/Book - 02.mp3"}))
+	assert.Equal(t, []int{1, 2}, organizedTrackNumbers([]string{"/b/Book - 01 {Ned}.mp3", "/b/Book - 02 {Ned}.mp3"}), "split Files combined again")
 	assert.Nil(t, organizedTrackNumbers([]string{"/b/Book - 01.mp3", "/b/Other - 02.mp3"}), "different names")
 	assert.Nil(t, organizedTrackNumbers([]string{"/b/Book - 01.mp3", "/b/02 Chapter.mp3"}), "one name isn't organized")
 	assert.Nil(t, organizedTrackNumbers([]string{"/b/Book - 01.mp3"}), "one Track")

@@ -64,6 +64,9 @@ type AudioTrackList struct {
 	// Grouping, when set, pins the File as a user's Combine does, and
 	// leaves it to be read again at its next scan.
 	Grouping string
+	// ClearName drops the File's name, which named one part of what it now
+	// holds, so its next scan gives it its embedded title.
+	ClearName bool
 }
 
 // AudioRegroup is what one Book directory's regroup stores.
@@ -307,6 +310,9 @@ func applyTrackList(ctx context.Context, tx bun.Tx, regroup AudioRegroup, list A
 		Where("id = ?", list.FileID)
 	if list.Grouping != "" {
 		update = update.Set("grouping = ?", list.Grouping).Set("file_modified_at = NULL")
+	}
+	if list.ClearName {
+		update = update.Set("name = NULL").Set("name_source = NULL")
 	}
 	if _, err := update.Exec(ctx); err != nil {
 		return nil, errors.WithStack(err)

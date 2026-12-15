@@ -3,8 +3,13 @@ package worker
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"os"
+	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/pkg/errors"
@@ -24,8 +29,9 @@ import (
 // anything (ADR 0035). The first Track's File keeps the File's id; the
 // reading record and edited chapters move by time to the File of the Track
 // they fall in. Every resulting File is scanned again, which gives it the
-// cover and default chapters of its own Track and organizes it. It returns
-// the Files' ids in play order.
+// cover and default chapters of its own Track and organizes it. A File whose
+// embedded title can't tell it apart is named after its file on disk first
+// (splitFileNames). It returns the Files' ids in play order.
 func (w *Worker) SplitAudioFile(ctx context.Context, fileID int) ([]int, error) {
 	file, err := w.bookService.RetrieveFileWithRelations(ctx, fileID)
 	if err != nil {
@@ -42,6 +48,7 @@ func (w *Worker) SplitAudioFile(ctx context.Context, fileID int) ([]int, error) 
 	parts, source := splitEditedChapters(file)
 	ids, err := w.bookService.SplitAudioFile(ctx, books.AudioSplit{
 		File:            file,
+		Names:           w.namesForSplit(ctx, file),
 		Chapters:        parts,
 		ChapterSource:   source,
 		ReplaceChapters: chapters.ReplaceChaptersWithSourceTx,
@@ -104,6 +111,7 @@ func (w *Worker) CombineAudioFiles(ctx context.Context, bookID int, fileIDs []in
 		at += duration
 	}
 	list.JoinedChapters, list.ChapterSource = joinEditedChapters(files, shifts)
+	list.ClearName = namedAsPart(files)
 
 	if w.searchService != nil {
 		affected := w.searchService.CollectAffected(ctx, search.Affected{BookIDs: []int{bookID}})
@@ -125,6 +133,121 @@ func (w *Worker) CombineAudioFiles(ctx context.Context, bookID int, fileIDs []in
 	}
 	w.rescanRegroupedFiles(ctx, []int{target.ID})
 	return nil
+}
+
+// namedAsPart reports whether the first of the Files a Combine joins has a
+// name a Split gave it, such as "Tidewater - Part 1", which doesn't name
+// the whole. A name every File has is the whole's already. A name its user
+// typed after the Split looks the same and goes too.
+func namedAsPart(files []*models.File) bool {
+	target := files[0]
+	if target.Grouping != models.FileGroupingSplit || deref(target.NameSource) != models.DataSourceManual {
+		return false
+	}
+	return slices.ContainsFunc(files[1:], func(f *models.File) bool {
+		return deref(f.Name) != deref(target.Name)
+	})
+}
+
+// namesForSplit returns the name each Track's File takes in a Split of file,
+// or "" for one its own scan names well.
+func (w *Worker) namesForSplit(ctx context.Context, file *models.File) []string {
+	embedded := make([]string, len(file.Tracks))
+	same := true
+	for i, t := range file.Tracks {
+		// The title a scan of the Track as a File of its own gives it. A
+		// Track that can't be read gets none, so its file names it.
+		row := *t
+		md, err := w.parseAudioFile(ctx, file.FileType, []*models.FileTrack{&row})
+		if err != nil {
+			logger.FromContext(ctx).Warn("failed to read the title of a Track to split", logger.Data{"file_id": file.ID, "path": t.Filepath, "error": err.Error()})
+		} else {
+			embedded[i] = strings.TrimSpace(md.Title)
+		}
+		same = same && embedded[i] == embedded[0]
+	}
+	bookTitle := ""
+	if file.Book != nil {
+		bookTitle = file.Book.Title
+	}
+	// A title the user gave the whole stands in for the one its Tracks share.
+	if same && deref(file.NameSource) == models.DataSourceManual && file.HasName() {
+		for i := range embedded {
+			embedded[i] = *file.Name
+		}
+	}
+	return splitFileNames(models.TrackPaths(file.Tracks), embedded, bookTitle)
+}
+
+// bracedNarratorRE matches the `{Narrator}` an audiobook's file name holds,
+// which organizing adds again.
+var bracedNarratorRE = regexp.MustCompile(`\s*\{[^}]*\}`)
+
+// splitFileNames names the Files a Split makes, given each Track's path and
+// embedded title. A title no other Track has already names its File, so it
+// gets "" and its scan names it. The parts of one audiobook share a title,
+// which would leave identical Files that organizing can only number
+// "(1)", so each is named after its file: its name when that holds the
+// title, else the title and its name, as in "Tidewater - Part 2". When those
+// clash too, as "01" from two discs do, they are numbered in play order.
+// bookTitle stands in for a missing title.
+func splitFileNames(paths, embedded []string, bookTitle string) []string {
+	titles := make(map[string]int, len(embedded))
+	for _, t := range embedded {
+		titles[strings.ToLower(t)]++
+	}
+	names := make([]string, len(paths))
+	titleOf := func(i int) string {
+		return cmp.Or(embedded[i], bookTitle)
+	}
+	used := map[string]bool{}
+	clash := false
+	for i, p := range paths {
+		if embedded[i] != "" && titles[strings.ToLower(embedded[i])] == 1 {
+			used[strings.ToLower(embedded[i])] = true
+			continue
+		}
+		stem := strings.TrimSuffix(filepath.Base(p), models.FileExtensionForPath(p))
+		names[i] = titledStem(strings.TrimSpace(bracedNarratorRE.ReplaceAllString(stem, "")), titleOf(i))
+	}
+	for _, name := range names {
+		if name == "" {
+			continue
+		}
+		clash = clash || used[strings.ToLower(name)]
+		used[strings.ToLower(name)] = true
+	}
+	if !clash {
+		return names
+	}
+	width := max(2, len(strconv.Itoa(len(paths))))
+	for i := range names {
+		if names[i] != "" {
+			names[i] = fmt.Sprintf("%s - %0*d", titleOf(i), width, i+1)
+		}
+	}
+	return names
+}
+
+// titledStem returns a file name without its extension that holds title as
+// whole words, adding it in front when it doesn't. A name that starts with
+// the title as a file name can hold it gets the characters back that one
+// can't, such as a colon.
+func titledStem(stem, title string) string {
+	if title == "" || stem == "" {
+		return cmp.Or(stem, title)
+	}
+	onDisk := fileutils.GenerateOrganizedFolderName(fileutils.OrganizedNameOptions{Title: title})
+	re := regexp.MustCompile(`(?i)(?:^|[^\pL\pN])(` + regexp.QuoteMeta(onDisk) + `)(?:$|[^\pL\pN])`)
+	m := re.FindStringSubmatchIndex(stem)
+	switch {
+	case m == nil:
+		return title + " - " + stem
+	case m[2] == 0:
+		return title + stem[m[3]:]
+	default:
+		return stem
+	}
 }
 
 // checkCombinable refuses Files a Combine can't join: any that isn't a main

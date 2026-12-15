@@ -83,6 +83,13 @@ func filesByID(files []*models.File) map[int]*models.File {
 	return out
 }
 
+func fileName(f *models.File) string {
+	if f.Name == nil {
+		return ""
+	}
+	return *f.Name
+}
+
 // Splitting a File of two M4Bs gives each its own File pinned split, with
 // the reading record moved by time. A fresh Scan keeps them apart, a third
 // part arriving later becomes a File of its own, and a Resync reset keeps
@@ -133,6 +140,9 @@ func TestSplitAudioFile_PinsHoldAndTheRecordMovesByTime(t *testing.T) {
 	}
 	assert.Equal(t, part2, second.Filepath)
 	assert.Equal(t, models.FileGroupingSplit, second.Grouping)
+	// Both hold one embedded title, so their file names tell them apart.
+	assert.Equal(t, "Split Book - Part 1", fileName(first))
+	assert.Equal(t, "Split Book - Part 2", fileName(second))
 	// Each File's chapters are its own Track's, not the old File's, which
 	// its Sidecar still held.
 	assert.Len(t, tc.listChapters(first.ID), 1)
@@ -173,6 +183,7 @@ func TestSplitAudioFile_PinsHoldAndTheRecordMovesByTime(t *testing.T) {
 	}
 	assert.Equal(t, []string{"Part 1.m4b"}, trackNames(filesByID(files)[first.ID]))
 	assert.Equal(t, []string{"Part 2.m4b"}, trackNames(filesByID(files)[second.ID]))
+	assert.Equal(t, "Split Book - Part 2", fileName(filesByID(files)[second.ID]), "a scan keeps the name")
 
 	// A Resync reset never changes the grouping.
 	rec = postJSON(tc.ctx, t, e, "/books/files/"+strconv.Itoa(second.ID)+"/resync", map[string]string{"mode": "reset"})
@@ -181,6 +192,58 @@ func TestSplitAudioFile_PinsHoldAndTheRecordMovesByTime(t *testing.T) {
 	files = tc.mainAudioFiles()
 	require.Len(t, files, 3)
 	assert.Equal(t, models.FileGroupingSplit, filesByID(files)[second.ID].Grouping)
+}
+
+// Files that are really separate books hold titles of their own, which name
+// them better than their file names do.
+func TestSplitAudioFile_OwnTitlesNameTheFiles(t *testing.T) {
+	t.Parallel()
+	testgen.SkipIfNoFFmpeg(t)
+	tc := newTestContext(t)
+	e := newBooksServer(t, tc)
+
+	libraryPath := testgen.TempLibraryDir(t)
+	tc.createLibrary([]string{libraryPath})
+	dir := testgen.CreateSubDir(t, libraryPath, "Duology")
+	testgen.GenerateM4B(t, dir, "a.m4b", testgen.M4BOptions{Title: "Book One", Composer: "Narrator", Duration: 2})
+	testgen.GenerateM4B(t, dir, "b.m4b", testgen.M4BOptions{Title: "Book Two", Composer: "Narrator", Duration: 2})
+	require.NoError(t, tc.runScan())
+	files := tc.mainAudioFiles()
+	require.Len(t, files, 1)
+
+	rec := postJSON(tc.ctx, t, e, "/books/files/"+strconv.Itoa(files[0].ID)+"/split", nil)
+	require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
+
+	names := map[string]string{}
+	for _, f := range tc.mainAudioFiles() {
+		names[filepath.Base(f.Filepath)] = fileName(f)
+		require.NotNil(t, f.NameSource)
+		assert.Equal(t, models.DataSourceM4BMetadata, *f.NameSource)
+	}
+	assert.Equal(t, map[string]string{"a.m4b": "Book One", "b.m4b": "Book Two"}, names)
+}
+
+func TestSplitFileNames(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name     string
+		paths    []string
+		embedded []string
+		want     []string
+	}{
+		{"file names that hold the title", []string{"/b/Tidewater - Part 1.m4b", "/b/Tidewater (Abridged).m4b"}, []string{"Tidewater", "Tidewater"}, []string{"Tidewater - Part 1", "Tidewater (Abridged)"}},
+		{"file names without the title", []string{"/b/01 Departure.mp3", "/b/02 Crossing.mp3"}, []string{"Lantern Road", "Lantern Road"}, []string{"Lantern Road - 01 Departure", "Lantern Road - 02 Crossing"}},
+		{"organized names lose the narrator and get the full title back", []string{"/b/Dune Part One {Ned} - 01.mp3", "/b/Dune Part One {Ned} - 02.mp3"}, []string{"Dune: Part One", "Dune: Part One"}, []string{"Dune: Part One - 01", "Dune: Part One - 02"}},
+		{"names two discs share number in play order", []string{"/b/CD1/01.mp3", "/b/CD1/02.mp3", "/b/CD2/01.mp3"}, []string{"Book", "Book", "Book"}, []string{"Book - 01", "Book - 02", "Book - 03"}},
+		{"a title alone to its Track is left to the scan", []string{"/b/a.m4b", "/b/b.m4b", "/b/c.m4b"}, []string{"Set", "Other", "set"}, []string{"Set - a", "", "set - c"}},
+		{"no embedded title", []string{"/b/one.mp3", "/b/two.mp3"}, []string{"", ""}, []string{"The Book - one", "The Book - two"}},
+		{"a title inside another word isn't the title", []string{"/b/Items 1.mp3", "/b/Items 2.mp3"}, []string{"It", "It"}, []string{"It - Items 1", "It - Items 2"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tt.want, splitFileNames(tt.paths, tt.embedded, "The Book"))
+		})
+	}
 }
 
 // Edited chapters move with the Track they start in, shifted to its start.
@@ -438,12 +501,15 @@ func TestSplitAndCombine_Organized(t *testing.T) {
 	files = tc.mainAudioFiles()
 	require.Len(t, files, 2)
 	ids := make([]int, 0, len(files))
+	splitPaths := make([]string, 0, len(files))
 	for _, f := range files {
+		splitPaths = append(splitPaths, filepath.Base(f.Filepath))
 		require.Len(t, f.Tracks, 1)
 		assert.Equal(t, f.Filepath, f.Tracks[0].Filepath)
 		assert.FileExists(t, f.Filepath)
 		ids = append(ids, f.ID)
 	}
+	assert.ElementsMatch(t, []string{"Organized Book - 01 {Nia Narrator}.mp3", "Organized Book - 02 {Nia Narrator}.mp3"}, splitPaths)
 
 	rec = postJSON(tc.ctx, t, e, "/books/"+strconv.Itoa(file.BookID)+"/combine-files", books.CombineFilesPayload{FileIDs: ids})
 	require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
@@ -452,6 +518,8 @@ func TestSplitAndCombine_Organized(t *testing.T) {
 	combined := files[0]
 	assert.Equal(t, file.ID, combined.ID)
 	assert.Equal(t, want, models.TrackPaths(combined.Tracks))
+	assert.Equal(t, "Organized Book", fileName(combined), "a part's name doesn't name the whole")
+	assert.Equal(t, []string{"Track 1", "Track 2"}, chapterTitles(tc.listChapters(combined.ID)))
 	for _, p := range want {
 		assert.FileExists(t, p)
 	}

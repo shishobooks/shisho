@@ -297,8 +297,9 @@ var leadingTrackNumberRE = regexp.MustCompile(`^\d+\s*[-._)]*\s*`)
 
 // organizedTrackNameRE matches a Track's name in the organized
 // `Title {Narrator} - NN` pattern (fileutils.GenerateOrganizedTrackFileName),
-// without its extension.
-var organizedTrackNameRE = regexp.MustCompile(`^(.+) - (\d+)$`)
+// without its extension. Once split, such a Track is `Title - NN {Narrator}`,
+// and stays so until a Combine's File is organized.
+var organizedTrackNameRE = regexp.MustCompile(`^(.+) - (\d+)(?: \{[^}]*\})?$`)
 
 // organizedTrackNumbers returns each Track's number when the Tracks of a
 // File of several are named in the organized pattern, all with the same name

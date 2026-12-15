@@ -30,6 +30,9 @@ type AudioSplit struct {
 	// File is the File as the split read it, with its Tracks in play order
 	// and its narrators. A File changed since is a stale plan.
 	File *models.File
+	// Names are the name each Track's File takes, in play order. One left
+	// "" has none until its scan gives it its embedded title.
+	Names []string
 	// Chapters are each Track's share of the File's chapters, shifted to
 	// where the Track starts, when ChapterSource is set: the File's
 	// chapters were edited, so no Scan would give them back.
@@ -78,7 +81,8 @@ func (svc *Service) SplitAudioFile(ctx context.Context, split AudioSplit) ([]int
 			if i == 0 {
 				continue
 			}
-			id, err := insertSplitFile(ctx, tx, file, t, now)
+			name, source := split.name(i)
+			id, err := insertSplitFile(ctx, tx, file, t, name, source, now)
 			if err != nil {
 				return err
 			}
@@ -95,10 +99,13 @@ func (svc *Service) SplitAudioFile(ctx context.Context, split AudioSplit) ([]int
 		}
 
 		first := file.Tracks[0]
+		name, source := split.name(0)
 		if _, err := tx.NewUpdate().Model((*models.File)(nil)).
 			Set("filesize_bytes = ?", first.FilesizeBytes).
 			Set("audiobook_duration_seconds = ?", first.DurationSeconds).
 			Set("grouping = ?", models.FileGroupingSplit).
+			Set("name = ?", name).
+			Set("name_source = ?", source).
 			Set("file_modified_at = NULL").
 			Set("updated_at = ?", now).
 			Where("id = ?", file.ID).
@@ -140,6 +147,17 @@ func (svc *Service) SplitAudioFile(ctx context.Context, split AudioSplit) ([]int
 	return ids, nil
 }
 
+// name returns the name of Track i's File and its source: manual, since the
+// user's Split chose it and the Tracks' shared embedded title must not
+// replace it at the next scan. Both are nil when the scan names it.
+func (s AudioSplit) name(i int) (name, source *string) {
+	if i >= len(s.Names) || s.Names[i] == "" {
+		return nil, nil
+	}
+	manual := models.DataSourceManual
+	return &s.Names[i], &manual
+}
+
 // checkSplitCurrent refuses a Split planned from a File that has since
 // changed: edited, rescanned, or regrouped.
 func checkSplitCurrent(ctx context.Context, tx bun.Tx, file *models.File) error {
@@ -175,9 +193,12 @@ func checkSplitCurrent(ctx context.Context, tx bun.Tx, file *models.File) error 
 }
 
 // insertSplitFile makes the File a split gives one of a File's Tracks: the
-// File's metadata and narrators, with no cover until its scan reads one.
-func insertSplitFile(ctx context.Context, tx bun.Tx, file *models.File, track *models.FileTrack, now time.Time) (int, error) {
+// File's metadata and narrators under its own name, with no cover until its
+// scan reads one.
+func insertSplitFile(ctx context.Context, tx bun.Tx, file *models.File, track *models.FileTrack, name, nameSource *string, now time.Time) (int, error) {
 	part := *file
+	part.Name = name
+	part.NameSource = nameSource
 	part.ID = 0
 	part.CreatedAt = now
 	part.UpdatedAt = now

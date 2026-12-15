@@ -35,7 +35,7 @@ export function SplitFileDialog({ file, onClose }: SplitFileDialogProps) {
   return (
     <ConfirmDialog
       confirmLabel="Split"
-      description={`Each of its ${formatCount(trackCount, "Track")} becomes its own File. Bookmarks, positions and chapters move to the File they fall in, and later scans keep the Files apart.`}
+      description={`Each of its ${formatCount(trackCount, "Track")} becomes its own File, named after its title or its file. Bookmarks, positions and chapters move to the File they fall in, and later scans keep the Files apart.`}
       isPending={splitFileMutation.isPending}
       onConfirm={handleSplit}
       onOpenChange={(open) => {
