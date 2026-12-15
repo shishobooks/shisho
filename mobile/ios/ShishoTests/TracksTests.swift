@@ -327,7 +327,7 @@ final class TrackDownloadTests: XCTestCase {
     func testOtherBytesThanTheTracksArentKept() throws {
         try session.store.queueDownloads([10])
         XCTAssertThrowsError(try copies.publishTrack(fileID: 10, name: name(2, size: 2), from: transferred("bbbb"))) { error in
-            XCTAssertTrue(DownloadRules.trackMoved(TransferKey(fileID: 10, track: name(2, size: 2)), error))
+            XCTAssertTrue(DownloadRules.catalogStale(TransferKey(fileID: 10, track: name(2, size: 2)), error))
         }
         XCTAssertEqual(try missing(), [101, 102, 103])
     }
@@ -338,6 +338,19 @@ final class TrackDownloadTests: XCTestCase {
         try session.store.queueDownloads([10])
         XCTAssertNil(try copies.publish(fileID: 10, from: transferred("zip")))
         XCTAssertNil(session.downloads.localFile(fileID: 10))
+    }
+
+    /// An audiobook the catalog has as one file, served as a zip, gained
+    /// Tracks since the last sync: it isn't kept, and says the catalog is
+    /// out of date.
+    func testAZipOfTracksIsntKeptForAFileOfOne() throws {
+        try apply(ids: [101], sizes: [3], cursor: 3)
+        try session.store.queueDownloads([10])
+        XCTAssertThrowsError(try copies.publish(fileID: 10, from: transferred("zip"), mimeType: "application/zip")) { error in
+            XCTAssertTrue(DownloadRules.catalogStale(TransferKey(fileID: 10), error))
+        }
+        XCTAssertNil(session.downloads.localFile(fileID: 10))
+        XCTAssertNotNil(try copies.publish(fileID: 10, from: transferred("mp3"), mimeType: "audio/mpeg"))
     }
 
     /// A File whose Tracks changed downloads again, keeping the Tracks that

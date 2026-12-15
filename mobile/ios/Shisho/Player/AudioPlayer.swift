@@ -124,9 +124,13 @@ final class AudioPlayer {
     @ObservationIgnored private let shake = ShakeDetector()
     /// The item playing is the File's Download, not a stream.
     @ObservationIgnored private var playingDownload = false
-    /// The Tracks a stream of several was built from, which the catalog's
+    /// The Tracks the player's audio of several was built from
+    /// (`TrackList.key`), streamed or from a Download, which the catalog's
     /// can move on from while it plays.
-    @ObservationIgnored private var streamedTracks: [AudioTrack]?
+    @ObservationIgnored private var builtTracks: String?
+    /// Streams the next item even with a Download on the device, whose
+    /// Tracks ended before the catalog's do.
+    @ObservationIgnored private var streamNext = false
     /// Playback stopped, or couldn't start, for want of a connection: the
     /// message goes when the connection comes back.
     @ObservationIgnored private var waitingForConnection = false
@@ -238,10 +242,12 @@ final class AudioPlayer {
         pendingSeek = pendingSeek ?? exactPosition
         itemGeneration += 1
         let generation = itemGeneration
-        let local = session.downloads.localFile(fileID: file.fileID)
+        let local = streamNext ? nil : session.downloads.localFile(fileID: file.fileID)
+        streamNext = false
         playingDownload = local != nil
-        streamedTracks = local == nil && file.isMultiTrack ? file.tracks : nil
-        if let parts = trackParts(file, local: local) {
+        let parts = trackParts(file, local: local)
+        builtTracks = parts == nil ? nil : local.map { TrackList.key(TrackList.stored(in: $0).map(\.track)) } ?? TrackList.key(file.tracks)
+        if let parts {
             let cookies = playingDownload ? nil : session.client.streamCookies
             Task { [weak self] in
                 do {
@@ -871,16 +877,22 @@ final class AudioPlayer {
     /// underway, as in the web player.
     private func reachedEnd() {
         guard let file else { return }
-        // A stream of Tracks the server changed while it played, as by a
-        // Scan finding one more, ends where the old ones did: it goes on
-        // from there with the new ones, rather than finish a Book whose
-        // audio goes on.
-        if let built = streamedTracks, built != file.tracks, !ListeningRules.isAtEnd(currentPosition(), duration: file.duration) {
+        // Tracks the server changed while they played, as by a Scan finding
+        // one more, end where the old ones did, streamed or from a Download
+        // whose replacement hasn't arrived: they go on from there, streaming
+        // the new ones, rather than finish a Book whose audio goes on.
+        if let built = builtTracks, built != TrackList.key(file.tracks),
+           !ListeningRules.isAtEnd(currentPosition(), duration: file.duration) {
             let at = currentPosition()
             log("file \(file.fileID): its Tracks changed while it played, so it goes on with the new ones at \(Int(at)) s")
             halt()
             teardownItem()
             pendingSeek = at
+            guard session.client.reachability.allowsRequests else {
+                showNeedsConnection(session.client.reachability.connection)
+                return
+            }
+            streamNext = true
             play()
             return
         }

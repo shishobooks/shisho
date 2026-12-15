@@ -78,14 +78,14 @@ enum DownloadRules {
         }
     }
 
-    /// Whether a Track's transfer failed because the catalog's Tracks are
-    /// out of date: the server has no Track by its id, as after a Scan found
-    /// its Book's folder renamed, or sent bytes other than the Track's. A
-    /// sync brings them as they are, and it tries again.
-    static func trackMoved(_ key: TransferKey, _ error: Error) -> Bool {
-        guard key.track != nil else { return false }
-        if error is DownloadCopies.TrackMismatch { return true }
-        if case .server(404, _)? = error as? APIError { return true }
+    /// Whether a transfer failed because the catalog's Tracks are out of
+    /// date: the server has no Track by its id, as after a Scan found its
+    /// Book's folder renamed, or sent other bytes than asked for, as a zip of
+    /// the Tracks a File has gained since the last sync. A sync brings them
+    /// as they are, and it tries again.
+    static func catalogStale(_ key: TransferKey, _ error: Error) -> Bool {
+        if error is DownloadCopies.StaleTracks { return true }
+        if key.track != nil, case .server(404, _)? = error as? APIError { return true }
         return false
     }
 }
@@ -332,6 +332,9 @@ final class DownloadManager {
     /// When a File that stopped may be tried again, so nothing that asks
     /// the queue to go on cuts its wait short.
     @ObservationIgnored private var notBefore: [Int: Date] = [:]
+    /// Files with a transfer that failed since their transfers last
+    /// started, whose round of tries is counted.
+    @ObservationIgnored private var failedThisRound: Set<Int> = []
     /// Transfers paused on purpose whose resume data hasn't been kept yet,
     /// so they aren't started over meanwhile.
     @ObservationIgnored private var awaitingResume: Set<TransferKey> = []
@@ -349,10 +352,12 @@ final class DownloadManager {
     /// Told when Files are newly queued or a Download arrives, so the CBZs
     /// among them get their page lists.
     @ObservationIgnored var onQueuedOrArrived: (() -> Void)?
-    /// Told when the server doesn't have a Track by the id the catalog
-    /// gives, as after a Scan found its Book's folder renamed: a sync brings
-    /// the new ids, and the Track's transfer tries again with them.
-    @ObservationIgnored var onTracksMoved: (() -> Void)?
+    /// Told when a transfer finds the catalog out of date
+    /// (`DownloadRules.catalogStale`), so a sync brings it as it is and the
+    /// transfer tries again with it, or that the server turned the app's
+    /// protocol away, when recheckProtocol is true, so the sync asks which
+    /// it accepts first.
+    @ObservationIgnored var onNeedsSync: ((_ recheckProtocol: Bool) -> Void)?
 
     /// The background session identifiers of an account: for any network,
     /// and kept off cellular.
@@ -555,6 +560,7 @@ final class DownloadManager {
         progress[fileID] = nil
         trackFractions = trackFractions.filter { $0.key.fileID != fileID }
         gathered[fileID] = nil
+        failedThisRound.remove(fileID)
         DownloadResume.prune(fileID: fileID, keeping: [], in: folder)
     }
 
@@ -899,6 +905,7 @@ final class DownloadManager {
                 log("file \(row.fileID): couldn't gather its Tracks: \(Diagnostics.describe(error))")
                 continue
             }
+            failedThisRound.remove(row.fileID)
             switch next {
             case .whole:
                 let key = TransferKey(fileID: row.fileID)
@@ -1038,7 +1045,6 @@ final class DownloadManager {
             let ending = transfers.ended(key: key, id: id)
             settle(key, id: id, ending: ending)
             failures[key.fileID] = nil
-            DownloadResume.prune(fileID: key.fileID, keeping: Set(transfers.runningKeys), in: folder)
             if let gathered = copies.gathered(fileID: key.fileID) {
                 self.gathered[key.fileID] = gathered
                 updateProgress(key.fileID)
@@ -1086,19 +1092,26 @@ final class DownloadManager {
                 pump()
                 return
             }
-            if DownloadRules.trackMoved(key, error) {
-                log("file \(fileID): the server's Track isn't the one asked for, so the next sync brings the File's Tracks as they are")
-                onTracksMoved?()
+            if DownloadRules.catalogStale(key, error) {
+                log("file \(fileID): the server's Tracks aren't the catalog's, so the next sync brings them as they are")
+                onNeedsSync?(false)
+            } else if (error as? APIError)?.isVersionGap == true {
+                onNeedsSync?(true)
             }
-            let count = (failures[fileID] ?? 0) + 1
+            // A File's Tracks transfer at once, and fail together when the
+            // cause is the File's, as a stale catalog: each round of them
+            // counts as one try.
+            let counted = failedThisRound.insert(fileID).inserted
+            let count = (failures[fileID] ?? 0) + (counted ? 1 : 0)
             failures[fileID] = count
             log("file \(fileID): stopped after \(count) tries, \(resumeData == nil ? "from the start" : "resumable"): \(Diagnostics.describe(error))")
             if count >= 5 {
                 dropTransfers(of: fileID)
                 try? store.markDownloadFailed(fileID: fileID, message: String(localized: "It kept stopping. Check your connection and try again."))
             } else {
-                let delay = Double(count * count) * 5
-                notBefore[fileID] = Date().addingTimeInterval(delay)
+                if counted {
+                    notBefore[fileID] = Date().addingTimeInterval(Double(count * count) * 5)
+                }
                 pump()
             }
         case .backgroundEventsFinished(let identifier):
@@ -1244,11 +1257,16 @@ struct DownloadCopies: Sendable {
     /// transfer, whose copy of the same File stays.
     /// A File that has several Tracks now, as after a Scan, takes only its
     /// Tracks: a whole-File transfer of it, started before or carried on
-    /// from then, brings a zip of them.
-    func publish(fileID: Int, from file: URL) throws -> UUID? {
+    /// from then, brings a zip of them. An audiobook served as a zip
+    /// (mimeType) has gained Tracks since the last sync, and throws
+    /// `StaleTracks`.
+    func publish(fileID: Int, from file: URL, mimeType: String? = nil) throws -> UUID? {
         try keepingReplaced { db, replaced in
             guard let row = try CatalogStore.download(db, fileID: fileID), row.state == .queued,
                   try CatalogStore.fileTracks(db, fileID: fileID).count <= 1 else { return nil }
+            if FileTypes.isAudiobook(row.fileType), mimeType == DownloadCopies.trackZipType {
+                throw StaleTracks()
+            }
             return try place(file, row: row, in: db, replaced: &replaced)
         }
     }
@@ -1378,8 +1396,14 @@ struct DownloadCopies: Sendable {
         let total: Int
     }
 
-    /// A Track's transfer brought other bytes than the Track it's named for.
-    struct TrackMismatch: Error {}
+    /// A transfer brought other bytes than it asked for: a Track's that
+    /// aren't the Track it's named for, or a zip of the Tracks of a File the
+    /// catalog has as one file.
+    struct StaleTracks: Error {}
+
+    /// What the server serves a File of several Tracks as at its whole-File
+    /// route.
+    static let trackZipType = "application/zip"
 
     /// What a queued Download needs next.
     enum Next: Equatable, Sendable {
@@ -1409,14 +1433,14 @@ struct DownloadCopies: Sendable {
     /// returns what its Download needs next, as `next` does. The transfer
     /// is the Track named name (`TrackList.name`), whatever its id is now;
     /// one the File doesn't have anymore, as after a Scan found it changed,
-    /// is dropped. Bytes other than the Track's throw `TrackMismatch`.
+    /// is dropped. Bytes other than the Track's throw `StaleTracks`.
     func publishTrack(fileID: Int, name: String, from file: URL) throws -> Next {
         try keepingReplaced { db, replaced in
             guard let row = try CatalogStore.download(db, fileID: fileID), row.state == .queued else { return .nothing }
             let tracks = try CatalogStore.fileTracks(db, fileID: fileID)
             if tracks.count > 1, let track = tracks.first(where: { TrackList.name($0) == name }) {
                 let size = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int) ?? -1
-                guard size == track.sizeBytes else { throw TrackMismatch() }
+                guard size == track.sizeBytes else { throw StaleTracks() }
                 let staging = staging(fileID: fileID, fileType: row.fileType)
                 try DownloadSessionDelegate.prepare(folder)
                 try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
@@ -1632,7 +1656,7 @@ final class DownloadSessionDelegate: NSObject, URLSessionDownloadDelegate, Senda
         } catch let error as APIError {
             // A Track the server doesn't have by its id may have a new one
             // after a Scan, which the next sync brings: it's tried again.
-            sink.send(DownloadRules.retries(error) || DownloadRules.trackMoved(key, error)
+            sink.send(DownloadRules.retries(error) || DownloadRules.catalogStale(key, error)
                       ? .stopped(key, id, error, nil) : .refused(key, id, error))
             return
         } catch {
@@ -1653,7 +1677,8 @@ final class DownloadSessionDelegate: NSObject, URLSessionDownloadDelegate, Senda
             }
             // Not kept when it was removed meanwhile, or finished another
             // way, as by opening it in the reader.
-            let kept = try sink.copies.publish(fileID: key.fileID, from: location) != nil
+            let kept = try sink.copies.publish(fileID: key.fileID, from: location,
+                                               mimeType: downloadTask.response?.mimeType) != nil
             sink.send(.finished(key, id, kept: kept))
         } catch {
             sink.send(.stopped(key, id, error, nil))

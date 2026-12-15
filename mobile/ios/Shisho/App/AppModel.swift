@@ -267,7 +267,9 @@ final class AppModel {
             session.downloads.onChange = { [weak self] fileID in
                 self?.player?.downloadChanged(fileID: fileID)
             }
-            session.downloads.onTracksMoved = { [weak self] in
+            let accountID = session.account.id
+            session.downloads.onNeedsSync = { [weak self] recheckProtocol in
+                if recheckProtocol { self?.protocolCheckedAt[accountID] = nil }
                 Task { await self?.syncNow() }
             }
             session.downloads.networkChanged(to: downloadNetwork)
