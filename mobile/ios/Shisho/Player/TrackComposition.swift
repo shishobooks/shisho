@@ -7,7 +7,7 @@ import AVFoundation
 /// the move from one Track to the next has no gap.
 enum TrackComposition {
     /// One Track to lay down: where its audio is, and where it starts and
-    /// how long it lasts in the File (`TrackTimeline`).
+    /// how long it lasts in the File.
     struct Part: Equatable, Sendable {
         let url: URL
         let start: Double
@@ -15,10 +15,15 @@ enum TrackComposition {
     }
 
     /// The parts of a File streamed Track by Track, or played from a
-    /// Download's folder of them.
-    static func parts(_ timeline: TrackTimeline, url: (AudioTrack) -> URL) -> [Part] {
-        zip(timeline.tracks, timeline.starts).map { track, start in
-            Part(url: url(track), start: start, duration: max(0, track.duration))
+    /// Download's folder of them, in play order. Each Track starts where the
+    /// ones before it end, by the lengths the server gave, so a time means
+    /// the same place here as on the web and in the server's Reading
+    /// Positions, Bookmarks, and chapters.
+    static func parts(_ tracks: [(track: AudioTrack, url: URL)]) -> [Part] {
+        var start = 0.0
+        return tracks.sorted { $0.track.sortOrder < $1.track.sortOrder }.map { track, url in
+            defer { start += max(0, track.duration) }
+            return Part(url: url, start: start, duration: max(0, track.duration))
         }
     }
 
@@ -34,20 +39,43 @@ enum TrackComposition {
         }
     }
 
-    /// Loads each Track's audio and lays it on one timeline. cookies go
-    /// with each streamed Track's requests, as with the File's own stream.
+    /// Loads every Track's audio at once and lays it on one timeline.
+    /// cookies go with each streamed Track's requests, as with the File's
+    /// own stream. A Track on the device is timed exactly, which an MP3's
+    /// estimate can be seconds off; a streamed one would have to be read to
+    /// its end for that, so its own estimate stands.
     @MainActor
     static func asset(_ parts: [Part], cookies: [HTTPCookie]?) async throws -> AVAsset {
-        let options: [String: Any] = cookies.map { [AVURLAssetHTTPCookiesKey: $0] } ?? [:]
-        let assets = parts.map { AVURLAsset(url: $0.url, options: options) }
+        let assets = parts.map { part -> AVURLAsset in
+            var options: [String: Any] = [:]
+            if part.url.isFileURL {
+                options[AVURLAssetPreferPreciseDurationAndTimingKey] = true
+            } else if let cookies {
+                options[AVURLAssetHTTPCookiesKey] = cookies
+            }
+            return AVURLAsset(url: part.url, options: options)
+        }
+        // Every Track loads at once; the tracks loaded are kept by their
+        // assets, so asking for them again below is quick.
+        let ranges = try await withThrowingTaskGroup(of: (Int, CMTimeRange).self) { group in
+            for (index, asset) in assets.enumerated() {
+                group.addTask {
+                    guard let track = try await asset.loadTracks(withMediaType: .audio).first else {
+                        throw CocoaError(.fileReadCorruptFile)
+                    }
+                    return (index, try await track.load(.timeRange))
+                }
+            }
+            var ranges = [CMTimeRange](repeating: .zero, count: assets.count)
+            for try await (index, range) in group { ranges[index] = range }
+            return ranges
+        }
         var tracks: [AVAssetTrack] = []
-        var ranges: [CMTimeRange] = []
         for asset in assets {
             guard let track = try await asset.loadTracks(withMediaType: .audio).first else {
                 throw CocoaError(.fileReadCorruptFile)
             }
             tracks.append(track)
-            ranges.append(try await track.load(.timeRange))
         }
         let composition = AVMutableComposition()
         guard let audio = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else {

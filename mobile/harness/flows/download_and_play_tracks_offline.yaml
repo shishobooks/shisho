@@ -4,6 +4,9 @@
 # (#1104).
 appId: ${APP_ID}
 name: Download an audiobook of several Tracks, then listen offline
+tags:
+  # Tracks, and the app protocol that carries them, are new on the server.
+  - since:v0.15.0
 ---
 - runScript:
     file: scripts/go_online.js

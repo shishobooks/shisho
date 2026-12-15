@@ -222,6 +222,9 @@ func TestFeed_Protocol2ListsTracksAndRequires(t *testing.T) {
 	rec := f.do(call{path: "/mobile/changes?cursor=0", credential: credential})
 	require.Equal(t, http.StatusOK, rec.Code)
 	assert.Contains(t, rec.Body.String(), `"requires":[]`)
+	// Each Track's keys, as the apps decode them.
+	assert.Contains(t, rec.Body.String(),
+		fmt.Sprintf(`"tracks":[{"id":%d,"sort_order":1,"duration_seconds":1,"size_bytes":13}]`, f.trackIDs(13)[0]))
 }
 
 // Protocol 1's feed is #1100's: no Tracks and no requires on any File.

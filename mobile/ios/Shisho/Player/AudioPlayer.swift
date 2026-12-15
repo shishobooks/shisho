@@ -124,6 +124,9 @@ final class AudioPlayer {
     @ObservationIgnored private let shake = ShakeDetector()
     /// The item playing is the File's Download, not a stream.
     @ObservationIgnored private var playingDownload = false
+    /// The Tracks a stream of several was built from, which the catalog's
+    /// can move on from while it plays.
+    @ObservationIgnored private var streamedTracks: [AudioTrack]?
     /// Playback stopped, or couldn't start, for want of a connection: the
     /// message goes when the connection comes back.
     @ObservationIgnored private var waitingForConnection = false
@@ -237,6 +240,7 @@ final class AudioPlayer {
         let generation = itemGeneration
         let local = session.downloads.localFile(fileID: file.fileID)
         playingDownload = local != nil
+        streamedTracks = local == nil && file.isMultiTrack ? file.tracks : nil
         if let parts = trackParts(file, local: local) {
             let cookies = playingDownload ? nil : session.client.streamCookies
             Task { [weak self] in
@@ -269,14 +273,11 @@ final class AudioPlayer {
     /// streamed one by one. Nil for a File played as one file.
     private func trackParts(_ file: ListeningFile, local: URL?) -> [TrackComposition.Part]? {
         if let local {
-            guard DownloadCopies.isFolder(local) else { return nil }
-            let stored = TrackList.stored(in: local)
-            let urls = Dictionary(stored.map { (TrackList.name($0.track), $0.url) }, uniquingKeysWith: { first, _ in first })
-            return TrackComposition.parts(TrackTimeline(stored.map(\.track))) { urls[TrackList.name($0)] ?? local }
+            return DownloadCopies.isFolder(local) ? TrackComposition.parts(TrackList.stored(in: local)) : nil
         }
         guard file.isMultiTrack else { return nil }
         let client = session.client
-        return TrackComposition.parts(TrackTimeline(file.tracks)) { client.trackStreamURL(fileID: file.fileID, trackID: $0.id) }
+        return TrackComposition.parts(file.tracks.map { ($0, client.trackStreamURL(fileID: file.fileID, trackID: $0.id)) })
     }
 
     /// Gives the player the File's audio, and watches it load.
@@ -870,6 +871,19 @@ final class AudioPlayer {
     /// underway, as in the web player.
     private func reachedEnd() {
         guard let file else { return }
+        // A stream of Tracks the server changed while it played, as by a
+        // Scan finding one more, ends where the old ones did: it goes on
+        // from there with the new ones, rather than finish a Book whose
+        // audio goes on.
+        if let built = streamedTracks, built != file.tracks, !ListeningRules.isAtEnd(currentPosition(), duration: file.duration) {
+            let at = currentPosition()
+            log("file \(file.fileID): its Tracks changed while it played, so it goes on with the new ones at \(Int(at)) s")
+            halt()
+            teardownItem()
+            pendingSeek = at
+            play()
+            return
+        }
         isPlaying = false
         isBuffering = false
         watchForShakes()
@@ -888,15 +902,14 @@ final class AudioPlayer {
         session.downloads.finished(fileID: file.fileID)
     }
 
-    /// A File's Download arrived or went. The open File, while it isn't
-    /// playing, lets go of what it loaded, so it plays from the Download, or
-    /// streams once the Download is gone. Playing on, it keeps what it has:
-    /// a stream already buffered, or a removed Download's file, which stays
-    /// readable while it's open.
+    /// A File's Download arrived, went, or was replaced. The open File,
+    /// while it isn't playing, lets go of what it loaded, so it plays from
+    /// the Download as it is now, or streams once the Download is gone: a
+    /// replaced Download's old folder of Tracks is deleted. Playing on, it
+    /// keeps what it has: a stream already buffered, or a removed
+    /// Download's files, which stay readable while they're open.
     func downloadChanged(fileID: Int) {
         guard file?.fileID == fileID, player != nil, !isPlaying else { return }
-        let hasDownload = session.downloads.localFile(fileID: fileID) != nil
-        guard hasDownload != playingDownload else { return }
         teardownItem()
         pendingSeek = exactPosition
     }

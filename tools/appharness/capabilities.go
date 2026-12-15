@@ -52,16 +52,21 @@ var offersVariableRE = regexp.MustCompile(`\bOFFERS_[A-Z0-9_]+\b`)
 // appCapabilities is everything this checkout's server lists to any
 // protocol the app speaks, which the app may turn features on for.
 func appCapabilities() []string {
+	return listedThrough(shishoapp.Protocol, nil)
+}
+
+// listedThrough adds to listed what this checkout's server lists to each
+// protocol up to last.
+func listedThrough(last int, listed []string) []string {
 	contract, _ := shishoapp.NewContract("") // Only a range given can be wrong.
-	var all []string
-	for protocol := shishoapp.ProtocolMin; protocol <= shishoapp.Protocol; protocol++ {
+	for protocol := shishoapp.ProtocolMin; protocol <= last; protocol++ {
 		for _, capability := range contract.Capabilities(protocol) {
-			if !slices.Contains(all, capability) {
-				all = append(all, capability)
+			if !slices.Contains(listed, capability) {
+				listed = append(listed, capability)
 			}
 		}
 	}
-	return all
+	return listed
 }
 
 // offersVariable is the Maestro variable saying whether the server lists
@@ -107,16 +112,7 @@ func serverOffers(ctx context.Context, url string) (int, []string, error) {
 			return 0, nil, err
 		}
 	}
-	offered := slices.Clone(info.Capabilities)
-	contract, _ := shishoapp.NewContract("")
-	for earlier := shishoapp.ProtocolMin; earlier < speaks; earlier++ {
-		for _, capability := range contract.Capabilities(earlier) {
-			if !slices.Contains(offered, capability) {
-				offered = append(offered, capability)
-			}
-		}
-	}
-	return speaks, offered, nil
+	return speaks, listedThrough(speaks-1, slices.Clone(info.Capabilities)), nil
 }
 
 // serverInfo is the server info, asked for by an app speaking protocol. It

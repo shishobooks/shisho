@@ -3,7 +3,6 @@ import UIKit
 
 /// What this installation tells a Shisho server about itself.
 enum Installation {
-
     /// The platform the Device list names the app by, on iPad too.
     static let platform = "ios"
 

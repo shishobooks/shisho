@@ -597,16 +597,6 @@ final class APIClient: Sendable {
         request("mobile/files/\(fileID)/tracks/\(trackID)/download", accept: "*/*")
     }
 
-    /// The File and Track a background transfer's request is for, or nil
-    /// for a request for a whole File.
-    static func trackRequested(_ url: URL?) -> (fileID: Int, trackID: Int)? {
-        guard let parts = url?.pathComponents, parts.count >= 6 else { return nil }
-        let tail = Array(parts.suffix(6))
-        guard tail[0] == "mobile", tail[1] == "files", tail[3] == "tracks", tail[5] == "download",
-              let fileID = Int(tail[2]), let trackID = Int(tail[4]) else { return nil }
-        return (fileID, trackID)
-    }
-
     private func request(_ path: String, method: String = "GET", query: [URLQueryItem] = [], body: Data? = nil,
                          accept: String = "application/json") -> URLRequest {
         var components = URLComponents(url: baseURL.appendingPathComponent(path), resolvingAgainstBaseURL: false)!

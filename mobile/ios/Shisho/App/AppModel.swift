@@ -267,6 +267,9 @@ final class AppModel {
             session.downloads.onChange = { [weak self] fileID in
                 self?.player?.downloadChanged(fileID: fileID)
             }
+            session.downloads.onTracksMoved = { [weak self] in
+                Task { await self?.syncNow() }
+            }
             session.downloads.networkChanged(to: downloadNetwork)
             // The account's server: reachable until a request or a check
             // says not, on whatever network the device has.
@@ -1408,7 +1411,9 @@ final class AppModel {
         if available { checkServer() }
     }
 
-    private func recordCapabilities(_ listed: [String], accountID: String) {
+    /// rechecksProtocol is false for the list the server gives the
+    /// protocol the account just moved to, whose range was just asked.
+    private func recordCapabilities(_ listed: [String], accountID: String, rechecksProtocol: Bool = true) {
         guard session?.account.id == accountID, var account = stored(accountID) else { return }
         if capabilities != Set(listed) {
             capabilities = Set(listed)
@@ -1418,7 +1423,7 @@ final class AppModel {
         accounts.save(account, makeCurrent: false)
         // A server that changed what it lists may accept other protocols
         // now, as after an upgrade or a rollback: the next sync asks.
-        protocolCheckedAt[accountID] = nil
+        if rechecksProtocol { protocolCheckedAt[accountID] = nil }
     }
 
     /// When each account last asked its server which app protocols it
@@ -1456,6 +1461,13 @@ final class AppModel {
         guard now != was else { return false }
         session.client.speak(now)
         await Diagnostics.shared.log(.sync, "the server accepts app protocols \(info.protocolMin) to \(info.protocolMax), so the account speaks \(now), not \(was)")
+        // What the server offers the new protocol, before the sync's first
+        // change goes out under it. Without it, the next response says.
+        if let offered = try? await session.client.serverInfo().capabilities {
+            let listed = AppProtocol.capabilities(offered, protocol: now)
+            session.capabilities.withLock { $0 = listed }
+            recordCapabilities(listed, accountID: accountID, rechecksProtocol: false)
+        }
         return true
     }
 

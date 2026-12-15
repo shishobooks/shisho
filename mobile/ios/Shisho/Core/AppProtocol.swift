@@ -1,5 +1,4 @@
 import Foundation
-import GRDB
 
 /// Which Device surface protocol the app speaks to each server (ADR 0020,
 /// ADR 0037). Each account keeps the range its server accepts, read from the
@@ -45,36 +44,5 @@ enum AppProtocol {
     static func capabilities(_ listed: [String], protocol appProtocol: Int) -> [String] {
         guard appProtocol >= tracks else { return listed }
         return foldedIntoTracks.filter { !listed.contains($0) } + listed
-    }
-}
-
-extension CatalogStore {
-    /// Which protocol the catalog copy was fetched under. A protocol 1 feed
-    /// leaves Files of several Tracks out of their Books (ADR 0037), so
-    /// once the account speaks another protocol, the copy downloads again
-    /// from the start, keeping the copy on screen until it's done. Downloads,
-    /// places, and the journal stay as they are.
-    static func addFeedProtocol(_ db: Database) throws {
-        try db.alter(table: "sync_state") { t in
-            t.add(column: "feed_protocol", .integer).notNull().defaults(to: AppProtocol.first)
-        }
-    }
-
-    /// Notes that the feed is now asked for under appProtocol, and downloads
-    /// the copy again from the start when it was fetched under another.
-    /// Returns whether it starts over. A copy with nothing fetched yet has
-    /// nothing to fetch again.
-    @discardableResult
-    func useFeedProtocol(_ appProtocol: Int) throws -> Bool {
-        try pool.write { db in
-            let was = try Int.fetchOne(db, sql: "SELECT feed_protocol FROM sync_state WHERE id = 1") ?? AppProtocol.first
-            guard was != appProtocol else { return false }
-            let state = try CatalogStore.syncState(db)
-            if state.cursor > 0 {
-                try CatalogStore.startOver(db)
-            }
-            try db.execute(sql: "UPDATE sync_state SET feed_protocol = ? WHERE id = 1", arguments: [appProtocol])
-            return state.cursor > 0
-        }
     }
 }

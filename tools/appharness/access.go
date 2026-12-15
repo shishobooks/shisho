@@ -101,7 +101,7 @@ const bookTimeLayout = "2006-01-02 15:04:05.999999999-07:00"
 // were added, and the audiobooks of several Tracks two. The Library lists
 // the newest first, and the scan adds Books in no set order, so without
 // this one could push a Book the other flows expect on a phone's first
-// screen, as The Harness Novel, below it. A Book in found only.
+// screen, as The Harness Novel, below it. Only Books in found move.
 func dateBehind(ctx context.Context, path string, found []Fixture) error {
 	db, err := openServerDB(path)
 	if err != nil {

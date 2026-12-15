@@ -343,7 +343,7 @@ struct FileView: View {
         if file.readingDirection == "rtl" {
             rows.append(.init(String(localized: "Reading Direction"), String(localized: "Right to left")))
         }
-        // Audiobooks were often sold abridged, so an M4B always says which.
+        // Audiobooks were often sold abridged, so one always says which.
         if FileTypes.isAudiobook(file.fileType) || file.abridged == true {
             rows.append(.init(String(localized: "Abridged"),
                               file.abridged.map { $0 ? String(localized: "Yes") : String(localized: "No") } ?? String(localized: "Unknown")))

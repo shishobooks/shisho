@@ -3,65 +3,21 @@ import ShishoAPI
 import XCTest
 @testable import Shisho
 
-/// Audiobook Files of several Tracks (ADR 0035, ADR 0037): where a time in
-/// the File falls among its Tracks, what a Download of them is checked
-/// against, and what a File's `requires` lets this version do.
-final class TrackTimelineTests: XCTestCase {
+/// Audiobook Files of several Tracks (ADR 0035, ADR 0037): where each
+/// starts in the File, what a Download of them is checked against, and
+/// what a File's `requires` lets this version do.
+final class TrackListTests: XCTestCase {
     private let tracks = [
         AudioTrack(id: 7, sortOrder: 2, duration: 20, sizeBytes: 200),
         AudioTrack(id: 5, sortOrder: 1, duration: 10, sizeBytes: 100),
         AudioTrack(id: 9, sortOrder: 3, duration: 30.5, sizeBytes: 300),
     ]
 
-    func testATimeInTheFileIsATrackAndAnOffset() throws {
-        let timeline = TrackTimeline(tracks)
-        XCTAssertEqual(timeline.tracks.map(\.id), [5, 7, 9], "in play order, whatever order they came in")
-        XCTAssertEqual(timeline.starts, [0, 10, 30])
-        XCTAssertEqual(timeline.duration, 60.5)
-
-        let start = try XCTUnwrap(timeline.locate(0))
-        XCTAssertEqual(start.index, 0)
-        XCTAssertEqual(start.offset, 0)
-        let inSecond = try XCTUnwrap(timeline.locate(12.5))
-        XCTAssertEqual(inSecond.index, 1)
-        XCTAssertEqual(inSecond.offset, 2.5)
-        let boundary = try XCTUnwrap(timeline.locate(30))
-        XCTAssertEqual(boundary.index, 2, "a boundary is the start of the later Track")
-        XCTAssertEqual(boundary.offset, 0)
-        let past = try XCTUnwrap(timeline.locate(99))
-        XCTAssertEqual(past.index, 2, "past the end is the last Track's end")
-        XCTAssertEqual(past.offset, 30.5)
-        let before = try XCTUnwrap(timeline.locate(-4))
-        XCTAssertEqual(before.index, 0)
-        XCTAssertEqual(before.offset, 0)
-        XCTAssertNil(TrackTimeline([]).locate(5))
-    }
-
-    func testATrackAndOffsetIsATimeInTheFile() {
-        let timeline = TrackTimeline(tracks)
-        XCTAssertEqual(timeline.fileTime(track: 1, offset: 4), 14)
-        XCTAssertEqual(timeline.fileTime(track: 2, offset: 99), 60.5, "an offset past its Track is its end")
-        XCTAssertEqual(timeline.fileTime(track: 5, offset: 1), 0)
-        for seconds in [0, 3.25, 10, 29.9, 45] {
-            let place = timeline.locate(seconds)!
-            XCTAssertEqual(timeline.fileTime(track: place.index, offset: place.offset), seconds, accuracy: 0.0001)
-        }
-    }
-
-    /// A Track with no length doesn't take a time from the one after it.
-    func testAnEmptyTrackIsSkipped() throws {
-        let timeline = TrackTimeline([AudioTrack(id: 1, sortOrder: 1, duration: 10, sizeBytes: 1),
-                                      AudioTrack(id: 2, sortOrder: 2, duration: 0, sizeBytes: 1),
-                                      AudioTrack(id: 3, sortOrder: 3, duration: 5, sizeBytes: 1)])
-        XCTAssertEqual(try XCTUnwrap(timeline.locate(10)).index, 2)
-    }
-
     /// Each Track's audio is laid where the server says it starts: cut to
     /// its server length, or followed by silence when it's shorter.
     func testTracksAreLaidWhereTheServerSaysTheyStart() {
-        let timeline = TrackTimeline(tracks)
-        let parts = TrackComposition.parts(timeline) { URL(fileURLWithPath: "/\($0.id)") }
-        XCTAssertEqual(parts.map(\.url.lastPathComponent), ["5", "7", "9"])
+        let parts = TrackComposition.parts(tracks.map { ($0, URL(fileURLWithPath: "/\($0.id)")) })
+        XCTAssertEqual(parts.map(\.url.lastPathComponent), ["5", "7", "9"], "in play order, whatever order they came in")
         XCTAssertEqual(parts.map(\.start), [0, 10, 30])
         let placed = TrackComposition.placements(parts, audio: [10.2, 19.5, 30.5])
         XCTAssertEqual(placed.map(\.start), [0, 10, 30])
@@ -83,6 +39,10 @@ final class TrackTimelineTests: XCTestCase {
         XCTAssertNotEqual(TrackList.key(tracks), TrackList.key(Array(tracks.prefix(2))))
         XCTAssertEqual(TrackList.key([tracks[0]]), "", "one Track downloads as the File always has")
         XCTAssertEqual(TrackList.key([]), "")
+        let big = AudioTrack(id: 1, sortOrder: 12345, duration: 1, sizeBytes: 5_000_000_000)
+        XCTAssertEqual(TrackList.name(big), "12345-5000000000-1000", "a size past 32 bits, and an order past 4 digits")
+        XCTAssertEqual(TrackList.parse(TrackList.name(big)), AudioTrack(id: 0, sortOrder: 12345, duration: 1, sizeBytes: 5_000_000_000))
+        XCTAssertNil(TrackList.parse("cover"))
     }
 
     func testAFolderOfTracksIsReadBack() throws {
@@ -297,28 +257,40 @@ final class TrackDownloadTests: XCTestCase {
 
     private var copies: DownloadCopies { session.downloads.copies }
 
-    private func nextTrack() throws -> AudioTrack? {
-        guard case .track(let track, _, _) = try copies.next(fileID: 10) else { return nil }
-        return track
+    private func missing() throws -> [Int] {
+        guard case .tracks(let tracks, _) = try copies.next(fileID: 10) else { return [] }
+        return tracks.map(\.id)
+    }
+
+    private func name(_ sortOrder: Int, size: Int) -> String {
+        TrackList.name(AudioTrack(id: 0, sortOrder: sortOrder, duration: Double(sortOrder), sizeBytes: size))
+    }
+
+    @discardableResult
+    private func publish(_ sortOrder: Int, _ text: String) throws -> DownloadCopies.Next {
+        try copies.publishTrack(fileID: 10, name: name(sortOrder, size: text.utf8.count), from: transferred(text))
     }
 
     func testADownloadIsCompleteOnlyWithEveryTrack() throws {
         try session.store.queueDownloads([10])
-        guard case .track(let first, let done, let share) = try copies.next(fileID: 10) else { return XCTFail("starts with a Track") }
-        XCTAssertEqual(first.id, 101)
-        XCTAssertEqual(done, 0)
-        XCTAssertEqual(share, 1.0 / 6, accuracy: 0.0001)
+        XCTAssertEqual(try copies.next(fileID: 10), .tracks([AudioTrack(id: 101, sortOrder: 1, duration: 1, sizeBytes: 1),
+                                                             AudioTrack(id: 102, sortOrder: 2, duration: 2, sizeBytes: 2),
+                                                             AudioTrack(id: 103, sortOrder: 3, duration: 3, sizeBytes: 3)],
+                                                            .init(done: 0, total: 6)), "every Track at once")
 
-        XCTAssertEqual(try copies.publishTrack(fileID: 10, trackID: 101, from: transferred("a")),
-                       .track(AudioTrack(id: 102, sortOrder: 2, duration: 2, sizeBytes: 2), done: 1.0 / 6, share: 2.0 / 6))
+        XCTAssertEqual(try publish(2, "bb"), .tracks([AudioTrack(id: 101, sortOrder: 1, duration: 1, sizeBytes: 1),
+                                                     AudioTrack(id: 103, sortOrder: 3, duration: 3, sizeBytes: 3)],
+                                                    .init(done: 2, total: 6)), "in whatever order they arrive")
+        XCTAssertEqual(copies.gathered(fileID: 10), .init(done: 2, total: 6))
         XCTAssertNil(session.downloads.localFile(fileID: 10), "not a Download until every Track is here")
         XCTAssertEqual(try session.store.pool.read { try CatalogStore.download($0, fileID: 10) }?.state, .queued)
 
         // The same Track again, as after a transfer started over, changes
         // nothing.
-        XCTAssertEqual(try nextTrack()?.id, 102)
-        _ = try copies.publishTrack(fileID: 10, trackID: 102, from: transferred("bb"))
-        XCTAssertEqual(try copies.publishTrack(fileID: 10, trackID: 103, from: transferred("ccc")), .placed)
+        try publish(2, "bb")
+        XCTAssertEqual(try missing(), [101, 103])
+        try publish(3, "ccc")
+        XCTAssertEqual(try publish(1, "a"), .placed)
 
         let folder = try XCTUnwrap(session.downloads.localFile(fileID: 10))
         XCTAssertTrue(DownloadCopies.isFolder(folder))
@@ -330,29 +302,57 @@ final class TrackDownloadTests: XCTestCase {
         XCTAssertEqual(try session.store.pool.read(CatalogStore.replacedDownloads), [])
     }
 
-    /// A Track's transfer that ends after a Scan gave the Tracks new ids
-    /// isn't kept, and the next Track to download is the new one.
+    /// A Track's transfer is the Track it's named for, so one that ends
+    /// after a Scan gave every Track a new id, as when the Book's folder was
+    /// renamed, is kept.
+    func testATrackIsKeptWhenItsIdChanged() throws {
+        try session.store.queueDownloads([10])
+        try publish(1, "a")
+        try apply(ids: [201, 202, 203], cursor: 3)
+        try publish(2, "bb")
+        XCTAssertEqual(try missing(), [203], "the Tracks gathered under their old ids are the same audio")
+    }
+
+    /// One the File doesn't have anymore isn't kept.
     func testATrackThatLeftTheFileIsntKept() throws {
         try session.store.queueDownloads([10])
-        _ = try copies.publishTrack(fileID: 10, trackID: 101, from: transferred("a"))
-        try apply(ids: [201, 202, 203], cursor: 3)
-        _ = try copies.publishTrack(fileID: 10, trackID: 102, from: transferred("bb"))
-        XCTAssertEqual(try nextTrack()?.id, 202, "the first Track, gathered under its old id, is the same audio")
+        try apply(ids: [101, 102, 104], sizes: [1, 2, 4], cursor: 3)
+        try publish(3, "ccc")
+        XCTAssertEqual(try missing(), [101, 102, 104])
+    }
+
+    /// Bytes other than the Track's, as when the server's Track changed
+    /// after the transfer started, aren't kept, and say the catalog is out
+    /// of date.
+    func testOtherBytesThanTheTracksArentKept() throws {
+        try session.store.queueDownloads([10])
+        XCTAssertThrowsError(try copies.publishTrack(fileID: 10, name: name(2, size: 2), from: transferred("bbbb"))) { error in
+            XCTAssertTrue(DownloadRules.trackMoved(TransferKey(fileID: 10, track: name(2, size: 2)), error))
+        }
+        XCTAssertEqual(try missing(), [101, 102, 103])
+    }
+
+    /// A File that has several Tracks now takes none of a whole-File
+    /// transfer, whose bytes are a zip of them.
+    func testAWholeFileTransferIsntKeptForAFileOfTracks() throws {
+        try session.store.queueDownloads([10])
+        XCTAssertNil(try copies.publish(fileID: 10, from: transferred("zip")))
+        XCTAssertNil(session.downloads.localFile(fileID: 10))
     }
 
     /// A File whose Tracks changed downloads again, keeping the Tracks that
     /// didn't change, and its old copy plays until the new one is in place.
     func testAReplacedDownloadKeepsTheTracksThatDidntChange() throws {
         try session.store.queueDownloads([10])
-        _ = try copies.publishTrack(fileID: 10, trackID: 101, from: transferred("a"))
-        _ = try copies.publishTrack(fileID: 10, trackID: 102, from: transferred("bb"))
-        XCTAssertEqual(try copies.publishTrack(fileID: 10, trackID: 103, from: transferred("ccc")), .placed)
+        try publish(1, "a")
+        try publish(2, "bb")
+        XCTAssertEqual(try publish(3, "ccc"), .placed)
 
         try apply(ids: [101, 102, 104], sizes: [1, 2, 4], cursor: 3)
         XCTAssertEqual(try session.store.requeueReplaced(), [10])
         XCTAssertNotNil(session.downloads.localFile(fileID: 10), "the old copy plays meanwhile")
-        XCTAssertEqual(try nextTrack()?.id, 104, "only the Track that changed downloads")
-        XCTAssertEqual(try copies.publishTrack(fileID: 10, trackID: 104, from: transferred("dddd")), .placed)
+        XCTAssertEqual(try missing(), [104], "only the Track that changed downloads")
+        XCTAssertEqual(try publish(3, "dddd"), .placed)
 
         let folder = try XCTUnwrap(session.downloads.localFile(fileID: 10))
         XCTAssertEqual(TrackList.stored(in: folder).map(\.track.sizeBytes), [1, 2, 4])
@@ -361,7 +361,7 @@ final class TrackDownloadTests: XCTestCase {
 
     func testRemovingADownloadDeletesItsTracks() throws {
         try session.store.queueDownloads([10])
-        _ = try copies.publishTrack(fileID: 10, trackID: 101, from: transferred("a"))
+        try publish(1, "a")
         let staging = copies.staging(fileID: 10, fileType: "mp3")
         XCTAssertTrue(FileManager.default.fileExists(atPath: staging.path))
         session.downloads.remove([10])

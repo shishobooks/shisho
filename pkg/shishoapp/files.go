@@ -211,7 +211,8 @@ func (h *handler) stream(c echo.Context) error {
 }
 
 // requireTrack loads the :trackId Track of the :id File, as requireFile
-// allows it. A Track of another File, or missing from disk, is a 404.
+// allows it. A Track of another File is a 404, as is one missing from disk
+// once it's served.
 func (h *handler) requireTrack(c echo.Context) (*models.File, *models.FileTrack, error) {
 	file, err := h.requireFile(c, false)
 	if err != nil {

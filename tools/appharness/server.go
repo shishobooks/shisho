@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/pkg/errors"
+	"github.com/shishobooks/shisho/pkg/shishoapp"
 )
 
 // The account the flows sign in with.
@@ -273,7 +274,7 @@ func (s *server) seed(ctx context.Context, library, password string, withQA bool
 	}
 	var found []Fixture
 	for _, f := range fixtures {
-		if !f.multiTrack() || speaks >= 2 {
+		if !f.multiTrack() || speaks >= shishoapp.ProtocolTracks {
 			found = append(found, f)
 		}
 	}

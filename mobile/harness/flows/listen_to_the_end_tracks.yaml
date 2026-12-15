@@ -6,6 +6,9 @@
 # a Reading Session, and a finished Read-through (#1104).
 appId: ${APP_ID}
 name: Listen to the end of an audiobook of several Tracks after the server upgrades
+tags:
+  # Tracks, and the app protocol that carries them, are new on the server.
+  - since:v0.15.0
 ---
 - runScript:
     file: scripts/accept_app_protocols.js

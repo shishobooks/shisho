@@ -29,10 +29,12 @@ struct ListeningFile: Equatable, Sendable {
     /// protocol 2. Empty from one speaking protocol 1, whose audiobook is one
     /// Track at the File's own routes.
     var tracks: [AudioTrack] = []
-    var fileType = "m4b"
+    /// An audiobook type (`FileTypes.audiobooks`), which its cover is keyed
+    /// by.
+    let fileType: String
 
-    /// Plays as several Tracks on one timeline (`TrackTimeline`), rather than
-    /// the File's one file.
+    /// Plays as several Tracks on one timeline (`TrackComposition`), rather
+    /// than the File's one file.
     var isMultiTrack: Bool { tracks.count > 1 }
 }
 

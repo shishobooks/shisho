@@ -537,9 +537,9 @@ final class DownloadManagerTests: XCTestCase {
         try replaceTheEbook()
         // What the replacement's transfer carries on from, which stopping
         // the transfer drops.
-        DownloadResume.save(Data("resume".utf8), fileID: 11, in: session.downloads.folder)
+        DownloadResume.save(Data("resume".utf8), TransferKey(fileID: 11), in: session.downloads.folder)
         session.downloads.discard(fileID: 11, copy: copy)
-        XCTAssertNotNil(DownloadResume.take(fileID: 11, in: session.downloads.folder), "its transfer isn't stopped")
+        XCTAssertNotNil(DownloadResume.take(TransferKey(fileID: 11), in: session.downloads.folder), "its transfer isn't stopped")
         XCTAssertNil(session.downloads.localFile(fileID: 11))
         XCTAssertFalse(FileManager.default.fileExists(atPath: session.downloads.location(fileID: 11, fileType: "epub").path))
         let row = try XCTUnwrap(session.store.pool.read { try CatalogStore.download($0, fileID: 11) }, "still wanted")

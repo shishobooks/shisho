@@ -98,7 +98,7 @@ struct MiniPlayer: View {
 
     private func summary(_ player: AudioPlayer, _ file: ListeningFile) -> some View {
         HStack(spacing: 10) {
-            CoverView(book: file.book, file: CoverFile(id: file.fileID, fileType: "m4b", coverVersion: file.coverVersion),
+            CoverView(book: file.book, file: CoverFile(id: file.fileID, fileType: file.fileType, coverVersion: file.coverVersion),
                       width: 42) { image in
                 let average = await CoverTint.average(of: image)
                 // A cover replaced meanwhile has its own tint coming.

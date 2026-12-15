@@ -134,7 +134,7 @@ extension CatalogStore {
                 LEFT JOIN local_positions l ON l.file_id = f.id
                 LEFT JOIN local_progress lp ON lp.file_id = f.id
                 LEFT JOIN reading_positions p ON p.file_id = f.id
-                WHERE f.book_id = ? AND f.file_role = 'main' AND f.file_type IN (\(types))
+                WHERE f.book_id = ? AND f.file_role = 'main' AND f.file_type IN (\(types)) AND \(CatalogStore.openableFile("f"))
                 ORDER BY MAX(COALESCE(l.updated_at, 0), COALESCE(p.occurred_at, 0)) DESC, f.position
                 LIMIT 1
                 """, arguments: [book.id]) else { return nil }
