@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/shishobooks/shisho/pkg/htmlutil"
+	"github.com/shishobooks/shisho/pkg/identifiers"
 	"github.com/shishobooks/shisho/pkg/mediafile"
 	"github.com/shishobooks/shisho/pkg/seriesnum"
 )
@@ -192,6 +193,14 @@ func convertRawMetadata(raw *rawMetadata) *Metadata {
 			meta.Identifiers = append(meta.Identifiers, mediafile.ParsedIdentifier{
 				Type:  "asin",
 				Value: asin,
+			})
+		}
+		// Extract ISBN from the freeform taggers write beside ASIN
+		isbn := raw.freeform["com.apple.iTunes:ISBN"]
+		if typ := identifiers.DetectType(isbn, "ISBN"); typ != identifiers.TypeUnknown {
+			meta.Identifiers = append(meta.Identifiers, mediafile.ParsedIdentifier{
+				Type:  string(typ),
+				Value: identifiers.NormalizeValue(string(typ), isbn),
 			})
 		}
 	}

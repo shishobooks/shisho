@@ -5,11 +5,13 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/shishobooks/shisho/pkg/covers"
+	"github.com/shishobooks/shisho/pkg/identifiers"
 	"github.com/shishobooks/shisho/pkg/mediafile"
 	"github.com/shishobooks/shisho/pkg/models"
 	"github.com/shishobooks/shisho/pkg/mp4"
@@ -134,11 +136,15 @@ func (g *M4BGenerator) buildMetadata(book *models.Book, file *models.File, src *
 		meta.Year = ""
 	}
 
-	// Publisher and URL come from Shisho alone, as the release date does
+	// The source's publisher stays until Shisho has read it or the user
+	// removed it: Shisho used not to read every tag that holds one.
 	if file.Publisher != nil {
 		meta.Publisher = file.Publisher.Name
+	} else if !file.PublisherCleared() {
+		meta.Publisher = src.Publisher
 	}
 
+	// URL comes from Shisho alone, as the release date does
 	if file.URL != nil {
 		meta.URL = *file.URL
 	}
@@ -241,6 +247,13 @@ func (g *M4BGenerator) buildMetadata(book *models.Book, file *models.File, src *
 		}
 	}
 
+	// The source's ISBN tag is carried over with its other freeform atoms
+	// when Shisho has no ISBN. That is for one Shisho never read, so one it
+	// read goes once the identifiers were changed.
+	if file.IdentifiersReplaced() && slices.ContainsFunc(src.Identifiers, isISBN) {
+		delete(meta.Freeform, "com.apple.iTunes:ISBN")
+	}
+
 	// Convert file identifiers to parsed identifiers for writing
 	if len(file.Identifiers) > 0 {
 		for _, id := range file.Identifiers {
@@ -252,6 +265,10 @@ func (g *M4BGenerator) buildMetadata(book *models.Book, file *models.File, src *
 	}
 
 	return meta
+}
+
+func isISBN(id mediafile.ParsedIdentifier) bool {
+	return id.Type == string(identifiers.TypeISBN13) || id.Type == string(identifiers.TypeISBN10)
 }
 
 // loadCover reads the cover image from the file system and sets it on the metadata.

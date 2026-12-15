@@ -3,6 +3,7 @@ package mp4
 import (
 	"testing"
 
+	"github.com/shishobooks/shisho/pkg/mediafile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -366,4 +367,25 @@ func TestConvertRawMetadata_Publisher(t *testing.T) {
 	freeform := map[string]string{"com.apple.iTunes:PUBLISHER": "Freeform Press"}
 	assert.Equal(t, "Atom Press", convertRawMetadata(&rawMetadata{publisher: "Atom Press", freeform: freeform}).Publisher)
 	assert.Equal(t, "Freeform Press", convertRawMetadata(&rawMetadata{freeform: freeform}).Publisher)
+}
+
+func TestConvertRawMetadata_ISBN(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name, value string
+		want        []mediafile.ParsedIdentifier
+	}{
+		{"ISBN-13 with hyphens", " 978-0-14-103614-4 ", []mediafile.ParsedIdentifier{{Type: "isbn_13", Value: "9780141036144"}}},
+		{"ISBN-10", "0-14-103614-1", []mediafile.ParsedIdentifier{{Type: "isbn_10", Value: "0141036141"}}},
+		{"bad check digit", "9780141036145", nil},
+		{"not an ISBN", "n/a", nil},
+		{"empty", "", nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			meta := convertRawMetadata(&rawMetadata{freeform: map[string]string{"com.apple.iTunes:ISBN": tt.value}})
+			assert.Equal(t, tt.want, meta.Identifiers)
+		})
+	}
 }

@@ -12,9 +12,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Publisher, release date and URL in a download are Shisho's: its values
-// replace the source's, and ones the user removed don't come back.
-func TestM4BGenerator_PublishingDetailsComeOnlyFromShisho(t *testing.T) {
+// Shisho's publisher, release date and URL replace the source's, and ones
+// the user removed don't come back.
+func TestM4BGenerator_PublishingDetails(t *testing.T) {
 	t.Parallel()
 	testgen.SkipIfNoFFmpeg(t)
 	srcPath := testgen.GenerateM4B(t, t.TempDir(), "source.m4b", testgen.M4BOptions{Duration: 1})
@@ -54,11 +54,15 @@ func TestM4BGenerator_PublishingDetailsComeOnlyFromShisho(t *testing.T) {
 	})
 	t.Run("cleared", func(t *testing.T) {
 		t.Parallel()
-		meta := download(t, &models.File{})
+		meta := download(t, &models.File{PublisherSource: pointerutil.String(models.DataSourceManual)})
 		assert.Empty(t, meta.Publisher)
 		assert.Empty(t, meta.Year)
 		assert.Nil(t, meta.ReleaseDate)
 		assert.Empty(t, meta.URL)
+	})
+	t.Run("a publisher Shisho hasn't read", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, "Old Press", download(t, &models.File{}).Publisher)
 	})
 	t.Run("a year that isn't a date", func(t *testing.T) {
 		t.Parallel()

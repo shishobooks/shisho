@@ -13,6 +13,7 @@ import (
 
 	"github.com/pkg/errors"
 	"github.com/shishobooks/shisho/pkg/fileutils"
+	"github.com/shishobooks/shisho/pkg/identifiers"
 	"github.com/shishobooks/shisho/pkg/mediafile"
 	"github.com/shishobooks/shisho/pkg/seriesnum"
 )
@@ -843,6 +844,17 @@ func buildIlst(metadata *Metadata) []byte {
 		}
 	}
 
+	// ISBN as freeform atom (from identifiers), the ISBN-13 when there are both
+	isbn := ""
+	for _, id := range metadata.Identifiers {
+		if id.Type == string(identifiers.TypeISBN13) || (id.Type == string(identifiers.TypeISBN10) && isbn == "") {
+			isbn = id.Value
+		}
+	}
+	if isbn != "" {
+		content.Write(buildFreeformAtom("com.apple.iTunes", "ISBN", isbn))
+	}
+
 	// Write any remaining freeform atoms from the Freeform map. This preserves
 	// atoms that aren't explicitly handled above (e.g., com.pilabor.tone:LANGUAGE,
 	// com.pilabor.tone:ABRIDGED) plus anything carried over from the source file
@@ -850,7 +862,8 @@ func buildIlst(metadata *Metadata) []byte {
 	// when metadata.Series is empty (i.e., no series in the DB).
 	//
 	// Keys that are already written by an explicit branch above are skipped to
-	// avoid duplicate atoms. SERIES/SERIES-PART are only excluded when
+	// avoid duplicate atoms. ISBN is only excluded when the identifiers hold
+	// one, and SERIES/SERIES-PART are only excluded when
 	// metadata.Series is set (the Series branch already wrote them); when
 	// metadata.Series is empty, we allow passthrough so existing freeform values
 	// from the source file survive the round-trip.
@@ -866,6 +879,9 @@ func buildIlst(metadata *Metadata) []byte {
 	if metadata.Series != "" {
 		explicitFreeformKeys["com.apple.iTunes:SERIES"] = true
 		explicitFreeformKeys["com.apple.iTunes:SERIES-PART"] = true
+	}
+	if isbn != "" {
+		explicitFreeformKeys["com.apple.iTunes:ISBN"] = true
 	}
 	for key, value := range metadata.Freeform {
 		if value == "" || explicitFreeformKeys[key] {

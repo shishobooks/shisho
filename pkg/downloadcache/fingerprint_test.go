@@ -1268,3 +1268,20 @@ func TestComputeFingerprint_ClearedChapters(t *testing.T) {
 	assert.Equal(t, untouched, hash(pointerutil.String(models.DataSourceM4BMetadata)))
 	assert.NotEqual(t, untouched, hash(pointerutil.String(models.DataSourceManual)))
 }
+
+// A value the user cleared and one Shisho never read look the same but for
+// their source, and only the first is left out of an M4B.
+func TestComputeFingerprint_ClearedDiffersFromUnread(t *testing.T) {
+	t.Parallel()
+	manual := models.DataSourceManual
+	hash := func(file *models.File) string {
+		fp, err := ComputeFingerprint(&models.Book{Title: "T"}, file)
+		require.NoError(t, err)
+		h, err := fp.Hash()
+		require.NoError(t, err)
+		return h
+	}
+	unread := hash(&models.File{})
+	assert.NotEqual(t, unread, hash(&models.File{PublisherSource: &manual}))
+	assert.NotEqual(t, unread, hash(&models.File{IdentifierSource: &manual}))
+}

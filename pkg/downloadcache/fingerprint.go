@@ -58,7 +58,7 @@ import (
 //     cover-image property, and kobo.js, prefixed elements in content
 //     documents get spans as unprefixed ones do, and a self-closed prefixed
 //     head is closed by its own name.
-//   - 13: M4B downloads write the publisher, release date, and URL
+//   - 13: M4B downloads write the publisher, release date, URL, and ISBN
 //     (pkg/mp4/writer.go, pkg/filegen/m4b.go).
 const GeneratorVersion = 13
 
@@ -83,15 +83,19 @@ type Fingerprint struct {
 	Chapters         []FingerprintChapter    `json:"chapters,omitempty"`
 	// ChaptersCleared sets a File whose chapters the user deleted apart from
 	// one that never had any, whose download keeps its source's own.
-	ChaptersCleared  bool      `json:"chapters_cleared,omitempty"`
-	Format           string    `json:"format,omitempty"` // Delivered File Type
-	SourceFileType   string    `json:"source_file_type"` // The File's own File Type
-	Name             *string   `json:"name,omitempty"`   // File name (edition name)
-	Language         *string   `json:"language,omitempty"`
-	Abridged         *bool     `json:"abridged,omitempty"`
-	ReadingDirection *string   `json:"reading_direction,omitempty"`
-	SourceModTime    time.Time `json:"source_mod_time"`
-	SourceSize       int64     `json:"source_size"`
+	ChaptersCleared bool `json:"chapters_cleared,omitempty"`
+	// PublisherCleared and IdentifiersReplaced do the same for a publisher
+	// and identifiers an M4B holds and Shisho doesn't.
+	PublisherCleared    bool      `json:"publisher_cleared,omitempty"`
+	IdentifiersReplaced bool      `json:"identifiers_replaced,omitempty"`
+	Format              string    `json:"format,omitempty"` // Delivered File Type
+	SourceFileType      string    `json:"source_file_type"` // The File's own File Type
+	Name                *string   `json:"name,omitempty"`   // File name (edition name)
+	Language            *string   `json:"language,omitempty"`
+	Abridged            *bool     `json:"abridged,omitempty"`
+	ReadingDirection    *string   `json:"reading_direction,omitempty"`
+	SourceModTime       time.Time `json:"source_mod_time"`
+	SourceSize          int64     `json:"source_size"`
 	// Tracks is set only for a File of several Tracks, every one of which
 	// its Generated File is made from, so a File of one Track keeps the
 	// fingerprint it had before Tracks were fingerprinted.
@@ -416,6 +420,8 @@ func ComputeFingerprint(book *models.Book, file *models.File) (*Fingerprint, err
 		fp.Chapters = []FingerprintChapter{}
 	}
 	fp.ChaptersCleared = file.ChaptersCleared()
+	fp.PublisherCleared = file.PublisherCleared()
+	fp.IdentifiersReplaced = file.IdentifiersReplaced()
 
 	return fp, nil
 }
