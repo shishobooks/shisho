@@ -6,6 +6,7 @@ import {
   MoreHorizontal,
   Pencil,
   RefreshCw,
+  Scissors,
   Trash2,
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
@@ -231,6 +232,8 @@ export interface BookFileRowProps {
   /** Clears the reader's saved position; offered only when there is one. */
   onClearPosition?: () => void;
   onMoveFile?: () => void;
+  /** Splits a File of several Tracks; offered only for one. */
+  onSplitFile?: () => void;
   onDeleteFile: () => void;
   isDeletingFile: boolean;
 }
@@ -262,6 +265,7 @@ const BookFileRow = ({
   progress,
   onClearPosition,
   onMoveFile,
+  onSplitFile,
   onDeleteFile,
   isDeletingFile,
 }: BookFileRowProps) => {
@@ -450,6 +454,12 @@ const BookFileRow = ({
                   <DropdownMenuItem onSelect={onMoveFile}>
                     <ArrowRightLeft className="h-4 w-4 mr-2" />
                     Move to another book
+                  </DropdownMenuItem>
+                )}
+                {onSplitFile && (
+                  <DropdownMenuItem onSelect={onSplitFile}>
+                    <Scissors className="h-4 w-4 mr-2" />
+                    Split into separate Files
                   </DropdownMenuItem>
                 )}
               </>

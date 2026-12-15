@@ -52,7 +52,7 @@ When both levels exist (`file.Name` vs `book.Title`), anything that presents one
 
 ### Organization
 
-- **Disk and database agree after every move.** Organizing moves the file, then records the path; if the write fails, the next scan deletes the Book and reimports the file without its metadata. Every rename or move site sets `OrganizedNameOptions.Claimed` (`books.Service.FilepathClaimedByOtherFile`) and calls `books.Service.RecordOrganizedFilepath` right after the move, which undoes the move on failure. `reorganizeFileAfterMetadataChange` in `pkg/books/handlers.go` is the pattern.
+- **Disk and database agree after every move.** Organizing moves the file, then records the path; if the write fails, the next scan deletes the Book and reimports the file without its metadata. Every rename or move site sets `OrganizedNameOptions.Claimed` (`books.Service.FilepathClaimedByOtherFile`) and calls `books.Service.RecordOrganizedFilepath` right after the move, which undoes the move on failure. A File of several Tracks goes through `books.Service.OrganizeTrackFile` instead, which does both for every Track. `reorganizeFileAfterMetadataChange` in `pkg/books/handlers.go` is the pattern.
 - **An API edit that changes a field in the organized path reorganizes** when the library has `OrganizeFileStructure` on. Removals count: an empty collection that clears memberships must stay distinct from an absent field.
 - **Directory cleanup deletes only Shisho's patterns.** Pass `fileutils.JunkFilePatterns()` or `fileutils.DirectoryCleanupPatterns()`, never `config.SupplementExcludePatterns`: those only hide files from discovery, and a user's `*.txt` would delete their files.
 

@@ -1127,12 +1127,9 @@ func (svc *Service) organizeBookFiles(ctx context.Context, book *models.Book) er
 	// A library root is never a book's folder, so a book keyed by one is
 	// organized as root-level files rather than renaming the root.
 	// An audio file in a disc folder belongs to the folder's parent.
+	roots := libraryRootPaths(&library)
 	firstDir := filepath.Dir(files[0].Filepath)
 	if models.IsAudiobookFileType(files[0].FileType) {
-		roots := make([]string, len(library.LibraryPaths))
-		for i, lp := range library.LibraryPaths {
-			roots[i] = lp.Filepath
-		}
 		firstDir = fileutils.AudioBookDir(files[0].Filepath, roots)
 	}
 	isDirectoryBased := firstDir == book.Filepath && !isLibraryRoot(book.Filepath, library.LibraryPaths)
@@ -1203,11 +1200,8 @@ func (svc *Service) organizeBookFiles(ctx context.Context, book *models.Book) er
 
 		// Rename files inside the folder (whether or not folder was renamed).
 		// recordRenamedBookFolder already moved file.Filepath into the new
-		// folder. A File of several Tracks keeps its Tracks' names.
+		// folder.
 		for _, file := range files {
-			if file.IsMultiTrack() {
-				continue
-			}
 			// Set file type, title, and narrator names for proper naming
 			organizeOpts.FileType = file.FileType
 			organizeOpts.Title = organizedFileTitle(book, file, folderFileType)
@@ -1216,6 +1210,14 @@ func (svc *Service) organizeBookFiles(ctx context.Context, book *models.Book) er
 				if n.Person != nil {
 					organizeOpts.NarratorNames = append(organizeOpts.NarratorNames, n.Person.Name)
 				}
+			}
+			// A File of several Tracks takes numbered Track names straight
+			// in the Book folder, wherever its Tracks are now.
+			if file.IsMultiTrack() {
+				if err := svc.OrganizeTrackFile(ctx, file, book.Filepath, organizeOpts, false); err != nil {
+					log.Error("failed to organize audiobook Tracks", logger.Data{"file_id": file.ID, "error": err.Error()})
+				}
+				continue
 			}
 			organizeOpts.Claimed = svc.FilepathClaimedByOtherFile(ctx, file.LibraryID, file.ID)
 
@@ -1296,6 +1298,19 @@ func (svc *Service) organizeBookFiles(ctx context.Context, book *models.Book) er
 					organizeOpts.NarratorNames = append(organizeOpts.NarratorNames, n.Person.Name)
 				}
 			}
+			// A File of several Tracks moves into the folder its first
+			// Track's File would, with numbered Track names.
+			if file.IsMultiTrack() {
+				folder := filepath.Join(filepath.Dir(file.Filepath), fileutils.GenerateOrganizedFolderName(organizeOpts))
+				if err := svc.OrganizeTrackFile(ctx, file, folder, organizeOpts, true); err != nil {
+					log.Error("failed to organize root-level audiobook Tracks", logger.Data{"file_id": file.ID, "error": err.Error()})
+					continue
+				}
+				if newBookPath == "" && filepath.Dir(file.Filepath) == folder {
+					newBookPath = folder
+				}
+				continue
+			}
 			organizeOpts.Claimed = svc.FilepathClaimedByOtherFile(ctx, file.LibraryID, file.ID)
 
 			// The folder is named for the book's folder type, so a
@@ -1369,14 +1384,10 @@ func (svc *Service) organizeBookFiles(ctx context.Context, book *models.Book) er
 			}
 		}
 	} else {
-		// For files already in a subfolder, just rename them in place. A
-		// File of several Tracks keeps its Tracks' names.
+		// For files already in a subfolder, just rename them in place.
 		log.Info("renaming files in place", logger.Data{"file_count": len(files)})
 
 		for _, file := range files {
-			if file.IsMultiTrack() {
-				continue
-			}
 			// Set file type for proper volume formatting
 			organizeOpts.FileType = file.FileType
 
@@ -1388,6 +1399,18 @@ func (svc *Service) organizeBookFiles(ctx context.Context, book *models.Book) er
 				if n.Person != nil {
 					organizeOpts.NarratorNames = append(organizeOpts.NarratorNames, n.Person.Name)
 				}
+			}
+			// A File of several Tracks takes numbered Track names in its
+			// Book's directory, out of any disc folder.
+			if file.IsMultiTrack() {
+				oldPath := file.Filepath
+				if err := svc.OrganizeTrackFile(ctx, file, fileutils.AudioBookDir(file.Filepath, roots), organizeOpts, true); err != nil {
+					log.Error("failed to organize audiobook Tracks", logger.Data{"file_id": file.ID, "error": err.Error()})
+				} else if book.Filepath == oldPath {
+					// A Book keyed by the File followed it.
+					book.Filepath = file.Filepath
+				}
+				continue
 			}
 			organizeOpts.Claimed = svc.FilepathClaimedByOtherFile(ctx, file.LibraryID, file.ID)
 

@@ -123,6 +123,7 @@ const { idle, review, resync, deletion } = vi.hoisted(() => ({
 }));
 
 vi.mock("@/hooks/queries/books", () => ({
+  useCombineFiles: idle,
   useDeleteBook: () => ({
     ...idle(),
     ...(deletion.book ? { mutateAsync: deletion.book } : {}),
@@ -136,6 +137,7 @@ vi.mock("@/hooks/queries/books", () => ({
     ...idle(),
     ...(resync.file ? { mutateAsync: resync.file } : {}),
   }),
+  useSplitFile: idle,
 }));
 // BookDetailBody.permissions.test.tsx checks the request; this stand-in
 // returns the user's default Delivery Rules.

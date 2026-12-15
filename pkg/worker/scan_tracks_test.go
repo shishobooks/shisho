@@ -162,6 +162,27 @@ func TestScanTracks_ChaptersShiftAndFallBackToFileName(t *testing.T) {
 	assert.InDelta(t, 4, starts[2], 0.3)
 }
 
+// A fresh Scan of an organized folder whose Tracks have no title tags names
+// their chapters "Track N", not after the organized file names.
+func TestScanTracks_OrganizedNamesGiveTrackChapters(t *testing.T) {
+	t.Parallel()
+	testgen.SkipIfNoFFmpeg(t)
+	tc := newTestContext(t)
+
+	libraryPath := testgen.TempLibraryDir(t)
+	tc.createLibrary([]string{libraryPath})
+	dir := testgen.CreateSubDir(t, libraryPath, "[Ann Author] The Title")
+	for _, name := range []string{"The Title {Nan Narrator} - 01.mp3", "The Title {Nan Narrator} - 02.mp3"} {
+		testgen.GenerateMP3(t, dir, name, testgen.MP3Options{Album: "The Title", Duration: 1})
+	}
+
+	require.NoError(t, tc.runScan())
+
+	files := tc.mainAudioFiles()
+	require.Len(t, files, 1)
+	assert.Equal(t, []string{"Track 1", "Track 2"}, chapterTitles(tc.listChapters(files[0].ID)))
+}
+
 // A single MP3 in its directory is a File of one Track titled by its album,
 // and a single MP3 without an album takes its title tag.
 func TestScanTracks_SingleMP3TitleFallbacks(t *testing.T) {

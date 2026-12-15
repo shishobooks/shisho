@@ -813,6 +813,24 @@ func TestAPIContract_StatusCodes(t *testing.T) {
 			status: http.StatusNotFound, code: "not_found",
 		},
 		{
+			name:   "split of a File that is not an audiobook of several Tracks",
+			method: http.MethodPost, path: fmt.Sprintf("/api/books/files/%d/split", seeded.fileID),
+			status: http.StatusUnprocessableEntity, code: "invalid_state",
+			message: "Only an audiobook File of several Tracks can be split.",
+		},
+		{
+			name:   "combine of a File listed twice",
+			method: http.MethodPost, path: fmt.Sprintf("/api/books/%d/combine-files", seeded.bookID),
+			body:   fmt.Sprintf(`{"file_ids":[%d,%d]}`, seeded.fileID, seeded.fileID),
+			status: http.StatusUnprocessableEntity, code: "validation_error",
+		},
+		{
+			name:   "combine of a single File",
+			method: http.MethodPost, path: fmt.Sprintf("/api/books/%d/combine-files", seeded.bookID),
+			body:   fmt.Sprintf(`{"file_ids":[%d]}`, seeded.fileID),
+			status: http.StatusUnprocessableEntity, code: "validation_error",
+		},
+		{
 			name:   "generated download of a type with no generator",
 			method: http.MethodGet, path: fmt.Sprintf("/api/books/files/%d/download", pluginFile.ID),
 			status: http.StatusUnprocessableEntity, code: "invalid_state",

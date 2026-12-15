@@ -217,7 +217,8 @@ func TestUpdateFile_FileRole_PromotingIsManual(t *testing.T) {
 	assert.Equal(t, models.DataSourceManual, *updated.FileRoleSource)
 }
 
-func TestUpdateFile_Name_MultiTrackFile_IsNotRenamedOnDisk(t *testing.T) {
+// A File of several Tracks renames every Track, never its first Track alone.
+func TestUpdateFile_Name_MultiTrackFile_RenamesEveryTrack(t *testing.T) {
 	t.Parallel()
 	db := testdb.New(t)
 	ctx := context.Background()
@@ -231,18 +232,20 @@ func TestUpdateFile_Name_MultiTrackFile_IsNotRenamedOnDisk(t *testing.T) {
 
 	postFileUpdate(t, db, library, file.ID, `{"name": "New Name", "narrators": ["Nia Narrator"]}`)
 
-	// Renaming the File's path would move only its first Track, so the
-	// edit is saved and nothing moves on disk.
 	var updated models.File
 	require.NoError(t, db.NewSelect().Model(&updated).Where("id = ?", file.ID).Scan(ctx))
 	require.NotNil(t, updated.Name)
 	assert.Equal(t, "New Name", *updated.Name)
-	assert.Equal(t, first, updated.Filepath)
-	for _, path := range []string{first, second} {
+	want := []string{
+		filepath.Join(bookDir, "New Name {Nia Narrator} - 01.mp3"),
+		filepath.Join(bookDir, "New Name {Nia Narrator} - 02.mp3"),
+	}
+	assert.Equal(t, want[0], updated.Filepath)
+	for _, path := range want {
 		_, err := os.Stat(path)
-		require.NoError(t, err, "Track %s stays where it was", path)
+		require.NoError(t, err, "Track %s is renamed", path)
 	}
 	var paths []string
 	require.NoError(t, db.NewSelect().Model((*models.FileTrack)(nil)).Column("filepath").Where("file_id = ?", file.ID).Order("sort_order").Scan(ctx, &paths))
-	assert.Equal(t, []string{first, second}, paths)
+	assert.Equal(t, want, paths)
 }

@@ -1316,8 +1316,9 @@ func (h *handler) updateFile(c echo.Context) error {
 // would otherwise leave book.Filepath pointing at a synthetic path that
 // diverges from the actual file location.
 //
-// A File of several Tracks is left where it is: its path is its first
-// Track's, so renaming it would move that Track alone.
+// A File of several Tracks renames every Track to its numbered organized
+// name in its Book's directory (OrganizeTrackFile), never its first Track
+// alone.
 //
 // Returns the (possibly reloaded) file model so the caller can pick up any
 // path/cover updates persisted by the book-organize path.
@@ -1330,10 +1331,6 @@ func (h *handler) reorganizeFileAfterMetadataChange(
 	opts *UpdateFileOptions,
 ) *models.File {
 	log := logger.FromContext(ctx)
-
-	if file.IsMultiTrack() {
-		return file
-	}
 
 	isRootLevel := isFileAtLibraryRoot(file.Filepath, library.LibraryPaths)
 
@@ -1409,6 +1406,20 @@ func (h *handler) reorganizeFileAfterMetadataChange(
 			return file
 		}
 		return updated
+	}
+
+	if file.IsMultiTrack() {
+		roots := libraryRootPaths(library)
+		organizeOpts := fileutils.OrganizedNameOptions{
+			NarratorNames: narratorNames,
+			Title:         file.ResolveTitle(book.Title),
+			FileType:      file.FileType,
+		}
+		if err := h.bookService.OrganizeTrackFile(ctx, file, fileutils.AudioBookDir(file.Filepath, roots), organizeOpts, false); err != nil {
+			log.Error("failed to rename Tracks after metadata change", logger.Data{"file_id": file.ID, "error": err.Error()})
+			h.revertRenameDrivenColumns(ctx, file, opts, log)
+		}
+		return file
 	}
 
 	// Same-folder rename. Book.Filepath already points at the book's
@@ -2312,7 +2323,7 @@ func (h *handler) moveFiles(c echo.Context) error {
 			}
 		}
 		if !found {
-			return errcodes.ValidationError("File does not belong to this book")
+			return errFileNotInBook()
 		}
 	}
 

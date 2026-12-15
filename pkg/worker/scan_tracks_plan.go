@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -294,12 +295,46 @@ func relativeTrackPath(path, bookDir string) string {
 // separator after it, as in "01 - ", "3. " or "12_".
 var leadingTrackNumberRE = regexp.MustCompile(`^\d+\s*[-._)]*\s*`)
 
+// organizedTrackNameRE matches a Track's name in the organized
+// `Title {Narrator} - NN` pattern (fileutils.GenerateOrganizedTrackFileName),
+// without its extension.
+var organizedTrackNameRE = regexp.MustCompile(`^(.+) - (\d+)$`)
+
+// organizedTrackNumbers returns each Track's number when the Tracks of a
+// File of several are named in the organized pattern, all with the same name
+// before the number, as Organize file structure names them; otherwise nil.
+func organizedTrackNumbers(paths []string) []int {
+	if len(paths) < 2 {
+		return nil
+	}
+	numbers := make([]int, len(paths))
+	prefix := ""
+	for i, p := range paths {
+		name := strings.TrimSuffix(filepath.Base(p), models.FileExtensionForPath(p))
+		m := organizedTrackNameRE.FindStringSubmatch(name)
+		if m == nil || (i > 0 && m[1] != prefix) {
+			return nil
+		}
+		prefix = m[1]
+		n, err := strconv.Atoi(m[2])
+		if err != nil {
+			return nil
+		}
+		numbers[i] = n
+	}
+	return numbers
+}
+
 // trackChapterTitle names the chapter a Track without embedded chapters
-// contributes: its title tag, else its file name without the extension and
-// leading number.
-func trackChapterTitle(path, titleTag string) string {
+// contributes: its title tag, else "Track N" when its name is an organized
+// Track name (organizedNumber, 0 when it isn't), else its file name without
+// the extension and leading number.
+func trackChapterTitle(path, titleTag string, organizedNumber int) string {
 	if t := strings.TrimSpace(titleTag); t != "" {
 		return t
+	}
+	if organizedNumber > 0 {
+		return "Track " + strconv.Itoa(organizedNumber)
 	}
 	name := strings.TrimSuffix(filepath.Base(path), models.FileExtensionForPath(path))
 	if trimmed := strings.TrimSpace(leadingTrackNumberRE.ReplaceAllString(name, "")); trimmed != "" {

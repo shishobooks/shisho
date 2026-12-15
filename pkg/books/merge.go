@@ -47,26 +47,12 @@ type fileMove struct {
 	fileMoved      bool   // True if the physical file was moved
 	dbUpdated      bool   // True if the database was updated
 	createdDirRoot string // Topmost ancestor dir we created via MkdirAll, or "" if none
-}
-
-// firstNonExistentAncestor walks up from dir and returns the topmost path in
-// the chain that does not exist on disk. Returns "" if dir already exists
-// (no MkdirAll would create anything).
-func firstNonExistentAncestor(dir string) string {
-	if _, err := os.Stat(dir); err == nil {
-		return ""
-	}
-	cur := dir
-	for {
-		parent := filepath.Dir(cur)
-		if parent == cur {
-			return cur
-		}
-		if _, err := os.Stat(parent); err == nil {
-			return cur
-		}
-		cur = parent
-	}
+	// undoTracks puts back the Tracks of a File of several Tracks that
+	// moved, which fileMoved and newPath don't cover.
+	undoTracks func() error
+	// trackFromPaths are where the Tracks were, whose emptied disc folders
+	// go.
+	trackFromPaths []string
 }
 
 // MoveFilesToBook returns these for a request it cannot carry out, which the
@@ -96,6 +82,10 @@ func (svc *Service) MoveFilesToBook(ctx context.Context, opts MoveFilesOptions) 
 	err := svc.db.NewSelect().
 		Model(&files).
 		Relation("Tracks", orderTracks).
+		Relation("Narrators", func(sq *bun.SelectQuery) *bun.SelectQuery {
+			return sq.Order("n.sort_order ASC")
+		}).
+		Relation("Narrators.Person").
 		Where("f.id IN (?)", bun.List(opts.FileIDs)).
 		Where("f.library_id = ?", opts.LibraryID).
 		Scan(ctx)
@@ -194,6 +184,38 @@ func (svc *Service) MoveFilesToBook(ctx context.Context, opts MoveFilesOptions) 
 		}
 	}
 
+	// A File of several Tracks moves into the target's folder with
+	// organized Track names. Where they go is decided before the
+	// transaction, since checking which paths are claimed reads the
+	// database.
+	trackPlans := map[int][]string{}
+	if library.OrganizeFileStructure {
+		// Files moving together never plan the same destination.
+		reserved := map[string]bool{}
+		for _, file := range files {
+			if file.BookID == targetBook.ID || !file.IsMultiTrack() {
+				continue
+			}
+			narrators := make([]string, 0, len(file.Narrators))
+			for _, n := range file.Narrators {
+				if n.Person != nil {
+					narrators = append(narrators, n.Person.Name)
+				}
+			}
+			claimed := svc.pathClaimedByOtherFileOrTrack(ctx, file.LibraryID, file.ID)
+			plan := fileutils.PlanOrganizedTrackPaths(models.TrackPaths(file.Tracks), moveTargetDir(targetBook), fileutils.OrganizedNameOptions{
+				Title:         file.ResolveTitle(targetBook.Title),
+				NarratorNames: narrators,
+				FileType:      file.FileType,
+				Claimed:       func(path string) bool { return reserved[path] || claimed(path) },
+			})
+			for _, p := range plan {
+				reserved[p] = true
+			}
+			trackPlans[file.ID] = plan
+		}
+	}
+
 	// Track file moves for potential rollback
 	var moves []fileMove
 
@@ -214,19 +236,30 @@ func (svc *Service) MoveFilesToBook(ctx context.Context, opts MoveFilesOptions) 
 				newBookID: targetBook.ID,
 			}
 
-			// Handle physical file move if organize is enabled. A File of
-			// several Tracks stays where it is, as organizing leaves it: its
-			// path is only its first Track's.
-			if library.OrganizeFileStructure && !file.IsMultiTrack() {
-				// A book keyed by one of its files lives in that file's folder.
-				targetDir := targetBook.Filepath
-				for _, f := range targetBook.Files {
-					if f.Filepath == targetBook.Filepath {
-						targetDir = filepath.Dir(targetDir)
-						break
-					}
+			var trackFrom []string
+			trackTo, movesTracks := trackPlans[file.ID]
+			if movesTracks {
+				trackFrom = models.TrackPaths(file.Tracks)
+				undo, err := fileutils.MoveTracks(trackFrom, trackTo, false)
+				if err != nil {
+					failures := svc.rollbackFileMoves(ctx, moves)
+					baseErr := errors.Wrapf(err, "failed to move the Tracks of file %d", file.ID)
+					return wrapErrorWithRollbackFailures(baseErr, failures)
 				}
-				newPath := filepath.Join(targetDir, filepath.Base(file.Filepath))
+				move.undoTracks = undo
+				move.oldDir = fileutils.AudioBookDir(trackFrom[0], libraryRootPaths(&library))
+				move.newPath = trackTo[0]
+				file.Filepath = trackTo[0]
+				if file.CoverImageFilename != nil && *file.CoverImageFilename != "" {
+					newCoverPath := fileutils.ComputeNewCoverFilename(*file.CoverImageFilename, trackTo[0])
+					file.CoverImageFilename = &newCoverPath
+				}
+			}
+
+			// Handle physical file move if organize is enabled. A File of
+			// several Tracks moved above.
+			if library.OrganizeFileStructure && !file.IsMultiTrack() {
+				newPath := filepath.Join(moveTargetDir(targetBook), filepath.Base(file.Filepath))
 				// Generate unique path if a file already exists at the destination
 				newPath = fileutils.GenerateUniqueFilepathIfExists(newPath)
 
@@ -237,7 +270,7 @@ func (svc *Service) MoveFilesToBook(ctx context.Context, opts MoveFilesOptions) 
 					// organize hasn't run). moveFile below uses os.Rename and will
 					// fail if the parent dir is missing. Track the topmost dir we
 					// create so rollback can clean it up if the move fails.
-					createdRoot := firstNonExistentAncestor(filepath.Dir(newPath))
+					createdRoot := fileutils.FirstMissingDir(filepath.Dir(newPath))
 					if err := os.MkdirAll(filepath.Dir(newPath), 0755); err != nil {
 						failures := svc.rollbackFileMoves(ctx, moves)
 						baseErr := errors.Wrapf(err, "failed to create destination dir for file %d", file.ID)
@@ -275,7 +308,7 @@ func (svc *Service) MoveFilesToBook(ctx context.Context, opts MoveFilesOptions) 
 			file.UpdatedAt = now
 
 			columns := []string{"book_id", "updated_at"}
-			if move.fileMoved {
+			if move.fileMoved || move.undoTracks != nil {
 				columns = append(columns, "filepath")
 				// Also update cover path if file has one (it was computed above)
 				if file.CoverImageFilename != nil {
@@ -291,6 +324,9 @@ func (svc *Service) MoveFilesToBook(ctx context.Context, opts MoveFilesOptions) 
 			if err == nil && move.fileMoved {
 				err = moveConversionPaths(ctx, tx, move.oldPath, move.newPath)
 			}
+			if err == nil && move.undoTracks != nil {
+				err = updateTrackPathsTx(ctx, tx, file.Tracks, trackTo, now)
+			}
 			if err == nil && move.fileMoved {
 				// A File of one Track keeps its Track at its path.
 				_, err = tx.NewUpdate().
@@ -302,6 +338,12 @@ func (svc *Service) MoveFilesToBook(ctx context.Context, opts MoveFilesOptions) 
 			}
 			if err != nil {
 				var allFailures []rollbackFailure
+				if move.undoTracks != nil {
+					if rbErr := move.undoTracks(); rbErr != nil {
+						log.Error("failed to put Tracks back", logger.Data{"file_id": file.ID, "error": rbErr.Error()})
+						allFailures = append(allFailures, rollbackFailure{fileID: file.ID, oldPath: trackFrom[0], newPath: trackTo[0], err: rbErr})
+					}
+				}
 				// Rollback physical file move for this file
 				if move.fileMoved {
 					if rbErr := fileutils.MoveFile(move.newPath, move.oldPath); rbErr != nil {
@@ -328,6 +370,12 @@ func (svc *Service) MoveFilesToBook(ctx context.Context, opts MoveFilesOptions) 
 				allFailures = append(allFailures, failures...)
 				baseErr := errors.Wrapf(err, "failed to update file %d", file.ID)
 				return wrapErrorWithRollbackFailures(baseErr, allFailures)
+			}
+			if move.undoTracks != nil {
+				for i, t := range file.Tracks {
+					t.Filepath = trackTo[i]
+				}
+				move.trackFromPaths = trackFrom
 			}
 			move.dbUpdated = true
 			moves = append(moves, move)
@@ -436,6 +484,11 @@ func (svc *Service) MoveFilesToBook(ctx context.Context, opts MoveFilesOptions) 
 
 	// Clean up empty source directories (best effort, don't fail operation)
 	if library.OrganizeFileStructure {
+		for _, move := range moves {
+			if len(move.trackFromPaths) > 0 {
+				removeEmptiedDiscFolders(move.trackFromPaths, filepath.Dir(move.newPath))
+			}
+		}
 		// Collect unique source directories to clean up
 		dirsToClean := make(map[string]bool)
 		for _, move := range moves {
@@ -832,6 +885,13 @@ func (svc *Service) rollbackFileMoves(ctx context.Context, moves []fileMove) []r
 
 	for i := len(moves) - 1; i >= 0; i-- {
 		move := moves[i]
+		if move.undoTracks != nil {
+			if err := move.undoTracks(); err != nil {
+				log.Error("failed to put Tracks back during error recovery", logger.Data{"file_id": move.fileID, "error": err.Error()})
+				failures = append(failures, rollbackFailure{fileID: move.fileID, oldPath: move.oldPath, newPath: move.newPath, err: err})
+			}
+			continue
+		}
 		if move.fileMoved {
 			err := fileutils.MoveFile(move.newPath, move.oldPath)
 			if err != nil {
@@ -879,4 +939,24 @@ func wrapErrorWithRollbackFailures(err error, failures []rollbackFailure) error 
 		fmt.Fprintf(&sb, " [file %d: %s -> %s (%v)]", f.fileID, f.newPath, f.oldPath, f.err)
 	}
 	return errors.New(sb.String())
+}
+
+// moveTargetDir is the folder Files moving to book go in: its own, or the
+// folder of the file a Book keyed by one of its files is keyed by.
+func moveTargetDir(book *models.Book) string {
+	for _, f := range book.Files {
+		if f.Filepath == book.Filepath {
+			return filepath.Dir(book.Filepath)
+		}
+	}
+	return book.Filepath
+}
+
+// libraryRootPaths returns a library's root paths.
+func libraryRootPaths(library *models.Library) []string {
+	roots := make([]string, len(library.LibraryPaths))
+	for i, lp := range library.LibraryPaths {
+		roots[i] = lp.Filepath
+	}
+	return roots
 }

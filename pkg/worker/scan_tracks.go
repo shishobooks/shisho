@@ -509,13 +509,19 @@ func (w *Worker) regroupAudioBookDir(ctx context.Context, library *models.Librar
 				}
 				mc.sources = append(mc.sources, src)
 				affectedBooks[src.BookID] = struct{}{}
+				// The merge is checked against the File as planned, so one
+				// split or combined since is refused as stale.
 				dur := 0.0
-				if src.AudiobookDurationSeconds != nil {
-					dur = *src.AudiobookDurationSeconds
+				if m.file.AudiobookDurationSeconds != nil {
+					dur = *m.file.AudiobookDurationSeconds
 				}
-				list.Merges = append(list.Merges, books.AudioMerge{FileID: src.ID, BookID: src.BookID, ShiftSeconds: m.shift, DurationSeconds: dur, UpdatedAt: src.UpdatedAt})
+				list.Merges = append(list.Merges, books.AudioMerge{FileID: m.file.ID, BookID: m.file.BookID, ShiftSeconds: m.shift, DurationSeconds: dur, UpdatedAt: m.file.UpdatedAt})
 			}
-			list.JoinedChapters, list.ChapterSource = joinEditedChapters(target, mc.sources, plan)
+			shifts := map[int]float64{target.ID: 0}
+			for _, m := range plan.merges {
+				shifts[m.file.ID] = m.shift
+			}
+			list.JoinedChapters, list.ChapterSource = joinEditedChapters(append([]*models.File{target}, mc.sources...), shifts)
 			merging = append(merging, mc)
 		}
 		lists = append(lists, list)
@@ -850,11 +856,11 @@ func hasEditedChapters(f *models.File) bool {
 }
 
 // joinEditedChapters returns the chapters a File gets from the Files
-// merged into it, each shifted to where it now starts, with their source,
-// when any of them had edited chapters. Otherwise it returns no source, and
-// the File's scan rebuilds its default chapters.
-func joinEditedChapters(target *models.File, sources []*models.File, plan *audioGroupPlan) ([]mediafile.ParsedChapter, string) {
-	all := append([]*models.File{target}, sources...)
+// merged into it, each shifted to where it now starts (shifts, by File id),
+// with their source, when any of them had edited chapters. Otherwise it
+// returns no source, and the File's scan rebuilds its default chapters.
+func joinEditedChapters(files []*models.File, shifts map[int]float64) ([]mediafile.ParsedChapter, string) {
+	all := slices.Clone(files)
 	source := ""
 	for _, f := range all {
 		if hasEditedChapters(f) {
@@ -865,10 +871,6 @@ func joinEditedChapters(target *models.File, sources []*models.File, plan *audio
 	}
 	if source == "" {
 		return nil, ""
-	}
-	shifts := map[int]float64{target.ID: 0}
-	for _, m := range plan.merges {
-		shifts[m.file.ID] = m.shift
 	}
 	slices.SortStableFunc(all, func(a, b *models.File) int {
 		switch {
@@ -1132,6 +1134,13 @@ func combineAudioMetadata(fileType string, tracks []*models.FileTrack, parsed []
 	if multi || !hasOwn {
 		var chapters []mediafile.ParsedChapter
 		var start time.Duration
+		organized := organizedTrackNumbers(models.TrackPaths(tracks))
+		organizedNumber := func(i int) int {
+			if organized == nil {
+				return 0
+			}
+			return organized[i]
+		}
 		for i, p := range parsed {
 			startMs := start.Milliseconds()
 			if len(p.Chapters) > 0 {
@@ -1143,13 +1152,13 @@ func combineAudioMetadata(fileType string, tracks []*models.FileTrack, parsed []
 					}
 					shifted.StartTimestampMs = &ms
 					if strings.TrimSpace(shifted.Title) == "" {
-						shifted.Title = trackChapterTitle(tracks[i].Filepath, p.TrackTitle)
+						shifted.Title = trackChapterTitle(tracks[i].Filepath, p.TrackTitle, organizedNumber(i))
 					}
 					chapters = append(chapters, shifted)
 				}
 			} else {
 				chapters = append(chapters, mediafile.ParsedChapter{
-					Title:            trackChapterTitle(tracks[i].Filepath, p.TrackTitle),
+					Title:            trackChapterTitle(tracks[i].Filepath, p.TrackTitle, organizedNumber(i)),
 					StartTimestampMs: &startMs,
 				})
 			}

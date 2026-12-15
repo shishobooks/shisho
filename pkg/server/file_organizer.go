@@ -60,8 +60,8 @@ func (fo *fileOrganizer) OrganizeBookFiles(ctx context.Context, bookID int) erro
 }
 
 // RenameNarratedFile renames an audiobook file to include the updated
-// narrator name. A File of several Tracks is left where it is: its path is
-// its first Track's, so renaming it would move that Track alone.
+// narrator name. A File of several Tracks renames every Track to its
+// numbered organized name in its Book's directory.
 func (fo *fileOrganizer) RenameNarratedFile(ctx context.Context, fileID int) (string, error) {
 	log := logger.FromContext(ctx)
 
@@ -74,7 +74,7 @@ func (fo *fileOrganizer) RenameNarratedFile(ctx context.Context, fileID int) (st
 	}
 
 	// Only audiobook files carry their narrator in their name
-	if !models.IsAudiobookFileType(file.FileType) || file.IsMultiTrack() {
+	if !models.IsAudiobookFileType(file.FileType) {
 		return file.Filepath, nil
 	}
 
@@ -115,6 +115,18 @@ func (fo *fileOrganizer) RenameNarratedFile(ctx context.Context, fileID int) (st
 	}
 
 	title := file.ResolveTitle(book.Title)
+
+	if file.IsMultiTrack() {
+		roots := make([]string, len(library.LibraryPaths))
+		for i, lp := range library.LibraryPaths {
+			roots[i] = lp.Filepath
+		}
+		opts := fileutils.OrganizedNameOptions{NarratorNames: narratorNames, Title: title, FileType: file.FileType}
+		if err := fo.bookService.OrganizeTrackFile(ctx, file, fileutils.AudioBookDir(file.Filepath, roots), opts, false); err != nil {
+			return file.Filepath, err
+		}
+		return file.Filepath, nil
+	}
 
 	// Generate organized name options
 	organizeOpts := fileutils.OrganizedNameOptions{
