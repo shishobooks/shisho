@@ -79,14 +79,17 @@ type Fingerprint struct {
 	Cover            *FingerprintCover       `json:"cover,omitempty"`
 	CoverPage        *int                    `json:"cover_page,omitempty"` // For page-based files (CBZ, PDF): page index of cover
 	Chapters         []FingerprintChapter    `json:"chapters,omitempty"`
-	Format           string                  `json:"format,omitempty"` // Delivered File Type
-	SourceFileType   string                  `json:"source_file_type"` // The File's own File Type
-	Name             *string                 `json:"name,omitempty"`   // File name (edition name)
-	Language         *string                 `json:"language,omitempty"`
-	Abridged         *bool                   `json:"abridged,omitempty"`
-	ReadingDirection *string                 `json:"reading_direction,omitempty"`
-	SourceModTime    time.Time               `json:"source_mod_time"`
-	SourceSize       int64                   `json:"source_size"`
+	// ChaptersCleared sets a File whose chapters the user deleted apart from
+	// one that never had any, whose download keeps its source's own.
+	ChaptersCleared  bool      `json:"chapters_cleared,omitempty"`
+	Format           string    `json:"format,omitempty"` // Delivered File Type
+	SourceFileType   string    `json:"source_file_type"` // The File's own File Type
+	Name             *string   `json:"name,omitempty"`   // File name (edition name)
+	Language         *string   `json:"language,omitempty"`
+	Abridged         *bool     `json:"abridged,omitempty"`
+	ReadingDirection *string   `json:"reading_direction,omitempty"`
+	SourceModTime    time.Time `json:"source_mod_time"`
+	SourceSize       int64     `json:"source_size"`
 	// Tracks is set only for a File of several Tracks, every one of which
 	// its Generated File is made from, so a File of one Track keeps the
 	// fingerprint it had before Tracks were fingerprinted.
@@ -410,6 +413,7 @@ func ComputeFingerprint(book *models.Book, file *models.File) (*Fingerprint, err
 	} else {
 		fp.Chapters = []FingerprintChapter{}
 	}
+	fp.ChaptersCleared = file.ChaptersCleared()
 
 	return fp, nil
 }

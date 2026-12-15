@@ -144,6 +144,89 @@ func rebuildChapterTextTrack(moovContent []byte, chapters []Chapter) (rebuiltCha
 	}, true
 }
 
+// dropChapterTracks removes the QuickTime chapter tracks from moov content,
+// with the tref/chap references that make them chapters, for a file that is
+// to have none: players read those tracks in preference to the Nero chpl
+// box, which is left out too. Their samples stay in the file, unreferenced.
+// Content that can't be read is returned as it is.
+func dropChapterTracks(moovContent []byte) []byte {
+	boxes, err := childBoxes(moovContent)
+	if err != nil {
+		return moovContent
+	}
+	dropped := map[uint32]bool{}
+	rebuilt := map[int][]byte{}
+	for i, b := range boxes {
+		if b.typ != "trak" {
+			continue
+		}
+		trak, ids := withoutChapterReference(moovContent[b.start:b.end])
+		if len(ids) == 0 {
+			continue
+		}
+		rebuilt[i] = trak
+		for _, id := range ids {
+			dropped[id] = true
+		}
+	}
+	if len(dropped) == 0 {
+		return moovContent
+	}
+
+	var result bytes.Buffer
+	for i, b := range boxes {
+		box := moovContent[b.start:b.end]
+		if trak, ok := rebuilt[i]; ok {
+			box = trak
+		} else if b.typ == "trak" {
+			if id, ok := tkhdTrackID(box); ok && dropped[id] {
+				continue
+			}
+		}
+		result.Write(box)
+	}
+	return result.Bytes()
+}
+
+// withoutChapterReference returns trak without the tref/chap box naming its
+// chapter tracks, and those tracks' IDs, or none when it names none.
+func withoutChapterReference(trak []byte) (box []byte, ids []uint32) {
+	boxes, err := childBoxes(trak[8:])
+	if err != nil {
+		return trak, nil
+	}
+	var content bytes.Buffer
+	for _, b := range boxes {
+		child := trak[8+b.start : 8+b.end]
+		if b.typ != "tref" {
+			content.Write(child)
+			continue
+		}
+		refs, err := childBoxes(child[8:])
+		if err != nil {
+			return trak, nil
+		}
+		var kept bytes.Buffer
+		for _, ref := range refs {
+			body := child[8+ref.start : 8+ref.end]
+			if ref.typ != "chap" {
+				kept.Write(body)
+				continue
+			}
+			for at := ref.headerSize; at+4 <= len(body); at += 4 {
+				ids = append(ids, binary.BigEndian.Uint32(body[at:]))
+			}
+		}
+		if kept.Len() > 0 {
+			content.Write(buildBox("tref", kept.Bytes()))
+		}
+	}
+	if len(ids) == 0 {
+		return trak, nil
+	}
+	return buildBox("trak", content.Bytes()), ids
+}
+
 // chapterTrackIDFromTref returns the track ID referenced by the first
 // tref/chap box found among the moov's traks (the audio track points at its
 // chapter track this way). Mirrors how readQuickTimeChapters locates the track.
@@ -495,4 +578,69 @@ func parseMdhdTimescale(box []byte) uint32 {
 		return binary.BigEndian.Uint32(box[28:32])
 	}
 	return binary.BigEndian.Uint32(box[20:24])
+}
+
+// chapterTimescale is the units a second of a new chapter track has.
+const chapterTimescale = 1000
+
+// buildChapterTrak builds a QuickTime chapter track, laid out as ffmpeg
+// writes one, for a file that has none: its trak, its samples, which the
+// caller writes at samplesOffset, and its length in movieTimescale units.
+func buildChapterTrak(id uint32, chapters []Chapter, movieTimescale uint32, samplesOffset int64) (trak, samples []byte, length uint64) {
+	stts, stsc, stsz, co64, samples := buildChapterSampleTables(chapters, chapterTimescale)
+	// #nosec G115 -- a file offset is positive.
+	binary.BigEndian.PutUint64(co64[16:], uint64(samplesOffset))
+	var units uint64
+	for _, delta := range computeChapterDeltas(chapters, chapterTimescale) {
+		units += uint64(delta)
+	}
+	length = scaleUnits(units, chapterTimescale, movieTimescale)
+
+	join := func(boxes ...[]byte) []byte { return bytes.Join(boxes, nil) }
+
+	// In the movie but not enabled, so a player doesn't show it as text.
+	tkhd := make([]byte, 84)
+	tkhd[3] = 2
+	binary.BigEndian.PutUint32(tkhd[12:], id)
+	copy(tkhd[40:], identityMatrix)
+
+	mdhd := make([]byte, 24)
+	binary.BigEndian.PutUint32(mdhd[12:], chapterTimescale)
+	copy(mdhd[20:], []byte{0x55, 0xC4}) // the undetermined language
+
+	hdlr := make([]byte, 24, 33)
+	copy(hdlr[8:], "text")
+	hdlr = append(hdlr, "Chapters\x00"...)
+
+	gmin := []byte{0, 0, 0, 0, 0, 0x40, 0x80, 0, 0x80, 0, 0x80, 0, 0, 0, 0, 0}
+	gmhd := buildBox("gmhd", join(buildBox("gmin", gmin), buildBox("text", identityMatrix)))
+
+	dref := append(tableHeader(1), buildBox("url ", []byte{0, 0, 0, 1})...)
+	dinf := buildBox("dinf", buildBox("dref", dref))
+
+	// A plain text sample entry with one unnamed font.
+	entry := make([]byte, 51)
+	entry[7] = 1  // data reference
+	entry[11] = 1 // display flags
+	entry[31] = 1 // style's font
+	copy(entry[38:], []byte{0, 0, 0, 13, 'f', 't', 'a', 'b', 0, 1, 0, 1, 0})
+	stsd := append(tableHeader(1), buildBox("text", entry)...)
+
+	stbl := buildBox("stbl", join(buildBox("stsd", stsd), stts, stsc, stsz, co64))
+	trak = buildBox("trak", join(
+		setHeaderDuration(buildBox("tkhd", tkhd), 28, 36, length),
+		buildBox("mdia", join(
+			setHeaderDuration(buildBox("mdhd", mdhd), 24, 32, units),
+			buildBox("hdlr", hdlr),
+			buildBox("minf", join(gmhd, dinf, stbl)),
+		)),
+	))
+	return trak, samples, length
+}
+
+// identityMatrix places a track unmoved and unscaled.
+var identityMatrix = []byte{
+	0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+	0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0,
+	0, 0, 0, 0, 0, 0, 0, 0, 0x40, 0, 0, 0,
 }

@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -61,7 +62,8 @@ type Chapter struct {
 // separator of its own; Parse splits on ";".
 const valueSeparator = "; "
 
-// maxTOCEntries is how many entries a CTOC frame can list.
+// maxTOCEntries is how many entries a CTOC frame can list: the ID3v2 chapter
+// format counts them in one byte.
 const maxTOCEntries = 255
 
 // Encode returns the tag's bytes, ready to put in front of the audio.
@@ -132,8 +134,9 @@ func (t *Tag) Encode() []byte {
 }
 
 // writeChapters writes a CHAP frame per chapter and a top-level CTOC that
-// lists them in order. Past 255 chapters, the top-level CTOC lists child
-// tables of up to 255 chapters each.
+// leads to them in order. The format counts a table's entries in one byte,
+// so more than 255 chapters go in tables of their own, listed by tables
+// above them until one table holds them all.
 func writeChapters(frames *bytes.Buffer, chapters []Chapter) {
 	if len(chapters) == 0 {
 		return
@@ -153,17 +156,18 @@ func writeChapters(frames *bytes.Buffer, chapters []Chapter) {
 		writeFrame(frames, "CHAP", body.Bytes())
 	}
 
-	if len(ids) <= maxTOCEntries {
-		writeFrame(frames, "CTOC", ctocBody("toc", ctocFlagTopLevel|ctocFlagOrdered, ids))
-		return
+	tables := 0
+	for len(ids) > maxTOCEntries {
+		var parents []string
+		for children := range slices.Chunk(ids, maxTOCEntries) {
+			id := "toc" + strconv.Itoa(tables)
+			tables++
+			writeFrame(frames, "CTOC", ctocBody(id, ctocFlagOrdered, children))
+			parents = append(parents, id)
+		}
+		ids = parents
 	}
-	var children []string
-	for start := 0; start < len(ids); start += maxTOCEntries {
-		id := "toc" + strconv.Itoa(len(children))
-		children = append(children, id)
-		writeFrame(frames, "CTOC", ctocBody(id, ctocFlagOrdered, ids[start:min(start+maxTOCEntries, len(ids))]))
-	}
-	writeFrame(frames, "CTOC", ctocBody("toc", ctocFlagTopLevel|ctocFlagOrdered, children))
+	writeFrame(frames, "CTOC", ctocBody("toc", ctocFlagTopLevel|ctocFlagOrdered, ids))
 }
 
 // ctocFlagOrdered marks a table of contents whose entries are in order.

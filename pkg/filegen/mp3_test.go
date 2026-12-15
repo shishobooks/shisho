@@ -163,6 +163,41 @@ func TestMP3Generator_KeepsTheSourcesOwnWhereShishoHasNone(t *testing.T) {
 	assert.Equal(t, "Source Chapter", meta.Chapters[0].Title)
 }
 
+// Chapters the user deleted stay out of a download, though the source still
+// holds its own.
+func TestMP3Generator_ClearedChaptersStayCleared(t *testing.T) {
+	t.Parallel()
+	srcPath, _ := writeSourceMP3(t, t.TempDir(), "source.mp3", &mp3.Tag{
+		Chapters: []mp3.Chapter{{Title: "Source Chapter", End: time.Second}},
+	}, 100)
+	file := &models.File{
+		FileType: models.FileTypeMP3, FileRole: models.FileRoleMain, Filepath: srcPath,
+		ChapterSource: pointerutil.String(models.DataSourceManual),
+	}
+
+	meta := parseMP3Bytes(t, generateToBytes(t, models.FileTypeMP3, srcPath, &models.Book{Title: "New Title"}, file))
+	assert.Empty(t, meta.Chapters)
+}
+
+// People, publishing details and identifiers come from Shisho alone, so ones
+// the user removed don't come back from the source's tag.
+func TestMP3Generator_PeopleAndPublishingComeOnlyFromShisho(t *testing.T) {
+	t.Parallel()
+	released := time.Date(2018, time.June, 2, 0, 0, 0, 0, time.UTC)
+	srcPath, _ := writeSourceMP3(t, t.TempDir(), "source.mp3", &mp3.Tag{
+		Title: "Original", Artists: []string{"Old Author"}, Composers: []string{"Old Narrator"},
+		Publisher: "Old Press", ReleaseDate: &released, ASIN: "B00OLD1234", ISBN: "9780141036144",
+	}, 100)
+	file := &models.File{FileType: models.FileTypeMP3, FileRole: models.FileRoleMain, Filepath: srcPath}
+
+	meta := parseMP3Bytes(t, generateToBytes(t, models.FileTypeMP3, srcPath, &models.Book{Title: "New Title"}, file))
+	assert.Empty(t, meta.Authors)
+	assert.Empty(t, meta.Narrators)
+	assert.Empty(t, meta.Publisher)
+	assert.Nil(t, meta.ReleaseDate)
+	assert.Empty(t, meta.Identifiers)
+}
+
 // generateToBytes runs fileType's own generator for file, whose source is
 // srcPath, and returns its output.
 func generateToBytes(t *testing.T, fileType, srcPath string, book *models.Book, file *models.File) []byte {

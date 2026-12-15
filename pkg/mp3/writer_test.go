@@ -3,9 +3,11 @@ package mp3_test
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -131,6 +133,71 @@ func TestTagEncode_MoreThan255Chapters(t *testing.T) {
 		assert.Equal(t, fmt.Sprintf("Chapter %d", i+1), ch.Title)
 		assert.Equal(t, int64(i)*1000, *ch.StartTimestampMs)
 	}
+}
+
+// However many chapters there are, every table of contents says how many
+// entries it has, and the top-level one leads to every chapter in order.
+func TestTagEncode_TablesOfContentsReachEveryChapter(t *testing.T) {
+	t.Parallel()
+	for _, count := range []int{1, 255, 256, 255*255 + 1} {
+		t.Run(strconv.Itoa(count), func(t *testing.T) {
+			t.Parallel()
+			tag := &mp3.Tag{Chapters: make([]mp3.Chapter, count)}
+			tables, top := tocTables(t, tag.Encode())
+			require.Len(t, top, 1, "one table is top-level")
+
+			var reached []string
+			var walk func(id string)
+			walk = func(id string) {
+				children, isTable := tables[id]
+				if !isTable {
+					reached = append(reached, id)
+					return
+				}
+				for _, child := range children {
+					walk(child)
+				}
+			}
+			walk(top[0])
+			require.Len(t, reached, count)
+			for i, id := range reached {
+				if want := "chp" + strconv.Itoa(i); id != want {
+					t.Fatalf("chapter %d is %s", i, id)
+				}
+			}
+		})
+	}
+}
+
+// tocTables reads a tag's CTOC frames: each table's entries by its ID, and
+// the IDs of the top-level ones.
+func tocTables(t *testing.T, tag []byte) (tables map[string][]string, top []string) {
+	t.Helper()
+	tables = map[string][]string{}
+	for rest := tag[10:]; len(rest) >= 10; {
+		size := int(binary.BigEndian.Uint32(rest[4:8]))
+		id, body := string(rest[:4]), rest[10:10+size]
+		rest = rest[10+size:]
+		if id != "CTOC" {
+			continue
+		}
+		name, body, ok := bytes.Cut(body, []byte{0})
+		require.True(t, ok)
+		flags, count := body[0], int(body[1])
+		var children []string
+		for body = body[2:]; len(body) > 0; {
+			var child []byte
+			child, body, ok = bytes.Cut(body, []byte{0})
+			require.True(t, ok)
+			children = append(children, string(child))
+		}
+		require.Equal(t, len(children), count, "table %s's entry count", name) //nolint:testifylint // Len would print every entry
+		tables[string(name)] = children
+		if flags&0x02 != 0 {
+			top = append(top, string(name))
+		}
+	}
+	return tables, top
 }
 
 func TestTagEncode_EmptyFieldsWriteNoFrames(t *testing.T) {

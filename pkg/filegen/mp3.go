@@ -53,7 +53,7 @@ func (g *MP3Generator) Prepare(ctx context.Context, src Source, book *models.Boo
 	duration := fileDuration(file)
 	if chapters := sortedChapters(file.Chapters); len(chapters) > 0 {
 		tag.Chapters = trackChapters(chapters, 0, math.Inf(1), duration)
-	} else {
+	} else if !file.ChaptersCleared() {
 		tag.Chapters = sourceChapters(layout.Metadata.Chapters, duration)
 	}
 	return &mp3Prepared{
@@ -296,19 +296,21 @@ func zipEntryTitle(title string) string {
 }
 
 // mp3BookTag builds the tag every MP3 of a File carries: Shisho's metadata,
-// and where Shisho has none, what src, the first Track's tags, says.
+// and where Shisho has none, some of what src, the first Track's tags, says.
+// Subtitle, authors, narrators, publisher, release date and identifiers come
+// from Shisho alone, so ones the user removed don't come back.
 func mp3BookTag(book *models.Book, file *models.File, src *mediafile.ParsedMetadata) (*mp3.Tag, error) {
 	if src == nil {
 		src = &mediafile.ParsedMetadata{}
 	}
 	tag := &mp3.Tag{
 		Album:           file.ResolveTitle(book.Title),
-		Composers:       src.Narrators,
 		Genres:          src.Genres,
 		Tags:            src.Tags,
 		Description:     src.Description,
-		Publisher:       src.Publisher,
-		ReleaseDate:     src.ReleaseDate,
+		Artists:         sortedAuthorNames(book.Authors),
+		Composers:       sortedNarratorNames(file.Narrators),
+		ReleaseDate:     file.ReleaseDate,
 		Series:          src.Series,
 		SeriesNumber:    src.SeriesNumber,
 		SeriesNumberEnd: src.SeriesNumberEnd,
@@ -318,21 +320,11 @@ func mp3BookTag(book *models.Book, file *models.File, src *mediafile.ParsedMetad
 	if src.Language != nil {
 		tag.Language = *src.Language
 	}
-	for _, author := range src.Authors {
-		tag.Artists = append(tag.Artists, author.Name)
-	}
-	for _, id := range src.Identifiers {
+	for _, id := range file.Identifiers {
 		setIdentifier(tag, id.Type, id.Value)
 	}
-
 	if book.Subtitle != nil {
 		tag.Subtitle = *book.Subtitle
-	}
-	if authors := sortedAuthorNames(book.Authors); len(authors) > 0 {
-		tag.Artists = authors
-	}
-	if narrators := sortedNarratorNames(file.Narrators); len(narrators) > 0 {
-		tag.Composers = narrators
 	}
 	var genres []string
 	for _, bg := range book.BookGenres {
@@ -361,9 +353,6 @@ func mp3BookTag(book *models.Book, file *models.File, src *mediafile.ParsedMetad
 	if file.Language != nil && *file.Language != "" {
 		tag.Language = *file.Language
 	}
-	if file.ReleaseDate != nil {
-		tag.ReleaseDate = file.ReleaseDate
-	}
 	if len(book.BookSeries) > 0 {
 		series := slices.Clone(book.BookSeries)
 		sort.SliceStable(series, func(i, j int) bool { return series[i].SortOrder < series[j].SortOrder })
@@ -371,12 +360,6 @@ func mp3BookTag(book *models.Book, file *models.File, src *mediafile.ParsedMetad
 			tag.Series = series[0].Series.Name
 			tag.SeriesNumber = series[0].SeriesNumber
 			tag.SeriesNumberEnd = series[0].SeriesNumberEnd
-		}
-	}
-	if len(file.Identifiers) > 0 {
-		tag.ASIN, tag.ISBN = "", ""
-		for _, id := range file.Identifiers {
-			setIdentifier(tag, id.Type, id.Value)
 		}
 	}
 

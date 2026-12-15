@@ -108,7 +108,8 @@ func TestCache_SingleTrackMP3HasItsSize(t *testing.T) {
 	assert.Equal(t, int64(len(body)), generated.Size, "the first download carries Content-Length")
 }
 
-// An M4B File of several Tracks is one joined .m4b.
+// An M4B File of several Tracks is one joined .m4b, streamed while it is
+// joined and then cached.
 func TestCache_MultiTrackM4BIsJoined(t *testing.T) {
 	t.Parallel()
 	testgen.SkipIfNoFFmpeg(t)
@@ -124,9 +125,29 @@ func TestCache_MultiTrackM4BIsJoined(t *testing.T) {
 		track.Codec, track.SampleRateHz, track.Channels = &codec, pointerutil.Int(44100), pointerutil.Int(1)
 	}
 
-	path, name, err := cache.GetOrGenerate(context.Background(), &models.Book{Title: "Joined"}, file, models.FileTypeM4B)
+	ctx, book := context.Background(), &models.Book{Title: "Joined"}
+
+	head, err := cache.Head(ctx, book, file, models.FileTypeM4B)
 	require.NoError(t, err)
-	assert.Equal(t, "Joined.m4b", name)
+	assert.Equal(t, int64(-1), head.Size)
+	cache.Wait()
+	head, err = cache.Head(ctx, book, file, models.FileTypeM4B)
+	require.NoError(t, err)
+	assert.Empty(t, head.Path, "HEAD joins nothing")
+
+	generated, err := cache.Open(ctx, book, file, models.FileTypeM4B)
+	require.NoError(t, err)
+	assert.Equal(t, "Joined.m4b", generated.Filename)
+	require.NotNil(t, generated.Body, "the first download streams while the Tracks are joined")
+	body, err := io.ReadAll(generated.Body)
+	require.NoError(t, generated.Body.Close())
+	require.NoError(t, err)
+
+	path, _, err := cache.GetOrGenerate(ctx, book, file, models.FileTypeM4B)
+	require.NoError(t, err)
+	cached, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, body, cached)
 	meta, err := mp4.ParseFull(path)
 	require.NoError(t, err)
 	assert.Equal(t, "Joined", meta.Title)

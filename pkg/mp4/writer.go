@@ -221,6 +221,47 @@ func inspectTopLevelBoxes(ctx context.Context, input io.ReaderAt, fileSize int64
 	return boxes, nil
 }
 
+// CheckComplete returns an error unless src is an MP4 whose index and audio
+// are whole, so one cut short on disk is caught without reading its audio.
+// Anything after them that isn't a box, such as a tag another tool appended,
+// is let be, as players and ffmpeg do.
+func CheckComplete(ctx context.Context, src io.ReaderAt, size int64) error {
+	var moov, mdat bool
+	for offset := int64(0); size-offset >= 8; {
+		if err := ctx.Err(); err != nil {
+			return errors.WithStack(err)
+		}
+		header := make([]byte, 16)
+		if n, err := src.ReadAt(header, offset); n < 8 {
+			return errors.WithStack(err)
+		}
+		typ := string(header[4:8])
+		left := uint64(size - offset) //nolint:gosec // at least 8, by the loop's condition
+		length := uint64(binary.BigEndian.Uint32(header))
+		least := uint64(8)
+		switch length {
+		case 0:
+			length = left
+		case 1:
+			length = binary.BigEndian.Uint64(header[8:])
+			least = 16
+		}
+		if length < least || length > left {
+			if moov && mdat && typ != "moov" && typ != "mdat" {
+				return nil
+			}
+			return errors.Errorf("the file ends inside its %q box", typ)
+		}
+		moov = moov || typ == "moov"
+		mdat = mdat || typ == "mdat"
+		offset += int64(length) //nolint:gosec // no more than what is left of size
+	}
+	if !moov || !mdat {
+		return errors.New("the file has no index or no audio")
+	}
+	return nil
+}
+
 // Rewrite is an M4B rewrite planned from the source's box layout and moov,
 // ready to be written front to back. Its size is known before the first
 // byte, so a download can send it as Content-Length.
@@ -295,6 +336,8 @@ func PrepareRewrite(ctx context.Context, src io.ReaderAt, sourceSize int64, meta
 			moovContent = rebuilt.moovContent
 			chapterMdat = &rebuilt
 		}
+	} else {
+		moovContent = dropChapterTracks(moovContent)
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err

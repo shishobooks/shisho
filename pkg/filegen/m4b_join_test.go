@@ -1,19 +1,23 @@
 package filegen_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/robinjoseph08/golib/pointerutil"
 	"github.com/shishobooks/shisho/internal/testgen"
 	"github.com/shishobooks/shisho/pkg/filegen"
+	"github.com/shishobooks/shisho/pkg/filegen/filegentest"
 	"github.com/shishobooks/shisho/pkg/mediafile"
 	"github.com/shishobooks/shisho/pkg/models"
 	"github.com/shishobooks/shisho/pkg/mp4"
@@ -67,7 +71,8 @@ func TestM4BJoinGenerator(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
-			file := m4bTrackFile(t, dir, 3, rates...)
+			// Long enough for several fragments.
+			file := m4bTrackFile(t, dir, 25, rates...)
 			cover := coverPNG(t)
 			require.NoError(t, os.WriteFile(filepath.Join(dir, "Part 1.m4b.cover.png"), cover, 0o600))
 			file.CoverImageFilename = pointerutil.String("Part 1.m4b.cover.png")
@@ -80,31 +85,124 @@ func TestM4BJoinGenerator(t *testing.T) {
 				{Title: "Part Two", SortOrder: 1, StartTimestampMs: &second},
 			}
 
-			gen, err := filegen.GeneratorForFile(file, models.FileTypeM4B)
-			require.NoError(t, err)
-			_, streams := gen.(filegen.StreamGenerator)
-			assert.False(t, streams, "a joined M4B is built in full before it is sent")
-
-			out := filepath.Join(t.TempDir(), "out.m4b")
-			require.NoError(t, gen.Generate(context.Background(), file.Filepath, out, joinBook(), file))
-
-			meta, err := mp4.ParseFull(out)
-			require.NoError(t, err)
-			assert.Equal(t, "Joined Title", meta.Title)
-			assert.Equal(t, []mediafile.ParsedAuthor{{Name: "Joined Author"}}, meta.Authors)
-			assert.Equal(t, []string{"Joined Narrator"}, meta.Narrators)
-			assert.Equal(t, cover, meta.CoverData)
-			assert.InDelta(t, 6, meta.Duration.Seconds(), 0.3, "the Tracks play one after the other")
-			require.Len(t, meta.Chapters, 2)
-			assert.Equal(t, "Part One", meta.Chapters[0].Title)
-			assert.Equal(t, "Part Two", meta.Chapters[1].Title)
-			assert.Equal(t, time.Duration(second)*time.Millisecond, meta.Chapters[1].Start)
-			assert.Equal(t, []probedChapter{{"Part One", 0}, {"Part Two", second}}, probeChapters(t, out),
-				"players read the chapter track, not only Nero chapters")
-			assertDecodesCleanly(t, out)
-			assert.Equal(t, rates[0], probeSampleRate(t, out), "the highest sample rate is kept")
+			filegentest.Run(t, filegentest.Case{
+				Generator: joinGenerator(t, file),
+				Source:    file.Filepath,
+				Book:      joinBook(),
+				File:      file,
+				Broken:    brokenSource(t),
+				Check: func(t *testing.T, output []byte) {
+					out := writeOutput(t, "out.m4b", output)
+					meta, err := mp4.ParseFull(out)
+					require.NoError(t, err)
+					assert.Equal(t, "Joined Title", meta.Title)
+					assert.Equal(t, []mediafile.ParsedAuthor{{Name: "Joined Author"}}, meta.Authors)
+					assert.Equal(t, []string{"Joined Narrator"}, meta.Narrators)
+					assert.Equal(t, cover, meta.CoverData)
+					assert.InDelta(t, *file.AudiobookDurationSeconds, meta.Duration.Seconds(), 0.3, "the Tracks play one after the other")
+					require.Len(t, meta.Chapters, 2)
+					assert.Equal(t, "Part One", meta.Chapters[0].Title)
+					assert.Equal(t, "Part Two", meta.Chapters[1].Title)
+					assert.Equal(t, time.Duration(second)*time.Millisecond, meta.Chapters[1].Start)
+					assert.Equal(t, []probedChapter{{"Part One", 0}, {"Part Two", second}}, probeChapters(t, out),
+						"players read the chapter track, not only Nero chapters")
+					assertDecodesCleanly(t, out)
+					assert.Equal(t, rates[0], probeSampleRate(t, out), "the highest sample rate is kept")
+				},
+			})
 		})
 	}
+}
+
+// joinGenerator returns the generator that joins file's Tracks, which
+// streams.
+func joinGenerator(t *testing.T, file *models.File) filegen.StreamGenerator {
+	t.Helper()
+	gen, err := filegen.GeneratorForFile(file, models.FileTypeM4B)
+	require.NoError(t, err)
+	sg, ok := gen.(filegen.StreamGenerator)
+	require.True(t, ok, "a joined M4B streams")
+	return sg
+}
+
+// A join has only Shisho's metadata: a Track's own tags describe a part,
+// and what the user cleared doesn't come back from them.
+func TestM4BJoinGenerator_TakesNothingFromTheTracksTags(t *testing.T) {
+	t.Parallel()
+	testgen.SkipIfNoFFmpeg(t)
+	for name, rates := range map[string][]int{"copied": {44100, 44100}, "transcoded": {44100, 22050}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			file := m4bTrackFile(t, t.TempDir(), 1, rates...)
+			out := writeOutput(t, "out.m4b", generateToBytes(t, models.FileTypeM4B, file.Filepath, &models.Book{Title: "T"}, file))
+			meta, err := mp4.ParseFull(out)
+			require.NoError(t, err)
+			assert.Equal(t, "T", meta.Title)
+			assert.Empty(t, meta.Authors)
+			assert.Empty(t, meta.Genres)
+			assert.Empty(t, meta.Chapters)
+			assert.Empty(t, probeChapters(t, out))
+		})
+	}
+}
+
+// The audio goes out while ffmpeg still runs, rather than once it is done:
+// a join stopped at its first byte has sent almost nothing.
+func TestM4BJoinGenerator_SendsAudioAsItComes(t *testing.T) {
+	t.Parallel()
+	testgen.SkipIfNoFFmpeg(t)
+	for name, rates := range map[string][]int{"copied": {44100, 44100}, "transcoded": {44100, 22050}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			file := m4bTrackFile(t, t.TempDir(), 25, rates...)
+			src, err := filegen.OpenSource(file.Filepath)
+			require.NoError(t, err)
+			defer src.Close()
+			prepared, err := joinGenerator(t, file).Prepare(context.Background(), src, joinBook(), file)
+			require.NoError(t, err)
+
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			w := &cancelingWriter{cancel: cancel}
+			require.ErrorIs(t, prepared.Write(ctx, w), context.Canceled)
+			assert.Positive(t, w.n)
+			assert.Less(t, w.n, int64(100<<10))
+		})
+	}
+}
+
+// cancelingWriter counts what it is given, and cancels at the first byte.
+type cancelingWriter struct {
+	cancel context.CancelFunc
+	n      int64
+}
+
+func (w *cancelingWriter) Write(p []byte) (int, error) {
+	w.cancel()
+	w.n += int64(len(p))
+	return len(p), nil
+}
+
+// A copied join keeps the language its Tracks' audio is marked with.
+func TestM4BJoinGenerator_KeepsTheAudiosLanguage(t *testing.T) {
+	t.Parallel()
+	testgen.SkipIfNoFFmpeg(t)
+	dir := t.TempDir()
+	file := m4bTrackFile(t, dir, 1, 44100, 44100)
+	for i, track := range file.Tracks {
+		marked := filepath.Join(dir, "marked"+strconv.Itoa(i)+".m4b")
+		out, err := exec.CommandContext(t.Context(), "ffmpeg", "-v", "error", "-i", track.Filepath, "-c", "copy",
+			"-metadata:s:a:0", "language=fre", "-f", "mp4", marked).CombinedOutput()
+		require.NoError(t, err, string(out))
+		track.Filepath = marked
+	}
+	file.Filepath = file.Tracks[0].Filepath
+
+	path := writeOutput(t, "out.m4b", generateToBytes(t, models.FileTypeM4B, file.Filepath, joinBook(), file))
+	out, err := exec.CommandContext(t.Context(), "ffprobe", "-v", "error", "-select_streams", "a:0",
+		"-show_entries", "stream_tags=language", "-of", "csv=p=0", path).Output()
+	require.NoError(t, err)
+	assert.Equal(t, "fre", strings.TrimSpace(string(out)))
 }
 
 // A Track missing from disk fails the join as a generation error.
@@ -123,9 +221,8 @@ func TestM4BJoinGenerator_MissingTrackFails(t *testing.T) {
 	assert.ErrorIs(t, err, os.ErrNotExist)
 }
 
-// A Track that ends early, so ffmpeg reads less of it than the Scan
-// found, fails the join rather than sending a short audiobook, whichever
-// Track it is, and though the chapters span the whole length.
+// A Track cut short on disk fails preparation, before anything is sent,
+// whichever Track it is.
 func TestM4BJoinGenerator_TruncatedTrackFails(t *testing.T) {
 	t.Parallel()
 	testgen.SkipIfNoFFmpeg(t)
@@ -139,19 +236,60 @@ func TestM4BJoinGenerator_TruncatedTrackFails(t *testing.T) {
 			info, err := os.Stat(path)
 			require.NoError(t, err)
 			require.NoError(t, os.Truncate(path, info.Size()/4))
-			zero, second := int64(0), int64(3000)
-			file.Chapters = []*models.Chapter{
-				{Title: "One", SortOrder: 0, StartTimestampMs: &zero},
-				{Title: "Two", SortOrder: 1, StartTimestampMs: &second},
-			}
 
-			gen, err := filegen.GeneratorForFile(file, models.FileTypeM4B)
+			src, err := filegen.OpenSource(file.Filepath)
 			require.NoError(t, err)
-			err = gen.Generate(context.Background(), file.Filepath, filepath.Join(t.TempDir(), "out.m4b"), joinBook(), file)
+			defer src.Close()
+			_, err = joinGenerator(t, file).Prepare(context.Background(), src, joinBook(), file)
 			var genErr *filegen.GenerationError
 			require.ErrorAs(t, err, &genErr)
 		})
 	}
+}
+
+// Audio shorter than the Scan found, as when ffmpeg skips part of a damaged
+// Track and still exits cleanly, fails the join before its index is written,
+// so what was sent never looks like a whole audiobook.
+func TestM4BJoinGenerator_ShortAudioFailsBeforeTheIndex(t *testing.T) {
+	t.Parallel()
+	testgen.SkipIfNoFFmpeg(t)
+	file := m4bTrackFile(t, t.TempDir(), 3, 44100, 44100)
+	file.Tracks[1].DurationSeconds = 30
+	zero, second := int64(0), int64(3000)
+	file.Chapters = []*models.Chapter{
+		{Title: "One", SortOrder: 0, StartTimestampMs: &zero},
+		{Title: "Two", SortOrder: 1, StartTimestampMs: &second},
+	}
+
+	src, err := filegen.OpenSource(file.Filepath)
+	require.NoError(t, err)
+	defer src.Close()
+	prepared, err := joinGenerator(t, file).Prepare(context.Background(), src, joinBook(), file)
+	require.NoError(t, err)
+	var out bytes.Buffer
+	err = prepared.Write(context.Background(), &out)
+	var genErr *filegen.GenerationError
+	require.ErrorAs(t, err, &genErr)
+	assert.Contains(t, err.Error(), "shorter")
+	assert.NotContains(t, out.String(), "moov")
+}
+
+// A Track replaced on disk while the join runs fails it.
+func TestM4BJoinGenerator_TrackChangedWhileWriting(t *testing.T) {
+	t.Parallel()
+	testgen.SkipIfNoFFmpeg(t)
+	file := m4bTrackFile(t, t.TempDir(), 3, 44100, 44100)
+	src, err := filegen.OpenSource(file.Filepath)
+	require.NoError(t, err)
+	defer src.Close()
+	prepared, err := joinGenerator(t, file).Prepare(context.Background(), src, joinBook(), file)
+	require.NoError(t, err)
+
+	later := time.Now().Add(time.Hour)
+	require.NoError(t, os.Chtimes(file.Tracks[1].Filepath, later, later))
+	err = prepared.Write(context.Background(), io.Discard)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "changed")
 }
 
 // probedChapter is a chapter as ffprobe reads it: title and start in ms.

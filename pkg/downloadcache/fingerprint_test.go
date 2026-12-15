@@ -1252,3 +1252,19 @@ func TestComputeFingerprint_TrackListChangesHash(t *testing.T) {
 	withoutTracks := &models.File{FileType: models.FileTypeMP3, Filepath: first}
 	assert.Equal(t, hash(withoutTracks), hash(single), "one Track fingerprints as the File's own file")
 }
+
+// Deleting a File's chapters changes its download even when Shisho held
+// none to begin with, since its own no longer stay.
+func TestComputeFingerprint_ClearedChapters(t *testing.T) {
+	t.Parallel()
+	hash := func(source *string) string {
+		fp, err := ComputeFingerprint(&models.Book{Title: "T"}, &models.File{FileType: models.FileTypeM4B, ChapterSource: source})
+		require.NoError(t, err)
+		h, err := fp.Hash()
+		require.NoError(t, err)
+		return h
+	}
+	untouched := hash(nil)
+	assert.Equal(t, untouched, hash(pointerutil.String(models.DataSourceM4BMetadata)))
+	assert.NotEqual(t, untouched, hash(pointerutil.String(models.DataSourceManual)))
+}

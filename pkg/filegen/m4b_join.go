@@ -3,6 +3,7 @@ package filegen
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,7 +13,6 @@ import (
 
 	"github.com/pkg/errors"
 	"github.com/shishobooks/shisho/pkg/ffmpeg"
-	"github.com/shishobooks/shisho/pkg/fileutils"
 	"github.com/shishobooks/shisho/pkg/models"
 	"github.com/shishobooks/shisho/pkg/mp4"
 )
@@ -21,9 +21,9 @@ import (
 // from them by ffmpeg, with Shisho's metadata and chapters (ADR 0036). When
 // every Track shares its codec, sample rate and channels the audio is
 // copied; otherwise it is transcoded to AAC, one transcode at a time across
-// the server. ffmpeg's MP4 output can't stream, so the join is built in full
-// before it is sent: it isn't a StreamGenerator, and the download cache
-// builds it into its staging directory.
+// the server. ffmpeg writes the joined audio to a pipe in fragments, which
+// go out as they come, and the index that makes them an ordinary M4B follows
+// (mp4.CopyFragments), so the join streams; its size isn't known up front.
 type M4BJoinGenerator struct{}
 
 // SupportedType returns the file type this generator handles.
@@ -31,64 +31,126 @@ func (g *M4BJoinGenerator) SupportedType() string {
 	return models.FileTypeM4B
 }
 
-// Generate joins the File's Tracks into one M4B at destPath. srcPath, the
-// first Track's, is not read: the Tracks are. It fails with a
-// GenerationError wrapping ffmpeg.ErrUnavailable when ffmpeg isn't
-// installed.
-func (g *M4BJoinGenerator) Generate(ctx context.Context, _, destPath string, book *models.Book, file *models.File) error {
+// Generate joins the File's Tracks into one M4B at destPath. srcPath is the
+// first Track's.
+func (g *M4BJoinGenerator) Generate(ctx context.Context, srcPath, destPath string, book *models.Book, file *models.File) error {
+	return generateFile(ctx, g, models.FileTypeM4B, srcPath, destPath, book, file)
+}
+
+// Prepare checks that every Track is a whole MP4 and builds the metadata,
+// reading the first Track from src and opening the others one at a time, so
+// a Track that is missing or cut short fails before anything is sent. It
+// fails with a GenerationError wrapping ffmpeg.ErrUnavailable when ffmpeg
+// isn't installed.
+func (g *M4BJoinGenerator) Prepare(ctx context.Context, src Source, book *models.Book, file *models.File) (Prepared, error) {
 	tracks := slices.Clone(file.Tracks)
 	models.SortTracks(tracks)
 	if len(tracks) == 0 {
-		return NewGenerationError(models.FileTypeM4B, nil, "the file has no Tracks")
+		return nil, NewGenerationError(models.FileTypeM4B, nil, "the file has no Tracks")
 	}
 	stamps := make([]os.FileInfo, len(tracks))
 	for i, track := range tracks {
-		info, err := os.Stat(track.Filepath)
+		info, err := checkTrack(ctx, track, i == 0, src)
 		if err != nil {
-			return NewGenerationError(models.FileTypeM4B, errors.WithStack(err), fmt.Sprintf("failed to read Track %d", i+1))
+			return nil, NewGenerationError(models.FileTypeM4B, err, fmt.Sprintf("failed to read Track %d: %s", i+1, err))
 		}
 		stamps[i] = info
 	}
 	if !ffmpeg.Available() {
-		return NewGenerationError(models.FileTypeM4B, errors.WithStack(ffmpeg.ErrUnavailable), "ffmpeg is needed to join the Tracks")
+		return nil, NewGenerationError(models.FileTypeM4B, errors.WithStack(ffmpeg.ErrUnavailable), "ffmpeg is needed to join the Tracks")
 	}
 
-	work, err := fileutils.MkdirTemp(filepath.Dir(destPath), "."+filepath.Base(destPath)+".join-*", 0o700)
+	// The Tracks' own tags each describe a part, so the metadata is
+	// Shisho's alone.
+	duration := tracksDuration(tracks)
+	m4b := &M4BGenerator{}
+	meta := m4b.buildMetadata(book, file, &mp4.Metadata{Duration: duration})
+	if err := m4b.loadCover(file, meta); err != nil {
+		return nil, NewGenerationError(models.FileTypeM4B, err, "failed to load cover image")
+	}
+	return &m4bJoinPrepared{tracks: tracks, stamps: stamps, duration: duration, meta: meta}, nil
+}
+
+// checkTrack checks that track is a whole MP4, reading it through src for
+// the first Track, and returns what is on disk there.
+func checkTrack(ctx context.Context, track *models.FileTrack, first bool, src Source) (os.FileInfo, error) {
+	if strings.ContainsAny(track.Filepath, "\r\n") {
+		return nil, errors.New("its path holds a line break")
+	}
+	info, err := os.Stat(track.Filepath)
 	if err != nil {
-		return NewGenerationError(models.FileTypeM4B, err, "failed to create a directory for the join")
+		return nil, errors.WithStack(err)
 	}
-	defer os.RemoveAll(work)
-	joined := filepath.Join(work, "joined.m4b")
-
-	expected := tracksDuration(tracks)
-	chapters, err := writeChapterMetadata(work, file.Chapters, expected)
-	if err != nil {
-		return NewGenerationError(models.FileTypeM4B, err, "failed to write the chapters for the join")
+	if !first {
+		f, err := OpenSource(track.Filepath)
+		if err != nil {
+			return nil, err
+		}
+		defer f.Close()
+		src = f
 	}
+	return info, mp4.CheckComplete(ctx, src, src.Size())
+}
 
-	joinCtx, cancel := context.WithTimeout(ctx, joinTimeout)
+type m4bJoinPrepared struct {
+	tracks []*models.FileTrack
+	// stamps are the Tracks on disk at preparation.
+	stamps []os.FileInfo
+	// duration is the Tracks' length together.
+	duration time.Duration
+	meta     *mp4.Metadata
+}
+
+func (p *m4bJoinPrepared) Size() (int64, bool) {
+	return 0, false
+}
+
+// Write joins the Tracks into w. A join that came out short, or whose Tracks
+// changed meanwhile, fails before the index is written, so what was sent
+// never opens as a whole audiobook.
+func (p *m4bJoinPrepared) Write(ctx context.Context, w io.Writer) error {
+	ctx, cancel := context.WithTimeout(ctx, joinTimeout)
 	defer cancel()
-	if sharedAudioFormat(tracks) {
-		err = concatCopy(joinCtx, work, tracks, chapters, joined)
-	} else {
-		err = concatTranscode(joinCtx, tracks, chapters, joined)
+
+	var audio *mp4.FragmentedAudio
+	join := concatTranscode
+	if sharedAudioFormat(p.tracks) {
+		join = concatCopy
 	}
+	err := join(ctx, p.tracks, w, func(w io.Writer, r io.Reader) (err error) {
+		audio, err = mp4.CopyFragments(ctx, w, r)
+		return err
+	})
 	if err != nil {
-		return NewGenerationError(models.FileTypeM4B, err, "failed to join the Tracks")
+		return NewGenerationError(models.FileTypeM4B, err, "failed to join the Tracks: "+err.Error())
 	}
-	if err := checkJoinedDuration(ctx, joined, expected, len(tracks)); err != nil {
-		return NewGenerationError(models.FileTypeM4B, err, "the joined file is shorter than its Tracks")
+	if err := p.checkDuration(audio.AudioDuration()); err != nil {
+		return err
 	}
-	for i, track := range tracks {
+	for i, track := range p.tracks {
 		info, err := os.Stat(track.Filepath)
-		if err != nil || info.Size() != stamps[i].Size() || !info.ModTime().Equal(stamps[i].ModTime()) {
-			return NewGenerationError(models.FileTypeM4B, err, "a Track changed on disk while the Tracks were joined")
+		if err != nil || info.Size() != p.stamps[i].Size() || !info.ModTime().Equal(p.stamps[i].ModTime()) {
+			return NewGenerationError(models.FileTypeM4B, err, fmt.Sprintf("Track %d changed on disk while it was being sent", i+1))
 		}
 	}
+	if err := audio.WriteIndex(w, p.meta); err != nil {
+		return NewGenerationError(models.FileTypeM4B, err, "failed to write file")
+	}
+	return nil
+}
 
-	// The joined file is the source of an ordinary M4B; the File's
-	// chapters are already in File-wide times.
-	return (&M4BGenerator{}).Generate(ctx, joined, destPath, book, file)
+// checkDuration fails a join whose audio came out shorter than its Tracks,
+// as when ffmpeg skips part of a damaged Track but still exits cleanly
+// (-xerror can't catch it: it also fails on the out-of-order timestamps
+// every copy join of AAC parts warns about). Each Track may lose a little to
+// its encoder's priming.
+func (p *m4bJoinPrepared) checkDuration(got time.Duration) error {
+	slack := time.Second + time.Duration(len(p.tracks))*250*time.Millisecond
+	if got >= p.duration-slack {
+		return nil
+	}
+	return NewGenerationError(models.FileTypeM4B, nil, fmt.Sprintf("the joined audio is shorter than its Tracks: %s of %s",
+		got.Round(time.Second), p.duration.Round(time.Second)))
 }
 
 // tracksDuration is the Tracks' length together.
@@ -98,73 +160,6 @@ func tracksDuration(tracks []*models.FileTrack) time.Duration {
 		total += t.DurationSeconds
 	}
 	return time.Duration(total * float64(time.Second))
-}
-
-// checkJoinedDuration fails a join whose audio came out shorter than its
-// Tracks, as when ffmpeg skips part of a damaged Track but still exits
-// cleanly (-xerror can't catch it: it also fails on the out-of-order
-// timestamps every copy join of AAC parts warns about). It measures the
-// audio's samples, not the movie's duration, which the chapter track and a
-// gap in the timestamps lengthen. Each Track may lose a little to its
-// encoder's priming.
-func checkJoinedDuration(ctx context.Context, joined string, expected time.Duration, tracks int) error {
-	if err := ctx.Err(); err != nil {
-		return errors.WithStack(err)
-	}
-	got, err := mp4.AudioSampleDuration(joined)
-	if err != nil {
-		return err
-	}
-	slack := time.Second + time.Duration(tracks)*250*time.Millisecond
-	if got < expected-slack {
-		return errors.Errorf("joined %s of %s", got.Round(time.Second), expected.Round(time.Second))
-	}
-	return nil
-}
-
-// writeChapterMetadata writes the File's chapters as an ffmetadata file in
-// work and returns its path, or "" when the File has none. ffmpeg needs
-// them while it joins to write the MP4 chapter track players read, which
-// the M4B rewrite afterwards only updates (pkg/mp4).
-func writeChapterMetadata(work string, chapters []*models.Chapter, duration time.Duration) (string, error) {
-	converted := convertModelChaptersToMP4(chapters, duration)
-	if len(converted) == 0 {
-		return "", nil
-	}
-	var b strings.Builder
-	b.WriteString(";FFMETADATA1\n")
-	for _, ch := range converted {
-		end := max(ch.End, ch.Start)
-		fmt.Fprintf(&b, "[CHAPTER]\nTIMEBASE=1/1000\nSTART=%d\nEND=%d\ntitle=%s\n",
-			ch.Start.Milliseconds(), end.Milliseconds(), ffmetadataEscape(ch.Title))
-	}
-	path := filepath.Join(work, "chapters.txt")
-	return path, errors.WithStack(os.WriteFile(path, []byte(b.String()), 0o600))
-}
-
-// ffmetadataEscape escapes the characters an ffmetadata value can't hold
-// as they are.
-func ffmetadataEscape(value string) string {
-	var b strings.Builder
-	for _, r := range value {
-		switch r {
-		case '=', ';', '#', '\\', '\n':
-			b.WriteRune('\\')
-		case '\r':
-			continue
-		}
-		b.WriteRune(r)
-	}
-	return b.String()
-}
-
-// chapterArgs maps the chapters at ffmetadata input index input, or drops
-// every input's chapters when there are none.
-func chapterArgs(chapters string, input int) (inputs, mapping []string) {
-	if chapters == "" {
-		return nil, []string{"-map_chapters", "-1"}
-	}
-	return []string{"-f", "ffmetadata", "-i", chapters}, []string{"-map_chapters", strconv.Itoa(input)}
 }
 
 // audioFormat is what a copy join needs every Track to share.
@@ -193,33 +188,35 @@ func sharedAudioFormat(tracks []*models.FileTrack) bool {
 	return true
 }
 
+// copyFunc moves ffmpeg's output from r to w.
+type copyFunc func(w io.Writer, r io.Reader) error
+
+// fragmentArgs make ffmpeg write its output, the audio alone, to a pipe as
+// it goes: an MP4 in fragments of 10 seconds. The chapters, tags and cover
+// come from Shisho. delay_moov has the codec's setup written after the first
+// audio, which some codecs' come from.
+var fragmentArgs = []string{
+	"-map_chapters", "-1",
+	"-movflags", "+delay_moov+default_base_moof", "-frag_duration", "10000000",
+	"-f", "mp4", "pipe:1",
+}
+
 // concatCopy joins the Tracks with ffmpeg's concat demuxer, copying the
-// audio as it is. Only the audio is kept: the chapters and cover come from
-// Shisho.
-func concatCopy(ctx context.Context, work string, tracks []*models.FileTrack, chapters, out string) error {
+// audio as it is, and has move send the output to out.
+func concatCopy(ctx context.Context, tracks []*models.FileTrack, out io.Writer, move copyFunc) error {
 	var list strings.Builder
 	for _, t := range tracks {
-		if strings.ContainsAny(t.Filepath, "\r\n") {
-			return errors.Errorf("a Track's path holds a line break: %q", t.Filepath)
-		}
-		// The list resolves a relative path against its own directory.
 		path, err := filepath.Abs(t.Filepath)
 		if err != nil {
 			return errors.WithStack(err)
 		}
-		// The concat list quotes a path in single quotes, ending the quote
-		// around each single quote in it.
-		list.WriteString("file '" + strings.ReplaceAll(path, "'", `'\''`) + "'\n")
+		// The list quotes a path in single quotes, ending the quote around
+		// each single quote in it. Without the file: scheme, ffmpeg resolves
+		// even an absolute path against the pipe the list comes from.
+		list.WriteString("file 'file:" + strings.ReplaceAll(path, "'", `'\''`) + "'\n")
 	}
-	listPath := filepath.Join(work, "tracks.txt")
-	if err := os.WriteFile(listPath, []byte(list.String()), 0o600); err != nil {
-		return errors.WithStack(err)
-	}
-	chapterInputs, chapterMapping := chapterArgs(chapters, 1)
-	args := append([]string{"-f", "concat", "-safe", "0", "-i", listPath}, chapterInputs...)
-	args = append(args, "-map", "0:a", "-c", "copy")
-	args = append(args, chapterMapping...)
-	return ffmpeg.Run(ctx, append(args, "-f", "mp4", out)...)
+	args := []string{"-f", "concat", "-safe", "0", "-protocol_whitelist", "file,pipe", "-i", "pipe:0", "-map", "0:a:0", "-c", "copy"}
+	return ffmpeg.Pipe(ctx, strings.NewReader(list.String()), func(r io.Reader) error { return move(out, r) }, append(args, fragmentArgs...)...)
 }
 
 // AAC bitrate bounds for a transcode: the output matches the source's
@@ -233,8 +230,9 @@ const (
 // concatTranscode joins Tracks whose formats differ by decoding each and
 // encoding the whole to AAC, at the highest sample rate and channel count
 // among them (stereo at most) and their average bitrate within the bounds.
-// It waits for the server's transcode slot first.
-func concatTranscode(ctx context.Context, tracks []*models.FileTrack, chapters, out string) error {
+// It waits for the server's transcode slot first, and has move send the
+// output to out.
+func concatTranscode(ctx context.Context, tracks []*models.FileTrack, out io.Writer, move copyFunc) error {
 	sampleRate, channels, bitrate := transcodeTarget(tracks)
 	layout := "mono"
 	if channels > 1 {
@@ -251,22 +249,13 @@ func concatTranscode(ctx context.Context, tracks []*models.FileTrack, chapters, 
 		fmt.Fprintf(&filter, "[a%d]", i)
 	}
 	fmt.Fprintf(&filter, "concat=n=%d:v=0:a=1[out]", len(tracks))
-	chapterInputs, chapterMapping := chapterArgs(chapters, len(tracks))
-	args = append(args, chapterInputs...)
 	args = append(args,
 		"-filter_complex", filter.String(),
 		"-map", "[out]",
 		"-c:a", "aac", "-b:a", strconv.Itoa(bitrate),
 	)
-	args = append(args, chapterMapping...)
-	args = append(args, "-f", "mp4", out)
 
-	release, err := ffmpeg.AcquireTranscode(ctx)
-	if err != nil {
-		return err
-	}
-	defer release()
-	return ffmpeg.Run(ctx, args...)
+	return ffmpeg.Transcode(ctx, out, move, append(args, fragmentArgs...)...)
 }
 
 // transcodeTarget picks a transcode's sample rate, channels and bitrate.

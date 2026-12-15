@@ -113,9 +113,12 @@ func (g *M4BGenerator) buildMetadata(book *models.Book, file *models.File, src *
 		UnknownAtoms: src.UnknownAtoms,
 	}
 
-	// Use database chapters if available, otherwise preserve source chapters
+	// Use database chapters if available, otherwise preserve source chapters,
+	// unless the user deleted them
 	if file != nil && len(file.Chapters) > 0 {
 		meta.Chapters = convertModelChaptersToMP4(file.Chapters, src.Duration)
+	} else if file.ChaptersCleared() {
+		meta.Chapters = nil
 	}
 
 	// Set description from book if available. Mirror into ©cmt (Comment) too

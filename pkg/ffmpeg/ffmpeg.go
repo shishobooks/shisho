@@ -6,14 +6,16 @@ package ffmpeg
 import (
 	"bytes"
 	"context"
+	"io"
 	"os/exec"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/pkg/errors"
 )
 
-// ErrUnavailable is returned by Run when ffmpeg isn't on PATH.
+// ErrUnavailable is returned by Pipe when ffmpeg isn't on PATH.
 var ErrUnavailable = errors.New("ffmpeg is not installed")
 
 var binary atomic.Pointer[string]
@@ -48,19 +50,44 @@ func Available() bool {
 // lines say what failed.
 const stderrTail = 2048
 
-// Run runs ffmpeg with args, quietly, and returns an error carrying the end
-// of its error output when it fails, or ErrUnavailable when it isn't
-// installed.
-func Run(ctx context.Context, args ...string) error {
+// Pipe runs ffmpeg with args, quietly, with stdin as its input when it isn't
+// nil, and hands its standard output to read while it runs. When read returns
+// before the output ends, Pipe stops ffmpeg and returns read's error.
+// Otherwise it returns ffmpeg's failure first, carrying the end of its error
+// output, then read's error, so output that read took as complete may still
+// be cut short: act on it only once Pipe returns nil. It returns
+// ErrUnavailable when ffmpeg isn't installed.
+func Pipe(ctx context.Context, stdin io.Reader, read func(io.Reader) error, args ...string) error {
 	path, err := exec.LookPath(Binary())
 	if err != nil {
 		return errors.WithStack(ErrUnavailable)
 	}
+	runCtx, stop := context.WithCancel(ctx)
+	defer stop()
 	args = append([]string{"-nostdin", "-hide_banner", "-loglevel", "error"}, args...)
-	cmd := exec.CommandContext(ctx, path, args...)
+	cmd := exec.CommandContext(runCtx, path, args...)
+	cmd.Stdin = stdin
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return errors.WithStack(err)
+	}
+	if err := cmd.Start(); err != nil {
+		return errors.WithStack(err)
+	}
+
+	output := &endReader{r: stdout}
+	readErr := read(output)
+	if !output.ended {
+		stop()
+		_ = cmd.Wait()
+		if ctx.Err() != nil {
+			return errors.WithStack(ctx.Err())
+		}
+		return readErr
+	}
+	if err := cmd.Wait(); err != nil {
 		if ctx.Err() != nil {
 			return errors.WithStack(ctx.Err())
 		}
@@ -70,7 +97,21 @@ func Run(ctx context.Context, args ...string) error {
 		}
 		return errors.Wrapf(err, "ffmpeg failed: %s", message)
 	}
-	return nil
+	return readErr
+}
+
+// endReader notes when r has nothing more to read.
+type endReader struct {
+	r     io.Reader
+	ended bool
+}
+
+func (e *endReader) Read(p []byte) (int, error) {
+	n, err := e.r.Read(p)
+	if err != nil {
+		e.ended = true
+	}
+	return n, err
 }
 
 // transcodes holds one slot: transcodes run one at a time across the server,
@@ -88,4 +129,54 @@ func AcquireTranscode(ctx context.Context) (release func(), err error) {
 	case <-ctx.Done():
 		return nil, errors.WithStack(ctx.Err())
 	}
+}
+
+// yieldAfter is how long a transcode's output may wait to be taken before the
+// transcode gives up its slot.
+const yieldAfter = 250 * time.Millisecond
+
+// Transcode runs ffmpeg as Pipe does, while holding the server's transcode
+// slot, and has move send its output to out. While out takes longer than
+// yieldAfter over a write, as when a download reads straight from the
+// transcode and its client stalls, ffmpeg is waiting too, so another
+// transcode may have the slot until then.
+func Transcode(ctx context.Context, out io.Writer, move func(io.Writer, io.Reader) error, args ...string) error {
+	release, err := AcquireTranscode(ctx)
+	if err != nil {
+		return err
+	}
+	w := &yieldingWriter{ctx: ctx, w: out, release: release}
+	defer func() { w.release() }()
+	return Pipe(ctx, nil, func(r io.Reader) error { return move(w, r) }, args...)
+}
+
+// yieldingWriter gives up the transcode slot while a write to w waits.
+type yieldingWriter struct {
+	ctx context.Context
+	w   io.Writer
+	// release gives up the slot, and does nothing while another has it.
+	release func()
+}
+
+func (y *yieldingWriter) Write(p []byte) (int, error) {
+	yielded := make(chan struct{})
+	timer := time.AfterFunc(yieldAfter, func() {
+		y.release()
+		close(yielded)
+	})
+	n, err := y.w.Write(p)
+	if timer.Stop() {
+		return n, err
+	}
+	<-yielded
+	y.release = func() {}
+	if err != nil {
+		return n, err
+	}
+	release, err := AcquireTranscode(y.ctx)
+	if err != nil {
+		return n, err
+	}
+	y.release = release
+	return n, nil
 }

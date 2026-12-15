@@ -310,6 +310,13 @@ func (f *File) HasName() bool {
 	return f != nil && f.Name != nil && strings.TrimSpace(*f.Name) != ""
 }
 
+// ChaptersCleared reports whether a user deleted every chapter of the file,
+// rather than none having been found: an empty list saved as a manual edit.
+// Chapters must be loaded.
+func (f *File) ChaptersCleared() bool {
+	return f != nil && len(f.Chapters) == 0 && f.ChapterSource != nil && *f.ChapterSource == DataSourceManual
+}
+
 func (f *File) CoverExtension() string {
 	if f.CoverMimeType == nil {
 		return ""

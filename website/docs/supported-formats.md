@@ -33,7 +33,7 @@ Accented letters become plain ones, so `Les Misérables` downloads as `Les Miser
 
 ## First Downloads
 
-The first download of a CBZ, of a KePub converted from another file type, or of an EPUB made from a CBZ or KePub shows no size or progress, and an interrupted one starts over. The same goes for an MP3 audiobook of several files. An AZW3 converted from another file type, or an M4B audiobook of several files, shows its size, but its first download starts only once the whole file is built. Joining an M4B whose files need re-encoding can take minutes for a long book, longer than some reverse proxies and reading apps wait for a response; try the download again once it is built. Later downloads of the same file show their size while it stays in the download cache.
+The first download of a CBZ, of a KePub converted from another file type, or of an EPUB made from a CBZ or KePub shows no size or progress, and an interrupted one starts over. The same goes for an MP3 or M4B audiobook of several files. An AZW3 converted from another file type shows its size, but its first download starts only once the whole file is built. Files are re-encoded one audiobook at a time, so an M4B whose files need it (see [Audiobooks of Several Files](#audiobooks-of-several-files)) can wait for another to finish before its download starts. Later downloads of the same file show their size while it stays in the download cache.
 
 ## KePub
 
