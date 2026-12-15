@@ -19,7 +19,10 @@ const defaultAPKFolder = "mobile/android/app/build/outputs/apk/debug"
 // waitingOnAndroid names the flows the Android app can't run yet, by what
 // they wait for: every other flow for both platforms runs on Android
 // unchanged. A change that builds what one waits for takes it off.
-var waitingOnAndroid = map[string]string{}
+var waitingOnAndroid = map[string]string{
+	"download_and_play_tracks_offline.yaml": "multi-Track listening on Android (#1105)",
+	"listen_to_the_end_tracks.yaml":         "multi-Track listening on Android (#1105)",
+}
 
 // runAndroid runs the flows against the Android app on an emulator of the
 // run's own (emulator.go).

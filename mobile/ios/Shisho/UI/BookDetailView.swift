@@ -333,9 +333,12 @@ private struct FileCard: View {
     @State private var download: DownloadRow??
     @State private var clearing: BookDetail.File?
 
-    private var isAudiobook: Bool { file.fileType == "m4b" }
-    private var isReadable: Bool { CatalogStore.readableTypes.contains(file.fileType) }
-    private var support: FileSupport { FileSupport(fileType: file.fileType) }
+    private var isAudiobook: Bool { FileTypes.isAudiobook(file.fileType) }
+    /// An audiobook this version can play: not one that requires something
+    /// it doesn't know (ADR 0037).
+    private var isPlayable: Bool { isAudiobook && support.isSupported }
+    private var isReadable: Bool { CatalogStore.readableTypes.contains(file.fileType) && support.isSupported }
+    private var support: FileSupport { FileSupport(fileType: file.fileType, requires: file.requires) }
 
     private var readLabel: String {
         String(localized: "Read \(name)")
@@ -492,7 +495,7 @@ private struct FileCard: View {
 
     private var actions: some View {
         Group {
-            if isAudiobook {
+            if isPlayable {
                 // Every audiobook File plays from here; the Listen button
                 // above plays the one listened to last.
                 Button { model.listen(fileID: file.id) } label: {

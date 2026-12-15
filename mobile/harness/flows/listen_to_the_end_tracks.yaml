@@ -1,0 +1,68 @@
+# An audiobook of three MP3 Tracks against a server that accepts only app
+# protocol 1, as one that hasn't upgraded: its Book shows with nothing to
+# play. The server upgrades, and a refresh moves the app up to protocol 2,
+# which fetches the catalog again with the File in it. Then it's streamed
+# Track by Track on one timeline to its end, and the server has the place,
+# a Reading Session, and a finished Read-through (#1104).
+appId: ${APP_ID}
+name: Listen to the end of an audiobook of several Tracks after the server upgrades
+---
+- runScript:
+    file: scripts/accept_app_protocols.js
+    env:
+      CONTROL: ${CONTROL}
+      RANGE: 1-1
+- runFlow: subflows/launch_signed_in.yaml
+- runFlow:
+    file: subflows/open_book.yaml
+    env:
+      TITLE: Winter Tracks
+# Protocol 1 leaves a File of several Tracks out of its Book (ADR 0037).
+- assertNotVisible:
+    id: book.listen
+- assertNotVisible:
+    id: file\.open\.[0-9]+
+
+# The server takes its own range again, protocols 1 to 2.
+- runScript:
+    file: scripts/go_online.js
+    env:
+      CONTROL: ${CONTROL}
+- runFlow:
+    file: subflows/refresh_until.yaml
+    env:
+      TEXT: (Listen|Listen again|Resume listening)
+- scrollUntilVisible:
+    element:
+      id: book.listen
+    direction: DOWN
+    timeout: 60000
+- runFlow:
+    file: subflows/tap_player.yaml
+    env:
+      CONTROL_ID: book.listen
+- extendedWaitUntil:
+    visible:
+      id: player.chapter
+    timeout: 30000
+# Playback ending stops the player, which syncs.
+- extendedWaitUntil:
+    visible:
+      id: player.playPause
+      text: Play
+    timeout: 30000
+- assertNotVisible:
+    id: player.error
+# Each Track's title names its chapter; the last one's shows once playback
+# has stopped at the end.
+- assertVisible:
+    id: player.chapter
+    text: Thaw
+- runScript:
+    file: scripts/assert_listened.js
+    env:
+      CONTROL: ${CONTROL}
+      TITLE: Winter Tracks
+- assertTrue:
+    condition: ${output.serverCheck == "ok"}
+    label: The server check passed

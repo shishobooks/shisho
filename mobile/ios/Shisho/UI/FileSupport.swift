@@ -1,15 +1,16 @@
 import Foundation
 
 /// What the app offers for a File, by whether this version knows its File
-/// Type (ADR 0021). One it doesn't know is still listed on its Book's page,
+/// Type (ADR 0021) and everything the File requires (ADR 0037). One it
+/// can't open is still listed on its Book's page,
 /// saying it's not supported in place of its facts, with Download there but
 /// disabled; the queries for Downloads leave it out
-/// (`CatalogStore.downloadableTypes`).
+/// (`CatalogStore.openableFile`).
 struct FileSupport: Equatable, Sendable {
     let isSupported: Bool
 
-    init(fileType: String) {
-        isSupported = FileTypes.isKnown(fileType)
+    init(fileType: String, requires: [String] = []) {
+        isSupported = FileTypes.isKnown(fileType) && FileRequirements.supported(requires)
     }
 
     /// What the File's row on its Book's page says in place of its facts,

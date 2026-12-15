@@ -3,6 +3,7 @@ package shishoapp
 import (
 	"database/sql"
 	"net/http"
+	"path/filepath"
 	"strconv"
 
 	"github.com/labstack/echo/v4"
@@ -193,16 +194,62 @@ func (h *handler) share(c echo.Context) error {
 }
 
 // stream serves an audiobook File for playback, with Range support so the
-// player can seek. Only audiobooks stream; anything else downloads.
+// player can seek. Only audiobooks stream; anything else downloads. A File
+// of several Tracks has no one file to stream: the app streams each Track
+// (trackStream).
 func (h *handler) stream(c echo.Context) error {
 	file, err := h.requireFile(c, false)
 	if err != nil {
 		return err
 	}
-	if !models.IsAudiobookFileType(file.FileType) {
+	if !models.IsAudiobookFileType(file.FileType) || file.IsMultiTrack() {
 		return errcodes.NotFound("File")
 	}
 	return httputil.ServeFile(c, file.Filepath, books.MissingFromDisk(file),
+		httputil.WithContentType(models.FileTypeMimeType(file.FileType)),
+		httputil.WithCacheControl("private, no-store"))
+}
+
+// requireTrack loads the :trackId Track of the :id File, as requireFile
+// allows it. A Track of another File, or missing from disk, is a 404.
+func (h *handler) requireTrack(c echo.Context) (*models.File, *models.FileTrack, error) {
+	file, err := h.requireFile(c, false)
+	if err != nil {
+		return nil, nil, err
+	}
+	trackID, err := httputil.ParamID(c, "trackId", "Track")
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, track := range file.Tracks {
+		if track.ID == trackID {
+			return file, track, nil
+		}
+	}
+	return nil, nil, errcodes.NotFound("Track")
+}
+
+// trackDownload serves one of an audiobook File's Tracks as it sits in the
+// library, with Range support, so an interrupted download resumes. A
+// Download of the File is its Tracks, kept together.
+func (h *handler) trackDownload(c echo.Context) error {
+	file, track, err := h.requireTrack(c)
+	if err != nil {
+		return err
+	}
+	return httputil.ServeFile(c, track.Filepath, errcodes.NotFound("Track"),
+		httputil.WithContentType(models.FileTypeMimeType(file.FileType)),
+		httputil.WithAttachment(filepath.Base(track.Filepath)))
+}
+
+// trackStream serves one of an audiobook File's Tracks for playback, with
+// Range support so the player can seek.
+func (h *handler) trackStream(c echo.Context) error {
+	file, track, err := h.requireTrack(c)
+	if err != nil {
+		return err
+	}
+	return httputil.ServeFile(c, track.Filepath, errcodes.NotFound("Track"),
 		httputil.WithContentType(models.FileTypeMimeType(file.FileType)),
 		httputil.WithCacheControl("private, no-store"))
 }

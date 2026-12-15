@@ -51,6 +51,9 @@ type fixture struct {
 	e        *echo.Echo
 	h        *handler
 	password string
+	// protocol is the app protocol requests name when they don't name one,
+	// Protocol when empty.
+	protocol string
 }
 
 // newFixture serves the Device surface. opts configure its download cache,
@@ -169,7 +172,7 @@ func (f *fixture) do(r call) *httptest.ResponseRecorder {
 	}
 	switch r.protocol {
 	case "":
-		req.Header.Set(HeaderAppProtocol, strconv.Itoa(Protocol))
+		req.Header.Set(HeaderAppProtocol, f.defaultProtocol())
 	case "none":
 	default:
 		req.Header.Set(HeaderAppProtocol, r.protocol)
@@ -189,6 +192,15 @@ func (f *fixture) do(r call) *httptest.ResponseRecorder {
 	rec := httptest.NewRecorder()
 	f.e.ServeHTTP(rec, req)
 	return rec
+}
+
+// defaultProtocol is the protocol a request names when it doesn't name its
+// own.
+func (f *fixture) defaultProtocol() string {
+	if f.protocol != "" {
+		return f.protocol
+	}
+	return strconv.Itoa(Protocol)
 }
 
 func signInBody(username, password string) string {
@@ -262,8 +274,8 @@ func TestSignIn_CreatesAnAppDevice(t *testing.T) {
 	assert.Equal(t, "iPhone", resp.DeviceName)
 	assert.Equal(t, AppUser{ID: userID, Username: "reader"}, resp.User)
 	assert.Equal(t, "v0.10.0", resp.ServerVersion)
-	assert.Equal(t, 1, resp.Server.ProtocolMin)
-	assert.Equal(t, 1, resp.Server.ProtocolMax)
+	assert.Equal(t, ProtocolMin, resp.Server.ProtocolMin)
+	assert.Equal(t, Protocol, resp.Server.ProtocolMax)
 	assert.Equal(t, testInstanceID, resp.Server.InstanceID)
 
 	device, err := f.h.devices.Retrieve(f.ctx, userID, resp.DeviceID)
@@ -409,7 +421,7 @@ func TestProtocol_OutsideTheRangeIs426(t *testing.T) {
 		f := newFixture(t)
 		f.addUser()
 		credential := f.signIn()
-		rec := f.do(call{path: "/mobile/changes?cursor=0", credential: credential, protocol: "2"})
+		rec := f.do(call{path: "/mobile/changes?cursor=0", credential: credential, protocol: strconv.Itoa(Protocol + 1)})
 		require.Equal(t, http.StatusUpgradeRequired, rec.Code)
 		assert.Equal(t, "server_update_required", errorCode(t, rec))
 		assert.Equal(t, "v0.10.0", rec.Header().Get(HeaderServerVersion))
@@ -566,6 +578,8 @@ func TestFeed_BookDocument(t *testing.T) {
 			Chapters:     []FeedChapter{},
 			Identifiers:  []FeedIdentifier{},
 			Pages:        []string{},
+			Tracks:       []FeedTrack{},
+			Requires:     []string{},
 			Filepath:     "/library/1/dune.epub",
 			CreatedAt:    time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC),
 		}},

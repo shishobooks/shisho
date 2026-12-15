@@ -271,6 +271,10 @@ final class DownloadManager {
     /// When each transfer this launch started began, so a late stop's resume
     /// data replaces only one that has barely started.
     @ObservationIgnored private var startedAt: [TransferID: Date] = [:]
+    /// For each transfer of one of a multi-Track File's Tracks, how far
+    /// through the File's bytes the Tracks already here reach and the share
+    /// the Track is, so the File's progress runs from 0 to 1 once.
+    @ObservationIgnored private var shares: [TransferID: (done: Double, share: Double)] = [:]
     private static let freshTransfer: TimeInterval = 10
     /// Transfers that failed in a row without finishing, by File, so one
     /// that keeps failing stops being tried.
@@ -341,7 +345,9 @@ final class DownloadManager {
     /// whose removal was cut short, so their space isn't lost for good.
     private func sweep(keeping rows: [DownloadRow]) {
         let fileManager = FileManager.default
+        // A queued Download of several Tracks keeps those gathered so far.
         let kept = Set(rows.map { "\($0.fileID).\($0.fileType)" })
+            .union(rows.filter { $0.state == .queued }.map { copies.staging(fileID: $0.fileID, fileType: $0.fileType).lastPathComponent })
         for name in (try? fileManager.contentsOfDirectory(atPath: folder.path)) ?? [] where name != "Resume" && !kept.contains(name) {
             try? fileManager.removeItem(at: folder.appendingPathComponent(name))
         }
@@ -361,7 +367,8 @@ final class DownloadManager {
 
     /// The File's Download on the device, or nil without a finished one.
     /// A File the server replaced is queued again with its old copy still
-    /// here, which is used until the new one arrives.
+    /// here, which is used until the new one arrives. A File of several
+    /// Tracks has a folder of them (`TrackList.stored`).
     nonisolated func localFile(fileID: Int) -> URL? {
         guard let row = try? store.pool.read({ try CatalogStore.download($0, fileID: fileID) }), row.state == .done || row.replacing else {
             return nil
@@ -473,6 +480,7 @@ final class DownloadManager {
         for fileID in fileIDs {
             if let row = rows.first(where: { $0.fileID == fileID }) {
                 try? FileManager.default.removeItem(at: location(fileID: fileID, fileType: row.fileType))
+                try? FileManager.default.removeItem(at: copies.staging(fileID: fileID, fileType: row.fileType))
             }
             forget(fileID)
         }
@@ -781,8 +789,9 @@ final class DownloadManager {
             tasks[id] = task
             keptOffCellular[id] = offCellular
             running.insert(fileID)
+            noteShare(task, id: id, fileID: fileID)
             if task.countOfBytesExpectedToReceive > 0 {
-                progress[fileID] = Double(task.countOfBytesReceived) / Double(task.countOfBytesExpectedToReceive)
+                progress[fileID] = fileProgress(id, Double(task.countOfBytesReceived) / Double(task.countOfBytesExpectedToReceive))
             }
         }
         let count = found.values.reduce(0) { $0 + $1.count }
@@ -819,22 +828,75 @@ final class DownloadManager {
         for row in rows where !transfers.busy(fileID: row.fileID) && !awaitingResume.contains(row.fileID)
             && (notBefore[row.fileID].map { $0 <= now } ?? true) {
             let task: URLSessionDownloadTask
+            var expected = row.sizeBytes
             if let resumeData = DownloadResume.take(fileID: row.fileID, in: folder) {
                 task = session.downloadTask(withResumeData: resumeData)
                 resumed.insert(TransferID(task, in: session))
             } else {
-                task = session.downloadTask(with: client.downloadRequest(fileID: row.fileID))
+                // An audiobook of several Tracks downloads one Track at a
+                // time, gathering them until every one is here.
+                let next: DownloadCopies.Next
+                do {
+                    next = FileTypes.isAudiobook(row.fileType) ? try copies.next(fileID: row.fileID) : .whole
+                } catch {
+                    log("file \(row.fileID): couldn't gather its Tracks: \(Diagnostics.describe(error))")
+                    continue
+                }
+                switch next {
+                case .whole:
+                    task = session.downloadTask(with: client.downloadRequest(fileID: row.fileID))
+                case .track(let track, _, _):
+                    task = session.downloadTask(with: client.trackDownloadRequest(fileID: row.fileID, trackID: track.id))
+                    expected = track.sizeBytes
+                case .placed:
+                    arrived(row.fileID)
+                    continue
+                case .nothing:
+                    continue
+                }
             }
             task.taskDescription = String(row.fileID)
-            task.countOfBytesClientExpectsToReceive = Int64(row.sizeBytes)
+            task.countOfBytesClientExpectsToReceive = Int64(expected)
             let id = TransferID(task, in: session)
             startedAt[id] = Date()
             transfers.started(fileID: row.fileID, id: id)
             tasks[id] = task
             keptOffCellular[id] = wifiOnly
             running.insert(row.fileID)
+            noteShare(task, id: id, fileID: row.fileID)
+            if let share = shares[id], progress[row.fileID] == nil {
+                progress[row.fileID] = share.done
+            }
             task.resume()
         }
+    }
+
+    /// Notes how much of its File a transfer of one of its Tracks covers.
+    private func noteShare(_ task: URLSessionTask, id: TransferID, fileID: Int) {
+        guard let track = APIClient.trackRequested(task.originalRequest?.url ?? task.currentRequest?.url), track.fileID == fileID,
+              let share = copies.share(fileID: fileID, trackID: track.trackID) else { return }
+        shares[id] = share
+    }
+
+    /// How far through its File a transfer fraction of the way through is.
+    private func fileProgress(_ id: TransferID, _ fraction: Double) -> Double {
+        guard let share = shares[id] else { return fraction }
+        return share.done + fraction * share.share
+    }
+
+    /// A Download is on the device now.
+    private func arrived(_ fileID: Int) {
+        log("file \(fileID): downloaded")
+        // A replaced transfer finished first: the File is here, so
+        // its replacement isn't needed.
+        if let current = transfers.drop(fileID: fileID) {
+            tasks.removeValue(forKey: current)?.cancel()
+            running.remove(fileID)
+            progress[fileID] = nil
+        }
+        DownloadResume.drop(fileID: fileID, in: folder)
+        onChange?(fileID)
+        onQueuedOrArrived?()
     }
 
     /// Stops transfers in the session the setting doesn't ask for, to carry
@@ -880,25 +942,24 @@ final class DownloadManager {
         switch event {
         case .progress(let fileID, let id, let fraction):
             guard transfers.isCurrent(fileID: fileID, id: id) else { return }
-            progress[fileID] = fraction
+            progress[fileID] = fileProgress(id, fraction)
         case .finished(let fileID, let id, let kept):
             let ending = transfers.ended(fileID: fileID, id: id)
             settle(fileID: fileID, id: id, ending: ending)
             failures[fileID] = nil
             notBefore[fileID] = nil
             if kept {
-                log("file \(fileID): downloaded")
-                // A replaced transfer finished first: the File is here, so
-                // its replacement isn't needed.
-                if let current = transfers.drop(fileID: fileID) {
-                    tasks.removeValue(forKey: current)?.cancel()
-                    running.remove(fileID)
-                    progress[fileID] = nil
-                }
-                DownloadResume.drop(fileID: fileID, in: folder)
-                onChange?(fileID)
-                onQueuedOrArrived?()
+                arrived(fileID)
             }
+            pump()
+        case .trackArrived(let fileID, let id):
+            // The next Track starts at once, its progress going on from
+            // where this one's ended (`pump`).
+            let ending = transfers.ended(fileID: fileID, id: id)
+            settle(fileID: fileID, id: id, ending: ending)
+            failures[fileID] = nil
+            notBefore[fileID] = nil
+            if ending == .current { DownloadResume.drop(fileID: fileID, in: folder) }
             pump()
         case .refused(let fileID, let id, let error):
             let ending = transfers.ended(fileID: fileID, id: id)
@@ -961,6 +1022,7 @@ final class DownloadManager {
     private func settle(fileID: Int, id: TransferID, ending: Transfers<TransferID>.Ending) {
         tasks[id] = nil
         startedAt[id] = nil
+        shares[id] = nil
         keptOffCellular[id] = nil
         resumed.remove(id)
         if ending == .current {
@@ -1111,7 +1173,10 @@ struct DownloadCopies: Sendable {
     /// even while its Download's row waits to be removed.
     func publishFetched(fileID: Int, from file: URL) throws -> Fetched {
         try keepingReplaced { db, replaced in
-            guard try CatalogStore.isDownloadable(db, fileID: fileID) else { return .unknown }
+            // A File of several Tracks downloads Track by Track, in the
+            // background; its whole-File route is a zip of them.
+            guard try CatalogStore.isDownloadable(db, fileID: fileID),
+                  try CatalogStore.fileTracks(db, fileID: fileID).count <= 1 else { return .unknown }
             if let row = try CatalogStore.download(db, fileID: fileID), row.state == .done || row.replacing {
                 let destination = location(fileID: fileID, fileType: row.fileType)
                 if FileManager.default.fileExists(atPath: destination.path) { return .found(destination) }
@@ -1143,32 +1208,181 @@ struct DownloadCopies: Sendable {
             return result
         } catch {
             if let replaced {
-                _ = try? FileManager.default.replaceItemAt(replaced.place, withItemAt: replaced.copy, options: .usingNewMetadataOnly)
+                DownloadCopies.putBack(replaced)
             }
             throw error
         }
     }
 
+    /// Puts back a copy a new one replaced, when the write that put the new
+    /// one there doesn't commit.
+    private static func putBack(_ replaced: Replaced) {
+        if DownloadCopies.isFolder(replaced.place) || DownloadCopies.isFolder(replaced.copy) {
+            try? FileManager.default.removeItem(at: replaced.place)
+            try? FileManager.default.moveItem(at: replaced.copy, to: replaced.place)
+        } else {
+            _ = try? FileManager.default.replaceItemAt(replaced.place, withItemAt: replaced.copy, options: .usingNewMetadataOnly)
+        }
+    }
+
+    static func isFolder(_ url: URL) -> Bool {
+        var folder: ObjCBool = false
+        return FileManager.default.fileExists(atPath: url.path, isDirectory: &folder) && folder.boolValue
+    }
+
     /// Records the new copy, then moves file over whatever is in its place
     /// in one step, keeping the copy that was there aside (`keepingReplaced`):
     /// a move that fails rolls the row back and leaves that copy in place.
-    private func place(_ file: URL, row: DownloadRow, in db: Database, replaced: inout Replaced?) throws -> UUID? {
-        let size = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int) ?? row.sizeBytes
+    /// A multi-Track File's copy is a folder of its Tracks, which takes two
+    /// steps: the old copy moves aside, then the new one into its place.
+    private func place(_ file: URL, row: DownloadRow, sizeBytes: Int? = nil, in db: Database,
+                       replaced: inout Replaced?) throws -> UUID? {
+        let size = sizeBytes ?? (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int) ?? row.sizeBytes
         guard let copy = try CatalogStore.markDownloaded(db, fileID: row.fileID, sizeBytes: size) else { return nil }
         try DownloadSessionDelegate.prepare(folder)
         let destination = location(fileID: row.fileID, fileType: row.fileType)
         if FileManager.default.fileExists(atPath: destination.path) {
             // Named apart from every File's place, so the launch's sweep
             // deletes one a crash leaves behind.
-            let aside = "\(destination.lastPathComponent).replaced"
-            try? FileManager.default.removeItem(at: folder.appendingPathComponent(aside))
-            _ = try FileManager.default.replaceItemAt(destination, withItemAt: file, backupItemName: aside,
-                                                      options: [.usingNewMetadataOnly, .withoutDeletingBackupItem])
-            replaced = Replaced(copy: folder.appendingPathComponent(aside), place: destination)
+            let aside = folder.appendingPathComponent("\(destination.lastPathComponent).replaced")
+            try? FileManager.default.removeItem(at: aside)
+            if DownloadCopies.isFolder(file) || DownloadCopies.isFolder(destination) {
+                try FileManager.default.moveItem(at: destination, to: aside)
+                do {
+                    try FileManager.default.moveItem(at: file, to: destination)
+                } catch {
+                    try? FileManager.default.moveItem(at: aside, to: destination)
+                    throw error
+                }
+            } else {
+                _ = try FileManager.default.replaceItemAt(destination, withItemAt: file, backupItemName: aside.lastPathComponent,
+                                                          options: [.usingNewMetadataOnly, .withoutDeletingBackupItem])
+            }
+            replaced = Replaced(copy: aside, place: destination)
         } else {
             try FileManager.default.moveItem(at: file, to: destination)
         }
         return copy
+    }
+
+    // MARK: - Multi-Track Files
+
+    /// Where a multi-Track File's Tracks gather as each arrives, until
+    /// every one is there and the folder becomes its Download. Named apart
+    /// from every File's place, and kept by the launch's sweep while its
+    /// Download is queued.
+    func staging(fileID: Int, fileType: String) -> URL {
+        folder.appendingPathComponent("\(fileID).\(fileType).partial", isDirectory: true)
+    }
+
+    /// What a queued Download needs next.
+    enum Next: Equatable, Sendable {
+        /// Its File downloads whole, at the File's own route: every File but
+        /// an audiobook of several Tracks.
+        case whole
+        /// The Track to download next, from a File of several, and how far
+        /// through the File's bytes the Tracks already here reach, from 0
+        /// to 1, with the share of them this Track is.
+        case track(AudioTrack, done: Double, share: Double)
+        /// Every Track is here, and the folder is in the File's place now.
+        case placed
+        /// Nothing: the Download isn't queued anymore.
+        case nothing
+    }
+
+    /// For a queued Download of a File of several Tracks, deletes Tracks
+    /// gathered that the File doesn't have anymore, and returns the next one
+    /// to download, or puts the Download in place once every Track is here.
+    func next(fileID: Int) throws -> Next {
+        try keepingReplaced { db, replaced in
+            try advance(db, fileID: fileID, replaced: &replaced)
+        }
+    }
+
+    /// Puts a Track's transfer with the others gathered for its File, then
+    /// returns what its Download needs next, as `next` does. A Track the
+    /// File doesn't have anymore, as after a Scan found it changed, is
+    /// dropped.
+    func publishTrack(fileID: Int, trackID: Int, from file: URL) throws -> Next {
+        try keepingReplaced { db, replaced in
+            guard let row = try CatalogStore.download(db, fileID: fileID), row.state == .queued else { return .nothing }
+            let tracks = try CatalogStore.fileTracks(db, fileID: fileID)
+            if tracks.count > 1, let track = tracks.first(where: { $0.id == trackID }) {
+                let staging = staging(fileID: fileID, fileType: row.fileType)
+                try DownloadSessionDelegate.prepare(folder)
+                try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
+                let destination = staging.appendingPathComponent(TrackList.fileName(track, fileType: row.fileType))
+                try? FileManager.default.removeItem(at: destination)
+                try FileManager.default.moveItem(at: file, to: destination)
+            }
+            return try advance(db, fileID: fileID, replaced: &replaced)
+        }
+    }
+
+    private func advance(_ db: Database, fileID: Int, replaced: inout Replaced?) throws -> Next {
+        guard let row = try CatalogStore.download(db, fileID: fileID), row.state == .queued else { return .nothing }
+        let tracks = try CatalogStore.fileTracks(db, fileID: fileID)
+        let staging = staging(fileID: fileID, fileType: row.fileType)
+        guard tracks.count > 1 else {
+            try? FileManager.default.removeItem(at: staging)
+            return .whole
+        }
+        let names = tracks.map { TrackList.fileName($0, fileType: row.fileType) }
+        let wanted = Set(names)
+        var gathered = Set((try? FileManager.default.contentsOfDirectory(atPath: staging.path)) ?? [])
+        for name in gathered where !wanted.contains(name) {
+            try? FileManager.default.removeItem(at: staging.appendingPathComponent(name))
+            gathered.remove(name)
+        }
+        // A replaced Download's Tracks that didn't change come from its old
+        // copy, linked rather than copied, so only the changed ones download.
+        let old = location(fileID: fileID, fileType: row.fileType)
+        if DownloadCopies.isFolder(old) {
+            for name in names where !gathered.contains(name) {
+                let source = old.appendingPathComponent(name)
+                guard FileManager.default.fileExists(atPath: source.path) else { continue }
+                try? FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
+                if (try? FileManager.default.linkItem(at: source, to: staging.appendingPathComponent(name))) != nil {
+                    gathered.insert(name)
+                }
+            }
+        }
+        let total = max(1, tracks.reduce(0) { $0 + max(0, $1.sizeBytes) })
+        var done = 0
+        for (track, name) in zip(tracks, names) {
+            guard gathered.contains(name) else {
+                return .track(track, done: Double(done) / Double(total), share: Double(max(0, track.sizeBytes)) / Double(total))
+            }
+            done += max(0, track.sizeBytes)
+        }
+        let size = names.reduce(0) { sum, name in
+            sum + ((try? FileManager.default.attributesOfItem(atPath: staging.appendingPathComponent(name).path)[.size] as? Int) ?? 0)
+        }
+        guard try place(staging, row: row, sizeBytes: size, in: db, replaced: &replaced) != nil else { return .nothing }
+        // What's on the device is the File's Tracks as they are now, which
+        // may have changed since it was queued.
+        try db.execute(sql: """
+            UPDATE downloads SET catalog_tracks = ?, catalog_size = (SELECT size_bytes FROM book_files WHERE id = ?)
+            WHERE file_id = ?
+            """, arguments: [TrackList.key(tracks), fileID, fileID])
+        return .placed
+    }
+
+    /// How far through a File of several Tracks the Tracks gathered before
+    /// trackID reach, and the share of the File trackID is, for a transfer
+    /// found from before this launch. Nil when trackID isn't one of its
+    /// Tracks.
+    func share(fileID: Int, trackID: Int) -> (done: Double, share: Double)? {
+        guard let (tracks, fileType) = try? store.pool.read({ db -> ([AudioTrack], String?) in
+            (try CatalogStore.fileTracks(db, fileID: fileID), try CatalogStore.download(db, fileID: fileID)?.fileType)
+        }), let fileType, tracks.contains(where: { $0.id == trackID }) else { return nil }
+        let staging = staging(fileID: fileID, fileType: fileType)
+        let total = max(1, tracks.reduce(0) { $0 + max(0, $1.sizeBytes) })
+        let done = tracks.filter {
+            $0.id != trackID && FileManager.default.fileExists(atPath: staging.appendingPathComponent(TrackList.fileName($0, fileType: fileType)).path)
+        }.reduce(0) { $0 + max(0, $1.sizeBytes) }
+        let size = max(0, tracks.first { $0.id == trackID }?.sizeBytes ?? 0)
+        return (Double(done) / Double(total), Double(size) / Double(total))
     }
 
     /// Deletes copy if it's still the one in the File's place. A finished
@@ -1254,6 +1468,8 @@ final class DownloadSessionDelegate: NSObject, URLSessionDownloadDelegate, Senda
         case progress(Int, TransferID, Double)
         /// kept is false when the Download was removed while it ran.
         case finished(Int, TransferID, kept: Bool)
+        /// One of a multi-Track File's Tracks arrived, with more to come.
+        case trackArrived(Int, TransferID)
         /// The server answered with an error that trying again won't fix.
         case refused(Int, TransferID, APIError)
         /// The transfer stopped before it finished, with what to carry on
@@ -1300,6 +1516,18 @@ final class DownloadSessionDelegate: NSObject, URLSessionDownloadDelegate, Senda
             return
         }
         do {
+            if let track = APIClient.trackRequested(downloadTask.originalRequest?.url ?? downloadTask.currentRequest?.url),
+               track.fileID == fileID {
+                switch try sink.copies.publishTrack(fileID: fileID, trackID: track.trackID, from: location) {
+                case .placed:
+                    sink.send(.finished(fileID, id, kept: true))
+                case .track:
+                    sink.send(.trackArrived(fileID, id))
+                case .whole, .nothing:
+                    sink.send(.finished(fileID, id, kept: false))
+                }
+                return
+            }
             // Not kept when it was removed meanwhile, or finished another
             // way, as by opening it in the reader.
             let kept = try sink.copies.publish(fileID: fileID, from: location) != nil

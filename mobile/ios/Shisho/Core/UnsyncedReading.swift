@@ -170,7 +170,7 @@ extension CatalogStore {
         guard !ids.isEmpty else { return [:] }
         var listening: [Int: Bool] = [:]
         for row in try Row.fetchAll(db, sql: "SELECT id, file_type FROM book_files WHERE id IN (\(ids.map(String.init).joined(separator: ",")))") {
-            listening[row["id"]] = (row["file_type"] as String) == "m4b"
+            listening[row["id"]] = FileTypes.isAudiobook(row["file_type"])
         }
         return listening
     }

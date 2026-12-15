@@ -60,14 +60,15 @@ const (
 	// protocol stays accepted for at least 12 months after a newer one
 	// replaces it, and the release notes announce when one is dropped
 	// (ADR 0020). Raise ProtocolMin only then.
-	Protocol    = 1
+	Protocol    = 2
 	ProtocolMin = 1
 )
 
 // protocolTracks is the first app protocol whose apps can open a File of
-// several Tracks (ADR 0037). An app speaking an older one never sees such a
-// File: the feed leaves it out of its Book, and the File routes refuse it
-// as missing.
+// several Tracks (ADR 0037): its feed lists each audiobook File's Tracks
+// and what each File requires, and each Track downloads and streams on its
+// own. An app speaking an older one never sees such a File: the feed leaves
+// it out of its Book, and the File routes refuse it as missing.
 const protocolTracks = 2
 
 // opensMultiTrack reports whether an app speaking protocol can open a File
@@ -86,9 +87,11 @@ func opensMultiTrack(protocol int) bool {
 // feed, covers, Original File downloads, streams, and shares, CBZ and PDF
 // page thumbnails, Reading Stats and its Calendar, and every journal event
 // type in types.go. A journal event type added later is a capability (ADR
-// 0024).
+// 0024). Protocol 2 (ADR 0037) folds in everything listed for protocol 1,
+// and adds a File's Tracks, their routes, and its requires list.
 var capabilities = map[int][]string{
 	1: {CapabilityPageLists, CapabilityJournalOutcomes},
+	2: {},
 }
 
 // CapabilityPageLists offers each CBZ's pages on their own (PageList), and a

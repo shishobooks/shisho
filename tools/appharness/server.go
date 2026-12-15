@@ -263,9 +263,21 @@ func (s *server) post(ctx context.Context, client *http.Client, path string, bod
 }
 
 // seed makes the first admin, a Library on the fixtures, and waits for the
-// scan to find every fixture, the QA server's own too withQA.
+// scan to find every fixture, the QA server's own too withQA. A server
+// that doesn't speak app protocol 2, as a release from before it, isn't
+// waited on for the audiobooks of several Tracks, which it may not scan.
 func (s *server) seed(ctx context.Context, library, password string, withQA bool) error {
-	want := len(fixtures) + len(annexFixtures)
+	speaks, _, err := serverOffers(ctx, s.URL)
+	if err != nil {
+		return err
+	}
+	var found []Fixture
+	for _, f := range fixtures {
+		if !f.multiTrack() || speaks >= 2 {
+			found = append(found, f)
+		}
+	}
+	want := len(found) + len(annexFixtures)
 	if withQA {
 		want += len(qaFixtures)
 	}
@@ -310,7 +322,7 @@ func (s *server) seed(ctx context.Context, library, password string, withQA bool
 		err = json.NewDecoder(resp.Body).Decode(&page)
 		resp.Body.Close()
 		if err == nil && page.Total >= want {
-			return dateComicsBehind(ctx, filepath.Join(s.dir, "data.sqlite"))
+			return dateBehind(ctx, filepath.Join(s.dir, "data.sqlite"), found)
 		}
 		select {
 		case <-ctx.Done():

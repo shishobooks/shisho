@@ -78,6 +78,23 @@ var fixtures = []Fixture{
 	{Title: "Harbor Lights", Author: "Ann Author", FileType: "m4b", Duration: 240,
 		Chapters: []testgen.M4BChapter{{Title: "The Harbor", Start: 0}, {Title: "The Lights", Start: 120}}},
 	{Title: "Harness Manual", FileType: "pdf"},
+	// An MP3 audiobook of three short Tracks, each Track's title naming its
+	// chapter: one File of several Tracks (ADR 0035), which only an app
+	// speaking protocol 2 opens (ADR 0037). Its author is its own, so the
+	// other audiobooks' author page doesn't change, and it's dated behind
+	// the rest (dateBehind). A release before MP3s were scanned doesn't find
+	// it, and an app speaking protocol 1 sees its Book with no Files.
+	{Title: "Winter Tracks", Author: "Wren Walker", FileType: "mp3", Parts: []audioPart{
+		{Path: "01 First Snow.mp3", Title: "First Snow", Track: "1/3", Duration: 3, HasCover: true},
+		{Path: "02 Frozen Lake.mp3", Title: "Frozen Lake", Track: "2/3", Duration: 3},
+		{Path: "03 Thaw.mp3", Title: "Thaw", Track: "3/3", Duration: 3},
+	}},
+}
+
+// multiTrack is whether f is an audiobook of several files, which a scan
+// joins into one File of several Tracks.
+func (f Fixture) multiTrack() bool {
+	return len(f.Parts) > 0
 }
 
 // annexFixtures are the second Library's, Harness Annex, which only the
@@ -95,9 +112,8 @@ func annexDir(library string) string {
 
 // qaFixtures are Books only the QA server (`mise start:qa`) adds to its
 // first Library, to try audiobooks of several Tracks (ADR 0035) in the web
-// app. The harness's flows never see them: released apps can't open such a
-// File (ADR 0037), and more Books would push the ones the flows look for
-// off a phone's first screen.
+// app and the Shisho app. The harness's flows never see them: more Books
+// would push the ones the flows look for off a phone's first screen.
 var qaFixtures = []Fixture{
 	// An MP3 CD rip in two disc folders: one Book with one File of four
 	// Tracks in disc and track order, each Track's title naming its chapter.

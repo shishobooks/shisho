@@ -103,7 +103,7 @@ struct FileView: View {
         .observing(model.session?.store, id: fileID, into: $listen) { [bookID, fileID, deviceID = model.session?.account.deviceID ?? ""] db in
             // Only an audiobook has a place to listen from.
             let type = try String.fetchOne(db, sql: "SELECT file_type FROM book_files WHERE id = ?", arguments: [fileID])
-            guard type == "m4b" else { return nil }
+            guard let type, FileTypes.isAudiobook(type) else { return nil }
             return try CatalogStore.listenProgress(db, bookID: bookID, fileID: fileID, ownDeviceID: deviceID)
         }
     }
@@ -156,7 +156,9 @@ struct FileView: View {
         let supplement = file.fileRole == "supplement"
         // A supplement is the lesser File, so its picture is smaller, and an
         // audiobook's square cover is drawn a little narrower than a book's.
-        let width: CGFloat = supplement ? 120 : file.fileType == "m4b" ? (sizeClass == .regular ? 240 : 190) : (sizeClass == .regular ? 220 : 170)
+        let regular = sizeClass == .regular
+        let audiobook = FileTypes.isAudiobook(file.fileType)
+        let width: CGFloat = supplement ? 120 : audiobook ? (regular ? 240 : 190) : (regular ? 220 : 170)
         return VStack(spacing: 0) {
             CoverView(book: book.summary, file: CoverFile(id: file.id, fileType: file.fileType, coverVersion: file.coverVersion),
                       width: width, shadow: .large) { image in
@@ -226,7 +228,7 @@ struct FileView: View {
     /// File out with Shisho's current metadata.
     @ViewBuilder
     private func fileActions(_ file: BookDetail.File) -> some View {
-        let support = FileSupport(fileType: file.fileType)
+        let support = FileSupport(fileType: file.fileType, requires: file.requires)
         let downloads = model.session?.downloads
         let status = downloads?.status(download ?? nil) ?? .notDownloaded
         // Side by side, or one over the other at accessibility text sizes.
@@ -342,7 +344,7 @@ struct FileView: View {
             rows.append(.init(String(localized: "Reading Direction"), String(localized: "Right to left")))
         }
         // Audiobooks were often sold abridged, so an M4B always says which.
-        if file.fileType == "m4b" || file.abridged == true {
+        if FileTypes.isAudiobook(file.fileType) || file.abridged == true {
             rows.append(.init(String(localized: "Abridged"),
                               file.abridged.map { $0 ? String(localized: "Yes") : String(localized: "No") } ?? String(localized: "Unknown")))
         }
@@ -508,7 +510,8 @@ private struct ChapterRow: View {
     let file: BookDetail.File
 
     var body: some View {
-        if file.fileType == "m4b", let start = chapter.startSeconds {
+        if FileTypes.isAudiobook(file.fileType), FileSupport(fileType: file.fileType, requires: file.requires).isSupported,
+           let start = chapter.startSeconds {
             Button { model.listen(fileID: file.id, from: start) } label: {
                 HStack(alignment: .center, spacing: 10) {
                     title

@@ -223,31 +223,68 @@ final class AudioPlayer {
     private static let forwardBuffer: TimeInterval = 10 * 60
 
     /// Starts playing the open File, the first time it plays: from its
-    /// Download when there is one, or else streamed.
+    /// Download when there is one, or else streamed. A File of several
+    /// Tracks plays them on one timeline (`TrackComposition`), loaded
+    /// before the player gets it.
     private func prepareItem() {
         guard let file, player == nil else { return }
-        let asset: AVURLAsset
-        if let local = session.downloads.localFile(fileID: file.fileID) {
-            asset = AVURLAsset(url: local)
-            playingDownload = true
-        } else {
-            // AVPlayer makes its own range requests rather than going through
-            // APIClient, and takes cookies but no headers, so the credential
-            // goes as a cookie the stream route reads.
-            asset = AVURLAsset(url: session.client.streamURL(fileID: file.fileID),
-                               options: [AVURLAssetHTTPCookiesKey: session.client.streamCookies])
-            playingDownload = false
-        }
-        let item = AVPlayerItem(asset: asset)
-        item.audioTimePitchAlgorithm = .timeDomain
-        item.preferredForwardBufferDuration = AudioPlayer.forwardBuffer
-        let player = AVPlayer(playerItem: item)
+        let player = AVPlayer()
         player.automaticallyWaitsToMinimizeStalling = true
         self.player = player
         ready = false
         pendingSeek = pendingSeek ?? exactPosition
         itemGeneration += 1
         let generation = itemGeneration
+        let local = session.downloads.localFile(fileID: file.fileID)
+        playingDownload = local != nil
+        if let parts = trackParts(file, local: local) {
+            let cookies = playingDownload ? nil : session.client.streamCookies
+            Task { [weak self] in
+                do {
+                    let asset = try await TrackComposition.asset(parts, cookies: cookies)
+                    guard let self, self.itemGeneration == generation else { return }
+                    self.load(asset, into: player, generation: generation)
+                } catch {
+                    guard let self, self.itemGeneration == generation else { return }
+                    self.couldNotPlay("its Tracks didn't load: \(Diagnostics.describe(error))")
+                }
+            }
+            return
+        }
+        let asset: AVURLAsset
+        if let local {
+            asset = AVURLAsset(url: local)
+        } else {
+            // AVPlayer makes its own range requests rather than going through
+            // APIClient, and takes cookies but no headers, so the credential
+            // goes as a cookie the stream route reads.
+            asset = AVURLAsset(url: session.client.streamURL(fileID: file.fileID),
+                               options: [AVURLAssetHTTPCookiesKey: session.client.streamCookies])
+        }
+        load(asset, into: player, generation: generation)
+    }
+
+    /// The Tracks of a File of several to lay on one timeline: from its
+    /// Download's folder, whose Tracks are as they were when it arrived, or
+    /// streamed one by one. Nil for a File played as one file.
+    private func trackParts(_ file: ListeningFile, local: URL?) -> [TrackComposition.Part]? {
+        if let local {
+            guard DownloadCopies.isFolder(local) else { return nil }
+            let stored = TrackList.stored(in: local)
+            let urls = Dictionary(stored.map { (TrackList.name($0.track), $0.url) }, uniquingKeysWith: { first, _ in first })
+            return TrackComposition.parts(TrackTimeline(stored.map(\.track))) { urls[TrackList.name($0)] ?? local }
+        }
+        guard file.isMultiTrack else { return nil }
+        let client = session.client
+        return TrackComposition.parts(TrackTimeline(file.tracks)) { client.trackStreamURL(fileID: file.fileID, trackID: $0.id) }
+    }
+
+    /// Gives the player the File's audio, and watches it load.
+    private func load(_ asset: AVAsset, into player: AVPlayer, generation: Int) {
+        let item = AVPlayerItem(asset: asset)
+        item.audioTimePitchAlgorithm = .timeDomain
+        item.preferredForwardBufferDuration = AudioPlayer.forwardBuffer
+        player.replaceCurrentItem(with: item)
         statusObservation = AudioPlayer.observeStatus(of: item) { [weak self] status, failure in
             Task { @MainActor in
                 guard self?.itemGeneration == generation else { return }
@@ -898,6 +935,13 @@ final class AudioPlayer {
         }
         if updated != file {
             let coverChanged = updated.coverVersion != file?.coverVersion
+            // A stream of Tracks the server changed, as after a Scan gave
+            // them new ids, is built again from the new ones, from the same
+            // place, unless it's playing on what it has.
+            if updated.tracks != file?.tracks, player != nil, !playingDownload, !isPlaying {
+                teardownItem()
+                pendingSeek = exactPosition
+            }
             file = updated
             if coverChanged { loadArtwork(updated) }
             updateNowPlaying()

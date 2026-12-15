@@ -61,6 +61,12 @@ func registerRoutes(e *echo.Echo, h *handler, mw *devices.Middleware) {
 	g.HEAD("/files/:id/download", h.download, signedIn, h.requireProtocol)
 	g.GET("/files/:id/stream", h.stream, streamCookies, signedIn, h.requireProtocol)
 	g.HEAD("/files/:id/stream", h.stream, streamCookies, signedIn, h.requireProtocol)
+	// An audiobook File's Tracks (ADR 0035), each downloaded and streamed on
+	// its own, from protocol 2 (ADR 0037).
+	g.GET("/files/:id/tracks/:trackId/download", h.trackDownload, signedIn, h.requireProtocol)
+	g.HEAD("/files/:id/tracks/:trackId/download", h.trackDownload, signedIn, h.requireProtocol)
+	g.GET("/files/:id/tracks/:trackId/stream", h.trackStream, streamCookies, signedIn, h.requireProtocol)
+	g.HEAD("/files/:id/tracks/:trackId/stream", h.trackStream, streamCookies, signedIn, h.requireProtocol)
 	// A File's Generated File, for sharing out of the app with Shisho's
 	// current metadata.
 	g.GET("/files/:id/share", h.share, signedIn, h.requireProtocol)

@@ -97,19 +97,25 @@ func openServerDB(path string) (*sql.DB, error) {
 // bookTimeLayout is how the server writes a Book's created_at.
 const bookTimeLayout = "2006-01-02 15:04:05.999999999-07:00"
 
-// dateComicsBehind moves the page reader's comics a day back in the order
-// Books were added. The Library lists the newest first, and the scan adds
-// Books in no set order, so without this a comic could push a Book the
-// other flows expect on a phone's first screen, as The Harness Novel, below
-// it.
-func dateComicsBehind(ctx context.Context, path string) error {
+// dateBehind moves the page reader's comics a day back in the order Books
+// were added, and the audiobooks of several Tracks two. The Library lists
+// the newest first, and the scan adds Books in no set order, so without
+// this one could push a Book the other flows expect on a phone's first
+// screen, as The Harness Novel, below it. A Book in found only.
+func dateBehind(ctx context.Context, path string, found []Fixture) error {
 	db, err := openServerDB(path)
 	if err != nil {
 		return err
 	}
 	defer db.Close()
-	for _, f := range fixtures {
-		if f.Comic == 0 {
+	for _, f := range found {
+		days := 0
+		switch {
+		case f.Comic != 0:
+			days = 1
+		case f.multiTrack():
+			days = 2
+		default:
 			continue
 		}
 		var created string
@@ -121,7 +127,7 @@ func dateComicsBehind(ctx context.Context, path string) error {
 			return errors.WithStack(err)
 		}
 		if _, err := db.ExecContext(ctx, `UPDATE books SET created_at = ? WHERE title = ?`,
-			at.Add(-24*time.Hour).Format(bookTimeLayout), f.Title); err != nil {
+			at.Add(-time.Duration(days)*24*time.Hour).Format(bookTimeLayout), f.Title); err != nil {
 			return errors.WithStack(err)
 		}
 	}

@@ -1,0 +1,58 @@
+# Download an audiobook of three MP3 Tracks, one Download of all of them,
+# then take the server offline and relaunch the app, so nothing streamed is
+# left in memory: it plays from its Download across its Tracks to the end
+# (#1104).
+appId: ${APP_ID}
+name: Download an audiobook of several Tracks, then listen offline
+---
+- runScript:
+    file: scripts/go_online.js
+    env:
+      CONTROL: ${CONTROL}
+- runFlow: subflows/launch_signed_in.yaml
+# Downloaded only once every Track is on the device.
+- runFlow:
+    file: subflows/download_book.yaml
+    env:
+      TITLE: Winter Tracks
+
+- stopApp
+- runScript:
+    file: scripts/go_offline.js
+    env:
+      CONTROL: ${CONTROL}
+- launchApp:
+    stopApp: false
+    permissions: {}
+- extendedWaitUntil:
+    visible:
+      id: account.button
+    timeout: 30000
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: tab.downloads
+      UNTIL_ID: downloads.row
+      UNTIL_TEXT: "Winter Tracks.*"
+
+# Playing at the end starts over, so this holds wherever another flow left
+# it.
+- runFlow:
+    file: subflows/tap_until.yaml
+    env:
+      TAP_ID: tab.library
+      UNTIL_ID: library.grid
+- runFlow:
+    file: subflows/listen_to.yaml
+    env:
+      TITLE: Winter Tracks
+- extendedWaitUntil:
+    visible:
+      id: player.playPause
+      text: Play
+    timeout: 30000
+- assertNotVisible:
+    id: player.error
+- assertVisible:
+    id: player.chapter
+    text: Thaw

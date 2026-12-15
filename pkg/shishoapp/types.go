@@ -333,6 +333,32 @@ type FeedFile struct {
 	// Type, for a CBZ the server couldn't read, and in a feed asked for
 	// WithoutPages.
 	Pages []string `json:"pages"`
+	// Tracks are an audiobook File's audio files in play order (ADR 0035),
+	// sent from protocol 2, which can open a File of several. A time in the
+	// File counts from the start of its first Track. Null for protocol 1,
+	// where an audiobook is the one file at the File's own routes, and empty
+	// for any other File Type.
+	Tracks []FeedTrack `json:"tracks"`
+	// Requires names what an app must understand to open the File (ADR
+	// 0037), from protocol 2. An app that doesn't know an entry shows the
+	// File as not supported, never downloads or plays it, and removes any
+	// Download of it. A change to what a File is adds an entry here rather
+	// than changing the File under apps that can't handle it. Empty for now:
+	// protocol 2's baseline covers Tracks. Null for protocol 1.
+	Requires []string `json:"requires"`
+}
+
+// FeedTrack is one of an audiobook File's Tracks, downloaded and streamed
+// on its own under its File (GET /mobile/files/:id/tracks/:trackId/download
+// and /stream). Its id changes when a Scan finds it at a new path, though
+// the audio is the same, so an app tells whether a Download still matches
+// by each Track's order, size, and duration, not its id.
+type FeedTrack struct {
+	ID int `json:"id"`
+	// SortOrder is the Track's place in its File, from 1.
+	SortOrder       int     `json:"sort_order"`
+	DurationSeconds float64 `json:"duration_seconds"`
+	SizeBytes       int64   `json:"size_bytes"`
 }
 
 // FeedNarrator is one of a File's narrators.

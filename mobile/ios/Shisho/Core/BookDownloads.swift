@@ -153,7 +153,7 @@ extension CatalogStore {
         """
 
     private static var bookDownloadsFilter: String {
-        "(d.file_id IS NOT NULL OR f.file_type IN (\(downloadableTypes)))"
+        "(d.file_id IS NOT NULL OR \(openableFile("f")))"
     }
 
     static func bookDownloads(_ db: Database, bookID: Int) throws -> BookDownloads {

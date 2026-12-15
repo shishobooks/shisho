@@ -57,6 +57,8 @@ var feedTables = map[string][]string{
 	"book_genres":      {"INSERT", "UPDATE", "DELETE"},
 	"book_tags":        {"INSERT", "UPDATE", "DELETE"},
 	"file_identifiers": {"INSERT", "UPDATE", "DELETE"},
+	// An audiobook File's Tracks, which app protocol 2 sends (ADR 0037).
+	"file_tracks": {"INSERT", "UPDATE", "DELETE"},
 	// Lists, with their Books and the List Shares that say who sees them.
 	"lists":       {"INSERT", "UPDATE", "DELETE"},
 	"list_books":  {"INSERT", "UPDATE", "DELETE"},
@@ -125,7 +127,7 @@ var columnsNotCompared = map[string]string{
 	"files.drm_check_pending":        "server-side scan bookkeeping",
 	"files.reading_direction_source": reasonSource,
 	"files.file_role_source":         reasonSource,
-	"files.grouping":                 "how the scanner groups a File's Tracks, which only the web shows until app protocol 2 (ADR 0037)",
+	"files.grouping":                 "how the scanner groups a File's Tracks, which only the web shows; the Tracks it makes reach the app through file_tracks",
 
 	"authors.id":     reasonPrimaryKey,
 	"book_series.id": reasonPrimaryKey,
@@ -152,6 +154,23 @@ var columnsNotCompared = map[string]string{
 	"narrators.id":        reasonPrimaryKey,
 	"chapters.created_at": reasonBookkeep,
 	"chapters.updated_at": reasonBookkeep,
+
+	// The feed sends a Track's id, order, size, and duration. A new id is a
+	// new row, which its insert trigger records.
+	"file_tracks.id":               reasonPrimaryKey,
+	"file_tracks.created_at":       reasonBookkeep,
+	"file_tracks.updated_at":       reasonBookkeep,
+	"file_tracks.library_id":       reasonLibrary,
+	"file_tracks.filepath":         "where the server keeps the Track, which the app never sees; a move keeps the row, and its id",
+	"file_tracks.file_modified_at": "a Scan's bookkeeping",
+	"file_tracks.codec":            "the File's codec is sent instead",
+	"file_tracks.bitrate_bps":      "the File's bitrate is sent instead",
+	"file_tracks.sample_rate_hz":   "audio detail only the web shows",
+	"file_tracks.channels":         "audio detail only the web shows",
+	"file_tracks.title":            "a tag the Scan names chapters from, which reach the app as chapters",
+	"file_tracks.disc_number":      "a tag the Scan orders Tracks by, which reaches the app as sort_order",
+	"file_tracks.track_number":     "a tag the Scan orders Tracks by, which reaches the app as sort_order",
+	"file_tracks.narrators":        "tags the Scan groups Tracks by, which reach the app as the File's narrators",
 
 	"reading_positions.created_at":         reasonBookkeep,
 	"reading_positions.updated_at":         "bookkeeping; occurred_at says when the reader was there",
@@ -288,7 +307,6 @@ var tablesNotInFeed = map[string]string{
 	"app_journal_bookmarks":         "written with its Bookmark and never changed, so the Bookmark's entry carries it",
 	"app_journal_lists":             "written with its List and never changed, so the List's entry carries it",
 	"jobs":                          reasonServer,
-	"file_tracks":                   "a File's Tracks, which protocol 1 apps never see (ADR 0037); a Track change rewrites its File's row, which the feed carries",
 	"history_imports":               "History Imports, which are only made and reviewed on the web; what applying one writes reaches the app through read_throughs and user_books",
 	"history_import_rows":           "a draft History Import's rows, which only the web reviews",
 	"job_logs":                      reasonServer,

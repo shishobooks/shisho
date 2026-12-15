@@ -48,7 +48,7 @@ extension DownloadWords {
             return String(localized: "Not started")
         }
         let percent = progress.formatted(.percent.precision(.fractionLength(0)))
-        return item.fileType == "m4b" ? String(localized: "Listening \(percent)") : String(localized: "Reading \(percent)")
+        return FileTypes.isAudiobook(item.fileType) ? String(localized: "Listening \(percent)") : String(localized: "Reading \(percent)")
     }
 }
 
@@ -613,7 +613,7 @@ private struct DownloadRowView: View {
                 HStack(spacing: 12) {
                     // The File's own cover, so the row shows the edition it is.
                     CoverView(book: item.book, file: CoverFile(id: item.fileID, fileType: item.fileType, coverVersion: item.coverVersion),
-                              width: item.fileType == "m4b" ? 44 : 34)
+                              width: FileTypes.isAudiobook(item.fileType) ? 44 : 34)
                         .frame(width: 44)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(item.book.title)

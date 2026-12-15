@@ -9,6 +9,7 @@ The rules both follow:
 - **The server keeps the old meaning of existing input for every protocol still in its range.** If it can't, it bumps the protocol instead.
 - **Request fields stay strict.** The server's binder rejects fields it doesn't know, and a new field is sent only to servers that list the capability for it. The app's journal is the exception (ADR 0024): it judges each event on its own, so one event the server doesn't understand never refuses the whole batch.
 - **Responses only grow within a protocol.** Removing a field or changing its type is a protocol bump. The plugin and the app decode leniently: they ignore fields they don't know and map unknown enum values to an unknown case.
+- **A change to what a File is adds a requirement** (ADR 0037). From app protocol 2, each File in the feed lists in `requires` what an app must understand to open it. A change that an older app would misread, rather than one it can ignore, adds an entry there instead of changing the File under apps that can't handle it. An app that doesn't know an entry shows the File as not supported in this version, never downloads or plays it, and removes any Download of it.
 - **Being turned away for a version never costs data.** Whatever the server turns away for being too old or too new is kept and sent again once the server accepts it.
 
 ## Considered options
