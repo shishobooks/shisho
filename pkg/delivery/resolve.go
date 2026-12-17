@@ -5,6 +5,7 @@ import (
 
 	"github.com/shishobooks/shisho/pkg/ffmpeg"
 	"github.com/shishobooks/shisho/pkg/models"
+	"github.com/uptrace/bun"
 )
 
 // Delivery is one File that goes to a reader: the File, the File Type it is
@@ -62,6 +63,26 @@ func DeliversTrackZip(file *models.File, deliveredType string) bool {
 	return file.FileType == models.FileTypeMP3 || (file.FileType == models.FileTypeM4B && !ffmpeg.Available())
 }
 
+// BooksWithMainFiles returns a query selecting the book_id of every main
+// File of one of fileTypes that could be delivered, so a listing that
+// filters by the types its rules deliver leaves out a book Resolve sends
+// nothing of. It skips a File that would go as a zip of its Tracks
+// (DeliversTrackZip), counting the Tracks in SQL since a listing loads no
+// Tracks. No Conversion starts from an audiobook File Type, so such a File
+// is delivered as its own type by any rule that delivers it.
+func BooksWithMainFiles(db bun.IDB, fileTypes []string) *bun.SelectQuery {
+	zipTypes := []string{models.FileTypeMP3}
+	if !ffmpeg.Available() {
+		zipTypes = append(zipTypes, models.FileTypeM4B)
+	}
+	return db.NewSelect().
+		TableExpr("files AS dmf").
+		Column("dmf.book_id").
+		Where("dmf.file_type IN (?)", bun.List(fileTypes)).
+		Where("dmf.file_role = ?", models.FileRoleMain).
+		Where("NOT (dmf.file_type IN (?) AND (SELECT COUNT(*) FROM file_tracks AS dmt WHERE dmt.file_id = dmf.id) > 1)", bun.List(zipTypes))
+}
+
 // resolveCategory returns the Files the earliest matching rule delivers, and
 // whether a rule passed over a File because it would go as a zip of its
 // Tracks.
@@ -92,7 +113,8 @@ func resolveCategory(rules []Rule, files []*models.File, inCategory func(string)
 }
 
 // SourceMatch is one way a book can be delivered as a File Type: it has a
-// main File of SourceFileType and no main File of any type in Unless.
+// main File of SourceFileType and no main File of any type in Unless,
+// counting only Files that could be delivered (BooksWithMainFiles).
 type SourceMatch struct {
 	SourceFileType string
 	Unless         []string
@@ -105,9 +127,8 @@ type SourceMatch struct {
 // Type the book has goes, so a rule delivering fileType counts only for
 // books with none of the earlier rules' source File Types in its category.
 // The result is never nil, so a File Type nothing is delivered as matches no
-// book. Keep it in step with resolveCategory, except that a listing can't
-// see Tracks, so a book whose only match would go as a zip of them still
-// meets it and is listed with nothing to download.
+// book. Keep it in step with resolveCategory. A File that would go as a zip
+// of its Tracks counts as absent, as BooksWithMainFiles applies the matches.
 func DeliveredAs(rules []Rule, fileType string) []SourceMatch {
 	matches := []SourceMatch{}
 	var earlierEbooks, earlierAudiobooks []string

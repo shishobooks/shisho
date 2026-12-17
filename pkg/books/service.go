@@ -16,6 +16,7 @@ import (
 	"github.com/shishobooks/shisho/pkg/books/review"
 	"github.com/shishobooks/shisho/pkg/covers"
 	"github.com/shishobooks/shisho/pkg/database"
+	"github.com/shishobooks/shisho/pkg/delivery"
 	"github.com/shishobooks/shisho/pkg/errcodes"
 	"github.com/shishobooks/shisho/pkg/fileutils"
 	"github.com/shishobooks/shisho/pkg/identifiers"
@@ -44,7 +45,7 @@ type ListBooksOptions struct {
 	SeriesID       *int
 	PersonID       *int     // Filter to books authored by this person (joins through authors)
 	FileTypes      []string // Filter by file types (e.g., ["epub", "cbz"])
-	MainFileTypes  []string // Filter by the types of main files only, ignoring supplements. Nil means no filter; an empty list matches no book.
+	MainFileTypes  []string // Filter by the types of main files that could be delivered (delivery.BooksWithMainFiles), ignoring supplements. Nil means no filter; an empty list matches no book.
 	GenreIDs       []int    // Filter by genre IDs
 	TagIDs         []int    // Filter by tag IDs
 	Language       *string  // Filter by language tag (matches exact tag and subtag variants, e.g. "en" matches "en-US")
@@ -532,7 +533,7 @@ func applyBookFilters(q *bun.SelectQuery, opts ListBooksOptions) *bun.SelectQuer
 		q = q.Where("b.id IN (SELECT DISTINCT book_id FROM files WHERE file_type IN (?))", bun.List(opts.FileTypes))
 	}
 	if opts.MainFileTypes != nil {
-		q = q.Where("b.id IN (SELECT DISTINCT book_id FROM files WHERE file_type IN (?) AND file_role = ?)", bun.List(opts.MainFileTypes), models.FileRoleMain)
+		q = q.Where("b.id IN (?)", delivery.BooksWithMainFiles(q.DB(), opts.MainFileTypes))
 	}
 	if opts.MainFileMatches != nil {
 		q = applyMainFileMatches(q, opts.MainFileMatches)
@@ -593,9 +594,9 @@ func applyMainFileMatches(q *bun.SelectQuery, matches []MainFileMatch) *bun.Sele
 	return q.WhereGroup(" AND ", func(q *bun.SelectQuery) *bun.SelectQuery {
 		for _, m := range matches {
 			q = q.WhereGroup(" OR ", func(q *bun.SelectQuery) *bun.SelectQuery {
-				q = q.Where("EXISTS (SELECT 1 FROM files mfm WHERE mfm.book_id = b.id AND mfm.file_role = ? AND mfm.file_type = ?)", models.FileRoleMain, m.FileType)
+				q = q.Where("b.id IN (?)", delivery.BooksWithMainFiles(q.DB(), []string{m.FileType}))
 				if len(m.Unless) > 0 {
-					q = q.Where("NOT EXISTS (SELECT 1 FROM files mfu WHERE mfu.book_id = b.id AND mfu.file_role = ? AND mfu.file_type IN (?))", models.FileRoleMain, bun.List(m.Unless))
+					q = q.Where("b.id NOT IN (?)", delivery.BooksWithMainFiles(q.DB(), m.Unless))
 				}
 				return q
 			})

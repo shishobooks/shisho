@@ -543,7 +543,8 @@ type AuthorInfo struct {
 
 // ListAuthorsInLibrary lists distinct authors in a library with book counts.
 // When fileTypes is non-nil, it counts only books with a main file of one of
-// those types and leaves out authors with no such book, so a list never
+// those types that could be delivered (delivery.BooksWithMainFiles) and
+// leaves out authors with no such book, so a list never
 // leads to an empty page; an empty list matches no author.
 func (svc *Service) ListAuthorsInLibrary(ctx context.Context, libraryID int, fileTypes []string, limit, offset int) ([]AuthorInfo, int, error) {
 	// authorBooks selects one row per (author, book) pair in the library.
@@ -554,7 +555,7 @@ func (svc *Service) ListAuthorsInLibrary(ctx context.Context, libraryID int, fil
 			Join("INNER JOIN books b ON b.id = a.book_id").
 			Where("b.library_id = ?", libraryID)
 		if fileTypes != nil {
-			q = q.Where("b.id IN (SELECT book_id FROM files WHERE file_type IN (?) AND file_role = ?)", bun.List(fileTypes), models.FileRoleMain)
+			q = q.Where("b.id IN (?)", delivery.BooksWithMainFiles(svc.db, fileTypes))
 		}
 		return q
 	}

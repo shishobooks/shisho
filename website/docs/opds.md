@@ -80,7 +80,7 @@ KOReader can't play audiobooks, so a [KOReader Device](./users-and-permissions.m
 
 **Symptom:** A library or expected book is absent from the catalog.
 
-**Likely cause:** The account lacks library access, the [Delivery Rules](./supported-formats.md#delivery-rules) the catalog follows have no rule for the book's main file types, a Device's **Which books** setting leaves the book out, the file is a supplement, or the book is an audiobook and the reading app signs in as a [KOReader Device](#koreader). A file can also be absent while its book is listed, when the rules deliver another of the book's file types, or when it is an [audiobook of several files](./supported-formats.md#audiobooks-of-several-files) that would download as a zip, which OPDS apps are never offered.
+**Likely cause:** The account lacks library access, the [Delivery Rules](./supported-formats.md#delivery-rules) the catalog follows have no rule for the book's main file types, a Device's **Which books** setting leaves the book out, the file is a supplement, the book is an audiobook and the reading app signs in as a [KOReader Device](#koreader), or it is an [audiobook of several files](./supported-formats.md#audiobooks-of-several-files) that would download as a zip, which OPDS apps are never offered. A file can also be absent while its book is listed, when the rules deliver another of the book's files.
 
 **Verify:** Check the user's library access. Signed in with the account password, compare the book's main-file types with the rules under **Preferences > Delivery Rules**; signed in as a Device, check **Delivery Rules** and **Which books** under **Advanced** on the Device's page.
 

@@ -619,9 +619,8 @@ func (h *handler) Download(c echo.Context) error {
 		content.WriteString(descriptionHTML(*book.Description))
 	}
 
-	// Listings hide a book with no File of a type its rules deliver, but its
-	// page is still reachable by URL. They can't see Tracks, so they list a
-	// book whose only File would go as a zip of them.
+	// Listings hide a book with no File its rules deliver, but its page is
+	// still reachable by URL.
 	resolved := delivery.Resolve(r.Rules, book)
 	deliveries := resolved.All()
 	kindle := r.Device.DeviceType == devices.DeviceTypeKindle

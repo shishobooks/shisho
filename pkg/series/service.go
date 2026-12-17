@@ -9,6 +9,7 @@ import (
 	"github.com/pkg/errors"
 	"github.com/shishobooks/shisho/pkg/aliases"
 	"github.com/shishobooks/shisho/pkg/database"
+	"github.com/shishobooks/shisho/pkg/delivery"
 	"github.com/shishobooks/shisho/pkg/errcodes"
 	"github.com/shishobooks/shisho/pkg/merge"
 	"github.com/shishobooks/shisho/pkg/models"
@@ -32,7 +33,8 @@ type ListSeriesOptions struct {
 	Search     *string              // FTS5 search query
 	Sort       []sortspec.SortLevel // Defaults to name ascending
 	// MainFileTypes keeps only series with a book that has a main file of
-	// one of these types, and counts only those books. Nil means no filter;
+	// one of these types that could be delivered
+	// (delivery.BooksWithMainFiles), and counts only those books. Nil means no filter;
 	// an empty list matches no series.
 	MainFileTypes []string
 
@@ -209,7 +211,7 @@ func (svc *Service) listSeriesWithTotal(ctx context.Context, opts ListSeriesOpti
 			Column("mbs.book_id").
 			Where("mbs.series_id = s.id")
 		if opts.MainFileTypes != nil {
-			matching = matching.Where("mbs.book_id IN (SELECT book_id FROM files WHERE file_type IN (?) AND file_role = ?)", bun.List(opts.MainFileTypes), models.FileRoleMain)
+			matching = matching.Where("mbs.book_id IN (?)", delivery.BooksWithMainFiles(svc.db, opts.MainFileTypes))
 		}
 		if opts.ListID != nil {
 			matching = matching.Where("mbs.book_id IN (SELECT book_id FROM list_books WHERE list_id = ?)", *opts.ListID)

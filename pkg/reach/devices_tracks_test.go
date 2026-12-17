@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/shishobooks/shisho/pkg/books"
 	"github.com/shishobooks/shisho/pkg/delivery"
 	"github.com/shishobooks/shisho/pkg/models"
 	"github.com/stretchr/testify/assert"
@@ -22,6 +23,54 @@ func (f *fixture) mp3Book(lib *models.Library, title string, tracks int) *models
 	}
 	require.NoError(f.t, f.svc.bookService.CreateFileTracks(context.Background(), file, list))
 	return b
+}
+
+// Listings leave out a book whose only File would go as a zip of its
+// Tracks, and a library, series, or author with no other book, so no Device
+// is shown a book it can't download.
+func TestListings_LeaveOutTrackZips(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	ctx := context.Background()
+	parts := f.library("Parts")
+	whole := f.library("Whole")
+	for _, lib := range []*models.Library{parts, whole} {
+		b := f.book(lib, "Book "+lib.Name, models.FileTypeMP3, "Writer", "Saga")
+		tracks := 2
+		if lib == whole {
+			tracks = 1
+		}
+		file := f.loadBook(b).Files[0]
+		var list []*models.FileTrack
+		for i := range tracks {
+			list = append(list, &models.FileTrack{Filepath: fmt.Sprintf("%s/%02d.mp3", b.Filepath, i+1), FilesizeBytes: 1, DurationSeconds: 1})
+		}
+		require.NoError(t, f.svc.bookService.CreateFileTracks(ctx, file, list))
+	}
+	mp3s := []delivery.Rule{{SourceFileType: models.FileTypeMP3, DeliveredFileType: models.FileTypeMP3}}
+	r, err := f.svc.Resolve(ctx, f.user, f.device(mp3s, nil))
+	require.NoError(t, err)
+
+	libs, err := f.svc.Libraries(ctx, r)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"Whole"}, libraryNames(libs))
+
+	got, total, err := f.svc.ListBooks(ctx, r, books.ListBooksOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, 1, total)
+	require.Len(t, got, 1)
+	assert.Equal(t, "Book Whole", got[0].Title)
+
+	sections, err := f.svc.Sections(ctx, r, parts.ID)
+	require.NoError(t, err)
+	assert.Equal(t, LibrarySections{}, sections)
+	sections, err = f.svc.Sections(ctx, r, whole.ID)
+	require.NoError(t, err)
+	assert.Equal(t, LibrarySections{Series: true, Authors: true}, sections)
+
+	types, err := f.svc.DeliveredFileTypesWithBooks(ctx, r, books.ListBooksOptions{LibraryID: &parts.ID})
+	require.NoError(t, err)
+	assert.Empty(t, types)
 }
 
 // A Device gets nothing of a book whose only File would go as a zip of its

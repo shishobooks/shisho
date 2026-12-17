@@ -85,7 +85,7 @@ func parseMP3Bytes(t *testing.T, content []byte) *mediafile.ParsedMetadata {
 
 // An MP3 File goes over OPDS with Shisho's metadata, as a retagged .mp3.
 // One of several Tracks would go as a zip of them, which no OPDS app opens,
-// so its book is listed with nothing to download, and its download is
+// so its book and a list holding only it are left out, and its download is
 // refused.
 func TestOPDS_MP3FilesDownloadRetagged(t *testing.T) {
 	t.Parallel()
@@ -97,13 +97,15 @@ func TestOPDS_MP3FilesDownloadRetagged(t *testing.T) {
 	code, body := f.get(fmt.Sprintf("/opds/v1/libraries/%d/all", f.lib.ID))
 	require.Equal(t, http.StatusOK, code, body)
 	assert.Contains(t, body, acquisitionHref(single, "mp3")+` type="audio/mpeg"`)
-	assert.Contains(t, body, "<title>Dune</title>")
-	assert.NotContains(t, body, acquisitionHref(multi, "mp3"))
+	assert.NotContains(t, body, "<title>Dune</title>")
 
 	code, body = f.get(fmt.Sprintf("/opds/v1/lists/%d", list.ID))
 	require.Equal(t, http.StatusOK, code, body)
-	assert.Contains(t, body, "<title>Dune</title>")
-	assert.NotContains(t, body, acquisitionHref(multi, "mp3"), "a list's feed knows the File's Tracks too")
+	assert.NotContains(t, body, "<title>Dune</title>", "a list's feed knows the File's Tracks too")
+
+	code, body = f.get("/opds/v1/lists")
+	require.Equal(t, http.StatusOK, code, body)
+	assert.NotContains(t, body, "<title>Audio</title>", "a list with nothing to download is left out")
 
 	rec := serveOPDS(t, f.db, "reader", http.MethodGet, fmt.Sprintf("/opds/download/%d.mp3", single.ID))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
@@ -152,7 +154,7 @@ func TestOPDS_M4BTracksWithoutFFmpegAreNotOffered(t *testing.T) {
 	for _, feed := range []string{fmt.Sprintf("/opds/v1/libraries/%d/all", f.lib.ID), fmt.Sprintf("/opds/v1/lists/%d", list.ID)} {
 		code, body := f.get(feed)
 		require.Equal(t, http.StatusOK, code, body)
-		assert.NotContains(t, body, acquisitionHref(multi, "m4b"), feed)
+		assert.NotContains(t, body, "<title>Dune</title>", feed)
 	}
 
 	for _, path := range []string{fmt.Sprintf("/opds/download/%d.m4b", multi.ID), fmt.Sprintf("/opds/download/%d", multi.ID)} {
