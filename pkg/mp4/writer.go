@@ -300,15 +300,9 @@ func PrepareRewrite(ctx context.Context, src io.ReaderAt, sourceSize int64, meta
 	}
 
 	var moov *fileBox
-	var firstMdat *fileBox
 	for i := range boxes {
-		switch boxes[i].typ {
-		case "moov":
+		if boxes[i].typ == "moov" {
 			moov = &boxes[i]
-		case "mdat":
-			if firstMdat == nil {
-				firstMdat = &boxes[i]
-			}
 		}
 	}
 	if moov == nil {
@@ -359,19 +353,16 @@ func PrepareRewrite(ctx context.Context, src io.ReaderAt, sourceSize int64, meta
 		// #nosec G115 -- sourceSize is checked as non-negative above.
 		binary.BigEndian.PutUint64(newMoov[8+chapterMdat.co64FieldOffset:], uint64(sourceSize))
 	}
-	// stco/co64 hold absolute file offsets into mdat. In faststart layout
-	// (moov before the first mdat, as Audible, Apple Books, and ffmpeg
-	// +faststart write it) a resized moov moves mdat, so every chunk offset
-	// shifts by the size delta, or decoders read metadata as audio and strict
-	// players refuse the file. In mdat-first layout nothing moves. Tests need
-	// testgen's Faststart option to reach this path; ffmpeg's default output
-	// is mdat-first.
-	if firstMdat != nil && moov.offset < firstMdat.offset {
-		delta := int64(len(newMoov)) - moov.size
-		if delta != 0 {
-			if err := shiftChunkOffsets(newMoov, delta); err != nil {
-				return nil, err
-			}
+	// stco/co64 hold absolute file offsets into mdat. A resized moov moves
+	// every chunk after it by the size delta, or decoders read metadata as
+	// audio and strict players refuse the file: all of them in faststart
+	// layout (moov before mdat, as Audible, Apple Books, and ffmpeg
+	// +faststart write it), none in mdat-first layout, and those of a later
+	// mdat when there is one on each side. Tests need testgen's Faststart
+	// option to reach the shift; ffmpeg's default output is mdat-first.
+	if delta := int64(len(newMoov)) - moov.size; delta != 0 {
+		if err := shiftChunkOffsetsAfter(newMoov, delta, moov.offset); err != nil {
+			return nil, err
 		}
 	}
 
@@ -517,15 +508,21 @@ var chunkOffsetContainers = map[string]bool{
 // shiftChunkOffsets adds delta to every stco/co64 chunk offset within the given
 // moov box (a complete box including its 8-byte header).
 func shiftChunkOffsets(moovBox []byte, delta int64) error {
+	return shiftChunkOffsetsAfter(moovBox, delta, 0)
+}
+
+// shiftChunkOffsetsAfter adds delta to every stco/co64 chunk offset at or
+// past after within the given moov box, leaving earlier ones as they are.
+func shiftChunkOffsetsAfter(moovBox []byte, delta, after int64) error {
 	if len(moovBox) < 8 {
 		return errors.New("moov box too small")
 	}
-	return shiftChunkOffsetsInChildren(moovBox[8:], delta)
+	return shiftChunkOffsetsInChildren(moovBox[8:], delta, after)
 }
 
 // shiftChunkOffsetsInChildren walks sibling boxes within a container's content,
 // recursing into known containers and patching stco/co64 tables.
-func shiftChunkOffsetsInChildren(buf []byte, delta int64) error {
+func shiftChunkOffsetsInChildren(buf []byte, delta, after int64) error {
 	offset := 0
 	for offset+8 <= len(buf) {
 		size := int(binary.BigEndian.Uint32(buf[offset:]))
@@ -552,15 +549,15 @@ func shiftChunkOffsetsInChildren(buf []byte, delta int64) error {
 		typ := string(buf[offset+4 : offset+8])
 		switch {
 		case typ == "stco":
-			if err := shiftStco(buf[offset:offset+size], delta); err != nil {
+			if err := shiftStco(buf[offset:offset+size], delta, after); err != nil {
 				return err
 			}
 		case typ == "co64":
-			if err := shiftCo64(buf[offset:offset+size], delta); err != nil {
+			if err := shiftCo64(buf[offset:offset+size], delta, after); err != nil {
 				return err
 			}
 		case chunkOffsetContainers[typ]:
-			if err := shiftChunkOffsetsInChildren(buf[offset+headerSize:offset+size], delta); err != nil {
+			if err := shiftChunkOffsetsInChildren(buf[offset+headerSize:offset+size], delta, after); err != nil {
 				return err
 			}
 		}
@@ -573,7 +570,7 @@ func shiftChunkOffsetsInChildren(buf []byte, delta int64) error {
 // any shifted offset would not fit in a uint32 (which would require promoting
 // the table to 64-bit co64 entries — a rewrite this writer does not perform; it
 // only happens for files approaching 4 GiB).
-func shiftStco(box []byte, delta int64) error {
+func shiftStco(box []byte, delta, after int64) error {
 	// box: size(4) + type(4) + version(1) + flags(3) + count(4) + entries(4 each)
 	if len(box) < 16 {
 		return errors.New("stco box too small")
@@ -584,7 +581,12 @@ func shiftStco(box []byte, delta int64) error {
 		if pos+4 > len(box) {
 			return errors.New("stco box truncated")
 		}
-		shifted := int64(binary.BigEndian.Uint32(box[pos:pos+4])) + delta
+		shifted := int64(binary.BigEndian.Uint32(box[pos : pos+4]))
+		if shifted < after {
+			pos += 4
+			continue
+		}
+		shifted += delta
 		if shifted < 0 || shifted > math.MaxUint32 {
 			return errors.New("chunk offset overflows uint32 after shift; co64 promotion not supported")
 		}
@@ -596,7 +598,7 @@ func shiftStco(box []byte, delta int64) error {
 }
 
 // shiftCo64 adds delta to each 64-bit chunk offset in a co64 box.
-func shiftCo64(box []byte, delta int64) error {
+func shiftCo64(box []byte, delta, after int64) error {
 	// box: size(4) + type(4) + version(1) + flags(3) + count(4) + entries(8 each)
 	if len(box) < 16 {
 		return errors.New("co64 box too small")
@@ -613,6 +615,10 @@ func shiftCo64(box []byte, delta int64) error {
 		}
 		// #nosec G115 -- rawOffset is bounded by MaxInt64 above.
 		shifted := int64(rawOffset)
+		if shifted < after {
+			pos += 8
+			continue
+		}
 		if delta > 0 && shifted > math.MaxInt64-delta {
 			return errors.New("chunk offset overflows int64 after shift")
 		}
@@ -627,101 +633,65 @@ func shiftCo64(box []byte, delta int64) error {
 	return nil
 }
 
-// replaceIlstInContent finds and replaces the ilst box within moov content.
+// replaceIlstInContent rebuilds the udta box within moov content with
+// metadata's tags and Nero chapters, adding one when there is none and
+// there is something to write. Every other box is copied as it is. Content
+// whose boxes can't be parsed is returned unchanged.
 func replaceIlstInContent(content []byte, metadata *Metadata) []byte {
-	// This is a simplified implementation that looks for the ilst box
-	// and replaces it with new content.
-	// A full implementation would need to properly rebuild the box hierarchy.
-
-	var result bytes.Buffer
-	offset := 0
-	foundUdta := false
-
-	for offset < len(content)-8 {
-		size := int(binary.BigEndian.Uint32(content[offset:]))
-		if size < 8 || offset+size > len(content) {
-			// Invalid box, copy remaining content
-			result.Write(content[offset:])
-			break
-		}
-
-		boxType := string(content[offset+4 : offset+8])
-
-		if boxType == "udta" {
-			// Rebuild udta with new ilst
-			newUdta := rebuildUdta(content[offset:offset+size], metadata)
-			result.Write(newUdta)
-			foundUdta = true
-		} else {
-			// Copy box as-is
-			result.Write(content[offset : offset+size])
-		}
-
-		offset += size
+	boxes, err := childBoxes(content)
+	if err != nil {
+		return content
 	}
-
+	var result bytes.Buffer
+	foundUdta := false
+	for _, b := range boxes {
+		if b.typ == "udta" {
+			result.Write(rebuildUdta(content[b.start+b.headerSize:b.end], metadata))
+			foundUdta = true
+			continue
+		}
+		result.Write(content[b.start:b.end])
+	}
 	// A source with no user data gets one when there are tags or chapters to
 	// keep in it.
 	if !foundUdta && (hasTags(metadata) || len(metadata.Chapters) > 0) {
-		result.Write(rebuildUdta(buildBox("udta", nil), metadata))
+		result.Write(rebuildUdta(nil, metadata))
 	}
-
 	return result.Bytes()
 }
 
-// rebuildUdta rebuilds the udta box with new metadata.
-func rebuildUdta(udtaBox []byte, metadata *Metadata) []byte {
-	if len(udtaBox) < 8 {
-		return udtaBox
+// rebuildUdta rebuilds a udta box from its content with metadata's tags and
+// Nero chapters, adding a meta box when there is none and there are tags.
+func rebuildUdta(content []byte, metadata *Metadata) []byte {
+	boxes, err := childBoxes(content)
+	if err != nil {
+		return buildBox("udta", content)
 	}
-
-	// Skip udta header
-	content := udtaBox[8:]
 	var newContent bytes.Buffer
-	offset := 0
 	foundChpl := false
 	foundMeta := false
-
-	for offset < len(content)-8 {
-		size := int(binary.BigEndian.Uint32(content[offset:]))
-		if size < 8 || offset+size > len(content) {
-			newContent.Write(content[offset:])
-			break
-		}
-
-		boxType := string(content[offset+4 : offset+8])
-
-		switch boxType {
+	for _, b := range boxes {
+		switch b.typ {
 		case "meta":
-			// Rebuild meta with new ilst
-			newMeta := rebuildMeta(content[offset:offset+size], metadata)
-			newContent.Write(newMeta)
+			newContent.Write(rebuildMeta(content[b.start+b.headerSize:b.end], metadata))
 			foundMeta = true
 		case "chpl":
-			// Replace chpl (chapters) box if we have chapters to write
+			// Replace chpl (chapters) box if we have chapters to write; with
+			// none, omit it.
 			if len(metadata.Chapters) > 0 {
-				newChpl := buildChpl(metadata.Chapters)
-				newContent.Write(newChpl)
+				newContent.Write(buildChpl(metadata.Chapters))
 			}
-			// If no chapters, omit the chpl box entirely
 			foundChpl = true
 		default:
-			newContent.Write(content[offset : offset+size])
+			newContent.Write(content[b.start:b.end])
 		}
-
-		offset += size
 	}
-
-	// Add the tags to a udta with no meta, and chpl if we have chapters and
-	// didn't find an existing one.
 	if !foundMeta && hasTags(metadata) {
 		newContent.Write(buildMeta(metadata))
 	}
 	if !foundChpl && len(metadata.Chapters) > 0 {
-		newChpl := buildChpl(metadata.Chapters)
-		newContent.Write(newChpl)
+		newContent.Write(buildChpl(metadata.Chapters))
 	}
-
 	return buildBox("udta", newContent.Bytes())
 }
 
@@ -730,49 +700,30 @@ func hasTags(metadata *Metadata) bool {
 	return len(buildIlst(metadata)) > 8
 }
 
-// rebuildMeta rebuilds the meta box with new metadata.
-func rebuildMeta(metaBox []byte, metadata *Metadata) []byte {
-	if len(metaBox) < 12 {
-		return metaBox
+// rebuildMeta rebuilds a meta box from its content, its version and flags
+// then its children, with an ilst of metadata's tags in place of any it had.
+func rebuildMeta(content []byte, metadata *Metadata) []byte {
+	if len(content) < 4 {
+		return buildBox("meta", content)
 	}
-
-	// Meta box has 4 bytes of version/flags after header
-	versionFlags := metaBox[8:12]
-	content := metaBox[12:]
-
+	boxes, err := childBoxes(content[4:])
+	if err != nil {
+		return buildBox("meta", content)
+	}
 	var newContent bytes.Buffer
-	newContent.Write(versionFlags)
-
-	offset := 0
+	newContent.Write(content[:4])
 	foundIlst := false
-
-	for offset < len(content)-8 {
-		size := int(binary.BigEndian.Uint32(content[offset:]))
-		if size < 8 || offset+size > len(content) {
-			newContent.Write(content[offset:])
-			break
-		}
-
-		boxType := string(content[offset+4 : offset+8])
-
-		if boxType == "ilst" {
-			// Build new ilst
-			newIlst := buildIlst(metadata)
-			newContent.Write(newIlst)
+	for _, b := range boxes {
+		if b.typ == "ilst" {
+			newContent.Write(buildIlst(metadata))
 			foundIlst = true
-		} else {
-			newContent.Write(content[offset : offset+size])
+			continue
 		}
-
-		offset += size
+		newContent.Write(content[4+b.start : 4+b.end])
 	}
-
-	// If no ilst was found, add one
 	if !foundIlst {
-		newIlst := buildIlst(metadata)
-		newContent.Write(newIlst)
+		newContent.Write(buildIlst(metadata))
 	}
-
 	return buildBox("meta", newContent.Bytes())
 }
 

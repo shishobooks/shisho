@@ -322,15 +322,20 @@ func withoutChapterReference(trak []byte) (box []byte, ids []uint32) {
 	return buildBox("trak", content.Bytes()), ids
 }
 
-// chapterTrackIDFromTref returns the track ID referenced by the first
-// tref/chap box found among the moov's traks (the audio track points at its
-// chapter track this way). Mirrors how readQuickTimeChapters locates the track.
+// chapterTrackIDFromTref returns the track ID the first audio track's
+// tref/chap box names: the audio track points at its chapter track this way,
+// and players follow it.
 func chapterTrackIDFromTref(moovContent []byte, boxes []childBox) (uint32, bool) {
 	for _, b := range boxes {
 		if b.typ != "trak" {
 			continue
 		}
 		trak := moovContent[b.start:b.end]
+		// Players follow the audio track's reference; another track's, such
+		// as a video track's, may name a different text track.
+		if trakHandlerType(trak) != "soun" {
+			continue
+		}
 		tboxes, err := childBoxes(trak[8:])
 		if err != nil {
 			continue

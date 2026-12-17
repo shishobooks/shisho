@@ -282,7 +282,7 @@ var undatedZipEntry = time.Date(1979, 11, 30, 0, 0, 0, 0, time.UTC)
 
 // dateLikeSource dates header as the source entry src is dated. An entry
 // without a date reads as 30 November 1979, MS-DOS date zero, and gets
-// none. One dated only in MS-DOS form holds a wall-clock time in a zone the
+// none, as does one dated before 1970, which no date a zip writes can hold. One dated only in MS-DOS form holds a wall-clock time in a zone the
 // zip doesn't record, which archive/zip reads as UTC, so it keeps just those
 // fields: through Modified it would gain an extended timestamp claiming UTC,
 // shown shifted by the reader's time zone. archive/zip gives an entry with an
@@ -291,6 +291,9 @@ var undatedZipEntry = time.Date(1979, 11, 30, 0, 0, 0, 0, time.UTC)
 func dateLikeSource(header *zip.FileHeader, src *zip.File) {
 	switch {
 	case src.ModifiedDate == 0 && src.ModifiedTime == 0 && src.Modified.Equal(undatedZipEntry): //nolint:staticcheck // the MS-DOS fields tell an undated entry from one with an extended timestamp
+	case src.Modified.Unix() < 0:
+		// archive/zip writes an extended timestamp as unsigned seconds since
+		// 1970, so an earlier one would wrap into the future.
 	case src.Modified.Location() == time.UTC && (src.ModifiedDate != 0 || src.ModifiedTime != 0): //nolint:staticcheck // the MS-DOS fields are the only date such an entry has
 		header.ModifiedDate, header.ModifiedTime = src.ModifiedDate, src.ModifiedTime //nolint:staticcheck // as above
 	default:

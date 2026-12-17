@@ -108,3 +108,32 @@ func TestRequireFileOnDisk_MissingTrack(t *testing.T) {
 	assert.Equal(t, "not_found", codeErr.Code)
 	assert.Equal(t, "One of this audiobook's files is missing from its library folder.", codeErr.Message)
 }
+
+// An Original gone between being resolved and being served answers the same
+// missing-file 404 as one RequireFileOnDisk catches.
+func TestOriginalDownload_GoneBeforeServing(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "book.epub")
+	require.NoError(t, os.WriteFile(path, []byte("epub"), 0o600))
+	file := &models.File{ID: 7, Filepath: path, FileType: models.FileTypeEPUB}
+	download := originalDownload(&models.Book{Title: "Gone"}, file, ".epub")
+	require.NoError(t, os.Remove(path))
+
+	c := echo.New().NewContext(httptest.NewRequest(http.MethodGet, "/", nil), httptest.NewRecorder())
+	var codeErr *errcodes.Error
+	require.ErrorAs(t, download.Serve(c), &codeErr)
+	assert.Equal(t, http.StatusNotFound, codeErr.HTTPCode)
+	assert.Equal(t, "This file is missing from its library folder.", codeErr.Message)
+}
+
+// The Track of a File of one Track, gone from disk, says the file is
+// missing, not one of several.
+func TestStreamFileTrack_SingleTrackGoneSaysTheFileIsMissing(t *testing.T) {
+	t.Parallel()
+	f := newServingFixture(t, "Single")
+	file := setupTrackFile(t, f.db, f.book, models.FileTypeMP3, testTrack{"01.mp3", "one"})
+	ids := trackIDs(t, f.db, file.ID)
+	require.NoError(t, os.Remove(filepath.Join(f.book.Filepath, "01.mp3")))
+
+	requireErrcodesNotFound(t, f.get(trackStreamURL(file.ID, ids[0])), "This file is missing from its library folder.")
+}

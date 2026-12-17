@@ -3,6 +3,7 @@ package filegen
 import (
 	"archive/zip"
 	"context"
+	"encoding/binary"
 	"os"
 	"path/filepath"
 	"testing"
@@ -153,4 +154,51 @@ func TestCBZGenerator_KeepsDatesBefore1980(t *testing.T) {
 	}
 	assert.True(t, old.Equal(dates["001.jpg"]), "001.jpg dated %s", dates["001.jpg"])
 	assert.Equal(t, 1979, dates["notes.txt"].Year(), "notes.txt dated %s", dates["notes.txt"])
+}
+
+// An entry dated before 1970, which a zip's extended timestamp can't hold,
+// gets no date rather than one wrapped into the future.
+func TestCBZGenerator_DropsDatesBefore1970(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	srcPath := filepath.Join(dir, "source.cbz")
+	// An NTFS timestamp for 1 June 1960: 100 ns ticks since 1601.
+	const secondsFrom1601To1970 = 11_644_473_600
+	ticks := uint64(time.Date(1960, 6, 1, 0, 0, 0, 0, time.UTC).Unix()+secondsFrom1601To1970) * 10_000_000
+	ntfs := binary.LittleEndian.AppendUint16(nil, 0x000a)
+	ntfs = binary.LittleEndian.AppendUint16(ntfs, 32)
+	ntfs = append(ntfs, 0, 0, 0, 0)
+	ntfs = binary.LittleEndian.AppendUint16(ntfs, 1)
+	ntfs = binary.LittleEndian.AppendUint16(ntfs, 24)
+	for range 3 {
+		ntfs = binary.LittleEndian.AppendUint64(ntfs, ticks)
+	}
+
+	f, err := os.Create(srcPath)
+	require.NoError(t, err)
+	zw := zip.NewWriter(f)
+	w, err := zw.CreateHeader(&zip.FileHeader{Name: "001.jpg", Method: zip.Store, Extra: ntfs})
+	require.NoError(t, err)
+	_, err = w.Write(createTestImage(10, 10, "jpeg"))
+	require.NoError(t, err)
+	require.NoError(t, zw.Close())
+	require.NoError(t, f.Close())
+
+	src, err := zip.OpenReader(srcPath)
+	require.NoError(t, err)
+	require.Equal(t, 1960, src.File[0].Modified.Year())
+	require.NoError(t, src.Close())
+
+	destPath := filepath.Join(dir, "dest.cbz")
+	require.NoError(t, (&CBZGenerator{}).Generate(context.Background(), srcPath, destPath,
+		&models.Book{Title: "Dated"}, &models.File{FileType: models.FileTypeCBZ}))
+
+	r, err := zip.OpenReader(destPath)
+	require.NoError(t, err)
+	defer r.Close()
+	for _, entry := range r.File {
+		if entry.Name == "001.jpg" {
+			assert.True(t, entry.Modified.Before(time.Date(1980, 1, 1, 0, 0, 0, 0, time.UTC)), "001.jpg dated %s", entry.Modified)
+		}
+	}
 }

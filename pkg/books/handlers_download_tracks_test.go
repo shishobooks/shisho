@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -333,4 +334,24 @@ func TestStreamFileTrack_WithoutLibraryAccess(t *testing.T) {
 
 	assert.Equal(t, http.StatusForbidden, rr.Code, rr.Body.String())
 	assert.NotContains(t, rr.Body.String(), "first track")
+}
+
+// A request canceled while the Tracks are checked stops checking them.
+func TestServeTrackZip_StopsCheckingWhenCanceled(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	var tracks []zipTrack
+	for i := range 3 {
+		path := filepath.Join(dir, fmt.Sprintf("%02d.mp3", i+1))
+		require.NoError(t, os.WriteFile(path, []byte("mp3"), 0o600))
+		tracks = append(tracks, zipTrack{path: path, name: filepath.Base(path)})
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	for _, method := range []string{http.MethodGet, http.MethodHead} {
+		rec := httptest.NewRecorder()
+		c := echo.New().NewContext(httptest.NewRequest(method, "/", nil).WithContext(ctx), rec)
+		require.ErrorIs(t, serveTrackZip(c, tracks), context.Canceled, method)
+		assert.Empty(t, rec.Body.Bytes(), method)
+	}
 }
