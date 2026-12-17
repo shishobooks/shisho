@@ -73,6 +73,9 @@ test.describe("Audiobook Tracks", () => {
   test("plays from one Track into the next and keeps the place through a reload", async ({
     page,
   }) => {
+    // It plays real audio in real time, and its own waits below add up to
+    // more than the default test timeout, which would cut one short.
+    test.setTimeout(90_000);
     await page.goto("/login", { waitUntil: "domcontentloaded" });
     await page.getByLabel("Username").fill(USERNAME);
     await page.getByLabel("Password").fill(PASSWORD);
