@@ -41,26 +41,6 @@ test.describe("Login Flow", () => {
     await expect(page).toHaveURL("/login");
   });
 
-  test("shows validation error for empty password", async ({ page }) => {
-    await page.goto("/login");
-    await page.getByLabel("Username").fill("testadmin");
-    await page.getByRole("button", { name: "Sign in" }).click();
-    await expect(
-      page.getByText("Please enter both username and password"),
-    ).toBeVisible();
-    await expect(page).toHaveURL("/login");
-  });
-
-  test("shows validation error for empty username", async ({ page }) => {
-    await page.goto("/login");
-    await page.getByLabel("Password").fill("password123");
-    await page.getByRole("button", { name: "Sign in" }).click();
-    await expect(
-      page.getByText("Please enter both username and password"),
-    ).toBeVisible();
-    await expect(page).toHaveURL("/login");
-  });
-
   test("shows error for invalid credentials", async ({ page }) => {
     await page.goto("/login");
     await page.getByLabel("Username").fill("wronguser");

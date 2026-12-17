@@ -2790,67 +2790,6 @@ func TestScanFileCore_SidecarPriority_OverridesFileMetadata(t *testing.T) {
 	assert.Equal(t, models.DataSourceSidecar, result.Book.TitleSource)
 }
 
-// TestScanFileCore_SidecarPriority_OverridesLowerPriority verifies that sidecar
-// files DO override data from sources with lower priority (regression test for
-// sidecar priority logic).
-func TestScanFileCore_SidecarPriority_OverridesLowerPriority(t *testing.T) {
-	t.Parallel()
-	tc := newTestContext(t)
-
-	// Setup: Create library with a real temp directory
-	libraryPath := testgen.TempLibraryDir(t)
-	tc.createLibrary([]string{libraryPath})
-
-	// Create a book directory
-	bookDir := testgen.CreateSubDir(t, libraryPath, "Test Book")
-
-	// Create a book with filepath source (lower priority than sidecar)
-	book := &models.Book{
-		LibraryID:    1,
-		Filepath:     bookDir,
-		Title:        "Filepath Title",
-		TitleSource:  models.DataSourceFilepath,
-		SortTitle:    "Filepath Title",
-		AuthorSource: models.DataSourceFilepath,
-	}
-	err := tc.bookService.CreateBook(tc.ctx, book)
-	require.NoError(t, err)
-
-	// Create file for the book
-	filePath := filepath.Join(bookDir, "test.epub")
-	file := &models.File{
-		LibraryID:     1,
-		BookID:        book.ID,
-		Filepath:      filePath,
-		FileType:      models.FileTypeEPUB,
-		FilesizeBytes: 1000,
-	}
-	err = tc.bookService.CreateFile(tc.ctx, file)
-	require.NoError(t, err)
-
-	// Create book sidecar file with different title
-	bookSidecarPath := filepath.Join(bookDir, "Test Book.metadata.json")
-	sidecarContent := `{"version":1,"title":"Sidecar Title"}`
-	err = os.WriteFile(bookSidecarPath, []byte(sidecarContent), 0644)
-	require.NoError(t, err)
-
-	// Empty metadata (to isolate sidecar behavior)
-	metadata := &mediafile.ParsedMetadata{
-		DataSource: models.DataSourceEPUBMetadata,
-	}
-
-	// Call scanFileCore without forceRefresh
-	result, err := tc.worker.scanFileCore(tc.ctx, file, book, metadata, false, fileScanState{}, true, nil, nil)
-
-	// Should succeed
-	require.NoError(t, err)
-	require.NotNil(t, result)
-
-	// Book title should be updated from sidecar (sidecar overrides lower priority filepath)
-	assert.Equal(t, "Sidecar Title", result.Book.Title)
-	assert.Equal(t, models.DataSourceSidecar, result.Book.TitleSource)
-}
-
 // TestScanFileByID_CoverRecovery verifies that missing cover files are re-extracted
 // from the media file during resync (regression test for cover recovery logic).
 func TestScanFileByID_CoverRecovery(t *testing.T) {

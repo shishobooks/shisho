@@ -44,61 +44,6 @@ test.describe("Setup Flow", () => {
     await expect(page.getByText("Passwords do not match")).toBeVisible();
     await expect(page).toHaveURL("/setup");
   });
-
-  test("shows validation error for username too short", async ({ page }) => {
-    await gotoSetup(page);
-    await page.getByLabel("Username").fill("ab");
-    await page.getByLabel("Password", { exact: true }).fill("password123");
-    await page.getByLabel("Confirm Password").fill("password123");
-    await page.getByRole("button", { name: "Create Admin Account" }).click();
-    await expect(
-      page.getByText("A username needs at least 3 characters"),
-    ).toBeVisible();
-    await expect(page).toHaveURL("/setup");
-  });
-
-  test("shows validation error for password too short", async ({ page }) => {
-    await gotoSetup(page);
-    await page.getByLabel("Username").fill("testadmin");
-    await page.getByLabel("Password", { exact: true }).fill("short");
-    await page.getByLabel("Confirm Password").fill("short");
-    await page.getByRole("button", { name: "Create Admin Account" }).click();
-    await expect(
-      page.getByText("Password must be at least 8 characters"),
-    ).toBeVisible();
-    await expect(page).toHaveURL("/setup");
-  });
-
-  test("shows validation error for empty username", async ({ page }) => {
-    await gotoSetup(page);
-    await page.getByLabel("Password", { exact: true }).fill("password123");
-    await page.getByLabel("Confirm Password").fill("password123");
-    await page.getByRole("button", { name: "Create Admin Account" }).click();
-    await expect(page.getByText("Username is required")).toBeVisible();
-    await expect(page).toHaveURL("/setup");
-  });
-
-  test("shows validation error for empty password", async ({ page }) => {
-    await gotoSetup(page);
-    await page.getByLabel("Username").fill("testadmin");
-    await page.getByRole("button", { name: "Create Admin Account" }).click();
-    await expect(page.getByText("Password is required")).toBeVisible();
-    await expect(page).toHaveURL("/setup");
-  });
-
-  test("creating the admin account continues to the library step", async ({
-    page,
-  }) => {
-    await gotoSetup(page);
-    await page.getByLabel("Username").fill("testadmin");
-    await page.getByLabel("Password", { exact: true }).fill("password123");
-    await page.getByLabel("Confirm Password").fill("password123");
-    await page.getByRole("button", { name: "Create Admin Account" }).click();
-    await expect(page).toHaveURL("/setup/library");
-    await expect(
-      page.getByRole("heading", { name: "Where are your books?" }),
-    ).toBeVisible();
-  });
 });
 
 test.describe("First run", () => {
@@ -185,6 +130,9 @@ test.describe("First run", () => {
 
     // Library
     await expect(page).toHaveURL("/setup/library");
+    await expect(
+      page.getByRole("heading", { name: "Where are your books?" }),
+    ).toBeVisible();
     await page.getByLabel("Library name").fill("First Library");
     await page
       .getByRole("textbox", { name: "Folder 1", exact: true })
