@@ -1,13 +1,12 @@
 package ereader
 
 import (
-	"archive/zip"
-	"bytes"
 	"context"
-	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"github.com/robinjoseph08/golib/pointerutil"
@@ -45,25 +44,6 @@ func (f *downloadFixture) addTracks(fileType string, rels ...string) *models.Fil
 	return file
 }
 
-// zipEntries returns body's zip entries' names and bytes, in order.
-func zipEntries(t *testing.T, body []byte) ([]string, [][]byte) {
-	t.Helper()
-	r, err := zip.NewReader(bytes.NewReader(body), int64(len(body)))
-	require.NoError(t, err)
-	var names []string
-	var contents [][]byte
-	for _, entry := range r.File {
-		rc, err := entry.Open()
-		require.NoError(t, err)
-		content, err := io.ReadAll(rc)
-		require.NoError(t, rc.Close())
-		require.NoError(t, err)
-		names = append(names, entry.Name)
-		contents = append(contents, content)
-	}
-	return names, contents
-}
-
 func mp3Title(t *testing.T, content []byte) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "out.mp3")
@@ -73,8 +53,9 @@ func mp3Title(t *testing.T, content []byte) string {
 	return meta.Title
 }
 
-// An MP3 File goes to the eReader browser with Shisho's metadata: the
-// retagged .mp3, or for several Tracks a zip of them retagged.
+// An MP3 File goes to the eReader browser with Shisho's metadata, as a
+// retagged .mp3. One of several Tracks would go as a zip of them, which an
+// e-reader can't open, so it is refused.
 func TestDownloadHandlers_MP3FilesAreRetagged(t *testing.T) {
 	t.Parallel()
 	f := newDownloadFixture(t, "Dune")
@@ -88,14 +69,8 @@ func TestDownloadHandlers_MP3FilesAreRetagged(t *testing.T) {
 	assert.Equal(t, "Dune", mp3Title(t, rec.Body.Bytes()))
 
 	rec = f.serve(multi, false)
-	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	assert.Equal(t, "application/zip", rec.Header().Get("Content-Type"))
-	assert.Equal(t, `attachment; filename="Dune.zip"`, rec.Header().Get("Content-Disposition"))
-	names, contents := zipEntries(t, rec.Body.Bytes())
-	assert.Equal(t, []string{"01 - Dune.mp3", "02 - Dune.mp3"}, names)
-	for _, content := range contents {
-		assert.Equal(t, "Dune", mp3Title(t, content))
-	}
+	assert.Equal(t, http.StatusUnprocessableEntity, rec.Code)
+	assert.Contains(t, rec.Body.String(), "web app")
 }
 
 // An M4B File of several Tracks goes to the eReader browser joined into one
@@ -134,19 +109,47 @@ func realM4BTracks(t *testing.T, db *bun.DB, file *models.File) {
 	}
 }
 
-// Without ffmpeg, an M4B File of several Tracks goes to the eReader browser
-// as its Original Track zip. It overrides ffmpeg for the whole process, so
-// it doesn't run in parallel.
-func TestDownloadHandlers_M4BTracksWithoutFFmpegAreTheirOriginal(t *testing.T) {
+// Without ffmpeg, an M4B File of several Tracks would go as a zip of its
+// Tracks, so the eReader browser refuses it. It overrides ffmpeg for the
+// whole process, so it doesn't run in parallel.
+func TestDownloadHandlers_M4BTracksWithoutFFmpegAreRefused(t *testing.T) {
 	defer ffmpeg.Override("shisho-no-such-ffmpeg")()
 	f := newDownloadFixture(t, "Dune")
 	multi := f.addTracks(models.FileTypeM4B, "Part 2.m4b", "Part 1.m4b")
 
 	rec := f.serve(multi, false)
+	assert.Equal(t, http.StatusUnprocessableEntity, rec.Code)
+	assert.Contains(t, rec.Body.String(), "web app")
+}
+
+// A book whose only File would go as a zip of its Tracks says where to get
+// it, rather than blaming the Device's rules.
+func TestDownload_BookOfOnlyATrackZipSaysWhereToGetIt(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newEReaderAccessFixture(t)
+	book := &models.Book{
+		LibraryID: f.libA.ID, Title: "Dune", TitleSource: models.DataSourceFilepath,
+		SortTitle: "Dune", SortTitleSource: models.DataSourceFilepath, AuthorSource: models.DataSourceFilepath,
+		Filepath: "/books/Dune",
+	}
+	_, err := f.db.NewInsert().Model(book).Exec(ctx)
+	require.NoError(t, err)
+	file := &models.File{LibraryID: f.libA.ID, BookID: book.ID, FileType: models.FileTypeMP3, FileRole: models.FileRoleMain, Filepath: "/books/Dune/01.mp3", FilesizeBytes: 1}
+	_, err = f.db.NewInsert().Model(file).Exec(ctx)
+	require.NoError(t, err)
+	require.NoError(t, books.NewService(f.db, appsettings.NewService(f.db)).CreateFileTracks(ctx, file, []*models.FileTrack{
+		{Filepath: "/books/Dune/01.mp3", FilesizeBytes: 1, DurationSeconds: 1},
+		{Filepath: "/books/Dune/02.mp3", FilesizeBytes: 1, DurationSeconds: 1},
+	}))
+
+	req := httptest.NewRequest(http.MethodGet, "/ereader/key/"+f.device.Credential+"/download/"+strconv.Itoa(book.ID), nil)
+	rec := httptest.NewRecorder()
+	f.e.ServeHTTP(rec, req)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	assert.Equal(t, "application/zip", rec.Header().Get("Content-Type"))
-	assert.Equal(t, `attachment; filename="Dune.zip"`, rec.Header().Get("Content-Disposition"))
-	names, contents := zipEntries(t, rec.Body.Bytes())
-	assert.Equal(t, []string{"Part 2.m4b", "Part 1.m4b"}, names, "in play order")
-	assert.Equal(t, [][]byte{[]byte("Part 2.m4b"), []byte("Part 1.m4b")}, contents)
+	body := rec.Body.String()
+	assert.Contains(t, body, "Not delivered to this Device.")
+	assert.Contains(t, body, "several files")
+	assert.NotContains(t, body, "no rule")
+	assert.NotContains(t, body, "/file/")
 }

@@ -1,11 +1,8 @@
 package opds
 
 import (
-	"archive/zip"
-	"bytes"
 	"context"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -65,24 +62,6 @@ func (f *deliveryFixture) addTrackBookOf(title, fileType string, realM4B bool, r
 	return file
 }
 
-// zipNames returns the names of body's zip entries in order, each with its
-// bytes.
-func zipNames(t *testing.T, body []byte) [][2]string {
-	t.Helper()
-	r, err := zip.NewReader(bytes.NewReader(body), int64(len(body)))
-	require.NoError(t, err)
-	var out [][2]string
-	for _, entry := range r.File {
-		rc, err := entry.Open()
-		require.NoError(t, err)
-		content, err := io.ReadAll(rc)
-		require.NoError(t, rc.Close())
-		require.NoError(t, err)
-		out = append(out, [2]string{entry.Name, string(content)})
-	}
-	return out
-}
-
 // addAudioList adds a list of "reader"'s holding the book of file.
 func (f *deliveryFixture) addAudioList(file *models.File) *models.List {
 	f.t.Helper()
@@ -104,9 +83,10 @@ func parseMP3Bytes(t *testing.T, content []byte) *mediafile.ParsedMetadata {
 	return meta
 }
 
-// An MP3 File goes over OPDS with Shisho's metadata, and its acquisition
-// link says what it is: a retagged .mp3, or for several Tracks a zip of
-// them retagged.
+// An MP3 File goes over OPDS with Shisho's metadata, as a retagged .mp3.
+// One of several Tracks would go as a zip of them, which no OPDS app opens,
+// so its book is listed with nothing to download, and its download is
+// refused.
 func TestOPDS_MP3FilesDownloadRetagged(t *testing.T) {
 	t.Parallel()
 	f := newDeliveryFixture(t)
@@ -117,11 +97,13 @@ func TestOPDS_MP3FilesDownloadRetagged(t *testing.T) {
 	code, body := f.get(fmt.Sprintf("/opds/v1/libraries/%d/all", f.lib.ID))
 	require.Equal(t, http.StatusOK, code, body)
 	assert.Contains(t, body, acquisitionHref(single, "mp3")+` type="audio/mpeg"`)
-	assert.Contains(t, body, acquisitionHref(multi, "mp3")+` type="application/zip"`)
+	assert.Contains(t, body, "<title>Dune</title>")
+	assert.NotContains(t, body, acquisitionHref(multi, "mp3"))
 
 	code, body = f.get(fmt.Sprintf("/opds/v1/lists/%d", list.ID))
 	require.Equal(t, http.StatusOK, code, body)
-	assert.Contains(t, body, acquisitionHref(multi, "mp3")+` type="application/zip"`, "a list's feed knows the File's Tracks too")
+	assert.Contains(t, body, "<title>Dune</title>")
+	assert.NotContains(t, body, acquisitionHref(multi, "mp3"), "a list's feed knows the File's Tracks too")
 
 	rec := serveOPDS(t, f.db, "reader", http.MethodGet, fmt.Sprintf("/opds/download/%d.mp3", single.ID))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
@@ -131,14 +113,8 @@ func TestOPDS_MP3FilesDownloadRetagged(t *testing.T) {
 
 	for _, path := range []string{fmt.Sprintf("/opds/download/%d.mp3", multi.ID), fmt.Sprintf("/opds/download/%d", multi.ID)} {
 		rec = serveOPDS(t, f.db, "reader", http.MethodGet, path)
-		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-		assert.Equal(t, "application/zip", rec.Header().Get("Content-Type"), path)
-		assert.Contains(t, rec.Header().Get("Content-Disposition"), `filename="Dune.zip"`, path)
-		entries := zipNames(t, rec.Body.Bytes())
-		require.Len(t, entries, 2, path)
-		assert.Equal(t, "01 - Dune.mp3", entries[0][0])
-		assert.Equal(t, "02 - Dune.mp3", entries[1][0])
-		assert.Equal(t, "Dune", parseMP3Bytes(t, []byte(entries[1][1])).Title)
+		assert.Equal(t, http.StatusUnprocessableEntity, rec.Code, path)
+		assert.Contains(t, rec.Body.String(), "web app", path)
 	}
 }
 
@@ -164,10 +140,10 @@ func TestOPDS_M4BTracksDownloadJoined(t *testing.T) {
 	assert.InDelta(t, 4, meta.Duration.Seconds(), 0.3)
 }
 
-// Without ffmpeg, an M4B File of several Tracks goes over OPDS as its
-// Original Track zip, and its acquisition link says so. It overrides ffmpeg
-// for the whole process, so it doesn't run in parallel.
-func TestOPDS_M4BTracksWithoutFFmpegAreTheirOriginal(t *testing.T) {
+// Without ffmpeg, an M4B File of several Tracks would go as a zip of its
+// Tracks, so OPDS offers nothing of it. It overrides ffmpeg for the whole
+// process, so it doesn't run in parallel.
+func TestOPDS_M4BTracksWithoutFFmpegAreNotOffered(t *testing.T) {
 	defer ffmpeg.Override("shisho-no-such-ffmpeg")()
 	f := newDeliveryFixture(t)
 	multi := f.addTrackBook("Dune", models.FileTypeM4B, "CD 1/01.m4b", "CD 2/01.m4b")
@@ -176,15 +152,12 @@ func TestOPDS_M4BTracksWithoutFFmpegAreTheirOriginal(t *testing.T) {
 	for _, feed := range []string{fmt.Sprintf("/opds/v1/libraries/%d/all", f.lib.ID), fmt.Sprintf("/opds/v1/lists/%d", list.ID)} {
 		code, body := f.get(feed)
 		require.Equal(t, http.StatusOK, code, body)
-		assert.Contains(t, body, acquisitionHref(multi, "m4b")+` type="application/zip"`, feed)
+		assert.NotContains(t, body, acquisitionHref(multi, "m4b"), feed)
 	}
 
 	for _, path := range []string{fmt.Sprintf("/opds/download/%d.m4b", multi.ID), fmt.Sprintf("/opds/download/%d", multi.ID)} {
 		rec := serveOPDS(t, f.db, "reader", http.MethodGet, path)
-		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-		assert.Equal(t, "application/zip", rec.Header().Get("Content-Type"), path)
-		assert.Contains(t, rec.Header().Get("Content-Disposition"), `filename="Dune.zip"`, path)
-		assert.Equal(t, [][2]string{{"CD 1/01.m4b", "CD 1/01.m4b"}, {"CD 2/01.m4b", "CD 2/01.m4b"}}, zipNames(t, rec.Body.Bytes()), path)
+		assert.Equal(t, http.StatusUnprocessableEntity, rec.Code, path)
 	}
 }
 

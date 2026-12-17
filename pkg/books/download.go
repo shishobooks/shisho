@@ -10,6 +10,7 @@ import (
 	"github.com/labstack/echo/v4"
 	"github.com/pkg/errors"
 	"github.com/robinjoseph08/golib/logger"
+	"github.com/shishobooks/shisho/pkg/delivery"
 	"github.com/shishobooks/shisho/pkg/downloadcache"
 	"github.com/shishobooks/shisho/pkg/errcodes"
 	"github.com/shishobooks/shisho/pkg/ffmpeg"
@@ -90,7 +91,7 @@ func OriginalStandIn(book *models.Book, file *models.File, deliveredType string)
 // (OriginalStandIn), and otherwise the delivered File Type's. file needs its
 // Tracks loaded.
 func DeliveredContentType(file *models.File, deliveredType string) string {
-	if filegen.DeliversTrackZip(file, deliveredType) || joinUnavailable(file, deliveredType) {
+	if delivery.DeliversTrackZip(file, deliveredType) {
 		return TrackZipContentType
 	}
 	return models.FileTypeMimeType(deliveredType)
@@ -257,15 +258,23 @@ func resolveOwnType(ctx context.Context, book *models.Book, file *models.File, g
 	return nil, errors.WithStack(err)
 }
 
+// TrackZipNotDeliveredMessage is why a channel on Delivery Rules refuses a
+// File that would go as a zip of its Tracks.
+const TrackZipNotDeliveredMessage = "An audiobook in several files downloads only from Shisho's web app."
+
 // ResolveDeliveryDownload returns what a channel on Delivery Rules (OPDS,
 // the eReader browser, and Kobo sync) sends for the file delivered as
-// deliveredType. Delivered as its own File Type, it falls back to the
+// deliveredType. A File that would go as a zip of its Tracks is refused, as
+// delivery.Resolve passes it over: no Device opens one. Delivered as its own File Type, it falls back to the
 // Original File as ResolveFallbackDownload does. Delivered as another File
 // Type, any failure of the Conversion is returned, whether it fails now or
 // failed partway through an earlier attempt
 // (downloadcache.ErrFailedPartway): a reader never receives a File Type its
 // rules did not choose (ADR 0011).
 func ResolveDeliveryDownload(c echo.Context, cache *downloadcache.Cache, book *models.Book, file *models.File, deliveredType string) (*Download, error) {
+	if delivery.DeliversTrackZip(file, deliveredType) {
+		return nil, errcodes.InvalidState(TrackZipNotDeliveredMessage)
+	}
 	if deliveredType == file.FileType {
 		return ResolveFallbackDownload(c, cache, book, file)
 	}
