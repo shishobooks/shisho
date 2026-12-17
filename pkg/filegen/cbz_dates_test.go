@@ -62,3 +62,53 @@ func TestCBZGenerator_KeepsEntryDates(t *testing.T) {
 	assert.True(t, notesDate.Equal(dates["notes.txt"]), "notes.txt dated %s", dates["notes.txt"])
 	assert.True(t, dates["ComicInfo.xml"].After(before), "ComicInfo.xml dated %s", dates["ComicInfo.xml"])
 }
+
+// An entry dated only in MS-DOS form holds a wall-clock time in a zone the
+// zip doesn't record. A generated CBZ keeps that date as it is, without an
+// extended timestamp, which would claim the time is UTC and show it shifted
+// by the reader's time zone.
+func TestCBZGenerator_KeepsMSDOSOnlyDates(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	srcPath := filepath.Join(dir, "source.cbz")
+	// 2021-03-04 12:00:00 in MS-DOS form, as an archiver that writes no
+	// extended timestamp stores it.
+	const dosDate, dosTime = uint16((2021-1980)<<9 | 3<<5 | 4), uint16(12 << 11)
+
+	f, err := os.Create(srcPath)
+	require.NoError(t, err)
+	zw := zip.NewWriter(f)
+	for _, entry := range []struct {
+		name string
+		data []byte
+	}{
+		{"001.jpg", createTestImage(10, 10, "jpeg")},
+		{"notes.txt", []byte("notes")},
+	} {
+		header := &zip.FileHeader{Name: entry.name, Method: zip.Store}
+		header.ModifiedDate, header.ModifiedTime = dosDate, dosTime //nolint:staticcheck // the test writes a date with no extended timestamp
+		w, err := zw.CreateHeader(header)
+		require.NoError(t, err)
+		_, err = w.Write(entry.data)
+		require.NoError(t, err)
+	}
+	require.NoError(t, zw.Close())
+	require.NoError(t, f.Close())
+
+	destPath := filepath.Join(dir, "dest.cbz")
+	require.NoError(t, (&CBZGenerator{}).Generate(context.Background(), srcPath, destPath,
+		&models.Book{Title: "Dated"}, &models.File{FileType: models.FileTypeCBZ}))
+
+	r, err := zip.OpenReader(destPath)
+	require.NoError(t, err)
+	defer r.Close()
+	want := time.Date(2021, 3, 4, 12, 0, 0, 0, time.UTC)
+	for _, entry := range r.File {
+		if entry.Name == "ComicInfo.xml" {
+			continue
+		}
+		assert.True(t, want.Equal(entry.Modified), "%s dated %s", entry.Name, entry.Modified)
+		// archive/zip reads a date with no extended timestamp as UTC.
+		assert.Equal(t, time.UTC, entry.Modified.Location(), "%s has an extended timestamp", entry.Name)
+	}
+}

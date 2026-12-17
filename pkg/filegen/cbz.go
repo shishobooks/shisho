@@ -174,15 +174,13 @@ func (p *cbzPrepared) Write(ctx context.Context, w io.Writer) error {
 
 	// Process non-image files (including existing ComicInfo.xml)
 	for _, srcZipFile := range p.otherFiles {
-		modified := sourceEntryDate(srcZipFile)
+		header := &zip.FileHeader{Name: srcZipFile.Name, Method: srcZipFile.Method}
 		if strings.ToLower(srcZipFile.Name) == "comicinfo.xml" {
-			modified = written
+			header.Modified = written
+		} else {
+			dateLikeSource(header, srcZipFile)
 		}
-		destZipFile, err := destZip.CreateHeader(&zip.FileHeader{
-			Name:     srcZipFile.Name,
-			Method:   srcZipFile.Method,
-			Modified: modified,
-		})
+		destZipFile, err := destZip.CreateHeader(header)
 		if err != nil {
 			return NewGenerationError(models.FileTypeCBZ, err, "failed to create file in destination CBZ")
 		}
@@ -226,9 +224,9 @@ func (p *cbzPrepared) Write(ctx context.Context, w io.Writer) error {
 
 // processedPage is a page ready to be written.
 type processedPage struct {
-	name     string
-	data     []byte
-	modified time.Time
+	name   string
+	data   []byte
+	source *zip.File
 }
 
 // writePages processes pages in parallel and writes them in order, holding
@@ -240,11 +238,9 @@ func (p *cbzPrepared) writePages(ctx context.Context, destZip *zip.Writer) error
 			// Keep the extension processing gave the page.
 			name = strings.TrimSuffix(p.pagePaths[i], path.Ext(p.pagePaths[i])) + path.Ext(page.name)
 		}
-		destZipFile, err := destZip.CreateHeader(&zip.FileHeader{
-			Name:     name,
-			Method:   zip.Deflate,
-			Modified: page.modified,
-		})
+		header := &zip.FileHeader{Name: name, Method: zip.Deflate}
+		dateLikeSource(header, page.source)
+		destZipFile, err := destZip.CreateHeader(header)
 		if err != nil {
 			return errors.Wrap(err, "failed to create image file in destination CBZ")
 		}
@@ -277,16 +273,25 @@ func processCBZPage(imgFile *zip.File) (processedPage, error) {
 	if processed.Ext != ext {
 		newName = strings.TrimSuffix(imgFile.Name, filepath.Ext(imgFile.Name)) + processed.Ext
 	}
-	return processedPage{name: newName, data: processed.Data, modified: sourceEntryDate(imgFile)}, nil
+	return processedPage{name: newName, data: processed.Data, source: imgFile}, nil
 }
 
-// sourceEntryDate is the date of a source zip entry, or none for one without
-// a date, which reads as a time before 1980 that no zip can hold.
-func sourceEntryDate(f *zip.File) time.Time {
-	if f.Modified.Year() < 1980 {
-		return time.Time{}
+// dateLikeSource dates header as the source entry src is dated. An entry
+// without a date reads as a time before 1980 that no zip can hold, and gets
+// none. One dated only in MS-DOS form holds a wall-clock time in a zone the
+// zip doesn't record, which archive/zip reads as UTC, so it keeps just those
+// fields: through Modified it would gain an extended timestamp claiming UTC,
+// shown shifted by the reader's time zone. archive/zip gives an entry with an
+// extended timestamp and an MS-DOS date the zone between them, never UTC
+// itself.
+func dateLikeSource(header *zip.FileHeader, src *zip.File) {
+	switch {
+	case src.Modified.Year() < 1980:
+	case src.Modified.Location() == time.UTC && (src.ModifiedDate != 0 || src.ModifiedTime != 0): //nolint:staticcheck // the MS-DOS fields are the only date such an entry has
+		header.ModifiedDate, header.ModifiedTime = src.ModifiedDate, src.ModifiedTime //nolint:staticcheck // as above
+	default:
+		header.Modified = src.Modified
 	}
-	return f.Modified
 }
 
 // cbzComicInfo represents ComicInfo.xml structure for CBZ generation.
