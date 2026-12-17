@@ -334,7 +334,11 @@ func PrepareRewrite(ctx context.Context, src io.ReaderAt, sourceSize int64, meta
 
 	var chapterMdat *rebuiltChapterTrack
 	if len(metadata.Chapters) > 0 {
-		if rebuilt, ok := rebuildChapterTextTrack(moovContent, metadata.Chapters); ok {
+		rebuilt, ok := rebuildChapterTextTrack(moovContent, metadata.Chapters)
+		if !ok {
+			rebuilt, ok = addChapterTrack(moovContent, metadata.Chapters)
+		}
+		if ok {
 			moovContent = rebuilt.moovContent
 			chapterMdat = &rebuilt
 		}
@@ -949,27 +953,22 @@ func releaseDay(metadata *Metadata) string {
 	return metadata.ReleaseDate.Format(time.DateOnly)
 }
 
-// buildChpl builds a Nero-format chapter list (chpl) box.
-// Format: [version 1 byte][flags 3 bytes][reserved 4 bytes (v0) or 1 byte (v1)]
-//
-//	[chapter count 4 bytes (v0) or 1 byte (v1)]
-//	For each chapter: [timestamp 8 bytes in 100ns units][title length 1 byte][title bytes]
+// buildChpl builds a Nero-format chapter list (chpl) box, laid out as
+// ffmpeg writes and reads one: version 1, flags, 4 reserved bytes and a
+// 1-byte chapter count, then for each chapter its start in 100 ns units and
+// its title, prefixed with a 1-byte length. A count of one byte holds 255
+// chapters, so only the first 255 go in, as ffmpeg does; players that read
+// more read the QuickTime chapter track, which has them all.
 func buildChpl(chapters []Chapter) []byte {
 	if len(chapters) == 0 {
 		return nil
 	}
+	chapters = chapters[:min(len(chapters), 255)]
 
 	var content bytes.Buffer
-
-	// Version 0 format (more compatible)
-	content.WriteByte(0)              // version
-	content.Write([]byte{0, 0, 0})    // flags (3 bytes)
-	content.Write([]byte{0, 0, 0, 0}) // reserved (4 bytes for version 0)
-
-	// Chapter count (4 bytes for version 0)
-	// #nosec G115 -- chapter count is bounded by practical limits
-	chapterCount := uint32(len(chapters))
-	_ = binary.Write(&content, binary.BigEndian, chapterCount)
+	content.Write([]byte{1, 0, 0, 0}) // version 1 and flags
+	content.Write([]byte{0, 0, 0, 0}) // reserved
+	content.WriteByte(byte(len(chapters)))
 
 	// Write each chapter
 	for _, ch := range chapters {

@@ -60,25 +60,22 @@ func readNeroChapters(r io.ReadSeeker) ([]Chapter, error) {
 		return nil, nil
 	}
 
-	// Parse chpl box format:
-	// [1 byte version][3 bytes flags][4 bytes reserved (version 0) or 1 byte reserved (version 1)]
-	// [4 bytes chapter count (version 0) or 1 byte count (version 1)]
-	// Then for each chapter:
-	// [8 bytes timestamp][1 byte title length][title bytes]
-
+	// The chpl layout: version (1 byte), flags (3), then for version 1, as
+	// ffmpeg writes it, 4 reserved bytes and a 1-byte chapter count, and
+	// for version 0, as Shisho wrote it before, 4 reserved bytes and a
+	// 4-byte count. Then for each chapter its start (8 bytes) and its
+	// title, prefixed with a 1-byte length.
 	version := chplData[0]
-	offset := 4 // Skip version and flags
+	offset := 8 // version, flags and reserved
 
 	var chapterCount int
 	if version == 0 {
-		offset += 4 // Skip reserved
 		if len(chplData) < offset+4 {
 			return nil, nil
 		}
 		chapterCount = int(binary.BigEndian.Uint32(chplData[offset:]))
 		offset += 4
 	} else {
-		offset++ // Skip reserved byte
 		if len(chplData) < offset+1 {
 			return nil, nil
 		}

@@ -386,3 +386,71 @@ func TestWriteToFile_MdatFirstLayoutRewritesChapterTrack(t *testing.T) {
 	assert.Equal(t, "Body", out.Chapters[1].Title)
 	assertDecodesCleanly(t, destPath)
 }
+
+// A file with no chapters gets a QuickTime chapter track for the ones the
+// user added, the only chapters AVFoundation (Apple Books and most iOS
+// players) reads, and a Nero chpl that ffmpeg reads, in either layout.
+func TestWriteToFile_AddsAChapterTrackToAFileWithoutOne(t *testing.T) {
+	t.Parallel()
+	testgen.SkipIfNoFFmpeg(t)
+	for _, faststart := range []bool{false, true} {
+		t.Run("faststart="+strconv.FormatBool(faststart), func(t *testing.T) {
+			t.Parallel()
+			dir := testgen.TempDir(t, "mp4-addchapters-*")
+			srcPath := testgen.GenerateM4B(t, dir, "src.m4b", testgen.M4BOptions{
+				Title:     "Solo",
+				Duration:  10.0,
+				Faststart: faststart,
+			})
+
+			meta, err := mp4.ParseFull(srcPath)
+			require.NoError(t, err)
+			require.Empty(t, meta.Chapters)
+			meta.Chapters = []mp4.Chapter{
+				{Title: "Alpha", Start: 0, End: 3 * time.Second},
+				{Title: "Bravo", Start: 3 * time.Second, End: 7 * time.Second},
+				{Title: "Charlie", Start: 7 * time.Second, End: 10 * time.Second},
+			}
+
+			destPath := filepath.Join(dir, "dest.m4b")
+			require.NoError(t, mp4.WriteToFile(srcPath, destPath, meta))
+
+			assert.Equal(t, []string{"Alpha", "Bravo", "Charlie"}, readChaptersWithFFprobe(t, destPath))
+			assert.InDeltaSlice(t, []float64{3, 7, 10}, readChapterEndTimesWithFFprobe(t, destPath), 0.05)
+			assert.Equal(t, 1, countChapterTracksWithFFprobe(t, destPath), "the chapters need a QuickTime chapter track")
+			assertDecodesCleanly(t, destPath)
+
+			out, err := mp4.ParseFull(destPath)
+			require.NoError(t, err)
+			require.Len(t, out.Chapters, 3)
+			assert.Equal(t, "Bravo", out.Chapters[1].Title)
+			assert.InDelta(t, 3000, out.Chapters[1].Start.Milliseconds(), 50)
+
+			// Writing the result again rebuilds the track it now has rather
+			// than adding another.
+			again := filepath.Join(dir, "again.m4b")
+			out.Chapters[0].Title = "Alef"
+			require.NoError(t, mp4.WriteToFile(destPath, again, out))
+			assert.Equal(t, []string{"Alef", "Bravo", "Charlie"}, readChaptersWithFFprobe(t, again))
+			assert.Equal(t, 1, countChapterTracksWithFFprobe(t, again))
+			assertDecodesCleanly(t, again)
+		})
+	}
+}
+
+// countChapterTracksWithFFprobe counts the QuickTime text tracks, which
+// ffprobe lists as data streams.
+func countChapterTracksWithFFprobe(t *testing.T, path string) int {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), "ffprobe",
+		"-v", "error", "-show_entries", "stream=codec_tag_string", "-of", "csv=p=0", path)
+	output, err := cmd.Output()
+	require.NoError(t, err)
+	n := 0
+	for _, line := range strings.Split(strings.TrimSpace(string(output)), "\n") {
+		if line == "text" {
+			n++
+		}
+	}
+	return n
+}
