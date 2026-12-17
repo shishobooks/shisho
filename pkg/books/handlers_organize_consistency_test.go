@@ -105,3 +105,43 @@ func TestUpdateFile_Name_DirectoryBacked_UndoesRenameWhenDatabaseUpdateFails(t *
 	assert.Equal(t, file.Filepath, reloaded.Filepath)
 	assert.Nil(t, reloaded.Name, "the name is not saved while the file keeps its old name")
 }
+
+// Renaming one file of a book whose folder is a CBZ's names it the way
+// organizing the whole book would, with the title's number padded, so the
+// next organize doesn't rename it again.
+func TestUpdateFile_Name_InACBZFolder_PadsTheTitleNumber(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	db := testdb.New(t)
+
+	libraryDir := t.TempDir()
+	bookDir := filepath.Join(libraryDir, "Saga v001")
+	require.NoError(t, os.MkdirAll(bookDir, 0755))
+	library := &models.Library{Name: "Comics", CoverAspectRatio: "book", OrganizeFileStructure: true}
+	_, err := db.NewInsert().Model(library).Exec(ctx)
+	require.NoError(t, err)
+	_, err = db.NewInsert().Model(&models.LibraryPath{LibraryID: library.ID, Filepath: libraryDir}).Exec(ctx)
+	require.NoError(t, err)
+	book := &models.Book{
+		LibraryID: library.ID, Title: "Saga v1", TitleSource: models.DataSourceFilepath,
+		SortTitle: "Saga v1", SortTitleSource: models.DataSourceFilepath,
+		AuthorSource: models.DataSourceFilepath, Filepath: bookDir,
+	}
+	_, err = db.NewInsert().Model(book).Exec(ctx)
+	require.NoError(t, err)
+
+	cbzPath := filepath.Join(bookDir, "Saga v001.cbz")
+	require.NoError(t, os.WriteFile(cbzPath, []byte("cbz"), 0644))
+	setupTestFile(t, db, book, models.FileTypeCBZ, cbzPath)
+	epubPath := filepath.Join(bookDir, "Extra.epub")
+	require.NoError(t, os.WriteFile(epubPath, []byte("epub"), 0644))
+	epub := setupTestFile(t, db, book, models.FileTypeEPUB, epubPath)
+	user := loadUserWithRole(t, db, setupTestUser(t, db, library.ID, true))
+
+	renameFileViaAPI(t, db, user, epub.ID, "Saga v2")
+
+	var reloaded models.File
+	require.NoError(t, db.NewSelect().Model(&reloaded).Where("id = ?", epub.ID).Scan(ctx))
+	assert.Equal(t, filepath.Join(bookDir, "Saga v002.epub"), reloaded.Filepath)
+	assert.FileExists(t, reloaded.Filepath)
+}

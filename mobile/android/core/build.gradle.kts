@@ -37,8 +37,25 @@ dependencies {
     testImplementation(libs.mockwebserver)
 }
 
+// SQLite's uint collation (UintCollation), which the app builds for each ABI
+// with the NDK, built for this machine so the tests' SQLite can load it.
+val uintSource = layout.projectDirectory.dir("../uint")
+val uintLibrary = layout.buildDirectory.file("uint/libsqliteuint.so")
+val buildUint = tasks.register<Exec>("buildUint") {
+    inputs.files(uintSource.file("uint.c"), uintSource.file("sqlite3.h"), uintSource.file("sqlite3ext.h"))
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+    outputs.file(uintLibrary)
+    val source = uintSource.asFile
+    val output = uintLibrary.get().asFile
+    doFirst { output.parentFile.mkdirs() }
+    commandLine("cc", "-shared", "-fPIC", "-O2", "-I", source.path, "-o", output.path, source.resolve("uint.c").path)
+}
+
 tasks.test {
     useJUnitPlatform()
+    dependsOn(buildUint)
+    inputs.file(uintLibrary)
+    systemProperty("shisho.uintLibrary", uintLibrary.get().asFile.path)
     // The tests' temp folder, in the build rather than the system's, which
     // has to be empty once they pass: a test deletes what it makes, through
     // TempFiles. Emptied first, in case a run was killed partway.

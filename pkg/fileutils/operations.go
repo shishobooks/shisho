@@ -58,25 +58,12 @@ type OrganizeFileResult struct {
 	CoversError   error
 }
 
-// OrganizeRootLevelFile creates a folder (derived from opts) and moves a
-// root-level file into it. Use this when the destination folder should be
-// computed from the file's metadata. To move a file into an already-known
-// folder (e.g. joining an existing directory-backed book), use
-// MoveFileIntoOrganizedFolder.
-func OrganizeRootLevelFile(originalPath string, opts OrganizedNameOptions) (*OrganizeFileResult, error) {
-	baseDir := filepath.Dir(originalPath)
-	folderName := GenerateOrganizedFolderName(opts)
-	targetFolder := filepath.Join(baseDir, folderName)
-	return MoveFileIntoOrganizedFolder(originalPath, targetFolder, opts)
-}
-
 // MoveFileIntoOrganizedFolder moves a file (and its associated covers and
 // file sidecar) into the given target folder, computing the destination
 // filename from opts. The target folder is created if missing. After a
-// successful move the source directory is cleaned up if empty. Use this when
-// the destination folder is already known (e.g. promoting a root-level file
-// into an existing book folder), so the caller doesn't have to re-derive the
-// folder from opts and risk landing in a different folder than intended.
+// successful move the source directory is cleaned up if empty. The caller
+// picks the folder, a book's existing one or GenerateOrganizedFolderName's,
+// so every file of a book lands in the same folder.
 func MoveFileIntoOrganizedFolder(originalPath, targetFolder string, opts OrganizedNameOptions) (*OrganizeFileResult, error) {
 	result := &OrganizeFileResult{
 		OriginalPath: originalPath,
@@ -755,7 +742,7 @@ func GenerateUniqueFilepathIfExists(path string) string {
 // UndoOrganizedMove moves a file that organizing moved or renamed from
 // newPath back to originalPath, with its covers and file sidecar, and its book
 // sidecar when includeBookSidecar is set (pass the same value the move used:
-// true for OrganizeRootLevelFile, MoveFileIntoOrganizedFolder, and
+// true for MoveFileIntoOrganizedFolder and
 // RenameOrganizedFile, false for RenameOrganizedFileOnly). Callers use it
 // when recording the new path in the database fails, so disk and database
 // agree again. The original directory is recreated if organizing removed it,

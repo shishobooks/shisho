@@ -13,10 +13,10 @@ func TestOrderClauses_SingleLevel(t *testing.T) {
 		{Field: FieldTitle, Direction: DirAsc},
 	}, nil)
 
-	// Title maps directly to b.sort_title. NULLS LAST is emulated with a
-	// leading "IS NULL" term.
+	// Title maps to b.sort_title, read with the uint collation. NULLS LAST
+	// is emulated with a leading "IS NULL" term.
 	assert.Len(t, got, 1)
-	assert.Equal(t, "b.sort_title IS NULL, b.sort_title ASC", got[0].Expression)
+	assert.Equal(t, "b.sort_title COLLATE uint IS NULL, b.sort_title COLLATE uint ASC", got[0].Expression)
 }
 
 func TestOrderClauses_DescDirection(t *testing.T) {

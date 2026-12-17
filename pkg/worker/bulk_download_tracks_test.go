@@ -125,3 +125,57 @@ func TestProcessBulkDownloadJob_TrackChangeRebuildsTheZip(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(book.Filepath, "02.mp3"), []byte("a longer replacement"), 0o644))
 	assert.NotEqual(t, before, run())
 }
+
+// A book joining a series renames its other books' downloads, which pad
+// their numbers to the series' highest (downloadcache), so the bulk zip of
+// files that didn't change is made again with the new names.
+func TestProcessBulkDownloadJob_SeriesGrowthRenamesTheEntries(t *testing.T) {
+	t.Parallel()
+	tc := newTestContext(t)
+	tc.worker.downloadCache = downloadcache.NewCache(t.TempDir(), 1<<30)
+	t.Cleanup(tc.worker.downloadCache.Wait)
+
+	libDir := t.TempDir()
+	tc.createLibrary([]string{libDir})
+	libraryID := tc.listLibraryIDs()[0]
+	series := &models.Series{
+		LibraryID: libraryID, Name: "Saga", NameSource: models.DataSourceManual,
+		SortName: "Saga", SortNameSource: models.DataSourceManual,
+	}
+	_, err := tc.db.NewInsert().Model(series).Exec(tc.ctx)
+	require.NoError(t, err)
+	join := func(title string, number float64) *models.Book {
+		book := &models.Book{
+			LibraryID: libraryID, Title: title, TitleSource: models.DataSourceFilepath,
+			SortTitle: title, SortTitleSource: models.DataSourceFilepath,
+			AuthorSource: models.DataSourceFilepath, Filepath: filepath.Join(libDir, title),
+		}
+		_, err := tc.db.NewInsert().Model(book).Exec(tc.ctx)
+		require.NoError(t, err)
+		_, err = tc.db.NewInsert().Model(&models.BookSeries{BookID: book.ID, SeriesID: series.ID, SeriesNumber: &number, SortOrder: 1}).Exec(tc.ctx)
+		require.NoError(t, err)
+		return book
+	}
+	file := bulkTrackFile(t, tc, join("Second", 2), models.FileTypeMP3, "second.mp3")
+
+	entries := func() []string {
+		job := &models.Job{
+			Type:       models.JobTypeBulkDownload,
+			Status:     models.JobStatusInProgress,
+			DataParsed: &models.JobBulkDownloadData{FileIDs: []int{file.ID}},
+		}
+		require.NoError(t, tc.worker.jobService.CreateJob(tc.ctx, job))
+		require.NoError(t, tc.worker.ProcessBulkDownloadJob(tc.ctx, job, tc.worker.jobLogService.NewJobLogger(tc.ctx, job.ID, tc.worker.log)))
+		archive, err := zip.OpenReader(filepath.Join(tc.worker.downloadCache.BulkZipDir(), job.DataParsed.(*models.JobBulkDownloadData).ZipFilename))
+		require.NoError(t, err)
+		defer archive.Close()
+		var names []string
+		for _, entry := range archive.File {
+			names = append(names, entry.Name)
+		}
+		return names
+	}
+	assert.Equal(t, []string{"Saga 2 - Second.mp3"}, entries())
+	join("Twelfth", 12)
+	assert.Equal(t, []string{"Saga 02 - Second.mp3"}, entries())
+}

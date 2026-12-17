@@ -577,8 +577,8 @@ func TestProcessScanJob_VolumeNormalization(t *testing.T) {
 	require.Len(t, allBooks, 1)
 
 	book := allBooks[0]
-	// Title should be normalized from "My Comic #007" to "My Comic v007"
-	assert.Equal(t, "My Comic v007", book.Title)
+	// Title should be normalized from "My Comic #007" to "My Comic v7"
+	assert.Equal(t, "My Comic v7", book.Title)
 }
 
 func TestProcessScanJob_AuthorFromFilename(t *testing.T) {
@@ -1405,15 +1405,15 @@ func TestProcessScanJob_VolumeNormalization_BareNumbers(t *testing.T) {
 	var book1, book2 *models.Book
 	for _, book := range allBooks {
 		switch book.Title {
-		case "Title v001":
+		case "Title v1":
 			book1 = book
-		case "Title v002":
+		case "Title v2":
 			book2 = book
 		}
 	}
 
-	require.NotNil(t, book1, "should have book with title 'Title v001'")
-	require.NotNil(t, book2, "should have book with title 'Title v002'")
+	require.NotNil(t, book1, "should have book with title 'Title v1'")
+	require.NotNil(t, book2, "should have book with title 'Title v2'")
 
 	// Verify files were organized into proper folders
 	organizedFolder1 := filepath.Join(libraryPath, "[Author] Title v001")
@@ -1769,8 +1769,8 @@ func TestProcessScanJob_VolumeToSeriesInference(t *testing.T) {
 	require.Len(t, allBooks, 1)
 
 	book := allBooks[0]
-	// Title should be normalized from "Naruto #005" to "Naruto v005"
-	assert.Equal(t, "Naruto v005", book.Title)
+	// Title should be normalized from "Naruto #005" to "Naruto v5"
+	assert.Equal(t, "Naruto v5", book.Title)
 	assert.Equal(t, models.DataSourceFilepath, book.TitleSource)
 
 	// Series should be inferred from the base title

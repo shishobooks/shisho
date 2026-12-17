@@ -1539,7 +1539,7 @@ func TestUpdateFile_Name_RootLevelFile_OrganizeFailure_RevertsDBState(t *testing
 	user := loadUserWithRole(t, db, setupTestUser(t, db, library.ID, true))
 
 	// Force OrganizeBookFiles to fail by removing the file on disk between
-	// the DB insert and the update request. OrganizeRootLevelFile will try
+	// the DB insert and the update request. Organizing will try
 	// to move the missing file and fail.
 	require.NoError(t, os.Remove(epubPath))
 

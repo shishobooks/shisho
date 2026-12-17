@@ -19,30 +19,30 @@ func TestNormalizeSeriesNumberInTitle(t *testing.T) {
 		wantOK    bool
 	}{
 		// Existing volume patterns keep working
-		{"v compact", "Naruto v3", "cbz", "Naruto v003", "volume", true},
-		{"vol with dot", "Naruto vol.7", "cbz", "Naruto v007", "volume", true},
-		{"volume word", "Naruto volume 12", "cbz", "Naruto v012", "volume", true},
-		{"hash defaults to volume", "Naruto #001", "cbz", "Naruto v001", "volume", true},
-		{"bare trailing number defaults to volume", "Naruto 4", "cbz", "Naruto v004", "volume", true},
-		{"fractional volume", "Naruto v7.5", "cbz", "Naruto v007.5", "volume", true},
+		{"v compact", "Naruto v3", "cbz", "Naruto v3", "volume", true},
+		{"vol with dot", "Naruto vol.7", "cbz", "Naruto v7", "volume", true},
+		{"volume word", "Naruto volume 12", "cbz", "Naruto v12", "volume", true},
+		{"hash defaults to volume", "Naruto #001", "cbz", "Naruto v1", "volume", true},
+		{"bare trailing number defaults to volume", "Naruto 4", "cbz", "Naruto v4", "volume", true},
+		{"fractional volume", "Naruto v7.5", "cbz", "Naruto v7.5", "volume", true},
 		// New chapter patterns
-		{"chapter word", "One Piece chapter 5", "cbz", "One Piece c005", "chapter", true},
-		{"ch with dot", "One Piece Ch.5", "cbz", "One Piece c005", "chapter", true},
-		{"ch without dot", "One Piece Ch 42", "cbz", "One Piece c042", "chapter", true},
-		{"c compact", "One Piece c042", "cbz", "One Piece c042", "chapter", true},
-		{"fractional chapter", "One Piece c5.5", "cbz", "One Piece c005.5", "chapter", true},
+		{"chapter word", "One Piece chapter 5", "cbz", "One Piece c5", "chapter", true},
+		{"ch with dot", "One Piece Ch.5", "cbz", "One Piece c5", "chapter", true},
+		{"ch without dot", "One Piece Ch 42", "cbz", "One Piece c42", "chapter", true},
+		{"c compact", "One Piece c042", "cbz", "One Piece c42", "chapter", true},
+		{"fractional chapter", "One Piece c5.5", "cbz", "One Piece c5.5", "chapter", true},
 		// Omnibus ranges preserve the unit and normalize both endpoints.
-		{"compact volume range", "Naruto v01-03", "cbz", "Naruto v001-003", "volume", true},
-		{"spaced compact volume range", "Naruto v 01-03", "cbz", "Naruto v001-003", "volume", true},
-		{"volume word decimal range", "Naruto volume 1.5 — 3.5", "cbz", "Naruto v001.5-003.5", "volume", true},
-		{"chapter abbreviation range", "One Piece ch. 5–8", "cbz", "One Piece c005-008", "chapter", true},
-		{"compact chapter decimal range", "One Piece c05.5 - 08.5", "cbz", "One Piece c005.5-008.5", "chapter", true},
-		{"spaced compact chapter range", "One Piece c 05-08", "cbz", "One Piece c005-008", "chapter", true},
-		{"hash range defaults to volume", "Saga #1 - 3", "cbz", "Saga v001-003", "volume", true},
-		{"spaced hash range defaults to volume", "Saga # 1 - 3", "cbz", "Saga v001-003", "volume", true},
-		{"bare trailing range defaults to volume", "Saga 1-3", "cbz", "Saga v001-003", "volume", true},
-		{"negative single volume", "Saga v-1", "cbz", "Saga v-001", "volume", true},
-		{"negative volume range", "Saga v-3--1", "cbz", "Saga v-003--001", "volume", true},
+		{"compact volume range", "Naruto v01-03", "cbz", "Naruto v1-3", "volume", true},
+		{"spaced compact volume range", "Naruto v 01-03", "cbz", "Naruto v1-3", "volume", true},
+		{"volume word decimal range", "Naruto volume 1.5 \u2014 3.5", "cbz", "Naruto v1.5-3.5", "volume", true},
+		{"chapter abbreviation range", "One Piece ch. 5–8", "cbz", "One Piece c5-8", "chapter", true},
+		{"compact chapter decimal range", "One Piece c05.5 - 08.5", "cbz", "One Piece c5.5-8.5", "chapter", true},
+		{"spaced compact chapter range", "One Piece c 05-08", "cbz", "One Piece c5-8", "chapter", true},
+		{"hash range defaults to volume", "Saga #1 - 3", "cbz", "Saga v1-3", "volume", true},
+		{"spaced hash range defaults to volume", "Saga # 1 - 3", "cbz", "Saga v1-3", "volume", true},
+		{"bare trailing range defaults to volume", "Saga 1-3", "cbz", "Saga v1-3", "volume", true},
+		{"negative single volume", "Saga v-1", "cbz", "Saga v-1", "volume", true},
+		{"negative volume range", "Saga v-3--1", "cbz", "Saga v-3--1", "volume", true},
 		{"spaced reversed range rejected", "Saga v3 - 1", "cbz", "Saga v3 - 1", "", false},
 		{"spaced equal range rejected", "Saga c3 - 3", "cbz", "Saga c3 - 3", "", false},
 		{"spaced extra endpoint rejected", "Saga v1 - 3 - 5", "cbz", "Saga v1 - 3 - 5", "", false},
@@ -250,12 +250,15 @@ func TestSeriesNumberRangeNamingRoundTrip(t *testing.T) {
 		wantUnit string
 		wantFrom float64
 		wantTo   float64
+		// wantOrganized is the organized name, which pads where the title
+		// doesn't.
+		wantOrganized string
 	}{
-		{"integer volume", "Saga vol. 1-3", "Saga v001-003", "volume", 1, 3},
-		{"decimal volume", "Saga #1.5—3.5", "Saga v001.5-003.5", "volume", 1.5, 3.5},
-		{"integer chapter", "Saga chapter 5 - 8", "Saga c005-008", "chapter", 5, 8},
-		{"decimal chapter", "Saga c05.5–08.5", "Saga c005.5-008.5", "chapter", 5.5, 8.5},
-		{"bare volume", "Saga 10-12", "Saga v010-012", "volume", 10, 12},
+		{"integer volume", "Saga vol. 1-3", "Saga v1-3", "volume", 1, 3, "Saga v001-003"},
+		{"decimal volume", "Saga #1.5\u20143.5", "Saga v1.5-3.5", "volume", 1.5, 3.5, "Saga v001.5-003.5"},
+		{"integer chapter", "Saga chapter 5 - 8", "Saga c5-8", "chapter", 5, 8, "Saga c005-008"},
+		{"decimal chapter", "Saga c05.5–08.5", "Saga c5.5-8.5", "chapter", 5.5, 8.5, "Saga c005.5-008.5"},
+		{"bare volume", "Saga 10-12", "Saga v10-12", "volume", 10, 12, "Saga v010-012"},
 	}
 
 	for _, tt := range tests {
@@ -274,7 +277,7 @@ func TestSeriesNumberRangeNamingRoundTrip(t *testing.T) {
 			assert.InDelta(t, tt.wantFrom, *start, 0.0001)
 			assert.InDelta(t, tt.wantTo, *end, 0.0001)
 			assert.Equal(t, tt.wantUnit, extractedUnit)
-			assert.Equal(t, normalized, series+" "+formatSeriesNumber(*start, end, extractedUnit, "cbz"))
+			assert.Equal(t, tt.wantOrganized, series+" "+formatSeriesNumber(*start, end, extractedUnit, "cbz"))
 		})
 	}
 }
@@ -345,6 +348,41 @@ func TestGenerateOrganizedFolderName_ReplacesOrClearsExistingRange(t *testing.T)
 		SeriesNumberUnit: &volumeUnit,
 		FileType:         "cbz",
 	}))
+}
+
+// A CBZ's title keeps its number unpadded, but its organized name pads it to
+// three digits, so a series' folders sort by name and a new volume never
+// renames the others.
+func TestGenerateOrganizedFolderName_PadsAnUnpaddedTitle(t *testing.T) {
+	t.Parallel()
+	chapterUnit := "chapter"
+	got := GenerateOrganizedFolderName(OrganizedNameOptions{
+		AuthorNames:      []string{"Eiichiro Oda"},
+		Title:            "One Piece c42",
+		SeriesNumber:     floatPtr(42),
+		SeriesNumberUnit: &chapterUnit,
+		FileType:         "cbz",
+	})
+	assert.Equal(t, "[Eiichiro Oda] One Piece c042", got)
+}
+
+// A file's organized name has no series number, so it pads the one its
+// title carries, as the folder does.
+func TestGenerateOrganizedFileName_PadsTheTitlesNumber(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, "Title v001.cbz", GenerateOrganizedFileName(OrganizedNameOptions{
+		AuthorNames: []string{"Author"},
+		Title:       "Title v1",
+		FileType:    "cbz",
+	}, "/lib/x.cbz"))
+	assert.Equal(t, "One Piece c005-008.cbz", GenerateOrganizedFileName(OrganizedNameOptions{
+		Title:    "One Piece c5-8",
+		FileType: "cbz",
+	}, "/lib/x.cbz"))
+	assert.Equal(t, "Mistborn 2.epub", GenerateOrganizedFileName(OrganizedNameOptions{
+		Title:    "Mistborn 2",
+		FileType: "epub",
+	}, "/lib/x.epub"))
 }
 
 func TestGenerateOrganizedFolderName_TitleAlreadyHasChapter(t *testing.T) {

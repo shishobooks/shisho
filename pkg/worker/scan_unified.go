@@ -1212,10 +1212,10 @@ func (w *Worker) scanFileCore(
 		// Title (from metadata)
 		title := strings.TrimSpace(metadata.Title)
 		titleSource := metadata.SourceForField("title")
-		// Normalize series number indicators (e.g., "#007" -> "v007", "Ch.5" -> "c005") for CBZ files only when
+		// Normalize series number indicators (e.g., "#007" -> "v7", "Ch.5" -> "c5") for CBZ files only when
 		// the title came from the file itself or its path. Plugin/sidecar/manual
 		// titles are user-curated and must not be rewritten
-		// (e.g., "Naruto v1" must not become "Naruto v001").
+		// (e.g., "Naruto Vol. 1" must not become "Naruto v1").
 		if models.GetDataSourcePriority(titleSource) >= models.DataSourceFileMetadataPriority {
 			if normalizedTitle, unit, hasNumber := fileutils.NormalizeSeriesNumberInTitle(title, file.FileType); hasNumber {
 				title = normalizedTitle
@@ -3098,8 +3098,8 @@ func (w *Worker) discoverAndCreateSupplements(
 }
 
 // deriveInitialTitle determines the initial title for a new book from the filepath or metadata.
-// For CBZ files, series number indicators like "#007" are normalized to "v007"
-// and chapter indicators like "Ch.5" are normalized to "c005"; parenthesized
+// For CBZ files, series number indicators like "#007" are normalized to "v7"
+// and chapter indicators like "Ch.5" are normalized to "c5"; parenthesized
 // metadata like "(2020) (Digital) (group)" is removed.
 func deriveInitialTitle(path string, isRootLevelFile bool, metadata *mediafile.ParsedMetadata) string {
 	fileType := models.FileTypeForPath(path)

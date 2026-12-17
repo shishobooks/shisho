@@ -26,6 +26,7 @@ import (
 	"github.com/shishobooks/shisho/pkg/sidecar"
 	"github.com/shishobooks/shisho/pkg/sortname"
 	"github.com/shishobooks/shisho/pkg/sortspec"
+	"github.com/shishobooks/shisho/pkg/sqliteconn"
 	"github.com/uptrace/bun"
 )
 
@@ -241,6 +242,17 @@ func (svc *Service) CreateBook(ctx context.Context, book *models.Book) error {
 	return nil
 }
 
+// LoadBookSeries is the relation query for a book's series memberships: in
+// sort order, each with its series' highest number, or range end, which
+// download names pad to (models.BookSeries.SeriesHighestNumber). Every query
+// whose books may be downloaded loads BookSeries with it.
+func LoadBookSeries(sq *bun.SelectQuery) *bun.SelectQuery {
+	return sq.
+		ColumnExpr("bs.*").
+		ColumnExpr("(SELECT MAX(COALESCE(o.series_number_end, o.series_number)) FROM book_series AS o WHERE o.series_id = bs.series_id) AS series_highest_number").
+		Order("bs.sort_order ASC")
+}
+
 // orderBookGenresByName sorts a book's genres alphabetically. book_genres has
 // no sort_order, so without this the order is whatever SQLite returns.
 func orderBookGenresByName(sq *bun.SelectQuery) *bun.SelectQuery {
@@ -266,9 +278,7 @@ func (svc *Service) RetrieveBook(ctx context.Context, opts RetrieveBookOptions) 
 			return sq.Order("a.sort_order ASC")
 		}).
 		Relation("Authors.Person").
-		Relation("BookSeries", func(sq *bun.SelectQuery) *bun.SelectQuery {
-			return sq.Order("bs.sort_order ASC")
-		}).
+		Relation("BookSeries", LoadBookSeries).
 		Relation("BookSeries.Series").
 		Relation("BookGenres", orderBookGenresByName).
 		Relation("BookGenres.Genre").
@@ -325,9 +335,7 @@ func (svc *Service) RetrieveBookByFilePath(ctx context.Context, filepath string,
 			return sq.Order("a.sort_order ASC")
 		}).
 		Relation("Authors.Person").
-		Relation("BookSeries", func(sq *bun.SelectQuery) *bun.SelectQuery {
-			return sq.Order("bs.sort_order ASC")
-		}).
+		Relation("BookSeries", LoadBookSeries).
 		Relation("BookSeries.Series").
 		Relation("BookGenres", orderBookGenresByName).
 		Relation("BookGenres.Genre").
@@ -387,9 +395,7 @@ func (svc *Service) listBooksWithTotal(ctx context.Context, opts ListBooksOption
 			return sq.Order("a.sort_order ASC")
 		}).
 		Relation("Authors.Person").
-		Relation("BookSeries", func(sq *bun.SelectQuery) *bun.SelectQuery {
-			return sq.Order("bs.sort_order ASC")
-		}).
+		Relation("BookSeries", LoadBookSeries).
 		Relation("BookSeries.Series").
 		Relation("BookGenres", orderBookGenresByName).
 		Relation("BookGenres.Genre").
@@ -444,7 +450,7 @@ func (svc *Service) listBooksWithTotal(ctx context.Context, opts ListBooksOption
 		q = q.OrderExpr("(bs_filter.series_number_end IS NOT NULL) ASC").
 			Order("bs_filter.series_number ASC").
 			OrderExpr("COALESCE(bs_filter.series_number_end, bs_filter.series_number) ASC").
-			Order("b.sort_title ASC")
+			OrderExpr("b.sort_title COLLATE " + sqliteconn.UintCollation + " ASC")
 
 	default:
 		// No explicit caller Sort, not a series listing, not the internal
@@ -919,6 +925,33 @@ func (svc *Service) UpdateFile(ctx context.Context, file *models.File, opts Upda
 	return nil
 }
 
+// organizedFolderFileType is the File Type a book's folder is named for: CBZ
+// whenever the book has a main CBZ, so a hybrid book's range and padding
+// don't hang on which file was added first, and otherwise its first file's.
+func organizedFolderFileType(files []*models.File) string {
+	for _, file := range files {
+		if file.FileRole == models.FileRoleMain && file.FileType == models.FileTypeCBZ {
+			return models.FileTypeCBZ
+		}
+	}
+	if len(files) == 0 {
+		return ""
+	}
+	return files[0].FileType
+}
+
+// organizedFileTitle is the title file of book is organized by. A book with
+// a main CBZ pads its title's number in every file's name, as the CBZ's own
+// name and folder have it (fileutils.PadTitleNumber), so a supplement or an
+// EPUB beside the CBZ is named and filed with it.
+func organizedFileTitle(book *models.Book, file *models.File, folderFileType string) string {
+	title := file.ResolveTitle(book.Title)
+	if folderFileType == models.FileTypeCBZ {
+		return fileutils.PadTitleNumber(title)
+	}
+	return title
+}
+
 // GetFirstBookInSeriesByID returns the first book in a series, preferring
 // whole-numbered entries (1, 2, …) over fractional ones (0.5, 1.5, …) so
 // that prequels don't become the series cover when a main entry exists.
@@ -931,7 +964,7 @@ func (svc *Service) GetFirstBookInSeriesByID(ctx context.Context, seriesID int) 
 		Relation("Files").
 		Join("INNER JOIN book_series bs ON bs.book_id = b.id").
 		Where("bs.series_id = ?", seriesID).
-		OrderExpr("(bs.series_number_end IS NOT NULL) ASC, CASE WHEN bs.series_number = CAST(bs.series_number AS INTEGER) THEN 0 ELSE 1 END ASC, bs.series_number ASC, COALESCE(bs.series_number_end, bs.series_number) ASC, b.title ASC").
+		OrderExpr("(bs.series_number_end IS NOT NULL) ASC, CASE WHEN bs.series_number = CAST(bs.series_number AS INTEGER) THEN 0 ELSE 1 END ASC, bs.series_number ASC, COALESCE(bs.series_number_end, bs.series_number) ASC, b.title COLLATE " + sqliteconn.UintCollation + " ASC").
 		Limit(1).
 		Scan(ctx)
 	if err != nil {
@@ -972,7 +1005,7 @@ func (svc *Service) GetFirstBooksFilesForSeries(ctx context.Context, seriesIDs [
 						CASE WHEN bs.series_number = CAST(bs.series_number AS INTEGER) THEN 0 ELSE 1 END ASC,
 						bs.series_number ASC,
 						COALESCE(bs.series_number_end, bs.series_number) ASC,
-						b.title ASC
+						b.title COLLATE `+sqliteconn.UintCollation+` ASC
 				) AS rn
 			FROM book_series bs
 			INNER JOIN books b ON b.id = bs.book_id
@@ -1073,15 +1106,7 @@ func (svc *Service) organizeBookFiles(ctx context.Context, book *models.Book) er
 		seriesNumberUnit = book.BookSeries[0].SeriesNumberUnit
 	}
 
-	// Use CBZ folder naming whenever the book has a main CBZ. Hybrid books must
-	// not change range behavior based on file creation order.
-	folderFileType := files[0].FileType
-	for _, file := range files {
-		if file.FileRole == models.FileRoleMain && file.FileType == models.FileTypeCBZ {
-			folderFileType = models.FileTypeCBZ
-			break
-		}
-	}
+	folderFileType := organizedFolderFileType(files)
 
 	// Create organized name options from current book metadata
 	organizeOpts := fileutils.OrganizedNameOptions{
@@ -1184,7 +1209,7 @@ func (svc *Service) organizeBookFiles(ctx context.Context, book *models.Book) er
 			}
 			// Set file type, title, and narrator names for proper naming
 			organizeOpts.FileType = file.FileType
-			organizeOpts.Title = file.ResolveTitle(book.Title)
+			organizeOpts.Title = organizedFileTitle(book, file, folderFileType)
 			organizeOpts.NarratorNames = nil
 			for _, n := range file.Narrators {
 				if n.Person != nil {
@@ -1261,7 +1286,7 @@ func (svc *Service) organizeBookFiles(ctx context.Context, book *models.Book) er
 			// isDirectoryBased and else branches below). Without this, a
 			// user-edited file name on a root-level file would be dropped
 			// when organize moves the file into its folder.
-			organizeOpts.Title = file.ResolveTitle(book.Title)
+			organizeOpts.Title = organizedFileTitle(book, file, folderFileType)
 
 			// Populate narrator names from file's narrators for M4B files
 			organizeOpts.NarratorNames = nil
@@ -1272,7 +1297,12 @@ func (svc *Service) organizeBookFiles(ctx context.Context, book *models.Book) er
 			}
 			organizeOpts.Claimed = svc.FilepathClaimedByOtherFile(ctx, file.LibraryID, file.ID)
 
-			result, err := fileutils.OrganizeRootLevelFile(file.Filepath, organizeOpts)
+			// The folder is named for the book's folder type, so a
+			// supplement lands in its main CBZ's folder.
+			folderOpts := organizeOpts
+			folderOpts.FileType = folderFileType
+			folder := filepath.Join(filepath.Dir(file.Filepath), fileutils.GenerateOrganizedFolderName(folderOpts))
+			result, err := fileutils.MoveFileIntoOrganizedFolder(file.Filepath, folder, organizeOpts)
 			if err != nil {
 				log.Error("failed to organize root-level file", logger.Data{
 					"file_id": file.ID,
@@ -1321,8 +1351,8 @@ func (svc *Service) organizeBookFiles(ctx context.Context, book *models.Book) er
 			// created just to hold an early book sidecar. If an enricher
 			// changed book.Title between that sidecar write and now, the
 			// folder is orphaned (contains only the stale sidecar) because
-			// OrganizeRootLevelFile computed the new folder from the current
-			// title and moved the media file + associated covers there.
+			// the loop above computed the new folder from the current title
+			// and moved the media file + associated covers there.
 			// Then write a fresh sidecar at the new folder so the organized
 			// book is never left sidecar-less (same pattern as the
 			// isDirectoryBased branch above).
@@ -1349,7 +1379,7 @@ func (svc *Service) organizeBookFiles(ctx context.Context, book *models.Book) er
 			// Set file type for proper volume formatting
 			organizeOpts.FileType = file.FileType
 
-			organizeOpts.Title = file.ResolveTitle(book.Title)
+			organizeOpts.Title = organizedFileTitle(book, file, folderFileType)
 
 			// Populate narrator names from file's narrators for M4B files
 			organizeOpts.NarratorNames = nil

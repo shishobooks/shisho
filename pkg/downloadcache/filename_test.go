@@ -38,21 +38,21 @@ func TestDownloadFilenames(t *testing.T) {
 			book:          &models.Book{Title: "The Way of Kings", Authors: authors("Brandon Sanderson"), BookSeries: series("The Stormlight Archive", pointerutil.Float64(1), nil)},
 			file:          &models.File{FileType: models.FileTypeEPUB},
 			deliveredType: models.FileTypeEPUB,
-			expected:      "Brandon Sanderson - The Stormlight Archive 001 - The Way of Kings.epub",
+			expected:      "Brandon Sanderson - The Stormlight Archive 1 - The Way of Kings.epub",
 		},
 		{
 			name:          "kepub with author, series, and title",
 			book:          &models.Book{Title: "Harry Potter and the Sorcerer's Stone", Authors: authors("J.K. Rowling"), BookSeries: series("Harry Potter", pointerutil.Float64(1), nil)},
 			file:          &models.File{FileType: models.FileTypeEPUB},
 			deliveredType: models.FileTypeKePub,
-			expected:      "J.K. Rowling - Harry Potter 001 - Harry Potter and the Sorcerer's Stone.kepub.epub",
+			expected:      "J.K. Rowling - Harry Potter 1 - Harry Potter and the Sorcerer's Stone.kepub.epub",
 		},
 		{
 			name:          "cbz",
 			book:          &models.Book{Title: "Chapter One", Authors: authors("Author"), BookSeries: series("Story", pointerutil.Float64(1), nil)},
 			file:          &models.File{FileType: models.FileTypeCBZ},
 			deliveredType: models.FileTypeCBZ,
-			expected:      "Author - Story 001 - Chapter One.cbz",
+			expected:      "Author - Story 1 - Chapter One.cbz",
 		},
 		{
 			name:          "pdf",
@@ -101,7 +101,7 @@ func TestDownloadFilenames(t *testing.T) {
 			book:          &models.Book{Title: "Anonymous Work", BookSeries: series("Mystery Series", pointerutil.Float64(2), nil)},
 			file:          &models.File{FileType: models.FileTypeEPUB},
 			deliveredType: models.FileTypeEPUB,
-			expected:      "Mystery Series 002 - Anonymous Work.epub",
+			expected:      "Mystery Series 2 - Anonymous Work.epub",
 		},
 		{
 			name:          "no author and no series",
@@ -122,14 +122,14 @@ func TestDownloadFilenames(t *testing.T) {
 			book:          &models.Book{Title: "Interlude", Authors: authors("Author"), BookSeries: series("Series", pointerutil.Float64(1.5), nil)},
 			file:          &models.File{FileType: models.FileTypeEPUB},
 			deliveredType: models.FileTypeEPUB,
-			expected:      "Author - Series 001.5 - Interlude.epub",
+			expected:      "Author - Series 1.5 - Interlude.epub",
 		},
 		{
 			name:          "whole number series displays without decimal",
 			book:          &models.Book{Title: "Book", Authors: authors("Author"), BookSeries: series("Series", pointerutil.Float64(10.0), nil)},
 			file:          &models.File{FileType: models.FileTypeEPUB},
 			deliveredType: models.FileTypeEPUB,
-			expected:      "Author - Series 010 - Book.epub",
+			expected:      "Author - Series 10 - Book.epub",
 		},
 		{
 			name: "multiple authors and series pick the first by sort order",
@@ -146,7 +146,7 @@ func TestDownloadFilenames(t *testing.T) {
 			},
 			file:          &models.File{FileType: models.FileTypeEPUB},
 			deliveredType: models.FileTypeEPUB,
-			expected:      "First Author - First Series 003 - Crossover.epub",
+			expected:      "First Author - First Series 3 - Crossover.epub",
 		},
 
 		// Narrator.
@@ -155,7 +155,7 @@ func TestDownloadFilenames(t *testing.T) {
 			book:          &models.Book{Title: "Project Hail Mary", Authors: authors("Andy Weir"), BookSeries: series("Standalone", pointerutil.Float64(1), nil)},
 			file:          &models.File{FileType: models.FileTypeM4B, Narrators: []*models.Narrator{{SortOrder: 0, Person: &models.Person{Name: "Ray Porter"}}}},
 			deliveredType: models.FileTypeM4B,
-			expected:      "Andy Weir - Standalone 001 - Project Hail Mary (Ray Porter).m4b",
+			expected:      "Andy Weir - Standalone 1 - Project Hail Mary (Ray Porter).m4b",
 		},
 		{
 			name:          "m4b without narrator",
@@ -188,14 +188,14 @@ func TestDownloadFilenames(t *testing.T) {
 			book:          &models.Book{Title: `Title: With <Special> *Characters*? "Quoted" a|b`, Authors: authors("Author/Writer"), BookSeries: series(`Series\ The Saga`, pointerutil.Float64(1), nil)},
 			file:          &models.File{FileType: models.FileTypeEPUB},
 			deliveredType: models.FileTypeEPUB,
-			expected:      "AuthorWriter - Series The Saga 001 - Title With Special Characters Quoted ab.epub",
+			expected:      "AuthorWriter - Series The Saga 1 - Title With Special Characters Quoted ab.epub",
 		},
 		{
 			name:          "brackets, braces, and hash are removed",
 			book:          &models.Book{Title: "[Draft] Notes {v2} #1", Authors: authors("[Author]")},
 			file:          &models.File{FileType: models.FileTypePDF},
 			deliveredType: models.FileTypePDF,
-			expected:      "Author - Draft Notes v002 1.pdf",
+			expected:      "Author - Draft Notes v2 1.pdf",
 		},
 		{
 			name:          "control characters and shell substitution characters are removed, whitespace collapses",
@@ -218,7 +218,7 @@ func TestDownloadFilenames(t *testing.T) {
 			book:          &models.Book{Title: "Les Misérables", Authors: authors("Gabriel García Márquez"), BookSeries: series("Año Niño", pointerutil.Float64(1), nil)},
 			file:          &models.File{FileType: models.FileTypeEPUB},
 			deliveredType: models.FileTypeEPUB,
-			expected:      "Gabriel Garcia Marquez - Ano Nino 001 - Les Miserables.epub",
+			expected:      "Gabriel Garcia Marquez - Ano Nino 1 - Les Miserables.epub",
 		},
 		{
 			name:          "accented letters become plain for kepub",
@@ -255,7 +255,7 @@ func TestDownloadFilenames(t *testing.T) {
 			book:          &models.Book{Title: "ガンダム がっこう", Authors: authors("著者"), BookSeries: series("進撃の巨人", pointerutil.Float64(3), nil)},
 			file:          &models.File{FileType: models.FileTypeEPUB},
 			deliveredType: models.FileTypeEPUB,
-			expected:      "著者 - 進撃の巨人 003 - ガンダム がっこう.epub",
+			expected:      "著者 - 進撃の巨人 3 - ガンダム がっこう.epub",
 		},
 		{
 			name:          "cyrillic is kept for epub",
@@ -295,42 +295,42 @@ func TestDownloadFilenames(t *testing.T) {
 
 		// Volume markers and omnibus ranges.
 		{
-			name:          "title with v1 skips series and pads to 3 digits",
+			name:          "title with v1 skips series",
 			book:          &models.Book{Title: "My Manga v1", Authors: authors("Author"), BookSeries: series("My Manga", pointerutil.Float64(1), nil)},
 			file:          &models.File{FileType: models.FileTypeCBZ},
 			deliveredType: models.FileTypeCBZ,
-			expected:      "Author - My Manga v001.cbz",
+			expected:      "Author - My Manga v1.cbz",
 		},
 		{
 			name:          "title with v1 skips series for kepub",
 			book:          &models.Book{Title: "My Manga v1", Authors: authors("Author"), BookSeries: series("My Manga", pointerutil.Float64(1), nil)},
 			file:          &models.File{FileType: models.FileTypeCBZ},
 			deliveredType: models.FileTypeKePub,
-			expected:      "Author - My Manga v001.kepub.epub",
+			expected:      "Author - My Manga v1.kepub.epub",
 		},
 		{
-			name:          "title with vol. 2 pads to 3 digits",
+			name:          "title with vol. 2",
 			book:          &models.Book{Title: "Comic Title vol. 2", Authors: authors("Author"), BookSeries: series("Comic Title", pointerutil.Float64(2), nil)},
 			file:          &models.File{FileType: models.FileTypeCBZ},
 			deliveredType: models.FileTypeCBZ,
-			expected:      "Author - Comic Title vol. 002.cbz",
+			expected:      "Author - Comic Title vol. 2.cbz",
 		},
 		{
-			name:          "title with Vol 10 pads to 3 digits",
+			name:          "title with Vol 10",
 			book:          &models.Book{Title: "Manga Vol 10", Authors: authors("Artist"), BookSeries: series("Manga", pointerutil.Float64(10), nil)},
 			file:          &models.File{FileType: models.FileTypeCBZ},
 			deliveredType: models.FileTypeCBZ,
-			expected:      "Artist - Manga Vol 010.cbz",
+			expected:      "Artist - Manga Vol 10.cbz",
 		},
 		{
-			name:          "title with V3 uppercase pads to 3 digits",
+			name:          "title with V3 uppercase",
 			book:          &models.Book{Title: "Comic V3", Authors: authors("Author"), BookSeries: series("Comic", pointerutil.Float64(3), nil)},
 			file:          &models.File{FileType: models.FileTypeCBZ},
 			deliveredType: models.FileTypeCBZ,
-			expected:      "Author - Comic V003.cbz",
+			expected:      "Author - Comic V3.cbz",
 		},
 		{
-			name:          "title with v100 keeps 3 digits",
+			name:          "title with v100",
 			book:          &models.Book{Title: "Long Series v100", Authors: authors("Author"), BookSeries: series("Long Series", pointerutil.Float64(100), nil)},
 			file:          &models.File{FileType: models.FileTypeCBZ},
 			deliveredType: models.FileTypeCBZ,
@@ -341,21 +341,21 @@ func TestDownloadFilenames(t *testing.T) {
 			book:          &models.Book{Title: "Collected Stories", BookSeries: series("Series", pointerutil.Float64(1), pointerutil.Float64(3))},
 			file:          &models.File{FileType: models.FileTypeEPUB},
 			deliveredType: models.FileTypeEPUB,
-			expected:      "Series 001-003 - Collected Stories.epub",
+			expected:      "Series 1-3 - Collected Stories.epub",
 		},
 		{
 			name:          "omnibus range remains visible when title has a volume marker",
 			book:          &models.Book{Title: "Series v1", BookSeries: series("Series", pointerutil.Float64(1), pointerutil.Float64(3))},
 			file:          &models.File{FileType: models.FileTypeEPUB},
 			deliveredType: models.FileTypeEPUB,
-			expected:      "Series 001-003 - Series v001.epub",
+			expected:      "Series 1-3 - Series v1.epub",
 		},
 		{
 			name:          "omnibus range remains visible for kepub",
 			book:          &models.Book{Title: "My Manga v1", Authors: authors("Author"), BookSeries: series("My Manga", pointerutil.Float64(1), pointerutil.Float64(3))},
 			file:          &models.File{FileType: models.FileTypeCBZ},
 			deliveredType: models.FileTypeKePub,
-			expected:      "Author - My Manga 001-003 - My Manga v001.kepub.epub",
+			expected:      "Author - My Manga 1-3 - My Manga v1.kepub.epub",
 		},
 
 		// Title source.
@@ -371,7 +371,7 @@ func TestDownloadFilenames(t *testing.T) {
 			book:          &models.Book{Title: "Book Title", Authors: authors("Author"), BookSeries: series("Series", pointerutil.Float64(1), nil)},
 			file:          &models.File{FileType: models.FileTypeCBZ, Name: pointerutil.String("Comic v1")},
 			deliveredType: models.FileTypeKePub,
-			expected:      "Author - Comic v001.kepub.epub",
+			expected:      "Author - Comic v1.kepub.epub",
 		},
 		{
 			name:          "empty file.Name falls back to book.Title",
@@ -441,7 +441,7 @@ func TestDownloadFilename_LongNamesFit(t *testing.T) {
 			name:          "a long Latin title",
 			book:          &models.Book{Title: strings.Repeat("Long Title ", 40), Authors: authors("Author"), BookSeries: series("Series", pointerutil.Float64(1), nil)},
 			deliveredType: models.FileTypeEPUB,
-			prefix:        "Author - Series 001 - Long Title Long",
+			prefix:        "Author - Series 1 - Long Title Long",
 			suffix:        ".epub",
 		},
 		{
@@ -502,8 +502,8 @@ func TestDownloadFilenames_ASCII(t *testing.T) {
 			name:          "punctuation only KePub names keep",
 			book:          &models.Book{Title: "Pride & Prejudice!", Authors: authors("Jane Austen"), BookSeries: series("Classics #1", pointerutil.Float64(2), nil)},
 			deliveredType: models.FileTypeEPUB,
-			want:          "Jane Austen - Classics 1 002 - Pride & Prejudice!.epub",
-			wantASCII:     "Jane Austen - Classics 1 002 - Pride Prejudice.epub",
+			want:          "Jane Austen - Classics 1 2 - Pride & Prejudice!.epub",
+			wantASCII:     "Jane Austen - Classics 1 2 - Pride Prejudice.epub",
 		},
 		{
 			name:          "a KePub's names are the same",
@@ -534,23 +534,55 @@ func TestDownloadFilenames_ASCII(t *testing.T) {
 	}
 }
 
-// Series numbers are padded to three digits, as volume numbers in titles
-// are, so a series' files sort in order by name.
-func TestDownloadFilenames_PadsSeriesNumbers(t *testing.T) {
+// inSeries is a series membership whose series' highest number is highest.
+func inSeries(name string, number, numberEnd *float64, highest float64) []*models.BookSeries {
+	out := series(name, number, numberEnd)
+	out[0].SeriesHighestNumber = &highest
+	return out
+}
+
+// Series numbers, and a title's volume number, are padded to as many digits
+// as the series' highest number has, so a series' files sort in order by
+// name without a trilogy's being named 001 to 003.
+func TestDownloadFilenames_PadsToTheSeriesWidth(t *testing.T) {
 	t.Parallel()
-	for number, want := range map[float64]string{
-		2:    "Series 002",
-		10:   "Series 010",
-		1.5:  "Series 001.5",
-		1000: "Series 1000",
-		0:    "Series 000",
-	} {
-		book := &models.Book{Title: "Book", BookSeries: series("Series", pointerutil.Float64(number), nil)}
-		name, _ := DownloadFilenames(book, &models.File{FileType: models.FileTypeEPUB}, models.FileTypeEPUB)
-		assert.Equal(t, want+" - Book.epub", name)
+	tests := []struct {
+		name string
+		book *models.Book
+		want string
+	}{
+		{"a trilogy is unpadded", &models.Book{Title: "The Final Empire", BookSeries: inSeries("Mistborn", pointerutil.Float64(1), nil, 3)}, "Mistborn 1 - The Final Empire.epub"},
+		{"a series past 9 pads to two digits", &models.Book{Title: "Mort", BookSeries: inSeries("Discworld", pointerutil.Float64(4), nil, 41)}, "Discworld 04 - Mort.epub"},
+		{"a series past 99 pads to three digits", &models.Book{Title: "Romance Dawn", BookSeries: inSeries("One Piece", pointerutil.Float64(1), nil, 110)}, "One Piece 001 - Romance Dawn.epub"},
+		{"a fractional number pads its whole part", &models.Book{Title: "Interlude", BookSeries: inSeries("Series", pointerutil.Float64(1.5), nil, 12)}, "Series 01.5 - Interlude.epub"},
+		{"a range pads both endpoints", &models.Book{Title: "Collected", BookSeries: inSeries("Series", pointerutil.Float64(1), pointerutil.Float64(3), 12)}, "Series 01-03 - Collected.epub"},
+		{"a highest fractional number counts its whole part", &models.Book{Title: "Book", BookSeries: inSeries("Series", pointerutil.Float64(2), nil, 9.5)}, "Series 2 - Book.epub"},
+		{"the book's own number widens a stale highest", &models.Book{Title: "Book", BookSeries: inSeries("Series", pointerutil.Float64(12), nil, 3)}, "Series 12 - Book.epub"},
+		{"a title's volume pads to the series width", &models.Book{Title: "My Manga v1", BookSeries: inSeries("My Manga", pointerutil.Float64(1), nil, 24)}, "My Manga v01.epub"},
+		{"a title's padded volume narrows to a short series", &models.Book{Title: "My Manga v01", BookSeries: inSeries("My Manga", pointerutil.Float64(1), nil, 3)}, "My Manga v1.epub"},
+		{"a title's old padding narrows to the series width", &models.Book{Title: "Naruto v010", BookSeries: inSeries("Naruto", pointerutil.Float64(10), nil, 12)}, "Naruto v10.epub"},
+		{"a title's volume range pads both ends", &models.Book{Title: "Saga v1-3", BookSeries: inSeries("Saga", pointerutil.Float64(1), pointerutil.Float64(3), 12)}, "Saga 01-03 - Saga v01-03.epub"},
+		{"a title's chapter pads to the series width", &models.Book{Title: "One Piece c5", BookSeries: inSeries("One Piece", pointerutil.Float64(5), nil, 1100)}, "One Piece 0005 - One Piece c0005.epub"},
+		{"a title's fractional range pads only whole parts", &models.Book{Title: "Saga v1.5-3.5", BookSeries: inSeries("Saga", pointerutil.Float64(1.5), pointerutil.Float64(3.5), 12)}, "Saga 01.5-03.5 - Saga v01.5-03.5.epub"},
+		{"a title's fractional chapter pads only its whole part", &models.Book{Title: "One Piece c5.05", BookSeries: inSeries("One Piece", pointerutil.Float64(5.05), nil, 1100)}, "One Piece 0005.05 - One Piece c0005.05.epub"},
+		{"a chapter marker inside a word is left alone", &models.Book{Title: "C3PO Stories", BookSeries: inSeries("Droids", pointerutil.Float64(1), nil, 12)}, "Droids 01 - C3PO Stories.epub"},
+		{"a title's volume stays as written with no series", &models.Book{Title: "My Manga v1"}, "My Manga v1.epub"},
 	}
-	assert.Equal(t, "000", padSeriesNumber(math.Copysign(0, -1)), "negative zero")
-	assert.Equal(t, "-2", padSeriesNumber(-2), "a negative number is left as it is")
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			name, _ := DownloadFilenames(tt.book, &models.File{FileType: models.FileTypeEPUB}, models.FileTypeEPUB)
+			assert.Equal(t, tt.want, name)
+		})
+	}
+}
+
+func TestPadSeriesNumber(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, "002", padSeriesNumber(2, 3))
+	assert.Equal(t, "1000", padSeriesNumber(1000, 3), "a wider number is left as it is")
+	assert.Equal(t, "000", padSeriesNumber(math.Copysign(0, -1), 3), "negative zero")
+	assert.Equal(t, "-2", padSeriesNumber(-2, 3), "a negative number is left as it is")
 }
 
 // An Original File downloads under the same name as a Generated one, with
@@ -572,16 +604,16 @@ func TestOriginalFilenames(t *testing.T) {
 			book:      book,
 			file:      &models.File{ID: 5, FileType: models.FileTypeEPUB, FileRole: models.FileRoleMain, Filepath: "/lib/kings.epub"},
 			ext:       ".epub",
-			want:      "Brandon Sanderson - The Stormlight Archive 001 - The Way of Kings.epub",
-			wantASCII: "Brandon Sanderson - The Stormlight Archive 001 - The Way of Kings.epub",
+			want:      "Brandon Sanderson - The Stormlight Archive 1 - The Way of Kings.epub",
+			wantASCII: "Brandon Sanderson - The Stormlight Archive 1 - The Way of Kings.epub",
 		},
 		{
 			name:      "a main file keeps a bare .kepub extension",
 			book:      book,
 			file:      &models.File{ID: 5, FileType: models.FileTypeKePub, FileRole: models.FileRoleMain, Filepath: "/lib/kings.kepub"},
 			ext:       ".kepub",
-			want:      "Brandon Sanderson - The Stormlight Archive 001 - The Way of Kings.kepub",
-			wantASCII: "Brandon Sanderson - The Stormlight Archive 001 - The Way of Kings.kepub",
+			want:      "Brandon Sanderson - The Stormlight Archive 1 - The Way of Kings.kepub",
+			wantASCII: "Brandon Sanderson - The Stormlight Archive 1 - The Way of Kings.kepub",
 		},
 		{
 			name:      "a main file with a Japanese title",
@@ -596,8 +628,8 @@ func TestOriginalFilenames(t *testing.T) {
 			book:      book,
 			file:      &models.File{ID: 9, FileType: "pdf", FileRole: models.FileRoleSupplement, Filepath: "/lib/Supplement.pdf"},
 			ext:       ".pdf",
-			want:      "Brandon Sanderson - The Stormlight Archive 001 - The Way of Kings - Supplement.pdf",
-			wantASCII: "Brandon Sanderson - The Stormlight Archive 001 - The Way of Kings - Supplement.pdf",
+			want:      "Brandon Sanderson - The Stormlight Archive 1 - The Way of Kings - Supplement.pdf",
+			wantASCII: "Brandon Sanderson - The Stormlight Archive 1 - The Way of Kings - Supplement.pdf",
 		},
 		{
 			name:      "an original KePub's names are both Kobo-safe",
@@ -612,40 +644,80 @@ func TestOriginalFilenames(t *testing.T) {
 			book:      book,
 			file:      &models.File{ID: 9, FileType: "pdf", FileRole: models.FileRoleSupplement, Filepath: "/lib/Map.pdf", Name: pointerutil.String("Old Stem"), NameSource: pointerutil.String(models.DataSourceFilepath)},
 			ext:       ".pdf",
-			want:      "Brandon Sanderson - The Stormlight Archive 001 - The Way of Kings - Map.pdf",
-			wantASCII: "Brandon Sanderson - The Stormlight Archive 001 - The Way of Kings - Map.pdf",
+			want:      "Brandon Sanderson - The Stormlight Archive 1 - The Way of Kings - Map.pdf",
+			wantASCII: "Brandon Sanderson - The Stormlight Archive 1 - The Way of Kings - Map.pdf",
 		},
 		{
 			name:      "a KePub supplement's two-part extension is not doubled",
 			book:      book,
 			file:      &models.File{ID: 9, FileType: models.FileTypeKePub, FileRole: models.FileRoleSupplement, Filepath: "/lib/Guide.kepub.epub"},
 			ext:       ".kepub.epub",
-			want:      "Brandon Sanderson - The Stormlight Archive 001 - The Way of Kings - Guide.kepub.epub",
-			wantASCII: "Brandon Sanderson - The Stormlight Archive 001 - The Way of Kings - Guide.kepub.epub",
+			want:      "Brandon Sanderson - The Stormlight Archive 1 - The Way of Kings - Guide.kepub.epub",
+			wantASCII: "Brandon Sanderson - The Stormlight Archive 1 - The Way of Kings - Guide.kepub.epub",
 		},
 		{
 			name:      "a supplement named after its book does not repeat the title",
 			book:      book,
 			file:      &models.File{ID: 9, FileType: "pdf", FileRole: models.FileRoleSupplement, Filepath: "/lib/The Way of Kings - Map.pdf"},
 			ext:       ".pdf",
-			want:      "Brandon Sanderson - The Stormlight Archive 001 - The Way of Kings - Map.pdf",
-			wantASCII: "Brandon Sanderson - The Stormlight Archive 001 - The Way of Kings - Map.pdf",
+			want:      "Brandon Sanderson - The Stormlight Archive 1 - The Way of Kings - Map.pdf",
+			wantASCII: "Brandon Sanderson - The Stormlight Archive 1 - The Way of Kings - Map.pdf",
 		},
 		{
 			name:      "a supplement whose name only starts like the title keeps it",
 			book:      book,
 			file:      &models.File{ID: 9, FileType: "pdf", FileRole: models.FileRoleSupplement, Filepath: "/lib/The Way of Kingsley.pdf"},
 			ext:       ".pdf",
-			want:      "Brandon Sanderson - The Stormlight Archive 001 - The Way of Kings - The Way of Kingsley.pdf",
-			wantASCII: "Brandon Sanderson - The Stormlight Archive 001 - The Way of Kings - The Way of Kingsley.pdf",
+			want:      "Brandon Sanderson - The Stormlight Archive 1 - The Way of Kings - The Way of Kingsley.pdf",
+			wantASCII: "Brandon Sanderson - The Stormlight Archive 1 - The Way of Kings - The Way of Kingsley.pdf",
+		},
+		{
+			name:      "a supplement named after its CBZ's padded number does not repeat the title",
+			book:      &models.Book{Title: "Saga v1", BookSeries: inSeries("Saga", pointerutil.Float64(1), nil, 3)},
+			file:      &models.File{ID: 9, FileType: "pdf", FileRole: models.FileRoleSupplement, Filepath: "/lib/Saga v001 - Notes.pdf"},
+			ext:       ".pdf",
+			want:      "Saga v1 - Notes.pdf",
+			wantASCII: "Saga v1 - Notes.pdf",
+		},
+		{
+			name:      "a supplement whose number only starts like the title's keeps it",
+			book:      &models.Book{Title: "Saga v1", BookSeries: inSeries("Saga", pointerutil.Float64(1), nil, 3)},
+			file:      &models.File{ID: 9, FileType: "pdf", FileRole: models.FileRoleSupplement, Filepath: "/lib/Saga v12 - Notes.pdf"},
+			ext:       ".pdf",
+			want:      "Saga v1 - Saga v12 - Notes.pdf",
+			wantASCII: "Saga v1 - Saga v12 - Notes.pdf",
+		},
+		{
+			name:      "a supplement whose number has a fraction the title's lacks keeps it",
+			book:      &models.Book{Title: "Saga v1", BookSeries: inSeries("Saga", pointerutil.Float64(1), nil, 3)},
+			file:      &models.File{ID: 9, FileType: "pdf", FileRole: models.FileRoleSupplement, Filepath: "/lib/Saga v001.5 - Notes.pdf"},
+			ext:       ".pdf",
+			want:      "Saga v1 - Saga v001.5 - Notes.pdf",
+			wantASCII: "Saga v1 - Saga v001.5 - Notes.pdf",
+		},
+		{
+			name:      "a supplement whose fraction differs from the title's keeps it",
+			book:      &models.Book{Title: "Saga v1.5", BookSeries: inSeries("Saga", pointerutil.Float64(1.5), nil, 3)},
+			file:      &models.File{ID: 9, FileType: "pdf", FileRole: models.FileRoleSupplement, Filepath: "/lib/Saga v001.05 - Notes.pdf"},
+			ext:       ".pdf",
+			want:      "Saga v1.5 - Saga v001.05 - Notes.pdf",
+			wantASCII: "Saga v1.5 - Saga v001.05 - Notes.pdf",
+		},
+		{
+			name:      "a supplement named after its CBZ's padded fractional number does not repeat the title",
+			book:      &models.Book{Title: "Saga v1.5", BookSeries: inSeries("Saga", pointerutil.Float64(1.5), nil, 3)},
+			file:      &models.File{ID: 9, FileType: "pdf", FileRole: models.FileRoleSupplement, Filepath: "/lib/Saga v001.5 - Notes.pdf"},
+			ext:       ".pdf",
+			want:      "Saga v1.5 - Notes.pdf",
+			wantASCII: "Saga v1.5 - Notes.pdf",
 		},
 		{
 			name:      "a supplement's name comes from its Name when the user set it",
 			book:      book,
 			file:      &models.File{ID: 9, FileType: "pdf", FileRole: models.FileRoleSupplement, Filepath: "/lib/x.pdf", Name: pointerutil.String("Map of Roshar"), NameSource: pointerutil.String(models.DataSourceManual)},
 			ext:       ".pdf",
-			want:      "Brandon Sanderson - The Stormlight Archive 001 - The Way of Kings - Map of Roshar.pdf",
-			wantASCII: "Brandon Sanderson - The Stormlight Archive 001 - The Way of Kings - Map of Roshar.pdf",
+			want:      "Brandon Sanderson - The Stormlight Archive 1 - The Way of Kings - Map of Roshar.pdf",
+			wantASCII: "Brandon Sanderson - The Stormlight Archive 1 - The Way of Kings - Map of Roshar.pdf",
 		},
 		{
 			name:      "a supplement with nothing left in ASCII falls back to the file",
@@ -660,8 +732,8 @@ func TestOriginalFilenames(t *testing.T) {
 			book:      &models.Book{Title: "Manga v1", Authors: authors("Author"), BookSeries: series("Manga", pointerutil.Float64(1), nil)},
 			file:      &models.File{ID: 9, FileType: "jpg", FileRole: models.FileRoleSupplement, Filepath: "/lib/cover art.jpg"},
 			ext:       ".jpg",
-			want:      "Author - Manga v001 - cover art.jpg",
-			wantASCII: "Author - Manga v001 - cover art.jpg",
+			want:      "Author - Manga v1 - cover art.jpg",
+			wantASCII: "Author - Manga v1 - cover art.jpg",
 		},
 	}
 	for _, tt := range tests {

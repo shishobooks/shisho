@@ -1419,7 +1419,7 @@ func (h *handler) reorganizeFileAfterMetadataChange(
 			authorNames = append(authorNames, a.Person.Name)
 		}
 	}
-	title := file.ResolveTitle(book.Title)
+	title := organizedFileTitle(book, file, organizedFolderFileType(book.Files))
 	// File-level renames intentionally omit SeriesNumber/SeriesNumberUnit:
 	// GenerateOrganizedFileName clears them before generating the filename
 	// since the series number is already encoded in the parent folder name.

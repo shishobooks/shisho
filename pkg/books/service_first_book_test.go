@@ -279,3 +279,35 @@ func TestGetFirstBookInSeriesByID_NullSeriesNumberTreatedAsFractional(t *testing
 	require.NoError(t, err)
 	assert.Equal(t, books[1].ID, first.ID, "should prefer Book One (whole) over unnumbered (nil)")
 }
+
+// Books with the same number tie on their titles, numbers read by value as
+// the library sorts titles: "Saga v2" before "Saga v10".
+func TestFirstBookInSeries_TiesOnTitleNumbersByValue(t *testing.T) {
+	t.Parallel()
+	db := testdb.New(t)
+	ctx := context.Background()
+
+	library, _ := setupTestLibraryAndBook(t, db)
+	series := &models.Series{
+		LibraryID: library.ID, Name: "Saga", NameSource: models.DataSourceFilepath,
+		SortName: "Saga", SortNameSource: models.DataSourceFilepath,
+	}
+	_, err := db.NewInsert().Model(series).Exec(ctx)
+	require.NoError(t, err)
+	books := seedSeriesBooks(t, db, library, series.ID, []struct {
+		Title        string
+		SeriesNumber *float64
+	}{
+		{Title: "Saga v10", SeriesNumber: ptrFloat64(1)},
+		{Title: "Saga v2", SeriesNumber: ptrFloat64(1)},
+	})
+
+	svc := NewService(db, appsettings.NewService(db))
+	first, err := svc.GetFirstBookInSeriesByID(ctx, series.ID)
+	require.NoError(t, err)
+	assert.Equal(t, books[1].ID, first.ID, "GetFirstBookInSeriesByID")
+	filesBySeries, err := svc.GetFirstBooksFilesForSeries(ctx, []int{series.ID})
+	require.NoError(t, err)
+	require.Len(t, filesBySeries[series.ID], 1)
+	assert.Equal(t, "/fake/Saga v2.epub", filesBySeries[series.ID][0].Filepath, "GetFirstBooksFilesForSeries")
+}

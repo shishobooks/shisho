@@ -33,7 +33,8 @@ enum LibrarySort {
     private static func clauses(field: String, direction: String) -> [String] {
         switch field {
         case "title":
-            return nullsLast("b.sort_title", direction)
+            // Numbers by value, as the server reads them: v2 before v10.
+            return nullsLast("b.sort_title COLLATE \(UintCollation.name)", direction)
         case "author":
             return nullsLast("(SELECT sort_name FROM book_authors WHERE book_id = b.id ORDER BY position LIMIT 1)", direction)
         case "series":

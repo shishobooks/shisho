@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"testing"
 	"time"
 
@@ -625,4 +626,21 @@ func TestSessions_NameTheDeviceTheyCameFrom(t *testing.T) {
 	assert.Equal(t, "kobo-1", *sessions[0].DeviceID)
 	assert.Nil(t, sessions[1].DeviceName)
 	assert.Nil(t, sessions[2].DeviceName)
+}
+
+// The calendar lists books by title, case aside, with each title's numbers
+// read by value, as the library sorts titles: volume 2 before volume 10.
+func TestCompareRefs_ReadsTitleNumbersByValue(t *testing.T) {
+	t.Parallel()
+	refs := []ReadingStatsBookRef{
+		{Key: "a", Title: "Saga v10"},
+		{Key: "b", Title: "saga v2"},
+		{Key: "c", Title: "Apple"},
+	}
+	slices.SortFunc(refs, compareRefs)
+	var titles []string
+	for _, ref := range refs {
+		titles = append(titles, ref.Title)
+	}
+	assert.Equal(t, []string{"Apple", "saga v2", "Saga v10"}, titles)
 }

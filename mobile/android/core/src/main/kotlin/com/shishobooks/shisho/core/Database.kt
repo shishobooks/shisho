@@ -31,7 +31,7 @@ class Migration(val name: String, val apply: (Db) -> Unit)
  * SQL, so nothing has to say what it reads or changes.
  */
 class Database(private val path: String, private val migrations: List<Migration>, eraseOnSchemaChange: Boolean = false) {
-    private val driver = BundledSQLiteDriver()
+    private val driver = BundledSQLiteDriver().apply { addExtension(UintCollation.library, UintCollation.ENTRY_POINT) }
     private val writing = Mutex()
     private val writer: Db
 
