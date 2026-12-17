@@ -74,7 +74,8 @@ A plugin can declare and implement any combination of the three hook capabilitie
 
 - `sourceTypes` is required and lists accepted file extensions without a leading dot.
 - Declare exactly one of `targetType`, which names the produced extension, and `targetTypes`, which lists every extension the converter can produce, such as `["epub", "pdf"]` for a converter that repairs both. A manifest with both or neither fails to load. `targetTypes` needs Shisho 0.13.0 or later, so set `minShishoVersion` when you use it.
-- `mimeTypes` and `description` are optional.
+- `mimeTypes` and `description` are optional. With `mimeTypes`, Shisho detects each file's type from its contents and declines a file whose type isn't listed, with a reason in the skipped files.
+- A file with a built-in extension whose contents don't match it, such as a `.cbz` that is really a RAR archive, can't be imported. From Shisho 0.15.0, it is offered to a converter that declares both its extension and its detected type (`cbz` and `application/vnd.rar`). Without one, the scan logs a warning and leaves it out.
 
 An output whose type the manifest doesn't declare is not moved into the library, and Shisho logs a warning naming the plugin: in the scan's job log, or in the server log when the file watcher ran the converter. Shisho treats it as a declined conversion (see [Remembered Conversions](#remembered-conversions)).
 
@@ -249,8 +250,9 @@ interface InputConverterContext {
 
 interface ConvertResult {
   success: boolean;
-  targetPath: string;
+  targetPath?: string;
   reason?: string;
+  nothingToDo?: boolean;
 }
 ```
 
@@ -277,7 +279,8 @@ Converters run during library scans and, for a library the file watcher monitors
 Shisho remembers each conversion's result, so a converter isn't called on every scan:
 
 - **Converted**: the converter returned an output. Shisho doesn't call it for that source again until the source's size or modification time changes, or you move or rename it. Deleting the output does not bring it back; replace or `touch` the source to convert it again.
-- **Declined**: the converter returned `success: false` or no `targetPath`. Return this when there is nothing to do for a file, with a `reason` if a user could act on it, such as a missing setting; the reason appears in the scan's job log, and with the file in the library's and the plugin's lists of skipped files. Shisho calls the converter for that source again when the source changes, the plugin's code changes (an update, or **Reload plugin from disk** with new code), or its settings change.
+- **Declined**: the converter returned `success: false` or no `targetPath`. Return this for a file the converter can't or won't convert, with a `reason` if a user could act on it, such as a missing setting; the reason appears in the scan's job log, and with the file in the library's and the plugin's lists of skipped files. Shisho calls the converter for that source again when the source changes, the plugin's code changes (an update, or **Reload plugin from disk** with new code), or its settings change.
+- **Nothing to do**: the converter returned `nothingToDo: true`, for a file it accepts that already needs no conversion, such as a `.cbz` that is already a ZIP. It is remembered like a decline, and called again for the same changes, but the file isn't listed with the skipped files and no reason is logged. Needs Shisho 0.15.0 or later; older versions take it as a decline.
 - **Timed out**: the converter ran out of time. It is called again on the next scan, until it has run out of time on the same source three times in a row; after that, the source is skipped like a declined one and listed with the skipped files.
 - **Failed**: the converter threw an error. Nothing is remembered, and the converter is called again on the next scan. Throw for failures that may go away, such as a network outage.
 

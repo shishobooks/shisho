@@ -17,13 +17,21 @@ export interface InputConverterContext {
 export interface ConvertResult {
   /** Whether conversion succeeded. */
   success: boolean;
-  /** Path to the converted output file. */
-  targetPath: string;
+  /** Path to the converted output file. Needed when success is true. */
+  targetPath?: string;
   /**
    * Why the converter declined, for the user, such as a setting it needs.
    * Kept with the decline; at most 1000 characters.
    */
   reason?: string;
+  /**
+   * The file needs no converting, such as a .cbz that is already a ZIP.
+   * Shisho remembers it as it remembers a decline, asking again when the
+   * file, the plugin's code, or its settings change, but doesn't list the
+   * file as skipped. success, targetPath, and reason are then ignored.
+   * Shisho versions without it take it as a decline.
+   */
+  nothingToDo?: boolean;
 }
 
 /** Context passed to fileParser.parse(). */

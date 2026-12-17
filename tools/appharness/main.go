@@ -7,7 +7,7 @@
 //	go run ./tools/appharness emulator [-image | -worktree | -avd NAME]
 //	go run ./tools/appharness signoff [-keep] [-parallel n]
 //	go run ./tools/appharness rerun-ci-ok SHA
-//	go run ./tools/appharness serve
+//	go run ./tools/appharness serve [-empty] [-plugin-index URL]
 //	go run ./tools/appharness base
 //	go run ./tools/appharness fixtures DIR | -key
 //	go run ./tools/appharness screenshots [-corpus DIR] [-device iphone|ipad] [-appearance dark|light] [-keep]
@@ -25,7 +25,9 @@
 // `emulator` makes. `emulator -worktree` starts the worktree's own emulator,
 // a copy of the base kept running for QA (worktreeemulator.go), for `mise
 // android:run`. `serve` runs the same seeded server until interrupted,
-// for QA without touching real data (`mise start:qa`).
+// for QA without touching real data (`mise start:qa`); `-empty` starts it
+// before Setup instead, and `-plugin-index` uses another URL as the official
+// plugin index, such as a test index on a branch of the plugins repository.
 // `simulator` runs a command against the worktree's simulator for tests,
 // its UDID in SIMULATOR_UDID. Each worktree's simulators are its own,
 // cloned from a base once and kept booted between runs (worktreesim.go),
@@ -102,7 +104,7 @@ func main() {
 	case "screenshots":
 		err = runScreenshots(ctx, os.Args[2:])
 	case "serve":
-		err = runServe(ctx)
+		err = runServe(ctx, os.Args[2:])
 	case "base":
 		// Makes the base simulator ahead of a run, so its first boot can
 		// happen while the app builds (`mise ios:simulator`). On one of GitHub's
@@ -147,7 +149,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: appharness ios [flags] | android [flags] | emulator [-image | -worktree | -avd NAME] | signoff [flags] | screenshots [flags] | rerun-ci-ok SHA | serve | base | fixtures DIR | fixtures -key | cleanup | simulator [-app Shisho.app] -- COMMAND...")
+	fmt.Fprintln(os.Stderr, "usage: appharness ios [flags] | android [flags] | emulator [-image | -worktree | -avd NAME] | signoff [flags] | screenshots [flags] | rerun-ci-ok SHA | serve [-empty] [-plugin-index URL] | base | fixtures DIR | fixtures -key | cleanup | simulator [-app Shisho.app] -- COMMAND...")
 	flag.PrintDefaults()
 	os.Exit(2)
 }

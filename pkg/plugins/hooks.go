@@ -111,6 +111,9 @@ func invokeHook(ctx context.Context, rt *Runtime, fn func()) {
 type ConvertResult struct {
 	Success    bool
 	TargetPath string
+	// NothingToDo says the source needs no converting. Success, TargetPath,
+	// and Reason are then ignored.
+	NothingToDo bool
 	// Reason is why the converter declined, when it said, for the user.
 	Reason string
 }
@@ -374,6 +377,11 @@ func parseConvertResult(vm *goja.Runtime, val goja.Value) (*ConvertResult, error
 	successVal := obj.Get("success")
 	if successVal != nil && !goja.IsUndefined(successVal) {
 		result.Success = successVal.ToBoolean()
+	}
+
+	nothingVal := obj.Get("nothingToDo")
+	if nothingVal != nil && !goja.IsUndefined(nothingVal) {
+		result.NothingToDo = nothingVal.ToBoolean()
 	}
 
 	targetPathVal := obj.Get("targetPath")
@@ -822,9 +830,8 @@ func (m *Manager) RunOnUninstalling(rt *Runtime) {
 	log := logger.New()
 	_, err := safeCallJS(rt.onUninstalling, goja.Undefined())
 	if err != nil {
-		log.Warn("onUninstalling hook failed", logger.Data{
-			"plugin": rt.scope + "/" + rt.pluginID,
-			"error":  err.Error(),
-		})
+		log.Warn("onUninstalling hook failed", LogData(rt.scope, rt.pluginID, logger.Data{
+			"error": err.Error(),
+		}))
 	}
 }

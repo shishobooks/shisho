@@ -139,13 +139,11 @@ func filterInvalidReleaseDates(manifest *RepositoryManifest) {
 		filtered := p.Versions[:0]
 		for _, v := range p.Versions {
 			if err := validateReleaseDate(v.ReleaseDate); err != nil {
-				log.Warn("skipping plugin version with invalid releaseDate", logger.Data{
-					"scope":        manifest.Scope,
-					"plugin":       p.ID,
+				log.Warn("skipping plugin version with invalid releaseDate", LogData(manifest.Scope, p.ID, logger.Data{
 					"version":      v.Version,
 					"release_date": v.ReleaseDate,
 					"error":        err.Error(),
-				})
+				}))
 				continue
 			}
 			filtered = append(filtered, v)

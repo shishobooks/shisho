@@ -3140,9 +3140,13 @@ func deriveInitialTitle(path string, isRootLevelFile bool, metadata *mediafile.P
 		title = multiSpaceRE.ReplaceAllString(title, " ")
 	}
 
-	// If title is empty after stripping, fall back to raw filename
+	// If title is empty after stripping, fall back to raw filename, without
+	// the suffix the official CBR Converter gives a .cbz it converts.
 	if title == "" {
 		title = strings.TrimSuffix(filepath.Base(path), models.FileExtensionForPath(path))
+		if fileType == models.FileTypeCBZ {
+			title = strings.TrimSuffix(title, " (converted)")
+		}
 	}
 
 	// Normalize series number indicators in filepath-based title
@@ -3753,10 +3757,9 @@ func (w *Worker) runMetadataEnrichers(ctx context.Context, metadata *mediafile.P
 
 		searchResp, sErr := w.pluginManager.RunMetadataSearch(ctx, rt, searchCtx, readablePaths...)
 		if sErr != nil {
-			logWarn("enricher search failed", logger.Data{
-				"plugin": rt.Manifest().ID,
-				"error":  sErr.Error(),
-			})
+			logWarn("enricher search failed", plugins.LogData(rt.Scope(), rt.PluginID(), logger.Data{
+				"error": sErr.Error(),
+			}))
 			continue
 		}
 		if searchResp == nil || len(searchResp.Results) == 0 {
@@ -3776,29 +3779,26 @@ func (w *Worker) runMetadataEnrichers(ctx context.Context, metadata *mediafile.P
 			key := rt.Scope() + "/" + rt.PluginID()
 			threshold := w.getConfidenceThresholdFromCache(thresholdCache[key])
 			if *searchMeta.Confidence < threshold {
-				logWarn("enricher result below confidence threshold, skipping", logger.Data{
-					"plugin":     rt.PluginID(),
+				logWarn("enricher result below confidence threshold, skipping", plugins.LogData(rt.Scope(), rt.PluginID(), logger.Data{
 					"confidence": fmt.Sprintf("%.0f%%", *searchMeta.Confidence*100),
 					"threshold":  fmt.Sprintf("%.0f%%", threshold*100),
 					"book":       book.Title,
-				})
+				}))
 				continue
 			}
-			log.Info("enricher auto-applying result", logger.Data{
-				"plugin":     rt.PluginID(),
+			log.Info("enricher auto-applying result", plugins.LogData(rt.Scope(), rt.PluginID(), logger.Data{
 				"confidence": fmt.Sprintf("%.0f%%", *searchMeta.Confidence*100),
 				"book":       book.Title,
-			})
+			}))
 		}
 
 		// Get effective field settings for this library + plugin
 		declaredFields := enricherCap.Fields
 		enabledFields, fErr := w.pluginService.GetEffectiveFieldSettings(ctx, libraryID, rt.Scope(), rt.PluginID(), declaredFields)
 		if fErr != nil {
-			logWarn("failed to get field settings", logger.Data{
-				"plugin": rt.PluginID(),
-				"error":  fErr.Error(),
-			})
+			logWarn("failed to get field settings", plugins.LogData(rt.Scope(), rt.PluginID(), logger.Data{
+				"error": fErr.Error(),
+			}))
 			// Continue with default (all enabled) if settings lookup fails
 			enabledFields = make(map[string]bool, len(declaredFields))
 			for _, f := range declaredFields {
@@ -3807,7 +3807,7 @@ func (w *Worker) runMetadataEnrichers(ctx context.Context, metadata *mediafile.P
 		}
 
 		// Filter to only declared and enabled fields, log warnings for undeclared
-		filteredMetadata := filterMetadataFields(searchMeta, declaredFields, enabledFields, rt.PluginID(), logWarn)
+		filteredMetadata := filterMetadataFields(searchMeta, declaredFields, enabledFields, rt.Scope(), rt.PluginID(), logWarn)
 
 		// Download cover from URL if coverData is empty and coverUrl is set
 		if filteredMetadata.CoverURL != "" && len(filteredMetadata.CoverData) == 0 {
@@ -4011,7 +4011,7 @@ func filterMetadataFields(
 	md *mediafile.ParsedMetadata,
 	declaredFields []string,
 	enabledFields map[string]bool,
-	pluginID string,
+	scope, pluginID string,
 	logWarn func(string, logger.Data),
 ) *mediafile.ParsedMetadata {
 	if md == nil {
@@ -4034,10 +4034,9 @@ func filterMetadataFields(
 	// Helper to check if a field has data and is undeclared (for warning)
 	warnIfUndeclared := func(field string, hasData bool) {
 		if hasData && !declared[field] {
-			logWarn("enricher returned undeclared field", logger.Data{
-				"plugin": pluginID,
-				"field":  field,
-			})
+			logWarn("enricher returned undeclared field", plugins.LogData(scope, pluginID, logger.Data{
+				"field": field,
+			}))
 		}
 	}
 
@@ -4050,28 +4049,24 @@ func filterMetadataFields(
 	seriesDeclared := declared["series"] || declared["seriesNumber"]
 	if !seriesDeclared {
 		if result.Series != "" {
-			logWarn("enricher returned undeclared field", logger.Data{
-				"plugin": pluginID,
-				"field":  "series",
-			})
+			logWarn("enricher returned undeclared field", plugins.LogData(scope, pluginID, logger.Data{
+				"field": "series",
+			}))
 		}
 		if result.SeriesNumber != nil {
-			logWarn("enricher returned undeclared field", logger.Data{
-				"plugin": pluginID,
-				"field":  "seriesNumber",
-			})
+			logWarn("enricher returned undeclared field", plugins.LogData(scope, pluginID, logger.Data{
+				"field": "seriesNumber",
+			}))
 		}
 		if result.SeriesNumberEnd != nil {
-			logWarn("enricher returned undeclared field", logger.Data{
-				"plugin": pluginID,
-				"field":  "seriesNumberEnd",
-			})
+			logWarn("enricher returned undeclared field", plugins.LogData(scope, pluginID, logger.Data{
+				"field": "seriesNumberEnd",
+			}))
 		}
 		if result.SeriesNumberUnit != nil {
-			logWarn("enricher returned undeclared field", logger.Data{
-				"plugin": pluginID,
-				"field":  "seriesNumberUnit",
-			})
+			logWarn("enricher returned undeclared field", plugins.LogData(scope, pluginID, logger.Data{
+				"field": "seriesNumberUnit",
+			}))
 		}
 	}
 	if !seriesAllowed {

@@ -165,7 +165,7 @@ func (m *Manager) loadAtStartup(ctx context.Context, scope, id string) {
 	// A server fault says nothing about the plugin, so enableLocked left its
 	// stored state as it is.
 	if err != nil {
-		logger.New().Warn("failed to load plugin", logger.Data{"plugin": pluginKey(scope, id), "error": err.Error()})
+		logger.New().Warn("failed to load plugin", LogData(scope, id, logger.Data{"error": err.Error()}))
 	}
 }
 
@@ -204,11 +204,10 @@ func (m *Manager) DeletePluginData(scope, id string) {
 	dataDir := filepath.Join(m.pluginDataDir, scope, id)
 	if err := os.RemoveAll(dataDir); err != nil {
 		log := logger.New()
-		log.Warn("failed to delete plugin data directory", logger.Data{
-			"plugin": pluginKey(scope, id),
-			"path":   dataDir,
-			"error":  err.Error(),
-		})
+		log.Warn("failed to delete plugin data directory", LogData(scope, id, logger.Data{
+			"path":  dataDir,
+			"error": err.Error(),
+		}))
 	}
 }
 
@@ -554,10 +553,9 @@ func (m *Manager) CheckForUpdates(ctx context.Context) error {
 			continue
 		}
 		if err := m.refreshPluginUpdateVersion(ctx, plugin, manifests); err != nil {
-			log.Warn("failed to update plugin update_available_version", logger.Data{
-				"plugin": pluginKey(plugin.Scope, plugin.ID),
-				"error":  err.Error(),
-			})
+			log.Warn("failed to update plugin update_available_version", LogData(plugin.Scope, plugin.ID, logger.Data{
+				"error": err.Error(),
+			}))
 		}
 	}
 
@@ -586,10 +584,9 @@ func (m *Manager) CheckForUpdatesForRepo(ctx context.Context, scope string, mani
 			continue
 		}
 		if err := m.refreshPluginUpdateVersion(ctx, plugin, manifests); err != nil {
-			log.Warn("failed to update plugin update_available_version", logger.Data{
-				"plugin": pluginKey(plugin.Scope, plugin.ID),
-				"error":  err.Error(),
-			})
+			log.Warn("failed to update plugin update_available_version", LogData(plugin.Scope, plugin.ID, logger.Data{
+				"error": err.Error(),
+			}))
 		}
 	}
 

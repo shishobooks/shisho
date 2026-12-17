@@ -94,7 +94,7 @@ func TestPKCS12Helper_ExitsWhenItsParentDoes(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, exe)
-	cmd.Env = helperEnviron(os.Environ())
+	cmd.Env = helperEnviron(pkcs12DecodeHelper, os.Environ())
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	stdin, err := cmd.StdinPipe()
@@ -149,8 +149,8 @@ func TestCryptoDecodePKCS12_StopsAtTheFallbackDeadlineWithoutAHookDeadline(t *te
 // refuses rather than running itself in its place. Not parallel: it
 // changes whether the helper is set up.
 func TestCryptoDecodePKCS12_RefusesWithoutTheHelper(t *testing.T) {
-	pkcs12HelperReady.Store(false)
-	t.Cleanup(func() { pkcs12HelperReady.Store(true) })
+	internalHelperReady.Store(false)
+	t.Cleanup(func() { internalHelperReady.Store(true) })
 
 	vm := newHostAPIVM(t)
 	setBytes(t, vm, "bundle", []byte("anything"))
@@ -189,7 +189,7 @@ func TestCryptoDecodePKCS12_RefusesOversizedInput(t *testing.T) {
 
 func TestHelperEnviron_PassesOnlyGoRuntimeSettings(t *testing.T) {
 	t.Parallel()
-	env := helperEnviron([]string{
+	env := helperEnviron(pkcs12DecodeHelper, []string{
 		"GODEBUG=fips140=only", "GOMAXPROCS=2",
 		"JWT_SECRET=hunter2", "DATABASE_FILE_PATH=/data/shisho.db", "GOOGLE_API_KEY=secret",
 	})

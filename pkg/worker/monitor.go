@@ -1218,7 +1218,14 @@ func (m *Monitor) processEvent(ctx context.Context, path string, event pendingEv
 			return nil
 		}
 		if !expected {
-			log.Warn("mime type is not expected for extension", logger.Data{"mimetype": mimeType})
+			// The input converters, which see every new file after this, may
+			// take it.
+			if !m.worker.mislabeledTaker(ctx, event.LibraryID, conversionLog{
+				info: func(msg string, data logger.Data) { log.Info(msg, data) },
+				warn: func(msg string, data logger.Data) { log.Warn(msg, data) },
+			})(path, mimeType) {
+				log.Warn("mime type is not expected for extension", logger.Data{"mimetype": mimeType})
+			}
 			return nil
 		}
 		log.Info("new file detected, scanning")

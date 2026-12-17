@@ -2075,6 +2075,12 @@ export function createMockShisho(
     tempDir(): string {
       return "/tmp/shisho-mock-temp";
     },
+
+    detectMimeType(): string {
+      throw new Error(
+        "Mock fs.detectMimeType: not implemented. Provide your own mock for fs.detectMimeType.",
+      );
+    },
   };
 
   // --- Stubs for APIs not covered by mock ---
@@ -2112,6 +2118,9 @@ export function createMockShisho(
     url,
     fs,
     archive: {
+      extract: notImplemented("archive.extract") as never,
+      listEntries: notImplemented("archive.listEntries") as never,
+      readEntry: notImplemented("archive.readEntry") as never,
       extractZip: notImplemented("archive.extractZip") as never,
       createZip: notImplemented("archive.createZip") as never,
       readZipEntry: notImplemented("archive.readZipEntry") as never,

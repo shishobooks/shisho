@@ -1719,7 +1719,7 @@ func TestFilterMetadataFields_UndeclaredFieldsZeroed(t *testing.T) {
 	}
 
 	log := logger.New()
-	filtered := filterMetadataFields(md, declaredFields, enabledFields, "test-plugin", func(msg string, data logger.Data) { log.Warn(msg, data) })
+	filtered := filterMetadataFields(md, declaredFields, enabledFields, "test", "test-plugin", func(msg string, data logger.Data) { log.Warn(msg, data) })
 
 	// Declared and enabled fields should remain
 	assert.Equal(t, "Test Title", filtered.Title)
@@ -1751,7 +1751,7 @@ func TestFilterMetadataFields_DisabledFieldsZeroed(t *testing.T) {
 	}
 
 	log := logger.New()
-	filtered := filterMetadataFields(md, declaredFields, enabledFields, "test-plugin", func(msg string, data logger.Data) { log.Warn(msg, data) })
+	filtered := filterMetadataFields(md, declaredFields, enabledFields, "test", "test-plugin", func(msg string, data logger.Data) { log.Warn(msg, data) })
 
 	// Enabled fields should remain
 	assert.Equal(t, "Test Title", filtered.Title)
@@ -1785,7 +1785,7 @@ func TestFilterMetadataFields_SeriesGrouping(t *testing.T) {
 	}
 
 	log := logger.New()
-	filtered := filterMetadataFields(md, declaredFields, enabledFields, "test-plugin", func(msg string, data logger.Data) { log.Warn(msg, data) })
+	filtered := filterMetadataFields(md, declaredFields, enabledFields, "test", "test-plugin", func(msg string, data logger.Data) { log.Warn(msg, data) })
 
 	assert.Equal(t, "Test Title", filtered.Title)
 	assert.Empty(t, filtered.Series, "series name should be zeroed when 'series' is disabled")
@@ -1808,7 +1808,7 @@ func TestFilterMetadataFields_UndeclaredSeriesRangeUsesWarningPath(t *testing.T)
 	}
 	warnedFields := make([]string, 0, 4)
 
-	filtered := filterMetadataFields(md, nil, nil, "test-plugin", func(_ string, data logger.Data) {
+	filtered := filterMetadataFields(md, nil, nil, "test", "test-plugin", func(_ string, data logger.Data) {
 		field, ok := data["field"].(string)
 		if ok {
 			warnedFields = append(warnedFields, field)
@@ -1846,7 +1846,7 @@ func TestFilterMetadataFields_SeriesNumberAliasForSeries(t *testing.T) {
 	}
 
 	log := logger.New()
-	filtered := filterMetadataFields(md, declaredFields, enabledFields, "test-plugin", func(msg string, data logger.Data) { log.Warn(msg, data) })
+	filtered := filterMetadataFields(md, declaredFields, enabledFields, "test", "test-plugin", func(msg string, data logger.Data) { log.Warn(msg, data) })
 
 	assert.Equal(t, "Test Title", filtered.Title)
 	assert.Equal(t, "Epic Series", filtered.Series)
@@ -1879,7 +1879,7 @@ func TestFilterMetadataFields_SeriesMembersDisagree(t *testing.T) {
 	}
 
 	log := logger.New()
-	filtered := filterMetadataFields(md, declaredFields, enabledFields, "test-plugin", func(msg string, data logger.Data) { log.Warn(msg, data) })
+	filtered := filterMetadataFields(md, declaredFields, enabledFields, "test", "test-plugin", func(msg string, data logger.Data) { log.Warn(msg, data) })
 
 	assert.Equal(t, "Test Title", filtered.Title)
 	assert.Empty(t, filtered.Series)
@@ -1908,7 +1908,7 @@ func TestFilterMetadataFields_CoverGrouping(t *testing.T) {
 	}
 
 	log := logger.New()
-	filtered := filterMetadataFields(md, declaredFields, enabledFields, "test-plugin", func(msg string, data logger.Data) { log.Warn(msg, data) })
+	filtered := filterMetadataFields(md, declaredFields, enabledFields, "test", "test-plugin", func(msg string, data logger.Data) { log.Warn(msg, data) })
 
 	assert.Equal(t, "Test Title", filtered.Title)
 	assert.Empty(t, filtered.CoverData, "coverData should be zeroed when 'cover' is disabled")
@@ -1960,7 +1960,7 @@ func TestFilterMetadataFields_AllFieldsEnabled(t *testing.T) {
 	}
 
 	log := logger.New()
-	filtered := filterMetadataFields(md, declaredFields, enabledFields, "test-plugin", func(msg string, data logger.Data) { log.Warn(msg, data) })
+	filtered := filterMetadataFields(md, declaredFields, enabledFields, "test", "test-plugin", func(msg string, data logger.Data) { log.Warn(msg, data) })
 
 	// All fields should remain intact
 	assert.Equal(t, "Test Title", filtered.Title)
@@ -2002,7 +2002,7 @@ func TestFilterMetadataFields_LanguageAbridgedFiltering(t *testing.T) {
 	logFn := func(msg string, data logger.Data) { log.Warn(msg, data) }
 
 	// Case 1: Undeclared — both should be zeroed
-	filtered := filterMetadataFields(md, []string{"title"}, map[string]bool{"title": true}, "test", logFn)
+	filtered := filterMetadataFields(md, []string{"title"}, map[string]bool{"title": true}, "test", "test", logFn)
 	assert.Equal(t, "Test", filtered.Title)
 	assert.Nil(t, filtered.Language)
 	assert.Nil(t, filtered.Abridged)
@@ -2012,7 +2012,7 @@ func TestFilterMetadataFields_LanguageAbridgedFiltering(t *testing.T) {
 		"title":    true,
 		"language": false,
 		"abridged": false,
-	}, "test", logFn)
+	}, "test", "test", logFn)
 	assert.Equal(t, "Test", filtered.Title)
 	assert.Nil(t, filtered.Language)
 	assert.Nil(t, filtered.Abridged)
@@ -2022,7 +2022,7 @@ func TestFilterMetadataFields_LanguageAbridgedFiltering(t *testing.T) {
 		"title":    true,
 		"language": true,
 		"abridged": true,
-	}, "test", logFn)
+	}, "test", "test", logFn)
 	assert.Equal(t, "Test", filtered.Title)
 	require.NotNil(t, filtered.Language)
 	assert.Equal(t, "en-US", *filtered.Language)
@@ -2035,7 +2035,7 @@ func TestFilterMetadataFields_NilMetadata(t *testing.T) {
 	t.Parallel()
 
 	log := logger.New()
-	result := filterMetadataFields(nil, []string{"title"}, map[string]bool{"title": true}, "test", func(msg string, data logger.Data) { log.Warn(msg, data) })
+	result := filterMetadataFields(nil, []string{"title"}, map[string]bool{"title": true}, "test", "test", func(msg string, data logger.Data) { log.Warn(msg, data) })
 	assert.Nil(t, result)
 }
 
@@ -2050,7 +2050,7 @@ func TestFilterMetadataFields_EmptyDeclaredFields(t *testing.T) {
 	}
 
 	log := logger.New()
-	filtered := filterMetadataFields(md, []string{}, map[string]bool{}, "test-plugin", func(msg string, data logger.Data) { log.Warn(msg, data) })
+	filtered := filterMetadataFields(md, []string{}, map[string]bool{}, "test", "test-plugin", func(msg string, data logger.Data) { log.Warn(msg, data) })
 
 	// All fields should be zeroed when nothing is declared
 	assert.Empty(t, filtered.Title)

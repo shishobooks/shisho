@@ -1,0 +1,16 @@
+{
+  "manifestVersion": 1,
+  "id": "qa-comic",
+  "name": "QA Comic",
+  "version": "1.0.0",
+  "overview": "Test plugin: repacks comic archives as CBZs",
+  "description": "A plugin for testing archive conversion as the CBR Converter does it. It repacks a CBR, or a .cbz that is really a RAR, as a CBZ, says a .cbz that is a ZIP needs nothing, and declines an archive it can't read with the reason.",
+  "capabilities": {
+    "inputConverter": {
+      "description": "Repacks CBRs as CBZs",
+      "sourceTypes": ["cbr", "cbz"],
+      "mimeTypes": ["application/vnd.rar", "application/zip"],
+      "targetType": "cbz"
+    }
+  }
+}

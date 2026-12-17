@@ -23,11 +23,9 @@ type ConfigGetter interface {
 }
 
 // InjectHostAPIs sets up the shisho.* APIs in a plugin's goja runtime.
-// The logPrefix is derived from the runtime's scope and pluginID.
 // The configGetter provides config values for the plugin.
 func InjectHostAPIs(rt *Runtime, configGetter ConfigGetter) error {
 	vm := rt.vm
-	pluginTag := rt.scope + "/" + rt.pluginID
 
 	// Create the top-level shisho object
 	shishoObj := vm.NewObject()
@@ -41,7 +39,7 @@ func InjectHostAPIs(rt *Runtime, configGetter ConfigGetter) error {
 	}
 
 	// Set up log namespace
-	if err := injectLogNamespace(vm, shishoObj, rt, pluginTag); err != nil {
+	if err := injectLogNamespace(vm, shishoObj, rt); err != nil {
 		return err
 	}
 
@@ -206,12 +204,10 @@ func injectSleepFunction(vm *goja.Runtime, shishoObj *goja.Object, rt *Runtime) 
 }
 
 // injectLogNamespace sets up shisho.log with debug/info/warn/error methods.
-// Lines go to the server log tagged with the plugin, or, when the current
-// hook call's context carries a HookLog (a scan's job log), to that log
-// tagged with the plugin's ID and scope, which writes the server log line
-// itself. A job log stores the ID alone in its plugin column, for filtering,
-// and the scope keeps two plugins with one ID apart.
-func injectLogNamespace(vm *goja.Runtime, shishoObj *goja.Object, rt *Runtime, pluginTag string) error {
+// Lines are tagged with LogData and go to the server log or, when the
+// current hook call's context carries a HookLog (a scan's job log), to that
+// log, which writes the server log line itself.
+func injectLogNamespace(vm *goja.Runtime, shishoObj *goja.Object, rt *Runtime) error {
 	log := logger.New()
 	logObj := vm.NewObject()
 	if err := shishoObj.Set("log", logObj); err != nil {
@@ -234,7 +230,7 @@ func injectLogNamespace(vm *goja.Runtime, shishoObj *goja.Object, rt *Runtime, p
 				rt.hookLog.add(level, msg)
 				return goja.Undefined()
 			}
-			logServer(msg, logger.Data{"plugin": pluginTag})
+			logServer(msg, LogData(rt.scope, rt.pluginID))
 			return goja.Undefined()
 		})
 	}
@@ -301,9 +297,19 @@ func throwf(vm *goja.Runtime, api, format string, args ...any) {
 // global a plugin can replace; the name and the Go error it attaches are
 // reset so the plugin sees a plain Error.
 func throwError(vm *goja.Runtime, msg string) {
+	throwCodedError(vm, msg, "")
+}
+
+// throwCodedError throws an Error with msg, as throwError does, with code as
+// its code property when code isn't empty, so a plugin can tell failures
+// apart without reading the message.
+func throwCodedError(vm *goja.Runtime, msg, code string) {
 	e := vm.NewGoError(errors.New(msg))
 	_ = e.Set("name", "Error")
 	_ = e.Delete("value")
+	if code != "" {
+		_ = e.Set("code", code)
+	}
 	panic(e)
 }
 

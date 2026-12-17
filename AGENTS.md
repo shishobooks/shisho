@@ -65,7 +65,7 @@ All tasks are in `mise.toml` (`mise tasks` lists them). The ones with non-obviou
 
 - `mise setup` installs tools and dependencies and generates types. Run it after creating a worktree.
 - `mise start` runs the API with hot reload plus Vite. Several worktrees can run it at once, so each server may land on a different port than usual: read the URL it prints.
-- `mise start:qa` runs a throwaway server with the web app and seeded test books, deleted when it stops, on the same port each run when that port is free. QA against it rather than the dev database, which someone else may be using.
+- `mise start:qa` runs a throwaway server with the web app and seeded test books, deleted when it stops, on the same port each run when that port is free. QA against it rather than the dev database, which someone else may be using. `mise start:qa -- -empty` starts it before Setup with the Library watcher on, and `-plugin-index URL` reads the official plugin index from another URL, such as a test index on a branch of the plugins repository.
 - `mise build` is the only way to refresh the frontend embedded in the binary; `pnpm build` alone does not. Never overwrite the tracked `pkg/frontend/dist/placeholder.html` with build output: it lets plain `go build` and `go test ./...` work without a frontend build.
 - `mise check:quiet` runs every check except Firefox e2e and the KOReader harness (CI runs them) and serializes across worktrees via `flock` (`brew install flock` on macOS). Use it instead of `mise check`.
 - `app/types/generated/` is gitignored output of `mise tygo`; change the Go structs, never the generated files.
@@ -103,6 +103,7 @@ Run `mise check:quiet` once when the work is done, before pushing or opening a P
 - To watch a test's queries, attach the hook with `testdb.AddQueryHook(t, db, hook)`. The deprecation warning on `db.AddQueryHook` suggests bun's `WithQueryHook`, but that returns a copy the services under test never use.
 - Run Go tests through `mise test`, or set `TZ=America/Chicago CI=true` as it does when calling `go test` directly.
 - New Go tests call `t.Parallel()` as their first line, unless they touch shared global state: `pkg/config` tests mutate global config, and `pkg/plugins/AGENTS.md` lists the plugin tests that can't run in parallel.
+- **Tests make their files when they run**, as `internal/testgen` does. Commit a binary fixture only when nothing a test can run is able to make it, such as RARs that need RARLAB's tool, keep it as small as the case allows, and put a note beside it with why and the exact command (`internal/testgen/testdata/rar/README.md`).
 - **Bug fixes and features follow Red-Green-Refactor**, in sequence: write the test and watch it fail, implement until it passes, then clean up with the tests still passing. A test never seen failing proves nothing.
 
 ## Git conventions

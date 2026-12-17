@@ -134,7 +134,7 @@ func injectCryptoNamespace(vm *goja.Runtime, shishoObj *goja.Object, rt *Runtime
 			ctx, cancel = context.WithTimeout(context.Background(), pkcs12DecodeTimeout)
 			defer cancel()
 		}
-		decoded, err := decodePKCS12InHelper(ctx, data, password)
+		decoded, err := decodePKCS12InHelper(ctx, data, password, LogData(rt.scope, rt.pluginID))
 		if errors.Is(err, errPKCS12Deadline) {
 			if inHook {
 				rt.vm.Interrupt(ctx.Err())
