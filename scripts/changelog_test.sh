@@ -383,6 +383,7 @@ commit "[Fix]! Fences inside fences (#16)" "## Details
   \`\`\`\`markdown
   \`\`\`yaml
   ## Notices
+  Closes #42
   \`\`\`
   \`\`\`\`
 - After the example."
@@ -394,6 +395,7 @@ EXPECTED_FENCES='### Breaking Changes
     ````markdown
     ```yaml
     ## Notices
+    Closes #42
     ```
     ````
   - After the example.
@@ -401,6 +403,25 @@ EXPECTED_FENCES='### Breaking Changes
 ### Bug Fixes'
 assert_contains "$FENCES" "$EXPECTED_FENCES" "fences inside fences"
 assert_not_contains "$FENCES" "### Notices" "a heading quoted in nested fences started a notice"
+
+# A line of inline code is not a fence: a backtick fence's info string cannot
+# hold a backtick. A run indented four or more spaces past the opening fence
+# is content, not a closing fence.
+commit "[Fix]! Lines that only look like fences (#17)" "\`\`\`before\`\`\`
+\`\`\`after\`\`\`
+
+## BREAKING CHANGES
+- Rename OLD to NEW.
+
+~~~markdown
+    ~~~
+## NOTICES
+~~~
+- Rename OLD2 to NEW2."
+LOOKALIKES=$(generate_changelog_section 0.0.9 HEAD~1..HEAD)
+assert_contains "$LOOKALIKES" $'### Breaking Changes\n- **Lines that only look like fences (#17)**\n  - Rename OLD to NEW.' "inline code taken for a fence"
+assert_contains "$LOOKALIKES" "  - Rename OLD2 to NEW2." "an indented run closed a fence"
+assert_not_contains "$LOOKALIKES" "### Notices" "an indented run closed a fence early"
 
 # The release header picks the block back out of CHANGELOG.md for the right
 # version only.

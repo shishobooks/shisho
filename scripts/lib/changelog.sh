@@ -39,17 +39,31 @@ ANY_SECTION_HEADING_RE="^#{1,6}[[:space:]]+($BREAKING_HEADING_RE|$NOTICES_HEADIN
 
 # A fenced code block opens on a run of three or more backticks or tildes, and
 # closes only on a run of the same character at least as long with nothing
-# after it, as in CommonMark, so a fence quoted inside a longer or different
-# fence stays content.
-FENCE_OPEN_RE='^[[:space:]]*(`{3,}|~{3,})'
-FENCE_CLOSE_RE='^[[:space:]]*(`{3,}|~{3,})[[:space:]]*$'
+# after it, indented less than four spaces past the opening run, as in
+# CommonMark. So a fence quoted inside a longer, different, or more indented
+# fence stays content. Unlike CommonMark, a fence left open inside a list item
+# runs on past the item's end, so headings after an unclosed fence are missed.
+FENCE_OPEN_RE='^([[:space:]]*)(`{3,}|~{3,})(.*)$'
+FENCE_CLOSE_RE='^([[:space:]]*)(`{3,}|~{3,})[[:space:]]*$'
 
-# closes_fence <line> <opening-run>
+# opens_fence <line>
+# Returns 0 when the line opens a fence, and sets FENCE_RUN to its run of
+# backticks or tildes and FENCE_INDENT to the width of the space before it.
+opens_fence() {
+    [[ "$1" =~ $FENCE_OPEN_RE ]] || return 1
+    FENCE_INDENT=${#BASH_REMATCH[1]}
+    FENCE_RUN="${BASH_REMATCH[2]}"
+    # A backtick fence's info string cannot hold a backtick, so a line such
+    # as "```code```" is inline code, not a fence.
+    [[ "${FENCE_RUN:0:1}" != '`' || "${BASH_REMATCH[3]}" != *'`'* ]]
+}
+
+# closes_fence <line> <opening-run> <opening-indent>
 # Returns 0 when the line closes the fence that the run opened.
 closes_fence() {
     [[ "$1" =~ $FENCE_CLOSE_RE ]] || return 1
-    local run="${BASH_REMATCH[1]}"
-    [[ "${run:0:1}" == "${2:0:1}" ]] && (( ${#run} >= ${#2} ))
+    local lead="${BASH_REMATCH[1]}" run="${BASH_REMATCH[2]}"
+    [[ "${run:0:1}" == "${2:0:1}" ]] && (( ${#run} >= ${#2} && ${#lead} < $3 + 4 ))
 }
 
 # section_from_body <sha> <heading-re>
@@ -69,17 +83,18 @@ section_from_body() {
     local heading_re="^#{1,6}[[:space:]]+$2[[:space:]]*\$"
     local in_section=false
     local found=1
-    local in_fence=false fence_run=""
+    local in_fence=false fence_run="" fence_indent=0
     local section_level=0
     # Level of the other kind of section the scan is inside, or 0.
     local other_level=0
     local line lower hashes level
     while IFS= read -r line; do
-        if [[ "$in_fence" == "true" ]] || [[ "$line" =~ $FENCE_OPEN_RE ]]; then
+        if [[ "$in_fence" == "true" ]] || opens_fence "$line"; then
             if [[ "$in_fence" == "false" ]]; then
                 in_fence=true
-                fence_run="${BASH_REMATCH[1]}"
-            elif closes_fence "$line" "$fence_run"; then
+                fence_run="$FENCE_RUN"
+                fence_indent="$FENCE_INDENT"
+            elif closes_fence "$line" "$fence_run" "$fence_indent"; then
                 in_fence=false
             fi
             if [[ "$in_section" == "true" ]]; then
@@ -145,7 +160,7 @@ indent_notes() {
     local line lead trimmed lower i indent
     local in_bullet=false
     local in_fence=false
-    local fence_run="" fence_indent="" fence_pad=""
+    local fence_run="" fence_lead="" fence_pad=""
     # Content column of each open item, outermost first; n of them are open.
     local open_content=()
     local n=0
@@ -159,11 +174,11 @@ indent_notes() {
     local trailer_re='^[a-z][a-z-]*-by:[[:space:]]'
     while IFS= read -r line; do
         if [[ "$in_fence" == "true" ]]; then
-            if closes_fence "$line" "$fence_run"; then
+            if closes_fence "$line" "$fence_run" "${#fence_lead}"; then
                 in_fence=false
                 printf '%s%s\n' "$fence_pad" "${line#"${line%%[![:space:]]*}"}"
             else
-                printf '%s%s\n' "$fence_pad" "${line#"$fence_indent"}"
+                printf '%s%s\n' "$fence_pad" "${line#"$fence_lead"}"
             fi
             continue
         fi
@@ -181,13 +196,13 @@ indent_notes() {
                 indent=$(( indent + 1 ))
             fi
         done
-        if [[ "$trimmed" =~ $FENCE_OPEN_RE ]]; then
+        if opens_fence "$line"; then
             # The fence's own indentation is removed from its content so the
             # block nests inside its item wherever it was written. Text right
             # after the closing fence continues that item.
             in_fence=true
-            fence_run="${BASH_REMATCH[1]}"
-            fence_indent="$lead"
+            fence_run="$FENCE_RUN"
+            fence_lead="$lead"
             while (( n > 0 )) && (( indent < open_content[n-1] )); do n=$(( n - 1 )); done
             depth=$(( n > 0 ? n - 1 : 0 ))
             printf -v pad '%*s' $(( 2 + depth * 2 )) ''

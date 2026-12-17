@@ -666,6 +666,8 @@ func TestChangesIgnoreShowSignature(t *testing.T) {
 	require.NoError(t, exec.CommandContext(ctx, keygen, "-q", "-t", "ed25519", "-N", "", "-f", key).Run())
 	for _, args := range [][]string{
 		{"config", "gpg.format", "ssh"},
+		// Pinned, so a signing program in someone's own config isn't used.
+		{"config", "gpg.ssh.program", keygen},
 		{"config", "user.signingkey", key},
 		{"config", "commit.gpgsign", "true"},
 		// Someone's own git config can show signatures in every log, which
