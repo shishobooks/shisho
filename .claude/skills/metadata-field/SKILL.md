@@ -211,7 +211,7 @@ Work in this order to minimize rework:
 11. **Frontend edit + display**
 12. **Frontend identify review form + plugin config labels**
 13. **Docs + AGENTS.md**
-14. **`mise check:quiet`** to verify
+14. **Run the affected tests** and leave the full suite to CI.
 
 ### Phase 4 — Verification (the killer step)
 
@@ -236,11 +236,8 @@ git grep -n 'ParsedMetadata{' pkg/
 # updated if your field is returnable by plugins.
 git grep -l 'return {' pkg/plugins/testdata/
 
-# 3. Verify tests actually assert the new field end-to-end, not just
-# compile. Run:
-mise test
-mise test:js
-mise check:quiet
+# 3. Check that the affected tests assert the new field end to end.
+# Run the relevant packages and specs as described in AGENTS.md.
 ```
 
 Investigate every "MAYBE MISSING" hit. Most will be false positives (test helpers, unrelated code). The ones that aren't are exactly the class of bug that takes multiple review rounds to catch.

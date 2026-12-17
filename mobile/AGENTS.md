@@ -61,31 +61,31 @@ The mise tasks are the way in: `mise tasks | grep -E '^(ios|android|mobile)'` li
 
 ## Checks
 
-`mise mobile:check` runs them all; `mise check:quiet` leaves them out. While iterating:
+Run only the checks relevant to the change locally. CI handles both platforms for changes that can affect the app, including server changes (`scripts/app-changes.sh`). Reserve `mise mobile:check` for reproducing the full mobile suite locally.
 
-- Generated types → `mise lint:apptypes`, then `mise ios:test` (decode tests on the host, app tests on a simulator) and `mise android:test`.
+- Generated types → `mise lint:apptypes`. For iOS decoding, `mise ios:test:api` runs on the host without a simulator.
 - App code → `mise ios:test`, which builds the app first, or `mise android:test`, which runs Android lint too.
-- Anything a flow covers → `mise ios:harness`, which needs ffmpeg to make its fixtures when they aren't cached. `-- -keep` keeps the server log and Maestro's screenshots. `-- -parallel 2` splits the flows across simulators run at once, each with its own server, for running them all. A flow that changes the world around the app, such as taking the server offline, calls the harness's control endpoint (`tools/appharness/run.go`). The release check runs flows against the newest release's server too (below), so:
+- To reproduce an iOS flow failure → `mise ios:harness`, which needs ffmpeg to make its fixtures when they aren't cached. `-- -keep` keeps the server log and Maestro's screenshots. `-- -parallel 2` splits the flows across simulators run at once, each with its own server, for running them all. A flow that changes the world around the app, such as taking the server offline, calls the harness's control endpoint (`tools/appharness/run.go`). The release check runs flows against the newest release's server too (below), so:
   - a flow for a feature behind a capability also checks that the app hides the feature from a server that doesn't list it, and joins the release check; one in the release check that checks a server change no release has yet, such as a fix, waits for the release that will have it (both declared in its header; `tools/appharness/capabilities.go` says how);
   - the harness's seeding, control endpoints, and database reads use only routes and columns that release has.
-- Anything a flow covers, on Android → `mise android:harness`, with the same `-- -keep`.
+- To reproduce an Android flow failure → `mise android:harness`, with the same `-- -keep`.
 - The too-old paths → start the server with `SHISHO_DEV_APP_PROTOCOLS` set to the range it should accept: a range above the app's protocol makes the app too old, and one below it makes the server too old for it.
 
 The app's unit tests (`ShishoTests`) run in one time zone on every machine, the scheme's `TZ` in `ios/project.yml`, since the signoff's Mac and GitHub's runners are otherwise in different zones. A test can't move the phone to another zone with `NSTimeZone.default`: the app reads `TimeZone.current`, which doesn't follow it. To test days that differ between the phone and the server, pick a moment that falls on different days in the scheme's zone and the server's.
 
 A unit test makes its folders and databases through `temporaryFolder()` and `temporaryStore()` (`ios/ShishoTests/TemporaryFiles.swift`) or Android's `TempFiles`, which close and delete them when it ends; left behind, they fill the Mac's disk. Android's `:core` test task fails a run that leaves anything in its temp folder.
 
-## The signoff
+## iOS checks and optional local signoff
 
-Pull requests from this repository's own branches, other than Dependabot's, don't run the iOS unit tests or flows on GitHub's macOS runners, which take several times longer. `CI OK` waits instead for a commit status that `mise ios:signoff` posts from a Mac once every unit test and flow passes on the commit; `scripts/app-changes.sh` decides which pull requests need it: any that change something other than the web app, docs, and the few other paths it rules out.
+GitHub runs the unit tests, the Maestro flows against the checkout, and the release check. The release check runs flows tagged `release-check` against the latest published server with the app's Device surface (`mise ios:harness -- -server release`). This catches problems for people who upgrade the app first. Either run also fails when the app sends something its server doesn't know, even if every flow passes. Keep the release check small (`releaseCheckTag` in `tools/appharness/capabilities.go` says which flows to pick). To run every flow against the release, add `-every-flow`.
 
-After every flow passes against a server built from the commit, the signoff runs the release check: a few flows, tagged `release-check`, against a server built from the newest release with the app's Device surface (`-server release`, `tools/appharness/release.go`), which is how the app stays working with a server its owner hasn't upgraded. GitHub's runners don't run it, and the signoff skips it when nothing the server is built from changed since the release. Either run also fails when the app sends something its server doesn't know, even with every flow passing, since the app shrugs those off quietly. Keep the release check to a few flows (`releaseCheckTag` in `tools/appharness/capabilities.go` says which to pick), since it adds its time to every signoff. To run every flow against the release, `mise ios:harness -- -server release -every-flow`.
+Only use local signoff when the maintainer asks for it, for example when GitHub's macOS runners are backed up.
 
-- **Run it on the pull request's final commit, pushed, with nothing uncommitted.** A new commit, a merge from master included, needs its own.
-- **The signoff is iOS's only.** The Android tests and flows run on GitHub's Linux runners for every pull request that needs them.
-- **Only `mise ios:signoff`, or the workflow the `ios-on-github` label runs, posts that status.** Never post it with `gh api` or touch the passes the signoff records: it tells the maintainer every unit test and flow passed on that commit.
+- On a branch in this repository, add `ios-local` **before the next push**. Adding or removing the label alone leaves the current run unchanged. Forks and Dependabot always use GitHub. Android stays on GitHub too.
+- Run `mise ios:signoff` on the pushed commit with a clean working tree. Each new commit needs its own signoff while the label is on. The command runs the unit tests and flows and skips the release check only when the server inputs match the release. On a busy Mac, use `mise ios:signoff -- -parallel 1`.
+- Only `mise ios:signoff` may post the status `CI OK` waits for. Never post it with `gh api` or touch the passes the signoff records.
 - **Investigate a failed flow before retrying it.** The signoff prints where it kept the failed shard's server log, report and Maestro screenshots. When it offers `mise ios:signoff -- -retry-failed`, that command rebuilds the app, reruns the failed flows on a fresh server, then runs any remaining release check in full. The earlier passes count only for the same clean commit and release. A plain `mise ios:signoff` after a failure starts over.
-- **When the checks fail on the Mac for a reason outside the change**, such as its audio output breaking, fix the Mac, not the flows. If that can't wait, the `ios-on-github` label runs the pull request's unit tests and flows on GitHub's runners instead, and again on every push until the label comes off. On a busy Mac, `-- -parallel 1` runs one shard at a time. When the Mac has memory to spare, benchmark more shards with `mise ios:harness -- -parallel 3` before using the same flag on the signoff. Each extra simulator competes for memory and can slow all the others down.
+- To return to hosted checks, remove `ios-local` before pushing again.
 
 ## Keeping runs fast
 
@@ -100,7 +100,7 @@ Agents run these checks many times a ticket, so a few seconds in every flow add 
 
 ## What earns a flow
 
-Every flow runs in every signoff and in master's run on GitHub's runners, and on an Android emulator for every pull request that needs it, so each one adds its time to every app pull request, and the suite only grows. Write a Maestro flow only for what needs the whole system at once:
+Each flow adds time to every app pull request on each platform it covers. Write a Maestro flow only for what needs the whole system at once:
 
 - **The app and the server together**: what the app sends reaching the server (the journal's changes, Reading Sessions, places), what the server changes reaching the app (an access change, a server set up again), and signing in.
 - **What survives the app's own lifecycle**: a kill and relaunch, going offline and back, signing out with changes not yet sent.
@@ -116,7 +116,7 @@ Before adding a flow:
 
 ## Writing flows
 
-GitHub's runners still run the iOS flows after every merge to master, and for pull requests from forks and Dependabot. Their macOS simulators stall now and then: a view hierarchy read or the app's main thread can freeze for up to 20 seconds, so a flow that passes locally can still fail there. The signoff runs on a fast Mac that rarely stalls, so a passing signoff doesn't show a flow is safe on GitHub's runners: follow these rules even when the signoff passes. Before merging a new or changed flow, add the `ios-on-github` label once to run it on GitHub's runners, then take the label off. Otherwise master's run after the merge is the first place a stall shows; treat a flow that fails there as a flake to fix, not a run to repeat. A failure that reads `maestro.DeviceUnreachableException` is no flake in the flow: Maestro lost its driver, and every flow left in the run failed with it. The harness runs those flows again itself (`tools/appharness/driverlost.go` says which), so don't change the flows for it; a "Maestro lost its driver" warning that keeps coming back, or a flow the driver died in that stays failed, points at a hang in the app. When a flow fails on CI, read the timestamps in the Maestro logs of the failed job's `harness-output` artifact before treating the failure as an app bug. Write flows to tolerate those stalls:
+GitHub's macOS simulators stall now and then. A view hierarchy read or the app's main thread can freeze for up to 20 seconds, so a flow that passes locally can still fail there. Investigate failures on GitHub even when the flow passes locally. A failure that reads `maestro.DeviceUnreachableException` is no flake in the flow: Maestro lost its driver, and every flow left in the run failed with it. The harness runs those flows again itself (`tools/appharness/driverlost.go` says which), so don't change the flows for it; a "Maestro lost its driver" warning that keeps coming back, or a flow the driver died in that stays failed, points at a hang in the app. When a flow fails on CI, read the timestamps in the Maestro logs of the failed job's `harness-output` artifact before treating the failure as an app bug. Write flows to tolerate those stalls:
 
 - **Never assert a state that lasts only a few seconds**, such as a short chapter or a narrow window of the playback position. Assert a state that stays put (the last chapter once playback stops), or an open-ended one ("at least 0:12", not "0:12 to 0:19"). To listen for a while from a place that varies, build the pattern from that place, as `scripts/note_listen_target.js` does, and start from a known place (`subflows/rewind_harbor_lights.yaml`) when the listen could otherwise run into the next chapter.
 - **Wait for the UI with `extendedWaitUntil` and a timeout of at least 30 seconds.** A longer timeout costs nothing when the flow passes, and a 10 to 15 second one fails on a single stall. `TestFlowWaitsOutlastAStall` (`tools/appharness`) checks every wait and scroll.

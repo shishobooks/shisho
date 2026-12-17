@@ -14,13 +14,9 @@ import (
 	"github.com/pkg/errors"
 )
 
-// The signoff is how a pull request from this repository passes the iOS
-// unit tests and flows: they run here, on a Mac of the maintainer's, and a
-// commit status on the tested commit says so. `CI OK`
-// (.github/workflows/ci.yml) waits for that status instead of running them
-// on GitHub's runners, which take several times longer. Nothing reaches
-// this Mac from GitHub: only accounts with write access can post a status,
-// and a fork's pull request still runs them on GitHub's runners.
+// A pull request from this repository can opt into local checks with
+// ios-local. CI OK then waits for this status on the tested commit. Only
+// accounts with write access can post it. Forks always run on GitHub.
 const (
 	signoffContext = "iOS signoff"
 	ciWorkflow     = "CI"

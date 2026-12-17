@@ -67,20 +67,17 @@ All tasks are in `mise.toml` (`mise tasks` lists them). The ones with non-obviou
 - `mise start` runs the API with hot reload plus Vite. Several worktrees can run it at once, so each server may land on a different port than usual: read the URL it prints.
 - `mise start:qa` runs a throwaway server with the web app and seeded test books, deleted when it stops, on the same port each run when that port is free. QA against it rather than the dev database, which someone else may be using.
 - `mise build` is the only way to refresh the frontend embedded in the binary; `pnpm build` alone does not. Never overwrite the tracked `pkg/frontend/dist/placeholder.html` with build output: it lets plain `go build` and `go test ./...` work without a frontend build.
-- `mise check:quiet` runs every check except Firefox e2e and the KOReader harness (CI runs them) and serializes across worktrees via `flock` (`brew install flock` on macOS). Use it instead of `mise check`.
-- `app/types/generated/` is gitignored output of `mise tygo`; change the Go structs, never the generated files.
+- Before pushing or opening a PR, run only the tests and lint relevant to the change. Pick the smallest set that exercises the behavior you changed, including affected callers. CI runs the full suite across jobs, including everything in `mise check:quiet`. Reserve that command for reproducing a full run locally. It serializes across worktrees with `flock` (`brew install flock` on macOS).
 
-While iterating, run only the checks for what you touched. Separate mise tasks with `:::` (`mise lint test` passes `test` to the linter and silently skips the tests):
+Choose checks by what changed. Separate mise tasks with `:::` (`mise lint test` passes `test` to the linter and silently skips the tests).
 
-- Go → `mise run lint ::: test`
-- Frontend → `mise run lint:js ::: test:unit`
-- Scripts under `scripts/` → `mise test:scripts`
+- Go → run the affected packages with `TZ=America/Chicago CI=true go test ./path/to/package` and `golangci-lint run ./path/to/package`. Add `-run` to narrow tests while iterating.
+- Frontend → `mise tygo`, then `pnpm test:unit <test-file>` and `pnpm exec eslint <changed-files>`.
+- Scripts under `scripts/` → `mise test:scripts`.
 - Migrations → also `mise db:rollback && mise db:migrate`. `db:rollback` rolls back the last migration group, so the round trip only checks your migration when it is alone in its group. Run `mise db:migrate` before adding the migration so it lands in a group of its own. If `mise start` applied every migration as one group, the rollback runs every down, including the initial schema's, which drops every table.
-- KOReader sync (`pkg/koreader`, document hashes) → also `mise test:koreader`, which needs Docker
-- The Shisho app, its Device surface (`pkg/shishoapp`), or API types → also `mise mobile:check` on macOS, which `mise check:quiet` leaves out
-- App E2E flows you touched → `mise e2e:chromium`; documentation theme flows → `mise e2e:docs`
-
-Run `mise check:quiet` once when the work is done, before pushing or opening a PR. A PR from this repo's own branches that changes anything `scripts/app-changes.sh` doesn't rule out (the server included, not just the app) also needs `mise ios:signoff` on its final commit, on macOS: `CI OK` waits for it in its "Wait for the iOS signoff" step and fails if none comes. "The signoff" in `mobile/AGENTS.md` covers it.
+- KOReader sync (`pkg/koreader`, document hashes) → also `mise test:koreader`, which needs Docker.
+- The Shisho app, its Device surface (`pkg/shishoapp`), or API types → see “Checks” in `mobile/AGENTS.md`. CI runs the mobile suites when needed. Leave iOS on GitHub unless the maintainer requests local signoff.
+- Web or documentation theme E2E flows → `pnpm e2e:chromium <spec>` or `pnpm e2e:docs <spec>` for the affected specs.
 
 **`package.json` dependency split is for Docker, not Node semantics**: `dependencies` holds everything `pnpm build` needs, including build tools and `@types/*`; `devDependencies` holds only test and lint tools, so the Dockerfile can `pnpm install --prod`. Place new packages by that rule.
 
