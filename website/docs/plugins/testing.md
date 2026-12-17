@@ -89,6 +89,7 @@ They do not update the `fs` fixture map, so reading back a written path does not
 The SDK mock deliberately throws a not-implemented error for:
 
 - every `archive` method
+- `fs.detectMimeType`
 - `ffmpeg.transcode`, `ffmpeg.probe`, and `ffmpeg.version`
 - `shell.exec`
 

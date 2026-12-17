@@ -16,9 +16,8 @@ type HookLog interface {
 	// it doesn't keep are dropped when the plugin logs them, so they never
 	// take memory while the call runs.
 	Keeps(level string) bool
-	// Log writes msg at level, one of the models.LogLevel values. data holds
-	// the plugin's ID under "plugin" and its scope under "plugin_scope". It
-	// is called after the hook call has released the plugin's runtime, so it
+	// Log writes msg at level, one of the models.LogLevel values. data is
+	// the plugin's tag from LogData. It is called after the hook call has released the plugin's runtime, so it
 	// may block (on a database write, say) without holding up the plugin.
 	Log(level, msg string, data logger.Data)
 }
@@ -100,7 +99,7 @@ func (b *hookLogBuffer) flush() {
 // data is the plugin's tag for each line, a new map each time because a
 // HookLog may keep or change the one it is handed.
 func (b *hookLogBuffer) data() logger.Data {
-	return logger.Data{"plugin": b.pluginID, "plugin_scope": b.scope}
+	return LogData(b.scope, b.pluginID)
 }
 
 // lockForHook takes rt.mu for a hook call made with ctx and returns the

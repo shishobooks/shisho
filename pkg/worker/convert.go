@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -44,6 +45,39 @@ type inputConverter struct {
 func (c *inputConverter) handles(ext string) bool {
 	_, ok := c.sourceTypes[ext]
 	return ok
+}
+
+// readsMIME reports whether c declares mimeType, or a type it's an alias or
+// a kind of.
+func (c *inputConverter) readsMIME(mimeType string) bool {
+	mtype := mimetype.Lookup(mimeType)
+	return mtype != nil && slices.ContainsFunc(c.cap.MIMETypes, mtype.Is)
+}
+
+// newInputConverters returns the input converters among runtimes, in order.
+func newInputConverters(runtimes []*plugins.Runtime) []*inputConverter {
+	converters := make([]*inputConverter, 0, len(runtimes))
+	for _, rt := range runtimes {
+		c := rt.Manifest().Capabilities.InputConverter
+		if c == nil {
+			continue
+		}
+		conv := &inputConverter{
+			rt:          rt,
+			cap:         c,
+			key:         conversionKey(rt.Scope(), rt.PluginID()),
+			sourceTypes: map[string]struct{}{},
+			targetTypes: map[string]struct{}{},
+		}
+		for _, t := range c.SourceTypes {
+			conv.sourceTypes[plugins.NormalizeExtension(t)] = struct{}{}
+		}
+		for _, t := range c.Targets() {
+			conv.targetTypes[plugins.NormalizeExtension(t)] = struct{}{}
+		}
+		converters = append(converters, conv)
+	}
+	return converters
 }
 
 // producesType reports whether c declares the type of output, by its
@@ -162,7 +196,8 @@ func (r *conversionRecords) producedBy(path, key string) bool {
 // remembered reports whether record says the converter needn't be called
 // again for a source with stat: the source is unchanged, and it was
 // converted, or skipped by the converter's current attempt
-// (plugins.ConversionAttempt.Skips). An output dropped as a
+// (plugins.ConversionAttempt.Skips), or the current attempt said it needs
+// nothing (plugins.ConversionAttempt.Made). An output dropped as a
 // duplicate is remembered the same way, but only while its type is still
 // made from the source (duplicateClaimed), as a converter that only makes
 // that type is called again once it isn't.
@@ -175,6 +210,8 @@ func (c *inputConverter) remembered(record *models.PluginConversion, stat os.Fil
 		return true
 	case models.PluginConversionDeclined, models.PluginConversionTimedOut:
 		return c.attempt.Skips(record)
+	case models.PluginConversionNothingToDo:
+		return c.attempt.Made(record)
 	case models.PluginConversionDuplicate:
 		return c.attempt.Made(record) && duplicateClaimed
 	default:
@@ -204,7 +241,8 @@ func fileExtension(path string) string {
 //
 // Every attempt that returns is recorded, so a later pass skips a source
 // whose size and modification time are unchanged when it was converted, or
-// when it was declined and the plugin's code and settings are unchanged. An
+// when it was declined or needed nothing and the plugin's code and settings
+// are unchanged. An
 // output of a type the plugin doesn't declare counts as declined. So does an
 // output of a type another converter already made from the source, while
 // one of the plugin's types still is (see remembered). A timeout
@@ -226,27 +264,7 @@ func (w *Worker) runInputConverters(ctx context.Context, libraryID int, files []
 		log.warn("failed to list input converters", logger.Data{"error": err.Error()})
 		return nil
 	}
-	converters := make([]*inputConverter, 0, len(runtimes))
-	for _, rt := range runtimes {
-		c := rt.Manifest().Capabilities.InputConverter
-		if c == nil {
-			continue
-		}
-		conv := &inputConverter{
-			rt:          rt,
-			cap:         c,
-			key:         conversionKey(rt.Scope(), rt.PluginID()),
-			sourceTypes: map[string]struct{}{},
-			targetTypes: map[string]struct{}{},
-		}
-		for _, t := range c.SourceTypes {
-			conv.sourceTypes[plugins.NormalizeExtension(t)] = struct{}{}
-		}
-		for _, t := range c.Targets() {
-			conv.targetTypes[plugins.NormalizeExtension(t)] = struct{}{}
-		}
-		converters = append(converters, conv)
-	}
+	converters := newInputConverters(runtimes)
 
 	// Most files no converter reads; don't touch the records for those.
 	handled := files[:0:0]
@@ -266,7 +284,7 @@ func (w *Worker) runInputConverters(ctx context.Context, libraryID int, files []
 	for _, c := range converters {
 		attempt, err := w.pluginService.CurrentConversionAttempt(ctx, c.rt)
 		if err != nil {
-			log.warn("converter: failed to read plugin settings", logger.Data{"plugin": c.rt.PluginID(), "error": err.Error()})
+			log.warn("converter: failed to read plugin settings", plugins.LogData(c.rt.Scope(), c.rt.PluginID(), logger.Data{"error": err.Error()}))
 			return nil
 		}
 		c.attempt = attempt
@@ -280,6 +298,7 @@ func (w *Worker) runInputConverters(ctx context.Context, libraryID int, files []
 		converters: converters,
 		records:    newConversionRecords(),
 		claimed:    map[string]struct{}{},
+		mislabeled: map[string]string{},
 		log:        log,
 		ignore:     ignore,
 	}
@@ -314,8 +333,31 @@ type conversionPass struct {
 	// converter has already made from that source, so a later converter in
 	// the order doesn't make the same type from it again.
 	claimed map[string]struct{}
-	log     conversionLog
-	ignore  func(path string)
+	// mislabeled holds, for each source with a built-in extension that was
+	// checked, the MIME type detected when its contents don't match that
+	// extension, or "" when they do.
+	mislabeled map[string]string
+	log        conversionLog
+	ignore     func(path string)
+}
+
+// mislabeledType returns the MIME type of path when it has a built-in
+// extension its contents don't match, or "" otherwise, detecting it once per
+// pass. A file whose type can't be detected counts as mislabeled, as the
+// scan turns it down too.
+func (p *conversionPass) mislabeledType(path string) string {
+	if mime, ok := p.mislabeled[path]; ok {
+		return mime
+	}
+	mime, expected, err := checkExpectedMimeType(path)
+	switch {
+	case err != nil:
+		mime = "unknown"
+	case expected:
+		mime = ""
+	}
+	p.mislabeled[path] = mime
+	return mime
 }
 
 func (p *conversionPass) claim(source, outputPath string) {
@@ -353,8 +395,9 @@ func (p *conversionPass) convert(ctx context.Context, path string) []string {
 		if stat == nil {
 			var err error
 			stat, err = os.Stat(path)
-			if err != nil {
-				// Gone since it was found; nothing to convert.
+			if err != nil || !stat.Mode().IsRegular() {
+				// Gone since it was found, or a pipe or device, whose
+				// reading could wait forever; nothing to convert.
 				return produced
 			}
 		}
@@ -370,6 +413,13 @@ func (p *conversionPass) convert(ctx context.Context, path string) []string {
 			continue
 		}
 		if p.allClaimed(c, path) {
+			continue
+		}
+		// A file whose contents don't match its built-in extension, such as
+		// a .cbz that is really a RAR, goes only to a converter that
+		// declares what it really is. One that declares other MIME types
+		// declines it in run, with the reason.
+		if len(c.cap.MIMETypes) == 0 && p.mislabeledType(path) != "" {
 			continue
 		}
 		if out, ok := p.run(ctx, c, path, stat); ok {
@@ -398,7 +448,7 @@ func (p *conversionPass) run(ctx context.Context, c *inputConverter, path string
 	if len(c.cap.MIMETypes) > 0 {
 		mtype, err := mimetype.DetectFile(path)
 		if err != nil {
-			p.log.warn("converter: failed to detect MIME type", logger.Data{"plugin": pluginID, "path": path, "error": err.Error()})
+			p.log.warn("converter: failed to detect MIME type", plugins.LogData(record.Scope, pluginID, logger.Data{"path": path, "error": err.Error()}))
 			return "", false
 		}
 		match := false
@@ -410,21 +460,20 @@ func (p *conversionPass) run(ctx context.Context, c *inputConverter, path string
 		}
 		if !match {
 			// The plugin declines what it doesn't declare.
-			p.log.info("converter declined file: its MIME type isn't one the plugin declares", logger.Data{
-				"plugin":     pluginID,
+			p.log.info("converter declined file: its MIME type isn't one the plugin declares", plugins.LogData(record.Scope, pluginID, logger.Data{
 				"path":       path,
 				"mime_type":  mtype.String(),
 				"mime_types": c.cap.MIMETypes,
-			})
+			}))
 			record.Reason = new("Its MIME type, " + mtype.String() + ", isn't one the plugin reads.")
-			p.saveDeclined(ctx, record)
+			p.saveUnconverted(ctx, record)
 			return "", false
 		}
 	}
 
 	targetDir, err := os.MkdirTemp("", "shisho-convert-*")
 	if err != nil {
-		p.log.warn("converter: failed to create temp dir", logger.Data{"error": err.Error()})
+		p.log.warn("converter: failed to create temp dir", plugins.LogData(record.Scope, pluginID, logger.Data{"path": path, "error": err.Error()}))
 		return "", false
 	}
 	defer os.RemoveAll(targetDir)
@@ -435,21 +484,28 @@ func (p *conversionPass) run(ctx context.Context, c *inputConverter, path string
 		return "", false
 	}
 	if err != nil {
-		p.log.warn("converter failed", logger.Data{"plugin": pluginID, "path": path, "error": err.Error()})
+		p.log.warn("converter failed", plugins.LogData(record.Scope, pluginID, logger.Data{"path": path, "error": err.Error()}))
 		p.endTimeouts(ctx, c, path)
+		return "", false
+	}
+
+	if result.NothingToDo {
+		p.log.info("converter has nothing to do", plugins.LogData(record.Scope, pluginID, logger.Data{"path": path}))
+		record.Outcome = models.PluginConversionNothingToDo
+		p.saveUnconverted(ctx, record)
 		return "", false
 	}
 
 	if !result.Success || result.TargetPath == "" {
 		// More about why may be in the plugin's shisho.log lines just
 		// before this.
-		data := logger.Data{"plugin": pluginID, "path": path}
+		data := plugins.LogData(record.Scope, pluginID, logger.Data{"path": path})
 		if result.Reason != "" {
 			data["reason"] = result.Reason
 			record.Reason = &result.Reason
 		}
 		p.log.info("converter declined file", data)
-		p.saveDeclined(ctx, record)
+		p.saveUnconverted(ctx, record)
 		return "", false
 	}
 
@@ -464,39 +520,36 @@ func (p *conversionPass) run(ctx context.Context, c *inputConverter, path string
 		}
 	}
 	if info, statErr := os.Lstat(output); err != nil || statErr != nil || !info.Mode().IsRegular() {
-		p.log.warn("converter output is not a file in its target directory, skipping", logger.Data{
-			"plugin": pluginID,
+		p.log.warn("converter output is not a file in its target directory, skipping", plugins.LogData(record.Scope, pluginID, logger.Data{
 			"path":   path,
 			"output": result.TargetPath,
-		})
+		}))
 		p.endTimeouts(ctx, c, path)
 		return "", false
 	}
 
 	if !c.producesType(output) {
-		p.log.warn("converter output has a type the plugin doesn't declare, skipping", logger.Data{
-			"plugin":       pluginID,
+		p.log.warn("converter output has a type the plugin doesn't declare, skipping", plugins.LogData(record.Scope, pluginID, logger.Data{
 			"path":         path,
 			"output":       filepath.Base(output),
 			"target_types": c.cap.Targets(),
-		})
+		}))
 		record.Reason = new("The plugin made " + filepath.Base(output) + ", which isn't a type it declares.")
-		p.saveDeclined(ctx, record)
+		p.saveUnconverted(ctx, record)
 		return "", false
 	}
 
 	// A converter that declares several types is offered the source until
 	// each is made, so this one may return a type an earlier one made.
 	if outputType := models.FileTypeForPath(output); p.typeClaimed(path, outputType) {
-		p.log.info("converter output is a type already made from this file, skipping", logger.Data{
-			"plugin": pluginID,
+		p.log.info("converter output is a type already made from this file, skipping", plugins.LogData(record.Scope, pluginID, logger.Data{
 			"path":   path,
 			"output": filepath.Base(output),
-		})
+		}))
 		record.Outcome = models.PluginConversionDuplicate
 		record.DuplicateType = &outputType
 		record.Reason = new("The plugin made " + filepath.Base(output) + ", but another plugin already made that type from this file.")
-		p.saveDeclined(ctx, record)
+		p.saveUnconverted(ctx, record)
 		return "", false
 	}
 
@@ -505,7 +558,7 @@ func (p *conversionPass) run(ctx context.Context, c *inputConverter, path string
 	record.OutputPath = &destPath
 
 	if _, err := os.Stat(destPath); err == nil {
-		p.log.info("converter output already exists, skipping", logger.Data{"plugin": pluginID, "source": path, "dest": destPath})
+		p.log.info("converter output already exists, skipping", plugins.LogData(record.Scope, pluginID, logger.Data{"source": path, "dest": destPath}))
 		p.save(ctx, record)
 		p.claim(path, destPath)
 		return "", false
@@ -515,26 +568,26 @@ func (p *conversionPass) run(ctx context.Context, c *inputConverter, path string
 		p.ignore(destPath)
 	}
 	if err := fileutils.MoveFile(output, destPath); err != nil {
-		p.log.warn("converter: failed to move output", logger.Data{
-			"plugin": pluginID,
+		p.log.warn("converter: failed to move output", plugins.LogData(record.Scope, pluginID, logger.Data{
 			"source": output,
 			"dest":   destPath,
 			"error":  err.Error(),
-		})
+		}))
 		p.endTimeouts(ctx, c, path)
 		return "", false
 	}
 
 	p.save(ctx, record)
 	p.claim(path, destPath)
-	p.log.info("converter produced file", logger.Data{"plugin": pluginID, "source": path, "dest": destPath})
+	p.log.info("converter produced file", plugins.LogData(record.Scope, pluginID, logger.Data{"source": path, "dest": destPath}))
 	return destPath, true
 }
 
-// saveDeclined records a declined attempt. An output the plugin made from
-// the source before keeps its place in the record, so the plugin still
-// isn't offered that file.
-func (p *conversionPass) saveDeclined(ctx context.Context, record *models.PluginConversion) {
+// saveUnconverted records an attempt that made nothing: declined, timed out,
+// or with nothing to do. An output the plugin made from the source before
+// keeps its place in the record, so the plugin still isn't offered that
+// file.
+func (p *conversionPass) saveUnconverted(ctx context.Context, record *models.PluginConversion) {
 	if previous := p.records.get(conversionKey(record.Scope, record.PluginID), record.SourcePath); previous != nil {
 		record.OutputPath = previous.OutputPath
 	}
@@ -557,12 +610,12 @@ func (p *conversionPass) saveTimedOut(ctx context.Context, c *inputConverter, re
 		reason = fmt.Sprintf("The plugin ran out of time %d times in a row.", record.Timeouts)
 	}
 	record.Reason = &reason
-	data := logger.Data{"plugin": record.PluginID, "path": record.SourcePath, "error": err.Error(), "timeouts": record.Timeouts}
+	data := plugins.LogData(record.Scope, record.PluginID, logger.Data{"path": record.SourcePath, "error": err.Error(), "timeouts": record.Timeouts})
 	if record.Timeouts >= plugins.MaxConversionTimeouts {
 		data["retry"] = "after the file, the plugin, or its settings change"
 	}
 	p.log.warn("converter timed out", data)
-	p.saveDeclined(ctx, record)
+	p.saveUnconverted(ctx, record)
 }
 
 // endTimeouts ends a run of timeouts on path after an attempt that failed
@@ -582,11 +635,10 @@ func (p *conversionPass) endTimeouts(ctx context.Context, c *inputConverter, pat
 func (p *conversionPass) save(ctx context.Context, record *models.PluginConversion) {
 	p.records.put(record)
 	if err := p.w.pluginService.SaveConversion(ctx, record); err != nil {
-		p.log.warn("converter: failed to record conversion", logger.Data{
-			"plugin": record.PluginID,
-			"path":   record.SourcePath,
-			"error":  err.Error(),
-		})
+		p.log.warn("converter: failed to record conversion", plugins.LogData(record.Scope, record.PluginID, logger.Data{
+			"path":  record.SourcePath,
+			"error": err.Error(),
+		}))
 	}
 }
 
@@ -675,4 +727,28 @@ func (w *Worker) converterOnlyExtensions() map[string]struct{} {
 		result[ext] = struct{}{}
 	}
 	return result
+}
+
+// mislabeledTaker returns a func that reports whether one of the library's
+// input converters declares both a file's extension and its detected MIME
+// type. A file with a built-in extension whose contents don't match it, such
+// as a .cbz that is really a RAR, can't be imported, but such a converter is
+// offered it (ADR 0038). Without one, the file is turned down as before.
+func (w *Worker) mislabeledTaker(ctx context.Context, libraryID int, log conversionLog) func(path, mimeType string) bool {
+	none := func(string, string) bool { return false }
+	if w.pluginManager == nil {
+		return none
+	}
+	runtimes, err := w.pluginManager.GetOrderedRuntimes(ctx, models.PluginHookInputConverter, libraryID)
+	if err != nil {
+		log.warn("failed to list input converters", logger.Data{"error": err.Error()})
+		return none
+	}
+	converters := newInputConverters(runtimes)
+	return func(path, mimeType string) bool {
+		ext := fileExtension(path)
+		return slices.ContainsFunc(converters, func(c *inputConverter) bool {
+			return c.handles(ext) && c.readsMIME(mimeType)
+		})
+	}
 }

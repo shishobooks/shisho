@@ -56,3 +56,19 @@ func jsThrowString(m dsl.Matcher) {
 		Where(m["vm"].Type.Is("*goja.Runtime")).
 		Report(`throw with throwError or throwf, which throw an Error object, not a string`)
 }
+
+// pluginLogData flags tagging a log line with a plugin by hand. plugins.LogData
+// puts the ID and scope under the keys every other line about a plugin uses,
+// and a job log files the line under the ID alone.
+func pluginLogData(m dsl.Matcher) {
+	m.Import(`github.com/robinjoseph08/golib/logger`)
+	m.Match(`logger.Data{$*_, "plugin": $_, $*_}`).
+		Where(!m.File().Name.Matches(`_test\.go$`) &&
+			!(m.File().PkgPath.Matches(`/pkg/plugins$`) && m.File().Name.Matches(`^logdata\.go$`))).
+		Report(`tag a log line with plugins.LogData(scope, id, fields), not a "plugin" key`)
+	m.Match(`$d["plugin"] = $_`).
+		Where(m["d"].Type.Is(`logger.Data`) &&
+			!m.File().Name.Matches(`_test\.go$`) &&
+			!(m.File().PkgPath.Matches(`/pkg/plugins$`) && m.File().Name.Matches(`^logdata\.go$`))).
+		Report(`tag a log line with plugins.LogData(scope, id, fields), not a "plugin" key`)
+}

@@ -1,8 +1,11 @@
 package plugins
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 
@@ -222,4 +225,34 @@ func TestShishoLog_HookLogBufferChargesEmptyLines(t *testing.T) {
 	require.NotEmpty(t, hookLog.lines)
 	assert.Less(t, len(hookLog.lines), lines)
 	assert.Equal(t, models.LogLevelWarn, hookLog.lines[len(hookLog.lines)-1].level)
+}
+
+// Without a HookLog, a line goes to the server log tagged as a HookLog line
+// is, with the plugin's ID and scope apart. Not parallel: it swaps the
+// logger's global output.
+func TestShishoLog_ServerLineNamesThePluginAndItsScope(t *testing.T) {
+	t.Setenv("LOG_LEVEL", "info")
+	var out bytes.Buffer
+	previous := logger.Output()
+	logger.SetOutput(&out)
+	t.Cleanup(func() { logger.SetOutput(previous) })
+
+	mgr, rt := installCancelTestPlugin(t, "server-log-parser", `
+		shisho.log.info("server line");
+		return { title: "x" };`)
+	_, err := mgr.RunFileParser(context.Background(), rt, "/some/file.bin", "bin")
+	require.NoError(t, err)
+
+	var found bool
+	for _, raw := range strings.Split(strings.TrimSpace(out.String()), "\n") {
+		var line map[string]any
+		if json.Unmarshal([]byte(raw), &line) != nil || line["message"] != "server line" {
+			continue
+		}
+		found = true
+		data, _ := line["data"].(map[string]any)
+		assert.Equal(t, "server-log-parser", data["plugin"], raw)
+		assert.Equal(t, "test", data["plugin_scope"], raw)
+	}
+	assert.True(t, found, "the line reached the server log: %s", out.String())
 }

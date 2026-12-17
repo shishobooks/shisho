@@ -152,6 +152,12 @@ export interface ShishoFS {
   writeTextFile(path: string, content: string): void;
   /** Check if a path exists. */
   exists(path: string): boolean;
+  /**
+   * The MIME type Shisho's scans detect for a file, from the start of its
+   * contents rather than its extension, such as "application/zip" or
+   * "application/vnd.rar". Throws for a path that isn't a file.
+   */
+  detectMimeType(path: string): string;
   /** Create a directory (and parents). */
   mkdir(path: string): void;
   /** List directory entries (file/dir names). */
@@ -160,15 +166,81 @@ export interface ShishoFS {
   tempDir(): string;
 }
 
-/** ZIP archive operations. */
+/** One entry of an archive, as `shisho.archive.listEntries` returns it. */
+export interface ArchiveEntry {
+  /** The entry's path, with "/" between folders and none at the end. */
+  path: string;
+  /** Its size once extracted, in bytes, as the archive says. */
+  size: number;
+  /** Whether it is a folder. */
+  isDirectory: boolean;
+}
+
+/**
+ * The `code` of an error the archive functions throw, so a plugin can tell
+ * the admin what to do:
+ *
+ * - `unsupported_format`: not a ZIP or RAR archive, or one made with a
+ *   compression method or RAR version Shisho can't read
+ * - `password_protected`: the archive, or an entry, needs a password
+ * - `multi_part`: one part of an archive split into several
+ * - `damaged`: the archive can't be read, such as one cut short
+ * - `too_large`: an entry, the whole archive, the number of entries, or the
+ *   memory a RAR needs to decode is past Shisho's limit
+ * - `unsafe_entry`: an entry is a link, its path leaves the destination, it
+ *   would overwrite a file already there (such as another entry of the same
+ *   name), or its name can't be written
+ * - `entry_not_found`: `readEntry` found no entry with that path
+ *
+ * Other errors, such as a destination that can't be written, have no code.
+ */
+export type ArchiveErrorCode =
+  | "unsupported_format"
+  | "password_protected"
+  | "multi_part"
+  | "damaged"
+  | "too_large"
+  | "unsafe_entry"
+  | "entry_not_found";
+
+/**
+ * Archive operations. `extract`, `listEntries`, and `readEntry` read ZIP and
+ * RAR (made by RAR 2.0 or later) archives, working out the format from the file's
+ * contents, never its extension. Errors they throw carry an
+ * {@link ArchiveErrorCode} as `code`. They stop when the hook does, however
+ * long the archive takes to decode.
+ */
 export interface ShishoArchive {
-  /** Extract all entries from a ZIP archive to a directory. */
-  extractZip(archivePath: string, destDir: string): void;
+  /**
+   * Extract every entry of a ZIP or RAR archive into a directory, creating
+   * it if needed. A link entry, one whose path leaves the directory, or one
+   * whose file is already there fails the whole extract, so extract into a
+   * new directory.
+   */
+  extract(archivePath: string, destDir: string): void;
+  /** List the entries of a ZIP or RAR archive. */
+  listEntries(archivePath: string): ArchiveEntry[];
+  /**
+   * Read one entry of a ZIP or RAR archive as ArrayBuffer, by the path
+   * `listEntries` gives it.
+   */
+  readEntry(archivePath: string, entryPath: string): ArrayBuffer;
   /** Create a ZIP archive from a directory's contents. */
   createZip(srcDir: string, destPath: string): void;
-  /** Read a specific entry from a ZIP archive as ArrayBuffer. */
+  /**
+   * Extract all entries from a ZIP archive to a directory.
+   * @deprecated Use {@link ShishoArchive.extract}, which reads RAR too.
+   */
+  extractZip(archivePath: string, destDir: string): void;
+  /**
+   * Read a specific entry from a ZIP archive as ArrayBuffer.
+   * @deprecated Use {@link ShishoArchive.readEntry}, which reads RAR too.
+   */
   readZipEntry(archivePath: string, entryPath: string): ArrayBuffer;
-  /** List all entry paths in a ZIP archive. */
+  /**
+   * List all entry paths in a ZIP archive.
+   * @deprecated Use {@link ShishoArchive.listEntries}, which reads RAR too.
+   */
   listZipEntries(archivePath: string): string[];
 }
 

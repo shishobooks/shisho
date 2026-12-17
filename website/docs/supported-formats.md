@@ -19,7 +19,7 @@ Generated downloads are format-specific. Each format can represent a different s
 
 When a generated copy can't be made, such as for a damaged EPUB or a PDF that needs a password, OPDS, the eReader Browser, Kobo Sync, and Share Links send the unmodified file instead. A failed [conversion](#conversions) to another file type fails with an error instead, and the server log names the file. In the web app, a failed download reports the error, and **Download unmodified file** sends the file as it is on disk. See [Troubleshooting](./troubleshooting.md#downloads-or-readers-fail-or-cache-usage-is-high).
 
-CBR is not a native format. [Using Plugins](./plugins/overview.md) may add parsers or converters for CBR and other formats.
+CBR is not a native format. Install the official **CBR Converter** [plugin](./plugins/overview.md) from **Administration > Plugins > Discover**, and scans and the file watcher copy every CBR's pages into a CBZ beside it, which imports like any other CBZ. It also converts a `.cbz` that is really a RAR archive, which Shisho can't open otherwise, to `Name (converted).cbz`. The original stays on disk. A CBR it can't convert, such as one that needs a password, is split into parts, or is damaged, is listed with the library's [skipped files](./troubleshooting.md#a-file-a-plugin-converts-never-appears) with the reason. Other plugins may add parsers or converters for other formats.
 
 ## DRM-Protected Files
 

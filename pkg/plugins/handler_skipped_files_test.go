@@ -113,6 +113,7 @@ func TestSkippedFiles_ListsWhatTheCurrentAttemptSkips(t *testing.T) {
 		r.OutputPath = new(env.root + "/converted.epub")
 	})
 	env.save(env.root+"/duplicate.pdf", models.PluginConversionDuplicate, func(r *models.PluginConversion) { r.DuplicateType = new("epub") })
+	env.save(env.root+"/already-fine.pdf", models.PluginConversionNothingToDo, nil)
 	env.save(env.root+"/retrying.pdf", models.PluginConversionTimedOut, func(r *models.PluginConversion) { r.Timeouts = MaxConversionTimeouts - 1 })
 	env.save(env.root+"/old-settings.pdf", models.PluginConversionDeclined, func(r *models.PluginConversion) { r.SettingsHash = "other" })
 	env.save(env.root+"/old-code.pdf", models.PluginConversionDeclined, func(r *models.PluginConversion) { r.CodeHash = "other" })

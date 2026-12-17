@@ -195,11 +195,9 @@ func aggregateEnricherSearches[T enricherRuntime](
 			if errors.Is(sErr, context.Canceled) {
 				continue
 			}
-			log.Warn("enricher search failed", logger.Data{
-				"scope":  rt.Scope(),
-				"plugin": rt.PluginID(),
-				"error":  sErr.Error(),
-			})
+			log.Warn("enricher search failed", LogData(rt.Scope(), rt.PluginID(), logger.Data{
+				"error": sErr.Error(),
+			}))
 			pluginErrors = append(pluginErrors, PluginSearchError{
 				PluginScope: rt.Scope(),
 				PluginID:    rt.PluginID(),
