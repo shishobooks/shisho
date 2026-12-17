@@ -58,8 +58,13 @@ import (
 //     cover-image property, and kobo.js, prefixed elements in content
 //     documents get spans as unprefixed ones do, and a self-closed prefixed
 //     head is closed by its own name.
-//   - 13: M4B downloads write the publisher, release date, URL, and ISBN
-//     (pkg/mp4/writer.go, pkg/filegen/m4b.go).
+//   - 13: M4B downloads write the publisher, release date, URL, and ISBN,
+//     a QuickTime chapter track when the source has none, chapters that
+//     start after 0 where they start, and ffmpeg's chpl layout (pkg/mp4,
+//     pkg/filegen/m4b.go); MP3 downloads write the URL, the people and
+//     publishing Shisho holds, and no chapters a user cleared
+//     (pkg/filegen/mp3.go); CBZ downloads keep their entries' dates
+//     (pkg/filegen/cbz.go).
 const GeneratorVersion = 13
 
 // Fingerprint represents the metadata that affects file generation.

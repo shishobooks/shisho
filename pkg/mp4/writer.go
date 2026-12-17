@@ -635,6 +635,7 @@ func replaceIlstInContent(content []byte, metadata *Metadata) []byte {
 
 	var result bytes.Buffer
 	offset := 0
+	foundUdta := false
 
 	for offset < len(content)-8 {
 		size := int(binary.BigEndian.Uint32(content[offset:]))
@@ -650,12 +651,19 @@ func replaceIlstInContent(content []byte, metadata *Metadata) []byte {
 			// Rebuild udta with new ilst
 			newUdta := rebuildUdta(content[offset:offset+size], metadata)
 			result.Write(newUdta)
+			foundUdta = true
 		} else {
 			// Copy box as-is
 			result.Write(content[offset : offset+size])
 		}
 
 		offset += size
+	}
+
+	// A source with no user data gets one when there are tags or chapters to
+	// keep in it.
+	if !foundUdta && (hasTags(metadata) || len(metadata.Chapters) > 0) {
+		result.Write(rebuildUdta(buildBox("udta", nil), metadata))
 	}
 
 	return result.Bytes()
@@ -672,6 +680,7 @@ func rebuildUdta(udtaBox []byte, metadata *Metadata) []byte {
 	var newContent bytes.Buffer
 	offset := 0
 	foundChpl := false
+	foundMeta := false
 
 	for offset < len(content)-8 {
 		size := int(binary.BigEndian.Uint32(content[offset:]))
@@ -687,6 +696,7 @@ func rebuildUdta(udtaBox []byte, metadata *Metadata) []byte {
 			// Rebuild meta with new ilst
 			newMeta := rebuildMeta(content[offset:offset+size], metadata)
 			newContent.Write(newMeta)
+			foundMeta = true
 		case "chpl":
 			// Replace chpl (chapters) box if we have chapters to write
 			if len(metadata.Chapters) > 0 {
@@ -702,13 +712,22 @@ func rebuildUdta(udtaBox []byte, metadata *Metadata) []byte {
 		offset += size
 	}
 
-	// Add chpl box if we have chapters and didn't find an existing one
+	// Add the tags to a udta with no meta, and chpl if we have chapters and
+	// didn't find an existing one.
+	if !foundMeta && hasTags(metadata) {
+		newContent.Write(buildMeta(metadata))
+	}
 	if !foundChpl && len(metadata.Chapters) > 0 {
 		newChpl := buildChpl(metadata.Chapters)
 		newContent.Write(newChpl)
 	}
 
 	return buildBox("udta", newContent.Bytes())
+}
+
+// hasTags reports whether metadata has any tag to write into an ilst.
+func hasTags(metadata *Metadata) bool {
+	return len(buildIlst(metadata)) > 8
 }
 
 // rebuildMeta rebuilds the meta box with new metadata.

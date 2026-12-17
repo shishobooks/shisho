@@ -87,10 +87,10 @@ func rebuildChapterTextTrack(moovContent []byte, chapters []Chapter) (rebuiltCha
 		return rebuiltChapterTrack{}, false
 	}
 
-	// Identify the chapter track the same way the reader and players do: the
-	// track the audio track's tref/chap reference points at. Matching by track
-	// ID (rather than "first text-handler track") keeps the writer in agreement
-	// with the reader when a file carries more than one text track.
+	// Identify the chapter track the same way players do: the track the
+	// audio track's tref/chap reference points at. A text track nothing
+	// points at, such as subtitles, is not the chapter track, and is left
+	// alone: addChapterTrack adds one beside it.
 	chapterIdx := -1
 	if targetID, ok := chapterTrackIDFromTref(moovContent, boxes); ok {
 		for i, b := range boxes {
@@ -99,16 +99,6 @@ func rebuildChapterTextTrack(moovContent []byte, chapters []Chapter) (rebuiltCha
 			}
 			trak := moovContent[b.start:b.end]
 			if id, idOK := tkhdTrackID(trak); idOK && id == targetID && isChapterTextTrak(trak) {
-				chapterIdx = i
-				break
-			}
-		}
-	}
-	// Fall back to the first text-handler track when there is no tref/chap
-	// reference to resolve.
-	if chapterIdx == -1 {
-		for i, b := range boxes {
-			if b.typ == "trak" && isChapterTextTrak(moovContent[b.start:b.end]) {
 				chapterIdx = i
 				break
 			}
@@ -637,15 +627,17 @@ func buildChapterTextSample(title string) []byte {
 // durations (in media timescale units). Deltas are taken from the gaps between
 // consecutive starts so that a reader accumulating them reproduces the start
 // times; the final sample runs to the last chapter's end. A QuickTime chapter
-// track tiles the timeline from 0, so a non-zero start on the first chapter is
-// absorbed (the first sample begins at 0); the Nero chpl box still carries the
-// absolute first timestamp.
+// track tiles the timeline from 0, so the first sample begins at 0 and
+// absorbs a non-zero start on the first chapter; the Nero chpl box still
+// carries the absolute first timestamp.
 func computeChapterDeltas(chapters []Chapter, timescale uint32) []uint32 {
 	n := len(chapters)
 	deltas := make([]uint32, n)
 	starts := make([]int64, n)
-	for i, ch := range chapters {
-		starts[i] = durationToUnits(ch.Start, timescale)
+	// starts[0] stays 0: the first sample covers any time before its
+	// chapter's start, as ffmpeg writes it, so later starts don't move.
+	for i := 1; i < n; i++ {
+		starts[i] = durationToUnits(chapters[i].Start, timescale)
 	}
 	for i := 0; i < n; i++ {
 		var d int64

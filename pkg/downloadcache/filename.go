@@ -238,7 +238,7 @@ func buildDownloadFilename(book *models.Book, file *models.File, deliveredType s
 // deliveredType: a zip for an MP3 File of several Tracks, which is
 // delivered as a zip of them, and the delivered File Type's otherwise.
 func DeliveredExtension(file *models.File, deliveredType string) string {
-	if filegen.DeliversTrackZip(file, deliveredType) {
+	if filegen.GeneratesTrackZip(file, deliveredType) {
 		return "zip"
 	}
 	return models.DeliveredFileTypeExtension(deliveredType)

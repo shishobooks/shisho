@@ -536,6 +536,12 @@ func TestShareLinks_RecipientDownloads(t *testing.T) {
 		rec = f.do(nil, method, downloadPath(f.epubB), "")
 		assert.Equal(t, http.StatusNotFound, rec.Code, "%s of a file outside the link's book", method)
 	}
+
+	// A file gone from disk says so.
+	require.NoError(t, os.Remove(f.suppA.Filepath))
+	rec = f.do(nil, http.MethodGet, downloadPath(f.suppA), "")
+	assert.Equal(t, http.StatusNotFound, rec.Code)
+	assert.Contains(t, rec.Body.String(), "This file is missing from its library folder.")
 }
 
 // The recipient page offers each File as every File Type it can become, and

@@ -212,6 +212,12 @@ func TestFileServing_UnreadableFileIsServerError(t *testing.T) {
 			// before its first download.
 			lockFile(t, filepath.Join(f.book.Filepath, "02.mp3"))
 			assertServerFault(t, f.get(fileURL(file, route)))
+			if route == "/download/original" {
+				// The web app sends HEAD first, and goes to the GET only when
+				// HEAD succeeds.
+				rr := executeRequestWithUser(t, f.e, httptest.NewRequest(http.MethodHead, fileURL(file, route), nil), f.user)
+				assert.Equal(t, http.StatusInternalServerError, rr.Code, "HEAD finds the Track can't be read too")
+			}
 		})
 	}
 

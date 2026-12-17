@@ -339,7 +339,7 @@ func (w *Worker) ProcessBulkDownloadJob(ctx context.Context, job *models.Job, jo
 				jobLog.Warn(fmt.Sprintf("failed to generate file %d (%s): %v", fw.file.ID, fw.file.Filepath, err), nil)
 				continue
 			}
-			zipped := filegen.DeliversTrackZip(fw.file, fw.file.FileType)
+			zipped := filegen.GeneratesTrackZip(fw.file, fw.file.FileType)
 			entries[fw.file.ID] = bulkEntry{path: cachedPath, zipped: zipped}
 			downloadNames[fw.file.ID] = downloadFilename
 		}

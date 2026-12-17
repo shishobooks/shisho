@@ -175,3 +175,19 @@ func TestOPDS_M4BWinsOverMP3(t *testing.T) {
 	assert.Contains(t, body, acquisitionHref(files[models.FileTypeM4B], "m4b"))
 	assert.NotContains(t, body, acquisitionHref(files[models.FileTypeMP3], "mp3"))
 }
+
+// When an M4B of several Tracks can't be joined, a Device gets the error,
+// never the zip of its Tracks the web app falls back to (ADR 0036).
+func TestOPDS_FailedJoinSendsNoTrackZip(t *testing.T) {
+	t.Parallel()
+	testgen.SkipIfNoFFmpeg(t)
+	f := newDeliveryFixture(t)
+	// The Tracks hold their names as bytes, which ffmpeg can't read.
+	broken := f.addTrackBook("Broken", models.FileTypeM4B, "01.m4b", "02.m4b")
+
+	for _, path := range []string{fmt.Sprintf("/opds/download/%d.m4b", broken.ID), fmt.Sprintf("/opds/download/%d", broken.ID)} {
+		rec := serveOPDS(t, f.db, "reader", http.MethodGet, path)
+		assert.NotEqual(t, http.StatusOK, rec.Code, path)
+		assert.NotEqual(t, books.TrackZipContentType, rec.Header().Get("Content-Type"), path)
+	}
+}

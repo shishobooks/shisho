@@ -2195,7 +2195,7 @@ func (h *handler) streamFileTrack(c echo.Context) error {
 		return errcodes.NotFound("Track")
 	}
 
-	return httputil.ServeFile(c, track.Filepath, missingTrack(),
+	return httputil.ServeFile(c, track.Filepath, MissingFromDisk(file),
 		httputil.WithContentType(models.FileTypeMimeType(file.FileType)),
 		httputil.WithCacheControl("private, no-store"))
 }

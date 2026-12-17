@@ -722,9 +722,14 @@ func scaleUnits(units uint64, from, to uint32) uint64 {
 
 // buildUdta builds the user data box: the tags, and the Nero chapter list.
 func buildUdta(metadata *Metadata) []byte {
+	return buildBox("udta", append(buildMeta(metadata), buildChpl(metadata.Chapters)...))
+}
+
+// buildMeta builds the meta box holding the tags, with the iTunes handler
+// players look for.
+func buildMeta(metadata *Metadata) []byte {
 	handler := make([]byte, 25)
 	copy(handler[8:], "mdirappl")
 	meta := append([]byte{0, 0, 0, 0}, buildBox("hdlr", handler)...)
-	meta = append(meta, buildIlst(metadata)...)
-	return buildBox("udta", append(buildBox("meta", meta), buildChpl(metadata.Chapters)...))
+	return buildBox("meta", append(meta, buildIlst(metadata)...))
 }

@@ -60,7 +60,15 @@ func DeliversTrackZip(file *models.File, deliveredType string) bool {
 	if !file.IsMultiTrack() || deliveredType != file.FileType {
 		return false
 	}
-	return file.FileType == models.FileTypeMP3 || (file.FileType == models.FileTypeM4B && !ffmpeg.Available())
+	return file.FileType == models.FileTypeMP3 || JoinUnavailable(file, deliveredType)
+}
+
+// JoinUnavailable reports whether file delivered as deliveredType is an M4B
+// joined from several Tracks while ffmpeg, which joins them, is missing.
+// file needs its Tracks loaded.
+func JoinUnavailable(file *models.File, deliveredType string) bool {
+	return file.IsMultiTrack() && file.FileType == models.FileTypeM4B &&
+		deliveredType == models.FileTypeM4B && !ffmpeg.Available()
 }
 
 // BooksWithMainFiles returns a query selecting the book_id of every main

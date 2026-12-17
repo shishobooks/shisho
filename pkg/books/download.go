@@ -13,7 +13,6 @@ import (
 	"github.com/shishobooks/shisho/pkg/delivery"
 	"github.com/shishobooks/shisho/pkg/downloadcache"
 	"github.com/shishobooks/shisho/pkg/errcodes"
-	"github.com/shishobooks/shisho/pkg/ffmpeg"
 	"github.com/shishobooks/shisho/pkg/filegen"
 	"github.com/shishobooks/shisho/pkg/httputil"
 	"github.com/shishobooks/shisho/pkg/models"
@@ -66,30 +65,24 @@ func trackZipOriginal(book *models.Book, file *models.File) *Download {
 	}
 }
 
-// joinUnavailable reports whether file delivered as deliveredType is an M4B
-// joined from several Tracks while ffmpeg, which joins them, is missing.
-func joinUnavailable(file *models.File, deliveredType string) bool {
-	return file.IsMultiTrack() && file.FileType == models.FileTypeM4B &&
-		deliveredType == models.FileTypeM4B && !ffmpeg.Available()
-}
-
-// OriginalStandIn returns what every way of getting file as deliveredType
-// serves in place of a Generated File that can't be made at all, or nil
-// when one can: an M4B of several Tracks without ffmpeg to join them goes as
-// its Original Track zip, still as its File Type, M4B (ADR 0036). file needs
-// its Tracks loaded.
+// OriginalStandIn returns what the web app, Share Links, and bulk downloads
+// serve for file as deliveredType in place of a Generated File that can't be
+// made at all, or nil when one can: an M4B of several Tracks without ffmpeg
+// to join them goes as its Original Track zip, still as its File Type, M4B
+// (ADR 0036). Devices are sent no zip (delivery.DeliversTrackZip). file
+// needs its Tracks loaded.
 func OriginalStandIn(book *models.Book, file *models.File, deliveredType string) *Download {
-	if joinUnavailable(file, deliveredType) {
+	if delivery.JoinUnavailable(file, deliveredType) {
 		return trackZipOriginal(book, file)
 	}
 	return nil
 }
 
 // DeliveredContentType is the media type a download of file delivered as
-// deliveredType goes out with, for a feed's acquisition links: a zip for an
-// MP3 File of several Tracks, and for an M4B one while ffmpeg is missing
-// (OriginalStandIn), and otherwise the delivered File Type's. file needs its
-// Tracks loaded.
+// deliveredType goes out with: a zip for an MP3 File of several Tracks, and
+// for an M4B one while ffmpeg is missing (OriginalStandIn), and otherwise the
+// delivered File Type's. A feed never links a zip, since delivery.Resolve
+// passes over such a File. file needs its Tracks loaded.
 func DeliveredContentType(file *models.File, deliveredType string) string {
 	if delivery.DeliversTrackZip(file, deliveredType) {
 		return TrackZipContentType
@@ -122,6 +115,7 @@ func originalDownload(book *models.Book, file *models.File, ext string) *Downloa
 		Filename:      name,
 		ASCIIFilename: ascii,
 		ContentType:   models.FileTypeMimeType(file.FileType),
+		gone:          MissingFromDisk(file),
 	}
 }
 
@@ -265,17 +259,18 @@ const TrackZipNotDeliveredMessage = "An audiobook in several files downloads onl
 // ResolveDeliveryDownload returns what a channel on Delivery Rules (OPDS,
 // the eReader browser, and Kobo sync) sends for the file delivered as
 // deliveredType. A File that would go as a zip of its Tracks is refused, as
-// delivery.Resolve passes it over: no Device opens one. Delivered as its own File Type, it falls back to the
-// Original File as ResolveFallbackDownload does. Delivered as another File
-// Type, any failure of the Conversion is returned, whether it fails now or
-// failed partway through an earlier attempt
-// (downloadcache.ErrFailedPartway): a reader never receives a File Type its
-// rules did not choose (ADR 0011).
+// delivery.Resolve passes it over: no Device opens one. Delivered as its
+// own File Type, a File of one file falls back to the Original File as
+// ResolveFallbackDownload does. Otherwise any failure of the Generated File
+// is returned, whether it fails now or failed partway through an earlier
+// attempt (downloadcache.ErrFailedPartway): a reader never receives a File
+// Type its rules did not choose (ADR 0011), nor the zip of Tracks a join
+// that fails would fall back to (ADR 0036).
 func ResolveDeliveryDownload(c echo.Context, cache *downloadcache.Cache, book *models.Book, file *models.File, deliveredType string) (*Download, error) {
 	if delivery.DeliversTrackZip(file, deliveredType) {
 		return nil, errcodes.InvalidState(TrackZipNotDeliveredMessage)
 	}
-	if deliveredType == file.FileType {
+	if deliveredType == file.FileType && !file.IsMultiTrack() {
 		return ResolveFallbackDownload(c, cache, book, file)
 	}
 	download, err := GeneratedDownload(c, cache, book, file, deliveredType)

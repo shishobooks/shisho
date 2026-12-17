@@ -276,8 +276,12 @@ func processCBZPage(imgFile *zip.File) (processedPage, error) {
 	return processedPage{name: newName, data: processed.Data, source: imgFile}, nil
 }
 
+// undatedZipEntry is the time archive/zip reads for an entry with no date
+// at all: MS-DOS date and time zero.
+var undatedZipEntry = time.Date(1979, 11, 30, 0, 0, 0, 0, time.UTC)
+
 // dateLikeSource dates header as the source entry src is dated. An entry
-// without a date reads as a time before 1980 that no zip can hold, and gets
+// without a date reads as 30 November 1979, MS-DOS date zero, and gets
 // none. One dated only in MS-DOS form holds a wall-clock time in a zone the
 // zip doesn't record, which archive/zip reads as UTC, so it keeps just those
 // fields: through Modified it would gain an extended timestamp claiming UTC,
@@ -286,7 +290,7 @@ func processCBZPage(imgFile *zip.File) (processedPage, error) {
 // itself.
 func dateLikeSource(header *zip.FileHeader, src *zip.File) {
 	switch {
-	case src.Modified.Year() < 1980:
+	case src.ModifiedDate == 0 && src.ModifiedTime == 0 && src.Modified.Equal(undatedZipEntry): //nolint:staticcheck // the MS-DOS fields tell an undated entry from one with an extended timestamp
 	case src.Modified.Location() == time.UTC && (src.ModifiedDate != 0 || src.ModifiedTime != 0): //nolint:staticcheck // the MS-DOS fields are the only date such an entry has
 		header.ModifiedDate, header.ModifiedTime = src.ModifiedDate, src.ModifiedTime //nolint:staticcheck // as above
 	default:

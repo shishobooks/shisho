@@ -41,11 +41,11 @@ func MissingFromDisk(file *models.File) error {
 	if file.IsMultiTrack() {
 		return missingTrack()
 	}
-	return &errcodes.Error{HTTPCode: http.StatusNotFound, Message: "This file is missing from its library folder.", Code: "not_found"}
+	return errcodes.NotFoundMessage("This file is missing from its library folder.")
 }
 
 // missingTrack is MissingFromDisk for a File of several Tracks, for code
 // that holds a Track without its File.
 func missingTrack() error {
-	return &errcodes.Error{HTTPCode: http.StatusNotFound, Message: "One of this audiobook's files is missing from its library folder.", Code: "not_found"}
+	return errcodes.NotFoundMessage("One of this audiobook's files is missing from its library folder.")
 }

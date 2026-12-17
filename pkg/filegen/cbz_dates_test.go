@@ -112,3 +112,45 @@ func TestCBZGenerator_KeepsMSDOSOnlyDates(t *testing.T) {
 		assert.Equal(t, time.UTC, entry.Modified.Location(), "%s has an extended timestamp", entry.Name)
 	}
 }
+
+// An entry with no date reads as 30 November 1979 and gets none, but one
+// whose extended timestamp is before 1980 keeps it.
+func TestCBZGenerator_KeepsDatesBefore1980(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	srcPath := filepath.Join(dir, "source.cbz")
+	old := time.Date(1975, 6, 1, 12, 0, 0, 0, time.UTC)
+
+	f, err := os.Create(srcPath)
+	require.NoError(t, err)
+	zw := zip.NewWriter(f)
+	for _, header := range []*zip.FileHeader{
+		{Name: "001.jpg", Method: zip.Store, Modified: old},
+		{Name: "notes.txt", Method: zip.Store},
+	} {
+		w, err := zw.CreateHeader(header)
+		require.NoError(t, err)
+		data := []byte("notes")
+		if header.Name == "001.jpg" {
+			data = createTestImage(10, 10, "jpeg")
+		}
+		_, err = w.Write(data)
+		require.NoError(t, err)
+	}
+	require.NoError(t, zw.Close())
+	require.NoError(t, f.Close())
+
+	destPath := filepath.Join(dir, "dest.cbz")
+	require.NoError(t, (&CBZGenerator{}).Generate(context.Background(), srcPath, destPath,
+		&models.Book{Title: "Dated"}, &models.File{FileType: models.FileTypeCBZ}))
+
+	r, err := zip.OpenReader(destPath)
+	require.NoError(t, err)
+	defer r.Close()
+	dates := map[string]time.Time{}
+	for _, entry := range r.File {
+		dates[entry.Name] = entry.Modified
+	}
+	assert.True(t, old.Equal(dates["001.jpg"]), "001.jpg dated %s", dates["001.jpg"])
+	assert.Equal(t, 1979, dates["notes.txt"].Year(), "notes.txt dated %s", dates["notes.txt"])
+}

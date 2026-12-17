@@ -15,10 +15,15 @@ import (
 // mp3Book adds a book whose only File is an MP3 of tracks Tracks.
 func (f *fixture) mp3Book(lib *models.Library, title string, tracks int) *models.Book {
 	f.t.Helper()
-	b := f.book(lib, title, models.FileTypeMP3, "", "")
+	return f.addTracks(f.book(lib, title, models.FileTypeMP3, "", ""), tracks)
+}
+
+// addTracks gives b's first File n Tracks.
+func (f *fixture) addTracks(b *models.Book, n int) *models.Book {
+	f.t.Helper()
 	file := f.loadBook(b).Files[0]
 	var list []*models.FileTrack
-	for i := range tracks {
+	for i := range n {
 		list = append(list, &models.FileTrack{Filepath: fmt.Sprintf("%s/%02d.mp3", b.Filepath, i+1), FilesizeBytes: 1, DurationSeconds: 1})
 	}
 	require.NoError(f.t, f.svc.bookService.CreateFileTracks(context.Background(), file, list))
@@ -34,19 +39,8 @@ func TestListings_LeaveOutTrackZips(t *testing.T) {
 	ctx := context.Background()
 	parts := f.library("Parts")
 	whole := f.library("Whole")
-	for _, lib := range []*models.Library{parts, whole} {
-		b := f.book(lib, "Book "+lib.Name, models.FileTypeMP3, "Writer", "Saga")
-		tracks := 2
-		if lib == whole {
-			tracks = 1
-		}
-		file := f.loadBook(b).Files[0]
-		var list []*models.FileTrack
-		for i := range tracks {
-			list = append(list, &models.FileTrack{Filepath: fmt.Sprintf("%s/%02d.mp3", b.Filepath, i+1), FilesizeBytes: 1, DurationSeconds: 1})
-		}
-		require.NoError(t, f.svc.bookService.CreateFileTracks(ctx, file, list))
-	}
+	f.addTracks(f.book(parts, "Book Parts", models.FileTypeMP3, "Writer", "Saga"), 2)
+	f.addTracks(f.book(whole, "Book Whole", models.FileTypeMP3, "Writer", "Saga"), 1)
 	mp3s := []delivery.Rule{{SourceFileType: models.FileTypeMP3, DeliveredFileType: models.FileTypeMP3}}
 	r, err := f.svc.Resolve(ctx, f.user, f.device(mp3s, nil))
 	require.NoError(t, err)
