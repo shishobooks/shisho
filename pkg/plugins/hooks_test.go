@@ -1057,7 +1057,11 @@ func TestRunInputConverter_ResultGettersAreCovered(t *testing.T) {
 			mgr, rt := loadInlineConverter(t, "getter-"+name, `var plugin = {inputConverter: {convert: function() {
   return Object.defineProperty({success: false}, "reason", {get: function() { `+tc.getter+` }});
 }}};`)
-			mgr.inputConverterTimeout = 200 * time.Millisecond
+			// Only the stalling getter needs a short limit; the one that
+			// throws must not race it on a busy machine.
+			if tc.timeout {
+				mgr.inputConverterTimeout = 200 * time.Millisecond
+			}
 
 			_, err := mgr.RunInputConverter(context.Background(), rt, "/nonexistent/source.pdf", t.TempDir())
 			require.Error(t, err)
