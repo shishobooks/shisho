@@ -42,11 +42,13 @@ func (r release) String() string {
 // releaseTagRE matches a release's tag, never a pre-release's.
 var releaseTagRE = regexp.MustCompile(`^v\d+\.\d+\.\d+$`)
 
-// appRelease returns the release published, or the newest release when
-// published is "", from firstAppRelease on, out of listing, which is `git ls-remote --tags`'s or `git show-ref --tags -d`'s
-// output: "SHA ref" lines, where an annotated tag's "^{}" line names its
-// commit.
-func appRelease(listing, published string) (release, error) {
+// appRelease resolves the published release from git's "SHA ref" lines.
+// Only local runs can fall back to the newest tag. A release workflow
+// validates its own tag before publishing it.
+func appRelease(listing, published string, requirePublished bool) (release, error) {
+	if requirePublished && published == "" {
+		return release{}, errors.New("GitHub didn't identify the latest published release")
+	}
 	commits := map[string]string{}
 	for line := range strings.Lines(listing) {
 		sha, ref, ok := strings.Cut(strings.TrimSpace(line), "\t")
@@ -92,7 +94,7 @@ func appRelease(listing, published string) (release, error) {
 // one published, which a release's own run, still validating its tag, never
 // is. Its commit comes from origin's tags, so a release that just shipped
 // is the target before this checkout fetches its tag. When GitHub can't
-// answer, it takes the newest tag, from origin or else this checkout.
+// answer, local runs take the newest tag from origin or this checkout.
 func findAppRelease(ctx context.Context, root string) (release, error) {
 	// Bounded, so a network that's gone, or a prompt for a key's passphrase,
 	// falls back rather than hanging the run.
@@ -107,10 +109,10 @@ func findAppRelease(ctx context.Context, root string) (release, error) {
 	}
 	latest, err := gh(asking, "api", "repos/{owner}/{repo}/releases/latest", "--jq", ".tag_name")
 	if err != nil {
-		fmt.Fprintln(logOut(ctx), "appharness: couldn't ask GitHub for the latest release, so taking the newest tag:", err)
+		fmt.Fprintln(logOut(ctx), "appharness: couldn't ask GitHub for the latest release:", err)
 		latest = nil
 	}
-	return appRelease(listing, strings.TrimSpace(string(latest)))
+	return appRelease(listing, strings.TrimSpace(string(latest)), os.Getenv("GITHUB_ACTIONS") == "true")
 }
 
 // releaseServer returns the path to the server built from rel, building it

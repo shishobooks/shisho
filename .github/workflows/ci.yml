@@ -495,13 +495,21 @@ jobs:
         env:
           BASE_REF: ${{ github.base_ref }}
           BEFORE: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           changed=true
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             changed=$(scripts/app-changes.sh "origin/$BASE_REF")
           elif [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" = refs/heads/master ] &&
                git merge-base --is-ancestor "$BEFORE" HEAD; then
-            changed=$(scripts/app-changes.sh "$BEFORE")
+            # A later push can replace a queued run. Include everything
+            # since the last green master run so a docs push can't hide
+            # app changes that never ran. With no reliable base, run all.
+            runs="repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs"
+            if base=$(gh api "$runs?event=push&branch=master&status=success&per_page=1" --jq '.workflow_runs[0].head_sha // empty') &&
+               [ -n "$base" ] && git merge-base --is-ancestor "$base" "$BEFORE"; then
+              changed=$(scripts/app-changes.sh "$base")
+            fi
           fi
           echo "changed=$changed" >> "$GITHUB_OUTPUT"
 
