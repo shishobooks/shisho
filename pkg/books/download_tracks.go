@@ -87,13 +87,13 @@ func serveTrackZip(c echo.Context, tracks []zipTrack, opts ...httputil.ServeOpti
 	for i, track := range tracks {
 		info, err := os.Stat(track.path)
 		if os.IsNotExist(err) {
-			return errcodes.NotFound("File")
+			return missingTrack()
 		}
 		if err != nil {
 			return errors.WithStack(err)
 		}
 		if info.IsDir() {
-			return errcodes.NotFound("File")
+			return missingTrack()
 		}
 		modTimes[i] = info.ModTime()
 		if !head {

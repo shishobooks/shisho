@@ -49,7 +49,7 @@ func (h *handler) requireFile(c echo.Context, named bool) (*models.File, error) 
 	if file.IsMultiTrack() && !opensMultiTrack(requestProtocol(c)) {
 		return nil, errcodes.NotFound("File")
 	}
-	if err := books.RequireFileOnDisk(c, file, "File"); err != nil {
+	if err := books.RequireFileOnDisk(c, file); err != nil {
 		return nil, err
 	}
 	return file, nil
@@ -202,7 +202,7 @@ func (h *handler) stream(c echo.Context) error {
 	if !models.IsAudiobookFileType(file.FileType) {
 		return errcodes.NotFound("File")
 	}
-	return httputil.ServeFile(c, file.Filepath, errcodes.NotFound("File"),
+	return httputil.ServeFile(c, file.Filepath, books.MissingFromDisk(file),
 		httputil.WithContentType(models.FileTypeMimeType(file.FileType)),
 		httputil.WithCacheControl("private, no-store"))
 }

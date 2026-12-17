@@ -1460,7 +1460,10 @@ describe("BookDetailBody file rows", () => {
       .mockResolvedValueOnce(
         Response.json(
           {
-            error: { code: "not_found", message: "Source file not found." },
+            error: {
+              code: "not_found",
+              message: "This file is missing from its library folder.",
+            },
           },
           { status: 404 },
         ),
@@ -1479,7 +1482,7 @@ describe("BookDetailBody file rows", () => {
     renderBody();
     await user.click(screen.getByRole("button", { name: "Download EPUB" }));
     expect(
-      await screen.findByText("Source file not found."),
+      await screen.findByText("This file is missing from its library folder."),
     ).toBeInTheDocument();
 
     await user.click(

@@ -52,13 +52,13 @@ func TestRequireFileOnDisk(t *testing.T) {
 			c := echo.New().NewContext(httptest.NewRequest(tt.method, "/", nil), httptest.NewRecorder())
 			file := &models.File{ID: 42, Filepath: tt.path}
 
-			err := RequireFileOnDisk(c, file, "Source file")
+			err := RequireFileOnDisk(c, file)
 
 			if tt.wantErr {
 				var codeErr *errcodes.Error
 				require.ErrorAs(t, err, &codeErr)
 				assert.Equal(t, http.StatusNotFound, codeErr.HTTPCode)
-				assert.Equal(t, "Source file not found.", codeErr.Message)
+				assert.Equal(t, "This file is missing from its library folder.", codeErr.Message)
 			} else {
 				require.NoError(t, err)
 			}
@@ -87,4 +87,24 @@ func TestRequireFileOnDisk(t *testing.T) {
 			assert.Equal(t, tt.path, lines[0].Data["path"])
 		})
 	}
+}
+
+// A File of several Tracks with one missing says it is one of the
+// audiobook's files, not the whole File, that is gone.
+func TestRequireFileOnDisk_MissingTrack(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	present := filepath.Join(dir, "01.mp3")
+	require.NoError(t, os.WriteFile(present, []byte("mp3"), 0o644))
+	file := &models.File{ID: 42, Filepath: present, Tracks: []*models.FileTrack{
+		{Filepath: present},
+		{Filepath: filepath.Join(dir, "02.mp3")},
+	}}
+	c := echo.New().NewContext(httptest.NewRequest(http.MethodHead, "/", nil), httptest.NewRecorder())
+
+	var codeErr *errcodes.Error
+	require.ErrorAs(t, RequireFileOnDisk(c, file), &codeErr)
+	assert.Equal(t, http.StatusNotFound, codeErr.HTTPCode)
+	assert.Equal(t, "not_found", codeErr.Code)
+	assert.Equal(t, "One of this audiobook's files is missing from its library folder.", codeErr.Message)
 }

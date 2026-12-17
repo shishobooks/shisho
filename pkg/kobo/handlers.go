@@ -317,7 +317,7 @@ func (h *handler) handleDownload(c echo.Context) error {
 		return errors.WithStack(err)
 	}
 
-	if err := books.RequireFileOnDisk(c, file, "File"); err != nil {
+	if err := books.RequireFileOnDisk(c, file); err != nil {
 		return err
 	}
 
