@@ -16,7 +16,7 @@ import (
 
 // maxParallelShards caps `ios -parallel`: each shard boots a simulator of
 // its own, which holds 1 to 3 GB, and runs a server and Maestro beside it.
-const maxParallelShards = 2
+const maxParallelShards = 4
 
 // flowsPurpose names the worktree simulator a run's shard uses: the
 // worktree's flows simulator for the first, and one more of its own for
@@ -76,15 +76,30 @@ func runParallel(ctx context.Context, r flowRun, shards []string) error {
 		}()
 	}
 	wg.Wait()
-	var failed []string
+	return shardErrors(shards, errs)
+}
+
+func shardErrors(shards []string, errs []error) error {
+	var failed, files []string
+	retryable := true
 	for i, err := range errs {
 		if err != nil {
 			failed = append(failed, fmt.Sprintf("shard %s: %v", shards[i], err))
+			var flows *failedFlows
+			if errors.As(err, &flows) {
+				files = append(files, flows.files...)
+			} else {
+				retryable = false
+			}
 		}
 	}
 	// A line each, since a shard's error can run to several lines.
 	if len(failed) > 0 {
-		return errors.New(strings.Join(failed, "\n"))
+		err := errors.New(strings.Join(failed, "\n"))
+		if retryable {
+			return &failedFlows{err: err, files: files}
+		}
+		return err
 	}
 	return nil
 }

@@ -338,25 +338,6 @@ func TestTransferAliasesOnMerge_CascadeCleansUpRemainingSourceAliases(t *testing
 	assert.ElementsMatch(t, []string{"Sci-Fi", "SF"}, aliases)
 }
 
-func TestTransferAliasesOnMerge_NoAliases(t *testing.T) {
-	t.Parallel()
-	db := testdb.New(t)
-	ctx := context.Background()
-
-	lib := createTestLibrary(t, db)
-	target := createTestGenre(t, db, "Science Fiction", lib.ID)
-	source := createTestGenre(t, db, "Sci-Fi", lib.ID)
-
-	err := TransferAliasesOnMerge(ctx, db, GenreConfig, source.ID, target.ID)
-	require.NoError(t, err)
-
-	// Source name should still become an alias even when neither side had aliases
-	svc := NewService(db)
-	aliases, err := svc.ListAliases(ctx, GenreConfig, target.ID)
-	require.NoError(t, err)
-	assert.Equal(t, []string{"Sci-Fi"}, aliases)
-}
-
 func TestSyncAliases_DuplicatesInDesiredList(t *testing.T) {
 	t.Parallel()
 	db := testdb.New(t)

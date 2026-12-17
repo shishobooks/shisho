@@ -40,6 +40,7 @@ interface AuthOptions {
   /** The role's permissions. Defaults to none. */
   permissions?: readonly Permission[];
   demoMode?: boolean;
+  needsSetup?: boolean;
   /** The PDF render key from GET /auth/status. Defaults to "200-85". */
   pdfRenderKey?: string;
   /** The signed-in user, or `null` when signed out. */
@@ -49,11 +50,13 @@ interface AuthOptions {
 const newState = ({
   permissions = [],
   demoMode = false,
+  needsSetup = false,
   pdfRenderKey = "200-85",
   user = {},
 }: AuthOptions = {}) => ({
   permissions: new Set<string>(permissions),
   demoMode,
+  needsSetup,
   pdfRenderKey,
   user: user === null ? null : { ...DEFAULT_USER, ...user },
   login: vi.fn<AuthContextValue["login"]>(),
@@ -79,7 +82,7 @@ export const authValue = (): AuthContextValue => {
     user: user && { ...user, permissions: [...permissions] },
     isLoading: false,
     isAuthenticated: user !== null,
-    needsSetup: false,
+    needsSetup: auth.needsSetup,
     demoMode: auth.demoMode,
     pdfRenderKey: auth.pdfRenderKey,
     login: auth.login,

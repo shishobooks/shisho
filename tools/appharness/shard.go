@@ -8,32 +8,42 @@ import (
 	"github.com/pkg/errors"
 )
 
-// flowSeconds is about how long each flow takes on a CI runner, to balance
-// the flows when they're split into shards (`ios -shard` on GitHub's runners,
-// `ios -parallel` in the signoff). A new flow gets an entry in the same
-// change, which TestFlowSecondsNameEveryFlow checks. It starts as an
-// estimate: scale its local time by how a flow already here compares with
-// its local time, since that ratio moves with the runners. Estimates, and
-// flows that changed since CI last timed them, last until CI times them (the
-// `[Passed]` lines in the job's log).
-var flowSeconds = map[string]float64{
-	"access_change.yaml":              92,
-	"browse_offline.yaml":             85,
-	"download_and_play_offline.yaml":  188,
-	"listen_offline.yaml":             280,
-	"listen_to_the_end.yaml":          98,
-	"media_controls.yaml":             140,
-	"read_and_reopen.yaml":            210,
-	"read_fixed_layout.yaml":          76,
-	"reading_record_offline.yaml":     160,
-	"reading_stats_offline.yaml":      170,
-	"reader_footnote.yaml":            185,
-	"reader_rapid_turns.yaml":         235,
-	"reader_settings.yaml":            300,
-	"server_set_up_again.yaml":        117,
-	"sign_out_sends_changes.yaml":     270,
-	"sleep_timer_end_of_chapter.yaml": 180,
-	"switch_accounts.yaml":            185,
+// flowSeconds estimates each platform separately. Use the median of recent
+// [Passed] times from that platform's CI logs, or a local estimate scaled
+// against a similar flow until CI has timed it. Leave a platform at zero
+// only when the flow doesn't run there.
+var flowSeconds = map[string]struct{ ios, android float64 }{
+	"access_change.yaml":              {ios: 61.5, android: 42},
+	"browse_offline.yaml":             {ios: 123.5, android: 50.5},
+	"download_and_play_offline.yaml":  {ios: 307.5, android: 146},
+	"listen_offline.yaml":             {ios: 258, android: 170.5},
+	"listen_to_the_end.yaml":          {ios: 63.5, android: 28},
+	"media_controls.yaml":             {android: 200.5},
+	"read_and_reopen.yaml":            {ios: 388.5, android: 211.5},
+	"read_fixed_layout.yaml":          {ios: 81.5, android: 45.5},
+	"reader_footnote.yaml":            {ios: 209.5, android: 133},
+	"reader_rapid_turns.yaml":         {ios: 275, android: 152.5},
+	"reader_settings.yaml":            {ios: 288.5, android: 156},
+	"reading_record_offline.yaml":     {ios: 236, android: 114},
+	"reading_stats_offline.yaml":      {ios: 287, android: 155.5},
+	"server_set_up_again.yaml":        {ios: 122, android: 54.5},
+	"sign_out_sends_changes.yaml":     {ios: 263.5, android: 141.5},
+	"sleep_timer_end_of_chapter.yaml": {ios: 137, android: 76.5},
+	"switch_accounts.yaml":            {ios: 243, android: 194.5},
+}
+
+func platformSeconds(platform string) map[string]float64 {
+	seconds := make(map[string]float64, len(flowSeconds))
+	for name, times := range flowSeconds {
+		duration := times.ios
+		if platform == "android" {
+			duration = times.android
+		}
+		if duration > 0 {
+			seconds[name] = duration
+		}
+	}
+	return seconds
 }
 
 // topLevelFlows lists the flows in dir that Maestro runs: its .yaml and

@@ -25,14 +25,14 @@ func TestAppRelease_TakesTheHighestStableTagFromTheFirstWithTheApp(t *testing.T)
 		"dde\trefs/tags/v0.11.0-rc.1^{}\n" +
 		"eee\trefs/tags/v0.2.0\n" +
 		"fff\trefs/tags/v0.10.1\n"
-	rel, err := appRelease(listing, "")
+	rel, err := appRelease(listing, "", false)
 	require.NoError(t, err)
 	assert.Equal(t, release{Tag: "v0.10.2", SHA: "ccd"}, rel, "the commit, not the tag object, and never a pre-release")
 }
 
 func TestAppRelease_ComparesVersionsAsNumbers(t *testing.T) {
 	t.Parallel()
-	rel, err := appRelease("aaa\trefs/tags/v0.10.0\nbbb\trefs/tags/v0.9.9\nccc\trefs/tags/v1.0.0\n", "")
+	rel, err := appRelease("aaa\trefs/tags/v0.10.0\nbbb\trefs/tags/v0.9.9\nccc\trefs/tags/v1.0.0\n", "", false)
 	require.NoError(t, err)
 	assert.Equal(t, release{Tag: "v1.0.0", SHA: "ccc"}, rel, "a lightweight tag names its commit itself")
 }
@@ -40,27 +40,30 @@ func TestAppRelease_ComparesVersionsAsNumbers(t *testing.T) {
 func TestAppRelease_TakesThePublishedReleaseOverANewerTag(t *testing.T) {
 	t.Parallel()
 	listing := "aaa\trefs/tags/v0.10.0\nbbb\trefs/tags/v0.11.0\nbbc\trefs/tags/v0.11.0^{}\n"
-	rel, err := appRelease(listing, "v0.10.0")
+	rel, err := appRelease(listing, "v0.10.0", true)
 	require.NoError(t, err)
 	assert.Equal(t, release{Tag: "v0.10.0", SHA: "aaa"}, rel, "v0.11.0 is tagged but not published yet")
 
-	rel, err = appRelease(listing, "v0.11.0")
+	rel, err = appRelease(listing, "v0.11.0", false)
 	require.NoError(t, err)
 	assert.Equal(t, release{Tag: "v0.11.0", SHA: "bbc"}, rel)
 
-	rel, err = appRelease(listing, "")
+	rel, err = appRelease(listing, "", false)
 	require.NoError(t, err)
 	assert.Equal(t, "v0.11.0", rel.Tag, "without GitHub's answer, the newest tag")
 
-	_, err = appRelease(listing, "v0.12.0")
+	_, err = appRelease(listing, "", true)
+	require.Error(t, err, "CI must not test the unpublished candidate against itself if the release lookup fails")
+
+	_, err = appRelease(listing, "v0.12.0", false)
 	require.Error(t, err, "a published release whose tag isn't listed")
-	_, err = appRelease("aaa\trefs/tags/v0.9.0\n", "v0.9.0")
+	_, err = appRelease("aaa\trefs/tags/v0.9.0\n", "v0.9.0", false)
 	require.Error(t, err, "a release from before the app")
 }
 
 func TestAppRelease_FailsWithoutAReleaseThatHasTheApp(t *testing.T) {
 	t.Parallel()
-	_, err := appRelease("aaa\trefs/tags/v0.9.0\n", "")
+	_, err := appRelease("aaa\trefs/tags/v0.9.0\n", "", false)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), firstAppRelease)
 }

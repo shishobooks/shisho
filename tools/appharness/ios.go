@@ -15,6 +15,8 @@ const defaultFlowsDir = "mobile/harness/flows"
 
 // iosOptions are `ios`'s flags.
 type iosOptions struct {
+	signoff                        bool
+	retry                          []string
 	app, flows, out, shard, server string
 	keep, everyFlow                bool
 	parallel                       int
@@ -75,7 +77,7 @@ func runIOSWith(ctx context.Context, o iosOptions) error {
 	if err != nil {
 		return err
 	}
-	run := flowRun{root: root, appPath: appPath, appID: appID, flows: flows, out: o.out, keep: o.keep, serverName: "this checkout", platform: "ios", device: iosDevice}
+	run := flowRun{signoff: o.signoff, retry: o.retry, root: root, appPath: appPath, appID: appID, flows: flows, out: o.out, keep: o.keep, serverName: "this checkout", platform: "ios", device: iosDevice}
 	switch o.server {
 	case checkoutTarget, "":
 	case releaseTarget:

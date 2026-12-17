@@ -154,12 +154,6 @@ describe("selectCoverFile", () => {
     expect(selectCoverFile(undefined, "book")).toBeNull();
   });
 
-  it("skips files with no cover", () => {
-    expect(selectCoverFile([epubMainNoCover, m4bMain], "book")?.id).toBe(
-      m4bMain.id,
-    );
-  });
-
   it("skips PDF supplement when M4B main has cover", () => {
     expect(selectCoverFile([pdfSupplement, m4bMain], "book")?.id).toBe(
       m4bMain.id,

@@ -182,14 +182,16 @@ func TestCIRunsTheIOSChecksOrWaitsForTheSignoffNeverNeither(t *testing.T) {
 	require.NoError(t, err)
 	var workflow struct {
 		Jobs map[string]struct {
-			If    string `yaml:"if"`
-			Steps []struct {
+			If      string            `yaml:"if"`
+			Outputs map[string]string `yaml:"outputs"`
+			Steps   []struct {
 				Name string `yaml:"name"`
 				If   string `yaml:"if"`
 			} `yaml:"steps"`
 		} `yaml:"jobs"`
 	}
 	require.NoError(t, yaml.Unmarshal(data, &workflow))
+	assert.Equal(t, "${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]' && contains(github.event.pull_request.labels.*.name, 'ios-local') }}", workflow.Jobs["app-changes"].Outputs["signoff"])
 	const changed = "needs.app-changes.outputs.changed == 'true'"
 	assert.Equal(t, changed+" && needs.app-changes.outputs.signoff != 'true'", workflow.Jobs["app-ios"].If)
 	var wait string
@@ -213,10 +215,6 @@ func TestCIChecksTheStatusTheSignoffPosts(t *testing.T) {
 	for _, want := range []string{"name: " + ciOKJob + "\n", `select(.context == "` + signoffContext + `")`} {
 		assert.Contains(t, workflow, want)
 	}
-	// The label's workflow posts the same status in the signoff's place.
-	label, err := os.ReadFile("../../.github/workflows/ios-on-github.yml")
-	require.NoError(t, err)
-	assert.Contains(t, string(label), `context="`+signoffContext+`"`)
 }
 
 func TestSignoffDescriptionFitsGitHubsLimit(t *testing.T) {

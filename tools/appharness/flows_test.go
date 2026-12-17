@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -112,8 +113,14 @@ func TestFlowSecondsNameEveryFlow(t *testing.T) {
 	for name := range flowSeconds {
 		assert.Contains(t, flows, name, "flowSeconds in tools/appharness/shard.go names %s, which isn't a flow; rename or remove it", name)
 	}
-	for _, name := range flows {
-		assert.Contains(t, flowSeconds, name, "%s has no time in flowSeconds in tools/appharness/shard.go: add it, estimated from its local time until CI times it, then replace the estimate with its [Passed] time from a CI run on GitHub's runners", name)
+	for _, platform := range []string{"ios", "android"} {
+		seconds := platformSeconds(platform)
+		paths, _, err := selectFlows(flowsDir, flowSelection{platform: platform})
+		require.NoError(t, err)
+		for _, path := range paths {
+			name := filepath.Base(path)
+			assert.Positive(t, seconds[name], "%s needs a %s time in flowSeconds in tools/appharness/shard.go; estimate it locally until CI reports a [Passed] time", name, platform)
+		}
 	}
 }
 
@@ -293,6 +300,35 @@ func TestSelectFlows_ShardsTheFlowsTheRunTakes(t *testing.T) {
 		all = append(all, paths...)
 	}
 	assert.ElementsMatch(t, []string{filepath.Join(dir, "a.yaml"), filepath.Join(dir, "c.yaml")}, all)
+}
+
+// Each job computes its own plan. Together they must cover exactly the
+// platform's suite, with the shortest flow on each runner going first.
+func TestSelectFlows_PlatformShards(t *testing.T) {
+	t.Parallel()
+	for _, platform := range []string{"android", "ios"} {
+		sel := flowSelection{platform: platform}
+		all, _, err := selectFlows(flowsDir, sel)
+		require.NoError(t, err)
+		var combined []string
+		for i := 1; i <= 4; i++ {
+			sel.shard = fmt.Sprintf("%d/4", i)
+			paths, _, err := selectFlows(flowsDir, sel)
+			require.NoError(t, err)
+			require.NotEmpty(t, paths)
+			combined = append(combined, paths...)
+			var previous float64
+			for _, path := range paths {
+				seconds := flowSeconds[filepath.Base(path)].ios
+				if platform == "android" {
+					seconds = flowSeconds[filepath.Base(path)].android
+				}
+				assert.GreaterOrEqual(t, seconds, previous, "%s %s: %s", platform, sel.shard, path)
+				previous = seconds
+			}
+		}
+		assert.ElementsMatch(t, all, combined, platform)
+	}
 }
 
 // The release check has flows of its own, not only ones that branch on a

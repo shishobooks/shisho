@@ -1,23 +1,48 @@
 import { render, screen, waitFor } from "@testing-library/react";
-import {
-  createMemoryRouter,
-  MemoryRouter,
-  RouterProvider,
-} from "react-router-dom";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import userEvent from "@testing-library/user-event";
+import { createMemoryRouter, RouterProvider } from "react-router-dom";
+import { toast } from "sonner";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { setAuth } from "@/testing/auth";
+import { auth, setAuth } from "@/testing/auth";
 
 import Login from "./Login";
 
 vi.mock("@/hooks/useAuth", () => import("@/testing/auth"));
 
-const renderLogin = () =>
-  render(
-    <MemoryRouter>
-      <Login />
-    </MemoryRouter>,
+const renderLogin = (path = "/login") => {
+  const router = createMemoryRouter(
+    [
+      { path: "/login", element: <Login /> },
+      { path: "*", element: null },
+    ],
+    { initialEntries: [path] },
   );
+  render(<RouterProvider router={router} />);
+  return router;
+};
+
+afterEach(() => {
+  toast.dismiss();
+});
+
+it.each([
+  ["Username", "testadmin"],
+  ["Password", "password123"],
+])("rejects a login with only the %s filled in", async (field, value) => {
+  setAuth({ user: null });
+  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+  const router = renderLogin();
+
+  await user.type(screen.getByLabelText(field), value);
+  await user.click(screen.getByRole("button", { name: "Sign in" }));
+
+  expect(
+    await screen.findByText("Please enter both username and password"),
+  ).toBeVisible();
+  expect(auth.login).not.toHaveBeenCalled();
+  expect(router.state.location.pathname).toBe("/login");
+});
 
 describe("Login Demo Mode", () => {
   beforeEach(() => {
@@ -50,27 +75,18 @@ describe("Login Demo Mode", () => {
 });
 
 describe("Login redirect", () => {
-  const renderSignedInAt = (path: string) => {
+  beforeEach(() => {
     setAuth({ user: { id: 1 } });
-    const router = createMemoryRouter(
-      [
-        { path: "/login", element: <Login /> },
-        { path: "*", element: null },
-      ],
-      { initialEntries: [path] },
-    );
-    render(<RouterProvider router={router} />);
-    return router;
-  };
+  });
 
   it("sends a signed-in user to the in-app page it names", async () => {
-    const router = renderSignedInAt("/login?redirect=%2Flists");
+    const router = renderLogin("/login?redirect=%2Flists");
 
     await waitFor(() => expect(router.state.location.pathname).toBe("/lists"));
   });
 
   it("sends a signed-in user home instead of to another site", async () => {
-    const router = renderSignedInAt("/login?redirect=%2F%2Fevil.example");
+    const router = renderLogin("/login?redirect=%2F%2Fevil.example");
 
     await waitFor(() => expect(router.state.location.pathname).toBe("/"));
   });

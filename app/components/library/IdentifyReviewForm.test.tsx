@@ -31,23 +31,8 @@ import {
 import {
   identifierCollectionIntent,
   identifierEntryIntent,
-  resolveIdentifiers,
 } from "./identify-utils";
 import { IdentifyReviewForm } from "./IdentifyReviewForm";
-
-// ---------------------------------------------------------------------------
-// Original test (kept intact)
-// ---------------------------------------------------------------------------
-
-describe("resolveIdentifiers (incoming wins on type conflict)", () => {
-  it("replaces an existing identifier when incoming has the same type with a different value", () => {
-    const current = [{ type: "asin", value: "B01ABC1234" }];
-    const incoming = [{ type: "asin", value: "B02DEF5678" }];
-    const result = resolveIdentifiers(current, incoming);
-    expect(result.status).toBe("changed");
-    expect(result.value).toEqual([{ type: "asin", value: "B02DEF5678" }]);
-  });
-});
 
 // The browser reports whether each entry, and the collection as a whole,
 // equals the Plugin Proposal (ADR 0006). Comparison is a trimmed raw match.

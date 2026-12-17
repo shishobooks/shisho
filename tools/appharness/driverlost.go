@@ -36,9 +36,10 @@ const driverLostNote = "driver-lost.txt"
 
 // flowOutcome is one flow in a Maestro run, from its JUnit report.
 type flowOutcome struct {
-	name, file string
-	failed     bool
-	message    string
+	name, file, status string
+	skipped            bool
+	failed             bool
+	message            string
 }
 
 // driverLost says whether the flow failed only because Maestro lost its
@@ -59,6 +60,8 @@ func readFlowReport(path string) ([]flowOutcome, error) {
 			Cases []struct {
 				Name    string  `xml:"name,attr"`
 				File    string  `xml:"file,attr"`
+				Status  string  `xml:"status,attr"`
+				Skipped *string `xml:"skipped"`
 				Failure *string `xml:"failure"`
 				Error   *string `xml:"error"`
 			} `xml:"testcase"`
@@ -70,7 +73,7 @@ func readFlowReport(path string) ([]flowOutcome, error) {
 	var flows []flowOutcome
 	for _, suite := range report.Suites {
 		for _, c := range suite.Cases {
-			flow := flowOutcome{name: c.Name, file: c.File}
+			flow := flowOutcome{name: c.Name, file: c.File, status: c.Status, skipped: c.Skipped != nil}
 			message := c.Failure
 			if message == nil {
 				message = c.Error
