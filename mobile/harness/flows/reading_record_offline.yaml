@@ -173,9 +173,10 @@ name: Change the reading record offline, then sync
     file: scripts/go_online.js
     env:
       CONTROL: ${CONTROL}
+# From the margin, where no cover can take it for a press and hold.
 - swipe:
-    start: 50%, 30%
-    end: 50%, 80%
+    start: 2%, 30%
+    end: 2%, 80%
 - runScript:
     file: scripts/assert_record.js
     env:

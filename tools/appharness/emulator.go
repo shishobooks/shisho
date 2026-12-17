@@ -382,7 +382,9 @@ func startEmulator(ctx context.Context, name string, args ...string) (*emulator,
 	return e, nil
 }
 
-// waitBooted waits until the device has booted and can install an app.
+// waitBooted waits until the device has booted and its package manager
+// answers. An install can still fail for a while after, so installWhenReady
+// retries it.
 func (e *emulator) waitBooted(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, emulatorReadyTimeout)
 	defer cancel()

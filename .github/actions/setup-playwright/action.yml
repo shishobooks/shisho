@@ -19,15 +19,22 @@ runs:
       with:
         path: ~/.cache/ms-playwright
         key: playwright-${{ runner.os }}-${{ inputs.browser }}-${{ steps.playwright-version.outputs.version }}
+    # Playwright updates every package list first, and Microsoft's, which the
+    # runner image adds and nothing here uses, has refused that for a while
+    # at a time (403), failing the install.
+    - name: Drop Microsoft's package list
+      shell: bash
+      run: |
+        { grep -rlsF packages.microsoft.com /etc/apt/sources.list.d || true; } | xargs -r sudo rm -f
     - name: Install Playwright browser
       if: steps.playwright-cache.outputs.cache-hit != 'true'
       shell: bash
       env:
         BROWSER: ${{ inputs.browser }}
-      run: npx playwright install --with-deps "$BROWSER"
+      run: scripts/ci-retry.sh npx playwright install --with-deps "$BROWSER"
     - name: Install Playwright system dependencies
       if: steps.playwright-cache.outputs.cache-hit == 'true'
       shell: bash
       env:
         BROWSER: ${{ inputs.browser }}
-      run: npx playwright install-deps "$BROWSER"
+      run: scripts/ci-retry.sh npx playwright install-deps "$BROWSER"

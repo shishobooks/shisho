@@ -1,5 +1,5 @@
 # Opens the Book titled ${TITLE} from the Library grid. Not a flow of its
-# own. It scrolls the Book to the middle of the screen first: at the bottom
+# own. It scrolls the Book clear of the bottom of the screen first: there
 # a title can sit under the tab bar, which then takes the tap. The Library
 # has more Books than a phone's screen shows, so the scroll is also what
 # finds a Book further down, once the sync brings it.
@@ -36,18 +36,14 @@ appId: ${APP_ID}
     visible:
       id: library.grid
     timeout: 30000
-# A Book in the last row can never reach the middle. Maestro then keeps
-# swiping to center it before it settles for the Book being visible, which
-# takes most of the default timeout, so one slow view hierarchy read fails the
-# flow.
-- scrollUntilVisible:
-    element: ${TITLE}
-    direction: DOWN
-    centerElement: true
-    timeout: 90000
-# Maestro counts a title under the Library's header as visible, and a tap
-# there lands on the header: when the Book's page hasn't opened, the title
-# is centered again before it's tapped once more.
+- runFlow:
+    file: scroll_down_to.yaml
+    env:
+      TARGET_TEXT: ${TITLE}
+# A stall can drop the title's tap, or open the Book's page only after the
+# wait: either way the title is found again from the grid's top before it's
+# tapped once more. From a page the Library's tab only goes back to the
+# grid, so it's tapped again for the top.
 - evalScript: ${output.openBookShown = false}
 - evalScript: ${output.openBookTaps = 0}
 - repeat:
@@ -59,11 +55,17 @@ appId: ${APP_ID}
           when:
             true: ${output.openBookTaps > 0}
           commands:
-            - scrollUntilVisible:
-                element: ${TITLE}
-                direction: UP
-                centerElement: true
-                timeout: 90000
+            - runFlow:
+                file: tap_until.yaml
+                env:
+                  TAP_ID: tab.library
+                  UNTIL_ID: library.grid
+            - tapOn:
+                id: tab.library
+            - runFlow:
+                file: scroll_down_to.yaml
+                env:
+                  TARGET_TEXT: ${TITLE}
       - evalScript: ${output.openBookTaps = output.openBookTaps + 1}
       - tapOn: ${TITLE}
       - extendedWaitUntil:

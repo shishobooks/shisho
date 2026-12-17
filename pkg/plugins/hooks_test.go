@@ -1014,22 +1014,31 @@ func TestRunInputConverter_TimeoutIsItsOwnError(t *testing.T) {
 // behind another hook on the same plugin.
 func TestRunInputConverter_WaitingForTheRuntimeDoesNotCount(t *testing.T) {
 	t.Parallel()
-	mgr, rt := loadInlineConverter(t, "queued", `var plugin = {inputConverter: {convert: function() {
-  shisho.sleep(20);
-  return {success: false, reason: "done"};
+	mgr, rt := loadInlineConverter(t, "queued", `var seen;
+var plugin = {inputConverter: {convert: function(context) {
+  seen = context.deadline;
+  return {success: false};
 }}};`)
-	mgr.inputConverterTimeout = 200 * time.Millisecond
 	targetDir := t.TempDir()
 
+	// Compares the deadline with when the runtime was freed, rather than
+	// running out a short limit.
+	var freed time.Time
 	rt.mu.Lock()
-	go func() {
-		time.Sleep(400 * time.Millisecond)
-		rt.mu.Unlock()
-	}()
+	rt.onLockWait = func() {
+		go func() {
+			// Long enough to show in the deadline's milliseconds.
+			time.Sleep(50 * time.Millisecond)
+			freed = time.Now()
+			rt.mu.Unlock()
+		}()
+	}
 
-	result, err := mgr.RunInputConverter(context.Background(), rt, "/nonexistent/source.pdf", targetDir)
+	_, err := mgr.RunInputConverter(context.Background(), rt, "/nonexistent/source.pdf", targetDir)
 	require.NoError(t, err)
-	assert.Equal(t, "done", result.Reason)
+	require.False(t, freed.IsZero(), "the converter never waited for the runtime")
+	deadline := rt.vm.Get("seen").ToInteger()
+	assert.GreaterOrEqual(t, deadline, freed.Add(InputConverterTimeout).UnixMilli())
 }
 
 // Reading the converter's result runs its getters, under the same limit and
